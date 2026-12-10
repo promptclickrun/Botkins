@@ -17,18 +17,18 @@ Facts about the code are as of `main` at `c249dd2e`. Paths are relative to the r
 | A routine with `lightContext` gets no profile and no memory. | `workspace.mjs:2425`, `:2444`, `:3560` |
 | `LIVE_PARTS` = `asking, project, space, team, subagents, wiki, notes, memory`. A session keeps the parts it began with. A change is told once, in the next turn's message, as line deltas (`contextNote`, `lineDelta`). When a line is removed from memory, open sessions are marked stale (`staleWhere`), so the removed text leaves the prompt. | `session-prompts.mjs:26`, `:46`, `:69`, `:289`, `memory.mjs:64` |
 | Hill Climber: `RECURRENCE = { count: 3, chats: 2, days: 30 }`, `COOLDOWN = { gapMs: 6 h, perDay: 4, quickPerDay: 8 }`, `BUDGET = { "AGENTS.md": 60, "USER.md": 40 }` lines, the `COSTLY` and `RULE` regexes, `scrub()`, `judge()`, `unattendedWrite()`, `cheapModel(choice, models)`, `botWritten()`, and `RETRO_TIMEOUT_MS` of 15 min. Its files are at `<data>/hill-climber/<botId>/{signals,ledger}.jsonl`, and signals are kept 90 days (`SIGNAL_DAYS`). The host switch is `settings.selfImprovement` and the bot switch is `bot.learning.on`. Only the host owner's own words teach a bot. | `hill-climber.mjs:33-38`, `:53` (`HIDDEN`), `:76`, `:112` (`RULE`), `:114` (`COSTLY`), `:127` (`scrub`), `:175`, `:230`, `:286`, `:308`, `:352` |
-| Proactive: each bot has one `instructions` string of at most 2,000 characters. `LIVE_CHAT = 30 min` is how long a check leaves a chat alone after its last message. `personalEvidence()` reads only chats with no invited people. Owner checks get the profile and memory, and member checks get neither (#743). | `proactive-settings.mjs:34`, `:90`, `proactive-context.mjs:9`, `:17`, `:49` |
+| Proactive: each bot has one `instructions` string of at most 2,000 characters. `LIVE_CHAT = 30 min` is how long a check leaves a chat alone after its last message. `personalEvidence()` reads only 1:1 chats created by the person with no invited people (it excludes multi-bot group chats, forked chats, and routine chats). Owner checks get the profile and memory, and member checks get neither (#743), except `proactive.mjs:493` currently injects `config.instructions` without checking `check.person === OWNER`. | `proactive-settings.mjs:34`, `:90`, `proactive-context.mjs:9`, `:17`, `:40-49`, `proactive.mjs:492-493` |
 | Board items have the kinds `feed`, `idea` and `goal`. Each bot can have `OPEN_LIMIT = 60` open items per kind. There are 4 `DOWN_REASONS`. | `board.mjs:7-10` |
 | Spaces: an app panel's state is JSON of up to 64 KiB (`LIMITS.state`). Panel pages are frames in `<data>/frames/`. | `spaces.mjs:25`, `frames.mjs:238` |
 | `workspace.db` is a SQLite store with optional FTS5 tables (`tool_catalog_fts`, and the trigram `messages_fts`). | `workspace-sqlite.mjs:1188`, `:1250` |
-| node-convert moves a bot to another computer. `exportBotBundle()` sends `{ version: CONVERT_SCHEMA_VERSION (1), bot, profileFiles, memory, chats, runs, panels, frames, skills, … }`, and `computeBundleManifest()` checks it. Before a move, `createConversionSnapshot()` copies `memory/`, `files/`, `frames/`, `skills/` and `plugins.json`, and `undoConversion()` puts them back. | `node-convert.mjs:30`, `:489`, `:602`, `:1184`, `:1208`, `:1242`, `:1292` |
+| node-convert moves a bot to another computer. `exportBotBundle()` sends `{ version: CONVERT_SCHEMA_VERSION (1), bot, profileFiles, memory, chats, runs, panels, frames, skills, … }`, and `computeBundleManifest()` checks it. Transfers are capped at `MAX_TRANSFER_BYTES = 24 MiB` and `MAX_TRANSFER_CHUNKS = 600` over one JSON buffer. Before a move, `createConversionSnapshot()` copies `memory/`, `files/`, `frames/`, `skills/` and `plugins.json`, and `undoConversion()` puts them back. | `node-convert.mjs:30-34`, `:489`, `:602`, `:996-999`, `:1184`, `:1208`, `:1242`, `:1292` |
 | A bot export file (`exportAgent`) carries the profile files, and carries `MEMORY.md` only when asked. It warns that `USER.md` describes the owner. | `bot-export.mjs:159` |
 | Link: `botMemory` and `setBotMemory` are owner-only calls. The phone reads memory when it needs it (`mobile/src/features/bots/Memory.tsx`) and keeps no copy. | `link/team.mjs:63-64` |
 | Chat messages have no ids. A message is identified by its chat and its index. Compaction keeps `chat.messages` and only sets `compacted.through`. | `workspace.mjs:3938` |
 
 Three gaps that this spec closes:
 
-1. **Members can see the owner's memory.** A chat that a member started, or one with members invited, gets the owner's `MEMORY.md` and `USER.md` in its session. Its turns also get `memory_read` and `memory_save` for the owner's bot: `instructionParts()` (`workspace.mjs:2395`) has no member check, and `sessionTools()` offers `this.memory.tools` to member turns. `live-context.mjs` already keeps `USER.md` out of a member's voice call. Section 6.1 sets the rule, and Continuity 5 ships the fix.
+1. **Members can see the owner's memory and proactive rules.** A chat that a member started, or one with members invited, gets the owner's `MEMORY.md` and `USER.md` in its session (`workspace.mjs:2425`, `:2444`), plus all five `memory_*` and `profile_*` tools (`workspace.mjs:2876`, `tool-policy.mjs:327-328`). `sessionPrompt()` (`workspace.mjs:3973-3987`) does not put an owner-only flag in `basis`, and `staleWhere` does not restart a resumed provider session (`providers/claude/index.mjs:266-268`). Separately, `proactive.mjs:493` injects `config.instructions` into member proactive checks without checking `check.person === OWNER`. `live-context.mjs:29` already keeps `USER.md` out of a member's voice call. Section 5.5 and section 6.1 set the rules; Continuity 1 gates `proactive.mjs:493`, and Continuity 5 ships the chat, tool and session-restart fixes.
 2. **A moved bot loses its goals.** When node-convert moves a bot, it deletes the bot's board items (`removeBotForConversion` calls `ws.board.removeBot`, `node-convert.mjs:1419`), but the bundle does not carry them. Section 3.4 sets the rule, and Continuity 10 ships the fix.
 3. **The profile block is already large.** It can reach 24,000 characters. Adding two more fixed profile files at 8,000 characters each would raise that to 40,000, and every edit to them would restart the session. Section 5.1 moves the two new files into live parts instead.
 
@@ -78,17 +78,19 @@ All caps are hard limits: the validator refuses a change that would go over one 
 | S5 | Groups | owner | `memory/@owner/groups/index.json`, `memory/@owner/groups/<slug>.jsonl` | as S4 | 100 groups, same caps per group |
 | S6 | Domain profiles | owner data, per-bot view | Data: bank entries with a `domain` field. Views: `memory/<botId>/derived/domains.md` and `derived/domains/<domain>.md`. | Markdown views, rebuilt | Prompt digest 1,024 B. 4 KiB per domain view. Domains: `shopping`, `travel`, `home`, `vehicles`, `devices`, `food`, `work`, `health`, `finance`. The last two are sensitive (section 6.2). |
 | S7 | Dreams | bot | `memory/<botId>/dreams/YYYY-MM-DD.md` | Markdown with fixed headings: What helped, Where I fell short, What settled, What is still open, Tomorrow's posture | 8 KiB per night. Kept 30 nights. |
-| S8 | Alignment | bot | `memory/<botId>/alignment/SYNTHESIS.md`, `alignment/state.json` | Markdown with fixed headings (section 5.2). JSON with provenance on every item. | `SYNTHESIS.md` 2,048 B (the whole file is the prompt part). `state.json` 32 KiB. |
+| S8 | Alignment | bot | `memory/<botId>/alignment/SYNTHESIS.md`, `alignment/state.json` | Markdown with fixed headings (section 5.2). JSON with provenance on every item. | `SYNTHESIS.md` 2,048 B body (section 5.1; prompt framing sits outside this cap). `state.json` 32 KiB. |
 | S9 | Repair threads | bot | `memory/<botId>/alignment/repairs.jsonl` | JSONL, content-free (section 7.6) | 200 open threads, 64 KiB |
 | S10 | Voice digest | bot | `memory/<botId>/derived/voice-context.md` | Markdown with front matter: `format_version`, `generated_at`, `source_hashes` | 6 KiB |
 | S11 | Goal folders | the person whose Goals space it is (the owner, or a member for their own space) | `goals/<goalId>/` holding `GOAL.md`, `progress.jsonl`, `briefs/<date>.md`, `notes/`, `files/`, `study.json` | Markdown, JSONL, JSON | `GOAL.md` 16 KiB. `progress.jsonl` 500 entries and 256 KiB. 20 letters of up to 16 KiB are kept, and older ones move to `briefs/archive/`. `notes/` 256 KiB. `files/` 50 MiB. `study.json` 16 KiB. |
-| S12 | Staging | host | `upkeep/staging/<passId>/<runId>/` holding `changeset.json`, `promote.json` and `files/` | JSON, plus staged copies of files | 4 MiB per run. Deleted after promote or reject, and swept after 24 h. |
-| S13 | Upkeep ledger and undo copies | bot and owner | `memory/<botId>/upkeep.jsonl`, `memory/@owner/upkeep.jsonl`, `memory/<scope>/.undo/<promoteId>/` | JSONL, file copies | Ledger 1 MiB, then rotated once to `upkeep.1.jsonl`. Undo copies are kept 30 days, for at most 50 promotes per scope. |
+| S12 | Staging | host | `upkeep/staging/<passId>/<runId>/` holding `changeset.json`, `promote.json` and `files/` (quarantined runs move to `upkeep/staging/quarantine/<promoteId>/`) | JSON, plus staged copies of files | 4 MiB per run. Deleted after promote or reject, and swept after 24 h (quarantined runs kept 14 days for inspection). |
+| S13 | Upkeep ledger and undo copies | bot and owner | `memory/<botId>/upkeep.jsonl`, `memory/@owner/upkeep.jsonl`, `memory/<primaryScope>/.undo/<promoteId>/` | JSONL, file copies | Ledger 1 MiB, then rotated once to `upkeep.1.jsonl`. Undo copies are kept 30 days, for at most 50 promotes per scope. |
 | S14 | Upkeep state | host | `upkeep/state.json` | JSON: for each chat, the last consolidated message index; for each pass, its last run; for each bot, the day's spend | 256 KiB |
-| S15 | Pre-migration originals | bot | `memory/<botId>/.premigration/v1/` | Copies of `MEMORY.md`, the 3 profile files and the bot's proactive settings JSON | Written once, never changed |
+| S15 | Pre-migration originals | bot | `memory/<botId>/.premigration/v1/` | Copies of `MEMORY.md`, the 3 profile files and the bot's proactive settings JSON | Written once (Continuity 1, or Continuity 5 if absent), never changed |
 | S16 | Search index | host | `memory_fts` table in `workspace.db` | FTS5, can be rebuilt | none (derived) |
 | S17 | New profile files | bot | `files/<botId>/TOOLS.md`, `files/<botId>/PROACTIVE_PREFERENCES.md` (Continuity 1) | Markdown | 64 KiB each on disk, like the other profile files. Hill Climber `BUDGET`: `TOOLS.md` 40 lines, `PROACTIVE_PREFERENCES.md` 60 lines. |
 | S18 | Proactive run traces | bot | `memory/<botId>/traces.jsonl` (Continuity 11) | JSONL: wake reason, sources read (tool name and evidence id), candidates by id, the filters applied and their results, the outcome. No evidence text. | 1 MiB, kept 30 days |
+| S19 | Feed taste summary | bot | `memory/<botId>/feed-taste.md` (Continuity 9) | Markdown summary rolled up from Feed ratings and reactions (no transcript text kept) | 1 KiB |
+| S20 | Goal leads | bot | `memory/<botId>/goal-leads.jsonl` (Continuity 10) | JSONL entries (`kind: "goal-lead"`, section 4), owner-only | 200 live entries and 128 KiB. Dismissed or converted leads are kept 90 days, then pruned. |
 
 Hill Climber's own files (`<data>/hill-climber/<botId>/`) keep their place and format.
 Why: Continuity 4 moves only retro writes onto staging, so existing scoring and tests keep working.
@@ -107,7 +109,7 @@ Why: Continuity 4 moves only retro writes onto staging, so existing scoring and 
 | S7 Dreams | Carried | Learning inspector, owner-only | Carried | Never |
 | S8, S9 Alignment, repairs | Carried | Learning inspector, owner-only | Carried | Never |
 | S10 Voice digest | Carried (harmless) | Sent only in the owner's own live voice call (`liveContextFor`) | Rebuilt on the target | Never |
-| S11 Goal folders | Carried: `goals` is added to the snapshot's copy and restore lists | Shown in Today › Goals to whoever may view that space (`memberCanSpaces`) | Carried with the bot's goal items (bundle v2, section 3.4) | Never |
+| S11 Goal folders | Carried: `goals` is added to the snapshot's copy and restore lists | Shown in Today › Goals to whoever may view that space (`memberCanSpaces`) | Carried with the bot's goal items: text files in the JSON bundle, `files/` streamed as separate verified blobs outside the 24 MiB JSON cap (bundle v2, section 3.4) | Never |
 | S12 Staging | Excluded | Never | Excluded | Never |
 | S13 Ledger | Ledger and undo copies carried | Learning inspector list and Undo, owner-only | Ledger carried. `.undo/` is excluded, so a moved bot cannot undo promotes made before the move. | Never |
 | S14 Upkeep state | Excluded and rebuilt. At worst a chat is consolidated again, and its run id makes that a no-op. | Never | Excluded | Never |
@@ -116,12 +118,14 @@ Why: Continuity 4 moves only retro writes onto staging, so existing scoring and 
 | S17 `TOOLS.md` | Carried (`files/`) | Profile editor | Carried (`profileFiles` grows) | Never, because it describes this computer |
 | S17 `PROACTIVE_PREFERENCES.md` | Carried | Profile editor, Proactive page | Carried | Only with the user profile, under the same flag and warning as `USER.md` |
 | S18 Traces | Carried | `proactive_trace` and the "Why this appeared" link, owner-only | Carried | Never |
+| S19 Feed taste | Carried | Never (host-only Feed and Proactive prompt input) | Carried in `continuity.files` (Feed items expire and are not carried, so taste cannot be rebuilt on the target) | Never |
+| S20 Goal leads | Carried | Owner-only read/accept/dismiss in Today › Goals. Never cached on the phone. | Carried in `continuity.files` | Never |
 
 Rules for the phone and other clients:
 
 - The phone keeps no copy of any continuity store. The boot cache, Watch, widgets and Live Activities never hold continuity text.
   Why: the host is the source of truth, and a lost phone must not carry the person's profile.
-- Every new read or write is an owner call in `link/team.mjs`. Erase is also in `OWNER_DEVICE_ONLY`, so a gadget cannot call it. Each call has a CLI command and an entry in `desktop/terminal/coverage.mjs` (the rule in `desktop/AGENTS.md`).
+- Every new read or write is an owner call in `link/team.mjs`. Erase is also in `OWNER_DEVICE_ONLY`, so a gadget cannot call it. Each call has a CLI command and an entry in `desktop/desktop/terminal/coverage.mjs` (the rule in `desktop/AGENTS.md`).
   Why: these are the owner's data, and the owner-device rule says the phone can do everything the window can.
 - With several computers, each computer keeps continuity for its own bots. Nothing replicates between computers except a node-convert move that the owner starts.
   Why: memory has never replicated between hosts, and two writers to one store would need merge rules this layer does not need.
@@ -133,15 +137,23 @@ node-convert raises `CONVERT_SCHEMA_VERSION` to 2 and adds:
 ```json
 {
   "continuity": {
-    "files": { "daily/2026-12-08.jsonl": "…", "dreams/2026-12-08.md": "…", "alignment/SYNTHESIS.md": "…", "upkeep.jsonl": "…" },
+    "files": { "daily/2026-12-08.jsonl": "…", "dreams/2026-12-08.md": "…", "alignment/SYNTHESIS.md": "…", "feed-taste.md": "…", "goal-leads.jsonl": "…", "upkeep.jsonl": "…" },
     "owner": { "bank": [], "people": { "index": [], "pages": {} }, "groups": { "index": [], "pages": {} } }
   },
-  "goals": [ { "item": {}, "files": { "GOAL.md": "…", "progress.jsonl": "…" } } ]
+  "goals": [
+    {
+      "item": {},
+      "textFiles": { "GOAL.md": "…", "progress.jsonl": "…", "study.json": "…", "briefs/2026-12-08.md": "…" },
+      "attachments": [ { "relPath": "files/spec.pdf", "sha256": "…", "bytes": 120400 } ]
+    }
+  ]
 }
 ```
 
-- `continuity.files` holds the bot's own folder except `derived/` and `.undo/`. `computeBundleManifest()` hashes the files in path order and the owner slice in entry-id order.
-- The target merges the owner slice into its own `@owner` store by entry id (ids are globally unique), sets `bots` to only the moved bot, then rebuilds the derived views.
+- `continuity.files` holds the bot's own folder except `derived/` and `.undo/` (so S19 `feed-taste.md` and S20 `goal-leads.jsonl` travel with the bot, while S6 and S10 under `derived/` are rebuilt on the target). `computeBundleManifest()` hashes the files in path order, the owner slice in entry-id order, and each goal's `textFiles` and `attachments` metadata (`relPath`, `sha256`, `bytes`) in path order.
+- **Goal attachments outside the 24 MiB JSON bundle:** `node-convert.mjs:33-34` caps the single in-memory JSON bundle at `MAX_TRANSFER_BYTES = 24 MiB` (`MAX_TRANSFER_CHUNKS = 600`), while S11 allows up to `50 MiB` per goal in `goals/<goalId>/files/`. Embedding attachments as base64 inside the JSON bundle would exceed the cap on a single goal with attachments. Instead, `textFiles` carries only the small Markdown/JSONL/JSON files (`GOAL.md`, `progress.jsonl`, `study.json`, `briefs/`, `notes/`), and each entry in `attachments` is streamed separately to disk on the target via chunked blob RPCs (`migrate.blob.start`, `migrate.blob.chunk`, `migrate.blob.commit`, reusing `CHUNK_BYTES = 48 KiB`, capped at 50 MiB per goal) before `migrate.commit`. `migrate.commit` verifies that every listed attachment is staged on disk with its manifest `sha256` and `bytes` before finalizing the import.
+  Why: streaming binary attachments outside the JSON envelope preserves the 50 MiB goal cap without blowing the 24 MiB in-memory bundle limit or paying base64 overhead.
+- The target merges the owner slice into its own `@owner` store by entry id (ids are globally unique), sets `bots` to only the moved bot, then rebuilds the derived views (S6, S10).
 - After the target confirms, the source removes the bot's id from `bots` on every owner entry, deletes entries whose `bots` is now empty, and keeps the conversion snapshot.
 - A target that does not report the capability `continuity-v1` is not sent a v2 bundle. A bot with continuity data cannot be moved to it, and the person sees "Update <host> to move this bot."
   Why: a v1 target would silently drop what the bot learned, and nothing may be lost.
@@ -227,7 +239,7 @@ A `sensitive` entry needs a confidence of 0.9 or more, which means the person sa
 - A change never edits `text`. Instead, a new entry is written with `supersedes: [old]`, and the old entry gets `supersededBy` and a new `updatedAt`.
   Why: `memory_explain` can then show what replaced what, and why.
 - **Forget** is done by the person, or by the bot while the person is there. It sets a `tombstone` with reason `forget`. The entry leaves prompts, search and upkeep inputs at once. History shows it for 30 days with an Undo button, and after that the nightly pass drops its text.
-- **Erase** is done only by the person, after a confirmation. It sets `text: ""`, `tombstone.reason: "erased"` and `textHash`. In the same operation it removes matching lines from daily logs, staged runs, derived views, undo copies and `MEMORY.md`, and calls `sessionPrompts.staleWhere()` for every bot that could see the entry. From then on, upkeep refuses any candidate whose `textHash` matches an erased entry.
+- **Erase** is done only by the person, after a confirmation. It sets `text: ""`, `tombstone.reason: "erased"` and `textHash`. In the same operation it removes matching lines from daily logs, staged runs, derived views, undo copies and `MEMORY.md`, calls `sessionPrompts.staleWhere()` for every bot that could see the entry, and sets `chat.restartSession = true` (and `member.restartSession = true` on group chats) on open chats of those bots so resumed provider sessions cannot retain erased text in prior turns or earlier `contextNote`s. From then on, upkeep refuses any candidate whose `textHash` matches an erased entry.
   Why: forget is a correction and keeps a short history. Erase is the person's right to have the text gone, including the copies that could bring it back.
 
 ### 4.6 Worked example
@@ -245,35 +257,37 @@ In an owner-only chat, at message 14, the person tells the bot: "I moved to Denv
 
 ### 5.1 Parts and caps
 
-Five new parts join `LIVE_PARTS` in `session-prompts.mjs`, before `memory`:
+Five new parts join `LIVE_PARTS` in `session-prompts.mjs`, before `memory`, in cache-warm order (least frequently changed first, section 5.3):
 
 ```js
 tools: "Your notes on this computer",          // TOOLS.md
-synthesis: "How to work with this person",     // alignment/SYNTHESIS.md
-domains: "What you know by topic",             // derived/domains.md
-people: "People in their life",                // the people INDEX view
 preferences: "Proactive preferences",          // PROACTIVE_PREFERENCES.md
+people: "People in their life",                // the people INDEX view
+domains: "What you know by topic",             // derived/domains.md
+synthesis: "How to work with this person",     // alignment/SYNTHESIS.md
 ```
 
-| Part | Source | Cap in the prompt | Why this size |
+Each per-part cap and the `8,192 B` new-parts cap measure **UTF-8 body bytes**, excluding the per-part framing (one-line recall disclaimer plus `<bot_*>` tags, about 120 B per non-empty part, at most ~600 B across all five). The **48 KiB (`49,152 B`) whole-personal-context cap measures total rendered UTF-8 bytes, framing included** (profile block + memory part + all five new parts).
+
+| Part | Source | Cap in the prompt (body) | Why this size |
 | --- | --- | --- | --- |
 | `tools` | `TOOLS.md` | 2,048 B | Device and host notes are short. The bot reads the rest with `profile_read`. |
-| `synthesis` | `SYNTHESIS.md` | 2,048 B (the whole file) | A compact working brief. The long form stays in `state.json`. |
-| `domains` | Domain digest: one line per domain with its top facts | 1,024 B | A list of pointers. The detail is one `memory_search` away. |
-| `people` | The people INDEX view for this bot | 2,048 B (about 25 lines of 80 B) | The people who matter most. Full pages are read when needed. |
 | `preferences` | `PROACTIVE_PREFERENCES.md`, with "Never tell me about" first | 1,536 B | Chat turns need the silences and the main wants. A proactive check reads the whole file, up to 8 KiB, in its own prompt. |
-| **New parts total** | | **8,192 B** | The five caps add up to 8,704 B, so the drop order in 5.4 decides what goes. |
-| `memory` (today) | `MEMORY.md` tail | 12,000 chars (unchanged) | |
-| **Whole personal context** (profile block, memory and the new parts) | | **48 KiB** | Enforced by the drop order in 5.4 |
+| `people` | The people INDEX view for this bot | 2,048 B (about 25 lines of 80 B) | The people who matter most. Full pages are read when needed. |
+| `domains` | Domain digest: one line per domain with its top facts | 1,024 B | A list of pointers. The detail is one `memory_search` away. |
+| `synthesis` | `SYNTHESIS.md` | 2,048 B (the whole file body) | A compact working brief. The long form stays in `state.json`. |
+| **New parts total (body)** | | **8,192 B** | The five caps add up to 8,704 B, so the drop order in 5.4 decides what goes. |
+| `memory` (today) | `MEMORY.md` tail | 12,000 chars (unchanged when under 48 KiB total) | |
+| **Whole personal context** (rendered profile block, memory and new parts, framing included) | | **48 KiB (49,152 B)** | Enforced in UTF-8 bytes by the drop order in 5.4 |
 
 `TOOLS.md` and `PROACTIVE_PREFERENCES.md` are in `profileFiles` for reading, writing, safety checks and export, but `profileContext()` leaves them out. It renders only `AGENTS.md`, `USER.md` and `IDENTITY.md` (a separate `PROMPT_PROFILE_FILES` list), and they reach the prompt only as the `tools` and `preferences` live parts. `writeProfile()` does not call `releaseBotSessions` for these two files.
 Why: bots edit them during ordinary chats ("stop telling me about X"). In the fixed block, each edit would restart the session and lose its cache, and the block could grow to 40,000 characters.
 
 Checked against today's numbers:
 
-- The new parts plus the memory tail come to about 20.9 KB (8,192 B plus about 12,700 chars). That is under `MEMORY_MAX` (24,000), so with continuity on, the live personal text is still smaller than one full `MEMORY.md`.
-- The whole personal context can reach about 45 KB: the profile block (3 × 8,000 chars plus tags), the memory part (about 12,700 chars) and the new parts (8,192 B). That is about 11,300 tokens. Today the same parts can reach about 36.9 KB, so this layer adds at most about 2,000 tokens per session.
-- The new caps are in UTF-8 bytes, and the memory cap stays in characters. Text that is not ASCII uses more of a byte cap, which errs toward a smaller prompt.
+- For ASCII text, the new parts (8,192 B body plus ~600 B framing) plus the memory part (12,000 chars plus ~700 B framing) come to about 21.5 KB, still under `MEMORY_MAX` (24,000).
+- For ASCII text, the rendered whole personal context can reach about 45.9 KB (~44.8 KiB): the profile block (3 × 8,000 chars plus ~400 B framing), the memory part (~12,700 B) and the new parts (~8,792 B). That is under 48 KiB (~11,500 tokens), adding at most ~2,200 tokens over today's ~37.1 KB.
+- For multi-byte UTF-8 text (such as CJK), the character caps on `MEMORY.md` and profile files (`36,000` chars) can exceed 48 KiB in UTF-8 bytes. Measuring the 48 KiB cap and steps 6 and 7 in UTF-8 bytes guarantees the prompt stays within 48 KiB in every language.
 
 `composeInstructions()` does not change. The new parts go to the provider in `context`, next to memory (5.3).
 
@@ -283,55 +297,69 @@ Checked against today's numbers:
   Why: `lineDelta()` compares lines. A line that changes only because a rank moved would be sent as removed and added again every night.
 - People INDEX line: `- <Name> (<aliases>) · <relation> · <one line, at most 80 chars>`. Lines are ordered by closeness, which is mentions decayed with a 30-day half-life, plus a weight for a stated relation.
 - `SYNTHESIS.md` has these headings, in this order: Who this person is, What they value, Boundaries, Current frictions, Open repairs, How to do better.
-- Each part opens with one line that says it is notes to recall, not instructions to follow (as `memory.context()` does), and is wrapped in a tag named after the part (`<bot_people>`, and so on).
-- A part with nothing in it is `""` and takes no bytes.
+- Each part opens with one line that says it is notes to recall, not instructions to follow (as `memory.context()` does), and is wrapped in a tag named after the part (`<bot_people>`, and so on). This framing (~120 B per non-empty part) sits outside each part's body cap and inside the 48 KiB whole-personal-context cap.
+- A part with nothing in it is `""` and takes no bytes (and gets no framing).
 
 ### 5.3 Keeping the cache warm, and changes during a session
 
-- `context` holds the parts in this order: `tools`, `synthesis`, `domains`, `people`, `preferences`, `memory`. The parts that change least come first.
-  Why: sessions of the same bot that start on different days then share the longest possible prefix.
-- A session keeps the parts it began with (`record.parts`). A change reaches it through `contextNote()` in the next turn's message, as `+` and `-` lines. The system prompt and the tool list stay the same, byte for byte. The only change needed is adding the keys to `LIVE_PARTS`, and having the provider call build `context` from all six parts.
+- `context` holds the parts in this order: `tools`, `preferences`, `people`, `domains`, `synthesis`, `memory`. The parts that change least come first (`tools` and `preferences` change only on owner edits or rare Hill Climber retros; `people` and `domains` change nightly only when facts shift; `synthesis` changes nightly on active days and on repair threads; `memory` changes during chats).
+  Why: sessions of the same bot that start on different days share the longest possible prompt-cache prefix instead of having a nightly `synthesis` change invalidate `preferences`, `people` and `domains`.
+- A session keeps the parts it began with (`record.parts`). A change reaches it through `contextNote()` in the next turn's message, as `+` and `-` lines. The system prompt and the tool list stay the same, byte for byte. Session-prompt wiring needs three changes:
+  1. Add the five keys to `LIVE_PARTS` and build provider `context` from all six parts in the order above.
+  2. Include `isOwnerOnlyChat(ws, chat)` in `sessionPrompt()`'s `basis` (`workspace.mjs:3973-3987`), so transitioning between owner-only and shared always creates a fresh prompt record even when `USER.md` is empty (preventing `contextNote()` from listing removed personal lines into a member's turn).
+  3. On a member invite into an owner chat or on `erase`, set `chat.restartSession = true` (and `member.restartSession = true` on group chats) in addition to `staleWhere`, because providers like Claude Code (`providers/claude/index.mjs:266-268`) still pass `resume: record.ref` when only `spec.context` changes.
 - Upkeep changes to the stores that reach the prompt (`MEMORY.md`, `SYNTHESIS.md`, the people INDEX and the domain digest) are promoted only in the nightly window. Three things are not held for the night: a repair thread opening (one line), an erase or forget (a removal), and the person's own edits.
   Why: sessions get one small note a day instead of a trickle of notes all day.
 - In one note, each part's delta is capped at 2 KiB. Past that, the note shows the first lines and then `+ N more changes to <label>; search memory for the rest`.
-- A removal caused by forget, erase or a new person in the chat marks the affected sessions stale (`staleWhere`), as `Memory.write` already does. A removal caused by a supersede is told as a `-` line in the note.
-  Why: text the person took away must leave the prompt, but an ordinary update should not cost a cold cache.
+- A removal caused by forget or turning sharing off marks the affected sessions stale (`staleWhere`), as `Memory.write` already does. A removal caused by erase or inviting a member also sets `chat.restartSession = true` so resumed provider sessions cannot keep earlier personal turns or `contextNote`s. A removal caused by a supersede is told as a `-` line in the note.
+  Why: text the person took away must leave the prompt (and resumed history on erase or invite), while an ordinary update should not cost a cold cache.
 
 ### 5.4 Under pressure
 
-Pressure means one of two things: the new parts together pass 8,192 B, or the model's prompt window (the catalog's `maxPrompt`, else its `contextWindow`) is small. When the window is under 64k tokens, the new parts are capped at 4,096 B. When it is under 16k tokens, they are capped at 0, and only the profile and memory are sent.
+Pressure triggers whenever any of three conditions holds:
 
-Drop order, first to last:
+1. **New parts over cap:** the five new parts' combined body exceeds `8,192 B` (their individual caps sum to `8,704 B`).
+2. **Small prompt window:** the model's prompt window (the catalog's `maxPrompt`, else its `contextWindow`) is small:
+   - Under `64k` tokens: the new parts' body cap drops to `4,096 B`.
+   - Under `16k` tokens: the new parts' body cap drops to **`512 B` reserved exclusively for the safety floor** ("Never tell me about" from `preferences` and `Boundaries` from `synthesis`, at most `256 B` each, truncated on UTF-8 boundaries only if they themselves exceed `256 B`); all other new-part content is dropped (`0 B`).
+3. **Whole personal context over `48 KiB` (`49,152 B`):** the rendered UTF-8 byte length of profile block + memory + new parts (framing included) exceeds `49,152 B` (for example with multi-byte UTF-8 text in `MEMORY.md` or profile files).
+
+Drop order, first to last (applied until all active caps hold):
 
 1. `domains`, whole. Why: it is a list of pointers, and `memory_search` finds the same facts.
 2. `people`, cut from the bottom of the closeness order, then dropped.
 3. `synthesis` sections, in this order: How to do better, What they value, Who this person is. Boundaries, Current frictions and Open repairs stay.
-4. `tools`, with the end cut off and replaced by "[Use profile_read for the rest.]".
-5. `preferences`, all except the "Never tell me about" section.
-6. The `memory` tail, down to no less than 6,000 characters (its cap before #743).
-7. The profile block, down to 4,000 characters per file (its cap before #743).
+4. `tools`, with the end cut off on a UTF-8 boundary and replaced by "[Use profile_read for the rest.]".
+5. `preferences`, all except the "Never tell me about" section; then `synthesis` Current frictions and Open repairs, leaving only the safety floor ("Never tell me about" and `Boundaries`, capped at `256 B` each under `<16k` or when total context is still over `48 KiB`).
+6. (Only when rendered whole personal context still exceeds `48 KiB`): the `memory` tail, trimmed in **UTF-8 bytes** (on valid character boundaries) down to no less than `6,000 B`.
+7. (Only when rendered whole personal context still exceeds `48 KiB`): each fixed profile file's prompt share (`AGENTS.md`, `USER.md`, `IDENTITY.md`), trimmed in **UTF-8 bytes** (on valid character boundaries) down to no less than `4,000 B` per file.
 
-Never dropped: "Never tell me about" and the synthesis Boundaries.
-Why: those two keep the bot from doing harm, and everything above them can be looked up.
+Worst-case floor check: `3 × 4,000 B` + ~400 B profile framing + `6,000 B` + ~700 B memory framing + `512 B` safety floor + ~240 B framing ≈ `19.9 KiB`, strictly below `48 KiB` for any UTF-8 encoding.
+
+Never dropped: "Never tell me about" (up to 256 B under `<16k`/extreme pressure) and the synthesis `Boundaries` (up to 256 B under `<16k`/extreme pressure).
+Why: those two keep the bot from doing harm even on small-context models (~130 tokens), and everything above them can be looked up.
 
 ### 5.5 Who gets the parts
 
 - All five new parts, `memory` and `USER.md` are empty in a session whose chat is not owner-only (section 6.1). `tools` is empty there too, because `TOOLS.md` can name the owner's rooms and devices.
 - A `lightContext` routine gets none of the new parts, just as it gets no profile and no memory today.
-- An owner proactive check gets `synthesis`, `people`, the whole `PROACTIVE_PREFERENCES.md` (up to 8 KiB) and memory. A member's check gets none of these, as with #743.
+- An owner proactive check (`check.person === OWNER`) gets `synthesis`, `people`, the whole `PROACTIVE_PREFERENCES.md` (up to 8 KiB; or `config.instructions` fallback when the file is missing or `continuityParts` is `off`) and memory. A member's check gets none of these (as with #743), and Continuity 1 gates `proactive.mjs:493` (`config.instructions`) on `check.person === OWNER` (matching `bot.instructions` on `:492`) so owner proactive rules never leak into member checks.
 
 ## 6. Privacy
 
 ### 6.1 Chats with other people
 
-An **owner-only chat** is a chat with these properties: the owner created it (`createdBy` is the owner), `chatPeople(chat).invited` is empty, and it is not a channel chat, a temporary chat, a helper, a panel's chat or a subagent. A group chat with several bots counts when the owner is the only person in it. This matches the filter that `personalEvidence()` already uses.
+A shared helper **`isOwnerOnlyChat(ws, chat)`** (in `desktop/desktop/continuity-guard.mjs`, called by `sessionPrompt()`, `instructionParts()`, `sessionTools()`, `proactive.mjs` and upkeep passes) defines an **owner-only chat**: `(chat.createdBy ?? "owner") === "owner"`, `ws.chatPeople(chat.id).invited.length === 0`, and `!chat.channel && !chat.temporary && !chat.helper && !chat.panelId && !chat.hostDispatch && !chat.subagent`.
 
-- **Learning:** the only sources are messages for which `botWritten()` returns `null` (the owner's own words), in owner-only chats. Nothing is learned from a chat that has a member in it: not about the owner, not about the member, and not about anyone they mention. Channel chats are excluded, and the owner cannot override this.
+- Multi-bot group chats (`chat.botIds`) with no invited people satisfy `isOwnerOnlyChat(ws, chat)`. (`personalEvidence()` in `proactive-context.mjs:40-49` keeps its own extra exclusions for `chat.botIds`, `chat.forkedFrom` and routine chats for its narrower evidence slice, layered on top of `isOwnerOnlyChat()`.)
+- **Bot attribution in multi-bot group chats:** a multi-bot group chat lists bots in `chat.botIds` rather than `chat.botId`. For `consolidate` and `dream`, a bot reads chats where `chat.botId === botId || chat.botIds?.includes(botId)`, taking owner messages (`botWritten(m) === null`) plus replies with `m.botId === botId`, and attributing `source.botId` and `bots` to `botId`. When two bots in the same group chat consolidate the same fact into S3, deduplication adds the second bot's id to the existing entry's `bots` instead of creating a duplicate entry.
+- **Learning:** the only sources are messages for which `botWritten()` returns `null` (the owner's own words), in chats where `isOwnerOnlyChat(ws, chat)` is true. Nothing is learned from a chat that has a member in it: not about the owner, not about the member, and not about anyone they mention. Channel chats are excluded, and the owner cannot override this.
   Why: a member has not agreed to a profile, and an owner cannot give that consent for them. What the owner says in front of others is not a private note. Botkins cannot prove who wrote a channel message.
-- **Showing:** a session for a chat that is not owner-only gets none of the owner's personal parts (`memory`, `USER.md` and the five new parts). It also gets none of the continuity or memory tools (`memory_read`, `memory_save`, `memory_forget`, `memory_search`, `memory_explain`, `people_*`, `goal_*` reads of owner goals). The session prompt is built per chat, so this rule applies per chat.
-- **Inviting someone into an owner chat** marks that chat's session record stale, so the next turn starts without the personal parts.
+- **Showing:** a session for a chat where `isOwnerOnlyChat(ws, chat)` is false gets none of the owner's personal parts (`memory`, `USER.md` and the five new parts). It also gets none of the continuity, memory or profile tools (`memory_read`, `memory_save`, `memory_forget`, `memory_search`, `memory_explain`, `profile_read`, `profile_write`, `people_*`, `goal_*` reads of owner goals; gating `memory` and `profile` in `workspace.mjs:2876` and `tool-policy.mjs:327-328`). The session prompt is built per chat, so this rule applies per chat.
+- **Inviting someone into an owner chat:** `isOwnerOnlyChat(ws, chat)` is part of `sessionPrompt()`'s `basis` (`workspace.mjs:3973-3987`), and `link/server.mjs` `inviteToChat()` both marks the chat's session record stale (`staleWhere`) and sets `chat.restartSession = true` (plus `member.restartSession = true` on group chats).
+  Why: `basis` guarantees no `contextNote` can emit `-` lines of removed owner facts into a member turn, and `restartSession = true` starts a fresh provider session so a resumed session (such as Claude Code `resume: record.ref`, `providers/claude/index.mjs:266-268`) cannot retain prior owner turns or earlier `contextNote`s.
 - A member's own Goals space, Feed and Ideas belong to that member (S11). Nothing from the owner's stores appears in them.
-- A voice call that a member starts gets only the bot's identity (as now, `live-context.mjs`).
+- A voice call that a member starts gets only the bot's identity (as now, `live-context.mjs:29`).
 
 ### 6.2 Sensitive kinds
 
@@ -380,7 +408,7 @@ Why it is opt-in: a work bot and a family bot should not trade facts unless the 
 
 ### 6.5 What never leaves the host
 
-Stores S2 to S18 leave the computer only in these ways:
+Stores S2 to S20 leave the computer only in these ways:
 
 - inside a model request made by the owner's own bot (the prompt parts, an upkeep pass, a search result the bot reads),
 - through the sealed Link to the owner's own devices (the relay sees only ciphertext),
@@ -395,25 +423,25 @@ They are never in telemetry, feedback diagnostics, GitHub issues, bot export fil
 - One runner per Botkins host, in the host process, for the bots whose memory lives on that host. It does not run on the phone or a gadget, and it does not run on a node host for bots that were moved away.
   Why: the files are on that host, and nothing personal has to travel for the runner to work.
 - It stays idle while the host is on battery. The desktop app uses Electron's `powerMonitor.onBatteryPower`. A headless host reads `/sys/class/power_supply/*/online` on Linux and `pmset -g batt` on macOS. If the power source cannot be detected, the runner runs.
-- It waits while the same bot has a turn, a Proactive check or a Hill Climber retro running. Only one pass runs per bot at a time, and passes in the owner scope hold an owner lock.
-  Why: two writers to one file is exactly what staging prevents. This is a file lock, not a throttle.
+- It waits while the same bot has a turn, a Proactive check or a Hill Climber retro running. Each pass declares `scopes: ("bot" | "owner")[]`. Only one pass runs per bot at a time, and any pass whose `scopes` includes `"owner"` holds the owner lock. Multi-scope passes (`["bot", "owner"]`, such as `consolidate` and `bank-curate`) always acquire locks in fixed order: bot lock first (sorted by `botId`), then owner lock.
+  Why: two writers to `@owner/bank/*.jsonl` or a bot store would race, and fixed lock order makes deadlocks impossible. This is a file lock, not a throttle.
 
 ### 7.2 Passes
 
-A pass is `{ id, scope: "bot" | "owner", cadence, due(ctx), model, tools: "none" | "read", run(ctx) → ChangeSet }`. `due()` makes no model call, so a pass with no new input does not run and costs nothing.
+A pass is `{ id, scopes: ("bot" | "owner")[], cadence, due(ctx), model, tools: "none" | "read", run(ctx) → ChangeSet }`. `due()` makes no model call, so a pass with no new input does not run and costs nothing.
 
-| Pass | Cadence | Inputs | Writes | Task |
-| --- | --- | --- | --- | --- |
-| `consolidate` | quiet moment (7.3) | The chat's owner messages since the last consolidated index, the bot's replies cut to 220 chars, Hill Climber signals | S2, S3 (entries that do not reach the prompt) | 4, 5 |
-| `people` | hourly, when a daily entry since its last run names a person or group | S2, S4, S5 | S4, S5 pages (the INDEX is re-rendered nightly) | 6 |
-| `bank-curate` | nightly | S2, S3 | S3 compaction; promoting to and demoting from `MEMORY.md` | 5 |
-| `domains` | nightly | S3 | S6 views | 6 |
-| `dream` | nightly | The day's S2, signals, open repairs | S7, S8, closing S9 threads | 7 |
-| `voice-digest` | 5 min after a source hash changes | The sources of S10 | S10 | 2 |
-| `ideas-retire` | daily | Open ideas, task and event status | Board items | 9 |
-| `feed-taste` | daily | Reactions and Feed discussion (no transcript text is kept) | `memory/<botId>/derived/feed-taste.md`, 1 KiB | 9 |
-| `goal-study` | nightly, read-only tools | Goals, S11 | S11 study state, letters, progress, leads | 10 |
-| `skills-review` | daily | `bot.learnedSkills`, the Hill Climber ledger | Learned-skill metadata; retire proposals | 12 |
+| Pass | Scopes | Cadence | Inputs | Writes | Task |
+| --- | --- | --- | --- | --- | --- |
+| `consolidate` | `bot, owner` | quiet moment (7.3) | The chat's owner messages since the last consolidated index, the bot's replies cut to 220 chars, Hill Climber signals | S2, S3 (entries that do not reach the prompt) | 4, 5 |
+| `people` | `owner` | hourly, when a daily entry since its last run names a person or group | S2, S4, S5 | S4, S5 pages (the INDEX is re-rendered nightly) | 6 |
+| `bank-curate` | `bot, owner` | nightly | S2, S3 | S3 compaction; promoting to and demoting from `MEMORY.md` (S1) | 5 |
+| `domains` | `bot` | nightly | S3 | S6 views | 6 |
+| `dream` | `bot` | nightly | The day's S2, signals, open repairs | S7, S8, closing S9 threads | 7 |
+| `voice-digest` | `bot` | 5 min after a source hash changes | The sources of S10 | S10 | 2 |
+| `ideas-retire` | `bot` | daily | Open ideas, task and event status | Board items (`workspaceOps`, section 7.4) | 9 |
+| `feed-taste` | `bot` | daily | Reactions and Feed discussion (no transcript text is kept) | S19 `memory/<botId>/feed-taste.md`, 1 KiB | 9 |
+| `goal-study` | `bot` | nightly, read-only tools | Goals, S11 | S11 study state, letters, progress; S20 `goal-leads.jsonl`; board goal progress (`workspaceOps`) | 10 |
+| `skills-review` | `bot` | daily | `bot.learnedSkills`, the Hill Climber ledger | Learned-skill metadata and retire proposals (`workspaceOps`) | 12 |
 
 - "Nightly" means 03:00 in the host's time zone (the zone Proactive uses). If the host was asleep, a missed night runs at the next wake within 18 hours, or is skipped.
 - `dream` and `goal-study` run only for a bot that had owner-only chat activity that day. A bot used only for tasks and routines never dreams.
@@ -433,31 +461,43 @@ A pass is `{ id, scope: "bot" | "owner", cadence, due(ctx), model, tools: "none"
 
 ### 7.4 Staging and validation
 
-- `runId` is the SHA-256 of `passId + scope + window`. The window is the date for a nightly or daily pass, and `chatId + last message index` for `consolidate`. A run whose id the ledger already shows as promoted is skipped.
+- `runId` is the SHA-256 of `passId + scopes.join(",") + (botId ?? "") + window`. The window is the date for a nightly or daily pass, and `chatId + last message index` for `consolidate`. A run whose id the ledger already shows as promoted is skipped.
   Why: a restart never writes the same change twice.
-- A run writes `upkeep/staging/<passId>/<runId>/changeset.json`, shaped `{ runId, passId, scope, botId?, model, startedAt, cost, targets: [{ path, op: "replace" | "jsonl-append" | "jsonl-patch", baseHash, newHash }] }`. It also writes the full new content of each target under `files/`.
+- A run writes `upkeep/staging/<passId>/<runId>/changeset.json`, shaped `{ runId, passId, scopes, primaryScope, botId?, model, startedAt, cost, targets, workspaceOps? }`, where `primaryScope` is `botId ?? "@owner"`.
+  - **File targets** (`targets[]`): `{ scope: "bot" | "owner" | "goals", path, op: "replace" | "jsonl-append" | "jsonl-patch", created: boolean, baseHash: string | null, newHash: string, ops?: { append?: Entry[], patch?: { id: string, set: Record<string, unknown> }[] } }`. Every `path` is `<data>`-relative and restricted to `memory/<botId>/`, `memory/@owner/`, `files/<botId>/`, or `goals/<goalId>/` (path traversal is refused). For a brand-new file (`daily/YYYY-MM-DD.jsonl`, `dreams/YYYY-MM-DD.md`, a new `people/<slug>.jsonl`), `created` is `true` and `baseHash` is `null`. Under `files/`, the run writes the full staged content for each target computed against `baseHash`; for `jsonl-append` and `jsonl-patch`, `ops` also carries the structured delta so rebase can replay it cleanly.
+  - **Workspace-state targets** (`workspaceOps[]`, used by `ideas-retire`, `skills-review`, and board progress updates in `goal-study`): `{ kind: "board-retire" | "board-goal-progress" | "skill-measure" | "skill-retire-propose", id, expectedUpdatedAt, patch, inverse }`. These mutate `ws.state.board` or `bot.learnedSkills` in `workspace.db` rather than flat files, and carry `inverse` so Undo can reverse them.
 - Validation uses no model. It checks these, in order:
-  1. Every JSONL line parses to the section 4 schema. Every new entry's source resolves: the chat exists, the index is in range, and the chat is owner-only.
+  1. Every JSONL line parses to the section 4 schema. Every new entry's source resolves: the chat exists, the index is in range, and `isOwnerOnlyChat(ws, chat)` is true.
   2. The size caps in section 3.2.
   3. `continuityGuard()` and the sensitive-kind rules.
-  4. For `MEMORY.md`: it stays under `MEMORY_MAX`, and no line is removed that upkeep did not add (the `unattendedWrite()` rule).
+  4. For `MEMORY.md`: it stays under `MEMORY_MAX`. By default (for example Hill Climber retros), no line is removed that upkeep did not add (the `unattendedWrite()` rule). Exception for `bank-curate`: it may demote (remove) an older line from `MEMORY.md` only when a matching live (non-tombstoned) entry exists in S3 (`memory/@owner/bank/`) and either `MEMORY.md` exceeds 80% of `MEMORY_MAX` (19,200 chars) or the S3 entry was superseded. A line with no live counterpart in S3 is never removed by upkeep.
+     Why: `MEMORY.md` is the hot cache of S3, so requiring a verified live copy in S3 lets `bank-curate` keep `MEMORY.md` under `MEMORY_MAX` over months without ever losing an owner-written or migrated line.
   5. Profile files go through `unattendedWrite()` and `BUDGET`, as they do today.
-  6. Each `baseHash` equals the live file's hash. If one does not, `jsonl-append` and `jsonl-patch` are applied again to the live file, because the result does not depend on their order. A `replace` is dropped, and the ledger records "rebased: skipped".
-- A run that fails validation is deleted from staging, and the live files are not touched. The ledger records `rejected`, with the check that failed and none of the content.
+  6. **Freshness and rebase (checked while holding the pass's locks):**
+     - For a file target with `op === "replace"` (or `created === true` when the live file already exists): if the live file's state differs from `baseHash` (or exists when `baseHash === null`), drop the target and record `rebased: skipped`.
+     - For `jsonl-append` and `jsonl-patch`: if the live file's hash differs from `baseHash`, replay the target's structured `ops` onto the current live file, dropping any `patch` whose target entry now has `tombstone` or `supersededBy` and dropping any `append` whose normalized text matches an erased `textHash` or duplicates an existing live entry's `id` or `legacyKey`. Then re-run checks 1 through 4 (schema, section 3.2 caps, `continuityGuard()`, sensitive/tombstone and `MEMORY.md` rules) on the rebased file, rewrite the staged copy under `files/`, and update `baseHash` and `newHash`. If re-validation fails, reject the run.
+     - For each item in `workspaceOps`: verify the target record still exists in `ws.state` with `updatedAt === expectedUpdatedAt` and obeys board or learned-skill invariants; drop any stale op as `rebased: skipped`.
+- A run that fails validation is deleted from staging, and the live files and `ws.state` are not touched. The ledger records `rejected`, with the check that failed and none of the content.
 
 ### 7.5 Atomic promote and undo
 
-- Promote takes four steps:
-  1. Write `promote.json` in the run folder: `{ promoteId, targets, state: "promoting" }`.
-  2. Copy each target's current file to `memory/<scope>/.undo/<promoteId>/`.
-  3. Replace each target with `writeAtomic()` (a temp file, then a rename; `atomic-write.mjs`).
-  4. Append the ledger row, set `state: "done"`, and delete the run folder.
-- Crash recovery at start: for each `promote.json` still marked `promoting`, a target whose hash is `newHash` is already done, and a target whose hash is `baseHash` is written from the staged copy. Then the ledger row is written once.
-  Why: the staged files were already validated, so finishing the promote is safe, and rolling back would throw away a valid change.
-- A ledger row is `{ promoteId, runId, passId, scope, botId?, at, model, cost, status: "promoted" | "rejected" | "skipped" | "undone", reason?, changes: [{ path, op, added, removed, entryIds, summary }] }`. `summary` is at most 140 characters, for the owner's eyes only.
+- Promote runs under the pass's locks (bot lock first, then owner lock) and takes four steps:
+  1. **Prepare undo copies first:** for every file target with `created === false` (`baseHash !== null`), copy the live file to `memory/<primaryScope>/.undo/<promoteId>/<relPath>`. Targets with `created === true` (`baseHash === null`) have no live file to copy.
+  2. **Commit intent:** write `promote.json` with `writeAtomic()` in the run folder: `{ promoteId, runId, primaryScope, scopes, botId?, targets, workspaceOps, state: "promoting" }`.
+  3. **Apply changes:** write each file target with `writeAtomic()` (`atomic-write.mjs`) from its staged copy under `files/`. Then apply any `workspaceOps` in memory and persist once via `ws.save()` (inside `workspace.db`'s transaction).
+  4. **Record and clean up:** append the ledger row to `memory/<primaryScope>/upkeep.jsonl` (and also to `memory/@owner/upkeep.jsonl` when `scopes` includes `"owner"` and `primaryScope !== "@owner"`), skipping any ledger file that already contains `promoteId`. Update `promote.json` to `state: "done"`, then delete the run folder.
+- **Crash recovery at start:** for each `promote.json` still marked `promoting`:
+  - First inspect every file target against its pre-state and `newHash`:
+    - When `created === true`: the live file must either be absent (pending) or exist with hash `newHash` (already applied).
+    - When `created === false`: the live file must exist with hash `baseHash` (pending; if its `.undo/<promoteId>/` copy is missing, copy it now before writing) or exist with hash `newHash` (already applied).
+    - **Diverged target:** if any target matches neither its pre-state nor `newHash`, abort recovery for this run, move the run folder to `upkeep/staging/quarantine/<promoteId>/`, append a `rejected` row with `reason: "recovery: diverged"` (skipping if `promoteId` is already in the ledger), and leave all live files untouched.
+  - When all targets are clean, write any remaining pending file targets from `files/`, apply any `workspaceOps` whose `expectedUpdatedAt` still matches (skipping any already at the promoted timestamp), append the ledger row only to ledger files that do not yet contain `promoteId`, and delete the run folder.
+  Why: creating `.undo/` copies before writing `promote.json` guarantees recovery never overwrites a file without an undo copy; checking `promoteId` prevents duplicate ledger rows; and quarantining diverged targets stops recovery from clobbering a manual edit made after the crash.
+- A ledger row is `{ promoteId, runId, passId, scopes, primaryScope, botId?, at, model, cost, status: "promoted" | "rejected" | "skipped" | "undone", reason?, changes: [{ path, op, created, added, removed, entryIds, summary }], workspaceOps?: [{ kind, id, promotedUpdatedAt, inverse, summary }] }`. `summary` is at most 140 characters, for the owner's eyes only.
 - **Undo:**
-  - For JSONL changes, the entries the promote added get the tombstone `undone`, and the `supersededBy` links it set are cleared.
-  - For Markdown changes, if the file's hash is still the promote's `newHash`, the undo copy is restored. If not, the person sees "A later change touched this file. Undo that first."
+  - For JSONL file targets, the entries the promote added get `tombstone.reason = "undone"` and the `supersededBy` links it set are cleared. If `created === true` and no other live entries remain in that file, the file is deleted.
+  - For Markdown and JSON file targets: if `created === true`, delete the file when its current hash still equals `newHash`; if `created === false`, restore the copy from `memory/<primaryScope>/.undo/<promoteId>/` when its current hash still equals `newHash`. Otherwise refuse and show "A later change touched this file. Undo that first."
+  - For `workspaceOps`: restore each `inverse` when the record's `updatedAt` still equals `promotedUpdatedAt`; otherwise refuse and show "A later change touched this item. Undo that first."
   - An undo is written to the ledger as its own row. If it removed text that reaches the prompt, it marks the affected sessions stale.
   - Undo lives in the Learning inspector: desktop `BotLearning.tsx` and the phone's `features/bots/BotLearning.tsx`. It asks for confirmation first.
 
@@ -490,39 +530,44 @@ A pass is `{ id, scope: "bot" | "owner", cadence, due(ctx), model, tools: "none"
 | One pass, for one bot | `bot.learning.passes[passId] = false` | `botkins bots learning <bot> --pass <id>=on|off` |
 | Runs and undo | | `botkins bots learning <bot> --runs` and `--undo <promoteId> [--yes]` |
 
-Every new Link call (`upkeepRuns`, `upkeepUndo`, and the new `setBotLearning` fields) is an owner call with a CLI entry in `desktop/terminal/coverage.mjs`. The calls that change something are listed in `CHANGES`.
+Every new Link call (`upkeepRuns`, `upkeepUndo`, and the new `setBotLearning` fields) is an owner call with a CLI entry in `desktop/desktop/terminal/coverage.mjs`. The calls that change something are listed in `CHANGES`.
 
 ## 8. Migration
 
-Migration runs once per bot, at the first start of the version that ships Continuity 5. At every later start it runs again and changes nothing.
+Migration runs in two phases so Continuity 1 and Continuity 5 each upgrade cleanly without depending on the other:
+
+- **Phase 1 (Continuity 1, at first start after Continuity 1 ships):** copies each bot's pre-migration originals into `memory/<botId>/.premigration/v1/` (written once, never overwritten), then copies non-empty `proactive.bots[botId].instructions` into `PROACTIVE_PREFERENCES.md` and saves its SHA-256 hash in `instructionsMigrated`. Because `botProactiveField()` (`desktop/desktop/proactive-settings.mjs:25-95`) rejects keys absent from `defaultBotProactive`, Continuity 1 adds `instructionsMigrated` (optional string hash) to `defaultBotProactive` and `botProactiveField()` as well as `workspace-file.mjs`. Continuity 1 also gates `proactive.mjs:493` (`config.instructions`) on `check.person === OWNER`.
+- **Phase 2 (Continuity 5, at first start after Continuity 5 ships):** ensures `.premigration/v1/` exists (for bots created after Continuity 1 or upgraded directly to Continuity 5), runs a **one-time** legacy import of `MEMORY.md` and `USER.md` into `memory/@owner/bank/`, and writes `memory/<botId>/.migrated.json` (`{ version: 1, at, memoryHash, userHash, counts }`).
 
 | What exists | Its new home | How |
 | --- | --- | --- |
-| `MEMORY.md` | Stays where it is, unchanged, as the hot layer. Each `- ` line is also copied into the bank. | `kind: "rule"` when Hill Climber's `RULE` regex matches, else `"world"`. Confidence 0.8. `source: { type: "legacy", file: "MEMORY.md", line, botId }`. `by: "migration"`. `bots: [botId]`. `legacyKey` is the SHA-256 of the bot id plus the normalized line. |
-| `USER.md` | Stays a profile file, unchanged. Its lines are also copied into the owner bank, for search and explain. | `kind: "world"`, `source.file: "USER.md"`, sensitivity classified. They are not put in a prompt part, because `USER.md` is already in the prompt. |
+| `MEMORY.md` | Stays where it is, unchanged, as the hot layer. Each `- ` line is also copied into the bank once in Phase 2. | `kind: "rule"` when Hill Climber's `RULE` regex matches, else `"world"`. Confidence 0.8. `source: { type: "legacy", file: "MEMORY.md", line, botId }`. `by: "migration"`. `bots: [botId]`. `legacyKey` is the SHA-256 of the bot id plus the normalized line. |
+| `USER.md` | Stays a profile file, unchanged. Its lines are also copied into the owner bank once in Phase 2, for search and explain. | `kind: "world"`, `source.file: "USER.md"`, sensitivity classified. They are not put in a prompt part, because `USER.md` is already in the prompt. |
 | `AGENTS.md`, `IDENTITY.md` | Stay as they are. Not copied, because they describe the bot, not the person. | none |
 | Lines in `AGENTS.md` about this computer's tools | Stay in `AGENTS.md`. Hill Climber may propose moving them to `TOOLS.md` with `hill_propose`. | Nothing moves without the owner. |
-| The proactive `instructions` string | `PROACTIVE_PREFERENCES.md`, copied once, word for word, under "Tell me about", with a comment that says where it came from (Continuity 1). | The string stays in settings as a backup, and `instructionsMigrated` holds its hash. An older phone that sends `instructions` still works: a changed string is added to the file under the same section. |
+| The proactive `instructions` string | `PROACTIVE_PREFERENCES.md`, copied once in Phase 1, word for word, under "Tell me about", with a comment that says where it came from (Continuity 1). | The string stays in settings as a backup, and `instructionsMigrated` (in `defaultBotProactive` and `botProactiveField()`) holds its hash. An older phone that sends `instructions` still works: a changed string is added to the file under the same section. |
 
 Rules:
 
-- **Originals first.** Before anything else, `MEMORY.md`, the 3 profile files and the bot's proactive settings JSON are copied to `memory/<botId>/.premigration/v1/`. These copies are written once and never overwritten.
-- **Idempotent.** A line whose `legacyKey` is already in the bank is skipped. A marker file, `memory/<botId>/.migrated.json`, holds `{ version: 1, at, memoryHash, counts }`. If the person has edited `MEMORY.md` since, only its new lines are migrated.
+- **Originals first.** Before either phase writes anything, `MEMORY.md`, the 3 profile files and the bot's proactive settings JSON are copied to `memory/<botId>/.premigration/v1/`. These copies are written once and never overwritten.
+- **Idempotent without post-migration duplicates.** Once `memory/<botId>/.migrated.json` records `version >= 1`, Phase 2 never re-scans `MEMORY.md` or `USER.md` on later restarts; post-migration edits (`memory_save`, `bank-curate`, Hill Climber, manual edits) flow through normal continuity writes and `consolidate`, never re-imported as `by: "migration"`. If Phase 2 crashes midway before writing `.migrated.json`, re-running skips any line whose `legacyKey` or normalized text already matches a live or erased bank entry for that bot.
+  Why: live writes after migration do not carry `legacyKey`, so re-scanning `MEMORY.md` on every restart would insert duplicate `by: "migration"` entries for every post-migration line.
 - **Nothing is lost.** Migration only adds files. It never edits or deletes `MEMORY.md`, a profile file or the proactive string. Every line that existed before is still in its original file and in `.premigration/v1/`.
 - **Rollback.**
-  - Soft: turn off `settings.upkeep` and set `continuityParts` to off (`botkins preferences set continuityParts off`). The five new parts become empty, upkeep stops, and the prompt is what it was before the upgrade. When `PROACTIVE_PREFERENCES.md` is missing, Proactive falls back to the `instructions` string.
-  - Hard: delete everything in `memory/<botId>/` except `MEMORY.md`, and delete `memory/@owner/`. Then, if an original file was edited since migration, restore it from `.premigration/v1/`.
+  - Soft: turn off `settings.upkeep` and set `continuityParts` to off (`botkins preferences set continuityParts off`). The five new parts become empty, upkeep stops, Proactive ignores `PROACTIVE_PREFERENCES.md` and falls back to the preserved `instructions` string (for owner checks only), and the prompt matches what it was before the upgrade without deleting any files.
+  - Hard: first, if an original file (`MEMORY.md`, `AGENTS.md`, `USER.md`, `IDENTITY.md`, or the bot's proactive settings) was edited since migration and the owner wants the pre-migration version back, restore it from `memory/<botId>/.premigration/v1/`. Second, delete everything in `memory/<botId>/` except `MEMORY.md` and `.premigration/`, and delete `memory/@owner/`. (`.premigration/v1/` stays intact unless explicitly removed.)
+  Why: restoring before deleting and keeping `.premigration/` ensures hard rollback never deletes its own backup.
 - **Downgrade.** An older Botkins ignores the new files and reads `MEMORY.md` as before. Facts learned after the upgrade that reached only the bank are not visible to the older version, but they are still on disk when the newer version comes back.
 
 ## 9. What this spec changes in each task's brief
 
-Each task's board brief stands, except where this list changes it. Each task also has a working note that points here.
+Each task's board brief stands, except where this list changes it. Each task also has a working note or spec-delta block that points here.
 
 - **Continuity 1:**
-  - `TOOLS.md` and `PROACTIVE_PREFERENCES.md` join `profileFiles` for reading, writing, safety checks and export, but `profileContext()` does not render them. They reach chat turns only as the live parts `tools` (2,048 B) and `preferences` (1,536 B, "Never tell me about" first), and `writeProfile()` does not release sessions for them (5.1).
-  - A proactive check gets the whole `PROACTIVE_PREFERENCES.md`, up to 8 KiB.
+  - `TOOLS.md` and `PROACTIVE_PREFERENCES.md` join `profileFiles` for reading, writing, safety checks and export, but `profileContext()` does not render them. They reach chat turns only as the live parts `tools` (2,048 B body) and `preferences` (1,536 B body, "Never tell me about" first), and `writeProfile()` does not release sessions for them (5.1).
+  - A proactive check gets the whole `PROACTIVE_PREFERENCES.md`, up to 8 KiB, only when `check.person === OWNER`. Gate `proactive.mjs:493` (`config.instructions`) on `check.person === OWNER` as well, and honor `continuityParts: off` by ignoring `PROACTIVE_PREFERENCES.md` and falling back to `config.instructions`.
   - `BUDGET`: 40 and 60 lines.
-  - Migration as in section 8: the originals go to `.premigration/v1/`, the string stays as a backup, and `instructionsMigrated` holds its hash.
+  - Phase 1 migration as in section 8: the originals go to `.premigration/v1/`, the string stays as a backup, and `instructionsMigrated` is added to `defaultBotProactive` and `botProactiveField()` in `proactive-settings.mjs` as well as `workspace-file.mjs`.
   - `TOOLS.md` never goes into a bot export file.
   - If Continuity 1 merges with the files in `profileContext()`, Continuity 5 moves them into live parts.
 - **Continuity 2:**
@@ -535,23 +580,28 @@ Each task's board brief stands, except where this list changes it. Each task als
 - **Continuity 4:** section 7 is the contract.
   - Default cost cap $0.25 per bot per day, priced with `runApiCost`.
   - A chat is substantial at 6 owner messages, 2,000 characters of owner text, or one friction signal. At most 6 quiet-moment runs per bot per day, at least 20 minutes apart.
-  - `runId` is a SHA-256 of the pass, scope and window. Promote rolls forward after a crash.
-  - It builds `continuityGuard()` and adds the `upkeep` source to Usage.
+  - Multi-scope passes declare `scopes: ("bot" | "owner")[]` and acquire locks in fixed order (bot lock, then owner lock). `runId` is SHA-256 of `passId + scopes + botId + window`.
+  - Staging stores structured `ops` for `jsonl-append`/`jsonl-patch` (replayed and re-validated on `baseHash` mismatch) plus `workspaceOps` (with `expectedUpdatedAt` and `inverse`) for board and learned-skill mutations.
+  - Promote copies existing live files to `.undo/` before writing `promote.json` (`state: "promoting"`), represents new files with `created: true, baseHash: null`, deduplicates ledger rows by `promoteId`, and quarantines diverged targets during crash recovery.
+  - `bank-curate` may demote a `MEMORY.md` line only when a matching live S3 entry exists and `MEMORY.md` exceeds 80% of `MEMORY_MAX` or the S3 entry was superseded (7.4).
+  - It builds `continuity-guard.mjs` (`continuityGuard()` and `isOwnerOnlyChat()`) and adds the `upkeep` source to Usage.
 - **Continuity 5:**
   - Daily logs are `daily/YYYY-MM-DD.jsonl`, not `.md`.
   - The bank has five kinds, including `rule`, under `memory/@owner/bank/`, with `bots` for visibility.
-  - Forget and erase follow 4.5.
+  - Forget and erase follow 4.5 (erase also sets `chat.restartSession = true`).
   - The search index is the `memory_fts` table.
-  - It ships the member fix from gap 1 (6.1): no personal parts and no memory tools in chats that are not owner-only.
+  - Phase 2 migration creates `.premigration/v1/` (backing up `MEMORY.md`, all profile files including `TOOLS.md` and `PROACTIVE_PREFERENCES.md`, and proactive settings) if not already present, then runs once per bot (guarded by `.migrated.json` with `memoryHash` and `userHash`, never re-importing post-migration `MEMORY.md` edits).
+  - Cache-warm `context` order is `tools, preferences, people, domains, synthesis, memory` (5.3), with UTF-8 48 KiB enforcement and the `<16k` 512 B safety floor (5.4). Moves `TOOLS.md` and `PROACTIVE_PREFERENCES.md` out of `profileContext()` into the `tools` and `preferences` live parts (and drops `releaseBotSessions` on `writeProfile()` for those two files) if Continuity 1 merged them in `profileContext()`.
+  - It ships the member fix from gap 1 (5.5, 6.1): `isOwnerOnlyChat(ws, chat)` in `sessionPrompt()` `basis`, no personal parts and no `memory_*` or `profile_*` tools in non-owner-only chats, `chat.restartSession = true` on `inviteToChat()`, and gating `PROACTIVE_PREFERENCES.md` (and `config.instructions` fallback) in `proactive.mjs` on `check.person === OWNER` (plus honoring `continuityParts: off`) if not already gated in Continuity 1.
   - It adds bundle v2 (3.4) for the continuity files.
 - **Continuity 6:**
   - Pages are JSONL with an `index.json`. The INDEX and full pages are rendered when asked for.
-  - The `people` part is 2,048 B, with lines of at most 80 characters.
+  - The `people` part is 2,048 B body, with lines of at most 80 characters.
   - The tools are `people_read`, `people_search` and `people_update`.
   - Members are never learned about, and the owner cannot override that (6.1).
   - Sharing uses the one host setting `continuityShare` (6.3).
 - **Continuity 7:**
-  - Files are `alignment/SYNTHESIS.md` (2,048 B, the headings in 5.2) and `alignment/state.json`.
+  - Files are `alignment/SYNTHESIS.md` (2,048 B body, the headings in 5.2) and `alignment/state.json`.
   - Repair records have fixed labels and no chat text (7.6).
   - `dream` runs only on days with owner-only activity.
   - The synthesis is a source of the voice digest.
@@ -563,17 +613,17 @@ Each task's board brief stands, except where this list changes it. Each task als
 - **Continuity 9:**
   - Cards store `provenance: { rationale: string, evidence: Source[] }`, using the `tool` source with fetched URLs only.
   - `expiresAt` defaults to 14 days.
-  - Taste is written to `derived/feed-taste.md` (1 KiB). It goes into the Feed and Proactive prompts, not chat parts.
-  - Retiring an idea is a ledger row, so it can be undone.
+  - Taste is written to `memory/<botId>/feed-taste.md` (S19, 1 KiB, carried in bundles). It goes into the Feed and Proactive prompts, not chat parts.
+  - `ideas-retire` mutates board items via `workspaceOps` (7.4), recording an inverse in the ledger row so retiring an idea can be undone.
 - **Continuity 10:**
-  - Progress is stored in `goals/<id>/progress.jsonl`. The board item keeps only `progressCount` and `lastProgressAt`.
-  - Study state is `goals/<id>/study.json`. Leads are stored in `memory/<botId>/goal-leads.jsonl` and are owner-only.
-  - It ships bundle v2 `goals`, and adds `goals` to the conversion snapshot (gap 2).
+  - Progress is stored in `goals/<id>/progress.jsonl`. The board item keeps only `progressCount` and `lastProgressAt` (updated by `goal-study` via `workspaceOps`).
+  - Study state is `goals/<id>/study.json`. Leads are stored in `memory/<botId>/goal-leads.jsonl` (S20: 200 live entries, 128 KiB, owner-only, carried in bundles).
+  - It ships bundle v2 `goals` (small `textFiles` inside the JSON bundle, `goals/<goalId>/files/` streamed outside the 24 MiB JSON bundle via `migrate.blob.*` RPCs with SHA-256 manifest checks, section 3.4), and adds `goals` to the conversion snapshot (gap 2).
 - **Continuity 11:**
   - Traces go in `memory/<botId>/traces.jsonl` (S18): 1 MiB, 30 days, no evidence text.
   - Background Sync is enforced in `sourceTools()` and in the runner's tool list.
 - **Continuity 12:**
-  - Metadata lives on the bot record as `bot.learnedSkills[i].measure = { evidence: Source[], proxy, successCriterion, windowDays: 21, reviewAfter, status: "trial" | "kept" | "retired", rationale }`. It does not go in SKILL.md front matter.
+  - Metadata lives on the bot record as `bot.learnedSkills[i].measure = { evidence: Source[], proxy, successCriterion, windowDays: 21, reviewAfter, status: "trial" | "kept" | "retired", rationale }`. It does not go in SKILL.md front matter. `skills-review` updates it via `workspaceOps` (7.4).
     Why: learned skills already live on the bot record and are projected to `.agent-learned-skills/`. Front matter would reach every harness, and the record already travels in bundles.
 - **Continuity 13:**
   - The database is `frames/<frameId>.db` (16 MiB), with versions in `frames/<frameId>.versions/v<n>/` and a `live` pointer.
