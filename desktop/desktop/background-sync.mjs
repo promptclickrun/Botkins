@@ -2,6 +2,8 @@
 // Denied connectors stay usable in interactive chats, while proactive sweeps, unattended routines,
 // panel refreshes, and upkeep passes never read them (enforced in code, never prompt-only).
 
+import { MCP_URL as COMPOSIO_MCP_URL, composioServer } from "./composio.mjs";
+
 export const BACKGROUND_SYNC_CAPABILITY = "background-sync-v1";
 export const BACKGROUND_SYNC_VALUES = ["allow", "deny"];
 export const BACKGROUND_SYNC_MAC_SOURCES = ["imessage", "mail"];
@@ -102,10 +104,43 @@ export function macSourceBackgroundSync(settings, source) {
   return settings?.backgroundSync?.mac?.[source] === "deny" ? "deny" : "allow";
 }
 
-/** Whether an MCP server object represents the Composio server. */
-export function isComposioServer(server) {
-  if (!server) return false;
-  return server.id === "composio" || String(server.name || "").toLowerCase() === "composio";
+/** True when a remote MCP server config points to Composio's MCP endpoint, regardless of display name or ID. */
+export function isComposioEndpoint(config) {
+  if (!config || typeof config !== "object") return false;
+  if (config.type === "stdio") return false;
+  if (typeof config.url !== "string") return false;
+  const trimmed = config.url.trim();
+  if (!trimmed) return false;
+  if (trimmed.replace(/\/+$/, "").toLowerCase() === COMPOSIO_MCP_URL) return true;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    const path = parsed.pathname.replace(/\/+$/, "").toLowerCase();
+    if (host === "connect.composio.dev" && (path === "/mcp" || path.startsWith("/mcp/"))) return true;
+    if (host === "backend.composio.dev" && (path === "/mcp" || path.endsWith("/mcp") || path.includes("/mcp/"))) return true;
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+/**
+ * Whether an MCP server object represents a Composio server.
+ * Identifies Composio canonically by endpoint URL or workspace `composioServer()` identity
+ * across renamed UUID-backed connections and direct/plugin configs, with name/id fallback for unit fixtures.
+ */
+export function isComposioServer(server, servers) {
+  if (!server || typeof server !== "object") return false;
+  if (isComposioEndpoint(server) || isComposioEndpoint(server._directConfig)) return true;
+  if (Array.isArray(servers) && !server._directConfig && server === composioServer(servers)) return true;
+  return server.id === "composio" || String(server.name || "").trim().toLowerCase() === "composio";
+}
+
+/** Finds the canonical Composio server record in a workspace server list. */
+export function findComposioServer(servers) {
+  if (!Array.isArray(servers)) return undefined;
+  return composioServer(servers) ?? servers.find((server) => isComposioServer(server, servers));
 }
 
 /** Set of normalized Composio toolkit slugs set to "deny" in workspace settings. */
@@ -131,7 +166,7 @@ export function composioToolkitBackgroundSync(settings, slug) {
 /** Whether a Composio toolkit may be read in background turns (checks both the Composio server and the toolkit slug). */
 export function isComposioToolkitAllowedInBackground(ws, slug) {
   const servers = ws?.integrations?.servers ?? [];
-  const composio = servers.find((server) => isComposioServer(server));
+  const composio = findComposioServer(servers);
   if (composio && !isMcpServerAllowedInBackground(composio)) return false;
   const clean = normalizeToolkitSlug(slug);
   if (!clean) return true;
@@ -263,12 +298,16 @@ export function filterComposioSearchResult(settings, result) {
 /** Shared server predicate for background turns (proactive sweeps, unattended routines, and upkeep passes). */
 export function allowBackgroundServer(ws, bot, server) {
   if (!server) return false;
+  const servers = ws?.integrations?.servers ?? [];
+  const canonicalComposio = findComposioServer(servers);
   if (typeof server === "string") {
-    const found = (ws?.integrations?.servers ?? []).find((item) => item.name === server);
+    const found = servers.find((item) => item.name === server);
     if (found && !isMcpServerAllowedInBackground(found)) return false;
+    if (found && isComposioServer(found, servers) && canonicalComposio && !isMcpServerAllowedInBackground(canonicalComposio)) return false;
     return ws?.mcpServerPolicy?.(bot, server)?.setting !== "off";
   }
   if (!isMcpServerAllowedInBackground(server)) return false;
+  if (isComposioServer(server, servers) && canonicalComposio && !isMcpServerAllowedInBackground(canonicalComposio)) return false;
   return ws?.mcpServerPolicy?.(bot, server.name)?.setting !== "off";
 }
 

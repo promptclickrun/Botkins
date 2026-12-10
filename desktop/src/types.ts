@@ -4117,10 +4117,9 @@ export type ProactiveLog = { at: number; reason: "signals" | "sweep" | "check" |
 export type ProactiveTraceSource = { tool: string; evidenceId: string; url?: string };
 export type ProactiveTraceVerification = {
   status?: string;
-  primarySource?: string;
+  evidenceId?: string;
   pending?: boolean;
   rechecked?: boolean;
-  reason?: string;
 };
 export type ProactiveTraceCandidate = {
   id: string;
@@ -4137,7 +4136,6 @@ export type ProactiveTraceFilter = {
   result: "pass" | "hold" | "drop" | "defer";
   count?: number;
   stage?: string;
-  matched?: string;
   reason?: string;
 };
 export type ProactiveTrace = {
@@ -4155,12 +4153,11 @@ export type ProactiveTrace = {
   updatedAt: string;
   runId: string;
   person: string;
-  wakeReason: "signals" | "sweep" | "check" | "context" | "review";
+  wakeReason: "signal" | "signals" | "sweep" | "check" | "context" | "review" | "scheduled" | "manual" | "retry";
   sources: ProactiveTraceSource[];
   candidates: ProactiveTraceCandidate[];
   filters: ProactiveTraceFilter[];
   outcome: "alerted" | "silent" | "silenced" | "held" | "deferred" | "failed";
-  topic?: string;
   delivery?: { to?: "chat" | "feed"; chatId?: string; itemId?: string };
 };
 export type ProactiveTraceQuery = {

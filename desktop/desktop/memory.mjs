@@ -181,31 +181,40 @@ export class Memory {
             { rule: { type: "string", enum: ["never", "always"] }, topic: { type: "string" } }, ["rule", "topic"],
             limited(({ rule, topic }) => this.ws.proactive.learn(bot.id, rule, topic)),
           )]),
-      ...(!chat.channel &&
-      !(chat.createdBy && chat.createdBy !== "owner") &&
-      !this.ws.accessForTurn?.(chat, task)?.member &&
-      (this.ws.chatPeople?.(chat.id)?.invited?.length ?? 0) === 0
-        ? [tool(
-            "proactive_trace",
-            "Look up your recent proactive run traces to answer questions like \"why did you ping me about X?\" or \"did my 7am check run?\". Returns wake reason, sources checked (tool and evidence ID), candidate outcomes, filters applied (hard silence, dedupe, verification), and final result.",
-            {
-              runId: { type: "string", description: "Optional proactive run ID from an alert card." },
-              itemId: { type: "string", description: "Optional Feed item ID from a delivered proactive card." },
-              chatId: { type: "string", description: "Optional chat ID where an alert was delivered." },
-              query: { type: "string", description: "Optional topic, wake reason, or source tool keyword." },
-              date: { type: "string", description: "Optional YYYY-MM-DD date filter (UTC)." },
-              since: { type: "string", description: "Optional ISO 8601 start time or epoch milliseconds." },
-              until: { type: "string", description: "Optional ISO 8601 end time or epoch milliseconds." },
-              outcome: { type: "string", enum: ["alerted", "held", "silenced", "silent", "deferred", "failed"], description: "Optional outcome filter." },
-              limit: { type: "integer", description: "Max traces to return (1 to 50, default 10)." },
-            },
-            [],
-            (args) => {
-              const traces = this.ws.proactiveTraces(bot.id, args);
-              return { count: traces.length, traces };
-            },
-          )]
-        : []),
+      ...(() => {
+        const canReadProactiveTraces = () => {
+          const currentChat = this.ws.chat?.(chat.id) ?? chat;
+          if (!currentChat || currentChat.channel) return false;
+          if (currentChat.createdBy && currentChat.createdBy !== "owner") return false;
+          if (this.ws.accessForTurn?.(currentChat, task)?.member) return false;
+          if ((this.ws.chatPeople?.(currentChat.id)?.invited?.length ?? 0) > 0) return false;
+          return true;
+        };
+        if (!canReadProactiveTraces()) return [];
+        return [tool(
+          "proactive_trace",
+          "Look up your recent proactive run traces to answer questions like \"why did you ping me about X?\" or \"did my 7am check run?\". Returns wake reason, sources checked (tool and evidence ID), candidate outcomes, filters applied (hard silence, dedupe, verification), and final result.",
+          {
+            runId: { type: "string", description: "Optional proactive run ID from an alert card." },
+            itemId: { type: "string", description: "Optional Feed item ID from a delivered proactive card." },
+            chatId: { type: "string", description: "Optional chat ID where an alert was delivered." },
+            query: { type: "string", description: "Optional topic, wake reason, or source tool keyword." },
+            date: { type: "string", description: "Optional YYYY-MM-DD date filter (UTC)." },
+            since: { type: "string", description: "Optional ISO 8601 start time or epoch milliseconds." },
+            until: { type: "string", description: "Optional ISO 8601 end time or epoch milliseconds." },
+            outcome: { type: "string", enum: ["alerted", "held", "silenced", "silent", "deferred", "failed"], description: "Optional outcome filter." },
+            limit: { type: "integer", description: "Max traces to return (1 to 50, default 10)." },
+          },
+          [],
+          (args) => {
+            if (!canReadProactiveTraces()) {
+              return { count: 0, traces: [], error: "Proactive traces are only available in private owner chats." };
+            }
+            const traces = this.ws.proactiveTraces(bot.id, args);
+            return { count: traces.length, traces };
+          },
+        )];
+      })(),
     ];
   }
 }

@@ -1,7 +1,7 @@
 // Proactive run traces (Spec S18, §3.3, §4, §9): append-only JSONL in memory/<botId>/traces.jsonl,
 // capped at 1 MiB and retained for 30 days. Stores wake reason, sources (tool + evidenceId, url only
-// when fetched in that run), candidates by opaque id, filters and results, and outcome.
-// Never stores evidence text, raw tool output, email/message bodies, or prompt text.
+// when fetched in that run), candidates by validated opaque id, filters and controlled reason codes,
+// and outcome. Never stores evidence text, alert headlines, rule text, tool output, or prompt text.
 import {
   closeSync,
   constants,
@@ -9,6 +9,7 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readSync,
   realpathSync,
   renameSync,
@@ -25,6 +26,40 @@ export const TRACE_RETENTION_DAYS = 30;
 const TRACE_RETENTION_MS = TRACE_RETENTION_DAYS * 86_400_000;
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const BOT_ID_RE = /^[\w-]{1,80}$/;
+const OPAQUE_ID_RE = /^[a-zA-Z0-9:._-]{1,120}$/;
+const TOOL_NAME_RE = /^[a-zA-Z0-9:._/-]{1,120}$/;
+
+const TRACE_WAKE_REASONS = new Set(["signal", "signals", "context", "review", "sweep", "check", "scheduled", "manual", "retry"]);
+const TRACE_OUTCOMES = new Set(["alerted", "held", "silenced", "silent", "deferred", "failed"]);
+const TRACE_CANDIDATE_STATUSES = new Set(["selected", "held", "silenced", "deduped", "outranked", "rejected"]);
+const TRACE_CANDIDATE_METHODS = new Set(["prepare", "connect", "discover", "unblock", "alert"]);
+const TRACE_VERIFICATION_STATUSES = new Set(["verified", "gentle_check", "secondary_only", "unverified", "failed"]);
+const TRACE_FILTER_NAMES = new Set([
+  "verification",
+  "dedupe",
+  "hard_silence",
+  "rate_limit",
+  "freshness",
+  "retired_recipe",
+  "weak_priority",
+  "invalid",
+  "ranking",
+  "run",
+]);
+const TRACE_FILTER_STAGES = new Set(["term", "model", "error"]);
+export const TRACE_REASON_CODES = new Set([
+  "secondary_only",
+  "unverified",
+  "failed",
+  "pending_unrechecked",
+  "missing_primary_evidence",
+  "mismatched_primary_evidence",
+  "not_gentle_question",
+  "rule_match",
+  "model_match",
+  "silence_check_failed",
+  "run_failed",
+]);
 
 /** Generates a 26-char Crockford base32 ULID for `trc_<ULID>` (Spec §4). */
 export function makeUlid(now = Date.now()) {
@@ -53,6 +88,24 @@ export function makeUlid(now = Date.now()) {
 const cleanStr = (value, max) => {
   if (typeof value !== "string") return "";
   return value.replace(/\s+/g, " ").trim().slice(0, max);
+};
+
+const cleanOpaqueId = (value) => {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  return OPAQUE_ID_RE.test(trimmed) ? trimmed : "";
+};
+
+const cleanToolName = (value) => {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  return TOOL_NAME_RE.test(trimmed) ? trimmed : "";
+};
+
+const cleanReasonCode = (value) => {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim().toLowerCase();
+  return TRACE_REASON_CODES.has(trimmed) ? trimmed : "";
 };
 
 /** Validates a fetched URL (http/https only, stripped of credentials, query string, and hash, capped at 500 chars). */
@@ -94,6 +147,18 @@ function tracesPath(ws, botId, create = false) {
   return join(folder, TRACES_FILE);
 }
 
+function clearTracesFile(ws, botId) {
+  let path;
+  try {
+    path = tracesPath(ws, botId, false);
+    const st = lstatSync(path);
+    if (!st.isFile() || st.nlink !== 1) return;
+    rmSync(path, { force: true });
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+}
+
 /** Reads the raw JSONL text safely (regular file, nlink === 1, O_NOFOLLOW, up to TRACE_MAX_BYTES). */
 export function readTracesRaw(ws, botId) {
   let fd;
@@ -121,10 +186,14 @@ export function readTracesRaw(ws, botId) {
   }
 }
 
-/** Writes the raw JSONL text safely and atomically (`wx`, `0o600`, rename). Used by append and node-convert. */
+/** Writes the raw JSONL text safely and atomically (`wx`, `0o600`, rename). Used by append, prune, and node-convert. */
 export function writeTracesRaw(ws, botId, text) {
   if (typeof text !== "string") throw new Error("Traces must be text.");
   if (Buffer.byteLength(text, "utf8") > TRACE_MAX_BYTES) throw new Error("Trace file exceeds 1 MiB.");
+  if (!text) {
+    clearTracesFile(ws, botId);
+    return;
+  }
   const path = tracesPath(ws, botId, true);
   try {
     const st = lstatSync(path);
@@ -143,35 +212,34 @@ export function writeTracesRaw(ws, botId, text) {
 
 function sanitizeSource(entry) {
   if (!entry || typeof entry !== "object") return null;
-  const tool = cleanStr(entry.tool, 120);
-  const evidenceId = cleanStr(entry.evidenceId, 120);
+  const tool = cleanToolName(entry.tool);
+  const evidenceId = cleanOpaqueId(entry.evidenceId);
   if (!tool || !evidenceId) return null;
   const url = safeFetchedUrl(entry.url);
   return { tool, evidenceId, ...(url && { url }) };
 }
 
-function sanitizeCandidate(entry) {
+function sanitizeCandidate(entry, validSourceIds) {
   if (!entry || typeof entry !== "object") return null;
-  const id = cleanStr(entry.id, 80);
+  const id = cleanOpaqueId(entry.id);
   if (!id) return null;
-  const status = ["selected", "held", "silenced", "deduped", "outranked", "rejected"].includes(entry.status) ? entry.status : "rejected";
-  const method = cleanStr(entry.method, 40);
-  const filter = cleanStr(entry.filter, 60);
-  const reason = cleanStr(entry.reason, 160);
+  const status = TRACE_CANDIDATE_STATUSES.has(entry.status) ? entry.status : "rejected";
+  const method = TRACE_CANDIDATE_METHODS.has(entry.method) ? entry.method : "";
+  const filter = TRACE_FILTER_NAMES.has(entry.filter) ? entry.filter : "";
+  const reason = cleanReasonCode(entry.reason);
   const refs = Array.isArray(entry.refs)
-    ? entry.refs.map((r) => cleanStr(r, 120)).filter(Boolean).slice(0, 8)
+    ? [...new Set(entry.refs.map(cleanOpaqueId).filter((ref) => ref && validSourceIds.has(ref)))].slice(0, 8)
     : [];
   let verification;
   if (entry.verification && typeof entry.verification === "object") {
-    const vStatus = cleanStr(entry.verification.status, 40);
-    const primarySource = cleanStr(entry.verification.primarySource, 120);
-    const vReason = cleanStr(entry.verification.reason, 160);
+    const vStatus = TRACE_VERIFICATION_STATUSES.has(entry.verification.status) ? entry.verification.status : "";
+    const rawEvId = cleanOpaqueId(entry.verification.evidenceId);
+    const evidenceId = rawEvId && validSourceIds.has(rawEvId) ? rawEvId : "";
     verification = {
       ...(vStatus && { status: vStatus }),
-      ...(primarySource && { primarySource }),
+      ...(evidenceId && { evidenceId }),
       ...(typeof entry.verification.pending === "boolean" && { pending: entry.verification.pending }),
       ...(typeof entry.verification.rechecked === "boolean" && { rechecked: entry.verification.rechecked }),
-      ...(vReason && { reason: vReason }),
     };
     if (!Object.keys(verification).length) verification = undefined;
   }
@@ -201,30 +269,27 @@ const FILTER_RESULT_MAP = {
 
 function sanitizeFilter(entry) {
   if (!entry || typeof entry !== "object") return null;
-  const name = cleanStr(entry.name, 60);
+  const name = TRACE_FILTER_NAMES.has(entry.name) ? entry.name : "";
   if (!name) return null;
   const result = FILTER_RESULT_MAP[entry.result] ?? "pass";
   const count = Number.isInteger(entry.count) && entry.count >= 0 ? entry.count : undefined;
-  const stage = cleanStr(entry.stage, 40);
-  const matched = cleanStr(entry.matched, 120);
-  const reason = cleanStr(entry.reason, 160);
+  const stage = TRACE_FILTER_STAGES.has(entry.stage) ? entry.stage : "";
+  const reason = cleanReasonCode(entry.reason);
   return {
     name,
     result,
     ...(count !== undefined && { count }),
     ...(stage && { stage }),
-    ...(matched && { matched }),
     ...(reason && { reason }),
   };
 }
 
-function buildTraceSummary({ wakeReason, outcome, sources, candidates, filters, topic }) {
+function buildTraceSummary({ wakeReason, outcome, sources, candidates, filters }) {
   const parts = ["Proactive check (" + wakeReason + "): " + outcome];
   if (sources.length) parts.push(sources.length + (sources.length === 1 ? " source read" : " sources read"));
   if (candidates.length) parts.push(candidates.length + (candidates.length === 1 ? " candidate" : " candidates"));
   const tripped = filters.filter((f) => f.result !== "pass");
   if (tripped.length) parts.push("filtered by " + tripped.map((f) => f.name).join(", "));
-  if (outcome === "alerted" && topic) parts.push("headline: " + topic);
   return cleanStr(parts.join("; "), 600);
 }
 
@@ -232,18 +297,17 @@ function buildTraceSummary({ wakeReason, outcome, sources, candidates, filters, 
 export function buildTraceRecord(botId, input, now = Date.now()) {
   const at = Number.isFinite(input?.at) ? input.at : now;
   const iso = new Date(at).toISOString();
-  const wakeReason = cleanStr(input?.wakeReason, 40) || "check";
-  const outcome = ["alerted", "held", "silenced", "silent", "deferred", "failed"].includes(input?.outcome)
-    ? input.outcome
-    : "silent";
-  const runId = cleanStr(input?.runId, 120);
-  const person = cleanStr(input?.person, 80) || "owner";
+  const wakeReason = TRACE_WAKE_REASONS.has(input?.wakeReason) ? input.wakeReason : "check";
+  const outcome = TRACE_OUTCOMES.has(input?.outcome) ? input.outcome : "silent";
+  const runId = cleanOpaqueId(input?.runId);
+  const person = input?.person === "owner" || !input?.person ? "owner" : cleanOpaqueId(input.person) || "owner";
   const sources = (Array.isArray(input?.sources) ? input.sources : [])
     .map(sanitizeSource)
     .filter(Boolean)
-    .slice(0, 32);
+    .slice(0, 64);
+  const validSourceIds = new Set(sources.map((s) => s.evidenceId));
   const candidates = (Array.isArray(input?.candidates) ? input.candidates : [])
-    .map(sanitizeCandidate)
+    .map((entry) => sanitizeCandidate(entry, validSourceIds))
     .filter(Boolean)
     .slice(0, 12);
   const filters = (Array.isArray(input?.filters) ? input.filters : [])
@@ -251,20 +315,20 @@ export function buildTraceRecord(botId, input, now = Date.now()) {
     .filter(Boolean)
     .slice(0, 24);
   const fetchedUrl = safeFetchedUrl(input?.fetchedUrl) || sources.find((s) => s.url)?.url || "";
-  const topic = outcome === "alerted" ? cleanStr(input?.topic, 120) : "";
   let delivery;
   if (input?.delivery && typeof input.delivery === "object") {
     const to = input.delivery.to === "feed" ? "feed" : input.delivery.to === "chat" ? "chat" : "";
-    const chatId = cleanStr(input.delivery.chatId, 120);
-    const itemId = cleanStr(input.delivery.itemId, 120);
+    const chatId = cleanOpaqueId(input.delivery.chatId);
+    const itemId = cleanOpaqueId(input.delivery.itemId);
     if (to || chatId || itemId) {
       delivery = { ...(to && { to }), ...(chatId && { chatId }), ...(itemId && { itemId }) };
     }
   }
-  const text = buildTraceSummary({ wakeReason, outcome, sources, candidates, filters, topic });
+  const id = cleanOpaqueId(input?.id) || "trc_" + makeUlid(at);
+  const text = buildTraceSummary({ wakeReason, outcome, sources, candidates, filters });
   return {
     v: 1,
-    id: "trc_" + makeUlid(at),
+    id,
     kind: "trace",
     text,
     confidence: 1,
@@ -282,9 +346,37 @@ export function buildTraceRecord(botId, input, now = Date.now()) {
     candidates,
     filters,
     outcome,
-    ...(topic && { topic }),
     ...(delivery && { delivery }),
   };
+}
+
+function sanitizeStoredRecord(entry, botId) {
+  if (!entry || typeof entry !== "object" || entry.kind !== "trace" || typeof entry.id !== "string") return null;
+  const at = entryTime(entry);
+  if (!at) return null;
+  const targetBot = BOT_ID_RE.test(String(botId || ""))
+    ? botId
+    : Array.isArray(entry.bots) && BOT_ID_RE.test(String(entry.bots[0] || ""))
+      ? entry.bots[0]
+      : "";
+  if (!targetBot) return null;
+  return buildTraceRecord(
+    targetBot,
+    {
+      id: entry.id,
+      at,
+      runId: entry.runId,
+      person: entry.person,
+      wakeReason: entry.wakeReason,
+      sources: entry.sources,
+      candidates: entry.candidates,
+      filters: entry.filters,
+      outcome: entry.outcome,
+      fetchedUrl: entry.source?.url,
+      delivery: entry.delivery,
+    },
+    at,
+  );
 }
 
 function parseJsonl(raw) {
@@ -324,12 +416,74 @@ function serializeCapped(entries, now = Date.now()) {
   return kept.length ? kept.join("\n") + "\n" : "";
 }
 
+/** Pure retention/sanitization helper for raw JSONL (used on import and export). */
+export function sanitizeTracesRaw(botId, raw, now = Date.now()) {
+  if (!raw) return "";
+  const cutoff = now - TRACE_RETENTION_MS;
+  const retained = [];
+  for (const entry of parseJsonl(raw)) {
+    if (entryTime(entry) < cutoff) continue;
+    if ((entry.person ?? "owner") !== "owner") continue;
+    const clean = sanitizeStoredRecord(entry, botId);
+    if (clean) retained.push(clean);
+  }
+  return serializeCapped(retained, now);
+}
+
+/**
+ * Prunes expired (>30 days), non-owner, or oversized rows in `memory/<botId>/traces.jsonl`
+ * independently of new runs, rewrites (or removes when empty) if changed, and returns retained JSONL.
+ */
+export function pruneTraces(ws, botId, now = Date.now()) {
+  const raw = readTracesRaw(ws, botId);
+  if (!raw) return "";
+  const pruned = sanitizeTracesRaw(botId, raw, now);
+  if (pruned !== raw) {
+    writeTracesRaw(ws, botId, pruned);
+  }
+  return pruned;
+}
+
+/** Prunes expired traces across every bot in the workspace (startup and periodic maintenance). */
+export function pruneAllTraces(ws, now = Date.now()) {
+  if (!ws?.dir) return 0;
+  const botIds = new Set();
+  for (const bot of ws.state?.bots ?? []) {
+    if (bot?.id && BOT_ID_RE.test(bot.id)) botIds.add(bot.id);
+  }
+  try {
+    const memoryDir = join(realpathSync(ws.dir), "memory");
+    for (const entry of readdirSync(memoryDir, { withFileTypes: true })) {
+      if (entry.isDirectory() && BOT_ID_RE.test(entry.name)) botIds.add(entry.name);
+    }
+  } catch {
+    // memory/ may not exist yet on a fresh workspace.
+  }
+  let prunedCount = 0;
+  for (const botId of botIds) {
+    try {
+      const before = readTracesRaw(ws, botId);
+      if (!before) continue;
+      const after = pruneTraces(ws, botId, now);
+      if (after !== before) prunedCount++;
+    } catch {
+      // Best-effort per-bot maintenance.
+    }
+  }
+  return prunedCount;
+}
+
+/** Reads retained, sanitized traces JSONL for export (prunes expired rows first). */
+export function readRetainedTracesRaw(ws, botId, now = Date.now()) {
+  return pruneTraces(ws, botId, now);
+}
+
 /** Appends one sanitized proactive run trace to `memory/<botId>/traces.jsonl`, enforcing 30-day retention and 1 MiB cap. */
 export function appendTrace(ws, botId, input, now = Date.now()) {
   const record = buildTraceRecord(botId, input, now);
   let existing = [];
   try {
-    existing = parseJsonl(readTracesRaw(ws, botId));
+    existing = parseJsonl(sanitizeTracesRaw(botId, readTracesRaw(ws, botId), now));
   } catch {
     existing = [];
   }
@@ -342,15 +496,17 @@ export function appendTrace(ws, botId, input, now = Date.now()) {
   return record;
 }
 
-/** Reads all retained owner traces for `botId`, newest first. */
-export function readTraces(ws, botId, { now = Date.now(), person = "owner" } = {}) {
+/** Reads all retained owner traces for `botId`, newest first, pruning expired records on read. */
+export function readTraces(ws, botId, { now = Date.now(), person = "owner", prune = true } = {}) {
   const cutoff = now - TRACE_RETENTION_MS;
-  const raw = readTracesRaw(ws, botId);
-  const entries = parseJsonl(raw).filter((entry) => {
-    if (entryTime(entry) < cutoff) return false;
-    if (person && (entry.person ?? "owner") !== person) return false;
-    return true;
-  });
+  const raw = prune ? pruneTraces(ws, botId, now) : readTracesRaw(ws, botId);
+  const entries = parseJsonl(raw)
+    .map((entry) => sanitizeStoredRecord(entry, botId))
+    .filter((entry) => {
+      if (!entry || entryTime(entry) < cutoff) return false;
+      if (person && (entry.person ?? "owner") !== person) return false;
+      return true;
+    });
   entries.sort((a, b) => entryTime(b) - entryTime(a));
   return entries;
 }
@@ -367,19 +523,51 @@ function parseInstant(value, endOfDay = false) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function matchesQuery(entry, needle) {
+/**
+ * Resolves display text for a delivered owner card in memory ONLY (never persisted to traces.jsonl
+ * or exported), strictly from an owner-authorized Feed card or private owner chat message.
+ */
+function resolveAuthorizedCardText(ws, botId, entry) {
+  if (!ws || entry?.outcome !== "alerted" || !entry?.delivery) return "";
+  if (entry.delivery.itemId) {
+    const items = ws.board?.items ?? ws.state?.board ?? [];
+    const item = items.find((row) => row && row.id === entry.delivery.itemId && row.botId === botId);
+    if (!item) return "";
+    if (entry.runId && item.proactiveRunId && item.proactiveRunId !== entry.runId) return "";
+    if (item.spaceId && ws.spaces?.get) {
+      const space = ws.spaces.get(item.spaceId);
+      if (space && space.owner && space.owner !== "owner") return "";
+    }
+    return cleanStr([item.title, item.summary].filter(Boolean).join(" "), 240);
+  }
+  if (entry.delivery.chatId) {
+    const chat = ws.chat?.(entry.delivery.chatId) ?? ws.state?.chats?.find?.((c) => c.id === entry.delivery.chatId);
+    if (!chat || chat.botId !== botId || chat.channel) return "";
+    if (chat.createdBy && chat.createdBy !== "owner") return "";
+    if ((ws.chatPeople?.(chat.id)?.invited?.length ?? 0) > 0) return "";
+    const msg = (chat.messages ?? []).findLast(
+      (m) => m?.role === "assistant" && (m.proactiveRunId === entry.runId || m.runId === entry.runId),
+    );
+    if (!msg?.text) return "";
+    const first = String(msg.text).split("\n")[0] ?? "";
+    return cleanStr(first, 160);
+  }
+  return "";
+}
+
+function matchesQuery(entry, needle, cardText = "") {
   if (!needle) return true;
   const hay = [
     entry.id,
     entry.runId,
     entry.wakeReason,
     entry.outcome,
-    entry.topic,
     entry.text,
+    cardText,
     entry.delivery?.chatId,
     entry.delivery?.itemId,
     ...(entry.sources ?? []).flatMap((s) => [s.tool, s.evidenceId, s.url]),
-    ...(entry.candidates ?? []).flatMap((c) => [c.id, c.method, c.status, c.reason, c.verification?.status, c.verification?.primarySource]),
+    ...(entry.candidates ?? []).flatMap((c) => [c.id, c.method, c.status, c.reason, c.verification?.status, c.verification?.evidenceId]),
     ...(entry.filters ?? []).flatMap((f) => [f.name, f.result, f.reason]),
   ]
     .filter(Boolean)
@@ -410,7 +598,7 @@ export function queryTraces(ws, botId, query = {}, now = Date.now()) {
     const at = entryTime(entry);
     if (since !== null && at < since) return false;
     if (until !== null && at > until) return false;
-    if (needle && !matchesQuery(entry, needle)) return false;
+    if (needle && !matchesQuery(entry, needle, resolveAuthorizedCardText(ws, botId, entry))) return false;
     return true;
   });
   return filtered.slice(0, limit);

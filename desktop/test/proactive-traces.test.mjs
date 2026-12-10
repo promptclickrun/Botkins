@@ -5,7 +5,7 @@
 // owner-only security + node-convert round-trip.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
@@ -17,6 +17,8 @@ import {
   appendTrace,
   buildTraceRecord,
   findTrace,
+  pruneAllTraces,
+  pruneTraces,
   queryTraces,
   readTraces,
   readTracesRaw,
@@ -62,50 +64,120 @@ const tick = (ws, botId) => {
 const failedRun = (ws, id, title) =>
   ws.state.runs.unshift({ id, chatId: ws.createChat("pip"), scheduleId: 9, status: "Needs you", title, time: Date.now(), finished: Date.now() });
 
-test("verification gate in evaluateSuggestions holds secondary-only, unverified, failed, and un-rechecked pending candidates", () => {
-  const evidence = [{ id: "sig-1", kind: "signal", key: "sig-1" }];
+test("verification gate binds factual alerts to host-observed primary evidence, allows actual gentle questions, and preserves local signals and nonfactual suggestions", () => {
+  const signalEvidence = [{ id: "sig-1", kind: "signal", key: "sig-1" }];
   const base = { method: "alert", title: "Invoice overdue", refs: ["sig-1"], why: "Payment is due today.", next: "Confirm invoice status." };
 
-  // Secondary-only email notification fails verification and is held.
-  const secondary = evaluateSuggestions([{ ...base, verification: { status: "secondary_only", reason: "Only saw notification email." } }], evidence);
+  // Secondary-only email notification fails verification and is held with controlled reason code.
+  const secondary = evaluateSuggestions([{ ...base, verification: { status: "secondary_only", reason: "Only saw notification email." } }], signalEvidence);
   assert.equal(secondary.winner, null);
   assert.equal(secondary.candidates[0].status, "held");
   assert.equal(secondary.candidates[0].filter, "verification");
+  assert.equal(secondary.candidates[0].reason, "secondary_only");
   assert.equal(secondary.filters.find((f) => f.name === "verification")?.result, "hold");
 
   // Unverified and failed statuses are also held.
   for (const status of ["unverified", "failed"]) {
-    const res = evaluateSuggestions([{ ...base, verification: { status } }], evidence);
+    const res = evaluateSuggestions([{ ...base, verification: { status } }], signalEvidence);
     assert.equal(res.winner, null, status + " must be held");
     assert.equal(res.candidates[0].status, "held");
+    assert.equal(res.candidates[0].reason, status);
   }
 
   // Pending record without recheck is held.
   const pendingUnchecked = evaluateSuggestions(
     [{ ...base, verification: { status: "verified", pending: true, rechecked: false } }],
-    evidence,
+    signalEvidence,
   );
   assert.equal(pendingUnchecked.winner, null);
   assert.equal(pendingUnchecked.candidates[0].status, "held");
+  assert.equal(pendingUnchecked.candidates[0].reason, "pending_unrechecked");
 
-  // Pending record that was rechecked passes.
+  // Directly observed local Botkins signal (kind: "signal") passes when rechecked or default.
   const pendingRechecked = evaluateSuggestions(
-    [{ ...base, verification: { status: "verified", primarySource: "billing_account", pending: true, rechecked: true } }],
-    evidence,
+    [{ ...base, verification: { status: "verified", evidenceId: "sig-1", pending: true, rechecked: true } }],
+    signalEvidence,
   );
   assert.ok(pendingRechecked.winner);
   assert.equal(pendingRechecked.candidates[0].status, "selected");
+  assert.ok(selectSuggestion([base], signalEvidence), "directly observed local signal passes by default");
 
-  // Gentle check passes even for pending records (asks gently instead of asserting).
-  const gentle = evaluateSuggestions(
+  // Gentle check MUST render an actual non-asserting question; a declarative alert headline is held.
+  const fakeGentle = evaluateSuggestions(
     [{ ...base, verification: { status: "gentle_check", pending: true, rechecked: false } }],
-    evidence,
+    signalEvidence,
   );
-  assert.ok(gentle.winner);
-  assert.equal(gentle.candidates[0].status, "selected");
+  assert.equal(fakeGentle.winner, null, "declarative headline cannot bypass gate by claiming gentle_check");
+  assert.equal(fakeGentle.candidates[0].status, "held");
+  assert.equal(fakeGentle.candidates[0].reason, "not_gentle_question");
 
-  // Default (omitted verification on non-sweep signal) keeps backward compatibility.
-  assert.ok(selectSuggestion([base], evidence));
+  const realGentle = evaluateSuggestions(
+    [{ ...base, title: "Is the invoice still unpaid?", verification: { status: "gentle_check", pending: true, rechecked: false } }],
+    signalEvidence,
+  );
+  assert.ok(realGentle.winner, "actual non-asserting question passes as gentle_check");
+  assert.equal(realGentle.candidates[0].status, "selected");
+
+  // Notification-only live source (e.g. mail_search): missing or self-declared verified metadata without primary proof is HELD.
+  const mailOnlyEvidence = [
+    { id: "live-mail-1", kind: "live", key: "live-mail-1", tool: "mail_search", sourceRole: "secondary" },
+  ];
+  const mailProposal = {
+    method: "alert",
+    title: "Package delayed",
+    refs: ["live-mail-1"],
+    why: "A shipping email says delivery moved.",
+    next: "Check carrier tracking.",
+    timeSensitive: true,
+  };
+  assert.equal(evaluateSuggestions([mailProposal], mailOnlyEvidence).winner, null, "omitted verification on notification email is held");
+  assert.equal(
+    evaluateSuggestions([{ ...mailProposal, verification: { status: "verified" } }], mailOnlyEvidence).winner,
+    null,
+    "self-declared verified without evidenceId is held",
+  );
+  assert.equal(
+    evaluateSuggestions([{ ...mailProposal, verification: { status: "verified", evidenceId: "live-mail-1" } }], mailOnlyEvidence).candidates[0].reason,
+    "secondary_only",
+    "pointing evidenceId at secondary notification email is held",
+  );
+  assert.equal(
+    evaluateSuggestions([{ ...mailProposal, verification: { status: "verified", evidenceId: "live-does-not-exist" } }], mailOnlyEvidence).candidates[0].reason,
+    "mismatched_primary_evidence",
+    "pointing evidenceId at nonexistent primary evidence is held",
+  );
+
+  // Notification + host-observed primary source (e.g. Calendar/Orders): succeeds only when bound to primary evidence ID.
+  const combinedEvidence = [
+    { id: "live-mail-1", kind: "live", key: "live-mail-1", tool: "mail_search", sourceRole: "secondary" },
+    { id: "live-order-1", kind: "live", key: "live-order-1", tool: "Orders__get_status", sourceRole: "primary" },
+  ];
+  const primaryVerified = evaluateSuggestions(
+    [
+      {
+        ...mailProposal,
+        refs: ["live-mail-1", "live-order-1"],
+        verification: { status: "verified", evidenceId: "live-order-1" },
+      },
+    ],
+    combinedEvidence,
+  );
+  assert.ok(primaryVerified.winner, "alert bound to host-observed primary evidence ID passes");
+  assert.equal(primaryVerified.candidates[0].verification?.evidenceId, "live-order-1");
+
+  // Nonfactual suggestion (method: "prepare") on personal memory is preserved without requiring a live primary source.
+  const memoryEvidence = [{ id: "mem-1", kind: "memory", key: "mem-1" }];
+  const prepSuggestion = evaluateSuggestions(
+    [{ method: "prepare", title: "Draft questions for Friday review", refs: ["mem-1"], why: "Your review is coming up.", next: "Jot down three points." }],
+    memoryEvidence,
+  );
+  assert.ok(prepSuggestion.winner, "nonfactual prepare suggestion on memory passes");
+  const unverifiedMemoryAlert = evaluateSuggestions(
+    [{ method: "alert", title: "Review moved to 3pm", refs: ["mem-1"], why: "A note mentioned 3pm.", next: "Join at 3pm." }],
+    memoryEvidence,
+  );
+  assert.equal(unverifiedMemoryAlert.winner, null, "factual alert backed only by memory is held");
+  assert.equal(unverifiedMemoryAlert.candidates[0].reason, "missing_primary_evidence");
 });
 
 test("proactive prompt joins PROACTIVE_PREFERENCES.md verification headings without duplicating them and holds unverified alerts end-to-end", async (t) => {
@@ -164,27 +236,35 @@ test("proactive prompt joins PROACTIVE_PREFERENCES.md verification headings with
   assert.doesNotMatch(raw, /Notification email mentioned a balance/, "never stores evidence text");
 });
 
-test("end-to-end delivered alert and hard-silence trace records follow Spec S18 / §4 schema", async (t) => {
+test("end-to-end delivered, held, rejected, and silenced traces persist zero evidence text in traces.jsonl and exports while still resolving authorized card text on query", async (t) => {
   const { ws, seen } = setup(t);
   writeProfile(ws, "pip", {
     file: "PROACTIVE_PREFERENCES.md",
     previous: readProfile(ws, "pip", "PROACTIVE_PREFERENCES.md"),
-    text: setSection(DEFAULT_PREFERENCES, "Never tell me about", "- newsletters"),
+    text: setSection(DEFAULT_PREFERENCES, "Never tell me about", "- newsletters MARKER_RULE_991"),
   });
   on(ws, "pip", { deliver: "feed" });
   failedRun(ws, "run-news", "Newsletters job");
 
-  // First run: silenced by hard-silence rule -> trace records hard_silence drop and outcome silenced.
+  // First run: silenced by hard-silence rule + rejected candidate carrying unchecked ref and model-written strings.
   seen.reply = (prompt) =>
     JSON.stringify({
       candidates: [
         {
-          title: "Newsletters digest failed",
+          title: "Newsletters MARKER_RULE_991 digest failed",
           refs: [packet(prompt)[0]?.id],
           method: "alert",
-          why: "Digest run failed.",
+          why: "Digest run failed MARKER_BODY_993.",
           next: "Review newsletters.",
-          verification: { status: "verified", primarySource: "runs" },
+          verification: { status: "verified", primarySource: "MARKER_PRIMARY_995", reason: "MARKER_REASON_994" },
+        },
+        {
+          title: "Bogus rejected candidate",
+          refs: ["MARKER_REF_996"],
+          method: "alert",
+          why: "MARKER_BODY_993",
+          next: "Ignore",
+          verification: { status: "unverified", reason: "MARKER_REASON_994" },
         },
       ],
     });
@@ -192,9 +272,31 @@ test("end-to-end delivered alert and hard-silence trace records follow Spec S18 
   const afterSilence = readTraces(ws, "pip");
   assert.equal(afterSilence.length, 1);
   assert.equal(afterSilence[0].outcome, "silenced");
-  assert.equal(afterSilence[0].filters.find((f) => f.name === "hard_silence")?.result, "drop");
+  const silenceFilter = afterSilence[0].filters.find((f) => f.name === "hard_silence");
+  assert.equal(silenceFilter?.result, "drop");
+  assert.equal(silenceFilter?.reason, "rule_match");
+  assert.equal("matched" in (silenceFilter ?? {}), false, "hard-silence rule text is never persisted");
 
-  // Second run: verified candidate delivered to Feed -> trace links delivery.itemId and topic.
+  // Second run: held candidate carrying model-written primarySource and reason strings.
+  failedRun(ws, "run-held", "Pending billing check");
+  seen.reply = (prompt) => {
+    const ref = packet(prompt).find((item) => item.id.includes("run-held"))?.id ?? packet(prompt)[0]?.id;
+    return JSON.stringify({
+      candidates: [
+        {
+          title: "Held alert MARKER_HELD_997",
+          refs: [ref],
+          method: "alert",
+          why: "Pending email MARKER_BODY_993",
+          next: "Recheck later",
+          verification: { status: "secondary_only", primarySource: "MARKER_PRIMARY_995", reason: "MARKER_REASON_994" },
+        },
+      ],
+    });
+  };
+  await tick(ws, "pip");
+
+  // Third run: verified candidate delivered to Feed -> trace links delivery.itemId without storing headline text.
   ws.proactive.askSilence = async () => "no";
   failedRun(ws, "run-tax", "Tax filing deadline");
   seen.reply = (prompt) => {
@@ -202,12 +304,12 @@ test("end-to-end delivered alert and hard-silence trace records follow Spec S18 
     return JSON.stringify({
       candidates: [
         {
-          title: "Tax filing deadline needs attention",
+          title: "Tax filing MARKER_HEADLINE_992 needs attention",
           refs: [ref],
           method: "alert",
           why: "The filing run stopped and needs confirmation.",
           next: "Review the filing status.",
-          verification: { status: "verified", primarySource: "runs" },
+          verification: { status: "verified", evidenceId: ref },
         },
       ],
     });
@@ -221,11 +323,28 @@ test("end-to-end delivered alert and hard-silence trace records follow Spec S18 
   assert.equal(delivered.source.type, "tool");
   assert.equal(delivered.delivery?.to, "feed");
   assert.ok(delivered.delivery?.itemId, "links delivered feed card itemId");
+  assert.equal("topic" in delivered, false, "trace never stores headline topic");
 
-  // Lookup by cardId, itemId, runId, and topic all return the delivered trace.
+  // Verify NO evidence-text marker appears in traces.jsonl or exported bundle across delivered, held, rejected, and silenced runs.
+  const rawStored = readTracesRaw(ws, "pip");
+  const rawExported = exportBotBundle(ws, "pip").payload.traces ?? "";
+  for (const marker of [
+    "MARKER_RULE_991",
+    "MARKER_HEADLINE_992",
+    "MARKER_BODY_993",
+    "MARKER_REASON_994",
+    "MARKER_PRIMARY_995",
+    "MARKER_REF_996",
+    "MARKER_HELD_997",
+  ]) {
+    assert.equal(rawStored.includes(marker), false, "stored traces.jsonl must not contain " + marker);
+    assert.equal(rawExported.includes(marker), false, "exported traces must not contain " + marker);
+  }
+
+  // Lookup by cardId, itemId, runId, and authorized card topic all return the delivered trace.
   assert.equal(queryTraces(ws, "pip", { cardId: delivered.delivery.itemId }).length, 1);
   assert.equal(queryTraces(ws, "pip", { itemId: delivered.delivery.itemId }).length, 1);
-  assert.equal(queryTraces(ws, "pip", { topic: "Tax filing" }).length, 1);
+  assert.equal(queryTraces(ws, "pip", { topic: "Tax filing MARKER_HEADLINE_992" }).length, 1);
   assert.equal(findTrace(ws, "pip", delivered.runId)?.id, delivered.id);
 });
 
@@ -274,7 +393,7 @@ test("trace JSONL enforces URL hygiene, 30-day retention pruning, and 1 MiB size
   assert.equal(queryTraces(ws, "pip", { date: "2026-12-10" }, now).length, 1);
 
   // 1 MiB size cap: writing > 1 MiB trims oldest lines while keeping file <= 1 MiB and valid JSONL.
-  for (let i = 0; i < 420; i++) {
+  for (let i = 0; i < 600; i++) {
     appendTrace(
       ws,
       "pip",
@@ -287,11 +406,12 @@ test("trace JSONL enforces URL hygiene, 30-day retention pruning, and 1 MiB size
         })),
         candidates: Array.from({ length: 4 }, (_, k) => ({
           id: "cand-" + i + "-" + k,
-          status: "rejected",
-          reason: "a".repeat(120),
+          status: "held",
+          filter: "verification",
+          reason: "missing_primary_evidence",
         })),
-        filters: [{ name: "verification", result: "pass" }, { name: "dedupe", result: "pass" }],
-        outcome: "silent",
+        filters: [{ name: "verification", result: "hold", reason: "missing_primary_evidence" }, { name: "dedupe", result: "pass" }],
+        outcome: "held",
       },
       now + i,
     );
@@ -299,11 +419,46 @@ test("trace JSONL enforces URL hygiene, 30-day retention pruning, and 1 MiB size
   const raw = readTracesRaw(ws, "pip");
   assert.ok(Buffer.byteLength(raw, "utf8") <= TRACE_MAX_BYTES, "traces.jsonl stays within 1 MiB cap");
   const parsedLines = raw.trim().split("\n").map((line) => JSON.parse(line));
-  assert.equal(parsedLines.at(-1).runId, "bulk-419", "newest trace preserved");
+  assert.equal(parsedLines.at(-1).runId, "bulk-599", "newest trace preserved");
   assert.equal(parsedLines.some((r) => r.runId === "bulk-0"), false, "oldest traces dropped to respect cap");
 });
 
-test("proactive_trace bot tool is owner-only, answers card/topic/time queries, Link auth enforces owner-only, and node-convert carries traces", async (t) => {
+test("30-day trace expiry prunes independently of new runs and node-convert exports retained rows only", (t) => {
+  const { ws, dir } = setup(t);
+  const now = Date.now();
+  const day = 24 * 60 * 60 * 1000;
+  const expiredAt = now - (TRACE_RETENTION_DAYS + 5) * day;
+  const recentAt = now - 2 * day;
+
+  // Write an old trace at its historical timestamp, simulating an idle bot that has not run in >30 days.
+  appendTrace(ws, "pip", { runId: "idle-expired-run", wakeReason: "sweep", outcome: "silent" }, expiredAt);
+  assert.ok(readTracesRaw(ws, "pip").includes("idle-expired-run"), "precondition: expired row sits on disk");
+
+  // Without any new append, exportBotBundle prunes and omits the expired trace.
+  const bundleOnlyExpired = exportBotBundle(ws, "pip");
+  assert.equal(bundleOnlyExpired.payload.traces ?? "", "", "export excludes expired rows when bot has not run in >30 days");
+  assert.equal(existsSync(join(dir, "memory", "pip", TRACES_FILE)), false, "all-expired trace file removed on prune");
+
+  // With both an expired row and a retained row on disk, exportBotBundle keeps only the retained row without any new append.
+  const tracePath = join(dir, "memory", "pip", TRACES_FILE);
+  const combined =
+    JSON.stringify(buildTraceRecord("pip", { runId: "expired-row-2", wakeReason: "sweep", outcome: "silent" }, expiredAt)) +
+    "\n" +
+    JSON.stringify(buildTraceRecord("pip", { runId: "retained-row", wakeReason: "sweep", outcome: "silent" }, recentAt)) +
+    "\n";
+  writeFileSync(tracePath, combined);
+  const mixedBundle = exportBotBundle(ws, "pip");
+  assert.equal(mixedBundle.payload.traces.includes("expired-row-2"), false, "export omits expired row");
+  assert.equal(mixedBundle.payload.traces.includes("retained-row"), true, "export keeps retained row");
+  assert.equal(readTracesRaw(ws, "pip").includes("expired-row-2"), false, "expired row pruned on disk");
+
+  // pruneAllTraces cleans idle bot trace files independently of new runs.
+  assert.equal(pruneTraces(ws, "pip", now), readTracesRaw(ws, "pip"));
+  assert.equal(pruneAllTraces(ws, now + (TRACE_RETENTION_DAYS + 1) * day), 1, "pruneAllTraces prunes idle bot traces");
+  assert.equal(existsSync(tracePath), false, "pruneAllTraces removes file once all rows expire");
+});
+
+test("proactive_trace bot tool is owner-only at listing and invocation (TOCTOU safe), answers card/topic/time queries, and node-convert carries retained traces", async (t) => {
   const baseTeam = defaultTeam();
   const team = {
     ...baseTeam,
@@ -316,7 +471,16 @@ test("proactive_trace bot tool is owner-only, answers card/topic/time queries, L
     team,
     people: (chatId) => ({ createdBy: ws.chat(chatId)?.createdBy ?? null, invited: invitedByChat.get(chatId) ?? [] }),
   });
-  const ts = Date.UTC(2026, 11, 10, 7, 5, 0);
+  const ts = Date.now() - 60_000;
+  const feedSpace = ws.spaces.forCards("owner", "feed");
+  ws.board.items.push({
+    id: "card-dentist",
+    botId: "pip",
+    spaceId: feedSpace.id,
+    title: "Dentist appointment tomorrow",
+    summary: "Confirmed on calendar.",
+    proactiveRunId: "run-7am",
+  });
   appendTrace(
     ws,
     "pip",
@@ -324,16 +488,16 @@ test("proactive_trace bot tool is owner-only, answers card/topic/time queries, L
       runId: "run-7am",
       wakeReason: "sweep",
       sources: [{ tool: "calendar__events", evidenceId: "cal:ev1" }],
-      candidates: [{ id: "c1", status: "selected", verification: { status: "verified", primarySource: "calendar__events" } }],
+      candidates: [{ id: "c1", status: "selected", refs: ["cal:ev1"], verification: { status: "verified", evidenceId: "cal:ev1" } }],
       filters: [{ name: "verification", result: "pass" }],
       outcome: "alerted",
-      topic: "dentist appointment",
       delivery: { to: "feed", itemId: "card-dentist" },
     },
     ts,
   );
+  assert.equal(readTracesRaw(ws, "pip").includes("Dentist"), false, "card text is not stored in traces.jsonl");
 
-  // Owner private chat gets proactive_trace tool and can query by topic and time.
+  // Owner private chat gets proactive_trace tool and can query by authorized card text and itemId.
   const ownerChat = ws.chat(ws.createChat("pip"));
   const run = { id: "r-owner", chatId: ownerChat.id };
   const task = { stopped: false };
@@ -349,6 +513,15 @@ test("proactive_trace bot tool is owner-only, answers card/topic/time queries, L
   const byCard = JSON.parse(await traceTool.handler({ itemId: "card-dentist" }));
   assert.equal(byCard.count, 1);
   assert.equal(byCard.traces[0].delivery.itemId, "card-dentist");
+
+  // TOCTOU: if a member is invited into the owner chat AFTER listing proactive_trace and BEFORE invoking it,
+  // invocation refuses and returns zero trace records.
+  invitedByChat.set(ownerChat.id, ["m_avery"]);
+  const afterInvite = await traceTool.handler({ query: "dentist" });
+  assert.doesNotMatch(afterInvite, /run-7am/, "no trace records returned after chat becomes shared");
+  assert.doesNotMatch(afterInvite, /card-dentist/);
+  assert.match(afterInvite, /private owner chats/i);
+  invitedByChat.delete(ownerChat.id);
 
   // Member-created chat does NOT receive proactive_trace tool.
   const memberChat = ws.chat(ws.createChat("pip"));

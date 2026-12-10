@@ -6,7 +6,7 @@
 import type { ProactiveBot, ProactiveBotSettings, ProactiveLog, ProactivePart, ProactivePerson, ProactiveWatch } from "@/link/types";
 import type { ProactiveViewer } from "../../../link-host/proactive-words.mjs";
 
-export { ALERT, BACKGROUND_SYNC, personLine, PREFERENCES_HELP, PREFERENCES_TITLE, PROACTIVE_TRACES, proactiveStanding, TRACE_OUTCOME, TRACE_REASON, WIZARD, WIZARD_STEPS, wizardPatch, wizardPeople, wizardReady, wizardStart } from "../../../link-host/proactive-words.mjs";
+export { ALERT, BACKGROUND_SYNC, personLine, PREFERENCES_HELP, PREFERENCES_TITLE, PROACTIVE_TRACES, proactiveStanding, TRACE_FILTER_REASON, TRACE_OUTCOME, TRACE_REASON, WIZARD, WIZARD_STEPS, wizardPatch, wizardPeople, wizardReady, wizardStart } from "../../../link-host/proactive-words.mjs";
 export type { ProactiveViewer, WizardDraft, WizardPerson, WizardStep } from "../../../link-host/proactive-words.mjs";
 
 export const PROACTIVE_CAPABILITY = "proactive-agent-v2";

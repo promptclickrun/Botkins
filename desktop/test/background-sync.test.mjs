@@ -38,7 +38,10 @@ function makeWorkspace(t, { dir = mkdtempSync(join(tmpdir(), "botkins-bgsync-"))
       seen.sessionOptions.push(options);
       return session;
     },
-    resumeSession: async () => session,
+    resumeSession: async (_id, options) => {
+      seen.sessionOptions.push(options);
+      return session;
+    },
     deleteSession: async () => {},
   });
   const ws = new Workspace(dir, client, () => {}, { team: () => team });
@@ -359,4 +362,114 @@ test("security invariants: backgroundSync is owner-only in Link authorization an
   // Mac source enablement remains page-only (never exposed in Link RPC methods).
   assert.equal(REMOTE_METHODS.has("setMacTool"), false);
   assert.equal(REMOTE_METHODS.has("grantMacTool"), false);
+});
+
+test("renamed UUID-backed and plugin Composio endpoints enforce toolkit and server-wide background denial across routed and direct fallbacks while preserving interactive access", async (t) => {
+  const { ws, seen } = makeWorkspace(t);
+  const compId = ws.integrations.saveServer({
+    name: "work-apps",
+    type: "http",
+    url: "https://backend.composio.dev/v3/mcp?user_id=test",
+    enabled: true,
+  });
+  const notesId = ws.integrations.saveServer({
+    name: "Notes",
+    type: "http",
+    url: "https://notes.example/mcp",
+    enabled: true,
+  });
+  const renamedComposio = ws.integrations.servers.find((s) => s.id === compId);
+  const notes = ws.integrations.servers.find((s) => s.id === notesId);
+  assert.notEqual(renamedComposio.id, "composio", "uses generated UUID id");
+  assert.equal(renamedComposio.name, "work-apps", "uses non-default display name");
+
+  ws.setBackgroundSync("composio", "gmail", "deny");
+  const bot = ws.bot("pip");
+  const chat = ws.chat(ws.createChat("pip"));
+  const task = { stopped: false };
+  const bgRun = { id: "r-bg-renamed", chatId: chat.id, scheduleId: 12 };
+  const intRun = { id: "r-int-renamed", chatId: chat.id };
+
+  const routed = new Map([
+    [notes.id, { server: notes, tools: [{ name: "list_notes", description: "List notes", annotations: { readOnlyHint: true } }] }],
+    [
+      renamedComposio.id,
+      {
+        server: renamedComposio,
+        tools: [
+          { name: "GMAIL_FETCH_EMAILS", description: "Fetch Gmail", annotations: { readOnlyHint: true } },
+          { name: "SLACK_LIST_MESSAGES", description: "List Slack", annotations: { readOnlyHint: true } },
+          { name: "COMPOSIO_MULTI_EXECUTE_TOOL", description: "Multi execute", annotations: { readOnlyHint: true } },
+        ],
+      },
+    ],
+  ]);
+
+  // Routed mcpApps.tools(), blocked(), and invoke() enforce toolkit denial on the renamed UUID-backed server.
+  const bgTools = ws.mcpApps.tools(bot, chat, bgRun, task, routed).map((tool) => tool.name);
+  assert.ok(!bgTools.some((n) => n.endsWith("__GMAIL_FETCH_EMAILS")), "denied Gmail excluded on renamed Composio server");
+  assert.ok(bgTools.some((n) => n.endsWith("__SLACK_LIST_MESSAGES")), "allowed Slack kept on renamed Composio server");
+  assert.match(
+    ws.mcpApps.blocked(bot, chat, bgRun, task, renamedComposio, { name: "GMAIL_FETCH_EMAILS" }),
+    /denied for background sync/,
+  );
+  await assert.rejects(
+    ws.mcpApps.invoke(
+      { bot, chat, run: bgRun, task },
+      renamedComposio,
+      { name: "COMPOSIO_MULTI_EXECUTE_TOOL" },
+      { tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", arguments: {} }] },
+    ),
+    /denied for background sync \(gmail\)/,
+  );
+
+  // Interactive chat stays unchanged on the renamed UUID-backed server.
+  const intTools = ws.mcpApps.tools(bot, chat, intRun, task, routed).map((tool) => tool.name);
+  assert.ok(intTools.some((n) => n.endsWith("__GMAIL_FETCH_EMAILS")), "interactive chat keeps Gmail on renamed Composio server");
+  assert.equal(ws.mcpApps.blocked(bot, chat, intRun, task, renamedComposio, { name: "GMAIL_FETCH_EMAILS" }), "");
+
+  // Cold fallback in openSession() excludes renamed Composio ownServers and plugin Composio endpoints during background turns,
+  // while keeping both in interactive chats.
+  ws.state.settings.toolLoading = "always";
+  ws.mcpApps.prepare = async () => new Map();
+  ws.plugins = {
+    session: async () => ({
+      directories: [],
+      mcpServers: {
+        "Plugin Apps": { type: "http", url: "https://backend.composio.dev/v3/mcp" },
+        "Plugin Docs": { type: "http", url: "https://docs.example/mcp" },
+      },
+      hooks: undefined,
+    }),
+  };
+
+  ws.state.runs.push({ id: "r-cold-bg", chatId: chat.id, scheduleId: 12, status: "Running", time: Date.now() });
+  await ws.openSession(chat, bot, ws.state.runs.at(-1), { stopped: false });
+  const coldBgServers = seen.sessionOptions.at(-1)?.mcp?.servers ?? {};
+  assert.ok("Notes" in coldBgServers, "allowed workspace server kept in background fallback");
+  assert.ok("Plugin Docs" in coldBgServers, "non-Composio plugin server kept in background fallback");
+  assert.ok(!("work-apps" in coldBgServers), "renamed UUID-backed Composio excluded from background ownServers fallback");
+  assert.ok(!("Plugin Apps" in coldBgServers), "plugin Composio endpoint excluded from background fallback");
+
+  const intChat = ws.chat(ws.createChat("pip"));
+  ws.state.runs.push({ id: "r-cold-int", chatId: intChat.id, status: "Running", time: Date.now() });
+  await ws.openSession(intChat, bot, ws.state.runs.at(-1), { stopped: false });
+  const coldIntServers = seen.sessionOptions.at(-1)?.mcp?.servers ?? {};
+  assert.ok("work-apps" in coldIntServers, "renamed UUID-backed Composio kept in interactive chat");
+  assert.ok("Plugin Apps" in coldIntServers, "plugin Composio endpoint kept in interactive chat");
+
+  // Denying the renamed Composio MCP server itself also blocks plugin Composio endpoints and all toolkits in background.
+  ws.setBackgroundSync("composio", "gmail", "allow");
+  ws.setBackgroundSync("mcp", compId, "deny");
+  assert.equal(isComposioToolkitAllowedInBackground(ws, "slack"), false);
+  assert.equal(allowBackgroundServer(ws, bot, renamedComposio), false);
+  assert.equal(
+    allowBackgroundServer(ws, bot, { name: "Plugin Apps", type: "http", url: "https://backend.composio.dev/v3/mcp" }),
+    false,
+  );
+  ws.state.runs.push({ id: "r-cold-bg-deny", chatId: chat.id, scheduleId: 12, status: "Running", time: Date.now() });
+  await ws.openSession(chat, bot, ws.state.runs.at(-1), { stopped: false });
+  const deniedServers = seen.sessionOptions.at(-1)?.mcp?.servers ?? {};
+  assert.ok(!("work-apps" in deniedServers), "denied renamed Composio excluded");
+  assert.ok(!("Plugin Apps" in deniedServers), "plugin Composio excluded when canonical Composio server is denied");
 });

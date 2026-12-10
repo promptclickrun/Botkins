@@ -44,6 +44,7 @@ import {
   composioMetaToolDeniedSlugs,
   composioToolBlockedInBackground,
   filterComposioSearchResult,
+  findComposioServer,
   isBackgroundTurn,
   isComposioServer,
   isMcpServerAllowedInBackground,
@@ -1280,7 +1281,7 @@ export class McpApps {
 
   /** Whether Botkins should own a server's calls: the Composio tool, or a server found to have views. */
   wanted(server) {
-    if (server === composioServer(this.ws.integrations?.servers)) return true;
+    if (server === composioServer(this.ws.integrations?.servers) || isComposioServer(server, this.ws.integrations?.servers)) return true;
     const known = this.known[server.id];
     return !!known && known.key === serverKey(server) && known.views;
   }
@@ -1459,18 +1460,25 @@ export class McpApps {
     const out = [];
     const names = new Set();
     const background = isBackgroundTurn(chat, run);
+    const allServers = this.ws.integrations?.servers ?? [];
     for (const { server, tools } of routed?.values() ?? []) {
       if (background && !isMcpServerAllowedInBackground(server)) continue;
+      const ident = this.identity(server);
+      const serverIsComposio = ident.id === "composio" || isComposioServer(server, allServers);
+      if (background && serverIsComposio) {
+        const canonical = findComposioServer(allServers);
+        if (canonical && !isMcpServerAllowedInBackground(canonical)) continue;
+      }
       for (const tool of tools) {
         if (!visibilityOf(tool).has("model")) continue;
         const name = proxyName(server.name, tool.name);
         if (names.has(name)) continue;
-        const isComposio = isComposioServer(server) || name.toLowerCase().startsWith("composio__");
+        const isComposio = serverIsComposio || name.toLowerCase().startsWith("composio__");
         if (background && isComposio && composioToolBlockedInBackground(this.ws.state?.settings, tool.name)) continue;
         names.add(name);
         out.push(
           defineTool(name, {
-            family: isComposio ? "composio" : mcpServerFamilyId(server.name),
+            family: isComposio ? "composio" : ident.family,
             ...(!isComposio && { mcpServer: server.name }),
             description: clip(str(tool.description) || str(tool.title) || tool.name, 2000) + " (" + server.name + ")",
             parameters: tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} },
@@ -1499,18 +1507,26 @@ export class McpApps {
   /** Why a tool may not run for this bot now (a reason), or "" when it may. Asked before connecting and after every wait. */
   blocked(bot, chat, run, task, server, tool) {
     const background = isBackgroundTurn(chat, run);
+    const allServers = this.ws.integrations?.servers ?? [];
+    let current = null;
     if (server._directConfig) {
       const pluginId = /^plugin-mcp:([^:]+):/.exec(String(server.id))?.[1];
       const row = pluginId ? this.ws.plugins?.records?.find?.((r) => r?.preview?.id === pluginId) : null;
       if (pluginId && Array.isArray(this.ws.plugins?.records) && (!row || !row.enabled || (row.bots !== "all" && !row.bots?.includes?.(bot?.id)))) return "is no longer on for this bot";
       if (background && !isMcpServerAllowedInBackground(server)) return "is denied for background sync";
     } else {
-      const current = (this.ws.integrations?.servers ?? []).find((item) => item.id === server.id);
+      current = allServers.find((item) => item.id === server.id);
       if (!current || !current.enabled) return "is switched off";
       if (bot?.mcpOff?.includes(server.id)) return "is off for this bot";
       if (background && !isMcpServerAllowedInBackground(current)) return "is denied for background sync";
     }
-    if (background && (isComposioServer(server) || proxyName(server.name, tool.name).toLowerCase().startsWith("composio__"))) {
+    const isComposio =
+      this.identity(server).id === "composio" ||
+      isComposioServer(current ?? server, allServers) ||
+      proxyName(server.name, tool.name).toLowerCase().startsWith("composio__");
+    if (background && isComposio) {
+      const canonical = findComposioServer(allServers);
+      if (canonical && !isMcpServerAllowedInBackground(canonical)) return "is denied for background sync";
       if (composioToolBlockedInBackground(this.ws.state?.settings, tool.name)) return "is denied for background sync";
     }
     if (this.ws.mcpServerPolicy?.(bot, server.name)?.setting === "off") return "is set to Off";
@@ -1526,9 +1542,14 @@ export class McpApps {
   async invoke({ bot, chat, run, task, alive = () => {} }, server, stored, args) {
     const ident = this.identity(server);
     const background = isBackgroundTurn(chat, run);
-    const isComposio = isComposioServer(server) || proxyName(server.name, stored.name).toLowerCase().startsWith("composio__");
+    const allServers = this.ws.integrations?.servers ?? [];
+    const isComposio = ident.id === "composio" || isComposioServer(server, allServers) || proxyName(server.name, stored.name).toLowerCase().startsWith("composio__");
     const checkComposioBackground = () => {
       if (!background || !isComposio) return;
+      const canonical = findComposioServer(allServers);
+      if (canonical && !isMcpServerAllowedInBackground(canonical)) {
+        throw new Error(server.name + " / " + stored.name + " is denied for background sync, so it wasn't run.");
+      }
       if (composioToolBlockedInBackground(this.ws.state?.settings, stored.name)) {
         throw new Error(server.name + " / " + stored.name + " is denied for background sync, so it wasn't run.");
       }

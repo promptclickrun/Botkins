@@ -74,7 +74,7 @@ import {
   normalizeToolkitSlug,
   prepareUpkeepTools,
 } from "./background-sync.mjs";
-import { findTrace, queryTraces } from "./proactive-traces.mjs";
+import { findTrace, pruneAllTraces, queryTraces } from "./proactive-traces.mjs";
 import { PhoneTools } from "./phonetools.mjs";
 import { BrowserExtensionTools } from "./browsertools.mjs";
 import { DEVICE_TOOLS } from "./link/device.mjs";
@@ -806,6 +806,17 @@ export class Workspace {
       this.priceTimer.unref?.();
       setTimeout(refresh, 60_000).unref?.();
     }
+    try {
+      pruneAllTraces(this);
+    } catch {}
+    if (options?.watchdogIntervalMs !== 0) {
+      this.tracePruneTimer = setInterval(() => {
+        try {
+          pruneAllTraces(this);
+        } catch {}
+      }, 6 * 3_600_000);
+      this.tracePruneTimer.unref?.();
+    }
     this.appVersion = options?.appVersion ?? WORKSPACE_APP_VERSION;
     this.toolCatalog = [];
     this.toolCatalogByName = new Map();
@@ -859,6 +870,7 @@ export class Workspace {
   /** Flush any pending save and close the underlying SQLite handle cleanly. */
   close() {
     if (this.priceTimer) clearInterval(this.priceTimer);
+    if (this.tracePruneTimer) clearInterval(this.tracePruneTimer);
     if (this.watchdogTimer) {
       clearInterval(this.watchdogTimer);
       this.watchdogTimer = null;
@@ -3553,11 +3565,12 @@ export class Workspace {
     const ownServers = allowMcp ? this.integrations.serversFor(bot, { liveOAuth }) : {};
     for (const name of Object.keys(ownServers)) {
       const rec = (this.integrations?.servers ?? []).find((s) => s.name === name);
-      if (!allowMcpServer(rec ?? name)) delete ownServers[name];
+      if (!allowMcpServer(rec ?? { name, ...(ownServers[name] ?? {}), _directConfig: ownServers[name] })) delete ownServers[name];
     }
     const pluginMcpServers = allowMcp && fullPlugins ? { ...(pluginSpec.mcpServers ?? {}) } : {};
     for (const name of Object.keys(pluginMcpServers)) {
-      if (!allowMcpServer(name)) delete pluginMcpServers[name];
+      const cfg = pluginMcpServers[name];
+      if (!allowMcpServer({ name, ...(cfg ?? {}), _directConfig: cfg })) delete pluginMcpServers[name];
     }
     if (allowMcp && isDeferred && Object.keys(pluginMcpServers).length > 0) {
       const pluginExtraServers = Object.entries(pluginMcpServers).map(([name, cfg]) => ({
@@ -3651,24 +3664,27 @@ export class Workspace {
     // background runs with any denied Composio toolkit, Composio never falls back to the harness
     // directly, which would bypass per-toolkit filtering in mcp-apps.mjs.)
     const denyDirectComposio = backgroundRun && deniedComposioToolkits(this.state.settings).size > 0;
+    const allServers = this.integrations?.servers ?? [];
     const routes = prompt.record.routes;
     const routesBefore = JSON.stringify(routes);
     for (const name of routed.keys()) routes[name] = "botkins";
     for (const name of Object.keys(ownServers)) {
-      const rec = (this.integrations?.servers ?? []).find((s) => s.name === name);
+      const rec = allServers.find((s) => s.name === name);
+      const candidate = rec ?? { name, ...(ownServers[name] ?? {}), _directConfig: ownServers[name] };
       if (
         routes[name] === "botkins" ||
         (isDeferred && this.mcpServerPolicy(bot, name).setting === "deferred") ||
-        (denyDirectComposio && isComposioServer(rec ?? { name }))
+        (denyDirectComposio && isComposioServer(candidate, allServers))
       ) {
         delete ownServers[name];
       }
     }
     for (const name of Object.keys(pluginMcpServers)) {
+      const cfg = pluginMcpServers[name];
       if (
         routes[name] === "botkins" ||
         (isDeferred && this.mcpServerPolicy(bot, name).setting === "deferred") ||
-        (denyDirectComposio && isComposioServer({ name }))
+        (denyDirectComposio && isComposioServer({ name, ...(cfg ?? {}), _directConfig: cfg }, allServers))
       ) {
         delete pluginMcpServers[name];
       }

@@ -10,7 +10,7 @@ import type { ProactiveAlert, ProactiveTrace } from "@/link/types";
 import { useCapability, useMember } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { Button, radius, space, T, Tap, useTheme } from "@/ui";
-import { ALERT, PROACTIVE_TEAM, PROACTIVE_TRACES, TRACE_OUTCOME, TRACE_REASON } from "./proactive";
+import { ALERT, PROACTIVE_TEAM, PROACTIVE_TRACES, TRACE_FILTER_REASON, TRACE_OUTCOME, TRACE_REASON } from "./proactive";
 
 const isSafeUrl = (url?: string): url is string => typeof url === "string" && /^https?:\/\//i.test(url);
 
@@ -83,6 +83,7 @@ export function AlertActions({
 
   const reasonLabel = (reason: string) => TRACE_REASON[reason as keyof typeof TRACE_REASON] ?? reason;
   const outcomeLabel = (outcome: string) => TRACE_OUTCOME[outcome as keyof typeof TRACE_OUTCOME] ?? outcome;
+  const filterReasonLabel = (reason: string) => TRACE_FILTER_REASON[reason] ?? reason;
 
   return (
     <View style={{ gap: space.sm }}>
@@ -171,7 +172,7 @@ export function AlertActions({
                     <T key={cand.id} variant="footnote" color="ink2">
                       {cand.id}: {outcomeLabel(cand.status)}
                       {cand.verification?.status ? " · " + cand.verification.status : ""}
-                      {cand.reason ? " (" + cand.reason + ")" : ""}
+                      {cand.reason ? " (" + filterReasonLabel(cand.reason) + ")" : ""}
                     </T>
                   ))}
                 </View>
@@ -184,7 +185,7 @@ export function AlertActions({
                   {trace.filters.map((f, idx) => (
                     <T key={idx} variant="footnote" color="ink2">
                       {f.name}: {f.result}
-                      {f.reason ? " (" + f.reason + ")" : ""}
+                      {f.reason ? " (" + filterReasonLabel(f.reason) + ")" : ""}
                     </T>
                   ))}
                 </View>

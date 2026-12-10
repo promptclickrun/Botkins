@@ -2,7 +2,7 @@
 // card, plus the owner-only "Why this appeared" trace view ("proactive-traces-v1"). The phone has the same
 // (mobile/src/features/bots/AlertActions.tsx), in the same words (desktop/link/proactive-words.mjs).
 import { useEffect, useState } from "react";
-import { ALERT, PROACTIVE_TRACES, TRACE_OUTCOME, TRACE_REASON } from "../desktop/link/proactive-words.mjs";
+import { ALERT, PROACTIVE_TRACES, TRACE_FILTER_REASON, TRACE_OUTCOME, TRACE_REASON } from "../desktop/link/proactive-words.mjs";
 import { errorText } from "./SettingsRows";
 import type { ProactiveAlert, ProactiveTrace, State } from "./types";
 import "./records.css";
@@ -123,7 +123,7 @@ export default function AlertActions({
                 <dl className="alert-trace-list">
                   <div>
                     <dt>Wake reason</dt>
-                    <dd>{TRACE_REASON[trace.wakeReason] ?? trace.wakeReason}</dd>
+                    <dd>{TRACE_REASON[trace.wakeReason as keyof typeof TRACE_REASON] ?? trace.wakeReason}</dd>
                   </div>
                   <div>
                     <dt>Outcome</dt>
@@ -165,7 +165,8 @@ export default function AlertActions({
                         ? "None"
                         : trace.candidates
                             .map((c) => {
-                              const details = [c.status, c.verification?.status, c.reason].filter(Boolean).join(", ");
+                              const reasonText = c.reason ? (TRACE_FILTER_REASON[c.reason] ?? c.reason) : "";
+                              const details = [c.status, c.verification?.status, reasonText].filter(Boolean).join(", ");
                               return c.id + (details ? " (" + details + ")" : "");
                             })
                             .join(", ")}
@@ -177,7 +178,10 @@ export default function AlertActions({
                       {trace.filters.length === 0
                         ? "None"
                         : trace.filters
-                            .map((f) => f.name + ": " + f.result + (f.reason ? " (" + f.reason + ")" : ""))
+                            .map((f) => {
+                              const reasonText = f.reason ? (TRACE_FILTER_REASON[f.reason] ?? f.reason) : "";
+                              return f.name + ": " + f.result + (reasonText ? " (" + reasonText + ")" : "");
+                            })
                             .join(" · ")}
                     </dd>
                   </div>

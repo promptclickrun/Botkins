@@ -26,6 +26,7 @@ export const PREFERENCES_HELP: string;
 export const ALERT: { take: string; later: string; taken: string; held: string; why: string; whyHide: string; whyEmpty: string };
 export const TRACE_REASON: Record<"signals" | "sweep" | "check" | "context" | "review", string>;
 export const TRACE_OUTCOME: Record<"alerted" | "silent" | "silenced" | "held" | "deferred" | "failed", string>;
+export const TRACE_FILTER_REASON: Record<string, string>;
 
 /** One person's entry: their own check, and whether they are notified of an alert. */
 export type ProactivePerson = { on: boolean; notify: boolean };

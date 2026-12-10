@@ -11,7 +11,7 @@ import { memberCanSpaces, memberManagesBot, memberSeesBot, personName } from "./
 import { proactiveChats, proactivePatch, proactiveStart } from "./link/proactive-rules.mjs";
 
 import { fact, personalEvidence } from "./proactive-context.mjs";
-import { digest, evaluateSuggestions, learningView, METHODS, rateSuggestion, rememberSuggestion, reviewFrom, selectSuggestion, skillCatalog, SKILL_STEPS } from "./proactive-learning.mjs";
+import { classifyLiveSourceRole, digest, evaluateSuggestions, learningView, METHODS, rateSuggestion, rememberSuggestion, reviewFrom, selectSuggestion, skillCatalog, SKILL_STEPS } from "./proactive-learning.mjs";
 import { allowBackgroundServer } from "./background-sync.mjs";
 import { appendTrace, extractFetchedUrl } from "./proactive-traces.mjs";
 import { turnLive } from "./child-work.mjs";
@@ -574,7 +574,7 @@ export class Proactive {
         const weight = gate.learning?.weights?.[id] ?? 0;
         return { id, text, ...(at && { observed: new Date(at).toISOString() }), ...(weight && { feedback: weight > 0 ? "favor this interest" : "less emphasis on this interest" }) };
       })),
-      'Return only JSON {"candidates":[{"method":"prepare","steps":["window","fit"],"refs":["evidence ID"],"title":"one short headline","why":"the concrete facts and why they matter now","next":"a suggested next step","timeSensitive":false,"verification":{"status":"verified","primarySource":"calendar or account","pending":false,"rechecked":false},"offer":{"label":"a few words for a button","prompt":"the full request, as the person would ask it"}}]}. Set verification.status to "verified", "gentle_check", "secondary_only", "unverified", or "failed". Cite 1 to 4 supplied evidence IDs per candidate. Offer at most 4 distinct candidates. Return {"candidates":[]} or ' + SILENT + ' to stay quiet.',
+      'Return only JSON {"candidates":[{"method":"prepare","steps":["window","fit"],"refs":["evidence ID"],"title":"one short headline","why":"the concrete facts and why they matter now","next":"a suggested next step","timeSensitive":false,"verification":{"status":"verified","evidenceId":"primary evidence ID","pending":false,"rechecked":false},"offer":{"label":"a few words for a button","prompt":"the full request, as the person would ask it"}}]}. For factual alerts, set verification.status to "verified" and verification.evidenceId to the host-issued primary-source evidence ID in refs, or set verification.status to "gentle_check" and phrase the headline as a non-asserting question. Use "secondary_only", "unverified", or "failed" when unconfirmed. Cite 1 to 4 supplied evidence IDs per candidate. Offer at most 4 distinct candidates. Return {"candidates":[]} or ' + SILENT + ' to stay quiet.',
     ].filter(Boolean).join("\n\n");
   }
   /** Reads use the existing Mac and enabled MCP connectors (never on-device phone tools, so
@@ -598,7 +598,7 @@ export class Proactive {
       const live = check.live ??= [];
       if (!live.some((e) => e.id === id)) {
         if (live.length >= 24) throw new Error("Use the evidence already collected for this check.");
-        live.push({ id, key: id, kind: "live" });
+        live.push({ id, key: id, kind: "live", tool: tool.name, sourceRole: classifyLiveSourceRole(tool.name, args[0]) });
       }
       const url = extractFetchedUrl(args[0]);
       const traceSources = check.traceSources ??= [];
@@ -674,17 +674,18 @@ export class Proactive {
     const silenced = await this.silence(botId, choice.candidate);
     if (silenced) {
       check.silenced = silenced;
+      const silenceReason = silenced.stage === "term" ? "rule_match" : silenced.stage === "model" ? "model_match" : "silence_check_failed";
       check.trace.filters.push({
         name: "hard_silence",
         result: "drop",
         stage: silenced.stage,
-        ...(silenced.item && { matched: silenced.item }),
-        ...(silenced.error && { reason: silenced.error }),
+        reason: silenceReason,
       });
       const chosenEntry = check.trace.candidates.find((c) => c.id === choice.candidateId);
       if (chosenEntry) {
         chosenEntry.status = "silenced";
         chosenEntry.filter = "hard_silence";
+        chosenEntry.reason = silenceReason;
       }
       delete check.choice;
       return SILENT;
@@ -696,7 +697,6 @@ export class Proactive {
       delete check.choice;
       return SILENT;
     }
-    check.alertTopic = choice.candidate.title;
     if (choice.offer) check.offer = choice.offer;
     return choice.text;
   }
@@ -906,7 +906,8 @@ export class Proactive {
           evidenceId: s.evidenceId,
           ...(s.url && { url: s.url }),
         }));
-        const topic = outcome === "alerted" ? (check?.alertTopic || (reply ? firstLine(reply, 120) : "")) : "";
+        const traceFilters = [...(check?.trace?.filters ?? [])];
+        if (outcome === "failed") traceFilters.push({ name: "run", result: "drop", reason: "run_failed" });
         appendTrace(this.ws, botId, {
           runId: run.id,
           at: check?.at ?? run.time,
@@ -915,7 +916,7 @@ export class Proactive {
           sweep: !!check?.sweep,
           sources: [...localSources, ...liveSources],
           candidates: check?.trace?.candidates ?? [],
-          filters: check?.trace?.filters ?? [],
+          filters: traceFilters,
           outcome,
           delivery: run.delivery
             ? {
@@ -923,8 +924,6 @@ export class Proactive {
                 ...(run.delivery.itemId ? { to: "feed", itemId: run.delivery.itemId } : {}),
               }
             : undefined,
-          ...(topic && { topic }),
-          ...(outcome === "failed" && run.detail && { error: String(run.detail).slice(0, 200) }),
         });
       } catch {
         // Trace persistence is best-effort and must not disrupt alert delivery or state save.

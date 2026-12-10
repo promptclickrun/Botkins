@@ -66,6 +66,26 @@ export const TRACE_OUTCOME = {
   failed: "Run failed",
 };
 
+export const TRACE_FILTER_REASON = {
+  secondary_only: "Not confirmed against primary source",
+  unverified: "Not verified against primary source",
+  failed: "Verification failed",
+  pending_unrechecked: "Pending record not rechecked",
+  missing_primary_evidence: "No primary source evidence in this run",
+  mismatched_primary_evidence: "Verification evidence did not match this run",
+  not_gentle_question: "Gentle check must ask a question",
+  missing_text: "Missing headline, reason, or next step",
+  missing_refs: "No matching evidence in this run",
+  invalid_method: "Unsupported suggestion type",
+  muted: "Muted by feedback",
+  duplicate: "Duplicate of recent alert",
+  below_rank: "Ranked below selected candidate",
+  rule_match: "Matched never list",
+  model_match: "Matched never list",
+  silence_check_failed: "Never list check failed",
+  run_failed: "Run failed",
+};
+
 const USUAL = { every: 30, sweepHours: 3, maxPerDay: 6, watch: ["runs", "tasks", "requests", "context"] };
 const plain = (value) => !!value && typeof value === "object" && !Array.isArray(value);
 

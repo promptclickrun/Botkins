@@ -23,6 +23,88 @@ export const SKILL_STEPS = {
 const SOURCES = { goal: "open goals", memory: "saved memory", chat: "past conversations", signal: "Botkins activity", live: "a connected source" };
 const METHOD_LABELS = { prepare: "Preparation", connect: "Connections", discover: "Discovery", unblock: "Unblocking work", alert: "Alerts" };
 export const VERIFICATION_STATUSES = Object.freeze(["verified", "gentle_check", "secondary_only", "unverified", "failed"]);
+export const VERIFICATION_REASON_CODES = Object.freeze([
+  "secondary_only",
+  "unverified",
+  "failed",
+  "pending_unrechecked",
+  "missing_primary_evidence",
+  "mismatched_primary_evidence",
+  "not_gentle_question",
+]);
+const SECONDARY_SOURCE_TOKENS = new Set([
+  "mail", "email", "emails", "gmail", "outlook", "imap", "inbox", "mailbox",
+  "imessage", "sms", "mms", "message", "messages", "messaging", "text", "texts",
+  "whatsapp", "telegram", "slack", "discord", "teams", "chat", "chats",
+  "notification", "notifications", "notify", "digest", "feed", "mention", "mentions",
+]);
+const QUESTION_START_RE = /^(?:check|confirm|verify|double[- ]check|did|do|does|is|are|was|were|has|have|had|can|could|would|should|might|may|still|want|wondering|quick check|possible|unconfirmed)\b/i;
+
+const COMPOSIO_META_DISCOVERY_TOOLS = new Set(["composio_search_tools", "composio_manage_connections"]);
+const COMPOSIO_META_EXEC_TOOLS = new Set(["composio_multi_execute_tool"]);
+
+function extractMetaToolSlugs(args) {
+  if (!args || typeof args !== "object") return [];
+  const slugs = [];
+  const push = (val) => {
+    if (typeof val === "string" && val.trim()) slugs.push(val.trim());
+  };
+  for (const key of ["tools", "actions", "calls"]) {
+    if (Array.isArray(args[key])) {
+      for (const item of args[key]) {
+        if (!item || typeof item !== "object") continue;
+        push(item.tool_slug ?? item.toolSlug ?? item.slug ?? item.tool ?? item.name);
+      }
+    }
+  }
+  push(args.tool_slug ?? args.toolSlug ?? args.slug ?? args.toolkit);
+  return slugs;
+}
+
+/**
+ * Classifies a host-observed live tool into "secondary" (email, texts, chat, notifications, digests),
+ * "primary" (direct account, order, calendar, issue, or system-of-record tools), or "unknown".
+ */
+export function classifyLiveSourceRole(toolName, args) {
+  if (typeof toolName !== "string" || !toolName.trim()) return "unknown";
+  const lower = toolName.trim().toLowerCase();
+  const sep = lower.indexOf("__");
+  const baseTool = sep >= 0 ? lower.slice(sep + 2) : lower;
+  if (COMPOSIO_META_DISCOVERY_TOOLS.has(baseTool)) return "unknown";
+  if (COMPOSIO_META_EXEC_TOOLS.has(baseTool)) {
+    const slugs = extractMetaToolSlugs(args);
+    if (slugs.length === 0) return "unknown";
+    const roles = slugs.map((slug) => classifyLiveSourceRole(slug));
+    if (roles.includes("primary")) return "primary";
+    if (roles.includes("secondary")) return "secondary";
+    return "unknown";
+  }
+  const cleaned = lower.replace(/^composio__/, "");
+  const tokens = cleaned.split(/[^a-z0-9]+/).filter(Boolean);
+  if (tokens.length === 0) return "unknown";
+  if (tokens.some((token) => SECONDARY_SOURCE_TOKENS.has(token))) return "secondary";
+  return "primary";
+}
+
+function liveSourceRole(fact) {
+  if (!fact || fact.kind !== "live") return "unknown";
+  if (fact.sourceRole === "primary" || fact.sourceRole === "secondary") return fact.sourceRole;
+  if (typeof fact.tool === "string" && fact.tool.trim()) return classifyLiveSourceRole(fact.tool);
+  return "unknown";
+}
+
+/**
+ * True only when the candidate actually asks gently rather than asserting an unverified fact:
+ * either the headline itself is a question ("?"), or the headline uses non-asserting check/question
+ * phrasing AND `why` asks a question ("?").
+ */
+export function isGentleQuestion({ title = "", why = "" } = {}) {
+  const cleanTitle = typeof title === "string" ? title.trim() : "";
+  const cleanWhy = typeof why === "string" ? why.trim() : "";
+  if (!cleanTitle) return false;
+  if (cleanTitle.includes("?")) return true;
+  return cleanWhy.includes("?") && QUESTION_START_RE.test(cleanTitle);
+}
 export const digest = (value) => createHash("sha256").update(value).digest("hex").slice(0, 20);
 const normalized = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const probability = (p) => Math.min(.98, Math.max(.02, p));
@@ -155,7 +237,8 @@ export function normalizeVerification(proposal) {
     proposal.primarySourceVerified !== undefined ||
     proposal.pending !== undefined ||
     proposal.rechecked !== undefined ||
-    proposal.sourceKind !== undefined;
+    proposal.sourceKind !== undefined ||
+    proposal.primaryEvidenceId !== undefined;
   if (raw == null && !hasTopLevel) return null;
   const obj = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
   let status = typeof obj.status === "string" ? obj.status.trim().toLowerCase() : "";
@@ -177,38 +260,102 @@ export function normalizeVerification(proposal) {
   }
   const pending = obj.pending === true || proposal.pending === true;
   const rechecked = obj.rechecked === true || proposal.rechecked === true;
-  const primarySource = shortText(obj.primarySource ?? obj.primary_source ?? proposal.primarySource, 80);
-  const reason = shortText(obj.reason, 160);
+  const rawEvidenceId = obj.evidenceId ?? obj.primaryEvidenceId ?? obj.primary_evidence_id ?? obj.primaryRef ?? proposal.primaryEvidenceId;
+  const evidenceId = typeof rawEvidenceId === "string" ? rawEvidenceId.trim() : "";
   return {
     status,
-    ...(primarySource && { primarySource }),
+    ...(evidenceId && { evidenceId }),
     ...(pending && { pending: true }),
     ...(rechecked && { rechecked: true }),
-    ...(reason && { reason }),
   };
 }
 
-/** Returns a short failure reason when a candidate fails the primary-source verification gate, or "". */
-export function verificationFailure(verification) {
-  if (!verification) return "";
-  if (verification.status === "secondary_only") {
-    return verification.reason || "Grounded only in a notification or secondary mention, not the primary source.";
+/**
+ * Enforces the primary-source verification gate against host-observed evidence for this run.
+ * Returns a controlled reason code from `VERIFICATION_REASON_CODES` when the candidate must be held, or "".
+ *
+ * Rules:
+ * - Explicit failure statuses (`secondary_only`, `unverified`, `failed`) or un-rechecked `pending` always hold.
+ * - `gentle_check` passes only when the candidate renders an actual non-asserting question.
+ * - Directly observed local Botkins signals (`kind === "signal"`, no `live` evidence) and nonfactual
+ *   suggestions (`prepare`, `connect`, `discover`, `unblock` without secondary-only live evidence or
+ *   ungrounded `verified` claims) are preserved.
+ * - Factual alerts (`method === "alert"` without a local signal, or any `alert` / `timeSensitive` /
+ *   secondary-source candidate on `live` evidence) MUST bind `verification.evidenceId` to a host-observed
+ *   primary `live` evidence ID in this candidate's `facts`, or render an actual `gentle_check` question.
+ */
+export function verificationFailure(verification, { method, facts = [], byId = null, title = "", why = "", timeSensitive = false } = {}) {
+  const hasFactsContext = Array.isArray(facts) && facts.length > 0;
+  const factIds = new Set(facts.map((e) => e.id));
+  const liveFacts = facts.filter((e) => e.kind === "live");
+  const primaryLiveFacts = liveFacts.filter((e) => liveSourceRole(e) === "primary");
+  const secondaryLiveFacts = liveFacts.filter((e) => liveSourceRole(e) === "secondary");
+  const hasSignal = facts.some((e) => e.kind === "signal");
+  const hasLive = liveFacts.length > 0;
+
+  if (verification) {
+    if (verification.status === "secondary_only") return "secondary_only";
+    if (verification.status === "unverified") return "unverified";
+    if (verification.status === "failed") return "failed";
+    if (verification.pending === true && verification.rechecked !== true && verification.status !== "gentle_check") {
+      return "pending_unrechecked";
+    }
+    if (verification.status === "gentle_check") {
+      if (hasFactsContext && !isGentleQuestion({ title, why })) return "not_gentle_question";
+      return "";
+    }
+    if (verification.evidenceId && hasFactsContext) {
+      const target = (byId ? byId.get(verification.evidenceId) : null) ?? facts.find((e) => e.id === verification.evidenceId);
+      if (!target || !factIds.has(target.id)) return "mismatched_primary_evidence";
+      if (target.kind === "live") {
+        const role = liveSourceRole(target);
+        if (role === "secondary") return "secondary_only";
+        if (role !== "primary") return "mismatched_primary_evidence";
+      } else if (hasLive) {
+        return "mismatched_primary_evidence";
+      } else if (method === "alert" && target.kind !== "signal") {
+        return "mismatched_primary_evidence";
+      }
+    }
   }
-  if (verification.status === "unverified") {
-    return verification.reason || "Factual claim was not verified against its primary source.";
+
+  if (!hasFactsContext) return "";
+
+  const needsLivePrimaryProof =
+    hasLive &&
+    (method === "alert" ||
+      timeSensitive === true ||
+      secondaryLiveFacts.length > 0 ||
+      verification?.status === "verified");
+
+  if (needsLivePrimaryProof) {
+    const id = verification?.evidenceId;
+    if (verification?.status !== "verified" || !id) {
+      return secondaryLiveFacts.length > 0 && primaryLiveFacts.length === 0
+        ? "secondary_only"
+        : "missing_primary_evidence";
+    }
+    const target = (byId ? byId.get(id) : null) ?? facts.find((e) => e.id === id);
+    if (!target || !factIds.has(target.id) || target.kind !== "live") return "mismatched_primary_evidence";
+    const role = liveSourceRole(target);
+    if (role === "secondary") return "secondary_only";
+    if (role !== "primary") return "mismatched_primary_evidence";
+    return "";
   }
-  if (verification.status === "failed") {
-    return verification.reason || "Primary-source verification failed.";
+
+  // Factual alerts grounded only in memory/chat/goal (neither a directly observed local Botkins signal
+  // nor a verified primary live source) must ask gently instead of asserting a fact.
+  if (method === "alert" && !hasSignal && !hasLive) {
+    return "missing_primary_evidence";
   }
-  if (verification.pending === true && verification.rechecked !== true && verification.status !== "gentle_check") {
-    return verification.reason || "Pending record was not rechecked against fresh signals.";
-  }
+
   return "";
 }
 
 /**
- * Evaluates all proposals with full per-candidate trace metadata (opaque IDs only, never evidence text)
- * and enforces the primary-source verification gate alongside dedupe and recipe filtering.
+ * Evaluates all proposals with full per-candidate trace metadata (validated opaque IDs and controlled
+ * codes only, never evidence text) and enforces the primary-source verification gate alongside dedupe
+ * and recipe filtering.
  */
 export function evaluateSuggestions(proposals, evidence, learning, recent = []) {
   const byId = new Map(evidence.map((e) => [e.id, e]));
@@ -224,17 +371,20 @@ export function evaluateSuggestions(proposals, evidence, learning, recent = []) 
   for (let i = 0; i < list.length; i++) {
     const proposal = list[i];
     const refsRaw = Array.isArray(proposal?.refs) ? proposal.refs.filter((id) => typeof id === "string") : [];
-    const candidateId = "cand_" + digest(String(i) + "\n" + String(proposal?.method ?? "") + "\n" + refsRaw.join(","));
+    const validRefs = [...new Set(refsRaw.filter((id) => byId.has(id)))].slice(0, 4);
+    const validMethod = typeof proposal?.method === "string" && Object.hasOwn(METHODS, proposal.method) ? proposal.method : "";
+    const candidateId = "cand_" + digest(String(i) + "\n" + validMethod + "\n" + validRefs.join(","));
     const verification = normalizeVerification(proposal);
+    const validEvidenceId = verification?.evidenceId && byId.has(verification.evidenceId) ? verification.evidenceId : "";
     const traceEntry = {
       id: candidateId,
-      ...(typeof proposal?.method === "string" && Object.hasOwn(METHODS, proposal.method) && { method: proposal.method }),
-      refs: refsRaw.slice(0, 4),
+      ...(validMethod && { method: validMethod }),
+      refs: validRefs,
       status: "rejected",
       ...(verification && {
         verification: {
           status: verification.status,
-          ...(verification.primarySource && { primarySource: verification.primarySource }),
+          ...(validEvidenceId && { evidenceId: validEvidenceId }),
           ...(verification.pending && { pending: true }),
           ...(verification.rechecked && { rechecked: true }),
         },
@@ -242,7 +392,7 @@ export function evaluateSuggestions(proposals, evidence, learning, recent = []) 
     };
     candidates.push(traceEntry);
 
-    if (typeof proposal?.method !== "string" || !Object.hasOwn(METHODS, proposal.method)) {
+    if (!validMethod) {
       counts.invalid++;
       traceEntry.filter = "invalid";
       continue;
@@ -280,7 +430,14 @@ export function evaluateSuggestions(proposals, evidence, learning, recent = []) 
       traceEntry.filter = "invalid";
       continue;
     }
-    const verifyError = verificationFailure(verification);
+    const verifyError = verificationFailure(verification, {
+      method,
+      facts,
+      byId,
+      title,
+      why,
+      timeSensitive: proposal.timeSensitive === true,
+    });
     if (verifyError) {
       counts.verificationHeld++;
       if (!firstHoldReason) firstHoldReason = verifyError;
@@ -325,7 +482,14 @@ export function evaluateSuggestions(proposals, evidence, learning, recent = []) 
     winner = {
       candidateId,
       priority, text: [title, why, next].join("\n\n"), refs, offer,
-      ...(verification && { verification }),
+      ...(verification && {
+        verification: {
+          status: verification.status,
+          ...(validEvidenceId && { evidenceId: validEvidenceId }),
+          ...(verification.pending && { pending: true }),
+          ...(verification.rechecked && { rechecked: true }),
+        },
+      }),
       // What the hard silence reads (desktop/proactive-preferences.mjs): the words the person would see.
       candidate: { title, why, next, ...(offer && { offer: { label: offer.label } }) },
       example: { method, sources, steps, features, key, wording, score: Math.round(priority * 100) },
