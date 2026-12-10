@@ -204,11 +204,14 @@ export default function FilesPanel({ state, chat, preview }: { state: State; cha
    * a disk): reading it would put the question on screen with no click. The computer refuses those too.
    */
   const home = places.find((place) => place.kind === "home")?.path;
+  const hovered = useRef<string>(undefined);
   const prefetch = (path: string) => {
+    hovered.current = path;
     if (expanded.has(path) || asked.current.has(path) || listings.has(keyOf(path)) || !prefetchable(path, home)) return;
     prefetcher.hover(path, () =>
       enqueue(async () => {
-        if (!live.current || asked.current.has(path)) return;
+        // Waited in the queue: read only while the pointer is still on it.
+        if (!live.current || asked.current.has(path) || hovered.current !== path) return;
         await listings.prefetch(keyOf(path), () => api["files.list"]!({ chatId: chat.id, path, limit: LIST_PAGE, prefetch: true }));
       }),
     );
@@ -524,7 +527,10 @@ export default function FilesPanel({ state, chat, preview }: { state: State; cha
                     title={entry.path + (entry.ignored ? " (ignored by git)" : "") + (entry.link ? " (a link)" : "")}
                     onClick={() => activate(row)}
                     onPointerEnter={folder ? () => prefetch(entry.path) : undefined}
-                    onPointerLeave={folder ? () => prefetcher.leave(entry.path) : undefined}
+                    onPointerLeave={folder ? () => {
+                      if (hovered.current === entry.path) hovered.current = undefined;
+                      prefetcher.leave(entry.path);
+                    } : undefined}
                     onDoubleClick={() => folder && goTo(entry.path)}
                     onContextMenu={(e) => showMenu(e, { path: entry.path, name: row.name, kind: entry.kind })}
                   >

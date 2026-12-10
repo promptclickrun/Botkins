@@ -169,7 +169,8 @@ export class WorkspaceFiles {
   async list({ chatId, path: raw, after, offset = 0, limit = this.maxEntries, prefetch = false } = {}) {
     // A whole path needs no look at the chat's places: only that the chat is here.
     const path = raw === undefined || raw === null || raw === "" ? (await this.places(chatId)).start : (await this.placesOf(chatId), wholePath(raw));
-    if (prefetch && this.guarded(path, "/")) throw new Error("That folder is read when it is opened.");
+    // Checked on the path and on where it leads (a link to ~/Documents): realpath reads only the links on the way.
+    if (prefetch && (this.guarded(path, "/") || this.guarded(await realpath(path).catch(() => path), "/"))) throw new Error("That folder is read when it is opened.");
     const size = Number.isInteger(limit) && limit > 0 ? Math.min(limit, this.maxEntries) : this.maxEntries;
     const folder = await stat(path).catch(() => null);
     if (!folder?.isDirectory()) throw new Error("That folder doesn't exist any more.");

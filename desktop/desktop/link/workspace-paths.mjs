@@ -137,7 +137,7 @@ export function workspaceFileArgs(method, args) {
     const count = (value, min, max) => value === undefined || (Number.isInteger(value) && value >= min && value <= max);
     if (!count(input.offset, 0, 10_000_000) || !count(input.limit, 1, MAX_LIST_ENTRIES) || (input.prefetch !== undefined && typeof input.prefetch !== "boolean")) throw new Error("That folder can't be shown.");
     const after = input.after;
-    if (after !== undefined && !(after && typeof after === "object" && (after.kind === "file" || after.kind === "folder") && typeof after.name === "string" && after.name.length > 0 && after.name.length <= 1024 && !/[\0/\\]/.test(after.name)))
+    if (after !== undefined && !(after && typeof after === "object" && (after.kind === "file" || after.kind === "folder") && typeof after.name === "string" && after.name.length > 0 && after.name.length <= 1024 && !/[\0/]/.test(after.name)))
       throw new Error("That folder can't be shown.");
     return [
       {

@@ -177,8 +177,10 @@ test("a read ahead of a click is refused unread for a folder a Mac guards, and a
   files.readFolder = (path) => (reads++, real(path));
   await assert.rejects(files.list({ chatId: "c", path: join(home, "Documents"), prefetch: true }), /read when it is opened/);
   await assert.rejects(files.list({ chatId: "c", path: join(home, "Documents", "deeper"), prefetch: true }), /read when it is opened/);
+  symlinkSync(join(home, "Documents"), join(home, "Code", "docs-link"));
+  await assert.rejects(files.list({ chatId: "c", path: join(home, "Code", "docs-link"), prefetch: true }), /read when it is opened/, "a link into a guarded folder is refused too");
   assert.equal(reads, 0, "nothing was read, so the system asks nothing");
-  assert.equal((await files.list({ chatId: "c", path: join(home, "Code"), prefetch: true })).entries.length, 1, "an ordinary folder is read ahead");
+  assert.equal((await files.list({ chatId: "c", path: join(home, "Code"), prefetch: true })).entries.length, 2, "an ordinary folder is read ahead");
   assert.equal((await files.list({ chatId: "c", path: join(home, "Documents") })).entries.length, 1, "a click reads it as before");
 });
 
@@ -357,7 +359,8 @@ test("the link lets the three calls through for the owner alone, cut to their sh
   assert.deepEqual(remoteArgs("files.list", [{ chatId: "c1", path: "/", offset: 500, limit: 500 }]), [{ chatId: "c1", path: "/", offset: 500, limit: 500 }]);
   // A page after the last entry shown, and a read ahead of a click.
   assert.deepEqual(remoteArgs("files.list", [{ chatId: "c1", path: "/", after: { kind: "file", name: "a.txt", x: 1 }, limit: 500, prefetch: true }]), [{ chatId: "c1", path: "/", after: { kind: "file", name: "a.txt" }, limit: 500, prefetch: true }]);
-  for (const bad of [{ offset: -1 }, { offset: 1.5 }, { offset: "5" }, { limit: 0 }, { limit: 2001 }, { limit: null }, { prefetch: "yes" }, { after: { kind: "link", name: "a" } }, { after: { kind: "file", name: "" } }, { after: { kind: "file", name: "../a" } }, { after: "a" }])
+  assert.deepEqual(remoteArgs("files.list", [{ chatId: "c1", path: "/", after: { kind: "file", name: "a\\b.txt" } }]), [{ chatId: "c1", path: "/", after: { kind: "file", name: "a\\b.txt" } }], "a backslash is a name's own on a Mac or Linux");
+  for (const bad of [{ offset: -1 }, { offset: 1.5 }, { offset: "5" }, { limit: 0 }, { limit: 2001 }, { limit: null }, { prefetch: "yes" }, { after: { kind: "link", name: "a" } }, { after: { kind: "file", name: "" } }, { after: { kind: "file", name: "../a" } }, { after: { kind: "file", name: "a\u0000b" } }, { after: "a" }])
     assert.throws(() => remoteArgs("files.list", [{ chatId: "c1", path: "/", ...bad }]), /can't be shown/, JSON.stringify(bad));
   for (const bad of [{ chatId: "c1", path: "app" }, { chatId: "c1", path: "/a/../b" }, { chatId: "c1", path: "~/x" }, { chatId: "c1", path: "\\\\server\\x" }, { chatId: "c1", path: "/a\nb" }, { chatId: "c1", path: "/" + "x".repeat(4100) }, { path: "/a" }, "x"])
     assert.throws(() => remoteArgs("files.list", [bad]), /can't be shown|Choose a chat/, JSON.stringify(bad).slice(0, 40));
