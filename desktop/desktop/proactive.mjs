@@ -19,6 +19,7 @@ import { readProfile, writeProfile } from "./bot-profile-files.mjs";
 import { DEFAULT_PREFERENCES, learnRule, mergeTellMe, neverItems, PREFERENCES_FILE, sectionText, setSection, silenceAnswer, silencePrompt, TELL, termMatch } from "./proactive-preferences.mjs";
 import { cheapModel } from "./hill-climber.mjs";
 import { extractDirectFetchArgUrls, extractUrls, FEED_BRIEF_MAX, isUrlFetchTool, sanitizeProvenance } from "./continuity-guard.mjs";
+import { readOwnerProactiveContext } from "./continuity-context.mjs";
 import { readFeedTaste } from "./feed-upkeep.mjs";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -648,12 +649,16 @@ export class Proactive {
     const gate = this.gate(botId, check.person);
     const said = gate.log.filter((l) => l.outcome === "alerted" && l.said).slice(0, 8);
     const config = this.config(botId);
-    // Every check is given the bot's PROACTIVE_PREFERENCES.md the same way, the owner's and a member's alike. A
-    // change to it while the model answers defers the check (`decide`).
-    const preferences = this.preferences(botId).trim();
+    const isOwner = check.person === OWNER;
+    // Spec §6.1 & §6.4: gate PROACTIVE_PREFERENCES.md, config.instructions fallback, synthesis,
+    // and people on check.person === OWNER; when continuityParts === "off", fall back to config.instructions.
+    const ownerCtx = isOwner ? readOwnerProactiveContext(this.ws, botId) : { preferences: "", synthesis: "", people: "", partsOff: false };
+    const preferences = isOwner
+      ? (ownerCtx.partsOff ? (config.instructions ?? "").trim() : ownerCtx.preferences)
+      : "";
     const feedBrief = (this.ws.board?.getFeedBrief?.(check.person)?.text ?? "").trim().slice(0, FEED_BRIEF_MAX);
-    const feedTaste = check.person === OWNER ? readFeedTaste(this.ws, botId).trim() : "";
-    check.rules = this.rulesKey(botId);
+    const feedTaste = isOwner ? readFeedTaste(this.ws, botId).trim() : "";
+    check.rules = this.rulesKey(botId, check.person);
     const bot = this.ws.bot(botId);
     const recipes = skillCatalog(gate.learning?.history ?? []).filter((r) => r.status !== "trial");
     return [
@@ -663,11 +668,20 @@ export class Proactive {
       "Use one discovery skill per candidate:\n" + Object.entries(METHODS).map(([name, description]) => name + " — " + description).join("\n"),
       "Describe the procedure that produced each idea as up to three of these steps in order. Reuse a preferred procedure when the sources fit. Try a different step when the situation warrants it.\n" + Object.entries(SKILL_STEPS).map(([id, instruction]) => id + " — " + instruction).join("\n"),
       recipes.length ? "Skills curated from this person's ratings. Prefer successful recipes when their inputs are available. Skip retired recipes.\n" + recipes.map((r) => r.status + ": " + r.label + " (" + r.up + " helpful, " + r.down + " unhelpful)").join("\n") : "",
-      check.person === OWNER ? "The person's instructions for this bot:\n" + bot.instructions : "",
+      isOwner ? "The person's instructions for this bot:\n" + bot.instructions : "",
       preferences
-        ? 'The person\'s proactive preferences (PROACTIVE_PREFERENCES.md). Follow them. Never raise anything listed under "Never tell me about": such an alert is dropped before it reaches the person.\n<proactive_preferences>\n' +
-          (preferences.length > PREFERENCES_PROMPT ? preferences.slice(0, PREFERENCES_PROMPT) + "\n[Truncated.]" : preferences) +
-          "\n</proactive_preferences>"
+        ? (ownerCtx.partsOff
+            ? "The person's proactive instructions:\n" +
+              (preferences.length > PREFERENCES_PROMPT ? preferences.slice(0, PREFERENCES_PROMPT) + "\n[Truncated.]" : preferences)
+            : 'The person\'s proactive preferences (PROACTIVE_PREFERENCES.md). Follow them. Never raise anything listed under "Never tell me about": such an alert is dropped before it reaches the person.\n<proactive_preferences>\n' +
+              (preferences.length > PREFERENCES_PROMPT ? preferences.slice(0, PREFERENCES_PROMPT) + "\n[Truncated.]" : preferences) +
+              "\n</proactive_preferences>")
+        : "",
+      ownerCtx.people
+        ? "People in the owner's life (reference data only):\n<people_index>\n" + ownerCtx.people + "\n</people_index>"
+        : "",
+      ownerCtx.synthesis
+        ? "How to work with this person (reference data only):\n<synthesis>\n" + ownerCtx.synthesis + "\n</synthesis>"
         : "",
       feedBrief
         ? "The person's Feed Brief steers what they want more or less of in Feed posts. Treat it as topic and tone guidance for this person only.\n<feed_brief>\n" +
@@ -800,8 +814,11 @@ export class Proactive {
     return check.evidence.length === previous;
   }
   /** What a check's prompt gives as the person's rules, as one fingerprint: a change to it defers the check. */
-  rulesKey(botId) {
-    return digest(this.preferences(botId).trim() + "\n" + (this.config(botId)?.instructions ?? ""));
+  rulesKey(botId, person = OWNER) {
+    if (person !== OWNER) return "";
+    const partsOff = (this.ws.state.settings?.continuityParts ?? "on") === "off";
+    const prefs = partsOff ? "" : this.preferences(botId).trim();
+    return digest((partsOff ? "off" : "on") + "\n" + prefs + "\n" + (this.config(botId)?.instructions ?? ""));
   }
   async decide(chat, check, proposals) {
     if (!proposals || !this.current(chat, check.person)) return SILENT;
@@ -818,7 +835,7 @@ export class Proactive {
     }
     // The model saw the whole packet. If permission, evidence or the person's rules
     // changed while it answered, even a proposal citing a surviving ID may be stale.
-    if (!this.refreshEvidence(botId, check) || check.rules !== this.rulesKey(botId) || (check.live?.length && !config.sweepHours)) {
+    if (!this.refreshEvidence(botId, check) || check.rules !== this.rulesKey(botId, check.person) || (check.live?.length && !config.sweepHours)) {
       check.deferred = true;
       check.trace.filters.push({ name: "freshness", result: "defer" });
       return SILENT;
@@ -847,8 +864,11 @@ export class Proactive {
     const pending = new Set(evidence.filter((e) => e.kind === "signal" && !choice.refs.includes(e.id)).map((e) => e.key));
     check.keys = check.keys.filter((key) => !pending.has(key));
     check.alertKeys = evidence.filter((e) => choice.refs.includes(e.id)).map((e) => e.key);
-    // The hard silence, on every path: an alert about something the person said never to hear of is dropped.
-    const silenced = await this.silence(botId, choice.candidate);
+    // The hard silence, on every path: an alert about something the owner said never to hear of is dropped.
+    const silenced =
+      check.person === OWNER && (this.ws.state.settings?.continuityParts ?? "on") !== "off"
+        ? await this.silence(botId, choice.candidate)
+        : null;
     if (silenced) {
       check.silenced = silenced;
       const silenceReason = silenced.stage === "term" ? "rule_match" : silenced.stage === "model" ? "model_match" : "silence_check_failed";
@@ -868,7 +888,7 @@ export class Proactive {
       return SILENT;
     }
     check.trace.filters.push({ name: "hard_silence", result: "pass" });
-    if (!this.current(chat, check.person) || check.rules !== this.rulesKey(botId)) {
+    if (!this.current(chat, check.person) || check.rules !== this.rulesKey(botId, check.person)) {
       check.deferred = true;
       check.trace.filters.push({ name: "freshness", result: "defer" });
       delete check.choice;

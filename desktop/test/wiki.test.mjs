@@ -600,5 +600,5 @@ test("a retried routine or task run stays unattended", async (t) => {
   assert.equal(ws.state.runs[0].scheduleId, 7, "the retry is the same kind of run");
   assert.notEqual(ws.state.runs[0].id, first.id);
   const session = fake.log.sessions.get(fake.log.created[0]);
-  assert.deepEqual(session.toolNames().filter((n) => n.startsWith("wiki_") || n.startsWith("memory_")), ["memory_read", "wiki_read", "wiki_search"]);
+  assert.deepEqual(session.toolNames().filter((n) => n.startsWith("wiki_") || n.startsWith("memory_")), ["memory_explain", "memory_read", "memory_search", "wiki_read", "wiki_search"]);
 });

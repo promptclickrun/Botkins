@@ -312,6 +312,92 @@
 .int-count-note.over {
   color: var(--danger);
 }
+.int-mem-tabs {
+  display: inline-flex;
+  gap: 6px;
+}
+.int-mem-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.int-mem-search {
+  flex: 1 1 180px;
+  min-width: 140px;
+}
+.int-mem-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: calc(12px * var(--text-scale));
+  color: var(--muted);
+}
+.int-mem-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.int-mem-item {
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 6px;
+}
+.int-mem-item.muted .int-mem-text {
+  color: var(--muted);
+}
+.int-mem-text {
+  font-size: calc(13px * var(--text-scale));
+  line-height: 1.45;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.int-mem-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: calc(12px * var(--text-scale));
+  color: var(--muted);
+}
+.int-mem-tag {
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: calc(11px * var(--text-scale));
+}
+.int-mem-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.int-mem-actions .danger-link {
+  color: var(--danger);
+}
+.int-mem-explain {
+  margin-top: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--canvas);
+  font-size: calc(12px * var(--text-scale));
+  color: var(--ink);
+  display: grid;
+  gap: 6px;
+}
+.int-mem-explain p {
+  margin: 0;
+}
+.int-mem-chain ol {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+}
+.int-mem-chain small {
+  color: var(--muted);
+}
 .memory-peek {
   margin: 4px 0 6px;
   padding: 8px 10px;

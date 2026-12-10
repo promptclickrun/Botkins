@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { starterBots, Workspace } from "./starter.mjs";
 import { dispatch } from "../desktop/routines.mjs";
 import { botProfileView, profileContext, profileFiles, readProfile, setBotProfileFile, writeProfile } from "../desktop/bot-profile-files.mjs";
+import { buildPersonalContext } from "../desktop/continuity-context.mjs";
 import { DEFAULT_PREFERENCES, learnRule, mergeTellMe, neverItems, sectionText, SECTIONS, setSection, silenceAnswer, termMatch } from "../desktop/proactive-preferences.mjs";
 import { BUDGET, crossFileDuplicate, proactiveRule, unattendedWrite } from "../desktop/hill-climber.mjs";
 import { STARTERS } from "../desktop/starters.mjs";
@@ -73,14 +74,18 @@ test("the profile allowlist holds the two new files, each with the same checks",
   assert.throws(() => readProfile(ws, "pip", FILE), /64 KiB/, "an oversized file is refused");
 });
 
-test("normal turns carry TOOLS.md and PROACTIVE_PREFERENCES.md; an app's save names the text it replaces", (t) => {
+test("normal turns carry TOOLS.md and PROACTIVE_PREFERENCES.md as live parts; an app's save names the text it replaces", (t) => {
   const { ws } = setup(t);
   writeProfile(ws, "pip", { file: "TOOLS.md", previous: "", text: "- The hallway camera is Porch." });
   writeProfile(ws, "pip", { file: FILE, previous: readProfile(ws, "pip", FILE), text: setSection(DEFAULT_PREFERENCES, "Never tell me about", "- Newsletters") });
+  // Continuity 5 (§5.3): TOOLS.md and PROACTIVE_PREFERENCES.md live in cache-warm live parts, not profileContext().
   const context = profileContext(ws, "pip");
-  assert.match(context, /<bot_profile_file name="TOOLS\.md">[\s\S]*Porch/);
-  assert.match(context, /<bot_profile_file name="PROACTIVE_PREFERENCES\.md">[\s\S]*Newsletters/);
-  assert.doesNotMatch(profileContext(ws, "pip", { skip: [FILE] }), /PROACTIVE_PREFERENCES/);
+  assert.doesNotMatch(context, /TOOLS\.md/);
+  assert.doesNotMatch(context, /PROACTIVE_PREFERENCES\.md/);
+  const live = buildPersonalContext(ws, ws.bot("pip"), { ownerOnly: true });
+  assert.match(live.parts.tools ?? "", /Porch/);
+  assert.match(live.parts.preferences ?? "", /Newsletters/);
+  assert.equal(buildPersonalContext(ws, ws.bot("pip"), { ownerOnly: true, continuityParts: "off" }).parts.preferences, "");
 
   const view = botProfileView(ws, "pip");
   assert.deepEqual(view.files.map((f) => f.file), profileFiles);

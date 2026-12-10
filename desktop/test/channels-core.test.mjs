@@ -360,14 +360,15 @@ test("Restricted tool profile: refuses shell, write, node, browser, vault/email 
   const defs = Array.isArray(cfg.tools) ? cfg.tools : cfg.tools?.definitions ?? [];
   const toolNames = defs.map((tool) => tool.name);
 
-  // Read-only knowledge tools stay on.
+  // Read-only non-personal knowledge tools stay on.
   assert.ok(toolNames.includes("wiki_read"), "wiki_read should be available");
   assert.ok(toolNames.includes("wiki_search"), "wiki_search should be available");
-  assert.ok(toolNames.includes("memory_read"), "memory_read should be available");
   assert.ok(toolNames.includes("session_search"), "session_search should be available");
 
-  // Mutating / dangerous / external tools are completely excluded.
+  // Mutating / dangerous / external / owner-personal tools are completely excluded.
   for (const forbidden of [
+    "memory_read",
+    "profile_read",
     "memory_save",
     "wiki_write",
     "browser_open",

@@ -17,8 +17,6 @@ export const RESTRICTED_READ_ONLY_TOOLS = Object.freeze(
   new Set([
     "wiki_read",
     "wiki_search",
-    "memory_read",
-    "profile_read",
     "session_search",
     "session_read",
   ]),

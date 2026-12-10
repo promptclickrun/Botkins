@@ -25,7 +25,7 @@ function makeWorkspace(t, opts = {}) {
 test("default policy matches today's tool list and tags every session tool with a canonical family", (t) => {
   const { ws } = makeWorkspace(t);
   const bot = ws.state.bots[0];
-  const chat = ws.createChat(bot.id);
+  const chat = ws.chat(ws.createChat(bot.id));
   const run = { id: "r-default", chatId: chat.id, botId: bot.id, status: "Working", steps: [] };
   const tools = ws.sessionTools(bot, chat, run);
 
@@ -57,7 +57,7 @@ test("default policy matches today's tool list and tags every session tool with 
 test("tool or family set to off is omitted from sessionTools, and per-tool override wins over family", (t) => {
   const { ws } = makeWorkspace(t);
   const bot = ws.state.bots[0];
-  const chat = ws.createChat(bot.id);
+  const chat = ws.chat(ws.createChat(bot.id));
   const run = { id: "r-off", chatId: chat.id, botId: bot.id, status: "Working", steps: [] };
 
   // Turn a single tool off.
@@ -120,13 +120,14 @@ test("policyFor denies tools removed by turn kind, member role, or channel profi
     ws.setBotToolPolicy(bot.id, name, "always", { scope: "tool" });
   }
 
-  // 1. Helper chat (`chat.helper = true`): only record tools.
+  // 1. Helper chat (`chat.helper = true`): non-personal record tools only (personal memory/profile excluded by §6.1).
   const helperChat = { id: "c-helper", botId: bot.id, helper: true, messages: [] };
   const helperRun = { id: "r-helper", chatId: helperChat.id, botId: bot.id };
   assert.equal(ws.policyFor(bot, helperChat, helperRun, null, "task_create"), "denied");
   assert.equal(ws.policyFor(bot, helperChat, helperRun, null, "routine_create"), "denied");
   assert.equal(ws.policyFor(bot, helperChat, helperRun, null, "ask_user"), "denied");
-  assert.equal(ws.policyFor(bot, helperChat, helperRun, null, "memory_read"), "always");
+  assert.equal(ws.policyFor(bot, helperChat, helperRun, null, "memory_read"), "denied");
+  assert.equal(ws.policyFor(bot, helperChat, helperRun, null, "wiki_read"), "always");
 
   // 2. Panel refresh (`run.panelId`): denies teamwork, routines, tasks, ask_user, profile_write, memory_save.
   const panelChat = { id: "c-panel", botId: bot.id, messages: [] };
@@ -163,7 +164,7 @@ test("policyFor denies tools removed by turn kind, member role, or channel profi
   assert.equal(ws.policyFor(bot, memberChat, memberRun, memberTask, "search_plugins"), "denied");
   assert.equal(ws.policyFor(bot, memberChat, memberRun, memberTask, "node_exec"), "denied");
 
-  // 6. Channel restricted profile denies mutating tools even if set to always.
+  // 6. Channel restricted profile denies mutating tools and owner-personal memory/profile tools (§6.1) even if set to always.
   const channelChat = {
     id: "c-chan",
     botId: bot.id,
@@ -173,7 +174,8 @@ test("policyFor denies tools removed by turn kind, member role, or channel profi
   const channelRun = { id: "r-chan", chatId: channelChat.id, botId: bot.id };
   assert.equal(ws.policyFor(bot, channelChat, channelRun, null, "task_create"), "denied");
   assert.equal(ws.policyFor(bot, channelChat, channelRun, null, "routine_create"), "denied");
-  assert.equal(ws.policyFor(bot, channelChat, channelRun, null, "memory_read"), "always");
+  assert.equal(ws.policyFor(bot, channelChat, channelRun, null, "memory_read"), "denied");
+  assert.equal(ws.policyFor(bot, channelChat, channelRun, null, "wiki_read"), "always");
 });
 
 test("SQLite migrates v1 to v2, rebuilds tool_catalog at startup and on version change, and increments tool_usage", (t) => {
@@ -229,7 +231,7 @@ test("SQLite migrates v1 to v2, rebuilds tool_catalog at startup and on version 
 
     // Usage counter increments when a wrapped tool runs.
     const bot = ws2.state.bots[0];
-    const chat = ws2.createChat(bot.id);
+    const chat = ws2.chat(ws2.createChat(bot.id));
     const run = { id: "r-usage", chatId: chat.id, botId: bot.id, status: "Working", steps: [] };
     const activeTask = { stopped: false };
     ws2.active.set(chat.id, activeTask);
@@ -270,7 +272,7 @@ test("JSON workspace backend stores tool policies and usage in workspace state a
     ws.setBotToolPolicy(bot.id, "routine_list", "always", { scope: "tool" });
 
     // Execute a tool to verify JSON usage tracking.
-    const chat = ws.createChat(bot.id);
+    const chat = ws.chat(ws.createChat(bot.id));
     const run = { id: "r-json", chatId: chat.id, botId: bot.id, status: "Working", steps: [] };
     const activeTask = { stopped: false };
     ws.active.set(chat.id, activeTask);

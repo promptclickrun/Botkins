@@ -24,7 +24,9 @@ import {
   validateRepairRecord,
   validateSynthesisMarkdown,
 } from "./dreaming.mjs";
+import { PROMPT_PROFILE_FILES } from "./bot-profile-files.mjs";
 import { MEMORY_MAX } from "./memory.mjs";
+import { readEraseKeyIfPresent } from "./memory-tier.mjs";
 import { listGoalNotes, rotateGoalBriefs } from "./goal-workspaces.mjs";
 
 const STAGING_TTL_MS = 24 * 60 * 60 * 1000;
@@ -579,8 +581,29 @@ function validateJsonlOpsStructure(op, ops) {
   return { ok: true };
 }
 
+function eraseKeysFor(ws, hostKey = "") {
+  const keys = [hostKey ?? ""];
+  const fileKey = ws?.dir ? readEraseKeyIfPresent(ws.dir) : "";
+  if (fileKey && !keys.includes(fileKey)) keys.push(fileKey);
+  return keys;
+}
+
+function addTextErasedHashes(erasedHashes, text, hostKeys) {
+  if (typeof text !== "string" || !text) return;
+  for (const key of hostKeys) erasedHashes.add(continuityTextHash(text, key));
+}
+
+function textMatchesErased(text, erasedHashes, hostKeys) {
+  if (!erasedHashes || erasedHashes.size === 0 || typeof text !== "string" || !text) return false;
+  for (const key of hostKeys) {
+    if (erasedHashes.has(continuityTextHash(text, key))) return true;
+  }
+  return false;
+}
+
 /** Applies structured jsonl `ops` ({ append, patch }) onto live JSONL records, returning replayed records + undo metadata. */
-function applyJsonlOps(liveRecords, ops, { hostKey = "", erasedHashes: extraErased = null, rebase = false } = {}) {
+function applyJsonlOps(liveRecords, ops, { hostKey = "", hostKeys = null, erasedHashes: extraErased = null, rebase = false } = {}) {
+  const keys = hostKeys ?? [hostKey ?? ""];
   const next = liveRecords.map((r) => structuredClone(r));
   const byId = new Map();
   const legacyKeys = new Set();
@@ -592,7 +615,7 @@ function applyJsonlOps(liveRecords, ops, { hostKey = "", erasedHashes: extraEras
     if (r?.legacyKey) legacyKeys.add(r.legacyKey);
     if (r?.tombstone?.reason === "erased") {
       if (r.textHash) erasedHashes.add(r.textHash);
-      if (typeof r.text === "string" && r.text) erasedHashes.add(continuityTextHash(r.text, hostKey));
+      addTextErasedHashes(erasedHashes, r.text, keys);
     }
   }
 
@@ -649,8 +672,7 @@ function applyJsonlOps(liveRecords, ops, { hostKey = "", erasedHashes: extraEras
       return { ok: false, reason: "duplicate-legacy-key" };
     }
     const declaredHash = typeof entry.textHash === "string" && entry.textHash ? entry.textHash : null;
-    const computedHash = typeof entry.text === "string" && entry.text ? continuityTextHash(entry.text, hostKey) : null;
-    if ((declaredHash && erasedHashes.has(declaredHash)) || (computedHash && erasedHashes.has(computedHash))) {
+    if ((declaredHash && erasedHashes.has(declaredHash)) || textMatchesErased(entry.text, erasedHashes, keys)) {
       if (rebase) continue;
       return { ok: false, reason: "erased-text-blocked" };
     }
@@ -728,6 +750,7 @@ function forEachContinuityJsonlFile(ws, visitor) {
 
 /** Collects all erased text hashes across every continuity JSONL store on the host (§4.5). */
 export function collectAllErasedHashes(ws, hostKey = "") {
+  const keys = eraseKeysFor(ws, hostKey);
   const erasedHashes = new Set();
   forEachContinuityJsonlFile(ws, (_filePath, buf) => {
     for (const line of buf.toString("utf8").split("\n")) {
@@ -737,7 +760,7 @@ export function collectAllErasedHashes(ws, hostKey = "") {
         const rec = JSON.parse(raw);
         if (rec?.tombstone?.reason !== "erased") continue;
         if (typeof rec.textHash === "string" && rec.textHash) erasedHashes.add(rec.textHash);
-        if (typeof rec.text === "string" && rec.text) erasedHashes.add(continuityTextHash(rec.text, hostKey));
+        addTextErasedHashes(erasedHashes, rec.text, keys);
       } catch { /* ignore malformed historical lines outside target */ }
     }
   });
@@ -755,7 +778,7 @@ export function collectAllErasedHashes(ws, hostKey = "") {
           for (const rec of parsed?.items ?? []) {
             if (rec?.tombstone?.reason !== "erased") continue;
             if (typeof rec.textHash === "string" && rec.textHash) erasedHashes.add(rec.textHash);
-            if (typeof rec.text === "string" && rec.text) erasedHashes.add(continuityTextHash(rec.text, hostKey));
+            addTextErasedHashes(erasedHashes, rec.text, keys);
           }
         } catch { /* ignore */ }
       }
@@ -854,14 +877,24 @@ function readOwnerBankEntries(ws) {
  * Only when a matching live S3 entry exists in `memory/@owner/bank/` AND
  * (`before.length > 0.8 * MEMORY_MAX` OR the matching S3 entry was superseded).
  */
-function canBankCurateDemote(line, liveMemoryLength, bankEntries, hostKey = "") {
+function canBankCurateDemote(line, liveMemoryLength, bankEntries, hostKey = "", hostKeys = null) {
   const norm = normalizeContinuityText(line);
   if (!norm) return true;
-  const hash = continuityTextHash(line, hostKey);
+  const stripped = line.replace(/^[-*]\s+/, "").trim();
+  const normStripped = stripped ? normalizeContinuityText(stripped) : norm;
+  const keys = hostKeys ?? [hostKey ?? ""];
+  const hashes = new Set();
+  for (const k of keys) {
+    hashes.add(continuityTextHash(line, k));
+    if (stripped) hashes.add(continuityTextHash(stripped, k));
+  }
   const matching = bankEntries.filter((e) => {
     if (!e || e.tombstone) return false;
-    if (typeof e.text === "string" && normalizeContinuityText(e.text) === norm) return true;
-    if (e.textHash && e.textHash === hash) return true;
+    if (typeof e.text === "string") {
+      const eNorm = normalizeContinuityText(e.text);
+      if (eNorm === norm || eNorm === normStripped) return true;
+    }
+    if (e.textHash && hashes.has(e.textHash)) return true;
     return false;
   });
   if (matching.length === 0) return false;
@@ -1616,7 +1649,7 @@ export function stageChangeSet(ws, changeSet, { hostKey = "" } = {}) {
         safeRm(ws, runDir, { recursive: true, force: true });
         throw new Error("Live JSONL is unreadable: " + parsed.reason);
       }
-      const applied = applyJsonlOps(parsed.records, ops, { hostKey, rebase: false });
+      const applied = applyJsonlOps(parsed.records, ops, { hostKey, hostKeys: eraseKeysFor(ws, hostKey), rebase: false });
       if (!applied.ok) {
         safeRm(ws, runDir, { recursive: true, force: true });
         throw new Error("Staging JSONL op failed: " + applied.reason);
@@ -1749,6 +1782,7 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "", r
 
   const bankEntries = passId === "bank-curate" ? readOwnerBankEntries(ws) : [];
   const knownIds = collectLiveEntryIds(ws, botId);
+  const hostKeys = eraseKeysFor(ws, hostKey);
   const globalErasedHashes = collectAllErasedHashes(ws, hostKey);
 
   // First pass: check target classification, freshness, and rebase JSONL ops on baseHash mismatch.
@@ -1835,6 +1869,7 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "", r
       }
       const applied = applyJsonlOps(liveParsed.records, target.ops, {
         hostKey,
+        hostKeys,
         erasedHashes: globalErasedHashes,
         rebase: !isFresh,
       });
@@ -1875,7 +1910,7 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "", r
         if (rec?.id && !rec.tombstone) knownIds.add(rec.id);
         if (rec?.tombstone?.reason === "erased") {
           if (typeof rec.textHash === "string" && rec.textHash) globalErasedHashes.add(rec.textHash);
-          if (typeof rec.text === "string" && rec.text) globalErasedHashes.add(continuityTextHash(rec.text, hostKey));
+          addTextErasedHashes(globalErasedHashes, rec.text, hostKeys);
         }
       }
       if (passId === "bank-curate" && meta.storeId === "S3") {
@@ -2025,13 +2060,13 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "", r
             return { ok: false, status: "rejected", reason: "erased-tombstone-removed" };
           }
           if (rec.textHash) erasedHashes.add(rec.textHash);
-          if (typeof rec.text === "string" && rec.text) erasedHashes.add(continuityTextHash(rec.text, hostKey));
+          addTextErasedHashes(erasedHashes, rec.text, hostKeys);
         }
       }
       for (const rec of parsed.records) {
         if (rec?.tombstone?.reason !== "erased") continue;
         if (rec.textHash) erasedHashes.add(rec.textHash);
-        if (typeof rec.text === "string" && rec.text) erasedHashes.add(continuityTextHash(rec.text, hostKey));
+        addTextErasedHashes(erasedHashes, rec.text, hostKeys);
       }
 
       let liveCount = 0;
@@ -2042,8 +2077,7 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "", r
           liveCount++;
           if (erasedHashes.size > 0) {
             const declaredHash = typeof rec.textHash === "string" && rec.textHash ? rec.textHash : null;
-            const computedHash = typeof rec.text === "string" && rec.text ? continuityTextHash(rec.text, hostKey) : null;
-            if ((declaredHash && erasedHashes.has(declaredHash)) || (computedHash && erasedHashes.has(computedHash))) {
+            if ((declaredHash && erasedHashes.has(declaredHash)) || textMatchesErased(rec.text, erasedHashes, hostKeys)) {
               return { ok: false, status: "rejected", reason: `line-${i + 1}:erased-text-blocked` };
             }
           }
@@ -2172,10 +2206,8 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "", r
         const isAdded = !liveBuf || !beforeLines.has(trimmed);
         // Cross-store erased hash check (§4.5) on every newly added Markdown line.
         if (isAdded && globalErasedHashes.size > 0) {
-          const lineHash = continuityTextHash(trimmed, hostKey);
           const stripped = trimmed.replace(/^[-*]\s+/, "").trim();
-          const strippedHash = stripped ? continuityTextHash(stripped, hostKey) : null;
-          if (globalErasedHashes.has(lineHash) || (strippedHash && globalErasedHashes.has(strippedHash))) {
+          if (textMatchesErased(trimmed, globalErasedHashes, hostKeys) || (stripped && textMatchesErased(stripped, globalErasedHashes, hostKeys))) {
             return { ok: false, status: "rejected", reason: `line-${i + 1}:erased-text-blocked` };
           }
         }
@@ -2220,7 +2252,7 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "", r
           const strippedLower = stripped.toLowerCase();
           const hillAdded = addedLower.some((c) => c.includes(strippedLower) || (strippedLower && strippedLower.includes(c)));
           if (hillAdded) continue;
-          if (passId === "bank-curate" && canBankCurateDemote(trimmed, before.length, bankEntries, hostKey)) {
+          if (passId === "bank-curate" && canBankCurateDemote(trimmed, before.length, bankEntries, hostKey, hostKeys)) {
             continue;
           }
           removedDisallowed.push(trimmed);
@@ -2271,7 +2303,11 @@ function staleSessionsForTargets(ws, targets, { undo = false } = {}) {
   const releaseBots = new Set();
   const staleBots = new Set();
   const voiceDigestBots = new Set();
+  let touchesMemoryIndex = false;
   for (const t of targets) {
+    if (typeof t.path === "string" && t.path.endsWith(".jsonl") && (t.path.includes("/bank/") || t.path.includes("/daily/"))) {
+      touchesMemoryIndex = true;
+    }
     if (isSynthesisTarget(t) && t.botId) {
       // Forward promotes keep warm sessions alive so the next turn emits a bounded contextNote delta (§5.3);
       // undo removes text that reached the prompt and must mark affected sessions stale (§7.5).
@@ -2280,7 +2316,7 @@ function staleSessionsForTargets(ws, targets, { undo = false } = {}) {
       continue;
     }
     if (!t.promptVisible) continue;
-    if (t.isProfile && t.botId) {
+    if (t.isProfile && t.botId && (!t.profileFile || PROMPT_PROFILE_FILES.includes(t.profileFile))) {
       releaseBots.add(t.botId);
     } else if (t.botId) {
       staleBots.add(t.botId);
@@ -2291,6 +2327,9 @@ function staleSessionsForTargets(ws, targets, { undo = false } = {}) {
   for (const botId of releaseBots) ws?.releaseBotSessions?.(botId, { busy: true });
   for (const botId of staleBots) ws?.sessionPrompts?.staleWhere?.((r) => r.botId === botId);
   for (const botId of voiceDigestBots) ws?.voiceContext?.schedule?.(botId);
+  if (touchesMemoryIndex) {
+    try { ws?.memory?.rebuildIndex?.(); } catch { /* derived index rebuild is best-effort */ }
+  }
 }
 
 // ── Atomic Promote (§7.5) ──
@@ -2894,6 +2933,7 @@ export async function undoPromote(ws, { scope, promoteId, withLock, hostKey = ""
     }
 
     const undoRoot = undoDir(ws, primaryScope, promoteId);
+    const hostKeys = eraseKeysFor(ws, hostKey);
     const globalErasedHashes = collectAllErasedHashes(ws, hostKey);
 
     // Pre-flight check on ALL targets and workspaceOps BEFORE mutating anything.
@@ -2921,10 +2961,8 @@ export async function undoPromote(ws, { scope, promoteId, withLock, hostKey = ""
             for (const line of backupBytes.toString("utf8").split("\n")) {
               const trimmed = line.trim();
               if (!trimmed || liveLineSet.has(trimmed)) continue;
-              const lineHash = continuityTextHash(trimmed, hostKey);
               const stripped = trimmed.replace(/^[-*]\s+/, "").trim();
-              const strippedHash = stripped ? continuityTextHash(stripped, hostKey) : null;
-              if (globalErasedHashes.has(lineHash) || (strippedHash && globalErasedHashes.has(strippedHash))) {
+              if (textMatchesErased(trimmed, globalErasedHashes, hostKeys) || (stripped && textMatchesErased(stripped, globalErasedHashes, hostKeys))) {
                 throw new Error("Cannot restore erased content.");
               }
             }
@@ -3001,8 +3039,7 @@ export async function undoPromote(ws, { scope, promoteId, withLock, hostKey = ""
               const copy = structuredClone(r);
               if (!copy?.tombstone && globalErasedHashes.size > 0) {
                 const declaredHash = typeof copy.textHash === "string" && copy.textHash ? copy.textHash : null;
-                const computedHash = typeof copy.text === "string" && copy.text ? continuityTextHash(copy.text, hostKey) : null;
-                if ((declaredHash && globalErasedHashes.has(declaredHash)) || (computedHash && globalErasedHashes.has(computedHash))) {
+                if ((declaredHash && globalErasedHashes.has(declaredHash)) || textMatchesErased(copy.text, globalErasedHashes, hostKeys)) {
                   continue;
                 }
               }
@@ -3051,8 +3088,7 @@ export async function undoPromote(ws, { scope, promoteId, withLock, hostKey = ""
             // Refuse to restore erased text if reverting a patch would resurrect an erased hash.
             if (!copy.tombstone && globalErasedHashes.size > 0) {
               const declaredHash = typeof copy.textHash === "string" && copy.textHash ? copy.textHash : null;
-              const computedHash = typeof copy.text === "string" && copy.text ? continuityTextHash(copy.text, hostKey) : null;
-              if ((declaredHash && globalErasedHashes.has(declaredHash)) || (computedHash && globalErasedHashes.has(computedHash))) {
+              if ((declaredHash && globalErasedHashes.has(declaredHash)) || textMatchesErased(copy.text, globalErasedHashes, hostKeys)) {
                 return rec;
               }
             }
@@ -3062,8 +3098,7 @@ export async function undoPromote(ws, { scope, promoteId, withLock, hostKey = ""
           // Also clear supersededBy pointing at any entry added by this promote unless its text was erased.
           if (rec?.supersededBy && addedSet.has(rec.supersededBy)) {
             const declaredHash = typeof rec.textHash === "string" && rec.textHash ? rec.textHash : null;
-            const computedHash = typeof rec.text === "string" && rec.text ? continuityTextHash(rec.text, hostKey) : null;
-            if ((declaredHash && globalErasedHashes.has(declaredHash)) || (computedHash && globalErasedHashes.has(computedHash))) {
+            if ((declaredHash && globalErasedHashes.has(declaredHash)) || textMatchesErased(rec.text, globalErasedHashes, hostKeys)) {
               return rec;
             }
             const copy = structuredClone(rec);

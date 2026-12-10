@@ -190,20 +190,22 @@ test("memory can be changed only in a turn the person is part of, and is recalle
   const task = { stopped: false };
   ws.active.set(chat.id, task);
   const names = (view, run) => ws.memory.tools(ws.bot("pip"), view, run, task).map((x) => x.name);
-  assert.deepEqual(names(chat, { id: "r" }), ["memory_save", "memory_forget", "memory_read", "profile_read", "profile_write", "proactive_rule", "proactive_trace"]);
+  assert.deepEqual(names(chat, { id: "r" }), ["memory_save", "memory_forget", "memory_read", "memory_search", "memory_explain", "profile_read", "profile_write", "proactive_rule", "proactive_trace"]);
   assert.ok(!names(chat, { id: "r", reaction: true }).includes("proactive_rule"), "a reaction is a one-time dismissal, never a standing rule");
-  // Scheduled runs, tasks, panel refreshes and a teammate's help read text nobody is watching.
-  assert.deepEqual(names(chat, { id: "r", scheduleId: 3 }), ["memory_read", "profile_read"]);
-  assert.deepEqual(names(chat, { id: "r", taskId: "t" }), ["memory_read", "profile_read"]);
-  assert.deepEqual(names(chat, { id: "r", panelId: "p" }), ["memory_read", "profile_read"]);
-  assert.deepEqual(names({ ...chat, helper: true }, { id: "r" }), ["memory_read", "profile_read"]);
+  // Scheduled runs, tasks and panel refreshes on owner-only chats read memory; helper chats are non-owner-only (§6.1) and get none.
+  assert.deepEqual(names(chat, { id: "r", scheduleId: 3 }), ["memory_read", "memory_search", "memory_explain", "profile_read"]);
+  assert.deepEqual(names(chat, { id: "r", taskId: "t" }), ["memory_read", "memory_search", "memory_explain", "profile_read"]);
+  assert.deepEqual(names(chat, { id: "r", panelId: "p" }), ["memory_read", "memory_search", "memory_explain", "profile_read"]);
+  assert.deepEqual(names({ ...chat, helper: true }, { id: "r" }), []);
   const tools = Object.fromEntries(ws.memory.tools(ws.bot("pip"), chat, { id: "r" }, task).map((x) => [x.name, x]));
   for (const fact of ["Likes tea", "Likes teal", "Likes team sports", "Likes teaching", "Likes teak desks", "Likes tearooms"]) tools.memory_save.handler({ text: fact });
   // Forgetting needs enough text to mean one thing.
   assert.throws(() => tools.memory_forget.handler({ text: "te" }), /at least four characters/);
   assert.throws(() => tools.memory_forget.handler({ text: "Likes" }), /matches 6 memories/);
   assert.equal(ws.memory.entries("pip").length, 6);
-  assert.deepEqual(JSON.parse(tools.memory_forget.handler({ text: "teak desks" })), { forgotten: 1 });
+  const forgot = JSON.parse(tools.memory_forget.handler({ text: "teak desks" }));
+  assert.equal(forgot.forgotten, 1);
+  assert.equal(forgot.forgottenIds?.length, 1);
   ws.active.delete(chat.id);
   await ws.send(chat.id, "Hi");
   const system = log.configs.get(chat.id).systemMessage.content;

@@ -1284,9 +1284,16 @@ test("review regressions: sensitive guard on S1/S17, content-free rejections, er
   assert.equal((await undoPromote(ws, { scope: "pip", promoteId: p3PromoteId })).ok, true);
   assert.equal(readFileSync(f1Abs, "utf8"), "- Original agents rule.\n");
 
-  // 5. P2 #7: staleSessionsForTargets releases sessions for TOOLS.md and PROACTIVE_PREFERENCES.md
+  // 5. P2 #7 + Continuity 5 (§5.3): TOOLS.md and PROACTIVE_PREFERENCES.md mark live parts stale instead of
+  // releasing sessions, while prompt-embedded profile files (AGENTS.md, USER.md) still release sessions.
   const released = [];
   ws.releaseBotSessions = (botId, opts) => released.push({ botId, opts });
+  let staleCount = 0;
+  const origStaleWhere = ws.sessionPrompts.staleWhere.bind(ws.sessionPrompts);
+  ws.sessionPrompts.staleWhere = (pred) => {
+    if (pred({ botId: "pip" })) staleCount += 1;
+    return origStaleWhere(pred);
+  };
   for (const profFile of ["TOOLS.md", "PROACTIVE_PREFERENCES.md"]) {
     const passTag = profFile.replace(/\..*$/, "").replace(/_/g, "-").toLowerCase();
     const profStage = stageChangeSet(ws, {
@@ -1297,6 +1304,23 @@ test("review regressions: sensitive guard on S1/S17, content-free rejections, er
       targets: [{ path: `files/pip/${profFile}`, op: "replace", baseHash: null, content: "- Use concise output.\n" }],
     });
     assert.equal((await promoteStaged(ws, profStage.runDir)).ok, true);
+  }
+  assert.equal(released.filter((r) => r.botId === "pip" && r.opts?.busy === true).length, 0);
+  assert.equal(staleCount, 2);
+  for (const [profFile, baseHash, baseText] of [
+    ["AGENTS.md", origF1Hash, "- Original agents rule.\n"],
+    ["USER.md", origF2Hash, "- Original user rule.\n"],
+  ]) {
+    const passTag = profFile.replace(/\..*$/, "").toLowerCase();
+    const profStage = stageChangeSet(ws, {
+      passId: `test-prof-${passTag}`,
+      runId: makeRunId(`test-prof-${passTag}`, ["bot"], "pip", "w12"),
+      scopes: ["bot"],
+      botId: "pip",
+      targets: [{ path: `files/pip/${profFile}`, op: "replace", baseHash, content: `${baseText}- Keep replies direct.\n` }],
+    });
+    const res = await promoteStaged(ws, profStage.runDir);
+    assert.equal(res.ok, true, JSON.stringify(res));
   }
   assert.equal(released.filter((r) => r.botId === "pip" && r.opts?.busy === true).length, 2);
 
@@ -1320,7 +1344,7 @@ test("review regressions: sensitive guard on S1/S17, content-free rejections, er
             path: f1Rel,
             op: "replace",
             baseHash: sha256(readFileSync(f1Abs)),
-            content: "- Original agents rule.\n- Quiet idempotent note.\n",
+            content: `${readFileSync(f1Abs, "utf8")}- Quiet idempotent note.\n`,
           },
         ],
       };

@@ -672,7 +672,7 @@ export default function BotProfile({
               {detail === "vault" && <BotCredentials bot={bot} />}
               {detail === "memory" && (
                 <section className="profile-card">
-                  <BotMemory bot={bot} />
+                  <BotMemory bot={bot} state={state} />
                 </section>
               )}
               {detail === "files" && (

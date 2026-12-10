@@ -521,7 +521,10 @@ export function applyWholeContextCap({ profile = "", synthesis = "", memory = ""
   }
 
   if (nextSynthesis) {
-    const innerMatch = /^<bot_synthesis>\n[^\n]*\n([\s\S]*)\n<\/bot_synthesis>$/.exec(nextSynthesis.trim());
+    const trimmedSynth = nextSynthesis.trim();
+    const innerMatch =
+      /^<bot_synthesis>\n[^\n]*\n([\s\S]*)\n<\/bot_synthesis>$/.exec(trimmedSynth) ??
+      /^[^\n]*\n<bot_synthesis>\n([\s\S]*)\n<\/bot_synthesis>$/.exec(trimmedSynth);
     const rawBody = innerMatch ? innerMatch[1] : nextSynthesis;
     const roomForBody = Math.max(0, maxBytes - profileBytes - Buffer.byteLength(nextMemory, "utf8") - SYNTHESIS_FRAMING_BYTES);
     const trimmedBody = trimSynthesisBody(rawBody, { maxBodyBytes: roomForBody, contextWindow });

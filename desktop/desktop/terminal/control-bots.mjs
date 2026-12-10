@@ -249,6 +249,48 @@ export function botsApi({ workspace, handlers, bot }) {
       await handlers.setBotMemory(found.id, memory);
       return { id: found.id, name: found.name, characters: (await handlers.botMemory(found.id)).length };
     },
+    /** Lists tiered memory history (bank + daily log + recent forgotten entries) for a bot. */
+    async "bots.memory.history"([ref, options]) {
+      const found = bot(ref);
+      const history = await handlers.botMemoryHistory(found.id, options && typeof options === "object" ? options : {});
+      return { id: found.id, name: found.name, ...history };
+    },
+    /** Searches a bot's tiered memory (bank and daily logs). */
+    async "bots.memory.search"([ref, options]) {
+      const found = bot(ref);
+      const res = await handlers.botMemorySearch(found.id, options && typeof options === "object" ? options : {});
+      return { id: found.id, name: found.name, ...res };
+    },
+    /** Explains provenance and supersede history for a memory entry or query. */
+    async "bots.memory.explain"([ref, options]) {
+      const found = bot(ref);
+      const res = await handlers.botMemoryExplain(found.id, options && typeof options === "object" ? options : {});
+      return { id: found.id, name: found.name, ...res };
+    },
+    /** Marks a bank memory entry as forgotten (30-day undo tombstone) and removes it from MEMORY.md. */
+    async "bots.memory.forget"([ref, entryId]) {
+      const found = bot(ref);
+      const cleanId = text(entryId, 160, "the memory entry id");
+      const res = await handlers.botMemoryForget(found.id, cleanId);
+      return { id: found.id, name: found.name, ...res };
+    },
+    /** Restores a forgotten bank memory entry within its 30-day undo window. */
+    async "bots.memory.undoForget"([ref, entryId]) {
+      const found = bot(ref);
+      const cleanId = text(entryId, 160, "the memory entry id");
+      const res = await handlers.botMemoryUndoForget(found.id, cleanId);
+      return { id: found.id, name: found.name, entryId: cleanId, ...res };
+    },
+    /** Sets a bot's continuity memory sharing override ("on", "off", or null for host default). */
+    async "bots.memory.share"([ref, share]) {
+      const found = bot(ref);
+      const normalized = share == null || share === "" || share === "default" ? null : share;
+      if (normalized !== null && normalized !== "on" && normalized !== "off") {
+        throw new ControlError("Choose on, off, or default.", "BAD_ARGUMENT");
+      }
+      const res = await handlers.setBotContinuityShare(found.id, normalized);
+      return { id: found.id, name: found.name, continuityShare: res?.continuityShare ?? normalized };
+    },
 
     // ── A bot's profile files (desktop/bot-profile-files.mjs) ──
     /** A bot's profile files: each one's name, what it is for and its text. */

@@ -285,7 +285,9 @@ export const defaultSettings = {
   selfImprovement: true,
   // Background continuity upkeep runner (desktop/upkeep.mjs). Each bot has its own switch too.
   upkeep: true,
-  // Personal continuity prompt parts ("on" or "off" kill switch; "off" drops continuity parts without deleting files).
+  // Cross-bot owner bank visibility ("off" | "people" | "all"). Spec §6.3.
+  continuityShare: "off",
+  // Personal continuity prompt parts ("on" or "off" kill switch; "off" drops continuity parts without deleting files). Spec §6.4.
   continuityParts: "on",
   // Off by default: native desktop computer use via bundled cua-driver (desktop/computer-use.mjs).
   // Owner chats only; turns on curated computer_apps / computer_observe / computer_act / computer_desktop tools.
@@ -486,6 +488,11 @@ export function changeSettings(settings, patch) {
       case "deviceSimulatorAgentControl":
       case "longPromptCache":
         if (typeof value !== "boolean") throw new Error("Choose on or off");
+        next[key] = value;
+        break;
+      case "continuityShare":
+        if (!["off", "people", "all"].includes(value))
+          throw new Error("Choose off, people, or all");
         next[key] = value;
         break;
       case "nativeBrowser":

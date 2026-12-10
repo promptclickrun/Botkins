@@ -383,18 +383,91 @@ export const botsCommands = {
         },
       },
       memory: {
-        summary: "Show a bot's memory, or replace it from a file",
-        usage: "botkins bots memory <bot> [--file <path> | --clear] [--yes]",
+        summary: "Show, search, explain, or replace a bot's memory",
+        usage: "botkins bots memory <bot> [--file <path> | --clear | --history | --search <query> | --explain <id-or-query> | --forget <entry-id> | --undo <entry-id> | --share <default|on|off>] [--kind <kind>] [--yes]",
         options: {
-          file: { type: "string", value: "path", about: "Replace the memory with the text of this file. \"-\" reads standard input" },
-          clear: { type: "boolean", about: "Clear the memory" },
+          file: { type: "string", value: "path", about: "Replace MEMORY.md with the text of this file. \"-\" reads standard input" },
+          clear: { type: "boolean", about: "Clear MEMORY.md" },
+          history: { type: "boolean", about: "Show tiered memory history (bank, daily logs, and recent forgotten entries)" },
+          search: { type: "string", value: "query", about: "Search tiered memory entries for this bot" },
+          explain: { type: "string", value: "id-or-query", about: "Explain provenance and supersede history for an entry id or query" },
+          kind: { type: "string", value: "kind", about: "Filter --history or --search by kind (world, experience, opinion, rule, reflection, episode)" },
+          forget: { type: "string", value: "entry-id", about: "Forget a bank memory entry (30-day undo tombstone)" },
+          undo: { type: "string", value: "entry-id", about: "Restore a forgotten bank memory entry within 30 days" },
+          share: { type: "string", value: "default|on|off", about: "Set this bot's memory sharing override (default, on, or off)" },
           ...YES,
         },
-        details: "The memory is the text that a bot reads at the start of each chat: lines that start with \"- \". With no option, this prints it (--json gives the text as it is). Replacing or clearing a memory that has text asks first, because the old text is gone. With no terminal, or with the text on standard input, it needs --yes.",
+        details: "With no option, this prints MEMORY.md (--json gives the text as it is). Use --history, --search, or --explain to inspect tiered bank and daily entries with sources. --forget marks a bank entry forgotten (restorable with --undo for 30 days). Replacing or clearing MEMORY.md asks first.",
         async run(context) {
           const ref = one(context, "Name the bot (its name or id).");
           const o = context.options;
-          if (o.file !== undefined && o.clear) throw usage("Give --file or --clear, not both.");
+          const modes = [o.file !== undefined, Boolean(o.clear), Boolean(o.history), o.search !== undefined, o.explain !== undefined, o.forget !== undefined, o.undo !== undefined, o.share !== undefined].filter(Boolean).length;
+          if (modes > 1) throw usage("Give only one memory action at a time.");
+          if (o.history) {
+            const res = await call(context, "bots.memory.history", ref, { ...(o.kind && { kind: o.kind }) });
+            const srcLabel = (s) => (s?.chatTitle ? `chat: ${s.chatTitle}` : (s?.note ?? s?.type ?? ""));
+            return void context.print(res, (h) =>
+              h.entries.length
+                ? table(
+                    ["ID", "KIND", "STATUS", "CONF", "SOURCE", "TEXT"],
+                    h.entries.map((e) => [safe(e.id), safe(e.kind), safe(e.status), e.confidence != null ? Number(e.confidence).toFixed(2) : "-", safe(srcLabel(e.source)).slice(0, 32), safe(e.text).slice(0, 64)]),
+                  )
+                : named(h.name) + " has no memory history yet.",
+            );
+          }
+          if (o.search !== undefined) {
+            const res = await call(context, "bots.memory.search", ref, { query: o.search, ...(o.kind && { kind: o.kind }) });
+            const srcLabel = (s) => (s?.chatTitle ? `chat: ${s.chatTitle}` : (s?.note ?? s?.type ?? ""));
+            return void context.print(res, (r) =>
+              r.entries.length
+                ? table(
+                    ["ID", "STORE", "KIND", "CONF", "SOURCE", "TEXT"],
+                    r.entries.map((e) => [safe(e.id), safe(e.store), safe(e.kind), e.confidence != null ? Number(e.confidence).toFixed(2) : "-", safe(srcLabel(e.source)).slice(0, 32), safe(e.text).slice(0, 64)]),
+                  )
+                : "No memories matched for " + named(r.name) + ".",
+            );
+          }
+          if (o.explain !== undefined) {
+            const target = String(o.explain).trim();
+            const opts = /^(mem|day)_/.test(target) ? { id: target } : { query: target };
+            const res = await call(context, "bots.memory.explain", ref, opts);
+            const srcLabel = (s) => (s?.chatTitle ? `chat: ${s.chatTitle}` : (s?.note ?? s?.type ?? "unknown"));
+            return void context.print(res, (r) => {
+              if (!r.entries.length) return "No matching memory to explain for " + named(r.name) + ".";
+              return r.entries
+                .map((e) => {
+                  const lines = [
+                    `${safe(e.id)} [${safe(e.kind)}, ${safe(e.status)}, conf=${Number(e.confidence ?? 0).toFixed(2)}]: ${safe(e.text)}`,
+                    `  Source: ${safe(srcLabel(e.source))}`,
+                  ];
+                  if (e.chain?.length > 1) {
+                    lines.push("  History chain:");
+                    for (const step of e.chain) {
+                      lines.push(`    - ${safe(step.id)}: ${safe(step.text)} (${safe(srcLabel(step.source))})`);
+                    }
+                  }
+                  return lines.join("\n");
+                })
+                .join("\n\n");
+            });
+          }
+          if (o.forget !== undefined) {
+            const entryId = String(o.forget).trim();
+            if (!(await confirm(context, "Forget memory entry " + safe(entryId) + " (restorable for 30 days)?"))) return EXIT.failed;
+            const res = await call(context, "bots.memory.forget", ref, entryId);
+            return void context.print(res, (done) => "Forgotten " + safe(done.id) + " for " + named(done.name) + " (restorable for 30 days).");
+          }
+          if (o.undo !== undefined) {
+            const entryId = String(o.undo).trim();
+            const res = await call(context, "bots.memory.undoForget", ref, entryId);
+            return void context.print(res, (done) => "Restored " + safe(done.entryId) + " for " + named(done.name) + ".");
+          }
+          if (o.share !== undefined) {
+            const val = String(o.share).trim().toLowerCase();
+            if (!["default", "on", "off"].includes(val)) throw usage("Choose default, on, or off for --share.");
+            const res = await call(context, "bots.memory.share", ref, val === "default" ? null : val);
+            return void context.print(res, (done) => "Memory sharing for " + named(done.name) + ": " + (done.continuityShare ?? "host default") + ".");
+          }
           const before = await call(context, "bots.memory", ref);
           if (o.file === undefined && !o.clear) return void context.print(before, (memory) => (memory.text.trim() ? safeLines(memory.text.replace(/\n+$/, "")) : named(memory.name) + " has no memory yet."));
           stdinMeansYes(context, o.file);

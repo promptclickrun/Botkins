@@ -17,6 +17,7 @@
 
 import { createHash } from "node:crypto";
 import { RESTRICTED_READ_ONLY_TOOLS } from "./channels/security.mjs";
+import { isOwnerOnlyChat } from "./continuity-guard.mjs";
 import { turnAccess } from "./team-turn.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
 
@@ -87,6 +88,8 @@ export const DEFAULT_ALWAYS_TOOLS = new Set([
   "memory_read",
   "memory_save",
   "memory_forget",
+  "memory_search",
+  "memory_explain",
   "proactive_rule",
   "proactive_trace",
   "wiki_search",
@@ -115,6 +118,8 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["memory_read", "memory"],
   ["memory_save", "memory"],
   ["memory_forget", "memory"],
+  ["memory_search", "memory"],
+  ["memory_explain", "memory"],
   // profile
   ["profile_read", "profile"],
   ["profile_write", "profile"],
@@ -261,7 +266,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
 ]);
 
 /** Tools that belong to the helper-chat records group (subject to read-only cuts below). */
-const HELPER_RECORD_FAMILIES = new Set(["projects", "memory", "profile", "wiki", "notes", "sessions", "help", "usage"]);
+const HELPER_RECORD_FAMILIES = new Set(["projects", "wiki", "notes", "sessions", "help", "usage"]);
 
 /** Tools omitted in unattended runs (helper, panel refresh, routine, task, workflow). */
 const UNATTENDED_DENIED_TOOLS = new Set([
@@ -334,7 +339,7 @@ const PANEL_REFRESH_DENIED_FAMILIES = new Set([
 const PANEL_REFRESH_DENIED_TOOLS = new Set(["render_card", "today_routine", "today_remove", "ask_user", "ask_person"]);
 
 /** Tools restricted to the host owner (denied in member turns). */
-const OWNER_ONLY_FAMILIES = new Set(["notes", "scriptCommands", "browser", "computerUse", "claudeArtifacts", "payments"]);
+const OWNER_ONLY_FAMILIES = new Set(["memory", "profile", "people", "notes", "scriptCommands", "browser", "computerUse", "claudeArtifacts", "payments"]);
 const OWNER_ONLY_TOOLS = new Set([
   "find_saved_credentials",
   "use_credential",
@@ -621,6 +626,15 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
   const isWorkflow = !!run?.workflowRunId;
   const isChannel = !!chat?.channel;
   const unattended = isHelper || isPanelRefresh || isRoutine || isTask || isWorkflow;
+
+  // Spec §6.1: personal memory, profile, and people tools are owner-only-chat exclusive.
+  if (family === "memory" || family === "profile" || family === "people") {
+    if (context?.chatPeople && chat) {
+      if (!isOwnerOnlyChat(context, chat)) return true;
+    } else if (access?.member || isChannel || isHelper || isSubagent || isPanelRefresh || !!chat?.temporary || !!chat?.hostDispatch) {
+      return true;
+    }
+  }
 
   // Channel restrictions
   if (isChannel) {

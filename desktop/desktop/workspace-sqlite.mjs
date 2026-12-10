@@ -616,6 +616,11 @@ function importStateIntoDb(db, state) {
     } catch {
       // FTS5 tables are created lazily on open() and may not exist yet during initial migration.
     }
+    try {
+      db.exec("DELETE FROM memory_fts; DELETE FROM memory_fts_doc;");
+    } catch {
+      // Derived memory_fts is rebuilt on demand from the JSONL stores.
+    }
 
     const botSeen = new Set();
     for (let i = 0; i < (state.bots ?? []).length; i++) {
@@ -1316,6 +1321,65 @@ export class SqliteWorkspaceStore {
       }
     } catch {
       this._hasMessagesFts = false;
+    }
+
+    // Derived, rebuildable FTS5 index for tiered memory (S3 bank + S2 daily logs).
+    // Safe to drop and rebuild at any time from the canonical JSONL files under `memory/`.
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS memory_fts_doc (
+          doc_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          entry_id TEXT NOT NULL UNIQUE,
+          store TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          bot_id TEXT NOT NULL DEFAULT '',
+          bots_json TEXT NOT NULL DEFAULT '[]',
+          sensitivity TEXT NOT NULL DEFAULT 'normal',
+          confidence REAL NOT NULL DEFAULT 0.8,
+          created_at INTEGER NOT NULL DEFAULT 0,
+          updated_at INTEGER NOT NULL DEFAULT 0,
+          day TEXT NOT NULL DEFAULT '',
+          body TEXT NOT NULL DEFAULT ''
+        );
+        CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
+          entry_id UNINDEXED,
+          kind UNINDEXED,
+          body,
+          tokenize='unicode61'
+        );
+      `);
+      this._stmt.selectMemFtsDoc = db.prepare(
+        "SELECT doc_id FROM memory_fts_doc WHERE entry_id = ?",
+      );
+      this._stmt.insertMemFtsDoc = db.prepare(
+        "INSERT INTO memory_fts_doc (entry_id, store, kind, bot_id, bots_json, sensitivity, confidence, created_at, updated_at, day, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      );
+      this._stmt.updateMemFtsDoc = db.prepare(
+        "UPDATE memory_fts_doc SET store = ?, kind = ?, bot_id = ?, bots_json = ?, sensitivity = ?, confidence = ?, created_at = ?, updated_at = ?, day = ?, body = ? WHERE doc_id = ?",
+      );
+      this._stmt.deleteMemFtsDoc = db.prepare(
+        "DELETE FROM memory_fts_doc WHERE entry_id = ?",
+      );
+      this._stmt.insertMemFts = db.prepare(
+        "INSERT INTO memory_fts (rowid, entry_id, kind, body) VALUES (?, ?, ?, ?)",
+      );
+      this._stmt.deleteMemFtsByRowid = db.prepare(
+        "DELETE FROM memory_fts WHERE rowid = ?",
+      );
+      this._stmt.countMemFtsDocs = db.prepare(
+        "SELECT COUNT(*) AS n FROM memory_fts_doc",
+      );
+      this._stmt.searchMemFts = db.prepare(
+        `SELECT d.entry_id, d.store, d.kind, d.bot_id, d.bots_json, d.sensitivity, d.confidence, d.created_at, d.updated_at, d.day, d.body, bm25(memory_fts) AS rank
+         FROM memory_fts
+         JOIN memory_fts_doc d ON d.doc_id = memory_fts.rowid
+         WHERE memory_fts MATCH ?
+         ORDER BY rank ASC, d.updated_at DESC
+         LIMIT ?`,
+      );
+      this._hasMemoryFts = true;
+    } catch {
+      this._hasMemoryFts = false;
     }
   }
 
@@ -2919,6 +2983,158 @@ export class SqliteWorkspaceStore {
         ? this._stmt.searchMsgFtsInChat.all(matchQuery, String(chatId))
         : this._stmt.searchMsgFts.all(matchQuery);
       return rows.map((row) => ({ chatId: row.chat_id, seq: Number(row.seq) }));
+    } catch {
+      return null;
+    }
+  }
+
+  /** Whether the derived SQLite FTS5 index for tiered memory is available. */
+  hasMemoryFts() {
+    return !this.closed && !!this._hasMemoryFts && !!this.db;
+  }
+
+  /** Number of rows currently in the derived `memory_fts_doc` table. */
+  memoryFtsCount() {
+    if (!this.hasMemoryFts()) return 0;
+    try {
+      return Number(this._stmt.countMemFtsDocs.get()?.n ?? 0);
+    } catch {
+      return 0;
+    }
+  }
+
+  /** Rebuild `memory_fts` atomically from a complete list of live memory docs. */
+  rebuildMemoryFts(docs) {
+    if (!this.hasMemoryFts()) return false;
+    const list = Array.isArray(docs) ? docs : [];
+    const db = this.db;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec("DELETE FROM memory_fts; DELETE FROM memory_fts_doc;");
+      for (const doc of list) {
+        if (!doc || typeof doc.entryId !== "string" || !doc.entryId) continue;
+        const body = typeof doc.body === "string" ? doc.body : "";
+        if (!body) continue;
+        const botsJson = JSON.stringify(Array.isArray(doc.bots) ? doc.bots : []);
+        const docId = Number(
+          this._stmt.insertMemFtsDoc.run(
+            doc.entryId,
+            String(doc.store ?? "bank"),
+            String(doc.kind ?? "world"),
+            String(doc.botId ?? ""),
+            botsJson,
+            String(doc.sensitivity ?? "normal"),
+            Number.isFinite(doc.confidence) ? doc.confidence : 0.8,
+            Number.isFinite(doc.createdAt) ? doc.createdAt : 0,
+            Number.isFinite(doc.updatedAt) ? doc.updatedAt : 0,
+            String(doc.day ?? ""),
+            body,
+          ).lastInsertRowid,
+        );
+        this._stmt.insertMemFts.run(docId, doc.entryId, String(doc.kind ?? "world"), body);
+      }
+      db.exec("COMMIT");
+      return true;
+    } catch (error) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {}
+      throw error;
+    }
+  }
+
+  /** Insert or update one live entry in `memory_fts`. */
+  upsertMemoryFtsDoc(doc) {
+    if (!this.hasMemoryFts() || !doc || typeof doc.entryId !== "string" || !doc.entryId) return false;
+    const body = typeof doc.body === "string" ? doc.body : "";
+    if (!body) {
+      this.deleteMemoryFtsDoc(doc.entryId);
+      return false;
+    }
+    const botsJson = JSON.stringify(Array.isArray(doc.bots) ? doc.bots : []);
+    const store = String(doc.store ?? "bank");
+    const kind = String(doc.kind ?? "world");
+    const botId = String(doc.botId ?? "");
+    const sensitivity = String(doc.sensitivity ?? "normal");
+    const confidence = Number.isFinite(doc.confidence) ? doc.confidence : 0.8;
+    const createdAt = Number.isFinite(doc.createdAt) ? doc.createdAt : 0;
+    const updatedAt = Number.isFinite(doc.updatedAt) ? doc.updatedAt : 0;
+    const day = String(doc.day ?? "");
+    const existing = this._stmt.selectMemFtsDoc.get(doc.entryId);
+    if (existing) {
+      const docId = Number(existing.doc_id);
+      this._stmt.deleteMemFtsByRowid.run(docId);
+      this._stmt.updateMemFtsDoc.run(store, kind, botId, botsJson, sensitivity, confidence, createdAt, updatedAt, day, body, docId);
+      this._stmt.insertMemFts.run(docId, doc.entryId, kind, body);
+    } else {
+      const docId = Number(
+        this._stmt.insertMemFtsDoc.run(doc.entryId, store, kind, botId, botsJson, sensitivity, confidence, createdAt, updatedAt, day, body).lastInsertRowid,
+      );
+      this._stmt.insertMemFts.run(docId, doc.entryId, kind, body);
+    }
+    return true;
+  }
+
+  /** Delete one entry from `memory_fts` (on forget, erase, supersede, or compaction). */
+  deleteMemoryFtsDoc(entryId) {
+    if (!this.hasMemoryFts() || typeof entryId !== "string" || !entryId) return false;
+    const existing = this._stmt.selectMemFtsDoc.get(entryId);
+    if (!existing) return false;
+    this._stmt.deleteMemFtsByRowid.run(Number(existing.doc_id));
+    this._stmt.deleteMemFtsDoc.run(entryId);
+    return true;
+  }
+
+  /**
+   * Query `memory_fts` with sanitized FTS5 tokens/phrases.
+   * Returns an array of candidate rows or `null` when FTS5 cannot answer (caller falls back to scan).
+   */
+  searchMemoryFts(rawQuery, { limit = 50 } = {}) {
+    if (!this.hasMemoryFts()) return null;
+    const text = String(rawQuery ?? "").trim();
+    if (!text) return null;
+    // Extract quoted phrases and individual word tokens; strip FTS5 operator syntax cleanly.
+    const clauses = [];
+    const phraseRe = /"([^"]+)"/g;
+    let m;
+    while ((m = phraseRe.exec(text)) !== null) {
+      const clean = m[1].replace(/[^\p{L}\p{N}\s]+/gu, " ").trim();
+      if (clean) clauses.push(`"${clean.replace(/"/g, '""')}"`);
+    }
+    const remainder = text.replace(phraseRe, " ");
+    const tokens = remainder
+      .split(/[^\p{L}\p{N}]+/u)
+      .map((t) => t.trim())
+      .filter((t) => t.length >= 2);
+    for (const tok of tokens) {
+      clauses.push(`"${tok.replace(/"/g, '""')}"*`);
+    }
+    if (!clauses.length) return null;
+    const matchQuery = clauses.join(" ");
+    const cap = Math.max(1, Math.min(200, Math.floor(Number(limit) || 50)));
+    try {
+      const rows = this._stmt.searchMemFts.all(matchQuery, cap);
+      return rows.map((row) => {
+        let bots = [];
+        try {
+          const parsed = JSON.parse(row.bots_json);
+          if (Array.isArray(parsed)) bots = parsed;
+        } catch {}
+        return {
+          entryId: row.entry_id,
+          store: row.store,
+          kind: row.kind,
+          botId: row.bot_id,
+          bots,
+          sensitivity: row.sensitivity,
+          confidence: Number(row.confidence),
+          createdAt: Number(row.created_at),
+          updatedAt: Number(row.updated_at),
+          day: row.day,
+          body: row.body,
+          rank: Number(row.rank),
+        };
+      });
     } catch {
       return null;
     }

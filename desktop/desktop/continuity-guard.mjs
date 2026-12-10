@@ -760,10 +760,14 @@ export function validateEntrySchema(entry) {
   if (typeof entry.id !== "string" || !ENTRY_ID_RE.test(entry.id)) return { ok: false, reason: "invalid-entry-id" };
   if (!VALID_KINDS.has(entry.kind)) return { ok: false, reason: "invalid-entry-kind" };
   const isErased = entry.tombstone?.reason === "erased";
+  const isForgottenTextDropped =
+    entry.tombstone?.reason === "forget" &&
+    entry.text === "" &&
+    Number.isFinite(entry.tombstone?.textDroppedAt);
   if (typeof entry.text !== "string") return { ok: false, reason: "invalid-entry-text" };
   if (isErased) {
     if (entry.text !== "") return { ok: false, reason: "erased-entry-must-clear-text" };
-  } else {
+  } else if (!isForgottenTextDropped) {
     if (!entry.text.trim()) return { ok: false, reason: "empty-entry-text" };
     if (entry.text.length > ENTRY_MAX) return { ok: false, reason: "entry-text-over-limit" };
   }
@@ -871,7 +875,12 @@ export function continuityGuard(candidate, options = {}) {
   if (!schema.ok) return { ok: false, reason: "schema:" + schema.reason, detail: "Entry failed schema validation." };
 
   const isErased = candidate.tombstone?.reason === "erased";
-  if (!isErased) {
+  const isForgottenTextDropped =
+    candidate.tombstone?.reason === "forget" &&
+    candidate.text === "" &&
+    Number.isFinite(candidate.tombstone?.textDroppedAt);
+  const textCleared = isErased || isForgottenTextDropped;
+  if (!textCleared) {
     if (HIDDEN.test(candidate.text)) {
       return { ok: false, reason: "hidden-characters", detail: "Hidden or control characters are not allowed." };
     }
@@ -892,7 +901,7 @@ export function continuityGuard(candidate, options = {}) {
 
   // Spec §6.4: unreviewed imports keep confidence <= 0.6 until reviewed/accepted by the owner.
   if (
-    !isErased &&
+    !textCleared &&
     candidate.source?.type === "import" &&
     candidate.source.reviewed !== true &&
     candidate.accepted !== true &&
@@ -913,7 +922,7 @@ export function continuityGuard(candidate, options = {}) {
     domain: candidate.domain,
   });
 
-  if (!isErased && detected.sensitive) {
+  if (!textCleared && detected.sensitive) {
     if (forbidSensitive) {
       return { ok: false, reason: "sensitive-forbidden", detail: "Sensitive content is not allowed here.", categories: detected.categories };
     }

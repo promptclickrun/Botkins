@@ -7,6 +7,10 @@ import { join } from "node:path";
 // apart from skills, which are shared. PROACTIVE_PREFERENCES.md is what the bot tells its people about on its own
 // (desktop/proactive-preferences.mjs).
 export const profileFiles = ["AGENTS.md", "USER.md", "IDENTITY.md", "TOOLS.md", "PROACTIVE_PREFERENCES.md"];
+/** Profile files placed in the static system prompt (cold-restarting sessions on edit). */
+export const PROMPT_PROFILE_FILES = ["AGENTS.md", "USER.md", "IDENTITY.md"];
+/** Profile files delivered as cache-warm live parts (marking sessions stale on edit, never restarting them). */
+export const LIVE_PROFILE_FILES = ["TOOLS.md", "PROACTIVE_PREFERENCES.md"];
 /** What each file is for, in the words profile_write and the apps use. */
 export const PROFILE_PURPOSE = {
   "AGENTS.md": "your operating instructions and working habits",
@@ -65,7 +69,11 @@ export function writeProfile(ws, botId, { file, previous, text }) {
   } finally {
     rmSync(tmp, { force: true });
   }
-  ws.releaseBotSessions(botId, { busy: true });
+  if (PROMPT_PROFILE_FILES.includes(file)) {
+    ws.releaseBotSessions(botId, { busy: true });
+  } else {
+    ws.sessionPrompts?.staleWhere?.((r) => r.botId === botId);
+  }
   if (file === "IDENTITY.md" || file === "USER.md" || file === "PROACTIVE_PREFERENCES.md") {
     ws.voiceContext?.schedule(botId);
   }
@@ -102,10 +110,10 @@ export function setBotProfileFile(ws, botId, file, previous, text) {
   return { file, text: readProfile(ws, botId, file) };
 }
 
-/** The bot's profile files for its instructions. `skip` leaves files out that the caller puts in on its own. */
-export function profileContext(ws, botId, { skip = [] } = {}) {
+/** The bot's static system-prompt profile files. TOOLS.md and PROACTIVE_PREFERENCES.md are delivered as live parts. */
+export function profileContext(ws, botId, { skip = [], files = PROMPT_PROFILE_FILES } = {}) {
   const parts = [];
-  for (const file of profileFiles) {
+  for (const file of files) {
     if (skip.includes(file)) continue;
     try {
       const text = readProfile(ws, botId, file).trim();

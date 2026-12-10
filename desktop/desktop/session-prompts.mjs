@@ -32,6 +32,10 @@ export const LIVE_PARTS = {
   wiki: "Wiki",
   notes: "Working notes",
   repairs: "Open repairs",
+  tools: "Your notes on this computer",
+  preferences: "Proactive preferences",
+  people: "People in their life",
+  domains: "What you know by topic",
   synthesis: "How to work with this person",
   memory: "Your memory",
 };
