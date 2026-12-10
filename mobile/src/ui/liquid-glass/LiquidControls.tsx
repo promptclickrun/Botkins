@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from "react";
-import { type LayoutChangeEvent, type StyleProp, StyleSheet, View, type ViewStyle } from "react-native";
-import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from "react-native-gesture-handler";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { type LayoutChangeEvent, type StyleProp, StyleSheet, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { GestureDetector, GestureStateManager, useCompetingGestures, usePanGesture, useTapGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
+import { EDGE_SWIPE_ZONE, isInEdgeZone } from "../edgeSwipe";
 import { Glass, hasGlass } from "../Glass";
 import { haptic } from "../haptics";
 import { Tap } from "../Tap";
@@ -353,6 +355,7 @@ export function LiquidSlider({
   style,
 }: NativeLiquidSliderProps) {
   const { colors, dark } = useTheme();
+  const { width: windowWidth } = useWindowDimensions();
   const reduced = useReducedMotion();
   const [width, setWidth] = useState(0);
   const clamped = clampSliderValue(value, min, max, step);
@@ -363,18 +366,6 @@ export function LiquidSlider({
   const thumbScale = useSharedValue(1);
   const bubblePop = useSharedValue(0);
 
-  const setActive = (active: boolean) => {
-    if (reduced) {
-      thumbScale.value = active ? 1.1 : 1;
-      bubblePop.value = active ? 1 : 0;
-      return;
-    }
-    thumbScale.value = withSpring(active ? 1.16 : 1, LIQUID_SPRING.tactile);
-    bubblePop.value = active
-      ? withSpring(1, LIQUID_SPRING.elastic)
-      : withTiming(0, { duration: 140 });
-  };
-
   const thumbAnim = useAnimatedStyle(() => ({
     transform: [{ scale: thumbScale.value }],
   }));
@@ -384,33 +375,77 @@ export function LiquidSlider({
     transform: [{ translateY: (1 - bubblePop.value) * 8 }, { scale: 0.88 + bubblePop.value * 0.12 }],
   }));
 
-  const pick = (x: number) => {
-    if (disabled || width <= 0) return;
-    const at = Math.max(0, Math.min(1, (x - THUMB_W / 2) / Math.max(1, width - THUMB_W)));
-    const next = clampSliderValue(min + at * (max - min), min, max, step);
-    last.current = next;
-    if (next !== clamped) {
-      haptic.select();
-      onChange(next);
-    }
-  };
+  const pick = useCallback(
+    (x: number) => {
+      if (disabled || width <= 0) return;
+      const at = Math.max(0, Math.min(1, (x - THUMB_W / 2) / Math.max(1, width - THUMB_W)));
+      const next = clampSliderValue(min + at * (max - min), min, max, step);
+      last.current = next;
+      if (next !== clamped) {
+        haptic.select();
+        onChange(next);
+      }
+    },
+    [disabled, width, min, max, step, clamped, onChange],
+  );
+  const startPick = useCallback(
+    (x: number) => {
+      last.current = clamped;
+      pick(x);
+    },
+    [clamped, pick],
+  );
+  const endPick = useCallback(() => {
+    onChangeEnd?.(last.current);
+  }, [onChangeEnd]);
 
   const pan = usePanGesture({
-    runOnJS: true,
     enabled: !disabled,
-    onBegin: () => {
-      last.current = clamped;
-      setActive(true);
-    },
-    activeOffsetX: [-4, 4],
+    activeOffsetX: [-6, 6],
     failOffsetY: [-12, 12],
-    onActivate: (event) => pick(event.x),
-    onUpdate: (event) => pick(event.x),
-    onDeactivate: () => {
-      setActive(false);
-      onChangeEnd?.(last.current);
+    onTouchesDown: (event) => {
+      "worklet";
+      const touch = event.allTouches[0];
+      if (touch && isInEdgeZone(touch.absoluteX, windowWidth, EDGE_SWIPE_ZONE)) {
+        GestureStateManager.fail(event.handlerTag);
+      }
     },
-    onFinalize: () => setActive(false),
+    onActivate: (event) => {
+      "worklet";
+      if (reduced) {
+        thumbScale.value = 1.1;
+        bubblePop.value = 1;
+      } else {
+        thumbScale.value = withSpring(1.16, LIQUID_SPRING.tactile);
+        bubblePop.value = withSpring(1, LIQUID_SPRING.elastic);
+      }
+      scheduleOnRN(startPick, event.x);
+    },
+    onUpdate: (event) => {
+      "worklet";
+      scheduleOnRN(pick, event.x);
+    },
+    onDeactivate: () => {
+      "worklet";
+      if (reduced) {
+        thumbScale.value = 1;
+        bubblePop.value = 0;
+      } else {
+        thumbScale.value = withSpring(1, LIQUID_SPRING.tactile);
+        bubblePop.value = withTiming(0, { duration: 140 });
+      }
+      scheduleOnRN(endPick);
+    },
+    onFinalize: () => {
+      "worklet";
+      if (reduced) {
+        thumbScale.value = 1;
+        bubblePop.value = 0;
+      } else {
+        thumbScale.value = withSpring(1, LIQUID_SPRING.tactile);
+        bubblePop.value = withTiming(0, { duration: 140 });
+      }
+    },
   });
 
   const tap = useTapGesture({

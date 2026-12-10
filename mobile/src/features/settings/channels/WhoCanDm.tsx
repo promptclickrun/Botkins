@@ -4,21 +4,26 @@
 // and swipe-left-to-remove gesture, plus '+' button to add a sender ID manually.
 import { Stack, useLocalSearchParams } from "expo-router";
 import { Plus, Search, X } from "lucide-react-native";
-import { useMemo, useState } from "react";
-import { Modal, TextInput, View } from "react-native";
-import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
+import { useCallback, useMemo, useState } from "react";
+import { I18nManager, Modal, TextInput, useWindowDimensions, View } from "react-native";
+import { GestureDetector, GestureStateManager, usePanGesture } from "react-native-gesture-handler";
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import type { ChannelAllowlistEntry } from "@/link/types";
 import { useOnline, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import {
   Button,
+  EDGE_SWIPE,
+  EDGE_SWIPE_ZONE,
+  edgeSafeHitSlop,
   EmptyState,
   Field,
   Glass,
   Group,
   IconButton,
+  isInEdgeZone,
   Label,
   Page,
   radius,
@@ -28,6 +33,7 @@ import {
   T,
   Tap,
   tint,
+  trailingDirection,
   useTheme,
 } from "@/ui";
 import {
@@ -120,22 +126,43 @@ function SwipeableAllowedRow({
   onToggleReveal: () => void;
   onRemove: () => void;
 }) {
+  const { width: windowWidth } = useWindowDimensions();
+  const reduceMotion = !!useReducedMotion();
+  const rtl = I18nManager.isRTL;
+  const revealDir = trailingDirection(rtl);
   const translateX = useSharedValue(0);
+  const toggleReveal = useCallback(() => onToggleReveal(), [onToggleReveal]);
   const pan = usePanGesture({
-    runOnJS: true,
-    activeOffsetX: [-12, 12],
+    hitSlop: edgeSafeHitSlop(),
+    activeOffsetX: revealDir > 0 ? 12 : -12,
+    failOffsetX: revealDir > 0 ? -EDGE_SWIPE.FAIL_OPPOSITE_X : EDGE_SWIPE.FAIL_OPPOSITE_X,
     failOffsetY: [-10, 10],
+    onTouchesDown: (event) => {
+      "worklet";
+      const touch = event.allTouches[0];
+      if (touch && isInEdgeZone(touch.absoluteX, windowWidth, EDGE_SWIPE_ZONE)) {
+        GestureStateManager.fail(event.handlerTag);
+      }
+    },
     onUpdate: (e) => {
-      translateX.value = Math.max(-72, Math.min(0, e.translationX));
+      "worklet";
+      const inward = Math.max(0, Math.min(72, e.translationX * revealDir));
+      translateX.value = inward * revealDir;
     },
     onDeactivate: (e) => {
-      if (e.translationX < -36) {
-        onToggleReveal();
+      "worklet";
+      if (!e.canceled && e.translationX * revealDir > 36) {
+        scheduleOnRN(toggleReveal);
       }
-      translateX.value = withSpring(0, { damping: 20, stiffness: 280 });
+      translateX.value = reduceMotion
+        ? withTiming(0, { duration: 120 })
+        : withSpring(0, { damping: 20, stiffness: 280 });
     },
     onFinalize: () => {
-      translateX.value = withSpring(0, { damping: 20, stiffness: 280 });
+      "worklet";
+      translateX.value = reduceMotion
+        ? withTiming(0, { duration: 120 })
+        : withSpring(0, { damping: 20, stiffness: 280 });
     },
   });
 

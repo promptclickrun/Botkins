@@ -3,14 +3,15 @@
 // the track fills with thought bubbles behind it, and the face goes from asleep (thinking off) to
 // hard at work. Ink only, as everywhere: the bot is the color. The numbers are thinking.ts; the
 // drag is the same as the app's plain Slider (src/ui/Slider.tsx).
-import { useEffect, useMemo, useState } from "react";
-import { type LayoutChangeEvent, View } from "react-native";
-import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from "react-native-gesture-handler";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { type LayoutChangeEvent, useWindowDimensions, View } from "react-native";
+import { GestureDetector, GestureStateManager, useCompetingGestures, usePanGesture, useTapGesture } from "react-native-gesture-handler";
 import { Zap } from "lucide-react-native";
 import Animated, { cancelAnimation, Easing, type SharedValue, useAnimatedStyle, useSharedValue, withRepeat, withSpring, withTiming } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import type { Bot } from "@/link/types";
 import { effortLabel } from "@/state/models";
-import { BotAvatar, Glass, haptic, space, T, Tap, useTheme } from "@/ui";
+import { BotAvatar, EDGE_SWIPE_ZONE, Glass, haptic, isInEdgeZone, space, T, Tap, useTheme } from "@/ui";
 import { useLoopLedger, useMotion } from "@/ui/useMotion";
 import { type Bubble, bubbles, bubbleShows, heatOf, isOff, moodAt, shortEffort, SLIDER, stopAt, stopX } from "./thinking";
 
@@ -52,6 +53,7 @@ export type ThinkingSliderProps = {
 
 export function ThinkingSlider({ levels, value, usual, onChange, bot }: ThinkingSliderProps) {
   const { colors } = useTheme();
+  const { width: windowWidth } = useWindowDimensions();
   // The bubbles drift only while Animations is on, Reduce Motion is off and the slider can be seen.
   const still = !useMotion();
   useLoopLedger("ThinkingSlider:drift", !still);
@@ -86,26 +88,44 @@ export function ThinkingSlider({ levels, value, usual, onChange, bot }: Thinking
     };
   }, [still, drift]);
 
-  const pick = (touch: number) => {
-    if (width <= 0 || count <= 1) return;
-    const next = stopAt(touch, count, width);
-    if (next !== index) {
-      haptic.select();
-      onChange(levels[next]);
-    }
-  };
-  const raise = (up: boolean) => {
-    lift.value = withSpring(up ? 1.1 : 1, { damping: 16, stiffness: 320 });
-  };
+  const pick = useCallback(
+    (touch: number) => {
+      if (width <= 0 || count <= 1) return;
+      const next = stopAt(touch, count, width);
+      if (next !== index) {
+        haptic.select();
+        onChange(levels[next]);
+      }
+    },
+    [width, count, index, levels, onChange],
+  );
   const pan = usePanGesture({
-    runOnJS: true,
-    onBegin: () => raise(true),
-    activeOffsetX: [-4, 4],
+    activeOffsetX: [-6, 6],
     failOffsetY: [-14, 14],
-    onActivate: (event) => pick(event.x),
-    onUpdate: (event) => pick(event.x),
-    onDeactivate: () => raise(false),
-    onFinalize: () => raise(false),
+    onTouchesDown: (event) => {
+      "worklet";
+      const touch = event.allTouches[0];
+      if (touch && isInEdgeZone(touch.absoluteX, windowWidth, EDGE_SWIPE_ZONE)) {
+        GestureStateManager.fail(event.handlerTag);
+      }
+    },
+    onActivate: (event) => {
+      "worklet";
+      lift.value = withSpring(1.1, { damping: 16, stiffness: 320 });
+      scheduleOnRN(pick, event.x);
+    },
+    onUpdate: (event) => {
+      "worklet";
+      scheduleOnRN(pick, event.x);
+    },
+    onDeactivate: () => {
+      "worklet";
+      lift.value = withSpring(1, { damping: 16, stiffness: 320 });
+    },
+    onFinalize: () => {
+      "worklet";
+      lift.value = withSpring(1, { damping: 16, stiffness: 320 });
+    },
   });
   const tap = useTapGesture({ runOnJS: true, onActivate: (event) => pick(event.x) });
   const gesture = useCompetingGestures(pan, tap);

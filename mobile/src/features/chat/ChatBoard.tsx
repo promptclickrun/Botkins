@@ -23,7 +23,7 @@ import type { MenuAction } from "@react-native-menu/menu";
 import { useScrollToTop } from "expo-router";
 import { Folder, type LucideIcon, Pin } from "lucide-react-native";
 import { memo, type ReactElement, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Alert, StyleSheet, Text, View } from "react-native";
+import { Alert, I18nManager, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { GestureDetector, GestureStateManager, useCompetingGestures, usePanGesture } from "react-native-gesture-handler";
 import Animated, { type FrameCallback, scrollTo, type SharedValue, useAnimatedRef, useAnimatedStyle, useFrameCallback, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
@@ -34,9 +34,10 @@ import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
 import { parseScopedId } from "@/state/unified";
 import { Glass, haptic, radius, space, type TextPromptOptions, useTextPrompt, useTheme } from "@/ui";
+import { EDGE_SWIPE_ZONE, edgeSafeHitSlop, isInEdgeZone, leadingDirection } from "@/ui/edgeSwipe";
 import { canExport, exportA11yActions, exportChat, exportFormatOf, exportMenuAction } from "./exportActions";
 import { myPlace, myself } from "./people";
-import { readToggleForChat, shouldTriggerSwipe, SWIPE_READ, swipeOffset } from "./readSwipe";
+import { readSwipeStartsAt, readToggleForChat, shouldTriggerSwipe, SWIPE_READ, swipeOffset } from "./readSwipe";
 import { moveToSection, runSectionChoice } from "./sectionMenus";
 import { chatDropPlan, type DropTarget, dropTargets, sectionOfChat, targetAt, type TargetRect } from "./sections";
 import { openFromList } from "./split";
@@ -327,6 +328,9 @@ export type ChatBoardProps = {
 
 export const ChatBoard = memo(function ChatBoard({ items, header, sections, bots, frame, onDrop, onToggleArchived, onOpenPin, onUnpinMessage }: ChatBoardProps) {
   const theme = useTheme();
+  const { width: windowWidth } = useWindowDimensions();
+  const rtl = Boolean(I18nManager?.isRTL);
+  const swipeDir = leadingDirection(rtl);
   const canView = useCan("agents", "view");
   const canChat = useCan("agents", "chat");
   const canRegenerateTitle = useCapability("chat-title-regeneration-v1");
@@ -443,11 +447,16 @@ export const ChatBoard = memo(function ChatBoard({ items, header, sections, bots
 
   const dragPan = usePanGesture({
     manualActivation: true,
+    hitSlop: edgeSafeHitSlop(),
     onTouchesDown: (event) => {
       "worklet";
       const touch = event.allTouches[0];
       // A second finger changes nothing about what the first one is doing.
       if (!touch || event.allTouches.length > 1 || dragOn.value) return;
+      if (isInEdgeZone(touch.absoluteX, windowWidth, EDGE_SWIPE_ZONE)) {
+        GestureStateManager.fail(event.handlerTag);
+        return;
+      }
       allowed.value = 0;
       down.value = { t: Date.now(), x: touch.absoluteX, y: touch.absoluteY };
     },
@@ -515,6 +524,7 @@ export const ChatBoard = memo(function ChatBoard({ items, header, sections, bots
   // before it was told to give up there, and the chips would not scroll.)
   const swipePan = usePanGesture({
     manualActivation: true,
+    hitSlop: edgeSafeHitSlop(),
     onTouchesDown: (event) => {
       "worklet";
       const touch = event.allTouches[0];
@@ -523,8 +533,10 @@ export const ChatBoard = memo(function ChatBoard({ items, header, sections, bots
       swipeDown.value = { t: Date.now(), x: touch.absoluteX, y: touch.absoluteY };
       // An earlier row still springing back is put back at once: the sliding style is about to move to this row.
       if (swipeX.value !== 0) swipeX.value = 0;
-      // Yield to any active drag and leave the left screen edge free for iOS back-swipe.
-      if (dragOn.value || touch.absoluteX < SWIPE_READ.EDGE_GUARD) GestureStateManager.fail(event.handlerTag);
+      // Yield to any active drag and leave both navigation edge zones free.
+      if (dragOn.value || !readSwipeStartsAt(touch.absoluteX, windowWidth, rtl)) {
+        GestureStateManager.fail(event.handlerTag);
+      }
     },
     onTouchesMove: (event) => {
       "worklet";
@@ -540,9 +552,9 @@ export const ChatBoard = memo(function ChatBoard({ items, header, sections, bots
       }
       const touch = event.allTouches[0];
       if (!touch) return;
-      const dx = touch.absoluteX - swipeDown.value.x;
+      const dx = (touch.absoluteX - swipeDown.value.x) * swipeDir;
       const dy = touch.absoluteY - swipeDown.value.y;
-      // The page scrolls, or the finger goes left: not a swipe on a row.
+      // The page scrolls, or the finger moves opposite the read-swipe direction.
       if (Math.abs(dy) > SWIPE_READ.FAIL_Y || dx < SWIPE_READ.FAIL_LEFT_X) {
         GestureStateManager.fail(event.handlerTag);
         return;
@@ -558,8 +570,9 @@ export const ChatBoard = memo(function ChatBoard({ items, header, sections, bots
     onUpdate: (event) => {
       "worklet";
       if (!swiping.value) return;
-      swipeX.value = swipeOffset(event.translationX);
-      const nowArmed = shouldTriggerSwipe(event.translationX);
+      const logicalDx = event.translationX * swipeDir;
+      swipeX.value = swipeOffset(logicalDx) * swipeDir;
+      const nowArmed = shouldTriggerSwipe(logicalDx);
       if (nowArmed !== armed.value) {
         armed.value = nowArmed;
         pop.value = withSpring(nowArmed ? 1.08 : 1, { damping: 16, stiffness: 320 });
@@ -569,7 +582,8 @@ export const ChatBoard = memo(function ChatBoard({ items, header, sections, bots
     onDeactivate: (event) => {
       "worklet";
       if (!swiping.value) return;
-      const trigger = !event.canceled && shouldTriggerSwipe(event.translationX);
+      const logicalDx = event.translationX * swipeDir;
+      const trigger = !event.canceled && shouldTriggerSwipe(logicalDx);
       if (trigger) {
         if (!armed.value) scheduleOnRN(haptic.select);
         scheduleOnRN(fireToggle);

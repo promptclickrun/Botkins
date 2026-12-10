@@ -2,24 +2,36 @@
 // permission rules shared by the swipe action, hold menu, and accessibility actions,
 // plus UI-thread swipe thresholds and rubber-band damping.
 import type { ChatSummary } from "@/link/types";
+import { EDGE_SWIPE_ZONE } from "@/ui/edgeSwipe";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 
 export const SWIPE_READ = {
-  /** Horizontal rightward travel before the swipe claims the touch (past DRAG.SWIPE_SLOP). */
+  /** Horizontal inward travel before the swipe claims the touch (past DRAG.SWIPE_SLOP). */
   ACTIVATE_X: 16,
-  /** Leftward travel that immediately fails the gesture (no trailing swipe). */
+  /** Opposite horizontal travel that immediately fails the gesture (no trailing swipe). */
   FAIL_LEFT_X: -10,
   /** Vertical travel that immediately yields to list scrolling. */
   FAIL_Y: 10,
-  /** Left screen-edge margin reserved for iOS interactive back-swipe. */
-  EDGE_GUARD: 24,
-  /** Rightward travel at which releasing toggles read/unread and triggers the haptic detent. */
+  /** Leading screen-edge margin (>= EDGE_SWIPE_ZONE) reserved for interactive back navigation. */
+  EDGE_GUARD: Math.max(24, EDGE_SWIPE_ZONE),
+  /** Trailing screen-edge margin reserved for side pane and forward navigation. */
+  TRAILING_GUARD: EDGE_SWIPE_ZONE,
+  /** Inward travel at which releasing toggles read/unread and triggers the haptic detent. */
   TRIGGER_X: 76,
   /** Maximum damped visual travel past the trigger threshold. */
   MAX_X: 112,
   /** Visual gap between the revealed action pill and the sliding row content. */
   GAP: 8,
 } as const;
+
+/** Whether a thread-row swipe starting at screen-space `x` leaves both navigation edge zones clear. */
+export function readSwipeStartsAt(x: number, width: number, rtl: boolean = false): boolean {
+  "worklet";
+  if (width <= 0) return false;
+  const leftGuard = rtl ? SWIPE_READ.TRAILING_GUARD : SWIPE_READ.EDGE_GUARD;
+  const rightGuard = rtl ? SWIPE_READ.EDGE_GUARD : SWIPE_READ.TRAILING_GUARD;
+  return x >= leftGuard && x <= width - rightGuard;
+}
 
 export type ReadToggle = {
   /** The `unread` flag to send to `api.setChatFlags(chat.id, { unread })`. */

@@ -1,6 +1,6 @@
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams, usePreventRemove } from "expo-router";
 import { useEffect, useState } from "react";
-import { useWindowDimensions } from "react-native";
+import { Alert, useWindowDimensions } from "react-native";
 import type { BotProfileFileName, BotProfileFiles } from "@/link/types";
 import { useBot, useCapability } from "@/state/hooks";
 import { api } from "@/state/link";
@@ -50,10 +50,16 @@ export function ProfileFileField({ botId, file, help, minHeight }: { botId: stri
       setBusy(false);
     }
   };
+  const dirty = !!held && !held.error && text !== held.text;
+  usePreventRemove(dirty, ({ repeat }) =>
+    Alert.alert("Discard your changes?", undefined, [
+      { text: "Keep editing", style: "cancel" },
+      { text: "Discard", style: "destructive", onPress: repeat },
+    ]),
+  );
   if (view === undefined) return <Loading />;
   if (view === null || !held) return <EmptyState title="This file didn't load" text={note || undefined} action="Try again" onAction={() => void load()} />;
   if (held.error) return <EmptyState title="This file can't be read" text={held.error} />;
-  const dirty = text !== held.text;
   return (
     <>
       <Field accessibilityLabel={file} placeholder="Nothing here yet" value={text} onChangeText={(value) => { setNote(""); setText(value); }} area scrollEnabled={false} autoCapitalize="none" autoCorrect={false} style={{ minHeight: minHeight ?? Math.max(220, height * 0.45) }} />

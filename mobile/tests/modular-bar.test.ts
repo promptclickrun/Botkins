@@ -334,9 +334,9 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
     "react-native-worklets": { scheduleOnRN: (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args), scheduleOnUI: (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args) },
     // The computer's order as it is: what a move asks of the computer is kept for the test to read.
     "./useHeldOrder": { useHeldOrder: (list: unknown[]) => ({ shown: list, carry: (id: string, plan: unknown) => void carried.push([id, plan]) }) },
-    "expo-router": { router: { push: (to: unknown) => pages.push(to) } },
+    "expo-router": { router: { push: (to: unknown) => pages.push(to) }, useIsFocused: () => true },
     "@/features/all/open": { openOtherMain: (now: string) => opened.push("other than " + now) }, "@/features/chat/ChatScreen": { ChatPane: "ChatPane" },
-    "@/features/chat/navigate": { openChat() {} }, "@/state/hooks": hooks, "@/state/prefs": prefs, "@/ui": ui,
+    "@/features/chat/navigate": { openChat() {} }, "@/state/hooks": hooks, "@/state/prefs": prefs, "@/ui": { ...ui, useEdgePaneRegistration: () => {} },
     "@/state/link": { api: { mainChat: async (id: string) => void asked.push(id), createChat: async () => "x" }, attempt: (call: Promise<unknown>) => call },
     "./Home": { __esModule: true, default: "HomeBoard" },
     // One computer: the wait for a unified view's saved bot never applies (tests/launch-smooth.test.ts).

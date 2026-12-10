@@ -8,7 +8,7 @@
 // person who may not chat, gets Home here. A hold on a face opens that bot's page; a hold and then
 // a slide carries the face to a new place in the row. The plain logic is homeBot.ts, strip.ts and
 // rowDrag.ts.
-import { router } from "expo-router";
+import { router, useIsFocused } from "expo-router";
 import { ChevronDown, Menu } from "lucide-react-native";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { View, Animated as RNAnimated, Easing, useAnimatedValue, useWindowDimensions } from "react-native";
@@ -27,7 +27,7 @@ import { setPrefs, usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { applyCanonicalCarouselOrder, canonicalBotRef, SYNC_SETTINGS_CAP } from "../../../link-host/settings-sync.mjs";
 import { unscopeId } from "@/state/unified";
-import { BackdropLayer, BotAvatar, Dot, EmptyState, Glass, haptic, IconButton, LinkBanner, Loading, radius, space, T, Tap, useShape, useTheme } from "@/ui";
+import { BackdropLayer, BotAvatar, Dot, EmptyState, Glass, haptic, IconButton, LinkBanner, Loading, radius, space, T, Tap, useEdgePaneRegistration, useShape, useTheme } from "@/ui";
 import Home from "./Home";
 import { openDrawer } from "./Drawer";
 import { carouselOrder, movedOrder, rememberCarousel, homeBots, homeChat, pickHomeBot } from "./homeBot";
@@ -579,6 +579,12 @@ function Waiting({ strip, children }: { strip?: ReactNode; children: ReactNode }
 export default function BotHome({ page }: { /** Opened as a page from the list of bots: the row's first button goes back to it. */ page?: boolean } = {}) {
   const { colors } = useTheme();
   const shape = useShape();
+  const focused = useIsFocused();
+  // On the root first tab (nothing to pop back to), a leading-edge swipe opens the Threads drawer.
+  useEdgePaneRegistration({
+    active: focused && !page,
+    leading: { open: openDrawer, label: "Threads" },
+  });
   const synced = useReady();
   const bots = useBots();
   const chats = useChats();

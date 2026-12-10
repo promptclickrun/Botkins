@@ -1,0 +1,362 @@
+// Interactive UI-thread edge-swipe host for root leading panels (Threads drawer), trailing side
+// panes, and Safari-style forward navigation. Leaves pushed-screen leading-edge back untouched for
+// react-native-screens on iOS, and never competes with Android's left/right system back edges.
+import { ChevronLeft, ChevronRight, PanelLeft, PanelRight } from "lucide-react-native";
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { I18nManager, Platform, StyleSheet, useWindowDimensions, View } from "react-native";
+import { GestureDetector, GestureStateManager, usePanGesture, useSimultaneousGestures } from "react-native-gesture-handler";
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
+import { create } from "zustand";
+import { goForward, useCanGoForward, useForwardHistory } from "@/state/forwardHistory";
+import { isNonForwardableRoute } from "@/state/forwardHistoryLogic";
+import { backRegistry, triggerAccessibilityEscape } from "./backHandler";
+import {
+  androidInteriorEdgeStart,
+  EDGE_SWIPE,
+  edgeSafeHitSlop,
+  edgeStripHitSlop,
+  leadingDirection,
+  shouldCommitEdgeSwipe,
+  trailingDirection,
+} from "./edgeSwipe";
+import { haptic } from "./haptics";
+import { lift, useTheme } from "./theme";
+
+export type EdgePaneSlot = {
+  id: string;
+  leading?: { open: () => void; label?: string };
+  trailing?: { open: () => void; label?: string };
+};
+
+// Named like a hook for the React Compiler (see mobile/AGENTS.md).
+const useEdgePaneStore = create<{ slots: EdgePaneSlot[] }>(() => ({ slots: [] }));
+
+/**
+ * Registers a focused screen's leading panel (e.g. root Threads drawer) and/or trailing side pane
+ * (e.g. chat side pane or agents rail) so edge swipes on iOS and interior swipes on Android open it.
+ */
+export function useEdgePaneRegistration(options: {
+  active?: boolean;
+  leading?: { open: () => void; label?: string } | null;
+  trailing?: { open: () => void; label?: string } | null;
+}) {
+  const id = useId();
+  const leadingRef = useRef(options.leading);
+  leadingRef.current = options.leading;
+  const trailingRef = useRef(options.trailing);
+  trailingRef.current = options.trailing;
+
+  const hasLeading = Boolean(options.active !== false && options.leading);
+  const hasTrailing = Boolean(options.active !== false && options.trailing);
+  const leadingLabel = options.leading?.label;
+  const trailingLabel = options.trailing?.label;
+
+  useEffect(() => {
+    if (!hasLeading && !hasTrailing) {
+      useEdgePaneStore.setState((state) => ({
+        slots: state.slots.filter((slot) => slot.id !== id),
+      }));
+      return;
+    }
+    const next: EdgePaneSlot = {
+      id,
+      ...(hasLeading && {
+        leading: {
+          open: () => leadingRef.current?.open(),
+          label: leadingLabel,
+        },
+      }),
+      ...(hasTrailing && {
+        trailing: {
+          open: () => trailingRef.current?.open(),
+          label: trailingLabel,
+        },
+      }),
+    };
+    useEdgePaneStore.setState((state) => ({
+      slots: [...state.slots.filter((slot) => slot.id !== id), next],
+    }));
+    return () => {
+      useEdgePaneStore.setState((state) => ({
+        slots: state.slots.filter((slot) => slot.id !== id),
+      }));
+    };
+  }, [id, hasLeading, hasTrailing, leadingLabel, trailingLabel]);
+}
+
+function useOverlayActive(): boolean {
+  const [active, setActive] = useState(() => backRegistry.hasActive());
+  useEffect(() => {
+    setActive(backRegistry.hasActive());
+    return backRegistry.subscribe(() => setActive(backRegistry.hasActive()));
+  }, []);
+  return active;
+}
+
+const INDICATOR_SIZE = 44;
+const INDICATOR_TRAVEL = 36;
+
+export function EdgeSwipeHost({ children }: { children: ReactNode }) {
+  const theme = useTheme();
+  const { width, height } = useWindowDimensions();
+  const reduceMotion = !!useReducedMotion();
+  const rtl = I18nManager.isRTL;
+
+  const slots = useEdgePaneStore((state) => state.slots);
+  const lastNav = useForwardHistory((state) => state.lastNav);
+  const canGoForward = useCanGoForward();
+  const overlayOpen = useOverlayActive();
+
+  const topRoute = lastNav?.routes[lastNav.routes.length - 1];
+  const canGoBack = (lastNav?.routes.length ?? 1) > 1;
+  const isModalOrSheet = topRoute ? isNonForwardableRoute(topRoute.name) && topRoute.name !== "(tabs)" : false;
+
+  const activeLeading = useMemo(() => {
+    for (let i = slots.length - 1; i >= 0; i--) {
+      if (slots[i]!.leading) return slots[i]!.leading!;
+    }
+    return null;
+  }, [slots]);
+
+  const activeTrailing = useMemo(() => {
+    for (let i = slots.length - 1; i >= 0; i--) {
+      if (slots[i]!.trailing) return slots[i]!.trailing!;
+    }
+    return null;
+  }, [slots]);
+
+  const isIOS = Platform.OS === "ios";
+  const isAndroid = Platform.OS === "android";
+
+  // iOS: leading edge opens root panel ONLY when nothing to pop back to (native UIKit owns back on pushed screens).
+  const iosLeadingEnabled = isIOS && !canGoBack && !isModalOrSheet && !overlayOpen && Boolean(activeLeading);
+  // iOS: trailing edge opens trailing side pane if present, else Safari-style forward navigation.
+  const iosTrailingEnabled = isIOS && !isModalOrSheet && !overlayOpen && (Boolean(activeTrailing) || canGoForward);
+  // Android: never touch system edges; allow interior swipe only for screens with a leading or trailing pane.
+  const androidLeadingEnabled = isAndroid && !canGoBack && !isModalOrSheet && !overlayOpen && Boolean(activeLeading);
+  const androidTrailingEnabled = isAndroid && !isModalOrSheet && !overlayOpen && Boolean(activeTrailing);
+  const androidInteriorEnabled = androidLeadingEnabled || androidTrailingEnabled;
+
+  const triggerLeading = useCallback(() => {
+    activeLeading?.open();
+  }, [activeLeading]);
+
+  const triggerTrailing = useCallback(() => {
+    if (activeTrailing) {
+      activeTrailing.open();
+      return;
+    }
+    goForward();
+  }, [activeTrailing]);
+
+  // UI-thread shared values for instant visual feedback during iOS edge drags.
+  const leadingProgress = useSharedValue(0);
+  const trailingProgress = useSharedValue(0);
+  const leadingY = useSharedValue(height * 0.5);
+  const trailingY = useSharedValue(height * 0.5);
+  const leadingArmed = useSharedValue(0);
+  const trailingArmed = useSharedValue(0);
+
+  const leadDir = leadingDirection(rtl);
+  const trailDir = trailingDirection(rtl);
+
+  const leadingPan = usePanGesture({
+    enabled: iosLeadingEnabled,
+    hitSlop: edgeStripHitSlop("leading", rtl),
+    activeOffsetX: leadDir > 0 ? EDGE_SWIPE.ACTIVATE_X : -EDGE_SWIPE.ACTIVATE_X,
+    failOffsetX: leadDir > 0 ? -EDGE_SWIPE.FAIL_OPPOSITE_X : EDGE_SWIPE.FAIL_OPPOSITE_X,
+    failOffsetY: [-EDGE_SWIPE.FAIL_Y, EDGE_SWIPE.FAIL_Y],
+    onBegin: (event) => {
+      "worklet";
+      leadingY.value = event.absoluteY;
+      leadingArmed.value = 0;
+    },
+    onUpdate: (event) => {
+      "worklet";
+      const inward = Math.max(0, event.translationX * leadDir);
+      const next = Math.min(1, inward / EDGE_SWIPE.COMMIT_DISTANCE);
+      leadingProgress.value = next;
+      const nowArmed = next >= 1 ? 1 : 0;
+      if (nowArmed !== leadingArmed.value) {
+        leadingArmed.value = nowArmed;
+        if (nowArmed === 1) scheduleOnRN(haptic.select);
+      }
+    },
+    onDeactivate: (event) => {
+      "worklet";
+      const commit = !event.canceled && shouldCommitEdgeSwipe(event.translationX, event.velocityX, leadDir, width);
+      leadingProgress.value = reduceMotion
+        ? withTiming(0, { duration: 120 })
+        : withSpring(0, { damping: 24, stiffness: 320 });
+      leadingArmed.value = 0;
+      if (commit) scheduleOnRN(triggerLeading);
+    },
+    onFinalize: () => {
+      "worklet";
+      leadingArmed.value = 0;
+      leadingProgress.value = withTiming(0, { duration: 120, easing: Easing.out(Easing.quad) });
+    },
+  });
+
+  const trailingPan = usePanGesture({
+    enabled: iosTrailingEnabled,
+    hitSlop: edgeStripHitSlop("trailing", rtl),
+    activeOffsetX: trailDir > 0 ? EDGE_SWIPE.ACTIVATE_X : -EDGE_SWIPE.ACTIVATE_X,
+    failOffsetX: trailDir > 0 ? -EDGE_SWIPE.FAIL_OPPOSITE_X : EDGE_SWIPE.FAIL_OPPOSITE_X,
+    failOffsetY: [-EDGE_SWIPE.FAIL_Y, EDGE_SWIPE.FAIL_Y],
+    onBegin: (event) => {
+      "worklet";
+      trailingY.value = event.absoluteY;
+      trailingArmed.value = 0;
+    },
+    onUpdate: (event) => {
+      "worklet";
+      const inward = Math.max(0, event.translationX * trailDir);
+      const next = Math.min(1, inward / EDGE_SWIPE.COMMIT_DISTANCE);
+      trailingProgress.value = next;
+      const nowArmed = next >= 1 ? 1 : 0;
+      if (nowArmed !== trailingArmed.value) {
+        trailingArmed.value = nowArmed;
+        if (nowArmed === 1) scheduleOnRN(haptic.select);
+      }
+    },
+    onDeactivate: (event) => {
+      "worklet";
+      const commit = !event.canceled && shouldCommitEdgeSwipe(event.translationX, event.velocityX, trailDir, width);
+      trailingProgress.value = reduceMotion
+        ? withTiming(0, { duration: 120 })
+        : withSpring(0, { damping: 24, stiffness: 320 });
+      trailingArmed.value = 0;
+      if (commit) scheduleOnRN(triggerTrailing);
+    },
+    onFinalize: () => {
+      "worklet";
+      trailingArmed.value = 0;
+      trailingProgress.value = withTiming(0, { duration: 120, easing: Easing.out(Easing.quad) });
+    },
+  });
+
+  // Android interior swipe: leaves both left/right system back edges free and opens panes cleanly.
+  const androidInteriorPan = usePanGesture({
+    enabled: androidInteriorEnabled,
+    hitSlop: edgeSafeHitSlop(EDGE_SWIPE.ANDROID_SYSTEM_EDGE),
+    activeOffsetX: [-EDGE_SWIPE.ANDROID_INTERIOR_ACTIVATE_X, EDGE_SWIPE.ANDROID_INTERIOR_ACTIVATE_X],
+    failOffsetY: [-EDGE_SWIPE.FAIL_Y, EDGE_SWIPE.FAIL_Y],
+    onTouchesDown: (event) => {
+      "worklet";
+      const touch = event.allTouches[0];
+      if (!touch || !androidInteriorEdgeStart(touch.absoluteX, width)) {
+        GestureStateManager.fail(event.handlerTag);
+      }
+    },
+    onDeactivate: (event) => {
+      "worklet";
+      if (event.canceled) return;
+      if (androidLeadingEnabled && shouldCommitEdgeSwipe(event.translationX, event.velocityX, leadDir, width)) {
+        scheduleOnRN(triggerLeading);
+        return;
+      }
+      if (androidTrailingEnabled && shouldCommitEdgeSwipe(event.translationX, event.velocityX, trailDir, width)) {
+        scheduleOnRN(triggerTrailing);
+      }
+    },
+  });
+
+  const gesture = useSimultaneousGestures(leadingPan, trailingPan, androidInteriorPan);
+
+  const leadingStyle = useAnimatedStyle(() => {
+    const p = leadingProgress.value;
+    const clampedY = Math.max(96, Math.min(height - 96, leadingY.value)) - INDICATOR_SIZE / 2;
+    const slide = reduceMotion ? 0 : (-INDICATOR_SIZE + p * (INDICATOR_SIZE + INDICATOR_TRAVEL)) * leadDir;
+    return {
+      opacity: p > 0.02 ? Math.min(1, p * 1.35) : 0,
+      top: clampedY,
+      transform: [{ translateX: slide }, { scale: reduceMotion ? 1 : 0.85 + 0.15 * p }],
+    };
+  }, [height, leadDir, reduceMotion]);
+
+  const trailingStyle = useAnimatedStyle(() => {
+    const p = trailingProgress.value;
+    const clampedY = Math.max(96, Math.min(height - 96, trailingY.value)) - INDICATOR_SIZE / 2;
+    const slide = reduceMotion ? 0 : (-INDICATOR_SIZE + p * (INDICATOR_SIZE + INDICATOR_TRAVEL)) * trailDir;
+    return {
+      opacity: p > 0.02 ? Math.min(1, p * 1.35) : 0,
+      top: clampedY,
+      transform: [{ translateX: slide }, { scale: reduceMotion ? 1 : 0.85 + 0.15 * p }],
+    };
+  }, [height, trailDir, reduceMotion]);
+
+  const pillSurface = {
+    backgroundColor: theme.colors.surface,
+    borderColor: theme.colors.line,
+    ...lift(theme, 2),
+  };
+
+  const ForwardIcon = rtl ? ChevronLeft : ChevronRight;
+  const LeadingIcon = rtl ? PanelRight : PanelLeft;
+  const TrailingIcon = activeTrailing ? (rtl ? PanelLeft : PanelRight) : ForwardIcon;
+
+  return (
+    <GestureDetector gesture={gesture}>
+      <View
+        style={styles.root}
+        onAccessibilityEscape={() => {
+          triggerAccessibilityEscape();
+          return true;
+        }}
+      >
+        {children}
+        {iosLeadingEnabled && (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.pill,
+              pillSurface,
+              rtl ? styles.pillRight : styles.pillLeft,
+              leadingStyle,
+            ]}
+          >
+            <LeadingIcon size={20} color={theme.colors.ink} strokeWidth={2.2} />
+          </Animated.View>
+        )}
+        {iosTrailingEnabled && (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.pill,
+              pillSurface,
+              rtl ? styles.pillLeft : styles.pillRight,
+              trailingStyle,
+            ]}
+          >
+            <TrailingIcon size={20} color={theme.colors.ink} strokeWidth={2.2} />
+          </Animated.View>
+        )}
+      </View>
+    </GestureDetector>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  pill: {
+    position: "absolute",
+    width: INDICATOR_SIZE,
+    height: INDICATOR_SIZE,
+    borderRadius: INDICATOR_SIZE / 2,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 999,
+  },
+  pillLeft: { left: 0 },
+  pillRight: { right: 0 },
+});

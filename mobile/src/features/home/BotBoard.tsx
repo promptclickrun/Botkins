@@ -26,6 +26,7 @@ import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
 import { ago } from "@/state/time";
 import { Badge, BotAvatar, Dot, haptic, HoldMenu, radius, space, T, Tap, useTextPrompt, useTheme } from "@/ui";
+import { edgeSafeHitSlop } from "@/ui/edgeSwipe";
 import { arrangeBots } from "./arrange";
 import { type BoardItem, boardItems, DRAG, pickSlot, restingTop, sectionIdOf, shiftOf, stepSlot, type Zone, zoneOfSection } from "./drag";
 
@@ -283,6 +284,7 @@ function DragHandle({ itemKey, children, disabled }: { itemKey: string; children
   const down = useSharedValue({ t: 0, x: 0, y: 0 });
   const pan = usePanGesture({
     manualActivation: true,
+    hitSlop: edgeSafeHitSlop(),
     onTouchesDown: (event) => {
       "worklet";
       const touch = event.allTouches[0];

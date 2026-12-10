@@ -1,12 +1,15 @@
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { router } from "expo-router";
 import { Camera, ChevronDown, ChevronUp, HelpCircle, Keyboard, X } from "lucide-react-native";
-import { useRef, useState } from "react";
-import { ActivityIndicator, Linking, StyleSheet, View } from "react-native";
+import { useCallback, useRef, useState } from "react";
+import { ActivityIndicator, Linking, StyleSheet, useWindowDimensions, View } from "react-native";
+import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { scheduleOnRN } from "react-native-worklets";
 import { parseJoinUrl, parsePairingUrl } from "@/link/pairing";
 import { showToast } from "@/state/store";
-import { Button, EmptyState, haptic, IconButton, radius, space, T, Tap, useTheme } from "@/ui";
+import { Button, EmptyState, haptic, IconButton, radius, shouldDismissSheetDown, space, T, Tap, useTheme } from "@/ui";
 import { QR_HELP_STEPS, QR_HELP_TITLE } from "./onboarding";
 import { usePairing } from "./usePairing";
 
@@ -20,6 +23,40 @@ export default function Scan() {
   const { busy, error, start, clear } = usePairing();
   const [helpOpen, setHelpOpen] = useState(false);
   const last = useRef({ data: "", time: 0 });
+  const { height } = useWindowDimensions();
+  const reduceMotion = !!useReducedMotion();
+  const dragY = useSharedValue(0);
+  const closeScan = useCallback(() => {
+    if (router.canGoBack()) router.back();
+  }, []);
+  const dismissPan = usePanGesture({
+    activeOffsetY: 16,
+    failOffsetY: -10,
+    failOffsetX: [-16, 16],
+    onUpdate: (event) => {
+      "worklet";
+      dragY.value = Math.max(0, event.translationY);
+    },
+    onDeactivate: (event) => {
+      "worklet";
+      if (!event.canceled && shouldDismissSheetDown(event.translationY, event.velocityY)) {
+        scheduleOnRN(closeScan);
+      } else {
+        dragY.value = reduceMotion
+          ? withTiming(0, { duration: 120 })
+          : withSpring(0, { damping: 24, stiffness: 320, mass: 0.7 });
+      }
+    },
+    onFinalize: (event) => {
+      "worklet";
+      if (event.canceled) dragY.value = withTiming(0, { duration: 120 });
+    },
+  });
+  const dismissStyle = useAnimatedStyle(() => {
+    const fade = Math.max(0.25, 1 - dragY.value / Math.max(240, height * 0.6));
+    if (reduceMotion) return { opacity: fade, transform: [{ translateY: 0 }] };
+    return { opacity: fade, transform: [{ translateY: dragY.value }] };
+  }, [height, reduceMotion]);
 
   function scanned(data: string) {
     if (busy) return;
@@ -64,7 +101,14 @@ export default function Scan() {
     );
 
   return (
-    <View style={{ flex: 1, backgroundColor: "#000" }}>
+    <GestureDetector gesture={dismissPan}>
+    <Animated.View
+      onAccessibilityEscape={() => {
+        closeScan();
+        return true;
+      }}
+      style={[{ flex: 1, backgroundColor: "#000" }, dismissStyle]}
+    >
       <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ["qr"] }} onBarcodeScanned={({ data }) => scanned(data)} />
       <View style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center" }]} pointerEvents="none">
         <View style={{ width: FRAME, height: FRAME, borderRadius: 36, borderWidth: 3, borderColor: error ? colors.danger : "#FFFFFF", alignItems: "center", justifyContent: "center", backgroundColor: busy ? "rgba(0,0,0,0.45)" : "transparent" }}>
@@ -113,6 +157,7 @@ export default function Scan() {
         </View>
         <Button title="Enter a code instead" icon={Keyboard} variant="secondary" style={{ alignSelf: "center" }} onPress={() => router.replace("/pair/manual")} />
       </View>
-    </View>
+    </Animated.View>
+    </GestureDetector>
   );
 }

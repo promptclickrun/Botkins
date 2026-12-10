@@ -27,7 +27,7 @@ import { usePrefs } from "@/state/prefs";
 import { frostOf, frostUnder, rowFaceSize, rowTop, STRIP, TUCK } from "@/features/home/strip";
 import { contextPercent, contextTone } from "./contextMath";
 import { chatDockRoom, dockGap } from "@/ui/shape";
-import { AvatarMotion, BackdropLayer, BotAvatar, Button, Chip, EmptyState, Frost, Glass, IconButton, LinkBanner, Loading, radius, space, T, Tap, tint, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
+import { AvatarMotion, BackdropLayer, BotAvatar, Button, Chip, EmptyState, Frost, Glass, IconButton, LinkBanner, Loading, radius, space, T, Tap, tint, triggerAccessibilityEscape, useEdgePaneRegistration, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
 import { VeiledChat } from "@/ui/theme";
 import { backdropVeil } from "../../../../desktop/src/shared/backdropVeil";
 import { speakText, stopSpeech } from "@/features/voice/tts";
@@ -1066,6 +1066,17 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const draftText = useCallback((value: string) => setText((current) => (current.trim() ? current.replace(/\s+$/, "") + "\n" + value : value)), []);
   // The side pane a bot opened beside this chat: its sheet opens when a bot asks, and text a view in it hands over lands in the message box.
   const pane = usePane(chatId, draftText);
+  const openAgentsRef = useRef<(() => void) | null>(null);
+  const [hasAgentsRail, setHasAgentsRail] = useState(false);
+  useEdgePaneRegistration({
+    active: focused && !leaving && (pane.tabs > 0 || hasAgentsRail),
+    trailing:
+      pane.tabs > 0
+        ? { open: () => pane.show(), label: "Side pane" }
+        : hasAgentsRail
+          ? { open: () => openAgentsRef.current?.(), label: "Agents" }
+          : null,
+  });
   const showPulls = meta?.you?.kind !== "member" && meta?.capabilities.includes("pr-panel-v1");
   const openMessageLink = useCallback((url: string) => {
     const target = showPulls && pullRequestUrl(url);
@@ -1273,12 +1284,20 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       maxHeight={ledgerMaxHeight}
       bottomOffset={workerDockBottom}
       keyboardHeight={workerDockKeyboard}
+      openAgentsRef={openAgentsRef}
+      onHasAgentsChange={setHasAgentsRail}
     />
   );
   const chatColumn = (
     <MessageLink.Provider value={showPulls ? openMessageLink : openLink}>
     <VeiledChat.Provider value={!!veil}>
-    <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
+    <View
+      onAccessibilityEscape={() => {
+        triggerAccessibilityEscape();
+        return true;
+      }}
+      style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}
+    >
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       {/* Work display: the veil, under the chat only: no shape, the backdrop's colours still read. */}
       {!!veil && <View pointerEvents="none" testID="chat-veil" style={[StyleSheet.absoluteFill, { backgroundColor: veil }]} />}

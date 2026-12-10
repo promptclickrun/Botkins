@@ -189,16 +189,16 @@ test("Threads swipe yields to iOS left-edge back-swipe and hold-then-move drag, 
   t.after(view.unmount);
   const { swipe } = ctx.pans();
 
-  // Touch inside the left edge guard fails the swipe immediately for iOS interactive pop.
+  // Touch inside the left edge guard fails both the drag pan (1101) and swipe pan (101) immediately for iOS interactive pop.
   await fingerDown(ctx, view, 101, "One", SWIPE_READ.EDGE_GUARD - 4);
-  assert.deepEqual(ctx.failedTags, [101]);
+  assert.deepEqual(ctx.failedTags, [1101, 101]);
 
   // Holding for DRAG.HOLD_MS before the swipe activates fails it so the drag owns the movement.
   now = 20_000;
   await fingerDown(ctx, view, 102, "One");
   now = 20_000 + DRAG.HOLD_MS;
   swipe.onTouchesMove?.({ handlerTag: 102, allTouches: [{ absoluteX: 89, absoluteY: 120 }] });
-  assert.deepEqual(ctx.failedTags, [101, 102]);
+  assert.deepEqual(ctx.failedTags, [1101, 101, 102]);
 
   // Once the swipe activates before DRAG.HOLD_MS, holding/dragging past DRAG.HOLD_MS does NOT fail it.
   now = 30_000;
@@ -207,7 +207,7 @@ test("Threads swipe yields to iOS left-edge back-swipe and hold-then-move drag, 
   swipe.onActivate?.({ absoluteX: 96, absoluteY: 120 });
   now = 30_000 + DRAG.HOLD_MS + 250;
   swipe.onTouchesMove?.({ handlerTag: 103, allTouches: [{ absoluteX: 170, absoluteY: 120 }] });
-  assert.deepEqual(ctx.failedTags, [101, 102], "active swipe must not fail after DRAG.HOLD_MS");
+  assert.deepEqual(ctx.failedTags, [1101, 101, 102], "active swipe must not fail after DRAG.HOLD_MS");
   swipe.onFinalize?.();
 
   // A finger that did not come down on a chat (the title, the search field, a chip) swipes nothing:
@@ -218,7 +218,7 @@ test("Threads swipe yields to iOS left-edge back-swipe and hold-then-move drag, 
   now = 40_030;
   swipe.onTouchesMove?.({ handlerTag: 104, allTouches: [{ absoluteX: 80 + SWIPE_READ.ACTIVATE_X + 60, absoluteY: 120 }] });
   assert.deepEqual(ctx.activatedTags, [], "never started");
-  assert.deepEqual(ctx.failedTags, [101, 102]);
+  assert.deepEqual(ctx.failedTags, [1101, 101, 102]);
 
   // On a chat it starts once the finger has gone far enough sideways; up, down or left gives up.
   now = 41_000;
@@ -233,7 +233,7 @@ test("Threads swipe yields to iOS left-edge back-swipe and hold-then-move drag, 
   now = 43_000;
   await fingerDown(ctx, view, 108, "One");
   swipe.onTouchesMove?.({ handlerTag: 108, allTouches: [{ absoluteX: 80 + SWIPE_READ.FAIL_LEFT_X - 1, absoluteY: 120 }] });
-  assert.deepEqual(ctx.failedTags, [101, 102, 107, 108], "the page's scroll and a leftward move keep the touch");
+  assert.deepEqual(ctx.failedTags, [1101, 101, 102, 107, 108], "the page's scroll and a leftward move keep the touch");
 
   // The row under the finger is said from JS a moment after the touch begins. While the JS thread
   // is busy nothing is decided; the swipe starts as soon as it is known, a little late, not lost.

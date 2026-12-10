@@ -2,10 +2,11 @@
 // hold menu & swipe left to remove from project, + header button to add existing chats).
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { MessagesSquare, Plus } from "lucide-react-native";
-import { useMemo, useState } from "react";
-import { Alert, View } from "react-native";
-import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
+import { useCallback, useMemo, useState } from "react";
+import { Alert, I18nManager, useWindowDimensions, View } from "react-native";
+import { GestureDetector, GestureStateManager, usePanGesture } from "react-native-gesture-handler";
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import { openChat } from "@/features/chat/navigate";
 import type { Bot, ChatSummary, Project } from "@/link/types";
 import { useBots, useChats, usePart } from "@/state/hooks";
@@ -17,11 +18,15 @@ import {
   Badge,
   BotAvatar,
   Button,
+  EDGE_SWIPE,
+  EDGE_SWIPE_ZONE,
+  edgeSafeHitSlop,
   EmptyState,
   Field,
   Group,
   HoldMenu,
   IconButton,
+  isInEdgeZone,
   Label,
   Loading,
   Page,
@@ -29,6 +34,7 @@ import {
   Row,
   space,
   T,
+  trailingDirection,
 } from "@/ui";
 import { chatActiveStatus, groupProjectChats, PAGE_SIZE, projectChats } from "./logic";
 import { taskChatIds, THREAD_FILTERS, threadMatches, type ThreadFilter } from "./coordinator";
@@ -52,20 +58,43 @@ function SwipeableProjectChatRow({
   onReveal: (open: boolean) => void;
   onRemove: () => void;
 }) {
+  const { width: windowWidth } = useWindowDimensions();
+  const reduceMotion = !!useReducedMotion();
+  const rtl = I18nManager.isRTL;
+  const revealDir = trailingDirection(rtl);
   const translateX = useSharedValue(0);
+  const toggleReveal = useCallback(() => onReveal(!revealed), [onReveal, revealed]);
   const pan = usePanGesture({
-    runOnJS: true,
-    activeOffsetX: [-12, 12],
+    hitSlop: edgeSafeHitSlop(),
+    activeOffsetX: revealDir > 0 ? 12 : -12,
+    failOffsetX: revealDir > 0 ? -EDGE_SWIPE.FAIL_OPPOSITE_X : EDGE_SWIPE.FAIL_OPPOSITE_X,
     failOffsetY: [-10, 10],
+    onTouchesDown: (event) => {
+      "worklet";
+      const touch = event.allTouches[0];
+      if (touch && isInEdgeZone(touch.absoluteX, windowWidth, EDGE_SWIPE_ZONE)) {
+        GestureStateManager.fail(event.handlerTag);
+      }
+    },
     onUpdate: (event) => {
-      translateX.value = Math.max(-72, Math.min(0, event.translationX));
+      "worklet";
+      const inward = Math.max(0, Math.min(72, event.translationX * revealDir));
+      translateX.value = inward * revealDir;
     },
     onDeactivate: (event) => {
-      if (event.translationX < -36) onReveal(!revealed);
-      translateX.value = withSpring(0, { damping: 20, stiffness: 280 });
+      "worklet";
+      if (!event.canceled && event.translationX * revealDir > 36) {
+        scheduleOnRN(toggleReveal);
+      }
+      translateX.value = reduceMotion
+        ? withTiming(0, { duration: 120 })
+        : withSpring(0, { damping: 20, stiffness: 280 });
     },
     onFinalize: () => {
-      translateX.value = withSpring(0, { damping: 20, stiffness: 280 });
+      "worklet";
+      translateX.value = reduceMotion
+        ? withTiming(0, { duration: 120 })
+        : withSpring(0, { damping: 20, stiffness: 280 });
     },
   });
   const animatedStyle = useAnimatedStyle(() => ({

@@ -39,6 +39,32 @@ export { type Colors, THEMES, type ThemeDef, themeById } from "./themes";
 export { ToastHost } from "./Toast";
 export { useOnShow } from "./useOnShow";
 export { useLoopLedger, useMotion } from "./useMotion";
+export {
+  allowsFullScreenSwipe,
+  androidInteriorEdgeStart,
+  decideEdgeSwipe,
+  EDGE_SWIPE,
+  EDGE_SWIPE_ZONE,
+  edgeSafeHitSlop,
+  edgeSafeStartsAt,
+  edgeStripHitSlop,
+  FULL_SCREEN_SWIPE_EXCLUDED,
+  GESTURE_DISABLED_ROUTES,
+  isInEdgeZone,
+  isInLeadingEdge,
+  isInTrailingEdge,
+  leadingDirection,
+  screenSwipeOptions,
+  shouldCommitEdgeSwipe,
+  shouldDismissSheetDown,
+  trailingDirection,
+  type EdgeSide,
+  type EdgeSwipeAction,
+  type EdgeSwipeContext,
+  type StackSwipeOptions,
+} from "./edgeSwipe";
+export { backRegistry, triggerAccessibilityEscape, useBackLayer, useRootBackHandler } from "./backHandler";
+export { EdgeSwipeHost, useEdgePaneRegistration } from "./EdgeSwipeHost";
 export { BreathDot, TurningRing } from "./WorkMarks";
 export { useFrozenWhenHidden, useTabReady } from "./useTabReady";
 export * from "./liquid-glass";
