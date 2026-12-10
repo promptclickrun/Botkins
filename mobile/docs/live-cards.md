@@ -122,7 +122,10 @@ inside an emoji (`clipText`). A push stays under Apple's 4 KB (`CARD_PAYLOAD_MAX
 `CARD_ENVELOPE` for what goes around the state): trimming the sealed part drops thinking, steps and
 the reply first, then shortens the words in steps, and only when even the shortest words don't fit
 does the card show a row fewer, counted in `more`. A row's title and Botkin's name are shortened,
-never dropped.
+never dropped. A question's choices are never cut: a button sends its words as the answer, so when
+they don't fit, the choices go and the request opens the app (`k` "open"). The start of a Botkin's
+card cuts the name in its attributes and its alert alike (`BOT_NAME_MAX`). The plan step comes from
+the run's own to-dos only, never the chat's, which keep the last turn's.
 
 ## 4. What Apple sees (`content-state`, plain)
 
