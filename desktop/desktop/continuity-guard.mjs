@@ -409,6 +409,14 @@ export function truncateUtf8Bytes(text, maxBytes) {
 export const OWNER_SCOPE = "@owner";
 export const ENTRY_MAX = 600;
 export const SENSITIVE_CONFIDENCE_MIN = 0.9;
+export const CHILD_RELATION_RE =
+  /\b(child|children|kid|kids|son|daughter|toddler|baby|infant|minor|stepchild|stepson|stepdaughter|grandchild|grandson|granddaughter|nephew|niece)\b/i;
+
+export function isChildRelation(relation, isChildFlag = false) {
+  if (isChildFlag === true) return true;
+  if (typeof relation !== "string" || !relation.trim()) return false;
+  return CHILD_RELATION_RE.test(relation.trim());
+}
 
 /** Control and invisible characters rejected in continuity text (matches Hill Climber's HIDDEN class). */
 export const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
@@ -1024,8 +1032,10 @@ export function continuityGuard(candidate, options = {}) {
     if (forbidSensitive) {
       return { ok: false, reason: "sensitive-forbidden", detail: "Sensitive content is not allowed here.", categories: detected.categories };
     }
-    // Fail closed: sensitive content must carry sensitivity: "sensitive" and confidence >= 0.9.
-    if (candidate.confidence < SENSITIVE_CONFIDENCE_MIN) {
+    // Fail closed: live sensitive content must carry sensitivity: "sensitive" and confidence >= 0.9.
+    // Retired/superseded rows may carry `sensitivity: "sensitive"` at their original confidence
+    // when privacy-tightening retires a previously normal low-confidence row so it stays non-shareable.
+    if (!candidate.supersededBy && !candidate.tombstone && candidate.confidence < SENSITIVE_CONFIDENCE_MIN) {
       return { ok: false, reason: "sensitive-low-confidence", detail: "Sensitive inferences below confidence 0.9 are refused.", categories: detected.categories };
     }
     if (candidate.sensitivity !== "sensitive") {

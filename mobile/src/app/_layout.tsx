@@ -333,6 +333,8 @@ export default function RootLayout() {
               <Stack.Screen name="wiki/page" />
               <Stack.Screen name="wiki/edit" options={tall} />
               <Stack.Screen name="wiki/export" options={tall} />
+              <Stack.Screen name="people/index" />
+              <Stack.Screen name="people/[slug]" />
               <Stack.Screen name="artifacts/index" />
               <Stack.Screen name="artifacts/view" />
               <Stack.Screen

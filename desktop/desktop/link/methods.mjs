@@ -127,6 +127,19 @@ export const MEMORY_IMPORT_METHODS = [
   "botMemoryImportConfirm",
   "botMemoryImportCancel",
 ];
+
+/** Owner relationships graph calls ("people-graph-v1", desktop/people-graph.mjs). Owner-only; peopleErase is OWNER_DEVICE_ONLY. */
+export const PEOPLE_GRAPH_METHODS = [
+  "peopleList",
+  "peopleRead",
+  "peopleSearch",
+  "peopleSave",
+  "peopleMerge",
+  "peopleForgetFact",
+  "peopleDelete",
+  "peopleErase",
+  "peopleExplain",
+];
 /** Live iOS Simulator and Android Emulator host/node calls ("simulators-v1", desktop/simulators.mjs). Owner-only. */
 export const SIMULATOR_METHODS = [
   "simulators.status",
@@ -214,7 +227,7 @@ export const REMOTE_METHODS = new Set([
   "telemetryStatus", "setTelemetry",
   // Bots
   "addBot", "updateBot", "setBotProactive", "proactiveAct", "proactiveTraces", "proactiveTrace", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot",
-  "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "hostToolPolicy", "setHostToolPolicy", "botMemory", "setBotMemory", ...CONTINUITY_MEMORY_METHODS, ...MEMORY_IMPORT_METHODS, "botProfile", "setBotProfile", "botVoiceContext", "rebuildBotVoiceContext", "botLearning", "setBotLearning", ...UPKEEP_METHODS,
+  "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "hostToolPolicy", "setHostToolPolicy", "botMemory", "setBotMemory", ...CONTINUITY_MEMORY_METHODS, ...MEMORY_IMPORT_METHODS, ...PEOPLE_GRAPH_METHODS, "botProfile", "setBotProfile", "botVoiceContext", "rebuildBotVoiceContext", "botLearning", "setBotLearning", ...UPKEEP_METHODS,
   "addSection", "renameSection", "deleteSection", "orderSections",
   "saveTemplate", "renameTemplate", "deleteTemplate", "exportTemplateText", "importTemplateText",
   // Chats
@@ -1153,7 +1166,7 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
     if (!botId || !runId) throw new Error("Choose a bot and proactive run.");
     return [botId, runId];
   }
-  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? imageArgs(method, args) ?? upkeepArgs(method, args) ?? goalArgs(method, args) ?? continuityMemoryArgs(method, args) ?? memoryImportArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? routerArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
+  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? imageArgs(method, args) ?? upkeepArgs(method, args) ?? goalArgs(method, args) ?? continuityMemoryArgs(method, args) ?? memoryImportArgs(method, args) ?? peopleArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? routerArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
 }
 
 /**
@@ -1739,6 +1752,163 @@ function memoryImportArgs(method, args) {
       const targetId = typeof args[1] === "string" ? args[1].trim() : "";
       if (!IMPORT_ID.test(targetId) && !UUID.test(targetId)) refuse("Invalid import or upload id.");
       return [botId, targetId];
+    }
+    default:
+      return null;
+  }
+}
+
+/** Owner relationships graph calls ("people-graph-v1"), validated to bounded shapes. */
+function peopleArgs(method, args) {
+  if (!PEOPLE_GRAPH_METHODS.includes(method)) return null;
+  const optString = (v, max) => {
+    if (v === undefined || v === null) return undefined;
+    if (typeof v !== "string" || v.length > max) refuse(`Value must be a string up to ${max} characters.`);
+    return v;
+  };
+  const reqSlug = (v, label = "slug") => {
+    if (typeof v !== "string" || !/^[a-z0-9][a-z0-9-]{0,79}$/.test(v.trim().toLowerCase())) {
+      refuse(`Invalid ${label}.`);
+    }
+    return v.trim().toLowerCase();
+  };
+  const optKind = (v, allowAll = false) => {
+    if (v === undefined || v === null || v === "") return undefined;
+    const k = String(v).trim().toLowerCase();
+    if (k === "person" || k === "group" || (allowAll && k === "all")) return k;
+    refuse('Kind must be "person" or "group".');
+  };
+  const optLimit = (v, max = 100) => {
+    if (v === undefined || v === null) return undefined;
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < 1 || n > max) refuse(`Limit must be between 1 and ${max}.`);
+    return Math.floor(n);
+  };
+  switch (method) {
+    case "peopleList": {
+      const raw = args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) ? args[0] : {};
+      const opts = {};
+      const kind = optKind(raw.kind, true);
+      if (kind) opts.kind = kind;
+      const query = optString(raw.query, 200);
+      if (query !== undefined) opts.query = query;
+      if (raw.botId !== undefined && raw.botId !== null && raw.botId !== "") {
+        if (typeof raw.botId !== "string" || !/^[\w-]{1,80}$/.test(raw.botId.trim())) refuse("Invalid botId.");
+        opts.botId = raw.botId.trim();
+      }
+      return [opts];
+    }
+    case "peopleRead":
+      return [optKind(args[0]) ?? "person", reqSlug(args[1])];
+    case "peopleDelete": {
+      const out = [optKind(args[0]) ?? "person", reqSlug(args[1])];
+      if (args[2] && typeof args[2] === "object" && !Array.isArray(args[2]) && args[2].botId !== undefined && args[2].botId !== null && args[2].botId !== "") {
+        if (typeof args[2].botId !== "string" || !/^[\w-]{1,80}$/.test(args[2].botId.trim())) refuse("Invalid botId.");
+        out.push({ botId: args[2].botId.trim() });
+      }
+      return out;
+    }
+    case "peopleSearch": {
+      const raw = args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) ? args[0] : {};
+      const opts = {};
+      const query = optString(raw.query, 400);
+      if (query !== undefined) opts.query = query;
+      const kind = optKind(raw.kind, true);
+      if (kind) opts.kind = kind;
+      const limit = optLimit(raw.limit, 50);
+      if (limit !== undefined) opts.limit = limit;
+      return [opts];
+    }
+    case "peopleSave": {
+      const raw = args[0];
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) refuse("Provide person or group details to save.");
+      const out = { kind: optKind(raw.kind) ?? "person" };
+      if (raw.slug !== undefined && raw.slug !== null && raw.slug !== "") out.slug = reqSlug(raw.slug);
+      const name = optString(raw.name, 120);
+      if (name !== undefined) out.name = name;
+      if (raw.aliases !== undefined) {
+        if (!Array.isArray(raw.aliases) || raw.aliases.length > 24) refuse("Aliases must be an array of up to 24 strings.");
+        out.aliases = raw.aliases.map((a) => optString(a, 80) ?? "");
+      }
+      const relation = optString(raw.relation, 80);
+      if (relation !== undefined) out.relation = relation;
+      if (raw.isChild !== undefined) out.isChild = raw.isChild === true;
+      const summary = optString(raw.summary, 120);
+      if (summary !== undefined) out.summary = summary;
+      const fact = optString(raw.fact, 600);
+      if (fact !== undefined) out.fact = fact;
+      const replaces = optString(raw.replaces, 600);
+      if (replaces !== undefined) out.replaces = replaces;
+      if (raw.confidence !== undefined && raw.confidence !== null) {
+        const c = Number(raw.confidence);
+        if (!Number.isFinite(c) || c < 0 || c > 1) refuse("Confidence must be between 0 and 1.");
+        out.confidence = c;
+      }
+      if (raw.sensitivity !== undefined && raw.sensitivity !== null && raw.sensitivity !== "") {
+        if (raw.sensitivity !== "normal" && raw.sensitivity !== "sensitive") refuse("Invalid sensitivity.");
+        out.sensitivity = raw.sensitivity;
+      }
+      if (raw.botId !== undefined && raw.botId !== null && raw.botId !== "") {
+        if (typeof raw.botId !== "string" || !/^[\w-]{1,80}$/.test(raw.botId.trim())) refuse("Invalid botId.");
+        out.botId = raw.botId.trim();
+      }
+      if (raw.bots !== undefined) {
+        if (!Array.isArray(raw.bots) || raw.bots.length > 64) refuse("Invalid bots list.");
+        out.bots = raw.bots.map((b) => {
+          if (typeof b !== "string" || !/^[\w-]{1,80}$/.test(b.trim())) refuse("Invalid bot id.");
+          return b.trim();
+        });
+      }
+      return [out];
+    }
+    case "peopleMerge": {
+      const raw = args[0];
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) refuse("Provide sourceSlug and targetSlug.");
+      const out = { kind: optKind(raw.kind) ?? "person", sourceSlug: reqSlug(raw.sourceSlug, "sourceSlug"), targetSlug: reqSlug(raw.targetSlug, "targetSlug") };
+      for (const field of ["botId", "sourceBotId", "targetBotId"]) {
+        if (raw[field] !== undefined && raw[field] !== null && raw[field] !== "") {
+          if (typeof raw[field] !== "string" || !/^[\w-]{1,80}$/.test(raw[field].trim())) refuse(`Invalid ${field}.`);
+          out[field] = raw[field].trim();
+        }
+      }
+      return [out];
+    }
+    case "peopleForgetFact": {
+      const id = args[0];
+      if (typeof id !== "string" || !id.trim() || id.trim().length > 120 || /[\r\n\0]/.test(id)) refuse("Invalid entryId.");
+      return [id.trim()];
+    }
+    case "peopleErase": {
+      const raw = args[0];
+      if (typeof raw === "string") {
+        if (!raw.trim() || raw.trim().length > 120 || /[\r\n\0]/.test(raw)) refuse("Invalid entryId.");
+        return [raw.trim()];
+      }
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) refuse("Specify an entry id or kind and slug to erase.");
+      if (raw.id !== undefined && raw.id !== null && raw.id !== "") {
+        if (typeof raw.id !== "string" || !raw.id.trim() || raw.id.trim().length > 120 || /[\r\n\0]/.test(raw.id)) refuse("Invalid entryId.");
+        return [{ id: raw.id.trim() }];
+      }
+      const out = { kind: optKind(raw.kind) ?? "person", slug: reqSlug(raw.slug) };
+      if (raw.botId !== undefined && raw.botId !== null && raw.botId !== "") {
+        if (typeof raw.botId !== "string" || !/^[\w-]{1,80}$/.test(raw.botId.trim())) refuse("Invalid botId.");
+        out.botId = raw.botId.trim();
+      }
+      if (raw.global === true) out.global = true;
+      return [out];
+    }
+    case "peopleExplain": {
+      const raw = args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) ? args[0] : {};
+      const opts = {};
+      if (raw.id !== undefined && raw.id !== null && raw.id !== "") {
+        if (typeof raw.id !== "string" || !raw.id.trim() || raw.id.trim().length > 120 || /[\r\n\0]/.test(raw.id)) refuse("Invalid entryId.");
+        opts.id = raw.id.trim();
+      }
+      const query = optString(raw.query, 400);
+      if (query !== undefined) opts.query = query;
+      const limit = optLimit(raw.limit, 25);
+      if (limit !== undefined) opts.limit = limit;
+      return [opts];
     }
     default:
       return null;

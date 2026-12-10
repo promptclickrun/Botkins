@@ -82,6 +82,7 @@ export const ROW_ROUTES: Record<string, string> = {
   channels: "/settings/channels",
   github: "/settings/github",
   wiki: "/wiki",
+  people: "/people",
   usage: "/settings/usage",
   advanced: "/settings/advanced",
   experimental: "/settings/experimental",
@@ -284,6 +285,7 @@ export default function Settings() {
             ]
           : []),
         ...(owner ? [row("wiki", "Wiki", <Row leading={<IconTile icon={LibraryBig} color={brand.clay} />} title="Wiki" chevron onPress={go("/wiki")} />, { words: "pages notes knowledge" })] : []),
+        ...(owner ? [row("people", "People", <Row leading={<IconTile icon={UsersRound} color={brand.clay} />} title="People" chevron onPress={go("/people")} />, { words: "people groups relationships aliases closeness contacts family" })] : []),
       ],
     },
     {

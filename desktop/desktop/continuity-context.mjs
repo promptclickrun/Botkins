@@ -268,14 +268,9 @@ function loadFixedProfileEntries(ws, botId, skip = []) {
 }
 
 function peopleIndexPath(ws, bot) {
-  const shareMode = ws.state?.settings?.continuityShare ?? "off";
-  const botShared = bot?.continuityShare !== "off" && (bot?.continuityShare === "on" || bot?.continuity?.share !== false);
-  const botScoped = path.join(ws.dir, "memory", bot.id, "derived", "people-index.md");
-  const ownerScoped = path.join(ws.dir, "memory", "@owner", "people", "INDEX.md");
-  if ((shareMode === "people" || shareMode === "all") && botShared) {
-    if (fs.existsSync(ownerScoped)) return ownerScoped;
-  }
-  return botScoped;
+  // Always use per-bot derived view so per-bot visibility and opt-out rules hold (§6.3);
+  // never read a shared global INDEX.md that could leak opted-out bots' entries.
+  return path.join(ws.dir, "memory", bot.id, "derived", "people-index.md");
 }
 
 function loadRawNewParts(ws, bot) {
@@ -528,7 +523,15 @@ export function readOwnerProactiveContext(ws, botId) {
     { maxBodyBytes: PART_BODY_CAPS.synthesis },
   );
   const bot = ws.state?.bots?.find((b) => b.id === botId) ?? { id: botId };
-  const people = truncateUtf8(stripPreciseLocationLines(readOptionalMemoryFile(peopleIndexPath(ws, bot))), PART_BODY_CAPS.people);
+  let people = stripPreciseLocationLines(readOptionalMemoryFile(peopleIndexPath(ws, bot)));
+  while (people && utf8Bytes(people) > PART_BODY_CAPS.people) {
+    const next = dropPeopleBottomLine(people);
+    if (!next || next === people) {
+      people = truncateUtf8(people, PART_BODY_CAPS.people);
+      break;
+    }
+    people = next;
+  }
   return { preferences, synthesis, people, partsOff: false, hasNever: Boolean(sectionText(preferences, NEVER)) };
 }
 

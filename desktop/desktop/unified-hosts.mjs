@@ -1035,6 +1035,18 @@ export function rescopeResult(name, hostId, result) {
 }
 
 // Host-level calls that don't carry an entity ID and therefore target `settingsHost` when in unified mode.
+const PEOPLE_GRAPH_CALLS = new Set([
+  "peopleList",
+  "peopleRead",
+  "peopleSearch",
+  "peopleSave",
+  "peopleMerge",
+  "peopleForgetFact",
+  "peopleDelete",
+  "peopleErase",
+  "peopleExplain",
+]);
+
 const HOST_SCOPED_CALLS = new Set([
   "providers",
   "setProviderEnabled",
@@ -1078,6 +1090,15 @@ const HOST_SCOPED_CALLS = new Set([
   "setDeviceScreen",
   "setScreenControl",
   "setPreferences",
+  "peopleList",
+  "peopleRead",
+  "peopleSearch",
+  "peopleSave",
+  "peopleMerge",
+  "peopleForgetFact",
+  "peopleDelete",
+  "peopleErase",
+  "peopleExplain",
   "setProactiveChatMode",
   "skills",
   "readSkill",
@@ -1448,6 +1469,15 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
     }
     if (targetHost === LOCAL_HOST_ID) return { kind: "local", args: nextArgs };
     return { kind: "remote", hostId: targetHost, name, args: nextArgs };
+  }
+
+  // Owner relationships graph calls route strictly by `settingsHost` BEFORE any argument inspection,
+  // so free-text facts or scoped-looking tokens can never redirect or mutate the call.
+  if (PEOPLE_GRAPH_CALLS.has(name)) {
+    if (hasText(settingsHost) && settingsHost !== LOCAL_HOST_ID) {
+      return { kind: "remote", hostId: settingsHost, name, args };
+    }
+    return { kind: "local", args };
   }
 
   // Explicit `hostId` on creation payloads (`addBot({ ..., hostId })`, `createProject({ ..., hostId })`, etc.).

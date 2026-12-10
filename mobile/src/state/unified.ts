@@ -868,6 +868,18 @@ export function unscopeValueForHost<T>(value: T, targetHostId: string, depth = 0
 }
 
 /** Methods that belong to the selected settings computer when no scoped ID is present. */
+const PEOPLE_GRAPH_HOST_METHODS = new Set([
+  "peopleList",
+  "peopleRead",
+  "peopleSearch",
+  "peopleSave",
+  "peopleMerge",
+  "peopleForgetFact",
+  "peopleDelete",
+  "peopleErase",
+  "peopleExplain",
+]);
+
 const SETTINGS_HOST_METHODS = new Set([
   // The computer's own app: what it runs and its updates. Settings shows the chosen computer's
   // name and version (its `meta`), so "Update" must update that computer and no other.
@@ -879,6 +891,15 @@ const SETTINGS_HOST_METHODS = new Set([
   "telemetryStatus",
   "setTelemetry",
   "setPreferences",
+  "peopleList",
+  "peopleRead",
+  "peopleSearch",
+  "peopleSave",
+  "peopleMerge",
+  "peopleForgetFact",
+  "peopleDelete",
+  "peopleErase",
+  "peopleExplain",
   "setAppearance",
   "setApproval",
   "addBot",
@@ -1244,6 +1265,15 @@ export function routeMobileCall(
       nextArgs = args;
     }
     return { kind: "single", hostId: target, args: nextArgs };
+  }
+
+  // Owner relationships graph methods are pinned strictly to `settingsHostId` BEFORE any
+  // argument host-id inspection/scanning or unscoping, and NEVER fall back to `primaryId`
+  // when a pinned host is absent from `poolIds` (so `peopleErase` fails offline instead of
+  // erasing a same-slug record on primary, and host-shaped free text in `peopleSave` never diverts).
+  if (PEOPLE_GRAPH_HOST_METHODS.has(method)) {
+    const target = ctx.settingsHostId ?? ctx.primaryId;
+    return { kind: "single", hostId: target, args };
   }
 
   // Explicit hostId on first object argument (e.g. addBot({ ..., hostId }))

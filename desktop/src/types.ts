@@ -2706,6 +2706,16 @@ declare global {
       botMemoryImportStatus(botId: string, operationId: string): Promise<MemoryImportStatusResult>;
       botMemoryImportConfirm(botId: string, importId: string, acceptedIds: string[]): Promise<MemoryImportConfirmResult>;
       botMemoryImportCancel(botId: string, targetId: string): Promise<{ ok: true }>;
+      /** Owner relationships graph (people/ and groups/, "people-graph-v1"). */
+      peopleList(options?: PeopleListOptions): Promise<PeopleListView>;
+      peopleRead(kind: PeopleEntityKind, slug: string): Promise<PersonPage>;
+      peopleSearch(options?: PeopleSearchOptions): Promise<PeopleSearchView>;
+      peopleSave(input: PeopleSaveInput): Promise<PeopleSaveResult>;
+      peopleMerge(input: { kind?: PeopleEntityKind; sourceSlug: string; targetSlug: string }): Promise<{ ok: true; kind: PeopleEntityKind; mergedFrom: string; targetSlug: string }>;
+      peopleForgetFact(entryId: string): Promise<{ ok: true; forgottenIds: string[]; affectedBots: string[] }>;
+      peopleDelete(kind: PeopleEntityKind, slug: string): Promise<{ ok: true; kind: PeopleEntityKind; slug: string; deletedFacts: number }>;
+      peopleErase(target: string | { id: string } | { kind: PeopleEntityKind; slug: string }): Promise<MemoryEraseResult>;
+      peopleExplain(options?: MemoryExplainOptions): Promise<MemoryExplainView>;
       /** A bot's profile files (desktop/bot-profile-files.mjs). The owner's alone; from another computer, needs "bot-profile-files-v1". */
       botProfile(botId: string): Promise<BotProfileFiles>;
       /** Saves one profile file over the text it had when it was read; refused with a plain sentence when it changed since. */
@@ -5420,8 +5430,9 @@ export type MemoryUndoForgetResult = {
 };
 export type MemoryEraseResult = {
   ok: true;
-  erasedIds: string[];
-  erasedCount: number;
+  erasedIds?: string[];
+  erasedId?: string;
+  erasedCount?: number;
   restartedChats?: number;
 };
 export type PickedMemoryImportZip = {
@@ -5522,4 +5533,90 @@ export type MemoryImportConfirmResult = {
   duplicates: number;
   rejected: number;
   savedIds: string[];
+};
+
+/** Owner relationships graph types ("people-graph-v1", desktop/people-graph.mjs). */
+export type PeopleEntityKind = "person" | "group";
+export type PeopleClosenessTier = "Close" | "Regular" | "Occasional";
+export type PeopleListOptions = { kind?: PeopleEntityKind | "all"; query?: string; botId?: string };
+export type PersonSummary = {
+  kind: PeopleEntityKind;
+  slug: string;
+  name: string;
+  aliases: string[];
+  relation: string;
+  isChild: boolean;
+  summary: string;
+  lastSeen: number;
+  mentionCount: number;
+  closeness: number;
+  closenessTier: PeopleClosenessTier;
+  factCount: number;
+  bots: string[];
+};
+export type PeopleListView = {
+  total: number;
+  peopleCount: number;
+  groupsCount: number;
+  items: PersonSummary[];
+};
+export type PersonFact = {
+  id: string;
+  kind: PeopleEntityKind;
+  text: string;
+  confidence: number;
+  sensitivity: MemorySensitivity;
+  by?: string;
+  bots: string[];
+  createdAt: number;
+  updatedAt: number;
+  observedAt?: number;
+  supersedes?: string[];
+  source: MemorySourceView;
+};
+export type PersonPage = {
+  found: boolean;
+  note: string;
+  kind?: PeopleEntityKind;
+  slug?: string;
+  name?: string;
+  aliases?: string[];
+  relation?: string;
+  isChild?: boolean;
+  summary?: string;
+  lastSeen?: number;
+  mentionCount?: number;
+  closeness?: number;
+  closenessTier?: PeopleClosenessTier;
+  bots?: string[];
+  markdown?: string;
+  facts?: PersonFact[];
+  forgottenFacts?: { id: string; text: string; forgottenAt: number; bots: string[] }[];
+};
+export type PeopleSearchOptions = { query?: string; kind?: PeopleEntityKind | "all"; limit?: number };
+export type PeopleSearchView = {
+  note: string;
+  total: number;
+  results: (PersonSummary & { matchingFacts: { id: string; text: string; confidence: number; sensitivity: MemorySensitivity }[] })[];
+};
+export type PeopleSaveInput = {
+  kind?: PeopleEntityKind;
+  slug?: string;
+  name?: string;
+  aliases?: string[];
+  relation?: string;
+  isChild?: boolean;
+  summary?: string;
+  fact?: string;
+  replaces?: string;
+  confidence?: number;
+  sensitivity?: MemorySensitivity;
+  botId?: string;
+  bots?: string[];
+};
+export type PeopleSaveResult = {
+  ok: true;
+  created: boolean;
+  kind: PeopleEntityKind;
+  slug: string;
 };

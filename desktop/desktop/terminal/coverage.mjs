@@ -51,6 +51,16 @@ export const WORKSPACE = {
   botMemoryImportUploadChunk: no("phone's own"), // chunked 100 MiB ZIP transfer over the phone/remote Link (the command takes --import-zip <path> directly)
   botMemoryErase: no("person"), // permanent owner-device erase with explicit confirmation in the desktop/mobile app UI
   botMemoryImportConfirm: no("person"), // owner-reviewed memory import confirmation requires verified owner in the desktop/mobile app (never the shared bot control socket)
+  // ── Owner relationships graph (people/ and groups/, control-people.mjs) ──
+  peopleList: cmd("people list"),
+  peopleRead: cmd("people show"),
+  peopleSearch: cmd("people search"),
+  peopleSave: cmd("people save"),
+  peopleMerge: cmd("people merge"),
+  peopleForgetFact: cmd("people forget"),
+  peopleDelete: cmd("people delete"),
+  peopleExplain: cmd("people explain"),
+  peopleErase: no("person"), // permanent owner-device erase with explicit confirmation in the desktop/mobile app UI
   ...each("botProfile setBotProfile", cmd("bots profile")),
   ...each("botVoiceContext rebuildBotVoiceContext", cmd("bots voice-context")),
   ...each("botLearning setBotLearning", cmd("bots learning")),
@@ -643,6 +653,11 @@ export const CHANGES = {
   "bots.add": (args) => args?.[0]?.name,
   "bots.edit": 0,
   "bots.remove": 0,
+  // ── Owner relationships graph (control-people.mjs): log slug or entry id only, never personal fact text. ──
+  "people.save": (_args, value) => value?.slug ?? null,
+  "people.merge": (_args, value) => value?.targetSlug ?? null,
+  "people.forget": 0,
+  "people.delete": (args) => args?.[1] ?? null,
   "providers.enable": 0,
   "providers.login": 0,
   "providers.logout": 0,
@@ -1053,6 +1068,7 @@ export const CHANGES = {
 export const READS = ["interactions.list", "skills.review", "chat.scriptCommand", "skillsCatalog.search", "skillsCatalog.preview", "skillsCatalog.featured", "market.catalog", "market.skillImage", "market.skillPreview", "market.packPreview", "market.templatePreview", "market.recipeList", "market.recipePreview", "mcpCatalog.list", "piPackages.browse", "piPackages.preview", "piPackages.list", "status", "logs.read", "doctor", "events.wait", "pair.status", "devices.list", "bots.list", "bots.get", "providers.list", "providers.services", "providers.login.read", "providers.login.input", "providers.login.cancel", "models", "models.holds", "models.decisions", "chat.open", "chat.list", "chat.send", "chat.read", "chat.stop", "runs.list", "routines.list", "plugins.list", "plugins.marketplaces", "plugins.refresh", "plugins.browse", "plugins.preview", "config.get", "config.describe", "relay.status", "update.status", "update.check", "methods", "telemetry.status", "plugins.get", "tools.list", "tools.get", "tools.import.preview", "tools.signIn.read", "tools.signIn.input", "tools.signIn.cancel", "skills.list", "skills.get", "bots.tools", "bots.toolPolicy.list", "bots.access", "bots.menu", "folders.list", "gadgets.get", "profile.status", "profile.home"];
 // The reads of the rest of the workspace, one line for each area (each area's builder writes only its own line).
 export const MORE_READS = {
+  people: ["people.list", "people.show", "people.search", "people.explain"],
   bots: ["bots.flags", "bots.proactive", "bots.traces", "bots.trace", "bots.memory", "bots.memory.history", "bots.memory.search", "bots.memory.explain", "bots.memory.import.connectors", "bots.memory.import.parse", "bots.memory.import.status", "bots.profile", "bots.voiceContext", "bots.learning", "bots.upkeep", "bots.sections", "bots.sections.get", "bots.importable", "bots.import.preview", "bots.export", "bots.importFile.preview", "templates.list", "templates.get", "templates.import.preview", "templates.browse", "templates.market"],
   chats: ["chats.list", "chats.get", "chats.search", "chats.queue", "chats.helpers", "chats.mentions", "chats.aside", "chats.sections", "chats.projectLook", "chats.messages", "chats.export", "workers.list", "workers.show"], // (`chats.aside` asks the chat's model a question that the chat does not keep.)
   routines: ["routines.get", "routines.runs", "routines.runDetail", "routines.review", "routines.when", "routines.schedules", "workflows.list", "workflows.export", "workflows.deliveries", "workflows.pipelines", "github.status", "github.installUrl"],
