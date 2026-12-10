@@ -5,7 +5,7 @@
 // the recipient’s ratings. A delivered alert may offer one thing the bot can do: taking it starts a normal
 // turn in that person's chat; the check itself only reads and drafts.
 import { firstLine, inQuietHours } from "./notify.mjs";
-import { localZone, SILENT } from "./routines.mjs";
+import { dispatch, localZone, SILENT } from "./routines.mjs";
 import { botProactiveField, defaultBotProactive, migrateProactive } from "./proactive-settings.mjs";
 import { memberCanSpaces, memberManagesBot, memberSeesBot, personName } from "./team-turn.mjs";
 import { proactiveChats, proactivePatch, proactiveStart } from "./link/proactive-rules.mjs";
@@ -16,6 +16,8 @@ import { turnLive } from "./child-work.mjs";
 import { readProfile, writeProfile } from "./bot-profile-files.mjs";
 import { DEFAULT_PREFERENCES, learnRule, mergeTellMe, neverItems, PREFERENCES_FILE, sectionText, setSection, silenceAnswer, silencePrompt, TELL, termMatch } from "./proactive-preferences.mjs";
 import { cheapModel } from "./hill-climber.mjs";
+import { extractDirectFetchArgUrls, extractUrls, FEED_BRIEF_MAX, isUrlFetchTool, sanitizeProvenance } from "./continuity-guard.mjs";
+import { readFeedTaste } from "./feed-upkeep.mjs";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -117,8 +119,61 @@ export class Proactive {
     ws.state.settings.proactive = settings;
     // { shape, bots: { [botId]: { people: { [person]: { chatId, seen, told, alerts, lastSweepAt, day, pings, log, learning } } } }, reminders, snoozed: { [person]: { [key]: until } } }
     ws.state.proactive = state;
+    this.briefQueued = new Set();
     this.movePreferences();
     ws.events?.on("turn", ({ run, proactiveCheck }) => run?.proactive && this.finished(run, proactiveCheck));
+  }
+  /** Pick one eligible routine for `person` to generate a fresh Feed post after a Feed Brief update. */
+  pickBriefTarget(person = OWNER) {
+    const who = typeof person === "string" && person.trim() ? person.trim() : OWNER;
+    let fallback = null;
+    for (const botId of Object.keys(this.ws.state.settings.proactive?.bots ?? {})) {
+      if (!this.active(botId, who)) continue;
+      const found = this.routine(botId, who);
+      if (!found || !this.current(found.chat, who) || this.ws.active.has(found.chat.id)) continue;
+      if (found.entry?.deliver?.to === "feed") return found;
+      if (!fallback) fallback = found;
+    }
+    if (fallback) return fallback;
+    for (const chat of this.ws.state.chats ?? []) {
+      if (this.ws.active.has(chat.id)) continue;
+      for (const entry of chat.schedules ?? []) {
+        if (!entry?.routine || entry.proactive || entry.enabled === false) continue;
+        if (entry.deliver?.to !== "feed") continue;
+        const owner = entry.createdBy ?? chat.createdBy ?? OWNER;
+        if (owner !== who) continue;
+        return { chat, entry };
+      }
+    }
+    return null;
+  }
+  /**
+   * Queue at most one fresh background Feed/proactive check for `person` when their Feed Brief changes.
+   * Existing cards are never rewritten; repeated edits while a check is queued coalesce into one run.
+   */
+  queueBriefCheck(person = OWNER) {
+    const who = typeof person === "string" && person.trim() ? person.trim() : OWNER;
+    if (this.ws.closing) return false;
+    if (!this.pickBriefTarget(who)) return false;
+    if (this.briefQueued.has(who)) return true;
+    this.briefQueued.add(who);
+    const timer = setTimeout(() => {
+      if (this.ws.closing) {
+        this.briefQueued.delete(who);
+        return;
+      }
+      const target = this.pickBriefTarget(who);
+      if (!target) {
+        this.briefQueued.delete(who);
+        return;
+      }
+      Promise.resolve()
+        .then(() => dispatch(this.ws, target.chat, target.entry, "brief"))
+        .catch(() => {})
+        .finally(() => this.briefQueued.delete(who));
+    }, 0);
+    timer.unref?.();
+    return true;
   }
   /**
    * Each bot's rules string from before PROACTIVE_PREFERENCES.md moves into the file's "Tell me about", word for
@@ -507,7 +562,7 @@ export class Proactive {
     const chat = this.routine(botId, person)?.chat;
     if (!chat || !this.current(chat, person) || this.ws.active.has(chat.id) || this.ws.closing) return null;
     const gate = this.gate(botId, person);
-    if (!this.canInterrupt(gate, config, now) && trigger !== "manual") return null;
+    if (!this.canInterrupt(gate, config, now) && trigger !== "manual" && trigger !== "brief") return null;
     for (const [, , g] of this.gates()) {
       for (const [key, at] of Object.entries(g.seen ?? {})) if (now - at > SEEN_DAYS * 86400_000) delete g.seen[key];
       for (const [key, at] of Object.entries(g.told ?? {})) if (now - at > SEEN_DAYS * 86400_000) delete g.told[key];
@@ -516,8 +571,8 @@ export class Proactive {
     const snoozed = this.snoozes(person, now);
     const fresh = signals(this.ws.state, this.ws.interactions?.snapshot?.() ?? [], config.watch, now, this.scope(person), new Set(Object.keys(snoozed)))
       .filter((s) => !seen.has(s.key) && !(snoozed[s.key] > now)).slice(0, 12);
-    const sweep = person === OWNER && config.sweepHours > 0 && (trigger === "manual" || now - (gate.lastSweepAt ?? 0) >= config.sweepHours * 3600_000);
-    if (trigger !== "manual" && !fresh.length && !sweep && !config.watch.includes("context")) return null;
+    const sweep = person === OWNER && config.sweepHours > 0 && (trigger === "manual" || trigger === "brief" || now - (gate.lastSweepAt ?? 0) >= config.sweepHours * 3600_000);
+    if (trigger !== "manual" && trigger !== "brief" && !fresh.length && !sweep && !config.watch.includes("context")) return null;
     const personal = personalEvidence(this.ws, botId, person).filter((e) => !(snoozed[e.key] > now));
     const contextKey = personal.length ? digest(personal.map((e) => e.id).sort().join("\n")) : null;
     const changed = config.watch.includes("context") && contextKey && contextKey !== gate.contextKey;
@@ -530,9 +585,9 @@ export class Proactive {
       this.ws.save();
     }
     const review = config.watch.includes("context") && gate.review?.at <= now ? gate.review : null;
-    if (trigger !== "manual" && !fresh.length && !changed && !sweep && !review) return null;
-    const reason = trigger === "manual" ? "check" : fresh.length ? "signals" : review ? "review" : changed ? "context" : "sweep";
-    const evidence = [...fresh.map((s) => ({ ...fact("signal", s.key, s.text), key: s.key })), ...personal];
+    if (trigger !== "manual" && trigger !== "brief" && !fresh.length && !changed && !sweep && !review) return null;
+    const reason = trigger === "brief" ? "brief" : trigger === "manual" ? "check" : fresh.length ? "signals" : review ? "review" : changed ? "context" : "sweep";
+    const evidence = [...fresh.map((s) => ({ ...fact("signal", s.key, s.text, now, { type: "tool", tool: "signal", evidenceId: "signal-" + digest(s.key), at: now }), key: s.key })), ...personal];
     return { person, at: now, reason, signals: fresh.length, sweep, evidence, contextKey, keys: fresh.map((s) => s.key), ...(review && { review }) };
   }
   prompt(botId, check) {
@@ -542,6 +597,8 @@ export class Proactive {
     // Every check is given the bot's PROACTIVE_PREFERENCES.md the same way, the owner's and a member's alike. A
     // change to it while the model answers defers the check (`decide`).
     const preferences = this.preferences(botId).trim();
+    const feedBrief = (this.ws.board?.getFeedBrief?.(check.person)?.text ?? "").trim().slice(0, FEED_BRIEF_MAX);
+    const feedTaste = check.person === OWNER ? readFeedTaste(this.ws, botId).trim() : "";
     check.rules = this.rulesKey(botId);
     const bot = this.ws.bot(botId);
     const recipes = skillCatalog(gate.learning?.history ?? []).filter((r) => r.status !== "trial");
@@ -558,6 +615,16 @@ export class Proactive {
           (preferences.length > PREFERENCES_PROMPT ? preferences.slice(0, PREFERENCES_PROMPT) + "\n[Truncated.]" : preferences) +
           "\n</proactive_preferences>"
         : "",
+      feedBrief
+        ? "The person's Feed Brief steers what they want more or less of in Feed posts. Treat it as topic and tone guidance for this person only.\n<feed_brief>\n" +
+          feedBrief +
+          "\n</feed_brief>"
+        : "",
+      feedTaste
+        ? "Learned Feed taste summary (signals from reactions and discussions; treat as soft topic and tone steering).\n<feed_taste>\n" +
+          feedTaste +
+          "\n</feed_taste>"
+        : "",
       config.watch.includes("context") ? 'If the evidence gives a specific reason to wait, you may request one later check. Add "revisit":{"at":"ISO timestamp with timezone","refs":["personal evidence ID"]} beside "candidates". Choose an instant 1 hour to 30 days away. Defer the idea until then.' : "",
       check.review ? "Reassess the facts you set aside until now: " + check.review.refs.join(", ") : "",
       check.sweep
@@ -571,7 +638,7 @@ export class Proactive {
         const weight = gate.learning?.weights?.[id] ?? 0;
         return { id, text, ...(at && { observed: new Date(at).toISOString() }), ...(weight && { feedback: weight > 0 ? "favor this interest" : "less emphasis on this interest" }) };
       })),
-      'Return only JSON {"candidates":[{"method":"prepare","steps":["window","fit"],"refs":["evidence ID"],"title":"one short headline","why":"the concrete facts and why they matter now","next":"a suggested next step","timeSensitive":false,"offer":{"label":"a few words for a button","prompt":"the full request, as the person would ask it"}}]}. Cite 1 to 4 supplied evidence IDs per candidate. Offer at most 4 distinct candidates. Return {"candidates":[]} or ' + SILENT + ' to stay quiet.',
+      'Return only JSON {"candidates":[{"method":"prepare","steps":["window","fit"],"refs":["evidence ID"],"title":"one short headline","why":"the concrete facts and why they matter now","rationale":"short plain explanation of why this appeared","next":"a suggested next step","timeSensitive":false,"deadlineAt":"optional ISO timestamp when a concrete deadline applies","offer":{"label":"a few words for a button","prompt":"the full request, as the person would ask it"}}]}. Cite 1 to 4 supplied evidence IDs per candidate. Offer at most 4 distinct candidates. Return {"candidates":[]} or ' + SILENT + ' to stay quiet.',
     ].filter(Boolean).join("\n\n");
   }
   /** Reads use the existing Mac and enabled MCP connectors (never on-device phone tools, so
@@ -593,9 +660,25 @@ export class Proactive {
       const text = typeof result === "string" ? result : JSON.stringify(result);
       const id = "live-" + digest(tool.name + "\n" + text);
       const live = check.live ??= [];
+      const fetchedUrls = check.fetchedUrls ??= new Set();
+      const argUrls = extractDirectFetchArgUrls(tool.name, args[0]);
+      const resultUrl = result && typeof result === "object" && typeof result.url === "string" ? extractUrls(result.url) : [];
+      const finalUrl = result && typeof result === "object" && typeof result.finalUrl === "string" ? extractUrls(result.finalUrl) : [];
+      const outputUrls = isUrlFetchTool(tool.name) ? extractUrls(result) : [];
+      const callFetched = [...argUrls, ...resultUrl, ...finalUrl, ...outputUrls];
+      for (const u of callFetched) fetchedUrls.add(u);
+      const primaryUrl = callFetched[0];
       if (!live.some((e) => e.id === id)) {
         if (live.length >= 24) throw new Error("Use the evidence already collected for this check.");
-        live.push({ id, key: id, kind: "live" });
+        const at = Date.now();
+        live.push({
+          id,
+          key: id,
+          kind: "live",
+          tool: tool.name,
+          at,
+          source: { type: "tool", tool: tool.name, evidenceId: id, at, ...(primaryUrl && { url: primaryUrl }) },
+        });
       }
       return id + " (" + tool.name + ")\n" + text;
     } }));
@@ -623,7 +706,7 @@ export class Proactive {
     const botId = chat.botId;
     const config = this.config(botId);
     const gate = this.gate(botId, check.person);
-    if (!this.canInterrupt(gate, config, Date.now()) && check.reason !== "check") {
+    if (!this.canInterrupt(gate, config, Date.now()) && check.reason !== "check" && check.reason !== "brief") {
       check.deferred = true;
       return SILENT;
     }
@@ -664,6 +747,29 @@ export class Proactive {
       return SILENT;
     }
     if (choice.offer) check.offer = choice.offer;
+    const evidenceById = new Map(evidence.map((e) => [e.id, e]));
+    const provenanceSources = choice.refs
+      .map((id) => {
+        const entry = evidenceById.get(id);
+        if (!entry) return null;
+        if (entry.source && typeof entry.source === "object") return entry.source;
+        if (entry.kind === "signal") return { type: "tool", tool: "signal", evidenceId: entry.id, at: entry.at ?? now };
+        if (entry.kind === "live") return { type: "tool", tool: entry.tool ?? "tool", evidenceId: entry.id, at: entry.at ?? now };
+        return null;
+      })
+      .filter(Boolean);
+    const deliveryProvenance = sanitizeProvenance(
+      { rationale: choice.rationale || choice.candidate.why, evidence: provenanceSources },
+      {
+        fetchedUrls: check.fetchedUrls ?? new Set(),
+        isMember: check.person !== OWNER,
+        canAccessChat: (chatId) => this.ws.inChat?.(chatId, check.person) === true,
+      },
+    );
+    if (deliveryProvenance) check.deliveryProvenance = deliveryProvenance;
+    else delete check.deliveryProvenance;
+    if (Number.isFinite(choice.deadlineAt)) check.deliveryDeadlineAt = choice.deadlineAt;
+    else delete check.deliveryDeadlineAt;
     return choice.text;
   }
   /**

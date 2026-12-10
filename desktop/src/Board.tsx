@@ -1,10 +1,12 @@
 import AlertActions, { hasProactiveTeam } from "./AlertActions";
-import { useState } from "react";
-import { Check, ExternalLink, MessageCircle, Moon, Sparkles, Target, ThumbsDown, ThumbsUp, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronDown, ChevronRight, Clock, ExternalLink, HelpCircle, MessageCircle, Moon, RotateCcw, Sparkles, Target, ThumbsDown, ThumbsUp, X } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { HostChip } from "./RemoteHosts";
 import { RichText } from "./RichText";
-import type { BoardItem, State } from "./types";
+import { formatDeadlineLabel, rankBoardItems } from "./shared/feedRanking";
+import { teamCan } from "./teamAccess";
+import type { BoardItem, CardProvenance, ProvenanceSource, State } from "./types";
 import type { SpaceSummary } from "./spaces";
 import "./board.css";
 
@@ -31,6 +33,12 @@ const tabs: { kind: Kind; label: string; empty: string; ask: string }[] = [
 ];
 const reasons = ["Not relevant", "Too frequent", "Already knew", "Wrong timing"];
 export const categories = ["health", "relationships", "finance", "career", "interests", "productivity", "other"];
+const RETIRED_REASONS: Record<string, string> = {
+  expired: "Expired",
+  task_done: "Task done",
+  task_cancelled: "Task cancelled",
+  event_passed: "Event passed",
+};
 const ago = (t: number) => {
   const m = Math.round((Date.now() - t) / 60000);
   if (m < 1) return "now";
@@ -39,7 +47,144 @@ const ago = (t: number) => {
   return h < 24 ? h + "h" : new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 };
 
-/** Today's Feed, Ideas and Goals: what bots post, newest first, with the person's answers. */
+const hasFeedBrief = (state: State) =>
+  typeof window.botkins?.feedBrief === "function" &&
+  typeof window.botkins?.setFeedBrief === "function" &&
+  (!state.remote?.using || !!state.remote.using.capabilities?.includes("feed-brief-v1"));
+
+function sourceTime(src: ProvenanceSource): string {
+  const ms = src.type === "tool" ? src.at : src.type === "chat" ? src.messageTime : undefined;
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return "";
+  return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function sourceLabel(src: ProvenanceSource): string {
+  if (src.type === "tool") return src.tool || "Tool";
+  if (src.type === "chat") return "Chat";
+  if (src.type === "import") return src.file ? `Imported (${src.provider}): ${src.file}` : `Imported (${src.provider})`;
+  if (src.type === "legacy") return src.file ? `${src.file}:${src.line}` : "Saved note";
+  const count = Array.isArray(src.from) ? src.from.length : 0;
+  return count === 1 ? "Derived from 1 note" : count > 1 ? `Derived from ${count} notes` : "Derived";
+}
+
+function verifiedSourceUrl(src: ProvenanceSource): string | undefined {
+  if (src.type !== "tool" || typeof src.url !== "string") return undefined;
+  const trimmed = src.url.trim();
+  return /^https?:\/\//i.test(trimmed) ? trimmed : undefined;
+}
+
+function hasProvenance(provenance?: CardProvenance): provenance is CardProvenance {
+  return Boolean(provenance && (provenance.rationale?.trim() || provenance.evidence?.length));
+}
+
+function retiredLabel(reason?: string) {
+  if (!reason) return "Retired";
+  return "Retired (" + (RETIRED_REASONS[reason] ?? reason) + ")";
+}
+
+function FeedBriefBar({ state, fail }: { state: State; fail: (e: unknown) => void }) {
+  const canEdit = teamCan(state, "today", "use");
+  const initialText = state.remote?.using ? "" : (state.feedBrief?.text ?? "");
+  const [savedText, setSavedText] = useState(initialText);
+  const [draft, setDraft] = useState(initialText);
+  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState("");
+  const dirtyRef = useRef(false);
+  const dirty = draft.trim() !== savedText.trim();
+  dirtyRef.current = dirty;
+
+  const remoteId = state.remote?.using?.id ?? "local";
+  const rev = state.feedBriefRevision ?? 0;
+
+  useEffect(() => {
+    let alive = true;
+    window.botkins
+      .feedBrief()
+      .then((res) => {
+        if (!alive) return;
+        const next = res?.text ?? "";
+        setSavedText(next);
+        if (!dirtyRef.current) setDraft(next);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [remoteId, rev]);
+
+  useEffect(() => {
+    if (!state.remote?.using && state.feedBrief) {
+      const next = state.feedBrief.text ?? "";
+      setSavedText(next);
+      if (!dirtyRef.current) setDraft(next);
+    }
+  }, [state.remote?.using, state.feedBrief?.text, state.feedBrief?.updatedAt]);
+
+  async function save() {
+    if (!canEdit || saving) return;
+    setSaving(true);
+    setStatus("");
+    try {
+      const res = await window.botkins.setFeedBrief(draft);
+      const next = res?.text ?? draft.trim();
+      setSavedText(next);
+      setDraft(next);
+      if (!res?.changed) {
+        setStatus("No changes to save.");
+      } else if (res.queued) {
+        setStatus("Saved. A fresh Feed post is queued.");
+      } else {
+        setStatus("Saved.");
+      }
+    } catch (e) {
+      fail(e);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="feed-brief" aria-label="Feed Brief">
+      <div className="feed-brief-head">
+        <label htmlFor="desktop-feed-brief" className="feed-brief-label">
+          Feed Brief
+        </label>
+        {status && (
+          <span className="feed-brief-status" role="status">
+            {status}
+          </span>
+        )}
+      </div>
+      <div className="feed-brief-row">
+        <textarea
+          id="desktop-feed-brief"
+          className="feed-brief-input"
+          rows={2}
+          maxLength={2000}
+          disabled={!canEdit || saving}
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            if (status) setStatus("");
+          }}
+          placeholder="Steer your Feed in plain text (for example: more local events and shipping updates, less generic tech news)."
+        />
+        {canEdit && (
+          <button
+            type="button"
+            className={dirty ? "primary feed-brief-save" : "feed-brief-save"}
+            disabled={saving || !dirty}
+            onClick={() => void save()}
+          >
+            {saving ? "Saving…" : "Save"}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Today's Feed, Ideas and Goals: what bots post, ranked by usefulness in the last 3 days, with the person's answers. */
 export default function BoardPanel({
   state,
   startChat,
@@ -58,7 +203,6 @@ export default function BoardPanel({
   showHost?: boolean;
   /** When viewing a merged built-in space, routes empty-state card creation to the host in use (or lets the user pick). */
   targetSpace?: SpaceSummary;
-  /** Opens a new chat with the bot. `send` sends the text; otherwise it waits in the composer. */
   /** Starts a chat with a bot. With `item`, the message carries that Today item, and the chat shows a card for it. */
   startChat: (botId: string, text: string, send: boolean, item?: BoardItem) => Promise<void>;
   fail: (e: unknown) => void;
@@ -67,6 +211,7 @@ export default function BoardPanel({
   const kind = only ?? picked;
   const board = cards ?? state.board ?? [];
   const [openId, setOpenId] = useState("");
+  const [provenanceId, setProvenanceId] = useState("");
   const [finished, setFinished] = useState(false);
   const [why, setWhy] = useState("");
   const mergedSources = targetSpace?.merged?.sources ?? [];
@@ -80,10 +225,32 @@ export default function BoardPanel({
   const activeMergedHost = mergedSources.length
     ? (pickedHost && mergedSources.some((s) => s.hostId === pickedHost) ? pickedHost : defaultMergedHost)
     : "";
+
+  // Pin each card's initial read state for the current visit so opening/reading a card never jumps list order mid-visit.
+  const visitKey = `${kind}:${finished ? "done" : "open"}:${targetSpace?.id ?? "today"}`;
+  const readSnapshotRef = useRef<{ key: string; map: Map<string, boolean> }>({ key: "", map: new Map() });
+  if (readSnapshotRef.current.key !== visitKey) {
+    readSnapshotRef.current = { key: visitKey, map: new Map() };
+  }
+
   const now = Date.now();
-  const items = board.filter(
-    (i) => i.kind === kind && (finished ? i.status !== "open" : i.status === "open" && !((i.snoozedUntil ?? 0) > now)),
-  );
+  const items = useMemo(() => {
+    const filtered = board.filter(
+      (i) => i.kind === kind && (finished ? i.status !== "open" : i.status === "open" && !((i.snoozedUntil ?? 0) > now)),
+    );
+    if (finished) {
+      return [...filtered].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+    }
+    const snapshot = readSnapshotRef.current.map;
+    for (const item of filtered) {
+      if (!snapshot.has(item.id)) snapshot.set(item.id, Boolean(item.read));
+    }
+    if (kind === "feed" || kind === "idea") {
+      return rankBoardItems(filtered, { now, readSnapshot: snapshot });
+    }
+    return filtered;
+  }, [board, kind, finished, visitKey]);
+
   const counts = Object.fromEntries(
     tabs.map((t) => [
       t.kind,
@@ -115,6 +282,7 @@ export default function BoardPanel({
               onClick={() => {
                 setKind(t.kind);
                 setOpenId("");
+                setProvenanceId("");
               }}
             >
               {t.label}
@@ -126,6 +294,7 @@ export default function BoardPanel({
           {finished ? "Show open" : "Show finished"}
         </button>
       </div>
+      {kind === "feed" && hasFeedBrief(state) && <FeedBriefBar state={state} fail={fail} />}
       {!items.length ? (
         <div className="board-empty">
           <p>{finished ? "Nothing finished yet." : tab.empty}</p>
@@ -154,6 +323,9 @@ export default function BoardPanel({
             const bot = state.bots.find((b) => b.id === item.botId);
             if (!bot) return null;
             const open = openId === item.id;
+            const deadline = formatDeadlineLabel(item.deadlineAt, now);
+            const provenance = hasProvenance(item.provenance) ? item.provenance : null;
+            const provOpen = provenanceId === item.id;
             return (
               <li key={item.id} className={"board-item" + (open ? " open" : "")}>
                 <button className="board-row" aria-expanded={open} onClick={() => toggle(item)}>
@@ -171,6 +343,15 @@ export default function BoardPanel({
                       {item.source ? " · " + item.source : ""}
                       {item.answer === "yes" ? " · Said yes" : item.answer === "goal" ? " · Became a goal" : ""}
                       {item.status === "done" && item.kind === "goal" ? " · Done" : ""}
+                      {item.status === "retired" ? " · " + retiredLabel(item.retiredReason) : ""}
+                      {deadline && (
+                        <>
+                          {" "}
+                          <span className={"board-deadline board-deadline-" + deadline.tone}>
+                            <Clock size={11} /> {deadline.label}
+                          </span>
+                        </>
+                      )}
                     </small>
                     <strong>{item.title}</strong>
                     {!open && item.body && <span className="board-preview">{item.body}</span>}
@@ -194,9 +375,59 @@ export default function BoardPanel({
                         ))}
                       </div>
                     )}
+                    {provenance && (
+                      <div className="board-provenance">
+                        <button
+                          type="button"
+                          className="textbutton board-provenance-toggle"
+                          aria-expanded={provOpen}
+                          onClick={() => setProvenanceId(provOpen ? "" : item.id)}
+                        >
+                          <HelpCircle size={14} />
+                          <span>Why this appeared</span>
+                          {provOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                        </button>
+                        {provOpen && (
+                          <div className="board-provenance-drawer" role="region" aria-label="Why this appeared">
+                            {provenance.rationale && <p className="board-provenance-rationale">{provenance.rationale}</p>}
+                            {!!provenance.evidence?.length && (
+                              <ul className="board-provenance-sources">
+                                {provenance.evidence.map((src, idx) => {
+                                  const url = verifiedSourceUrl(src);
+                                  const time = sourceTime(src);
+                                  const label = sourceLabel(src);
+                                  return (
+                                    <li key={`${src.type}-${idx}`}>
+                                      {url ? (
+                                        <button
+                                          type="button"
+                                          className="textbutton"
+                                          onClick={() => window.botkins.openLink(url).catch(fail)}
+                                        >
+                                          <ExternalLink size={12} /> {label}
+                                          {time ? ` (${time})` : ""}
+                                        </button>
+                                      ) : (
+                                        <span>
+                                          {label}
+                                          {time ? ` (${time})` : ""}
+                                        </span>
+                                      )}
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
                     {item.status !== "open" ? (
                       <div className="actionrow">
-                        <button onClick={() => act(item.id, "reopen")}>Reopen</button>
+                        <button onClick={() => act(item.id, "reopen")}>
+                          {item.status === "retired" && <RotateCcw size={14} />}
+                          {item.status === "retired" ? "Undo retire" : "Reopen"}
+                        </button>
                         <button onClick={() => act(item.id, "delete")}>Delete</button>
                       </div>
                     ) : (

@@ -4,13 +4,14 @@
 import { Maximize2 } from "lucide-react-native";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
-import { ItemCard } from "@/features/today/Today";
+import { FeedBriefHeader, ItemCard } from "@/features/today/Today";
+import { rankBoardItems } from "@/features/today/feedRanking";
 import type { Bot, PanelView, SpaceSummary } from "@/link/types";
 import { myself } from "@/features/chat/people";
 import { useBots, useCan, usePart } from "@/state/hooks";
 import { ago } from "@/state/time";
 import { offlineComputersNote } from "@/state/unified";
-import { Badge, Blocks, BotAvatar, Dot, EmptyState, lift, Loading, Mascot, radius, Segmented, space, T, Tap, TwoUp, useShape, useTheme } from "@/ui";
+import { Badge, Blocks, BotAvatar, Button, Dot, EmptyState, lift, Loading, Mascot, radius, Segmented, space, T, Tap, TwoUp, useShape, useTheme } from "@/ui";
 import { markItemSeen, markSeen, openNewPanel, openPanel, panelState, setSpaceOpen, useSeenMarks, useSpaceContent, useSpaceOpen } from "./data";
 import { changedLine, changedSince, isApp, lastLine, panelRows } from "./logic";
 import { PanelTile } from "./PanelTile";
@@ -175,7 +176,32 @@ export function SpaceView({
       }
     }
   };
-  const cards = useMemo(() => (content?.cards ?? []).filter((card) => card.status === "open").sort((a, b) => Number(a.read) - Number(b.read) || b.createdAt - a.createdAt), [content]);
+  const [showFinished, setShowFinished] = useState(false);
+  const visitKey = `${summary.id}:${showFinished ? "done" : "open"}`;
+  const readSnapshotRef = useRef<{ key: string; map: Map<string, boolean> }>({ key: "", map: new Map() });
+  if (readSnapshotRef.current.key !== visitKey) {
+    readSnapshotRef.current = { key: visitKey, map: new Map() };
+  }
+  const doneCards = useMemo(
+    () => (content?.cards ?? []).filter((card) => card.status !== "open").sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)),
+    [content],
+  );
+  const openCards = useMemo(() => {
+    const now = Date.now();
+    const raw = (content?.cards ?? []).filter((card) => card.status === "open" && !(card.snoozedUntil && card.snoozedUntil > now));
+    const snapshot = readSnapshotRef.current.map;
+    for (const card of raw) {
+      if (!snapshot.has(card.id)) snapshot.set(card.id, Boolean(card.read));
+    }
+    const hasRankable = raw.some((card) => card.kind === "feed" || card.kind === "idea");
+    if (hasRankable) {
+      return rankBoardItems(raw, { now, readSnapshot: snapshot });
+    }
+    return [...raw].sort((a, b) => Number(snapshot.get(a.id) ?? a.read) - Number(snapshot.get(b.id) ?? b.read) || b.createdAt - a.createdAt);
+  }, [content, visitKey]);
+  const cards = showFinished ? doneCards : openCards;
+  const isFeedSpace = summary.builtin === "feed";
+  const hasCardToggle = summary.builtin === "feed" || summary.builtin === "ideas" || summary.builtin === "goals" || doneCards.length > 0;
   // Host labels on panels are shown only when 2+ hosts contribute to this merged space.
   const panelHostCount = useMemo(() => new Set(panels.map((p) => p.hostId).filter(Boolean)).size, [panels]);
   const showPanelHosts = !!summary.merged && panelHostCount >= 2;
@@ -192,7 +218,7 @@ export function SpaceView({
 
   if (loading) return <Loading />;
   if (!content) return <EmptyState title={error ?? "Couldn't open this space."} action="Try again" onAction={retry} />;
-  if (!panels.length && !cards.length)
+  if (!panels.length && !cards.length && !isFeedSpace && !hasCardToggle)
     return (
       <View style={{ gap: space.md }}>
         {!!offlineNote && (
@@ -206,6 +232,7 @@ export function SpaceView({
 
   return (
     <View style={{ gap: space.md }}>
+      {isFeedSpace && <FeedBriefHeader />}
       {(!!line || !!offlineNote) && (
         <T variant="footnote" color="muted">
           {[line, offlineNote].filter(Boolean).join(" · ")}
@@ -276,18 +303,37 @@ export function SpaceView({
               </View>
             ))}
       </TwoUp>}
-      <TwoUp>
-        {cards.map((card) => (
-          // A computer that keeps single marks (`seenItems`) is told each card the person saw.
-          <ItemCard
-            key={card.id}
-            item={card}
-            bot={bots.get(card.botId)}
-            hostLabel={summary.merged ? card.hostName : undefined}
-            onSeen={content.seenItems && card.updatedAt > Math.max(seenAt, opened[card.id] ?? 0) ? () => markItemSeen(summary.id, card.id, card.updatedAt) : undefined}
-          />
-        ))}
-      </TwoUp>
+      {!panels.length && !cards.length && (
+        <EmptyState
+          art={<Mascot size={96} />}
+          title={showFinished ? "Nothing finished yet" : summary.builtin && summary.builtin !== "today" ? "Nothing here yet" : "Build your first panel"}
+          action={!showFinished && mayAdd ? "Add panel" : undefined}
+          onAction={!showFinished && mayAdd ? () => openNewPanel(summary.id) : undefined}
+        />
+      )}
+      {cards.length > 0 && (
+        <TwoUp>
+          {cards.map((card) => (
+            // A computer that keeps single marks (`seenItems`) is told each card the person saw.
+            <ItemCard
+              key={card.id}
+              item={card}
+              bot={bots.get(card.botId)}
+              hostLabel={summary.merged ? card.hostName : undefined}
+              onSeen={!showFinished && content.seenItems && card.updatedAt > Math.max(seenAt, opened[card.id] ?? 0) ? () => markItemSeen(summary.id, card.id, card.updatedAt) : undefined}
+            />
+          ))}
+        </TwoUp>
+      )}
+      {hasCardToggle && (
+        <Button
+          title={showFinished ? "Show open" : "Show finished"}
+          variant="ghost"
+          size="sm"
+          onPress={() => setShowFinished(!showFinished)}
+          style={{ alignSelf: "center" }}
+        />
+      )}
     </View>
   );
 }

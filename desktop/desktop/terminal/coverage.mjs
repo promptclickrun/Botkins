@@ -397,6 +397,8 @@ export const WORKSPACE = {
   refreshPanel: cmd("panels refresh"),
   routine: cmd("panels routine set"), // and `panels routine pause`, `resume` and `remove`
   boardAct: cmd("cards act"),
+  feedBrief: cmd("cards brief"),
+  setFeedBrief: cmd("cards set-brief"),
   // Spaces ("spaces-v1"): the app's twelve calls, and the link's own for sharing, order and "Notify me", as the owner's window makes them.
   "spaces.read": cmd("spaces show"), // and `spaces list`
   "spaces.create": cmd("spaces add"),
@@ -886,6 +888,7 @@ export const CHANGES = {
   "panel.note": (args, value) => value?.panel?.id,
   "panel.noteRemove": (args, value) => value?.panel?.id,
   "card.act": (args, value) => (value?.card?.id ? value.card.id + " (" + value.action + ")" : null),
+  "card.setBrief": (args, value) => (value?.changed ? (value.queued ? "updated (fresh post queued)" : "updated") : "unchanged"),
   // ── Sharing a space (control-sharing.mjs) ──
   // By the space's name and the level it got: `Launch (link)`, `Launch (all members)`. A name that cannot be in a line leaves the level alone. Never the link, a person's name or a note.
   "sharing.set": (args, value) => levelOf(value?.name ?? args?.[0], { private: "private", members: "picked people", team: "all members" }[value?.access ?? args?.[1]?.access]),
@@ -988,7 +991,7 @@ export const MORE_READS = {
   credentials: ["credentials.list", "credentials.grants", "credentials.audit", "credentials.vault", "credentials.managers", "protonPass.installPlan", "protonPass.signInRead", "providers.usage", "providers.installPlan", "providers.install.read", "providers.install.input", "providers.install.cancel"],
   voice: ["voice.get", "voice.options", "voice.models.list"], // (`voice.options` can make the service ask a provider for its lists, with the saved key, at the address that the app saved: the call cannot choose it.)
   // (Spaces and panels)
-  spaces: ["space.list", "space.get", "panel.list", "panel.get", "panel.routine.review", "card.list", "card.get"],
+  spaces: ["space.list", "space.get", "panel.list", "panel.get", "panel.routine.review", "card.list", "card.get", "card.brief"],
   // (Sharing a space)
   sharing: ["sharing.list", "sharing.get", "sharing.preview", "sharing.getLinks"], // (`sharing.preview` changes nothing: it says who a change would add.)
   // (The team)

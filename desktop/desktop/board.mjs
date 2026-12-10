@@ -3,6 +3,15 @@ import { randomUUID } from "node:crypto";
 import { defineTool } from "./providers/provider.mjs";
 import { textField } from "./panels.mjs";
 import { turnLive } from "./child-work.mjs";
+import { collectRunFetchedUrls, sanitizeFeedBriefText, sanitizeProvenance } from "./continuity-guard.mjs";
+import { IDEA_DEFAULT_TTL_MS, undoRetiredIdea } from "./feed-upkeep.mjs";
+
+function personOf(person) {
+  if (!person) return "owner";
+  if (typeof person === "string") return person.trim() || "owner";
+  if (typeof person === "object" && person.memberId) return String(person.memberId).trim() || "owner";
+  return "owner";
+}
 
 export const BOARD_KINDS = ["feed", "idea", "goal"];
 export const GOAL_CATEGORIES = ["health", "relationships", "finance", "career", "interests", "productivity", "other"];
@@ -13,6 +22,20 @@ function optionalText(value, max, name) {
   if (value == null || value === "") return "";
   if (typeof value !== "string" || value.length > max) throw new Error("Invalid " + name);
   return value.trim();
+}
+function optionalTimestamp(value, name) {
+  if (value == null || value === "") return undefined;
+  let ts;
+  if (typeof value === "number") ts = value;
+  else if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    ts = /^\d+$/.test(trimmed) ? Number(trimmed) : Date.parse(trimmed);
+  } else {
+    throw new Error("Invalid " + name);
+  }
+  if (!Number.isFinite(ts) || ts <= 0 || Math.abs(ts) > 8.64e15) throw new Error("Invalid " + name);
+  return Math.floor(ts);
 }
 function links(value) {
   if (value == null) return [];
@@ -43,7 +66,9 @@ export function isShowing(item, now = Date.now()) {
 export class Board {
   constructor(ws) {
     this.ws = ws;
+    this.feedBriefRevision = 0;
     ws.state.board ??= [];
+    ws.state.feedBriefs ??= {};
   }
   get items() {
     return this.ws.state.board;
@@ -53,12 +78,69 @@ export class Board {
     if (!item) throw new Error("This item no longer exists.");
     return item;
   }
+  /** Read one person's plain-text Feed Brief. Strict per-person isolation. */
+  getFeedBrief(person = "owner") {
+    const who = personOf(person);
+    const entry = this.ws.state.feedBriefs?.[who];
+    return {
+      text: typeof entry?.text === "string" ? entry.text : "",
+      updatedAt: Number.isFinite(entry?.updatedAt) ? entry.updatedAt : null,
+    };
+  }
+  /**
+   * Update one person's plain-text Feed Brief.
+   * Saving text that changed queues one background Feed refresh without rewriting existing cards.
+   * Saving identical text queues nothing.
+   */
+  setFeedBrief(text, person = "owner") {
+    if (typeof text !== "string") throw new Error("Feed Brief must be plain text.");
+    const who = personOf(person);
+    this.ws.state.feedBriefs ??= {};
+    const prev = this.getFeedBrief(who);
+    const next = sanitizeFeedBriefText(text);
+    if (next === prev.text) {
+      return {
+        text: prev.text,
+        updatedAt: prev.updatedAt,
+        changed: false,
+        queued: false,
+        message: "Feed Brief is unchanged.",
+      };
+    }
+    const now = Date.now();
+    this.ws.state.feedBriefs[who] = { text: next, updatedAt: now };
+    this.feedBriefRevision += 1;
+    this.ws.save();
+    const queued = Boolean(this.ws.proactive?.queueBriefCheck?.(who));
+    return {
+      text: next,
+      updatedAt: now,
+      changed: true,
+      queued,
+      message: queued
+        ? "Feed Brief saved. One fresh Feed post is queued in the background."
+        : "Feed Brief saved. No active Feed bot is available to queue a fresh post right now.",
+    };
+  }
   /** `spaceId` is the Feed, Ideas or Goals the card goes to: a person's own. Left out, the owner's. */
-  post(botId, { kind, title, body, links: raw, category: cat, source }, spaceId) {
+  post(botId, { kind, title, body, links: raw, category: cat, source, deadlineAt, expiresAt, linkedTaskId, linkedEventAt, provenance }, spaceId, opts = {}) {
     this.ws.bot(botId);
     if (!BOARD_KINDS.includes(kind)) throw new Error("Use feed, idea or goal.");
     const now = Date.now();
     spaceId ??= this.ws.spaces.forCards("owner", kind).id;
+    const space = this.ws.state.spaces?.find((s) => s.id === spaceId);
+    const spacePerson = opts.person ?? (space ? personOf(space.createdBy) : "owner");
+    const isMember = opts.isMember ?? (spacePerson !== "owner");
+    const canAccessChat = opts.canAccessChat ?? ((chatId) => this.ws.inChat?.(chatId, spacePerson) === true);
+    const parsedDeadline = optionalTimestamp(deadlineAt, "deadlineAt");
+    const parsedExpires = kind === "idea"
+      ? (optionalTimestamp(expiresAt, "expiresAt") ?? (now + IDEA_DEFAULT_TTL_MS))
+      : undefined;
+    const parsedLinkedTaskId = kind === "idea" ? optionalText(linkedTaskId, 120, "linkedTaskId") : "";
+    const parsedLinkedEventAt = kind === "idea" ? optionalTimestamp(linkedEventAt, "linkedEventAt") : undefined;
+    const cleanProvenance = (kind === "feed" || kind === "idea") && provenance != null
+      ? sanitizeProvenance(provenance, { fetchedUrls: opts.fetchedUrls ?? new Set(), isMember, canAccessChat })
+      : undefined;
     const item = {
       id: randomUUID(),
       botId,
@@ -70,6 +152,11 @@ export class Board {
       ...(kind === "goal" && { category: category(kind, cat) }),
       // The routine that posted it, shown beside the bot's name.
       ...(source && { source: textField(source, 80, "source") }),
+      ...(parsedDeadline !== undefined && { deadlineAt: parsedDeadline }),
+      ...(parsedExpires !== undefined && { expiresAt: parsedExpires }),
+      ...(parsedLinkedTaskId && { linkedTaskId: parsedLinkedTaskId }),
+      ...(parsedLinkedEventAt !== undefined && { linkedEventAt: parsedLinkedEventAt }),
+      ...(cleanProvenance && { provenance: cleanProvenance }),
       status: "open",
       read: false,
       createdAt: now,
@@ -94,22 +181,65 @@ export class Board {
     return this.items
       .filter((i) => i.botId === botId && (!kind || i.kind === kind) && (!spaceIds || spaceIds.has(i.spaceId)))
       .slice(0, 80)
-      .map(({ id, kind, title, status, answer, rating, reason, category, read, createdAt }) => ({
+      .map(({ id, kind, title, status, answer, rating, reason, category, read, createdAt, deadlineAt, expiresAt }) => ({
         id, kind, title, status, answer, rating, reason, category, read,
+        ...(deadlineAt !== undefined && { deadlineAt }),
+        ...(expiresAt !== undefined && { expiresAt }),
         posted: new Date(createdAt).toISOString(),
       }));
   }
-  /** Bot edits to its own item: wording, links, category, or marking a goal done. */
-  update(botId, id, patch) {
+  /** Bot edits to its own item: wording, links, category, deadline, provenance, or status. */
+  update(botId, id, patch, opts = {}) {
     const item = this.item(id);
     if (item.botId !== botId) throw new Error("You can only change your own items.");
     if (patch.title !== undefined) item.title = textField(patch.title, 120, "title");
     if (patch.body !== undefined) item.body = optionalText(patch.body, 4000, "body");
     if (patch.links !== undefined) item.links = links(patch.links);
     if (patch.category !== undefined) item.category = category(item.kind, patch.category);
+    if (patch.deadlineAt !== undefined) {
+      if (patch.deadlineAt === null || patch.deadlineAt === "") delete item.deadlineAt;
+      else item.deadlineAt = optionalTimestamp(patch.deadlineAt, "deadlineAt");
+    }
+    if (patch.expiresAt !== undefined && item.kind === "idea") {
+      if (patch.expiresAt === null || patch.expiresAt === "") delete item.expiresAt;
+      else item.expiresAt = optionalTimestamp(patch.expiresAt, "expiresAt");
+    }
+    if (patch.linkedTaskId !== undefined && item.kind === "idea") {
+      const next = optionalText(patch.linkedTaskId, 120, "linkedTaskId");
+      if (next) {
+        item.linkedTaskId = next;
+        delete item.autoRetirePaused;
+      } else {
+        delete item.linkedTaskId;
+      }
+    }
+    if (patch.linkedEventAt !== undefined && item.kind === "idea") {
+      if (patch.linkedEventAt === null || patch.linkedEventAt === "") delete item.linkedEventAt;
+      else {
+        item.linkedEventAt = optionalTimestamp(patch.linkedEventAt, "linkedEventAt");
+        delete item.autoRetirePaused;
+      }
+    }
+    if (patch.provenance !== undefined && (item.kind === "feed" || item.kind === "idea")) {
+      if (patch.provenance === null) {
+        delete item.provenance;
+      } else {
+        const space = this.ws.state.spaces?.find((s) => s.id === item.spaceId);
+        const spacePerson = opts.person ?? (space ? personOf(space.createdBy) : "owner");
+        const isMember = opts.isMember ?? (spacePerson !== "owner");
+        const canAccessChat = opts.canAccessChat ?? ((chatId) => this.ws.inChat?.(chatId, spacePerson) === true);
+        const clean = sanitizeProvenance(patch.provenance, { fetchedUrls: opts.fetchedUrls ?? new Set(), isMember, canAccessChat });
+        if (clean) item.provenance = clean;
+        else delete item.provenance;
+      }
+    }
     if (patch.status !== undefined) {
-      if (!["open", "done", "cleared"].includes(patch.status)) throw new Error("Use open, done or cleared.");
+      if (!["open", "done", "cleared", "retired"].includes(patch.status)) throw new Error("Use open, done, cleared or retired.");
       item.status = patch.status;
+      if (patch.status === "open") {
+        delete item.retiredAt;
+        delete item.retiredReason;
+      }
     }
     item.updatedAt = Date.now();
     // The bot's change is the newest: news to everyone.
@@ -139,6 +269,10 @@ export class Board {
         item.status = "done";
         break;
       case "reopen":
+        if (item.status === "retired") {
+          undoRetiredIdea(this.ws, id, { now, by: person ?? null, touchSpace: true });
+          return undefined;
+        }
         item.status = "open";
         delete item.snoozedUntil;
         break;
@@ -206,6 +340,15 @@ export class Board {
     const changes = (space) => {
       if (!["own", "edit"].includes(spaces.canAll(space, turn.people))) throw new Error("The people in this chat can't change " + space.name + ".");
     };
+    const requireSinglePersonBriefAccess = (write) => {
+      if (turn.people.length !== 1) throw new Error("Feed Brief is private to one person and cannot be accessed in a shared multi-person chat.");
+      if (!turn.sees()) throw new Error("The person this chat is for has a role that can't open Feed.");
+      if (write) {
+        const feedSpace = spaces.forCards(turn.starter, "feed");
+        changes(feedSpace);
+      }
+      return turn.starter;
+    };
     const tool = (name, description, properties, required, handler) =>
       defineTool(name, {
         family: "board",
@@ -221,18 +364,68 @@ export class Board {
       });
     const string = { type: "string" };
     const linkList = { type: "array", items: { type: "object", properties: { url: string, title: string }, required: ["url"], additionalProperties: false } };
+    const provenanceSchema = {
+      type: "object",
+      description: "Why this card appeared: concise non-sensitive rationale and verified evidence sources.",
+      properties: {
+        rationale: { type: "string", description: "Short non-sensitive explanation of why this appeared." },
+        evidence: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              type: { type: "string", enum: ["chat", "tool", "import", "legacy", "derived"] },
+              chatId: string,
+              message: { type: "integer" },
+              messageTime: { type: "number" },
+              botId: string,
+              runId: string,
+              tool: string,
+              evidenceId: string,
+              at: { type: "number" },
+              url: string,
+              importId: string,
+              provider: { type: "string", enum: ["summary", "chatgpt", "claude", "gemini", "mail", "calendar"] },
+              file: string,
+              line: { type: "integer" },
+              from: { type: "array", items: string },
+            },
+            required: ["type"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["rationale"],
+      additionalProperties: false,
+    };
     return [
       tool(
         "board_post",
-        "Post to the person's Today board. kind feed: something useful or timely to read (news, a finding, a reminder). kind idea: a suggestion the person can say yes to. kind goal: a goal to track, with a category (" + GOAL_CATEGORIES.join(", ") + "). Use a short title and an optional Markdown body. Post only when asked or when a routine says to.",
-        { kind: { type: "string", enum: BOARD_KINDS }, title: string, body: string, links: linkList, category: { type: "string", enum: GOAL_CATEGORIES } },
+        "Post to the person's Today board. kind feed: something useful or timely to read (news, a finding, a reminder). kind idea: a suggestion the person can say yes to. kind goal: a goal to track, with a category (" + GOAL_CATEGORIES.join(", ") + "). Use a short title, optional Markdown body, optional deadlineAt ISO timestamp, and optional provenance explaining why this appeared.",
+        {
+          kind: { type: "string", enum: BOARD_KINDS },
+          title: string,
+          body: string,
+          links: linkList,
+          category: { type: "string", enum: GOAL_CATEGORIES },
+          deadlineAt: { type: "string", description: "Optional ISO-8601 deadline timestamp." },
+          expiresAt: { type: "string", description: "Optional ISO-8601 expiry timestamp for ideas (defaults to 14 days)." },
+          linkedTaskId: { type: "string", description: "Optional task ID linked to an idea." },
+          linkedEventAt: { type: "string", description: "Optional ISO-8601 event time linked to an idea." },
+          provenance: provenanceSchema,
+        },
         ["kind", "title"],
         (args) => {
           if (++posted > 10) throw new Error("Post at most ten items per reply.");
           if (!turn.sees()) throw new Error("The person this chat is for has a role that can't open spaces, so there is nowhere to post this.");
           const space = spaces.forCards(turn.starter, BOARD_KINDS.includes(args.kind) ? args.kind : "feed");
           changes(space);
-          const item = this.post(bot.id, args, space.id);
+          const item = this.post(bot.id, args, space.id, {
+            fetchedUrls: collectRunFetchedUrls(run),
+            person: turn.starter,
+            isMember: turn.starter !== "owner",
+            canAccessChat: (chatId) => turn.people.every((p) => this.ws.inChat?.(chatId, p) === true),
+          });
           return { posted: item.id, kind: item.kind, title: item.title };
         },
       ),
@@ -245,15 +438,52 @@ export class Board {
       ),
       tool(
         "board_update",
-        "Change one of your own board items: its title, body, links or goal category, or set status to done, cleared or open.",
-        { id: string, title: string, body: string, links: linkList, category: { type: "string", enum: GOAL_CATEGORIES }, status: { type: "string", enum: ["open", "done", "cleared"] } },
+        "Change one of your own board items: its title, body, links, goal category, deadlineAt, provenance, or set status to done, cleared or open.",
+        {
+          id: string,
+          title: string,
+          body: string,
+          links: linkList,
+          category: { type: "string", enum: GOAL_CATEGORIES },
+          deadlineAt: { type: "string", description: "Optional ISO-8601 deadline timestamp (empty string clears it)." },
+          expiresAt: { type: "string", description: "Optional ISO-8601 expiry timestamp for ideas." },
+          linkedTaskId: { type: "string", description: "Optional linked task ID for ideas." },
+          linkedEventAt: { type: "string", description: "Optional ISO-8601 event timestamp for ideas." },
+          provenance: provenanceSchema,
+          status: { type: "string", enum: ["open", "done", "cleared"] },
+        },
         ["id"],
         ({ id, ...patch }) => {
           const item = this.items.find((entry) => entry.id === id && entry.botId === bot.id && spaces.canAll(spaces.of(entry), turn.people));
           // A card in a space these people can't open is not there for them.
           if (!item) throw new Error("This item no longer exists.");
           changes(spaces.of(item));
-          return this.update(bot.id, id, patch);
+          return this.update(bot.id, id, patch, {
+            fetchedUrls: collectRunFetchedUrls(run),
+            person: turn.starter,
+            isMember: turn.starter !== "owner",
+            canAccessChat: (chatId) => turn.people.every((p) => this.ws.inChat?.(chatId, p) === true),
+          });
+        },
+      ),
+      tool(
+        "feed_brief_get",
+        "Read the current person's Feed Brief, which steers what appears in their Feed.",
+        {},
+        [],
+        () => {
+          const person = requireSinglePersonBriefAccess(false);
+          return this.getFeedBrief(person);
+        },
+      ),
+      tool(
+        "feed_brief_update",
+        "Update the current person's Feed Brief (plain text steering what to show more or less of in their Feed). Use when the person says 'less X, more Y' for their Feed. Saving a change queues one fresh Feed post in the background.",
+        { text: { type: "string", description: "Updated plain-text Feed Brief (up to 2000 characters)." } },
+        ["text"],
+        ({ text }) => {
+          const person = requireSinglePersonBriefAccess(true);
+          return this.setFeedBrief(text, person);
         },
       ),
     ];

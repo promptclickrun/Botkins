@@ -187,7 +187,7 @@ export const REMOTE_METHODS = new Set([
   ...PAYMENT_METHODS,
   "saveTask", "moveTask", "startTask", "deleteTask", "reviewTask", "taskNotes",
   // Today
-  "refreshPanel", "changePanel", "routine", "boardAct",
+  "refreshPanel", "changePanel", "routine", "boardAct", "feedBrief", "setFeedBrief",
   // Spaces ("spaces-v1", docs/spaces.md): pages of panels, private or shared. Each is cut to its shape (spaceArgs).
   ...SPACE_METHODS,
   // Skills and MCP servers
@@ -683,6 +683,16 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
   if (method === "setMyAvatar") {
     if (args.length > 1) throw new Error("Choose one picture.");
     return [cleanAvatar(args[0])];
+  }
+  if (method === "feedBrief") {
+    if (args.length > 0) throw new Error("Feed Brief takes no arguments.");
+    return [];
+  }
+  if (method === "setFeedBrief") {
+    if (args.length !== 1 || typeof args[0] !== "string" || args[0].length > 2000) {
+      throw new Error("Write up to 2,000 characters for your Feed Brief.");
+    }
+    return [args[0]];
   }
   if (method === "usage") {
     if (args.length < 1 || args.length > 2 || !Number.isInteger(args[0])) throw new Error("Choose a number of days.");

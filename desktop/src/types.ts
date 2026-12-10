@@ -1735,6 +1735,10 @@ export type State = {
   templates?: BotTemplate[];
   /** Feed posts, ideas and goals that bots publish to Today. */
   board?: BoardItem[];
+  /** This person's plain-text Feed Brief ("feed-brief-v1"). */
+  feedBrief?: FeedBriefState;
+  /** Bumped when this person's Feed Brief changes. */
+  feedBriefRevision?: number;
   /** With "spaces-v1": the spaces this person can open, in their order (src/spaces.ts). Its content is asked for with spaces.read. */
   spaces?: SpaceSummary[];
   /**
@@ -2351,6 +2355,10 @@ declare global {
       /** Tells the main window the opened space panel's active frame ids, or [] when none is open. */
       setPanelOpen?(frameIds: string[]): void;
       boardAct(id: string, action: "read" | "unread" | "clear" | "done" | "reopen" | "yes" | "goal" | "notToday" | "up" | "down" | "delete", value?: string): Promise<string | undefined>;
+      /** Reads this person's steerable Feed Brief ("feed-brief-v1"). */
+      feedBrief(): Promise<FeedBriefState>;
+      /** Saves this person's steerable Feed Brief ("feed-brief-v1") and queues one fresh Feed post when text changed. */
+      setFeedBrief(text: string): Promise<FeedBriefSaveResult>;
       // Chat canvas
       chooseFiles(): Promise<Attachment[]>;
       /** Resolves a dropped or pasted File to its path. Synchronous, in the preload. */
@@ -4231,6 +4239,28 @@ export type AgentRequest = {
   detached?: true;
 };
 
+export type ProvenanceSource =
+  | { type: "chat"; chatId: string; message: number; messageTime: number; botId: string; runId?: string }
+  | { type: "import"; importId: string; provider: "summary" | "chatgpt" | "claude" | "gemini" | "mail" | "calendar"; file?: string; line?: number }
+  | { type: "legacy"; file: "MEMORY.md" | "USER.md" | "AGENTS.md" | "IDENTITY.md" | "proactive.instructions"; line: number; botId: string }
+  | { type: "derived"; from: string[] }
+  | { type: "tool"; tool: string; evidenceId: string; at: number; url?: string };
+
+export type CardProvenance = {
+  rationale: string;
+  evidence: ProvenanceSource[];
+};
+
+export type FeedBriefState = {
+  text: string;
+  updatedAt: number;
+};
+
+export type FeedBriefSaveResult = FeedBriefState & {
+  changed: boolean;
+  queued: boolean;
+};
+
 export type BoardItem = {
   id: string;
   botId: string;
@@ -4239,12 +4269,26 @@ export type BoardItem = {
   body: string;
   links?: { url: string; title: string }[];
   category?: string;
-  status: "open" | "done" | "cleared";
+  status: "open" | "done" | "cleared" | "retired";
   answer?: "yes" | "goal";
   read: boolean;
   rating?: "up" | "down";
   reason?: string;
   snoozedUntil?: number;
+  /** Optional deadline timestamp in epoch ms. */
+  deadlineAt?: number;
+  /** Optional expiry timestamp in epoch ms (ideas default to 14 days). */
+  expiresAt?: number;
+  /** When an idea was quietly retired. */
+  retiredAt?: number;
+  /** Why an idea was quietly retired (expired, task_done, task_cancelled, event_passed). */
+  retiredReason?: string;
+  /** Linked task ID for early idea auto-retire. */
+  linkedTaskId?: string;
+  /** Linked calendar event timestamp in epoch ms for early idea auto-retire. */
+  linkedEventAt?: number;
+  /** Why this card appeared, using unified provenance sources. */
+  provenance?: CardProvenance;
   /** The routine that posted it. */
   source?: string;
   /** A proactive alert's run and its actions ("proactive-team-v1"), as on a chat message. */
