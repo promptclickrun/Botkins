@@ -1494,7 +1494,10 @@ test("Round 2 P1 #6: S4 people/index.json isolates relation/aliases per bot in n
 
   // Erase by text (not only by ID!) -> must delete FTS doc, delete empty trevor-hayes.jsonl, prune index row, and block re-save!
   ws.memory.erase({ text: "Trevor Hayes lives in Anchorage and builds kayaks.", botId: botA }, { by: "owner" });
-  assert.equal(existsSync(ownerPersonPath(dir, "trevor-hayes")), false, "empty person page must be deleted on erase");
+  // The page keeps only an erase tombstone (empty text + textHash, spec 4.5): no plaintext and no live entry.
+  const trevorPage = existsSync(ownerPersonPath(dir, "trevor-hayes")) ? readFileSync(ownerPersonPath(dir, "trevor-hayes"), "utf8") : "";
+  assert.equal(trevorPage.includes("kayaks"), false, "erased person fact must leave no plaintext on its page");
+  assert.equal(readAllPeopleEntries(dir).some((e) => e.slug === "trevor-hayes" && !e.tombstone && e.text), false, "erased person page keeps no live entry");
   assert.equal(readPeopleIndex(dir).some((r) => r.slug === "trevor-hayes"), false, "orphan people/index.json row must be pruned on erase");
   assert.equal(ws.memory.search(botA, { query: "kayaks" }).results.length, 0, "erased S4 person must be removed from search/FTS");
   assert.throws(

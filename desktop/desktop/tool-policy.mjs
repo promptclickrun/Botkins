@@ -148,6 +148,7 @@ export const VERIFIED_READ_ONLY_TOOLS = new Set([
 export const TOOL_FAMILIES = [
   { id: "memory", label: "Memory", description: "Remember, read, and forget durable facts." },
   { id: "profile", label: "Profile", description: "Read and edit the bot's profile files." },
+  { id: "people", label: "People & groups", description: "Read, search, and update the owner's relationships graph." },
   { id: "wiki", label: "Wiki", description: "Search, read, and update shared wiki pages." },
   { id: "notes", label: "Working notes", description: "Leave and resolve notes on tasks and projects." },
   { id: "sessions", label: "Past chats", description: "Search and read earlier conversations.", aliases: ["sessionSearch", "session_search", "pastChats"] },
@@ -206,6 +207,9 @@ export const DEFAULT_ALWAYS_TOOLS = new Set([
   "memory_forget",
   "memory_search",
   "memory_explain",
+  // The people INDEX in the prompt points to people_read for a full page; people_search and
+  // people_update load on demand to keep every request's tool list within its budget.
+  "people_read",
   "proactive_rule",
   "proactive_trace",
   "wiki_search",
@@ -242,6 +246,10 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["proactive_rule", "profile"],
   ["proactive_trace", "profile"],
   ["resolve_location", "profile"],
+  // people
+  ["people_read", "people"],
+  ["people_search", "people"],
+  ["people_update", "people"],
   // wiki
   ["wiki_search", "wiki"],
   ["wiki_read", "wiki"],
@@ -577,6 +585,7 @@ export function familyForTool(toolName, toolObj = null, catalogMap = null) {
   if (name.startsWith("wiki_")) return "wiki";
   if (name.startsWith("memory_")) return "memory";
   if (name.startsWith("profile_")) return "profile";
+  if (name.startsWith("people_")) return "people";
   if (name.startsWith("note_")) return "notes";
   if (name.startsWith("todo_") || name.startsWith("project_")) return "projects";
   if (name.startsWith("composio__")) return "composio";

@@ -324,6 +324,15 @@ export function classifyTarget(relPath, { scopes = [], botId } = {}) {
       promptVisible: false, forbidSensitive: false, allowToolSource: false,
     };
   }
+  // S4-derived-index: memory/<botId>/derived/people-index.md (per-bot nightly-promoted prompt INDEX)
+  if ((m = /^memory\/([\w-]{1,80})\/derived\/people-index\.md$/.exec(clean))) {
+    const err = checkBot(m[1]);
+    if (err) return err;
+    return {
+      ok: true, storeId: "S4-derived-index", scope: "bot", botId: m[1], isMarkdown: true,
+      maxBytes: 2048, promptVisible: true, forbidSensitive: true, allowToolSource: false,
+    };
+  }
   // S6: memory/<botId>/derived/domains.md and derived/domains/<domain>.md
   if ((m = /^memory\/([\w-]{1,80})\/derived\/domains\.md$/.exec(clean))) {
     const err = checkBot(m[1]);
@@ -336,6 +345,9 @@ export function classifyTarget(relPath, { scopes = [], botId } = {}) {
   if ((m = /^memory\/([\w-]{1,80})\/derived\/domains\/([a-z][a-z0-9-]{0,31})\.md$/.exec(clean))) {
     const err = checkBot(m[1]);
     if (err) return err;
+    if (m[2] === "health" || m[2] === "finance") {
+      return { ok: false, reason: "sensitive-domain-forbidden" };
+    }
     return {
       ok: true, storeId: "S6", scope: "bot", botId: m[1], domain: m[2], isMarkdown: true,
       maxBytes: STORE_CAPS.domainViewBytes, promptVisible: true, forbidSensitive: true, allowToolSource: false,
@@ -833,6 +845,19 @@ function collectLiveEntryIds(ws, botId) {
         }
       } catch { /* ignore */ }
     }
+  } else {
+    // Owner-scoped passes (e.g. hourly `people` upkeep) derive facts from any local bot's S2 daily logs.
+    const memRoot = join(ws.dir, "memory");
+    try {
+      const safeMemRoot = assertNoSymlinks(ws.dir, memRoot);
+      if (existsSync(safeMemRoot)) {
+        for (const ent of readdirSync(safeMemRoot, { withFileTypes: true })) {
+          if (ent.isSymbolicLink() || !ent.isDirectory()) continue;
+          if (ent.name === OWNER_SCOPE || !BOT_ID_RE.test(ent.name)) continue;
+          scanDir(join(safeMemRoot, ent.name, "daily"));
+        }
+      }
+    } catch { /* ignore */ }
   }
   const goalsDir = join(ws.dir, "goals");
   try {
@@ -2098,6 +2123,12 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "", r
             if (meta.bankKind && rec.kind !== meta.bankKind) {
               return { ok: false, status: "rejected", reason: `line-${i + 1}:wrong-bank-kind` };
             }
+            if (meta.storeId === "S4" && (rec.kind !== "person" || rec.subject?.type !== "person" || rec.subject?.slug !== meta.slug)) {
+              return { ok: false, status: "rejected", reason: `line-${i + 1}:wrong-person-subject` };
+            }
+            if (meta.storeId === "S5" && (rec.kind !== "group" || rec.subject?.type !== "group" || rec.subject?.slug !== meta.slug)) {
+              return { ok: false, status: "rejected", reason: `line-${i + 1}:wrong-group-subject` };
+            }
             if (meta.storeId === "S20" && rec.kind !== "goal-lead") {
               return { ok: false, status: "rejected", reason: `line-${i + 1}:wrong-entry-kind` };
             }
@@ -2153,6 +2184,24 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "", r
               : 0;
         if (count > meta.maxItems) {
           return { ok: false, status: "rejected", reason: "cap-exceeded-items" };
+        }
+      }
+      if (meta.storeId === "S4-index" || meta.storeId === "S5-index") {
+        const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.items) ? parsed.items : [];
+        for (let i = 0; i < list.length; i++) {
+          const rec = list[i];
+          if (!rec || typeof rec !== "object") continue;
+          const texts = [rec.name, rec.relation, rec.summary, ...(Array.isArray(rec.aliases) ? rec.aliases : [])];
+          for (const str of texts) {
+            if (typeof str !== "string" || !str.trim()) continue;
+            const guard = continuityGuard(str, { ws, forbidSensitive: false });
+            if (!guard.ok) {
+              return { ok: false, status: "rejected", reason: `index-${i + 1}:${guard.reason}` };
+            }
+            if (globalErasedHashes.size > 0 && textMatchesErased(str, globalErasedHashes, hostKeys)) {
+              return { ok: false, status: "rejected", reason: `index-${i + 1}:erased-text-blocked` };
+            }
+          }
         }
       }
       if (meta.storeId === "S8-state") {
@@ -2305,7 +2354,11 @@ function staleSessionsForTargets(ws, targets, { undo = false } = {}) {
   const voiceDigestBots = new Set();
   let touchesMemoryIndex = false;
   for (const t of targets) {
-    if (typeof t.path === "string" && t.path.endsWith(".jsonl") && (t.path.includes("/bank/") || t.path.includes("/daily/"))) {
+    if (
+      typeof t.path === "string" &&
+      t.path.endsWith(".jsonl") &&
+      (t.path.includes("/bank/") || t.path.includes("/daily/") || t.path.includes("/people/") || t.path.includes("/groups/"))
+    ) {
       touchesMemoryIndex = true;
     }
     if (isSynthesisTarget(t) && t.botId) {

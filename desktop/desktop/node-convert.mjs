@@ -29,7 +29,9 @@ import {
 } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { detectSensitiveKind, isChildRelation } from "./continuity-guard.mjs";
 import { profileFiles, readProfile } from "./bot-profile-files.mjs";
+import { rebuildDomainsForBot, rebuildPeopleIndexForBot } from "./people-graph.mjs";
 import { readRetainedTracesRaw, readTracesRaw, sanitizeTracesRaw, writeTracesRaw } from "./proactive-traces.mjs";
 import { conversations } from "./link/main-chat.mjs";
 import { isGroup, GROUP_MIN, memberSessionId } from "./groups.mjs";
@@ -728,63 +730,21 @@ function namedEntryMetaSignature(entry) {
   return canonicalJson(rest);
 }
 
-function rebuildBotNamedDerivedView(ws, botId, storeName) {
+function rebuildBotNamedDerivedView(ws, botId, _storeName) {
   if (!SAFE_ID_RE.test(botId)) return;
-  const storeDir = join(ownerScopeDir(ws.dir), storeName);
-  if (!existsSync(storeDir) || !isSafeWithinRoot(ws.dir, storeDir)) return;
   const derivedDir = join(ws.dir, "memory", botId, "derived");
-  const outPath = join(derivedDir, `${storeName}-index.md`);
+  const outPath = join(derivedDir, "people-index.md");
   if (!isSafeWithinRoot(ws.dir, outPath, { allowMissing: true })) return;
-
-  const indexPath = join(storeDir, "index.json");
-  const allIndex =
-    existsSync(indexPath) && isSafeWithinRoot(ws.dir, indexPath) ? readNamedIndexJson(indexPath) : [];
-  const metaByKey = new Map();
-  for (const entry of allIndex) {
-    const key = namedEntryKey(entry);
-    if (!key) continue;
-    if (!Array.isArray(entry.bots) || !entry.bots.includes(botId)) continue;
-    if (!metaByKey.has(key)) metaByKey.set(key, entry);
-  }
-
-  const recordsByKey = new Map();
-  for (const dirent of readdirSync(storeDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-    if (dirent.isSymbolicLink() || !dirent.isFile()) continue;
-    if (dirent.name === "index.jsonl" || !SAFE_JSONL_PAGE_RE.test(dirent.name)) continue;
-    const full = join(storeDir, dirent.name);
-    if (!isSafeWithinRoot(ws.dir, full)) continue;
-    const slug = dirent.name.slice(0, -".jsonl".length);
-    const live = readJsonlFile(full).filter(
-      (rec) =>
-        rec &&
-        typeof rec === "object" &&
-        !rec.tombstone &&
-        !rec.supersededBy &&
-        rec.sensitivity !== "sensitive" &&
-        Array.isArray(rec.bots) &&
-        rec.bots.includes(botId),
-    );
-    if (live.length > 0) recordsByKey.set(slug, live);
-  }
-
-  const keys = Array.from(new Set([...metaByKey.keys(), ...recordsByKey.keys()])).sort((a, b) => a.localeCompare(b));
-  if (keys.length === 0) return;
-
-  const heading = storeName === "groups" ? "# Groups" : "# People";
-  const lines = [heading];
-  for (const key of keys) {
-    const meta = metaByKey.get(key);
-    const label = safeText(meta?.label || meta?.name || key, 80) || key;
-    const relation = safeText(meta?.relation || meta?.role || "", 60);
-    const recs = recordsByKey.get(key) ?? [];
-    const latest = recs.at(-1);
-    const summary = safeText(latest?.text || "", 180);
-    const header = relation ? `**${label}** (${relation}, \`${key}\`)` : `**${label}** (\`${key}\`)`;
-    lines.push(summary ? `- ${header}: ${summary}` : `- ${header}`);
-  }
-  mkdirSync(derivedDir, { recursive: true, mode: 0o700 });
-  writeFileSync(outPath + ".tmp", lines.join("\n") + "\n", { mode: 0o600 });
-  renameSync(outPath + ".tmp", outPath);
+  // Delegate to canonical S4/S5 renderer: combines people + groups, sorts by closeness,
+  // enforces 2,048 B UTF-8 cap, child privacy, confidence >= 0.7, and continuityGuard.
+  rebuildPeopleIndexForBot(ws, botId);
+  // Remove unused legacy groups-index.md if present.
+  const legacyGroupsPath = join(derivedDir, "groups-index.md");
+  try {
+    if (existsSync(legacyGroupsPath) && isSafeWithinRoot(ws.dir, legacyGroupsPath)) {
+      rmSync(legacyGroupsPath, { force: true });
+    }
+  } catch {}
 }
 
 function collectOwnerNamedSlice(ws, botId, storeName) {
@@ -829,12 +789,30 @@ function collectOwnerNamedSlice(ws, botId, storeName) {
       if (!Array.isArray(entry.bots)) {
         return sanitizeIndexEntryWithoutBots(entry, botId);
       }
-      // If a legacy index row is shared across multiple bots, never leak another bot's
-      // private name/relation/aliases when exporting a single bot's slice.
-      if (entry.bots.length > 1) {
-        return sanitizeIndexEntryWithoutBots(entry, botId);
-      }
       const copy = structuredClone(entry);
+      const origBots = Array.isArray(entry.bots) ? entry.bots : [];
+      const isChildRow = storeName === "people" && isChildRelation(copy.relation, copy.isChild === true);
+      // Project only authorized summary fields into the moving bot's bundle:
+      // honor bound `summaryBots` so an owner summary scoped to Bot A never leaks into Bot B's bundle
+      // after Bot B contributes while sharing is on; never export child, sensitive, or other-bot summaries.
+      const boundSummaryBots = Array.isArray(copy.summaryBots) ? copy.summaryBots.filter((b) => typeof b === "string" && b) : null;
+      const summaryAuthorized =
+        !isChildRow &&
+        typeof copy.summary === "string" &&
+        copy.summary.trim().length > 0 &&
+        !detectSensitiveKind(copy.summary).sensitive &&
+        (boundSummaryBots && boundSummaryBots.length > 0
+          ? boundSummaryBots.includes(botId)
+          : copy.summaryBy === botId ||
+            (copy.summaryBy === "owner" && origBots.length === 1 && origBots[0] === botId) ||
+            (!copy.summaryBy && origBots.length === 1 && origBots[0] === botId));
+      if (!summaryAuthorized) {
+        delete copy.summary;
+        delete copy.summaryBy;
+        delete copy.summaryBots;
+      } else {
+        copy.summaryBots = [botId];
+      }
       copy.bots = [botId];
       return copy;
     })
@@ -876,6 +854,14 @@ function importOwnerNamedSlice(ws, targetBotId, storeName, slice, idMaps = null)
       const normalizedIncoming = isContinuityProvenanceRecord(raw)
         ? { ...remapContinuityEntryProvenance(raw, remapOpts), bots: [targetBotId] }
         : { ...structuredClone(raw), bots: [targetBotId] };
+      if (typeof normalizedIncoming.summaryBy === "string" && normalizedIncoming.summaryBy && normalizedIncoming.summaryBy !== "owner") {
+        normalizedIncoming.summaryBy = targetBotId;
+      }
+      if (typeof normalizedIncoming.summary === "string" && normalizedIncoming.summary.trim()) {
+        normalizedIncoming.summaryBots = [targetBotId];
+      } else {
+        delete normalizedIncoming.summaryBots;
+      }
       const sig = namedEntryMetaSignature(normalizedIncoming);
       const matchIdx = existing.findIndex(
         (cur) => namedEntryKey(cur) === key && namedEntryMetaSignature(cur) === sig,
@@ -2645,11 +2631,14 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, 
     if (Array.isArray(bankEntries) && bankEntries.length > 0) {
       importedBank = importOwnerBankSlice(ws, targetBotId, bankEntries, idMaps);
     }
-    if (wroteDaily && importedBank === 0) {
+    if (importedBank > 0) {
+      try { rebuildDomainsForBot(ws, targetBotId); } catch {}
+    }
+    const importedPeople = importOwnerNamedSlice(ws, targetBotId, "people", bundle.continuity?.owner?.people, idMaps);
+    const importedGroups = importOwnerNamedSlice(ws, targetBotId, "groups", bundle.continuity?.owner?.groups, idMaps);
+    if ((wroteDaily && importedBank === 0) || importedPeople > 0 || importedGroups > 0) {
       rebuildMemoryFtsIndex(ws);
     }
-    importOwnerNamedSlice(ws, targetBotId, "people", bundle.continuity?.owner?.people, idMaps);
-    importOwnerNamedSlice(ws, targetBotId, "groups", bundle.continuity?.owner?.groups, idMaps);
     if (hasPremigration || (Array.isArray(bankEntries) && bankEntries.length > 0)) {
       stampMigratedMarker(ws, targetBotId, {
         memoryText: typeof bundle.memory === "string" ? bundle.memory : "",

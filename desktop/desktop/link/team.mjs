@@ -85,6 +85,16 @@ const POLICY = {
   botMemoryImportStatus: "owner",
   botMemoryImportConfirm: "owner",
   botMemoryImportCancel: "owner",
+  // Owner relationships graph ("people-graph-v1"): strictly owner-only; peopleErase is OWNER_DEVICE_ONLY.
+  peopleList: "owner",
+  peopleRead: "owner",
+  peopleSearch: "owner",
+  peopleSave: "owner",
+  peopleMerge: "owner",
+  peopleForgetFact: "owner",
+  peopleDelete: "owner",
+  peopleErase: "owner",
+  peopleExplain: "owner",
   // A bot's profile files ("bot-profile-files-v1"): the owner's alone, as its memory is.
   botProfile: "owner",
   setBotProfile: "owner",
@@ -1470,6 +1480,7 @@ export const OWNER_DEVICE_ONLY = new Set([
   "botMemoryImportCancel",
   // Opt-in phone geofence transitions (personal-continuity-spec.md §6.2 / §9): owner's phone only, never a gadget.
   "link.device.geofence",
+  "peopleErase",
 ]);
 
 /** Whether a saved credential's reference ({ "$credential": id }) is anywhere in what was sent. */

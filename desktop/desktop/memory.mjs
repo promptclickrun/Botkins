@@ -489,22 +489,23 @@ export class Memory {
     return [
       tool(
         "memory_save",
-        "Remember one durable non-profile fact, standing decision or action rule across all your conversations, as a short sentence (put user bio/communication style in USER.md and bot habits in AGENTS.md). Optionally set kind (world, experience, opinion, rule, reflection) and confidence (0 to 1). To correct something you already remember, give part of the old memory or its entry id in replaces.",
+        "Remember one durable non-profile fact, standing decision or action rule across all your conversations, as a short sentence (put user bio/communication style in USER.md and bot habits in AGENTS.md). Optionally set kind (world, experience, opinion, rule, reflection), domain (shopping, travel, home, vehicles, devices, food, work, health, finance), and confidence (0 to 1). To correct something you already remember, give part of the old memory or its entry id in replaces.",
         {
           text: { type: "string" },
           replaces: { type: "string" },
           kind: { type: "string", enum: [...BANK_KINDS] },
+          domain: { type: "string", enum: ["shopping", "travel", "home", "vehicles", "devices", "food", "work", "health", "finance"] },
           confidence: { type: "number" },
         },
         ["text"],
-        limited(({ text, replaces, kind, confidence }) => {
+        limited(({ text, replaces, kind, domain, confidence }) => {
           const resolved = resolveActiveOwnerMessageSource(this.ws, chat, bot.id, run);
           if (resolved.rejected) {
             throw new Error("Memory can only be saved from an owner message.");
           }
           return this.saveTiered(
             bot.id,
-            { text, replaces, kind, confidence, source: resolved.source, by: "bot" },
+            { text, replaces, kind, domain, confidence, source: resolved.source, by: "bot" },
             { skipSourceCheck: !resolved.matched },
           );
         }),

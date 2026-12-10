@@ -848,6 +848,62 @@ test("routeMobileCall routes usage, usageTurns, usagePrices, and exportUsage* to
   }
 });
 
+test("routeMobileCall routes all 9 people-graph-v1 methods to settingsHostId, fails closed when pin missing, and ignores host-shaped free text", () => {
+  const ctx = {
+    primaryId: "host-mac",
+    settingsHostId: "host-cloud",
+    poolIds: ["host-mac", "host-cloud"],
+  };
+  const methods = [
+    "peopleList",
+    "peopleRead",
+    "peopleSearch",
+    "peopleSave",
+    "peopleMerge",
+    "peopleForgetFact",
+    "peopleDelete",
+    "peopleErase",
+    "peopleExplain",
+  ];
+  for (const method of methods) {
+    assert.deepEqual(routeMobileCall(method, [{}], ctx), {
+      kind: "single",
+      hostId: "host-cloud",
+      args: [{}],
+    });
+  }
+
+  // Missing pinned settingsHostId from poolIds MUST stay pinned to "host-cloud" (never fall back to primary "host-mac"),
+  // so link.ts rejects offline before any RPC instead of erasing a same-slug record on primary.
+  const offlinePinCtx = {
+    primaryId: "host-mac",
+    settingsHostId: "host-cloud",
+    poolIds: ["host-mac"],
+  };
+  const eraseArgs = [{ kind: "person", slug: "alex-demo" }];
+  assert.deepEqual(routeMobileCall("peopleErase", eraseArgs, offlinePinCtx), {
+    kind: "single",
+    hostId: "host-cloud",
+    args: eraseArgs,
+  });
+
+  // Host-shaped free text (exact `scopeId` shape) in peopleSave MUST NOT divert routing or mutate free text.
+  const hostShapedText = scopeId("host-mac", "token-99");
+  const saveArgs = [
+    {
+      kind: "person",
+      name: "Alex Rivera",
+      fact: hostShapedText,
+      summary: hostShapedText,
+    },
+  ];
+  assert.deepEqual(routeMobileCall("peopleSave", saveArgs, ctx), {
+    kind: "single",
+    hostId: "host-cloud",
+    args: saveArgs,
+  });
+});
+
 test("routeMobileCall routes proactiveTraces, proactiveTrace, and setBackgroundSync across hosts", () => {
   const ctx = {
     primaryId: "host-mac",

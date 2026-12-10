@@ -59,6 +59,7 @@ import PluginsSettings from "./PluginsSettings";
 import TeamSettings, { type TeamView } from "./TeamSettings";
 import ExperimentalSettings from "./ExperimentalSettings";
 import ProfileSettings from "./ProfileSettings";
+import PeopleSettings from "./PeopleSettings";
 import NodeHostSettings from "./NodeHostSettings";
 import ChannelsSettings from "./ChannelsSettings";
 import StorageSettings from "./StorageSettings";
@@ -102,6 +103,7 @@ const ICONS: Record<SectionId, LucideIcon> = {
   running: Monitor,
   tools: Wrench,
   profile: UserCircle,
+  people: UsersRound,
   appearance: Palette,
   sidebar: PanelLeft,
   chats: MessageSquareMore,
@@ -192,7 +194,7 @@ export default function Settings({
     // A computer reached over the link may be older than this window: it says so in its capabilities.
     if (item.id === "experimental" && state.remote?.using && !state.remote.using.capabilities?.includes("proactive-agent-v2")) return false;
     if (!memberHost) return true;
-    if (item.id === "experimental" || item.id === "node" || item.id === "channels" || item.id === "github" ||
+    if (item.id === "experimental" || item.id === "node" || item.id === "people" || item.id === "channels" || item.id === "github" ||
       item.id === "team" || item.id === "credentials" || item.id === "teamwork" || item.id === "access" || item.id === "usage" || item.id === "storage" || item.id === "account" || item.id === "voice") return false;
     if (item.id === "skills") return teamCan(state, "skills");
     if (item.id === "marketplace") return teamCan(state, "plugins") || teamCan(state, "skills", "read");
@@ -529,6 +531,14 @@ export default function Settings({
             </>
           )}
           {section === "profile" && <ProfileSettings state={state} />}
+          {section === "people" && (
+            <PeopleSettings
+              state={state}
+              bots={bots}
+              share={preferences.continuityShare ?? "off"}
+              onShareChange={(v) => void act(() => changePreferences({ continuityShare: v }))}
+            />
+          )}
           {section === "appearance" && (
             <AppearanceSettings settings={preferences} change={changePreferences} fail={fail} />
           )}

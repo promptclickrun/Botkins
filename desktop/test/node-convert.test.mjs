@@ -2490,3 +2490,903 @@ test("Continuity transfer handles symlinked ancestor directories above ws.dir (m
   );
 });
 
+test("Round 1 #7: Bundle v2 import rebuilds closeness-ranked people-index (with groups, 2,048 B cap, no groups-index.md) and S6 domains", async (t) => {
+  const { ws: srcWs } = makeWorkspace(t, "c6-bundle-src-");
+  const { ws: tgtWs } = makeWorkspace(t, "c6-bundle-tgt-");
+  const botId = srcWs.state.bots[0].id;
+  const now = Date.now();
+  const DAY = 24 * 60 * 60 * 1000;
+
+  // Seed S4 people (closest partner + distant contact + child + 40 fillers to test 2,048 B cap) and S5 group.
+  const peopleDir = join(srcWs.dir, "memory", "@owner", "people");
+  const groupsDir = join(srcWs.dir, "memory", "@owner", "groups");
+  mkdirSync(peopleDir, { recursive: true, mode: 0o700 });
+  mkdirSync(groupsDir, { recursive: true, mode: 0o700 });
+
+  const peopleIndex = [
+    { slug: "zoe-partner", name: "Zoe Lin", aliases: ["Zo"], relation: "partner", lastSeen: now, mentions: [now, now - DAY], mentionCount: 2, bots: [botId], createdAt: now - DAY, updatedAt: now },
+    { slug: "aaron-distant", name: "Aaron Cole", aliases: [], relation: "contact", lastSeen: now - 120 * DAY, mentions: [now - 120 * DAY], mentionCount: 1, bots: [botId], createdAt: now - 120 * DAY, updatedAt: now - 120 * DAY },
+    { slug: "mia-child", name: "Mia Lin", aliases: ["Mimi"], relation: "daughter", isChild: true, lastSeen: now - DAY, mentions: [now - DAY], mentionCount: 1, bots: [botId], createdAt: now - DAY, updatedAt: now - DAY },
+  ];
+  writeJsonlFile(join(peopleDir, "zoe-partner.jsonl"), [
+    { v: 1, id: "ppl_01MIGZOE000000000000000001", kind: "person", text: "Designs ceramic lamp shades in Seattle.", confidence: 0.95, sensitivity: "normal", source: { type: "legacy", file: "MEMORY.md", line: 1, botId }, by: "migration", bots: [botId], createdAt: now, updatedAt: now, subject: { type: "person", slug: "zoe-partner" } },
+  ]);
+  writeJsonlFile(join(peopleDir, "aaron-distant.jsonl"), [
+    { v: 1, id: "ppl_01MIGAARON0000000000000001", kind: "person", text: "Met once at a packaging workshop.", confidence: 0.9, sensitivity: "normal", source: { type: "legacy", file: "MEMORY.md", line: 1, botId }, by: "migration", bots: [botId], createdAt: now - 120 * DAY, updatedAt: now - 120 * DAY, subject: { type: "person", slug: "aaron-distant" } },
+  ]);
+  writeJsonlFile(join(peopleDir, "mia-child.jsonl"), [
+    { v: 1, id: "ppl_01MIGMIA000000000000000001", kind: "person", text: "Takes beginner cello lessons on Thursdays.", confidence: 0.95, sensitivity: "sensitive", source: { type: "legacy", file: "MEMORY.md", line: 1, botId }, by: "migration", bots: [botId], createdAt: now - DAY, updatedAt: now - DAY, subject: { type: "person", slug: "mia-child" } },
+  ]);
+  for (let i = 0; i < 40; i++) {
+    const slug = `filler-${String(i).padStart(2, "0")}`;
+    const ts = now - (i + 10) * DAY;
+    peopleIndex.push({ slug, name: `Contact ${String(i).padStart(2, "0")}`, aliases: [], relation: "contact", lastSeen: ts, mentions: [ts], mentionCount: 1, bots: [botId], createdAt: ts, updatedAt: ts });
+    writeJsonlFile(join(peopleDir, `${slug}.jsonl`), [
+      { v: 1, id: `ppl_01MIGFIL${String(i).padStart(2, "0")}0000000000000001`, kind: "person", text: `Synthetic migrated contact number ${i} working on industrial typography.`, confidence: 0.9, sensitivity: "normal", source: { type: "legacy", file: "MEMORY.md", line: 1, botId }, by: "migration", bots: [botId], createdAt: ts, updatedAt: ts, subject: { type: "person", slug } },
+    ]);
+  }
+  writeFileSync(join(peopleDir, "index.json"), JSON.stringify(peopleIndex, null, 2), { mode: 0o600 });
+
+  writeFileSync(
+    join(groupsDir, "index.json"),
+    JSON.stringify([
+      { slug: "cedar-club", name: "Cedar Club", aliases: ["Book Club"], relation: "book club", lastSeen: now, mentions: [now, now - DAY], mentionCount: 2, bots: [botId], createdAt: now - DAY, updatedAt: now },
+    ]),
+    { mode: 0o600 },
+  );
+  writeJsonlFile(join(groupsDir, "cedar-club.jsonl"), [
+    { v: 1, id: "grp_01MIGCEDAR0000000000000001", kind: "group", text: "Meets every third Thursday evening.", confidence: 0.95, sensitivity: "normal", source: { type: "legacy", file: "MEMORY.md", line: 1, botId }, by: "migration", bots: [botId], createdAt: now, updatedAt: now, subject: { type: "group", slug: "cedar-club" } },
+  ]);
+
+  // Seed S3 owner bank with public domain (food) and sensitive domains (health, finance).
+  mkdirSync(join(srcWs.dir, "memory", "@owner", "bank"), { recursive: true, mode: 0o700 });
+  writeJsonlFile(ownerBankPath(srcWs.dir, "opinion"), [
+    { v: 1, id: "mem_01MIGFOOD00000000000000001", kind: "opinion", domain: "food", text: "Prefers black sesame gelato.", confidence: 0.9, sensitivity: "normal", source: { type: "legacy", file: "MEMORY.md", line: 1, botId }, by: "migration", bots: [botId], createdAt: now, updatedAt: now },
+  ]);
+  writeJsonlFile(ownerBankPath(srcWs.dir, "world"), [
+    { v: 1, id: "mem_01MIGHEALTH00000000000001", kind: "world", domain: "health", text: "Schedules annual dental cleanings in May.", confidence: 0.95, sensitivity: "sensitive", source: { type: "legacy", file: "MEMORY.md", line: 1, botId }, by: "migration", bots: [botId], createdAt: now, updatedAt: now },
+    { v: 1, id: "mem_01MIGFIN000000000000000001", kind: "world", domain: "finance", text: "Holds a retirement brokerage account.", confidence: 0.95, sensitivity: "sensitive", source: { type: "legacy", file: "MEMORY.md", line: 1, botId }, by: "migration", bots: [botId], createdAt: now, updatedAt: now },
+  ]);
+
+  const exported = exportBotBundle(srcWs, botId);
+  const payloadBuf = Buffer.from(JSON.stringify(exported.payload), "utf8");
+  const chunkSha = createHash("sha256").update(payloadBuf).digest("hex");
+  const peer = { serverId: "src-c6", name: "Source C6", verify: async () => {} };
+  await receiveMigration(tgtWs, peer, "migrate.begin", {
+    transferId: "tr-c6-r1",
+    jobId: "job-c6-r1",
+    manifest: exported.manifest,
+    totalChunks: 1,
+    totalBytes: payloadBuf.length,
+  });
+  await receiveMigration(tgtWs, peer, "migrate.chunk", {
+    transferId: "tr-c6-r1",
+    index: 0,
+    data: payloadBuf.toString("base64"),
+    sha256: chunkSha,
+  });
+  const committed = await receiveMigration(tgtWs, peer, "migrate.commit", { transferId: "tr-c6-r1" });
+  assert.equal(verifyTransferReceipt(exported.manifest, committed.verification).ok, true);
+  const derivedDir = join(tgtWs.dir, "memory", committed.targetBotId, "derived");
+
+  // People INDEX includes Zoe (partner, first by closeness), child Mia (name + relation only), and Cedar Club group,
+  // stays within 2,048 B UTF-8, and does NOT write unused groups-index.md.
+  const peopleIdxPath = join(derivedDir, "people-index.md");
+  assert.equal(existsSync(peopleIdxPath), true);
+  assert.equal(existsSync(join(derivedDir, "groups-index.md")), false, "must not write unused groups-index.md");
+  const peopleIdx = readFileSync(peopleIdxPath, "utf8").trim();
+  assert.ok(Buffer.byteLength(peopleIdx, "utf8") <= 2048, `exceeded 2,048 B cap: ${Buffer.byteLength(peopleIdx, "utf8")}`);
+  const lines = peopleIdx.split("\n");
+  assert.match(lines[0], /^- Zoe Lin \(Zo\) · partner/, "closest person ranked first, not alphabetical");
+  assert.ok(lines.includes("- Mia Lin · daughter"), "child line shows name and relation only");
+  assert.doesNotMatch(peopleIdx, /Mimi|cello lessons/);
+  assert.match(peopleIdx, /Cedar Club \(Book Club\) · book club/, "groups included in people-index.md");
+  assert.doesNotMatch(peopleIdx, /Aaron Cole/, "distant contact trimmed under 2,048 B cap");
+
+  // S6 domains rebuilt automatically on import (food included, health/finance excluded).
+  const domainsDigest = readFileSync(join(derivedDir, "domains.md"), "utf8");
+  assert.match(domainsDigest, /- food:.*black sesame gelato/);
+  assert.doesNotMatch(domainsDigest, /dental|brokerage|health|finance/i);
+  assert.equal(existsSync(join(derivedDir, "domains", "food.md")), true);
+  assert.equal(existsSync(join(derivedDir, "domains", "health.md")), false);
+  assert.equal(existsSync(join(derivedDir, "domains", "finance.md")), false);
+});
+
+test("Sentinel #5 & #6: mixed-origin transfer strips other bot's summary and unrelated saves preserve imported colliding-slug rows", async (t) => {
+  const { readPersonPage, renderPeopleIndexForBot } = await import("../desktop/people-graph.mjs");
+  const { ws: srcWs } = makeWorkspace(t, "c6-sent56-src-");
+  const { ws: tgtWs } = makeWorkspace(t, "c6-sent56-tgt-");
+  const now = Date.now();
+
+  const botA = { id: "bot-a", name: "Bot A", role: "Helper", prompt: "Help." };
+  const botB = { id: "bot-b", name: "Bot B", role: "Planner", prompt: "Plan." };
+  srcWs.state.bots.push(botA, botB);
+  srcWs.save();
+
+  // #5: Mixed-origin page on srcWs where Bot A authored summaryBy: "bot-a" and both bots have facts.
+  const srcPeopleDir = join(srcWs.dir, "memory", "@owner", "people");
+  mkdirSync(srcPeopleDir, { recursive: true, mode: 0o700 });
+  writeFileSync(
+    join(srcPeopleDir, "index.json"),
+    JSON.stringify([
+      {
+        slug: "alice",
+        name: "Alice Alpha",
+        aliases: ["AA-Src"],
+        relation: "coworker",
+        summary: "Bot A private summary",
+        summaryBy: "bot-a",
+        lastSeen: now,
+        mentions: [now],
+        mentionCount: 1,
+        bots: ["bot-a", "bot-b"],
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]),
+    { mode: 0o600 },
+  );
+  writeJsonlFile(join(srcPeopleDir, "alice.jsonl"), [
+    {
+      v: 1,
+      id: "ppl_01SENT5A000000000000000001",
+      kind: "person",
+      text: "Bot A fact about Alice.",
+      confidence: 0.9,
+      sensitivity: "normal",
+      source: { type: "legacy", file: "MEMORY.md", line: 1, botId: "bot-a" },
+      by: "bot",
+      bots: ["bot-a"],
+      createdAt: now,
+      updatedAt: now,
+      subject: { type: "person", slug: "alice" },
+    },
+    {
+      v: 1,
+      id: "ppl_01SENT5B000000000000000001",
+      kind: "person",
+      text: "Bot B fact about Alice.",
+      confidence: 0.9,
+      sensitivity: "normal",
+      source: { type: "legacy", file: "MEMORY.md", line: 1, botId: "bot-b" },
+      by: "bot",
+      bots: ["bot-b"],
+      createdAt: now,
+      updatedAt: now,
+      subject: { type: "person", slug: "alice" },
+    },
+  ]);
+
+  // Exporting Bot B MUST strip Bot A's summary and summaryBy; exporting Bot A MUST keep its own summary.
+  const expB = exportBotBundle(srcWs, "bot-b");
+  const idxRowB = expB.payload.continuity.owner.people.index.find((r) => r.slug === "alice");
+  assert.ok(idxRowB);
+  assert.equal(idxRowB.summary, undefined, "moving Bot B must not carry Bot A's summary");
+  assert.equal(idxRowB.summaryBy, undefined, "moving Bot B must not carry Bot A's summaryBy");
+
+  const expA = exportBotBundle(srcWs, "bot-a");
+  const idxRowA = expA.payload.continuity.owner.people.index.find((r) => r.slug === "alice");
+  assert.equal(idxRowA.summary, "Bot A private summary", "moving Bot A keeps its own authorized summary");
+
+  // #6: Destination already has `target-other`'s private "alice" with different aliases and metadata.
+  const targetOther = { id: "target-other", name: "Target Other", role: "Helper", prompt: "Help." };
+  tgtWs.state.bots.push(targetOther);
+  tgtWs.save();
+  const tgtPeopleDir = join(tgtWs.dir, "memory", "@owner", "people");
+  mkdirSync(tgtPeopleDir, { recursive: true, mode: 0o700 });
+  writeFileSync(
+    join(tgtPeopleDir, "index.json"),
+    JSON.stringify([
+      {
+        slug: "alice",
+        name: "Alice Target",
+        aliases: ["AT-Private"],
+        relation: "mentor",
+        summary: "Target private summary",
+        summaryBy: "target-other",
+        lastSeen: now,
+        mentions: [now],
+        mentionCount: 1,
+        bots: ["target-other"],
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]),
+    { mode: 0o600 },
+  );
+  writeJsonlFile(join(tgtPeopleDir, "alice.jsonl"), [
+    {
+      v: 1,
+      id: "ppl_01SENT6T000000000000000001",
+      kind: "person",
+      text: "Target-other fact about Alice.",
+      confidence: 0.9,
+      sensitivity: "normal",
+      source: { type: "legacy", file: "MEMORY.md", line: 1, botId: "target-other" },
+      by: "bot",
+      bots: ["target-other"],
+      createdAt: now,
+      updatedAt: now,
+      subject: { type: "person", slug: "alice" },
+    },
+  ]);
+
+  // Import Bot A into destination workspace (creating colliding same-slug rows in index.json).
+  const payloadBuf = Buffer.from(JSON.stringify(expA.payload), "utf8");
+  const chunkSha = createHash("sha256").update(payloadBuf).digest("hex");
+  const peer = { serverId: "src-s6", name: "Source S6", verify: async () => {} };
+  await receiveMigration(tgtWs, peer, "migrate.begin", {
+    transferId: "tr-s6",
+    jobId: "job-s6",
+    manifest: expA.manifest,
+    totalChunks: 1,
+    totalBytes: payloadBuf.length,
+  });
+  await receiveMigration(tgtWs, peer, "migrate.chunk", {
+    transferId: "tr-s6",
+    index: 0,
+    data: payloadBuf.toString("base64"),
+    sha256: chunkSha,
+  });
+  const committed = await receiveMigration(tgtWs, peer, "migrate.commit", { transferId: "tr-s6" });
+  const movedBotId = committed.targetBotId;
+
+  // Perform an UNRELATED save on destination workspace! Both scoped "alice" rows MUST survive!
+  tgtWs.peopleSave({ kind: "person", name: "Unrelated Bob", relation: "friend", fact: "Builds model trains." });
+
+  const afterIndex = JSON.parse(readFileSync(join(tgtPeopleDir, "index.json"), "utf8"));
+  const aliceRows = afterIndex.filter((r) => r.slug === "alice");
+  assert.equal(aliceRows.length, 2, "unrelated save must preserve both scoped colliding-slug rows");
+
+  // Both bots read ONLY their own scoped metadata and facts (never pairing facts with the other's private aliases).
+  const readTarget = readPersonPage(tgtWs, { botId: "target-other", caller: "bot", slug: "alice" });
+  assert.equal(readTarget.found, true);
+  assert.equal(readTarget.name, "Alice Target");
+  assert.deepEqual(readTarget.aliases, ["AT-Private"]);
+  assert.equal(readTarget.summary, "Target private summary");
+  assert.doesNotMatch(readTarget.markdown, /Alice Alpha|AA-Src|Bot A fact/);
+
+  const readMoved = readPersonPage(tgtWs, { botId: movedBotId, caller: "bot", slug: "alice" });
+  assert.equal(readMoved.found, true);
+  assert.equal(readMoved.name, "Alice Alpha");
+  assert.deepEqual(readMoved.aliases, ["AA-Src"]);
+  assert.equal(readMoved.summary, "Bot A private summary");
+  assert.doesNotMatch(readMoved.markdown, /Alice Target|AT-Private|Target-other fact/);
+
+  const idxTarget = renderPeopleIndexForBot(tgtWs, "target-other");
+  assert.match(idxTarget, /Alice Target \(AT-Private\)/);
+  assert.doesNotMatch(idxTarget, /Alice Alpha|AA-Src/);
+
+  const idxMoved = renderPeopleIndexForBot(tgtWs, movedBotId);
+  assert.match(idxMoved, /Alice Alpha \(AA-Src\)/);
+  assert.doesNotMatch(idxMoved, /Alice Target|AT-Private/);
+});
+
+test("Sentinel R2 #3 & #5: owner summary scoped to A excluded from B's export, and colliding-slug mutations refuse ambiguity and preserve siblings", async (t) => {
+  const {
+    deletePersonOrGroup,
+    erasePersonOrGroup,
+    forgetPersonFact,
+    mergePeopleOrGroups,
+    readEntityEntries,
+    readPersonPage,
+    upsertPersonOrGroup,
+  } = await import("../desktop/people-graph.mjs");
+  const { ws: srcWs } = makeWorkspace(t, "c6-r2-src-");
+  const { ws: tgtWs } = makeWorkspace(t, "c6-r2-tgt-");
+  const now = Date.now();
+
+  const botA = { id: "bot-a", name: "Bot A", role: "Helper", prompt: "Help." };
+  const botB = { id: "bot-b", name: "Bot B", role: "Planner", prompt: "Plan." };
+  srcWs.state.bots.push(botA, botB);
+  srcWs.save();
+
+  // #3: Owner authors a summary explicitly scoped to bot-a; bot-b contributes while sharing is on;
+  // exporting bot-b MUST NOT include the owner's bot-a-scoped summary!
+  upsertPersonOrGroup(
+    srcWs,
+    { kind: "person", name: "Quinn Ray", relation: "friend", summary: "Owner summary for A only", fact: "Bot A fact.", botId: "bot-a" },
+    { by: "owner", now },
+  );
+  srcWs.setPreferences({ continuityShare: "people" });
+  upsertPersonOrGroup(
+    srcWs,
+    { kind: "person", slug: "quinn-ray", fact: "Bot B fact.", botId: "bot-b" },
+    { by: "bot", skipSourceCheck: true, botId: "bot-b", source: { type: "legacy", file: "MEMORY.md", line: 1, botId: "bot-b" }, now: now + 1000 },
+  );
+  srcWs.setPreferences({ continuityShare: "off" });
+
+  const expB = exportBotBundle(srcWs, "bot-b");
+  const quinnB = expB.payload.continuity.owner.people.index.find((r) => r.slug === "quinn-ray");
+  assert.ok(quinnB);
+  assert.equal(quinnB.summary, undefined, "Bot B export must not carry owner summary bound to Bot A");
+  assert.equal(quinnB.summaryBots, undefined);
+
+  const expA = exportBotBundle(srcWs, "bot-a");
+  const quinnA = expA.payload.continuity.owner.people.index.find((r) => r.slug === "quinn-ray");
+  assert.equal(quinnA.summary, "Owner summary for A only");
+
+  // #5: Set up colliding imported "alice" rows on tgtWs (target-other + moved bot-a), plus a pre-existing erased tombstone in alice.jsonl.
+  const targetOther = { id: "target-other", name: "Target Other", role: "Helper", prompt: "Help." };
+  tgtWs.state.bots.push(targetOther);
+  tgtWs.save();
+  const tgtPeopleDir = join(tgtWs.dir, "memory", "@owner", "people");
+  mkdirSync(tgtPeopleDir, { recursive: true, mode: 0o700 });
+  writeFileSync(
+    join(tgtPeopleDir, "index.json"),
+    JSON.stringify([
+      {
+        slug: "alice",
+        name: "Alice Target",
+        aliases: ["AT-Private"],
+        relation: "mentor",
+        summary: "Target private summary",
+        summaryBy: "target-other",
+        summaryBots: ["target-other"],
+        lastSeen: now,
+        mentions: [now],
+        mentionCount: 1,
+        bots: ["target-other"],
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]),
+    { mode: 0o600 },
+  );
+  writeJsonlFile(join(tgtPeopleDir, "alice.jsonl"), [
+    {
+      v: 1,
+      id: "ppl_01R2SIBT000000000000000001",
+      kind: "person",
+      text: "Target-other fact on alice.",
+      confidence: 0.9,
+      sensitivity: "normal",
+      source: { type: "legacy", file: "MEMORY.md", line: 1, botId: "target-other" },
+      by: "bot",
+      bots: ["target-other"],
+      createdAt: now,
+      updatedAt: now,
+      subject: { type: "person", slug: "alice" },
+    },
+    {
+      v: 1,
+      id: "ppl_01R2ERASE00000000000000001",
+      kind: "person",
+      text: "",
+      confidence: 0.9,
+      sensitivity: "normal",
+      source: { type: "legacy", file: "MEMORY.md", line: 1, botId: "target-other" },
+      by: "owner",
+      bots: ["target-other"],
+      createdAt: now - 5000,
+      updatedAt: now - 5000,
+      subject: { type: "person", slug: "alice" },
+      tombstone: { at: now - 4000, by: "owner", reason: "erased" },
+      textHash: "hmac-preserve-erased-tombstone-sentinel",
+    },
+  ]);
+
+  // Seed a colliding "alice" on srcWs for bot-a and migrate it into tgtWs.
+  const srcPeopleDir = join(srcWs.dir, "memory", "@owner", "people");
+  const srcIdx = JSON.parse(readFileSync(join(srcPeopleDir, "index.json"), "utf8"));
+  srcIdx.push({
+    slug: "alice",
+    name: "Alice Alpha",
+    aliases: ["AA-Alpha"],
+    relation: "coworker",
+    summary: "Alpha summary",
+    summaryBy: "bot-a",
+    summaryBots: ["bot-a"],
+    lastSeen: now,
+    mentions: [now],
+    mentionCount: 1,
+    bots: ["bot-a"],
+    createdAt: now,
+    updatedAt: now,
+  });
+  writeFileSync(join(srcPeopleDir, "index.json"), JSON.stringify(srcIdx), { mode: 0o600 });
+  writeJsonlFile(join(srcPeopleDir, "alice.jsonl"), [
+    {
+      v: 1,
+      id: "ppl_01R2SIBA000000000000000001",
+      kind: "person",
+      text: "Alpha fact one on alice.",
+      confidence: 0.9,
+      sensitivity: "normal",
+      source: { type: "legacy", file: "MEMORY.md", line: 1, botId: "bot-a" },
+      by: "bot",
+      bots: ["bot-a"],
+      createdAt: now,
+      updatedAt: now,
+      subject: { type: "person", slug: "alice" },
+    },
+    {
+      v: 1,
+      id: "ppl_01R2SIBA000000000000000002",
+      kind: "person",
+      text: "Alpha fact two on alice.",
+      confidence: 0.9,
+      sensitivity: "normal",
+      source: { type: "legacy", file: "MEMORY.md", line: 1, botId: "bot-a" },
+      by: "bot",
+      bots: ["bot-a"],
+      createdAt: now + 100,
+      updatedAt: now + 100,
+      subject: { type: "person", slug: "alice" },
+    },
+  ]);
+
+  const expAlice = exportBotBundle(srcWs, "bot-a");
+  const buf = Buffer.from(JSON.stringify(expAlice.payload), "utf8");
+  const sha = createHash("sha256").update(buf).digest("hex");
+  const peer = { serverId: "src-r2", name: "Source R2", verify: async () => {} };
+  await receiveMigration(tgtWs, peer, "migrate.begin", { transferId: "tr-r2", jobId: "job-r2", manifest: expAlice.manifest, totalChunks: 1, totalBytes: buf.length });
+  await receiveMigration(tgtWs, peer, "migrate.chunk", { transferId: "tr-r2", index: 0, data: buf.toString("base64"), sha256: sha });
+  const committed = await receiveMigration(tgtWs, peer, "migrate.commit", { transferId: "tr-r2" });
+  const movedId = committed.targetBotId;
+
+  // Ambiguous destructive requests MUST refuse before any write!
+  assert.throws(() => deletePersonOrGroup(tgtWs, "person", "alice"), /Multiple bot-scoped/);
+  assert.throws(() => erasePersonOrGroup(tgtWs, tgtWs.memory, { kind: "person", slug: "alice" }), /Multiple bot-scoped/);
+  assert.throws(() => tgtWs.peopleSave({ kind: "person", slug: "alice", relation: "changed" }), /Multiple bot-scoped/);
+
+  // Bot merge targeting colliding "alice" MUST resolve ONLY movedId's row, never leaking target-other's name/aliases!
+  upsertPersonOrGroup(
+    tgtWs,
+    { kind: "person", name: "Alice Dup", fact: "Moved bot dup fact.", botId: movedId },
+    { by: "bot", skipSourceCheck: true, botId: movedId, source: { type: "legacy", file: "MEMORY.md", line: 1, botId: movedId }, now: now + 200 },
+  );
+  const merged = mergePeopleOrGroups(tgtWs, { kind: "person", sourceSlug: "alice-dup", targetSlug: "alice", botId: movedId, by: "bot", now: now + 300 });
+  assert.equal(merged.record.name, "Alice Alpha");
+  assert.doesNotMatch(JSON.stringify(merged.record), /Alice Target|AT-Private|target-other/);
+
+  // Targeted forget on movedId's fact MUST NOT disturb target-other's metadata, bots, or facts!
+  forgetPersonFact(tgtWs, { entryId: "ppl_01R2SIBA000000000000000001", by: "owner", now: now + 400 });
+  const afterForgetTarget = readPersonPage(tgtWs, { botId: "target-other", caller: "bot", slug: "alice" });
+  assert.equal(afterForgetTarget.name, "Alice Target");
+  assert.deepEqual(afterForgetTarget.bots, ["target-other"]);
+  assert.equal(afterForgetTarget.facts.length, 1);
+
+  // Targeted erase of movedId's colliding row removes ONLY movedId's row & facts; target-other metadata, facts, and erase hashes survive!
+  erasePersonOrGroup(tgtWs, tgtWs.memory, { kind: "person", slug: "alice", botId: movedId }, { now: now + 500 });
+  const remainingIndex = JSON.parse(readFileSync(join(tgtPeopleDir, "index.json"), "utf8")).filter((r) => r.slug === "alice");
+  assert.equal(remainingIndex.length, 1);
+  assert.equal(remainingIndex[0].name, "Alice Target");
+  assert.deepEqual(remainingIndex[0].bots, ["target-other"]);
+  const remainingRecs = readEntityEntries(tgtWs.dir, "person", "alice");
+  assert.ok(remainingRecs.some((r) => r.id === "ppl_01R2SIBT000000000000000001" && r.text === "Target-other fact on alice."), "sibling fact survived targeted erase");
+  assert.ok(remainingRecs.some((r) => r.id === "ppl_01R2ERASE00000000000000001" && r.textHash === "hmac-preserve-erased-tombstone-sentinel"), "prior erase hash survived targeted erase");
+  assert.ok(remainingRecs.some((r) => r.id === "ppl_01R2SIBA000000000000000002" && r.tombstone?.reason === "erased" && r.textHash), "targeted row's fact erased with hash");
+
+  // Re-add a colliding row for a second bot and verify targeted delete also preserves target-other and erase hashes!
+  const idxForDel = JSON.parse(readFileSync(join(tgtPeopleDir, "index.json"), "utf8"));
+  idxForDel.push({ slug: "alice", name: "Alice Temp", aliases: [], relation: "", lastSeen: now, mentions: [now], mentionCount: 1, bots: [movedId], createdAt: now, updatedAt: now });
+  writeFileSync(join(tgtPeopleDir, "index.json"), JSON.stringify(idxForDel), { mode: 0o600 });
+  deletePersonOrGroup(tgtWs, "person", "alice", { botId: movedId, now: now + 600 });
+  const afterDelIdx = JSON.parse(readFileSync(join(tgtPeopleDir, "index.json"), "utf8")).filter((r) => r.slug === "alice");
+  assert.equal(afterDelIdx.length, 1);
+  assert.equal(afterDelIdx[0].name, "Alice Target");
+  const afterDelRecs = readEntityEntries(tgtWs.dir, "person", "alice");
+  assert.ok(afterDelRecs.some((r) => r.id === "ppl_01R2SIBT000000000000000001" && !r.tombstone), "sibling fact survived targeted delete");
+  assert.ok(afterDelRecs.some((r) => r.textHash === "hmac-preserve-erased-tombstone-sentinel"), "erase hash survived targeted delete");
+});
+
+test("Sentinel R3 #1 & #3: Settings metadata edit preserves export summary isolation, and colliding-slug replacements & child upkeep never touch sibling data", async (t) => {
+  const { readEntityEntries, readPersonPage, upsertPersonOrGroup } = await import("../desktop/people-graph.mjs");
+  const { ws: srcWs } = makeWorkspace(t, "c6-r3-src-");
+  const { ws: tgtWs } = makeWorkspace(t, "c6-r3-tgt-");
+  const now = Date.now();
+
+  const botA = { id: "bot-a", name: "Bot A", role: "Helper", prompt: "Help." };
+  const botB = { id: "bot-b", name: "Bot B", role: "Planner", prompt: "Plan." };
+  srcWs.state.bots.push(botA, botB);
+  srcWs.save();
+
+  // R3 #1 export check: owner summary scoped to A -> B contributes under sharing -> Settings metadata edit resends unchanged summary -> sharing off -> B export MUST NOT include summary!
+  upsertPersonOrGroup(
+    srcWs,
+    { kind: "person", name: "Tessa Export", relation: "friend", summary: "Owner A-only export summary", fact: "Bot A fact.", botId: "bot-a" },
+    { by: "owner", now },
+  );
+  srcWs.setPreferences({ continuityShare: "people" });
+  upsertPersonOrGroup(
+    srcWs,
+    { kind: "person", slug: "tessa-export", fact: "Bot B fact.", botId: "bot-b" },
+    { by: "bot", skipSourceCheck: true, botId: "bot-b", source: { type: "legacy", file: "MEMORY.md", line: 1, botId: "bot-b" }, now: now + 500 },
+  );
+  srcWs.peopleSave({
+    kind: "person",
+    slug: "tessa-export",
+    name: "Tessa Export",
+    aliases: [],
+    relation: "close friend",
+    summary: "Owner A-only export summary",
+    isChild: false,
+  });
+  srcWs.setPreferences({ continuityShare: "off" });
+
+  const expB = exportBotBundle(srcWs, "bot-b");
+  const tessaB = expB.payload.continuity.owner.people.index.find((r) => r.slug === "tessa-export");
+  assert.equal(tessaB.summary, undefined, "Bot B export must not gain A-only summary after Settings metadata edit");
+
+  // R3 #3: colliding imported "alice" rows on tgtWs (`target-other` adult vs `movedId` later reclassified as child).
+  const targetOther = { id: "target-other", name: "Target Other", role: "Helper", prompt: "Help." };
+  tgtWs.state.bots.push(targetOther);
+  tgtWs.save();
+  const tgtPeopleDir = join(tgtWs.dir, "memory", "@owner", "people");
+  mkdirSync(tgtPeopleDir, { recursive: true, mode: 0o700 });
+  writeFileSync(
+    join(tgtPeopleDir, "index.json"),
+    JSON.stringify([
+      {
+        slug: "alice",
+        name: "Alice Target",
+        aliases: ["AT-Adult"],
+        relation: "mentor",
+        summary: "Adult mentor summary",
+        summaryBy: "target-other",
+        summaryBots: ["target-other"],
+        lastSeen: now,
+        mentions: [now],
+        mentionCount: 1,
+        bots: ["target-other"],
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]),
+    { mode: 0o600 },
+  );
+  writeJsonlFile(join(tgtPeopleDir, "alice.jsonl"), [
+    {
+      v: 1,
+      id: "ppl_01R3TARSIB0000000000000001",
+      kind: "person",
+      text: "Shared keyword fact owned by target-other.",
+      confidence: 0.85,
+      sensitivity: "normal",
+      source: { type: "legacy", file: "MEMORY.md", line: 1, botId: "target-other" },
+      by: "bot",
+      bots: ["target-other"],
+      createdAt: now,
+      updatedAt: now,
+      subject: { type: "person", slug: "alice" },
+    },
+  ]);
+
+  // Seed colliding "alice" on srcWs for bot-a and import into tgtWs.
+  const srcPeopleDir = join(srcWs.dir, "memory", "@owner", "people");
+  const srcIdx = JSON.parse(readFileSync(join(srcPeopleDir, "index.json"), "utf8"));
+  srcIdx.push({
+    slug: "alice",
+    name: "Alice Alpha",
+    aliases: ["AA-Child"],
+    relation: "family",
+    summary: "Alpha summary",
+    summaryBy: "bot-a",
+    summaryBots: ["bot-a"],
+    lastSeen: now,
+    mentions: [now],
+    mentionCount: 1,
+    bots: ["bot-a"],
+    createdAt: now,
+    updatedAt: now,
+  });
+  writeFileSync(join(srcPeopleDir, "index.json"), JSON.stringify(srcIdx), { mode: 0o600 });
+  writeJsonlFile(join(srcPeopleDir, "alice.jsonl"), [
+    {
+      v: 1,
+      id: "ppl_01R3ALPSIB0000000000000001",
+      kind: "person",
+      text: "Shared keyword fact owned by alpha.",
+      confidence: 0.85,
+      sensitivity: "normal",
+      source: { type: "legacy", file: "MEMORY.md", line: 1, botId: "bot-a" },
+      by: "bot",
+      bots: ["bot-a"],
+      createdAt: now,
+      updatedAt: now,
+      subject: { type: "person", slug: "alice" },
+    },
+  ]);
+
+  const expA = exportBotBundle(srcWs, "bot-a");
+  const buf = Buffer.from(JSON.stringify(expA.payload), "utf8");
+  const sha = createHash("sha256").update(buf).digest("hex");
+  const peer = { serverId: "src-r3", name: "Source R3", verify: async () => {} };
+  await receiveMigration(tgtWs, peer, "migrate.begin", { transferId: "tr-r3", jobId: "job-r3", manifest: expA.manifest, totalChunks: 1, totalBytes: buf.length });
+  await receiveMigration(tgtWs, peer, "migrate.chunk", { transferId: "tr-r3", index: 0, data: buf.toString("base64"), sha256: sha });
+  const committed = await receiveMigration(tgtWs, peer, "migrate.commit", { transferId: "tr-r3" });
+  const movedId = committed.targetBotId;
+
+  // Ambiguous `bots` array spanning both colliding rows MUST be refused before any write.
+  assert.throws(
+    () => tgtWs.peopleSave({ kind: "person", slug: "alice", bots: ["target-other", movedId], fact: "Nope." }),
+    /Ambiguous bot selector/,
+  );
+
+  // Targeted replacement using `bots: [movedId]` and substring `replaces: "Shared keyword"` MUST replace ONLY movedId's fact!
+  tgtWs.peopleSave({
+    kind: "person",
+    slug: "alice",
+    bots: [movedId],
+    fact: "Updated alpha fact on alice.",
+    replaces: "Shared keyword",
+  });
+  const afterReplace = readEntityEntries(tgtWs.dir, "person", "alice");
+  const targetFactAfterReplace = afterReplace.find((r) => r.id === "ppl_01R3TARSIB0000000000000001");
+  assert.equal(targetFactAfterReplace.supersededBy, undefined, "sibling fact must NOT be superseded by targeted replacement");
+  assert.equal(targetFactAfterReplace.text, "Shared keyword fact owned by target-other.");
+
+  // Hourly child upkeep on movedId's colliding row MUST NOT retire or mutate target-other's adult sibling row!
+  tgtWs.state.chats.push({
+    id: "chat-r3-child",
+    botId: movedId,
+    title: "Child chat",
+    createdBy: "owner",
+    messages: [{ role: "user", text: "Alice Alpha is my daughter.", time: now + 5000 }],
+  });
+  tgtWs.save();
+  const childUpkeep = await tgtWs.upkeep.runPass("people", { force: true, window: "2026-12-10T18:hourly" });
+  assert.equal(childUpkeep.status, "promoted", JSON.stringify(childUpkeep));
+
+  // Verify target-other's sibling metadata and live fact remain completely untouched!
+  const targetPage = readPersonPage(tgtWs, { botId: "target-other", caller: "bot", slug: "alice" });
+  assert.equal(targetPage.found, true);
+  assert.equal(targetPage.name, "Alice Target");
+  assert.equal(targetPage.isChild, false);
+  assert.equal(targetPage.summary, "Adult mentor summary");
+  const targetFactAfterUpkeep = readEntityEntries(tgtWs.dir, "person", "alice").find((r) => r.id === "ppl_01R3TARSIB0000000000000001");
+  assert.equal(targetFactAfterUpkeep.sensitivity, "normal", "sibling fact must remain normal");
+  assert.equal(targetFactAfterUpkeep.supersededBy, undefined, "sibling fact must NOT be retired by child upkeep on sibling row");
+
+  // Verify movedId's row WAS tightened to child!
+  const movedPage = readPersonPage(tgtWs, { botId: movedId, caller: "bot", slug: "alice" });
+  assert.equal(movedPage.found, true);
+  assert.equal(movedPage.isChild, true);
+});
+
+test("Sentinel R4 #2: colliding-slug erase preserves untouched metadata-only siblings, preflights/refuses shared-fact scoped erase, and keeps global erase intact", async (t) => {
+  const {
+    deletePersonOrGroup,
+    erasePersonOrGroup,
+    readEntityEntries,
+  } = await import("../desktop/people-graph.mjs");
+  const { eraseTieredEntry } = await import("../desktop/memory-tier.mjs");
+  const { ws: srcWs } = makeWorkspace(t, "c6-r4-src-");
+  const { ws: tgtWs } = makeWorkspace(t, "c6-r4-tgt-");
+  const now = Date.now();
+
+  const botA = { id: "bot-a", name: "Bot A", role: "Helper", prompt: "Help." };
+  srcWs.state.bots.push(botA);
+  srcWs.save();
+  const targetOther = { id: "target-other", name: "Target Other", role: "Helper", prompt: "Help." };
+  tgtWs.state.bots.push(targetOther);
+  tgtWs.save();
+
+  // Case (a): tgtWs has a METADATA-ONLY `alice` row for `target-other` (0 entries in alice.jsonl).
+  // Migrate `bot-a` with a colliding `alice` row + fact `ppl_01R4META000000000000000001`.
+  const tgtPeopleDir = join(tgtWs.dir, "memory", "@owner", "people");
+  mkdirSync(tgtPeopleDir, { recursive: true, mode: 0o700 });
+  writeFileSync(
+    join(tgtPeopleDir, "index.json"),
+    JSON.stringify([
+      {
+        slug: "alice",
+        name: "Alice Meta Only",
+        aliases: ["AMO"],
+        relation: "mentor",
+        summary: "Target metadata-only sibling summary",
+        summaryBy: "target-other",
+        summaryBots: ["target-other"],
+        lastSeen: now,
+        mentions: [now],
+        mentionCount: 1,
+        bots: ["target-other"],
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]),
+    { mode: 0o600 },
+  );
+
+  const srcPeopleDir = join(srcWs.dir, "memory", "@owner", "people");
+  mkdirSync(srcPeopleDir, { recursive: true, mode: 0o700 });
+  writeFileSync(
+    join(srcPeopleDir, "index.json"),
+    JSON.stringify([
+      {
+        slug: "alice",
+        name: "Alice Migrated",
+        aliases: ["AMig"],
+        relation: "coworker",
+        summary: "Migrated summary",
+        summaryBy: "bot-a",
+        summaryBots: ["bot-a"],
+        lastSeen: now,
+        mentions: [now],
+        mentionCount: 1,
+        bots: ["bot-a"],
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]),
+    { mode: 0o600 },
+  );
+  writeJsonlFile(join(srcPeopleDir, "alice.jsonl"), [
+    {
+      v: 1,
+      id: "ppl_01R4META000000000000000001",
+      kind: "person",
+      text: "Migrated alpha fact on alice.",
+      confidence: 0.9,
+      sensitivity: "normal",
+      source: { type: "legacy", file: "MEMORY.md", line: 1, botId: "bot-a" },
+      by: "bot",
+      bots: ["bot-a"],
+      createdAt: now,
+      updatedAt: now,
+      subject: { type: "person", slug: "alice" },
+    },
+  ]);
+
+  const expMeta = exportBotBundle(srcWs, "bot-a");
+  const bufMeta = Buffer.from(JSON.stringify(expMeta.payload), "utf8");
+  const shaMeta = createHash("sha256").update(bufMeta).digest("hex");
+  const peer = { serverId: "src-r4", name: "Source R4", verify: async () => {} };
+  await receiveMigration(tgtWs, peer, "migrate.begin", { transferId: "tr-r4a", jobId: "job-r4a", manifest: expMeta.manifest, totalChunks: 1, totalBytes: bufMeta.length });
+  await receiveMigration(tgtWs, peer, "migrate.chunk", { transferId: "tr-r4a", index: 0, data: bufMeta.toString("base64"), sha256: shaMeta });
+  const committedA = await receiveMigration(tgtWs, peer, "migrate.commit", { transferId: "tr-r4a" });
+  const movedIdA = committedA.targetBotId;
+
+  // Erasing `ppl_01R4META000000000000000001` via `eraseTieredEntry` drops ONLY `movedIdA`'s row;
+  // untouched metadata-only sibling `Alice Meta Only` MUST survive intact!
+  eraseTieredEntry(tgtWs, tgtWs.memory, { id: "ppl_01R4META000000000000000001" }, { now: now + 500 });
+  const idxAfterMetaErase = JSON.parse(readFileSync(join(tgtPeopleDir, "index.json"), "utf8")).filter((r) => r.slug === "alice");
+  assert.equal(idxAfterMetaErase.length, 1, "untouched metadata-only sibling must survive erase of colliding row");
+  assert.equal(idxAfterMetaErase[0].name, "Alice Meta Only");
+  assert.equal(idxAfterMetaErase[0].summary, "Target metadata-only sibling summary");
+  assert.deepEqual(idxAfterMetaErase[0].bots, ["target-other"]);
+
+  // Case (b): Migration produces TWO distinct per-bot `bob` metadata rows referring to ONE shared fact ID
+  // (`ppl_01R4SHRD000000000000000001` owned by both `target-other` and `movedIdB`) plus a bot-b-only fact.
+  const botB = { id: "bot-b", name: "Bot B", role: "Planner", prompt: "Plan." };
+  srcWs.state.bots.push(botB);
+  srcWs.save();
+
+  const tgtIdxB = JSON.parse(readFileSync(join(tgtPeopleDir, "index.json"), "utf8"));
+  tgtIdxB.push({
+    slug: "bob",
+    name: "Bob Target",
+    aliases: ["BT"],
+    relation: "friend",
+    summary: "Target Bob summary",
+    summaryBy: "target-other",
+    summaryBots: ["target-other"],
+    lastSeen: now,
+    mentions: [now],
+    mentionCount: 1,
+    bots: ["target-other"],
+    createdAt: now,
+    updatedAt: now,
+  });
+  writeFileSync(join(tgtPeopleDir, "index.json"), JSON.stringify(tgtIdxB), { mode: 0o600 });
+  writeJsonlFile(join(tgtPeopleDir, "bob.jsonl"), [
+    {
+      v: 1,
+      id: "ppl_01R4SHRD000000000000000001",
+      kind: "person",
+      text: "Shared migrated fact on bob.",
+      confidence: 0.9,
+      sensitivity: "normal",
+      source: { type: "legacy", file: "MEMORY.md", line: 1, botId: "target-other" },
+      by: "bot",
+      bots: ["target-other"],
+      createdAt: now,
+      updatedAt: now,
+      subject: { type: "person", slug: "bob" },
+    },
+  ]);
+
+  const srcIdxB = JSON.parse(readFileSync(join(srcPeopleDir, "index.json"), "utf8"));
+  srcIdxB.push({
+    slug: "bob",
+    name: "Bob Migrated",
+    aliases: ["BM"],
+    relation: "colleague",
+    summary: "Migrated Bob summary",
+    summaryBy: "bot-b",
+    summaryBots: ["bot-b"],
+    lastSeen: now,
+    mentions: [now],
+    mentionCount: 1,
+    bots: ["bot-b"],
+    createdAt: now,
+    updatedAt: now,
+  });
+  writeFileSync(join(srcPeopleDir, "index.json"), JSON.stringify(srcIdxB), { mode: 0o600 });
+  writeJsonlFile(join(srcPeopleDir, "bob.jsonl"), [
+    {
+      v: 1,
+      id: "ppl_01R4SHRD000000000000000001",
+      kind: "person",
+      text: "Shared migrated fact on bob.",
+      confidence: 0.9,
+      sensitivity: "normal",
+      source: { type: "legacy", file: "MEMORY.md", line: 1, botId: "bot-b" },
+      by: "bot",
+      bots: ["bot-b"],
+      createdAt: now,
+      updatedAt: now,
+      subject: { type: "person", slug: "bob" },
+    },
+    {
+      v: 1,
+      id: "ppl_01R4ONLY000000000000000001",
+      kind: "person",
+      text: "Bot-b-only fact on bob.",
+      confidence: 0.9,
+      sensitivity: "normal",
+      source: { type: "legacy", file: "MEMORY.md", line: 2, botId: "bot-b" },
+      by: "bot",
+      bots: ["bot-b"],
+      createdAt: now + 100,
+      updatedAt: now + 100,
+      subject: { type: "person", slug: "bob" },
+    },
+  ]);
+
+  const expBob = exportBotBundle(srcWs, "bot-b");
+  const bufBob = Buffer.from(JSON.stringify(expBob.payload), "utf8");
+  const shaBob = createHash("sha256").update(bufBob).digest("hex");
+  await receiveMigration(tgtWs, peer, "migrate.begin", { transferId: "tr-r4b", jobId: "job-r4b", manifest: expBob.manifest, totalChunks: 1, totalBytes: bufBob.length });
+  await receiveMigration(tgtWs, peer, "migrate.chunk", { transferId: "tr-r4b", index: 0, data: bufBob.toString("base64"), sha256: shaBob });
+  const committedB = await receiveMigration(tgtWs, peer, "migrate.commit", { transferId: "tr-r4b" });
+  const movedIdB = committedB.targetBotId;
+
+  // Confirm migration created two colliding `bob` metadata rows and one shared fact ID owned by both bots.
+  const beforeIdxRaw = readFileSync(join(tgtPeopleDir, "index.json"), "utf8");
+  const beforeBobRaw = readFileSync(join(tgtPeopleDir, "bob.jsonl"), "utf8");
+  assert.equal(JSON.parse(beforeIdxRaw).filter((r) => r.slug === "bob").length, 2);
+  const sharedBefore = readEntityEntries(tgtWs.dir, "person", "bob").find((r) => r.id === "ppl_01R4SHRD000000000000000001");
+  assert.deepEqual(sharedBefore.bots.slice().sort(), ["target-other", movedIdB].sort());
+
+  // Scoped single-bot erase MUST preflight and refuse BEFORE ANY WRITES (zero partial changes)!
+  assert.throws(
+    () => erasePersonOrGroup(tgtWs, tgtWs.memory, { kind: "person", slug: "bob", botId: movedIdB }, { now: now + 1000 }),
+    /Cannot isolate single-bot erase/,
+  );
+  assert.equal(readFileSync(join(tgtPeopleDir, "index.json"), "utf8"), beforeIdxRaw, "refused scoped erase must leave index.json untouched");
+  assert.equal(readFileSync(join(tgtPeopleDir, "bob.jsonl"), "utf8"), beforeBobRaw, "refused scoped erase must leave bob.jsonl untouched");
+
+  // Scoped soft delete detaches ONLY movedIdB from the shared fact while keeping target-other's row & fact live!
+  deletePersonOrGroup(tgtWs, "person", "bob", { botId: movedIdB, now: now + 1100 });
+  const idxAfterDel = JSON.parse(readFileSync(join(tgtPeopleDir, "index.json"), "utf8")).filter((r) => r.slug === "bob");
+  assert.equal(idxAfterDel.length, 1);
+  assert.equal(idxAfterDel[0].name, "Bob Target");
+  const bobAfterDel = readEntityEntries(tgtWs.dir, "person", "bob");
+  const sharedAfterDel = bobAfterDel.find((r) => r.id === "ppl_01R4SHRD000000000000000001");
+  assert.equal(sharedAfterDel.tombstone, undefined, "shared fact must remain live for sibling row after scoped delete");
+  assert.deepEqual(sharedAfterDel.bots, ["target-other"]);
+
+  // Sentinel R5 #1: with exactly one `bob` row left (target-other's), a stale scoped retry for movedIdB
+  // must refuse before any write and never fall back to the remaining row or the shared slug file.
+  const staleIdxRaw = readFileSync(join(tgtPeopleDir, "index.json"), "utf8");
+  const staleBobRaw = readFileSync(join(tgtPeopleDir, "bob.jsonl"), "utf8");
+  assert.throws(() => deletePersonOrGroup(tgtWs, "person", "bob", { botId: movedIdB, now: now + 1150 }), /not found for bot/);
+  assert.throws(
+    () => erasePersonOrGroup(tgtWs, tgtWs.memory, { kind: "person", slug: "bob", botId: movedIdB }, { now: now + 1160 }),
+    /not found for bot/,
+  );
+  assert.equal(readFileSync(join(tgtPeopleDir, "index.json"), "utf8"), staleIdxRaw, "stale scoped retry must leave index.json byte-for-byte unchanged");
+  assert.equal(readFileSync(join(tgtPeopleDir, "bob.jsonl"), "utf8"), staleBobRaw, "stale scoped retry must leave bob.jsonl byte-for-byte unchanged");
+
+  // Restore colliding state and verify explicitly global erase succeeds cleanly across both rows!
+  writeFileSync(join(tgtPeopleDir, "index.json"), beforeIdxRaw, { mode: 0o600 });
+  writeFileSync(join(tgtPeopleDir, "bob.jsonl"), beforeBobRaw, { mode: 0o600 });
+  const globalRes = erasePersonOrGroup(tgtWs, tgtWs.memory, { kind: "person", slug: "bob", global: true }, { now: now + 1200 });
+  assert.equal(globalRes.ok, true);
+  assert.equal(JSON.parse(readFileSync(join(tgtPeopleDir, "index.json"), "utf8")).filter((r) => r.slug === "bob").length, 0);
+  const bobAfterGlobal = readEntityEntries(tgtWs.dir, "person", "bob");
+  assert.ok(bobAfterGlobal.every((r) => r.tombstone?.reason === "erased" && r.text === "" && r.textHash));
+});
+

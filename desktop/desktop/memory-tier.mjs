@@ -18,6 +18,7 @@ import {
   continuityGuard,
   continuityTextHash,
   detectSensitiveKind,
+  isChildRelation,
   isOwnerOnlyChat,
   normalizeContinuityText,
   resolveChatSource,
@@ -330,16 +331,20 @@ export function listMemoryBotIds(dir) {
   }
 }
 
-/** Collect all erased `textHash` values across S3 bank and S4 people files (and any erased text). */
+/** Collect all erased `textHash` values across S3 bank, S4 people, and S5 groups files. */
 export function collectErasedHashes(dir, hostKey = "", fallbackKey = "") {
   const set = new Set();
-  for (const entry of [...readAllBankEntries(dir), ...readAllPeopleEntries(dir)]) {
-    if (entry.tombstone?.reason !== "erased") continue;
+  const addEntry = (entry) => {
+    if (entry?.tombstone?.reason !== "erased") return;
     if (typeof entry.textHash === "string" && entry.textHash) set.add(entry.textHash);
     if (typeof entry.text === "string" && entry.text) {
       set.add(continuityTextHash(entry.text, hostKey));
       if (fallbackKey !== hostKey) set.add(continuityTextHash(entry.text, fallbackKey));
     }
+  };
+  for (const entry of readAllBankEntries(dir)) addEntry(entry);
+  for (const storeName of ["people", "groups"]) {
+    for (const { entry } of readAllNamedEntries(dir, storeName)) addEntry(entry);
   }
   return set;
 }
@@ -755,7 +760,7 @@ function isLiveEntry(entry) {
   return !!entry && !entry.tombstone && !entry.supersededBy && typeof entry.text === "string" && entry.text.trim().length > 0;
 }
 
-/** Rebuild `memory_fts` from all live bank, people, and non-suppressed daily-log entries on disk. */
+/** Rebuild `memory_fts` from all live bank, non-suppressed daily-log, and S4/S5 people/groups entries on disk. */
 export function rebuildMemoryFtsIndex(ws) {
   if (!ws?.sqlite?.hasMemoryFts?.()) return false;
   const allBank = readAllBankEntries(ws.dir);
@@ -763,15 +768,25 @@ export function rebuildMemoryFtsIndex(ws) {
   for (const entry of allBank) {
     if (isLiveEntry(entry)) docs.push(toFtsDoc(entry, { store: "bank" }));
   }
-  for (const entry of readAllPeopleEntries(ws.dir)) {
-    if (isLiveEntry(entry)) docs.push(toFtsDoc(entry, { store: "people" }));
-  }
   for (const botId of listMemoryBotIds(ws.dir)) {
     const suppression = buildForgottenSuppressionIndex(allBank, botId, ws);
     for (const entry of readBotDailyEntries(ws.dir, botId)) {
       if (isLiveEntry(entry) && !isDailyEntrySuppressed(entry, suppression)) {
         docs.push(toFtsDoc(entry, { store: "daily", botId, day: entry.day }));
       }
+    }
+  }
+  for (const storeName of ["people", "groups"]) {
+    const metaLists = readNamedIndexMetaLists(ws.dir, storeName);
+    for (const { entry, slug } of readAllNamedEntries(ws.dir, storeName)) {
+      if (!isLiveEntry(entry)) continue;
+      const meta = resolveNamedMetaForEntry(metaLists, slug, entry);
+      const prefix = meta
+        ? [meta.name ?? meta.label, ...(Array.isArray(meta.aliases) ? meta.aliases : []), meta.relation].filter(Boolean).join(" · ")
+        : "";
+      const doc = toFtsDoc(entry, { store: storeName });
+      if (prefix) doc.body = `${prefix}: ${doc.body}`;
+      docs.push(doc);
     }
   }
   return ws.sqlite.rebuildMemoryFts(docs);
@@ -2106,7 +2121,24 @@ export function eraseTieredEntry(ws, memory, target, { now = Date.now() } = {}) 
     }
   }
 
-  // 2. If not found in S3 bank, check bots' S2 daily logs by id.
+  // 1b. If not found in S3 bank, check S4 people and S5 groups JSONL files by id.
+  let matchedNamedStore = null;
+  if (!primaryEntry && entryId) {
+    for (const storeName of ["people", "groups"]) {
+      for (const { entry } of readAllNamedEntries(ws.dir, storeName)) {
+        if (entry.id === entryId) {
+          primaryEntry = entry;
+          matchedNamedStore = storeName;
+          if (entry.text) origText = entry.text;
+          for (const b of botsAbleToSeeEntry(ws, entry)) affectedBots.add(b);
+          break;
+        }
+      }
+      if (primaryEntry) break;
+    }
+  }
+
+  // 2. If not found in S3 bank or S4/S5, check bots' S2 daily logs by id.
   let matchedDailyBot = null;
   let matchedDailyEntry = null;
   if (!primaryEntry && entryId) {
@@ -2160,9 +2192,127 @@ export function eraseTieredEntry(ws, memory, target, { now = Date.now() } = {}) 
   }
   if (entryId && ws?.sqlite?.hasMemoryFts?.()) ws.sqlite.deleteMemoryFtsDoc(entryId);
 
-  // If the erased item existed only in daily logs or MEMORY.md (no bank record yet), append a guard-valid
+  // 3b. Erase matching S4 people / S5 groups JSONL entries and sync their index.json cleanly.
+  // Matches the entry id, a source.from reference to it, or punctuation-equivalent text; erased
+  // records stay as tombstones (empty text + textHash) so re-learning stays blocked (spec 4.5).
+  let erasedNamedCount = 0;
+  const erasedPeopleIds = new Set();
+  const namedEraseTargets = targetNorm ? buildEraseTargets(targetNorm) : [];
+  const namedTextMatches = (text) => {
+    if (typeof text !== "string" || !text || namedEraseTargets.length === 0) return false;
+    const norm = normalizeForEraseCompare(text);
+    const core = norm ? stripTrailingPunct(norm) : "";
+    return namedEraseTargets.some((t) => norm === t.norm || (core && core === t.core));
+  };
+  const oDir = ownerScopeDir(ws.dir);
+  for (const storeName of ["people", "groups"]) {
+    const storeDir = join(oDir, storeName);
+    if (!existsSync(storeDir) || !isSafeNonSymlinkPath(ws.dir, storeDir)) continue;
+    let dirents = [];
+    try {
+      dirents = readdirSync(storeDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    const touchedSlugs = new Map();
+    for (const d of dirents) {
+      if (d.isSymbolicLink() || !d.isFile() || !d.name.endsWith(".jsonl") || d.name === "index.jsonl") continue;
+      const full = join(storeDir, d.name);
+      if (!isSafeNonSymlinkPath(ws.dir, full)) continue;
+      const slug = d.name.slice(0, -".jsonl".length);
+      const recs = readJsonlFile(full);
+      let dirty = false;
+      const erasedRecs = [];
+      for (const rec of recs) {
+        if (rec.tombstone?.reason === "erased") continue;
+        const isTarget = Boolean(entryId) && (rec.id === entryId || (Array.isArray(rec.source?.from) && rec.source.from.includes(entryId)));
+        const isSameText =
+          Boolean(targetNorm) &&
+          typeof rec.text === "string" &&
+          rec.text &&
+          (normalizeContinuityText(rec.text) === targetNorm || namedTextMatches(rec.text));
+        if (!isTarget && !isSameText) continue;
+        for (const b of botsAbleToSeeEntry(ws, rec)) affectedBots.add(b);
+        rec.text = "";
+        rec.tombstone = { at: now, by: "owner", reason: "erased" };
+        rec.textHash = textHash;
+        rec.updatedAt = now;
+        dirty = true;
+        erasedRecs.push(rec);
+        erasedNamedCount += 1;
+        if (storeName === "people" && typeof rec.id === "string") erasedPeopleIds.add(rec.id);
+        if (ws?.sqlite?.hasMemoryFts?.()) ws.sqlite.deleteMemoryFtsDoc(rec.id);
+      }
+      if (dirty) {
+        writeJsonlFile(full, recs);
+        touchedSlugs.set(slug, { recs, erasedRecs });
+      }
+    }
+    const indexPath = join(storeDir, "index.json");
+    if (existsSync(indexPath) && isSafeNonSymlinkPath(ws.dir, indexPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(indexPath, "utf8"));
+        if (Array.isArray(parsed)) {
+          let indexChanged = false;
+          const slugCounts = new Map();
+          for (const item of parsed) {
+            const s = String(item?.slug ?? "").trim().toLowerCase();
+            if (s) slugCounts.set(s, (slugCounts.get(s) ?? 0) + 1);
+          }
+          const nextIndex = [];
+          for (const item of parsed) {
+            if (!item || typeof item !== "object") continue;
+            const slug = String(item.slug ?? "").trim().toLowerCase();
+            if (targetNorm && typeof item.summary === "string" && normalizeContinuityText(item.summary) === targetNorm) {
+              delete item.summary;
+              delete item.summaryBy;
+              delete item.summaryBots;
+              indexChanged = true;
+            }
+            if (touchedSlugs.has(slug)) {
+              const { recs, erasedRecs } = touchedSlugs.get(slug);
+              const colliding = (slugCounts.get(slug) ?? 0) > 1;
+              const itemBots = new Set(Array.isArray(item.bots) ? item.bots : []);
+              // Only re-evaluate or prune a colliding row when THAT row actually lost an entry,
+              // so untouched metadata-only sibling rows sharing the slug are preserved intact.
+              const rowLostEntry = colliding
+                ? erasedRecs.some((r) => Array.isArray(r.bots) && r.bots.some((b) => itemBots.has(b)))
+                : erasedRecs.length > 0;
+              if (rowLostEntry) {
+                const live = colliding
+                  ? recs.filter((r) => isLiveEntry(r) && Array.isArray(r.bots) && r.bots.some((b) => itemBots.has(b)))
+                  : recs.filter((r) => isLiveEntry(r));
+                if (live.length === 0) {
+                  for (const b of Array.isArray(item.bots) ? item.bots : []) {
+                    if (BOT_ID_RE.test(b)) affectedBots.add(b);
+                  }
+                  indexChanged = true;
+                  continue;
+                }
+                const liveBots = colliding
+                  ? [...new Set(live.flatMap((r) => (Array.isArray(r.bots) ? r.bots.filter((b) => itemBots.has(b)) : [])))]
+                  : [...new Set(live.flatMap((r) => (Array.isArray(r.bots) ? r.bots : [])))];
+                if (JSON.stringify(item.bots) !== JSON.stringify(liveBots)) {
+                  item.bots = liveBots;
+                  item.updatedAt = now;
+                  indexChanged = true;
+                }
+              }
+            }
+            nextIndex.push(item);
+          }
+          if (indexChanged) {
+            writeFileSync(indexPath + ".tmp", JSON.stringify(nextIndex, null, 2) + "\n", "utf8");
+            renameSync(indexPath + ".tmp", indexPath);
+          }
+        }
+      } catch {}
+    }
+  }
+
+  // If the erased item existed only in daily logs or MEMORY.md (no bank or S4/S5 record yet), append a guard-valid
   // tombstone marker in the bank with `textHash` so upkeep rejects future re-learning of that fact (§4.5).
-  if (erasedBankCount === 0 && origText) {
+  if (erasedBankCount === 0 && erasedNamedCount === 0 && origText) {
     const markerBot =
       [matchedDailyBot, explicitBotId, ws?.state?.bots?.[0]?.id, "pip"].find(
         (b) => typeof b === "string" && BOT_ID_RE.test(b),
@@ -2237,7 +2387,6 @@ export function eraseTieredEntry(ws, memory, target, { now = Date.now() } = {}) 
     pruneEmptySections: true,
     unlinkIfEmpty: true,
   };
-  const oDir = ownerScopeDir(ws.dir);
   const ownerExtraNorms =
     targetNorm || entryId
       ? [
@@ -2340,7 +2489,6 @@ export function eraseTieredEntry(ws, memory, target, { now = Date.now() } = {}) 
 
   // Owner-scope staging, derived, undo, people, groups, domains
   if (targetNorm || entryId) {
-    const erasedPeopleIds = new Set();
     const ownerOpts = { ...derivedScrubOpts, extraNorms: ownerExtraNorms };
     scrubbedStaging += scrubTreeForText(join(oDir, ".staging"), targetNorm, entryId, {
       matchContained: true,
@@ -2348,8 +2496,8 @@ export function eraseTieredEntry(ws, memory, target, { now = Date.now() } = {}) 
     });
     const ownerDerivedScrubbed =
       scrubTreeForText(join(oDir, "derived"), targetNorm, entryId, ownerOpts) +
-      scrubTreeForText(join(oDir, "people"), targetNorm, entryId, { ...ownerOpts, removedIds: erasedPeopleIds }) +
-      scrubTreeForText(join(oDir, "groups"), targetNorm, entryId, ownerOpts) +
+      scrubLegacyMarkdownOnly(join(oDir, "people"), targetNorm, entryId, ownerOpts) +
+      scrubLegacyMarkdownOnly(join(oDir, "groups"), targetNorm, entryId, ownerOpts) +
       scrubTreeForText(join(oDir, "domains"), targetNorm, entryId, ownerOpts);
 
     // Delete EVERY actually-scrubbed S4 person ID (including punctuation-equivalent, source.from, and
@@ -2370,11 +2518,15 @@ export function eraseTieredEntry(ws, memory, target, { now = Date.now() } = {}) 
         if (!PERSON_SLUG_RE.test(slug)) continue;
         const full = join(pDir, dirent.name);
         if (!isSafeNonSymlinkPath(ws.dir, full)) continue;
-        const live = readJsonlFile(full).filter((r) => isLiveEntry(r));
+        const recsOnPage = readJsonlFile(full);
+        const live = recsOnPage.filter((r) => isLiveEntry(r));
         if (live.length === 0) {
-          try {
-            rmSync(full, { force: true });
-          } catch {}
+          // Keep a page that still carries erase tombstones: their textHash blocks re-learning (spec 4.5).
+          if (!recsOnPage.some((r) => r?.tombstone?.reason === "erased")) {
+            try {
+              rmSync(full, { force: true });
+            } catch {}
+          }
         } else {
           const bSet = new Set();
           const byBotMap = new Map();
@@ -2398,12 +2550,18 @@ export function eraseTieredEntry(ws, memory, target, { now = Date.now() } = {}) 
       const idxPath = ownerPeopleIndexPath(ws.dir);
       if (existsSync(idxPath) && isSafeNonSymlinkPath(ws.dir, idxPath)) {
         const curIndex = readPeopleIndex(ws.dir);
-        const eraseTargets = buildEraseTargets(targetNorm, ownerExtraNorms);
         const rebuilt = [];
         let indexChanged = false;
         for (const item of curIndex) {
           if (!item || typeof item !== "object" || typeof item.slug !== "string") {
             indexChanged = true;
+            continue;
+          }
+          // Only import-written rows carry per-entry metadata (`byEntry`). Relationship-graph rows
+          // (people-graph.mjs) hold owner-entered metadata that may have no facts at all, and the
+          // named-store pass above already synced them, so leave them as they are.
+          if (!item.byEntry || typeof item.byEntry !== "object" || Array.isArray(item.byEntry)) {
+            rebuilt.push(item);
             continue;
           }
           const survivingBots = survivingBotsBySlug.get(item.slug);
@@ -2464,22 +2622,6 @@ export function eraseTieredEntry(ws, memory, target, { now = Date.now() } = {}) 
               if (derivedAliases.length) nextItem.aliases = derivedAliases.slice(0, 8);
               else delete nextItem.aliases;
             }
-          } else if (eraseTargets.length > 0) {
-            // Legacy row without byEntry: drop relation or aliases directly matching erased text.
-            if (typeof nextItem.relation === "string" && markdownLineMatchesErase(nextItem.relation, eraseTargets, { targetId: entryId, matchContained: true })) {
-              delete nextItem.relation;
-              indexChanged = true;
-            }
-            if (Array.isArray(nextItem.aliases)) {
-              const filtered = nextItem.aliases.filter(
-                (a) => typeof a === "string" && !markdownLineMatchesErase(a, eraseTargets, { targetId: entryId, matchContained: true }),
-              );
-              if (filtered.length !== nextItem.aliases.length) {
-                if (filtered.length) nextItem.aliases = filtered;
-                else delete nextItem.aliases;
-                indexChanged = true;
-              }
-            }
           }
           rebuilt.push(nextItem);
         }
@@ -2517,6 +2659,12 @@ export function eraseTieredEntry(ws, memory, target, { now = Date.now() } = {}) 
     }
     try {
       ws?.voiceContext?.schedule?.(botId);
+    } catch {}
+  }
+
+  if (erasedNamedCount > 0) {
+    try {
+      ws?.rebuildPeopleDerived?.([...affectedBots]);
     } catch {}
   }
 
@@ -2596,15 +2744,24 @@ export function searchTieredMemory(ws, botId, { query = "", kind, since, until, 
     if (!canBotSeeEntry(ws, id, entry)) continue;
     entryMap.set(entry.id, { entry, store: "bank" });
   }
-  for (const entry of readAllPeopleEntries(ws.dir)) {
-    if (!isLiveEntry(entry)) continue;
-    if (!canBotSeeEntry(ws, id, entry)) continue;
-    entryMap.set(entry.id, { entry, store: "people" });
-  }
   for (const entry of readBotDailyEntries(ws.dir, id)) {
     if (!isLiveEntry(entry)) continue;
     if (isDailyEntrySuppressed(entry, suppression)) continue;
     entryMap.set(entry.id, { entry, store: "daily", day: entry.day });
+  }
+  for (const storeName of ["people", "groups"]) {
+    const metaLists = readNamedIndexMetaLists(ws.dir, storeName);
+    for (const { entry, slug } of readAllNamedEntries(ws.dir, storeName)) {
+      if (!isLiveEntry(entry)) continue;
+      const meta = resolveNamedMetaForEntry(metaLists, slug, entry);
+      const isChild = storeName === "people" && isChildPersonMeta(meta);
+      if (isChild) {
+        if (!Array.isArray(entry.bots) || !entry.bots.includes(id)) continue;
+      } else if (!canBotSeeEntry(ws, id, entry)) {
+        continue;
+      }
+      entryMap.set(entry.id, { entry, store: storeName, slug });
+    }
   }
 
   let usedFts = false;
@@ -2647,7 +2804,7 @@ export function searchTieredMemory(ws, botId, { query = "", kind, since, until, 
     return (b.entry.updatedAt ?? b.entry.createdAt ?? 0) - (a.entry.updatedAt ?? a.entry.createdAt ?? 0);
   });
 
-  const results = filtered.slice(0, cap).map(({ entry, store, day }) => ({
+  const results = filtered.slice(0, cap).map(({ entry, store, day, slug }) => ({
     id: entry.id,
     store,
     kind: entry.kind,
@@ -2659,6 +2816,7 @@ export function searchTieredMemory(ws, botId, { query = "", kind, since, until, 
     createdAt: entry.createdAt,
     updatedAt: entry.updatedAt,
     ...(day && { day }),
+    ...(slug && { slug }),
     ...(entry.supersedes?.length && { supersedes: entry.supersedes }),
   }));
 
@@ -2754,7 +2912,7 @@ export function describeSource(ws, source, { viewerBotId = null, caller = "bot" 
       importId: source.importId,
       ...(source.file && { file: source.file }),
       ...(source.line && { line: source.line }),
-      note: `Imported from ${source.provider}.`,
+      note: source.importId === "owner-edit" ? "Edited by you." : `Imported from ${source.provider}.`,
     };
   }
   if (source.type === "derived") {
@@ -2774,6 +2932,66 @@ export function describeSource(ws, source, { viewerBotId = null, caller = "bot" 
     };
   }
   return { ...source, status: "found" };
+}
+
+function isChildPersonMeta(meta) {
+  return Boolean(meta && isChildRelation(meta.relation, meta.isChild === true));
+}
+
+function readNamedIndexMetaLists(wsDir, storeName) {
+  const map = new Map();
+  const indexPath = join(wsDir, "memory", OWNER_SCOPE, storeName, "index.json");
+  if (!existsSync(indexPath) || !isSafeNonSymlinkPath(wsDir, indexPath)) return map;
+  try {
+    const parsed = JSON.parse(readFileSync(indexPath, "utf8"));
+    const list = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.items)
+        ? parsed.items
+        : Array.isArray(parsed?.[storeName])
+          ? parsed[storeName]
+          : [];
+    for (const item of list) {
+      const slug = typeof item?.slug === "string" ? item.slug.trim().toLowerCase() : "";
+      if (!slug) continue;
+      let arr = map.get(slug);
+      if (!arr) {
+        arr = [];
+        map.set(slug, arr);
+      }
+      arr.push(item);
+    }
+  } catch {}
+  return map;
+}
+
+function resolveNamedMetaForEntry(metaLists, slug, entry) {
+  const list = metaLists.get(slug);
+  if (!list || list.length === 0) return null;
+  if (list.length === 1) return list[0];
+  const entryBots = Array.isArray(entry?.bots) ? entry.bots : [];
+  if (entryBots.length > 0) {
+    const matched = list.find((m) => Array.isArray(m.bots) && entryBots.some((b) => m.bots.includes(b)));
+    if (matched) return matched;
+  }
+  return list[0];
+}
+
+function scrubLegacyMarkdownOnly(rootDir, targetNorm, targetId, opts) {
+  if (!existsSync(rootDir)) return 0;
+  let count = 0;
+  let entries = [];
+  try {
+    entries = readdirSync(rootDir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  for (const ent of entries) {
+    if (ent.isSymbolicLink() || !ent.isFile()) continue;
+    if (!ent.name.endsWith(".md") && !ent.name.endsWith(".txt")) continue;
+    count += scrubMarkdownFile(join(rootDir, ent.name), targetNorm, { targetId, ...opts });
+  }
+  return count;
 }
 
 function readAllNamedEntries(wsDir, storeName) {
@@ -2815,21 +3033,25 @@ function readAllNamedEntries(wsDir, storeName) {
  * or forgotten bank/named payloads.
  */
 export function explainTieredMemory(ws, botId, { id: targetId, query = "", limit = 10, caller = "bot" } = {}) {
-  const id = safeBotId(botId);
+  const isOwnerGlobal = caller === "owner" && (!botId || botId === OWNER_SCOPE);
+  const id = isOwnerGlobal ? OWNER_SCOPE : safeBotId(botId);
   const cap = Math.max(1, Math.min(25, Math.floor(Number(limit) || 10)));
   const cleanId = typeof targetId === "string" ? targetId.trim() : "";
   const cleanQuery = String(query ?? "").trim();
-  const sourceOpts = { viewerBotId: id, caller };
+  const sourceOpts = { viewerBotId: isOwnerGlobal ? null : id, caller };
 
   const allBank = readAllBankEntries(ws.dir);
-  const suppression = buildForgottenSuppressionIndex(allBank, id, ws);
+  const suppression = isOwnerGlobal ? null : buildForgottenSuppressionIndex(allBank, id, ws);
   const allById = new Map();
   for (const entry of allBank) {
     allById.set(entry.id, { entry, store: "bank" });
   }
-  for (const entry of readBotDailyEntries(ws.dir, id)) {
-    allById.set(entry.id, { entry, store: "daily", day: entry.day });
+  if (!isOwnerGlobal) {
+    for (const entry of readBotDailyEntries(ws.dir, id)) {
+      allById.set(entry.id, { entry, store: "daily", day: entry.day });
+    }
   }
+  const peopleMetaLists = readNamedIndexMetaLists(ws.dir, "people");
   for (const storeName of ["people", "groups"]) {
     for (const { entry, slug } of readAllNamedEntries(ws.dir, storeName)) {
       if (!allById.has(entry.id)) {
@@ -2840,10 +3062,14 @@ export function explainTieredMemory(ws, botId, { id: targetId, query = "", limit
 
   const visibleForExplain = (item) => {
     if (!item) return false;
-    const { entry, store } = item;
+    const { entry, store, slug } = item;
     if (entry.tombstone?.reason === "erased") return false;
+    if (isOwnerGlobal) return true;
     if (caller !== "owner" && entry.tombstone) return false;
     if (store === "daily") return !isDailyEntrySuppressed(entry, suppression);
+    if (store === "people" && isChildPersonMeta(resolveNamedMetaForEntry(peopleMetaLists, slug, entry))) {
+      return Array.isArray(entry.bots) && entry.bots.includes(id);
+    }
     return canBotSeeEntry(ws, id, entry);
   };
 
@@ -2996,8 +3222,11 @@ export function listMemoryHistory(
     });
   }
 
+  const historyPeopleMeta = readNamedIndexMetaLists(ws.dir, "people");
   for (const entry of readAllPeopleEntries(ws.dir)) {
-    if (!canBotSeeEntry(ws, id, entry)) continue;
+    if (isChildPersonMeta(resolveNamedMetaForEntry(historyPeopleMeta, entry.slug, entry))) {
+      if (!Array.isArray(entry.bots) || !entry.bots.includes(id)) continue;
+    } else if (!canBotSeeEntry(ws, id, entry)) continue;
     if (entry.tombstone?.reason === "erased") continue;
     if (entry.tombstone) continue;
     if (entry.supersededBy && !includeSuperseded) continue;
