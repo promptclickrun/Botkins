@@ -1554,6 +1554,28 @@ export type SpaceContent = {
 };
 export type PanelStart = "checklist" | "tracker" | "chart" | "table" | "notes" | "app";
 export type SpaceShareInput = { access: SpaceAccess; grants?: { id: string; can: "view" | "edit" }[]; teamCan?: "view" | "edit" };
+export type ProvenanceSource =
+  | { type: "chat"; chatId: string; messageIndex?: number; at: string }
+  | { type: "tool"; tool: string; evidenceId: string; at: string; url?: string }
+  | { type: "import"; label: string; at: string }
+  | { type: "legacy"; at: string }
+  | { type: "derived"; pass: string; at: string; sourceIds?: string[] };
+
+export type CardProvenance = {
+  rationale: string;
+  evidence: ProvenanceSource[];
+};
+
+export type FeedBriefState = {
+  text: string;
+  updatedAt: number;
+};
+
+export type FeedBriefSaveResult = FeedBriefState & {
+  changed: boolean;
+  queued: boolean;
+};
+
 export type BoardItem = {
   id: string;
   botId: string;
@@ -1562,11 +1584,25 @@ export type BoardItem = {
   body: string;
   links?: { url: string; title: string }[];
   category?: string;
-  status: "open" | "done" | "cleared";
+  status: "open" | "done" | "cleared" | "retired";
   answer?: "yes" | "goal";
   read: boolean;
   rating?: "up" | "down";
   snoozedUntil?: number;
+  /** Optional deadline timestamp in epoch ms. */
+  deadlineAt?: number;
+  /** Optional expiry timestamp in epoch ms (ideas default to 14 days). */
+  expiresAt?: number;
+  /** When an idea was quietly retired. */
+  retiredAt?: number;
+  /** Why an idea was quietly retired (expired, task-done, task-cancelled, event-passed). */
+  retiredReason?: string;
+  /** Linked task ID for early idea auto-retire. */
+  linkedTaskId?: string;
+  /** Linked calendar event timestamp in epoch ms for early idea auto-retire. */
+  linkedEventAt?: number;
+  /** Why this card appeared, using unified provenance sources. */
+  provenance?: CardProvenance;
   /** A proactive alert's run and its actions ("proactive-team-v1"), as on a chat message. */
   proactiveRunId?: string;
   alert?: ProactiveAlert;
@@ -2609,7 +2645,7 @@ export type Parts = {
   skills: { folders: { id: string; path: string }[]; plugins: { id: string; path: string }[]; disabled: string[] };
   templates: BotTemplate[];
   /** Each number goes up when what it names changes. `artifacts` (what bots made, "artifacts-v1") is missing on a computer without that index. */
-  revs: { wiki: number; providers: number; artifacts?: number };
+  revs: { wiki: number; providers: number; artifacts?: number; feedBrief?: number };
   /** The credentials saved or linked on the computer (never their values). */
   credentials?: Credential[];
   /** Choices made on the computer about what phones may do. */
@@ -3484,6 +3520,10 @@ export type Calls = {
   refreshPanel(id: string): void;
   changePanel(id: string, action: "delete" | "hide" | "show" | "small" | "wide" | "tall" | "earlier" | "later"): void;
   boardAct(id: string, action: "read" | "unread" | "clear" | "done" | "reopen" | "yes" | "goal" | "notToday" | "up" | "down" | "delete", value?: string): string | undefined;
+  /** Reads this person's steerable Feed Brief ("feed-brief-v1"). */
+  feedBrief(): FeedBriefState;
+  /** Saves this person's steerable Feed Brief ("feed-brief-v1") and queues one fresh Feed post when text changed. */
+  setFeedBrief(text: string): FeedBriefSaveResult;
   skills(): { skills: SkillInfo[] };
   readSkill(name: string): SkillDetail;
   saveSkill(skill: { name: string; description: string; instructions: string; original?: string }): string;

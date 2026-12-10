@@ -2,21 +2,22 @@ import { panelRefreshing } from "@/state/sessionActivity";
 import { type MenuAction, MenuView } from "@react-native-menu/menu";
 import { type Href, router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
-import { Ellipsis, ExternalLink, MessageCircle, Plus, ThumbsDown, ThumbsUp } from "lucide-react-native";
+import { ChevronDown, ChevronRight, Clock, Ellipsis, ExternalLink, HelpCircle, MessageCircle, Plus, RotateCcw, ThumbsDown, ThumbsUp } from "lucide-react-native";
 import { type ComponentRef, createContext, type ReactNode, type RefObject, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Dimensions, StyleSheet, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 import { AlertActions } from "@/features/bots/AlertActions";
 import { openChat } from "@/features/chat/navigate";
 import { actOnIdea, discussBoardItem } from "@/features/chat/open";
-import type { BoardItem, Bot, Panel } from "@/link/types";
+import type { BoardItem, Bot, CardProvenance, Panel, ProvenanceSource } from "@/link/types";
 import { cronLabel } from "@/features/work/cron";
-import { useBots, useCan, usePart, useReady } from "@/state/hooks";
+import { useBots, useCan, useCapability, usePart, useReady } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { ago, upcoming } from "@/state/time";
-import { Badge, Blocks, BotAvatar, Button, EmptyState, Glass, Group, IconButton, Label, lift, Loading, Markdown, Mascot, Page, radius, Row, Segmented, space, T, Tap, tint, TwoUp, useTheme } from "@/ui";
+import { Badge, Blocks, BotAvatar, Button, EmptyState, Field, Glass, Group, IconButton, Label, lift, Loading, Markdown, Mascot, Page, radius, Row, Segmented, space, T, Tap, tint, TwoUp, useTheme } from "@/ui";
+import { formatDeadlineLabel, rankBoardItems } from "./feedRanking";
 
 type Segment = "feed" | "idea" | "goal" | "panels";
 const SEGMENTS: { value: Segment; label: string }[] = [
@@ -176,13 +177,132 @@ function Rate({ item, value }: { item: BoardItem; value: "up" | "down" }) {
   );
 }
 
-/** What the person already did with an item, for its byline: "Career", "Said yes", "Done". */
+const RETIRED_REASONS: Record<string, string> = {
+  expired: "Expired",
+  "task-done": "Task done",
+  "task-cancelled": "Task cancelled",
+  "event-passed": "Event passed",
+};
+
+function formatSourceTime(at?: string) {
+  if (!at) return "";
+  const ms = Date.parse(at);
+  if (!Number.isFinite(ms)) return "";
+  return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function sourceLabel(src: ProvenanceSource): string {
+  if (src.type === "tool") return src.tool || "Tool";
+  if (src.type === "chat") return "Chat";
+  if (src.type === "import") return src.label || "Imported";
+  if (src.type === "derived") return src.pass ? `Pass: ${src.pass}` : "Derived";
+  return "Saved note";
+}
+
+function verifiedSourceUrl(src: ProvenanceSource): string | undefined {
+  if (src.type !== "tool" || typeof src.url !== "string") return undefined;
+  const trimmed = src.url.trim();
+  return /^https?:\/\//i.test(trimmed) ? trimmed : undefined;
+}
+
+function hasProvenance(provenance?: CardProvenance): provenance is CardProvenance {
+  return Boolean(provenance && (provenance.rationale?.trim() || provenance.evidence?.length));
+}
+
+/** Editable plain-text Feed Brief shown in the Feed header on Today and the Feed Space. */
+export function FeedBriefHeader() {
+  const supported = useCapability("feed-brief-v1");
+  const canEdit = useCan("today", "use");
+  const rev = usePart("revs")?.feedBrief ?? 0;
+  const [savedText, setSavedText] = useState("");
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState("");
+  const dirtyRef = useRef(false);
+  const dirty = draft.trim() !== savedText.trim();
+  dirtyRef.current = dirty;
+
+  useEffect(() => {
+    if (!supported) return;
+    let alive = true;
+    api
+      .feedBrief()
+      .then((res) => {
+        if (!alive) return;
+        const next = res?.text ?? "";
+        setSavedText(next);
+        if (!dirtyRef.current) setDraft(next);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [supported, rev]);
+
+  if (!supported) return null;
+
+  const save = async () => {
+    if (!canEdit || saving) return;
+    setSaving(true);
+    setStatus("");
+    try {
+      const res = await attempt(api.setFeedBrief(draft));
+      if (!res) return;
+      const next = res.text ?? draft.trim();
+      setSavedText(next);
+      setDraft(next);
+      if (!res.changed) setStatus("No changes to save.");
+      else if (res.queued) setStatus("Saved. A fresh Feed post is queued.");
+      else setStatus("Saved.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Card>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
+        <T variant="footnote" weight="600" color="muted">
+          Feed Brief
+        </T>
+        {!!status && (
+          <T variant="caption" color="accentText" numberOfLines={1} style={{ flexShrink: 1 }}>
+            {status}
+          </T>
+        )}
+      </View>
+      <Field
+        area
+        value={draft}
+        editable={canEdit && !saving}
+        maxLength={2000}
+        onChangeText={(next) => {
+          setDraft(next);
+          if (status) setStatus("");
+        }}
+        placeholder="Steer your Feed in plain text (more of what helps, less of what does not)."
+        accessibilityLabel="Feed Brief"
+      />
+      {canEdit && (
+        <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
+          <Button title={saving ? "Saving…" : "Save"} variant={dirty ? "primary" : "secondary"} size="sm" disabled={!dirty || saving} onPress={() => void save()} />
+        </View>
+      )}
+    </Card>
+  );
+}
+
+/** What the person already did with an item, for its byline: "Career", "Said yes", "Done", "Retired". */
 function noteOf(item: BoardItem) {
   const parts: string[] = [];
   if (item.kind === "goal" && item.category) parts.push(GOAL_KINDS.find((kind) => kind.id === item.category)?.name ?? item.category);
   if (item.answer === "yes") parts.push("Said yes");
   else if (item.answer === "goal") parts.push("Became a goal");
   if (item.status === "done" && item.kind === "goal") parts.push("Done");
+  if (item.status === "retired") {
+    const why = item.retiredReason ? RETIRED_REASONS[item.retiredReason] ?? item.retiredReason : "";
+    parts.push(why ? `Retired (${why})` : "Retired");
+  }
   return parts.join(" · ") || undefined;
 }
 
@@ -193,6 +313,7 @@ export function ItemCard({ item, bot, onSeen, hostLabel }: { item: BoardItem; bo
   const canCreate = useCan("today", "create");
   const canDelete = useCan("today", "delete");
   const canChat = useCan("agents", "chat");
+  const [provOpen, setProvOpen] = useState(false);
   const seen = useContext(Seen);
   const card = useRef<ComponentRef<typeof View>>(null);
   useEffect(() => {
@@ -226,11 +347,20 @@ export function ItemCard({ item, bot, onSeen, hostLabel }: { item: BoardItem; bo
       { text: "Delete", style: "destructive", onPress: () => act("delete", "Deleted") },
     ]);
   const finished = item.status !== "open";
+  const deadline = formatDeadlineLabel(item.deadlineAt, Date.now());
+  const provenance = hasProvenance(item.provenance) ? item.provenance : null;
   // Discuss starts a chat with the bot with this item pinned to it, so the bot knows what it is about.
   const discuss = canChat ? <Button title="Discuss" icon={MessageCircle} variant="ghost" size="sm" onPress={() => void discussBoardItem(item)} accessibilityLabel={"Discuss with " + (bot?.name ?? "the bot")} /> : null;
   return (
     <Card inner={card}>
       <Byline bot={bot} time={item.createdAt} unread={!item.read} note={noteOf(item)} hostLabel={hostLabel} />
+      {deadline && (
+        <Badge
+          label={deadline.label}
+          tone={deadline.tone === "overdue" ? "danger" : deadline.tone === "soon" ? "accent" : "neutral"}
+          icon={Clock}
+        />
+      )}
       <View style={{ gap: space.sm }}>
         <T variant="headline" accessibilityRole="header">
           {item.title}
@@ -257,11 +387,79 @@ export function ItemCard({ item, bot, onSeen, hostLabel }: { item: BoardItem; bo
           ))}
         </View>
       )}
+      {provenance && (
+        <View style={{ gap: space.xs }}>
+          <Tap
+            onPress={() => setProvOpen(!provOpen)}
+            feel="select"
+            sink={0.99}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: provOpen }}
+            accessibilityLabel="Why this appeared"
+            style={{ flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: 32, alignSelf: "flex-start" }}
+          >
+            <HelpCircle size={14} color={colors.muted} strokeWidth={2.2} />
+            <T variant="footnote" weight="600" color="muted">
+              Why this appeared
+            </T>
+            {provOpen ? <ChevronDown size={14} color={colors.muted} strokeWidth={2.2} /> : <ChevronRight size={14} color={colors.muted} strokeWidth={2.2} />}
+          </Tap>
+          {provOpen && (
+            <View style={{ gap: space.xs, padding: space.md, borderRadius: radius.md, backgroundColor: colors.sunken }}>
+              {!!provenance.rationale && (
+                <T variant="footnote" color="ink2">
+                  {provenance.rationale}
+                </T>
+              )}
+              {!!provenance.evidence?.length && (
+                <View style={{ gap: space.xs }}>
+                  {provenance.evidence.map((src, idx) => {
+                    const url = verifiedSourceUrl(src);
+                    const time = formatSourceTime(src.at);
+                    const label = sourceLabel(src) + (time ? ` (${time})` : "");
+                    if (url) {
+                      return (
+                        <Tap
+                          key={`${src.type}-${idx}`}
+                          onPress={() => void WebBrowser.openBrowserAsync(url)}
+                          feel="select"
+                          sink={0.98}
+                          accessibilityRole="link"
+                          accessibilityLabel={label}
+                          style={{ flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: 28 }}
+                        >
+                          <ExternalLink size={12} color={colors.accentText} strokeWidth={2.2} />
+                          <T variant="caption" weight="600" color="accentText" numberOfLines={1} style={{ flexShrink: 1 }}>
+                            {label}
+                          </T>
+                        </Tap>
+                      );
+                    }
+                    return (
+                      <T key={`${src.type}-${idx}`} variant="caption" color="muted">
+                        {label}
+                      </T>
+                    );
+                  })}
+                </View>
+              )}
+            </View>
+          )}
+        </View>
+      )}
       {/* A proactive alert: what the bot offers to do, and "Not now". The ratings below teach it what helps. */}
       {!finished && canChat && <AlertActions botId={item.botId} alert={item.alert} />}
       {finished ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
-          {canUse && <Button title="Reopen" variant="secondary" size="sm" onPress={() => act("reopen", "Reopened")} />}
+          {canUse && (
+            <Button
+              title={item.status === "retired" ? "Undo retire" : "Reopen"}
+              icon={item.status === "retired" ? RotateCcw : undefined}
+              variant="secondary"
+              size="sm"
+              onPress={() => act("reopen", item.status === "retired" ? "Restored" : "Reopened")}
+            />
+          )}
           {canDelete && <Button title="Delete" variant="ghost" size="sm" onPress={remove} />}
         </View>
       ) : (
@@ -440,23 +638,42 @@ export function TodayContent({ seen }: { seen?: SeenSignal }) {
 
   const bots = useMemo(() => new Map(allBots.map((bot) => [bot.id, bot])), [allBots]);
   const primary = allBots[0];
-  const items = useMemo(() => {
+  const openAll = useMemo(() => {
     const now = Date.now();
-    const open = (board ?? []).filter((item) => item.status === "open" && !(item.snoozedUntil && item.snoozedUntil > now));
-    return open.sort((a, b) => Number(a.read) - Number(b.read) || b.createdAt - a.createdAt);
+    return (board ?? []).filter((item) => item.status === "open" && !(item.snoozedUntil && item.snoozedUntil > now));
   }, [board]);
   const done = useMemo(() => (board ?? []).filter((item) => item.status !== "open").sort((a, b) => b.updatedAt - a.updatedAt), [board]);
   const shownPanels = useMemo(() => (panels ?? []).filter((panel) => !panel.hidden), [panels]);
   const hiddenPanels = useMemo(() => (panels ?? []).filter((panel) => panel.hidden), [panels]);
   const all = panels ?? [];
 
-  const count = (segment: Segment) => (segment === "panels" ? (panels?.length ?? 0) : items.filter((item) => item.kind === segment).length);
+  const count = (segment: Segment) => (segment === "panels" ? (panels?.length ?? 0) : openAll.filter((item) => item.kind === segment).length);
   const filled = SEGMENTS.filter((segment) => count(segment.value) > 0);
   // Panels stays offered, so a first panel can always be asked for.
   const options = filled.length >= 2 ? SEGMENTS.filter((segment) => segment.value === "panels" || count(segment.value) > 0) : SEGMENTS;
   const segment = options.some((option) => option.value === chosen) ? chosen : options[0].value;
   const showing = segment !== "panels" && finished;
-  const list = segment === "panels" ? [] : (showing ? done : items).filter((item) => item.kind === segment).slice(0, 30);
+
+  // Pin initial read state per visit so auto-marking a card read on screen never jumps list order mid-visit.
+  const visitKey = `${segment}:${showing ? "done" : "open"}`;
+  const readSnapshotRef = useRef<{ key: string; map: Map<string, boolean> }>({ key: "", map: new Map() });
+  if (readSnapshotRef.current.key !== visitKey) {
+    readSnapshotRef.current = { key: visitKey, map: new Map() };
+  }
+
+  const list = useMemo(() => {
+    if (segment === "panels") return [];
+    if (showing) return done.filter((item) => item.kind === segment).slice(0, 30);
+    const kindItems = openAll.filter((item) => item.kind === segment);
+    const snapshot = readSnapshotRef.current.map;
+    for (const item of kindItems) {
+      if (!snapshot.has(item.id)) snapshot.set(item.id, Boolean(item.read));
+    }
+    if (segment === "feed" || segment === "idea") {
+      return rankBoardItems(kindItems, { now: Date.now(), readSnapshot: snapshot }).slice(0, 30);
+    }
+    return [...kindItems].sort((a, b) => Number(snapshot.get(a.id) ?? a.read) - Number(snapshot.get(b.id) ?? b.read) || b.createdAt - a.createdAt).slice(0, 30);
+  }, [segment, showing, done, openAll, visitKey]);
   if (!canView) return <EmptyState title="Your team role can't view Today" />;
 
   return (
@@ -468,6 +685,7 @@ export function TodayContent({ seen }: { seen?: SeenSignal }) {
         <Animated.View key={segment} entering={FadeIn.duration(180)} style={{ gap: space.lg }}>
           {segment !== "panels" ? (
             <>
+              {segment === "feed" && <FeedBriefHeader />}
               {list.length === 0 ? (
                 showing ? (
                   <EmptyState title="Nothing finished yet" />

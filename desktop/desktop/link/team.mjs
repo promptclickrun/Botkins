@@ -205,6 +205,8 @@ const POLICY = {
   changePanel: ["today", "manage"],
   routine: ["today", "manage"],
   boardAct: ["today", "use"],
+  feedBrief: ["today", "view"],
+  setFeedBrief: ["today", "use"],
   // Spaces ("spaces-v1", docs/spaces.md). The scope key stays `today`. Each also needs the space (spaceRule below).
   "spaces.read": ["today", "view"],
   "spaces.create": ["today", "create"],
@@ -1784,7 +1786,11 @@ export function filterParts(parts, principal, team, extra = {}) {
   }
   if (mayManage && parts.settings?.fastMode) out.settings.fastMode = parts.settings.fastMode;
   // The artifact index's count of changes only: a phone asks again for a picture it looked up before the index had it.
-  out.revs = can("agents", "chat") && Number.isFinite(parts.revs?.artifacts) ? { artifacts: parts.revs.artifacts } : {};
+  // `feedBrief` rev signals a person's own Feed Brief changed without putting anyone's brief text in the shared snapshot.
+  out.revs = {
+    ...(can("agents", "chat") && Number.isFinite(parts.revs?.artifacts) ? { artifacts: parts.revs.artifacts } : {}),
+    ...(can("today", "view") && Number.isFinite(parts.revs?.feedBrief) ? { feedBrief: parts.revs.feedBrief } : {}),
+  };
   // The owner's name as a person comes with the owner's own team part; else the computer's name stands in.
   out.team = teamPart(team, false, principal, parts.team?.people?.find((person) => person.id === OWNER)?.name ?? parts.meta?.name, extra.memberDevices);
   // Who is on the team is for someone who can start a chat and invite to it. Anyone else gets the

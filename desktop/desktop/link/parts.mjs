@@ -182,7 +182,12 @@ export function baseParts(state, info, looks = {}, link = {}) {
     skills: state.skills ?? { folders: [], plugins: [], disabled: [] },
     templates: state.templates ?? [],
     // `artifacts` goes up when the index of what bots made changes, so an open list can ask again. An app without that index says nothing.
-    revs: { wiki: state.wiki?.revision ?? 0, providers: state.providers?.revision ?? 0, ...(Number.isFinite(state.artifacts?.revision) && { artifacts: state.artifacts.revision }) },
+    revs: {
+      wiki: state.wiki?.revision ?? 0,
+      providers: state.providers?.revision ?? 0,
+      ...(Number.isFinite(state.artifacts?.revision) && { artifacts: state.artifacts.revision }),
+      ...(Number.isFinite(state.feedBriefRevision) && { feedBrief: state.feedBriefRevision }),
+    },
     credentials: link.credentials ?? [],
     // A host with no window of its own says so, with whether it has a display now; and a level that was
     // set from a phone says which phone and when (grant.mjs). A computer with its own settings page says neither.

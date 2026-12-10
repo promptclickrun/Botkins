@@ -1554,10 +1554,12 @@ export class MockBackend {
     migrateMainChats(state.bots, state.chats);
     state.proactive ??= { enabled: true, bots: {} };
     state.proactive.chatMode = state.proactive.newChatPeople?.includes("owner") ? "new" : "main";
+    state.feedBriefs ??= {};
+    state.feedBriefRevision ??= 0;
     // What this stand-in app supports itself, beyond the link's own list.
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
-    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "bot-profile-files-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
+    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "bot-profile-files-v1", "feed-brief-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
     this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "compaction-models-v1", ROUTINE_RUNS, "usage-export-v1", "usage-range-v1", ...(process.env.BOTKINS_DEV_COST === "off" ? [] : ["usage-cost-v2"]));
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
@@ -4323,7 +4325,11 @@ export class MockBackend {
       else if (action === "unread") item.read = false;
       else if (action === "clear") item.status = "cleared";
       else if (action === "done") item.status = "done";
-      else if (action === "reopen") item.status = "open";
+      else if (action === "reopen") {
+        item.status = "open";
+        delete item.retiredAt;
+        delete item.retiredReason;
+      }
       // As desktop/board.mjs: up toggles, down is set with its reason ("Less like this because…").
       else if (action === "up") {
         item.rating = item.rating === "up" ? undefined : "up";
@@ -4348,6 +4354,32 @@ export class MockBackend {
         midnight.setHours(24, 0, 0, 0);
         item.snoozedUntil = midnight.getTime();
       } else throw new Error("Unknown board action");
+    },
+    feedBrief(person = "owner") {
+      const key = typeof person === "string" && person.trim() ? person.trim() : "owner";
+      const entry = this.state.feedBriefs?.[key];
+      return { text: typeof entry?.text === "string" ? entry.text : "", updatedAt: Number.isFinite(entry?.updatedAt) ? entry.updatedAt : null };
+    },
+    setFeedBrief(text, person = "owner") {
+      const key = typeof person === "string" && person.trim() ? person.trim() : "owner";
+      const next = typeof text === "string" ? text.trim().slice(0, 1200) : "";
+      const prev = this.feedBrief(key);
+      if (next === prev.text) {
+        return { ...prev, changed: false, queued: false, message: "Feed Brief unchanged." };
+      }
+      this.state.feedBriefs ??= {};
+      const updatedAt = now();
+      if (next) this.state.feedBriefs[key] = { text: next, updatedAt };
+      else delete this.state.feedBriefs[key];
+      this.state.feedBriefRevision = (this.state.feedBriefRevision ?? 0) + 1;
+      const queued = !!next;
+      return {
+        text: next,
+        updatedAt: next ? updatedAt : null,
+        changed: true,
+        queued,
+        message: next ? "Saved Feed Brief. Queued one fresh Feed check in the background." : "Cleared Feed Brief.",
+      };
     },
     // Skills
     skills() {

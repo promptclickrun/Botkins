@@ -895,7 +895,20 @@ export class Routines {
       } else {
         // The card goes to the Feed, Ideas or Goals of the person the routine is: a member's routine never writes into the owner's.
         // A proactive alert is the bot's own word: the card names the bot, not a routine.
-        const item = this.ws.board.post(chat.botId, { kind: to, ...boardText(text), category, ...(!run.proactive && { source: entry.name }) }, this.ws.spaces.forCards(entry.createdBy ?? chat.createdBy ?? "owner", to).id);
+        const person = personOf(maker);
+        const item = this.ws.board.post(
+          chat.botId,
+          {
+            kind: to,
+            ...boardText(text),
+            category,
+            ...(!run.proactive && { source: entry.name }),
+            ...(run.proactive && proactiveCheck?.deliveryProvenance && { provenance: proactiveCheck.deliveryProvenance }),
+            ...(run.proactive && Number.isFinite(proactiveCheck?.deliveryDeadlineAt) && { deadlineAt: proactiveCheck.deliveryDeadlineAt }),
+          },
+          this.ws.spaces.forCards(entry.createdBy ?? chat.createdBy ?? "owner", to).id,
+          { fetchedUrls: proactiveCheck?.fetchedUrls, isMember: person !== "owner" },
+        );
         if (run.proactive) Object.assign(item, { proactiveRunId: run.id, alert: this.ws.proactive.alertOf(run, proactiveCheck) });
         run.delivery = { to, itemId: item.id };
       }

@@ -26,6 +26,7 @@ import { nextTime } from "./panels.mjs";
 import { readWorkspace } from "./workspace-file.mjs";
 import { readWorkspaceState } from "./workspace-sqlite.mjs";
 import { peerCapabilities } from "./remote-teamwork.mjs";
+import { readFeedTaste, writeFeedTaste } from "./feed-upkeep.mjs";
 
 export const CONVERT_SCHEMA_VERSION = 1;
 export const DELETE_CONFIRM_PHRASE = "DELETE";
@@ -504,6 +505,7 @@ export function exportBotBundle(ws, botId, sourceHostMeta = {}, priorRoutines = 
   const panels = (ws.state.panels ?? []).filter((panel) => panel.botId === botId);
   const runs = (ws.state.runs ?? []).filter((run) => chatIds.has(run.chatId));
   const memory = ws.memory?.read ? ws.memory.read(botId) : "";
+  const feedTaste = readFeedTaste(ws, botId);
   const profileMap = readBotProfileMap(ws, botId);
 
   // Collect HTML frames owned by this bot's panels and chats.
@@ -578,6 +580,7 @@ export function exportBotBundle(ws, botId, sourceHostMeta = {}, priorRoutines = 
     bot: exportedBot,
     profileFiles: profileMap,
     memory,
+    ...(feedTaste && { feedTaste }),
     chats: exportedChats,
     runs: exportedRuns,
     panels: exportedPanels,
@@ -610,6 +613,7 @@ export function computeBundleManifest(bundle) {
   const pluginEnablement = Array.isArray(bundle.pluginEnablement) ? bundle.pluginEnablement : [];
   const projectRefs = Array.isArray(bundle.projectRefs) ? bundle.projectRefs : [];
   const memory = typeof bundle.memory === "string" ? bundle.memory : "";
+  const feedTaste = typeof bundle.feedTaste === "string" ? bundle.feedTaste.replace(/\r\n/g, "\n").trim() : "";
 
   const normalizedForHash = {
     bot: {
@@ -626,6 +630,7 @@ export function computeBundleManifest(bundle) {
         .sort(([a], [b]) => a.localeCompare(b)),
     ),
     memory: memory.replace(/\r\n/g, "\n").trim(),
+    ...(feedTaste && { feedTaste }),
     chats: chats
       .map((chat) => ({
         title: chat.title ?? "",
@@ -722,6 +727,7 @@ export function readBackImportedBot(ws, importRecord) {
   const chats = ownedBotChats(ws, botId);
   const panels = (ws.state.panels ?? []).filter((panel) => panel.botId === botId);
   const memory = ws.memory?.read ? ws.memory.read(botId) : "";
+  const feedTaste = readFeedTaste(ws, botId);
   const profileMap = readBotProfileMap(ws, botId);
 
   const frames = {};
@@ -752,6 +758,7 @@ export function readBackImportedBot(ws, importRecord) {
     bot,
     profileFiles: profileMap,
     memory,
+    ...(feedTaste && { feedTaste }),
     chats,
     panels,
     frames,
@@ -900,9 +907,12 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest) 
     }
   }
 
-  // Import memory & profile files.
+  // Import memory, feed taste summary & profile files.
   if (typeof bundle.memory === "string" && bundle.memory.trim()) {
     ws.memory.write(targetBotId, bundle.memory);
+  }
+  if (typeof bundle.feedTaste === "string" && bundle.feedTaste.trim()) {
+    writeFeedTaste(ws, targetBotId, bundle.feedTaste);
   }
   for (const [file, text] of Object.entries(bundle.profileFiles ?? {})) {
     if (typeof text === "string" && text.length > 0) {

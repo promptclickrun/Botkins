@@ -158,6 +158,7 @@ import { linkLooks, lookField, migrateLooks, nextLook } from "./looks.mjs";
 import { starterById } from "./starters.mjs";
 import { botVoiceField } from "./link/voice.mjs";
 import { Board } from "./board.mjs";
+import { FeedUpkeep } from "./feed-upkeep.mjs";
 import { Projects } from "./projects.mjs";
 import { Jobs } from "./jobs.mjs";
 import { Coordinator, COORDINATOR_WAKE_NOTE } from "./coordinator.mjs";
@@ -682,6 +683,9 @@ export class Workspace {
     this.simulators = new DeviceSimulators(this, options?.simulators);
     this.agents = new Agents(this);
     this.board = new Board(this);
+    // Daily Feed upkeep passes (ideas-retire and feed-taste, docs/personal-continuity-spec.md S19, §7.2, §7.4).
+    this.feedUpkeep = new FeedUpkeep(this);
+    if (!options?.noUpkeep) this.feedUpkeep.start();
     // Pages of panels and cards, each a person's (desktop/spaces.mjs). Every panel and card is in one.
     this.spaces = new Spaces(this);
     this.projects = new Projects(this);
@@ -846,6 +850,7 @@ export class Workspace {
       clearInterval(this.watchdogTimer);
       this.watchdogTimer = null;
     }
+    this.feedUpkeep?.stop();
     for (const [id, { chat }] of this.childWork.live) this.childWork.stop(chat.id, id);
     for (const task of this.active.values()) clearTimeout(task.forceStopTimer);
     for (const entry of this.emotes.values()) clearTimeout(entry.timer);
@@ -987,13 +992,17 @@ export class Workspace {
     if (announce) this.notify();
   }
   snapshot() {
+    const { feedBriefs: _feedBriefs, ...restState } = this.state;
     return {
-      ...this.state,
+      ...restState,
       chats: this.state.chats.map(visibleChat),
       // The harness that runs turns: the default gives way while its program isn't here and nobody chose.
       settings: { ...this.state.settings, harness: this.harness.effective() },
       // Decision-model calls are read through the usage reports (desktop/decision-savings.mjs), never sent whole.
       decisionCalls: undefined,
+      // Per-person Feed Briefs stay isolated on the host and are fetched per principal via feedBrief().
+      feedBrief: this.board.getFeedBrief("owner"),
+      feedBriefRevision: this.board.feedBriefRevision,
       // Models and providers on hold for a quota or a sign-out ("model-failover-v1"), soonest to end first.
       modelHolds: this.holds.list(),
       // The Task Board's limits in force, and each one's value without the person's setting (desktop/task-limits.mjs).
@@ -2753,7 +2762,7 @@ export class Workspace {
         "memory_read", "profile_read", "wiki_search", "wiki_read", "note_list", "session_search", "session_read",
         "how_to_botkins", "usage_report", "project_info", "todo_list", "task_list",
         "list_host_teammates", "list_node_hosts", "list_node_files", "node_read_file", "node_stat_file",
-        "node_search_files", "node_which", "today_list", "space_list", "side_pane_list", "board_list",
+        "node_search_files", "node_which", "today_list", "space_list", "side_pane_list", "board_list", "feed_brief_get",
         "routine_list", "workflow_list", "workflow_get", "script_command_list",
         "tool_search", "tool_get", "tool_call", "skill_read", "read", "grep", "find", "ls",
       ]);

@@ -209,6 +209,8 @@ for (const name of [
   "regenerateChatTitle",
   "deleteChat",
   "boardAct",
+  "feedBrief",
+  "setFeedBrief",
   "openApp",
   "takePrefill",
   "linkPreview",
