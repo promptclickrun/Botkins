@@ -1070,3 +1070,47 @@ test("resolvePrimaryHostChange rejects excluded unified hosts before persisting 
   );
 });
 
+test("rescopeMobileResult rescopes spaceId and subgoal IDs for goalCreate, goalRead, and goalLeadRespond", () => {
+  const created = rescopeMobileResult(
+    "goalCreate",
+    { id: "g-1", botId: "b-1", spaceId: "sp-1", parentGoalId: "g-0", linkedRoutineIds: ["r-1"] },
+    "host-b",
+    "host-a",
+  );
+  assert.equal(created.id, scopeId("host-b", "g-1"));
+  assert.equal(created.botId, scopeId("host-b", "b-1"));
+  assert.equal(created.spaceId, scopeId("host-b", "sp-1"));
+  assert.equal(created.parentGoalId, scopeId("host-b", "g-0"));
+  assert.deepEqual(created.linkedRoutineIds, [scopeId("host-b", "r-1")]);
+
+  const read = rescopeMobileResult(
+    "goalRead",
+    {
+      goal: { id: "g-1", botId: "b-1", spaceId: "sp-1", linkedRoutineIds: ["r-1"] },
+      subgoals: [{ id: "g-2", botId: "b-1", parentGoalId: "g-1", spaceId: "sp-1", title: "Sub", status: "open" }],
+    },
+    "host-b",
+    "host-a",
+  );
+  assert.equal(read.goal.spaceId, scopeId("host-b", "sp-1"));
+  assert.equal(read.subgoals[0]?.id, scopeId("host-b", "g-2"));
+  assert.equal(read.subgoals[0]?.botId, scopeId("host-b", "b-1"));
+  assert.equal(read.subgoals[0]?.parentGoalId, scopeId("host-b", "g-1"));
+  assert.equal(read.subgoals[0]?.spaceId, scopeId("host-b", "sp-1"));
+
+  const responded = rescopeMobileResult(
+    "goalLeadRespond",
+    {
+      lead: { id: "gol_1", botId: "b-1", convertedGoalId: "g-9" },
+      goal: { id: "g-9", botId: "b-1", spaceId: "sp-1", parentGoalId: "g-1" },
+    },
+    "host-b",
+    "host-a",
+  );
+  assert.equal(responded.lead.botId, scopeId("host-b", "b-1"));
+  assert.equal(responded.lead.convertedGoalId, scopeId("host-b", "g-9"));
+  assert.equal(responded.goal.spaceId, scopeId("host-b", "sp-1"));
+  assert.equal(responded.goal.parentGoalId, scopeId("host-b", "g-1"));
+});
+
+

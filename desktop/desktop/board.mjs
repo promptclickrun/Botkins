@@ -3,8 +3,25 @@ import { randomUUID } from "node:crypto";
 import { defineTool } from "./providers/provider.mjs";
 import { textField } from "./panels.mjs";
 import { turnLive } from "./child-work.mjs";
-import { collectRunFetchedUrls, sanitizeFeedBriefText, sanitizeProvenance } from "./continuity-guard.mjs";
+import { collectRunFetchedUrls, isOwnerOnlyChat, sanitizeFeedBriefText, sanitizeProvenance } from "./continuity-guard.mjs";
 import { IDEA_DEFAULT_TTL_MS, undoRetiredIdea } from "./feed-upkeep.mjs";
+import { applyBotA2uiMessages } from "./a2ui-host.mjs";
+import {
+  appendGoalProgress,
+  buildGoalLetterA2UIMessages,
+  deleteGoalLetterReadState,
+  deleteGoalWorkspace,
+  getGoalLetterSummary,
+  goalFolderExists,
+  listGoalBriefs,
+  markGoalLetterRead,
+  readGoalBrief,
+  readGoalLeads,
+  readGoalWorkspace,
+  resolveGoalLead,
+  writeGoalMd,
+  writeGoalNote,
+} from "./goal-workspaces.mjs";
 
 function personOf(person) {
   if (!person) return "owner";
@@ -51,6 +68,20 @@ function category(kind, value) {
   if (value == null) return "other";
   if (!GOAL_CATEGORIES.includes(value)) throw new Error("Use one of these goal categories: " + GOAL_CATEGORIES.join(", "));
   return value;
+}
+function normalizeLinkedRoutineIds(value) {
+  if (value == null) return [];
+  if (!Array.isArray(value) || value.length > 24) throw new Error("Use up to 24 linked routines.");
+  const seen = new Set();
+  const out = [];
+  for (const raw of value) {
+    const id = textField(raw, 120, "linkedRoutineId");
+    if (!seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out;
 }
 /** The next local midnight after `now`, for Not today. */
 export function nextMidnight(now = Date.now()) {
@@ -122,8 +153,41 @@ export class Board {
         : "Feed Brief saved. No active Feed bot is available to queue a fresh post right now.",
     };
   }
+  /** Validate that `parentGoalId` references an existing top-level goal in the same space. */
+  validateParentGoal(parentGoalId, spaceId, selfId = null) {
+    const id = textField(parentGoalId, 120, "parentGoalId");
+    if (selfId && id === selfId) throw new Error("A goal cannot be its own parent.");
+    const parent = this.items.find((i) => i.id === id);
+    if (!parent || parent.kind !== "goal") throw new Error("Parent goal not found.");
+    if (parent.spaceId !== spaceId) throw new Error("Subgoals must belong to the same space as their parent goal.");
+    if (parent.parentGoalId) throw new Error("Goals can only nest one level deep. Choose a top-level goal as the parent.");
+    return parent;
+  }
+  /** Enrich board items for snapshots without mutating stored board state or creating folders on disk. */
+  snapshotItems(items = this.items) {
+    if (!Array.isArray(items) || !items.length) return [];
+    const subgoalCounts = new Map();
+    for (const item of items) {
+      if (item?.kind === "goal" && item.parentGoalId) {
+        subgoalCounts.set(item.parentGoalId, (subgoalCounts.get(item.parentGoalId) ?? 0) + 1);
+      }
+    }
+    return items.map((item) => {
+      if (!item || item.kind !== "goal") return item;
+      const latestBrief = this.ws.dir && goalFolderExists(this.ws.dir, item.id)
+        ? getGoalLetterSummary(this.ws.dir, item.id)
+        : null;
+      const subgoalCount = subgoalCounts.get(item.id) ?? 0;
+      if (!latestBrief && !subgoalCount) return item;
+      return {
+        ...item,
+        ...(latestBrief ? { latestBrief } : {}),
+        ...(subgoalCount ? { subgoalCount } : {}),
+      };
+    });
+  }
   /** `spaceId` is the Feed, Ideas or Goals the card goes to: a person's own. Left out, the owner's. */
-  post(botId, { kind, title, body, links: raw, category: cat, source, deadlineAt, expiresAt, linkedTaskId, linkedEventAt, provenance }, spaceId, opts = {}) {
+  post(botId, { kind, title, body, links: raw, category: cat, source, deadlineAt, expiresAt, linkedTaskId, linkedEventAt, provenance, parentGoalId, linkedRoutineIds }, spaceId, opts = {}) {
     this.ws.bot(botId);
     if (!BOARD_KINDS.includes(kind)) throw new Error("Use feed, idea or goal.");
     const now = Date.now();
@@ -141,6 +205,17 @@ export class Board {
     const cleanProvenance = (kind === "feed" || kind === "idea") && provenance != null
       ? sanitizeProvenance(provenance, { fetchedUrls: opts.fetchedUrls ?? new Set(), isMember, canAccessChat })
       : undefined;
+    let parentGoal = null;
+    if (parentGoalId != null && parentGoalId !== "") {
+      if (kind !== "goal") throw new Error("Only goals can have a parentGoalId.");
+      parentGoal = this.validateParentGoal(parentGoalId, spaceId, null);
+    }
+    const cleanLinkedRoutines = kind === "goal" && linkedRoutineIds !== undefined
+      ? normalizeLinkedRoutineIds(linkedRoutineIds)
+      : [];
+    const resolvedCategory = kind === "goal"
+      ? category(kind, cat ?? parentGoal?.category)
+      : undefined;
     const item = {
       id: randomUUID(),
       botId,
@@ -149,7 +224,9 @@ export class Board {
       title: textField(title, 120, "title"),
       body: optionalText(body, 4000, "body"),
       links: links(raw),
-      ...(kind === "goal" && { category: category(kind, cat) }),
+      ...(kind === "goal" && { category: resolvedCategory }),
+      ...(parentGoal && { parentGoalId: parentGoal.id }),
+      ...(cleanLinkedRoutines.length > 0 && { linkedRoutineIds: cleanLinkedRoutines }),
       // The routine that posted it, shown beside the bot's name.
       ...(source && { source: textField(source, 80, "source") }),
       ...(parsedDeadline !== undefined && { deadlineAt: parsedDeadline }),
@@ -181,10 +258,14 @@ export class Board {
     return this.items
       .filter((i) => i.botId === botId && (!kind || i.kind === kind) && (!spaceIds || spaceIds.has(i.spaceId)))
       .slice(0, 80)
-      .map(({ id, kind, title, status, answer, rating, reason, category, read, createdAt, deadlineAt, expiresAt }) => ({
+      .map(({ id, kind, title, status, answer, rating, reason, category, read, createdAt, deadlineAt, expiresAt, parentGoalId, linkedRoutineIds, progressCount, lastProgressAt }) => ({
         id, kind, title, status, answer, rating, reason, category, read,
         ...(deadlineAt !== undefined && { deadlineAt }),
         ...(expiresAt !== undefined && { expiresAt }),
+        ...(parentGoalId && { parentGoalId }),
+        ...(Array.isArray(linkedRoutineIds) && linkedRoutineIds.length > 0 && { linkedRoutineIds }),
+        ...(Number.isFinite(progressCount) && { progressCount }),
+        ...(Number.isFinite(lastProgressAt) && { lastProgressAt }),
         posted: new Date(createdAt).toISOString(),
       }));
   }
@@ -196,6 +277,22 @@ export class Board {
     if (patch.body !== undefined) item.body = optionalText(patch.body, 4000, "body");
     if (patch.links !== undefined) item.links = links(patch.links);
     if (patch.category !== undefined) item.category = category(item.kind, patch.category);
+    if (patch.parentGoalId !== undefined && item.kind === "goal") {
+      if (patch.parentGoalId === null || patch.parentGoalId === "") {
+        delete item.parentGoalId;
+      } else {
+        if (this.items.some((i) => i.kind === "goal" && i.parentGoalId === item.id)) {
+          throw new Error("A goal with subgoals cannot become a subgoal.");
+        }
+        const parent = this.validateParentGoal(patch.parentGoalId, item.spaceId, item.id);
+        item.parentGoalId = parent.id;
+      }
+    }
+    if (patch.linkedRoutineIds !== undefined && item.kind === "goal") {
+      const next = normalizeLinkedRoutineIds(patch.linkedRoutineIds);
+      if (next.length > 0) item.linkedRoutineIds = next;
+      else delete item.linkedRoutineIds;
+    }
     if (patch.deadlineAt !== undefined) {
       if (patch.deadlineAt === null || patch.deadlineAt === "") delete item.deadlineAt;
       else item.deadlineAt = optionalTimestamp(patch.deadlineAt, "deadlineAt");
@@ -309,9 +406,22 @@ export class Board {
         item.reason = value ?? undefined;
         if (item.kind === "feed") item.status = "cleared";
         break;
-      case "delete":
-        this.ws.state.board = this.items.filter((i) => i !== item);
+      case "delete": {
+        const dropIds = new Set([item.id]);
+        if (item.kind === "goal") {
+          for (const sub of this.items) {
+            if (sub.kind === "goal" && sub.parentGoalId === item.id) dropIds.add(sub.id);
+          }
+        }
+        this.ws.state.board = this.items.filter((i) => !dropIds.has(i.id));
+        if (item.kind === "goal" && this.ws.dir) {
+          for (const gid of dropIds) {
+            deleteGoalWorkspace(this.ws.dir, gid);
+            deleteGoalLetterReadState(this.ws.dir, gid);
+          }
+        }
         break;
+      }
       default:
         throw new Error("Unknown board action");
     }
@@ -325,9 +435,278 @@ export class Board {
     this.ws.save();
     return created?.id;
   }
+  cleanupGoalIds(goalIds) {
+    if (!this.ws.dir || !Array.isArray(goalIds) || !goalIds.length) return;
+    for (const gid of goalIds) {
+      deleteGoalWorkspace(this.ws.dir, gid);
+      deleteGoalLetterReadState(this.ws.dir, gid);
+    }
+  }
   removeBot(botId) {
-    for (const spaceId of new Set(this.items.filter((i) => i.botId === botId).map((i) => i.spaceId))) this.ws.spaces.touch(spaceId);
-    this.ws.state.board = this.items.filter((i) => i.botId !== botId);
+    const ownedGoalIds = new Set(this.items.filter((i) => i.botId === botId && i.kind === "goal").map((i) => i.id));
+    const dropIds = new Set(
+      this.items
+        .filter((i) => i.botId === botId || (i.kind === "goal" && i.parentGoalId && ownedGoalIds.has(i.parentGoalId)))
+        .map((i) => i.id),
+    );
+    const affectedSpaces = new Set(this.items.filter((i) => dropIds.has(i.id)).map((i) => i.spaceId));
+    for (const spaceId of affectedSpaces) this.ws.spaces.touch(spaceId);
+    const removedGoalIds = this.items.filter((i) => dropIds.has(i.id) && i.kind === "goal").map((i) => i.id);
+    this.ws.state.board = this.items.filter((i) => !dropIds.has(i.id));
+    this.cleanupGoalIds(removedGoalIds);
+  }
+  /** Resolve and authorize access to a goal item for `person` ("owner" or memberId). */
+  goalItem(goalId, person = "owner", { write = false, ownerOnly = false } = {}) {
+    const item = this.item(goalId);
+    if (item.kind !== "goal") throw new Error("This board item is not a goal.");
+    if (!this.ws.spaces.seesBot(person, item.botId)) {
+      throw new Error("You don't have access to this goal's bot.");
+    }
+    const space = this.ws.spaces.of(item);
+    const maker = this.ws.spaces.maker(space);
+    if (ownerOnly && (person !== "owner" || maker !== "owner")) {
+      throw new Error("Only the host owner can access owner goal workspaces.");
+    }
+    const perm = this.ws.spaces.can(space, person);
+    if (!perm || (write && !["own", "edit"].includes(perm))) {
+      throw new Error("You don't have permission to " + (write ? "change" : "open") + " this goal.");
+    }
+    return { item, space, maker };
+  }
+  /** Create a top-level goal or a level-1 subgoal on behalf of the person (UI/Link/CLI). */
+  createGoal({ title, body, links: raw, category: cat, deadlineAt, parentGoalId, linkedRoutineIds, botId, spaceId: requestedSpaceId } = {}, person = "owner") {
+    let spaceId;
+    let resolvedBotId = botId;
+    if (parentGoalId) {
+      const { item: parent } = this.goalItem(parentGoalId, person, { write: true });
+      if (requestedSpaceId && requestedSpaceId !== parent.spaceId) {
+        throw new Error("Subgoals must belong to the same space as their parent goal.");
+      }
+      spaceId = parent.spaceId;
+      resolvedBotId ??= parent.botId;
+    } else if (requestedSpaceId) {
+      const space = this.ws.spaces.get(requestedSpaceId);
+      if (!space) throw new Error("Space not found.");
+      if (!["own", "edit"].includes(this.ws.spaces.can(space, person))) {
+        throw new Error("You don't have permission to add goals to " + space.name + ".");
+      }
+      spaceId = space.id;
+      resolvedBotId ??= this.ws.state.bots.find((b) => this.ws.spaces.seesBot(person, b.id))?.id;
+    } else {
+      const space = this.ws.spaces.forCards(person, "goal");
+      if (!["own", "edit"].includes(this.ws.spaces.can(space, person))) {
+        throw new Error("You don't have permission to add goals to " + space.name + ".");
+      }
+      spaceId = space.id;
+      resolvedBotId ??= this.ws.state.bots.find((b) => this.ws.spaces.seesBot(person, b.id))?.id;
+    }
+    if (!resolvedBotId) throw new Error("No bot is available for this goal.");
+    if (!this.ws.spaces.seesBot(person, resolvedBotId)) {
+      throw new Error("That bot isn't available to your team role.");
+    }
+    const item = this.post(resolvedBotId, {
+      kind: "goal",
+      title,
+      body,
+      links: raw,
+      category: cat,
+      deadlineAt,
+      parentGoalId,
+      linkedRoutineIds,
+    }, spaceId, { person, isMember: person !== "owner" });
+    item.read = true;
+    if (typeof person === "string" && person) item.by = person;
+    this.ws.save();
+    return item;
+  }
+  /** Read a goal's board record, level-1 subgoals, and S11 backing folder without creating it on disk. */
+  readGoal(goalId, person = "owner", opts = {}) {
+    const { item } = this.goalItem(goalId, person, { write: false, ownerOnly: opts.ownerOnly === true });
+    const subgoals = this.items
+      .filter((i) => i.kind === "goal" && i.parentGoalId === item.id && i.spaceId === item.spaceId && this.ws.spaces.seesBot(person, i.botId))
+      .map((sub) => ({
+        id: sub.id,
+        botId: sub.botId,
+        spaceId: sub.spaceId,
+        parentGoalId: sub.parentGoalId,
+        title: sub.title,
+        body: sub.body,
+        status: sub.status,
+        category: sub.category,
+        progressCount: sub.progressCount ?? 0,
+        lastProgressAt: sub.lastProgressAt ?? null,
+        snoozedUntil: sub.snoozedUntil ?? null,
+        createdAt: sub.createdAt,
+        updatedAt: sub.updatedAt,
+      }));
+    const readOpts = {
+      ...opts,
+      briefLimit: opts.briefLimit ?? opts.briefsLimit,
+      includeBriefContent: opts.includeBriefContent ?? opts.includeBriefText ?? true,
+    };
+    const workspace = this.ws.dir
+      ? readGoalWorkspace(this.ws.dir, item.id, readOpts)
+      : {
+          exists: false,
+          goalId: item.id,
+          goalMd: "",
+          study: null,
+          progress: { total: item.progressCount ?? 0, entries: [] },
+          briefs: [],
+          archivedBriefCount: 0,
+          unreadBriefCount: 0,
+          notes: { totalBytes: 0, files: [] },
+          files: { totalBytes: 0, files: [] },
+        };
+    const latestBrief = this.ws.dir && workspace.exists
+      ? getGoalLetterSummary(this.ws.dir, item.id)
+      : null;
+    return {
+      goal: { ...item, ...(latestBrief ? { latestBrief } : {}), ...(subgoals.length ? { subgoalCount: subgoals.length } : {}) },
+      subgoals,
+      latestBrief,
+      ...workspace,
+    };
+  }
+  /** Append a §4 progress entry to `<data>/goals/<goalId>/progress.jsonl` and update board summary counts. */
+  addGoalProgress(goalId, input, person = "owner") {
+    const { item } = this.goalItem(goalId, person, { write: true, ownerOnly: input?.ownerOnly === true });
+    if (!this.ws.dir) throw new Error("Goal storage directory is not configured.");
+    const resolvedBotId =
+      input?.botId ??
+      (Array.isArray(input?.bots) && typeof input.bots[0] === "string" ? input.bots[0] : undefined) ??
+      item.botId;
+    const entryNow = Number.isFinite(input?.observedAt)
+      ? input.observedAt
+      : Number.isFinite(input?.now)
+        ? input.now
+        : Date.now();
+    const res = appendGoalProgress(this.ws.dir, item.id, {
+      ws: this.ws,
+      text: input?.text,
+      confidence: input?.confidence,
+      sensitivity: input?.sensitivity,
+      tags: input?.tags,
+      source: input?.source,
+      by: input?.by ?? (person === "owner" ? "owner" : "bot"),
+      botId: resolvedBotId,
+      now: entryNow,
+      allowToolSource: input?.allowToolSource !== false,
+    });
+    const now = Date.now();
+    item.progressCount = res.progressCount;
+    item.lastProgressAt = res.lastProgressAt;
+    item.updatedAt = now;
+    if (typeof person === "string" && person && input?.by === "owner") item.by = person;
+    else delete item.by;
+    this.ws.spaces.touch(item.spaceId, now);
+    this.ws.save();
+    return {
+      goalId: item.id,
+      entry: res.entry,
+      progressCount: res.progressCount,
+      lastProgressAt: res.lastProgressAt,
+    };
+  }
+  /** Update `<data>/goals/<goalId>/GOAL.md`. */
+  updateGoalDoc(goalId, text, person = "owner") {
+    const { item } = this.goalItem(goalId, person, { write: true });
+    if (!this.ws.dir) throw new Error("Goal storage directory is not configured.");
+    const saved = writeGoalMd(this.ws.dir, item.id, text);
+    const now = Date.now();
+    item.updatedAt = now;
+    this.ws.spaces.touch(item.spaceId, now);
+    this.ws.save();
+    return { goalId: item.id, bytes: saved.bytes, updatedAt: now };
+  }
+  /** Write a note inside `<data>/goals/<goalId>/notes/`. */
+  saveGoalNote(goalId, relPath, text, person = "owner") {
+    const { item } = this.goalItem(goalId, person, { write: true });
+    if (!this.ws.dir) throw new Error("Goal storage directory is not configured.");
+    const saved = writeGoalNote(this.ws.dir, item.id, relPath, text);
+    const now = Date.now();
+    item.updatedAt = now;
+    this.ws.spaces.touch(item.spaceId, now);
+    this.ws.save();
+    return { goalId: item.id, ...saved, updatedAt: now };
+  }
+  /** List Goal Briefing Letters for a goal (with persisted read state). */
+  listGoalBriefs(goalId, person = "owner", opts = {}) {
+    const { item } = this.goalItem(goalId, person, { write: false });
+    if (!this.ws.dir) return { briefs: [], liveCount: 0, archivedCount: 0 };
+    return listGoalBriefs(this.ws.dir, item.id, {
+      ...opts,
+      includeContent: opts.includeContent ?? opts.includeText ?? false,
+    });
+  }
+  /** Read one Goal Briefing Letter by YYYY-MM-DD date. */
+  readGoalBrief(goalId, date, person = "owner") {
+    const { item } = this.goalItem(goalId, person, { write: false });
+    if (!this.ws.dir) return null;
+    return readGoalBrief(this.ws.dir, item.id, date);
+  }
+  /** Mark a Goal Briefing Letter read or unread and notify connected Desktop/Mobile clients. */
+  markGoalLetterRead(goalId, date, read = true, person = "owner") {
+    const { item, maker } = this.goalItem(goalId, person, { write: false });
+    if (maker === "owner" && person !== "owner") {
+      throw new Error("Only the host owner can mark owner goal letters read.");
+    }
+    if (!this.ws.dir) throw new Error("Goal storage directory is not configured.");
+    const brief = readGoalBrief(this.ws.dir, item.id, date);
+    if (!brief) throw new Error("Goal briefing letter not found.");
+    const res = markGoalLetterRead(this.ws.dir, item.id, date, read);
+    this.ws.notify?.();
+    return res;
+  }
+  /** List S20 inferred goal leads for one bot (or all bots when botId is omitted), strictly owner-only. */
+  listGoalLeads(botId, person = "owner", { includeResolved = false } = {}) {
+    if (person !== "owner") throw new Error("Goal leads are private to the host owner.");
+    if (!this.ws.dir) return [];
+    const botIds = botId ? [this.ws.bot(botId).id] : (this.ws.state.bots ?? []).map((b) => b.id);
+    const out = [];
+    for (const id of botIds) {
+      const leads = readGoalLeads(this.ws.dir, id, { includeResolved });
+      for (const lead of leads) out.push(lead);
+    }
+    return includeResolved ? out : out.filter((l) => l.leadState === "pending" || l.leadState === "offered");
+  }
+  /** Convert or dismiss an S20 inferred goal lead (strictly owner-only). */
+  respondGoalLead(botId, leadId, decision, { title, category: cat, body, parentGoalId } = {}, person = "owner") {
+    if (person !== "owner") throw new Error("Goal leads are private to the host owner.");
+    if (decision !== "convert" && decision !== "dismiss") {
+      throw new Error("Use convert or dismiss.");
+    }
+    this.ws.bot(botId);
+    if (!this.ws.dir) throw new Error("Goal storage directory is not configured.");
+    const leads = readGoalLeads(this.ws.dir, botId);
+    const target = leads.find((l) => l.id === leadId);
+    if (!target) throw new Error("Goal lead not found.");
+    let createdGoal = null;
+    if (decision === "convert") {
+      let targetSpaceId;
+      let resolvedParentId;
+      if (parentGoalId) {
+        const { item: parent } = this.goalItem(parentGoalId, "owner", { write: true, ownerOnly: true });
+        targetSpaceId = parent.spaceId;
+        resolvedParentId = parent.id;
+      } else {
+        targetSpaceId = this.ws.spaces.forCards("owner", "goal").id;
+      }
+      createdGoal = this.post(botId, {
+        kind: "goal",
+        title: title || target.title || target.text.slice(0, 120),
+        body: body ?? target.rationale ?? "",
+        category: GOAL_CATEGORIES.includes(cat) ? cat : (GOAL_CATEGORIES.includes(target.category) ? target.category : "other"),
+        ...(resolvedParentId ? { parentGoalId: resolvedParentId } : {}),
+      }, targetSpaceId, { person: "owner", isMember: false });
+      createdGoal.read = true;
+      this.ws.save();
+    }
+    const updated = resolveGoalLead(this.ws.dir, botId, leadId, decision === "convert" ? "converted" : "dismissed", {
+      goalId: createdGoal?.id,
+    });
+    this.ws.notify?.();
+    return { lead: updated, ...(createdGoal ? { goal: createdGoal } : {}) };
   }
   /** Copilot tools that let a bot post to and maintain its own Feed, Ideas and Goals. */
   tools(bot, chat, run, task) {
@@ -337,6 +716,7 @@ export class Board {
     // them can open or change. A bot serves several people; one person's cards are not another's.
     const turn = this.ws.turnPeople(chat, task);
     const spaces = this.ws.spaces;
+    const ownerOnly = isOwnerOnlyChat(this.ws, chat);
     const changes = (space) => {
       if (!["own", "edit"].includes(spaces.canAll(space, turn.people))) throw new Error("The people in this chat can't change " + space.name + ".");
     };
@@ -398,16 +778,18 @@ export class Board {
       required: ["rationale"],
       additionalProperties: false,
     };
-    return [
+    const baseTools = [
       tool(
         "board_post",
-        "Post to the person's Today board. kind feed: something useful or timely to read (news, a finding, a reminder). kind idea: a suggestion the person can say yes to. kind goal: a goal to track, with a category (" + GOAL_CATEGORIES.join(", ") + "). Use a short title, optional Markdown body, optional deadlineAt ISO timestamp, and optional provenance explaining why this appeared.",
+        "Post to the person's Today board. kind feed: something useful or timely to read (news, a finding, a reminder). kind idea: a suggestion the person can say yes to. kind goal: a goal to track, with a category (" + GOAL_CATEGORIES.join(", ") + "), optional parentGoalId (one level only), and optional linkedRoutineIds. Use a short title, optional Markdown body, optional deadlineAt ISO timestamp, and optional provenance explaining why this appeared.",
         {
           kind: { type: "string", enum: BOARD_KINDS },
           title: string,
           body: string,
           links: linkList,
           category: { type: "string", enum: GOAL_CATEGORIES },
+          parentGoalId: { type: "string", description: "Optional top-level goal ID to create a level-1 subgoal in the same space." },
+          linkedRoutineIds: { type: "array", items: string, description: "Optional routine IDs linked to a goal." },
           deadlineAt: { type: "string", description: "Optional ISO-8601 deadline timestamp." },
           expiresAt: { type: "string", description: "Optional ISO-8601 expiry timestamp for ideas (defaults to 14 days)." },
           linkedTaskId: { type: "string", description: "Optional task ID linked to an idea." },
@@ -426,7 +808,7 @@ export class Board {
             isMember: turn.starter !== "owner",
             canAccessChat: (chatId) => turn.people.every((p) => this.ws.inChat?.(chatId, p) === true),
           });
-          return { posted: item.id, kind: item.kind, title: item.title };
+          return { posted: item.id, kind: item.kind, title: item.title, ...(item.parentGoalId ? { parentGoalId: item.parentGoalId } : {}) };
         },
       ),
       tool(
@@ -438,13 +820,15 @@ export class Board {
       ),
       tool(
         "board_update",
-        "Change one of your own board items: its title, body, links, goal category, deadlineAt, provenance, or set status to done, cleared or open.",
+        "Change one of your own board items: its title, body, links, goal category, parentGoalId, linkedRoutineIds, deadlineAt, provenance, or set status to done, cleared or open.",
         {
           id: string,
           title: string,
           body: string,
           links: linkList,
           category: { type: "string", enum: GOAL_CATEGORIES },
+          parentGoalId: { type: "string", description: "Optional top-level goal ID (empty string detaches from parent)." },
+          linkedRoutineIds: { type: "array", items: string, description: "Optional routine IDs linked to a goal." },
           deadlineAt: { type: "string", description: "Optional ISO-8601 deadline timestamp (empty string clears it)." },
           expiresAt: { type: "string", description: "Optional ISO-8601 expiry timestamp for ideas." },
           linkedTaskId: { type: "string", description: "Optional linked task ID for ideas." },
@@ -487,5 +871,134 @@ export class Board {
         },
       ),
     ];
+    if (!ownerOnly) return baseTools;
+
+    const ownerGoalTools = [
+      tool(
+        "goal_read",
+        "Read an owner goal's board record, level-1 subgoals, GOAL.md, study.json, recent progress.jsonl entries, Goal Briefing Letters, and bounded notes/ and files/ listings.",
+        {
+          goalId: { type: "string", description: "Goal ID from Today > Goals." },
+          includeBriefText: { type: "boolean", description: "Include full Markdown text of briefing letters (default true)." },
+          progressLimit: { type: "integer", description: "Max recent progress entries to return (default 50, max 200)." },
+          notesLimit: { type: "integer", description: "Max note listings to return (default 20, max 50)." },
+          filesLimit: { type: "integer", description: "Max file listings to return (default 20, max 50)." },
+        },
+        ["goalId"],
+        ({ goalId, includeBriefText, progressLimit, notesLimit, filesLimit }) => {
+          if (!isOwnerOnlyChat(this.ws, chat)) throw new Error("Goal workspace tools are owner-only.");
+          return this.readGoal(goalId, "owner", {
+            ownerOnly: true,
+            includeBriefText: includeBriefText !== false,
+            progressLimit: Number.isInteger(progressLimit) ? Math.max(1, Math.min(200, progressLimit)) : 50,
+            notesLimit: Number.isInteger(notesLimit) ? Math.max(1, Math.min(50, notesLimit)) : 20,
+            filesLimit: Number.isInteger(filesLimit) ? Math.max(1, Math.min(50, filesLimit)) : 20,
+          });
+        },
+      ),
+      tool(
+        "goal_progress_add",
+        "Log a dated progress entry to an owner goal's progress.jsonl workspace log and update the goal's progressCount and lastProgressAt.",
+        {
+          goalId: { type: "string", description: "Goal ID to log progress against." },
+          text: { type: "string", description: "Single-line summary of concrete progress made (no secrets)." },
+          confidence: { type: "number", description: "Confidence score between 0 and 1 (default 0.9)." },
+          sensitivity: { type: "string", enum: ["normal", "sensitive"], description: "Sensitivity level (default normal)." },
+          tags: { type: "array", items: string, description: "Optional short tags." },
+        },
+        ["goalId", "text"],
+        ({ goalId, text, confidence, sensitivity, tags }) => {
+          if (!isOwnerOnlyChat(this.ws, chat)) throw new Error("Goal workspace tools are owner-only.");
+          let userIdx = -1;
+          if (Array.isArray(chat?.messages)) {
+            for (let i = chat.messages.length - 1; i >= 0; i--) {
+              const m = chat.messages[i];
+              if (m?.role === "user" && (!m.author?.memberId || m.author.memberId === "owner")) {
+                userIdx = i;
+                break;
+              }
+            }
+          }
+          const source =
+            chat?.id && userIdx >= 0
+              ? { type: "chat", chatId: chat.id, message: userIdx, messageTime: chat.messages[userIdx]?.time ?? Date.now(), botId: bot.id }
+              : { type: "tool", runId: run?.id || "run", tool: "goal_progress_add", evidenceId: "progress", at: Date.now() };
+          return this.addGoalProgress(goalId, {
+            ownerOnly: true,
+            text,
+            confidence: typeof confidence === "number" ? confidence : 0.9,
+            sensitivity: sensitivity === "sensitive" ? "sensitive" : "normal",
+            tags,
+            source,
+            by: "bot",
+            botId: bot.id,
+            allowToolSource: true,
+          }, "owner");
+        },
+      ),
+      tool(
+        "goal_subgoal_create",
+        "Create a level-1 subgoal under an existing top-level owner goal. Nesting deeper than one level is rejected.",
+        {
+          parentGoalId: { type: "string", description: "Top-level goal ID to attach this subgoal to." },
+          title: { type: "string", description: "Short subgoal title." },
+          body: { type: "string", description: "Optional subgoal description." },
+          category: { type: "string", enum: GOAL_CATEGORIES },
+          deadlineAt: { type: "string", description: "Optional ISO-8601 deadline timestamp." },
+          linkedRoutineIds: { type: "array", items: string, description: "Optional routine IDs linked to this subgoal." },
+        },
+        ["parentGoalId", "title"],
+        ({ parentGoalId, title, body, category: cat, deadlineAt, linkedRoutineIds }) => {
+          if (!isOwnerOnlyChat(this.ws, chat)) throw new Error("Goal workspace tools are owner-only.");
+          const { item: parent } = this.goalItem(parentGoalId, "owner", { write: true, ownerOnly: true });
+          const created = this.post(bot.id, {
+            kind: "goal",
+            title,
+            body,
+            category: cat ?? parent.category,
+            deadlineAt,
+            parentGoalId: parent.id,
+            linkedRoutineIds,
+          }, parent.spaceId, { person: "owner", isMember: false });
+          return { id: created.id, parentGoalId: created.parentGoalId, title: created.title, category: created.category };
+        },
+      ),
+      tool(
+        "goal_letter_card",
+        "Render a Goal Briefing Letter as an interactive A2UI chat card for the owner.",
+        {
+          goalId: { type: "string", description: "Goal ID." },
+          date: { type: "string", description: "Optional YYYY-MM-DD letter date (defaults to latest letter)." },
+        },
+        ["goalId"],
+        ({ goalId, date }) => {
+          if (!isOwnerOnlyChat(this.ws, chat)) throw new Error("Goal briefing cards are owner-only.");
+          const { item } = this.goalItem(goalId, "owner", { write: false, ownerOnly: true });
+          const brief = date ? this.readGoalBrief(item.id, date, "owner") : this.listGoalBriefs(item.id, "owner", { includeContent: true }).briefs?.[0] ?? null;
+          if (!brief) throw new Error("No Goal Briefing Letter exists for this goal yet.");
+          const messages = buildGoalLetterA2UIMessages({ goal: item, brief, bot, read: brief.read });
+          const res = applyBotA2uiMessages(this.ws, bot, chat, run, messages, { allowMembers: false });
+          return { rendered: true, goalId: item.id, date: brief.date, read: brief.read, surfaceId: res.created[0] ?? res.updated[0] ?? null };
+        },
+      ),
+      tool(
+        "goal_lead_respond",
+        "Accept (convert to a real goal) or dismiss an offered inferred goal lead after the owner responds to it.",
+        {
+          leadId: { type: "string", description: "Inferred goal lead ID (gol_...)." },
+          decision: { type: "string", enum: ["convert", "dismiss"], description: "Convert the lead to a goal or dismiss it." },
+          title: { type: "string", description: "Optional refined goal title when converting." },
+          category: { type: "string", enum: GOAL_CATEGORIES },
+          parentGoalId: { type: "string", description: "Optional top-level parent goal ID when converting into a subgoal." },
+        },
+        ["leadId", "decision"],
+        ({ leadId, decision, title, category: cat, parentGoalId }) => {
+          if (!isOwnerOnlyChat(this.ws, chat)) throw new Error("Goal leads are owner-only.");
+          return this.respondGoalLead(bot.id, leadId, decision, { title, category: cat, parentGoalId }, "owner");
+        },
+      ),
+    ];
+
+    return [...baseTools, ...ownerGoalTools];
   }
 }

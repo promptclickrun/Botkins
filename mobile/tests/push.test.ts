@@ -124,6 +124,7 @@ test("the computer says it can notify and run phone tools, and a phone's choices
       activities: true,
       updates: true,
       spaces: true,
+      goalLetters: false,
       bots: { mode: "all", ids: [] },
       mutedBots: [],
     });

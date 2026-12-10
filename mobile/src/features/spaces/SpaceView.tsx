@@ -5,10 +5,11 @@ import { Maximize2 } from "lucide-react-native";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { FeedBriefHeader, ItemCard } from "@/features/today/Today";
+import { GoalsList } from "@/features/today/GoalWorkspace";
 import { rankBoardItems } from "@/features/today/feedRanking";
 import type { Bot, PanelView, SpaceSummary } from "@/link/types";
 import { myself } from "@/features/chat/people";
-import { useBots, useCan, usePart } from "@/state/hooks";
+import { useBots, useCan, useCapability, usePart } from "@/state/hooks";
 import { ago } from "@/state/time";
 import { offlineComputersNote } from "@/state/unified";
 import { Badge, Blocks, BotAvatar, Button, Dot, EmptyState, lift, Loading, Mascot, radius, Segmented, space, T, Tap, TwoUp, useShape, useTheme } from "@/ui";
@@ -201,6 +202,9 @@ export function SpaceView({
   }, [content, visitKey]);
   const cards = showFinished ? doneCards : openCards;
   const isFeedSpace = summary.builtin === "feed";
+  const isGoalsSpace = summary.builtin === "goals";
+  const canGoalWorkspaces = useCapability("goal-workspaces-v1");
+  const allSpaceGoals = useMemo(() => (content?.cards ?? []).filter((c) => c.kind === "goal"), [content]);
   const hasCardToggle = summary.builtin === "feed" || summary.builtin === "ideas" || summary.builtin === "goals" || doneCards.length > 0;
   // Host labels on panels are shown only when 2+ hosts contribute to this merged space.
   const panelHostCount = useMemo(() => new Set(panels.map((p) => p.hostId).filter(Boolean)).size, [panels]);
@@ -311,19 +315,35 @@ export function SpaceView({
           onAction={!showFinished && mayAdd ? () => openNewPanel(summary.id) : undefined}
         />
       )}
-      {cards.length > 0 && (
-        <TwoUp>
-          {cards.map((card) => (
-            // A computer that keeps single marks (`seenItems`) is told each card the person saw.
-            <ItemCard
-              key={card.id}
-              item={card}
-              bot={bots.get(card.botId)}
-              hostLabel={summary.merged ? card.hostName : undefined}
-              onSeen={!showFinished && content.seenItems && card.updatedAt > Math.max(seenAt, opened[card.id] ?? 0) ? () => markItemSeen(summary.id, card.id, card.updatedAt) : undefined}
-            />
-          ))}
-        </TwoUp>
+      {isGoalsSpace && canGoalWorkspaces ? (
+        <GoalsList
+          items={cards}
+          allGoals={allSpaceGoals}
+          bots={bots}
+          showFinished={showFinished}
+          showHostLabel={Boolean(summary.merged)}
+          spaceId={summary.id}
+          onGoalSeen={(card) => {
+            if (!showFinished && content.seenItems && card.updatedAt > Math.max(seenAt, opened[card.id] ?? 0)) {
+              markItemSeen(summary.id, card.id, card.updatedAt);
+            }
+          }}
+        />
+      ) : (
+        cards.length > 0 && (
+          <TwoUp>
+            {cards.map((card) => (
+              // A computer that keeps single marks (`seenItems`) is told each card the person saw.
+              <ItemCard
+                key={card.id}
+                item={card}
+                bot={bots.get(card.botId)}
+                hostLabel={summary.merged ? card.hostName : undefined}
+                onSeen={!showFinished && content.seenItems && card.updatedAt > Math.max(seenAt, opened[card.id] ?? 0) ? () => markItemSeen(summary.id, card.id, card.updatedAt) : undefined}
+              />
+            ))}
+          </TwoUp>
+        )
       )}
       {hasCardToggle && (
         <Button

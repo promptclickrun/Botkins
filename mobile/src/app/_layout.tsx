@@ -210,6 +210,7 @@ export default function RootLayout() {
               <Stack.Screen name="bot/[id]/proactive-setup" options={tall} />
               <Stack.Screen name="bot/access" />
               <Stack.Screen name="today" />
+              <Stack.Screen name="today/goal" />
               <Stack.Screen name="today/new" options={half} />
               <Stack.Screen name="today/routine" options={tall} />
               <Stack.Screen name="space/[id]" />

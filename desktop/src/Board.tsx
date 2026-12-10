@@ -1,7 +1,8 @@
 import AlertActions, { hasProactiveTeam, hasProactiveTraces } from "./AlertActions";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, ChevronRight, Clock, ExternalLink, HelpCircle, MessageCircle, Moon, RotateCcw, Sparkles, Target, ThumbsDown, ThumbsUp, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Clock, ExternalLink, HelpCircle, Mail, MessageCircle, Moon, Plus, RotateCcw, Sparkles, Target, ThumbsDown, ThumbsUp, X } from "lucide-react";
 import { BotAvatar } from "./Avatar";
+import GoalWorkspace, { hasGoalWorkspaces } from "./GoalWorkspace";
 import { HostChip } from "./RemoteHosts";
 import { RichText } from "./RichText";
 import { formatDeadlineLabel, rankBoardItems } from "./shared/feedRanking";
@@ -211,6 +212,11 @@ export default function BoardPanel({
   const kind = only ?? picked;
   const board = cards ?? state.board ?? [];
   const [openId, setOpenId] = useState("");
+  const [selectedGoalId, setSelectedGoalId] = useState("");
+  const [creatingGoal, setCreatingGoal] = useState(false);
+  const [newGoalTitle, setNewGoalTitle] = useState("");
+  const [newGoalCategory, setNewGoalCategory] = useState("productivity");
+  const [savingNewGoal, setSavingNewGoal] = useState(false);
   const [provenanceId, setProvenanceId] = useState("");
   const [finished, setFinished] = useState(false);
   const [why, setWhy] = useState("");
@@ -234,9 +240,24 @@ export default function BoardPanel({
   }
 
   const now = Date.now();
+  const subgoalsByParent = useMemo(() => {
+    const map = new Map<string, BoardItem[]>();
+    for (const item of board) {
+      if (item.kind === "goal" && item.parentGoalId) {
+        const list = map.get(item.parentGoalId) ?? [];
+        list.push(item);
+        map.set(item.parentGoalId, list);
+      }
+    }
+    return map;
+  }, [board]);
+
   const items = useMemo(() => {
     const filtered = board.filter(
-      (i) => i.kind === kind && (finished ? i.status !== "open" : i.status === "open" && !((i.snoozedUntil ?? 0) > now)),
+      (i) =>
+        i.kind === kind &&
+        (kind !== "goal" || !i.parentGoalId) &&
+        (finished ? i.status !== "open" : i.status === "open" && !((i.snoozedUntil ?? 0) > now)),
     );
     if (finished) {
       return [...filtered].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
@@ -248,25 +269,75 @@ export default function BoardPanel({
     if (kind === "feed" || kind === "idea") {
       return rankBoardItems(filtered, { now, readSnapshot: snapshot });
     }
-    return filtered;
+    return [...filtered].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
   }, [board, kind, finished, visitKey]);
+
+  const groupedGoals = useMemo(() => {
+    if (kind !== "goal") return [];
+    const byCat = new Map<string, BoardItem[]>();
+    for (const item of items) {
+      const cat = item.category && categories.includes(item.category) ? item.category : "other";
+      const list = byCat.get(cat) ?? [];
+      list.push(item);
+      byCat.set(cat, list);
+    }
+    return categories
+      .filter((c) => byCat.has(c))
+      .map((c) => ({ category: c, label: c[0].toUpperCase() + c.slice(1), items: byCat.get(c)! }));
+  }, [items, kind]);
+
+  const selectedGoal = useMemo(
+    () => (kind === "goal" && selectedGoalId ? board.find((i) => i.id === selectedGoalId && i.kind === "goal") ?? null : null),
+    [board, kind, selectedGoalId],
+  );
 
   const counts = Object.fromEntries(
     tabs.map((t) => [
       t.kind,
-      board.filter((i) => i.kind === t.kind && i.status === "open" && !((i.snoozedUntil ?? 0) > now) && !i.read)
-        .length,
+      board.filter((i) => {
+        if (i.kind !== t.kind || i.status !== "open" || (i.snoozedUntil ?? 0) > now) return false;
+        if (t.kind === "goal") {
+          if (i.parentGoalId) return false;
+          return !i.read || Boolean(i.latestBrief && !i.latestBrief.latestBriefRead);
+        }
+        return !i.read;
+      }).length,
     ]),
   );
   const tab = tabs.find((t) => t.kind === kind)!;
   const primary =
     (activeMergedHost ? state.bots.find((b) => (b.hostId ?? "local") === activeMergedHost) : undefined) ??
     state.bots[0];
+  const canCreateGoal = kind === "goal" && !finished && hasGoalWorkspaces(state) && teamCan(state, "today", "use") && Boolean(primary);
   const act = (id: string, action: Parameters<typeof window.botkins.boardAct>[1], value?: string) => window.botkins.boardAct(id, action, value).catch(fail);
   function toggle(item: BoardItem) {
     setWhy("");
     setOpenId(openId === item.id ? "" : item.id);
     if (!item.read) void act(item.id, "read");
+  }
+  function openGoal(item: BoardItem) {
+    setSelectedGoalId(item.id);
+    if (!item.read) void act(item.id, "read");
+  }
+  async function handleCreateGoal(e: React.FormEvent) {
+    e.preventDefault();
+    const title = newGoalTitle.trim();
+    if (!title || !primary || !window.botkins?.goalCreate || savingNewGoal) return;
+    setSavingNewGoal(true);
+    try {
+      const created = await window.botkins.goalCreate({
+        botId: primary.id,
+        title,
+        category: newGoalCategory,
+      });
+      setNewGoalTitle("");
+      setCreatingGoal(false);
+      if (created?.id) setSelectedGoalId(created.id);
+    } catch (err) {
+      fail(err);
+    } finally {
+      setSavingNewGoal(false);
+    }
   }
   return (
     <section className="live-panel today-panel wide board-panel" aria-label={only ? tab.label : "Feed, Ideas and Goals"}>
@@ -282,6 +353,7 @@ export default function BoardPanel({
               onClick={() => {
                 setKind(t.kind);
                 setOpenId("");
+                setSelectedGoalId("");
                 setProvenanceId("");
               }}
             >
@@ -290,12 +362,68 @@ export default function BoardPanel({
             </button>
           ))}
         </div>}
-        <button className="link-button board-finished" aria-pressed={finished} onClick={() => setFinished(!finished)}>
-          {finished ? "Show open" : "Show finished"}
-        </button>
+        <div className="board-head-actions">
+          {canCreateGoal && !selectedGoal && (
+            <button
+              type="button"
+              className="link-button"
+              onClick={() => setCreatingGoal((v) => !v)}
+            >
+              <Plus size={14} /> New goal
+            </button>
+          )}
+          {!selectedGoal && (
+            <button className="link-button board-finished" aria-pressed={finished} onClick={() => setFinished(!finished)}>
+              {finished ? "Show open" : "Show finished"}
+            </button>
+          )}
+        </div>
       </div>
       {kind === "feed" && hasFeedBrief(state) && <FeedBriefBar state={state} fail={fail} />}
-      {!items.length ? (
+      {creatingGoal && canCreateGoal && !selectedGoal && (
+        <form className="goal-create-bar" onSubmit={(e) => void handleCreateGoal(e)}>
+          <input
+            type="text"
+            placeholder="Goal title…"
+            value={newGoalTitle}
+            maxLength={200}
+            disabled={savingNewGoal}
+            onChange={(e) => setNewGoalTitle(e.target.value)}
+          />
+          <select
+            aria-label="Goal category"
+            value={newGoalCategory}
+            disabled={savingNewGoal}
+            onChange={(e) => setNewGoalCategory(e.target.value)}
+          >
+            {categories.map((c) => (
+              <option key={c} value={c}>
+                {c[0].toUpperCase() + c.slice(1)}
+              </option>
+            ))}
+          </select>
+          <button type="submit" className="primary" disabled={!newGoalTitle.trim() || savingNewGoal}>
+            {savingNewGoal ? "Adding…" : "Add"}
+          </button>
+          <button type="button" onClick={() => setCreatingGoal(false)} disabled={savingNewGoal}>
+            Cancel
+          </button>
+        </form>
+      )}
+      {selectedGoal ? (
+        <GoalWorkspace
+          state={state}
+          goal={selectedGoal}
+          bot={state.bots.find((b) => b.id === selectedGoal.botId)}
+          boardSubgoals={subgoalsByParent.get(selectedGoal.id) ?? []}
+          showHost={showHost}
+          onBack={() => setSelectedGoalId("")}
+          onDeleted={() => setSelectedGoalId("")}
+          onBoardAct={act}
+          startChat={startChat}
+          fail={fail}
+        />
+      ) : !items.length ? (
         <div className="board-empty">
           <p>{finished ? "Nothing finished yet." : tab.empty}</p>
           {!finished && mergedSources.length > 1 && (
@@ -316,6 +444,64 @@ export default function BoardPanel({
               <Sparkles size={15} /> Ask {primary.name}
             </button>
           )}
+        </div>
+      ) : kind === "goal" ? (
+        <div className="goal-groups" aria-label="Goals grouped by category">
+          {groupedGoals.map((group) => (
+            <div key={group.category} className="goal-group">
+              <div className="goal-group-head">
+                <span>{group.label}</span>
+                <small>{group.items.length}</small>
+              </div>
+              <ul className="board-list goal-group-list">
+                {group.items.map((item) => {
+                  const bot = state.bots.find((b) => b.id === item.botId);
+                  if (!bot) return null;
+                  const subs = subgoalsByParent.get(item.id) ?? [];
+                  const subCount = subs.length || item.subgoalCount || 0;
+                  const subDone = subs.filter((s) => s.status === "done").length;
+                  const progressCount = item.progressCount ?? 0;
+                  const brief = item.latestBrief;
+                  const unreadLetter = Boolean(brief && !brief.latestBriefRead);
+                  const deadline = formatDeadlineLabel(item.deadlineAt, now);
+                  return (
+                    <li key={item.id} className="board-item">
+                      <button className="board-row goal-list-row" onClick={() => openGoal(item)}>
+                        <BotAvatar bot={bot} size={32} />
+                        <span className="board-text">
+                          <strong>{item.title}</strong>
+                          <small className="goal-row-meta">
+                            <span>{bot.name}</span>
+                            {showHost && item.hostName && (
+                              <HostChip name={item.hostName} local={item.hostId === "local"} />
+                            )}
+                            {subCount > 0 && (
+                              <span>{subs.length ? `${subDone}/${subCount} subgoals` : `${subCount} subgoals`}</span>
+                            )}
+                            {progressCount > 0 && (
+                              <span>{progressCount} {progressCount === 1 ? "log" : "logs"}</span>
+                            )}
+                            {brief && (
+                              <span className={"goal-letter-pill" + (unreadLetter ? " unread" : "")}>
+                                <Mail size={11} /> {unreadLetter ? "New letter" : `Letter · ${brief.latestBriefDate}`}
+                              </span>
+                            )}
+                            {deadline && (
+                              <span className={"board-deadline board-deadline-" + deadline.tone}>
+                                <Clock size={11} /> {deadline.label}
+                              </span>
+                            )}
+                          </small>
+                        </span>
+                        {(unreadLetter || !item.read) && <i className="board-unread" aria-label="Unread" />}
+                        <ChevronRight size={16} className="goal-row-chevron" aria-hidden="true" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
         </div>
       ) : (
         <ul className="board-list">

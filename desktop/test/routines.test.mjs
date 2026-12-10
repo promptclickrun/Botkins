@@ -541,15 +541,18 @@ test("notification settings are validated and merged", () => {
     routines: true,
     requests: true,
     reminders: true,
+    goalLetters: false,
     quietHours: { enabled: true, from: "23:30", to: "07:00" },
     bots: { mode: "all", ids: [] },
     mutedBots: [],
   });
   assert.equal(changeSettings(s, { notifications: { reminders: false } }).notifications.reminders, false);
+  assert.equal(changeSettings(s, { notifications: { goalLetters: true } }).notifications.goalLetters, true);
   const filtered = changeSettings(s, { notifications: { bots: { mode: "only", ids: ["pip", "pip"] }, mutedBots: ["scout"] } });
   assert.deepEqual(filtered.notifications.bots, { mode: "only", ids: ["pip"] });
   assert.deepEqual(filtered.notifications.mutedBots, ["scout"]);
   assert.throws(() => changeSettings(s, { notifications: { reminders: "yes" } }), /Invalid notification/);
+  assert.throws(() => changeSettings(s, { notifications: { goalLetters: "yes" } }), /Invalid notification/);
   assert.throws(() => changeSettings(s, { notifications: { quietHours: { from: "24:00" } } }), /Invalid notification/);
   assert.throws(() => changeSettings(s, { notifications: { replies: "yes" } }), /Invalid notification/);
   assert.throws(() => changeSettings(s, { notifications: { sound: true } }), /Invalid notification/);

@@ -448,3 +448,492 @@
   color: var(--accent-text);
   font-size: inherit;
 }
+
+/* Goal workspaces: grouped list, 1-tap detail view, Goal Briefing Letter card, and delete confirmation. */
+.board-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+.goal-create-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+.goal-create-bar input {
+  flex: 1 1 180px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: calc(13px * var(--text-scale));
+}
+.goal-create-bar select {
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: calc(13px * var(--text-scale));
+}
+.goal-groups {
+  display: grid;
+  gap: 14px;
+  margin-top: 10px;
+  max-height: 480px;
+  overflow: auto;
+}
+.goal-group {
+  display: grid;
+  gap: 4px;
+}
+.goal-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.goal-group-list {
+  margin-top: 0;
+  max-height: none;
+  overflow: visible;
+}
+.goal-list-row {
+  align-items: center;
+}
+.goal-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.goal-row-chevron {
+  color: var(--faint);
+  flex-shrink: 0;
+}
+.goal-letter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: var(--sunken);
+  color: var(--ink-2);
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 600;
+}
+.goal-letter-pill.unread {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.goal-ws {
+  display: grid;
+  gap: 14px;
+  margin-top: 8px;
+}
+.goal-ws-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.goal-ws-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.goal-ws-nav-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.goal-pill {
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: var(--sunken);
+  color: var(--ink-2);
+  font-size: calc(11.5px * var(--text-scale));
+  font-weight: 600;
+  text-transform: capitalize;
+}
+.goal-pill-muted {
+  color: var(--muted);
+}
+.goal-ws-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.goal-ws-title-wrap {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.goal-ws-title-wrap h3 {
+  margin: 0;
+  font-size: calc(17px * var(--text-scale));
+  font-weight: 650;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.goal-ws-title-wrap small {
+  color: var(--muted);
+  font-size: calc(12.5px * var(--text-scale));
+}
+.goal-ws-body {
+  color: var(--ink-2);
+}
+.goal-ws-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.goal-delete-btn {
+  margin-left: auto;
+  color: var(--danger);
+  border-color: transparent;
+}
+.goal-danger-btn {
+  background: var(--danger);
+  color: var(--on-accent);
+  border-color: transparent;
+}
+.goal-confirm {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+}
+.goal-confirm p {
+  margin: 0;
+  font-size: calc(13px * var(--text-scale));
+  color: var(--ink);
+  line-height: 1.45;
+}
+.goal-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.goal-letter-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+  border: 1px solid var(--line);
+}
+.goal-letter-card.unread {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+.goal-letter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.goal-letter-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+  color: var(--accent-text);
+}
+.goal-letter-badge {
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 600;
+}
+.goal-letter-badge.unread {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.goal-letter-badge.read {
+  background: var(--surface);
+  color: var(--muted);
+}
+.goal-letter-title {
+  margin: 0;
+  font-size: calc(15px * var(--text-scale));
+  font-weight: 650;
+  color: var(--ink);
+}
+.goal-letter-body {
+  font-size: calc(13.5px * var(--text-scale));
+  line-height: 1.5;
+  color: var(--ink);
+}
+.goal-letter-step {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border-left: 3px solid var(--accent);
+}
+.goal-letter-step small {
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 650;
+  color: var(--accent-text);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.goal-letter-step p {
+  margin: 0;
+  font-size: calc(13.5px * var(--text-scale));
+  color: var(--ink);
+}
+.goal-letter-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.goal-letter-dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.goal-date-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 99px;
+  font-size: calc(11.5px * var(--text-scale));
+  background: var(--surface);
+  color: var(--muted);
+}
+.goal-date-chip.active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.goal-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.goal-section {
+  display: grid;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.goal-study-card {
+  padding: 12px 14px;
+  border-top: 0;
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+.goal-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.goal-section-head h4 {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 650;
+  color: var(--ink);
+}
+.goal-section-head small {
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+}
+.goal-study-text,
+.goal-study-step {
+  margin: 0;
+  font-size: calc(13px * var(--text-scale));
+  color: var(--ink-2);
+  line-height: 1.45;
+}
+.goal-study-meta {
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+}
+.goal-sublist,
+.goal-progress-list,
+.goal-file-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.goal-subrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+}
+.goal-subrow.done .goal-subtitle > span {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.goal-subcheck {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1.5px solid var(--muted);
+  background: transparent;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.goal-subcheck[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.goal-subtitle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: calc(13.5px * var(--text-scale));
+  color: var(--ink);
+}
+.goal-subtitle small {
+  color: var(--muted);
+  font-size: calc(11.5px * var(--text-scale));
+}
+.goal-sub-del {
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.goal-sub-del:hover {
+  color: var(--danger);
+}
+.goal-sub-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.goal-sub-confirm button {
+  padding: 3px 8px;
+  font-size: calc(12px * var(--text-scale));
+}
+.goal-inline-form {
+  display: flex;
+  gap: 8px;
+}
+.goal-inline-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: calc(13px * var(--text-scale));
+}
+.goal-progress-item {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  align-items: baseline;
+  font-size: calc(13px * var(--text-scale));
+  padding: 4px 0;
+}
+.goal-progress-item time {
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+  white-space: nowrap;
+}
+.goal-progress-text {
+  color: var(--ink-2);
+  line-height: 1.4;
+}
+.goal-empty-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+}
+.goal-files-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  color: var(--ink-2);
+  font-weight: 600;
+}
+.goal-files-body {
+  display: grid;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+}
+.goal-doc-box,
+.goal-notes-box {
+  display: grid;
+  gap: 6px;
+}
+.goal-doc-editor,
+.goal-note-form {
+  display: grid;
+  gap: 8px;
+}
+.goal-doc-editor textarea,
+.goal-note-form textarea,
+.goal-note-form input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: calc(13px * var(--text-scale));
+}
+.goal-doc-preview {
+  font-size: calc(13px * var(--text-scale));
+  color: var(--ink-2);
+}
+.goal-file-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: calc(12.5px * var(--text-scale));
+  color: var(--ink-2);
+}
+.goal-file-list small {
+  color: var(--muted);
+}

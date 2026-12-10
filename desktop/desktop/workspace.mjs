@@ -148,6 +148,7 @@ import { meterLimit } from "./modeldetails.mjs";
 import { ToolBridge } from "./providers/toolbridge.mjs";
 import { HostDispatch } from "./host-dispatch.mjs";
 import { NodeHost } from "./node-host.mjs";
+import { createGoalStudyPass } from "./goal-study.mjs";
 import { ComputerUse } from "./computer-use.mjs";
 import { DeviceSimulators } from "./simulators.mjs";
 import { Interactions } from "./interactions.mjs";
@@ -234,6 +235,7 @@ import { HillClimber } from "./hill-climber.mjs";
 import { createVoiceDigestUpkeepPass, VoiceContext } from "./voice-context.mjs";
 import { Upkeep } from "./upkeep.mjs";
 import { isOwnerOnlyChat } from "./continuity-guard.mjs";
+import { findMatchingGoalLeads, formatGoalLeadsPromptSection, markGoalLeadOffered } from "./goal-workspaces.mjs";
 import { Reminders } from "./reminders.mjs";
 import { sweepOld } from "./disk-health.mjs";
 import { sweepRouterSandboxes } from "./router-sandbox.mjs";
@@ -729,6 +731,7 @@ export class Workspace {
     this.upkeep.registerPass(createVoiceDigestUpkeepPass(this, this.voiceContext));
     this.upkeep.registerPass(createSkillsReviewUpkeepPass(this));
     this.upkeep.registerPass(createDreamUpkeepPass(this));
+    this.upkeep.registerPass(createGoalStudyPass(this));
     // Pages of panels and cards, each a person's (desktop/spaces.mjs). Every panel and card is in one.
     this.spaces = new Spaces(this);
     this.projects = new Projects(this);
@@ -1052,6 +1055,7 @@ export class Workspace {
     const { feedBriefs: _feedBriefs, ...restState } = this.state;
     return {
       ...restState,
+      board: this.board.snapshotItems(this.state.board),
       chats: this.state.chats.map(visibleChat),
       // The harness that runs turns: the default gives way while its program isn't here and nobody chose.
       settings: { ...this.state.settings, harness: this.harness.effective() },
@@ -5247,7 +5251,11 @@ export class Workspace {
     const chat = this.chat(run.chatId);
     // Botkins' own note (a continuation) is not from the person, so no speaker is put in front of it.
     const { note, ...sent } = input;
-    const prompt = note ? input.prompt : this.speakerPrompt(input.prompt, chat, run, task, { labelled: isGroup(chat) });
+    let prompt = note ? input.prompt : this.speakerPrompt(input.prompt, chat, run, task, { labelled: isGroup(chat) });
+    if (!note && !run?.scheduleId && !run?.panelId && !run?.taskId && typeof input.prompt === "string") {
+      const leadSection = this.goalLeadsContextForTurn(chat, bot.id, input.prompt, { markOffered: true });
+      if (leadSection) prompt += "\n\n" + leadSection;
+    }
     // Time to first token is measured from here, the same way on every harness (streamDelta).
     task.sentAt ??= Date.now();
     task.clock?.mark("sent", task.sentAt);
@@ -5255,6 +5263,22 @@ export class Workspace {
     const meter = session.providerId === "botkins" ? this.meterFor(chat, run) : null;
     // No time limit: the person stops a turn that runs too long, and a turn whose harness is gone ends by itself.
     return session.send({ ...sent, ...(prompt !== input.prompt && { prompt }), ...(meter && { meter }) }, undefined, onReady);
+  }
+  /**
+   * Owner-only S20 inferred goal leads matched against the current turn's confirming context.
+   * Never runs in multi-person or non-owner chats, and marks matched leads as offered once.
+   */
+  goalLeadsContextForTurn(chat, botId, promptText, { markOffered = true } = {}) {
+    if (!this.dir || !botId || !chat || typeof promptText !== "string" || !promptText.trim()) return "";
+    if (!isOwnerOnlyChat(this, chat)) return "";
+    const matched = findMatchingGoalLeads(this.dir, botId, promptText, { max: 2 });
+    if (!matched.length) return "";
+    if (markOffered) {
+      for (const lead of matched) {
+        try { markGoalLeadOffered(this.dir, botId, lead.id); } catch {}
+      }
+    }
+    return formatGoalLeadsPromptSection(matched);
   }
   /**
    * The model meter for a turn (Settings › General › Model meter, `settings.modelMeter`): whether it

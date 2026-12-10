@@ -402,6 +402,8 @@ export function scopePartsForHost(
         ...item,
         id: s(item.id),
         botId: s(item.botId),
+        ...(item.parentGoalId ? { parentGoalId: s(item.parentGoalId) } : {}),
+        ...(item.linkedRoutineIds?.length ? { linkedRoutineIds: item.linkedRoutineIds.map((rid) => s(rid)) } : {}),
         ...(item.proactiveRunId ? { proactiveRunId: s(item.proactiveRunId) } : {}),
         ...tag,
       }));
@@ -1297,6 +1299,17 @@ export function rescopeMobileResult<T>(method: string, result: T, hostId: string
         ...(entry.turnId ? { turnId: s(entry.turnId) } : {}),
       })) as unknown as T;
     }
+    if (method === "goalLeads") {
+      return (result as unknown as Array<Record<string, unknown>>).map((lead) =>
+        lead && typeof lead === "object"
+          ? {
+              ...lead,
+              ...(typeof lead.botId === "string" && lead.botId ? { botId: s(lead.botId) } : {}),
+              ...(typeof lead.convertedGoalId === "string" && lead.convertedGoalId ? { convertedGoalId: s(lead.convertedGoalId) } : {}),
+            }
+          : lead,
+      ) as unknown as T;
+    }
     return result;
   }
   if (typeof result !== "object") return result;
@@ -1406,8 +1419,105 @@ export function rescopeMobileResult<T>(method: string, result: T, hostId: string
         })),
       }),
       ...(content.cards && {
-        cards: content.cards.map((c) => ({ ...c, id: s(c.id), botId: s(c.botId), hostId })),
+        cards: content.cards.map((c) => ({
+          ...c,
+          id: s(c.id),
+          botId: s(c.botId),
+          ...(c.parentGoalId ? { parentGoalId: s(c.parentGoalId) } : {}),
+          ...(c.linkedRoutineIds?.length ? { linkedRoutineIds: c.linkedRoutineIds.map((rid) => s(rid)) } : {}),
+          hostId,
+        })),
       }),
+    } as unknown as T;
+  }
+  if (method === "goalCreate" && result && typeof result === "object") {
+    const g = result as unknown as BoardItem;
+    return {
+      ...g,
+      ...(g.id ? { id: s(g.id) } : {}),
+      ...(g.botId ? { botId: s(g.botId) } : {}),
+      ...(g.spaceId ? { spaceId: s(g.spaceId) } : {}),
+      ...(g.parentGoalId ? { parentGoalId: s(g.parentGoalId) } : {}),
+      ...(g.linkedRoutineIds?.length ? { linkedRoutineIds: g.linkedRoutineIds.map((rid) => s(rid)) } : {}),
+    } as unknown as T;
+  }
+  if (method === "goalRead" && result && typeof result === "object") {
+    const r = result as Record<string, unknown>;
+    const goal = r.goal && typeof r.goal === "object" ? (r.goal as BoardItem) : null;
+    const subgoals = Array.isArray(r.subgoals)
+      ? (r.subgoals as Array<Record<string, unknown>>).map((sg) =>
+          sg && typeof sg === "object"
+            ? {
+                ...sg,
+                ...(typeof sg.id === "string" && sg.id ? { id: s(sg.id) } : {}),
+                ...(typeof sg.botId === "string" && sg.botId ? { botId: s(sg.botId) } : {}),
+                ...(typeof sg.spaceId === "string" && sg.spaceId ? { spaceId: s(sg.spaceId) } : {}),
+                ...(typeof sg.parentGoalId === "string" && sg.parentGoalId ? { parentGoalId: s(sg.parentGoalId) } : {}),
+              }
+            : sg,
+        )
+      : r.subgoals;
+    const study = r.study && typeof r.study === "object" ? (r.study as Record<string, unknown>) : null;
+    return {
+      ...r,
+      ...(typeof r.goalId === "string" && r.goalId ? { goalId: s(r.goalId) } : {}),
+      ...(goal
+        ? {
+            goal: {
+              ...goal,
+              ...(goal.id ? { id: s(goal.id) } : {}),
+              ...(goal.botId ? { botId: s(goal.botId) } : {}),
+              ...(goal.spaceId ? { spaceId: s(goal.spaceId) } : {}),
+              ...(goal.parentGoalId ? { parentGoalId: s(goal.parentGoalId) } : {}),
+              ...(goal.linkedRoutineIds?.length ? { linkedRoutineIds: goal.linkedRoutineIds.map((rid) => s(rid)) } : {}),
+            },
+          }
+        : {}),
+      ...(subgoals !== undefined ? { subgoals } : {}),
+      ...(study
+        ? {
+            study: {
+              ...study,
+              ...(typeof study.goalId === "string" && study.goalId ? { goalId: s(study.goalId) } : {}),
+              ...(typeof study.botId === "string" && study.botId ? { botId: s(study.botId) } : {}),
+            },
+          }
+        : {}),
+    } as unknown as T;
+  }
+  if ((method === "goalProgressAdd" || method === "goalDocSave" || method === "goalNoteSave" || method === "goalLetterRead") && result && typeof result === "object") {
+    const r = result as Record<string, unknown>;
+    return {
+      ...r,
+      ...(typeof r.goalId === "string" && r.goalId ? { goalId: s(r.goalId) } : {}),
+    } as unknown as T;
+  }
+  if (method === "goalLeadRespond" && result && typeof result === "object") {
+    const r = result as Record<string, unknown>;
+    const g = r.goal && typeof r.goal === "object" ? (r.goal as BoardItem) : null;
+    const lead = r.lead && typeof r.lead === "object" ? (r.lead as Record<string, unknown>) : null;
+    return {
+      ...r,
+      ...(lead
+        ? {
+            lead: {
+              ...lead,
+              ...(typeof lead.botId === "string" && lead.botId ? { botId: s(lead.botId) } : {}),
+              ...(typeof lead.convertedGoalId === "string" && lead.convertedGoalId ? { convertedGoalId: s(lead.convertedGoalId) } : {}),
+            },
+          }
+        : {}),
+      ...(g
+        ? {
+            goal: {
+              ...g,
+              ...(g.id ? { id: s(g.id) } : {}),
+              ...(g.botId ? { botId: s(g.botId) } : {}),
+              ...(g.spaceId ? { spaceId: s(g.spaceId) } : {}),
+              ...(g.parentGoalId ? { parentGoalId: s(g.parentGoalId) } : {}),
+            },
+          }
+        : {}),
     } as unknown as T;
   }
   if (method === "mentionables" && result && typeof result === "object") {

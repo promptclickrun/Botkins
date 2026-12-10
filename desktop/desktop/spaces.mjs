@@ -234,7 +234,7 @@ export class Spaces {
       id: space.id,
       rev: space.rev,
       panels: this.panels(id).filter((panel) => this.seesBot(person, panel.botId) && (change || !panel.hidden)).map(view),
-      cards: this.cards(id).filter((card) => this.seesBot(person, card.botId)),
+      cards: this.ws.board.snapshotItems(this.cards(id).filter((card) => this.seesBot(person, card.botId))),
     };
   }
   rename(id, name, person = OWNER) {
@@ -253,7 +253,9 @@ export class Spaces {
     const panels = this.panels(id);
     for (const panel of panels) this.ws.frames.removeOwner("panel:" + panel.id);
     this.ws.state.panels = this.ws.state.panels.filter((panel) => panel.spaceId !== id);
+    const removedGoalIds = this.ws.state.board.filter((card) => card.spaceId === id && card.kind === "goal").map((card) => card.id);
     this.ws.state.board = this.ws.state.board.filter((card) => card.spaceId !== id);
+    this.ws.board.cleanupGoalIds(removedGoalIds);
     this.ws.state.spaces = this.all.filter((item) => item !== space);
     for (const chat of this.ws.state.chats) if (chat.spaceId === id) delete chat.spaceId;
     this.ws.save();

@@ -18,6 +18,7 @@ import { useApp } from "@/state/store";
 import { ago, upcoming } from "@/state/time";
 import { Badge, Blocks, BotAvatar, Button, EmptyState, Field, Glass, Group, IconButton, Label, lift, Loading, Markdown, Mascot, Page, radius, Row, Segmented, space, T, Tap, tint, TwoUp, useTheme } from "@/ui";
 import { formatDeadlineLabel, rankBoardItems } from "./feedRanking";
+import { GoalsList } from "./GoalWorkspace";
 
 type Segment = "feed" | "idea" | "goal" | "panels";
 const SEGMENTS: { value: Segment; label: string }[] = [
@@ -635,6 +636,7 @@ export function TodayContent({ seen }: { seen?: SeenSignal }) {
   const canCreate = useCan("today", "create");
   const canManage = useCan("today", "manage");
   const canChat = useCan("agents", "chat");
+  const canGoalWorkspaces = useCapability("goal-workspaces-v1");
 
   const bots = useMemo(() => new Map(allBots.map((bot) => [bot.id, bot])), [allBots]);
   const primary = allBots[0];
@@ -642,12 +644,18 @@ export function TodayContent({ seen }: { seen?: SeenSignal }) {
     const now = Date.now();
     return (board ?? []).filter((item) => item.status === "open" && !(item.snoozedUntil && item.snoozedUntil > now));
   }, [board]);
+  const allGoals = useMemo(() => (board ?? []).filter((item) => item.kind === "goal"), [board]);
   const done = useMemo(() => (board ?? []).filter((item) => item.status !== "open").sort((a, b) => b.updatedAt - a.updatedAt), [board]);
   const shownPanels = useMemo(() => (panels ?? []).filter((panel) => !panel.hidden), [panels]);
   const hiddenPanels = useMemo(() => (panels ?? []).filter((panel) => panel.hidden), [panels]);
   const all = panels ?? [];
 
-  const count = (segment: Segment) => (segment === "panels" ? (panels?.length ?? 0) : openAll.filter((item) => item.kind === segment).length);
+  const count = (segment: Segment) =>
+    segment === "panels"
+      ? (panels?.length ?? 0)
+      : segment === "goal" && canGoalWorkspaces
+        ? openAll.filter((item) => item.kind === "goal" && !item.parentGoalId).length
+        : openAll.filter((item) => item.kind === segment).length;
   const filled = SEGMENTS.filter((segment) => count(segment.value) > 0);
   // Panels stays offered, so a first panel can always be asked for.
   const options = filled.length >= 2 ? SEGMENTS.filter((segment) => segment.value === "panels" || count(segment.value) > 0) : SEGMENTS;
@@ -686,7 +694,22 @@ export function TodayContent({ seen }: { seen?: SeenSignal }) {
           {segment !== "panels" ? (
             <>
               {segment === "feed" && <FeedBriefHeader />}
-              {list.length === 0 ? (
+              {segment === "goal" && canGoalWorkspaces ? (
+                <>
+                  <GoalsList items={list} allGoals={allGoals} bots={bots} showFinished={showing} />
+                  {list.filter((item) => !item.parentGoalId).length === 0 &&
+                    (showing ? (
+                      <EmptyState title="Nothing finished yet" />
+                    ) : (
+                      <EmptyState
+                        art={<Mascot size={96} state="idle" />}
+                        title={EMPTY[segment]}
+                        action={primary && canChat ? "Ask " + primary.name : undefined}
+                        onAction={primary && canChat ? () => void askBot(primary.id, ASK[segment]) : undefined}
+                      />
+                    ))}
+                </>
+              ) : list.length === 0 ? (
                 showing ? (
                   <EmptyState title="Nothing finished yet" />
                 ) : (

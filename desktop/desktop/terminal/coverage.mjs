@@ -402,6 +402,14 @@ export const WORKSPACE = {
   boardAct: cmd("cards act"),
   feedBrief: cmd("cards brief"),
   setFeedBrief: cmd("cards set-brief"),
+  goalCreate: cmd("goals add"),
+  goalRead: cmd("goals show"),
+  goalProgressAdd: cmd("goals progress"),
+  goalDocSave: cmd("goals doc"),
+  goalNoteSave: cmd("goals note"),
+  goalLetterRead: cmd("goals letter-read"),
+  goalLeads: cmd("goals leads"),
+  goalLeadRespond: cmd("goals lead-respond"),
   // Spaces ("spaces-v1"): the app's twelve calls, and the link's own for sharing, order and "Notify me", as the owner's window makes them.
   "spaces.read": cmd("spaces show"), // and `spaces list`
   "spaces.create": cmd("spaces add"),
@@ -978,6 +986,13 @@ export const CHANGES = {
   "github.setRepo": (args) => args?.[0] ?? "repo",
   "github.setSettings": (args) => (args?.[0]?.relayUserTokenFallback ? "relayUserTokenFallback:on" : "relayUserTokenFallback:off"),
   "github.unbind": (args) => (args?.[0] ? String(args[0]) : "installation"),
+  // Goal workspaces: log goal/lead ids only, never titles, notes or progress text.
+  "goal.create": (args, value) => value?.id ?? args?.[0]?.parentGoalId ?? "goal",
+  "goal.progress": (args) => args?.[0] ?? "goal",
+  "goal.doc": (args) => args?.[0] ?? "goal",
+  "goal.note": (args) => args?.[0] ?? "goal",
+  "goal.letterRead": (args) => (args?.[0] && args?.[1] ? `${args[0]}:${args[1]}` : args?.[0] ?? "goal"),
+  "goal.leadRespond": (args) => (args?.[1] && args?.[2] ? `${args[1]} (${args[2]})` : args?.[1] ?? "lead"),
   // Device simulators: log device id or chat id only, never typed text input or frame bytes.
   "simulators.install": () => "toolchain",
   "simulators.boot": (args, value) => value?.deviceId ?? args?.[0]?.deviceId ?? null,
@@ -998,7 +1013,7 @@ export const MORE_READS = {
   credentials: ["credentials.list", "credentials.grants", "credentials.audit", "credentials.vault", "credentials.managers", "protonPass.installPlan", "protonPass.signInRead", "providers.usage", "providers.installPlan", "providers.install.read", "providers.install.input", "providers.install.cancel"],
   voice: ["voice.get", "voice.options", "voice.models.list"], // (`voice.options` can make the service ask a provider for its lists, with the saved key, at the address that the app saved: the call cannot choose it.)
   // (Spaces and panels)
-  spaces: ["space.list", "space.get", "panel.list", "panel.get", "panel.routine.review", "card.list", "card.get", "card.brief"],
+  spaces: ["space.list", "space.get", "panel.list", "panel.get", "panel.routine.review", "card.list", "card.get", "card.brief", "goal.read", "goal.leads"],
   // (Sharing a space)
   sharing: ["sharing.list", "sharing.get", "sharing.preview", "sharing.getLinks"], // (`sharing.preview` changes nothing: it says who a change would add.)
   // (The team)

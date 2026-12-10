@@ -1576,6 +1576,167 @@ export type FeedBriefSaveResult = FeedBriefState & {
   queued: boolean;
 };
 
+export type GoalLetterSummary = {
+  latestBriefDate: string;
+  latestBriefTitle: string;
+  latestBriefPreview: string;
+  latestBriefNextStep?: string;
+  latestBriefRead: boolean;
+  unreadBriefCount: number;
+  briefCount: number;
+};
+
+export type GoalStudyState = {
+  version?: number;
+  goalId?: string;
+  botId?: string;
+  updatedAt?: number;
+  standing?: string;
+  category?: string;
+  focus?: string;
+  mastery?: string;
+  mode?: string;
+  nextStep?: string;
+  nextReviewAt?: number | null;
+  rationale?: string;
+  valueContext?: string;
+  lastStudiedAt?: number;
+  lastLetterDate?: string | null;
+  lastLetterAt?: number | null;
+};
+
+export type GoalProgressEntry = {
+  id: string;
+  v?: number;
+  kind: string;
+  text: string;
+  confidence?: number;
+  sensitivity?: "normal" | "sensitive";
+  tags?: string[];
+  source?: ProvenanceSource;
+  by?: string;
+  bots?: string[];
+  observedAt?: number;
+  createdAt: number;
+  updatedAt?: number;
+};
+
+export type GoalBriefLetter = {
+  date: string;
+  filename: string;
+  title: string;
+  preview: string;
+  nextStep?: string;
+  bytes: number;
+  updatedAt?: number;
+  archived?: boolean;
+  read: boolean;
+  readAt?: number | null;
+  content?: string;
+};
+
+export type GoalNoteFile = {
+  path: string;
+  bytes: number;
+  updatedAt: number;
+  content?: string;
+};
+
+export type GoalBinaryFile = {
+  path: string;
+  bytes: number;
+  updatedAt: number;
+};
+
+export type GoalSubgoalSummary = {
+  id: string;
+  botId?: string;
+  spaceId?: string;
+  parentGoalId?: string;
+  title: string;
+  body?: string;
+  status: BoardItem["status"];
+  category?: string;
+  progressCount: number;
+  lastProgressAt: number | null;
+  createdAt?: number;
+  updatedAt: number;
+};
+
+export type GoalWorkspaceDetail = {
+  goal: BoardItem;
+  subgoals: GoalSubgoalSummary[];
+  latestBrief: GoalLetterSummary | null;
+  exists: boolean;
+  goalId: string;
+  goalMd: string;
+  study: GoalStudyState | null;
+  progress: { total: number; entries: GoalProgressEntry[] };
+  briefs: GoalBriefLetter[];
+  archivedBriefCount: number;
+  unreadBriefCount: number;
+  notes: { totalBytes: number; files: GoalNoteFile[] };
+  files: { totalBytes: number; files: GoalBinaryFile[] };
+};
+
+export type GoalCreateInput = {
+  title: string;
+  body?: string;
+  category?: string;
+  parentGoalId?: string;
+  linkedRoutineIds?: string[];
+  spaceId?: string;
+  botId?: string;
+  links?: { url: string; title?: string }[];
+  goalMd?: string;
+};
+
+export type GoalReadOptions = {
+  progressLimit?: number;
+  briefLimit?: number;
+  includeBriefContent?: boolean;
+  includeArchivedBriefs?: boolean;
+  notesLimit?: number;
+  includeNoteContent?: boolean;
+  filesLimit?: number;
+};
+
+export type GoalProgressAddInput = {
+  text: string;
+  tags?: string[];
+  sensitivity?: "normal" | "sensitive";
+  source?: ProvenanceSource;
+  botId?: string;
+};
+
+export type GoalProgressAddResult = {
+  entry: GoalProgressEntry;
+  progressCount: number;
+  lastProgressAt: number;
+};
+
+export type GoalLeadEntry = {
+  id: string;
+  v?: number;
+  kind: "goal-lead";
+  botId?: string;
+  text: string;
+  title: string;
+  rationale: string;
+  confidence: number;
+  category?: string;
+  evidence?: ProvenanceSource[];
+  whatWouldConfirm?: string[];
+  whatWouldReject?: string[];
+  gentleNextMoment?: string;
+  leadState: "pending" | "offered" | "converted" | "dismissed";
+  createdAt: number;
+  updatedAt: number;
+  offeredAt?: number;
+  resolvedAt?: number;
+  convertedGoalId?: string;
+};
+
 export type BoardItem = {
   id: string;
   botId: string;
@@ -1584,6 +1745,20 @@ export type BoardItem = {
   body: string;
   links?: { url: string; title: string }[];
   category?: string;
+  /** Optional space ID when the item lives in a space. */
+  spaceId?: string;
+  /** Optional level-1 parent goal ID (strictly 1 level deep). */
+  parentGoalId?: string;
+  /** Linked routine IDs working toward this goal. */
+  linkedRoutineIds?: string[];
+  /** Count of §4 progress entries in `<data>/goals/<id>/progress.jsonl`. */
+  progressCount?: number;
+  /** Epoch ms of the most recent progress entry. */
+  lastProgressAt?: number;
+  /** Number of level-1 subgoals under this top-level goal. */
+  subgoalCount?: number;
+  /** Summary of the latest Goal Briefing Letter and unread count. */
+  latestBrief?: GoalLetterSummary | null;
   status: "open" | "done" | "cleared" | "retired";
   answer?: "yes" | "goal";
   read: boolean;
@@ -1828,6 +2003,8 @@ export type NotificationSettings = {
   requests: boolean;
   /** One plain reminder when something is left waiting on a person, with no model. On from the start. Missing on a computer without "proactive-team-v1". */
   reminders?: boolean;
+  /** Opt-in alerts when an overnight Goal Briefing Letter arrives ("goal-workspaces-v1"). Defaults to off. */
+  goalLetters?: boolean;
   quietHours: { enabled: boolean; from: string; to: string };
   bots?: BotNotificationFilter;
   mutedBots?: string[];
@@ -2964,6 +3141,7 @@ export type PushPrefs = {
   activities: boolean;
   updates?: boolean;
   spaces?: boolean;
+  goalLetters?: boolean;
   bots?: BotNotificationFilter;
   mutedBots?: string[];
 };
@@ -3612,6 +3790,22 @@ export type Calls = {
   feedBrief(): FeedBriefState;
   /** Saves this person's steerable Feed Brief ("feed-brief-v1") and queues one fresh Feed post when text changed. */
   setFeedBrief(text: string): FeedBriefSaveResult;
+  /** Creates a top-level goal or 1-level subgoal ("goal-workspaces-v1"). */
+  goalCreate(input: GoalCreateInput): BoardItem;
+  /** Reads a goal's board record, subgoals, study state, progress, letters, notes and files ("goal-workspaces-v1"). */
+  goalRead(goalId: string, options?: GoalReadOptions): GoalWorkspaceDetail;
+  /** Appends a §4 provenance progress entry to a goal workspace ("goal-workspaces-v1"). */
+  goalProgressAdd(goalId: string, input: GoalProgressAddInput): GoalProgressAddResult;
+  /** Saves a goal's GOAL.md brief ("goal-workspaces-v1"). */
+  goalDocSave(goalId: string, content: string): { goalId: string; path: string; bytes: number };
+  /** Saves a markdown note inside a goal workspace ("goal-workspaces-v1"). */
+  goalNoteSave(goalId: string, name: string, content: string): { goalId: string; name: string; bytes: number; totalBytes: number };
+  /** Marks a Goal Briefing Letter as read or unread ("goal-workspaces-v1"). */
+  goalLetterRead(goalId: string, date: string, read?: boolean): { goalId: string; date: string; read: boolean; readAt: number | null; unreadCount: number };
+  /** Lists owner-only inferred goal leads ("goal-workspaces-v1"). */
+  goalLeads(botId?: string | null, includeResolved?: boolean): GoalLeadEntry[];
+  /** Converts or dismisses an inferred goal lead ("goal-workspaces-v1"). */
+  goalLeadRespond(botId: string, leadId: string, decision: "convert" | "dismiss", options?: { category?: string; title?: string; body?: string; parentGoalId?: string }): { lead: GoalLeadEntry; goal?: BoardItem };
   skills(): { skills: SkillInfo[] };
   readSkill(name: string): SkillDetail;
   saveSkill(skill: { name: string; description: string; instructions: string; original?: string }): string;

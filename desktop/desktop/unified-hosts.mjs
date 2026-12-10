@@ -343,6 +343,8 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
     id: s(item.id),
     ...(hasText(item.botId) && { botId: s(item.botId) }),
     ...(hasText(item.chatId) && { chatId: s(item.chatId) }),
+    ...(hasText(item.parentGoalId) && { parentGoalId: s(item.parentGoalId) }),
+    ...(Array.isArray(item.linkedRoutineIds) && { linkedRoutineIds: item.linkedRoutineIds.map((id) => s(id)) }),
     ...meta,
   }));
 
@@ -706,7 +708,7 @@ export function findHostInValue(value, depth = 0) {
   }
   if (typeof value === "object") {
     if (hasText(value.hostId) && value.hostId !== LOCAL_HOST_ID) return value.hostId;
-    for (const key of ["chatId", "botId", "id", "requestId", "spaceId", "projectId", "sectionId", "taskId", "parentId", "orchestratorBotId", "reviewerBotId", "routineId", "botIds", "workflowId", "runId", "connectionId", "routineChatId", "nodes"]) {
+    for (const key of ["chatId", "botId", "id", "requestId", "spaceId", "projectId", "sectionId", "taskId", "parentId", "goalId", "parentGoalId", "orchestratorBotId", "reviewerBotId", "routineId", "botIds", "workflowId", "runId", "connectionId", "routineChatId", "nodes"]) {
       if (key in value) {
         const found = findHostInValue(value[key], depth + 1);
         if (found) return found;
@@ -914,9 +916,78 @@ export function rescopeResult(name, hostId, result) {
           ...(hasText(c?.id) && { id: s(c.id) }),
           ...(hasText(c?.botId) && { botId: s(c.botId) }),
           ...(hasText(c?.spaceId) && { spaceId: s(c.spaceId) }),
+          ...(hasText(c?.parentGoalId) && { parentGoalId: s(c.parentGoalId) }),
+          ...(Array.isArray(c?.linkedRoutineIds) && { linkedRoutineIds: c.linkedRoutineIds.map((id) => s(id)) }),
           hostId,
         })),
       }),
+    };
+  }
+  if (name === "goalLeads" && Array.isArray(result)) {
+    return result.map((lead) =>
+      lead && typeof lead === "object"
+        ? {
+            ...lead,
+            ...(hasText(lead.botId) && { botId: s(lead.botId) }),
+            ...(hasText(lead.convertedGoalId) && { convertedGoalId: s(lead.convertedGoalId) }),
+          }
+        : lead,
+    );
+  }
+  if ((name === "goalCreate" || name === "goalLeadRespond") && result && typeof result === "object") {
+    return {
+      ...result,
+      ...(hasText(result.id) && { id: s(result.id) }),
+      ...(hasText(result.goalId) && { goalId: s(result.goalId) }),
+      ...(hasText(result.botId) && { botId: s(result.botId) }),
+      ...(hasText(result.spaceId) && { spaceId: s(result.spaceId) }),
+      ...(hasText(result.parentGoalId) && { parentGoalId: s(result.parentGoalId) }),
+      ...(result.lead && typeof result.lead === "object" && {
+        lead: {
+          ...result.lead,
+          ...(hasText(result.lead.botId) && { botId: s(result.lead.botId) }),
+          ...(hasText(result.lead.convertedGoalId) && { convertedGoalId: s(result.lead.convertedGoalId) }),
+        },
+      }),
+      ...(result.goal && typeof result.goal === "object" && {
+        goal: {
+          ...result.goal,
+          ...(hasText(result.goal.id) && { id: s(result.goal.id) }),
+          ...(hasText(result.goal.botId) && { botId: s(result.goal.botId) }),
+          ...(hasText(result.goal.spaceId) && { spaceId: s(result.goal.spaceId) }),
+          ...(hasText(result.goal.parentGoalId) && { parentGoalId: s(result.goal.parentGoalId) }),
+        },
+      }),
+    };
+  }
+  if (name === "goalRead" && result && typeof result === "object") {
+    return {
+      ...result,
+      ...(hasText(result.goalId) && { goalId: s(result.goalId) }),
+      ...(result.goal && typeof result.goal === "object" && {
+        goal: {
+          ...result.goal,
+          ...(hasText(result.goal.id) && { id: s(result.goal.id) }),
+          ...(hasText(result.goal.botId) && { botId: s(result.goal.botId) }),
+          ...(hasText(result.goal.spaceId) && { spaceId: s(result.goal.spaceId) }),
+          ...(hasText(result.goal.parentGoalId) && { parentGoalId: s(result.goal.parentGoalId) }),
+        },
+      }),
+      ...(Array.isArray(result.subgoals) && {
+        subgoals: result.subgoals.map((sub) => ({
+          ...sub,
+          ...(hasText(sub?.id) && { id: s(sub.id) }),
+          ...(hasText(sub?.botId) && { botId: s(sub.botId) }),
+          ...(hasText(sub?.spaceId) && { spaceId: s(sub.spaceId) }),
+          ...(hasText(sub?.parentGoalId) && { parentGoalId: s(sub.parentGoalId) }),
+        })),
+      }),
+    };
+  }
+  if ((name === "goalProgressAdd" || name === "goalDocSave" || name === "goalNoteSave" || name === "goalLetterRead") && result && typeof result === "object") {
+    return {
+      ...result,
+      ...(hasText(result.goalId) && { goalId: s(result.goalId) }),
     };
   }
   if (name === "routine" && result && typeof result === "object") {

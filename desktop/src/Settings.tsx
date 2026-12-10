@@ -811,6 +811,8 @@ function NotificationPreferences({
   ];
   // One plain reminder for what is left waiting, for each person and their own phones too. No model. Missing on an older computer.
   const reminders = value.reminders;
+  // Opt-in notification when overnight goal study writes a new weekly Goal Briefing Letter.
+  const goalLetters = value.goalLetters;
   const toggleAllowed = (botId: string, on: boolean) => {
     const ids = new Set(botsFilter.ids);
     if (on) ids.add(botId);
@@ -830,6 +832,7 @@ function NotificationPreferences({
           <SwitchRow key={key} label={label} help={hint} checked={value[key] as boolean} onChange={(on) => set({ [key]: on })} />
         ))}
         {reminders !== undefined && <SwitchRow label="Reminders" help="Once, when a bot is left waiting on someone." checked={reminders} onChange={(on) => set({ reminders: on })} />}
+        {goalLetters !== undefined && <SwitchRow label="Goal Briefing Letters" help="When overnight study writes a new weekly Goal Briefing Letter." checked={goalLetters} onChange={(on) => set({ goalLetters: on })} />}
       </Group>
       {bots.length > 0 && (
         <Group
