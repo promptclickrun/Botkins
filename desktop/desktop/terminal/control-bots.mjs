@@ -264,6 +264,18 @@ export function botsApi({ workspace, handlers, bot }) {
       return { id: found.id, name: found.name, file: saved.file, characters: saved.text.length };
     },
 
+    // ── A bot's compiled voice context digest (desktop/voice-context.mjs) ──
+    /** A bot's compiled voice context digest: body, timestamp, size, freshness and source list. */
+    async "bots.voiceContext"([ref]) {
+      const found = bot(ref);
+      return { id: found.id, name: found.name, ...(await handlers.botVoiceContext(found.id)) };
+    },
+    /** Rebuilds a bot's compiled voice context digest right away. */
+    async "bots.voiceContext.rebuild"([ref]) {
+      const found = bot(ref);
+      return { id: found.id, name: found.name, ...(await handlers.rebuildBotVoiceContext(found.id)) };
+    },
+
     // ── A bot's self-improvement (desktop/hill-climber.mjs) ──
     /** What a bot learned: its switch, the patterns waiting, its changes being watched with their verdicts, and the latest decided. */
     async "bots.learning"([ref]) {

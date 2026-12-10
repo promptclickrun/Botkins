@@ -1293,6 +1293,34 @@ test("live voice: the instructions answer from what is known, ask the bot for ne
   const huge = Array.from({ length: 200 }, () => said("assistant", "y".repeat(5000)));
   const most = liveInstructions({ bot: { ...bot, name: "P".repeat(48), role: "r".repeat(90) }, messages: huge, bots: [bot], notes: { userName: "n".repeat(500), identity: "i".repeat(9000), user: "u".repeat(9000) }, location: { place: "p".repeat(120), latitude: 1, longitude: 2 } });
   assert.ok(most.length < 17_000, "room to spare: " + most.length);
+
+  // Compiled voice digest replaces raw identity/user slices and stays bounded within provider limits.
+  const withDigest = liveInstructions({
+    bot,
+    messages,
+    bots: [bot],
+    notes: {
+      userName: "Sam Rivera",
+      digest: "## Bot\nPip is calm and concise.\n\n## Hard Silences\n- Never call after 10pm.",
+      identity: "raw identity slice should not appear",
+      user: "raw user slice should not appear",
+    },
+  });
+  assert.match(withDigest, /The person's name is Sam Rivera\./);
+  assert.match(withDigest, /What Pip knows:\n## Bot\nPip is calm and concise\./);
+  assert.match(withDigest, /Never call after 10pm\./);
+  assert.ok(!withDigest.includes("raw identity slice"));
+  assert.ok(!withDigest.includes("raw user slice"));
+
+  const maxDigest = liveInstructions({
+    bot: { ...bot, name: "P".repeat(48), role: "r".repeat(90) },
+    messages: huge,
+    bots: [bot],
+    notes: { userName: "n".repeat(500), digest: "d".repeat(9000) },
+    location: { place: "p".repeat(120), latitude: 1, longitude: 2 },
+  });
+  assert.ok(!maxDigest.includes("d".repeat(LIVE_LIMITS.digest + 1)), "digest is capped at LIVE_LIMITS.digest");
+  assert.ok(maxDigest.length < 20_000, "compiled digest stays under the 20,000 live instruction cap: " + maxDigest.length);
 });
 
 test("live voice: the phone's location is checked and rounded, and a bad one is refused", () => {
@@ -1338,14 +1366,23 @@ test("live voice on the computer: the chat, the app's notes and the place reach 
     assert.match(instructions, /The person is near Gamla stan, Stockholm \(59\.33, 18\.07\)\./);
     assert.ok(instructions.length < 20_000);
 
+    // Compiled voice digest flows through LinkHost's liveNotes() into live session instructions.
+    (backend as any).liveContext = async () => ({
+      userName: "Sam Rivera",
+      digest: "## Bot\nPip is direct.\n\n## Hard Silences\n- Quiet after 10pm.",
+    });
+    await (link as any).liveVoice({ chatId: chat.id, botId: chat.botId, provider: "openai", sdp: "v=0 offer" });
+    assert.match(asked[1].instructions, /What .+ knows:\n## Bot\nPip is direct\./);
+    assert.match(asked[1].instructions, /Quiet after 10pm\./);
+
     // An app without the hook: nothing of it, and no place unless the phone sent one.
     (backend as any).liveContext = undefined;
     await (link as any).liveVoice({ chatId: chat.id, botId: chat.botId, provider: "openai", sdp: "v=0 offer" });
-    assert.ok(!/The person's name|is near|identity:/.test(asked[1].instructions));
+    assert.ok(!/The person's name|is near|identity:|knows:/.test(asked[2].instructions));
 
     // A bad place is refused before anything is set up.
     await assert.rejects((link as any).liveVoice({ chatId: chat.id, botId: chat.botId, provider: "openai", context: { location: { latitude: 200, longitude: 0 } } }), /That location isn't valid\./);
-    assert.equal(asked.length, 2);
+    assert.equal(asked.length, 3);
   } finally {
     await link.stop();
   }

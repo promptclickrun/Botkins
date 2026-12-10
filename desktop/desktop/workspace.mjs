@@ -215,6 +215,7 @@ import { Tasks } from "./tasks.mjs";
 import { taskLimits } from "./task-limits.mjs";
 import { Proactive } from "./proactive.mjs";
 import { HillClimber } from "./hill-climber.mjs";
+import { VoiceContext } from "./voice-context.mjs";
 import { Reminders } from "./reminders.mjs";
 import { sweepOld } from "./disk-health.mjs";
 import { sweepRouterSandboxes } from "./router-sandbox.mjs";
@@ -663,6 +664,8 @@ export class Workspace {
     this.summaries = new Summaries(this);
     // Each bot's self-improvement on every harness: signals, a free gate and a silent retro (desktop/hill-climber.mjs).
     this.hillClimber = new HillClimber(this);
+    // Each bot's compiled voice context digest (desktop/voice-context.mjs).
+    this.voiceContext = new VoiceContext(this, options?.voiceContext);
     // The shared wiki of goals, projects and people (desktop/wiki.mjs)
     this.wiki = new Wiki(this);
     // Working notes that bots leave each other on a task or in a project (desktop/notes.mjs)
@@ -855,6 +858,7 @@ export class Workspace {
     for (const task of this.active.values()) clearTimeout(task.forceStopTimer);
     for (const entry of this.emotes.values()) clearTimeout(entry.timer);
     this.emotes.clear();
+    this.voiceContext?.close();
     this.flushSave();
     // MCP connections close and no list starts after this. The drain is kept as `mcpClosed`: a caller that
     // removes the folder afterwards awaits it, so no program it started still writes there.

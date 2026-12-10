@@ -96,6 +96,8 @@ test("pattern keys cluster: the same failure with other paths, ids and numbers i
   assert.equal(classify("That’s not what I asked"), "correction", "typographic apostrophes are folded");
   assert.equal(classify("From now on, give me times in Central"), "preference");
   assert.match(scrub("password: hunter2hunter2 and Authorization: Bearer abcdefghijkl"), /password \[redacted\].*Authorization \[redacted\]/);
+  assert.equal(scrub("Maintains skill-marketplace, skills-catalog-v1, and npm-run-typecheck."), "Maintains skill-marketplace, skills-catalog-v1, and npm-run-typecheck.");
+  assert.equal(scrub("sk-ant-api03-abcdefghijkl1234 and ghp_abcdefghijkl1234"), "[redacted] and [redacted]");
 });
 
 test("the gate wakes at 3 hits of a pattern across 2 chats within 30 days, not at 3 in one chat", (t) => {
