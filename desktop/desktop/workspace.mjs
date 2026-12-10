@@ -277,6 +277,8 @@ export function appendStream(task, data) {
 
 /** How long the turn's hot path waits to write the state (Workspace.saveSoon). */
 const SAVE_SOON_MS = 750;
+/** How many bots get their last chat opened ahead at launch (Workspace.warmRecent). */
+const LAUNCH_WARM_BOTS = 4;
 /** The harnesses Botkins hands a plugin's MCP servers and hooks to. The others get its skills only. */
 const PLUGIN_RUNTIMES = new Set(["copilot", "pi", "botkins", "omp"]);
 /** The Pi-compatible harnesses, both Botkins harness engines included: their MCP sign-ins renew while a session runs (liveOAuth). */
@@ -4261,6 +4263,32 @@ export class Workspace {
       await provider.warm();
     } catch {
       // The turn reports whatever is wrong.
+    }
+    await this.warmRecent();
+  }
+  /**
+   * After the runtime is up at launch, opens the chat written in last of each of the bots used
+   * last (up to `limit` bots), where the harness keeps an opened session ready at little cost
+   * (`provider.warmsAhead`, the Botkins harness's Next engine): the bot's MCP servers connect in
+   * its folder and its conversation is found now, not while the person waits for a first reply.
+   * A bot's chats share its folder, so one chat's servers are ready for all of them. Never throws.
+   */
+  async warmRecent(limit = LAUNCH_WARM_BOTS) {
+    const seen = new Set();
+    const chats = this.state.chats
+      .filter((chat) => chat.established && !chat.archived && !chat.hostDispatch && !chat.temporary && !chat.helper && !chat.subagent && !chat.panelId && !chat.taskId && !chat.workflowId && !isGroup(chat))
+      .sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
+    for (const chat of chats) {
+      if (this.closing || seen.size >= limit) return;
+      if (seen.has(chat.botId) || !this.state.bots.some((bot) => bot.id === chat.botId)) continue;
+      try {
+        const { provider } = await this.runnerFor(this.effectiveModel(chat));
+        if (!provider.warmsAhead?.()) continue;
+        seen.add(chat.botId);
+        await this.prewarm(chat.id);
+      } catch {
+        // The turn reports whatever is wrong.
+      }
     }
   }
   /**

@@ -42,7 +42,7 @@ import { canBrowse, NearbyPace } from "./reconnect";
 import { findNearby } from "./nearby";
 import { type BackgroundReason, createBackgroundController } from "./backgroundRelay";
 import { forgetBootCache, readBootCache, writeBootCache } from "./bootCache";
-import { BOOT_RECENT_CHATS, type BootCache, buildBootCache, type CachedChat, type ChatSummaryMark, homeChatIdOf, hydrationOf, staleBackgroundChats, topologyKey } from "./bootCacheLogic";
+import { BOOT_RECENT_CHATS, type BootCache, buildBootCache, CACHED_KEYS, type CachedChat, type ChatSummaryMark, homeChatIdOf, hydrationOf, staleBackgroundChats, topologyKey } from "./bootCacheLogic";
 
 // One pairing, as versions before several computers saved it. It is read once and moved to the list.
 const LEGACY_KEY = "botkins.pairing.v1";
@@ -206,7 +206,9 @@ const background = createBackgroundController({
     // Give the returning screen time to reclaim its cached page, and prime the last foreground chat
     // immediately so the single wake sync pulls its delta instead of waiting for React to remount.
     watched.returned();
-    if (watched.shown().length === 0 && !primed && lastForegroundChat) {
+    // Only in front: a wake in the background (a push holds the link) follows nothing that isn't
+    // shown. syncForPush picks what it brings up to date itself, within its own limits.
+    if (AppState.currentState === "active" && watched.shown().length === 0 && !primed && lastForegroundChat) {
       primeChat(lastForegroundChat.id, { ttlMs: RETURN_GRACE_MS, withReply: false });
     }
     for (const c of allClients()) c.wake();
@@ -522,7 +524,15 @@ function unprime() {
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let saving: Promise<void> = Promise.resolve();
-const SAVE_DELAY_MS = 4000;
+// A burst of changes is one write. The file is for the next cold start, and leaving the app writes
+// it at once (onBackground), so a save while the app is in use can wait this long.
+const SAVE_DELAY_MS = 10_000;
+/** What the last cache written was made from, each thing by reference: the same again is not written again. */
+let savedFrom: unknown[] | null = null;
+const DAY_MS = 24 * 60 * 60 * 1000;
+function sameRefs(a: unknown[] | null, b: unknown[]): boolean {
+  return !!a && a.length === b.length && a.every((item, at) => item === b[at]);
+}
 /** Writes the cache now, when the store holds live state worth keeping. */
 function saveBootCacheNow() {
   clearTimeout(saveTimer);
@@ -559,10 +569,25 @@ function saveBootCacheNow() {
     added.add(summary.id);
     recentChats.push({ chatId: summary.id, view: held });
   }
-  const cache = buildBootCache({ topology: topology.key, primaryId: topology.primaryId, now: Date.now(), live, previous, activeChat, recentChats });
+  // Most changes to the store are not the cache's: a reply's text, a run's steps, who is typing. A
+  // cache made from the same lists and the same chat pages as the last one is the last one: it is
+  // not made, measured and written again. Once a day it is, so what it holds never ages out unseen.
+  const now = Date.now();
+  const from: unknown[] = [topology.key, topology.primaryId, Math.floor(now / DAY_MS), activeChat?.chatId, activeChat?.view];
+  for (const host of live) {
+    from.push(host.serverId);
+    for (const key of CACHED_KEYS) from.push((host.parts as Record<string, unknown>)[key]);
+  }
+  for (const chat of recentChats) from.push(chat.chatId, chat.view);
+  if (sameRefs(savedFrom, from)) return;
+  const cache = buildBootCache({ topology: topology.key, primaryId: topology.primaryId, now, live, previous, activeChat, recentChats });
   if (!cache) return;
+  savedFrom = from;
   lastCache = cache;
-  saving = saving.then(() => writeBootCache(cache));
+  saving = saving.then(async () => {
+    // A write that failed is tried again by the next save, though nothing changed since.
+    if ((await writeBootCache(cache)) === false && savedFrom === from) savedFrom = null;
+  });
 }
 /** Persists the current live state immediately and resolves once the write has finished. */
 export function flushBootCache(): Promise<void> {
@@ -578,10 +603,12 @@ function startBootCacheSaves() {
     if (!state.synced || (state.parts === prev.parts && state.chats === prev.chats)) return;
     let evicted = false;
     if (state.chats !== prev.chats) {
-      const summaries = new Map((state.parts.chats ?? []).map((row) => [row.id, row]));
+      // Made only when a page changed, and then once: with a thousand chats this list is long.
+      let summaries: Map<string, NonNullable<typeof state.parts.chats>[number]> | undefined;
       for (const [id, view] of Object.entries(state.chats)) {
         if (!view || view === prev.chats[id]) continue;
         noteRecentChat(id);
+        summaries ??= new Map((state.parts.chats ?? []).map((row) => [row.id, row]));
         const summary = summaries.get(id);
         chatMarks.set(id, summary
           ? { count: summary.count, time: summary.time, activeFork: summary.activeFork }
@@ -602,6 +629,7 @@ function startBootCacheSaves() {
 }
 /** Deletes a computer's caches once any write in flight has finished. */
 function forgetCached(serverId: string) {
+  savedFrom = null;
   saving = saving.then(() => forgetBootCache(serverId));
 }
 
@@ -612,6 +640,7 @@ function forgetCached(serverId: string) {
 function startOver() {
   nearbyPace.reset();
   activeProfilePairing = null;
+  savedFrom = null;
   lastForegroundChat = null;
   bgWatch = [];
   recentChatIds = [];

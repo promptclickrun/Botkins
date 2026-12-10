@@ -179,6 +179,12 @@ export class BotkinsHarnessProvider extends SessionPool {
     if (this.engineFor() === 'standard') await this.host();
     else if (this.engineFor() === 'next') await this.next?.prewarm?.();
   }
+  /**
+   * Whether a chat's session can be opened ahead of its next message at little cost: the Next
+   * engine parks an opened session (no program of its own per conversation), and opening one
+   * connects the bot's MCP servers in its folder. The workspace then opens the chats used last at launch.
+   */
+  warmsAhead() { return this.engineFor() === 'next'; }
   async deleteRemote(id) {await (await this.host()).request('session.delete',{id,lease:randomUUID()});}
   async stop() {this.stopping=true; try {await Promise.all([super.stop(),this.next?.stop()]); await this.launching?.catch(()=>{}); this.peer?.close();} finally {this.stopping=false;}}
 }

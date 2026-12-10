@@ -191,9 +191,24 @@ async function fakeEngine(t, configFile, play = async (turn) => turn.say("ok")) 
       const config = existsSync(configFile) ? JSON.parse(readFileSync(configFile, "utf8")) : { agents: {} };
       return send(200, { data: Object.entries(config.agents).filter(([, a]) => !a.disabled).map(([id]) => ({ id })) });
     }
+    // A server is added switched off, which connects nothing; its connect call answers when it has
+    // connected, after `log.connectMs[name]` (never, when that is Infinity), as the engine's does.
+    if ((m = match("/api/experimental/mcp/([^/]+)/connect")) && request.method === "POST") {
+      const name = decodeURIComponent(m[1]);
+      if (!log.mcp.has(name)) return send(404, { _tag: "McpServerNotFoundError", message: "MCP server not found" });
+      (log.connected ??= []).push(name);
+      const wait = log.connectMs?.[name] ?? 0;
+      if (wait === Infinity) return;
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      return send(204);
+    }
     if ((m = match("/api/experimental/mcp/([^/]+)"))) {
-      if (request.method === "PUT") log.mcp.set(decodeURIComponent(m[1]), body.config);
-      else log.mcp.delete(decodeURIComponent(m[1]));
+      if (request.method === "PUT") {
+        const { disabled, ...config } = body.config;
+        // Every server comes switched off: one that connected on being added would wait for the one before it.
+        if (!disabled) (log.connectedOnPut ??= []).push(decodeURIComponent(m[1]));
+        log.mcp.set(decodeURIComponent(m[1]), config);
+      } else log.mcp.delete(decodeURIComponent(m[1]));
       return send(204);
     }
     if (path === "/api/session" && request.method === "POST") {
@@ -2558,4 +2573,73 @@ test("a steer that waits on an approval's reply keeps the turn open until it is 
   assert.equal(log.prompts.at(-1).delivery, "steer");
   assert.match(res.text, /steered/);
   await session.close({ discard: true });
+});
+
+test("a turn's MCP servers are added switched off and connect at once, so a slow one holds up no other", async (t) => {
+  const { provider, log } = await nextSetup(t);
+  // Each takes 300 ms to connect. Added one by one, each waited for the one before it (900 ms and more).
+  log.connectMs = { crm: 300, files: 300, mail: 300 };
+  const mcpServers = Object.fromEntries(["crm", "files", "mail"].map((name) => [name, { type: "http", url: "https://" + name + ".example/mcp" }]));
+  const tools = [defineTool("note_add", { description: "Leave a note.", parameters: { type: "object", properties: {} }, handler: async () => "ok" })];
+  const handlers = { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) };
+  const session = await provider.openSession(spec({ sessionId: "mcp-at-once", tools, mcpServers, handlers }));
+  const started = Date.now();
+  await session.send({ prompt: "Hi" });
+  const took = Date.now() - started;
+  assert.equal(log.connectedOnPut, undefined, "no server connects on being added");
+  assert.deepEqual([...log.connected].sort(), ["crm", "files", "mail", session.bridgeName].sort(), "each new server, the bridge too, gets its own connect call");
+  assert.ok(took < 750, "the three connect together, not one after another (took " + took + " ms)");
+  assert.deepEqual(log.mcp.get("crm"), { type: "remote", url: "https://crm.example/mcp", oauth: false, codemode: false }, "the server's config is the one it was given");
+  // The next turn finds them connected: nothing is added or connected again.
+  await session.close();
+  const before = log.requests.length;
+  const again = await provider.openSession(spec({ sessionId: "mcp-at-once", established: true, hasReplies: true, tools, mcpServers, handlers }));
+  await again.send({ prompt: "Again" });
+  assert.equal(log.requests.slice(before).filter(([, path]) => path.startsWith("/api/experimental/mcp/")).length, 0);
+  await again.close({ discard: true });
+});
+
+test("a server that doesn't answer costs a turn the wait, not the engine's half minute, and the others' tools are there", async (t) => {
+  const { provider, next, log } = await nextSetup(t, undefined, { mcpWaitMs: 150 });
+  log.connectMs = { silent: Infinity, crm: 20 };
+  const mcpServers = { silent: { type: "http", url: "https://silent.example/mcp" }, crm: { type: "http", url: "https://crm.example/mcp" } };
+  const tools = [defineTool("note_add", { description: "Leave a note.", parameters: { type: "object", properties: {} }, handler: async () => "ok" })];
+  const handlers = { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) };
+  const session = await provider.openSession(spec({ sessionId: "mcp-silent", tools, mcpServers, handlers }));
+  const intents = [];
+  session.on((event) => event.type === "assistant.intent" && intents.push(event.data.intent));
+  const started = Date.now();
+  const { text } = await session.send({ prompt: "Hi" });
+  const took = Date.now() - started;
+  assert.equal(text, "ok");
+  assert.ok(took < 2000, "the turn started without the silent server (took " + took + " ms)");
+  assert.ok(log.connected.includes("crm") && log.connected.includes(session.bridgeName));
+  // The silent server is still held as added while its connect call is open: the next turn adds nothing again.
+  assert.ok(next.mcpConfigs.get("/work").has("silent"));
+  assert.deepEqual(intents, [], "a wait this short says nothing");
+  await session.close({ discard: true });
+});
+
+test("a connect call that fails forgets the server, so the next turn adds it again", async (t) => {
+  const { provider, next, log } = await nextSetup(t);
+  const mcpServers = { crm: { type: "http", url: "https://crm.example/mcp" } };
+  const post = next.client.bind(next);
+  let failing = true;
+  next.client = (...args) => {
+    const api = post(...args);
+    const send = api.post;
+    api.post = (path, ...rest) => (failing && path.endsWith("/crm/connect") ? Promise.reject(new Error("The engine didn't answer.")) : send(path, ...rest));
+    return api;
+  };
+  const session = await provider.openSession(spec({ sessionId: "mcp-retry", mcpServers }));
+  await session.send({ prompt: "Hi" });
+  assert.ok(!next.mcpConfigs.get("/work")?.has("crm"), "a server whose connect call failed is not held as added");
+  assert.deepEqual([...session.unavailableServers], ["crm"]);
+  await session.close();
+  failing = false;
+  const again = await provider.openSession(spec({ sessionId: "mcp-retry", established: true, hasReplies: true, mcpServers }));
+  await again.send({ prompt: "Again" });
+  assert.ok(log.connected.includes("crm"), "the next turn adds and connects it");
+  assert.deepEqual([...again.unavailableServers], []);
+  await again.close({ discard: true });
 });

@@ -186,6 +186,7 @@ function kept<T>(held: T | undefined, next: T): T {
  * their `id`; a list of anything else is taken as it comes.
  */
 function keptRows(held: unknown, next: unknown): unknown {
+  if (held === next) return held;
   if (!Array.isArray(held) || !Array.isArray(next) || !held.length || !next.length) return next;
   const idOf = (row: unknown) => (row && typeof row === "object" && typeof (row as { id?: unknown }).id === "string" ? (row as { id: string }).id : undefined);
   const byId = new Map<string, unknown>();
@@ -290,7 +291,9 @@ export function applyParts(incoming: Record<string, unknown>, { live = true }: {
       }
     }
     // Evict cached/loaded chat pages whose chat disappeared from the authorized live list (deleted or revoked).
-    if (live && Array.isArray(incoming.chats) && (state.synced || "meta" in incoming)) {
+    // Only when the list is new: a list that says what it said before takes no chat away, and in
+    // unified view the whole list comes with every change of any computer, several times a second.
+    if (live && Array.isArray(incoming.chats) && (state.synced ? parts.chats !== state.parts.chats : "meta" in incoming)) {
       const listed = new Set((incoming.chats as Array<{ id?: unknown }>).map((row) => row?.id).filter((id): id is string => typeof id === "string"));
       for (const id of Object.keys(chats)) {
         if (chats[id] === undefined || listed.has(id) || Object.hasOwn(incoming, "chat:" + id)) continue;

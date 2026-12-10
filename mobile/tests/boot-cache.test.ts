@@ -7,6 +7,7 @@ import type { Pairing } from "../src/link/client";
 import type { Message, Parts, Run } from "../src/link/types";
 import {
   BOOT_CACHE_MAX_AGE_MS,
+  BOOT_CACHE_MAX_BYTES,
   BOOT_CACHE_VERSION,
   BOOT_RECENT_CHAT_MESSAGES,
   BOOT_RECENT_CHATS,
@@ -267,6 +268,42 @@ test("the store: a hydrated start draws without `synced`, the first live sync re
   assert.equal(state.parts.bots, bots);
   assert.deepEqual(state.parts.live!.active, ["chat-a"]);
   useApp.setState({ synced: false, hydrated: false, parts: {}, chats: {} });
+});
+
+test("a workspace of over a thousand chats still opens on its Home chat and recent chats: the list is cut first", () => {
+  // About 430 characters a row, as a real list's rows are: the list alone is over the cap.
+  const chats = Array.from({ length: 1300 }, (_, i) => ({
+    id: i === 0 ? "chat-a" : "c" + i,
+    botId: "bot-a",
+    title: "A thread about something with a fairly long title, number " + i,
+    time: 1000 + i,
+    count: 30,
+    last: { text: "x".repeat(260), time: 1000 + i },
+    ...(i === 0 ? { main: true } : {}),
+  }));
+  const recentChats = Array.from({ length: BOOT_RECENT_CHATS }, (_, i) => ({ chatId: "c" + (1299 - i), view: view(30, "c" + (1299 - i)) }));
+  const cache = buildBootCache({
+    topology: "single:a",
+    primaryId: null,
+    now: NOW,
+    live: [{ serverId: "a", parts: hostParts("a", { chats: chats as never }) }],
+    activeChat: { chatId: "chat-a", view: view(50, "chat-a") },
+    recentChats,
+  })!;
+  assert.ok(JSON.stringify(cache).length > BOOT_CACHE_MAX_BYTES, "too big to write whole");
+  const text = serializeBootCache(cache)!;
+  assert.ok(text.length <= BOOT_CACHE_MAX_BYTES);
+  const back = parseBootCache(text, "single:a", NOW)!;
+  // The chat pages are what a cold start opens on: they are kept whole, and the list gives way.
+  assert.equal(back.activeChat?.view.messages.length, 40, "the Home chat's page is whole");
+  assert.deepEqual(back.recentChats?.map((chat) => chat.chatId), recentChats.map((chat) => chat.chatId), "every recent chat's page is kept");
+  const kept = back.hosts[0]!.parts.chats!;
+  assert.equal(kept.length, 400, "the newest 400 rows");
+  assert.ok(kept.some((chat) => chat.id === "chat-a"), "the Main chat's row stays");
+  assert.ok(recentChats.every((recent) => kept.some((chat) => chat.id === recent.chatId)), "and the recent chats' rows, which are the newest");
+  assert.ok(!kept.some((chat) => chat.id === "c1"), "the oldest rows are the ones left out");
+  // What was written is the cache's own data, as JSON.stringify would write it.
+  assert.deepEqual(JSON.parse(text).activeChat, JSON.parse(JSON.stringify(cache.activeChat)));
 });
 
 test("recent non-Home chats persist, hydrate, respect caps, and evict deleted or revoked chats", async () => {
