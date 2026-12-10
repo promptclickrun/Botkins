@@ -598,7 +598,10 @@ export function mergeUnifiedDesktopSpaces(hostSpaces, { primaryHostId = LOCAL_HO
       const totalChanged = Math.min(99, group.reduce((sum, g) => sum + (g.entry.changed ?? 0), 0));
       const totalRev = group.reduce((sum, g) => sum + (g.entry.rev ?? 0), 0);
       const updatedAt = Math.max(0, ...group.map((g) => g.entry.updatedAt ?? 0));
-      const pinned = group.some((g) => g.entry.pinned);
+      const primaryGroup = group.find((g) => g.source.hostId === primaryHostId);
+      const pinned = primaryGroup ? Boolean(primaryGroup.entry.pinned) : group.some((g) => g.entry.pinned);
+      const ranks = group.map((g) => g.entry.pinRank).filter((r) => typeof r === "number");
+      const pinRank = typeof primaryGroup?.entry?.pinRank === "number" ? primaryGroup.entry.pinRank : ranks.length ? Math.min(...ranks) : undefined;
       const { hostId: _hid, hostName: _hname, ...restBase } = base;
       result.push({
         ...restBase,
@@ -608,6 +611,7 @@ export function mergeUnifiedDesktopSpaces(hostSpaces, { primaryHostId = LOCAL_HO
         count: totalCount,
         changed: totalChanged,
         pinned,
+        ...(pinned && pinRank !== undefined ? { pinRank } : { pinRank: undefined }),
         here,
         rev: totalRev,
         updatedAt,
@@ -620,7 +624,19 @@ export function mergeUnifiedDesktopSpaces(hostSpaces, { primaryHostId = LOCAL_HO
       result.push(item);
     }
   }
-  return result;
+  return result
+    .map((space, index) => ({ space, index }))
+    .sort((a, b) => {
+      const pinDiff = Number(Boolean(b.space.pinned)) - Number(Boolean(a.space.pinned));
+      if (pinDiff !== 0) return pinDiff;
+      if (a.space.pinned && b.space.pinned) {
+        const ra = typeof a.space.pinRank === "number" ? a.space.pinRank : Infinity;
+        const rb = typeof b.space.pinRank === "number" ? b.space.pinRank : Infinity;
+        if (ra !== rb) return ra - rb;
+      }
+      return a.index - b.index;
+    })
+    .map((entry) => entry.space);
 }
 
 /**
@@ -1240,7 +1256,33 @@ const HOST_SCOPED_CALLS = new Set([
  *   - `{ kind: "remote", hostId, name, args }`
  *   - `{ kind: "fanout", calls: [{ hostId, name, args }] }` (for multi-host batches like `markChatsRead` / `reorderBots`)
  */
-export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID } = {}) {
+const PANEL_ID_ONLY_ROUTED_METHODS = new Set([
+  "spaces.dbQuery",
+  "spaces.dbExec",
+  "spaces.versions",
+  "spaces.rollback",
+  "spaces.exportSnapshot",
+  "spaces.patchState",
+  "spaces.note",
+  "spaces.removeNote",
+]);
+
+export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID, availableHostIds = null } = {}) {
+  // Panel DB, version, rollback, snapshot, state, and note calls route strictly by `args[0]`
+  // (panel ID), NEVER scanning SQL, bound params, patches, or notes. Unscope only `args[0]`
+  // and fail closed when the owning remote host is unavailable.
+  if (PANEL_ID_ONLY_ROUTED_METHODS.has(name)) {
+    const panelId = args[0];
+    const parsed = typeof panelId === "string" ? parseScopedId(panelId) : null;
+    if (parsed) {
+      if (Array.isArray(availableHostIds) && !availableHostIds.includes(parsed.hostId)) {
+        return { kind: "unavailable", hostId: parsed.hostId, error: "Computer is not connected." };
+      }
+      return { kind: "remote", hostId: parsed.hostId, name, args: [parsed.rawId, ...args.slice(1)] };
+    }
+    return { kind: "local", args };
+  }
+
   // Multi-host batch calls: partition IDs by owning host.
   if (name === "markChatsRead" && Array.isArray(args[0])) {
     const groups = new Map();

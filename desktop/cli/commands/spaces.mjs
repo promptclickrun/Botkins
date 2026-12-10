@@ -563,6 +563,79 @@ export const spacesCommands = {
           context.print(await context.client.call("panel.noteRemove", found.id, context.args[1], { agreed: true }), (done) => "Removed the note " + done.removed + " from the panel " + safe(done.panel.title) + ".");
         },
       },
+      "db-query": {
+        summary: "Run a read-only SQLite query against a SQLite-enabled app panel",
+        usage: "botkins panels db-query <panel> <sql> [--params <json>] [--space <space>]",
+        arguments: [{ name: "panel", required: true }, { name: "sql", required: true }],
+        options: { ...PANEL_SPACE, params: { type: "string", value: "json", about: "Optional JSON array or object of bound SQL parameters" } },
+        async run(context) {
+          if (context.args.length < 2) throw usage("Name the panel and give a SQL SELECT statement.");
+          const found = await findPanel(context, context.args[0]);
+          const sql = context.args.slice(1).join(" ");
+          let params;
+          if (context.options.params !== undefined) {
+            try { params = JSON.parse(context.options.params); } catch (e) { throw usage("Invalid --params JSON: " + e.message); }
+          }
+          const res = await context.client.call("panel.dbQuery", found.id, sql, params);
+          context.print(res, (out) => (out.rows?.length ? table(out.columns, out.rows.map((r) => out.columns.map((c) => safe(String(r[c] ?? ""))))) : "No rows."));
+        },
+      },
+      "db-exec": {
+        summary: "Run an allowlisted SQLite DML/DDL statement against a SQLite-enabled app panel",
+        usage: "botkins panels db-exec <panel> <sql> [--params <json>] [--space <space>]",
+        arguments: [{ name: "panel", required: true }, { name: "sql", required: true }],
+        options: { ...PANEL_SPACE, params: { type: "string", value: "json", about: "Optional JSON array or object of bound SQL parameters" } },
+        async run(context) {
+          if (context.args.length < 2) throw usage("Name the panel and give a SQL statement.");
+          const found = await findPanel(context, context.args[0]);
+          const sql = context.args.slice(1).join(" ");
+          let params;
+          if (context.options.params !== undefined) {
+            try { params = JSON.parse(context.options.params); } catch (e) { throw usage("Invalid --params JSON: " + e.message); }
+          }
+          const res = await context.client.call("panel.dbExec", found.id, sql, params);
+          context.print(res, (done) => "Updated panel database (" + done.changes + " change" + (done.changes === 1 ? "" : "s") + ").");
+        },
+      },
+      versions: {
+        summary: "List saved build versions for a panel",
+        usage: "botkins panels versions <panel> [--space <space>]",
+        options: PANEL_SPACE,
+        async run(context) {
+          const found = await findPanel(context, one(context, PANEL));
+          const res = await context.client.call("panel.versions", found.id);
+          context.print(res, (out) =>
+            out.versions?.length
+              ? table(["VERSION", "LIVE", "DB SNAPSHOT", "CREATED"], out.versions.map((v) => [v.id, v.live ? "yes" : "", v.hasDbSnapshot ? "yes" : "no", ago(v.createdAt)]))
+              : "No saved versions.",
+          );
+        },
+      },
+      rollback: {
+        summary: "Roll back a panel to a saved version (restoring HTML and paired DB snapshot)",
+        usage: "botkins panels rollback <panel> <version> [--space <space>] [--yes]",
+        arguments: [{ name: "panel", required: true }, { name: "version", required: true }],
+        options: { ...PANEL_SPACE, ...YES },
+        async run(context) {
+          if (context.args.length !== 2) throw usage("Name the panel and the version id (such as v1).");
+          const found = await findPanel(context, context.args[0]);
+          const versionId = context.args[1];
+          show(context, "This rolls back the panel " + safe(found.title) + " to " + safe(versionId) + ", restoring its HTML and paired database snapshot.");
+          if (!(await confirm(context, "Roll back panel?"))) return EXIT.failed;
+          const res = await context.client.call("panel.rollback", found.id, versionId, { agreed: true });
+          context.print(res, (done) => "Rolled back " + safe(done.panel.title) + " to " + done.versionId + (done.restoredDb ? " (restored database snapshot)." : "."));
+        },
+      },
+      snapshot: {
+        summary: "Export a self-contained static HTML snapshot of a panel (no live DB or bridge)",
+        usage: "botkins panels snapshot <panel> [--space <space>]",
+        options: PANEL_SPACE,
+        async run(context) {
+          const found = await findPanel(context, one(context, PANEL));
+          const res = await context.client.call("panel.snapshot", found.id);
+          context.print(res, (done) => done.html);
+        },
+      },
     },
   },
 

@@ -707,6 +707,61 @@ button.space-tag:hover {
   resize: vertical;
 }
 
+.space-version-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.space-version-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.space-version-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.space-version-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.space-version-badge {
+  font-size: calc(11.5px * var(--text-scale));
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.space-version-db {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: calc(11.5px * var(--text-scale));
+  color: var(--muted);
+}
+.space-version-time,
+.space-versions-empty {
+  color: var(--muted);
+  font-size: calc(12.5px * var(--text-scale));
+  margin: 0;
+}
+.space-versions-error {
+  color: var(--danger);
+  font-size: calc(13px * var(--text-scale));
+  margin: 0 0 8px;
+}
+
 /* ---- New panel: the Refresh row's schedule. */
 .space-refresh .cadence {
   margin: 4px 0 12px;

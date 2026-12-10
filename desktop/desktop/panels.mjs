@@ -48,7 +48,8 @@ const blockSchema = {
     ),
     // A custom view: one self-contained HTML page drawn in a sandboxed frame (desktop/frames.mjs).
     // Without `html`, a panel keeps the page it has at that position and only its data changes.
-    object({ type: blockType("html"), html: string, data: {}, height: { type: "integer" } }, ["type"]),
+    // Set `sqlite: true` to opt into a host-local per-panel SQLite database (16 MiB cap).
+    object({ type: blockType("html"), html: string, data: {}, height: { type: "integer" }, sqlite: { type: "boolean" } }, ["type"]),
     // Bighelp Cards v1 elements: progress, badges and a line chart.
     object(
       { type: blockType("progress"), label: string, value: { type: "number" }, max: { type: "number" }, note: string },
@@ -81,7 +82,7 @@ const blockSchema = {
 const TODAY_PUBLISH_SHORT_DESC =
   "Create or update a persistent panel on a space (this chat's space or the person's Today, not an inline chat card, launched app, or side pane tab). Reuse a stable key; omit revision to create, pass current revision to update.";
 const TODAY_PUBLISH_FULL_DESC =
-  "Create or update a persistent panel on a space (this chat's space or the person's Today, not an inline chat card, launched app, or side pane tab). Reuse a stable key; omit revision to create, pass current revision to update, and pass space (see space_list) for another space. For a custom view (a chart, a dashboard, a timeline, anything interactive) use an html block: one self-contained HTML page or fragment with inline CSS and JavaScript. It has no network, so use inline SVG or data: URLs. It is drawn inside the panel and should use the app's colors through the CSS variables --ink, --muted, --line, --paper and --accent, which follow light and dark. Put changing values in the block's `data` and read them with `await botkins.getData()`; on a later update send the html block with only `data` to keep the page. `botkins.sendAnswer(text)` puts text in the person's message box and `botkins.openLink(url)` asks to open a web page. A page people use together (a checklist, a tracker, a vote) keeps what they change with `botkins.state`: `await botkins.state.get()` answers the saved object, `botkins.state.set({ key: value }, \"Ticked Press kit\")` merges top-level keys for everyone (null removes one; the second argument is a few words that say what the person did), and `botkins.state.onChange(fn)` hears what someone else changed. Updating the panel keeps that state; pass `state` only to replace it. `asks` is an optional list of up to three short things (60 characters at most, plain words) that a person may want to ask you next about this panel; the app shows them under the panel. Leave `asks` out to keep the ones the panel has, or send an empty list to clear them. A key is yours within one space.";
+  "Create or update a persistent panel on a space (this chat's space or the person's Today, not an inline chat card, launched app, or side pane tab). Reuse a stable key; omit revision to create, pass current revision to update, and pass space (see space_list) for another space. For a custom view (a chart, a dashboard, a timeline, anything interactive) use an html block: one self-contained HTML page or fragment with inline CSS and JavaScript. It has no network, so use inline SVG or data: URLs. It is drawn inside the panel and should use the app's colors through the CSS variables --ink, --muted, --line, --paper and --accent, which follow light and dark. Put changing values in the block's `data` and read them with `await botkins.getData()`; on a later update send the html block with only `data` to keep the page. `botkins.sendAnswer(text)` puts text in the person's message box and `botkins.openLink(url)` asks to open a web page. A page people use together (a checklist, a tracker, a vote) keeps what they change with `botkins.state`: `await botkins.state.get()` answers the saved object, `botkins.state.set({ key: value }, \"Ticked Press kit\")` merges top-level keys for everyone (null removes one; the second argument is a few words that say what the person did), and `botkins.state.onChange(fn)` hears what someone else changed. For richer local structured data, pass `sqlite: true` on the html block or top-level call to opt into a host-local per-panel SQLite database (16 MiB cap); the page uses `await botkins.db.query(sql, params?)` (read-only SELECT/WITH) and `await botkins.db.exec(sql, params?)` (allowlisted table DML/DDL on user action), and you can query or migrate schemas with `today_db_query` and `today_db_exec`. Every update of a panel's html block is saved as a version (v1, v2, ...) with a pre-update DB snapshot so the person can roll back. Updating the panel keeps JSON state unless you pass `state`. `asks` is an optional list of up to three short things (60 characters at most, plain words) that a person may want to ask you next about this panel; the app shows them under the panel. Leave `asks` out to keep the ones the panel has, or send an empty list to clear them. A key is yours within one space.";
 const RENDER_CARD_SHORT_DESC =
   "Display a non-persistent inline card inside this chat message (not a persistent Today panel, side pane tab, or launched app window) with metrics, tables, bars, lists, Markdown or html blocks, plus optional reply buttons.";
 const RENDER_CARD_FULL_DESC =
@@ -201,6 +202,7 @@ function block(b) {
       return {
         type: b.type,
         height: Number.isFinite(b.height) ? Math.min(Math.max(Math.round(b.height), 80), 1200) : 320,
+        ...(b.sqlite === true ? { sqlite: true } : {}),
         ...(b.html === undefined
           ? { keep: true, ...(b.data !== undefined && { pending: { json: frameFields({ html: "-", data: b.data }).json } }) }
           : { pending: frameFields(b) }),
@@ -221,18 +223,84 @@ function richBlocks(value) {
  * Stores the pages of checked html blocks as frames of `owner` and returns the blocks as they are
  * kept: { type: "html", frame, height }. `previous` is the owner's current blocks: an html block
  * sent without a page keeps the page at the same position, with new data when some was sent.
+ * When `options.versioned` is true (Today/space panels), updating an existing html block preserves
+ * its `<frameId>` and records a new build version (`v1`, `v2`, ...) with a pre-update DB snapshot.
  */
-function storeFrames(frames, owner, botId, blocks, previous = []) {
-  const kept = blocks.map((b, i) => {
-    if (b.type !== "html" || !b.keep) return null;
-    const old = previous[i]?.type === "html" ? previous[i] : previous.find((p) => p.type === "html");
-    if (!old) throw new Error(previous.length ? "This panel has no html block to keep. Send the page in `html`." : "An html block needs its page in `html`.");
+function storeFrames(frames, owner, botId, blocks, previous = [], options = {}) {
+  const prevHtml = previous.filter((p) => p.type === "html");
+  const used = new Set();
+  const matchOld = (block, index, htmlIndex) => {
+    if (previous[index]?.type === "html" && !used.has(previous[index].frame)) {
+      used.add(previous[index].frame);
+      return previous[index];
+    }
+    const byOrder = prevHtml[htmlIndex];
+    if (byOrder && !used.has(byOrder.frame)) {
+      used.add(byOrder.frame);
+      return byOrder;
+    }
+    const fallback = prevHtml.find((p) => !used.has(p.frame)) ?? null;
+    if (fallback) used.add(fallback.frame);
+    return fallback;
+  };
+
+  let htmlIdx = 0;
+  const matched = blocks.map((b, i) => {
+    if (b.type !== "html") return null;
+    const old = matchOld(b, i, htmlIdx++);
+    if (b.keep && !old) {
+      throw new Error(previous.length ? "This panel has no html block to keep. Send the page in `html`." : "An html block needs its page in `html`.");
+    }
     return old;
   });
+
   return blocks.map((b, i) => {
     if (b.type !== "html") return b;
-    if (b.keep && !b.pending) return { type: "html", frame: kept[i].frame, height: b.height };
-    const page = b.keep ? { html: frames.html(kept[i].frame), json: b.pending.json } : b.pending;
+    const old = matched[i];
+    const wantSqlite = b.sqlite === true || options.sqlite === true;
+
+    if (options.versioned) {
+      if (b.keep && !b.pending) {
+        if (wantSqlite && !frames.hasSqlite(old.frame)) {
+          frames.update(
+            old.frame,
+            { html: frames.html(old.frame), json: JSON.stringify(frames.data(old.frame)) },
+            {
+              sqlite: true,
+              title: options.title,
+              revision: options.revision,
+              previousTitle: options.previousTitle,
+              previousRevision: options.previousRevision,
+            },
+          );
+        }
+        return { type: "html", frame: old.frame, height: b.height };
+      }
+      if (old) {
+        const page = b.keep ? { html: frames.html(old.frame), json: b.pending.json } : b.pending;
+        frames.update(old.frame, page, {
+          ...(wantSqlite ? { sqlite: true } : {}),
+          title: options.title,
+          revision: options.revision,
+          previousTitle: options.previousTitle,
+          previousRevision: options.previousRevision,
+        });
+        return { type: "html", frame: old.frame, height: b.height };
+      }
+      return {
+        type: "html",
+        frame: frames.create(owner, botId, b.pending, {
+          versioned: true,
+          sqlite: wantSqlite,
+          title: options.title,
+          revision: options.revision,
+        }),
+        height: b.height,
+      };
+    }
+
+    if (b.keep && !b.pending) return { type: "html", frame: old.frame, height: b.height };
+    const page = b.keep ? { html: frames.html(old.frame), json: b.pending.json } : b.pending;
     return { type: "html", frame: frames.create(owner, botId, page), height: b.height };
   });
 }
@@ -347,14 +415,24 @@ export class Panels {
       routine: null,
     };
     if (projectId && this.ws.state.projects?.some((p) => p.id === projectId)) result.projectId = projectId;
-    // Everything is valid: pages of html blocks are stored now, and the panel's earlier ones removed.
+    // Everything is valid: pages of html blocks are stored now (preserving frame ids & versions on updates).
     const owner = "panel:" + result.id;
-    const blocks = storeFrames(this.ws.frames, owner, botId, checked, panel?.blocks);
-    this.ws.frames.removeOwner(owner, blocks.filter((b) => b.type === "html").map((b) => b.frame));
+    const nextRevision = result.revision + 1;
+    const blocks = storeFrames(this.ws.frames, owner, botId, checked, panel?.blocks, {
+      versioned: true,
+      sqlite: args.sqlite === true,
+      title,
+      revision: nextRevision,
+      previousTitle: panel?.title,
+      previousRevision: panel?.revision,
+    });
+    const htmlFrameIds = blocks.filter((b) => b.type === "html").map((b) => b.frame);
+    this.ws.frames.removeOwner(owner, htmlFrameIds);
     Object.assign(result, {
       title,
       blocks,
-      revision: result.revision + 1,
+      revision: nextRevision,
+      ...(htmlFrameIds.length ? { frameRev: (result.frameRev ?? 0) + 1 } : {}),
       updatedAt: now,
       lastWriter: run?.id,
     });
@@ -485,10 +563,13 @@ export class Panels {
       blocks: panel.blocks.map((b) => {
         if (b.type !== "html") return b;
         const html = this.ws.frames.html(b.frame);
+        const versionInfo = this.ws.frames.listVersions(b.frame);
         return {
           type: "html",
           height: b.height,
           data: this.ws.frames.data(b.frame),
+          ...(versionInfo.hasSqlite ? { sqlite: true } : {}),
+          ...(versionInfo.liveVersion ? { liveVersion: versionInfo.liveVersion, versionCount: versionInfo.versions.length } : {}),
           ...(full || html.length <= 1200 ? { html } : { html_start: html.slice(0, 1200), html_characters: html.length }),
         };
       }),
@@ -648,6 +729,7 @@ export class Panels {
           revision: { type: "integer" },
           title: string,
           blocks: { type: "array", items: blockSchema },
+          sqlite: { type: "boolean" },
           state: { type: "object" },
           asks: strings,
         },
@@ -657,6 +739,53 @@ export class Panels {
           shortDescription: "Create or update a persistent panel on Today or a space.",
           fullDescription: TODAY_PUBLISH_FULL_DESC,
           inputExamples: TODAY_PUBLISH_EXAMPLES,
+        },
+      ),
+      tool(
+        "today_db_query",
+        "Run a read-only SQLite SELECT or WITH query with bound parameters against a SQLite-enabled app panel you own.",
+        {
+          key: string,
+          space: string,
+          sql: string,
+          params: {},
+        },
+        ["key", "sql"],
+        ({ key, space, sql, params }) => {
+          const p = owned(key, space);
+          const htmlBlock = (p.blocks ?? []).find((b) => b.type === "html" && this.ws.frames.hasSqlite(b.frame));
+          if (!htmlBlock) {
+            throw new Error("This panel does not have a SQLite database enabled. Publish it with sqlite: true first.");
+          }
+          this.ws.frames.recoverPendingRollback(htmlBlock.frame);
+          return this.ws.frames.sqlite.query(htmlBlock.frame, sql, params);
+        },
+      ),
+      tool(
+        "today_db_exec",
+        "Run an allowlisted SQLite table DML/DDL statement (INSERT, UPDATE, DELETE, CREATE/ALTER/DROP TABLE or INDEX) with bound parameters on a SQLite-enabled app panel you own, for data setup or migrations between versions.",
+        {
+          key: string,
+          space: string,
+          sql: string,
+          params: {},
+        },
+        ["key", "sql"],
+        ({ key, space, sql, params }) => {
+          const p = owned(key, space);
+          const targetSpace = spaces.of(p);
+          this.mayChange(targetSpace, turn, "use");
+          const htmlBlock = (p.blocks ?? []).find((b) => b.type === "html" && this.ws.frames.hasSqlite(b.frame));
+          if (!htmlBlock) {
+            throw new Error("This panel does not have a SQLite database enabled. Publish it with sqlite: true first.");
+          }
+          this.ws.frames.recoverPendingRollback(htmlBlock.frame);
+          const result = this.ws.frames.sqlite.exec(htmlBlock.frame, sql, params);
+          const now = Date.now();
+          p.updatedAt = now;
+          spaces.touch(targetSpace.id, now);
+          this.ws.save();
+          return result;
         },
       ),
     ];

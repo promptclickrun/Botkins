@@ -699,7 +699,10 @@ export function mergeUnifiedSpaces(
       const totalChanged = Math.min(99, group.reduce((sum, g) => sum + (g.entry.changed ?? 0), 0));
       const totalRev = group.reduce((sum, g) => sum + (g.entry.rev ?? 0), 0);
       const updatedAt = Math.max(0, ...group.map((g) => g.entry.updatedAt ?? 0));
-      const pinned = group.some((g) => g.entry.pinned);
+      const primaryGroup = group.find((g) => g.source.hostId === primaryId);
+      const pinned = primaryGroup ? Boolean(primaryGroup.entry.pinned) : group.some((g) => g.entry.pinned);
+      const ranks = group.map((g) => g.entry.pinRank).filter((r): r is number => typeof r === "number");
+      const pinRank = typeof primaryGroup?.entry?.pinRank === "number" ? primaryGroup.entry.pinRank : ranks.length ? Math.min(...ranks) : undefined;
       const mergedSummary: SpaceSummary = {
         ...base,
         id: mergedBuiltinSpaceId(item.builtin),
@@ -708,6 +711,7 @@ export function mergeUnifiedSpaces(
         count: totalCount,
         changed: totalChanged,
         pinned,
+        ...(pinned && pinRank !== undefined ? { pinRank } : { pinRank: undefined }),
         here,
         rev: totalRev,
         updatedAt,
@@ -723,7 +727,19 @@ export function mergeUnifiedSpaces(
       result.push(item);
     }
   }
-  return result;
+  return result
+    .map((space, index) => ({ space, index }))
+    .sort((a, b) => {
+      const pinDiff = Number(Boolean(b.space.pinned)) - Number(Boolean(a.space.pinned));
+      if (pinDiff !== 0) return pinDiff;
+      if (a.space.pinned && b.space.pinned) {
+        const ra = typeof a.space.pinRank === "number" ? a.space.pinRank : Infinity;
+        const rb = typeof b.space.pinRank === "number" ? b.space.pinRank : Infinity;
+        if (ra !== rb) return ra - rb;
+      }
+      return a.index - b.index;
+    })
+    .map((entry) => entry.space);
 }
 
 /**
@@ -990,7 +1006,19 @@ const STRING_ARRAY_ID_METHODS = new Set([
 /** Methods that should fan out across hosts when passed mixed IDs (e.g. markChatsRead, reorderBots). */
 export type MobileRouteResult =
   | { kind: "single"; hostId: string; args: unknown[] }
-  | { kind: "fanout"; calls: { hostId: string; args: unknown[] }[] };
+  | { kind: "fanout"; calls: { hostId: string; args: unknown[] }[] }
+  | { kind: "unavailable"; hostId: string; error: string };
+
+const PANEL_ID_ONLY_ROUTED_METHODS = new Set([
+  "spaces.dbQuery",
+  "spaces.dbExec",
+  "spaces.versions",
+  "spaces.rollback",
+  "spaces.exportSnapshot",
+  "spaces.patchState",
+  "spaces.note",
+  "spaces.removeNote",
+]);
 
 const SYNCED_PREFERENCE_KEYS = new Set(["appearance", "sidebar", "chatDisplay", "carouselOrder", "chatChipOrder", "taskFilters", "usageViews"]);
 
@@ -1240,6 +1268,28 @@ export function routeMobileCall(
   ) {
     const target = ctx.settingsHostId ?? ctx.primaryId;
     return { kind: "single", hostId: target, args };
+  }
+
+  // Panel DB, version, rollback, snapshot, state, and note calls route strictly by `args[0]`
+  // (panel ID), NEVER scanning SQL, bound params, patches, or notes. Unscope ONLY `args[0]`
+  // and fail closed when the panel's owning host is unavailable in the pool.
+  if (PANEL_ID_ONLY_ROUTED_METHODS.has(method)) {
+    const panelId = args[0];
+    const parsed = typeof panelId === "string" ? parseScopedId(panelId) : null;
+    if (parsed) {
+      if (!ctx.poolIds.includes(parsed.hostId)) {
+        return { kind: "unavailable", hostId: parsed.hostId, error: "Computer is not connected." };
+      }
+      return {
+        kind: "single",
+        hostId: parsed.hostId,
+        args: [parsed.rawId, ...args.slice(1)],
+      };
+    }
+    if (!ctx.primaryId || !ctx.poolIds.includes(ctx.primaryId)) {
+      return { kind: "unavailable", hostId: ctx.primaryId ?? "", error: "Computer is not connected." };
+    }
+    return { kind: "single", hostId: ctx.primaryId, args };
   }
 
   // `testProjectRouting(projectId, message, model?)` -> route solely by projectId, never inspecting free-text `message`.

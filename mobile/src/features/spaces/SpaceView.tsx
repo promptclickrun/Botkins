@@ -13,7 +13,7 @@ import { useBots, useCan, useCapability, usePart } from "@/state/hooks";
 import { ago } from "@/state/time";
 import { offlineComputersNote } from "@/state/unified";
 import { Badge, Blocks, BotAvatar, Button, Dot, EmptyState, lift, Loading, Mascot, radius, Segmented, space, T, Tap, TwoUp, useShape, useTheme } from "@/ui";
-import { markItemSeen, markSeen, openNewPanel, openPanel, panelState, setSpaceOpen, useSeenMarks, useSpaceContent, useSpaceOpen } from "./data";
+import { markItemSeen, markSeen, openNewPanel, openPanel, panelState, setSpaceOpen, usePanelSqliteSupported, useSeenMarks, useSpaceContent, useSpaceOpen } from "./data";
 import { changedLine, changedSince, isApp, lastLine, panelRows } from "./logic";
 import { PanelTile } from "./PanelTile";
 
@@ -66,9 +66,10 @@ export function PanelCard({
 }) {
   const { colors } = useTheme();
   const canUse = useCan("today", "use");
+  const panelSqlite = usePanelSqliteSupported();
   const spaceId = summary.id;
   // An app keeps what people do in it: its state, and a way to change it for those who may act here.
-  const state = isApp(panel) ? panelState(panel, summary, canUse) : undefined;
+  const state = isApp(panel) ? panelState(panel, summary, canUse, panelSqlite) : undefined;
   const last = lastLine(panel.last, ago);
   const open = () => {
     if (changed) markItemSeen(spaceId, panel.id, panel.updatedAt);

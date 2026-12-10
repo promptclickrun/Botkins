@@ -1493,9 +1493,44 @@ export type PanelNote = { id: string; by: string; name: string; text: string; at
  * A panel as a device is sent it ("spaces-v1"). A member gets it without its project, without its
  * chats unless they are in them, and without its routine's prompt unless they may change the space.
  */
+export type PanelVersionEntry = {
+  id: string;
+  version: number;
+  createdAt: number;
+  title?: string;
+  revision?: number;
+  hasDbSnapshot: boolean;
+  dbBytes?: number;
+  live: boolean;
+};
+export type PanelVersionsResult = {
+  frameId: string | null;
+  liveVersion: number | null;
+  hasSqlite: boolean;
+  versions: PanelVersionEntry[];
+};
+export type PanelDbQueryResult = {
+  rows: Record<string, unknown>[];
+  columns: string[];
+  truncated?: boolean;
+};
+export type PanelDbExecResult = {
+  changes: number | string;
+  lastInsertRowid: number | string | null;
+};
+export type PanelSnapshotExport = {
+  name: string;
+  title: string;
+  html: string;
+  capturedAt: number;
+};
 export type PanelView = Omit<Panel, "chatId" | "routine"> & {
   chatId?: string;
   routine: (Omit<NonNullable<Panel["routine"]>, "prompt"> & { prompt?: string; setBy?: string; promptBy?: string }) | null;
+  sqlite?: boolean;
+  liveVersion?: number;
+  versionCount?: number;
+  frameRev?: number;
 };
 /** One source host's built-in space rolled into a merged virtual space in unified mode. */
 export type MergedSpaceSource = {
@@ -1543,6 +1578,8 @@ export type SpaceSummary = {
   /** Of those, changed since the person last opened it (99 at most). */
   changed: number;
   pinned: boolean;
+  /** Canonical cross-host pin order rank when synced across unified hosts. */
+  pinRank?: number;
   notify: SpaceNotify;
   /** Other people looking at it now. */
   here: (Person & { panelId?: string })[];
@@ -4055,6 +4092,11 @@ export type Calls = {
   "spaces.patchState"(panelId: string, patch: Record<string, unknown>, label?: string): { rev: number };
   "spaces.note"(panelId: string, text: string): string;
   "spaces.removeNote"(panelId: string, noteId: string): void;
+  "spaces.dbQuery"(panelId: string, sql: string, params?: unknown[] | Record<string, unknown>): PanelDbQueryResult;
+  "spaces.dbExec"(panelId: string, sql: string, params?: unknown[] | Record<string, unknown>): PanelDbExecResult;
+  "spaces.versions"(panelId: string): PanelVersionsResult;
+  "spaces.rollback"(panelId: string, versionId: string): { version: number; versionId: string; revision: number; frameRev: number; restoredDb: boolean };
+  "spaces.exportSnapshot"(panelId: string): PanelSnapshotExport;
   /** Who can open a space. "link" makes a link when there is none. */
   /**
    * Sections on the Chats screen ("chat-sections-v1"): the caller's own way to group their chats.
@@ -4076,7 +4118,7 @@ export type Calls = {
   /** A fresh link; the old one stops working. */
   "link.spaces.newLink"(id: string): { link: string };
   /** The caller's own order and pins. */
-  "link.spaces.arrange"(input: { order: string[]; pinned: string[] }): null;
+  "link.spaces.arrange"(input: { order: string[]; pinned: string[]; pinOrder?: string[] }): null;
   /** With `itemId`, only that panel or card was seen (opened). An older computer takes it as the whole space. */
   "link.spaces.seen"(id: string, itemId?: string): null;
   "link.spaces.notify"(id: string, mode: SpaceNotify): null;

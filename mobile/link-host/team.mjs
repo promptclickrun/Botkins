@@ -249,6 +249,11 @@ const POLICY = {
   "spaces.patchState": ["today", "use"],
   "spaces.note": ["today", "use"],
   "spaces.removeNote": ["today", "use"],
+  "spaces.dbQuery": ["today", "view"],
+  "spaces.dbExec": ["today", "use"],
+  "spaces.versions": ["today", "view"],
+  "spaces.rollback": ["today", "manage"],
+  "spaces.exportSnapshot": ["today", "view"],
   // A maker can always take sharing back, so sharing needs only to see spaces; widening is checked in spaceRule.
   "link.spaces.share": ["today", "view"],
   "link.spaces.newLink": ["today", "manage"],
@@ -869,7 +874,7 @@ export function spacesViewOf(team, person) {
   const held = team?.views?.[person]?.spaces;
   const strings = (value) => (Array.isArray(value) ? value.filter((id) => typeof id === "string") : null);
   const map = (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : {});
-  return { order: strings(held?.order) ?? [], pinned: strings(held?.pinned), seen: map(held?.seen), seenItems: map(held?.seenItems), notify: map(held?.notify) };
+  return { order: strings(held?.order) ?? [], pinned: strings(held?.pinned), pinOrder: strings(held?.pinOrder), seen: map(held?.seen), seenItems: map(held?.seenItems), notify: map(held?.notify) };
 }
 
 /**
@@ -916,6 +921,20 @@ export function spaceView(team, records, person, context = {}) {
   // A person who never arranged their list starts with their own four built-in spaces pinned.
   const pinned = view.pinned ?? BUILTINS.flatMap((kind) => open.find(({ space }) => space.builtin === kind && makerOf(space) === person)?.space.id ?? []);
   const place = new Map([...pinned, ...view.order].map((id, index) => [id, index]).reverse());
+  const pinOrder = view.pinOrder;
+  const pinRankOf = (space, mine) => {
+    if (!Array.isArray(pinOrder) || !pinOrder.length) return undefined;
+    if (mine && BUILTINS.includes(space.builtin)) {
+      const idx = pinOrder.indexOf("builtin:" + space.builtin);
+      if (idx >= 0) return idx;
+    }
+    if (context.serverId) {
+      const idx = pinOrder.indexOf("host:" + context.serverId + ":" + space.id);
+      if (idx >= 0) return idx;
+    }
+    const plainIdx = pinOrder.indexOf(space.id);
+    return plainIdx >= 0 ? plainIdx : undefined;
+  };
   const summaries = open.map(({ space, can }) => {
     const share = spaceShare(team, space.id);
     const maker = makerOf(space);
@@ -924,6 +943,8 @@ export function spaceView(team, records, person, context = {}) {
     const picked = share.access === "members" && share.grants.some((grant) => grant.id === person);
     // "Once a day" for a space the person made or was picked for; off for one shared with everyone, and for a member's as the owner sees it.
     const notify = ["off", "daily", "all"].includes(view.notify[space.id]) ? view.notify[space.id] : mine || picked ? "daily" : "off";
+    const isPinned = pinned.includes(space.id);
+    const pinRank = isPinned ? pinRankOf(space, mine) : undefined;
     return {
       id: space.id,
       name: space.name,
@@ -940,7 +961,8 @@ export function spaceView(team, records, person, context = {}) {
       // A person's own tick or note is not news to them (`by`: who made the item's newest change, when a person did).
       // An item the person opened since its change is not news either (`seenItems`).
       changed: Math.min(99, items.filter((item) => (Number(item.updatedAt) || 0) > itemSeenAt(view, space.id, item.id) && item.by !== person).length),
-      pinned: pinned.includes(space.id),
+      pinned: isPinned,
+      ...(pinRank !== undefined && { pinRank }),
       notify,
       here: (context.here?.get?.(space.id) ?? []).filter((one) => one.id !== person).map((one) => ({ id: one.id, name: nameOf(one.id), ...(one.panelId && { panelId: one.panelId }) })),
       rev: Number(space.rev) || 0,
@@ -1003,6 +1025,12 @@ function spaceRule(principal, team, role, method, args, lookups) {
     const panel = typeof id === "string" ? lookup("panel", id, lookups) : null;
     return panel && visible(role, panel.botId) ? panel : null;
   };
+  // View-only members never see hidden panels (matches desktop/spaces.mjs `read` & `_panelFor`).
+  const panelVisible = (panel, space) => {
+    if (!panel) return false;
+    const can = canIn(space);
+    return !!can && (can !== "view" || !panel.hidden);
+  };
   const change = (space, gone) => {
     const can = canIn(space);
     return !can ? gone : acts(can) ? "" : LOOK_ONLY;
@@ -1042,6 +1070,14 @@ function spaceRule(principal, team, role, method, args, lookups) {
       if (leaving !== "own" && panel.createdBy !== me) return MAKER_ONLY;
       return change(spaceOf(args[1]?.spaceId), GONE_SPACE);
     }
+    case "spaces.dbQuery":
+    case "spaces.versions":
+    case "spaces.exportSnapshot": {
+      const panel = panelOf(args[0]);
+      return panel && panelVisible(panel, spaceOf(panel.spaceId)) ? "" : GONE_PANEL;
+    }
+    case "spaces.dbExec":
+    case "spaces.rollback":
     case "spaces.patchState":
     case "spaces.note":
     case "spaces.removeNote":
@@ -1049,7 +1085,8 @@ function spaceRule(principal, team, role, method, args, lookups) {
     case "routine":
     case "refreshPanel": {
       const panel = panelOf(args[0]);
-      return panel ? change(spaceOf(panel.spaceId), GONE_PANEL) : GONE_PANEL;
+      if (!panel || !panelVisible(panel, spaceOf(panel.spaceId))) return GONE_PANEL;
+      return change(spaceOf(panel.spaceId), GONE_PANEL);
     }
     case "boardAct": {
       const card = typeof args[0] === "string" ? lookup("card", args[0], lookups) : null;

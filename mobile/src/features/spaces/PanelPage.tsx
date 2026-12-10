@@ -11,7 +11,7 @@ import type { PanelView, SpaceSummary } from "@/link/types";
 import { useCan } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { Blocks, EmptyState, Glass, Loading, Page, slopFor, space as gap, T, Tap, useTheme } from "@/ui";
-import { markItemSeen, panelState, setPanelPinned, usePanelPinned, useSpace, useSpaceContent } from "./data";
+import { markItemSeen, openVersions, panelState, setPanelPinned, sharePanelSnapshot, usePanelPinned, usePanelSqliteSupported, useSpace, useSpaceContent } from "./data";
 import { isApp, noteBadge, panelLayout } from "./logic";
 
 const SIZES: { value: PanelView["size"]; label: string }[] = [
@@ -29,10 +29,14 @@ function PanelMenu({ panel, space, first, last }: { panel: PanelView; space: Spa
   const canUse = useCan("today", "use");
   const canManage = useCan("today", "manage");
   const canDelete = useCan("today", "delete");
+  const panelSqlite = usePanelSqliteSupported();
   const acts = space.can === "own" || space.can === "edit";
   const off = (disabled: boolean) => (disabled ? { attributes: { disabled: true } } : {});
+  const hasVersions = panelSqlite && (panel.blocks.some((b) => b.type === "html") || (panel.versionCount ?? 0) > 0);
   const actions = [
     ...(canUse && acts ? [{ id: "refresh", title: "Refresh", image: "arrow.clockwise" }] : []),
+    ...(hasVersions ? [{ id: "versions", title: "Versions", image: "clock.arrow.circlepath" }] : []),
+    ...(panelSqlite ? [{ id: "snapshot", title: "Share a snapshot", image: "square.and.arrow.up" }] : []),
     ...(canManage && acts
       ? [
           { id: "size", title: "Panel size", subtitle: SIZES.find((size) => size.value === panel.size)?.label, image: "rectangle.expand.vertical", subactions: SIZES.map((size) => ({ id: "size:" + size.value, title: size.label, state: panel.size === size.value ? ("on" as const) : ("off" as const) })) },
@@ -58,6 +62,8 @@ function PanelMenu({ panel, space, first, last }: { panel: PanelView; space: Spa
       onPressAction={({ nativeEvent }) => {
         const action = nativeEvent.event;
         if (action === "refresh") void attempt(api.refreshPanel(panel.id), "Refreshing");
+        else if (action === "versions") openVersions(space.id, panel.id);
+        else if (action === "snapshot") sharePanelSnapshot(panel);
         else if (action.startsWith("size:")) void attempt(api.changePanel(panel.id, action.slice(5) as PanelView["size"]));
         else if (action === "earlier" || action === "later") void attempt(api.changePanel(panel.id, action));
         else if (action === "hide") void attempt(api.changePanel(panel.id, panel.hidden ? "show" : "hide"), panel.hidden ? "Shown" : "Hidden");
@@ -138,6 +144,7 @@ export default function PanelPage() {
   const space = useSpace(spaceId);
   const { content, loading } = useSpaceContent(spaceId);
   const canUse = useCan("today", "use");
+  const panelSqlite = usePanelSqliteSupported();
   const panels = content?.panels ?? [];
   const panel = panels.find((one) => one.id === id);
   // Opened, so seen: its dot clears in its space, here and on the person's other devices; again when it changes while open.
@@ -164,14 +171,14 @@ export default function PanelPage() {
       <Stack.Screen options={{ headerShown: false }} />
       {layout.fill ? (
         // Edge-to-edge full-screen HTML app: background extends under the status bar and floating glass controls.
-        <Blocks blocks={panel.blocks} title={panel.title} fill top={contentTop} bottom={insets.bottom} state={panelState(panel, space, canUse)} />
+        <Blocks blocks={panel.blocks} title={panel.title} fill top={contentTop} bottom={insets.bottom} state={panelState(panel, space, canUse, panelSqlite)} />
       ) : (
         <ScrollView
           style={{ flex: 1 }}
           contentInsetAdjustmentBehavior="never"
           contentContainerStyle={{ paddingTop: contentTop, paddingBottom: insets.bottom + gap.xl, paddingHorizontal: gap.xl, gap: gap.lg }}
         >
-          <Blocks blocks={panel.blocks} title={panel.title} state={isApp(panel) ? panelState(panel, space, canUse) : undefined} />
+          <Blocks blocks={panel.blocks} title={panel.title} state={isApp(panel) ? panelState(panel, space, canUse, panelSqlite) : undefined} />
         </ScrollView>
       )}
       <FloatingControls panel={panel} space={space} first={index === 0} last={index === panels.length - 1} notes={layout.notesButton} top={controlsTop} />

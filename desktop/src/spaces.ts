@@ -2,6 +2,8 @@
 // Feed, Ideas and Goals are spaces too. The contract is spaces.md in the mobile docs. The window's
 // parts are in SpacePage.tsx and SpaceShare.tsx; this part has no window in it, so a test can read it.
 import type { BoardItem, Panel, ShownPanel, State } from "./types";
+import { arrangeSpaceMove, arrangeSpacePin, arrangeSpaceStep, buildCanonicalPinOrder, canonicalSpacePinKey, sortMergedSpaceList } from "./shared/spacePins.ts";
+export { buildCanonicalPinOrder, canonicalSpacePinKey, sortMergedSpaceList };
 
 export const SPACES_CAPABILITY = "spaces-v1";
 export type SpaceAccess = "private" | "members" | "team" | "link";
@@ -47,6 +49,8 @@ export type SpaceSummary = {
   /** Of those, changed since the person last opened it (99 at most). */
   changed: number;
   pinned: boolean;
+  /** Canonical cross-host pin order rank when synced across unified hosts. */
+  pinRank?: number;
   notify: SpaceNotify;
   /** Other people looking at it now. */
   here: { id: string; name: string; panelId?: string }[];
@@ -100,6 +104,8 @@ export type SpaceContent = {
 export type SpaceGrant = { id: string; can: "view" | "edit" };
 export type SpaceShareInput = { access: SpaceAccess; grants?: SpaceGrant[]; teamCan?: "view" | "edit" };
 
+export const PANEL_SQLITE_CAPABILITY = "panel-sqlite-v1";
+
 /**
  * Whether the computer in use has Spaces. On its own computer the snapshot carries `spaces`;
  * using another computer, that computer names "spaces-v1" among its capabilities.
@@ -107,6 +113,21 @@ export type SpaceShareInput = { access: SpaceAccess; grants?: SpaceGrant[]; team
 export function hasSpaces(state: Pick<State, "remote" | "spaces">): boolean {
   const using = state.remote?.using;
   if (using) return !!using.capabilities?.includes(SPACES_CAPABILITY);
+  return Array.isArray(state.spaces);
+}
+
+/**
+ * Whether the computer owning a panel supports per-panel SQLite, versioned builds, rollback,
+ * and static snapshot export ("panel-sqlite-v1"). Returns false for older paired hosts so the UI
+ * never offers controls that would fail with "Unknown method".
+ */
+export function hasPanelSqlite(state: Pick<State, "remote" | "spaces">, hostId?: string): boolean {
+  const using = state.remote?.using;
+  if (using) return !!using.capabilities?.includes(PANEL_SQLITE_CAPABILITY);
+  if (hostId && hostId !== "local") {
+    const host = state.remote?.hosts?.find((h) => h.id === hostId);
+    if (host) return !!host.capabilities?.includes(PANEL_SQLITE_CAPABILITY);
+  }
   return Array.isArray(state.spaces);
 }
 
@@ -240,11 +261,7 @@ export function deleteQuestion(name: string, panels: number) {
 
 /** The person's order and pins after pinning or unpinning one space, for `link.spaces.arrange`. */
 export function arrangePin(spaces: Pick<SpaceSummary, "id" | "pinned">[], id: string, pin: boolean) {
-  const pinned = spaces.filter((s) => s.pinned && s.id !== id).map((s) => s.id);
-  if (pin) pinned.push(id);
-  // Pinned first, in pinned order, then the rest as they were: the order the spaces part comes in.
-  const rest = spaces.map((s) => s.id).filter((s) => !pinned.includes(s));
-  return { order: [...pinned, ...rest], pinned };
+  return arrangeSpacePin(spaces, id, pin);
 }
 
 /** `ids` with `id` taken out and put back before `target`, or after it. The same list when it does not move. */
@@ -255,30 +272,17 @@ function reorder(ids: string[], id: string, target: string, after: boolean) {
   return rest;
 }
 
-/** Pinned spaces in a new order, then the rest as they were: the shape `link.spaces.arrange` takes. */
-function arrangeWith(spaces: Pick<SpaceSummary, "id" | "pinned">[], pinned: string[]) {
-  const rest = spaces.map((s) => s.id).filter((s) => !pinned.includes(s));
-  return { order: [...pinned, ...rest], pinned };
-}
-
 /**
  * The person's order after dragging the pinned space `id` before or after the pinned space
  * `target` in the side menu. Null when nothing moves.
  */
 export function arrangeMove(spaces: Pick<SpaceSummary, "id" | "pinned">[], id: string, target: string, after: boolean) {
-  const pinned = spaces.filter((s) => s.pinned).map((s) => s.id);
-  const next = reorder(pinned, id, target, after);
-  if (next.join() === pinned.join()) return null;
-  return arrangeWith(spaces, next);
+  return arrangeSpaceMove(spaces, id, target, after);
 }
 
 /** Move up (-1) or Move down (1) for a pinned space. Null at the top or the bottom. */
 export function arrangeStep(spaces: Pick<SpaceSummary, "id" | "pinned">[], id: string, by: -1 | 1) {
-  const pinned = spaces.filter((s) => s.pinned).map((s) => s.id);
-  const at = pinned.indexOf(id);
-  const target = pinned[at + by];
-  if (at < 0 || !target) return null;
-  return arrangeMove(spaces, id, target, by > 0);
+  return arrangeSpaceStep(spaces, id, by, { pinnedOnly: true });
 }
 
 /**

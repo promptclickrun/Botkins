@@ -134,6 +134,7 @@ export const SIMULATOR_METHODS = [
 export const SPACE_METHODS = [
   "spaces.read", "spaces.create", "spaces.rename", "spaces.remove", "spaces.setProject", "spaces.setPanelProject",
   "spaces.newPanel", "spaces.ask", "spaces.movePanel", "spaces.patchState", "spaces.note", "spaces.removeNote",
+  "spaces.dbQuery", "spaces.dbExec", "spaces.versions", "spaces.rollback", "spaces.exportSnapshot",
 ];
 /** Event-based Workflows in Routines ("workflows-v1", desktop/workflows.mjs). */
 export const WORKFLOW_METHODS = [
@@ -1747,6 +1748,34 @@ function spaceArgs(method, args) {
       return [id(args[0], "panel"), words(args[1], SPACE_SIZES.note, "A note has up to 2,000 characters.")];
     case "spaces.removeNote":
       return [id(args[0], "panel"), id(args[1], "note")];
+    case "spaces.dbQuery":
+    case "spaces.dbExec": {
+      const panelId = id(args[0], "panel");
+      const sql = args[1];
+      if (typeof sql !== "string" || !sql.trim() || sql.length > 16384 || sql.includes("\0")) {
+        refuse("Invalid SQL statement.");
+      }
+      const params = args[2];
+      if (params === undefined || params === null) return [panelId, sql];
+      if (typeof params !== "object") refuse("SQL parameters must be an array or object.");
+      let serialized = "";
+      try {
+        serialized = JSON.stringify(params);
+      } catch {
+        refuse("Invalid SQL parameters.");
+      }
+      if (!serialized || serialized.length > 4 * 1024 * 1024) refuse("SQL parameters exceed size limit.");
+      return [panelId, sql, JSON.parse(serialized)];
+    }
+    case "spaces.versions":
+    case "spaces.exportSnapshot":
+      return [id(args[0], "panel")];
+    case "spaces.rollback": {
+      const panelId = id(args[0], "panel");
+      const versionId = args[1];
+      if (typeof versionId !== "string" || !/^v[1-9]\d*$/.test(versionId)) refuse("Invalid panel version.");
+      return [panelId, versionId];
+    }
     default:
       return null;
   }

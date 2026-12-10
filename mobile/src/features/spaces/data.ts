@@ -3,8 +3,10 @@
 // the one held. Nothing here is kept past the computer in use: `onComputerChange` empties it.
 import { type Href, router } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
+import { Alert } from "react-native";
 import { create } from "zustand";
 import type { PanelView, SpaceContent, SpaceSummary } from "@/link/types";
+import { shareFile } from "@/state/files";
 import { useCapability, useOnline, usePart } from "@/state/hooks";
 import { api, attempt, boundApi } from "@/state/link";
 import { openPlace } from "@/features/all/open";
@@ -13,12 +15,17 @@ import { runMarkSpacesRead } from "@/features/chat/unread";
 import { onComputerChange, showToast, useApp } from "@/state/store";
 import type { FrameState } from "@/ui";
 import { type PanelPin, setPrefs, usePrefs } from "@/state/prefs";
-import { applyArrangement, type Arrangement, hasPanelPin, spaceRoute, withPanelPin, withPin } from "./logic";
+import { applyArrangement, type Arrangement, hasPanelPin, snapshotConfirmBody, spaceRoute, withPanelPin, withPin } from "./logic";
 
 const NONE: SpaceSummary[] = [];
 
+export const PANEL_SQLITE_CAPABILITY = "panel-sqlite-v1";
+
 /** Whether the computer has spaces. Without them the phone keeps today's Today page. */
 export const useSpacesOn = () => useCapability("spaces-v1");
+
+/** Whether the computer supports per-panel SQLite, versioned builds, rollback, and static snapshot export. */
+export const usePanelSqliteSupported = () => useCapability(PANEL_SQLITE_CAPABILITY);
 
 /** The spaces this person can open, pinned first, in their order. Empty until the computer has answered. */
 export const useSpaces = (): SpaceSummary[] => usePart("spaces") ?? NONE;
@@ -184,13 +191,43 @@ export const openPanel = (spaceId: string, panelId: string) => router.push(space
  * the space. The computer's own sentence shows when it refuses ("Wait a moment before you change
  * this panel again."); the change itself comes back through the space's content.
  */
-export function panelState(panel: Pick<PanelView, "id" | "state" | "stateRev">, space: Pick<SpaceSummary, "can">, mayUse: boolean): FrameState {
+export function panelState(
+  panel: Pick<PanelView, "id" | "state" | "stateRev" | "frameRev" | "revision" | "sqlite">,
+  space: Pick<SpaceSummary, "can">,
+  mayUse: boolean,
+  dbSupported = false,
+): FrameState {
   const acts = mayUse && (space.can === "own" || space.can === "edit");
   return {
     value: panel.state ?? {},
     rev: panel.stateRev ?? 0,
+    frameRev: panel.frameRev ?? panel.revision,
     ...(acts && { set: (patch: Record<string, unknown>, label?: string) => attempt(api["spaces.patchState"](panel.id, patch, label).then(() => true)).then((saved) => saved === true) }),
+    ...(dbSupported && panel.sqlite && { dbQuery: (sql: string, params?: unknown[] | Record<string, unknown>) => api["spaces.dbQuery"](panel.id, sql, params) }),
+    ...(dbSupported && panel.sqlite && acts && { dbExec: (sql: string, params?: unknown[] | Record<string, unknown>) => api["spaces.dbExec"](panel.id, sql, params) }),
   };
+}
+
+export const openVersions = (spaceId: string, panelId: string) =>
+  router.push(("/space/versions?spaceId=" + encodeURIComponent(spaceId) + "&panelId=" + encodeURIComponent(panelId)) as unknown as Href);
+
+/** Asks confirmation before exporting a static HTML snapshot (baked data, no live DB or bridge) via the phone share sheet. */
+export function sharePanelSnapshot(panel: Pick<PanelView, "id" | "title" | "sqlite">) {
+  Alert.alert(
+    "Share a snapshot?",
+    snapshotConfirmBody(panel),
+    [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Share snapshot",
+        onPress: () => {
+          void attempt(
+            api["spaces.exportSnapshot"](panel.id).then((snap) => shareFile({ name: snap.name, text: snap.html })),
+          );
+        },
+      },
+    ],
+  );
 }
 
 /** Whether a space's panels show open on its page. Every other space shows them as cards. Kept on this phone. */

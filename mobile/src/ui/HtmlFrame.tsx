@@ -32,7 +32,14 @@ const statePace = new StatePace();
  * A panel's saved state for its view ("spaces-v1"): what it is now, a number that goes up when it
  * changes, and how to change it. Without `set` the person may only look, and a change is refused.
  */
-export type FrameState = { value: Record<string, unknown>; rev?: number; set?: (patch: Record<string, unknown>, label?: string) => Promise<boolean> };
+export type FrameState = {
+  value: Record<string, unknown>;
+  rev?: number;
+  frameRev?: number;
+  set?: (patch: Record<string, unknown>, label?: string) => Promise<boolean>;
+  dbQuery?: (sql: string, params?: unknown[] | Record<string, unknown>) => Promise<unknown>;
+  dbExec?: (sql: string, params?: unknown[] | Record<string, unknown>) => Promise<unknown>;
+};
 const quietUntil = new Map<string, number>();
 let asking = false;
 
@@ -124,14 +131,15 @@ export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, 
     };
   }, []);
 
-  // The page, from the computer (or the one given).
+  // The page, from the computer (or the one given). Reloads when frameRev changes on update/rollback.
+  const frameRev = state?.frameRev;
   useEffect(() => {
     if (!supported) return;
     let current = true;
     setPhase("loading");
     setBroken(false);
     setPage(null);
-    (given ? Promise.resolve(given) : pageOf(frame)).then(
+    (given ? Promise.resolve(given) : pageOf(frame, frameRev)).then(
       (loaded) => current && setPage(loaded),
       (error: unknown) => {
         if (__DEV__) console.warn("A custom view's page could not be read: " + (error instanceof Error ? error.message : String(error)));
@@ -141,7 +149,7 @@ export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, 
     return () => {
       current = false;
     };
-  }, [frame, attempt, supported, given]);
+  }, [frame, frameRev, attempt, supported, given]);
 
   // A page that never says it is ready didn't load.
   useEffect(() => {
@@ -232,6 +240,26 @@ export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, 
     if (message.type === "setState") {
       const may = !!state?.set && Date.now() - touched.current <= STATE_TOUCH_MS && statePace.allow(frame);
       void reply(message.id, may ? state!.set!(message.patch, message.label).catch(() => false) : Promise.resolve(false));
+      return;
+    }
+    // Per-panel SQLite bridge (Continuity 13): query is read-only and allowed on load;
+    // exec requires edit permission, recent trusted touch, and pacing.
+    if (message.type === "dbQuery") {
+      const run = held.current?.dbQuery;
+      void reply(message.id, run ? run(message.sql, message.params) : Promise.reject(new Error("This panel does not have a database.")));
+      return;
+    }
+    if (message.type === "dbExec") {
+      const run = held.current?.dbExec;
+      if (!run) {
+        void reply(message.id, Promise.reject(new Error(held.current?.dbQuery ? "You can look at this space, not change it." : "This panel does not have a database.")));
+        return;
+      }
+      if (Date.now() - touched.current > STATE_TOUCH_MS || !statePace.allow(frame)) {
+        void reply(message.id, Promise.reject(new Error("Interact with this panel before saving changes.")));
+        return;
+      }
+      void reply(message.id, run(message.sql, message.params));
       return;
     }
     // Only a view the person is working in may hand over text or ask to open a page.

@@ -1434,11 +1434,24 @@ async function handleMergedSpaceCall(method: string, args: unknown[], primaryId:
     };
     pushList(input.order, "order");
     pushList(input.pinned, "pinned");
+    // Build canonical cross-host pinOrder so desktop and phone sync the exact pinned order across all hosts.
+    const pinOrder: string[] = [];
+    for (const id of input.pinned ?? []) {
+      const m = mergedById.get(id);
+      const key = m?.builtin
+        ? "builtin:" + m.builtin
+        : (() => {
+            const hid = hostOfId(id, primaryId);
+            if (!hid) return null;
+            return "host:" + hid + ":" + unscopeId(id);
+          })();
+      if (key && !pinOrder.includes(key)) pinOrder.push(key);
+    }
     await Promise.all(
       [...perHost.entries()].map(([hid, plan]) => {
         const entry = pool.get(hid);
         if (!entry || entry.link !== "online") return Promise.resolve();
-        return entry.client.call("link.spaces.arrange", plan).catch(() => {});
+        return entry.client.call("link.spaces.arrange", { ...plan, pinOrder }).catch(() => {});
       }),
     );
     return null;
@@ -1512,6 +1525,9 @@ export const api = new Proxy({} as Api, {
         settingsHostId: usePrefs.getState().settingsHost,
         poolIds: [...pool.keys()],
       });
+      if (route.kind === "unavailable") {
+        return Promise.reject(new LinkError("offline", route.error));
+      }
       if (route.kind === "fanout") {
         return Promise.all(
           route.calls.map((c) => {

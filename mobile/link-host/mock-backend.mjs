@@ -1681,6 +1681,7 @@ export class MockBackend {
     this.spaceRecords = [];
     if (this.spacesOn) {
       this.capabilities.push("spaces-v1");
+      if (process.env.BOTKINS_DEV_PANEL_SQLITE !== "off") this.capabilities.push("panel-sqlite-v1");
       // The app's own half, host-side (link-host/spaces.mjs): built-in spaces for a person, and a member who left.
       this.spaces = {
         ensure: (person) => void this.ensureSpaces(person),
@@ -4843,6 +4844,51 @@ export class MockBackend {
       if (note.by !== this.caller.id && this.caller.id !== "owner" && this.caller.id !== maker) throw new Error("Only the person who wrote this note can remove it.");
       panel.notes = panel.notes.filter((item) => item.id !== noteId);
       this.touch(panel.spaceId);
+    },
+    "spaces.dbQuery"(panelId, sql) {
+      const panel = this.panelOf(panelId);
+      if (!panel.sqlite) throw new Error("This panel does not have a database.");
+      if (/\b(ATTACH|DETACH|PRAGMA|VACUUM|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP)\b/i.test(String(sql)) || String(sql).includes(";")) {
+        throw new Error("SQL statement is not allowed in read-only queries.");
+      }
+      return { rows: panel._demoRows ?? [], columns: Object.keys((panel._demoRows ?? [])[0] ?? {}) };
+    },
+    "spaces.dbExec"(panelId, sql) {
+      const panel = this.panelOf(panelId);
+      if (!panel.sqlite) throw new Error("This panel does not have a database.");
+      if (/\b(ATTACH|DETACH|PRAGMA|VACUUM)\b/i.test(String(sql)) || String(sql).includes(";")) {
+        throw new Error("SQL statement is not allowed in panel databases.");
+      }
+      panel.updatedAt = now();
+      this.touch(panel.spaceId);
+      return { changes: 1, lastInsertRowid: 1 };
+    },
+    "spaces.versions"(panelId) {
+      const panel = this.panelOf(panelId);
+      const htmlBlock = panel.blocks.find((block) => block.type === "html");
+      if (!htmlBlock) return { frameId: null, liveVersion: null, hasSqlite: false, versions: [] };
+      const versions = panel._demoVersions ?? [{ id: "v1", version: 1, createdAt: panel.updatedAt ?? now(), hasDbSnapshot: !!panel.sqlite, live: true }];
+      const live = versions.find((v) => v.live) ?? versions[0];
+      return { frameId: htmlBlock.frame, liveVersion: live?.version ?? 1, hasSqlite: !!panel.sqlite, versions };
+    },
+    "spaces.rollback"(panelId, versionId) {
+      const panel = this.panelOf(panelId);
+      const versions = panel._demoVersions ?? [{ id: "v1", version: 1, createdAt: panel.updatedAt ?? now(), hasDbSnapshot: !!panel.sqlite, live: true }];
+      const target = versions.find((v) => v.id === versionId);
+      if (!target) throw new Error("This panel version no longer exists.");
+      for (const v of versions) v.live = v.id === versionId;
+      panel._demoVersions = versions;
+      panel.revision = (panel.revision ?? 1) + 1;
+      panel.frameRev = (panel.frameRev ?? 0) + 1;
+      panel.updatedAt = now();
+      this.touch(panel.spaceId);
+      return { version: target.version, versionId: target.id, revision: panel.revision, frameRev: panel.frameRev, restoredDb: !!target.hasDbSnapshot };
+    },
+    "spaces.exportSnapshot"(panelId) {
+      const panel = this.panelOf(panelId);
+      const safeTitle = String(panel.title ?? "Panel").replace(/[<>&"]/g, "");
+      const html = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; object-src 'none';"><title>${safeTitle}</title></head><body><h1>${safeTitle}</h1></body></html>`;
+      return { name: "panel-snapshot.html", title: panel.title, html, capturedAt: now() };
     },
     changePanel(id, action) {
       const panels = this.state.panels;
