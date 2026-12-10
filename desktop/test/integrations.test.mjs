@@ -348,7 +348,7 @@ test("each bot keeps a MEMORY.md that it reads in every conversation and changes
   await ws.send(chat, "Hi");
   assert.match(log.configs.get(chat).systemMessage.content, /persistent memory[\s\S]*Your memory is empty so far\./);
   // A session's tools come in order of name, the same on every turn (desktop/session-prompts.mjs).
-  assert.deepEqual(log.sessions.get(chat).toolNames().filter((n) => n.startsWith("memory_")), ["memory_forget", "memory_read", "memory_save"]);
+  assert.deepEqual(log.sessions.get(chat).toolNames().filter((n) => n.startsWith("memory_")), ["memory_explain", "memory_forget", "memory_read", "memory_save", "memory_search"]);
   // The tools work only inside a live turn.
   // As the runtime gets it, the refusal is a result that carries the tool's words for the model to read.
   const dead = log.sessions.get(chat).config().tools.definitions.find((x) => x.name === "memory_save");
@@ -357,7 +357,7 @@ test("each bot keeps a MEMORY.md that it reads in every conversation and changes
   const task = { stopped: false };
   ws.active.set(chat, task);
   const tools = Object.fromEntries(ws.memory.tools(ws.bot("pip"), ws.chat(chat), { id: "r" }, task).map((x) => [x.name, x]));
-  assert.deepEqual(JSON.parse(tools.memory_save.handler({ text: "- Prefers short answers\nin plain words" })), { saved: true });
+  assert.equal(JSON.parse(tools.memory_save.handler({ text: "- Prefers short answers\nin plain words" })).saved, true);
   tools.memory_save.handler({ text: "Works at Contoso" });
   assert.equal(JSON.parse(tools.memory_save.handler({ text: "Works at Contoso" })).note, "Already remembered.");
   const file = join(dir, "data", "memory", "pip", "MEMORY.md");
@@ -365,7 +365,9 @@ test("each bot keeps a MEMORY.md that it reads in every conversation and changes
   // Correcting and forgetting.
   tools.memory_save.handler({ text: "Works at Fabrikam", replaces: "contoso" });
   assert.throws(() => tools.memory_save.handler({ text: "x", replaces: "never saved" }), /No memory matches/);
-  assert.deepEqual(JSON.parse(tools.memory_forget.handler({ text: "short answers" })), { forgotten: 1 });
+  const forgot = JSON.parse(tools.memory_forget.handler({ text: "short answers" }));
+  assert.equal(forgot.forgotten, 1);
+  assert.equal(forgot.forgottenIds?.length, 1);
   assert.throws(() => tools.memory_forget.handler({ text: "nothing like this" }), /No memory matches/);
   assert.deepEqual(JSON.parse(tools.memory_read.handler({})), { memory: "- Works at Fabrikam\n" });
   assert.throws(() => tools.memory_save.handler({ text: "x".repeat(601) }), /under 600 characters/);

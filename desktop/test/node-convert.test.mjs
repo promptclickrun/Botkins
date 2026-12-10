@@ -2341,3 +2341,101 @@ test("Sentinel B3: transfer receipt covers page-only named payloads, slug-only i
     "source named records stay intact on receipt failure",
   );
 });
+
+test("Continuity transfer handles symlinked ancestor directories above ws.dir (macOS /var -> /private/var) while still rejecting in-root symlinks", async (t) => {
+  const outer = tempDir(t);
+  const realParent = join(outer, "real-parent");
+  const linkParent = join(outer, "link-parent");
+  mkdirSync(join(realParent, "src"), { recursive: true, mode: 0o700 });
+  mkdirSync(join(realParent, "tgt"), { recursive: true, mode: 0o700 });
+  symlinkSync(realParent, linkParent, "dir");
+
+  const srcWs = new Workspace(join(linkParent, "src"), fakeClient().client, () => {});
+  const tgtWs = new Workspace(join(linkParent, "tgt"), fakeClient().client, () => {});
+  t.after(() => {
+    srcWs.nodeHost.close();
+    srcWs.hostDispatch.close();
+    tgtWs.nodeHost.close();
+    tgtWs.hostDispatch.close();
+  });
+
+  const botId = seedBot(srcWs, { name: "AncestorLinkBot", memory: "- Prefers espresso\n" });
+  const dailyFile = botDailyPath(srcWs.dir, botId, "2026-04-01");
+  mkdirSync(join(srcWs.dir, "memory", botId, "daily"), { recursive: true, mode: 0o700 });
+  writeJsonlFile(dailyFile, [
+    {
+      v: 1,
+      id: "mem_ancestor_daily",
+      kind: "episode",
+      text: "Checked macOS symlinked temp directory transfer.",
+      confidence: 0.9,
+      sensitivity: "normal",
+      source: { type: "legacy", file: "MEMORY.md", line: 1, botId },
+      by: "migration",
+      createdAt: 1700004001000,
+      updatedAt: 1700004001000,
+    },
+  ]);
+  const peopleDir = join(srcWs.dir, "memory", "@owner", "people");
+  mkdirSync(peopleDir, { recursive: true, mode: 0o700 });
+  writeFileSync(
+    join(peopleDir, "index.json"),
+    JSON.stringify([{ slug: "jordan", label: "Jordan", bots: [botId] }]),
+    { mode: 0o600 },
+  );
+  writeJsonlFile(join(peopleDir, "jordan.jsonl"), [
+    {
+      v: 1,
+      id: "mem_ancestor_jordan",
+      kind: "world",
+      text: "Jordan works in Austin.",
+      confidence: 0.95,
+      sensitivity: "normal",
+      source: { type: "legacy", file: "MEMORY.md", line: 1, botId },
+      by: "migration",
+      bots: [botId],
+      createdAt: 1700004002000,
+      updatedAt: 1700004002000,
+    },
+  ]);
+
+  const keepIds = srcWs.state.bots.filter((b) => b.id !== botId).map((b) => b.id);
+  const peers = makeDirectPeers(tgtWs);
+  const res = await runConversion(
+    srcWs,
+    {
+      nodeName: "Mac Ancestor Node",
+      botActions: [
+        ...keepIds.map((id) => ({ botId: id, action: "keep" })),
+        { botId, action: "move", targetHostId: "host-target" },
+      ],
+    },
+    { peers },
+  );
+  assert.equal(res.job.status, "completed", `conversion under symlinked ancestor should succeed: ${JSON.stringify(res.job.results)}`);
+  const movedBot = tgtWs.state.bots.find((b) => b.name === "AncestorLinkBot");
+  assert.ok(movedBot, "moved bot exists on target workspace");
+  assert.equal(
+    readJsonlFile(join(tgtWs.dir, "memory", "@owner", "people", "jordan.jsonl")).some((r) => r.id === "mem_ancestor_jordan"),
+    true,
+    "named record imported cleanly under symlinked ancestor",
+  );
+
+  // Symlink inside the workspace root itself must still be rejected.
+  const secretFile = join(outer, "outside-secret.jsonl");
+  writeFileSync(secretFile, '{"id":"leak"}\n');
+  symlinkSync(secretFile, join(tgtWs.dir, "memory", movedBot.id, "daily", "2026-04-02.jsonl"));
+  const exportAfter = exportBotBundle(tgtWs, movedBot.id);
+  const exportedFiles = Object.keys(exportAfter.payload.continuity?.files ?? {});
+  assert.equal(
+    exportedFiles.some((p) => p.includes("2026-04-02.jsonl")),
+    false,
+    "in-root symlink pointing outside ws.dir must still be skipped",
+  );
+  assert.equal(
+    exportedFiles.some((p) => p.includes("2026-04-01.jsonl")),
+    true,
+    "legitimate daily file under symlinked ancestor is still exported",
+  );
+});
+

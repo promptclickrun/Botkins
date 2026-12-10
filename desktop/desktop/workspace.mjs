@@ -2945,9 +2945,10 @@ export class Workspace {
       if (!READ_ONLY.has(toolName)) return "denied";
     }
     const botObj = typeof bot === "string" ? this.state.bots.find((b) => b.id === bot) ?? { id: bot } : bot;
+    const chatObj = typeof chat === "string" ? this.state.chats.find((c) => c.id === chat) ?? null : chat;
     const family = this.toolFamilyFor(toolName, opts.family);
     const tool = opts.tool ?? (family ? { name: toolName, family } : null);
-    return computeToolPolicy(this, botObj, chat, run, task, toolName, { tool });
+    return computeToolPolicy(this, botObj, chatObj, run, task, toolName, { tool });
   }
 
   /** Structured per-bot tool policy overview grouped by family for desktop, mobile and CLI. */
@@ -3990,16 +3991,18 @@ export class Workspace {
       const sessions = (chat.sessions ??= {});
       const prevEntry = sessions[provider.id];
       const nextThrough = prevEntry?.through ?? (chat.group || chat.helper ? 0 : priorEnd);
+      const markNonOwner = trackPrivacyFlip && !ownerOnly;
+      const prevNonOwner = prevEntry?.ownerOnly === false;
       const entryChanged =
         !prevEntry ||
         prevEntry.folder !== nextFolder ||
-        prevEntry.ownerOnly !== ownerOnly ||
+        prevNonOwner !== markNonOwner ||
         (entry?.ref && prevEntry.ref !== entry.ref);
       sessions[provider.id] = {
         ...(entry?.ref && { ref: entry.ref }),
         ...(nextFolder !== undefined && { folder: nextFolder }),
+        ...(markNonOwner && { ownerOnly: false }),
         through: nextThrough,
-        ownerOnly,
       };
       const metaChanged = !chat.established || chat.sessionProvider !== provider.id || chat.sessionFolder !== nextFolder;
       chat.established = true;
@@ -5843,7 +5846,6 @@ export class Workspace {
       approval: chat.approval,
       ...(chat.createdBy !== undefined && { createdBy: chat.createdBy }),
       ...(chat.channel && { channel: chat.channel }),
-      ...(chat.createdBy && { createdBy: chat.createdBy }),
       messages: member.restartSession ? chat.messages : chat.messages.filter((m) => m.botId === bot.id),
       fastMode: chat.fastMode,
       ...(chat.projectChat && await this.projectModel(chat, bot, run)),
@@ -5955,7 +5957,6 @@ export class Workspace {
       approval: chat.approval,
       ...(chat.createdBy !== undefined && { createdBy: chat.createdBy }),
       ...(chat.channel && { channel: chat.channel }),
-      ...(chat.createdBy && { createdBy: chat.createdBy }),
       messages: member.restartSession ? chat.messages : chat.messages.filter((m) => m.botId === bot.id),
       fastMode: chat.fastMode,
       // A real model chosen for the whole chat: every member without a model of its own for this message runs on it.

@@ -425,22 +425,30 @@ function isSafeWithinRoot(rootDir, targetPath, { allowMissing = false } = {}) {
   try {
     if (lstatSync(rootDir).isSymbolicLink()) return false;
     const rootReal = realpathSync(rootDir);
-    const rel = relative(rootDir, targetPath).replace(/\\/g, "/");
-    if (rel === ".." || rel.startsWith("../")) return false;
+    const rootRealNorm = rootReal.replace(/\\/g, "/");
+    const isOutside = (r) => r === ".." || r.startsWith("../") || r.startsWith("/") || /^[A-Za-z]:/.test(r);
+    let base = rootDir;
+    let rel = relative(rootDir, targetPath).replace(/\\/g, "/");
+    if (isOutside(rel)) {
+      const relReal = relative(rootReal, targetPath).replace(/\\/g, "/");
+      if (isOutside(relReal)) return false;
+      base = rootReal;
+      rel = relReal;
+    }
     if (!rel || rel === ".") return true;
-    let cur = rootDir;
+    let cur = base;
     for (const part of rel.split("/")) {
       cur = join(cur, part);
       let st;
       try {
         st = lstatSync(cur);
-      } catch {
-        return allowMissing;
+      } catch (err) {
+        return err?.code === "ENOENT" ? allowMissing : false;
       }
       if (st.isSymbolicLink()) return false;
     }
-    const targetReal = realpathSync(targetPath);
-    return targetReal === rootReal || targetReal.startsWith(rootReal + "/");
+    const targetReal = realpathSync(targetPath).replace(/\\/g, "/");
+    return targetReal === rootRealNorm || targetReal.startsWith(rootRealNorm + "/");
   } catch {
     return false;
   }

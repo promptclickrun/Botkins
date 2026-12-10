@@ -45,7 +45,7 @@ test("a bot on a task leaves a note with nobody watching, where it can only read
   ws.active.set(chatId, active);
   const names = (list) => list.map((tool) => tool.name).sort();
   // The same turn: memory and the wiki only read, notes write.
-  assert.deepEqual(names(ws.memory.tools(ws.bot("scout"), ws.chat(chatId), run, active)), ["memory_read", "profile_read"]);
+  assert.deepEqual(names(ws.memory.tools(ws.bot("scout"), ws.chat(chatId), run, active)), ["memory_explain", "memory_read", "memory_search", "profile_read"]);
   assert.deepEqual(names(ws.wiki.tools(ws.bot("scout"), ws.chat(chatId), run, active)), ["wiki_read", "wiki_search"]);
   assert.deepEqual(names(ws.notes.tools(ws.bot("scout"), ws.chat(chatId), run, active)), ["note_add", "note_list", "note_resolve"]);
   const tools = turn(ws, "scout", chatId, run);
