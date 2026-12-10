@@ -2,7 +2,7 @@
 // calls, and the demo computer's answers.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isProfileConflict, PROFILE_TABS, profileTab } from "../src/features/bots/profileFiles";
+import { isProfileConflict, PROFILE_TABS, profileTab } from "../src/features/bots/profileFileTabs";
 import { authorize } from "../link-host/team.mjs";
 import { REMOTE_METHODS } from "../link-host/methods.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";

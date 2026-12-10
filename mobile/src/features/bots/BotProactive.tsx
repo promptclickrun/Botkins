@@ -15,7 +15,7 @@ import { useApp } from "@/state/store";
 import { Button, EmptyState, Field, Group, Label, Loading, Page, Row, space, T } from "@/ui";
 import { CAP, EVERY, minutes, OUTCOME, personLine, PREFERENCES_HELP, PREFERENCES_TITLE, proactiveOf, proactiveRules, proactiveStanding, PROACTIVE_CAPABILITY, PROACTIVE_TEAM, REASON, recentLog, SWEEP, WIZARD } from "./proactive";
 import { ProfileFileField } from "./ProfileFiles";
-import { PROFILE_FILES_CAPABILITY } from "./profileFiles";
+import { PROFILE_FILES_CAPABILITY } from "./profileFileTabs";
 
 const everyOptions = EVERY.map((m) => ({ value: String(m), label: "Every " + minutes(m) }));
 const sweepOptions = SWEEP.map((h) => ({ value: String(h), label: h ? "Every " + minutes(h * 60) : "Never" }));

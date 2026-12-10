@@ -5,7 +5,7 @@ import type { BotProfileFileName, BotProfileFiles } from "@/link/types";
 import { useBot, useCapability } from "@/state/hooks";
 import { api } from "@/state/link";
 import { Button, EmptyState, Field, Loading, Segmented, Sheet, T } from "@/ui";
-import { isProfileConflict, PROFILE_CONFLICT, PROFILE_FILES_CAPABILITY, PROFILE_TABS, profileTab } from "./profileFiles";
+import { isProfileConflict, PROFILE_CONFLICT, PROFILE_FILES_CAPABILITY, PROFILE_TABS, profileTab } from "./profileFileTabs";
 
 /** One profile file, editable: Save sends the text it was opened with, so an edit made meanwhile is never lost. */
 export function ProfileFileField({ botId, file, help, minHeight }: { botId: string; file: BotProfileFileName; help?: string; minHeight?: number }) {

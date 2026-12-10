@@ -63,7 +63,7 @@ import { botSkills } from "@/features/skills/shared";
 import { myself } from "@/features/chat/people";
 import { peopleOf, PROACTIVE_CAPABILITY, proactiveStanding } from "./proactive";
 import { SELF_IMPROVEMENT } from "./BotLearning";
-import { PROFILE_FILES_CAPABILITY } from "./profileFiles";
+import { PROFILE_FILES_CAPABILITY } from "./profileFileTabs";
 import { TOOL_POLICY_CAPABILITY } from "./BotTools";
 import { moveToSection, runSectionChoice, toggleHidden } from "./menus";
 import { BOT_PAGE_TABS, botPanelCount, type BotActivityRow, type BotActivityTopic, type BotPageTab, buildBotActivity } from "./botSettingsGroups";
