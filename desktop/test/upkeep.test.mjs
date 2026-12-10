@@ -2,7 +2,7 @@
 // undo, quiet-moment trigger, guards, and Hill Climber integration.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
@@ -987,4 +987,379 @@ test("Hill Climber writes retros via upkeep staging/promote (undoable) and recor
   // Costly signal opens a repair thread on the very first occurrence
   emitTurn("Stop, you sent the email to the wrong person!", t0 + 5 * MIN);
   assert.ok(hc.openRepairs("pip").length >= 2, "COSTLY signal opens a repair thread immediately");
+});
+
+test("review regressions: sensitive guard on S1/S17, content-free rejections, erased tombstone preservation, pre-validated crash recovery, session release, quiet skip quota, and usage persistence", async (t) => {
+  let clock = Date.UTC(2026, 11, 10, 12, 0, 0);
+  const { ws } = setupWorkspace(t, { now: () => clock });
+  const chat = seedOwnerChat(ws, {
+    id: "c-reg",
+    botId: "pip",
+    messages: [{ role: "user", text: "Always use ISO dates in reports.", time: clock - 40 * MIN, runId: "r-reg" }],
+  });
+
+  // 1. P1 #1: Sensitive facts refused on S1 MEMORY.md and S17 USER.md/AGENTS.md, while pre-existing owner text is preserved
+  const memPath = join(ws.dir, "memory", "pip", "MEMORY.md");
+  mkdirSync(join(ws.dir, "memory", "pip"), { recursive: true });
+  writeFileSync(memPath, "- Owner has celiac disease and avoids gluten.\n");
+  const baseMemHash = sha256(readFileSync(memPath));
+
+  const sensMemStage = stageChangeSet(ws, {
+    passId: "test-sens-mem",
+    runId: makeRunId("test-sens-mem", ["bot"], "pip", "w1"),
+    scopes: ["bot"],
+    botId: "pip",
+    targets: [
+      {
+        path: "memory/pip/MEMORY.md",
+        op: "replace",
+        baseHash: baseMemHash,
+        content: "- Owner has celiac disease and avoids gluten.\n- Diagnosed with type 2 diabetes last year.\n",
+      },
+    ],
+  });
+  const sensMemRes = await promoteStaged(ws, sensMemStage.runDir);
+  assert.equal(sensMemRes.ok, false);
+  assert.match(sensMemRes.reason, /sensitive-forbidden/);
+
+  // Adding a non-sensitive line to a file with pre-existing owner sensitive text succeeds
+  const okMemStage = stageChangeSet(ws, {
+    passId: "test-ok-mem",
+    runId: makeRunId("test-ok-mem", ["bot"], "pip", "w2"),
+    scopes: ["bot"],
+    botId: "pip",
+    targets: [
+      {
+        path: "memory/pip/MEMORY.md",
+        op: "replace",
+        baseHash: baseMemHash,
+        content: "- Owner has celiac disease and avoids gluten.\n- Prefers ISO dates in reports.\n",
+      },
+    ],
+  });
+  assert.equal((await promoteStaged(ws, okMemStage.runDir)).ok, true);
+
+  // S17 profile file (files/pip/USER.md) also refuses newly added sensitive facts
+  const sensProfileStage = stageChangeSet(ws, {
+    passId: "test-sens-profile",
+    runId: makeRunId("test-sens-profile", ["bot"], "pip", "w3"),
+    scopes: ["bot"],
+    botId: "pip",
+    targets: [
+      {
+        path: "files/pip/USER.md",
+        op: "replace",
+        baseHash: null,
+        content: "- Takes prescription metformin daily for diabetes.\n",
+      },
+    ],
+  });
+  const sensProfileRes = await promoteStaged(ws, sensProfileStage.runDir);
+  assert.equal(sensProfileRes.ok, false);
+  assert.match(sensProfileRes.reason, /sensitive-forbidden/);
+
+  // Derived view S8 (memory/pip/alignment/SYNTHESIS.md) guards every line even if already present
+  const synthPath = join(ws.dir, "memory", "pip", "alignment", "SYNTHESIS.md");
+  mkdirSync(join(ws.dir, "memory", "pip", "alignment"), { recursive: true });
+  writeFileSync(synthPath, "- Owner takes prescription metformin daily.\n");
+  const sensSynthStage = stageChangeSet(ws, {
+    passId: "test-sens-synth",
+    runId: makeRunId("test-sens-synth", ["bot"], "pip", "w4"),
+    scopes: ["bot"],
+    botId: "pip",
+    targets: [
+      {
+        path: "memory/pip/alignment/SYNTHESIS.md",
+        op: "replace",
+        baseHash: sha256(readFileSync(synthPath)),
+        content: "- Owner takes prescription metformin daily.\n- Prefers concise summaries.\n",
+      },
+    ],
+  });
+  const sensSynthRes = await promoteStaged(ws, sensSynthStage.runDir);
+  assert.equal(sensSynthRes.ok, false);
+  assert.match(sensSynthRes.reason, /sensitive-forbidden/);
+
+  // 2. P1 #2: Rejected MEMORY.md removal logs content-free reason (no private text in upkeep.jsonl)
+  const secretMarker = "PRIVATE_OWNER_MEM_LINE_98765";
+  writeFileSync(memPath, `- ${secretMarker}\n- Prefers ISO dates.\n`);
+  const removeStage = stageChangeSet(ws, {
+    passId: "test-remove-mem",
+    runId: makeRunId("test-remove-mem", ["bot"], "pip", "w5"),
+    scopes: ["bot"],
+    botId: "pip",
+    targets: [
+      {
+        path: "memory/pip/MEMORY.md",
+        op: "replace",
+        baseHash: sha256(readFileSync(memPath)),
+        content: "- Prefers ISO dates.\n",
+      },
+    ],
+  });
+  const removeRes = await promoteStaged(ws, removeStage.runDir);
+  assert.equal(removeRes.ok, false);
+  assert.equal(removeRes.reason, "memory-unattended:cannot-remove-lines:1");
+  const ledgerText = readFileSync(ledgerFile(ws, "pip"), "utf8");
+  assert.equal(ledgerText.includes(secretMarker), false, "upkeep.jsonl must never leak private MEMORY.md lines");
+
+  // 3. P1 #3: JSONL undo & replace preserve erased tombstones and block re-adding erased textHash
+  const storeRel = `memory/${OWNER_SCOPE}/bank/world.jsonl`;
+  const storeAbs = join(ws.dir, storeRel);
+  const src = { type: "chat", chatId: chat.id, message: 0, messageTime: chat.messages[0].time, botId: "pip" };
+  const e1 = makeBankEntry("mem_live_1", "Prefers ISO dates.", { source: src, createdAt: clock, observedAt: clock });
+  const e2 = makeBankEntry("mem_erased_1", "Never mention old nickname.", { source: src, createdAt: clock + 1, observedAt: clock + 1 });
+  const createJsonl = stageChangeSet(ws, {
+    passId: "test-jsonl-create",
+    runId: makeRunId("test-jsonl-create", ["owner"], null, "w6"),
+    scopes: ["owner"],
+    targets: [{ path: storeRel, op: "jsonl-append", baseHash: null, ops: { append: [e1, e2] } }],
+  });
+  const createdPromo = await promoteStaged(ws, createJsonl.runDir);
+  assert.equal(createdPromo.ok, true);
+
+  // User erases mem_erased_1 after the promote
+  const erasedEntry = {
+    ...e2,
+    text: "",
+    textHash: continuityTextHash("Never mention old nickname."),
+    tombstone: { at: clock + 2, by: "owner", reason: "erased" },
+  };
+  writeFileSync(storeAbs, `${JSON.stringify(e1)}\n${JSON.stringify(erasedEntry)}\n`);
+
+  // Replace op omitting erased tombstone must reject and leave erased tombstone verbatim on disk
+  const replaceDropErased = stageChangeSet(ws, {
+    passId: "test-jsonl-replace-drop-erased",
+    runId: makeRunId("test-jsonl-replace-drop-erased", ["owner"], null, "w7"),
+    scopes: ["owner"],
+    targets: [
+      {
+        path: storeRel,
+        op: "replace",
+        baseHash: sha256(readFileSync(storeAbs)),
+        content: `${JSON.stringify(e1)}\n`,
+      },
+    ],
+  });
+  const dropErasedRes = await promoteStaged(ws, replaceDropErased.runDir);
+  assert.equal(dropErasedRes.ok, false);
+  assert.match(dropErasedRes.reason, /erased-tombstone-removed/);
+  const afterRejectedReplace = readFileSync(storeAbs, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.ok(afterRejectedReplace.some((r) => r.id === "mem_erased_1" && r.tombstone?.reason === "erased"));
+
+  // Replace op attempting to re-add live entry with erased textHash must reject
+  const readdErased = makeBankEntry("mem_readd_1", "Never mention old nickname.", {
+    source: src,
+    createdAt: clock + 3,
+    observedAt: clock + 3,
+  });
+  const replaceReadd = stageChangeSet(ws, {
+    passId: "test-jsonl-replace-readd",
+    runId: makeRunId("test-jsonl-replace-readd", ["owner"], null, "w8"),
+    scopes: ["owner"],
+    targets: [
+      {
+        path: storeRel,
+        op: "replace",
+        baseHash: sha256(readFileSync(storeAbs)),
+        content: `${JSON.stringify(e1)}\n${JSON.stringify(erasedEntry)}\n${JSON.stringify(readdErased)}\n`,
+      },
+    ],
+  });
+  const readdRes = await promoteStaged(ws, replaceReadd.runDir);
+  assert.equal(readdRes.ok, false);
+  assert.match(readdRes.reason, /erased-text-blocked/);
+
+  // Undoing the original created JSONL promote must preserve the erased tombstone verbatim (never overwrite to "undone" or unlink file)
+  const undoCreated = await undoPromote(ws, { scope: OWNER_SCOPE, promoteId: createdPromo.promoteId });
+  assert.equal(undoCreated.ok, true);
+  assert.equal(existsSync(storeAbs), true, "created JSONL file with erased tombstone must not be deleted on undo");
+  const afterUndoCreated = readFileSync(storeAbs, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const afterLive = afterUndoCreated.find((r) => r.id === "mem_live_1");
+  const afterErased = afterUndoCreated.find((r) => r.id === "mem_erased_1");
+  assert.equal(afterLive?.tombstone?.reason, "undone");
+  assert.equal(afterErased?.tombstone?.reason, "erased");
+  assert.deepEqual(afterErased, erasedEntry);
+
+  // 4. P1 #4: Crash recovery pre-validates all staged files & workspaceOps and backfills missing .undo/
+  const f1Rel = "files/pip/AGENTS.md";
+  const f2Rel = "files/pip/USER.md";
+  const f1Abs = join(ws.dir, f1Rel);
+  const f2Abs = join(ws.dir, f2Rel);
+  mkdirSync(join(ws.dir, "files", "pip"), { recursive: true });
+  writeFileSync(f1Abs, "- Original agents rule.\n");
+  writeFileSync(f2Abs, "- Original user rule.\n");
+  const origF1Hash = sha256(readFileSync(f1Abs));
+  const origF2Hash = sha256(readFileSync(f2Abs));
+
+  // Case 4a: Missing staged file for target #2 must quarantine without touching target #1
+  const stagedCrash1 = stageChangeSet(ws, {
+    passId: "crash-missing-staged",
+    runId: makeRunId("crash-missing-staged", ["bot"], "pip", "w9"),
+    scopes: ["bot"],
+    botId: "pip",
+    targets: [
+      { path: f1Rel, op: "replace", baseHash: origF1Hash, content: "- Original agents rule.\n- Added rule 1.\n" },
+      { path: f2Rel, op: "replace", baseHash: origF2Hash, content: "- Original user rule.\n- Added rule 2.\n" },
+    ],
+  });
+  await assert.rejects(
+    promoteStaged(ws, stagedCrash1.runDir, {
+      _faultInject: (phase) => {
+        if (phase === "after-promote-journal") throw new Error("crash-4a");
+      },
+    }),
+    /crash-4a/,
+  );
+  // Corrupt staged dir by removing target #2 staged file before recovery
+  rmSync(join(stagedCrash1.runDir, "files", f2Rel));
+  const rec1 = await recoverStaging(ws);
+  assert.equal(rec1.quarantined.length, 1);
+  assert.equal(readFileSync(f1Abs, "utf8"), "- Original agents rule.\n", "target #1 untouched when target #2 staged file is missing");
+
+  // Case 4b: Diverged workspaceOp must quarantine without writing live files or mutating ws.state
+  ws.state.board = [{ id: "b-div", title: "Draft", status: "open", updatedAt: 100 }];
+  const stagedCrash2 = stageChangeSet(ws, {
+    passId: "crash-diverged-wsop",
+    runId: makeRunId("crash-diverged-wsop", ["bot"], "pip", "w10"),
+    scopes: ["bot"],
+    botId: "pip",
+    targets: [{ path: f1Rel, op: "replace", baseHash: origF1Hash, content: "- Original agents rule.\n- Should not write.\n" }],
+    workspaceOps: [
+      {
+        kind: "board-goal-progress",
+        id: "b-div",
+        expectedUpdatedAt: 100,
+        patch: { title: "Promoted" },
+        inverse: { title: "Draft" },
+      },
+    ],
+  });
+  await assert.rejects(
+    promoteStaged(ws, stagedCrash2.runDir, {
+      _faultInject: (phase) => {
+        if (phase === "after-promote-journal") throw new Error("crash-4b");
+      },
+    }),
+    /crash-4b/,
+  );
+  // Concurrent edit changes board item updatedAt to neither expected nor promoted
+  ws.state.board[0].updatedAt = 300;
+  ws.state.board[0].title = "Concurrent Edit";
+  const rec2 = await recoverStaging(ws);
+  assert.equal(rec2.quarantined.length, 1);
+  assert.equal(readFileSync(f1Abs, "utf8"), "- Original agents rule.\n", "live file untouched on diverged workspaceOp");
+  assert.equal(ws.state.board[0].title, "Concurrent Edit");
+
+  // Case 4c: Missing .undo/<promoteId>/<path> for created:false is backfilled before recovery writes live target
+  const stagedCrash3 = stageChangeSet(ws, {
+    passId: "crash-backfill-undo",
+    runId: makeRunId("crash-backfill-undo", ["bot"], "pip", "w11"),
+    scopes: ["bot"],
+    botId: "pip",
+    targets: [{ path: f1Rel, op: "replace", baseHash: origF1Hash, content: "- Original agents rule.\n- Recovered rule.\n" }],
+  });
+  let p3PromoteId = null;
+  await assert.rejects(
+    promoteStaged(ws, stagedCrash3.runDir, {
+      _faultInject: (phase, info) => {
+        if (phase === "after-promote-journal") {
+          p3PromoteId = info.promoteId;
+          throw new Error("crash-4c");
+        }
+      },
+    }),
+    /crash-4c/,
+  );
+  const undoCopyPath = join(ws.dir, "memory", "pip", ".undo", p3PromoteId, f1Rel);
+  rmSync(undoCopyPath);
+  assert.equal(existsSync(undoCopyPath), false);
+  const rec3 = await recoverStaging(ws);
+  assert.equal(rec3.completed.length, 1);
+  assert.equal(existsSync(undoCopyPath), true, ".undo copy backfilled before recovery wrote live target");
+  assert.match(readFileSync(f1Abs, "utf8"), /Recovered rule/);
+  assert.equal((await undoPromote(ws, { scope: "pip", promoteId: p3PromoteId })).ok, true);
+  assert.equal(readFileSync(f1Abs, "utf8"), "- Original agents rule.\n");
+
+  // 5. P2 #7: staleSessionsForTargets releases sessions for TOOLS.md and PROACTIVE_PREFERENCES.md
+  const released = [];
+  ws.releaseBotSessions = (botId, opts) => released.push({ botId, opts });
+  for (const profFile of ["TOOLS.md", "PROACTIVE_PREFERENCES.md"]) {
+    const passTag = profFile.replace(/\..*$/, "").replace(/_/g, "-").toLowerCase();
+    const profStage = stageChangeSet(ws, {
+      passId: `test-prof-${passTag}`,
+      runId: makeRunId(`test-prof-${passTag}`, ["bot"], "pip", "w12"),
+      scopes: ["bot"],
+      botId: "pip",
+      targets: [{ path: `files/pip/${profFile}`, op: "replace", baseHash: null, content: "- Use concise output.\n" }],
+    });
+    assert.equal((await promoteStaged(ws, profStage.runDir)).ok, true);
+  }
+  assert.equal(released.filter((r) => r.botId === "pip" && r.opts?.busy === true).length, 2);
+
+  // 6. P2 #10: already-promoted quiet skip does not consume daily quietRuns quota
+  const qChat = seedOwnerChat(ws, {
+    id: "c-quiet-skip",
+    botId: "pip",
+    messages: [{ role: "user", text: "From now on, be brief.", time: clock - 35 * MIN, runId: "r-qskip" }],
+  });
+  let quietCalls = 0;
+  ws.upkeep.registerPass({
+    id: "quiet-idempotent",
+    scopes: ["bot"],
+    cadence: "quiet-moment",
+    usesModel: false,
+    async run() {
+      quietCalls++;
+      return {
+        targets: [
+          {
+            path: f1Rel,
+            op: "replace",
+            baseHash: sha256(readFileSync(f1Abs)),
+            content: "- Original agents rule.\n- Quiet idempotent note.\n",
+          },
+        ],
+      };
+    },
+  });
+  const firstQ = await ws.upkeep.flushQuietChat(qChat.id);
+  assert.equal(firstQ.ok, true);
+  const runsAfterFirst = ws.upkeep.state.quietRuns.pip?.count ?? 0;
+  assert.equal(runsAfterFirst, 1);
+  // Reset cursor and spacing to force re-running the exact same window (which returns skipped: "already-promoted")
+  delete ws.upkeep.state.chatCursors[qChat.id];
+  ws.upkeep.state.quietRuns.pip.lastAt = 0;
+  const secondQ = await ws.upkeep.flushQuietChat(qChat.id);
+  assert.equal(secondQ.ok, false);
+  assert.equal(ws.upkeep.state.quietRuns.pip.count, runsAfterFirst, "already-promoted skip must not increment quietRuns");
+  assert.equal(quietCalls, 1);
+
+  // 7. P1 #6: ctx.recordApiUsage persists runs via full save and safely handles string models
+  let fullSaves = 0;
+  const origSaveSoon = ws.saveSoon.bind(ws);
+  ws.saveSoon = (...args) => {
+    if (args.length === 0) fullSaves++;
+    return origSaveSoon(...args);
+  };
+  ws.upkeep.registerPass({
+    id: "usage-persist-pass",
+    scopes: ["bot"],
+    cadence: "manual",
+    model: "claude/claude-haiku-4.5",
+    async run(ctx) {
+      ctx.recordApiUsage({ model: "claude-haiku-4.5", inputTokens: 1000, outputTokens: 200 });
+      return null;
+    },
+  });
+  const usageRes = await ws.upkeep.runPass("usage-persist-pass", { botId: "pip", window: "usage-w1" });
+  assert.equal(usageRes.ok, true);
+  assert.equal(fullSaves, 1, "upkeep usage run must trigger full workspace save");
+  const pushedRun = ws.state.runs[ws.state.runs.length - 1];
+  assert.equal(pushedRun.botId, "pip");
+  assert.equal(pushedRun.upkeep, "usage-persist-pass");
+  assert.equal(pushedRun.trigger, "upkeep");
+  assert.equal(pushedRun.model.model, "claude-haiku-4.5");
+  assert.equal(pushedRun.model.provider, "claude");
+  assert.equal(pushedRun.usage.model, "claude-haiku-4.5");
 });

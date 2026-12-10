@@ -179,6 +179,31 @@ function emptyState() {
   };
 }
 
+function normalizeRunModel(rawModel, fallbackId = "") {
+  if (typeof rawModel === "string") {
+    const slash = rawModel.indexOf("/");
+    if (slash > 0 && slash < rawModel.length - 1) {
+      return { provider: rawModel.slice(0, slash), model: rawModel.slice(slash + 1) };
+    }
+    return { model: rawModel || fallbackId };
+  }
+  if (rawModel && typeof rawModel === "object") {
+    const modelId = rawModel.model || rawModel.id || fallbackId || "";
+    const out = { model: modelId };
+    if (typeof rawModel.provider === "string" && rawModel.provider) out.provider = rawModel.provider;
+    if (typeof rawModel.harness === "string" && rawModel.harness) out.harness = rawModel.harness;
+    return out;
+  }
+  return { model: fallbackId || "" };
+}
+
+function persistWorkspaceRun(ws, run) {
+  if (!Array.isArray(ws?.state?.runs)) return;
+  ws.state.runs.push(run);
+  if (typeof ws.saveSoon === "function") ws.saveSoon();
+  else if (typeof ws.save === "function") ws.save();
+}
+
 export class Upkeep {
   /**
    * @param {import('./workspace.mjs').Workspace} ws
@@ -474,19 +499,23 @@ export class Upkeep {
     mkdirSync(folder, { recursive: true, mode: 0o700 });
 
     const startedAt = this.now();
+    const runModel = normalizeRunModel(hosted?.model ?? model);
     const runRecord = {
       id: "upkeep-" + randomUUID(),
       botId: ctx.botId ?? null,
       upkeep: ctx.pass.id,
-      model: hosted?.model ?? model,
+      title: "Upkeep: " + ctx.pass.id,
+      trigger: "upkeep",
+      model: runModel,
       time: startedAt,
       status: "Running",
       usage: {
+        ...(runModel.model && { model: runModel.model }),
         input: 0,
         output: 0,
         cacheRead: 0,
         cacheWrite: 0,
-        billing: billingOf({ provider: (hosted?.model ?? model)?.provider }),
+        billing: billingOf({ provider: runModel.provider }),
       },
     };
 
@@ -532,7 +561,9 @@ export class Upkeep {
 
     const recordUsage = (data) => {
       if (!data || typeof data !== "object") return;
-      const modelId = data.model || (hosted?.model ?? model)?.id || (typeof model === "string" ? model : "");
+      const modelId = data.model || runModel.model || "";
+      if (modelId && !runRecord.usage.model) runRecord.usage.model = modelId;
+      if (modelId && !runRecord.model.model) runRecord.model.model = modelId;
       const row = requestRow({ ...data, model: modelId });
       addRequest(runRecord.usage, row);
       runRecord.usage.input += data.inputTokens || 0;
@@ -552,9 +583,7 @@ export class Upkeep {
       runRecord.status = "Done";
       const apiCost = runApiCost(runRecord) ?? 0;
       if (apiCost > 0) this.recordSpend(ctx.botId, apiCost, runRecord.finished);
-      if (Array.isArray(ws?.state?.runs)) {
-        ws.state.runs.push(runRecord);
-      }
+      persistWorkspaceRun(ws, runRecord);
       return { result, content: result?.data?.content ?? result?.content ?? "", apiCost, run: runRecord };
     } catch (error) {
       runRecord.finished = this.now();
@@ -562,9 +591,7 @@ export class Upkeep {
       runRecord.status = ctx.signal?.aborted ? "Stopped" : "Failed";
       const apiCost = runApiCost(runRecord) ?? 0;
       if (apiCost > 0) this.recordSpend(ctx.botId, apiCost, runRecord.finished);
-      if (Array.isArray(ws?.state?.runs)) {
-        ws.state.runs.push(runRecord);
-      }
+      persistWorkspaceRun(ws, runRecord);
       throw error;
     } finally {
       ctx.signal?.removeEventListener?.("abort", onAbort);
@@ -719,21 +746,28 @@ export class Upkeep {
           signal: abort.signal,
           budget: pass.budget ?? {},
           recordApiUsage: (usageData) => {
-            const modelId = usageData?.model || (typeof model === "string" ? model : model?.id || "");
+            const runModel = normalizeRunModel(model, usageData?.model || "");
+            const modelId = usageData?.model || runModel.model || "";
+            if (modelId && !runModel.model) runModel.model = modelId;
+            const provider = usageData?.provider || runModel.provider;
+            if (provider && !runModel.provider) runModel.provider = provider;
             const run = {
               id: "upkeep-" + randomUUID(),
               botId,
               upkeep: pass.id,
-              model: typeof model === "string" ? { id: model } : model ?? { id: modelId },
+              title: "Upkeep: " + pass.id,
+              trigger: "upkeep",
+              model: runModel,
               time: this.now(),
               finished: this.now(),
               status: "Done",
               usage: {
+                ...(modelId && { model: modelId }),
                 input: usageData?.inputTokens || 0,
                 output: usageData?.outputTokens || 0,
                 cacheRead: usageData?.cacheReadTokens || 0,
                 cacheWrite: usageData?.cacheWriteTokens || 0,
-                billing: usageData?.billing ?? billingOf({ provider: model?.provider }),
+                billing: usageData?.billing ?? billingOf({ provider: runModel.provider }),
               },
             };
             const row = requestRow({ ...usageData, model: modelId });
@@ -743,9 +777,7 @@ export class Upkeep {
               passCost += cost;
               this.recordSpend(botId, cost, run.finished);
             }
-            if (Array.isArray(this.ws?.state?.runs)) {
-              this.ws.state.runs.push(run);
-            }
+            persistWorkspaceRun(this.ws, run);
             return { cost, run };
           },
           askModel: (opts) =>
@@ -977,7 +1009,7 @@ export class Upkeep {
         blocked = true;
         break;
       }
-      if (res.ok) ranAny = true;
+      if (res.ok && !res.skipped) ranAny = true;
     }
 
     if (ranAny && !blocked) {

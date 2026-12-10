@@ -178,14 +178,57 @@ test("continuityGuard validates provenance sources strictly", (t) => {
     /source-member-authored/,
   );
 
-  // Reviewed import allowed; unreviewed import refused
+  // Spec §4.2 import source without `reviewed` is accepted at confidence <= 0.6 and rejected above 0.6 unless reviewed/accepted
   assert.equal(
-    continuityGuard(baseEntry({ source: { type: "import", importId: "imp_1", provider: "chatgpt", reviewed: true } }), { ws }).ok,
+    continuityGuard(
+      baseEntry({
+        confidence: 0.6,
+        source: { type: "import", importId: "imp_unrev", provider: "chatgpt", file: "conversations.json", line: 42 },
+      }),
+      { ws },
+    ).ok,
     true,
   );
   assert.match(
-    continuityGuard(baseEntry({ source: { type: "import", importId: "imp_2", provider: "chatgpt", reviewed: false } }), { ws }).reason,
-    /unreviewed-import/,
+    continuityGuard(
+      baseEntry({
+        confidence: 0.8,
+        source: { type: "import", importId: "imp_2", provider: "chatgpt", file: "conversations.json", line: 42 },
+      }),
+      { ws },
+    ).reason,
+    /unreviewed-import-confidence-over-cap/,
+  );
+  assert.equal(
+    continuityGuard(
+      baseEntry({
+        confidence: 0.8,
+        source: { type: "import", importId: "imp_1", provider: "chatgpt", reviewed: true },
+      }),
+      { ws },
+    ).ok,
+    true,
+  );
+  assert.equal(
+    continuityGuard(
+      baseEntry({
+        confidence: 0.8,
+        accepted: true,
+        source: { type: "import", importId: "imp_acc", provider: "claude" },
+      }),
+      { ws },
+    ).ok,
+    true,
+  );
+  assert.match(
+    continuityGuard(
+      baseEntry({
+        confidence: 0.5,
+        source: { type: "import", importId: "imp_bad_line", provider: "chatgpt", line: 0 },
+      }),
+      { ws },
+    ).reason,
+    /invalid-import-line/,
   );
 
   // Legacy source requires by === "migration"

@@ -13,13 +13,14 @@ import { EmptyState, Group, Label, Loading, Page, Row, space, T } from "@/ui";
 
 export const SELF_IMPROVEMENT = "self-improvement-v1";
 export const UPKEEP = "upkeep-v1";
-type Detail = "pending" | "open" | "recent" | "skills" | "repairs" | "upkeep";
+type Detail = "pending" | "open" | "recent" | "skills" | "repairs" | "passes" | "upkeep";
 const TITLES: Record<Detail, string> = {
   pending: "Waiting to review",
   open: "Changes being watched",
   recent: "Recently decided",
   skills: "Learned skills",
   repairs: "Open repairs",
+  passes: "Upkeep passes",
   upkeep: "Recent upkeep runs",
 };
 const FROM = { bot: "This bot's own number", computer: "The computer's default", default: "The default" } as const;
@@ -131,7 +132,21 @@ export default function BotLearning() {
     );
   if (view === undefined) return <Page title={title}><Loading /></Page>;
   if (view === null) return <Page title={title}><EmptyState title="Self-improvement didn't load" /></Page>;
-  if (show) return <Page title={title}><DetailList view={view} detail={show} busyId={busyId} forget={forget} undoRun={undoRun} /></Page>;
+  const upkeepEnabled = view.on && view.hostOn && view.upkeep !== false && view.upkeepHostOn !== false;
+  if (show)
+    return (
+      <Page title={title}>
+        <DetailList
+          view={view}
+          detail={show}
+          busyId={busyId}
+          upkeepEnabled={upkeepEnabled}
+          togglePass={(passId, enabled) => set({ passes: { [passId]: enabled } })}
+          forget={forget}
+          undoRun={undoRun}
+        />
+      </Page>
+    );
   const repairs = view.openRepairs ?? [];
   const upkeepRuns = view.upkeepRuns ?? [];
   const upkeepPasses = view.upkeepPasses ?? [];
@@ -141,6 +156,7 @@ export default function BotLearning() {
     ["open", view.open.length],
     ["recent", view.recent.length],
     ...(view.learnedSkills ? [["skills", view.learnedSkills.length] as [Detail, number]] : []),
+    ...(upkeepSupported && upkeepPasses.length > 0 ? [["passes", upkeepPasses.length] as [Detail, number]] : []),
     ...(upkeepSupported ? [["upkeep", upkeepRuns.length] as [Detail, number]] : []),
   ];
   const max = view.maxChanges;
@@ -151,7 +167,6 @@ export default function BotLearning() {
     { value: "default", label: "$0.25 (default)" },
     ...limitChoices.map((n) => ({ value: String(n), label: fmtUsd(n) })),
   ];
-  const upkeepEnabled = view.on && view.hostOn && view.upkeep !== false && view.upkeepHostOn !== false;
   const upkeepStatusLine =
     view.upkeepHostOn === false
       ? "Off on this computer: Settings › Chat"
@@ -162,7 +177,6 @@ export default function BotLearning() {
           : view.upkeepBudgetReached
             ? "Daily upkeep limit reached until midnight"
             : "Quiet-moment and scheduled upkeep passes";
-  const previewRuns = upkeepRuns.slice(0, 5);
   return (
     <Page title="Self-improvement">
       <T color="muted" style={{ paddingHorizontal: space.xs }}>
@@ -222,55 +236,13 @@ export default function BotLearning() {
           <Row title="More" tone="accent" disabled={max >= 10 || !view.on} onPress={() => set({ maxChanges: max + 1 })} />
         </Group>
       )}
-      {upkeepSupported && upkeepPasses.length > 0 && (
-        <View>
-          <Label>Upkeep passes</Label>
-          <Group>
-            {upkeepPasses.map((p) => (
-              <Row
-                key={p.id}
-                title={p.id}
-                subtitle={p.cadence + (p.lastRun ? " · Last " + new Date(p.lastRun).toLocaleString() : "")}
-                toggled={p.enabled}
-                disabled={!upkeepEnabled}
-                onToggle={(enabled) => set({ passes: { [p.id]: enabled } })}
-              />
-            ))}
-          </Group>
-        </View>
-      )}
       <Group>
         {rows.map(([key, count]) => (
           <Row key={key} title={TITLES[key]} value={String(count)} chevron={!!count} disabled={!count} onPress={() => router.push({ pathname: "/bot/[id]/learning", params: { id: bot.id, show: key } })} />
         ))}
       </Group>
-      {upkeepSupported && previewRuns.length > 0 && (
-        <View>
-          <Label>Recent upkeep runs</Label>
-          <View style={{ gap: space.sm }}>
-            {previewRuns.map((run) => (
-              <Group key={run.promoteId || run.runId + run.at}>
-                <Row
-                  title={run.passId + " · " + (UPKEEP_STATUS[run.status] ?? run.status) + (run.cost > 0 ? " · " + fmtUsd(run.cost) : "")}
-                  titleLines={2}
-                  subtitle={[runSummary(run), new Date(run.at).toLocaleString()].join("\n")}
-                  subtitleLines={4}
-                />
-                {run.canUndo && !run.undone && (
-                  <Row
-                    title={busyId === run.promoteId ? "Undoing…" : "Undo…"}
-                    tone="danger"
-                    disabled={busyId === run.promoteId}
-                    onPress={() => undoRun(run)}
-                  />
-                )}
-              </Group>
-            ))}
-          </View>
-        </View>
-      )}
       <Group>
-        <Row title="Reset…" tone="danger" disabled={!rows.some(([k, count]) => k !== "upkeep" && k !== "repairs" && count)} onPress={reset} />
+        <Row title="Reset…" tone="danger" disabled={!rows.some(([k, count]) => k !== "upkeep" && k !== "repairs" && k !== "passes" && count)} onPress={reset} />
       </Group>
     </Page>
   );
@@ -280,15 +252,34 @@ function DetailList({
   view,
   detail,
   busyId,
+  upkeepEnabled,
+  togglePass,
   forget,
   undoRun,
 }: {
   view: Learning;
   detail: Detail;
   busyId?: string;
+  upkeepEnabled: boolean;
+  togglePass: (passId: string, enabled: boolean) => void;
   forget: (name: string) => void;
   undoRun: (run: UpkeepRun) => void;
 }) {
+  if (detail === "passes")
+    return (
+      <Group>
+        {(view.upkeepPasses ?? []).map((p) => (
+          <Row
+            key={p.id}
+            title={p.id}
+            subtitle={p.cadence + (p.lastRun ? " · Last " + new Date(p.lastRun).toLocaleString() : "")}
+            toggled={p.enabled}
+            disabled={!upkeepEnabled}
+            onToggle={(enabled) => togglePass(p.id, enabled)}
+          />
+        ))}
+      </Group>
+    );
   if (detail === "repairs")
     return (
       <Group>

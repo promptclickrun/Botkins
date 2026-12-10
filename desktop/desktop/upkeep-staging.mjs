@@ -3,6 +3,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, join, normalize, relative, resolve, sep } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { writeAtomic } from "./atomic-write.mjs";
 import {
   BOT_ID_RE,
@@ -105,7 +106,7 @@ export function classifyTarget(relPath, { scopes = [], botId } = {}) {
     return {
       ok: true, storeId: "S1", scope: "bot", botId: m[1], isMemory: true, isMarkdown: true,
       maxChars: MEMORY_MAX, maxLineChars: STORE_CAPS.memoryLineChars, maxBytes: MEMORY_MAX * 4,
-      promptVisible: true, forbidSensitive: false, allowToolSource: false,
+      promptVisible: true, forbidSensitive: true, allowToolSource: false,
     };
   }
   // S2: memory/<botId>/daily/YYYY-MM-DD.jsonl
@@ -252,7 +253,7 @@ export function classifyTarget(relPath, { scopes = [], botId } = {}) {
     if (err) return err;
     return {
       ok: true, storeId: "S17", scope: "bot", botId: m[1], isProfile: true, profileFile: m[2], isMarkdown: true,
-      maxBytes: STORE_CAPS.profileBytes, promptVisible: true, forbidSensitive: false, allowToolSource: false,
+      maxBytes: STORE_CAPS.profileBytes, promptVisible: true, forbidSensitive: true, allowToolSource: false,
     };
   }
   // S18: memory/<botId>/traces.jsonl
@@ -339,7 +340,10 @@ function applyJsonlOps(liveRecords, ops, { hostKey = "", rebase = false } = {}) 
     const r = next[i];
     if (r?.id) byId.set(r.id, i);
     if (r?.legacyKey) legacyKeys.add(r.legacyKey);
-    if (r?.tombstone?.reason === "erased" && r?.textHash) erasedHashes.add(r.textHash);
+    if (r?.tombstone?.reason === "erased") {
+      if (r.textHash) erasedHashes.add(r.textHash);
+      if (typeof r.text === "string" && r.text) erasedHashes.add(continuityTextHash(r.text, hostKey));
+    }
   }
 
   const addedIds = [];
@@ -387,8 +391,9 @@ function applyJsonlOps(liveRecords, ops, { hostKey = "", rebase = false } = {}) 
       if (rebase) continue;
       return { ok: false, reason: `duplicate-legacy-key:${entry.legacyKey}` };
     }
-    const hash = entry.textHash ?? (typeof entry.text === "string" && entry.text ? continuityTextHash(entry.text, hostKey) : null);
-    if (hash && erasedHashes.has(hash)) {
+    const declaredHash = typeof entry.textHash === "string" && entry.textHash ? entry.textHash : null;
+    const computedHash = typeof entry.text === "string" && entry.text ? continuityTextHash(entry.text, hostKey) : null;
+    if ((declaredHash && erasedHashes.has(declaredHash)) || (computedHash && erasedHashes.has(computedHash))) {
       if (rebase) continue;
       return { ok: false, reason: `erased-text-blocked:${entry.id ?? ""}` };
     }
@@ -916,11 +921,42 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "" } 
     if (meta.isJsonl) {
       const parsed = parseJsonlRecords(text);
       if (!parsed.ok) return { ok: false, status: "rejected", reason: `${target.path}:${parsed.reason}` };
+
+      // Preserve existing "erased" tombstones verbatim on replace and block re-adding erased text.
+      const erasedHashes = new Set();
+      if (liveBuf) {
+        const liveParsed = parseJsonlRecords(liveBuf.toString("utf8"));
+        if (liveParsed.ok) {
+          for (const rec of liveParsed.records) {
+            if (rec?.tombstone?.reason !== "erased") continue;
+            if (target.op === "replace" && !parsed.records.some((nextRec) => isDeepStrictEqual(nextRec, rec))) {
+              return { ok: false, status: "rejected", reason: `${target.path}:erased-tombstone-removed` };
+            }
+            if (rec.textHash) erasedHashes.add(rec.textHash);
+            if (typeof rec.text === "string" && rec.text) erasedHashes.add(continuityTextHash(rec.text, hostKey));
+          }
+        }
+      }
+      for (const rec of parsed.records) {
+        if (rec?.tombstone?.reason !== "erased") continue;
+        if (rec.textHash) erasedHashes.add(rec.textHash);
+        if (typeof rec.text === "string" && rec.text) erasedHashes.add(continuityTextHash(rec.text, hostKey));
+      }
+
       let liveCount = 0;
       let openRepairs = 0;
       for (let i = 0; i < parsed.records.length; i++) {
         const rec = parsed.records[i];
-        if (!rec.tombstone) liveCount++;
+        if (!rec.tombstone) {
+          liveCount++;
+          if (erasedHashes.size > 0) {
+            const declaredHash = typeof rec.textHash === "string" && rec.textHash ? rec.textHash : null;
+            const computedHash = typeof rec.text === "string" && rec.text ? continuityTextHash(rec.text, hostKey) : null;
+            if ((declaredHash && erasedHashes.has(declaredHash)) || (computedHash && erasedHashes.has(computedHash))) {
+              return { ok: false, status: "rejected", reason: `${target.path}:line-${i + 1}:erased-text-blocked` };
+            }
+          }
+        }
         if (meta.storeId === "S9" && !rec.tombstone && rec.status === "open") openRepairs++;
         const mustGuard = !touchedIndices || touchedIndices.has(i);
         if (mustGuard) {
@@ -977,6 +1013,7 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "" } 
       const before = liveBuf ? liveBuf.toString("utf8") : "";
       const beforeLines = new Set(before.split("\n").map((l) => l.trim()).filter(Boolean));
       const lines = text.split("\n");
+      const isOwnerEditable = Boolean(meta.isMemory || meta.isProfile);
 
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
@@ -985,9 +1022,10 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "" } 
         if (meta.isMemory && /^[-*]\s+/.test(trimmed) && trimmed.length > STORE_CAPS.memoryLineChars + 2) {
           return { ok: false, status: "rejected", reason: `memory-line-over-600:${target.path}:line-${i + 1}` };
         }
-        // Always guard every line of sensitive-forbidden derived views, newly created files, or any added/modified line.
-        const isAdded = !liveBuf || meta.forbidSensitive || !beforeLines.has(trimmed);
-        if (isAdded) {
+        // Guard every line on derived views (S6/S6-digest/S8/S10/S19), and added/modified lines on owner-editable files (MEMORY.md/profile).
+        const isAdded = !liveBuf || !beforeLines.has(trimmed);
+        const shouldGuard = isOwnerEditable ? isAdded : (isAdded || meta.forbidSensitive);
+        if (shouldGuard) {
           const guard = continuityGuard(line, { ws, forbidSensitive: meta.forbidSensitive });
           if (!guard.ok) {
             return { ok: false, status: "rejected", reason: `${target.path}:line-${i + 1}:${guard.reason}` };
@@ -1021,7 +1059,7 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "" } 
           return {
             ok: false,
             status: "rejected",
-            reason: `memory-unattended:cannot-remove-lines:${removedDisallowed.slice(0, 2).join("; ")}`,
+            reason: `memory-unattended:cannot-remove-lines:${removedDisallowed.length}`,
           };
         }
       }
@@ -1030,7 +1068,20 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "" } 
       if (meta.isProfile) {
         const added = addedLinesByBot?.(meta.botId) ?? (ws?.hillClimber?.ledger?.(meta.botId, Infinity)?.map((c) => c.change) ?? []);
         const err = unattendedWrite(meta.profileFile, before, text, added);
-        if (err) return { ok: false, status: "rejected", reason: `profile-unattended:${err}` };
+        if (err) {
+          const code = /Only .* may change/.test(err)
+            ? "disallowed-file"
+            : /over its budget/.test(err)
+              ? "budget-exceeded"
+              : /PROACTIVE_PREFERENCES\.md/.test(err)
+                ? "proactive-rule-wrong-file"
+                : /remove lines/.test(err)
+                  ? "cannot-remove-lines"
+                  : /already stored in/.test(err)
+                    ? "cross-file-duplicate"
+                    : "rejected";
+          return { ok: false, status: "rejected", reason: `profile-unattended:${code}:${meta.profileFile}` };
+        }
         const nonEmpty = lines.filter((l) => l.trim()).length;
         if (BUDGET[meta.profileFile] && nonEmpty > BUDGET[meta.profileFile]) {
           return { ok: false, status: "rejected", reason: `profile-budget-exceeded:${meta.profileFile}` };
@@ -1047,7 +1098,7 @@ function staleSessionsForTargets(ws, targets) {
   const staleBots = new Set();
   for (const t of targets) {
     if (!t.promptVisible) continue;
-    if (t.isProfile && t.botId && (t.profileFile === "AGENTS.md" || t.profileFile === "USER.md")) {
+    if (t.isProfile && t.botId) {
       releaseBots.add(t.botId);
     } else if (t.botId) {
       staleBots.add(t.botId);
@@ -1341,24 +1392,7 @@ export async function recoverStaging(ws, { withLock, now = Date.now() } = {}) {
           return;
         }
 
-        // Check ALL targets BEFORE writing anything.
-        let diverged = null;
-        const plan = [];
-        for (const t of journal.targets ?? []) {
-          const { full: livePath } = resolveDataPath(ws, t.path);
-          const liveBuf = readBytesOrNull(livePath);
-          const liveHash = liveBuf ? sha256(liveBuf) : null;
-          const expectedPre = t.created ? null : t.baseHash;
-          const expectedPost = t.newHash;
-
-          if (liveHash !== expectedPre && liveHash !== expectedPost) {
-            diverged = t.path;
-            break;
-          }
-          plan.push({ t, livePath, needsWrite: liveHash !== expectedPost });
-        }
-
-        if (diverged) {
+        const quarantine = (reason, summary) => {
           mkdirSync(qRoot, { recursive: true });
           const dest = join(qRoot, journal.promoteId || runEntry.name);
           rmSync(dest, { recursive: true, force: true });
@@ -1374,8 +1408,8 @@ export async function recoverStaging(ws, { withLock, now = Date.now() } = {}) {
             cost: journal.cost ?? 0,
             at: now,
             status: "rejected",
-            reason: `recovery: diverged (${diverged})`,
-            summary: `Recovery quarantined: ${diverged} changed on disk`,
+            reason,
+            summary,
             targets: journal.targets ?? [],
             workspaceOps: journal.workspaceOps ?? [],
           };
@@ -1384,51 +1418,72 @@ export async function recoverStaging(ws, { withLock, now = Date.now() } = {}) {
             appendLedgerRow(ws, OWNER_SCOPE, row);
           }
           report.quarantined.push(journal.promoteId);
-          return;
-        }
+        };
 
-        // Complete any unwritten targets from the staged copies.
-        for (const step of plan) {
-          if (!step.needsWrite) continue;
-          const stagedFile = join(runDir, "files", step.t.path);
-          const stagedBuf = readBytesOrNull(stagedFile);
-          if (!stagedBuf || sha256(stagedBuf) !== step.t.newHash) {
-            mkdirSync(qRoot, { recursive: true });
-            const dest = join(qRoot, journal.promoteId || runEntry.name);
-            rmSync(dest, { recursive: true, force: true });
-            renameSync(runDir, dest);
-            const row = {
-              promoteId: journal.promoteId,
-              runId: journal.runId,
-              passId: journal.passId,
-              scopes: journal.scopes,
-              primaryScope,
-              botId: journal.botId ?? null,
-              model: journal.model ?? "",
-              cost: journal.cost ?? 0,
-              at: now,
-              status: "rejected",
-              reason: `recovery: missing staged copy (${step.t.path})`,
-              summary: `Recovery quarantined: staged copy missing`,
-              targets: journal.targets ?? [],
-              workspaceOps: journal.workspaceOps ?? [],
-            };
-            appendLedgerRow(ws, primaryScope, row);
-            report.quarantined.push(journal.promoteId);
+        // Pre-validate ALL targets, pending staged copies, and workspaceOps BEFORE writing anything.
+        const plan = [];
+        for (const t of journal.targets ?? []) {
+          const { full: livePath } = resolveDataPath(ws, t.path);
+          const liveBuf = readBytesOrNull(livePath);
+          const liveHash = liveBuf ? sha256(liveBuf) : null;
+          const expectedPre = t.created ? null : t.baseHash;
+          const expectedPost = t.newHash;
+
+          if (liveHash !== expectedPre && liveHash !== expectedPost) {
+            quarantine(`recovery: diverged (${t.path})`, `Recovery quarantined: ${t.path} changed on disk`);
             return;
           }
+          const needsWrite = liveHash !== expectedPost;
+          let stagedBuf = null;
+          if (needsWrite) {
+            const stagedFile = join(runDir, "files", t.path);
+            stagedBuf = readBytesOrNull(stagedFile);
+            if (!stagedBuf || sha256(stagedBuf) !== t.newHash) {
+              quarantine(`recovery: missing staged copy (${t.path})`, `Recovery quarantined: staged copy missing`);
+              return;
+            }
+          }
+          plan.push({ t, livePath, liveBuf, stagedBuf, needsWrite });
+        }
+
+        const opPlan = [];
+        for (const op of journal.workspaceOps ?? []) {
+          const cur = readWorkspaceOpToken(ws, op, journal.botId);
+          if (!cur.exists || (cur.token !== op.expectedUpdatedAt && cur.token !== op.promotedUpdatedAt)) {
+            quarantine(
+              `recovery: workspace-op diverged (${op.kind}:${op.id})`,
+              `Recovery quarantined: ${op.kind} changed`,
+            );
+            return;
+          }
+          opPlan.push({ op, needsApply: cur.token === op.expectedUpdatedAt });
+        }
+
+        // Backfill missing .undo/<promoteId>/<path> backups for pending pre-existing files before writing (§7.5).
+        const undoRoot = undoDir(ws, primaryScope, journal.promoteId);
+        for (const step of plan) {
+          if (step.needsWrite && !step.t.created && step.liveBuf) {
+            const backupPath = join(undoRoot, step.t.path);
+            if (!existsSync(backupPath)) {
+              mkdirSync(dirname(backupPath), { recursive: true });
+              writeAtomic(backupPath, step.liveBuf);
+            }
+          }
+        }
+
+        // Complete any unwritten targets from the pre-validated staged copies.
+        for (const step of plan) {
+          if (!step.needsWrite) continue;
           mkdirSync(dirname(step.livePath), { recursive: true });
-          writeAtomic(step.livePath, stagedBuf);
+          writeAtomic(step.livePath, step.stagedBuf);
         }
 
         // Complete any workspaceOps still matching expectedUpdatedAt.
         let opsChanged = false;
-        for (const op of journal.workspaceOps ?? []) {
-          const cur = readWorkspaceOpToken(ws, op, journal.botId);
-          if (cur.exists && cur.token === op.expectedUpdatedAt) {
-            applyWorkspaceOpMutation(ws, op, journal.botId, op.patch, op.promotedUpdatedAt);
-            opsChanged = true;
-          }
+        for (const { op, needsApply } of opPlan) {
+          if (!needsApply) continue;
+          applyWorkspaceOpMutation(ws, op, journal.botId, op.patch, op.promotedUpdatedAt);
+          opsChanged = true;
         }
         if (opsChanged) ws?.save?.();
 
@@ -1534,12 +1589,37 @@ export async function undoPromote(ws, { scope, promoteId, withLock, now = Date.n
     for (const t of targetRow.targets ?? []) {
       const { full: livePath } = resolveDataPath(ws, t.path);
       if (t.op === "replace") {
+        const isJsonlFile = t.path.endsWith(".jsonl");
+        const liveBuf = isJsonlFile ? readBytesOrNull(livePath) : null;
+        const liveParsed = liveBuf ? parseJsonlRecords(liveBuf.toString("utf8")) : null;
+        const liveErased = liveParsed?.ok ? liveParsed.records.filter((r) => r?.tombstone?.reason === "erased") : [];
+
         if (t.created) {
-          rmSync(livePath, { force: true });
+          if (liveErased.length > 0) {
+            writeAtomic(livePath, serializeJsonl(liveErased));
+          } else {
+            rmSync(livePath, { force: true });
+          }
         } else {
           const backupBytes = readFileSync(join(undoRoot, t.path));
           mkdirSync(dirname(livePath), { recursive: true });
-          writeAtomic(livePath, backupBytes);
+          if (liveErased.length > 0) {
+            const backupParsed = parseJsonlRecords(backupBytes.toString("utf8"));
+            if (backupParsed.ok) {
+              const merged = backupParsed.records.map((r) => structuredClone(r));
+              for (const erased of liveErased) {
+                if (merged.some((r) => isDeepStrictEqual(r, erased))) continue;
+                const byIdIdx = erased.id ? merged.findIndex((r) => r?.id === erased.id) : -1;
+                if (byIdIdx >= 0) merged[byIdIdx] = structuredClone(erased);
+                else merged.push(structuredClone(erased));
+              }
+              writeAtomic(livePath, serializeJsonl(merged));
+            } else {
+              writeAtomic(livePath, backupBytes);
+            }
+          } else {
+            writeAtomic(livePath, backupBytes);
+          }
         }
       } else if (t.op === "jsonl-append" || t.op === "jsonl-patch") {
         const liveBuf = readBytesOrNull(livePath);
@@ -1549,6 +1629,7 @@ export async function undoPromote(ws, { scope, promoteId, withLock, now = Date.n
         const addedSet = new Set(t.addedIds ?? []);
         const patchedMap = new Map((t.patchedUndo ?? []).map((p) => [p.id, p]));
         const next = parsed.records.map((rec) => {
+          if (rec?.tombstone?.reason === "erased") return rec;
           if (rec?.id && addedSet.has(rec.id)) {
             return {
               ...rec,
@@ -1582,7 +1663,8 @@ export async function undoPromote(ws, { scope, promoteId, withLock, now = Date.n
         });
 
         const hasLive = next.some((r) => !r.tombstone);
-        if (t.created && !hasLive) {
+        const hasErased = next.some((r) => r?.tombstone?.reason === "erased");
+        if (t.created && !hasLive && !hasErased) {
           rmSync(livePath, { force: true });
         } else {
           writeAtomic(livePath, serializeJsonl(next));

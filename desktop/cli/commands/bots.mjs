@@ -425,7 +425,7 @@ export const botsCommands = {
           "max-changes": { type: "string", value: "n", about: "Changes one review may make: 1 to 10, or default (the computer's, else 3)" },
           upkeep: { type: "string", value: "on|off", about: "Turn background memory and learning upkeep passes on or off for this bot" },
           pass: { type: "string", multiple: true, value: "id=on|off", about: "Turn one background upkeep pass on or off for this bot (repeat for more)" },
-          "upkeep-limit": { type: "string", value: "usd|default", about: "Daily cost cap in USD for this bot's upkeep passes (0.01 to 25, or default for $0.25)" },
+          "upkeep-limit": { type: "string", value: "usd|default", about: "Daily cost cap in USD for this bot's upkeep passes (0 to 1000, or default for $0.25)" },
           runs: { type: "boolean", about: "List recent background upkeep runs for this bot" },
           undo: { type: "string", value: "promoteId", about: "Undo one promoted background upkeep run" },
           stop: { type: "boolean", about: "Stop the background upkeep pass currently running for this bot" },
@@ -443,6 +443,10 @@ export const botsCommands = {
           if (o.undo !== undefined) {
             const id = String(o.undo).trim();
             if (!id) throw usage("Give the promoteId of the upkeep run to undo.");
+            const view = await call(context, "bots.upkeep", ref);
+            if (!(view.runs ?? []).some((r) => r.promoteId === id)) {
+              throw usage("No upkeep run " + safe(id) + " was found for " + named(view.name ?? ref) + ".");
+            }
             if (!(await confirm(context, "Undo upkeep run " + safe(id) + "?"))) return EXIT.failed;
             const res = await call(context, "bots.upkeep.undo", id);
             return void context.print(res, (r) => (r.ok ? "Undid upkeep run " + safe(r.promoteId ?? id) + "." : "Could not undo " + safe(id) + ": " + safe(r.reason ?? "unknown error") + "."));

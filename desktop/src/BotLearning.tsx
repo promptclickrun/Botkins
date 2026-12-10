@@ -4,7 +4,7 @@
 // The phone has the same card (mobile/src/features/bots/BotLearning.tsx), in the same words.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Switch } from "glisse";
-import { BookOpen, ChevronRight, Clock, Eye, History, ListChecks, Minus, Plus, RotateCcw, Square, Wrench, X } from "lucide-react";
+import { BookOpen, ChevronRight, Clock, Eye, History, ListChecks, Minus, Plus, RotateCcw, SlidersHorizontal, Square, Wrench, X } from "lucide-react";
 import LoadingGrid from "./LoadingGrid";
 import { useAsk } from "./Pages";
 import { errorText } from "./SettingsRows";
@@ -15,13 +15,14 @@ import "./access.css";
 export const hasLearning = (state: State) => !state.remote?.using || !!state.remote.using.capabilities?.includes("self-improvement-v1");
 const hasUpkeep = (state: State) => !state.remote?.using || !!state.remote.using.capabilities?.includes("upkeep-v1");
 
-type Detail = "pending" | "open" | "recent" | "skills" | "repairs" | "upkeep";
+type Detail = "pending" | "open" | "recent" | "skills" | "repairs" | "passes" | "upkeep";
 const TITLES: Record<Detail, string> = {
   pending: "Waiting to review",
   open: "Changes being watched",
   recent: "Recently decided",
   skills: "Learned skills",
   repairs: "Open repairs",
+  passes: "Upkeep passes",
   upkeep: "Recent upkeep runs",
 };
 const FROM = { bot: "This bot's own number.", computer: "The computer's default.", default: "The default." } as const;
@@ -135,6 +136,7 @@ export default function BotLearning({ state, bot }: { state: State; bot: Bot }) 
         { key: "open", icon: Eye, title: TITLES.open, count: view.open.length },
         { key: "recent", icon: History, title: TITLES.recent, count: view.recent.length },
         ...(view.learnedSkills ? [{ key: "skills" as const, icon: BookOpen, title: TITLES.skills, count: view.learnedSkills.length }] : []),
+        ...(upkeepSupported && upkeepPasses.length > 0 ? [{ key: "passes" as const, icon: SlidersHorizontal, title: TITLES.passes, count: upkeepPasses.length }] : []),
         ...(upkeepSupported ? [{ key: "upkeep" as const, icon: Clock, title: TITLES.upkeep, count: upkeepRuns.length }] : []),
       ]
     : [];
@@ -142,6 +144,7 @@ export default function BotLearning({ state, bot }: { state: State; bot: Bot }) 
   const dailyCap = view?.upkeepDailyCap ?? 0.25;
   const spendToday = view?.upkeepSpendToday ?? 0;
   const limitOptions = LIMIT_CHOICES.includes(dailyCap) ? LIMIT_CHOICES : [...LIMIT_CHOICES, dailyCap].sort((a, b) => a - b);
+  const upkeepEnabled = !!view && view.on && view.hostOn && view.upkeep !== false && view.upkeepHostOn !== false;
   const upkeepStatusLine = !view
     ? ""
     : view.upkeepHostOn === false
@@ -153,7 +156,6 @@ export default function BotLearning({ state, bot }: { state: State; bot: Bot }) 
           : view.upkeepBudgetReached
             ? "Daily upkeep limit reached until midnight."
             : "Quiet-moment and scheduled upkeep passes.";
-  const previewRuns = upkeepRuns.slice(0, 5);
   return (
     <section className="profile-card profile-manage" aria-labelledby={id + "-title"}>
       <h2 id={id + "-title"}>Self-improvement</h2>
@@ -249,26 +251,6 @@ export default function BotLearning({ state, bot }: { state: State; bot: Bot }) 
               </span>
             </div>
           )}
-          {upkeepSupported && upkeepPasses.length > 0 && (
-            <div className="learning-subblock">
-              <h3 className="learning-subhead">Upkeep passes</h3>
-              {upkeepPasses.map((p) => (
-                <div key={p.id} className="switch-row compact">
-                  <label htmlFor={id + "-pass-" + p.id}>
-                    <strong>{p.id}</strong>
-                    <small>{p.cadence}{p.lastRun ? " · Last " + new Date(p.lastRun).toLocaleString() : ""}</small>
-                  </label>
-                  <Switch
-                    id={id + "-pass-" + p.id}
-                    aria-label={"Upkeep pass " + p.id}
-                    checked={p.enabled}
-                    disabled={!view.on || !view.hostOn || view.upkeep === false || view.upkeepHostOn === false}
-                    onCheckedChange={(enabled) => set({ passes: { [p.id]: enabled } })}
-                  />
-                </div>
-              ))}
-            </div>
-          )}
           <div className="group">
             {rows.map(({ key, icon: Icon, title, count }) => (
               <button key={key} type="button" className="group-row" disabled={!count} onClick={() => setDetail(key)}>
@@ -278,47 +260,10 @@ export default function BotLearning({ state, bot }: { state: State; bot: Bot }) 
                 <ChevronRight size={16} className="row-chevron" />
               </button>
             ))}
-            <button type="button" className="group-row danger" disabled={!rows.some((r) => r.key !== "upkeep" && r.key !== "repairs" && r.count)} onClick={() => void reset()}>
+            <button type="button" className="group-row danger" disabled={!rows.some((r) => r.key !== "upkeep" && r.key !== "repairs" && r.key !== "passes" && r.count)} onClick={() => void reset()}>
               <span className="row-main">Reset…</span>
             </button>
           </div>
-          {upkeepSupported && previewRuns.length > 0 && (
-            <div className="learning-subblock">
-              <div className="learning-subhead-row">
-                <h3 className="learning-subhead">Recent upkeep runs</h3>
-                {upkeepRuns.length > previewRuns.length && (
-                  <button type="button" className="textbutton" onClick={() => setDetail("upkeep")}>
-                    View all ({upkeepRuns.length})
-                  </button>
-                )}
-              </div>
-              <ul className="learning-runs">
-                {previewRuns.map((run) => (
-                  <li key={run.promoteId || run.runId + run.at} className="learning-run-row">
-                    <div className="learning-run-main">
-                      <strong>
-                        {run.passId}
-                        <span className="muted"> · {UPKEEP_STATUS[run.status] ?? run.status}</span>
-                        {run.cost > 0 && <span className="muted"> · {fmtUsd(run.cost)}</span>}
-                      </strong>
-                      <p className="muted">{runSummary(run)}</p>
-                      <small className="muted">{new Date(run.at).toLocaleString()}</small>
-                    </div>
-                    {run.canUndo && !run.undone && (
-                      <button
-                        type="button"
-                        className="textbutton danger learning-inline-btn"
-                        disabled={busyId === run.promoteId}
-                        onClick={() => void undoRun(run)}
-                      >
-                        <RotateCcw size={13} /> {busyId === run.promoteId ? "Undoing…" : "Undo"}
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
           {error && (
             <p className="field-error" role="alert">
               {error}
@@ -332,6 +277,8 @@ export default function BotLearning({ state, bot }: { state: State; bot: Bot }) 
           view={view}
           detail={detail}
           busyId={busyId}
+          upkeepEnabled={upkeepEnabled}
+          togglePass={(passId, enabled) => set({ passes: { [passId]: enabled } })}
           forget={forget}
           undoRun={undoRun}
           close={() => setDetail(undefined)}
@@ -347,6 +294,8 @@ function LearningDetail({
   view,
   detail,
   busyId,
+  upkeepEnabled,
+  togglePass,
   forget,
   undoRun,
   close,
@@ -355,6 +304,8 @@ function LearningDetail({
   view: Learning;
   detail: Detail;
   busyId?: string;
+  upkeepEnabled: boolean;
+  togglePass: (passId: string, enabled: boolean) => void;
   forget: (skill: LearnedSkill) => void;
   undoRun: (run: UpkeepRun) => void;
   close: () => void;
@@ -373,7 +324,24 @@ function LearningDetail({
         </button>
       </div>
       <ul className="learning-list">
-        {detail === "repairs"
+        {detail === "passes"
+          ? (view.upkeepPasses ?? []).map((p) => (
+              <li key={p.id}>
+                <div className="switch-row compact">
+                  <label>
+                    <strong>{p.id}</strong>
+                    <small>{p.cadence}{p.lastRun ? " · Last " + new Date(p.lastRun).toLocaleString() : ""}</small>
+                  </label>
+                  <Switch
+                    aria-label={"Upkeep pass " + p.id}
+                    checked={p.enabled}
+                    disabled={!upkeepEnabled}
+                    onCheckedChange={(enabled) => togglePass(p.id, enabled)}
+                  />
+                </div>
+              </li>
+            ))
+          : detail === "repairs"
           ? (view.openRepairs ?? []).map((r) => (
               <li key={r.id}>
                 <strong>{r.label}</strong>

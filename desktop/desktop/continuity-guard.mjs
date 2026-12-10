@@ -695,7 +695,8 @@ export function validateSource(ws, source, { knownEntryIds, allowToolSource = fa
     case "import": {
       if (typeof source.importId !== "string" || !source.importId.trim()) return { ok: false, reason: "invalid-import-id" };
       if (!VALID_IMPORT_PROVIDERS.has(source.provider)) return { ok: false, reason: "invalid-import-provider" };
-      if (source.reviewed !== true) return { ok: false, reason: "unreviewed-import" };
+      if (source.file !== undefined && (typeof source.file !== "string" || !source.file.trim())) return { ok: false, reason: "invalid-import-file" };
+      if (source.line !== undefined && (!Number.isInteger(source.line) || source.line < 1)) return { ok: false, reason: "invalid-import-line" };
       return { ok: true };
     }
     case "legacy": {
@@ -865,6 +866,22 @@ export function continuityGuard(candidate, options = {}) {
   const src = validateSource(ws, candidate.source, { knownEntryIds, allowToolSource, by: candidate.by });
   if (!src.ok) {
     return { ok: false, reason: "invalid-source:" + src.reason, detail: "Candidate source is not allowed." };
+  }
+
+  // Spec §6.4: unreviewed imports keep confidence <= 0.6 until reviewed/accepted by the owner.
+  if (
+    !isErased &&
+    candidate.source?.type === "import" &&
+    candidate.source.reviewed !== true &&
+    candidate.accepted !== true &&
+    candidate.by !== "owner" &&
+    candidate.confidence > 0.6
+  ) {
+    return {
+      ok: false,
+      reason: "unreviewed-import-confidence-over-cap",
+      detail: "Unreviewed imports must have confidence 0.6 or less until accepted.",
+    };
   }
 
   const detected = detectSensitiveKind(candidate.text, {

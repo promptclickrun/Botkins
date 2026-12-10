@@ -537,4 +537,33 @@ test("`botkins help --json` lists the new commands, and says which ones ask", as
   assert.deepEqual(templates.map((entry) => entry.command), ["templates list", "templates show", "templates browse", "templates use", "templates save", "templates rename", "templates remove", "templates export", "templates import"]);
   assert.deepEqual(templates.filter((entry) => entry.asks).map((entry) => entry.command), ["templates use", "templates remove", "templates export", "templates import"]);
   for (const entry of [...bots.filter((item) => /duplicate|order|primary|flags|memory|sections|import/.test(item.command)), ...templates]) assert.ok(entry.summary && entry.usage.startsWith("botkins " + entry.command), entry.command);
+  const learningCmd = bots.find((entry) => entry.command === "bots learning");
+  assert.match(learningCmd.options.find((opt) => opt.name === "--upkeep-limit").about, /0 to 1000/);
+});
+
+test("`botkins bots learning --undo` rejects a promoteId belonging to a different bot", { skip }, async (t) => {
+  const { running, botkins } = await service(t);
+  await botkins(["bots", "add", "Nova"]);
+  await botkins(["bots", "add", "Orbit"]);
+  const list = (await botkins(["bots", "list", "--json"])).json();
+  const novaId = list.find((b) => b.name === "Nova").id;
+  const ws = running.runtime.workspace;
+  const promoted = await ws.upkeep.stageAndPromote({
+    passId: "cli-undo-test",
+    runId: "run-cli-undo-1",
+    scopes: ["bot"],
+    botId: novaId,
+    targets: [{ path: `memory/${novaId}/MEMORY.md`, op: "replace", baseHash: null, content: "- Nova test memory.\n" }],
+  });
+  assert.equal(promoted.ok, true);
+
+  // Attempting to undo Nova's run while targeting Orbit must fail
+  const wrongBot = await botkins(["bots", "learning", "Orbit", "--undo", promoted.promoteId, "--yes"]);
+  assert.equal(wrongBot.exit, 2);
+  assert.match(wrongBot.err, /No upkeep run .* was found for Orbit/);
+
+  // Targeting Nova succeeds
+  const rightBot = await botkins(["bots", "learning", "Nova", "--undo", promoted.promoteId, "--yes"]);
+  assert.equal(rightBot.exit, 0, rightBot.err);
+  assert.match(rightBot.out, /Undid upkeep run/);
 });

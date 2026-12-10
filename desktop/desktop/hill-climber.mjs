@@ -20,7 +20,7 @@
 // prompt, a panel refresh, a proactive check, a reaction) and a member's words are never lessons.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { writeAtomic } from "./atomic-write.mjs";
 import { fileURLToPath } from "node:url";
 import { defineTool } from "./providers/provider.mjs";
@@ -559,8 +559,8 @@ export class HillClimber {
     return readLines(join(this.dir(botId), "ledger.jsonl"));
   }
   /** Changes with their latest verdict, newest last. */
-  ledger(botId, last = 50) {
-    const rows = this.ledgerRows(botId);
+  ledger(botId, last = 50, extraRows = null) {
+    const rows = extraRows?.length ? [...this.ledgerRows(botId), ...extraRows] : this.ledgerRows(botId);
     const verdicts = {};
     for (const r of rows) if (r.of) verdicts[r.of] = { verdict: r.verdict, note: r.note, decidedAt: r.at };
     return rows
@@ -568,13 +568,14 @@ export class HillClimber {
       .map((r) => ({ ...r, scope: r.scope ?? scopeOf(r.target), ...verdicts[r.id] }))
       .slice(-last);
   }
-  log(botId, entry, now = Date.now(), extra = {}) {
+  buildLogRecord(botId, entry, now = Date.now(), extra = {}, existing = null) {
     for (const k of ["target", "change", "why"]) if (typeof entry[k] !== "string" || !entry[k].trim()) throw new Error("Give " + k + ".");
     if (entry.watch) new RegExp(entry.watch, "i");
     const target = clip(entry.target, 200);
-    if (this.ledger(botId, Infinity).some((c) => !c.verdict && targetKey(c.target) === targetKey(target)))
+    const current = existing ?? this.ledger(botId, Infinity);
+    if (current.some((c) => !c.verdict && targetKey(c.target) === targetKey(target)))
       throw new Error("A change to " + target + " is still being watched. Wait for its verdict before changing it again.");
-    const record = {
+    return {
       id: "c" + now.toString(36) + randomUUID().slice(0, 4),
       at: new Date(now).toISOString(),
       bot: botId,
@@ -585,15 +586,25 @@ export class HillClimber {
       scope: scopeOf(target, entry.scope),
       ...extra,
     };
+  }
+  log(botId, entry, now = Date.now(), extra = {}) {
+    const record = this.buildLogRecord(botId, entry, now, extra);
     appendFileSync(join(this.dir(botId), "ledger.jsonl"), JSON.stringify(record) + "\n", { mode: 0o600 });
     return record;
   }
-  decide(botId, id, verdict, note, now = Date.now(), extra = {}) {
+  buildVerdictRecord(botId, id, verdict, note, now = Date.now(), extra = {}, existing = null) {
     if (!["kept", "reverted"].includes(verdict)) throw new Error("The verdict is kept or reverted.");
-    const change = this.ledger(botId, Infinity).find((r) => r.id === id);
+    const current = existing ?? this.ledger(botId, Infinity);
+    const change = current.find((r) => r.id === id);
     if (!change) throw new Error("No change " + id + ".");
     if (change.verdict) throw new Error("That change was already " + change.verdict + ".");
-    const record = { at: new Date(now).toISOString(), of: id, verdict, ...(note && { note: clip(note, 300) }), ...extra };
+    return {
+      change,
+      record: { at: new Date(now).toISOString(), of: id, verdict, ...(note && { note: clip(note, 300) }), ...extra },
+    };
+  }
+  decide(botId, id, verdict, note, now = Date.now(), extra = {}) {
+    const { record } = this.buildVerdictRecord(botId, id, verdict, note, now, extra);
     appendFileSync(join(this.dir(botId), "ledger.jsonl"), JSON.stringify(record) + "\n", { mode: 0o600 });
     return record;
   }
@@ -725,6 +736,12 @@ export class HillClimber {
         counted: new Set(),
         skills: new Map(),
         staged: new Map(),
+        readBase: new Map(),
+        pendingLedger: [],
+        pendingVerdicts: [],
+        pendingSkills: [],
+        skillOverlay: new Map(),
+        pendingReviewed: null,
         proposals: 0,
         model: null,
         cost: 0,
@@ -740,6 +757,7 @@ export class HillClimber {
             op: "replace",
             content: item.content,
             summary: item.summary,
+            ...(item.base ? { created: item.base.created, baseHash: item.base.baseHash } : {}),
           }));
           const summary = (
             job.changes.length
@@ -769,25 +787,51 @@ export class HillClimber {
           }
           job.promoteId = promoted.promoteId;
         }
+        // Commit deferred side effects only after runRetro and staging/promote succeed.
+        const bot = this.ws.state.bots.find((b) => b.id === botId);
+        if (bot) {
+          for (const act of job.pendingSkills) {
+            if (act.op === "save") this.ws.integrations.saveLearnedSkill(bot, act.skill);
+            else if (act.op === "remove") this.ws.integrations.removeLearnedSkill(bot, act.name);
+          }
+        }
+        if (job.pendingLedger.length > 0) {
+          const ledgerFile = join(this.dir(botId), "ledger.jsonl");
+          for (const rec of job.pendingLedger) {
+            appendFileSync(ledgerFile, JSON.stringify(rec) + "\n", { mode: 0o600 });
+          }
+        }
+        for (const v of job.pendingVerdicts) {
+          if (v.verdict === "reverted" && v.change) this.revertSkill(botId, v.change);
+          if (v.verdict === "kept" && v.change) this.maybePromote(botId, v.change);
+        }
+        if (job.pendingReviewed !== null) {
+          this.markReviewed(botId, job.pendingReviewed);
+        }
       } catch (e) {
         status = "failed";
         error = clip(String(e?.message ?? e), 300);
+        job.changes.length = 0;
+        job.verdicts.length = 0;
       } finally {
         job.staged.clear();
+        job.skillOverlay.clear();
         this.running.delete(botId);
       }
-      try {
-        this.report(botId, job);
-      } catch (e) {
-        console.error("Hill Climber report:", e.message);
+      if (status === "done") {
+        try {
+          this.report(botId, job);
+        } catch (e) {
+          console.error("Hill Climber report:", e.message);
+        }
       }
       const after = this.state(botId);
       after.lastRetro = {
         ...after.lastRetro,
         status,
         finishedAt: new Date().toISOString(),
-        changes: job.changes.length,
-        verdicts: job.verdicts.length,
+        changes: status === "done" ? job.changes.length : 0,
+        verdicts: status === "done" ? job.verdicts.length : 0,
         ...(job.promoteId && { promoteId: job.promoteId }),
         ...(error && { error }),
       };
@@ -934,6 +978,7 @@ export class HillClimber {
       job.counted.add(key);
     };
     const extra = job ? { retro: job.runId } : {};
+    const effectiveLedger = () => this.ledger(botId, Infinity, job?.pendingLedger);
     const list = [
       tool("hill_pending", "Your unreviewed friction signals, one group per pattern: corrections and rules the person stated, tool failures and failed turns, with counts, chats and samples.", {}, [], () => ({ patterns: this.pending(botId).slice(0, 30) })),
       tool("hill_digest", "A compact digest of one of your chats: the person's messages, your replies and failed tools, capped.", { chatId: str, max: { type: "integer" } }, ["chatId"], ({ chatId, max }) => ({ digest: this.digest(botId, chatId, max) })),
@@ -956,6 +1001,12 @@ export class HillClimber {
               args = { ...args, undo: written ? "restore the previous SKILL.md of " + written.name : "remove learned skill " + args.target.slice(6) };
             }
           }
+          if (job?.pendingLedger) {
+            const record = this.buildLogRecord(botId, args, Date.now(), more, effectiveLedger());
+            job.pendingLedger.push(record);
+            job.changes.push(record);
+            return record;
+          }
           const record = this.log(botId, args, Date.now(), more);
           job?.changes.push(record);
           return record;
@@ -967,6 +1018,13 @@ export class HillClimber {
         { id: str, verdict: { type: "string", enum: ["kept", "reverted"] }, note: str },
         ["id", "verdict"],
         ({ id, verdict, note }) => {
+          if (job?.pendingLedger) {
+            const { change, record } = this.buildVerdictRecord(botId, id, verdict, note, Date.now(), extra, effectiveLedger());
+            job.pendingLedger.push(record);
+            job.pendingVerdicts.push({ verdict, change });
+            job.verdicts.push({ ...record, change: change?.change, target: change?.target });
+            return record;
+          }
           const change = this.ledger(botId, Infinity).find((c) => c.id === id);
           if (verdict === "reverted" && change) this.revertSkill(botId, change);
           const record = this.decide(botId, id, verdict, note, Date.now(), extra);
@@ -978,16 +1036,20 @@ export class HillClimber {
       tool("hill_reviewed", "Mark your signals reviewed up to a time (ISO, not in the future; default now), after a completed review.", { through: str }, [], ({ through }) => {
         const t = through === undefined ? Date.now() : Date.parse(through);
         if (!Number.isFinite(t) || t > Date.now() + 1000) throw new Error("Give a time that is not in the future.");
+        if (job && "pendingReviewed" in job) {
+          job.pendingReviewed = Math.max(job.pendingReviewed ?? 0, t);
+          return { reviewed: new Date(job.pendingReviewed).toISOString() };
+        }
         return this.markReviewed(botId, t);
       }),
     ];
     if (!job) return [...list, ...settings];
     // The retro's own write tools, held to the unattended rules.
-    const added = () => this.ledger(botId, Infinity).map((c) => c.change);
+    const added = () => effectiveLedger().map((c) => c.change);
     // A target with a change still being watched is left alone, except to undo a change scored "revert". Says whether this write is such an undo.
     const waiting = (target) => {
       const reverting = new Set(this.score(botId).filter((s) => s.verdict === "revert").map((s) => s.id));
-      const open = this.ledger(botId, Infinity).filter((c) => !c.verdict && targetKey(c.target) === target);
+      const open = effectiveLedger().filter((c) => !c.verdict && targetKey(c.target) === target);
       if (open.some((c) => !reverting.has(c.id))) throw new Error("A change to " + target + " is still being watched. Leave it until its verdict.");
       job.writes.push(target);
       return open.length > 0;
@@ -1000,15 +1062,38 @@ export class HillClimber {
     };
     const memRelPath = `memory/${botId}/MEMORY.md`;
     const profRelPath = (file) => `files/${botId}/${file}`;
-    const readStagedMemory = () => (job.staged?.has(memRelPath) ? job.staged.get(memRelPath).content : memory.read(botId));
+    const snapshotBase = (relPath) => {
+      if (!job.readBase) return null;
+      if (job.readBase.has(relPath)) return job.readBase.get(relPath);
+      const full = join(this.ws.dir, relPath);
+      const buf = existsSync(full) ? readFileSync(full) : null;
+      const info = buf
+        ? { created: false, baseHash: createHash("sha256").update(buf).digest("hex") }
+        : { created: true, baseHash: null };
+      job.readBase.set(relPath, info);
+      return info;
+    };
+    const readStagedMemory = () => {
+      snapshotBase(memRelPath);
+      return job.staged?.has(memRelPath) ? job.staged.get(memRelPath).content : memory.read(botId);
+    };
     const readStagedProfile = (file) => {
       const rel = profRelPath(file);
+      snapshotBase(rel);
       return job.staged?.has(rel) ? job.staged.get(rel).content : readProfile(this.ws, botId, file);
     };
     const ownFiles = () => ({
       memory: readStagedMemory(),
       ...Object.fromEntries(REVIEW_FILES.map((file) => [file, readStagedProfile(file)])),
     });
+    const currentLearnedSkills = () => {
+      const map = new Map((bot.learnedSkills ?? []).map((s) => [s.name, s]));
+      for (const [name, entry] of job.skillOverlay ?? []) {
+        if (entry.op === "save") map.set(name, entry.skill);
+        else if (entry.op === "remove") map.delete(name);
+      }
+      return map;
+    };
     return [
       ...list,
       tool("memory_read", "Read your whole memory.", {}, [], () => ({ memory: readStagedMemory() })),
@@ -1019,6 +1104,7 @@ export class HillClimber {
         { text: str },
         ["text"],
         ({ text }) => {
+          const base = snapshotBase(memRelPath);
           const files = ownFiles();
           const norm = fold(String(text ?? "").replace(/^\s*[-*]\s+/, ""));
           if (norm && entryLines(files.memory).includes(norm)) return { saved: true, note: "Already remembered." };
@@ -1036,7 +1122,7 @@ export class HillClimber {
             throw new Error("Memory holds up to " + MEMORY_MAX.toLocaleString("en-US") + " characters. Remove what is no longer needed first.");
           if (!waiting("memory")) spend("memory");
           if (job.staged) {
-            job.staged.set(memRelPath, { content: next + "\n", summary: ("Memory: " + clean).slice(0, 140) });
+            job.staged.set(memRelPath, { content: next + "\n", summary: ("Memory: " + clean).slice(0, 140), base });
             return { saved: true };
           }
           return memory.save(botId, text);
@@ -1045,6 +1131,7 @@ export class HillClimber {
       tool("memory_forget", "Take back a memory that one of your logged changes added (a revert).", { text: str }, ["text"], ({ text }) => {
         if (typeof text !== "string" || text.trim().length < 4 || !added().some((c) => c.toLowerCase().includes(text.trim().toLowerCase())))
           throw new Error("With nobody watching, only memories a logged change added can be forgotten. Propose others with hill_propose.");
+        const base = snapshotBase(memRelPath);
         const needle = text.trim().toLowerCase();
         const raw = readStagedMemory().replace(/\n+$/, "");
         const lines = raw ? raw.split("\n") : [];
@@ -1055,7 +1142,7 @@ export class HillClimber {
         job.writes.push("memory");
         if (job.staged) {
           const clean = kept.join("\n").replace(/\r\n/g, "\n").trim();
-          job.staged.set(memRelPath, { content: clean ? clean + "\n" : "", summary: ("Forgot memory matching: " + text.trim()).slice(0, 140) });
+          job.staged.set(memRelPath, { content: clean ? clean + "\n" : "", summary: ("Forgot memory matching: " + text.trim()).slice(0, 140), base });
           return { forgotten: lines.length - kept.length };
         }
         return memory.forget(botId, text);
@@ -1069,6 +1156,8 @@ export class HillClimber {
           if (!REVIEW_FILES.includes(file)) throw new Error("Choose one of " + REVIEW_FILES.join(", ") + ".");
           if (typeof text !== "string") throw new Error("Give the file text.");
           if (Buffer.byteLength(text) > PROFILE_MAX_BYTES) throw new Error("Keep " + file + " under " + PROFILE_MAX_BYTES / 1024 + " KB.");
+          const rel = profRelPath(file);
+          const base = snapshotBase(rel);
           const files = ownFiles();
           const current = files[file];
           if (typeof previous !== "string" || previous !== current) throw new Error("The file changed since you read it. Read it again before saving.");
@@ -1076,18 +1165,38 @@ export class HillClimber {
           if (refused) throw new Error(refused);
           if (!waiting(file)) spend(file);
           if (job.staged) {
-            job.staged.set(profRelPath(file), { content: text, summary: ("Updated " + file).slice(0, 140) });
+            job.staged.set(rel, { content: text, summary: ("Updated " + file).slice(0, 140), base });
             return { saved: file, bytes: Buffer.byteLength(text) };
           }
           return writeProfile(this.ws, botId, { file, previous, text });
         },
       ),
-      tool("skill_list", "The skills your sessions see, first of each name winning, with where each comes from: learned (yours, from reviews), private (your template's), marketplace, shared or built-in.", {}, [], () => ({
-        skills: integrations.effectiveSkills(bot).map(({ name, description, source, off }) => ({ name, description, source, ...(off && { off: true }), ...(skillRefusal(name) && source !== "learned" && { locked: true }) })),
-      })),
+      tool("skill_list", "The skills your sessions see, first of each name winning, with where each comes from: learned (yours, from reviews), private (your template's), marketplace, shared or built-in.", {}, [], () => {
+        const list = integrations.effectiveSkills(bot).map(({ name, description, source, off }) => ({ name, description, source, ...(off && { off: true }), ...(skillRefusal(name) && source !== "learned" && { locked: true }) }));
+        if (job.skillOverlay?.size) {
+          for (const [name, entry] of job.skillOverlay) {
+            const idx = list.findIndex((s) => s.name === name);
+            if (entry.op === "save") {
+              const item = { name, description: entry.skill.description, source: "learned" };
+              if (idx >= 0) list[idx] = item;
+              else list.unshift(item);
+            } else if (entry.op === "remove" && idx >= 0 && list[idx].source === "learned") {
+              list.splice(idx, 1);
+            }
+          }
+        }
+        return { skills: list };
+      }),
       tool("skill_read", "Read one of your skills' SKILL.md by name.", { name: str }, ["name"], ({ name }) => {
+        const staged = job.skillOverlay?.get(name);
+        if (staged?.op === "save") {
+          const text = `---\nname: ${staged.skill.name}\ndescription: ${JSON.stringify(staged.skill.description)}\n---\n\n${staged.skill.instructions}\n`;
+          return { name, source: "learned", text: text.slice(0, 12_000) };
+        }
         const found = integrations.effectiveSkills(bot).find((s) => s.name === name);
-        if (!found?.path) throw new Error("You have no skill named " + String(name).slice(0, 64) + ".");
+        if (!found?.path || (staged?.op === "remove" && found.source === "learned")) {
+          throw new Error("You have no skill named " + String(name).slice(0, 64) + ".");
+        }
         return { name, source: found.source, text: readFileSync(join(found.path, "SKILL.md"), "utf8").slice(0, 12_000) };
       }),
       tool(
@@ -1101,6 +1210,18 @@ export class HillClimber {
           const skill = learnedSkillText(args);
           const target = "skill:" + skill.name;
           if (!waiting(target)) spend(target);
+          if (job.pendingSkills && job.skillOverlay) {
+            const current = currentLearnedSkills();
+            const previous = current.get(skill.name) ?? null;
+            if (!previous && current.size >= 20) throw new Error("A bot keeps up to 20 learned skills. Improve or remove one first.");
+            if (!job.skills.has(skill.name)) {
+              const orig = (bot.learnedSkills ?? []).find((s) => s.name === skill.name) ?? null;
+              job.skills.set(skill.name, orig ? { name: orig.name, description: orig.description, instructions: orig.instructions } : null);
+            }
+            job.pendingSkills.push({ op: "save", skill });
+            job.skillOverlay.set(skill.name, { op: "save", skill });
+            return { saved: skill.name, ...(previous ? { replaced: true } : { created: true }), log: "hill_log target " + target };
+          }
           const previous = integrations.saveLearnedSkill(bot, skill);
           // What was there before this review's first write to it: restored on a revert.
           if (!job.skills.has(skill.name)) job.skills.set(skill.name, previous ? { name: previous.name, description: previous.description, instructions: previous.instructions } : null);
@@ -1109,9 +1230,15 @@ export class HillClimber {
       ),
       tool("skill_remove", "Remove a learned skill that a logged change of yours created (a revert or a cleanup). Other skills: propose with hill_propose.", { name: str }, ["name"], ({ name }) => {
         const target = "skill:" + name;
-        const created = this.ledger(botId, Infinity).some((c) => c.target === target && c.restore?.remove);
-        if (!created || !(bot.learnedSkills ?? []).some((s) => s.name === name)) throw new Error("With nobody watching, only a learned skill a logged change of yours created can be removed. Propose others with hill_propose.");
+        const created = effectiveLedger().some((c) => c.target === target && c.restore?.remove);
+        const hasSkill = job.skillOverlay ? currentLearnedSkills().has(name) : (bot.learnedSkills ?? []).some((s) => s.name === name);
+        if (!created || !hasSkill) throw new Error("With nobody watching, only a learned skill a logged change of yours created can be removed. Propose others with hill_propose.");
         if (!waiting(target)) spend(target);
+        if (job.pendingSkills && job.skillOverlay) {
+          job.pendingSkills.push({ op: "remove", name });
+          job.skillOverlay.set(name, { op: "remove" });
+          return { removed: name };
+        }
         integrations.removeLearnedSkill(bot, name);
         return { removed: name };
       }),

@@ -605,13 +605,6 @@ form.botform .botform-face small {
 .learning-stepper button:disabled { opacity: 0.4; }
 .learning-stepper output { min-width: 2ch; text-align: center; font-variant-numeric: tabular-nums; font-weight: 600; }
 .learning-actions { display: flex; gap: 12px; }
-.learning-subblock { display: grid; gap: 8px; margin-top: 12px; }
-.learning-subhead-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.learning-subhead { margin: 0; font-size: 0.85rem; font-weight: 600; color: var(--muted); }
-.learning-runs { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.learning-run-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
-.learning-run-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
-.learning-run-main p { margin: 0; overflow-wrap: anywhere; }
 .learning-inline-btn { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
 /* The Credential Vault card: one line per standing grant, with Revoke at its end. */
 .profile-grants {
