@@ -6,19 +6,22 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeAtomic } from "./atomic-write.mjs";
+import { recordCanvas } from "./canvas.mjs";
 import { isOwnerOnlyChat, OWNER_SCOPE, STORE_CAPS } from "./continuity-guard.mjs";
 import { botWritten, cheapModel, COSTLY, RETRO_TIMEOUT_MS } from "./hill-climber.mjs";
-import { addRequest, billingOf, requestRow } from "./pricing/index.mjs";
+import { billingOf } from "./pricing/index.mjs";
 import { LIVE_CHAT } from "./proactive-context.mjs";
 import { isRouterChoice } from "./router.mjs";
 import { dayKey, runApiCost } from "./usage.mjs";
 import {
   appendLedgerRow,
+  buildControlledStatusSummary,
   ledgerHasRunId,
   makeRunId,
   promoteStaged,
   readLedger,
   recoverStaging,
+  sanitizeRejectionCode,
   stageChangeSet,
   undoPromote,
 } from "./upkeep-staging.mjs";
@@ -491,6 +494,9 @@ export class Upkeep {
     const model = ctx.model;
     if (!model) throw new Error("No model configured for upkeep pass.");
     if (ctx.signal?.aborted) throw new Error("Upkeep pass cancelled.");
+    if (!ctx.force && ctx.botId && this.isOverCap(ctx.botId, this.now())) {
+      throw new Error("Daily upkeep cost cap reached.");
+    }
 
     // Enforce tools: "none" by default; only allow read-only tools if pass explicitly declared tools: "read".
     const allowedTools = ctx.pass.tools === "read" ? tools : [];
@@ -559,32 +565,33 @@ export class Upkeep {
     };
     ctx.signal?.addEventListener?.("abort", onAbort, { once: true });
 
-    const recordUsage = (data) => {
-      if (!data || typeof data !== "object") return;
-      const modelId = data.model || runModel.model || "";
-      if (modelId && !runRecord.usage.model) runRecord.usage.model = modelId;
-      if (modelId && !runRecord.model.model) runRecord.model.model = modelId;
-      const row = requestRow({ ...data, model: modelId });
-      addRequest(runRecord.usage, row);
-      runRecord.usage.input += data.inputTokens || 0;
-      runRecord.usage.output += data.outputTokens || 0;
-      runRecord.usage.cacheRead += data.cacheReadTokens || 0;
-      runRecord.usage.cacheWrite += data.cacheWriteTokens || 0;
+    const onEvent = (event) => {
+      if (event?.type !== "assistant.usage" || !event.data || typeof event.data !== "object") return;
+      const data = event.data.model || !runModel.model ? event.data : { ...event.data, model: runModel.model };
+      if (data.model && !runRecord.usage.model) runRecord.usage.model = data.model;
+      if (data.model && !runRecord.model.model) runRecord.model.model = data.model;
+      const wrapped = { ...event, data };
+      const enriched = typeof ws?.metered === "function" ? ws.metered(wrapped, runModel) : wrapped;
+      recordCanvas(runRecord, null, null, enriched);
     };
 
-    const unsub = session.on?.("assistant.usage", recordUsage);
+    const unsub = typeof session.on === "function" ? session.on(onEvent) : null;
 
     try {
       const result = await session.send({ prompt }, Math.min(timeoutMs, UPKEEP_TIMEOUT_MS));
       if (result?.usage && !(runRecord.usage.requests?.length > 0)) {
-        recordUsage(result.usage);
+        onEvent({ type: "assistant.usage", data: result.usage });
       }
+      const text =
+        typeof result === "string"
+          ? result
+          : (result?.text ?? result?.data?.content ?? result?.content ?? "");
       runRecord.finished = this.now();
       runRecord.status = "Done";
       const apiCost = runApiCost(runRecord) ?? 0;
       if (apiCost > 0) this.recordSpend(ctx.botId, apiCost, runRecord.finished);
       persistWorkspaceRun(ws, runRecord);
-      return { result, content: result?.data?.content ?? result?.content ?? "", apiCost, run: runRecord };
+      return { result, text, content: text, apiCost, run: runRecord };
     } catch (error) {
       runRecord.finished = this.now();
       runRecord.ending = ctx.signal?.aborted ? "stopped" : "failed";
@@ -602,13 +609,14 @@ export class Upkeep {
 
   // ── Direct stage & promote entry point (used by runner passes and Hill Climber retros) ──
 
-  async stageAndPromote(changeSet, { lockAlreadyHeld = false, addedLinesByBot, _faultInject, now = this.now() } = {}) {
+  async stageAndPromote(changeSet, { lockAlreadyHeld = false, addedLinesByBot, rejectOnStaleTarget = false, _faultInject, now = this.now() } = {}) {
     const staged = stageChangeSet(this.ws, changeSet, { hostKey: this.ws?.hostId ?? "" });
     const res = await promoteStaged(this.ws, staged.runDir, {
       withLock: (keys, fn) => this.withLock(keys, fn),
       lockAlreadyHeld,
       addedLinesByBot,
       hostKey: this.ws?.hostId ?? "",
+      rejectOnStaleTarget,
       _faultInject,
       now,
     });
@@ -763,15 +771,17 @@ export class Upkeep {
               status: "Done",
               usage: {
                 ...(modelId && { model: modelId }),
-                input: usageData?.inputTokens || 0,
-                output: usageData?.outputTokens || 0,
-                cacheRead: usageData?.cacheReadTokens || 0,
-                cacheWrite: usageData?.cacheWriteTokens || 0,
+                input: 0,
+                output: 0,
+                cacheRead: 0,
+                cacheWrite: 0,
                 billing: usageData?.billing ?? billingOf({ provider: runModel.provider }),
               },
             };
-            const row = requestRow({ ...usageData, model: modelId });
-            addRequest(run.usage, row);
+            recordCanvas(run, null, null, {
+              type: "assistant.usage",
+              data: { ...usageData, ...(modelId ? { model: modelId } : {}) },
+            });
             const cost = runApiCost(run) ?? 0;
             if (cost > 0) {
               passCost += cost;
@@ -817,14 +827,15 @@ export class Upkeep {
 
         const fullChangeSet = {
           ...changeSet,
-          runId: changeSet.runId ?? runId,
+          // Always bind staging to the host-computed runId so a pass cannot direct staging paths or cleanup.
+          runId,
           passId: pass.id,
           scopes: pass.scopes,
           primaryScope,
           botId,
           model: changeSet.model ?? (typeof model === "string" ? model : model?.id ?? ""),
           startedAt: activeEntry.startedAt,
-          cost: changeSet.cost ?? passCost,
+          cost: passCost > 0 ? passCost : (Number.isFinite(changeSet.cost) && changeSet.cost >= 0 ? changeSet.cost : 0),
         };
 
         const promoted = await this.stageAndPromote(fullChangeSet, {
@@ -1032,6 +1043,7 @@ export class Upkeep {
 
   /** Triggers a debounced pass by id (for trigger-based passes like `voice-digest`). */
   scheduleDebounced(passId, { botId = null, delayMs = 5 * 60 * 1000, window } = {}) {
+    if (this.closed) return false;
     const pass = this.passes.get(passId);
     if (!pass) return false;
     const scopeKey = botId || OWNER_SCOPE;
@@ -1269,24 +1281,35 @@ export class Upkeep {
 
     const runs = botRows
       .slice(0, limit)
-      .map((r) => ({
-        promoteId: r.promoteId,
-        runId: r.runId,
-        passId: r.passId,
-        botId: r.botId ?? null,
-        scope: r.primaryScope ?? scope,
-        at: new Date(toMs(r.at) || now).toISOString(),
-        status: r.status,
-        reason: r.reason ?? null,
-        summary: r.summary ?? "",
-        model: r.model ?? "",
-        cost: Number.isFinite(r.cost) ? r.cost : 0,
-        recovered: Boolean(r.recovered),
-        undone: r.status === "promoted" && undoneIds.has(r.promoteId),
-        canUndo: r.status === "promoted" && !undoneIds.has(r.promoteId),
-        changes: Array.isArray(r.changes) ? r.changes : [],
-        targets: (r.targets ?? []).map((t) => ({ path: t.path, op: t.op, created: Boolean(t.created) })),
-      }));
+      .map((r) => {
+        const isSuppressed = r.status === "rejected" || r.status === "skipped";
+        const controlledReason = r.reason ? sanitizeRejectionCode(r.reason) : null;
+        return {
+          promoteId: r.promoteId,
+          runId: r.runId,
+          passId: r.passId,
+          botId: r.botId ?? null,
+          scope: r.primaryScope ?? scope,
+          at: new Date(toMs(r.at) || now).toISOString(),
+          status: r.status,
+          reason: controlledReason,
+          summary: isSuppressed
+            ? buildControlledStatusSummary(
+                r.status,
+                controlledReason,
+                Array.isArray(r.targets) ? r.targets.length : 0,
+                Array.isArray(r.workspaceOps) ? r.workspaceOps.length : 0,
+              )
+            : (r.summary ?? ""),
+          model: r.model ?? "",
+          cost: Number.isFinite(r.cost) ? r.cost : 0,
+          recovered: Boolean(r.recovered),
+          undone: r.status === "promoted" && undoneIds.has(r.promoteId),
+          canUndo: r.status === "promoted" && !undoneIds.has(r.promoteId),
+          changes: isSuppressed ? [] : (Array.isArray(r.changes) ? r.changes : []),
+          targets: isSuppressed ? [] : (r.targets ?? []).map((t) => ({ path: t.path, op: t.op, created: Boolean(t.created) })),
+        };
+      });
 
     const active = botId ? (this.activeRuns.get(scope) ?? null) : (this.activeRuns.values().next().value ?? null);
     const dailySpendUsd = this.dailySpendUsd(botId, now);
@@ -1356,6 +1379,7 @@ export class Upkeep {
       scope,
       promoteId,
       withLock: (keys, fn) => this.withLock(keys, fn),
+      hostKey: this.ws?.hostId ?? "",
       now: this.now(),
     });
   }

@@ -770,6 +770,18 @@ export class VoiceContext {
   schedule(botId, { delayMs = this.debounceMs } = {}) {
     if (this.closed || typeof botId !== "string" || !BOT_ID.test(botId)) return;
     if (!this.ws?.state?.bots?.some((b) => b.id === botId)) return;
+    // Route automatic background rebuilds through the Upkeep runner when registered so global/bot switches,
+    // battery guard, daily cost cap, locks, staging, and undo all govern automatic voice-digest runs.
+    if (this.ws?.upkeep?.passes?.has("voice-digest")) {
+      const { sourceHashes } = this.collectSources(botId);
+      const hashSig = sha256(
+        JSON.stringify(Object.entries(sourceHashes).sort(([a], [b]) => a.localeCompare(b))),
+      ).slice(0, 16);
+      const existing = this.read(botId);
+      const window = `voice:${hashSig}:${existing?.generatedAt ?? "none"}`;
+      this.ws.upkeep.scheduleDebounced("voice-digest", { botId, delayMs, window });
+      return;
+    }
     let entry = this.jobs.get(botId);
     if (!entry) {
       entry = { timer: null, running: null, dirty: false, lastError: "" };
@@ -896,7 +908,7 @@ export class VoiceContext {
       bytes: digest?.bytes ?? 0,
       maxBytes: MAX_DIGEST_BYTES,
       stale,
-      building: Boolean(entry?.running),
+      building: Boolean(entry?.running) || this.ws?.upkeep?.activeRuns?.get(botId)?.passId === "voice-digest",
       sourceKeys,
       lastError: entry?.lastError ? entry.lastError : null,
     };
@@ -928,4 +940,95 @@ export class VoiceContext {
     }
     this.jobs.clear();
   }
+}
+
+const VOICE_COMPILER_INSTRUCTIONS =
+  "You compile concise, privacy-safe voice context briefs from provided workspace notes. Follow every privacy exclusion strictly. Output only the markdown brief body with no frontmatter and no code fences.";
+
+/**
+ * Upkeep runner pass registration for `voice-digest` (spec S10 / §7.2).
+ * Uses `ctx.askModel` for cheap-model compilation with pricing/cap enforcement and stages `memory/<botId>/derived/voice-context.md`.
+ */
+export function createVoiceDigestUpkeepPass(ws, voiceContext) {
+  return {
+    id: "voice-digest",
+    scopes: ["bot"],
+    cadence: "debounced",
+    usesModel: true,
+    tools: "none",
+    due({ botId }) {
+      if (!botId || !voiceContext || voiceContext.closed) return false;
+      return voiceContext.isStale(botId);
+    },
+    async run(ctx) {
+      const { botId } = ctx;
+      if (!botId || !voiceContext || voiceContext.closed) return null;
+      assertBotId(botId);
+      const bot = ws?.state?.bots?.find((b) => b.id === botId);
+      if (!bot) return null;
+      let entry = voiceContext.jobs.get(botId);
+      if (!entry) {
+        entry = { timer: null, running: null, dirty: false, lastError: "" };
+        voiceContext.jobs.set(botId, entry);
+      }
+      const existing = voiceContext.read(botId);
+      const { sourceHashes, filteredSources } = voiceContext.collectSources(botId);
+      if (Object.keys(sourceHashes).length === 0) {
+        removeDigestSafe(ws, botId);
+        entry.lastError = "";
+        return null;
+      }
+      if (filteredSources.length === 0) {
+        removeDigestSafe(ws, botId);
+        entry.lastError = "No non-sensitive context is available to compile for voice.";
+        return null;
+      }
+      if (
+        existing &&
+        existing.formatVersion === VOICE_CONTEXT_FORMAT_VERSION &&
+        hashesEqual(existing.sourceHashes, sourceHashes)
+      ) {
+        entry.lastError = "";
+        return null;
+      }
+      const prompt = buildCompilerPrompt(bot, filteredSources);
+      try {
+        let rawOutput;
+        if (voiceContext.compileFn) {
+          rawOutput = await voiceContext.compileFn({ bot, prompt, sources: filteredSources, ws });
+        } else {
+          const res = await ctx.askModel({
+            instructions: VOICE_COMPILER_INSTRUCTIONS,
+            prompt,
+            timeoutMs: COMPILE_TIMEOUT_MS,
+          });
+          rawOutput = res?.text ?? res?.content ?? "";
+        }
+        const validBody = sanitizeAndValidateDigestBody(rawOutput);
+        const generatedAt = voiceContext.now().toISOString();
+        const formatted = formatVoiceDigest({
+          formatVersion: VOICE_CONTEXT_FORMAT_VERSION,
+          generatedAt,
+          sourceHashes,
+          body: validBody,
+        });
+        entry.lastError = "";
+        return {
+          summary: `Updated voice context digest (${formatted.bytes} B)`,
+          targets: [
+            {
+              path: `memory/${botId}/derived/voice-context.md`,
+              op: "replace",
+              content: formatted.full,
+              summary: `Updated voice-context.md (${formatted.bytes} B)`,
+            },
+          ],
+        };
+      } catch (error) {
+        const msg = scrub(error instanceof Error ? error.message : String(error ?? "Voice digest build failed."));
+        entry.lastError = msg || "Voice digest build failed.";
+        throw error;
+      }
+    },
+  };
 }

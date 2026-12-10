@@ -572,6 +572,95 @@ export const feedTastePass = {
 };
 
 /**
+ * Upkeep runner pass registration for `ideas-retire` (spec §7.2 / §7.4).
+ * Purely local (zero model calls); emits `board-retire` workspaceOps for staging & atomic promote.
+ */
+export function createIdeasRetireUpkeepPass(ws) {
+  return {
+    id: "ideas-retire",
+    scopes: ["bot"],
+    cadence: "daily",
+    usesModel: false,
+    tools: "none",
+    due({ botId, now = Date.now() }) {
+      if (!botId) return false;
+      for (const item of ws.state.board ?? []) {
+        if (item.botId !== botId || !isOwnerBoardItem(ws, item)) continue;
+        if (retirementReason(ws, item, now)) return true;
+      }
+      return false;
+    },
+    run({ botId, now = Date.now() }) {
+      if (!botId) return null;
+      const workspaceOps = [];
+      for (const item of ws.state.board ?? []) {
+        if (item.botId !== botId || !isOwnerBoardItem(ws, item)) continue;
+        const reason = retirementReason(ws, item, now);
+        if (!reason) continue;
+        workspaceOps.push({
+          kind: "board-retire",
+          id: item.id,
+          expectedUpdatedAt: item.updatedAt ?? item.createdAt,
+          patch: { status: "retired", retiredAt: now, retiredReason: reason },
+        });
+      }
+      if (!workspaceOps.length) return null;
+      return {
+        summary: `Retired ${workspaceOps.length} idea${workspaceOps.length === 1 ? "" : "s"}`,
+        workspaceOps,
+      };
+    },
+  };
+}
+
+/**
+ * Upkeep runner pass registration for `feed-taste` (spec S19 / §7.2).
+ * Purely local (zero model calls); stages `memory/<botId>/feed-taste.md` (<= 1 KiB) for atomic promote.
+ */
+export function createFeedTasteUpkeepPass(ws) {
+  const withoutDate = (text) => String(text ?? "").replace(/^Updated:.*$/m, "").trim();
+  return {
+    id: "feed-taste",
+    scopes: ["bot"],
+    cadence: "daily",
+    usesModel: false,
+    tools: "none",
+    due({ botId, now = Date.now() }) {
+      if (!botId) return false;
+      const summary = buildFeedTasteSummary(ws, botId, now);
+      const existing = readFeedTaste(ws, botId);
+      if (!summary && !existing) return false;
+      if (summary.trim() === existing.trim() || (existing && withoutDate(summary) === withoutDate(existing))) {
+        return false;
+      }
+      return true;
+    },
+    run({ botId, now = Date.now() }) {
+      if (!botId) return null;
+      const summary = buildFeedTasteSummary(ws, botId, now);
+      const existing = readFeedTaste(ws, botId);
+      if (!summary && !existing) return null;
+      if (summary.trim() === existing.trim() || (existing && withoutDate(summary) === withoutDate(existing))) {
+        return null;
+      }
+      const content = summary ? `${summary.trimEnd()}\n` : "";
+      const bytes = Buffer.byteLength(content, "utf8");
+      return {
+        summary: `Updated ${FEED_TASTE_FILE} (${bytes} B)`,
+        targets: [
+          {
+            path: `memory/${botId}/${FEED_TASTE_FILE}`,
+            op: "replace",
+            content,
+            summary: `Updated ${FEED_TASTE_FILE} (${bytes} B)`,
+          },
+        ],
+      };
+    },
+  };
+}
+
+/**
  * Standalone daily upkeep runner until Continuity 4's UpkeepRunner lands.
  */
 export class FeedUpkeep {
@@ -604,6 +693,10 @@ export class FeedUpkeep {
 
   start() {
     if (this.timer) return;
+    // When Upkeep owns the shipped feed passes in production, do not start a duplicate unguarded timer.
+    if (this.ws?.upkeep?.passes?.has("ideas-retire") || this.ws?.upkeep?.passes?.has("feed-taste")) {
+      return;
+    }
     this.initialTimer = setTimeout(() => {
       this.initialTimer = null;
       if (!this.ws.closing) this.runAll();

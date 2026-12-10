@@ -160,7 +160,7 @@ import { linkLooks, lookField, migrateLooks, nextLook } from "./looks.mjs";
 import { starterById } from "./starters.mjs";
 import { botVoiceField } from "./link/voice.mjs";
 import { Board } from "./board.mjs";
-import { FeedUpkeep } from "./feed-upkeep.mjs";
+import { createFeedTasteUpkeepPass, createIdeasRetireUpkeepPass, FeedUpkeep } from "./feed-upkeep.mjs";
 import { Projects } from "./projects.mjs";
 import { Jobs } from "./jobs.mjs";
 import { Coordinator, COORDINATOR_WAKE_NOTE } from "./coordinator.mjs";
@@ -217,7 +217,7 @@ import { Tasks } from "./tasks.mjs";
 import { taskLimits } from "./task-limits.mjs";
 import { Proactive } from "./proactive.mjs";
 import { HillClimber } from "./hill-climber.mjs";
-import { VoiceContext } from "./voice-context.mjs";
+import { createVoiceDigestUpkeepPass, VoiceContext } from "./voice-context.mjs";
 import { Upkeep } from "./upkeep.mjs";
 import { isOwnerOnlyChat } from "./continuity-guard.mjs";
 import { Reminders } from "./reminders.mjs";
@@ -703,9 +703,11 @@ export class Workspace {
     this.simulators = new DeviceSimulators(this, options?.simulators);
     this.agents = new Agents(this);
     this.board = new Board(this);
-    // Daily Feed upkeep passes (ideas-retire and feed-taste, docs/personal-continuity-spec.md S19, §7.2, §7.4).
+    // Daily Feed upkeep helper (passes are registered on this.upkeep so switches, battery guard, staging and undo own them).
     this.feedUpkeep = new FeedUpkeep(this);
-    if (!options?.noUpkeep) this.feedUpkeep.start();
+    this.upkeep.registerPass(createIdeasRetireUpkeepPass(this));
+    this.upkeep.registerPass(createFeedTasteUpkeepPass(this));
+    this.upkeep.registerPass(createVoiceDigestUpkeepPass(this, this.voiceContext));
     // Pages of panels and cards, each a person's (desktop/spaces.mjs). Every panel and card is in one.
     this.spaces = new Spaces(this);
     this.projects = new Projects(this);

@@ -759,11 +759,7 @@ export class HillClimber {
             summary: item.summary,
             ...(item.base ? { created: item.base.created, baseHash: item.base.baseHash } : {}),
           }));
-          const summary = (
-            job.changes.length
-              ? job.changes.map((c) => c.change).join("; ")
-              : `Hill Climber ${plan.mode} retro (${targets.length} file${targets.length === 1 ? "" : "s"})`
-          ).slice(0, 140);
+          const summary = `Hill Climber ${plan.mode} retro (${targets.length} file${targets.length === 1 ? "" : "s"})`.slice(0, 140);
           const changeSet = {
             passId: "hill-climber",
             scopes: ["bot"],
@@ -777,10 +773,20 @@ export class HillClimber {
           const addedLinesByBot = () => this.ledger(botId, Infinity).map((c) => c.change);
           let promoted;
           if (this.ws.upkeep) {
-            promoted = await this.ws.upkeep.stageAndPromote(changeSet, { lockAlreadyHeld: true, addedLinesByBot, now });
+            promoted = await this.ws.upkeep.stageAndPromote(changeSet, {
+              lockAlreadyHeld: true,
+              addedLinesByBot,
+              rejectOnStaleTarget: true,
+              now,
+            });
           } else {
             const { runDir } = stageChangeSet(this.ws, changeSet, { now });
-            promoted = await promoteStaged(this.ws, runDir, { lockAlreadyHeld: true, addedLinesByBot, now });
+            promoted = await promoteStaged(this.ws, runDir, {
+              lockAlreadyHeld: true,
+              addedLinesByBot,
+              rejectOnStaleTarget: true,
+              now,
+            });
           }
           if (!promoted.ok) {
             throw new Error("Upkeep promote rejected: " + (promoted.reason ?? promoted.status));
@@ -1122,7 +1128,7 @@ export class HillClimber {
             throw new Error("Memory holds up to " + MEMORY_MAX.toLocaleString("en-US") + " characters. Remove what is no longer needed first.");
           if (!waiting("memory")) spend("memory");
           if (job.staged) {
-            job.staged.set(memRelPath, { content: next + "\n", summary: ("Memory: " + clean).slice(0, 140), base });
+            job.staged.set(memRelPath, { content: next + "\n", summary: "Updated MEMORY.md", base });
             return { saved: true };
           }
           return memory.save(botId, text);
@@ -1142,7 +1148,7 @@ export class HillClimber {
         job.writes.push("memory");
         if (job.staged) {
           const clean = kept.join("\n").replace(/\r\n/g, "\n").trim();
-          job.staged.set(memRelPath, { content: clean ? clean + "\n" : "", summary: ("Forgot memory matching: " + text.trim()).slice(0, 140), base });
+          job.staged.set(memRelPath, { content: clean ? clean + "\n" : "", summary: "Forgot memory entry", base });
           return { forgotten: lines.length - kept.length };
         }
         return memory.forget(botId, text);

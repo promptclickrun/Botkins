@@ -1,8 +1,8 @@
 // Upkeep staging, validator, rebase, atomic promote, crash recovery, ledger, and undo.
 // Contract: docs/personal-continuity-spec.md (§3.2, §4, §6, §7.4, §7.5).
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
-import { dirname, join, normalize, relative, resolve, sep } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { writeAtomic } from "./atomic-write.mjs";
 import {
@@ -10,6 +10,7 @@ import {
   continuityGuard,
   continuityTextHash,
   ENTRY_MAX,
+  HIDDEN,
   normalizeContinuityText,
   OWNER_SCOPE,
   STORE_CAPS,
@@ -24,6 +25,146 @@ const UNDO_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const UNDO_MAX_PER_SCOPE = 50;
 const BANK_FILES = ["world.jsonl", "experience.jsonl", "opinion.jsonl", "rule.jsonl", "reflection.jsonl"];
 const WORKSPACE_OP_KINDS = new Set(["board-retire", "board-goal-progress", "skill-measure", "skill-retire-propose"]);
+const PASS_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const SAFE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const RETIRE_REASONS = new Set(["expired", "task_done", "task_cancelled", "event_passed"]);
+const GOAL_STATUSES = new Set(["open", "active", "done", "cleared"]);
+const RETIRE_INVERSE_STATUSES = new Set(["open", "retired", "done", "cleared"]);
+const NULLABLE_WORKSPACE_FIELDS = new Set([
+  "retiredAt",
+  "retiredReason",
+  "progress",
+  "progressNote",
+  "progressAt",
+  "lastStudiedAt",
+  "measuredAt",
+  "uses",
+  "helpful",
+  "unhelpful",
+  "score",
+  "measure",
+  "retireProposed",
+  "retireProposedAt",
+  "retireProposedReason",
+]);
+
+function isPlainObject(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
+
+function hasForbiddenKeys(obj) {
+  if (!obj || typeof obj !== "object") return false;
+  for (const key of Object.keys(obj)) {
+    if (FORBIDDEN_KEYS.has(key)) return true;
+  }
+  return false;
+}
+
+export function assertPassId(passId) {
+  if (typeof passId !== "string" || !PASS_ID_RE.test(passId)) {
+    throw new Error("Invalid upkeep passId.");
+  }
+  return passId;
+}
+
+export function assertSafeId(id, label = "id") {
+  if (typeof id !== "string" || !SAFE_ID_RE.test(id) || id.includes("..")) {
+    throw new Error(`Invalid upkeep ${label}.`);
+  }
+  return id;
+}
+
+export function assertValidScope(scope) {
+  if (scope === OWNER_SCOPE) return scope;
+  if (typeof scope === "string" && BOT_ID_RE.test(scope)) return scope;
+  throw new Error("Invalid upkeep scope.");
+}
+
+/**
+ * Ensures `targetPath` stays strictly inside `rootDir` with zero symlinked ancestors or leaf.
+ * Resolves any OS-level symlink above `rootDir` (e.g. /tmp -> /private/tmp) while rejecting
+ * symlinks at `rootDir` itself or any path component beneath `rootDir`.
+ */
+export function assertNoSymlinks(rootDir, targetPath) {
+  const absRoot = resolve(rootDir);
+  if (existsSync(absRoot)) {
+    const rootStat = lstatSync(absRoot);
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+      throw new Error("Data root cannot be a symbolic link.");
+    }
+  }
+  const realRoot = existsSync(absRoot) ? realpathSync(absRoot) : absRoot;
+  const absTarget = resolve(absRoot, targetPath);
+  let rel = relative(absRoot, absTarget);
+  if (rel.startsWith("..") || isAbsolute(rel)) {
+    rel = relative(realRoot, absTarget);
+    if (rel.startsWith("..") || isAbsolute(rel)) {
+      throw new Error("Path escapes the data folder.");
+    }
+  }
+  const segments = rel ? rel.split(sep).filter(Boolean) : [];
+  let cur = realRoot;
+  let deepestExisting = realRoot;
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (seg === "." || seg === ".." || seg.includes("\0")) {
+      throw new Error("Invalid path segment.");
+    }
+    cur = join(cur, seg);
+    let st;
+    try {
+      st = lstatSync(cur);
+    } catch (err) {
+      if (err?.code === "ENOENT") break;
+      throw err;
+    }
+    if (st.isSymbolicLink()) {
+      throw new Error("Symbolic link refused inside data folder.");
+    }
+    if (i < segments.length - 1 && !st.isDirectory()) {
+      throw new Error("Non-directory ancestor refused inside data folder.");
+    }
+    deepestExisting = cur;
+  }
+  if (existsSync(deepestExisting)) {
+    const realExisting = realpathSync(deepestExisting);
+    if (realExisting !== realRoot && !realExisting.startsWith(realRoot + sep)) {
+      throw new Error("Resolved path escapes the data folder.");
+    }
+  }
+  return segments.length ? join(realRoot, ...segments) : realRoot;
+}
+
+function safeMkdir(ws, dirPath) {
+  const safe = assertNoSymlinks(ws.dir, dirPath);
+  mkdirSync(safe, { recursive: true });
+  return assertNoSymlinks(ws.dir, safe);
+}
+
+function safeWriteAtomic(ws, filePath, data) {
+  const safe = assertNoSymlinks(ws.dir, filePath);
+  safeMkdir(ws, dirname(safe));
+  writeAtomic(safe, data);
+  return safe;
+}
+
+function safeRm(ws, targetPath, opts = { recursive: true, force: true }) {
+  const safe = assertNoSymlinks(ws.dir, targetPath);
+  if (safe === realpathSync(resolve(ws.dir))) {
+    throw new Error("Refusing to delete data root.");
+  }
+  rmSync(safe, opts);
+}
+
+function safeRename(ws, fromPath, toPath) {
+  const safeFrom = assertNoSymlinks(ws.dir, fromPath);
+  const safeTo = assertNoSymlinks(ws.dir, toPath);
+  safeMkdir(ws, dirname(safeTo));
+  renameSync(safeFrom, safeTo);
+}
 
 export function sha256(data) {
   return createHash("sha256").update(data).digest("hex");
@@ -40,23 +181,25 @@ export function makePromoteId(now = Date.now()) {
 }
 
 export function stagingRoot(ws) {
-  return join(ws.dir, "upkeep", "staging");
+  return assertNoSymlinks(ws.dir, join(ws.dir, "upkeep", "staging"));
 }
 
 export function quarantineRoot(ws) {
-  return join(ws.dir, "upkeep", "staging", "quarantine");
+  return assertNoSymlinks(ws.dir, join(ws.dir, "upkeep", "staging", "quarantine"));
 }
 
 export function ledgerFile(ws, scope, rotated = false) {
-  const safeScope = scope === OWNER_SCOPE ? OWNER_SCOPE : scope;
-  return join(ws.dir, "memory", safeScope, rotated ? "upkeep.1.jsonl" : "upkeep.jsonl");
+  const safeScope = assertValidScope(scope);
+  return assertNoSymlinks(ws.dir, join(ws.dir, "memory", safeScope, rotated ? "upkeep.1.jsonl" : "upkeep.jsonl"));
 }
 
 export function undoDir(ws, scope, promoteId) {
-  return join(ws.dir, "memory", scope, ".undo", promoteId);
+  const safeScope = assertValidScope(scope);
+  const safeId = assertSafeId(promoteId, "promoteId");
+  return assertNoSymlinks(ws.dir, join(ws.dir, "memory", safeScope, ".undo", safeId));
 }
 
-/** Validates that a `<data>`-relative path is clean and stays inside `ws.dir`. */
+/** Validates that a `<data>`-relative path is clean, stays inside `ws.dir`, and traverses zero symlinks. */
 export function resolveDataPath(ws, relPath) {
   if (typeof relPath !== "string" || !relPath || relPath.includes("\0") || relPath.includes("\\")) {
     throw new Error("Invalid target path.");
@@ -74,7 +217,8 @@ export function resolveDataPath(ws, relPath) {
   if (!rel || rel.startsWith("..") || rel.startsWith(sep)) {
     throw new Error("Target path escapes the data folder.");
   }
-  return { clean, full };
+  const safeFull = assertNoSymlinks(ws.dir, full);
+  return { clean, full: safeFull };
 }
 
 /**
@@ -265,12 +409,20 @@ export function classifyTarget(relPath, { scopes = [], botId } = {}) {
       maxBytes: STORE_CAPS.tracesBytes, promptVisible: false, forbidSensitive: false, allowToolSource: true,
     };
   }
-  // S19: memory/@owner/feed-taste.md
+  // S19: memory/@owner/feed-taste.md or memory/<botId>/feed-taste.md
   if (clean === "memory/@owner/feed-taste.md") {
     const err = checkOwner();
     if (err) return err;
     return {
       ok: true, storeId: "S19", scope: "owner", isMarkdown: true,
+      maxBytes: STORE_CAPS.feedTasteBytes, promptVisible: true, forbidSensitive: true, allowToolSource: false,
+    };
+  }
+  if ((m = /^memory\/([\w-]{1,80})\/feed-taste\.md$/.exec(clean))) {
+    const err = checkBot(m[1]);
+    if (err) return err;
+    return {
+      ok: true, storeId: "S19", scope: "bot", botId: m[1], isMarkdown: true,
       maxBytes: STORE_CAPS.feedTasteBytes, promptVisible: true, forbidSensitive: true, allowToolSource: false,
     };
   }
@@ -287,11 +439,12 @@ export function classifyTarget(relPath, { scopes = [], botId } = {}) {
   return { ok: false, reason: "disallowed-target-path" };
 }
 
-function readBytesOrNull(filePath) {
+function readBytesOrNull(filePath, ws = null) {
   try {
-    if (!existsSync(filePath)) return null;
-    if (!lstatSync(filePath).isFile()) return null;
-    return readFileSync(filePath);
+    const safePath = ws ? assertNoSymlinks(ws.dir, filePath) : filePath;
+    if (!existsSync(safePath)) return null;
+    if (!lstatSync(safePath).isFile()) return null;
+    return readFileSync(safePath);
   } catch {
     return null;
   }
@@ -322,19 +475,76 @@ function dirByteSize(dir) {
   let total = 0;
   if (!existsSync(dir)) return 0;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) {
+      throw new Error("Symbolic link refused inside staging folder.");
+    }
     const p = join(dir, entry.name);
     if (entry.isDirectory()) total += dirByteSize(p);
-    else if (entry.isFile()) total += statSync(p).size;
+    else if (entry.isFile()) total += lstatSync(p).size;
   }
   return total;
 }
 
+/** Validates structured JSONL `ops` strictly; rejects missing, empty, or malformed deltas. */
+function validateJsonlOpsStructure(op, ops) {
+  if (!isPlainObject(ops) || hasForbiddenKeys(ops)) {
+    return { ok: false, reason: "invalid-jsonl-ops" };
+  }
+  for (const key of Object.keys(ops)) {
+    if (key !== "append" && key !== "patch") {
+      return { ok: false, reason: "invalid-jsonl-ops-key" };
+    }
+  }
+  if (ops.append !== undefined && !Array.isArray(ops.append)) {
+    return { ok: false, reason: "invalid-jsonl-ops-append" };
+  }
+  if (ops.patch !== undefined && !Array.isArray(ops.patch)) {
+    return { ok: false, reason: "invalid-jsonl-ops-patch" };
+  }
+  const appendList = ops.append ?? [];
+  const patchList = ops.patch ?? [];
+  if (op === "jsonl-append") {
+    if (patchList.length > 0 || appendList.length === 0) {
+      return { ok: false, reason: "invalid-jsonl-append-ops" };
+    }
+  } else if (op === "jsonl-patch") {
+    if (patchList.length === 0 && appendList.length === 0) {
+      return { ok: false, reason: "empty-jsonl-patch-ops" };
+    }
+  }
+  for (const item of appendList) {
+    if (!isPlainObject(item) || hasForbiddenKeys(item)) {
+      return { ok: false, reason: "malformed-jsonl-append-item" };
+    }
+  }
+  for (const patch of patchList) {
+    if (!isPlainObject(patch) || hasForbiddenKeys(patch)) {
+      return { ok: false, reason: "malformed-jsonl-patch-item" };
+    }
+    if (typeof patch.id !== "string" || !patch.id.trim()) {
+      return { ok: false, reason: "malformed-jsonl-patch-id" };
+    }
+    if (!isPlainObject(patch.set) || hasForbiddenKeys(patch.set)) {
+      return { ok: false, reason: "malformed-jsonl-patch-set" };
+    }
+    const keys = Object.keys(patch.set);
+    if (keys.includes("tombstone")) {
+      return { ok: false, reason: "patch-cannot-modify-tombstone" };
+    }
+    const writable = keys.filter((k) => k !== "id" && k !== "v" && k !== "createdAt");
+    if (writable.length === 0) {
+      return { ok: false, reason: "empty-jsonl-patch-set" };
+    }
+  }
+  return { ok: true };
+}
+
 /** Applies structured jsonl `ops` ({ append, patch }) onto live JSONL records, returning replayed records + undo metadata. */
-function applyJsonlOps(liveRecords, ops, { hostKey = "", rebase = false } = {}) {
+function applyJsonlOps(liveRecords, ops, { hostKey = "", erasedHashes: extraErased = null, rebase = false } = {}) {
   const next = liveRecords.map((r) => structuredClone(r));
   const byId = new Map();
   const legacyKeys = new Set();
-  const erasedHashes = new Set();
+  const erasedHashes = new Set(extraErased ?? []);
 
   for (let i = 0; i < next.length; i++) {
     const r = next[i];
@@ -351,16 +561,18 @@ function applyJsonlOps(liveRecords, ops, { hostKey = "", rebase = false } = {}) 
   const touchedIndices = new Set();
 
   for (const patch of ops?.patch ?? []) {
-    if (!patch || typeof patch.id !== "string" || !patch.set || typeof patch.set !== "object") continue;
+    if (!isPlainObject(patch) || typeof patch.id !== "string" || !patch.id.trim() || !isPlainObject(patch.set)) {
+      return { ok: false, reason: "malformed-jsonl-patch-item" };
+    }
     const idx = byId.get(patch.id);
     if (idx === undefined) {
       if (rebase) continue;
-      return { ok: false, reason: `patch-target-missing:${patch.id}` };
+      return { ok: false, reason: "patch-target-missing" };
     }
     const existing = next[idx];
     if (existing?.tombstone) {
       if (rebase) continue;
-      return { ok: false, reason: `patch-target-tombstoned:${patch.id}` };
+      return { ok: false, reason: "patch-target-tombstoned" };
     }
     if (existing?.supersededBy && rebase) {
       continue;
@@ -368,7 +580,7 @@ function applyJsonlOps(liveRecords, ops, { hostKey = "", rebase = false } = {}) 
     const prevFields = {};
     const appliedFields = {};
     for (const [k, v] of Object.entries(patch.set)) {
-      if (k === "id" || k === "v" || k === "createdAt") continue;
+      if (k === "id" || k === "v" || k === "createdAt" || k === "tombstone" || FORBIDDEN_KEYS.has(k)) continue;
       if (Object.prototype.hasOwnProperty.call(existing, k) && existing[k] !== undefined) {
         prevFields[k] = structuredClone(existing[k]);
       }
@@ -376,26 +588,31 @@ function applyJsonlOps(liveRecords, ops, { hostKey = "", rebase = false } = {}) 
       else existing[k] = structuredClone(v);
       appliedFields[k] = structuredClone(v);
     }
+    if (Object.keys(appliedFields).length === 0) {
+      return { ok: false, reason: "empty-jsonl-patch-set" };
+    }
     patchedUndo.push({ id: patch.id, prevFields, appliedFields });
     touchedIndices.add(idx);
   }
 
   for (const rawEntry of ops?.append ?? []) {
-    if (!rawEntry || typeof rawEntry !== "object") continue;
+    if (!isPlainObject(rawEntry) || hasForbiddenKeys(rawEntry)) {
+      return { ok: false, reason: "malformed-jsonl-append-item" };
+    }
     const entry = structuredClone(rawEntry);
     if (entry.id && byId.has(entry.id)) {
       if (rebase) continue;
-      return { ok: false, reason: `duplicate-entry-id:${entry.id}` };
+      return { ok: false, reason: "duplicate-entry-id" };
     }
     if (entry.legacyKey && legacyKeys.has(entry.legacyKey)) {
       if (rebase) continue;
-      return { ok: false, reason: `duplicate-legacy-key:${entry.legacyKey}` };
+      return { ok: false, reason: "duplicate-legacy-key" };
     }
     const declaredHash = typeof entry.textHash === "string" && entry.textHash ? entry.textHash : null;
     const computedHash = typeof entry.text === "string" && entry.text ? continuityTextHash(entry.text, hostKey) : null;
     if ((declaredHash && erasedHashes.has(declaredHash)) || (computedHash && erasedHashes.has(computedHash))) {
       if (rebase) continue;
-      return { ok: false, reason: `erased-text-blocked:${entry.id ?? ""}` };
+      return { ok: false, reason: "erased-text-blocked" };
     }
     const idx = next.length;
     next.push(entry);
@@ -410,11 +627,87 @@ function applyJsonlOps(liveRecords, ops, { hostKey = "", rebase = false } = {}) 
   return { ok: true, records: next, addedIds, patchedUndo, touchedIndices };
 }
 
+/** Iterates all continuity JSONL stores on the host safely (skipping symlinks). */
+function forEachContinuityJsonlFile(ws, visitor) {
+  const visitFile = (filePath) => {
+    let safe;
+    try {
+      safe = assertNoSymlinks(ws.dir, filePath);
+    } catch {
+      return;
+    }
+    const buf = readBytesOrNull(safe);
+    if (buf) visitor(safe, buf);
+  };
+  const visitDir = (dirPath) => {
+    let safeDir;
+    try {
+      safeDir = assertNoSymlinks(ws.dir, dirPath);
+    } catch {
+      return;
+    }
+    if (!existsSync(safeDir)) return;
+    for (const entry of readdirSync(safeDir, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isFile() && entry.name.endsWith(".jsonl")) visitFile(join(safeDir, entry.name));
+    }
+  };
+
+  visitDir(join(ws.dir, "memory", OWNER_SCOPE, "bank"));
+  visitDir(join(ws.dir, "memory", OWNER_SCOPE, "people"));
+  visitDir(join(ws.dir, "memory", OWNER_SCOPE, "groups"));
+  visitFile(join(ws.dir, "memory", OWNER_SCOPE, "goal-leads.jsonl"));
+
+  const memRoot = join(ws.dir, "memory");
+  try {
+    const safeMemRoot = assertNoSymlinks(ws.dir, memRoot);
+    if (existsSync(safeMemRoot)) {
+      for (const entry of readdirSync(safeMemRoot, { withFileTypes: true })) {
+        if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
+        if (entry.name === OWNER_SCOPE || !BOT_ID_RE.test(entry.name)) continue;
+        const botDir = join(safeMemRoot, entry.name);
+        visitDir(join(botDir, "daily"));
+        visitFile(join(botDir, "alignment", "repairs.jsonl"));
+        visitFile(join(botDir, "traces.jsonl"));
+      }
+    }
+  } catch { /* ignore */ }
+
+  const goalsDir = join(ws.dir, "goals");
+  try {
+    const safeGoalsDir = assertNoSymlinks(ws.dir, goalsDir);
+    if (existsSync(safeGoalsDir)) {
+      for (const g of readdirSync(safeGoalsDir, { withFileTypes: true })) {
+        if (g.isSymbolicLink() || !g.isDirectory()) continue;
+        visitFile(join(safeGoalsDir, g.name, "progress.jsonl"));
+      }
+    }
+  } catch { /* ignore */ }
+}
+
+/** Collects all erased text hashes across every continuity JSONL store on the host (§4.5). */
+function collectAllErasedHashes(ws, hostKey = "") {
+  const erasedHashes = new Set();
+  forEachContinuityJsonlFile(ws, (_filePath, buf) => {
+    for (const line of buf.toString("utf8").split("\n")) {
+      const raw = line.trim();
+      if (!raw) continue;
+      try {
+        const rec = JSON.parse(raw);
+        if (rec?.tombstone?.reason !== "erased") continue;
+        if (typeof rec.textHash === "string" && rec.textHash) erasedHashes.add(rec.textHash);
+        if (typeof rec.text === "string" && rec.text) erasedHashes.add(continuityTextHash(rec.text, hostKey));
+      } catch { /* ignore malformed historical lines outside target */ }
+    }
+  });
+  return erasedHashes;
+}
+
 /** Reads all existing live JSONL entry ids across memory stores so `derived` sources can be verified. */
 function collectLiveEntryIds(ws, botId) {
   const ids = new Set();
   const scanFile = (filePath) => {
-    const buf = readBytesOrNull(filePath);
+    const buf = readBytesOrNull(filePath, ws);
     if (!buf) return;
     for (const line of buf.toString("utf8").split("\n")) {
       const raw = line.trim();
@@ -426,26 +719,37 @@ function collectLiveEntryIds(ws, botId) {
     }
   };
   const scanDir = (dirPath) => {
-    if (!existsSync(dirPath)) return;
-    for (const entry of readdirSync(dirPath, { withFileTypes: true })) {
-      if (entry.isFile() && entry.name.endsWith(".jsonl")) scanFile(join(dirPath, entry.name));
+    let safeDir;
+    try {
+      safeDir = assertNoSymlinks(ws.dir, dirPath);
+    } catch {
+      return;
+    }
+    if (!existsSync(safeDir)) return;
+    for (const entry of readdirSync(safeDir, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isFile() && entry.name.endsWith(".jsonl")) scanFile(join(safeDir, entry.name));
     }
   };
   scanDir(join(ws.dir, "memory", OWNER_SCOPE, "bank"));
   scanDir(join(ws.dir, "memory", OWNER_SCOPE, "people"));
   scanDir(join(ws.dir, "memory", OWNER_SCOPE, "groups"));
   scanFile(join(ws.dir, "memory", OWNER_SCOPE, "goal-leads.jsonl"));
-  if (botId) {
+  if (botId && BOT_ID_RE.test(botId)) {
     scanDir(join(ws.dir, "memory", botId, "daily"));
     scanFile(join(ws.dir, "memory", botId, "alignment", "repairs.jsonl"));
     scanFile(join(ws.dir, "memory", botId, "traces.jsonl"));
   }
   const goalsDir = join(ws.dir, "goals");
-  if (existsSync(goalsDir)) {
-    for (const g of readdirSync(goalsDir, { withFileTypes: true })) {
-      if (g.isDirectory()) scanFile(join(goalsDir, g.name, "progress.jsonl"));
+  try {
+    const safeGoalsDir = assertNoSymlinks(ws.dir, goalsDir);
+    if (existsSync(safeGoalsDir)) {
+      for (const g of readdirSync(safeGoalsDir, { withFileTypes: true })) {
+        if (g.isSymbolicLink() || !g.isDirectory()) continue;
+        scanFile(join(safeGoalsDir, g.name, "progress.jsonl"));
+      }
     }
-  }
+  } catch { /* ignore */ }
   return ids;
 }
 
@@ -453,9 +757,15 @@ function collectLiveEntryIds(ws, botId) {
 function readOwnerBankEntries(ws) {
   const entries = [];
   const dir = join(ws.dir, "memory", OWNER_SCOPE, "bank");
-  if (!existsSync(dir)) return entries;
+  let safeDir;
+  try {
+    safeDir = assertNoSymlinks(ws.dir, dir);
+  } catch {
+    return entries;
+  }
+  if (!existsSync(safeDir)) return entries;
   for (const file of BANK_FILES) {
-    const buf = readBytesOrNull(join(dir, file));
+    const buf = readBytesOrNull(join(safeDir, file), ws);
     if (!buf) continue;
     for (const line of buf.toString("utf8").split("\n")) {
       const raw = line.trim();
@@ -490,14 +800,243 @@ function canBankCurateDemote(line, liveMemoryLength, bankEntries, hostKey = "") 
 
 // ── Workspace ops helpers (§7.4 / §7.5) ──
 
+function isOwnerBoardSpace(ws, spaceId) {
+  if (!spaceId) return true;
+  const spaces = ws?.state?.spaces;
+  if (!Array.isArray(spaces) || spaces.length === 0) return true;
+  const space = spaces.find((s) => s.id === spaceId);
+  if (!space) return true;
+  const createdBy = space.createdBy ?? "owner";
+  return createdBy === "owner";
+}
+
+function isValidIsoOrTimestamp(v) {
+  if (typeof v === "number") return Number.isFinite(v) && v > 0 && v < 8.64e15;
+  if (typeof v === "string") return v.length > 0 && v.length <= 40 && Number.isFinite(Date.parse(v));
+  return false;
+}
+
+function validateWorkspaceFields(ws, kind, fields, { mode = "patch" } = {}) {
+  if (!isPlainObject(fields) || hasForbiddenKeys(fields)) {
+    return { ok: false, reason: "workspace-op-invalid-fields" };
+  }
+  const entries = Object.entries(fields);
+  if (entries.length === 0) {
+    return { ok: false, reason: "workspace-op-empty-fields" };
+  }
+
+  if (kind === "board-retire") {
+    const allowed = new Set(["status", "retiredAt", "retiredReason"]);
+    for (const [k, v] of entries) {
+      if (!allowed.has(k)) return { ok: false, reason: "workspace-op-disallowed-field" };
+      if (k === "status") {
+        if (mode === "patch") {
+          if (v !== "retired") return { ok: false, reason: "workspace-op-invalid-status" };
+        } else {
+          if (typeof v !== "string" || !RETIRE_INVERSE_STATUSES.has(v)) {
+            return { ok: false, reason: "workspace-op-invalid-status" };
+          }
+        }
+      } else if (k === "retiredAt") {
+        if (v !== null && v !== undefined && !(typeof v === "number" && Number.isFinite(v) && v > 0)) {
+          return { ok: false, reason: "workspace-op-invalid-value" };
+        }
+      } else if (k === "retiredReason") {
+        if (v !== null && v !== undefined && (typeof v !== "string" || !RETIRE_REASONS.has(v))) {
+          return { ok: false, reason: "workspace-op-invalid-value" };
+        }
+      }
+    }
+    if (mode === "patch" && fields.status !== "retired") {
+      return { ok: false, reason: "workspace-op-missing-retire-status" };
+    }
+    return { ok: true };
+  }
+
+  if (kind === "board-goal-progress") {
+    const allowed = new Set(["progress", "progressNote", "progressAt", "lastStudiedAt", "status"]);
+    for (const [k, v] of entries) {
+      if (!allowed.has(k)) return { ok: false, reason: "workspace-op-disallowed-field" };
+      if (k === "progress") {
+        if (v !== null && v !== undefined && !(typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100)) {
+          return { ok: false, reason: "workspace-op-invalid-value" };
+        }
+      } else if (k === "progressNote") {
+        if (v !== null && v !== undefined) {
+          if (typeof v !== "string" || v.length > 280) return { ok: false, reason: "workspace-op-invalid-value" };
+          if (v.trim()) {
+            const guard = continuityGuard(v, { ws, forbidSensitive: true });
+            if (!guard.ok) return { ok: false, reason: guard.reason };
+          }
+        }
+      } else if (k === "progressAt" || k === "lastStudiedAt") {
+        if (v !== null && v !== undefined && !(typeof v === "number" && Number.isFinite(v) && v > 0)) {
+          return { ok: false, reason: "workspace-op-invalid-value" };
+        }
+      } else if (k === "status") {
+        if (typeof v !== "string" || !GOAL_STATUSES.has(v)) {
+          return { ok: false, reason: "workspace-op-invalid-status" };
+        }
+      }
+    }
+    return { ok: true };
+  }
+
+  if (kind === "skill-measure") {
+    const allowed = new Set(["measuredAt", "uses", "helpful", "unhelpful", "score", "measure"]);
+    for (const [k, v] of entries) {
+      if (!allowed.has(k)) return { ok: false, reason: "workspace-op-disallowed-field" };
+      if (k === "measuredAt") {
+        if (v !== null && v !== undefined && !isValidIsoOrTimestamp(v)) {
+          return { ok: false, reason: "workspace-op-invalid-value" };
+        }
+      } else if (k === "uses" || k === "helpful" || k === "unhelpful") {
+        if (v !== null && v !== undefined && !(typeof v === "number" && Number.isInteger(v) && v >= 0)) {
+          return { ok: false, reason: "workspace-op-invalid-value" };
+        }
+      } else if (k === "score") {
+        if (v !== null && v !== undefined && !(typeof v === "number" && Number.isFinite(v) && v >= -1000 && v <= 1000)) {
+          return { ok: false, reason: "workspace-op-invalid-value" };
+        }
+      } else if (k === "measure") {
+        if (v !== null && v !== undefined) {
+          if (!isPlainObject(v) || hasForbiddenKeys(v) || Object.keys(v).length > 12) {
+            return { ok: false, reason: "workspace-op-invalid-value" };
+          }
+          for (const mv of Object.values(v)) {
+            if (typeof mv === "number") {
+              if (!Number.isFinite(mv)) return { ok: false, reason: "workspace-op-invalid-value" };
+            } else if (typeof mv === "boolean" || mv === null) {
+              continue;
+            } else if (typeof mv === "string") {
+              if (mv.length > 120) return { ok: false, reason: "workspace-op-invalid-value" };
+              if (mv.trim()) {
+                const guard = continuityGuard(mv, { ws, forbidSensitive: true });
+                if (!guard.ok) return { ok: false, reason: guard.reason };
+              }
+            } else {
+              return { ok: false, reason: "workspace-op-invalid-value" };
+            }
+          }
+        }
+      }
+    }
+    return { ok: true };
+  }
+
+  if (kind === "skill-retire-propose") {
+    const allowed = new Set(["retireProposed", "retireProposedAt", "retireProposedReason"]);
+    for (const [k, v] of entries) {
+      if (!allowed.has(k)) return { ok: false, reason: "workspace-op-disallowed-field" };
+      if (k === "retireProposed") {
+        if (v !== null && v !== undefined && typeof v !== "boolean") {
+          return { ok: false, reason: "workspace-op-invalid-value" };
+        }
+      } else if (k === "retireProposedAt") {
+        if (v !== null && v !== undefined && !isValidIsoOrTimestamp(v)) {
+          return { ok: false, reason: "workspace-op-invalid-value" };
+        }
+      } else if (k === "retireProposedReason") {
+        if (v !== null && v !== undefined) {
+          if (typeof v !== "string" || v.length > 200) return { ok: false, reason: "workspace-op-invalid-value" };
+          if (v.trim()) {
+            const guard = continuityGuard(v, { ws, forbidSensitive: true });
+            if (!guard.ok) return { ok: false, reason: guard.reason };
+          }
+        }
+      }
+    }
+    return { ok: true };
+  }
+
+  return { ok: false, reason: "invalid-workspace-op" };
+}
+
+/** Validates workspaceOp shape, ownership, target kind, and allowlisted fields. */
+function validateWorkspaceOp(ws, op, { botId = null, scopes = [], mode = "patch", requireTarget = false } = {}) {
+  if (!isPlainObject(op) || hasForbiddenKeys(op) || !WORKSPACE_OP_KINDS.has(op.kind) || typeof op.id !== "string" || !op.id.trim()) {
+    return { ok: false, reason: "invalid-workspace-op" };
+  }
+  if (typeof op.expectedUpdatedAt !== "number" && typeof op.expectedUpdatedAt !== "string") {
+    return { ok: false, reason: "missing-expectedUpdatedAt" };
+  }
+  const scopeSet = new Set(Array.isArray(scopes) ? scopes : []);
+  if (op.botId !== undefined) {
+    if (typeof op.botId !== "string" || !BOT_ID_RE.test(op.botId)) {
+      return { ok: false, reason: "workspace-op-invalid-bot" };
+    }
+    if (botId && op.botId !== botId) {
+      return { ok: false, reason: "workspace-op-wrong-bot" };
+    }
+  }
+
+  const fields = mode === "inverse" ? op.inverse : op.patch;
+  const fieldsCheck = validateWorkspaceFields(ws, op.kind, fields, { mode });
+  if (!fieldsCheck.ok) return fieldsCheck;
+
+  if (op.kind === "skill-measure" || op.kind === "skill-retire-propose") {
+    if (!scopeSet.has("bot") || !botId || !BOT_ID_RE.test(botId)) {
+      return { ok: false, reason: "workspace-op-requires-bot-scope" };
+    }
+    const current = readWorkspaceOpToken(ws, op, botId);
+    if (!current.exists) {
+      return requireTarget ? { ok: false, reason: "workspace-op-target-missing" } : { ok: true, missing: true };
+    }
+    return { ok: true, current };
+  }
+
+  // Board ops: bind to owner board space, target kind, and bot ownership.
+  if (!scopeSet.has("bot") && !scopeSet.has("owner")) {
+    return { ok: false, reason: "workspace-op-invalid-scope" };
+  }
+  const current = readWorkspaceOpToken(ws, op, botId);
+  if (!current.exists) {
+    return requireTarget ? { ok: false, reason: "workspace-op-target-missing" } : { ok: true, missing: true };
+  }
+  const item = current.item;
+  if (!isOwnerBoardSpace(ws, item.spaceId)) {
+    return { ok: false, reason: "workspace-op-non-owner-space" };
+  }
+  const expectedKind = op.kind === "board-retire" ? "idea" : "goal";
+  if (item.kind !== expectedKind) {
+    return { ok: false, reason: "workspace-op-wrong-kind" };
+  }
+  if (!scopeSet.has("owner")) {
+    if (!botId || item.botId !== botId) {
+      return { ok: false, reason: "workspace-op-wrong-bot" };
+    }
+  } else if (botId && item.botId && item.botId !== botId) {
+    return { ok: false, reason: "workspace-op-wrong-bot" };
+  }
+  if (mode === "patch" && op.kind === "board-retire" && requireTarget && item.status !== "open") {
+    return { ok: false, reason: "workspace-op-not-open" };
+  }
+  return { ok: true, current };
+}
+
+/** Derives the exact inverse for a validated workspaceOp directly from live state. */
+function deriveWorkspaceOpInverse(targetObj, patch) {
+  const inverse = {};
+  for (const key of Object.keys(patch ?? {})) {
+    if (FORBIDDEN_KEYS.has(key)) continue;
+    if (Object.prototype.hasOwnProperty.call(targetObj, key) && targetObj[key] !== undefined) {
+      inverse[key] = structuredClone(targetObj[key]);
+    } else {
+      inverse[key] = null;
+    }
+  }
+  return inverse;
+}
+
 function readWorkspaceOpToken(ws, op, botId) {
   if (op.kind === "board-retire" || op.kind === "board-goal-progress") {
     const item = (ws?.state?.board ?? []).find((i) => i.id === op.id);
     if (!item) return { exists: false };
-    return { exists: true, token: item.updatedAt, item };
+    return { exists: true, token: item.updatedAt ?? item.createdAt, item };
   }
   if (op.kind === "skill-measure" || op.kind === "skill-retire-propose") {
-    const targetBotId = op.botId ?? botId;
+    const targetBotId = botId;
+    if (!targetBotId || (op.botId !== undefined && op.botId !== targetBotId)) return { exists: false };
     const bot = (ws?.state?.bots ?? []).find((b) => b.id === targetBotId);
     const skill = (bot?.learnedSkills ?? []).find((s) => s.name === op.id);
     if (!skill) return { exists: false };
@@ -520,8 +1059,8 @@ function applyWorkspaceOpMutation(ws, op, botId, patch, nextToken) {
     const item = (ws?.state?.board ?? []).find((i) => i.id === op.id);
     if (!item) return false;
     for (const [k, v] of Object.entries(patch ?? {})) {
-      if (k === "id" || k === "createdAt") continue;
-      if (v === undefined) delete item[k];
+      if (k === "id" || k === "createdAt" || FORBIDDEN_KEYS.has(k)) continue;
+      if (v === undefined || (v === null && NULLABLE_WORKSPACE_FIELDS.has(k))) delete item[k];
       else item[k] = structuredClone(v);
     }
     item.updatedAt = nextToken;
@@ -529,19 +1068,34 @@ function applyWorkspaceOpMutation(ws, op, botId, patch, nextToken) {
     return true;
   }
   if (op.kind === "skill-measure" || op.kind === "skill-retire-propose") {
-    const targetBotId = op.botId ?? botId;
+    const targetBotId = botId;
+    if (!targetBotId || (op.botId !== undefined && op.botId !== targetBotId)) return false;
     const bot = (ws?.state?.bots ?? []).find((b) => b.id === targetBotId);
     const skill = (bot?.learnedSkills ?? []).find((s) => s.name === op.id);
     if (!skill) return false;
     for (const [k, v] of Object.entries(patch ?? {})) {
-      if (k === "name") continue;
-      if (v === undefined) delete skill[k];
+      if (k === "name" || FORBIDDEN_KEYS.has(k)) continue;
+      if (v === undefined || (v === null && NULLABLE_WORKSPACE_FIELDS.has(k))) delete skill[k];
       else skill[k] = structuredClone(v);
     }
     skill.updatedAt = nextToken;
     return true;
   }
   return false;
+}
+
+/** Keeps rejection/quarantine ledger reasons strictly within controlled code characters. */
+export function sanitizeRejectionCode(reason) {
+  const raw = String(reason ?? "rejected").trim();
+  if (/^[a-zA-Z0-9:._ ()-]{1,120}$/.test(raw)) return raw;
+  return "rejected";
+}
+
+export function buildControlledStatusSummary(status, code, targetCount, opCount) {
+  const prefix = status === "skipped" ? "Skipped" : status === "quarantined" ? "Quarantined" : "Rejected";
+  const tCount = Number.isInteger(targetCount) && targetCount >= 0 ? targetCount : 0;
+  const oCount = Number.isInteger(opCount) && opCount >= 0 ? opCount : 0;
+  return `${prefix} (${sanitizeRejectionCode(code)}): ${tCount} target(s), ${oCount} op(s)`.slice(0, 140);
 }
 
 // ── Ledger (§3.2 S13, §7.5) ──
@@ -551,7 +1105,7 @@ export function readLedger(ws, scope, { limit = 50, includeRotated = false } = {
   const files = includeRotated ? [ledgerFile(ws, scope, true), ledgerFile(ws, scope, false)] : [ledgerFile(ws, scope, false)];
   const rows = [];
   for (const f of files) {
-    const buf = readBytesOrNull(f);
+    const buf = readBytesOrNull(f, ws);
     if (!buf) continue;
     for (const line of buf.toString("utf8").split("\n")) {
       const raw = line.trim();
@@ -575,38 +1129,39 @@ export function ledgerHasRunId(ws, scope, runId) {
 /** Appends a ledger row deduped by `promoteId` (or `runId` when no promoteId), rotating at 1 MiB. */
 export function appendLedgerRow(ws, scope, row) {
   const file = ledgerFile(ws, scope, false);
-  mkdirSync(dirname(file), { recursive: true });
+  safeMkdir(ws, dirname(file));
   const existing = readLedger(ws, scope, { limit: 0, includeRotated: false });
   if (row.promoteId && existing.some((r) => r.promoteId === row.promoteId && r.status === row.status)) {
     return false;
   }
   const line = JSON.stringify(row) + "\n";
-  const currentBytes = existsSync(file) ? statSync(file).size : 0;
+  const currentBytes = existsSync(file) ? lstatSync(file).size : 0;
   if (currentBytes + Buffer.byteLength(line) > STORE_CAPS.ledgerBytes) {
     const rotated = ledgerFile(ws, scope, true);
-    rmSync(rotated, { force: true });
-    if (existsSync(file)) renameSync(file, rotated);
-    writeAtomic(file, line);
+    if (existsSync(rotated)) safeRm(ws, rotated, { force: true });
+    if (existsSync(file)) safeRename(ws, file, rotated);
+    safeWriteAtomic(ws, file, line);
   } else {
     const prev = existsSync(file) ? readFileSync(file, "utf8") : "";
-    writeAtomic(file, prev + line);
+    safeWriteAtomic(ws, file, prev + line);
   }
   return true;
 }
 
 function pruneUndoCopies(ws, scope, now = Date.now()) {
-  const root = join(ws.dir, "memory", scope, ".undo");
+  const safeScope = assertValidScope(scope);
+  const root = assertNoSymlinks(ws.dir, join(ws.dir, "memory", safeScope, ".undo"));
   if (!existsSync(root)) return;
   const dirs = readdirSync(root, { withFileTypes: true })
-    .filter((d) => d.isDirectory())
+    .filter((d) => !d.isSymbolicLink() && d.isDirectory() && SAFE_ID_RE.test(d.name) && !d.name.includes(".."))
     .map((d) => {
-      const p = join(root, d.name);
-      return { name: d.name, path: p, mtime: statSync(p).mtimeMs };
+      const p = assertNoSymlinks(ws.dir, join(root, d.name));
+      return { name: d.name, path: p, mtime: lstatSync(p).mtimeMs };
     })
     .sort((a, b) => b.mtime - a.mtime);
   for (let i = 0; i < dirs.length; i++) {
     if (i >= UNDO_MAX_PER_SCOPE || now - dirs[i].mtime > UNDO_TTL_MS) {
-      rmSync(dirs[i].path, { recursive: true, force: true });
+      safeRm(ws, dirs[i].path, { recursive: true, force: true });
     }
   }
 }
@@ -615,15 +1170,13 @@ function pruneUndoCopies(ws, scope, now = Date.now()) {
 
 /**
  * Stages a candidate ChangeSet into `<data>/upkeep/staging/<passId>/<runId>/`.
- * Accepts `targets` with either `content` (string/Buffer) for `replace`, or `ops` (`{ append, patch }`)
- * for `jsonl-append`/`jsonl-patch` (optionally also supplying `content`).
+ * Accepts `targets` with `content` (string/Buffer) for `replace`, or structured `ops` (`{ append, patch }`)
+ * for `jsonl-append`/`jsonl-patch`.
  */
 export function stageChangeSet(ws, changeSet, { hostKey = "" } = {}) {
   if (!changeSet || typeof changeSet !== "object") throw new Error("Missing changeSet.");
   const { passId, botId = null, model = "", startedAt = Date.now(), cost = 0, summary = "", window = "" } = changeSet;
-  if (typeof passId !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(passId)) {
-    throw new Error("Invalid upkeep passId.");
-  }
+  assertPassId(passId);
   const scopes = [...new Set(Array.isArray(changeSet.scopes) ? changeSet.scopes : botId ? ["bot"] : ["owner"])];
   if (!scopes.length || !scopes.every((s) => s === "bot" || s === "owner")) {
     throw new Error("Upkeep scopes must contain 'bot' and/or 'owner'.");
@@ -631,45 +1184,67 @@ export function stageChangeSet(ws, changeSet, { hostKey = "" } = {}) {
   if (scopes.includes("bot") && (!botId || !BOT_ID_RE.test(botId))) {
     throw new Error("Bot-scoped upkeep pass requires a valid botId.");
   }
-  const primaryScope = changeSet.primaryScope ?? (botId || OWNER_SCOPE);
-  const runId = changeSet.runId || makeRunId(passId, scopes, botId, window || startedAt);
-  const runDir = join(stagingRoot(ws), passId, runId);
-  rmSync(runDir, { recursive: true, force: true });
-  mkdirSync(join(runDir, "files"), { recursive: true });
+  if (botId !== null && (typeof botId !== "string" || !BOT_ID_RE.test(botId))) {
+    throw new Error("Invalid upkeep botId.");
+  }
+  const primaryScope = assertValidScope(changeSet.primaryScope ?? (botId || OWNER_SCOPE));
+  const runId = assertSafeId(changeSet.runId || makeRunId(passId, scopes, botId, window || startedAt), "runId");
+  const runDir = assertNoSymlinks(ws.dir, join(stagingRoot(ws), passId, runId));
+  if (existsSync(runDir)) safeRm(ws, runDir, { recursive: true, force: true });
+  safeMkdir(ws, join(runDir, "files"));
 
   const stagedTargets = [];
   let totalBytes = 0;
 
   for (const raw of changeSet.targets ?? []) {
     const { clean, full: livePath } = resolveDataPath(ws, raw.path);
-    const liveBuf = readBytesOrNull(livePath);
+    const liveBuf = readBytesOrNull(livePath, ws);
     const created = raw.created !== undefined ? Boolean(raw.created) : liveBuf === null;
     const baseHash = raw.baseHash !== undefined ? raw.baseHash : liveBuf ? sha256(liveBuf) : null;
     const op = raw.op ?? "replace";
     let stagedBytes;
     let ops = raw.ops;
 
-    if ((op === "jsonl-append" || op === "jsonl-patch") && ops) {
+    if (op === "jsonl-append" || op === "jsonl-patch") {
+      if (raw.content !== undefined && !ops) {
+        safeRm(ws, runDir, { recursive: true, force: true });
+        throw new Error(`Target ${clean} requires structured ops for ${op}.`);
+      }
+      const opsCheck = validateJsonlOpsStructure(op, ops);
+      if (!opsCheck.ok) {
+        safeRm(ws, runDir, { recursive: true, force: true });
+        throw new Error(`Invalid JSONL ops for ${clean}: ${opsCheck.reason}`);
+      }
       const parsed = liveBuf ? parseJsonlRecords(liveBuf.toString("utf8")) : { ok: true, records: [] };
-      if (!parsed.ok) throw new Error("Live JSONL is unreadable: " + parsed.reason);
+      if (!parsed.ok) {
+        safeRm(ws, runDir, { recursive: true, force: true });
+        throw new Error("Live JSONL is unreadable: " + parsed.reason);
+      }
       const applied = applyJsonlOps(parsed.records, ops, { hostKey, rebase: false });
-      if (!applied.ok) throw new Error("Staging JSONL op failed: " + applied.reason);
+      if (!applied.ok) {
+        safeRm(ws, runDir, { recursive: true, force: true });
+        throw new Error("Staging JSONL op failed: " + applied.reason);
+      }
       stagedBytes = Buffer.from(serializeJsonl(applied.records), "utf8");
-    } else if (raw.content !== undefined) {
+    } else if (op === "replace") {
+      if (raw.content === undefined) {
+        safeRm(ws, runDir, { recursive: true, force: true });
+        throw new Error(`Target ${clean} needs content.`);
+      }
       stagedBytes = Buffer.isBuffer(raw.content) ? raw.content : Buffer.from(String(raw.content), "utf8");
     } else {
-      throw new Error(`Target ${clean} needs content or ops.`);
+      safeRm(ws, runDir, { recursive: true, force: true });
+      throw new Error(`Unknown target op: ${String(op)}`);
     }
 
     totalBytes += stagedBytes.length;
     if (totalBytes > STORE_CAPS.stagingRunBytes) {
-      rmSync(runDir, { recursive: true, force: true });
+      safeRm(ws, runDir, { recursive: true, force: true });
       throw new Error("Staged change set exceeds the 4 MiB per-run staging cap.");
     }
 
-    const stagedPath = join(runDir, "files", clean);
-    mkdirSync(dirname(stagedPath), { recursive: true });
-    writeAtomic(stagedPath, stagedBytes);
+    const stagedPath = assertNoSymlinks(ws.dir, join(runDir, "files", clean));
+    safeWriteAtomic(ws, stagedPath, stagedBytes);
 
     stagedTargets.push({
       scope: raw.scope ?? (clean.startsWith("memory/@owner/") ? "owner" : clean.startsWith("goals/") ? "goals" : "bot"),
@@ -682,13 +1257,13 @@ export function stageChangeSet(ws, changeSet, { hostKey = "" } = {}) {
     });
   }
 
+  // Caller-supplied inverse is ignored; validateAndRebase derives inverse strictly from live state.
   const workspaceOps = (changeSet.workspaceOps ?? []).map((op) => ({
-    kind: op.kind,
-    id: op.id,
-    ...(op.botId ? { botId: op.botId } : {}),
-    expectedUpdatedAt: op.expectedUpdatedAt,
-    patch: op.patch ?? {},
-    inverse: op.inverse ?? {},
+    kind: op?.kind,
+    id: op?.id,
+    ...(op?.botId !== undefined ? { botId: op.botId } : {}),
+    expectedUpdatedAt: op?.expectedUpdatedAt,
+    patch: isPlainObject(op?.patch) ? structuredClone(op.patch) : op?.patch,
   }));
 
   const manifest = {
@@ -706,11 +1281,22 @@ export function stageChangeSet(ws, changeSet, { hostKey = "" } = {}) {
   };
   const manifestBytes = Buffer.from(JSON.stringify(manifest, null, 2) + "\n", "utf8");
   if (totalBytes + manifestBytes.length > STORE_CAPS.stagingRunBytes) {
-    rmSync(runDir, { recursive: true, force: true });
+    safeRm(ws, runDir, { recursive: true, force: true });
     throw new Error("Staged change set exceeds the 4 MiB per-run staging cap.");
   }
-  writeAtomic(join(runDir, "changeset.json"), manifestBytes);
+  safeWriteAtomic(ws, join(runDir, "changeset.json"), manifestBytes);
   return { runDir, manifest };
+}
+
+function isVoiceDigestFrontmatterLine(line) {
+  if (HIDDEN.test(line)) return false;
+  return (
+    line === "---"
+    || /^format_version:\s*\d+$/.test(line)
+    || /^generated_at:\s*"?\d{4}-\d{2}-\d{2}T[\d:.+-]+Z?"?$/.test(line)
+    || /^source_hashes:(?:\s*\{\})?$/.test(line)
+    || /^  (?:[A-Za-z0-9._/-]{1,64}|"[A-Za-z0-9._/ -]{1,64}"):\s*"?[a-f0-9]{64}"?$/.test(line)
+  );
 }
 
 // ── Validator & Rebase (§7.4) ──
@@ -719,11 +1305,22 @@ export function stageChangeSet(ws, changeSet, { hostKey = "" } = {}) {
  * Validates and (for JSONL ops on baseHash mismatch) rebases a staged run directory under lock.
  * Enforces §7.4 rules 1-6 in order. Never mutates live files.
  */
-export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "" } = {}) {
-  const manifestPath = join(runDir, "changeset.json");
+export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "", rejectOnStaleTarget = false } = {}) {
+  let safeRunDir;
+  try {
+    safeRunDir = assertNoSymlinks(ws.dir, runDir);
+  } catch {
+    return { ok: false, status: "rejected", reason: "unsafe-staging-path" };
+  }
+  const manifestPath = join(safeRunDir, "changeset.json");
   if (!existsSync(manifestPath)) return { ok: false, status: "rejected", reason: "missing-changeset" };
-  if (dirByteSize(runDir) > STORE_CAPS.stagingRunBytes) {
-    return { ok: false, status: "rejected", reason: "staging-run-over-4mib" };
+  try {
+    assertNoSymlinks(ws.dir, manifestPath);
+    if (dirByteSize(safeRunDir) > STORE_CAPS.stagingRunBytes) {
+      return { ok: false, status: "rejected", reason: "staging-run-over-4mib" };
+    }
+  } catch {
+    return { ok: false, status: "rejected", reason: "unsafe-staging-path" };
   }
 
   let manifest;
@@ -733,13 +1330,30 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "" } 
     return { ok: false, status: "rejected", reason: "corrupt-changeset" };
   }
 
-  const { passId, scopes, botId, targets = [], workspaceOps = [] } = manifest;
-  if (!Array.isArray(scopes) || scopes.length === 0) {
+  try {
+    assertPassId(manifest.passId);
+    assertSafeId(manifest.runId, "runId");
+    if (manifest.botId !== null && manifest.botId !== undefined) {
+      if (typeof manifest.botId !== "string" || !BOT_ID_RE.test(manifest.botId)) {
+        return { ok: false, status: "rejected", reason: "invalid-bot-id" };
+      }
+    }
+    if (manifest.primaryScope !== undefined) assertValidScope(manifest.primaryScope);
+  } catch {
+    return { ok: false, status: "rejected", reason: "invalid-manifest-identifiers" };
+  }
+
+  const { passId, scopes, botId = null, targets = [], workspaceOps = [] } = manifest;
+  if (!Array.isArray(scopes) || scopes.length === 0 || !scopes.every((s) => s === "bot" || s === "owner")) {
     return { ok: false, status: "rejected", reason: "invalid-scopes" };
+  }
+  if (!Array.isArray(targets) || !Array.isArray(workspaceOps)) {
+    return { ok: false, status: "rejected", reason: "invalid-manifest-collections" };
   }
 
   const bankEntries = passId === "bank-curate" ? readOwnerBankEntries(ws) : [];
   const knownIds = collectLiveEntryIds(ws, botId);
+  const globalErasedHashes = collectAllErasedHashes(ws, hostKey);
 
   // First pass: check target classification, freshness, and rebase JSONL ops on baseHash mismatch.
   const preparedTargets = [];
@@ -747,28 +1361,36 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "" } 
   let activeTargets = 0;
 
   for (const rawTarget of targets) {
+    if (!isPlainObject(rawTarget) || typeof rawTarget.path !== "string") {
+      return { ok: false, status: "rejected", reason: "invalid-target" };
+    }
     const target = structuredClone(rawTarget);
     const meta = classifyTarget(target.path, { scopes, botId });
     if (!meta.ok) {
-      return { ok: false, status: "rejected", reason: `${target.path}:${meta.reason}` };
+      return { ok: false, status: "rejected", reason: meta.reason };
     }
     let livePath;
     try {
       livePath = resolveDataPath(ws, target.path).full;
-    } catch (err) {
-      return { ok: false, status: "rejected", reason: err.message };
+    } catch {
+      return { ok: false, status: "rejected", reason: "unsafe-target-path" };
     }
 
-    const stagedFile = join(runDir, "files", target.path);
-    const stagedBuf = readBytesOrNull(stagedFile);
+    let stagedFile;
+    try {
+      stagedFile = assertNoSymlinks(ws.dir, join(safeRunDir, "files", target.path));
+    } catch {
+      return { ok: false, status: "rejected", reason: "unsafe-staged-file" };
+    }
+    const stagedBuf = readBytesOrNull(stagedFile, ws);
     if (!stagedBuf) {
-      return { ok: false, status: "rejected", reason: `missing-staged-file:${target.path}` };
+      return { ok: false, status: "rejected", reason: "missing-staged-file" };
     }
     if (sha256(stagedBuf) !== target.newHash) {
-      return { ok: false, status: "rejected", reason: `staged-hash-mismatch:${target.path}` };
+      return { ok: false, status: "rejected", reason: "staged-hash-mismatch" };
     }
 
-    const liveBuf = readBytesOrNull(livePath);
+    const liveBuf = readBytesOrNull(livePath, ws);
     const liveHash = liveBuf ? sha256(liveBuf) : null;
     const isFresh = target.created ? liveBuf === null : liveBuf !== null && liveHash === target.baseHash;
 
@@ -783,7 +1405,7 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "" } 
           path: target.path,
           op: target.op,
           rebased: "skipped",
-          reason: target.created ? `target-already-exists:${target.path}` : `base-hash-mismatch:${target.path}`,
+          reason: target.created ? "target-already-exists" : "base-hash-mismatch",
         });
         continue;
       }
@@ -793,64 +1415,60 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "" } 
       activeTargets++;
     } else if (target.op === "jsonl-append" || target.op === "jsonl-patch") {
       if (!meta.isJsonl) {
-        return { ok: false, status: "rejected", reason: `jsonl-op-on-non-jsonl:${target.path}` };
+        return { ok: false, status: "rejected", reason: "jsonl-op-on-non-jsonl" };
+      }
+      const opsCheck = validateJsonlOpsStructure(target.op, target.ops);
+      if (!opsCheck.ok) {
+        return { ok: false, status: "rejected", reason: opsCheck.reason };
       }
       const liveParsed = liveBuf ? parseJsonlRecords(liveBuf.toString("utf8")) : { ok: true, records: [] };
       if (!liveParsed.ok) {
-        return { ok: false, status: "rejected", reason: `live-jsonl-corrupt:${target.path}` };
+        return { ok: false, status: "rejected", reason: "live-jsonl-corrupt" };
       }
-      if (target.ops) {
-        const applied = applyJsonlOps(liveParsed.records, target.ops, { hostKey, rebase: !isFresh });
-        if (!applied.ok) {
-          return { ok: false, status: "rejected", reason: `${target.path}:${applied.reason}` };
-        }
-        addedIds = applied.addedIds;
-        patchedUndo = applied.patchedUndo;
-        touchedIndices = applied.touchedIndices;
-        finalBuf = Buffer.from(serializeJsonl(applied.records), "utf8");
-        target.created = liveBuf === null;
-        target.baseHash = liveHash;
-        target.newHash = sha256(finalBuf);
-        writeAtomic(stagedFile, finalBuf);
-        if (liveHash === target.newHash && (!liveBuf ? finalBuf.length === 0 : true)) {
-          continue;
-        }
-        activeTargets++;
-      } else {
-        if (!isFresh) {
-          droppedTargets.push({
-            path: target.path,
-            op: target.op,
-            rebased: "skipped",
-            reason: `jsonl-missing-ops-on-rebase:${target.path}`,
-          });
-          continue;
-        }
-        const stagedParsed = parseJsonlRecords(stagedBuf.toString("utf8"));
-        if (!stagedParsed.ok) {
-          return { ok: false, status: "rejected", reason: `${target.path}:${stagedParsed.reason}` };
-        }
-        const liveIds = new Set(liveParsed.records.map((r) => r?.id).filter(Boolean));
-        touchedIndices = new Set();
-        for (let i = 0; i < stagedParsed.records.length; i++) {
-          const rec = stagedParsed.records[i];
-          if (!liveIds.has(rec?.id) || JSON.stringify(rec) !== JSON.stringify(liveParsed.records[i])) {
-            touchedIndices.add(i);
-            if (rec?.id && !liveIds.has(rec.id)) addedIds.push(rec.id);
-          }
-        }
-        activeTargets++;
+      const applied = applyJsonlOps(liveParsed.records, target.ops, {
+        hostKey,
+        erasedHashes: globalErasedHashes,
+        rebase: !isFresh,
+      });
+      if (!applied.ok) {
+        return { ok: false, status: "rejected", reason: applied.reason };
       }
+      addedIds = applied.addedIds;
+      patchedUndo = applied.patchedUndo;
+      touchedIndices = applied.touchedIndices;
+      finalBuf = Buffer.from(serializeJsonl(applied.records), "utf8");
+      const nextHash = sha256(finalBuf);
+      const isNoop = (liveBuf === null && finalBuf.length === 0)
+        || (liveBuf !== null && liveHash === nextHash)
+        || (addedIds.length === 0 && patchedUndo.length === 0);
+      if (isNoop) {
+        droppedTargets.push({
+          path: target.path,
+          op: target.op,
+          rebased: "skipped",
+          reason: "jsonl-noop",
+        });
+        continue;
+      }
+      target.created = liveBuf === null;
+      target.baseHash = liveHash;
+      target.newHash = nextHash;
+      safeWriteAtomic(ws, stagedFile, finalBuf);
+      activeTargets++;
     } else {
-      return { ok: false, status: "rejected", reason: `unknown-target-op:${target.op}` };
+      return { ok: false, status: "rejected", reason: "unknown-target-op" };
     }
 
-    // Collect newly appended non-tombstoned entry ids so `derived` sources inside this run resolve.
+    // Collect newly appended non-tombstoned entry ids and any staged erased hashes.
     if (meta.isJsonl) {
       const parsed = parseJsonlRecords(finalBuf.toString("utf8"));
-      if (!parsed.ok) return { ok: false, status: "rejected", reason: `${target.path}:${parsed.reason}` };
+      if (!parsed.ok) return { ok: false, status: "rejected", reason: parsed.reason };
       for (const rec of parsed.records) {
         if (rec?.id && !rec.tombstone) knownIds.add(rec.id);
+        if (rec?.tombstone?.reason === "erased") {
+          if (typeof rec.textHash === "string" && rec.textHash) globalErasedHashes.add(rec.textHash);
+          if (typeof rec.text === "string" && rec.text) globalErasedHashes.add(continuityTextHash(rec.text, hostKey));
+        }
       }
       if (passId === "bank-curate" && meta.storeId === "S3") {
         for (const rec of parsed.records) bankEntries.push(rec);
@@ -870,27 +1488,52 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "" } 
     });
   }
 
-  // Rule 6 for workspaceOps: check kind and expectedUpdatedAt token freshness; drop stale ops as `rebased: skipped`.
+  // Rule 6 for workspaceOps: validate ownership/kind/allowlist, check token freshness, derive inverse from live state.
   const preparedOps = [];
   const droppedOps = [];
   for (const op of workspaceOps) {
-    if (!op || !WORKSPACE_OP_KINDS.has(op.kind) || typeof op.id !== "string" || !op.id) {
-      return { ok: false, status: "rejected", reason: `invalid-workspace-op:${op?.kind ?? "unknown"}` };
+    const check = validateWorkspaceOp(ws, op, { botId, scopes, mode: "patch", requireTarget: false });
+    if (!check.ok) {
+      return { ok: false, status: "rejected", reason: check.reason };
     }
-    if (typeof op.expectedUpdatedAt !== "number" && typeof op.expectedUpdatedAt !== "string") {
-      return { ok: false, status: "rejected", reason: `missing-expectedUpdatedAt:${op.id}` };
-    }
-    const current = readWorkspaceOpToken(ws, op, botId);
-    if (!current.exists || current.token !== op.expectedUpdatedAt) {
+    const current = check.current;
+    if (check.missing || !current?.exists || current.token !== op.expectedUpdatedAt) {
       droppedOps.push({
         kind: op.kind,
         id: op.id,
         rebased: "skipped",
-        reason: `stale-workspace-op:${op.kind}:${op.id}`,
+        reason: "stale-workspace-op",
       });
       continue;
     }
-    preparedOps.push(structuredClone(op));
+    if (op.kind === "board-retire" && current.item?.status !== "open") {
+      return { ok: false, status: "rejected", reason: "workspace-op-not-open" };
+    }
+    const liveObj = current.item ?? current.skill;
+    const derivedInverse = deriveWorkspaceOpInverse(liveObj, op.patch);
+    const invCheck = validateWorkspaceFields(ws, op.kind, derivedInverse, { mode: "inverse" });
+    if (!invCheck.ok) {
+      return { ok: false, status: "rejected", reason: invCheck.reason };
+    }
+    preparedOps.push({
+      kind: op.kind,
+      id: op.id,
+      ...(botId ? { botId } : {}),
+      expectedUpdatedAt: op.expectedUpdatedAt,
+      patch: structuredClone(op.patch),
+      inverse: derivedInverse,
+    });
+  }
+
+  // Atomic all-or-nothing staleness check (used by Hill Climber retros so mixed stale/fresh batches never partially promote).
+  if (rejectOnStaleTarget && (droppedTargets.length > 0 || droppedOps.length > 0)) {
+    return {
+      ok: false,
+      status: "rejected",
+      reason: "stale-target",
+      droppedTargets,
+      droppedOps,
+    };
   }
 
   if (activeTargets === 0 && preparedOps.length === 0) {
@@ -911,30 +1554,30 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "" } 
 
     // Rule 2: §3.2 byte/char caps
     if (meta.maxBytes && finalBuf.length > meta.maxBytes) {
-      return { ok: false, status: "rejected", reason: `cap-exceeded-bytes:${target.path}` };
+      return { ok: false, status: "rejected", reason: "cap-exceeded-bytes" };
     }
     if (meta.isMemory && text.length > MEMORY_MAX) {
-      return { ok: false, status: "rejected", reason: `memory-over-max:${target.path}` };
+      return { ok: false, status: "rejected", reason: "memory-over-max" };
     }
 
-    // Rule 1 + Rule 2 + Rule 3 for JSONL stores
+    // Rule 1 + Rule 2 + Rule 3 for JSONL stores (unconditional erase preservation across all ops and stores).
     if (meta.isJsonl) {
       const parsed = parseJsonlRecords(text);
-      if (!parsed.ok) return { ok: false, status: "rejected", reason: `${target.path}:${parsed.reason}` };
+      if (!parsed.ok) return { ok: false, status: "rejected", reason: parsed.reason };
 
-      // Preserve existing "erased" tombstones verbatim on replace and block re-adding erased text.
-      const erasedHashes = new Set();
+      const erasedHashes = new Set(globalErasedHashes);
       if (liveBuf) {
         const liveParsed = parseJsonlRecords(liveBuf.toString("utf8"));
-        if (liveParsed.ok) {
-          for (const rec of liveParsed.records) {
-            if (rec?.tombstone?.reason !== "erased") continue;
-            if (target.op === "replace" && !parsed.records.some((nextRec) => isDeepStrictEqual(nextRec, rec))) {
-              return { ok: false, status: "rejected", reason: `${target.path}:erased-tombstone-removed` };
-            }
-            if (rec.textHash) erasedHashes.add(rec.textHash);
-            if (typeof rec.text === "string" && rec.text) erasedHashes.add(continuityTextHash(rec.text, hostKey));
+        if (!liveParsed.ok) {
+          return { ok: false, status: "rejected", reason: "live-jsonl-corrupt" };
+        }
+        for (const rec of liveParsed.records) {
+          if (rec?.tombstone?.reason !== "erased") continue;
+          if (!parsed.records.some((nextRec) => isDeepStrictEqual(nextRec, rec))) {
+            return { ok: false, status: "rejected", reason: "erased-tombstone-removed" };
           }
+          if (rec.textHash) erasedHashes.add(rec.textHash);
+          if (typeof rec.text === "string" && rec.text) erasedHashes.add(continuityTextHash(rec.text, hostKey));
         }
       }
       for (const rec of parsed.records) {
@@ -953,7 +1596,7 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "" } 
             const declaredHash = typeof rec.textHash === "string" && rec.textHash ? rec.textHash : null;
             const computedHash = typeof rec.text === "string" && rec.text ? continuityTextHash(rec.text, hostKey) : null;
             if ((declaredHash && erasedHashes.has(declaredHash)) || (computedHash && erasedHashes.has(computedHash))) {
-              return { ok: false, status: "rejected", reason: `${target.path}:line-${i + 1}:erased-text-blocked` };
+              return { ok: false, status: "rejected", reason: `line-${i + 1}:erased-text-blocked` };
             }
           }
         }
@@ -962,10 +1605,10 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "" } 
         if (mustGuard) {
           const schema = validateEntrySchema(rec);
           if (!schema.ok) {
-            return { ok: false, status: "rejected", reason: `${target.path}:line-${i + 1}:${schema.reason}` };
+            return { ok: false, status: "rejected", reason: `line-${i + 1}:${schema.reason}` };
           }
           if (meta.bankKind && rec.kind !== meta.bankKind) {
-            return { ok: false, status: "rejected", reason: `${target.path}:line-${i + 1}:wrong-bank-kind` };
+            return { ok: false, status: "rejected", reason: `line-${i + 1}:wrong-bank-kind` };
           }
           const guard = continuityGuard(rec, {
             ws,
@@ -974,15 +1617,15 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "" } 
             forbidSensitive: meta.forbidSensitive,
           });
           if (!guard.ok) {
-            return { ok: false, status: "rejected", reason: `${target.path}:line-${i + 1}:${guard.reason}` };
+            return { ok: false, status: "rejected", reason: `line-${i + 1}:${guard.reason}` };
           }
         }
       }
       if (meta.maxEntries && liveCount > meta.maxEntries) {
-        return { ok: false, status: "rejected", reason: `cap-exceeded-entries:${target.path}` };
+        return { ok: false, status: "rejected", reason: "cap-exceeded-entries" };
       }
       if (meta.maxOpen && openRepairs > meta.maxOpen) {
-        return { ok: false, status: "rejected", reason: `cap-exceeded-open-repairs:${target.path}` };
+        return { ok: false, status: "rejected", reason: "cap-exceeded-open-repairs" };
       }
     }
 
@@ -992,7 +1635,7 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "" } 
       try {
         parsed = JSON.parse(text);
       } catch {
-        return { ok: false, status: "rejected", reason: `invalid-json:${target.path}` };
+        return { ok: false, status: "rejected", reason: "invalid-json" };
       }
       if (meta.maxItems) {
         const count = Array.isArray(parsed)
@@ -1003,7 +1646,7 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "" } 
               ? Object.keys(parsed).length
               : 0;
         if (count > meta.maxItems) {
-          return { ok: false, status: "rejected", reason: `cap-exceeded-items:${target.path}` };
+          return { ok: false, status: "rejected", reason: "cap-exceeded-items" };
         }
       }
     }
@@ -1015,20 +1658,50 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "" } 
       const lines = text.split("\n");
       const isOwnerEditable = Boolean(meta.isMemory || meta.isProfile);
 
+      // For S10 voice-context.md, identify bounded YAML frontmatter block so 64-hex sha256 digests
+      // are validated strictly by format instead of false-positiving Luhn card checks.
+      let frontmatterEnd = -1;
+      if (meta.storeId === "S10" && lines[0] === "---") {
+        for (let idx = 1; idx < Math.min(lines.length, 40); idx++) {
+          if (lines[idx] === "---") {
+            frontmatterEnd = idx;
+            break;
+          }
+        }
+      }
+
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
         const trimmed = line.trim();
         if (!trimmed) continue;
+        if (frontmatterEnd > 0 && i <= frontmatterEnd) {
+          if (!isVoiceDigestFrontmatterLine(line)) {
+            const guard = continuityGuard(line, { ws, forbidSensitive: meta.forbidSensitive });
+            if (!guard.ok) {
+              return { ok: false, status: "rejected", reason: `line-${i + 1}:${guard.reason}` };
+            }
+          }
+          continue;
+        }
         if (meta.isMemory && /^[-*]\s+/.test(trimmed) && trimmed.length > STORE_CAPS.memoryLineChars + 2) {
-          return { ok: false, status: "rejected", reason: `memory-line-over-600:${target.path}:line-${i + 1}` };
+          return { ok: false, status: "rejected", reason: `memory-line-over-600:line-${i + 1}` };
+        }
+        const isAdded = !liveBuf || !beforeLines.has(trimmed);
+        // Cross-store erased hash check (§4.5) on every newly added Markdown line.
+        if (isAdded && globalErasedHashes.size > 0) {
+          const lineHash = continuityTextHash(trimmed, hostKey);
+          const stripped = trimmed.replace(/^[-*]\s+/, "").trim();
+          const strippedHash = stripped ? continuityTextHash(stripped, hostKey) : null;
+          if (globalErasedHashes.has(lineHash) || (strippedHash && globalErasedHashes.has(strippedHash))) {
+            return { ok: false, status: "rejected", reason: `line-${i + 1}:erased-text-blocked` };
+          }
         }
         // Guard every line on derived views (S6/S6-digest/S8/S10/S19), and added/modified lines on owner-editable files (MEMORY.md/profile).
-        const isAdded = !liveBuf || !beforeLines.has(trimmed);
         const shouldGuard = isOwnerEditable ? isAdded : (isAdded || meta.forbidSensitive);
         if (shouldGuard) {
           const guard = continuityGuard(line, { ws, forbidSensitive: meta.forbidSensitive });
           if (!guard.ok) {
-            return { ok: false, status: "rejected", reason: `${target.path}:line-${i + 1}:${guard.reason}` };
+            return { ok: false, status: "rejected", reason: `line-${i + 1}:${guard.reason}` };
           }
         }
       }
@@ -1117,27 +1790,59 @@ function staleSessionsForTargets(ws, targets) {
  * Lock order: bot lock(s) sorted by botId first, then owner lock when `scopes` includes `"owner"`.
  * Copies existing live files into `.undo/<promoteId>/` BEFORE writing `promote.json`.
  */
-export async function promoteStaged(ws, runDir, { withLock, lockAlreadyHeld = false, addedLinesByBot, hostKey = "", _faultInject, now = Date.now() } = {}) {
-  const manifestPath = join(runDir, "changeset.json");
+export async function promoteStaged(ws, runDir, { withLock, lockAlreadyHeld = false, addedLinesByBot, hostKey = "", rejectOnStaleTarget = false, _faultInject, now = Date.now() } = {}) {
+  let safeRunDir;
+  let manifestPath;
+  try {
+    safeRunDir = assertNoSymlinks(ws.dir, runDir);
+    manifestPath = assertNoSymlinks(ws.dir, join(safeRunDir, "changeset.json"));
+  } catch {
+    return { ok: false, status: "rejected", reason: "unsafe-staging-path" };
+  }
   if (!existsSync(manifestPath)) {
     return { ok: false, status: "rejected", reason: "missing-changeset" };
   }
-  const peek = JSON.parse(readFileSync(manifestPath, "utf8"));
-  const primaryScope = peek.primaryScope ?? (peek.botId || OWNER_SCOPE);
+  let peek;
+  try {
+    peek = JSON.parse(readFileSync(manifestPath, "utf8"));
+    assertPassId(peek.passId);
+    assertSafeId(peek.runId, "runId");
+    if (peek.botId !== null && peek.botId !== undefined) {
+      if (typeof peek.botId !== "string" || !BOT_ID_RE.test(peek.botId)) {
+        throw new Error("Invalid botId.");
+      }
+    }
+    if (!Array.isArray(peek.scopes) || peek.scopes.length === 0 || !peek.scopes.every((s) => s === "bot" || s === "owner")) {
+      throw new Error("Invalid scopes.");
+    }
+  } catch {
+    return { ok: false, status: "rejected", reason: "invalid-manifest-identifiers" };
+  }
+
+  let primaryScope;
+  try {
+    primaryScope = assertValidScope(peek.primaryScope ?? (peek.botId || OWNER_SCOPE));
+  } catch {
+    return { ok: false, status: "rejected", reason: "invalid-scope" };
+  }
+
   const lockKeys = [];
-  if (peek.scopes?.includes("bot") && peek.botId) lockKeys.push(`bot:${peek.botId}`);
+  if (peek.scopes.includes("bot") && peek.botId) lockKeys.push(`bot:${peek.botId}`);
   lockKeys.sort();
-  if (peek.scopes?.includes("owner")) lockKeys.push("owner");
+  if (peek.scopes.includes("owner")) lockKeys.push("owner");
 
   const runCritical = async () => {
     // Idempotency check under lock
     if (ledgerHasRunId(ws, primaryScope, peek.runId)) {
-      rmSync(runDir, { recursive: true, force: true });
+      safeRm(ws, safeRunDir, { recursive: true, force: true });
       return { ok: true, status: "duplicate", runId: peek.runId };
     }
 
-    const validation = validateAndRebase(ws, runDir, { addedLinesByBot, hostKey });
+    const validation = validateAndRebase(ws, safeRunDir, { addedLinesByBot, hostKey, rejectOnStaleTarget });
     if (!validation.ok) {
+      const controlledReason = sanitizeRejectionCode(validation.reason);
+      const targetCount = Array.isArray(peek.targets) ? peek.targets.length : 0;
+      const opCount = Array.isArray(peek.workspaceOps) ? peek.workspaceOps.length : 0;
       const ledgerRow = {
         promoteId: makePromoteId(now),
         runId: peek.runId,
@@ -1149,18 +1854,19 @@ export async function promoteStaged(ws, runDir, { withLock, lockAlreadyHeld = fa
         cost: peek.cost ?? 0,
         at: now,
         status: validation.status,
-        reason: validation.reason,
-        summary: peek.summary || validation.reason,
+        reason: controlledReason,
+        summary: buildControlledStatusSummary(validation.status, controlledReason, targetCount, opCount),
+        changes: [],
         targets: [],
         workspaceOps: [],
       };
       appendLedgerRow(ws, primaryScope, ledgerRow);
-      if (peek.scopes?.includes("owner") && primaryScope !== OWNER_SCOPE) {
+      if (peek.scopes.includes("owner") && primaryScope !== OWNER_SCOPE) {
         appendLedgerRow(ws, OWNER_SCOPE, ledgerRow);
       }
-      rmSync(runDir, { recursive: true, force: true });
+      safeRm(ws, safeRunDir, { recursive: true, force: true });
       ws?.notify?.();
-      return { ok: false, status: validation.status, reason: validation.reason, ledgerRow };
+      return { ok: false, status: validation.status, reason: controlledReason, ledgerRow };
     }
 
     const { manifest, preparedTargets, preparedOps, droppedTargets = [], droppedOps = [] } = validation;
@@ -1170,12 +1876,11 @@ export async function promoteStaged(ws, runDir, { withLock, lockAlreadyHeld = fa
     // Step 1: Copy existing live files (`created === false`) into `.undo/<promoteId>/` BEFORE writing `promote.json`.
     for (const item of preparedTargets) {
       if (!item.target.created && item.liveBuf) {
-        const backupPath = join(undoRoot, item.target.path);
-        mkdirSync(dirname(backupPath), { recursive: true });
-        writeAtomic(backupPath, item.liveBuf);
+        const backupPath = assertNoSymlinks(ws.dir, join(undoRoot, item.target.path));
+        safeWriteAtomic(ws, backupPath, item.liveBuf);
       }
     }
-    _faultInject?.("after-undo-backup", { promoteId, runDir });
+    _faultInject?.("after-undo-backup", { promoteId, runDir: safeRunDir });
 
     // Pre-compute promoted tokens for workspaceOps so journal + undo share exact values.
     const journalOps = preparedOps.map((op) => ({
@@ -1232,16 +1937,15 @@ export async function promoteStaged(ws, runDir, { withLock, lockAlreadyHeld = fa
       targets: journalTargets,
       workspaceOps: journalOps,
     };
-    const journalPath = join(runDir, "promote.json");
-    writeAtomic(journalPath, JSON.stringify(journal, null, 2) + "\n");
-    _faultInject?.("after-promote-journal", { promoteId, runDir });
+    const journalPath = assertNoSymlinks(ws.dir, join(safeRunDir, "promote.json"));
+    safeWriteAtomic(ws, journalPath, JSON.stringify(journal, null, 2) + "\n");
+    _faultInject?.("after-promote-journal", { promoteId, runDir: safeRunDir });
 
     // Step 3: Atomically replace/write each staged target file.
     for (let i = 0; i < preparedTargets.length; i++) {
       const item = preparedTargets[i];
-      mkdirSync(dirname(item.livePath), { recursive: true });
-      writeAtomic(item.livePath, item.finalBuf);
-      _faultInject?.("after-target", { promoteId, runDir, index: i, path: item.target.path });
+      safeWriteAtomic(ws, item.livePath, item.finalBuf);
+      _faultInject?.("after-target", { promoteId, runDir: safeRunDir, index: i, path: item.target.path });
     }
 
     // Step 4: Apply workspaceOps and save workspace state.
@@ -1250,10 +1954,10 @@ export async function promoteStaged(ws, runDir, { withLock, lockAlreadyHeld = fa
         applyWorkspaceOpMutation(ws, op, manifest.botId, op.patch, op.promotedUpdatedAt);
       }
       ws?.save?.();
-      _faultInject?.("after-workspace-ops", { promoteId, runDir });
+      _faultInject?.("after-workspace-ops", { promoteId, runDir: safeRunDir });
     }
 
-    _faultInject?.("before-ledger", { promoteId, runDir });
+    _faultInject?.("before-ledger", { promoteId, runDir: safeRunDir });
 
     // Step 5: Append deduped ledger row(s).
     const ledgerRow = {
@@ -1280,9 +1984,9 @@ export async function promoteStaged(ws, runDir, { withLock, lockAlreadyHeld = fa
 
     // Step 6: Mark `promote.json` done, remove run folder, prune `.undo/`, stale sessions.
     journal.state = "done";
-    writeAtomic(journalPath, JSON.stringify(journal, null, 2) + "\n");
-    _faultInject?.("after-ledger", { promoteId, runDir });
-    rmSync(runDir, { recursive: true, force: true });
+    safeWriteAtomic(ws, journalPath, JSON.stringify(journal, null, 2) + "\n");
+    _faultInject?.("after-ledger", { promoteId, runDir: safeRunDir });
+    safeRm(ws, safeRunDir, { recursive: true, force: true });
     pruneUndoCopies(ws, primaryScope, now);
     staleSessionsForTargets(ws, journalTargets);
     ws?.notify?.();
@@ -1307,8 +2011,9 @@ function summarizeChange(targets, workspaceOps) {
 
 /**
  * Recovers interrupted promotes on startup, sweeps stale staging/quarantine folders.
- * If ANY target in a `state: "promoting"` folder matches neither pre-state nor `newHash`,
- * quarantines the folder without touching any live file and writes a `rejected` ledger row.
+ * If ANY target or workspaceOp in a `state: "promoting"` folder is invalid or matches neither
+ * pre-state nor promoted state, quarantines the folder without touching any live file and writes
+ * a controlled `rejected` ledger row with no raw content.
  */
 export async function recoverStaging(ws, { withLock, now = Date.now() } = {}) {
   const root = stagingRoot(ws);
@@ -1319,44 +2024,95 @@ export async function recoverStaging(ws, { withLock, now = Date.now() } = {}) {
   const qRoot = quarantineRoot(ws);
   if (existsSync(qRoot)) {
     for (const d of readdirSync(qRoot, { withFileTypes: true })) {
-      if (!d.isDirectory()) continue;
-      const p = join(qRoot, d.name);
+      if (d.isSymbolicLink() || !d.isDirectory() || !SAFE_ID_RE.test(d.name)) continue;
+      const p = assertNoSymlinks(ws.dir, join(qRoot, d.name));
       if (now - statSync(p).mtimeMs > QUARANTINE_TTL_MS) {
-        rmSync(p, { recursive: true, force: true });
+        safeRm(ws, p, { recursive: true, force: true });
         report.swept.push(p);
       }
     }
   }
 
   for (const passEntry of readdirSync(root, { withFileTypes: true })) {
-    if (!passEntry.isDirectory() || passEntry.name === "quarantine") continue;
-    const passDir = join(root, passEntry.name);
+    if (passEntry.isSymbolicLink() || !passEntry.isDirectory() || passEntry.name === "quarantine") continue;
+    if (!PASS_ID_RE.test(passEntry.name)) continue;
+    const passDir = assertNoSymlinks(ws.dir, join(root, passEntry.name));
     for (const runEntry of readdirSync(passDir, { withFileTypes: true })) {
-      if (!runEntry.isDirectory()) continue;
-      const runDir = join(passDir, runEntry.name);
+      if (runEntry.isSymbolicLink() || !runEntry.isDirectory()) continue;
+      if (!SAFE_ID_RE.test(runEntry.name)) continue;
+      const runDir = assertNoSymlinks(ws.dir, join(passDir, runEntry.name));
       const journalPath = join(runDir, "promote.json");
 
       // Leftover staging folders without promote.json are deleted.
       if (!existsSync(journalPath)) {
-        rmSync(runDir, { recursive: true, force: true });
+        safeRm(ws, runDir, { recursive: true, force: true });
         report.swept.push(runDir);
         continue;
       }
 
       let journal;
       try {
+        assertNoSymlinks(ws.dir, journalPath);
         journal = JSON.parse(readFileSync(journalPath, "utf8"));
       } catch {
-        rmSync(runDir, { recursive: true, force: true });
+        safeRm(ws, runDir, { recursive: true, force: true });
         report.swept.push(runDir);
         continue;
       }
 
-      const primaryScope = journal.primaryScope ?? (journal.botId || OWNER_SCOPE);
+      // Validate all journal identifiers before constructing any lock key, backup, ledger, or quarantine path.
+      let validJournal = true;
+      let primaryScope = OWNER_SCOPE;
+      try {
+        assertPassId(journal.passId);
+        assertSafeId(journal.runId, "runId");
+        assertSafeId(journal.promoteId, "promoteId");
+        if (!Array.isArray(journal.scopes) || journal.scopes.length === 0 || !journal.scopes.every((s) => s === "bot" || s === "owner")) {
+          validJournal = false;
+        }
+        if (journal.botId !== null && journal.botId !== undefined) {
+          if (typeof journal.botId !== "string" || !BOT_ID_RE.test(journal.botId)) validJournal = false;
+        }
+        if (journal.scopes?.includes("bot") && (!journal.botId || !BOT_ID_RE.test(journal.botId))) {
+          validJournal = false;
+        }
+        primaryScope = assertValidScope(journal.primaryScope ?? (journal.botId || OWNER_SCOPE));
+      } catch {
+        validJournal = false;
+      }
+
+      if (!validJournal) {
+        const safeQName = makePromoteId(now);
+        safeMkdir(ws, qRoot);
+        const dest = assertNoSymlinks(ws.dir, join(qRoot, safeQName));
+        if (existsSync(dest)) safeRm(ws, dest, { recursive: true, force: true });
+        safeRename(ws, runDir, dest);
+        const row = {
+          promoteId: safeQName,
+          runId: runEntry.name,
+          passId: passEntry.name,
+          scopes: ["owner"],
+          primaryScope: OWNER_SCOPE,
+          botId: null,
+          model: "",
+          cost: 0,
+          at: now,
+          status: "rejected",
+          reason: "recovery: invalid-journal",
+          summary: buildControlledStatusSummary("quarantined", "recovery: invalid-journal", 0, 0),
+          changes: [],
+          targets: [],
+          workspaceOps: [],
+        };
+        appendLedgerRow(ws, OWNER_SCOPE, row);
+        report.quarantined.push(safeQName);
+        continue;
+      }
+
       const lockKeys = [];
-      if (journal.scopes?.includes("bot") && journal.botId) lockKeys.push(`bot:${journal.botId}`);
+      if (journal.scopes.includes("bot") && journal.botId) lockKeys.push(`bot:${journal.botId}`);
       lockKeys.sort();
-      if (journal.scopes?.includes("owner")) lockKeys.push("owner");
+      if (journal.scopes.includes("owner")) lockKeys.push("owner");
 
       const recoverOne = async () => {
         if (journal.state === "done") {
@@ -1371,32 +2127,37 @@ export async function recoverStaging(ws, { withLock, now = Date.now() } = {}) {
             cost: journal.cost ?? 0,
             at: journal.promotedAt ?? now,
             status: "promoted",
-            summary: journal.summary || summarizeChange(journal.targets ?? [], journal.workspaceOps ?? []),
+            summary: (journal.summary || summarizeChange(journal.targets ?? [], journal.workspaceOps ?? [])).slice(0, 140),
             targets: journal.targets ?? [],
             workspaceOps: journal.workspaceOps ?? [],
           };
           appendLedgerRow(ws, primaryScope, ledgerRow);
-          if (journal.scopes?.includes("owner") && primaryScope !== OWNER_SCOPE) {
+          if (journal.scopes.includes("owner") && primaryScope !== OWNER_SCOPE) {
             appendLedgerRow(ws, OWNER_SCOPE, ledgerRow);
           }
-          rmSync(runDir, { recursive: true, force: true });
+          safeRm(ws, runDir, { recursive: true, force: true });
           report.completed.push(journal.promoteId);
           return;
         }
 
         if (journal.state !== "promoting") {
           if (now - statSync(runDir).mtimeMs > STAGING_TTL_MS) {
-            rmSync(runDir, { recursive: true, force: true });
+            safeRm(ws, runDir, { recursive: true, force: true });
             report.swept.push(runDir);
           }
           return;
         }
 
-        const quarantine = (reason, summary) => {
-          mkdirSync(qRoot, { recursive: true });
-          const dest = join(qRoot, journal.promoteId || runEntry.name);
-          rmSync(dest, { recursive: true, force: true });
-          renameSync(runDir, dest);
+        const targetCount = Array.isArray(journal.targets) ? journal.targets.length : 0;
+        const opCount = Array.isArray(journal.workspaceOps) ? journal.workspaceOps.length : 0;
+
+        const quarantine = (code) => {
+          const controlledReason = sanitizeRejectionCode(code);
+          safeMkdir(ws, qRoot);
+          const destName = SAFE_ID_RE.test(journal.promoteId) ? journal.promoteId : runEntry.name;
+          const dest = assertNoSymlinks(ws.dir, join(qRoot, destName));
+          if (existsSync(dest)) safeRm(ws, dest, { recursive: true, force: true });
+          safeRename(ws, runDir, dest);
           const row = {
             promoteId: journal.promoteId,
             runId: journal.runId,
@@ -1408,38 +2169,65 @@ export async function recoverStaging(ws, { withLock, now = Date.now() } = {}) {
             cost: journal.cost ?? 0,
             at: now,
             status: "rejected",
-            reason,
-            summary,
-            targets: journal.targets ?? [],
-            workspaceOps: journal.workspaceOps ?? [],
+            reason: controlledReason,
+            summary: buildControlledStatusSummary("quarantined", controlledReason, targetCount, opCount),
+            changes: [],
+            targets: [],
+            workspaceOps: [],
           };
           appendLedgerRow(ws, primaryScope, row);
-          if (journal.scopes?.includes("owner") && primaryScope !== OWNER_SCOPE) {
+          if (journal.scopes.includes("owner") && primaryScope !== OWNER_SCOPE) {
             appendLedgerRow(ws, OWNER_SCOPE, row);
           }
           report.quarantined.push(journal.promoteId);
         };
 
+        if (!Array.isArray(journal.targets) || !Array.isArray(journal.workspaceOps)) {
+          quarantine("recovery: invalid-journal");
+          return;
+        }
+
         // Pre-validate ALL targets, pending staged copies, and workspaceOps BEFORE writing anything.
         const plan = [];
-        for (const t of journal.targets ?? []) {
-          const { full: livePath } = resolveDataPath(ws, t.path);
-          const liveBuf = readBytesOrNull(livePath);
+        for (const t of journal.targets) {
+          if (!isPlainObject(t) || typeof t.path !== "string") {
+            quarantine("recovery: invalid-target");
+            return;
+          }
+          const meta = classifyTarget(t.path, { scopes: journal.scopes, botId: journal.botId });
+          if (!meta.ok) {
+            quarantine("recovery: invalid-target");
+            return;
+          }
+          let livePath;
+          try {
+            livePath = resolveDataPath(ws, t.path).full;
+          } catch {
+            quarantine("recovery: unsafe-target-path");
+            return;
+          }
+          const liveBuf = readBytesOrNull(livePath, ws);
           const liveHash = liveBuf ? sha256(liveBuf) : null;
           const expectedPre = t.created ? null : t.baseHash;
           const expectedPost = t.newHash;
 
           if (liveHash !== expectedPre && liveHash !== expectedPost) {
-            quarantine(`recovery: diverged (${t.path})`, `Recovery quarantined: ${t.path} changed on disk`);
+            quarantine("recovery: diverged");
             return;
           }
           const needsWrite = liveHash !== expectedPost;
           let stagedBuf = null;
           if (needsWrite) {
-            const stagedFile = join(runDir, "files", t.path);
-            stagedBuf = readBytesOrNull(stagedFile);
+            let stagedFile;
+            try {
+              stagedFile = assertNoSymlinks(ws.dir, join(runDir, "files", t.path));
+            } catch {
+              quarantine("recovery: unsafe-staged-path");
+              return;
+            }
+            stagedBuf = readBytesOrNull(stagedFile, ws);
             if (!stagedBuf || sha256(stagedBuf) !== t.newHash) {
-              quarantine(`recovery: missing staged copy (${t.path})`, `Recovery quarantined: staged copy missing`);
+              quarantine("recovery: missing-staged-copy");
               return;
             }
           }
@@ -1447,26 +2235,47 @@ export async function recoverStaging(ws, { withLock, now = Date.now() } = {}) {
         }
 
         const opPlan = [];
-        for (const op of journal.workspaceOps ?? []) {
-          const cur = readWorkspaceOpToken(ws, op, journal.botId);
-          if (!cur.exists || (cur.token !== op.expectedUpdatedAt && cur.token !== op.promotedUpdatedAt)) {
-            quarantine(
-              `recovery: workspace-op diverged (${op.kind}:${op.id})`,
-              `Recovery quarantined: ${op.kind} changed`,
-            );
+        for (const op of journal.workspaceOps) {
+          const patchCheck = validateWorkspaceOp(ws, op, {
+            botId: journal.botId,
+            scopes: journal.scopes,
+            mode: "patch",
+            requireTarget: false,
+          });
+          if (!patchCheck.ok) {
+            quarantine("recovery: invalid-workspace-op");
             return;
           }
-          opPlan.push({ op, needsApply: cur.token === op.expectedUpdatedAt });
+          const invCheck = validateWorkspaceOp(ws, op, {
+            botId: journal.botId,
+            scopes: journal.scopes,
+            mode: "inverse",
+            requireTarget: false,
+          });
+          if (!invCheck.ok) {
+            quarantine("recovery: invalid-workspace-op");
+            return;
+          }
+          const cur = patchCheck.current;
+          if (patchCheck.missing || !cur?.exists || (cur.token !== op.expectedUpdatedAt && cur.token !== op.promotedUpdatedAt)) {
+            quarantine("recovery: workspace-op-diverged");
+            return;
+          }
+          const needsApply = cur.token === op.expectedUpdatedAt;
+          if (needsApply && op.kind === "board-retire" && cur.item?.status !== "open") {
+            quarantine("recovery: workspace-op-diverged");
+            return;
+          }
+          opPlan.push({ op, needsApply });
         }
 
         // Backfill missing .undo/<promoteId>/<path> backups for pending pre-existing files before writing (§7.5).
         const undoRoot = undoDir(ws, primaryScope, journal.promoteId);
         for (const step of plan) {
           if (step.needsWrite && !step.t.created && step.liveBuf) {
-            const backupPath = join(undoRoot, step.t.path);
+            const backupPath = assertNoSymlinks(ws.dir, join(undoRoot, step.t.path));
             if (!existsSync(backupPath)) {
-              mkdirSync(dirname(backupPath), { recursive: true });
-              writeAtomic(backupPath, step.liveBuf);
+              safeWriteAtomic(ws, backupPath, step.liveBuf);
             }
           }
         }
@@ -1474,8 +2283,7 @@ export async function recoverStaging(ws, { withLock, now = Date.now() } = {}) {
         // Complete any unwritten targets from the pre-validated staged copies.
         for (const step of plan) {
           if (!step.needsWrite) continue;
-          mkdirSync(dirname(step.livePath), { recursive: true });
-          writeAtomic(step.livePath, step.stagedBuf);
+          safeWriteAtomic(ws, step.livePath, step.stagedBuf);
         }
 
         // Complete any workspaceOps still matching expectedUpdatedAt.
@@ -1499,19 +2307,19 @@ export async function recoverStaging(ws, { withLock, now = Date.now() } = {}) {
           at: journal.promotedAt ?? now,
           status: "promoted",
           recovered: true,
-          summary: journal.summary || summarizeChange(journal.targets ?? [], journal.workspaceOps ?? []),
-          targets: journal.targets ?? [],
-          workspaceOps: journal.workspaceOps ?? [],
+          summary: (journal.summary || summarizeChange(journal.targets, journal.workspaceOps)).slice(0, 140),
+          targets: journal.targets,
+          workspaceOps: journal.workspaceOps,
         };
         appendLedgerRow(ws, primaryScope, ledgerRow);
-        if (journal.scopes?.includes("owner") && primaryScope !== OWNER_SCOPE) {
+        if (journal.scopes.includes("owner") && primaryScope !== OWNER_SCOPE) {
           appendLedgerRow(ws, OWNER_SCOPE, ledgerRow);
         }
         journal.state = "done";
-        writeAtomic(journalPath, JSON.stringify(journal, null, 2) + "\n");
-        rmSync(runDir, { recursive: true, force: true });
+        safeWriteAtomic(ws, journalPath, JSON.stringify(journal, null, 2) + "\n");
+        safeRm(ws, runDir, { recursive: true, force: true });
         pruneUndoCopies(ws, primaryScope, now);
-        staleSessionsForTargets(ws, journal.targets ?? []);
+        staleSessionsForTargets(ws, journal.targets);
         report.completed.push(journal.promoteId);
       };
 
@@ -1527,21 +2335,23 @@ export async function recoverStaging(ws, { withLock, now = Date.now() } = {}) {
 
 /**
  * Undoes a promoted upkeep change by `promoteId`.
- * - JSONL: appends tombstones (`reason: "undone"`) for added entries and clears `supersededBy` links set by that promote.
- * - Markdown/JSON: removes if `created: true`, else restores `.undo/<promoteId>/` copy ONLY when live hash matches `newHash`.
- * - workspaceOps: applies `inverse` ONLY when current token matches `promotedUpdatedAt`.
+ * - JSONL: appends tombstones (`reason: "undone"`) for added entries and clears `supersededBy` links set by that promote,
+ *   while preserving every erased tombstone verbatim and refusing to resurrect any erased text across stores.
+ * - Markdown/JSON: removes if `created: true`, else restores `.undo/<promoteId>/` copy ONLY when live hash matches `newHash`
+ *   and restoring does not re-introduce erased content.
+ * - workspaceOps: validates shape/ownership/inverse fields and applies `inverse` ONLY when current token matches `promotedUpdatedAt`.
  */
-export async function undoPromote(ws, { scope, promoteId, withLock, now = Date.now() } = {}) {
-  if (!promoteId || typeof promoteId !== "string") {
-    throw new Error("Give the promoteId to undo.");
+export async function undoPromote(ws, { scope, promoteId, withLock, hostKey = "", now = Date.now() } = {}) {
+  if (!promoteId || typeof promoteId !== "string" || !SAFE_ID_RE.test(promoteId)) {
+    throw new Error("Give a valid promoteId to undo.");
   }
-  const searchScope = scope || OWNER_SCOPE;
+  const searchScope = assertValidScope(scope || OWNER_SCOPE);
   const rows = readLedger(ws, searchScope, { limit: 0, includeRotated: true });
   const targetRow = rows.find((r) => r.promoteId === promoteId && r.status === "promoted");
   if (!targetRow) {
     throw new Error("That upkeep run was not found.");
   }
-  const primaryScope = targetRow.primaryScope ?? searchScope;
+  const primaryScope = assertValidScope(targetRow.primaryScope ?? searchScope);
   const primaryRows = primaryScope === searchScope ? rows : readLedger(ws, primaryScope, { limit: 0, includeRotated: true });
   if (primaryRows.some((r) => r.status === "undone" && r.undonePromoteId === promoteId)) {
     throw new Error("That upkeep run was already undone.");
@@ -1560,69 +2370,104 @@ export async function undoPromote(ws, { scope, promoteId, withLock, now = Date.n
     }
 
     const undoRoot = undoDir(ws, primaryScope, promoteId);
+    const globalErasedHashes = collectAllErasedHashes(ws, hostKey);
 
     // Pre-flight check on ALL targets and workspaceOps BEFORE mutating anything.
+    const preflightTargets = [];
     for (const t of targetRow.targets ?? []) {
       const { full: livePath } = resolveDataPath(ws, t.path);
-      const liveBuf = readBytesOrNull(livePath);
+      const liveBuf = readBytesOrNull(livePath, ws);
+      let backupBytes = null;
       if (t.op === "replace") {
         const liveHash = liveBuf ? sha256(liveBuf) : null;
         if (liveHash !== t.newHash) {
           throw new Error("A later change touched this file. Undo that first.");
         }
         if (!t.created) {
-          const backupPath = join(undoRoot, t.path);
+          const backupPath = assertNoSymlinks(ws.dir, join(undoRoot, t.path));
           if (!existsSync(backupPath)) {
             throw new Error("Undo copy is no longer available for this file.");
           }
+          backupBytes = readFileSync(backupPath);
+          // Enforce erase invariant on Markdown replace undo before mutating any file.
+          if (t.path.endsWith(".md") && globalErasedHashes.size > 0) {
+            const liveLineSet = new Set(
+              (liveBuf ? liveBuf.toString("utf8") : "").split("\n").map((l) => l.trim()).filter(Boolean),
+            );
+            for (const line of backupBytes.toString("utf8").split("\n")) {
+              const trimmed = line.trim();
+              if (!trimmed || liveLineSet.has(trimmed)) continue;
+              const lineHash = continuityTextHash(trimmed, hostKey);
+              const stripped = trimmed.replace(/^[-*]\s+/, "").trim();
+              const strippedHash = stripped ? continuityTextHash(stripped, hostKey) : null;
+              if (globalErasedHashes.has(lineHash) || (strippedHash && globalErasedHashes.has(strippedHash))) {
+                throw new Error("Cannot restore erased content.");
+              }
+            }
+          }
         }
       }
+      preflightTargets.push({ t, livePath, liveBuf, backupBytes });
     }
+
     for (const op of targetRow.workspaceOps ?? []) {
-      const cur = readWorkspaceOpToken(ws, op, targetRow.botId);
-      if (!cur.exists || cur.token !== op.promotedUpdatedAt) {
+      const check = validateWorkspaceOp(ws, op, {
+        botId: targetRow.botId,
+        scopes: targetRow.scopes,
+        mode: "inverse",
+        requireTarget: true,
+      });
+      if (!check.ok) {
+        throw new Error(`Invalid workspace undo operation (${check.reason}).`);
+      }
+      if (!check.current?.exists || check.current.token !== op.promotedUpdatedAt) {
         throw new Error("A later change touched this item. Undo that first.");
       }
     }
 
     // Apply undo to targets.
-    for (const t of targetRow.targets ?? []) {
-      const { full: livePath } = resolveDataPath(ws, t.path);
+    for (const { t, livePath, liveBuf, backupBytes } of preflightTargets) {
       if (t.op === "replace") {
         const isJsonlFile = t.path.endsWith(".jsonl");
-        const liveBuf = isJsonlFile ? readBytesOrNull(livePath) : null;
-        const liveParsed = liveBuf ? parseJsonlRecords(liveBuf.toString("utf8")) : null;
+        const liveParsed = isJsonlFile && liveBuf ? parseJsonlRecords(liveBuf.toString("utf8")) : null;
         const liveErased = liveParsed?.ok ? liveParsed.records.filter((r) => r?.tombstone?.reason === "erased") : [];
 
         if (t.created) {
           if (liveErased.length > 0) {
-            writeAtomic(livePath, serializeJsonl(liveErased));
+            safeWriteAtomic(ws, livePath, serializeJsonl(liveErased));
           } else {
-            rmSync(livePath, { force: true });
+            safeRm(ws, livePath, { force: true });
+          }
+        } else if (isJsonlFile) {
+          const backupParsed = parseJsonlRecords(backupBytes.toString("utf8"));
+          if (backupParsed.ok) {
+            // Preserve live erased tombstones verbatim and never resurrect any erased text hash from backup.
+            const merged = [];
+            for (const r of backupParsed.records) {
+              const copy = structuredClone(r);
+              if (!copy?.tombstone && globalErasedHashes.size > 0) {
+                const declaredHash = typeof copy.textHash === "string" && copy.textHash ? copy.textHash : null;
+                const computedHash = typeof copy.text === "string" && copy.text ? continuityTextHash(copy.text, hostKey) : null;
+                if ((declaredHash && globalErasedHashes.has(declaredHash)) || (computedHash && globalErasedHashes.has(computedHash))) {
+                  continue;
+                }
+              }
+              merged.push(copy);
+            }
+            for (const erased of liveErased) {
+              if (merged.some((r) => isDeepStrictEqual(r, erased))) continue;
+              const byIdIdx = erased.id ? merged.findIndex((r) => r?.id === erased.id) : -1;
+              if (byIdIdx >= 0) merged[byIdIdx] = structuredClone(erased);
+              else merged.push(structuredClone(erased));
+            }
+            safeWriteAtomic(ws, livePath, serializeJsonl(merged));
+          } else {
+            safeWriteAtomic(ws, livePath, backupBytes);
           }
         } else {
-          const backupBytes = readFileSync(join(undoRoot, t.path));
-          mkdirSync(dirname(livePath), { recursive: true });
-          if (liveErased.length > 0) {
-            const backupParsed = parseJsonlRecords(backupBytes.toString("utf8"));
-            if (backupParsed.ok) {
-              const merged = backupParsed.records.map((r) => structuredClone(r));
-              for (const erased of liveErased) {
-                if (merged.some((r) => isDeepStrictEqual(r, erased))) continue;
-                const byIdIdx = erased.id ? merged.findIndex((r) => r?.id === erased.id) : -1;
-                if (byIdIdx >= 0) merged[byIdIdx] = structuredClone(erased);
-                else merged.push(structuredClone(erased));
-              }
-              writeAtomic(livePath, serializeJsonl(merged));
-            } else {
-              writeAtomic(livePath, backupBytes);
-            }
-          } else {
-            writeAtomic(livePath, backupBytes);
-          }
+          safeWriteAtomic(ws, livePath, backupBytes);
         }
       } else if (t.op === "jsonl-append" || t.op === "jsonl-patch") {
-        const liveBuf = readBytesOrNull(livePath);
         if (!liveBuf) continue;
         const parsed = parseJsonlRecords(liveBuf.toString("utf8"));
         if (!parsed.ok) continue;
@@ -1649,11 +2494,24 @@ export async function undoPromote(ws, { scope, promoteId, withLock, now = Date.n
                 }
               }
             }
+            // Refuse to restore erased text if reverting a patch would resurrect an erased hash.
+            if (!copy.tombstone && globalErasedHashes.size > 0) {
+              const declaredHash = typeof copy.textHash === "string" && copy.textHash ? copy.textHash : null;
+              const computedHash = typeof copy.text === "string" && copy.text ? continuityTextHash(copy.text, hostKey) : null;
+              if ((declaredHash && globalErasedHashes.has(declaredHash)) || (computedHash && globalErasedHashes.has(computedHash))) {
+                return rec;
+              }
+            }
             copy.updatedAt = now;
             return copy;
           }
-          // Also clear supersededBy pointing at any entry added by this promote.
+          // Also clear supersededBy pointing at any entry added by this promote unless its text was erased.
           if (rec?.supersededBy && addedSet.has(rec.supersededBy)) {
+            const declaredHash = typeof rec.textHash === "string" && rec.textHash ? rec.textHash : null;
+            const computedHash = typeof rec.text === "string" && rec.text ? continuityTextHash(rec.text, hostKey) : null;
+            if ((declaredHash && globalErasedHashes.has(declaredHash)) || (computedHash && globalErasedHashes.has(computedHash))) {
+              return rec;
+            }
             const copy = structuredClone(rec);
             delete copy.supersededBy;
             copy.updatedAt = now;
@@ -1665,9 +2523,9 @@ export async function undoPromote(ws, { scope, promoteId, withLock, now = Date.n
         const hasLive = next.some((r) => !r.tombstone);
         const hasErased = next.some((r) => r?.tombstone?.reason === "erased");
         if (t.created && !hasLive && !hasErased) {
-          rmSync(livePath, { force: true });
+          safeRm(ws, livePath, { force: true });
         } else {
-          writeAtomic(livePath, serializeJsonl(next));
+          safeWriteAtomic(ws, livePath, serializeJsonl(next));
         }
       }
     }
