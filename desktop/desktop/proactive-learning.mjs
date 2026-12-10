@@ -1141,7 +1141,7 @@ function unwrapPrimaryPayload(value, depth = 0) {
     const inner = value[key];
     if (inner && typeof inner === "object") {
       if (Array.isArray(inner)) return inner;
-      if (key === "data" || key === "response_data" || key === "result" || Object.keys(value).length <= 3) {
+      if (key === "data" || key === "response_data" || key === "result" || (key === "response" && !("id" in value)) || Object.keys(value).length <= 3) {
         return unwrapPrimaryPayload(inner, depth + 1);
       }
     }
@@ -1149,98 +1149,98 @@ function unwrapPrimaryPayload(value, depth = 0) {
   return value;
 }
 
+function isMcpToolResult(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  if (value.structuredContent && typeof value.structuredContent === "object") return true;
+  if (!Array.isArray(value.content)) return false;
+  const keys = Object.keys(value);
+  if (!keys.every((k) => k === "content" || k === "structuredContent" || k === "isError" || k === "_meta")) {
+    return false;
+  }
+  return value.content.every(
+    (part) => part && typeof part === "object" && typeof part.type === "string",
+  );
+}
+
+function tryParseJsonStructured(text) {
+  if (typeof text !== "string") return null;
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  if (
+    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"))
+  ) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === "object") return parsed;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Unwraps an MCP tool result so trusted structured records take precedence over presentation text:
+ * `structuredContent` always wins when present, followed by JSON object/array content parts;
+ * pure text results stay text-only and are never merged into verified records.
+ */
+function resolvePrimaryPayload(result) {
+  if (!isMcpToolResult(result)) return { kind: "raw", payload: result };
+  if (result.structuredContent && typeof result.structuredContent === "object") {
+    return { kind: "structured", payload: result.structuredContent };
+  }
+  const textParts = [];
+  const jsonParts = [];
+  for (const item of Array.isArray(result.content) ? result.content : []) {
+    let text = "";
+    if (item?.type === "text" && typeof item.text === "string") text = item.text;
+    else if (item?.type === "resource" && typeof item.resource?.text === "string") text = item.resource.text;
+    if (!text) continue;
+    textParts.push(text);
+    const parsed = tryParseJsonStructured(text);
+    if (parsed) jsonParts.push(parsed);
+  }
+  if (jsonParts.length === 1) return { kind: "structured", payload: jsonParts[0] };
+  if (jsonParts.length > 1) return { kind: "structured", payload: jsonParts };
+  return { kind: "text", payload: textParts.join("\n") };
+}
+
+function collectStructuredRecords(value, fallbackIds, context, records, depth = 0) {
+  if (depth > 4 || value == null || records.length >= 16) return;
+  const unwrapped = unwrapPrimaryPayload(value);
+  if (Array.isArray(unwrapped)) {
+    const itemFallback = unwrapped.length === 1 ? fallbackIds : [];
+    for (const item of unwrapped) {
+      if (records.length >= 16) break;
+      collectStructuredRecords(item, itemFallback, context, records, depth + 1);
+    }
+    return;
+  }
+  if (unwrapped && typeof unwrapped === "object") {
+    const rec = buildRecordFromObject(unwrapped, fallbackIds, context);
+    if (rec) records.push(rec);
+  }
+}
+
 function extractPrimaryRecords(args, result, context = {}) {
   const argIds = new Set();
   if (args && typeof args === "object") collectIdsFromObject(args, argIds);
   const fallbackIds = [...argIds];
 
-  let parsed = result;
-  if (typeof result === "string") {
-    const trimmed = result.trim();
-    if (!trimmed) return [];
-    if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
-      try {
-        parsed = JSON.parse(trimmed);
-      } catch {
-        parsed = trimmed;
-      }
-    }
+  const resolved = resolvePrimaryPayload(result);
+  if (resolved.kind === "text") return [];
+
+  let parsed = resolved.payload;
+  if (typeof parsed === "string") {
+    parsed = tryParseJsonStructured(parsed);
+    if (!parsed) return [];
   }
 
   if (parsed && typeof parsed === "object") {
-    const unwrapped = unwrapPrimaryPayload(parsed);
-    if (Array.isArray(unwrapped)) {
-      const records = [];
-      for (const item of unwrapped.slice(0, 16)) {
-        const inner = unwrapPrimaryPayload(item);
-        const rec = buildRecordFromObject(inner, unwrapped.length === 1 ? fallbackIds : [], context);
-        if (rec) records.push(rec);
-      }
-      return records;
-    }
-    if (unwrapped && typeof unwrapped === "object") {
-      const rec = buildRecordFromObject(unwrapped, fallbackIds, context);
-      return rec ? [rec] : [];
-    }
-  }
-
-  if (typeof parsed === "string" && parsed.trim()) {
-    const ids = new Set(fallbackIds);
-    collectIdsFromText(parsed, ids);
-    const canonicalStatuses = new Set();
-    extractObservedStatusesFromText(parsed, canonicalStatuses);
-    const timeFields = {};
-    for (const claim of extractRoleTaggedClockClaims(parsed)) {
-      const slotRole = claim.role === "default" ? "scheduled" : claim.role;
-      if (!timeFields[slotRole]) timeFields[slotRole] = { clocks: [], dates: [], clockDisplay: "", dateDisplay: "" };
-      if (!timeFields[slotRole].clocks.includes(claim.token)) {
-        timeFields[slotRole].clocks.push(claim.token);
-        if (!timeFields[slotRole].clockDisplay) timeFields[slotRole].clockDisplay = formatClockToken(claim.token);
-      }
-    }
-    for (const claim of extractRoleTaggedDateClaims(parsed)) {
-      const slotRole = claim.role === "default" ? "scheduled" : claim.role;
-      if (!timeFields[slotRole]) timeFields[slotRole] = { clocks: [], dates: [], clockDisplay: "", dateDisplay: "" };
-      if (!timeFields[slotRole].dates.includes(claim.token)) {
-        timeFields[slotRole].dates.push(claim.token);
-        if (!timeFields[slotRole].dateDisplay && claim.token.startsWith("d:")) {
-          timeFields[slotRole].dateDisplay = claim.token.slice(2);
-        }
-      }
-    }
-    const locationFields = extractLocationEntries(parsed);
-    const amountFields = extractAssertedAmounts(parsed).map((amt) => ({
-      field: amt.role === "any" ? "amount" : amt.role,
-      role: amt.role === "any" ? "total" : amt.role,
-      currency: amt.currency,
-      minorUnits: amt.minorUnits,
-      decimals: amt.decimals,
-      formatted: formatMinorAmount(amt.minorUnits, amt.currency, amt.decimals),
-    }));
-    const labelTokens = extractSubjectTokens(parsed, 24);
-    const hasTime = Object.keys(timeFields).length > 0;
-    if (
-      ids.size === 0 &&
-      canonicalStatuses.size === 0 &&
-      !hasTime &&
-      locationFields.length === 0 &&
-      amountFields.length === 0 &&
-      labelTokens.length === 0
-    ) {
-      return [];
-    }
-    return [{
-      ids: [...ids].slice(0, 8),
-      objectType: "",
-      subject: "",
-      subjectTokens: [],
-      canonicalStatuses: [...canonicalStatuses],
-      timeFields,
-      locationFields,
-      amountFields,
-      labelTokens,
-      structured: false,
-    }];
+    const records = [];
+    collectStructuredRecords(parsed, fallbackIds, context, records);
+    return records;
   }
 
   return [];
@@ -1249,18 +1249,21 @@ function extractPrimaryRecords(args, result, context = {}) {
 function extractSourceRecordIds(args, result) {
   const out = new Set();
   if (args && typeof args === "object") collectIdsFromObject(args, out);
-  if (result && typeof result === "object") {
-    collectIdsFromObject(result, out);
-  } else if (typeof result === "string" && result.trim()) {
-    const trimmed = result.trim();
-    if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
-      try {
-        collectIdsFromObject(JSON.parse(trimmed), out);
-      } catch {
-        // Fall through to text extraction.
-      }
+  const resolved = resolvePrimaryPayload(result);
+  if (resolved.kind === "structured") {
+    collectIdsFromObject(resolved.payload, out);
+    return [...out];
+  }
+  const value = resolved.payload;
+  if (value && typeof value === "object") {
+    collectIdsFromObject(value, out);
+  } else if (typeof value === "string" && value.trim()) {
+    const parsed = tryParseJsonStructured(value);
+    if (parsed) {
+      collectIdsFromObject(parsed, out);
+    } else {
+      collectIdsFromText(value, out);
     }
-    collectIdsFromText(trimmed, out);
   }
   return [...out];
 }
@@ -1962,8 +1965,8 @@ function evaluatePrimaryProof(target, candidate) {
     return { error: "mismatched_primary_evidence", rendered: null };
   }
 
-  // Bind the candidate to one specific observed primary record held in memory for this run.
-  const allRecords = Array.isArray(meta.records) ? meta.records : [];
+  // Bind the candidate to one specific structured primary record held in memory for this run.
+  const allRecords = (Array.isArray(meta.records) ? meta.records : []).filter((r) => r && r.structured === true);
   if (allRecords.length === 0) return { error: "mismatched_primary_evidence", rendered: null };
 
   if (candidateTypes.length === 0) {

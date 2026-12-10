@@ -641,19 +641,41 @@ export class Proactive {
     const mcp = this.ws.mcpApps.tools(bot, chat, run, task, routed).filter((tool) => !this.ws.policyFor || this.ws.policyFor(bot, chat, run, task, tool.name, { family: tool.family }) !== "off");
     const tools = [...this.ws.mac.tools(bot, chat, run, task), ...mcp];
     return tools.map((tool) => {
-      const { sourceMeta, ...publicTool } = tool;
+      const { sourceMeta, invokeWithResult, ...publicTool } = tool;
       const provenance = sourceMeta ?? { kind: "unknown", operation: tool.name };
       return { ...publicTool, handler: async (...args) => {
         const permitted = () => this.current(chat, OWNER) && this.config(bot.id).sweepHours > 0 && turnLive(this.ws, chat, task) && !task.stopped && !task.ended && !this.ws.closing;
         if (!permitted()) throw new Error("This proactive check has ended.");
-        const result = await tool.handler(...args);
+        let result;
+        let classificationInput;
+        if (typeof invokeWithResult === "function") {
+          const out = await invokeWithResult(...args);
+          result = out?.text ?? "";
+          classificationInput = out?.rawResult ?? result;
+        } else {
+          result = await tool.handler(...args);
+          classificationInput = result;
+        }
         if (!permitted()) throw new Error("This proactive check has ended.");
         const text = typeof result === "string" ? result : JSON.stringify(result);
-        const id = "live-" + digest(tool.name + "\n" + text);
+        let structuredDigestInput = "";
+        if (
+          classificationInput &&
+          typeof classificationInput === "object" &&
+          classificationInput.structuredContent &&
+          typeof classificationInput.structuredContent === "object"
+        ) {
+          try {
+            structuredDigestInput = "\n" + JSON.stringify(classificationInput.structuredContent);
+          } catch {
+            structuredDigestInput = "";
+          }
+        }
+        const id = "live-" + digest(tool.name + "\n" + text + structuredDigestInput);
         const live = check.live ??= [];
         if (!live.some((e) => e.id === id)) {
           if (live.length >= 24) throw new Error("Use the evidence already collected for this check.");
-          const classified = classifyLiveSource(tool.name, args[0], provenance, result);
+          const classified = classifyLiveSource(tool.name, args[0], provenance, classificationInput);
           live.push({
             id,
             key: id,
@@ -668,7 +690,15 @@ export class Proactive {
             sourceRecords: classified.records,
           });
         }
-        const url = extractFetchedUrl(tool.name, args[0], result);
+        const urlSource =
+          classificationInput &&
+          typeof classificationInput === "object" &&
+          !classificationInput.isError &&
+          classificationInput.structuredContent &&
+          typeof classificationInput.structuredContent === "object"
+            ? classificationInput.structuredContent
+            : classificationInput;
+        const url = extractFetchedUrl(tool.name, args[0], urlSource);
         const traceSources = check.traceSources ??= [];
         if (!traceSources.some((entry) => entry.tool === tool.name && entry.evidenceId === id)) {
           traceSources.push({ tool: tool.name, evidenceId: id, ...(url && { url }) });

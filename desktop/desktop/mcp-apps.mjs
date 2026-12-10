@@ -1496,30 +1496,57 @@ export class McpApps {
           operation: String(tool.name ?? ""),
           readOnly: !!tool.annotations?.readOnlyHint,
         });
-        out.push(
-          defineTool(name, {
-            family: isComposio ? "composio" : ident.family,
-            ...(!isComposio && { mcpServer: server.name }),
-            sourceMeta,
-            description: clip(str(tool.description) || str(tool.title) || tool.name, 2000) + " (" + server.name + ")",
-            parameters: tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} },
-            // Botkins asks itself (in `invoke`), the same way on every harness: some never ask for a Botkins tool.
-            skipPermission: true,
-            handler: async (args = {}) => {
-              // Asked again after every wait in `invoke`, right before the call goes out.
-              const alive = () => {
-                if (task?.stopped || this.ws.closing || (chat && task && !turnLive(this.ws, chat, task))) throw new Error("This turn is no longer active");
-                if (run?.proactive && (!server.enabled || bot.mcpOff?.includes(server.id) || !this.ws.integrations.servers.includes(server))) throw new Error("This proactive source is no longer enabled.");
-                // Switched off, taken from this bot, or set to Off since the turn began: nothing connects or runs.
-                const why = this.blocked(bot, chat, run, task, server, tool);
-                if (why) throw new Error(server.name + " / " + tool.name + " " + why + ", so it wasn't run.");
-              };
+        const alive = () => {
+          if (task?.stopped || this.ws.closing || (chat && task && !turnLive(this.ws, chat, task))) throw new Error("This turn is no longer active");
+          if (run?.proactive && (!server.enabled || bot.mcpOff?.includes(server.id) || !this.ws.integrations.servers.includes(server))) throw new Error("This proactive source is no longer enabled.");
+          // Switched off, taken from this bot, or set to Off since the turn began: nothing connects or runs.
+          const why = this.blocked(bot, chat, run, task, server, tool);
+          if (why) throw new Error(server.name + " / " + tool.name + " " + why + ", so it wasn't run.");
+        };
+        const defined = defineTool(name, {
+          family: isComposio ? "composio" : ident.family,
+          ...(!isComposio && { mcpServer: server.name }),
+          sourceMeta,
+          description: clip(str(tool.description) || str(tool.title) || tool.name, 2000) + " (" + server.name + ")",
+          parameters: tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} },
+          // Botkins asks itself (in `invoke`), the same way on every harness: some never ask for a Botkins tool.
+          skipPermission: true,
+          handler: async (args = {}) => {
+            // Asked again after every wait in `invoke`, right before the call goes out.
+            alive();
+            // The connection is found when the tool is called: a server closed since (idle) or never opened connects now.
+            return this.invoke({ bot, chat, run, task, alive }, server, tool, args);
+          },
+        });
+        if (run?.proactive) {
+          // Host-only side channel for proactive verification: keeps structuredContent available in memory
+          // while `handler` and `resultText` stay unchanged for normal model display.
+          Object.defineProperty(defined, "invokeWithResult", {
+            enumerable: false,
+            configurable: true,
+            value: async (args = {}) => {
               alive();
-              // The connection is found when the tool is called: a server closed since (idle) or never opened connects now.
-              return this.invoke({ bot, chat, run, task, alive }, server, tool, args);
+              let rawResult = null;
+              const text = await this.invoke(
+                {
+                  bot,
+                  chat,
+                  run,
+                  task,
+                  alive,
+                  onResult: (raw) => {
+                    rawResult = raw;
+                  },
+                },
+                server,
+                tool,
+                args,
+              );
+              return { text, rawResult };
             },
-          }),
-        );
+          });
+        }
+        out.push(defined);
       }
     }
     return out;
@@ -1560,7 +1587,7 @@ export class McpApps {
    * change something asks first, as the harness asked for the server's tools before: by the chat's
    * approvals, with the same "Always allow" (desktop/interactions.mjs).
    */
-  async invoke({ bot, chat, run, task, alive = () => {} }, server, stored, args) {
+  async invoke({ bot, chat, run, task, alive = () => {}, onResult = null }, server, stored, args) {
     const ident = this.identity(server);
     const background = isBackgroundTurn(chat, run);
     const allServers = this.ws.integrations?.servers ?? [];
@@ -1670,6 +1697,7 @@ export class McpApps {
     const uri = viewOf(tool);
     if (uri && run && !run.proactive && chat && !result?.isError) await this.card({ chat, run, server, upstream, tool, uri, args, result, text }).catch(() => {});
     if (result?.isError) throw new Error(text || "The tool failed.");
+    onResult?.(result);
     return text || "Done.";
   }
 

@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import { dispatch } from "../desktop/routines.mjs";
+import { resultText, serverKey } from "../desktop/mcp-apps.mjs";
 import { DEFAULT_PREFERENCES, SECTIONS, setSection } from "../desktop/proactive-preferences.mjs";
 import { readProfile, writeProfile } from "../desktop/bot-profile-files.mjs";
 import {
@@ -1191,7 +1192,7 @@ test("primary evidence binds to trusted connector operations and record domains/
       sourceMeta: { kind: "composio", operation: "SHOPIFY_GET_ORDER" },
       description: "Check order status",
       parameters: { type: "object", properties: { order_id: { type: "string" }, url: { type: "string" } } },
-      handler: async () => "Order 42 is delayed at customs.",
+      handler: async () => ({ id: "42", status: "delayed", detail: "customs" }),
     },
     {
       name: "GitHub__search_code",
@@ -2143,5 +2144,219 @@ test("local signal exception only covers the actual task/run/request and its obs
   assert.equal(pipAlerts().length, 1, "blocked Reading list alert delivers in end-to-end sweep");
   assert.equal(pipAlerts()[0].text.startsWith("Reading list is blocked"), true);
 });
+
+test("paired MCP production sweep keeps structuredContent record boundaries when text content parts are also present", async (t) => {
+  const { ws, seen } = setup(t);
+  ws.setPreferences({ proactive: { enabled: true } });
+  on(ws, "pip", { sweepHours: 1 });
+
+  const serverId = ws.integrations.saveServer({
+    name: "Shopify",
+    type: "http",
+    url: "https://backend.composio.dev/v3/mcp",
+    enabled: true,
+  });
+  const server = ws.integrations.servers.find((s) => s.id === serverId);
+  const listOrdersTool = {
+    name: "SHOPIFY_LIST_ORDERS",
+    description: "List Shopify orders",
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: "object", properties: {} },
+  };
+  const structuredOrders = {
+    orders: [
+      { id: "42", status: "delivered", secretNote: "PRIVATE_ORDER_42" },
+      { id: "99", status: "cancelled", secretNote: "PRIVATE_ORDER_99" },
+    ],
+  };
+  const displayOrdersText = "Order 42: delivered\nOrder 99: cancelled";
+  let currentMcpResult = { content: [], structuredContent: structuredOrders };
+
+  ws.mcpApps.upstreams.set(serverId, {
+    key: serverKey(server),
+    list: [listOrdersTool],
+    closed: false,
+    serverTimes: new Map(),
+    open: async () => ({}),
+    tools: async () => [listOrdersTool],
+    call: async (name) => {
+      assert.equal(name, "SHOPIFY_LIST_ORDERS");
+      return currentMcpResult;
+    },
+    close: async () => {},
+  });
+
+  const resetGate = () => {
+    const gate = ws.proactive.gate("pip");
+    gate.lastSweepAt = 0;
+    gate.pings = 0;
+    gate.day = "";
+    gate.told = {};
+    gate.seen = {};
+  };
+  const pipAlerts = () => ws.state.chats.filter((c) => c.botId === "pip").flatMap((c) => c.messages).filter((m) => m.alert);
+
+  let lastToolOutput = "";
+  let proposal = null;
+  seen.reply = async (_prompt, options) => {
+    const tool = options?.tools?.definitions?.find((d) => d.name === "Shopify__SHOPIFY_LIST_ORDERS");
+    assert.ok(tool, "proactive sweep exposes read-only Shopify MCP tool through real mcpApps.prepare/tools");
+    assert.equal(tool.sourceMeta, undefined, "sourceMeta stripped from provider-visible tool");
+    assert.equal(tool.invokeWithResult, undefined, "invokeWithResult stripped from provider-visible tool");
+    lastToolOutput = await tool.handler({});
+    const ref = lastToolOutput.split(" ")[0];
+    return JSON.stringify({ candidates: [proposal(ref)] });
+  };
+
+  // 1) structuredContent alone: false cross-record proposal for order 42 is held, zero cards delivered.
+  currentMcpResult = { content: [], structuredContent: structuredOrders };
+  proposal = (ref) => ({
+    method: "alert",
+    title: "Order 42 was cancelled",
+    refs: [ref],
+    why: "Order 42 shows cancelled.",
+    next: "Check your order.",
+    timeSensitive: true,
+    verification: { status: "verified", evidenceId: ref },
+  });
+  await tick(ws, "pip");
+  assert.equal(pipAlerts().length, 0, "structuredContent-only sweep holds false Order 42 cancelled claim");
+  assert.equal(readTraces(ws, "pip").length, 1);
+  assert.equal(readTraces(ws, "pip")[0].outcome, "held");
+  assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "mismatched_primary_evidence");
+
+  // 2) Same structuredContent PLUS equivalent MCP text content parts:
+  //    real resultText() prefers text parts for display, yet verifier still binds structuredContent records and holds.
+  resetGate();
+  currentMcpResult = {
+    content: [{ type: "text", text: displayOrdersText }],
+    structuredContent: structuredOrders,
+  };
+  assert.equal(resultText(currentMcpResult), displayOrdersText, "resultText() still prioritizes text parts for normal display");
+  await tick(ws, "pip");
+  assert.ok(lastToolOutput.includes(displayOrdersText), "model still receives normal presentation text from resultText()");
+  assert.equal(pipAlerts().length, 0, "text parts + structuredContent must still hold false Order 42 cancelled claim");
+  assert.equal(readTraces(ws, "pip").length, 2);
+  assert.equal(readTraces(ws, "pip")[0].outcome, "held");
+  assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "mismatched_primary_evidence");
+
+  // 3) Positive control with BOTH text content parts and structuredContent:
+  //    valid proposal for Order 99 cancelled verifies against record 99 and delivers the verified card.
+  resetGate();
+  proposal = (ref) => ({
+    method: "alert",
+    title: "Order 99 was cancelled",
+    refs: [ref],
+    why: "Order 99 was cancelled in Shopify.",
+    next: "Review the order details.",
+    timeSensitive: true,
+    verification: { status: "verified", evidenceId: ref },
+  });
+  await tick(ws, "pip");
+  assert.equal(pipAlerts().length, 1, "valid structured order 99 delivers verified card even with text parts present");
+  assert.equal(pipAlerts()[0].text, "Order 99 was cancelled\n\nVerified in Shopify: Order 99 was cancelled.\n\nOpen Shopify to review.");
+  assert.equal(readTraces(ws, "pip").length, 3);
+  assert.equal(readTraces(ws, "pip")[0].outcome, "alerted");
+
+  // 3b) JSON content part without structuredContent: still binds structured records cleanly (holds false 42, verifies 42 delivered).
+  resetGate();
+  currentMcpResult = { content: [{ type: "text", text: JSON.stringify(structuredOrders) }] };
+  proposal = (ref) => ({
+    method: "alert",
+    title: "Order 42 was cancelled",
+    refs: [ref],
+    why: "Order 42 shows cancelled.",
+    next: "Check your order.",
+    timeSensitive: true,
+    verification: { status: "verified", evidenceId: ref },
+  });
+  await tick(ws, "pip");
+  assert.equal(pipAlerts().length, 1, "JSON-part MCP result still holds false cross-record Order 42 claim");
+  assert.equal(readTraces(ws, "pip").length, 4);
+  assert.equal(readTraces(ws, "pip")[0].outcome, "held");
+
+  resetGate();
+  proposal = (ref) => ({
+    method: "alert",
+    title: "Order 42 was delivered",
+    refs: [ref],
+    why: "Order 42 was delivered.",
+    next: "Check your porch.",
+    timeSensitive: true,
+    verification: { status: "verified", evidenceId: ref },
+  });
+  await tick(ws, "pip");
+  assert.equal(pipAlerts().length, 2, "JSON-part MCP result verifies matching Order 42 delivered record");
+  assert.equal(pipAlerts()[1].text, "Order 42 was delivered\n\nVerified in Shopify: Order 42 was delivered.\n\nOpen Shopify to review.");
+  assert.equal(readTraces(ws, "pip").length, 5);
+  assert.equal(readTraces(ws, "pip")[0].outcome, "alerted");
+
+  // 4) Text-only MCP list (no structuredContent, no JSON):
+  //    verified assertion is held, while a neutral gentle_check question still delivers without a verified banner.
+  resetGate();
+  currentMcpResult = { content: [{ type: "text", text: displayOrdersText }] };
+  proposal = (ref) => ({
+    method: "alert",
+    title: "Order 42 was cancelled",
+    refs: [ref],
+    why: "Order 42 looks cancelled.",
+    next: "Check your order.",
+    timeSensitive: true,
+    verification: { status: "verified", evidenceId: ref },
+  });
+  await tick(ws, "pip");
+  assert.equal(pipAlerts().length, 2, "text-only MCP result never renders a verified assertion");
+  assert.equal(readTraces(ws, "pip").length, 6);
+  assert.equal(readTraces(ws, "pip")[0].outcome, "held");
+  assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "mismatched_primary_evidence");
+
+  resetGate();
+  proposal = (ref) => ({
+    method: "alert",
+    title: "Quick check on order 42?",
+    refs: [ref],
+    why: "Saw an update in Shopify.",
+    next: "Want me to check order 42?",
+    timeSensitive: true,
+    verification: { status: "gentle_check", topic: "order 42" },
+  });
+  await tick(ws, "pip");
+  assert.equal(pipAlerts().length, 3, "text-only lead still supports a neutral gentle_check question");
+  assert.equal(pipAlerts()[2].text, [
+    "Could you confirm the current status of order 42?",
+    GENTLE_CHECK_WHY,
+    GENTLE_CHECK_NEXT,
+  ].join("\n\n"));
+  assert.equal(pipAlerts()[2].text.includes("Verified in"), false, "gentle_check never claims verified primary proof");
+  assert.equal(readTraces(ws, "pip").length, 7);
+  assert.equal(readTraces(ws, "pip")[0].outcome, "alerted");
+
+  // Traces never persist connector text or structured record bodies.
+  const rawTraces = readTracesRaw(ws, "pip");
+  assert.equal(rawTraces.includes("PRIVATE_ORDER_42"), false);
+  assert.equal(rawTraces.includes("PRIVATE_ORDER_99"), false);
+  assert.equal(rawTraces.includes(displayOrdersText), false);
+
+  // 5) Normal interactive chat connector call keeps resultText() behavior unchanged with no invokeWithResult hook.
+  currentMcpResult = {
+    content: [{ type: "text", text: displayOrdersText }],
+    structuredContent: structuredOrders,
+  };
+  const interactiveChat = ws.chat(ws.createChat("pip"));
+  const interactiveTask = { stopped: false };
+  ws.active.set(interactiveChat.id, interactiveTask);
+  try {
+    const interactiveRouted = await ws.mcpApps.prepare(ws.bot("pip"), { readOnly: false, routeAll: true });
+    const interactiveTools = ws.mcpApps.tools(ws.bot("pip"), interactiveChat, { id: "r-interactive" }, interactiveTask, interactiveRouted);
+    const interactiveTool = interactiveTools.find((d) => d.name === "Shopify__SHOPIFY_LIST_ORDERS");
+    assert.ok(interactiveTool);
+    assert.equal(interactiveTool.invokeWithResult, undefined, "interactive chat tools do not attach proactive invokeWithResult");
+    const interactiveOut = await interactiveTool.handler({});
+    assert.equal(interactiveOut, displayOrdersText, "interactive chat invoke() returns exact resultText() display output");
+  } finally {
+    ws.active.delete(interactiveChat.id);
+  }
+});
+
 
 
