@@ -1532,9 +1532,9 @@ describe("Continuity 14 — Sentinel Round 2 regressions", () => {
     const ask = await apps.callTool(chat.id, cardId, "GMAIL_SEND_EMAIL", args);
     assert.deepEqual(ask.needsApproval.recipients, ["pat@example.com"]);
     assert.ok(ask.needsApproval.approvalId);
-    // A member caller in a private chat cannot reuse the owner's grant either.
+    // A member caller in a private chat cannot reuse the owner's grant either, and gets no ticket.
     people = { invited: [] };
-    assert.ok((await apps.callTool(chat.id, cardId, "GMAIL_SEND_EMAIL", args, { caller: "m1" })).needsApproval);
+    await assert.rejects(() => apps.callTool(chat.id, cardId, "GMAIL_SEND_EMAIL", args, { caller: "m1" }), /Only the computer's owner/);
     people = { invited: ["m1"] };
 
     // approved:true without the ticket, or with changed recipients, is refused.
@@ -1991,5 +1991,91 @@ describe("Continuity 14 — Sentinel Round 4 regressions", () => {
     await assert.rejects(() => a.apps.readResource(a.chat.id, a.cardId, "ui://gmail/view.html"), /gmail set to Off/);
     assert.equal(a.state.reads, 0);
     assert.equal(a.apps.view(a.chat.id, a.cardId, { html: true }).html, "<div>v</div>");
+  });
+});
+
+describe("Continuity 14 — Sentinel Round 5 regressions", () => {
+  it("R5-1: through the Link, a member can't authorize a card email send from the owner's account; the owner still can", async (t) => {
+    const { deviceCall } = await import("../desktop/device-call.mjs");
+    const { mcpAppHandlers } = await import("../desktop/mcp-apps.mjs");
+    const dir = tempDir(t);
+    const grants = new RecipientGrants({ dir });
+    const ws = new Workspace(dir, fakeClient().client, () => {}, { recipientGrants: grants, people: () => ({ invited: ["m1"] }) });
+    t.after(() => ws.close());
+    const bot = ws.state.bots[0];
+    const chat = ws.chat(ws.createChat(bot.id, "Shared card"));
+    ws.integrations.saveServer({ name: "work_apps", type: "http", url: "https://connect.composio.dev/mcp", enabled: true });
+    const server = ws.integrations.servers.find((s) => s.name === "work_apps");
+    const apps = new McpApps(ws);
+    ws.mcpApps = apps;
+    const app = { _meta: { ui: { visibility: ["model", "app"] } }, inputSchema: { type: "object", properties: {} } };
+    const { randomUUID } = await import("node:crypto");
+    const { mkdirSync } = await import("node:fs");
+    const cardId = randomUUID();
+    mkdirSync(apps.folder(cardId), { recursive: true });
+    writeFileSync(join(apps.folder(cardId), "view.html"), "<div>v</div>");
+    writeFileSync(join(apps.folder(cardId), "payload.json"), JSON.stringify({ server: server.id, tool: { name: "GMAIL_LIST_MESSAGES" }, input: {}, result: {}, csp: { resourceDomains: [], connectDomains: [] } }));
+    ws.state.runs.push({ id: "r-" + cardId, chatId: chat.id, mcpApps: [{ id: cardId, server: server.name }] });
+    const up = { closed: false, read: async () => ({ contents: [] }) };
+    apps.upstreams.set(server.id, up);
+    apps.upstream = () => up;
+    apps.fetchList = async () => [{ name: "GMAIL_SEND_EMAIL", ...app }, { name: "GMAIL_LIST_MESSAGES", annotations: { readOnlyHint: true }, ...app }];
+    let sends = 0;
+    apps.call = async (_s, tool) => {
+      if (tool.name === "GMAIL_SEND_EMAIL") sends++;
+      return { content: [{ type: "text", text: "ok" }] };
+    };
+    const call = deviceCall({ workspace: ws, handlers: mcpAppHandlers(ws), folders: null });
+    const member = { principal: { kind: "member", memberId: "m1", name: "Sam" } };
+    const args = { to: "pat@example.com", subject: "Hi", body: "x" };
+
+    // The member's reads still work.
+    assert.ok((await call("mcpApps.callTool", [chat.id, cardId, "GMAIL_LIST_MESSAGES", {}], member)).result);
+    // The member's send is refused with no ticket, also when claiming approval.
+    await assert.rejects(() => call("mcpApps.callTool", [chat.id, cardId, "GMAIL_SEND_EMAIL", args], member), /Only the computer's owner/);
+    await assert.rejects(() => call("mcpApps.callTool", [chat.id, cardId, "GMAIL_SEND_EMAIL", args, { approved: true }], member), /Only the computer's owner/);
+    assert.equal(apps.pendingCardApprovals.size, 0);
+    // A ticket the owner was issued can't be redeemed by the member.
+    const ownerAsk = await call("mcpApps.callTool", [chat.id, cardId, "GMAIL_SEND_EMAIL", args], {});
+    assert.ok(ownerAsk.needsApproval.approvalId);
+    await assert.rejects(
+      () => call("mcpApps.callTool", [chat.id, cardId, "GMAIL_SEND_EMAIL", args, { approved: true, approvalId: ownerAsk.needsApproval.approvalId }], member),
+      /Only the computer's owner/,
+    );
+    assert.equal(sends, 0);
+    // The owner's explicit approval still sends.
+    assert.ok((await call("mcpApps.callTool", [chat.id, cardId, "GMAIL_SEND_EMAIL", args, { approved: true, approvalId: ownerAsk.needsApproval.approvalId }], {})).result);
+    assert.equal(sends, 1);
+  });
+
+  it("R5-2: a Background Sync toolkit deny alone limits a background card to its exact recorded resource", async (t) => {
+    const { ws, bot } = makeWorkspace(t);
+    const chat = ws.chat(ws.createChat(bot.id, "Background card"));
+    ws.integrations.saveServer({ name: "work_apps", type: "http", url: "https://connect.composio.dev/mcp", enabled: true });
+    const server = ws.integrations.servers.find((s) => s.name === "work_apps");
+    const apps = new McpApps(ws);
+    const { randomUUID } = await import("node:crypto");
+    const { mkdirSync } = await import("node:fs");
+    const cardId = randomUUID();
+    mkdirSync(apps.folder(cardId), { recursive: true });
+    writeFileSync(join(apps.folder(cardId), "view.html"), "<div>cached</div>");
+    writeFileSync(
+      join(apps.folder(cardId), "payload.json"),
+      JSON.stringify({ server: server.id, tool: { name: "GMAIL_LIST_MESSAGES" }, toolkit: "gmail", uri: "ui://composio/gmail/view.html", input: {}, result: {}, csp: { resourceDomains: [], connectDomains: [] } }),
+    );
+    // A routine's run: a background turn, with no routine or Space scope set.
+    ws.state.runs.push({ id: "r-bg", chatId: chat.id, scheduleId: "sched-1", mcpApps: [{ id: cardId, server: server.name }] });
+    let reads = 0;
+    const up = { closed: false, read: async (_u, { alive = () => {} } = {}) => (alive(), reads++, { contents: [] }) };
+    apps.upstreams.set(server.id, up);
+    apps.upstream = () => up;
+    // Only Background Sync denies a toolkit (stored as the flat toolkit → deny map).
+    ws.state.settings.backgroundSync = { ...(ws.state.settings.backgroundSync ?? {}), composio: { slack: "deny" } };
+
+    await assert.rejects(() => apps.readResource(chat.id, cardId, "ui://composio/slack/messages"), /can't attribute/);
+    assert.equal(reads, 0);
+    await apps.readResource(chat.id, cardId, "ui://composio/gmail/view.html");
+    assert.equal(reads, 1);
+    assert.equal(apps.view(chat.id, cardId, { html: true }).html, "<div>cached</div>");
   });
 });

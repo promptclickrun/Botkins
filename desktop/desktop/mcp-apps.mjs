@@ -59,6 +59,7 @@ import {
   composioToolBlockedInBackground,
   filterComposioSearchResult,
   findComposioServer,
+  deniedComposioToolkits,
   isBackgroundTurn,
   isComposioEndpoint,
   isComposioServer,
@@ -1680,13 +1681,7 @@ export class McpApps {
         if (k.startsWith("composio__") && v === "off") return true;
       }
     }
-    if (isBackgroundTurn(chat, run)) {
-      const bgComp = this.ws.state?.settings?.backgroundSync?.composio;
-      if (bgComp && typeof bgComp === "object") {
-        if (bgComp.default === "deny") return true;
-        if (bgComp.toolkits && Object.values(bgComp.toolkits).some((v) => v === "deny")) return true;
-      }
-    }
+    if (isBackgroundTurn(chat, run) && deniedComposioToolkits(this.ws.state?.settings).size > 0) return true;
     return false;
   }
 
@@ -2248,6 +2243,11 @@ export class McpApps {
     }
 
     const requiresExplicitApproval = mustAskForEmail || (needsOrdinaryApproval && !standingCoversEntireCall);
+    // An outbound send from the owner's connected account needs the owner's own yes. A member may use a card's
+    // reads, but a send that needs confirmation is refused for them with no ticket and nothing sent.
+    if (emailSends.length > 0 && requiresExplicitApproval && callerKey !== "owner") {
+      throw new Error("Only the computer's owner can allow sending email from " + card.server + " in this view.");
+    }
     if (emailSends.length > 0 && requiresExplicitApproval) {
       const now = this.now();
       for (const [k, ticket] of this.pendingCardApprovals) {
