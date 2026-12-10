@@ -175,8 +175,8 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
   const bot = bots.find((item) => item.id === draft.botId);
   const settings = useSettings();
   // The routine runs on its bot's computer, with that computer's models.
-  const models = useModelsFor(bot?.hostId);
-  const defaultProvider = defaultProviderOf(useProvidersFor(bot?.hostId));
+  const { value: models } = useModelsFor(bot?.hostId);
+  const defaultProvider = defaultProviderOf(useProvidersFor(bot?.hostId).value);
   const shownModel = describeChoice(draft.model ?? routineDefault(settings, bot), models, defaultProvider);
   const pickModel = () => {
     holdRoutineModel(draft.model, (model) => set({ model }));

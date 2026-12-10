@@ -43,7 +43,7 @@ export function CoordinatorContent({ project }: { project: Project }) {
   const settings = usePart("settings");
   const bots = useBots().filter((bot) => !bot.hidden && canUseProject(settings, bot, project));
   // The project's own computer runs its coordinator, with that computer's models.
-  const models = useModelsFor((project as Project & { hostId?: string }).hostId) ?? [];
+  const models = useModelsFor((project as Project & { hostId?: string }).hostId).value ?? [];
   const current = project.coordinator;
   const [busy, setBusy] = useState(false);
   const save = async (next: CoordinatorSetting | null) => {

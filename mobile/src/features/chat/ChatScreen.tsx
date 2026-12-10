@@ -801,7 +801,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const bots = useMemo(() => new Map(allBots.map((b) => [b.id, b])), [allBots]);
   const settings = useSettings();
   // The chat's own computer's models: its providers run the turn (the unified view shows several computers).
-  const models = useModelsFor(chat?.hostId);
+  const { value: models } = useModelsFor(chat?.hostId);
   const state = useChatActivity(chatId);
   const streaming = useApp((state) => Object.hasOwn(state.parts.live?.streams ?? {}, chatId));
   // The chat's run part: the turn under way, or its newest turn when that ended without a reply.

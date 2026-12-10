@@ -4,7 +4,8 @@ import * as WebBrowser from "expo-web-browser";
 import { Copy, Download, ExternalLink, KeyRound, LogOut, Power } from "lucide-react-native";
 import { Alert, StyleSheet, View } from "react-native";
 import type { ProviderStatus } from "@/link/types";
-import { refresh, useCapability, useMember, useModels, useProviders, useProvidersHostId } from "@/state/hooks";
+import { refresh, useCapability, useListHostMeta, useMember, useModels, useProvidersFor, useProvidersHostId } from "@/state/hooks";
+import { hostListErrorMessage } from "@/state/hostListError";
 import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
 import { Badge, Button, EmptyState, Group, IconButton, IconTile, Label, Loading, Page, ProviderIcon, radius, Row, space, T, useTheme } from "@/ui";
@@ -16,14 +17,24 @@ import { providerBadge } from "./status";
 
 export default function ProviderPage() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const providers = useProviders();
+  const providersState = useProvidersFor(undefined);
+  const hostMeta = useListHostMeta(null);
+  const providers = providersState.value;
   const providersHostId = useProvidersHostId();
   const member = useMember();
   const provider = providers?.find((entry) => entry.id === id);
   if (member) return <Page><EmptyState title="Only the owner can manage providers" /></Page>;
   if (!providers) return (
       <Page>
-        <Loading />
+        {providersState.error && !providersState.loading ? (
+          <EmptyState
+            {...hostListErrorMessage(providersState.error, hostMeta.name, hostMeta.disconnected, "providers")}
+            action="Retry"
+            onAction={() => void providersState.reload()}
+          />
+        ) : (
+          <Loading />
+        )}
       </Page>
     );
   if (!provider)

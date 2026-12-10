@@ -7,7 +7,8 @@ import { memo, type ReactNode, useMemo, useState } from "react";
 import { TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { FastMode, ModelChoice, ModelInfo } from "@/link/types";
-import { useBot, useBots, useCan, useChat, useItemListHost, useModelsFor, usePart, useProvidersFor, useSettings } from "@/state/hooks";
+import { useBot, useBots, useCan, useChat, useItemListHost, useListHostMeta, useModelsFor, usePart, useProvidersFor, useSettings } from "@/state/hooks";
+import { hostListErrorMessage } from "@/state/hostListError";
 import { api, attempt } from "@/state/link";
 import { setPrefs, usePrefs } from "@/state/prefs";
 import { chooseModel, effectiveModel, effortLabel, findModel, groupModels, type ModelGroup, modelKey, routineDefault } from "@/state/models";
@@ -96,13 +97,14 @@ const modelSubtitle = (model: ModelInfo) => (model.available ? [contextFact(mode
 
 /** Pickers for one bot, chat, routine or message: they list the models of the computer it runs on. */
 const ITEM_SCOPES: ReadonlyArray<Scope> = ["chat", "bot", "botBackup", "routine", "message"];
-const openInfo = (model: ModelInfo) => router.push({ pathname: "/chat/model-info", params: { model: model.id, provider: model.provider ?? "" } });
+const openInfo = (model: ModelInfo, hostId?: string | null) =>
+  router.push({ pathname: "/chat/model-info", params: { model: model.id, provider: model.provider ?? "", ...(hostId ? { hostId } : {}) } });
 
 /**
  * One model's row. Memoized, with callbacks that take the model, so a keystroke in the search
  * redraws only the rows that come or go, not every row on screen.
  */
-const ModelRow = memo(function ModelRow({ model, selected, onPick }: { model: ModelInfo; selected: boolean; onPick: (model: ModelInfo) => void }) {
+const ModelRow = memo(function ModelRow({ model, selected, hostId, onPick }: { model: ModelInfo; selected: boolean; hostId?: string | null; onPick: (model: ModelInfo) => void }) {
   return (
     <Choice
       title={model.name}
@@ -111,7 +113,7 @@ const ModelRow = memo(function ModelRow({ model, selected, onPick }: { model: Mo
       selected={selected}
       disabled={!model.available}
       onPress={() => onPick(model)}
-      onInfo={() => openInfo(model)}
+      onInfo={() => openInfo(model, hostId)}
     />
   );
 });
@@ -170,12 +172,20 @@ function Picker() {
   // A bot's, chat's or routine's own computer runs its turn, so its models are listed (the unified view
   // shows several computers); the defaults in Settings are the Settings computer's.
   const itemHost = ITEM_SCOPES.includes(scope) ? (bot?.hostId ?? chat?.hostId) : undefined;
+  const itemHostName = ITEM_SCOPES.includes(scope) ? (bot?.hostName ?? chat?.hostName) : undefined;
   const listHost = useItemListHost(itemHost);
-  const catalog = useModelsFor(itemHost);
+  const modelsState = useModelsFor(itemHost);
+  const providersState = useProvidersFor(itemHost);
+  const hostMeta = useListHostMeta(listHost, listHost ? itemHostName : undefined);
+  const catalog = modelsState.value;
   // Botkins Router ("model-router-v1") is a model choice for chats, bots and the defaults, never a backup, compaction or upkeep model.
   const models = useMemo(() => (["backup", "botBackup", "compaction", "upkeep"].includes(scope) ? catalog?.filter((m) => m.provider !== "botkins-router") : catalog), [catalog, scope]);
-  const providers = useProvidersFor(itemHost);
+  const providers = providersState.value;
   const defaultProvider = defaultProviderOf(providers);
+  const retry = () => {
+    void modelsState.reload();
+    void providersState.reload();
+  };
 
   const saved =
     (scope === "global" ? settings?.model : scope === "routines" ? settings?.routineModel : scope === "subagents" ? settings?.subagentModel : scope === "compaction" ? settings?.compactionModel : scope === "upkeep" ? settings?.upkeepModel : scope === "backup" ? settings?.backupModel : scope === "botBackup" ? bot?.backupModel : scope === "bot" ? bot?.model : scope === "routine" || scope === "message" ? held?.value : chat?.model) ?? null;
@@ -346,9 +356,13 @@ function Picker() {
   ) : null;
 
   return (
-    <Sheet title="Model" action={scope === "routine" || scope === "message" ? "Done" : "Save"} onAction={() => void save()} actionDisabled={(same(choice, saved) && (speed ?? null) === (savedSpeed ?? null)) || (scope === "global" && !choice)} actionLoading={busy} footer={footer}>
+    <Sheet title="Model" action={scope === "routine" || scope === "message" ? "Done" : "Save"} onAction={() => void save()} actionDisabled={!models || (same(choice, saved) && (speed ?? null) === (savedSpeed ?? null)) || (scope === "global" && !choice)} actionLoading={busy} footer={footer}>
       {!models ? (
-        <Loading label="Loading models" delay={0} />
+        modelsState.error && !modelsState.loading ? (
+          <EmptyState {...hostListErrorMessage(modelsState.error, hostMeta.name, hostMeta.disconnected)} action="Retry" onAction={retry} />
+        ) : (
+          <Loading label="Loading models" delay={0} />
+        )
       ) : models.length === 0 ? (
         <EmptyState title="No models yet" action="Model providers" onAction={() => router.dismissTo("/models")} />
       ) : (
@@ -426,7 +440,7 @@ function Picker() {
                     {!!section.title && group.sections.length > 1 && <Label style={{ marginTop: space.xs }}>{section.title}</Label>}
                     <Group>
                       {section.models.map((model) => (
-                        <ModelRow key={modelKey(model)} model={model} selected={!!choice && chosen === model} onPick={pick} />
+                        <ModelRow key={modelKey(model)} model={model} selected={!!choice && chosen === model} hostId={listHost} onPick={pick} />
                       ))}
                       {at === sections.length - 1 && rest > 0 && <MoreRow key="more" rest={rest} providerName={group.name} onPress={() => more(group.provider)} />}
                     </Group>

@@ -165,8 +165,8 @@ function BotDetail({ bot }: { bot: Bot }) {
   const panels = usePart("panels");
   const settings = useSettings();
   // The bot's own computer's models (the unified view shows several computers).
-  const models = useModelsFor(bot.hostId);
-  const defaultProvider = defaultProviderOf(useProvidersFor(bot.hostId));
+  const { value: models } = useModelsFor(bot.hostId);
+  const defaultProvider = defaultProviderOf(useProvidersFor(bot.hostId).value);
   const skills = useSkills();
   const skillsOffForAll = usePart("skills")?.disabled;
   const servers = usePart("mcp");

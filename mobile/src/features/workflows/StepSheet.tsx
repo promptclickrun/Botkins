@@ -1184,7 +1184,7 @@ function AskEditor({
   const cfg = node.config ?? {};
   const bots = useBots();
   // The step's bot runs it on its own computer, with that computer's models.
-  const models = useModelsFor(bots.find((b) => b.id === cfg.botId)?.hostId);
+  const { value: models } = useModelsFor(bots.find((b) => b.id === cfg.botId)?.hostId);
   const outputs: { name: string; type?: string; choices?: string[] }[] = Array.isArray(cfg.outputFields) ? cfg.outputFields : [];
   const setOutputs = (next: typeof outputs) => setConfig({ outputFields: next });
   return (

@@ -3,10 +3,11 @@ import { RouterEntryRow } from "./Router";
 import { type Href, router } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
-import { refresh, useCan, useMember, useModels, useOnline, usePart, useProviders, useSettings } from "@/state/hooks";
+import { refresh, useCan, useListHostMeta, useMember, useModelsFor, useOnline, usePart, useProvidersFor, useSettings } from "@/state/hooks";
+import { hostListErrorMessage } from "@/state/hostListError";
 import { api, attempt } from "@/state/link";
 import { ChoiceMenu } from "@/features/settings/Chat";
-import { Badge, Group, Label, Loading, Page, ProviderIcon, Row, space, T } from "@/ui";
+import { Badge, EmptyState, Group, Label, Loading, Page, ProviderIcon, Row, space, T } from "@/ui";
 import { defaultProviderOf, describeChoice } from "./shared";
 import { providerBadge, providerLine } from "./status";
 
@@ -29,8 +30,11 @@ const compactKeepOption = (pct: number) => ({
 /** The computer's default model and the providers models come from. */
 export default function Providers() {
   const settings = useSettings();
-  const models = useModels();
-  const providers = useProviders();
+  const modelsState = useModelsFor(undefined);
+  const providersState = useProvidersFor(undefined);
+  const hostMeta = useListHostMeta(null);
+  const models = modelsState.value;
+  const providers = providersState.value;
   const member = useMember();
   const online = useOnline();
   const canManage = useCan("agents", "manage");
@@ -210,7 +214,18 @@ export default function Providers() {
       {!member && <View>
         <Label>Providers</Label>
         {!providers ? (
-          <Loading />
+          providersState.error && !providersState.loading ? (
+            <EmptyState
+              {...hostListErrorMessage(providersState.error, hostMeta.name, hostMeta.disconnected, "providers")}
+              action="Retry"
+              onAction={() => {
+                void providersState.reload();
+                void modelsState.reload();
+              }}
+            />
+          ) : (
+            <Loading />
+          )
         ) : (
           <Group>
             {providers.map((provider) => {
