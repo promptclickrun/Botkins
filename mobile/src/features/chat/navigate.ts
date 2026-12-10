@@ -2,6 +2,7 @@
 import { type Href, router } from "expo-router";
 import { navigationRef } from "expo-router/build/global-state/navigationRef";
 import { spaceRoute } from "@/features/spaces/logic";
+import { primeChat } from "@/state/link";
 import { type ChatParams, navigateToChat, type StackState } from "./chatNavigation";
 
 export { chatInStack, chatRouteId, navigateToChat, type ChatParams } from "./chatNavigation";
@@ -18,6 +19,7 @@ function rootStackState(): StackState | undefined {
  * absent -> push.
  */
 export function openChat(id: string, extra?: Omit<ChatParams, "id">, options?: { resetToHome?: boolean }) {
+  primeChat(id, { withReply: true });
   const params: ChatParams = {
     id,
     ...(extra?.draft !== undefined && { draft: extra.draft }),

@@ -47,6 +47,8 @@ export const WORKSPACE = {
   setBotProactive: cmd("bots proactive"),
   proactiveAct: cmd("bots alert"),
   ...each("botMemory setBotMemory", cmd("bots memory")),
+  ...each("botProfile setBotProfile", cmd("bots profile")),
+  ...each("botVoiceContext rebuildBotVoiceContext", cmd("bots voice-context")),
   ...each("botLearning setBotLearning", cmd("bots learning")),
   ...each("addSection", cmd("bots sections add")),
   renameSection: cmd("bots sections rename"),
@@ -395,6 +397,8 @@ export const WORKSPACE = {
   refreshPanel: cmd("panels refresh"),
   routine: cmd("panels routine set"), // and `panels routine pause`, `resume` and `remove`
   boardAct: cmd("cards act"),
+  feedBrief: cmd("cards brief"),
+  setFeedBrief: cmd("cards set-brief"),
   // Spaces ("spaces-v1"): the app's twelve calls, and the link's own for sharing, order and "Notify me", as the owner's window makes them.
   "spaces.read": cmd("spaces show"), // and `spaces list`
   "spaces.create": cmd("spaces add"),
@@ -676,6 +680,9 @@ export const CHANGES = {
   // The bot's name only: not the alert's words, and not what was offered.
   "bots.proactive.act": (args, value) => value?.name ?? args?.[0],
   "bots.memory.set": (args, value) => value?.name ?? args?.[0],
+  // A profile file saved: the bot and the file's name, never its text.
+  "bots.profile.set": (args, value) => (value?.name && value?.file ? value.name + " " + value.file : (args?.[0] ?? null)),
+  "bots.voiceContext.rebuild": (args, value) => value?.name ?? args?.[0],
   "bots.learning.set": (args, value) => value?.name ?? args?.[0],
   "bots.sections.add": (args, value) => value?.name ?? args?.[0],
   "bots.sections.rename": (args, value) => value?.name ?? args?.[0],
@@ -881,6 +888,7 @@ export const CHANGES = {
   "panel.note": (args, value) => value?.panel?.id,
   "panel.noteRemove": (args, value) => value?.panel?.id,
   "card.act": (args, value) => (value?.card?.id ? value.card.id + " (" + value.action + ")" : null),
+  "card.setBrief": (args, value) => (value?.changed ? (value.queued ? "updated (fresh post queued)" : "updated") : "unchanged"),
   // ── Sharing a space (control-sharing.mjs) ──
   // By the space's name and the level it got: `Launch (link)`, `Launch (all members)`. A name that cannot be in a line leaves the level alone. Never the link, a person's name or a note.
   "sharing.set": (args, value) => levelOf(value?.name ?? args?.[0], { private: "private", members: "picked people", team: "all members" }[value?.access ?? args?.[1]?.access]),
@@ -974,7 +982,7 @@ export const CHANGES = {
 export const READS = ["interactions.list", "skills.review", "chat.scriptCommand", "skillsCatalog.search", "skillsCatalog.preview", "skillsCatalog.featured", "market.catalog", "market.skillImage", "market.skillPreview", "market.packPreview", "market.templatePreview", "market.recipeList", "market.recipePreview", "mcpCatalog.list", "piPackages.browse", "piPackages.preview", "piPackages.list", "status", "logs.read", "doctor", "events.wait", "pair.status", "devices.list", "bots.list", "bots.get", "providers.list", "providers.services", "providers.login.read", "providers.login.input", "providers.login.cancel", "models", "models.holds", "models.decisions", "chat.open", "chat.list", "chat.send", "chat.read", "chat.stop", "runs.list", "routines.list", "plugins.list", "plugins.marketplaces", "plugins.refresh", "plugins.browse", "plugins.preview", "config.get", "config.describe", "relay.status", "update.status", "update.check", "methods", "telemetry.status", "plugins.get", "tools.list", "tools.get", "tools.import.preview", "tools.signIn.read", "tools.signIn.input", "tools.signIn.cancel", "skills.list", "skills.get", "bots.tools", "bots.toolPolicy.list", "bots.access", "bots.menu", "folders.list", "gadgets.get", "profile.status", "profile.home"];
 // The reads of the rest of the workspace, one line for each area (each area's builder writes only its own line).
 export const MORE_READS = {
-  bots: ["bots.flags", "bots.proactive", "bots.memory", "bots.learning", "bots.sections", "bots.sections.get", "bots.importable", "bots.import.preview", "bots.export", "bots.importFile.preview", "templates.list", "templates.get", "templates.import.preview", "templates.browse", "templates.market"],
+  bots: ["bots.flags", "bots.proactive", "bots.memory", "bots.profile", "bots.voiceContext", "bots.learning", "bots.sections", "bots.sections.get", "bots.importable", "bots.import.preview", "bots.export", "bots.importFile.preview", "templates.list", "templates.get", "templates.import.preview", "templates.browse", "templates.market"],
   chats: ["chats.list", "chats.get", "chats.search", "chats.queue", "chats.helpers", "chats.mentions", "chats.aside", "chats.sections", "chats.projectLook", "chats.messages", "chats.export", "workers.list", "workers.show"], // (`chats.aside` asks the chat's model a question that the chat does not keep.)
   routines: ["routines.get", "routines.runs", "routines.runDetail", "routines.review", "routines.when", "routines.schedules", "workflows.list", "workflows.export", "workflows.deliveries", "workflows.pipelines", "github.status", "github.installUrl"],
   projects: ["projects.list", "projects.get", "projects.threadStatus", "projects.route", "projects.artifacts", "projects.changes", "projects.diff", "jobs.list", "jobs.setup", "jobs.status", "todos.list", "todos.get", "tasks.list", "tasks.inbox", "tasks.stats", "tasks.filters", "tasks.filterApply", "tasks.get", "tasks.notes", "notes.list", "notes.get", "artifacts.list", "artifacts.read", "artifacts.resolve"],
@@ -983,7 +991,7 @@ export const MORE_READS = {
   credentials: ["credentials.list", "credentials.grants", "credentials.audit", "credentials.vault", "credentials.managers", "protonPass.installPlan", "protonPass.signInRead", "providers.usage", "providers.installPlan", "providers.install.read", "providers.install.input", "providers.install.cancel"],
   voice: ["voice.get", "voice.options", "voice.models.list"], // (`voice.options` can make the service ask a provider for its lists, with the saved key, at the address that the app saved: the call cannot choose it.)
   // (Spaces and panels)
-  spaces: ["space.list", "space.get", "panel.list", "panel.get", "panel.routine.review", "card.list", "card.get"],
+  spaces: ["space.list", "space.get", "panel.list", "panel.get", "panel.routine.review", "card.list", "card.get", "card.brief"],
   // (Sharing a space)
   sharing: ["sharing.list", "sharing.get", "sharing.preview", "sharing.getLinks"], // (`sharing.preview` changes nothing: it says who a change would add.)
   // (The team)

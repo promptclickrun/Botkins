@@ -22,9 +22,10 @@ function become(state: string) {
   for (const listener of listeners) listener(state);
 }
 /** Every set of chats the link was told to follow. */
-const watches: [string[], string | undefined][] = [];
+const watches: [string[], string | undefined, string[] | undefined][] = [];
 let textOn = true;
 let mode: () => string;
+let bootCacheWrites = 0;
 
 test("locked background boot parks storage recovery, and a later push restores the link for one sync", async () => {
   standIn("react-native", { AppState: appState, Platform: { OS: "ios" } });
@@ -35,7 +36,7 @@ test("locked background boot parks storage recovery, and a later push restores t
   standIn("../src/state/nearby", {});
   standIn("../src/state/presence", {});
   standIn("../modules/botkins-cipher", { nativeCipher: null });
-  standIn("../src/state/bootCache", { readBootCache: () => null, writeBootCache: async () => {}, forgetBootCache: () => {} });
+  standIn("../src/state/bootCache", { readBootCache: () => null, writeBootCache: async () => { bootCacheWrites++; }, forgetBootCache: () => {} });
   standIn("../src/state/prefs", { usePrefs: { getState: () => ({ primaryHost: null }) }, loadPrefs: async () => {} });
   standIn("../src/state/chatPrefs", {
     useChatPrefs: { subscribe() {}, getState: () => ({ textStreaming: textOn }) },
@@ -57,7 +58,7 @@ test("locked background boot parks storage recovery, and a later push restores t
     constructor(_: unknown, readonly options: { onSync(): void; textStreaming(route: string): string }) {
       mode = () => options.textStreaming("direct");
     }
-    watch(ids: string[], kept?: string) { watches.push([ids, kept]); }
+    watch(ids: string[], kept?: string, replies?: string[]) { watches.push([ids, kept, replies]); }
     textStreamingChanged() {}
     watchReasoning() {}
     start(options: { resting: boolean }) { assert.equal(options.resting, true); starts++; }
@@ -91,7 +92,7 @@ test("only a foreground message view streams replies and a push releases the kep
   closeChat();
   assert.equal(mode(), "whole", "the sheet still holds the page after the reply goes out of view");
   closeSheet();
-  assert.deepEqual(watches.at(-1), [[], "chat"]);
+  assert.deepEqual(watches.at(-1)?.slice(0, 2), [[], "chat"]);
   assert.equal(chatOnScreen(), undefined);
 
   closeChat = watchChat("chat", true);
@@ -99,14 +100,83 @@ test("only a foreground message view streams replies and a push releases the kep
   assert.equal(mode(), "whole", "a push can wake before a screen has released its watch");
   closeChat();
   become("active");
+  // Wake immediately primes the last foreground chat before React remounts watchChat.
+  assert.deepEqual(watches.at(-1), [["chat"], undefined, []]);
   closeChat = watchChat("chat", true);
   assert.equal(chatOnScreen(), "chat");
-  assert.deepEqual(watches.at(-1), [["chat"], undefined]);
+  assert.deepEqual(watches.at(-1), [["chat"], undefined, ["chat"]]);
   assert.equal(mode(), "chunks");
   become("background");
   closeChat();
   assert.equal(await syncForPush(100), true);
-  assert.deepEqual(watches.at(-1), [[], undefined]);
+  assert.deepEqual(watches.at(-1)?.slice(0, 2), [[], undefined]);
   become("active");
+  // Without a mounted screen yet, mode stays "whole", while the last foreground chat is still primed for wake.
   assert.equal(mode(), "whole");
+  assert.deepEqual(watches.at(-1), [["chat"], undefined, []]);
+});
+
+test("primeChat hands off to watchChat in one batched watch with identical reply set and background push prefetches stale chats", async () => {
+  const { primeChat, watchChat, syncForPush } = load("../src/state/link");
+  const { useApp } = load("../src/state/store");
+  watches.length = 0;
+
+  // Tap-to-open: primeChat starts watching with reply; watchChat handoff emits identical tuple (no intermediate replies=[]).
+  primeChat("tapped", { withReply: true });
+  assert.deepEqual(watches.at(-1), [["tapped"], undefined, ["tapped"]]);
+  const callsBeforeMount = watches.length;
+  const closeTapped = watchChat("tapped", true);
+  assert.equal(watches.length, callsBeforeMount + 1, "batched watchChat publishes once, not twice");
+  assert.deepEqual(watches.at(-1), [["tapped"], undefined, ["tapped"]]);
+
+  // Background push with stale summary prefetches the stale chat via bgWatch, flushes cache, and restores empty watch.
+  useApp.setState({
+    synced: true,
+    parts: { chats: [{ id: "tapped", botId: "b", title: "Tapped", time: 999, count: 5, unread: true }] },
+    chats: {},
+  });
+  become("background");
+  closeTapped();
+  watches.length = 0;
+  const writesBefore = bootCacheWrites;
+  assert.equal(await syncForPush(5000), true);
+  assert.ok(watches.some(([ids]) => ids.includes("tapped")), "background push watched stale chat");
+  assert.deepEqual(watches.at(-1)?.slice(0, 2), [[], undefined], "background watch released before resting");
+  assert.ok(bootCacheWrites > writesBefore, "boot cache flushed during background push before sleep");
+
+  // Returning to foreground still remembers `tapped` as lastForegroundChat even after the background push!
+  become("active");
+  assert.deepEqual(watches.at(-1), [["tapped"], undefined, []]);
+});
+
+test("a cache made from the same lists and pages is not written again, and a wake in the background follows no chat", async () => {
+  const { flushBootCache, watchChat, holdBackgroundLink, restIfAway } = load("../src/state/link");
+  const { useApp } = load("../src/state/store");
+  become("active");
+  // The chat the last test left followed ahead of its screen is taken over and closed.
+  watchChat("tapped", false)();
+  const row = { id: "one", botId: "b", title: "One", time: 1, count: 1 };
+  useApp.setState({ synced: true, parts: { chats: [row], bots: [] }, chats: {} });
+  await flushBootCache();
+  const written = bootCacheWrites;
+  // A reply's words, a run's steps and who is typing change many times a second: none of it is the cache's.
+  useApp.setState((state: { parts: object }) => ({ parts: { ...state.parts, runs: [{ id: "r1" }], live: { streams: { one: true }, thinking: {}, intents: {}, speakers: {}, queued: {}, requests: [], active: ["one"] } } }));
+  await flushBootCache();
+  await flushBootCache();
+  assert.equal(bootCacheWrites, written, "nothing the cache holds changed, so nothing is written");
+  useApp.setState((state: { parts: object }) => ({ parts: { ...state.parts, chats: [{ ...row, time: 2, count: 2 }] } }));
+  await flushBootCache();
+  assert.equal(bootCacheWrites, written + 1, "a changed list is written once");
+
+  // The chat that was open when the phone was put away: a push's wake in the background does not follow it.
+  const close = watchChat("one", true);
+  become("background");
+  close();
+  restIfAway();
+  watches.length = 0;
+  const release = holdBackgroundLink("push");
+  assert.ok(!watches.some(([ids]) => ids.includes("one")), "a wake in the background follows nothing that isn't shown");
+  release();
+  become("active");
+  assert.deepEqual(watches.at(-1), [["one"], undefined, []], "back in front, the chat is followed at once");
 });

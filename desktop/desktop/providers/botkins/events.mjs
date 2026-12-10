@@ -2,6 +2,7 @@ import { displayValue } from "../../display.mjs";
 import { scrubDetails } from "./gate.mjs";
 import { usageEvents } from './capabilities/usage.capability.mjs';
 import { mcpIdentity } from './capabilities/mcp.capability.mjs';
+import { errorText } from "../pi/index.mjs";
 
 /** Extracts the text shown for a message or a tool result. */
 function textOf(parts) {
@@ -69,5 +70,10 @@ export function sessionEvent(session, event) {
       turn.rows.delete(event.toolCallId);
       session.emit("tool.execution_complete", { toolCallId: event.toolCallId, success: !event.isError, ...(output && { result: { content: output } }), ...(event.isError && { error: { message: output || "Failed" } }) });
     }
-  } else if (event.type === "turn_end" || event.type === "agent_end") stopRows(session);
+  } else if (event.type === "auto_retry_start") {
+    // Pi waits out a backoff before it tries the model again: say so, as the Next engine does.
+    const said = session.scrubText(errorText(event.errorMessage));
+    session.emit("assistant.intent", { intent: said ? "Retrying: " + said : "Retrying…" });
+  } else if (event.type === "auto_retry_end") session.emit("assistant.intent", { intent: "" });
+  else if (event.type === "turn_end" || event.type === "agent_end") stopRows(session);
 }

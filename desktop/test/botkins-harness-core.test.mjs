@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionPool } from '../desktop/providers/botkins/host/pool.mjs';
 import { BotkinsHarnessSession } from '../desktop/providers/botkins/host/runtime.mjs';
+import { sessionEvent } from '../desktop/providers/botkins/events.mjs';
+import { PROTOCOL } from '../desktop/providers/botkins/ipc.mjs';
 class BotkinsHarnessProvider extends SessionPool {
   createSession(spec) {return new BotkinsHarnessSession(this,spec);}
 }
@@ -357,4 +359,56 @@ test("cancelTool ends one hung call with its reason, kills the command, and the 
   assert.match(told, /Stopped: no progress\./);
   assert.equal(events.find(e => e.type === "tool.execution_complete").data.success, false);
   assert.equal(await session.cancelTool("nothing-running", "x"), false);
+});
+
+test("Pi's retry backoff shows as a Retrying status, scrubbed, and clears when it ends", () => {
+  const events = [];
+  const session = { turn: { rows: new Map() }, provider: {}, scrubText: text => text.replace("sk-secret", "[redacted]"), emit: (type, data) => events.push({ type, data }) };
+  sessionEvent(session, { type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 2000, errorMessage: '529 {"error":{"message":"Overloaded sk-secret"}}' });
+  sessionEvent(session, { type: "auto_retry_start", attempt: 2, maxAttempts: 3, delayMs: 4000, errorMessage: "" });
+  sessionEvent(session, { type: "auto_retry_end", success: true, attempt: 2 });
+  assert.deepEqual(events, [
+    { type: "assistant.intent", data: { intent: "Retrying: Overloaded [redacted]" } },
+    { type: "assistant.intent", data: { intent: "Retrying…" } },
+    { type: "assistant.intent", data: { intent: "" } },
+  ]);
+  // The host may send the status to the window.
+  const event = data => PROTOCOL.event.check({ id: "chat", lease: "l", name: "assistant.intent", data });
+  assert.equal(event(events[0].data), true);
+  assert.equal(event({ intent: 4 }), false);
+});
+
+test("a side question answers from the session's context in one model call, keeps nothing and runs no tools", async t => {
+  const { provider, spec, session, faux } = await fixture(t);
+  await session.warm();
+  faux.setResponses([fauxAssistantMessage("First reply")]);
+  await session.send({ prompt: "The code word is heron." });
+  const before = session.agentSession.messages.length;
+  const events = [];
+  session.on(e => events.push(e));
+  let asked;
+  faux.setResponses([(context, opts) => { asked = { context, opts }; return fauxAssistantMessage("It is heron."); }]);
+  assert.equal(await session.sideQuestion("What is the code word?"), "It is heron.");
+  assert.equal(session.agentSession.messages.length, before);
+  assert.deepEqual(events, []);
+  assert.equal(asked.opts.toolChoice, undefined, "a session with no tools asks for no tool choice");
+  assert.equal(asked.opts.disableContinuation, true, "the turn's Anthropic thread is left as it was");
+  const said = asked.context.messages.map(m => typeof m.content === "string" ? m.content : (m.content ?? []).map(p => p.text ?? "").join("")).join("\n");
+  assert.match(said, /heron/);
+  assert.match(said, /What is the code word\?/);
+  // An aborted side question ends without an answer.
+  const stop = new AbortController(); stop.abort();
+  faux.setResponses([fauxAssistantMessage("late")]);
+  await assert.rejects(session.sideQuestion("Again?", stop.signal));
+  assert.equal(session.agentSession.messages.length, before);
+  // A session with tools keeps them declared and tells the model not to call one.
+  const coder = await provider.openSession({ ...spec, sessionId: "coder", sourcesOnly: false });
+  faux.setResponses([fauxAssistantMessage("Hi")]);
+  await coder.send({ prompt: "Hi" });
+  const kept = coder.agentSession.messages.length;
+  faux.setResponses([(context, opts) => { asked = { context, opts }; return fauxAssistantMessage("No tools."); }]);
+  assert.equal(await coder.sideQuestion("Anything?"), "No tools.");
+  assert.equal(asked.opts.toolChoice, "none");
+  assert.equal(coder.agentSession.messages.length, kept);
+  assert.ok(asked.context.messages[0].role === "system" && asked.context.messages[0].toolsAdded?.length, "the system prompt and tools are sent as in a turn");
 });

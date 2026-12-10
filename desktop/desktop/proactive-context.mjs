@@ -8,30 +8,39 @@ import { digest } from "./proactive-learning.mjs";
 /** How long after a conversation's last message the check leaves it alone. */
 export const LIVE_CHAT = 30 * 60_000;
 
-export function fact(kind, origin, value, at) {
+export function fact(kind, origin, value, at, source) {
   const text = String(value ?? "").replace(/\s+/g, " ").trim().slice(0, 550);
   const id = kind + "-" + digest(origin + "\n" + text);
-  return { id, kind, key: id, text, ...(Number.isFinite(at) && Math.abs(at) <= 8.64e15 && { at }) };
+  return { id, kind, key: id, text, ...(Number.isFinite(at) && Math.abs(at) <= 8.64e15 && { at }), ...(source && { source }) };
 }
 
 export function personalEvidence(ws, botId, person) {
   const facts = [];
   if (person === "owner") {
     // Both files are per bot on this computer and have no per-member provenance.
-    const notes = ws.memory.entries(botId).slice(-8);
+    const memEntries = ws.memory.entries(botId).slice(-24);
+    memEntries.forEach((note, idx) => {
+      facts.push(fact("memory", botId, note, undefined, { type: "legacy", file: "MEMORY.md", line: idx + 1, botId }));
+    });
     try {
-      notes.push(...readProfile(ws, botId, "USER.md").split("\n").filter((s) => s.trim() && !s.startsWith("#")).slice(-4));
+      const userLines = readProfile(ws, botId, "USER.md").split("\n");
+      const kept = [];
+      userLines.forEach((raw, idx) => {
+        if (raw.trim() && !raw.startsWith("#")) kept.push({ text: raw, line: idx + 1 });
+      });
+      for (const entry of kept.slice(-8)) {
+        facts.push(fact("memory", botId, entry.text, undefined, { type: "legacy", file: "USER.md", line: entry.line, botId }));
+      }
     } catch {
       // An unreadable optional profile must not prevent checks of other sources.
     }
-    for (const note of notes) facts.push(fact("memory", botId, note));
   }
   const bot = ws.bot(botId);
   if (person === "owner" || memberCanSpaces(person, ws.teamOf(), "view")) {
     const goals = ws.state.spaces.find((s) => s.builtin === "goals" && (s.createdBy ?? "owner") === person);
     if (goals) {
       for (const item of ws.state.board.filter((i) => i.spaceId === goals.id && i.botId === botId && i.kind === "goal" && i.status === "open").slice(0, 4)) {
-        facts.push(fact("goal", item.id, item.title + " " + (item.body ?? ""), item.updatedAt));
+        facts.push(fact("goal", item.id, item.title + " " + (item.body ?? ""), item.updatedAt, { type: "derived", from: [item.id] }));
       }
     }
   }
@@ -49,19 +58,25 @@ export function personalEvidence(ws, botId, person) {
     if (ws.chatPeople(chat.id).invited.length) continue;
     // A conversation the person is still in belongs to that chat's turn: the check waits until it goes quiet.
     if (now - (chat.messages.at(-1)?.time ?? 0) < LIVE_CHAT) continue;
+    const baseOffset = Math.max(0, chat.messages.length - 24);
     const tail = chat.messages.slice(-24);
-    const recent = tail.filter((m) => {
-      if (m.role !== "user" || m.answer || !m.text?.trim() || (m.author?.memberId ?? "owner") !== person) return false;
-      const id = m.runId ?? m.steeredRunId;
-      const run = runs.get(id);
-      return !id || (run?.status === "Completed" && !run.proactive && run.scheduleId == null && !run.taskId && !run.panelId);
-    });
+    const recent = tail
+      .map((m, i) => ({ m, index: baseOffset + i }))
+      .filter(({ m }) => {
+        if (m.role !== "user" || m.answer || !m.text?.trim() || (m.author?.memberId ?? "owner") !== person) return false;
+        const id = m.runId ?? m.steeredRunId;
+        const run = runs.get(id);
+        return !id || (run?.status === "Completed" && !run.proactive && run.scheduleId == null && !run.taskId && !run.panelId);
+      });
     if (!recent.length) continue;
-    for (const message of recent.slice(-2)) {
+    for (const { m: message, index } of recent.slice(-2)) {
       const id = message.runId ?? message.steeredRunId;
       const reply = id && tail.findLast((m) => m.runId === id && m.role === "assistant" && !m.interim);
       const text = reply?.text ? "Person: " + message.text.slice(0, 280) + " / Earlier bot reply: " + reply.text.slice(0, 220) : message.text;
-      facts.push(fact("chat", chat.id, text, message.time));
+      const source = Number.isFinite(message.time) && message.time > 0
+        ? { type: "chat", chatId: chat.id, message: index, messageTime: message.time, botId, ...(id && { runId: id }) }
+        : undefined;
+      facts.push(fact("chat", chat.id, text, message.time, source));
     }
     if (++used === 6) break;
   }

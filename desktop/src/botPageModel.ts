@@ -65,6 +65,7 @@ export const BOT_DETAILS = {
   vault: "Brain",
   instructions: "Knowledge",
   memory: "Knowledge",
+  files: "Knowledge",
   apps: "Actions",
   routines: "Actions",
   proactive: "Actions",

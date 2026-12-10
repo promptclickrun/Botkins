@@ -866,3 +866,25 @@ test("a model that thinks only adaptively tells Pi so, and the rest keep their c
   assert.equal(piModel({ id: "gemini" }).compat, undefined);
   assert.deepEqual(piModel({ id: "gemini" }, { supportsStore: false }).compat, { supportsStore: false });
 });
+
+test("piModel maps extended thinking levels (none, xhigh, max) so Pi does not clamp them down to high", async () => {
+  const { clampThinkingLevel, getSupportedThinkingLevels } = await import("@earendil-works/pi-ai/compat");
+  const neon = piModel({ id: "gemini-4-neon", efforts: ["low", "medium", "high", "xhigh"] });
+  assert.deepEqual(neon.thinkingLevelMap, { xhigh: "xhigh" });
+  assert.equal(clampThinkingLevel(neon, "xhigh"), "xhigh");
+  assert.equal(clampThinkingLevel(neon, "max"), "xhigh");
+
+  const opus = piModel({ id: "claude-opus-5.5", efforts: ["low", "medium", "high", "xhigh", "max"], adaptiveThinking: true });
+  assert.deepEqual(opus.thinkingLevelMap, { xhigh: "xhigh", max: "max" });
+  assert.equal(clampThinkingLevel(opus, "xhigh"), "xhigh");
+  assert.equal(clampThinkingLevel(opus, "max"), "max");
+
+  const sol = piModel({ id: "gpt-6-sol", efforts: ["none", "low", "medium", "high", "xhigh", "max"] });
+  assert.deepEqual(sol.thinkingLevelMap, { off: "none", xhigh: "xhigh", max: "max" });
+  assert.ok(getSupportedThinkingLevels(sol).includes("xhigh"));
+  assert.ok(getSupportedThinkingLevels(sol).includes("max"));
+
+  const standard = piModel({ id: "gemini-4-carbon", efforts: ["low", "medium", "high"] });
+  assert.equal(standard.thinkingLevelMap, undefined);
+  assert.equal(clampThinkingLevel(standard, "xhigh"), "high");
+});

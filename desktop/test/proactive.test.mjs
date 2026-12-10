@@ -176,7 +176,7 @@ test("the computer's switch off pauses every proactive bot, and on brings them b
   ws.setPreferences({ proactive: { enabled: false } });
   assert.deepEqual(managed(ws).map(({ entry }) => entry.enabled), [false, false]);
   assert.equal(ws.proactive.config("pip").enabled, true, "the bot's own switch is untouched");
-  assert.equal(ws.proactive.config("pip").instructions, "Skip newsletters.");
+  assert.equal(ws.proactive.view("pip").instructions, "Skip newsletters.", "the rules are the file's Tell me about");
   failedRun(ws, "bad", ws.createChat("patch"), "Bills");
   await tick(ws, "pip", "manual");
   assert.equal(seen.prompts.length, 0, "a paused agent doesn't wake, not even for Check now");
@@ -221,8 +221,9 @@ test("the single-bot setting of an earlier version becomes that bot's, with its 
   });
   assert.deepEqual(ws.state.settings.proactive, {
     enabled: true,
-    bots: { scout: { enabled: true, setUp: true, every: 15, sweepHours: 6, maxPerDay: 10, deliver: "feed", watch: ["runs"], instructions: "Be brief.", people: { owner: { on: true, notify: true } } } },
+    bots: { scout: { enabled: true, setUp: true, every: 15, sweepHours: 6, maxPerDay: 10, deliver: "feed", watch: ["runs"], instructions: "", people: { owner: { on: true, notify: true } } } },
   });
+  assert.equal(ws.proactive.view("scout").instructions, "Be brief.", "its rules moved into PROACTIVE_PREFERENCES.md");
   assert.equal(ws.state.proactive.botId, undefined);
   assert.deepEqual(ws.state.proactive.bots.scout.people.owner.seen, { "run:a": 5 });
   assert.equal(ws.state.proactive.bots.scout.people.owner.pings, 2);
@@ -691,4 +692,39 @@ test("a conversation still going on is left to its own turn, and a decision made
   chat.messages.at(-1).time = Date.now() - HOUR;
   await ws.panels.routines.run(ws.proactive.routine("pip").chat.id);
   assert.match(seen.prompts.at(-1), /Just merge them now/, "once it goes quiet, the conversation counts again");
+});
+
+test("owner proactive checks load AGENTS.md, USER.md, IDENTITY.md and full MEMORY.md into the system prompt; member checks do not", async (t) => {
+  const { ws, seen } = setup(t, { team: team() });
+  ws.updateBot("pip", { instructions: "Always check standing suppressions first." });
+  const profileDir = join(ws.dir, "files", "pip");
+  const { mkdirSync } = await import("node:fs");
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, "AGENTS.md"), "Agent rule: skip calendar noise.");
+  writeFileSync(join(profileDir, "USER.md"), "User prefers concise alerts.");
+  writeFileSync(join(profileDir, "IDENTITY.md"), "Voice: direct and sharp.");
+  ws.memory.save("pip", "River is NOT Colt's therapist. Never alert for Therapy w/River.");
+  ws.setPreferences({ proactive: { enabled: true } });
+  on(ws, "pip", { sweepHours: 0, people: { owner: { on: true }, m_avery: { on: true } } });
+
+  // Owner check gets full profile files and memory in the system prompt.
+  await ws.panels.routines.run(ws.proactive.routine("pip", "owner").chat.id);
+  const ownerSystem = seen.options.at(-1)?.systemMessage?.content ?? "";
+  assert.match(ownerSystem, /<bot_profile_file name="AGENTS\.md">/);
+  assert.match(ownerSystem, /Agent rule: skip calendar noise\./);
+  assert.match(ownerSystem, /<bot_profile_file name="USER\.md">/);
+  assert.match(ownerSystem, /User prefers concise alerts\./);
+  assert.match(ownerSystem, /<bot_profile_file name="IDENTITY\.md">/);
+  assert.match(ownerSystem, /Voice: direct and sharp\./);
+  // The bot's instructions come once, in the check's prompt, and never outrank its JSON contract.
+  assert.doesNotMatch(ownerSystem, /Always check standing suppressions first\.|take precedence over Botkins defaults/);
+  assert.match(ownerSystem, /<bot_memory>/);
+  assert.match(ownerSystem, /River is NOT Colt's therapist/);
+
+  // Member check stays isolated from owner profile files and memory.
+  await ws.panels.routines.run(ws.proactive.routine("pip", "m_avery").chat.id);
+  const memberSystem = seen.options.at(-1)?.systemMessage?.content ?? "";
+  assert.doesNotMatch(memberSystem, /Agent rule: skip calendar noise/);
+  assert.doesNotMatch(memberSystem, /User prefers concise alerts/);
+  assert.doesNotMatch(memberSystem, /River is NOT Colt's therapist/);
 });

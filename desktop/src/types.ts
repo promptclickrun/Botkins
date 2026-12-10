@@ -1735,6 +1735,10 @@ export type State = {
   templates?: BotTemplate[];
   /** Feed posts, ideas and goals that bots publish to Today. */
   board?: BoardItem[];
+  /** This person's plain-text Feed Brief ("feed-brief-v1"). */
+  feedBrief?: FeedBriefState;
+  /** Bumped when this person's Feed Brief changes. */
+  feedBriefRevision?: number;
   /** With "spaces-v1": the spaces this person can open, in their order (src/spaces.ts). Its content is asked for with spaces.read. */
   spaces?: SpaceSummary[];
   /**
@@ -1830,6 +1834,8 @@ export type ChatSchedule = {
   deleteAfterRun?: boolean;
   /** Timestamp when a completed self-destructing one-time routine is scheduled to be removed. */
   deleteAfterRunAt?: number;
+  /** Opt-in: run with a lighter system context (skips AGENTS.md, USER.md, IDENTITY.md and MEMORY.md) ("routine-light-context-v1"). */
+  lightContext?: boolean;
 };
 export type Cadence =
   | { kind: "once"; date: string; time: string }
@@ -1872,6 +1878,8 @@ export type RoutineInput = {
   allowReadyTasks?: boolean;
   /** On a one-time routine: delete the routine automatically after its scheduled run completes ("routine-self-destruct-v1"). */
   deleteAfterRun?: boolean;
+  /** Opt-in: run with a lighter system context (skips AGENTS.md, USER.md, IDENTITY.md and MEMORY.md) ("routine-light-context-v1"). */
+  lightContext?: boolean;
 };
 export type UsageTotals = {
   turns: number;
@@ -2349,6 +2357,10 @@ declare global {
       /** Tells the main window the opened space panel's active frame ids, or [] when none is open. */
       setPanelOpen?(frameIds: string[]): void;
       boardAct(id: string, action: "read" | "unread" | "clear" | "done" | "reopen" | "yes" | "goal" | "notToday" | "up" | "down" | "delete", value?: string): Promise<string | undefined>;
+      /** Reads this person's steerable Feed Brief ("feed-brief-v1"). */
+      feedBrief(): Promise<FeedBriefState>;
+      /** Saves this person's steerable Feed Brief ("feed-brief-v1") and queues one fresh Feed post when text changed. */
+      setFeedBrief(text: string): Promise<FeedBriefSaveResult>;
       // Chat canvas
       chooseFiles(): Promise<Attachment[]>;
       /** Resolves a dropped or pasted File to its path. Synchronous, in the preload. */
@@ -2581,6 +2593,14 @@ declare global {
       /** A bot's persistent memory (its MEMORY.md), as text. */
       botMemory(botId: string): Promise<string>;
       setBotMemory(botId: string, text: string): Promise<void>;
+      /** A bot's profile files (desktop/bot-profile-files.mjs). The owner's alone; from another computer, needs "bot-profile-files-v1". */
+      botProfile(botId: string): Promise<BotProfileFiles>;
+      /** Saves one profile file over the text it had when it was read; refused with a plain sentence when it changed since. */
+      setBotProfile(botId: string, file: BotProfileFileName, previous: string, text: string): Promise<{ file: BotProfileFileName; text: string }>;
+      /** A bot's compiled voice context digest (desktop/voice-context.mjs). Owner-only; from another computer, needs "bot-voice-context-v1". */
+      botVoiceContext(botId: string): Promise<BotVoiceContext>;
+      /** Rebuilds a bot's compiled voice context digest now. Owner-only; needs "bot-voice-context-v1". */
+      rebuildBotVoiceContext(botId: string): Promise<BotVoiceContext & { rebuilt?: boolean }>;
       /** What a bot learned (desktop/hill-climber.mjs), and its switch. */
       botLearning(botId: string): Promise<BotLearning>;
       setBotLearning(botId: string, patch: LearningPatch): Promise<BotLearning>;
@@ -4147,7 +4167,23 @@ export type ProactiveBot = Partial<ProactiveBotSettings> & {
 };
 export type ProactivePart = { chatMode?: "main" | "new"; enabled: boolean; bots: Record<string, ProactiveBot | undefined> };
 /** What the Proactive agent did at each wake (desktop/proactive.mjs), newest first. */
-export type ProactiveLog = { at: number; reason: "signals" | "sweep" | "check" | "context" | "review"; score?: number; signals: number; outcome: "alerted" | "silent" | "failed"; runId: string; said?: string };
+/** The files of a bot's profile, in the order the computer lists them (desktop/bot-profile-files.mjs). */
+export type BotProfileFileName = "AGENTS.md" | "USER.md" | "IDENTITY.md" | "TOOLS.md" | "PROACTIVE_PREFERENCES.md";
+/** A bot's profile files as `botProfile` answers them: each with what it is for, its text, and a sentence when it can't be read. */
+export type BotProfileFiles = { maxBytes: number; files: { file: BotProfileFileName; purpose: string; text: string; error?: string }[] };
+/** A bot's compiled voice context digest (desktop/voice-context.mjs). */
+export type BotVoiceContext = {
+  body: string;
+  generatedAt: string | null;
+  formatVersion: number | null;
+  bytes: number;
+  maxBytes: number;
+  stale: boolean;
+  building: boolean;
+  sourceKeys: string[];
+  lastError: string | null;
+};
+export type ProactiveLog = { at: number; reason: "signals" | "sweep" | "check" | "context" | "review"; score?: number; signals: number; outcome: "alerted" | "silent" | "silenced" | "failed"; runId: string; said?: string; stage?: "term" | "model" | "error"; matched?: string };
 export type Step = {
   background?: boolean;
   agentId?: string;
@@ -4266,6 +4302,28 @@ export type AgentRequest = {
   detached?: true;
 };
 
+export type ProvenanceSource =
+  | { type: "chat"; chatId: string; message: number; messageTime: number; botId: string; runId?: string }
+  | { type: "import"; importId: string; provider: "summary" | "chatgpt" | "claude" | "gemini" | "mail" | "calendar"; file?: string; line?: number }
+  | { type: "legacy"; file: "MEMORY.md" | "USER.md" | "AGENTS.md" | "IDENTITY.md" | "proactive.instructions"; line: number; botId: string }
+  | { type: "derived"; from: string[] }
+  | { type: "tool"; tool: string; evidenceId: string; at: number; url?: string };
+
+export type CardProvenance = {
+  rationale: string;
+  evidence: ProvenanceSource[];
+};
+
+export type FeedBriefState = {
+  text: string;
+  updatedAt: number;
+};
+
+export type FeedBriefSaveResult = FeedBriefState & {
+  changed: boolean;
+  queued: boolean;
+};
+
 export type BoardItem = {
   id: string;
   botId: string;
@@ -4274,12 +4332,26 @@ export type BoardItem = {
   body: string;
   links?: { url: string; title: string }[];
   category?: string;
-  status: "open" | "done" | "cleared";
+  status: "open" | "done" | "cleared" | "retired";
   answer?: "yes" | "goal";
   read: boolean;
   rating?: "up" | "down";
   reason?: string;
   snoozedUntil?: number;
+  /** Optional deadline timestamp in epoch ms. */
+  deadlineAt?: number;
+  /** Optional expiry timestamp in epoch ms (ideas default to 14 days). */
+  expiresAt?: number;
+  /** When an idea was quietly retired. */
+  retiredAt?: number;
+  /** Why an idea was quietly retired (expired, task_done, task_cancelled, event_passed). */
+  retiredReason?: string;
+  /** Linked task ID for early idea auto-retire. */
+  linkedTaskId?: string;
+  /** Linked calendar event timestamp in epoch ms for early idea auto-retire. */
+  linkedEventAt?: number;
+  /** Why this card appeared, using unified provenance sources. */
+  provenance?: CardProvenance;
   /** The routine that posted it. */
   source?: string;
   /** A proactive alert's run and its actions ("proactive-team-v1"), as on a chat message. */

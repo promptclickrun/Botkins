@@ -86,6 +86,7 @@ export const DEFAULT_ALWAYS_TOOLS = new Set([
   "memory_read",
   "memory_save",
   "memory_forget",
+  "proactive_rule",
   "wiki_search",
   "wiki_read",
   "note_list",
@@ -115,6 +116,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   // profile
   ["profile_read", "profile"],
   ["profile_write", "profile"],
+  ["proactive_rule", "profile"],
   // wiki
   ["wiki_search", "wiki"],
   ["wiki_read", "wiki"],
@@ -194,6 +196,8 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["board_post", "board"],
   ["board_list", "board"],
   ["board_update", "board"],
+  ["feed_brief_get", "board"],
+  ["feed_brief_update", "board"],
   // apps
   ["show_app", "apps"],
   ["update_app", "apps"],
@@ -260,6 +264,7 @@ const UNATTENDED_DENIED_TOOLS = new Set([
   "memory_save",
   "memory_forget",
   "profile_write",
+  "proactive_rule",
   "wiki_write",
   "wiki_edit",
   "wiki_organize",

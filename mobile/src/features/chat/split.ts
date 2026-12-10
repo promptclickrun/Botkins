@@ -1,6 +1,7 @@
 // The Chats tab with room for two panes (iPhone Duo opened, an iPad): the list on one side and the
 // chosen chat beside it, the Mail pattern. Closed again, the chosen chat is pushed on its own, so
 // folding never drops a person back on the list; and its draft goes with it (`drafts`).
+import { primeChat } from "@/state/link";
 import { openChat } from "./navigate";
 import { create } from "zustand";
 import type { DraftMention } from "./compose";
@@ -36,8 +37,10 @@ export function toggleChatListShown() {
 
 /** A chat chosen in the Chats list: beside it when there is room, otherwise on its own page. */
 export function openFromList(id: string, pin?: string) {
-  if (useChatSplit.getState().active) useChatSplit.setState((split) => ({ id, pin, taps: (split.taps ?? 0) + 1 }));
-  else {
+  if (useChatSplit.getState().active) {
+    primeChat(id, { withReply: true });
+    useChatSplit.setState((split) => ({ id, pin, taps: (split.taps ?? 0) + 1 }));
+  } else {
     useChatSplit.setState({ pushed: id });
     openChat(id, pin ? { pin } : undefined);
   }

@@ -79,7 +79,7 @@ async function faux(spec) {
     }));
   }
 }
-async function handle(method,p) {
+async function handle(method,p,signal) {
   if (method === 'warm') {pool.registry = await loadRegistry(p.capabilities); sdk ??= await import('@earendil-works/pi-coding-agent'); return true;}
   if (method === 'session.delete') {handles.delete(p.id); return pool.deleteSession(p.id);}
   if (method === 'session.reopen') {
@@ -122,7 +122,7 @@ async function handle(method,p) {
     case 'session.switchModel': return h.switchModel(p.selection);
     case 'session.setMode': return h.setMode(p.mode);
     case 'session.cancelTool': return h.cancelTool(p.toolCallId,p.reason);
-    case 'session.sideQuestion': return h.sideQuestion(p.question);
+    case 'session.sideQuestion': return h.sideQuestion(p.question,signal);
     default: return h[method.slice(8)]();
   }
 }

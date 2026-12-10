@@ -1,9 +1,11 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { cliEnv } from "../../cli.mjs";
 import { OpenCodeProvider, OpenCodeSession } from "../../opencode/index.mjs";
 import { PLAN_INSTRUCTIONS, toTodoResult, updatePlanTool } from "../../pi/plan.mjs";
 import { missingConversation, serversWithTokens } from "../../sessions.mjs";
+import { DirectMcpOAuth } from "../../pi/direct-mcp-oauth.mjs";
 import { skillSupport } from "../../skills.mjs";
 import { AGENT, COMPACTION_SYSTEM, connectionRoutes, engineCompaction, sharedCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, projectContext, removeEngineConfig, sessionPrompt, shellEnv, writeEngineConfig } from "./config.mjs";
 import { EngineInstall } from "./install.mjs";
@@ -13,11 +15,19 @@ import { abortBridgeTools, agentStopHook, cancelBridgeTool, errorOccurredHook, h
 import { holdFor, scrubDetails, scrubText } from "../gate.mjs";
 import { contentFilterError, isContentFilterError } from "../../content-filter.mjs";
 import { meterLine, priceOf } from "../capabilities/meter.capability.mjs";
+import { capNextRead, capNextShell } from "../output-caps.mjs";
 import { resultFilters } from "../../../harness/next-results.mjs";
 import { nextTimings } from "../../../harness/next-timing.mjs";
 import { nextContexts } from "../../../harness/next-context.mjs";
 import { nextSessions } from "../../../harness/next-sessions.mjs";
 import { isDeepStrictEqual } from "node:util";
+
+/** Every "provider\nmodel" a set of engine connections gives. */
+function modelPairs(connections) {
+  const pairs = new Set();
+  for (const [name, entry] of connections) for (const id of Object.keys(entry?.models ?? {})) pairs.add(name + "\n" + id);
+  return pairs;
+}
 
 /** How long a parked warm session stays ready before its config and bridge are released. */
 const IDLE_MS = 15 * 60 * 1000;
@@ -40,7 +50,12 @@ const NATIVE_READ_TOOLS = ["read", "grep", "glob", "list"];
 // panels, workflows and channels decides, as on the Standard engine (which has no native ask tool).
 export const ENGINE_DENIED = ["execute", "skill", "websearch", "webfetch", "browser", "subagent", "task", "todowrite", "question", "opencode_*"];
 
+/** Image types the engine sends to a model as image parts (PNG, JPEG, GIF, WebP). */
+const IMAGE_FILE = /\.(?:png|jpe?g|gif|webp)$/i;
+
 /** How many times one changed call is refused with "call again with these arguments" before it is denied. */
+/** How long a "once" for an MCP tool waits for its call to reach the sign-in relay. */
+const MCP_GRANT_MS = 120000;
 const MAX_HOOK_REWRITES = 2;
 
 /** Events that come between two parts of the same reply text, so they don't show its held-back tail. */
@@ -182,14 +197,32 @@ export class NextSession extends OpenCodeSession {
     if (next.block || this.stopRequested || this.closed) return null;
     return next.prompt;
   }
+  /**
+   * Every attachment's path goes in the prompt under "Attached:", in the Standard engine's words
+   * (host/runtime.mjs withFiles), and the model reads it with its tools. Only an image the model
+   * takes goes as a file part too: the engine inlines other files by name, skips big ones and
+   * fails on types it can't send.
+   */
   promptPayload(message, options) {
-    const payload = super.promptPayload(message, options);
-    const dirs = (message?.attachments ?? []).filter((a) => a.kind === "directory" && a.path).map((a) => "- " + a.path);
-    if (!dirs.length) return payload;
-    return { ...payload, text: payload.text + "\n\nAttached:\n" + dirs.join("\n") };
+    const { files: _files, ...payload } = super.promptPayload(message, options);
+    const attachments = (message?.attachments ?? []).filter((a) => a.path);
+    const images = this.takesImages() ? attachments.filter((a) => a.kind !== "directory" && IMAGE_FILE.test(a.path)).map((a) => ({ uri: pathToFileURL(a.path).href, name: a.name })) : [];
+    const text = payload.text + (attachments.length ? "\n\nAttached:\n" + attachments.map((a) => "- " + a.path).join("\n") : "");
+    return { ...payload, text, ...(images.length && { files: images }) };
+  }
+  /** True unless the session's model says it takes no image input. */
+  takesImages() {
+    const entry = (this.spec.inference?.providers ?? []).find((p) => p?.name === this.model?.source);
+    const input = entry?.config?.models?.find((m) => m?.id === this.model?.model)?.input;
+    return !Array.isArray(input) || !input.length || input.includes("image");
   }
   async resolveServers() {
     const servers = await super.resolveServers();
+    // A server whose sign-in renews (oauthId) reaches the engine through Botkins' relay, which adds
+    // a current token to each request: a turn that outlasts a token keeps working.
+    for (const [name, server] of Object.entries(servers)) {
+      if (server?.oauthId && server.url && (server.type ?? "http") === "http") servers[name] = await this.provider.signInRoute(this, name, server);
+    }
     this.mcpSecrets ??= new Set();
     for (const server of Object.values(servers)) {
       for (const value of Object.values(server?.headers ?? {})) {
@@ -202,6 +235,15 @@ export class NextSession extends OpenCodeSession {
       }
     }
     return servers;
+  }
+  /** A current token for one of this session's renewing servers, or null once the session or that server is gone. */
+  async signIn(name, url, serverId, reason, rejectedAccessToken) {
+    const admitted = () => !this.closed && !this.spec.sourcesOnly && this.spec.mcpServers?.[name]?.oauthId === serverId && this.spec.mcpServers[name].url === url;
+    if (!admitted() || typeof this.spec.mcpAuth !== "function") return null;
+    const token = await this.spec.mcpAuth({ server: name, url, serverId, reason, ...(rejectedAccessToken && { rejectedAccessToken }) }).catch(() => null);
+    if (!admitted()) return null;
+    if (token?.accessToken) this.mcpSecrets?.add(token.accessToken);
+    return token;
   }
   onAbort() {
     abortBridgeTools(this);
@@ -346,6 +388,8 @@ export class NextSession extends OpenCodeSession {
     return super.session();
   }
   async start() {
+    // A connection just written to the config: the engine has it before the session names its model.
+    await this.provider.connectionsLoaded();
     const id = await super.start();
     this.serverRunning = this.provider.running;
     this.needsSync = false;
@@ -369,6 +413,7 @@ export class NextSession extends OpenCodeSession {
     const agent = await this.agent();
     const wanted = this.modelRef();
     const rules = this.rules();
+    await provider.connectionsLoaded();
     try {
       if (this.appliedAgent !== agent) {
         await api.post("/api/session/" + this.sessionId + "/agent", { agent });
@@ -466,6 +511,31 @@ export class NextSession extends OpenCodeSession {
    * through. The engine can only run a call as the model wrote it, so a hook that changes the
    * arguments gets the call refused, with the changed arguments for the model to call again.
    */
+  /** A "once" for an MCP tool leaves a one-shot grant for its call through the sign-in relay (signInRoute). */
+  permissionReply(api, request) {
+    const reply = super.permissionReply(api, request);
+    return (decision, message) => {
+      if (decision === "once") {
+        // Per server, not per tool: the engine's action names a tool as it sanitized it (dots and
+        // other marks as _), the server sees its own name; the engine already asked for this tool.
+        const [, server] = this.toolName(request.action);
+        if (server) {
+          const grants = (this.mcpGrants ??= []);
+          grants.push({ server, until: Date.now() + MCP_GRANT_MS });
+          if (grants.length > 64) grants.shift();
+        }
+      }
+      return reply(decision, message);
+    };
+  }
+  /** Takes one unexpired grant for a call on `server`, if there is one. */
+  takeMcpGrant(server) {
+    const now = Date.now();
+    const grants = (this.mcpGrants ??= []).filter((grant) => grant.until > now);
+    const index = grants.findIndex((grant) => grant.server === server);
+    this.mcpGrants = index < 0 ? grants : grants.filter((_, i) => i !== index);
+    return index >= 0;
+  }
   async permission(request) {
     if (!hasPreToolHook(this.spec)) return super.permission(request);
     // A steer admitted while the hook below still runs voids this request (openAsk).
@@ -522,7 +592,12 @@ export class NextSession extends OpenCodeSession {
    * already, so they are only scrubbed. Each result is checked once; the model's later requests
    * carry it again unchanged.
    */
-  async filterResult({ id, text, isLast = false }) {
+  async filterResult({ id, text, isLast = false, call }) {
+    // The engine's read and shell keep up to 50 KB each: cut to Standard's caps. The call comes from
+    // the request itself, so the cut is the same on every request, after a restart too.
+    const called = call?.name ?? this.calls.get(id)?.name;
+    if (called === "read") text = capNextRead(text, call?.input ?? this.calls.get(id)?.input);
+    else if (called === "shell") text = capNextShell(text);
     const key = id + "\0" + text;
     let out;
     if (this.filtered.has(key)) {
@@ -628,6 +703,7 @@ export class NextSession extends OpenCodeSession {
     }
     const wanted = this.modelRef();
     if (!isDeepStrictEqual(this.appliedModel, wanted)) {
+      await this.provider.connectionsLoaded();
       await api.post("/api/session/" + this.sessionId + "/model", { model: wanted });
       this.appliedModel = structuredClone(wanted);
     }
@@ -722,9 +798,13 @@ export class NextEngine extends OpenCodeProvider {
   name = "Botkins";
   brand = "The Botkins harness";
   harness = true;
+  // The pinned engine adds an MCP server switched off and connects it with a call of its own, so a
+  // turn's servers connect at once and none waits for another (OpenCodeSession.putServers).
+  connectsApart = true;
 
   /**
    * @param options.dataDir   The Botkins harness data folder; the engine's folders go in it.
+   * @param options.mcpWaitMs How long a turn waits for a slow MCP server before it starts without it, for tests.
    * @param options.bridge    The tool bridge.
    * @param options.inference Gives the connections a session's model is served through (harness/index.mjs session).
    * @param options.install   An EngineInstall, for tests.
@@ -733,8 +813,9 @@ export class NextEngine extends OpenCodeProvider {
   /**
    * @param options.trusted  The prompts the gateway trusts (harness/next-scrub.mjs), for tests.
    */
-  constructor({ dataDir, bridge, install, baseEnv, trusted = trustedPrompts, results = resultFilters, timings = nextTimings, sessions = nextSessions, idleMs = IDLE_MS, maxWarm = MAX_WARM, ...rest }) {
+  constructor({ dataDir, bridge, install, baseEnv, trusted = trustedPrompts, results = resultFilters, timings = nextTimings, sessions = nextSessions, idleMs = IDLE_MS, maxWarm = MAX_WARM, mcpWaitMs, ...rest }) {
     super({ dataDir: join(dataDir, "next"), bridge, ...rest });
+    if (mcpWaitMs !== undefined) this.mcpWaitMs = mcpWaitMs;
     this.dirs = engineDirs(join(dataDir, "next"));
     // While the engine downloads, each waiting turn says so (its status line), instead of seeming stuck.
     this.install = install ?? new EngineInstall({ dir: join(dataDir, "next", "bin"), onInstall: () => this.installing() });
@@ -784,6 +865,52 @@ export class NextEngine extends OpenCodeProvider {
       session.parked = false;
     }
     return Promise.all(parked.map((session) => session.dispose().catch(() => {})));
+  }
+  /**
+   * The engine's config for a server whose sign-in renews: a loopback address on Botkins' relay
+   * (providers/pi/direct-mcp-oauth.mjs) that asks an open session using it for a token on every
+   * request (the engine shares one connection per folder). The address stays the same for the same
+   * server, so a warm turn sends no new config.
+   */
+  async signInRoute(session, name, server) {
+    const { oauthId, url, headers, ...rest } = server;
+    const relay = await (this.signInRelay ??= DirectMcpOAuth.listen());
+    const routes = (this.signInRoutes ??= new Map());
+    // One route per folder too: sessions in other folders never share its approvals.
+    const key = JSON.stringify([session.location?.directory ?? "", name, oauthId, url, headers ?? null]);
+    let route = routes.get(key);
+    if (!route) {
+      // A tool call through the relay needs this run's say-so: a session that allows everything, or
+      // a fresh "once" for that tool (mcpGrant). A model can't reach the server around its approval.
+      route = relay.route({
+        url,
+        headers,
+        passthrough: true,
+        takeGrant: (params) => {
+          for (const owner of [...route.owners].reverse()) {
+            if (owner.closed || owner.parked || !owner.turn) continue;
+            if (owner.spec.approval === "all" || owner.takeMcpGrant(name)) return new AbortController().signal;
+          }
+          return null;
+        },
+      });
+      route.owners = new Set();
+      route.auth = async (reason, rejected) => {
+        for (const owner of [...route.owners].reverse()) {
+          if (owner.closed) {
+            route.owners.delete(owner);
+            continue;
+          }
+          const token = await owner.signIn(name, url, oauthId, reason, rejected);
+          if (token) return token;
+        }
+        return null;
+      };
+      routes.set(key, route);
+    }
+    route.owners.delete(session);
+    route.owners.add(session);
+    return { ...rest, type: "http", url: route.local };
   }
   /** The environment the bot's shell commands start from: the person's own. */
   async shellBase() {
@@ -884,25 +1011,90 @@ export class NextEngine extends OpenCodeProvider {
     session.idleTimer = null;
     await session.dispose().catch(() => {});
   }
-  /** A disposed session leaves the live set; the engine's config holds connections, not sessions, so it stays. */
+  /**
+   * A disposed session leaves the live set. The config's connections and compaction follow the
+   * live sessions: a connection no live session uses any more (a signed-out provider) leaves it,
+   * rewritten only if that changes it.
+   */
   forget(session) {
     this.live.delete(session);
     if (this.warm.get(session.id) === session) this.warm.delete(session.id);
-    // The compaction setting follows the live chats: rewritten only if this one's leaving changes it.
+    // The connections stay until a session opens without them (addConnections): the next chat on
+    // the same ones writes nothing and waits for no reload. Only the shared compaction follows.
     if (!this.stopping && existsSync(this.dirs.file)) this.writeConfig();
   }
   /**
-   * Adds a session's connections to the engine's config, rewriting it only when that changes it (a
-   * connection or model the engine hasn't been given, or a compaction setting the live chats now share).
+   * The engine's connections, from the live sessions' own (and `spec`'s, newest last). A connection
+   * two sessions share gets every model either has, so neither loses its model to the other's list.
+   */
+  liveConnections(spec) {
+    const merged = new Map();
+    for (const inference of [...[...this.live].map((session) => session.spec?.inference), spec?.inference]) {
+      for (const [name, entry] of Object.entries(engineProviders(inference).providers)) {
+        const prev = merged.get(name);
+        merged.set(name, prev ? { ...entry, models: { ...prev.models, ...entry.models } } : entry);
+      }
+    }
+    // Connections already in the config keep their place, so a session's leaving never reorders it.
+    const order = [...this.connections.keys()].filter((name) => merged.has(name));
+    for (const name of merged.keys()) if (!order.includes(name)) order.push(name);
+    return new Map(order.map((name) => [name, merged.get(name)]));
+  }
+  /**
+   * Sets the engine's connections to the live sessions' and `spec`'s, rewriting the config only when
+   * that changes it (a connection or model the engine hasn't been given, one no session uses any
+   * more, or a compaction setting the live chats now share). A running engine reloads a rewritten
+   * config on its own: the models it hasn't listed yet are waited for (connectionsLoaded), so no
+   * session names one before the engine has it.
    */
   addConnections(spec) {
-    const { providers, unsupported } = engineProviders(spec.inference);
-    for (const [name, entry] of Object.entries(providers)) this.connections.set(name, entry);
-    this.unsupported = unsupported;
+    const before = modelPairs(this.connections);
+    this.connections = this.liveConnections(spec);
+    this.unsupported = engineProviders(spec.inference).unsupported;
     // A one-off session (a summary, a title) or one with no setting of its own doesn't shape it.
     this.pendingCompaction = !spec.temporary && spec.compaction ? spec.compaction : undefined;
-    if (existsSync(this.dirs.file) || this.running) this.writeConfig();
+    const wrote = (existsSync(this.dirs.file) || this.running) && this.writeConfig();
     this.pendingCompaction = undefined;
+    const added = [...modelPairs(this.connections)].filter((pair) => !before.has(pair));
+    if (wrote && this.running && added.length) {
+      const waiting = this.awaitModels(this.running, added);
+      const all = Promise.all([this.reloading, waiting]).then(() => {});
+      this.reloading = all;
+      void all.finally(() => this.reloading === all && (this.reloading = null));
+    }
+    return wrote;
+  }
+  /** Resolves once the engine has loaded the connections and models last written to its config. */
+  async connectionsLoaded() {
+    await this.reloading;
+  }
+  /**
+   * Waits (bounded) until the running engine lists every model in `pairs` ("provider\nmodel"). A
+   * plain short poll of /api/model: the engine reloads its config within a second. Never throws.
+   */
+  async awaitModels(running, pairs, timeoutMs = this.reloadMs ?? 10000) {
+    const api = await running.catch(() => null);
+    if (!api?.base) return;
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const response = await fetch(api.base + "/api/model", { headers: api.headers, signal: AbortSignal.timeout(2000) });
+        // An engine with no model list can't be asked: go on as before.
+        if (response.status === 404) return;
+        if (response.ok) {
+          const listed = new Set(((await response.json())?.data ?? []).map((m) => m?.providerID + "\n" + (m?.modelID ?? m?.id)));
+          if (pairs.every((pair) => listed.has(pair))) return;
+        }
+      } catch {
+        // Not answering yet: try again.
+      }
+      if (this.running !== running) return;
+      // A model a later write took out again (its session closed) is no longer waited for.
+      const current = modelPairs(this.connections);
+      pairs = pairs.filter((pair) => current.has(pair));
+      if (!pairs.length) return;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
   }
   /** Lets go of open or warm sessions: an idle one now, one in a turn or still starting (with `busy`) when that ends. */
   async releaseSessions({ busy = false } = {}) {
@@ -956,6 +1148,10 @@ export class NextEngine extends OpenCodeProvider {
       this.warm.clear();
       this.live.clear();
       this.writtenConfig = null;
+      const relay = this.signInRelay;
+      this.signInRelay = null;
+      this.signInRoutes?.clear();
+      if (relay) (await relay.catch(() => null))?.close();
       // The config holds this run's gateway secret: it doesn't outlive the server.
       removeEngineConfig(this.dirs);
     } finally {

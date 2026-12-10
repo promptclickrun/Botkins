@@ -38,7 +38,7 @@ Pair the phone app, and your team goes with you.
 - **Create a bot in seconds.** Start from a template, from your GitHub Copilot agents, or from scratch. Give it a name, a role and instructions.
 - **Make it yours in Bot Studio.** Pick 1 of 30 characters, 7 palettes, 6 eye styles, or 4 colors of your own. The Botkin acts out the work: it thinks, plans, codes, browses, waits and celebrates.
 - **Give every bot a memory.** Each bot keeps a `MEMORY.md` of durable facts and standing decisions. It reads the file at the start of every chat. You can read, edit or clear it.
-- **Shape how a bot works.** Each bot can keep its own `AGENTS.md` (working habits), `USER.md` (your profile and communication style) and `IDENTITY.md` (role and voice).
+- **Shape how a bot works.** Each bot can keep its own `AGENTS.md` (working habits), `USER.md` (your profile and communication style), `IDENTITY.md` (role and voice), `TOOLS.md` (notes about your computer and devices) and `PROACTIVE_PREFERENCES.md` (what it tells you about on its own, and what it never brings up).
 - **Bots get better on their own.** On every harness, a bot notes when you correct it, state a rule, or one of its tools fails. When a pattern comes back, it quietly improves its own memory, instructions and skills, measures whether that helped, and takes back what didn't. Anything other bots read comes to you as an idea first.
 - **Save and share templates.** Export a bot as a `.json` file. Templates never include chats, folders or credentials.
 

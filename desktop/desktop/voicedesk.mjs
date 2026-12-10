@@ -258,7 +258,7 @@ export class VoiceDesk {
         new Promise((resolve) => (timer = setTimeout(() => resolve(null), LIVE_CONTEXT_WAIT))),
       ]);
       if (!notes || typeof notes !== "object" || Array.isArray(notes)) return {};
-      return Object.fromEntries(["userName", "identity", "user"].filter((key) => typeof notes[key] === "string").map((key) => [key, notes[key]]));
+      return Object.fromEntries(["userName", "digest", "identity", "user"].filter((key) => typeof notes[key] === "string").map((key) => [key, notes[key]]));
     } catch {
       this.log("voice: the app's notes for a live call could not be read");
       return {};

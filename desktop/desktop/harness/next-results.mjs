@@ -34,6 +34,42 @@ export class UncheckedResults extends Error {
   }
 }
 
+function parsedArgs(value) {
+  if (value && typeof value === "object") return value;
+  try {
+    const parsed = JSON.parse(String(value ?? ""));
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Each tool call the request itself holds, by its id: { name, input }. Read from the request, not
+ * from the session's events, so a result is filtered the same way on every request: after a
+ * restart, and before the engine's event for the call has arrived.
+ */
+function calls(body, api) {
+  const out = new Map();
+  const add = (id, name, input) => {
+    if (id && typeof name === "string") out.set(String(id), { name, input: parsedArgs(input) });
+  };
+  if (api === "messages") {
+    for (const message of Array.isArray(body.messages) ? body.messages : []) {
+      if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
+      for (const part of message.content) if (part?.type === "tool_use") add(part.id, part.name, part.input);
+    }
+  } else if (api === "responses") {
+    for (const item of Array.isArray(body.input) ? body.input : []) if (item?.type === "function_call") add(item.call_id, item.name, item.arguments);
+  } else {
+    for (const message of Array.isArray(body.messages) ? body.messages : []) {
+      if (message?.role !== "assistant") continue;
+      for (const call of Array.isArray(message.tool_calls) ? message.tool_calls : []) add(call?.id, call?.function?.name, call?.function?.arguments);
+    }
+  }
+  return out;
+}
+
 /** Every tool result in a request: [{ id, get(), set(text) }], for the chat, Responses and Messages formats. */
 function results(body, api) {
   const out = [];
@@ -61,19 +97,21 @@ function results(body, api) {
 }
 
 /**
- * Runs every tool result of a Next request through its session's filter, in place. Throws
- * UncheckedResults when the request has results and no filter. A filter that fails withholds that
- * result (WITHHELD), never passing the original on.
+ * Runs every tool result of a Next request through its session's filter, in place, with the call
+ * the request holds for it ({ name, input }, or undefined). Throws UncheckedResults when the request
+ * has results and no filter. A filter that fails withholds that result (WITHHELD), never passing the
+ * original on.
  */
 export async function filterResults(body, api, filter) {
   const found = results(body, api);
   if (!found.length) return 0;
   if (typeof filter !== "function") throw new UncheckedResults();
+  const held = calls(body, api);
   for (let i = 0; i < found.length; i++) {
     const result = found[i];
     let text;
     try {
-      text = await filter({ id: result.id, text: result.get(), isLast: i === found.length - 1 });
+      text = await filter({ id: result.id, text: result.get(), isLast: i === found.length - 1, call: held.get(String(result.id ?? "")) });
     } catch {
       text = WITHHELD;
     }

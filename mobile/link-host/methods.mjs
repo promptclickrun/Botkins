@@ -163,7 +163,7 @@ export const REMOTE_METHODS = new Set([
   "telemetryStatus", "setTelemetry",
   // Bots
   "addBot", "updateBot", "setBotProactive", "proactiveAct", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot",
-  "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "hostToolPolicy", "setHostToolPolicy", "botMemory", "setBotMemory", "botLearning", "setBotLearning",
+  "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "hostToolPolicy", "setHostToolPolicy", "botMemory", "setBotMemory", "botProfile", "setBotProfile", "botVoiceContext", "rebuildBotVoiceContext", "botLearning", "setBotLearning",
   "addSection", "renameSection", "deleteSection", "orderSections",
   "saveTemplate", "renameTemplate", "deleteTemplate", "exportTemplateText", "importTemplateText",
   // Chats
@@ -187,7 +187,7 @@ export const REMOTE_METHODS = new Set([
   ...PAYMENT_METHODS,
   "saveTask", "moveTask", "startTask", "deleteTask", "reviewTask", "taskNotes",
   // Today
-  "refreshPanel", "changePanel", "routine", "boardAct",
+  "refreshPanel", "changePanel", "routine", "boardAct", "feedBrief", "setFeedBrief",
   // Spaces ("spaces-v1", docs/spaces.md): pages of panels, private or shared. Each is cut to its shape (spaceArgs).
   ...SPACE_METHODS,
   // Skills and MCP servers
@@ -663,6 +663,10 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
   // may turn it off, and back on only what a phone turned off (desktop/telemetry.mjs). Never "here".
   if (method === "setTelemetry") return [args[0] === true, { by: "phone" }];
   if (method === "telemetryStatus") return [];
+  if (method === "botVoiceContext" || method === "rebuildBotVoiceContext") {
+    if (args.length !== 1 || !clean(args[0])) throw new Error("Choose a bot.");
+    return [args[0]];
+  }
   if (method === "markChatsRead") {
     if (args.length !== 1 || !Array.isArray(args[0]) || args[0].length > MAX_MARK_CHATS_READ || !args[0].every((id) => clean(id))) {
       throw new Error("Choose valid chats to mark as read.");
@@ -679,6 +683,16 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
   if (method === "setMyAvatar") {
     if (args.length > 1) throw new Error("Choose one picture.");
     return [cleanAvatar(args[0])];
+  }
+  if (method === "feedBrief") {
+    if (args.length > 0) throw new Error("Feed Brief takes no arguments.");
+    return [];
+  }
+  if (method === "setFeedBrief") {
+    if (args.length !== 1 || typeof args[0] !== "string" || args[0].length > 2000) {
+      throw new Error("Write up to 2,000 characters for your Feed Brief.");
+    }
+    return [args[0]];
   }
   if (method === "usage") {
     if (args.length < 1 || args.length > 2 || !Number.isInteger(args[0])) throw new Error("Choose a number of days.");

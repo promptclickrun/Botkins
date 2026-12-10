@@ -132,6 +132,8 @@ test("the generated config runs Botkins' prompt as its own agent, turns the engi
   assert.deepEqual(config.compaction, { auto: true, buffer: "30%" });
   assert.equal(config.default_agent, AGENT);
   assert.equal(config.share, "disabled");
+  // No engine-wide tool_output limit: it would cut MCP results too, which Standard leaves whole.
+  assert.equal(config.tool_output, undefined);
   assert.deepEqual(engineCompaction(undefined), { auto: true });
 });
 
@@ -170,14 +172,43 @@ async function fakeEngine(t, configFile, play = async (turn) => turn.say("ok")) 
       request.on("close", () => streams.delete(response));
       return;
     }
+    // With log.reloadMs set, the engine loads a rewritten config that long after it changes, lists
+    // what it has loaded, and refuses a model it hasn't, as the real one does ("Model unavailable").
+    if (log.reloadMs !== undefined) {
+      const text = existsSync(configFile) ? readFileSync(configFile, "utf8") : "{}";
+      if (text !== log.seenConfig) {
+        log.seenConfig = text;
+        // The config the engine started with is loaded from the start.
+        if (!log.loaded) log.loaded = JSON.parse(text).providers ?? {};
+        else setTimeout(() => log.seenConfig === text && (log.loaded = JSON.parse(text).providers ?? {}), log.reloadMs);
+      }
+      const has = (ref) => Boolean(log.loaded?.[ref?.providerID]?.models?.[ref?.id]);
+      if (path === "/api/model") return send(200, { data: Object.entries(log.loaded ?? {}).flatMap(([providerID, p]) => Object.keys(p.models ?? {}).map((id) => ({ id, modelID: id, providerID }))) });
+      if (body?.model && /^\/api\/session(\/[^/]+\/model)?$/.test(path) && request.method === "POST" && !has(body.model)) return send(400, { message: "Model unavailable: " + body.model.providerID + "/" + body.model.id });
+    }
     if (path === "/api/mcp") return send(200, { data: [...log.mcp.keys()].map((name) => ({ name, status: { status: "connected" } })) });
     if (path === "/api/agent") {
       const config = existsSync(configFile) ? JSON.parse(readFileSync(configFile, "utf8")) : { agents: {} };
       return send(200, { data: Object.entries(config.agents).filter(([, a]) => !a.disabled).map(([id]) => ({ id })) });
     }
+    // A server is added switched off, which connects nothing; its connect call answers when it has
+    // connected, after `log.connectMs[name]` (never, when that is Infinity), as the engine's does.
+    if ((m = match("/api/experimental/mcp/([^/]+)/connect")) && request.method === "POST") {
+      const name = decodeURIComponent(m[1]);
+      if (!log.mcp.has(name)) return send(404, { _tag: "McpServerNotFoundError", message: "MCP server not found" });
+      (log.connected ??= []).push(name);
+      const wait = log.connectMs?.[name] ?? 0;
+      if (wait === Infinity) return;
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      return send(204);
+    }
     if ((m = match("/api/experimental/mcp/([^/]+)"))) {
-      if (request.method === "PUT") log.mcp.set(decodeURIComponent(m[1]), body.config);
-      else log.mcp.delete(decodeURIComponent(m[1]));
+      if (request.method === "PUT") {
+        const { disabled, ...config } = body.config;
+        // Every server comes switched off: one that connected on being added would wait for the one before it.
+        if (!disabled) (log.connectedOnPut ??= []).push(decodeURIComponent(m[1]));
+        log.mcp.set(decodeURIComponent(m[1]), config);
+      } else log.mcp.delete(decodeURIComponent(m[1]));
       return send(204);
     }
     if (path === "/api/session" && request.method === "POST") {
@@ -188,7 +219,7 @@ async function fakeEngine(t, configFile, play = async (turn) => turn.say("ok")) 
     if ((m = match("/api/session/([^/]+)"))) {
       const info = log.sessions.get(m[1]);
       if (request.method === "GET") return info ? send(200, { data: info }) : send(404, { message: "Session not found" });
-      if (request.method === "PATCH") return Object.assign(info, body), send(204);
+      if (request.method === "PATCH") return log.failPatch === m[1] ? send(500, { message: "busy" }) : (Object.assign(info, body), send(204));
       if (request.method === "DELETE") return log.sessions.delete(m[1]), send(204);
     }
     if ((m = match("/api/session/([^/]+)/environment"))) {
@@ -771,6 +802,51 @@ test("/model to another connection mid-chat gives the engine that connection and
   assert.equal(next.registry.get(session.engineId)?.routes.get("botkins-other"), "/claude/s/chat-1/v1");
 });
 
+test("/model to a connection the engine hasn't loaded yet waits until it has, then names it", async (t) => {
+  const { provider, next, log, dirs } = await nextSetup(t);
+  log.reloadMs = 300;
+  const session = await provider.openSession(spec());
+  await session.send({ prompt: "Hi" });
+  const other = inference();
+  other.providers.push({ name: "botkins-other", config: { ...other.providers[0].config, baseUrl: new URL(other.providers[0].config.baseUrl).origin + "/claude/s/chat-1/v1" } });
+  await session.switchModel({ ...session.model, source: "botkins-other" }, other);
+  assert.ok(JSON.parse(readFileSync(dirs.file, "utf8")).providers["botkins-other"]);
+  await session.send({ prompt: "Again" });
+  assert.equal(log.prompts.at(-1).model.providerID, "botkins-other");
+  // A grown model list on a known connection is waited for too, and a write that adds nothing isn't.
+  const grown = structuredClone(other);
+  grown.providers[0].config.models.push({ ...grown.providers[0].config.models[0], id: "claude-new" });
+  await session.switchModel({ ...session.model, source: grown.providers[0].name, model: "claude-new" }, grown);
+  assert.equal(log.sessions.get(session.engineId).model.id, "claude-new");
+  assert.equal(next.addConnections(session.spec), false);
+});
+
+test("a connection no live session uses leaves the engine's config when the next session opens; one still in use stays", async (t) => {
+  const { provider, next, dirs } = await nextSetup(t);
+  const providersOf = () => Object.keys(JSON.parse(readFileSync(dirs.file, "utf8")).providers).sort();
+  const a = await provider.openSession(spec());
+  await a.send({ prompt: "Hi" });
+  const extra = inference();
+  extra.providers.push({ name: "botkins-signed-in", config: { ...extra.providers[0].config } });
+  const b = await provider.openSession(spec({ sessionId: "chat-b", inference: extra }));
+  await b.send({ prompt: "Hi" });
+  assert.ok(providersOf().includes("botkins-signed-in"));
+  // Signed out: b's next turn comes without it, so it leaves the config while a's connections stay.
+  await b.switchModel(b.model, inference());
+  assert.ok(!providersOf().includes("botkins-signed-in"));
+  assert.ok(providersOf().includes("botkins-claude"));
+  // A session leaving changes nothing (the next chat on these writes nothing); the next session that
+  // opens without a connection no live session uses takes it out.
+  await b.switchModel(b.model, extra);
+  await a.close({ discard: true });
+  await b.close({ discard: true });
+  assert.ok(providersOf().includes("botkins-signed-in"), "kept while no session opens");
+  const c = await provider.openSession(spec({ sessionId: "chat-c" }));
+  await c.send({ prompt: "Hi" });
+  assert.ok(!next.connections.has("botkins-signed-in"));
+  assert.ok(!providersOf().includes("botkins-signed-in"));
+});
+
 test("a managed copy that is a prerelease or custom build is refused too", async (t) => {
   for (const version of [ENGINE.version + "-beta.1", ENGINE.version + "+fork"]) {
     const dir = tempDir(t);
@@ -856,21 +932,144 @@ test("plugin hooks run on Next: a pre-tool hook can block a Botkins tool, and va
   void bridge;
 });
 
-test("Next sessions get their MCP sign-in tokens when they open; a server marked for live renewal would get none", async (t) => {
+test("a Next server whose sign-in renews gets a current token on every request, mid-turn, through Botkins' relay", async (t) => {
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(new URL("../desktop/workspace.mjs", import.meta.url), "utf8");
-  // Next never asks for live renewal, so its plugin and integration servers carry no oauthId.
-  assert.match(source, /const liveOAuth = PI_RUNTIMES\.has\(provider\.id\) && provider\.engineFor\?\.\(\) !== "next";/);
+  // Both engines ask for live renewal, so Next's plugin and integration servers carry their oauthId.
+  assert.match(source, /const liveOAuth = PI_RUNTIMES\.has\(provider\.id\);/);
+  const seen = [];
+  const upstream = createServer(async (request, response) => {
+    let raw = "";
+    for await (const chunk of request) raw += chunk;
+    const rpc = JSON.parse(raw);
+    seen.push([rpc.method, request.headers.authorization]);
+    if (request.headers.authorization === "Bearer stale") return response.writeHead(401).end();
+    response.writeHead(200, { "content-type": "application/json", "mcp-session-id": "up-1" });
+    response.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: rpc.method === "tools/call" ? { content: [{ type: "text", text: "done" }] } : {} }));
+  });
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  t.after(() => (upstream.closeAllConnections(), upstream.close()));
+  const url = "http://127.0.0.1:" + upstream.address().port + "/mcp";
+  let token = "tok-1";
+  const asked = [];
+  const mcpAuth = async (request) => {
+    asked.push([request.server, request.serverId, request.reason]);
+    return request.reason === "reauth" ? { accessToken: "tok-3", tokenType: "Bearer" } : { accessToken: token, tokenType: "Bearer" };
+  };
+  const call = async (config, method, id) => {
+    const response = await fetch(config.url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id, method, params: method === "tools/call" ? { name: "list_issues", arguments: {} } : {} }) });
+    return [response.headers.get("mcp-session-id"), await response.json()];
+  };
+  let mid;
+  let refusedWithoutGrant;
+  let sessionRef;
+  const grant = () => sessionRef.permissionReply(null, { action: "linear_list_issues", sessionID: "x", id: "p" })("once");
+  const { provider, log } = await nextSetup(t, async (turn) => {
+    const config = log.mcp.get("linear");
+    mid = [await call(config, "initialize", 1)];
+    // Under ask, a call nobody approved never reaches the server, even at the relay's own address.
+    refusedWithoutGrant = await call(config, "tools/call", 9);
+    // The token lapses and is renewed while the turn runs: the next request carries the new one.
+    token = "tok-2";
+    await grant();
+    mid.push(await call(config, "tools/call", 2));
+    // The server refuses a token: the relay asks for a fresh one on the next request.
+    token = "stale";
+    await grant();
+    mid.push(await call(config, "tools/call", 3));
+    await grant();
+    mid.push(await call(config, "tools/call", 4));
+    turn.say("ok");
+  });
+  const mcpServers = { linear: { type: "http", url, oauthId: "cred-1" } };
+  const session = await provider.openSession(spec({ mcpAuth, mcpServers, approval: "ask" }));
+  sessionRef = session;
+  await session.send({ prompt: "Hi" });
+  const config = log.mcp.get("linear");
+  // The engine never holds the token or the server's address: only the relay's loopback address.
+  assert.equal(config.headers, undefined);
+  assert.match(config.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp\/[0-9a-f]{64}$/);
+  assert.notEqual(config.url, url);
+  assert.equal(refusedWithoutGrant[1].result?.isError ?? Boolean(refusedWithoutGrant[1].error), true, "no grant: refused at the relay");
+  assert.deepEqual(seen, [["initialize", "Bearer tok-1"], ["tools/call", "Bearer tok-2"], ["tools/call", "Bearer stale"], ["tools/call", "Bearer tok-3"]]);
+  assert.equal(mid[0][0], "up-1");
+  assert.equal(mid[1][1].result.content[0].text, "done");
+  assert.equal(mid[2][1].result.isError, true);
+  assert.equal(mid[3][1].result.content[0].text, "done");
+  assert.ok(asked.every(([server, serverId]) => server === "linear" && serverId === "cred-1"));
+  assert.ok(asked.some(([, , reason]) => reason === "reauth"));
+  // A token the relay handed out is scrubbed from what the session shows.
+  assert.ok(session.mcpSecrets.has("tok-2"));
+  // A warm turn sends the same address again, so the engine keeps its connection.
+  await session.close();
+  const before = log.requests.length;
+  const again = await provider.openSession(spec({ established: true, hasReplies: true, mcpAuth, mcpServers, approval: "ask" }));
+  assert.equal(again, session);
+  await again.send({ prompt: "Again" });
+  assert.equal(log.requests.slice(before).filter(([m, p]) => m === "PUT" && p === "/api/experimental/mcp/linear").length, 0);
+  // Once the session is gone, the relay hands out no token.
+  await grant();
+  await again.close({ discard: true });
+  const count = seen.length;
+  const [, after] = await call(config, "tools/call", 5);
+  assert.equal(after.result.isError, true);
+  assert.equal(seen.length, count);
+});
+
+test("an MCP server another chat put in the same folder is closed to this one, even under approve-all", async (t) => {
+  const { provider, log } = await nextSetup(t);
+  const theirs = await provider.openSession(spec({ sessionId: "chat-b", approval: "all", mcpServers: { linear: { type: "http", url: "https://linear.example/mcp" } } }));
+  await theirs.send({ prompt: "Hi" });
+  const mine = await provider.openSession(spec({ approval: "all", mcpServers: {} }));
+  await mine.send({ prompt: "Hi" });
+  const rules = mine.rules();
+  const effect = (action) => rules.filter((rule) => rule.action === "*" || rule.action === action || (rule.action.endsWith("*") && action.startsWith(rule.action.slice(0, -1)))).at(-1)?.effect;
+  assert.equal(effect("linear_list_issues"), "deny");
+  assert.equal(theirs.rules().filter((rule) => rule.action === "linear_*").at(-1)?.effect, undefined);
+  // A server added after another chat in the folder set its rules closes to it at once.
+  const before = log.requests.length;
+  const third = await provider.openSession(spec({ sessionId: "chat-c", approval: "all", mcpServers: { github: { type: "http", url: "https://github.example/mcp" } } }));
+  await third.send({ prompt: "Hi" });
+  assert.ok(log.requests.slice(before).some(([m, p, body]) => m === "PATCH" && p === "/api/session/" + mine.sessionId && JSON.stringify(body).includes("github_*")));
+});
+
+test("folder MCP rules: a closed server's name never shuts this session's own, and a failed refresh resyncs", async (t) => {
+  const { sessionRules } = await import("../desktop/providers/opencode/index.mjs");
+  const effect = (rules, action) => rules.filter((rule) => rule.action === "*" || rule.action === action || (rule.action.endsWith("*") && action.startsWith(rule.action.slice(0, -1)))).at(-1)?.effect;
+  for (const approval of ["all", "ask"]) {
+    const rules = sessionRules(approval, { servers: ["git_hub"], others: ["git", "git_hub"] });
+    assert.equal(effect(rules, "git_hub_list_issues"), approval === "all" ? "allow" : "ask", approval);
+    assert.equal(effect(rules, "git_status"), "deny", approval);
+  }
+  const { provider, log } = await nextSetup(t);
+  const mine = await provider.openSession(spec({ approval: "all", mcpServers: {} }));
+  await mine.send({ prompt: "Hi" });
+  // The engine refuses the refresh: the session syncs again before its next request.
+  log.failPatch = mine.sessionId;
+  const other = await provider.openSession(spec({ sessionId: "chat-b", approval: "all", mcpServers: { linear: { type: "http", url: "https://linear.example/mcp" } } }));
+  await other.send({ prompt: "Hi" });
+  assert.equal(mine.needsSync, true);
+  log.failPatch = null;
+  const before = log.requests.length;
+  await mine.send({ prompt: "Again" });
+  assert.ok(log.requests.slice(before).some(([m, p, body]) => m === "PATCH" && p === "/api/session/" + mine.sessionId && JSON.stringify(body).includes("linear_*")));
+});
+
+test("an approved call on a renewing MCP server passes the relay even when the engine renamed the tool", async (t) => {
+  const { provider } = await nextSetup(t);
+  const session = await provider.openSession(spec({ approval: "ask", mcpServers: { linear: { type: "http", url: "https://linear.example/mcp", oauthId: "cred-1" } } }));
+  // The engine's action for a tool named "issues.list".
+  await session.permissionReply(null, { action: "linear_issues_list", sessionID: "x", id: "p" })("once");
+  assert.equal(session.takeMcpGrant("linear"), true);
+  assert.equal(session.takeMcpGrant("linear"), false, "one call per approval");
+});
+
+test("Next sessions without a renewing sign-in still get the current token when they open", async (t) => {
   const { provider, log } = await nextSetup(t);
   const mcpAuth = async ({ server }) => ({ accessToken: "linear-token-" + server, tokenType: "Bearer" });
   const session = await provider.openSession(spec({ mcpAuth, mcpServers: { linear: { type: "http", url: "https://mcp.linear.app/mcp" } } }));
   await session.send({ prompt: "Hi" });
-  const linear = log.mcp.get("linear");
-  assert.equal(linear.headers.Authorization, "Bearer linear-token-linear");
-  // What the bug did: a server marked for live renewal is sent with no token at all.
-  const { serversWithTokens } = await import("../desktop/providers/sessions.mjs");
-  const marked = await serversWithTokens({ mcpAuth, mcpServers: { linear: { type: "http", url: "https://mcp.linear.app/mcp", oauthId: "cred-1" } } });
-  assert.equal(marked.linear.headers, undefined);
+  assert.equal(log.mcp.get("linear").headers.Authorization, "Bearer linear-token-linear");
 });
 
 test("switching a chat from Next back to Standard drops Standard's stale Pi session, so the turn rebuilds from the transcript", async (t) => {
@@ -1605,6 +1804,22 @@ test("Next runs plugin lifecycle hooks, wraps content-filter errors, scrubs even
   assert.equal(secondOut, firstOut, "remembered meter line stays byte-identical across requests");
   session.turn = null;
 
+  // A read is cut to Standard's caps from the call the request holds: the same before and after a
+  // restart, when the session has seen no event for it.
+  const big = "Read file /a, lines 1-900\n" + Array.from({ length: 900 }, (_, i) => `${i + 1}: ` + "r".repeat(50)).join("\n");
+  const readCall = { name: "read", input: {} };
+  const cutRead = await session.filterResult({ id: "r1", text: big, call: readCall });
+  assert.match(cutRead, /^Read file \/a, lines 1-\d+\n[\s\S]*Continue reading with offset: \d+/);
+  assert.ok(cutRead.length < 21000 && !session.calls.has("r1"));
+  assert.equal(await session.filterResult({ id: "r1", text: big, call: readCall }), cutRead);
+  // Shell keeps its last 20 KB and the engine's saved file; an MCP result is left whole, as on Standard.
+  const shellOut = Array.from({ length: 3000 }, (_, i) => `${i + 1} ` + "s".repeat(30)).join("\n") + "\n\n[showing lines 1-3000 of 3000; full output saved to /x/sh.out]";
+  const cutShell = await session.filterResult({ id: "s1", text: shellOut, call: { name: "shell", input: {} } });
+  assert.ok(cutShell.length < 21000);
+  assert.match(cutShell, /\n3000 s+\n\n\[showing lines \d+-3000 of 3000; full output saved to \/x\/sh\.out\]$/);
+  const mcpOut = "m".repeat(60000);
+  assert.equal(await session.filterResult({ id: "m1", text: mcpOut, call: { name: "probe_big", input: {} } }), mcpOut);
+
   await session.close({ discard: true });
   assert.ok(hookLog.some(([k]) => k === "start"));
   assert.ok(hookLog.some(([k]) => k === "prompt"));
@@ -1778,8 +1993,12 @@ test("Next enforces ask-mode reads, readOnly MCP metadata, persistent plans + hi
     ],
   });
   assert.doesNotMatch(reply.text, new RegExp(MCP_TOKEN), "MCP bearer secret scrubbed from reply");
-  assert.match(log.prompts.at(-1).text, /Attached:\n- \/work\/src/, "attached directory is included in prompt text");
-  assert.deepEqual(log.prompts.at(-1).files, [{ uri: "file:///work/a.txt", name: "a.txt" }]);
+  // Every attachment goes by path, in Standard's words; a non-image file is never a file part.
+  assert.match(log.prompts.at(-1).text, /\n\nAttached:\n- \/work\/a\.txt\n- \/work\/src$/, "every attachment's path is in the prompt text");
+  assert.equal(log.prompts.at(-1).files, undefined);
+  await s1.send({ prompt: "Look", attachments: [{ name: "shot.png", path: "/work/shot.png", kind: "file" }, { name: "spec.pdf", path: "/work/spec.pdf", kind: "file" }] });
+  assert.match(log.prompts.at(-1).text, /\n\nAttached:\n- \/work\/shot\.png\n- \/work\/spec\.pdf$/);
+  assert.deepEqual(log.prompts.at(-1).files, [{ uri: "file:///work/shot.png", name: "shot.png" }], "only the image goes as a file part");
 
   // Verify permission metadata for native read and readOnlyHint MCP tool
   s1.turn = { posted: true };
@@ -1985,6 +2204,57 @@ test("the Next '/' menu lists MCP servers with the tools the session saw and una
   const { servers, choices } = await session.inventory();
   assert.deepEqual(servers, [{ name: "docs", status: "connected" }, { name: "slack", status: "unavailable" }]);
   assert.ok(choices.some((choice) => choice.kind === "Tool" && choice.name === "search" && choice.source === "docs"));
+});
+
+test("the Next '/' menu lists every tool of a connected MCP server, not only those already called", async (t) => {
+  const { provider } = await nextSetup(t);
+  const local = { type: "stdio", command: process.execPath, args: [new URL("./fixtures/mcp-app-server.mjs", import.meta.url).pathname] };
+  const session = await provider.openSession(spec({ sessionId: "menu-full", mcpServers: { local } }));
+  await session.send({ prompt: "Hi" });
+  const tools = (choices) => choices.filter((c) => c.kind === "Tool" && c.source === "local").map((c) => c.name);
+  const first = await session.inventory();
+  assert.ok(tools(first.choices).includes("get_time") && tools(first.choices).includes("set_alarm"), tools(first.choices).join(","));
+  assert.equal(first.choices.find((c) => c.name === "get_time").description.length > 0, true);
+  // Listed once per session and server while its config stays the same.
+  const cached = session.mcpToolLists.get("local");
+  await session.inventory();
+  assert.equal(session.mcpToolLists.get("local"), cached);
+});
+
+test("a typed command never waits on an MCP server's tool listing, and a failed listing isn't retried at once", async (t) => {
+  const { provider } = await nextSetup(t);
+  const local = { type: "stdio", command: process.execPath, args: [new URL("./fixtures/mcp-app-server.mjs", import.meta.url).pathname] };
+  const session = await provider.openSession(spec({ sessionId: "menu-typed", mcpServers: { local } }));
+  await session.send({ prompt: "Hi" });
+  await session.inventory({ tools: false });
+  assert.equal(session.mcpToolLists?.get("local"), undefined, "a command lookup lists no server");
+  // A /tool: named mid-sentence still gets the full list, so a tool not yet called is found.
+  const { resolvePrompt } = await import("../desktop/providers/commands.mjs");
+  await resolvePrompt(session, "please use /tool:get_time for this", {}, {}, {});
+  assert.ok(session.mcpToolLists?.get("local"), "listed for a mid-sentence /tool:");
+  session.mcpToolLists = undefined;
+  // A listing that fails stands for a while: the next menu doesn't wait on the server again.
+  session.mcpToolLists = new Map([["local", { key: JSON.stringify(session.mcpResolved.local), listing: Promise.resolve(null) }]]);
+  await session.inventory();
+  const failed = session.mcpToolLists.get("local");
+  assert.ok(failed.failedAt);
+  await session.inventory();
+  assert.equal(session.mcpToolLists.get("local"), failed);
+});
+
+test("the engine keeps its connections when the last session leaves, and stops waiting for a model taken out again", async (t) => {
+  const { provider, next, dirs } = await nextSetup(t);
+  const session = await provider.openSession(spec());
+  await session.send({ prompt: "Hi" });
+  const written = readFileSync(dirs.file, "utf8");
+  await session.close({ discard: true });
+  assert.equal(next.live.size, 0);
+  assert.deepEqual(JSON.parse(readFileSync(dirs.file, "utf8")).providers, JSON.parse(written).providers, "no session open: the connections stay");
+  // A wait for a model a later write took out ends at once.
+  const api = await next.running;
+  const started = Date.now();
+  await next.awaitModels(Promise.resolve(api), ["botkins-gone\nnope"], 5000);
+  assert.ok(Date.now() - started < 1000, String(Date.now() - started));
 });
 
 test("Next usage carries the 1-hour cache writes and the model that answered, only when the provider said them", async (t) => {
@@ -2303,4 +2573,73 @@ test("a steer that waits on an approval's reply keeps the turn open until it is 
   assert.equal(log.prompts.at(-1).delivery, "steer");
   assert.match(res.text, /steered/);
   await session.close({ discard: true });
+});
+
+test("a turn's MCP servers are added switched off and connect at once, so a slow one holds up no other", async (t) => {
+  const { provider, log } = await nextSetup(t);
+  // Each takes 300 ms to connect. Added one by one, each waited for the one before it (900 ms and more).
+  log.connectMs = { crm: 300, files: 300, mail: 300 };
+  const mcpServers = Object.fromEntries(["crm", "files", "mail"].map((name) => [name, { type: "http", url: "https://" + name + ".example/mcp" }]));
+  const tools = [defineTool("note_add", { description: "Leave a note.", parameters: { type: "object", properties: {} }, handler: async () => "ok" })];
+  const handlers = { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) };
+  const session = await provider.openSession(spec({ sessionId: "mcp-at-once", tools, mcpServers, handlers }));
+  const started = Date.now();
+  await session.send({ prompt: "Hi" });
+  const took = Date.now() - started;
+  assert.equal(log.connectedOnPut, undefined, "no server connects on being added");
+  assert.deepEqual([...log.connected].sort(), ["crm", "files", "mail", session.bridgeName].sort(), "each new server, the bridge too, gets its own connect call");
+  assert.ok(took < 750, "the three connect together, not one after another (took " + took + " ms)");
+  assert.deepEqual(log.mcp.get("crm"), { type: "remote", url: "https://crm.example/mcp", oauth: false, codemode: false }, "the server's config is the one it was given");
+  // The next turn finds them connected: nothing is added or connected again.
+  await session.close();
+  const before = log.requests.length;
+  const again = await provider.openSession(spec({ sessionId: "mcp-at-once", established: true, hasReplies: true, tools, mcpServers, handlers }));
+  await again.send({ prompt: "Again" });
+  assert.equal(log.requests.slice(before).filter(([, path]) => path.startsWith("/api/experimental/mcp/")).length, 0);
+  await again.close({ discard: true });
+});
+
+test("a server that doesn't answer costs a turn the wait, not the engine's half minute, and the others' tools are there", async (t) => {
+  const { provider, next, log } = await nextSetup(t, undefined, { mcpWaitMs: 150 });
+  log.connectMs = { silent: Infinity, crm: 20 };
+  const mcpServers = { silent: { type: "http", url: "https://silent.example/mcp" }, crm: { type: "http", url: "https://crm.example/mcp" } };
+  const tools = [defineTool("note_add", { description: "Leave a note.", parameters: { type: "object", properties: {} }, handler: async () => "ok" })];
+  const handlers = { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) };
+  const session = await provider.openSession(spec({ sessionId: "mcp-silent", tools, mcpServers, handlers }));
+  const intents = [];
+  session.on((event) => event.type === "assistant.intent" && intents.push(event.data.intent));
+  const started = Date.now();
+  const { text } = await session.send({ prompt: "Hi" });
+  const took = Date.now() - started;
+  assert.equal(text, "ok");
+  assert.ok(took < 2000, "the turn started without the silent server (took " + took + " ms)");
+  assert.ok(log.connected.includes("crm") && log.connected.includes(session.bridgeName));
+  // The silent server is still held as added while its connect call is open: the next turn adds nothing again.
+  assert.ok(next.mcpConfigs.get("/work").has("silent"));
+  assert.deepEqual(intents, [], "a wait this short says nothing");
+  await session.close({ discard: true });
+});
+
+test("a connect call that fails forgets the server, so the next turn adds it again", async (t) => {
+  const { provider, next, log } = await nextSetup(t);
+  const mcpServers = { crm: { type: "http", url: "https://crm.example/mcp" } };
+  const post = next.client.bind(next);
+  let failing = true;
+  next.client = (...args) => {
+    const api = post(...args);
+    const send = api.post;
+    api.post = (path, ...rest) => (failing && path.endsWith("/crm/connect") ? Promise.reject(new Error("The engine didn't answer.")) : send(path, ...rest));
+    return api;
+  };
+  const session = await provider.openSession(spec({ sessionId: "mcp-retry", mcpServers }));
+  await session.send({ prompt: "Hi" });
+  assert.ok(!next.mcpConfigs.get("/work")?.has("crm"), "a server whose connect call failed is not held as added");
+  assert.deepEqual([...session.unavailableServers], ["crm"]);
+  await session.close();
+  failing = false;
+  const again = await provider.openSession(spec({ sessionId: "mcp-retry", established: true, hasReplies: true, mcpServers }));
+  await again.send({ prompt: "Again" });
+  assert.ok(log.connected.includes("crm"), "the next turn adds and connects it");
+  assert.deepEqual([...again.unavailableServers], []);
+  await again.close({ discard: true });
 });

@@ -1538,7 +1538,7 @@ export class Voice {
 // is. With that it answers what is already known itself, and asks the bot only for new work.
 
 /** Character limits. The whole stays well under the 20,000 `live()` takes. */
-export const LIVE_LIMITS = { transcript: 8000, message: 1200, note: 2000, name: 80, about: 1500, place: 120 };
+export const LIVE_LIMITS = { transcript: 8000, message: 1200, note: 2000, digest: 6144, name: 80, about: 1500, place: 120 };
 
 const oneLine = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
 const cut = (text, limit) => (text.length > limit ? text.slice(0, limit).trimEnd() + "…" : text);
@@ -1629,14 +1629,16 @@ export const ASK_BOT_DESCRIPTION =
 
 /**
  * The live voice's instructions. `notes` is what the app gave (`backend.liveContext`):
- * `{ userName?, identity?, user? }`, each cut here. `location` is from `liveContextOf`.
+ * `{ userName?, digest?, identity?, user? }`, each cut here. When a compiled `digest` is present,
+ * it replaces the raw `identity` and `user` slices. `location` is from `liveContextOf`.
  */
 export function liveInstructions({ bot, messages = [], bots = [], notes = {}, location } = {}) {
   const name = oneLine(bot?.name).slice(0, LIVE_LIMITS.name) || "the bot";
   const note = (value) => (typeof value === "string" ? cut(value.trim(), LIVE_LIMITS.note) : "");
   const userName = typeof notes.userName === "string" ? oneLine(notes.userName).slice(0, LIVE_LIMITS.name) : "";
-  const identity = note(notes.identity);
-  const user = note(notes.user);
+  const digest = typeof notes.digest === "string" ? cut(notes.digest.trim(), LIVE_LIMITS.digest) : "";
+  const identity = digest ? "" : note(notes.identity);
+  const user = digest ? "" : note(notes.user);
   const about = [oneLine(bot?.role), String(bot?.instructions ?? "").trim().slice(0, LIVE_LIMITS.about)].filter(Boolean).join("\n\n");
   const transcript = liveTranscript(messages, { botName: name, bots, userName });
   const coords = location && Number.isFinite(location.latitude) ? location.latitude + ", " + location.longitude : "";
@@ -1648,6 +1650,7 @@ export function liveInstructions({ bot, messages = [], bots = [], notes = {}, lo
     userName && "The person's name is " + userName + ".",
     place && "The person is near " + place + ". Use it only when it helps, such as for the time, the weather or places nearby.",
     about && "About " + name + ":\n" + about,
+    digest && "What " + name + " knows:\n" + digest,
     identity && name + "'s identity:\n" + identity,
     user && "About " + (userName || "the person") + ":\n" + user,
     transcript && "The conversation so far in this chat, oldest first:\n" + transcript,

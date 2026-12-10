@@ -1022,7 +1022,7 @@ export class CopilotProvider extends ModelProvider {
         maxPrompt: m.capabilities?.limits?.max_prompt_tokens,
         maxOutput: m.capabilities?.limits?.max_output_tokens,
         vision: m.capabilities?.supports?.vision,
-        tools: m.capabilities?.supports?.tool_calls,
+        tools: m.capabilities?.supports?.toolCalls ?? m.capabilities?.supports?.tool_calls,
         vendor: m.vendor,
         tier: m.modelPickerPriceCategory,
       }),

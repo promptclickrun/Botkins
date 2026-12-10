@@ -361,6 +361,47 @@ export const botsCommands = {
           context.print(await call(context, "bots.memory.set", ref, text), (done) => (done.characters ? "Saved the memory of " + named(done.name) + " (" + count(done.characters, "character") + ")." : "The memory of " + named(done.name) + " is clear."));
         },
       },
+      profile: {
+        summary: "Show a bot's profile files, or replace one from a file",
+        usage: "botkins bots profile <bot> [<file>] [--file <path>] [--yes]",
+        options: {
+          file: { type: "string", value: "path", about: "Replace the profile file with the text of this file. \"-\" reads standard input" },
+          ...YES,
+        },
+        details: "A bot's profile files are AGENTS.md, USER.md, IDENTITY.md, TOOLS.md and PROACTIVE_PREFERENCES.md, which the bot reads with each turn. With only the bot, this lists them; with a file's name, it prints that file (--json gives the text as it is). --file replaces it and asks first when it has text. With no terminal, or with the text on standard input, it needs --yes.",
+        async run(context) {
+          if (!context.args.length || context.args.length > 2) throw usage("Name the bot (its name or id), and a profile file to show or replace.");
+          const [ref, name] = context.args;
+          const o = context.options;
+          const view = await call(context, "bots.profile", ref);
+          if (name === undefined) {
+            if (o.file !== undefined) throw usage("Name the profile file to replace.");
+            return void context.print(view, (v) => table(["FILE", "CHARACTERS", "FOR"], v.files.map((f) => [f.file, f.error ? "can't be read" : String(f.text.length), safe(f.purpose)])));
+          }
+          const held = view.files.find((f) => f.file.toLowerCase() === name.toLowerCase());
+          if (!held) throw usage("Choose a profile file: " + view.files.map((f) => f.file).join(", ") + ".");
+          if (held.error) throw new CliError(held.error);
+          if (o.file === undefined) return void context.print({ id: view.id, name: view.name, file: held.file, text: held.text }, (f) => (f.text.trim() ? safeLines(f.text.replace(/\n+$/, "")) : named(f.name) + " has no " + f.file + " yet."));
+          stdinMeansYes(context, o.file);
+          const text = await textFrom(context, o.file, "file");
+          if (held.text.trim() && !(await confirm(context, "Replace " + held.file + " of " + named(view.name) + " (" + count(held.text.length, "character") + ") with " + count(text.length, "character") + "?"))) return EXIT.failed;
+          context.print(await call(context, "bots.profile.set", ref, held.file, held.text, text), (done) => "Saved " + done.file + " of " + named(done.name) + " (" + count(done.characters, "character") + ").");
+        },
+      },
+      "voice-context": {
+        summary: "Show or rebuild a bot's compiled voice context digest",
+        usage: "botkins bots voice-context <bot> [--rebuild]",
+        options: {
+          rebuild: { type: "boolean", about: "Rebuild the voice context digest now from the bot's sources" },
+        },
+        details: "Shows the short compiled brief the bot uses in live voice calls, or rebuilds it from IDENTITY.md, USER.md, MEMORY.md, PROACTIVE_PREFERENCES.md and any continuity files.",
+        async run(context) {
+          if (context.args.length !== 1) throw usage("Name the bot (its name or id).");
+          const [ref] = context.args;
+          const result = await call(context, context.options.rebuild ? "bots.voiceContext.rebuild" : "bots.voiceContext", ref);
+          context.print(result, (v) => (v.body ? safeLines(v.body) : named(v.name) + " has no compiled voice digest yet."));
+        },
+      },
       learning: {
         summary: "Show what a bot learned from your corrections and its failures, or turn it on or off",
         usage: "botkins bots learning <bot> [--on | --off] [--feed <on|off>] [--max-changes <1-10|default>] [--forget-skill <name>] [--reset] [--yes]",

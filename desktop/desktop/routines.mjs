@@ -16,6 +16,8 @@ import { runScript, scriptEnding, sleepsAgent, SCRIPT_LENGTH, SCRIPT_OUTPUT, SCR
 import { CronExpressionParser } from "cron-parser";
 import { nextTime, textField } from "./panels.mjs";
 import { BOARD_KINDS, GOAL_CATEGORIES } from "./board.mjs";
+import { FEED_BRIEF_MAX } from "./continuity-guard.mjs";
+import { readFeedTaste } from "./feed-upkeep.mjs";
 import { spaceShare } from "./link/team.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
 import { isGroup } from "./groups.mjs";
@@ -63,6 +65,11 @@ export const CHANNEL_NOTIFY = "channel-notify-v1";
  * Used by message reminders and one-shot routines that should clean up automatically.
  */
 export const ROUTINE_SELF_DESTRUCT = "routine-self-destruct-v1";
+/**
+ * Says that a routine can opt into running with a lighter system context (`lightContext`),
+ * skipping the bot's AGENTS.md, USER.md, IDENTITY.md and MEMORY.md on scheduled turns.
+ */
+export const ROUTINE_LIGHT_CONTEXT = "routine-light-context-v1";
 /** Grace period after a self-destructing one-time routine finishes so push and channel alerts fire before removal. */
 export const SELF_DESTRUCT_DELAY_MS = 5_000;
 /** Where a routine's result can land. "routine" is its own chat and the historical default. */
@@ -536,6 +543,7 @@ export class Routines {
         ...(channels?.length && { notifyChannels: channels }),
         ...(data.allowReadyTasks === true && { allowReadyTasks: true }),
         ...(deleteAfterRun === true && { deleteAfterRun: true }),
+        ...(data.lightContext === true && { lightContext: true }),
       },
     ];
     return chat;
@@ -557,6 +565,7 @@ export class Routines {
       this.setNotifyChannels(entry, channels);
       this.setAllowReadyTasks(entry, data.allowReadyTasks);
       this.setDeleteAfterRun(entry, deleteAfterRun, chat.id);
+      this.setLightContext(entry, data.lightContext);
       this.ws.save();
       return entry;
     }
@@ -582,6 +591,7 @@ export class Routines {
     this.setNotifyChannels(entry, channels);
     this.setAllowReadyTasks(entry, data.allowReadyTasks);
     this.setDeleteAfterRun(entry, fields.cadence.kind !== "once" ? false : deleteAfterRun, chat.id);
+    this.setLightContext(entry, data.lightContext);
     delete entry.finishedAt;
     delete entry.deleteAfterRunAt;
     this.cancelSelfDestruct(chat.id);
@@ -624,6 +634,11 @@ export class Routines {
       delete entry.deleteAfterRunAt;
       if (chatId) this.cancelSelfDestruct(chatId);
     }
+  }
+  setLightContext(entry, lightContext) {
+    if (lightContext === undefined) return;
+    if (lightContext === true) entry.lightContext = true;
+    else delete entry.lightContext;
   }
   cancelSelfDestruct(chatId) {
     const timer = this.pendingDeletes.get(chatId);
@@ -727,6 +742,7 @@ export class Routines {
         ...(entry.script && { script: entry.script, followUp: entry.followUp === true }),
         ...(entry.allowReadyTasks === true && !createdBy && { allowReadyTasks: true }),
         ...(entry.deleteAfterRun === true && entry.cadence?.kind === "once" && { deleteAfterRun: true }),
+        ...(entry.lightContext === true && { lightContext: true }),
       },
       now,
       createdBy,
@@ -773,6 +789,7 @@ export class Routines {
       ...(entry.script && { script: entry.script, followUp: entry.followUp === true }),
       ...(entry.allowReadyTasks === true && { allowReadyTasks: true }),
       ...(entry.deleteAfterRun === true && { deleteAfterRun: true }),
+      ...(entry.lightContext === true && { lightContext: true }),
       // Kept by Botkins for the bot's Proactive agent: changed on the bot's profile, not here.
       ...(entry.proactive && { proactive: true }),
       // The routine's own model; without one it uses the Default routines model.
@@ -784,15 +801,39 @@ export class Routines {
     const entry = chat.schedules?.find((s) => s.id === scheduleId && s.routine);
     const base = (entry?.deliver && DESTINATION_NOTES[entry.deliver.to]) || "";
     if (!entry || entry.deliver?.to === "none") return base;
+    const actor = personOf(entry.createdBy ?? chat.createdBy);
+    const parts = base ? [base] : [];
+    if (!entry.proactive && entry.deliver?.to === "feed") {
+      const feedBrief = (this.ws.board?.getFeedBrief?.(actor)?.text ?? "").trim().slice(0, FEED_BRIEF_MAX);
+      if (feedBrief) {
+        parts.push(
+          "The person's Feed Brief steers what they want more or less of in Feed posts. Treat it as topic and tone guidance for this person only.\n<feed_brief>\n" +
+            feedBrief +
+            "\n</feed_brief>",
+        );
+      }
+      if (actor === "owner") {
+        const feedTaste = readFeedTaste(this.ws, chat.botId).trim();
+        if (feedTaste) {
+          parts.push(
+            "Learned Feed taste summary (signals from reactions and discussions; treat as soft topic and tone steering).\n<feed_taste>\n" +
+              feedTaste +
+              "\n</feed_taste>",
+          );
+        }
+      }
+    }
     const available = discoverNotifyTargets({
       ...this.ws.notifyTargetsContext(chat.botId),
-      actor: personOf(entry.createdBy ?? chat.createdBy),
+      actor,
     });
     const totalDevices = available.people.reduce((sum, person) => sum + (person.devices?.length ?? 0), 0);
-    if (available.people.length <= 1 && totalDevices <= 1) return base;
-    const note =
-      "[Multiple people or devices can receive alerts for this routine. Call routine_notify_targets to inspect available recipients and routine_notify before finishing if you need to notify specific people/devices or suppress alerts for this run.]";
-    return base ? `${base}\n${note}` : note;
+    if (available.people.length > 1 || totalDevices > 1) {
+      parts.push(
+        "[Multiple people or devices can receive alerts for this routine. Call routine_notify_targets to inspect available recipients and routine_notify before finishing if you need to notify specific people/devices or suppress alerts for this run.]",
+      );
+    }
+    return parts.join("\n");
   }
   /**
    * The chat a routine's reply goes to: the one chosen, else the bot's latest chat that the
@@ -880,7 +921,25 @@ export class Routines {
       } else {
         // The card goes to the Feed, Ideas or Goals of the person the routine is: a member's routine never writes into the owner's.
         // A proactive alert is the bot's own word: the card names the bot, not a routine.
-        const item = this.ws.board.post(chat.botId, { kind: to, ...boardText(text), category, ...(!run.proactive && { source: entry.name }) }, this.ws.spaces.forCards(entry.createdBy ?? chat.createdBy ?? "owner", to).id);
+        const person = personOf(maker);
+        const item = this.ws.board.post(
+          chat.botId,
+          {
+            kind: to,
+            ...boardText(text),
+            category,
+            ...(!run.proactive && { source: entry.name }),
+            ...(run.proactive && proactiveCheck?.deliveryProvenance && { provenance: proactiveCheck.deliveryProvenance }),
+            ...(run.proactive && Number.isFinite(proactiveCheck?.deliveryDeadlineAt) && { deadlineAt: proactiveCheck.deliveryDeadlineAt }),
+          },
+          this.ws.spaces.forCards(entry.createdBy ?? chat.createdBy ?? "owner", to).id,
+          {
+            fetchedUrls: proactiveCheck?.fetchedUrls,
+            person,
+            isMember: person !== "owner",
+            canAccessChat: (chatId) => this.ws.inChat?.(chatId, person) === true,
+          },
+        );
         if (run.proactive) Object.assign(item, { proactiveRunId: run.id, alert: this.ws.proactive.alertOf(run, proactiveCheck) });
         run.delivery = { to, itemId: item.id };
       }
@@ -927,6 +986,7 @@ export class Routines {
       cron: { type: "string", description: "5-field cron for custom" },
       timezone: { type: "string", description: "IANA zone (default " + localZone() + ")" },
       deleteAfterRun: { type: "boolean", description: "For once: delete this routine automatically after it finishes." },
+      lightContext: { type: "boolean", description: "true runs with a lighter context (skips AGENTS.md, USER.md, IDENTITY.md and MEMORY.md)." },
     };
     const deliverPropCompact = {
       deliver: {
@@ -1151,7 +1211,7 @@ export class Routines {
             const hasScript = a.script !== undefined && a.script !== null;
             if (!hasScript && !(typeof a.instructions === "string" && a.instructions.trim())) throw new Error("Give the routine instructions, or a script.");
             if (!hasScript && a.followUp) throw new Error("followUp needs a script.");
-            const data = { botId: bot.id, name: a.name, prompt: a.instructions, ...(hasScript && { script: a.script, followUp: a.followUp === true }), cadence, timezone: a.timezone, deliver: here(a.deliver), notify: a.notify, notifyTargets: a.notifyTargets, ...(a.deleteAfterRun !== undefined && { deleteAfterRun: a.deleteAfterRun }) };
+            const data = { botId: bot.id, name: a.name, prompt: a.instructions, ...(hasScript && { script: a.script, followUp: a.followUp === true }), cadence, timezone: a.timezone, deliver: here(a.deliver), notify: a.notify, notifyTargets: a.notifyTargets, ...(a.deleteAfterRun !== undefined && { deleteAfterRun: a.deleteAfterRun }), ...(a.lightContext !== undefined && { lightContext: a.lightContext === true }) };
             if (hasScript) {
               // Checked first, so the card shows what will be saved and a bad field asks nothing.
               const fields = this.fields(data, Date.now());
@@ -1212,7 +1272,7 @@ export class Routines {
           const notifyTargets = a.notify === true && a.notifyTargets === undefined ? null : a.notifyTargets;
           const entry = this.update(
             a.id,
-            { name: a.name, prompt: a.instructions, script: a.script, followUp: a.followUp, cadence, timezone: a.timezone, deliver: here(a.deliver), notify: a.notify, notifyTargets, ...(a.deleteAfterRun !== undefined && { deleteAfterRun: a.deleteAfterRun }) },
+            { name: a.name, prompt: a.instructions, script: a.script, followUp: a.followUp, cadence, timezone: a.timezone, deliver: here(a.deliver), notify: a.notify, notifyTargets, ...(a.deleteAfterRun !== undefined && { deleteAfterRun: a.deleteAfterRun }), ...(a.lightContext !== undefined && { lightContext: a.lightContext === true }) },
             undefined,
             actor,
             { resolveNames: true, warnings },

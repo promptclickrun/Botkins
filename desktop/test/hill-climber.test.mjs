@@ -96,6 +96,8 @@ test("pattern keys cluster: the same failure with other paths, ids and numbers i
   assert.equal(classify("That’s not what I asked"), "correction", "typographic apostrophes are folded");
   assert.equal(classify("From now on, give me times in Central"), "preference");
   assert.match(scrub("password: hunter2hunter2 and Authorization: Bearer abcdefghijkl"), /password \[redacted\].*Authorization \[redacted\]/);
+  assert.equal(scrub("Maintains skill-marketplace, skills-catalog-v1, and npm-run-typecheck."), "Maintains skill-marketplace, skills-catalog-v1, and npm-run-typecheck.");
+  assert.equal(scrub("sk-ant-api03-abcdefghijkl1234 and ghp_abcdefghijkl1234"), "[redacted] and [redacted]");
 });
 
 test("the gate wakes at 3 hits of a pattern across 2 chats within 30 days, not at 3 in one chat", (t) => {
@@ -503,14 +505,14 @@ test("quick-capture and full-retro prompts define each file's role, read existin
   await ws.hillClimber.retro("pip", { mode: "full", reasons: ["recurring"], through: now });
   for (const [id, cfg] of fake.log.configs) if (id.startsWith("hill-")) configs.push(cfg);
   assert.equal(prompts.length, 2);
-  // Quick capture reads score, memory, AGENTS.md and USER.md before writing, skips duplicates, and forbids spillover.
-  assert.match(prompts[0], /hill_score, memory_read, and profile_read for AGENTS\.md and USER\.md/);
+  // Quick capture reads score, memory and the profile files before writing, skips duplicates, and forbids spillover.
+  assert.match(prompts[0], /hill_score, memory_read, and profile_read for AGENTS\.md, USER\.md, TOOLS\.md and PROACTIVE_PREFERENCES\.md/);
   assert.match(prompts[0], /already covered in any of them, make no edit/);
   assert.match(prompts[0], /do not spill it into a different file/);
   assert.match(prompts[0], /memory for durable facts and standing decisions/);
   // Full retro also reminds to read existing files and avoid cross-file duplicates or spillover.
-  assert.match(prompts[1], /memory_read, and profile_read for AGENTS\.md and USER\.md/);
-  assert.match(prompts[1], /Never duplicate a rule across memory, AGENTS\.md and USER\.md/);
+  assert.match(prompts[1], /memory_read, and profile_read for AGENTS\.md, USER\.md, TOOLS\.md and PROACTIVE_PREFERENCES\.md/);
+  assert.match(prompts[1], /Never duplicate a rule across memory and your profile files/);
   assert.match(prompts[1], /never spill a change into another file/);
   // System instructions (including embedded skills) state clear boundaries for all files.
   const quickInstructions = configs[0].systemMessage?.content ?? "";
@@ -520,7 +522,7 @@ test("quick-capture and full-retro prompts define each file's role, read existin
   assert.match(quickInstructions, /IDENTITY\.md holds this bot's persona, role and voice/);
   assert.match(quickInstructions, /never spill a lesson into a different file when the right target is being watched/);
   const fullInstructions = configs[1].systemMessage?.content ?? "";
-  assert.match(fullInstructions, /Duplicates across files: the same rule or fact stored in more than one of `memory`, `USER\.md` and `AGENTS\.md`/);
+  assert.match(fullInstructions, /Duplicates across files: the same rule or fact stored in more than one of `memory` and the profile files/);
 });
 
 

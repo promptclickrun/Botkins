@@ -282,6 +282,7 @@ export function snapshotOf(parts, own = {}) {
     wiki: { revision: parts.revs?.wiki ?? 0 },
     artifacts: { revision: parts.revs?.artifacts ?? 0 },
     providers: { revision: parts.revs?.providers ?? 0 },
+    ...(Number.isFinite(parts.revs?.feedBrief) && { feedBriefRevision: parts.revs.feedBrief }),
     // Things of the host's own computer that a client has no part in.
     frames: [],
     apps: [],

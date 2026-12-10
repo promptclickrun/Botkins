@@ -35,6 +35,7 @@ import {
   TrendingUp,
   Users,
   Wrench,
+  FileText,
 } from "lucide-react-native";
 import { Children, isValidElement, type ReactNode, useMemo, useState } from "react";
 import { Alert, StyleSheet, View } from "react-native";
@@ -62,6 +63,7 @@ import { botSkills } from "@/features/skills/shared";
 import { myself } from "@/features/chat/people";
 import { peopleOf, PROACTIVE_CAPABILITY, proactiveStanding } from "./proactive";
 import { SELF_IMPROVEMENT } from "./BotLearning";
+import { PROFILE_FILES_CAPABILITY } from "./profileFileTabs";
 import { TOOL_POLICY_CAPABILITY } from "./BotTools";
 import { moveToSection, runSectionChoice, toggleHidden } from "./menus";
 import { BOT_PAGE_TABS, botPanelCount, type BotActivityRow, type BotActivityTopic, type BotPageTab, buildBotActivity } from "./botSettingsGroups";
@@ -185,6 +187,7 @@ function BotDetail({ bot }: { bot: Bot }) {
   const mainChats = useCapability("main-chat-v1");
   const proactiveSupported = useCapability(PROACTIVE_CAPABILITY);
   const learningSupported = useCapability(SELF_IMPROVEMENT);
+  const profileFilesSupported = useCapability(PROFILE_FILES_CAPABILITY);
   const toolPolicySupported = useCapability(TOOL_POLICY_CAPABILITY);
   const credentialVault = useCredentialVault();
   const proactivePart = usePart("proactive");
@@ -383,6 +386,8 @@ function BotDetail({ bot }: { bot: Bot }) {
           <Section label="Knowledge">
             {canManage && <Row leading={<IconTile icon={ScrollText} color={colors.info} />} title="Instructions" subtitle={firstLine ?? "None yet"} chevron onPress={() => router.push({ pathname: "/bot/[id]/instructions", params: { id: bot.id } })} />}
             {!member && <Row leading={<IconTile icon={Brain} color={colors.warning} />} title="Memory" chevron onPress={() => router.push({ pathname: "/bot/[id]/memory", params: { id: bot.id } })} />}
+            {/* The bot's profile files are the owner's, as its memory is (desktop/src/BotProfileFiles.tsx). The route is new: typed routes learn it the next time Metro starts. */}
+            {!member && profileFilesSupported && <Row leading={<IconTile icon={FileText} color={colors.warning} />} title="Profile files" chevron onPress={() => router.push(("/bot/" + encodeURIComponent(bot.id) + "/profile") as Href)} />}
             {!member && <Row leading={<IconTile icon={LibraryBig} color={brand.clay} />} title="Wiki" chevron onPress={() => router.push("/wiki")} />}
           </Section>
 

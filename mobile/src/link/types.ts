@@ -792,6 +792,8 @@ export type ChatSchedule = {
   deleteAfterRun?: boolean;
   /** Timestamp when a completed self-destructing one-time routine is scheduled to be removed. */
   deleteAfterRunAt?: number;
+  /** Opt-in: run with a lighter system context (skips AGENTS.md, USER.md, IDENTITY.md and MEMORY.md) ("routine-light-context-v1"). */
+  lightContext?: boolean;
 };
 /** Explicit routine notification targets ("routine-notify-targets-v1"). Absent means everyone allowed. */
 export type RoutineNotifyTargets = { people?: string[]; devices?: string[] };
@@ -827,6 +829,8 @@ export type RoutineInput = {
   allowReadyTasks?: boolean;
   /** On a one-time routine: delete the routine automatically after its scheduled run completes ("routine-self-destruct-v1"). */
   deleteAfterRun?: boolean;
+  /** Opt-in: run with a lighter system context (skips AGENTS.md, USER.md, IDENTITY.md and MEMORY.md) ("routine-light-context-v1"). */
+  lightContext?: boolean;
   model?: ModelChoice | null;
 };
 export type ChatContext = { current: number; limit: number; system?: number; tools?: number; conversation?: number; messages?: number; updatedAt?: number };
@@ -1550,6 +1554,28 @@ export type SpaceContent = {
 };
 export type PanelStart = "checklist" | "tracker" | "chart" | "table" | "notes" | "app";
 export type SpaceShareInput = { access: SpaceAccess; grants?: { id: string; can: "view" | "edit" }[]; teamCan?: "view" | "edit" };
+export type ProvenanceSource =
+  | { type: "chat"; chatId: string; message: number; messageTime: number; botId: string; runId?: string }
+  | { type: "import"; importId: string; provider: "summary" | "chatgpt" | "claude" | "gemini" | "mail" | "calendar"; file?: string; line?: number }
+  | { type: "legacy"; file: "MEMORY.md" | "USER.md" | "AGENTS.md" | "IDENTITY.md" | "proactive.instructions"; line: number; botId: string }
+  | { type: "derived"; from: string[] }
+  | { type: "tool"; tool: string; evidenceId: string; at: number; url?: string };
+
+export type CardProvenance = {
+  rationale: string;
+  evidence: ProvenanceSource[];
+};
+
+export type FeedBriefState = {
+  text: string;
+  updatedAt: number;
+};
+
+export type FeedBriefSaveResult = FeedBriefState & {
+  changed: boolean;
+  queued: boolean;
+};
+
 export type BoardItem = {
   id: string;
   botId: string;
@@ -1558,11 +1584,25 @@ export type BoardItem = {
   body: string;
   links?: { url: string; title: string }[];
   category?: string;
-  status: "open" | "done" | "cleared";
+  status: "open" | "done" | "cleared" | "retired";
   answer?: "yes" | "goal";
   read: boolean;
   rating?: "up" | "down";
   snoozedUntil?: number;
+  /** Optional deadline timestamp in epoch ms. */
+  deadlineAt?: number;
+  /** Optional expiry timestamp in epoch ms (ideas default to 14 days). */
+  expiresAt?: number;
+  /** When an idea was quietly retired. */
+  retiredAt?: number;
+  /** Why an idea was quietly retired (expired, task_done, task_cancelled, event_passed). */
+  retiredReason?: string;
+  /** Linked task ID for early idea auto-retire. */
+  linkedTaskId?: string;
+  /** Linked calendar event timestamp in epoch ms for early idea auto-retire. */
+  linkedEventAt?: number;
+  /** Why this card appeared, using unified provenance sources. */
+  provenance?: CardProvenance;
   /** A proactive alert's run and its actions ("proactive-team-v1"), as on a chat message. */
   proactiveRunId?: string;
   alert?: ProactiveAlert;
@@ -2178,7 +2218,7 @@ export type ProactiveBot = Partial<ProactiveBotSettings> & {
   };
 };
 export type ProactivePart = { chatMode?: "main" | "new"; enabled: boolean; bots: Record<string, ProactiveBot | undefined> };
-export type ProactiveLog = { at: number; reason: "signals" | "sweep" | "check" | "context" | "review"; score?: number; signals: number; outcome: "alerted" | "silent" | "failed"; runId: string; said?: string };
+export type ProactiveLog = { at: number; reason: "signals" | "sweep" | "check" | "context" | "review"; score?: number; signals: number; outcome: "alerted" | "silent" | "silenced" | "failed"; runId: string; said?: string; stage?: "term" | "model" | "error"; matched?: string };
 export type ChannelKind = "slack" | "telegram" | "discord" | "imessage";
 export type ChannelDmPolicy = "pairing" | "allowlist" | "open" | "off";
 export type ChannelGroupMode = "mention" | "all";
@@ -2605,7 +2645,7 @@ export type Parts = {
   skills: { folders: { id: string; path: string }[]; plugins: { id: string; path: string }[]; disabled: string[] };
   templates: BotTemplate[];
   /** Each number goes up when what it names changes. `artifacts` (what bots made, "artifacts-v1") is missing on a computer without that index. */
-  revs: { wiki: number; providers: number; artifacts?: number };
+  revs: { wiki: number; providers: number; artifacts?: number; feedBrief?: number };
   /** The credentials saved or linked on the computer (never their values). */
   credentials?: Credential[];
   /** Choices made on the computer about what phones may do. */
@@ -3267,6 +3307,17 @@ export type Calls = {
   proactiveAct(botId: string, runId: string, action: "take" | "later"): { chatId?: string; until?: number };
   botMemory(botId: string): string;
   setBotMemory(botId: string, text: string): void;
+  /** A bot's profile files, the owner's alone. Needs "bot-profile-files-v1". */
+  botProfile(botId: string): BotProfileFiles;
+  /**
+   * Saves one profile file over the text it had when it was read (`previous`). When it changed since, the computer
+   * refuses with a sentence that says to reload. Needs "bot-profile-files-v1".
+   */
+  setBotProfile(botId: string, file: BotProfileFileName, previous: string, text: string): { file: BotProfileFileName; text: string };
+  /** A bot's compiled voice context digest, the owner's alone. Needs "bot-voice-context-v1". */
+  botVoiceContext(botId: string): BotVoiceContext;
+  /** Rebuilds a bot's compiled voice context digest now. Owner-only; needs "bot-voice-context-v1". */
+  rebuildBotVoiceContext(botId: string): BotVoiceContext & { rebuilt?: boolean };
   /** What a bot learned, and its switch. Needs "self-improvement-v1". */
   botLearning(botId: string): BotLearning;
   setBotLearning(botId: string, patch: LearningPatch): BotLearning;
@@ -3473,6 +3524,10 @@ export type Calls = {
   refreshPanel(id: string): void;
   changePanel(id: string, action: "delete" | "hide" | "show" | "small" | "wide" | "tall" | "earlier" | "later"): void;
   boardAct(id: string, action: "read" | "unread" | "clear" | "done" | "reopen" | "yes" | "goal" | "notToday" | "up" | "down" | "delete", value?: string): string | undefined;
+  /** Reads this person's steerable Feed Brief ("feed-brief-v1"). */
+  feedBrief(): FeedBriefState;
+  /** Saves this person's steerable Feed Brief ("feed-brief-v1") and queues one fresh Feed post when text changed. */
+  setFeedBrief(text: string): FeedBriefSaveResult;
   skills(): { skills: SkillInfo[] };
   readSkill(name: string): SkillDetail;
   saveSkill(skill: { name: string; description: string; instructions: string; original?: string }): string;
@@ -3950,6 +4005,23 @@ export type WikiPage = WikiPageInfo & {
 };
 /** An earlier version: the page as it was until `by` changed it at `time`. */
 export type WikiVersion = { id: string; time: number; by: string };
+
+/** The files of a bot's profile, in the order the computer lists them (desktop/bot-profile-files.mjs). */
+export type BotProfileFileName = "AGENTS.md" | "USER.md" | "IDENTITY.md" | "TOOLS.md" | "PROACTIVE_PREFERENCES.md";
+/** A bot's profile files as `botProfile` answers them: each with what it is for, its text, and a sentence when it can't be read. */
+export type BotProfileFiles = { maxBytes: number; files: { file: BotProfileFileName; purpose: string; text: string; error?: string }[] };
+/** A bot's compiled voice context digest (desktop/voice-context.mjs). */
+export type BotVoiceContext = {
+  body: string;
+  generatedAt: string | null;
+  formatVersion: number | null;
+  bytes: number;
+  maxBytes: number;
+  stale: boolean;
+  building: boolean;
+  sourceKeys: string[];
+  lastError: string | null;
+};
 
 /** A pattern of friction a bot noted and has not reviewed yet (the computer's desktop/hill-climber.mjs). */
 export type LearningPattern = { key: string; kind: "correction" | "preference" | "tool_failure" | "error"; count: number; chats: string[]; first: string; last: string; samples: string[]; rule?: boolean; costly?: boolean };

@@ -122,3 +122,121 @@ export function runRowsFor(part, summaries, previous, acknowledged) {
   }
   return delivery;
 }
+
+export const MAX_CHAT_PAGE_BASES = 12;
+export const MAX_CHAT_PAGE_BASE_BYTES = 2 * 1024 * 1024;
+
+function chatPageBaseline(page) {
+  if (!page || typeof page !== "object" || typeof page.id !== "string" || !Array.isArray(page.messages) || !Array.isArray(page.runs)) return null;
+  if (!Number.isInteger(page.from) || !Number.isInteger(page.total) || page.from < 0 || page.total < 0) return null;
+  if (page.from + page.messages.length !== page.total) return null;
+  const runs = rowsById(page.runs);
+  if (!runs) return null;
+  return {
+    id: page.id,
+    activeFork: page.activeFork,
+    layout: page.layout,
+    from: page.from,
+    total: page.total,
+    messages: page.messages,
+    runs,
+    todos: page.todos,
+    pane: page.pane,
+  };
+}
+
+function chatPageDelta(previous, next, base) {
+  if (!previous || !next || previous.id !== next.id) return null;
+  if (previous.activeFork !== next.activeFork || previous.layout !== next.layout) return null;
+  if (next.from < previous.from || next.total < previous.total) return null;
+  const prevEnd = previous.from + previous.messages.length;
+  if (next.from > prevEnd) return null;
+  const set = [];
+  const append = [];
+  for (let i = 0; i < next.messages.length; i++) {
+    const at = next.from + i;
+    const msg = next.messages[i];
+    if (at < prevEnd) {
+      if (!isDeepStrictEqual(previous.messages[at - previous.from], msg)) set.push({ at, message: msg });
+    } else {
+      append.push(msg);
+    }
+  }
+  const runs = rowsDelta(previous.runs, next.runs);
+  const runsChanged = !!(runs.set || runs.remove || runs.order);
+  const todosChanged = !isDeepStrictEqual(previous.todos, next.todos);
+  const paneChanged = !isDeepStrictEqual(previous.pane, next.pane);
+  if (next.from === previous.from && next.total === previous.total && !set.length && !append.length && !runsChanged && !todosChanged && !paneChanged) {
+    return { empty: true };
+  }
+  return {
+    patch: "chat",
+    base,
+    from: next.from,
+    total: next.total,
+    ...(set.length && { set }),
+    ...(append.length && { append }),
+    ...(runsChanged && { runs }),
+    ...(todosChanged && { todos: next.todos ?? null }),
+    ...(paneChanged && { pane: next.pane ?? null }),
+  };
+}
+
+/**
+ * One chat's page for a client with "chat-page-deltas-v1": diffs messages, finished runs, todos and
+ * pane against the version the client acknowledged. Returns `json: undefined` when nothing changed
+ * (for example, when a chat was evicted from host parts and re-watched unchanged), so the client
+ * moves its baseline to the new version with zero bytes sent.
+ */
+export function chatPageFor(part, previous, acknowledged, light) {
+  const slot = light ? "chatPageDeliveryLight" : "chatPageDeliveryFull";
+  if (!part[slot]) {
+    let value;
+    let full;
+    if (light) {
+      if (part.light !== undefined) {
+        full = part.light;
+        value = JSON.parse(full);
+      } else {
+        value = lightPart(JSON.parse(part.json));
+        full = part.light = JSON.stringify(value);
+      }
+    } else {
+      full = part.json;
+      value = JSON.parse(full);
+    }
+    const baseline = chatPageBaseline(value);
+    const bytes = Buffer.byteLength(full);
+    part[slot] = { full, bytes, snapshot: baseline && { version: part.v, baseline, bytes }, patches: new WeakMap() };
+  }
+  const { full, bytes, snapshot, patches } = part[slot];
+  if (!snapshot || !previous || previous.version !== acknowledged) return { json: full, snapshot };
+  let delivery = patches.get(previous);
+  if (!delivery) {
+    const delta = chatPageDelta(previous.baseline, snapshot.baseline, acknowledged);
+    if (delta?.empty) {
+      delivery = { json: undefined, snapshot };
+    } else {
+      const patch = delta && JSON.stringify(delta);
+      const json = patch && Buffer.byteLength(patch) < bytes ? patch : full;
+      delivery = { json, snapshot };
+    }
+    patches.set(previous, delivery);
+  }
+  return delivery;
+}
+
+/** Keeps a bounded LRU of chat page baselines per session (by count and total serialized bytes). */
+export function rememberChatPageBase(bases, name, snapshot, maxEntries = MAX_CHAT_PAGE_BASES, maxBytes = MAX_CHAT_PAGE_BASE_BYTES) {
+  bases.delete(name);
+  if (!snapshot || snapshot.bytes > maxBytes) return;
+  bases.set(name, snapshot);
+  let total = 0;
+  for (const entry of bases.values()) total += entry.bytes;
+  while (bases.size > maxEntries || total > maxBytes) {
+    const oldest = bases.keys().next().value;
+    if (oldest === undefined) break;
+    total -= bases.get(oldest).bytes;
+    bases.delete(oldest);
+  }
+}

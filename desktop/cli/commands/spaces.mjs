@@ -576,7 +576,7 @@ export const spacesCommands = {
         options: {
           space: { type: "string", value: "space", about: "Only the cards of this space (a Feed, Ideas or Goals)" },
           kind: { type: "string", value: "kind", about: "feed, idea or goal" },
-          status: { type: "string", value: "status", about: "open (the default), done, cleared, or all" },
+          status: { type: "string", value: "status", about: "open (the default), done, cleared, retired, or all" },
           bot: { type: "string", value: "bot", about: "Only the cards of this bot" },
         },
         async run(context) {
@@ -612,6 +612,28 @@ export const spacesCommands = {
           }
           const done = await context.client.call("card.act", ref, action, value ?? null, ...marks);
           context.print(done, (result) => (result.deleted ? "Deleted the card " + safe(result.card.title) + "." : "Done: " + action + " on the card " + safe(result.card.title) + " (now " + result.card.status + ")." + (result.created ? " The new goal is " + safe(result.created.title) + " (" + result.created.id + ")." : "")));
+        },
+      },
+      brief: {
+        summary: "Show your Feed Brief",
+        usage: "botkins cards brief",
+        async run(context) {
+          const brief = await context.client.call("card.brief");
+          context.print(brief, (result) => (result.text ? result.text : "No Feed Brief set."));
+        },
+      },
+      "set-brief": {
+        summary: "Update your Feed Brief to steer future Feed posts",
+        usage: "botkins cards set-brief <text> | --clear",
+        arguments: [{ name: "text", required: false }],
+        options: {
+          clear: { type: "boolean", about: "Clear your Feed Brief" },
+        },
+        async run(context) {
+          const value = context.options.clear ? "" : context.args.join(" ");
+          if (!context.options.clear && !context.args.length) throw usage("Give the Feed Brief text, or pass --clear.");
+          const saved = await context.client.call("card.setBrief", value);
+          context.print(saved, (result) => result.message);
         },
       },
     },

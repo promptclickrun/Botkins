@@ -334,3 +334,117 @@
   color: var(--ink);
   font-size: calc(13px * var(--text-scale));
 }
+.feed-brief {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+.feed-brief-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.feed-brief-label {
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+  color: var(--muted);
+}
+.feed-brief-status {
+  font-size: calc(12px * var(--text-scale));
+  color: var(--accent-text);
+}
+.feed-brief-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.feed-brief-input {
+  flex: 1;
+  min-width: 0;
+  resize: vertical;
+  min-height: 44px;
+  max-height: 140px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: calc(13px * var(--text-scale));
+  line-height: 1.4;
+}
+.feed-brief-save {
+  flex-shrink: 0;
+}
+.board-deadline {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 600;
+  vertical-align: middle;
+}
+.board-deadline-upcoming {
+  background: var(--sunken);
+  color: var(--ink-2);
+}
+.board-deadline-soon {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.board-deadline-overdue {
+  background: color-mix(in srgb, var(--danger, #d14343) 14%, transparent);
+  color: var(--danger, #d14343);
+}
+.board-provenance {
+  display: grid;
+  gap: 6px;
+}
+.board-provenance-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  color: var(--muted);
+  font-size: calc(12.5px * var(--text-scale));
+}
+.board-provenance-toggle:hover {
+  color: var(--ink);
+}
+.board-provenance-drawer {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  font-size: calc(12.5px * var(--text-scale));
+  color: var(--ink-2);
+}
+.board-provenance-rationale {
+  margin: 0;
+  line-height: 1.45;
+}
+.board-provenance-sources {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--muted);
+}
+.board-provenance-sources li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.board-provenance-sources .textbutton {
+  color: var(--accent-text);
+  font-size: inherit;
+}

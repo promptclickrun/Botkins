@@ -35,6 +35,16 @@ import { TASK_FACTORY_CAPABILITY, taskFiltersField } from "./task-factory.mjs";
 
 const now = () => Date.now();
 
+/** A bot's profile files and what each is for, as the computer lists them (desktop/bot-profile-files.mjs). */
+const PROFILE_FILES = [
+  ["AGENTS.md", "your operating instructions and working habits"],
+  ["USER.md", "who the person is (name, time zone, location, role) and how they want you to communicate"],
+  ["IDENTITY.md", "your own role and voice"],
+  ["TOOLS.md", "notes about this computer and the person's devices: device, speaker and camera names, hosts and their quirks"],
+  ["PROACTIVE_PREFERENCES.md", "what you tell the person about on your own and what you never bring up (Tell me about, Never tell me about, how and when)"],
+];
+const DEMO_PREFERENCES = "# Proactive preferences\n\n## Tell me about\n- Bills due this week\n\n## Never tell me about\n- Newsletters\n\n## Verification bar for alerts\n\n## Validate pending records before surfacing\n\n## No repeat confirmations\n\n## When\n\n## How\n";
+
 class DemoProtonPass {
   state = "missing";
   jobs = new Map();
@@ -1544,10 +1554,12 @@ export class MockBackend {
     migrateMainChats(state.bots, state.chats);
     state.proactive ??= { enabled: true, bots: {} };
     state.proactive.chatMode = state.proactive.newChatPeople?.includes("owner") ? "new" : "main";
+    state.feedBriefs ??= {};
+    state.feedBriefRevision ??= 0;
     // What this stand-in app supports itself, beyond the link's own list.
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
-    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
+    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
     this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "compaction-models-v1", ROUTINE_RUNS, "usage-export-v1", "usage-range-v1", ...(process.env.BOTKINS_DEV_COST === "off" ? [] : ["usage-cost-v2"]));
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
@@ -3093,6 +3105,49 @@ export class MockBackend {
     setBotMemory(id, value) {
       this.memory.set(id, String(value ?? ""));
     },
+    // A bot's profile files ("bot-profile-files-v1"; the desktop's desktop/bot-profile-files.mjs). A save names the text it
+    // replaces, and is refused in the computer's words when the file changed since.
+    botProfile(id) {
+      this.bot(id);
+      const files = this.profiles?.get(id) ?? {};
+      return { maxBytes: 65536, files: PROFILE_FILES.map(([file, purpose]) => ({ file, purpose, text: files[file] ?? (file === "PROACTIVE_PREFERENCES.md" ? DEMO_PREFERENCES : "") })) };
+    },
+    setBotProfile(id, file, previous, text) {
+      this.bot(id);
+      if (!PROFILE_FILES.some(([name]) => name === file)) throw new Error("Choose a bot profile file: " + PROFILE_FILES.map(([name]) => name).join(", "));
+      if (typeof text !== "string" || Buffer.byteLength(text) > 65536) throw new Error("Use Markdown text up to 64 KiB.");
+      const now = this.handlers.botProfile.call(this, id).files.find((f) => f.file === file).text;
+      if (now !== previous) throw new Error("This file changed since you opened it. Reload it to see the new text, then make your change again.");
+      this.profiles ??= new Map();
+      this.profiles.set(id, { ...(this.profiles.get(id) ?? {}), [file]: text });
+      return { file, text };
+    },
+    // A bot's compiled voice context digest ("bot-voice-context-v1"; desktop/voice-context.mjs).
+    botVoiceContext(id) {
+      const bot = this.bot(id);
+      this.voiceDigests ??= new Map();
+      const stored = this.voiceDigests.get(id);
+      const body = stored?.body ?? `## Who I am\n- ${bot.name}${bot.role ? ` (${bot.role})` : ""}: calm, direct, concise.\n\n## Who you are\n- Alex Demo, Europe/Stockholm.\n\n## Active projects\n- Botkins launch this month.\n\n## Preferences\n- Prefers short, direct answers.\n\n## Standing rules and hard silences\n- Keep to quiet hours.\n\n## Recurring commitments\n- None noted yet.`;
+      return {
+        body,
+        generatedAt: stored?.generatedAt ?? "2026-12-10T12:00:00.000Z",
+        formatVersion: 1,
+        bytes: Buffer.byteLength(body, "utf8"),
+        maxBytes: 6144,
+        stale: false,
+        building: false,
+        sourceKeys: ["IDENTITY.md", "USER.md", "MEMORY.md", "PROACTIVE_PREFERENCES.md"],
+        lastError: null,
+      };
+    },
+    rebuildBotVoiceContext(id) {
+      const bot = this.bot(id);
+      this.voiceDigests ??= new Map();
+      const nowIso = new Date().toISOString();
+      const body = `## Who I am\n- ${bot.name}${bot.role ? ` (${bot.role})` : ""}: calm, direct, concise.\n\n## Who you are\n- Alex Demo, Europe/Stockholm.\n\n## Active projects\n- Botkins launch this month.\n\n## Preferences\n- Prefers short, direct answers.\n\n## Standing rules and hard silences\n- Keep to quiet hours.\n\n## Recurring commitments\n- None noted yet.`;
+      this.voiceDigests.set(id, { body, generatedAt: nowIso });
+      return { ...this.handlers.botVoiceContext.call(this, id), rebuilt: true };
+    },
     // A bot's self-improvement (the desktop's desktop/hill-climber.mjs): a sample of what one notes and changes.
     botLearning(id) {
       const bot = this.bot(id);
@@ -4296,7 +4351,11 @@ export class MockBackend {
       else if (action === "unread") item.read = false;
       else if (action === "clear") item.status = "cleared";
       else if (action === "done") item.status = "done";
-      else if (action === "reopen") item.status = "open";
+      else if (action === "reopen") {
+        item.status = "open";
+        delete item.retiredAt;
+        delete item.retiredReason;
+      }
       // As desktop/board.mjs: up toggles, down is set with its reason ("Less like this because…").
       else if (action === "up") {
         item.rating = item.rating === "up" ? undefined : "up";
@@ -4321,6 +4380,32 @@ export class MockBackend {
         midnight.setHours(24, 0, 0, 0);
         item.snoozedUntil = midnight.getTime();
       } else throw new Error("Unknown board action");
+    },
+    feedBrief(person = "owner") {
+      const key = typeof person === "string" && person.trim() ? person.trim() : "owner";
+      const entry = this.state.feedBriefs?.[key];
+      return { text: typeof entry?.text === "string" ? entry.text : "", updatedAt: Number.isFinite(entry?.updatedAt) ? entry.updatedAt : null };
+    },
+    setFeedBrief(text, person = "owner") {
+      const key = typeof person === "string" && person.trim() ? person.trim() : "owner";
+      const next = typeof text === "string" ? text.trim().slice(0, 1200) : "";
+      const prev = this.feedBrief(key);
+      if (next === prev.text) {
+        return { ...prev, changed: false, queued: false, message: "Feed Brief unchanged." };
+      }
+      this.state.feedBriefs ??= {};
+      const updatedAt = now();
+      if (next) this.state.feedBriefs[key] = { text: next, updatedAt };
+      else delete this.state.feedBriefs[key];
+      this.state.feedBriefRevision = (this.state.feedBriefRevision ?? 0) + 1;
+      const queued = !!next;
+      return {
+        text: next,
+        updatedAt: next ? updatedAt : null,
+        changed: true,
+        queued,
+        message: next ? "Saved Feed Brief. Queued one fresh Feed check in the background." : "Cleared Feed Brief.",
+      };
     },
     // Skills
     skills() {

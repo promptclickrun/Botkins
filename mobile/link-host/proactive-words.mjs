@@ -34,6 +34,9 @@ export const WIZARD = {
   waiting: "Set up to turn it on. Nothing runs until then.",
 };
 /** An alert's actions, and what it says once the person chose. */
+/** The bot's rules, its PROACTIVE_PREFERENCES.md ("bot-profile-files-v1"): the editor's title and the line under it. */
+export const PREFERENCES_TITLE = "What to tell you about";
+export const PREFERENCES_HELP = 'Under "Never tell me about", one topic per line: an alert about it is never sent. A thumbs-down on one alert changes nothing here.';
 export const ALERT = {
   take: "Take care of it",
   later: "Not now",

@@ -142,17 +142,31 @@ export const COPILOT_CONNECTIONS = {
   completions: { name: "botkins-copilot-chat", title: "GitHub Copilot (Chat Completions)", api: "openai-completions", authHeader: true, compat: { supportsDeveloperRole: false, supportsStore: false } },
 };
 /**
+ * Extended thinking levels for Pi (`pi-ai`'s `clampThinkingLevel` treats `xhigh` and `max` as
+ * unsupported unless `thinkingLevelMap` names them, and maps `off` to `"none"` when offered).
+ */
+function piThinkingLevelMap(efforts) {
+  if (!Array.isArray(efforts) || !efforts.length) return undefined;
+  const map = {};
+  if (efforts.includes("none")) map.off = "none";
+  if (efforts.includes("xhigh")) map.xhigh = "xhigh";
+  if (efforts.includes("max")) map.max = "max";
+  return Object.keys(map).length ? map : undefined;
+}
+/**
  * A plan's model as Pi is told of it. Pi needs a window and a reply size; a model that states
  * neither gets Pi's own defaults. Pi reads `compat` from each model, not from its connection. A
  * model that thinks only adaptively says so, or Pi asks it for a thinking budget it refuses.
  */
 export function piModel(model, compat) {
   const told = model.adaptiveThinking ? { ...compat, forceAdaptiveThinking: true } : compat;
+  const thinkingLevelMap = piThinkingLevelMap(model.efforts);
   return {
     ...(told && { compat: told }),
     id: model.id,
     name: model.name ?? friendlyModel(model.id),
     reasoning: (model.efforts?.length ?? 0) > 0,
+    ...(thinkingLevelMap && { thinkingLevelMap }),
     input: model.vision === false ? ["text"] : ["text", "image"],
     contextWindow: model.contextWindow ?? 128000,
     maxTokens: model.maxOutput ?? 16384,

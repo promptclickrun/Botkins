@@ -24,6 +24,7 @@ import {
   buildUnifiedHostsStatus,
   combineMergedSpaceContent,
   hostOfId,
+  idForHost,
   mergeUnifiedParts,
   parseMergedBuiltinSpaceId,
   parseScopedId,
@@ -35,13 +36,13 @@ import {
   scopePartsForHost,
   unscopeId,
 } from "./unified";
-import { createFollowing } from "./following";
+import { createFollowing, RETURN_GRACE_MS } from "./following";
 import { createPartsBatcher } from "./partsBatch";
 import { canBrowse, NearbyPace } from "./reconnect";
 import { findNearby } from "./nearby";
 import { type BackgroundReason, createBackgroundController } from "./backgroundRelay";
 import { forgetBootCache, readBootCache, writeBootCache } from "./bootCache";
-import { type BootCache, buildBootCache, homeChatIdOf, hydrationOf, topologyKey } from "./bootCacheLogic";
+import { BOOT_RECENT_CHATS, type BootCache, buildBootCache, CACHED_KEYS, type CachedChat, type ChatSummaryMark, homeChatIdOf, hydrationOf, staleBackgroundChats, topologyKey } from "./bootCacheLogic";
 
 // One pairing, as versions before several computers saved it. It is read once and moved to the list.
 const LEGACY_KEY = "botkins.pairing.v1";
@@ -202,8 +203,14 @@ const background = createBackgroundController({
   onWake: () => {
     nearbyPace.reset();
     void retrySavedStorage();
-    // Give the returning screen time to reclaim its cached page.
+    // Give the returning screen time to reclaim its cached page, and prime the last foreground chat
+    // immediately so the single wake sync pulls its delta instead of waiting for React to remount.
     watched.returned();
+    // Only in front: a wake in the background (a push holds the link) follows nothing that isn't
+    // shown. syncForPush picks what it brings up to date itself, within its own limits.
+    if (AppState.currentState === "active" && watched.shown().length === 0 && !primed && lastForegroundChat) {
+      primeChat(lastForegroundChat.id, { ttlMs: RETURN_GRACE_MS, withReply: false });
+    }
     for (const c of allClients()) c.wake();
   },
 });
@@ -237,7 +244,9 @@ function follow(pairing: Pairing) {
     runStepDeltas: true,
     runSummaryDeltas: true,
     chatSummaryDeltas: true,
-    textStreaming: (route) => textMode(useChatPrefs.getState().textStreaming && AppState.currentState === "active" && replies.shown().length > 0,
+    chatPageDeltas: true,
+    hasChatPage: (chatId) => !!useApp.getState().chats[chatId],
+    textStreaming: (route) => textMode(useChatPrefs.getState().textStreaming && AppState.currentState === "active" && followedReplies().length > 0,
       route, useApp.getState().parts.meta?.capabilities),
     onParts: (incoming) => {
       if (incoming.meta) adoptName(pairing.serverId, incoming);
@@ -309,11 +318,13 @@ function followUnified() {
       runStepDeltas: true,
       runSummaryDeltas: true,
       chatSummaryDeltas: true,
+      chatPageDeltas: true,
+      hasChatPage: (chatId) => !!useApp.getState().chats[idForHost(pairing.serverId, chatId, primaryId)],
       textStreaming: (route) =>
         textMode(
           useChatPrefs.getState().textStreaming &&
             AppState.currentState === "active" &&
-            replies.shown().some((id) => hostOfId(id, primaryId) === pairing.serverId),
+            followedReplies().some((id) => hostOfId(id, primaryId) === pairing.serverId),
           route,
           entry.parts.meta?.capabilities,
         ),
@@ -461,19 +472,51 @@ function hydrateFromCache(): Partial<ReturnType<typeof useApp.getState>> {
 }
 
 // The primed chat is followed beside the watched ones (publishWatch) but is not "on screen": a
-// notification for it still shows, and no refcount is held for ChatPane to balance. It is let go
-// once its live page replaced the cached one, on another computer, or after a while in case the
-// link never comes. In unified mode that waits for the chat's own computer, not the first to sync.
-let primed: { chatId: string; cached: unknown } | null = null;
+// notification for it still shows, and no refcount is held for ChatPane to balance.
+// - "boot": Home chat from boot cache, dropped once its live page replaces the cached one or on TTL.
+// - "open": tap-to-open or foreground-resume prime, dropped only when watchChat takes over or on TTL.
+type Primed =
+  | { kind: "boot"; chatId: string; cached: unknown }
+  | { kind: "open"; chatId: string; withReply: boolean };
+let primed: Primed | null = null;
 let primeTimer: ReturnType<typeof setTimeout> | undefined;
+/** Dedicated background prefetch chat list (separate from `watched` refcount and `lastForegroundChat`). */
+let bgWatch: string[] = [];
+/** The chat visibly open when the app left foreground; survives background push releases. */
+let lastForegroundChat: { id: string; hadReply: boolean } | null = null;
+/** Recently opened/updated chat IDs, newest first, for selecting which chats to persist in the boot cache. */
+const RECENT_CHAT_LIMIT = BOOT_RECENT_CHATS + 4;
+let recentChatIds: string[] = [];
+/** Summary watermarks captured when each chat page last arrived live, for background delta prefetch. */
+const chatMarks = new Map<string, ChatSummaryMark>();
+function noteRecentChat(id: string) {
+  if (!id) return;
+  recentChatIds = [id, ...recentChatIds.filter((item) => item !== id)].slice(0, RECENT_CHAT_LIMIT);
+}
 function prime(chatId: string, cached: unknown) {
   // A wake in the background (a push) follows nothing that isn't shown.
   if (AppState.currentState !== "active") return;
-  primed = { chatId, cached };
+  clearTimeout(primeTimer);
+  primed = { kind: "boot", chatId, cached };
   primeTimer = setTimeout(unprime, 30_000);
+}
+/**
+ * Starts following `chatId` immediately on tap or foreground wake so the network fetch overlaps
+ * navigation/mount. Handed off cleanly when `watchChat(chatId)` mounts without aborting the request.
+ */
+export function primeChat(chatId: string, { ttlMs = 5_000, withReply = true }: { ttlMs?: number; withReply?: boolean } = {}) {
+  if (!chatId) return;
+  noteRecentChat(chatId);
+  if (watched.shown().includes(chatId)) return;
+  clearTimeout(primeTimer);
+  primed = { kind: "open", chatId, withReply };
+  primeTimer = setTimeout(unprime, ttlMs);
+  if (typeof primeTimer === "object" && primeTimer && "unref" in primeTimer) (primeTimer as { unref?: () => void }).unref?.();
+  publishWatch();
 }
 function unprime() {
   clearTimeout(primeTimer);
+  primeTimer = undefined;
   if (!primed) return;
   primed = null;
   publishWatch();
@@ -481,7 +524,15 @@ function unprime() {
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let saving: Promise<void> = Promise.resolve();
-const SAVE_DELAY_MS = 4000;
+// A burst of changes is one write. The file is for the next cold start, and leaving the app writes
+// it at once (onBackground), so a save while the app is in use can wait this long.
+const SAVE_DELAY_MS = 10_000;
+/** What the last cache written was made from, each thing by reference: the same again is not written again. */
+let savedFrom: unknown[] | null = null;
+const DAY_MS = 24 * 60 * 60 * 1000;
+function sameRefs(a: unknown[] | null, b: unknown[]): boolean {
+  return !!a && a.length === b.length && a.every((item, at) => item === b[at]);
+}
 /** Writes the cache now, when the store holds live state worth keeping. */
 function saveBootCacheNow() {
   clearTimeout(saveTimer);
@@ -500,24 +551,85 @@ function saveBootCacheNow() {
   const view = chatId ? state.chats[chatId] : undefined;
   const previous = lastCache?.topology === topology.key ? lastCache : null;
   const activeChat = chatId && view ? { chatId, view } : previous?.activeChat?.chatId === chatId ? previous?.activeChat : null;
-  const cache = buildBootCache({ topology: topology.key, primaryId: topology.primaryId, now: Date.now(), live, previous, activeChat });
+  const recentChats: CachedChat[] = [];
+  const added = new Set<string>(chatId ? [chatId] : []);
+  for (const id of recentChatIds) {
+    if (added.has(id)) continue;
+    const held = state.chats[id];
+    if (!held) continue;
+    added.add(id);
+    recentChats.push({ chatId: id, view: held });
+  }
+  const byTime = [...(state.parts.chats ?? [])].sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
+  for (const summary of byTime) {
+    if (recentChats.length >= BOOT_RECENT_CHATS) break;
+    if (added.has(summary.id)) continue;
+    const held = state.chats[summary.id];
+    if (!held) continue;
+    added.add(summary.id);
+    recentChats.push({ chatId: summary.id, view: held });
+  }
+  // Most changes to the store are not the cache's: a reply's text, a run's steps, who is typing. A
+  // cache made from the same lists and the same chat pages as the last one is the last one: it is
+  // not made, measured and written again. Once a day it is, so what it holds never ages out unseen.
+  const now = Date.now();
+  const from: unknown[] = [topology.key, topology.primaryId, Math.floor(now / DAY_MS), activeChat?.chatId, activeChat?.view];
+  for (const host of live) {
+    from.push(host.serverId);
+    for (const key of CACHED_KEYS) from.push((host.parts as Record<string, unknown>)[key]);
+  }
+  for (const chat of recentChats) from.push(chat.chatId, chat.view);
+  if (sameRefs(savedFrom, from)) return;
+  const cache = buildBootCache({ topology: topology.key, primaryId: topology.primaryId, now, live, previous, activeChat, recentChats });
   if (!cache) return;
+  savedFrom = from;
   lastCache = cache;
-  saving = saving.then(() => writeBootCache(cache));
+  saving = saving.then(async () => {
+    // A write that failed is tried again by the next save, though nothing changed since.
+    if ((await writeBootCache(cache)) === false && savedFrom === from) savedFrom = null;
+  });
+}
+/** Persists the current live state immediately and resolves once the write has finished. */
+export function flushBootCache(): Promise<void> {
+  saveBootCacheNow();
+  return saving;
 }
 let savingStarted = false;
 function startBootCacheSaves() {
   if (savingStarted) return;
   savingStarted = true;
   useApp.subscribe((state, prev) => {
-    if (primed && state.chats !== prev.chats && state.chats[primed.chatId] !== primed.cached) unprime();
+    if (primed?.kind === "boot" && state.chats !== prev.chats && state.chats[primed.chatId] !== primed.cached) unprime();
     if (!state.synced || (state.parts === prev.parts && state.chats === prev.chats)) return;
-    // Only a store that holds live state is saved; a burst of changes is one write, ~4 s later.
-    saveTimer ??= setTimeout(saveBootCacheNow, SAVE_DELAY_MS);
+    let evicted = false;
+    if (state.chats !== prev.chats) {
+      // Made only when a page changed, and then once: with a thousand chats this list is long.
+      let summaries: Map<string, NonNullable<typeof state.parts.chats>[number]> | undefined;
+      for (const [id, view] of Object.entries(state.chats)) {
+        if (!view || view === prev.chats[id]) continue;
+        noteRecentChat(id);
+        summaries ??= new Map((state.parts.chats ?? []).map((row) => [row.id, row]));
+        const summary = summaries.get(id);
+        chatMarks.set(id, summary
+          ? { count: summary.count, time: summary.time, activeFork: summary.activeFork }
+          : { count: view.total, time: view.messages.at(-1)?.time ?? 0, activeFork: view.activeFork });
+      }
+      for (const id of Object.keys(prev.chats)) {
+        if (prev.chats[id] !== undefined && state.chats[id] === undefined) {
+          evicted = true;
+          recentChatIds = recentChatIds.filter((item) => item !== id);
+          chatMarks.delete(id);
+        }
+      }
+    }
+    // Persist immediately when a deleted/revoked chat was evicted; otherwise debounce bursts ~4 s.
+    if (evicted) saveBootCacheNow();
+    else saveTimer ??= setTimeout(saveBootCacheNow, SAVE_DELAY_MS);
   });
 }
 /** Deletes a computer's caches once any write in flight has finished. */
 function forgetCached(serverId: string) {
+  savedFrom = null;
   saving = saving.then(() => forgetBootCache(serverId));
 }
 
@@ -528,6 +640,11 @@ function forgetCached(serverId: string) {
 function startOver() {
   nearbyPace.reset();
   activeProfilePairing = null;
+  savedFrom = null;
+  lastForegroundChat = null;
+  bgWatch = [];
+  recentChatIds = [];
+  chatMarks.clear();
   const pairing = currentOf(kept);
   stopPool();
   client?.stop();
@@ -1430,17 +1547,42 @@ export async function attempt<T>(work: Promise<T>, done?: string): Promise<T | u
 
 // Sheets can need chat details without displaying a reply. Only a focused message view asks for words.
 const inBackground = () => AppState.currentState === "background";
-/** The chats to follow: the ones on screen, then the boot cache's Home chat until its screen or the link takes over. */
+let watchBatchDepth = 0;
+let watchBatchDirty = false;
+function batchWatch<T>(fn: () => T): T {
+  watchBatchDepth++;
+  try {
+    return fn();
+  } finally {
+    watchBatchDepth--;
+    if (watchBatchDepth === 0 && watchBatchDirty) {
+      watchBatchDirty = false;
+      publishWatch();
+    }
+  }
+}
+/** The chats to follow: the ones on screen, background prefetch targets, or a primed chat until its screen takes over. */
 function followedChats() {
   const shown = watched.shown();
+  if (bgWatch.length) return [...new Set([...shown, ...bgWatch])].slice(0, 4);
   return primed && !shown.includes(primed.chatId) ? [...shown, primed.chatId] : shown;
 }
+function followedReplies() {
+  const shown = replies.shown();
+  if (primed?.kind === "open" && primed.withReply && !shown.includes(primed.chatId)) return [...shown, primed.chatId];
+  return shown;
+}
 function publishWatch() {
+  if (watchBatchDepth > 0) {
+    watchBatchDirty = true;
+    return;
+  }
+  const shown = followedChats();
+  const rawKept = watched.keptPage();
+  const keptPage = rawKept && !shown.includes(rawKept) ? rawKept : undefined;
+  const replyShown = followedReplies();
   if (pool.size > 0) {
     const primaryId = currentOf(kept)?.serverId ?? null;
-    const shown = followedChats();
-    const keptPage = watched.keptPage();
-    const replyShown = replies.shown();
     for (const [hostId, entry] of pool) {
       const forHost = (ids: string[]) => ids.filter((id) => hostOfId(id, primaryId) === hostId).map((id) => unscopeId(id));
       const hostKept = keptPage && hostOfId(keptPage, primaryId) === hostId ? unscopeId(keptPage) : undefined;
@@ -1448,7 +1590,7 @@ function publishWatch() {
     }
     return;
   }
-  client?.watch(followedChats(), watched.keptPage(), replies.shown());
+  client?.watch(shown, keptPage, replyShown);
 }
 function publishReasoningWatch() {
   const ids = reasoningWatchers.shown();
@@ -1478,12 +1620,32 @@ export function onChatOnScreen(listener: () => void) {
  * sync already carries this chat's messages (a boot cache can prime the chat it shows this way).
  */
 export function watchChat(id: string, showsReply = false) {
-  const stop = watched.watch(id);
-  const stopReply = showsReply ? replies.watch(id) : undefined;
+  noteRecentChat(id);
+  let stop!: () => void;
+  let stopReply: (() => void) | undefined;
+  batchWatch(() => {
+    stop = watched.watch(id);
+    stopReply = showsReply ? replies.watch(id) : undefined;
+    if (primed && primed.chatId === id) {
+      clearTimeout(primeTimer);
+      primeTimer = undefined;
+      primed = null;
+    }
+    lastForegroundChat = null;
+  });
   for (const tell of watchers) tell();
   return () => {
-    stopReply?.();
-    stop();
+    const leavingWhileAway = AppState.currentState !== "active";
+    const hadReply = replies.shown().includes(id);
+    batchWatch(() => {
+      stopReply?.();
+      stop();
+      if (leavingWhileAway && watched.shown().length === 0) {
+        lastForegroundChat = { id, hadReply };
+      } else if (!leavingWhileAway && lastForegroundChat?.id === id) {
+        lastForegroundChat = null;
+      }
+    });
     for (const tell of watchers) tell();
   };
 }
@@ -1542,7 +1704,12 @@ export function freshSync(ms: number): Promise<boolean> {
   });
 }
 
-/** A silent push gets one protected-storage attempt and one sync within its execution budget. */
+const BG_PREFETCH_MAX_CHATS = 3;
+const BG_PREFETCH_COOLDOWN_MS = 15_000;
+const BG_PREFETCH_MIN_BUDGET_MS = 3_000;
+let lastBgPrefetchAt = 0;
+
+/** A silent push gets one protected-storage attempt, summary sync, optional bounded chat-delta prefetch, and cache flush within its execution budget. */
 export async function syncForPush(ms: number) {
   const deadline = Date.now() + ms;
   const preparation = useApp.getState().booted ? retrySavedStorage() : boot();
@@ -1553,7 +1720,52 @@ export async function syncForPush(ms: number) {
     clearTimeout(timer);
   }
   const remaining = deadline - Date.now();
-  return remaining > 0 && freshSync(remaining);
+  const ok = remaining > 0 && (await freshSync(remaining));
+  if (!ok) return false;
+  // Pull compact page deltas for up to 3 stale recent/unread chats while woken in background,
+  // then persist the updated boot cache before the caller releases the background hold.
+  if (AppState.currentState !== "active") {
+    const now = Date.now();
+    const state = useApp.getState();
+    const homeId = homeChatIdOf(state.parts, usePrefs.getState().homeBot);
+    const priorityIds = [
+      ...(lastForegroundChat ? [lastForegroundChat.id] : []),
+      ...recentChatIds,
+      ...(homeId ? [homeId] : []),
+    ];
+    const stale =
+      now - lastBgPrefetchAt >= BG_PREFETCH_COOLDOWN_MS && deadline - now >= BG_PREFETCH_MIN_BUDGET_MS
+        ? staleBackgroundChats({
+            summaries: state.parts.chats ?? [],
+            heldChats: state.chats,
+            marks: chatMarks,
+            priorityIds,
+            limit: BG_PREFETCH_MAX_CHATS,
+          })
+        : [];
+    if (stale.length) {
+      lastBgPrefetchAt = now;
+      bgWatch = stale;
+      publishWatch();
+      try {
+        const left = deadline - Date.now();
+        if (left > 0) await freshSync(left);
+      } finally {
+        bgWatch = [];
+        publishWatch();
+      }
+    }
+    if (useApp.getState().synced) {
+      const writeBudget = Math.max(500, deadline - Date.now());
+      let writeTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([flushBootCache(), new Promise<void>((resolve) => { writeTimer = setTimeout(resolve, writeBudget); })]);
+      } finally {
+        clearTimeout(writeTimer);
+      }
+    }
+  }
+  return true;
 }
 
 /** Back to rest after a wake in the background, unless the person opened the app meanwhile or a hold is active. */

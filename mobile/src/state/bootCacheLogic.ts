@@ -15,11 +15,22 @@ import { buildUnifiedHostsStatus, mergeUnifiedParts, type UnifiedHostStatus } fr
 
 export const BOOT_CACHE_VERSION = 1;
 export const BOOT_CACHE_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+/**
+ * The most a cache file holds, in characters of its text (what reading it at launch costs). Text
+ * outside Latin letters takes more bytes on disk than this; the file is small either way.
+ */
 export const BOOT_CACHE_MAX_BYTES = 512 * 1024;
 /** Messages kept of the Home chat. */
 export const BOOT_CHAT_MESSAGES = 40;
+/** Recently visited/active non-Home chats kept so re-opening them renders immediately. */
+export const BOOT_RECENT_CHATS = 5;
+export const BOOT_RECENT_CHAT_MESSAGES = 20;
+/** Single recent chat byte cap so one large thread never crowds out other recent threads. */
+export const BOOT_RECENT_CHAT_MAX_BYTES = 48 * 1024;
 /** Finished tasks kept beside the open ones (the newest). */
 const DONE_TASKS = 20;
+
+export type CachedChat = { chatId: string; view: ChatView };
 
 /** A screen may draw: the state is live (`synced`) or came from this cache (`hydrated`). Never a gate for writes. */
 export const isReady = (state: { synced: boolean; hydrated: boolean }) => state.synced || state.hydrated;
@@ -39,7 +50,9 @@ export type BootCache = {
   primaryId: string | null;
   hosts: CachedHost[];
   /** The Home chat: its newest messages and only the runs they name. */
-  activeChat?: { chatId: string; view: ChatView };
+  activeChat?: CachedChat;
+  /** Up to `BOOT_RECENT_CHATS` recently active/visited non-Home chats, newest first. */
+  recentChats?: CachedChat[];
 };
 
 /** `single:<serverId>`, or `unified:<the included serverIds, sorted>`. */
@@ -136,47 +149,122 @@ export function trimChatView(view: ChatView, keep = BOOT_CHAT_MESSAGES): ChatVie
   };
 }
 
-const byteLength = (text: string) => {
-  // UTF-8 length without TextEncoder (Hermes has it, but the size only has to be close).
-  let bytes = 0;
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code >= 0xd800 && code < 0xdc00 ? (i++, 4) : 3;
+// A cache's size is the length of its text. Counting bytes character by character in JavaScript
+// took longer than writing the file: the phone's engine runs such a loop slowly, and it ran over
+// the whole text once for every step of making a big cache fit.
+const sizeOf = (text: string) => text.length;
+
+function knownChatIdsOf(hosts: readonly CachedHost[]): Set<string> {
+  const ids = new Set<string>();
+  for (const host of hosts) {
+    for (const chat of host.parts.chats ?? []) {
+      if (typeof chat?.id === "string" && chat.id) ids.add(chat.id);
+    }
   }
-  return bytes;
-};
+  return ids;
+}
+
+function isValidCachedChat(value: unknown): value is CachedChat {
+  if (!value || typeof value !== "object") return false;
+  const chat = value as Partial<CachedChat>;
+  return (
+    typeof chat.chatId === "string" &&
+    !!chat.chatId &&
+    !!chat.view &&
+    Array.isArray(chat.view.messages) &&
+    typeof chat.view.from === "number" &&
+    !!chat.view.runs &&
+    typeof chat.view.runs === "object"
+  );
+}
+
+function trimRecentChat(chat: CachedChat, maxBytes = BOOT_RECENT_CHAT_MAX_BYTES): CachedChat | null {
+  for (const keep of [BOOT_RECENT_CHAT_MESSAGES, 10, 5]) {
+    const entry: CachedChat = { chatId: chat.chatId, view: trimChatView(chat.view, keep) };
+    if (sizeOf(JSON.stringify(entry)) <= maxBytes) return entry;
+  }
+  return null;
+}
+
+function filterRecentChats(
+  candidates: readonly CachedChat[],
+  activeChatId: string | undefined,
+  allowedIds: ReadonlySet<string>,
+): CachedChat[] {
+  const seen = new Set<string>();
+  if (activeChatId) seen.add(activeChatId);
+  const out: CachedChat[] = [];
+  for (const candidate of candidates) {
+    if (out.length >= BOOT_RECENT_CHATS) break;
+    if (!isValidCachedChat(candidate) || seen.has(candidate.chatId)) continue;
+    if (allowedIds.size > 0 && !allowedIds.has(candidate.chatId)) continue;
+    const trimmed = trimRecentChat(candidate);
+    if (!trimmed) continue;
+    seen.add(candidate.chatId);
+    out.push(trimmed);
+  }
+  return out;
+}
 
 /**
- * The text to write, under `maxBytes`, or null when it can't be made to fit. It shrinks by whole
- * rows only (fewer messages, then older chats and finished tasks), never by cutting a field: a
- * cached row may be shown in an editor, and a cut one must never be written back.
+ * The text to write, at most `maxBytes` long, or null when it can't be made to fit. It shrinks by
+ * whole rows only, never by cutting a field: a cached row may be shown in an editor, and a cut one
+ * must never be written back.
+ *
+ * What goes first is what a first frame needs least. The chat pages are why a cold start opens on
+ * real messages, and they are small; a list of a thousand chat rows is big, and the newest few
+ * hundred fill every screen until the link brings the rest a moment later. So the lists are cut
+ * first (older chats, finished tasks), then the oldest recent chats, then the Home chat's messages.
+ *
+ * Each part is made into text once, and the file's text is put together from those parts, so a
+ * step that drops one part doesn't write every other part again.
  */
 export function serializeBootCache(cache: BootCache, maxBytes = BOOT_CACHE_MAX_BYTES): string | null {
-  let next = cache;
-  const fits = (value: BootCache) => {
-    const text = JSON.stringify(value);
-    return byteLength(text) <= maxBytes ? text : null;
+  const head = '{"v":' + JSON.stringify(cache.v) + ',"savedAt":' + JSON.stringify(cache.savedAt) + ',"topology":' + JSON.stringify(cache.topology) + ',"primaryId":' + JSON.stringify(cache.primaryId ?? null);
+  let hosts = JSON.stringify(cache.hosts);
+  let active = cache.activeChat ? JSON.stringify(cache.activeChat) : "";
+  const recents = (cache.recentChats ?? []).map((chat) => JSON.stringify(chat));
+  const fitted = () => {
+    const text = head + ',"hosts":' + hosts + (active && ',"activeChat":' + active) + (recents.length ? ',"recentChats":[' + recents.join(",") + "]" : "") + "}";
+    return sizeOf(text) <= maxBytes ? text : null;
   };
-  let text = fits(next);
-  if (text) return text;
-  // 1. Fewer messages of the Home chat, then none.
-  for (const keep of [20, 10, 0]) {
-    if (!next.activeChat) break;
-    next = keep ? { ...next, activeChat: { ...next.activeChat, view: trimChatView(next.activeChat.view, keep) } } : (({ activeChat: _a, ...rest }) => rest)(next);
-    if ((text = fits(next))) return text;
-  }
-  // 2. Only the newest chats (archived ones first to go), and open tasks only.
-  for (const limit of [400, 200, 100, 50]) {
-    next = {
-      ...next,
-      hosts: next.hosts.map((host) => {
+  // Only the newest chats (archived ones first to go), and open tasks only.
+  const cutLists = (limit: number) => {
+    hosts = JSON.stringify(
+      cache.hosts.map((host) => {
         const chats = host.parts.chats;
         const tasks = host.parts.tasks?.filter((task) => task.status !== "done");
-        const kept = chats && chats.length > limit / next.hosts.length ? newestChats(chats, Math.max(10, Math.floor(limit / next.hosts.length))) : chats;
+        const kept = chats && chats.length > limit / cache.hosts.length ? newestChats(chats, Math.max(10, Math.floor(limit / cache.hosts.length))) : chats;
         return { ...host, parts: { ...host.parts, ...(kept && { chats: kept }), ...(tasks && { tasks }) } };
       }),
-    };
-    if ((text = fits(next))) return text;
+    );
+  };
+  let text = fitted();
+  if (text) return text;
+  // 1. The lists: the newest 400 chats, then 200.
+  for (const limit of [400, 200]) {
+    cutLists(limit);
+    if ((text = fitted())) return text;
+  }
+  // 2. The oldest recent non-Home chats.
+  while (recents.length) {
+    recents.pop();
+    if ((text = fitted())) return text;
+  }
+  // 3. Fewer messages of the Home chat.
+  for (const keep of [20, 10]) {
+    if (!cache.activeChat) break;
+    active = JSON.stringify({ ...cache.activeChat, view: trimChatView(cache.activeChat.view, keep) });
+    if ((text = fitted())) return text;
+  }
+  // 4. Fewer chats still, then no Home chat.
+  for (const limit of [100, 50]) {
+    cutLists(limit);
+    if ((text = fitted())) return text;
+  }
+  if (active) {
+    active = "";
+    if ((text = fitted())) return text;
   }
   return null;
 }
@@ -210,12 +298,24 @@ export function parseBootCache(text: string | null | undefined, topology: string
         !!host.parts && typeof host.parts === "object" && (host.parts.bots === undefined || Array.isArray(host.parts.bots)),
     ).map((host) => ({ ...host, parts: partsForCache(host.parts) }));
     if (!hosts.length) return null;
+    const knownChats = knownChatIdsOf(hosts);
     const chat = data.activeChat;
     const activeChat =
-      chat && typeof chat.chatId === "string" && chat.view && Array.isArray(chat.view.messages) && typeof chat.view.from === "number" && chat.view.runs && typeof chat.view.runs === "object"
+      isValidCachedChat(chat) && (knownChats.size === 0 || knownChats.has(chat.chatId))
         ? { chatId: chat.chatId, view: trimChatView(chat.view) }
         : undefined;
-    return { v: BOOT_CACHE_VERSION, savedAt: data.savedAt, topology, primaryId: typeof data.primaryId === "string" ? data.primaryId : null, hosts, ...(activeChat && { activeChat }) };
+    const recentChats = Array.isArray(data.recentChats)
+      ? filterRecentChats(data.recentChats, activeChat?.chatId, knownChats)
+      : [];
+    return {
+      v: BOOT_CACHE_VERSION,
+      savedAt: data.savedAt,
+      topology,
+      primaryId: typeof data.primaryId === "string" ? data.primaryId : null,
+      hosts,
+      ...(activeChat && { activeChat }),
+      ...(recentChats.length && { recentChats }),
+    };
   } catch {
     return null;
   }
@@ -231,7 +331,8 @@ export function buildBootCache(input: {
   now: number;
   live: { serverId: string; parts: Partial<Parts> | Record<string, unknown> }[];
   previous?: BootCache | null;
-  activeChat?: { chatId: string; view: ChatView } | null;
+  activeChat?: CachedChat | null;
+  recentChats?: readonly CachedChat[] | null;
 }): BootCache | null {
   const ids = serverIdsOf(input.topology);
   const hosts: CachedHost[] = [];
@@ -244,13 +345,26 @@ export function buildBootCache(input: {
     }
   }
   if (!hosts.length) return null;
+  const knownChats = knownChatIdsOf(hosts);
+  const activeChat =
+    input.activeChat && (knownChats.size === 0 || knownChats.has(input.activeChat.chatId))
+      ? { chatId: input.activeChat.chatId, view: trimChatView(input.activeChat.view) }
+      : undefined;
+  const prevSamePrimary = input.previous?.primaryId === input.primaryId ? input.previous : null;
+  const mergedCandidates: CachedChat[] = [
+    ...(input.recentChats ?? []),
+    ...(prevSamePrimary?.activeChat ? [prevSamePrimary.activeChat] : []),
+    ...(prevSamePrimary?.recentChats ?? []),
+  ];
+  const recentChats = filterRecentChats(mergedCandidates, activeChat?.chatId, knownChats);
   return {
     v: BOOT_CACHE_VERSION,
     savedAt: input.now,
     topology: input.topology,
     primaryId: input.primaryId,
     hosts,
-    ...(input.activeChat && { activeChat: { chatId: input.activeChat.chatId, view: trimChatView(input.activeChat.view) } }),
+    ...(activeChat && { activeChat }),
+    ...(recentChats.length && { recentChats }),
   };
 }
 
@@ -268,6 +382,54 @@ export function homeChatIdOf(parts: Partial<Parts> | Partial<PhoneParts>, savedH
   const you = parts.meta?.you;
   const want = homeChat(parts.chats ?? [], bot.id, main, you?.kind === "member" ? you.memberId : "owner");
   return "id" in want ? want.id : undefined;
+}
+
+export type ChatSummaryMark = { count: number; time: number; activeFork?: string };
+
+/**
+ * Picks up to `limit` recently active or unread chats whose live summary moved past what is
+ * currently held in memory/cache, so a background push wake can prefetch just their deltas.
+ */
+export function staleBackgroundChats(input: {
+  summaries: readonly ChatSummary[];
+  heldChats: Record<string, ChatView | undefined>;
+  marks: ReadonlyMap<string, ChatSummaryMark>;
+  priorityIds: readonly string[];
+  limit?: number;
+}): string[] {
+  const limit = input.limit ?? 3;
+  if (limit <= 0 || !input.summaries.length) return [];
+  const byId = new Map<string, ChatSummary>();
+  for (const chat of input.summaries) byId.set(chat.id, chat);
+
+  const isStale = (chat: ChatSummary, priority: boolean): boolean => {
+    const view = input.heldChats[chat.id];
+    if (!view) return chat.count > 0 && (priority || !!chat.unread);
+    const mark = input.marks.get(chat.id);
+    if (mark) return mark.count !== chat.count || mark.time !== chat.time || mark.activeFork !== chat.activeFork;
+    // Hydrated from disk (no live mark yet): compare message count, active fork, and latest message timestamp.
+    if (view.total !== chat.count || view.activeFork !== chat.activeFork) return true;
+    const lastCached = view.messages.at(-1)?.time ?? 0;
+    const lastSummary = chat.last?.time ?? 0;
+    return lastSummary > lastCached;
+  };
+
+  const picked: string[] = [];
+  const seen = new Set<string>();
+  const consider = (chat: ChatSummary | undefined, priority: boolean) => {
+    if (!chat || seen.has(chat.id) || picked.length >= limit) return;
+    seen.add(chat.id);
+    if (isStale(chat, priority)) picked.push(chat.id);
+  };
+
+  for (const id of input.priorityIds) consider(byId.get(id), true);
+  if (picked.length < limit) {
+    const unread = input.summaries
+      .filter((chat) => !chat.archived && !!chat.unread && !seen.has(chat.id))
+      .sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
+    for (const chat of unread) consider(chat, false);
+  }
+  return picked;
 }
 
 export type Hydration = {
@@ -292,7 +454,14 @@ export function hydrationOf(
     return pairing ? [{ pairing, host }] : [];
   });
   if (!hosts.length) return null;
-  const chats: Record<string, ChatView | undefined> = cache.activeChat ? { [cache.activeChat.chatId]: cache.activeChat.view } : {};
+  const knownChats = knownChatIdsOf(hosts.map((entry) => entry.host));
+  const chats: Record<string, ChatView | undefined> = {};
+  if (cache.activeChat && (knownChats.size === 0 || knownChats.has(cache.activeChat.chatId))) {
+    chats[cache.activeChat.chatId] = cache.activeChat.view;
+  }
+  for (const recent of cache.recentChats ?? []) {
+    if (knownChats.size === 0 || knownChats.has(recent.chatId)) chats[recent.chatId] = recent.view;
+  }
   const unified = cache.topology.startsWith("unified:");
   if (!unified) return { hydrated: true, parts: { ...hosts[0]!.host.parts, live: idleLive() }, chats, unified: false, unifiedHosts: [] };
   const snapshots = hosts.map(({ pairing, host }) => ({

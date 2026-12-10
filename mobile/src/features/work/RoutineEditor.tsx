@@ -54,6 +54,7 @@ type Draft = CadenceDraft & {
   followUp: boolean;
   allowReadyTasks: boolean;
   deleteAfterRun: boolean;
+  lightContext: boolean;
   model: ModelChoice | null;
   /** Approved channel conversations also notified ("channel-notify-v1"). */
   channels: ChannelNotifyTarget[];
@@ -75,6 +76,7 @@ function draftOf(routine: RoutineEntry | undefined, botId: string | null, capabi
     followUp: false,
     allowReadyTasks: false,
     deleteAfterRun: false,
+    lightContext: false,
     model: null,
     channels: [],
   };
@@ -96,6 +98,7 @@ function draftOf(routine: RoutineEntry | undefined, botId: string | null, capabi
     followUp: entry.followUp === true,
     allowReadyTasks: entry.allowReadyTasks === true,
     deleteAfterRun: entry.deleteAfterRun === true,
+    lightContext: entry.lightContext === true,
     model: routine.chat.model ?? null,
     channels: entry.notifyChannels ?? [],
   };
@@ -166,6 +169,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
   const channelDestinations = useChannelDestinations(channelsAllowed, draft.botId ?? undefined);
   const modelsAllowed = !!capabilities?.includes("routine-models-v1");
   const selfDestructAllowed = !!capabilities?.includes("routine-self-destruct-v1");
+  const lightContextAllowed = !!capabilities?.includes("routine-light-context-v1");
   const scripted = draft.runs === "script";
   const needsPrompt = !scripted || draft.followUp;
   const bot = bots.find((item) => item.id === draft.botId);
@@ -232,6 +236,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
         : routine?.entry.deleteAfterRun
           ? { deleteAfterRun: false }
           : {}),
+      ...(lightContextAllowed && { lightContext: draft.lightContext }),
       ...(channelsAllowed && channelsToSave(draft.channels, routine?.entry.notifyChannels, !routine)),
       ...(modelsAllowed && modelChanged && { model: draft.model }),
     };
@@ -509,6 +514,16 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
             subtitle="Remove this routine once it has run"
             trailing={<Badge label={draft.deleteAfterRun ? "On" : "Off"} tone={draft.deleteAfterRun ? "accent" : "neutral"} />}
             onPress={() => set({ deleteAfterRun: !draft.deleteAfterRun })}
+          />
+        </Group>
+      )}
+      {lightContextAllowed && (!scripted || draft.followUp) && (
+        <Group>
+          <Row
+            title="Run with light context"
+            subtitle="Skips AGENTS.md, USER.md, IDENTITY.md and memory"
+            trailing={<Badge label={draft.lightContext ? "On" : "Off"} tone={draft.lightContext ? "accent" : "neutral"} />}
+            onPress={() => set({ lightContext: !draft.lightContext })}
           />
         </Group>
       )}

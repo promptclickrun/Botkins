@@ -253,6 +253,14 @@ test("tool results: the engine's own and MCP results are scrubbed and hooked bef
   await filterResults(failing, "chat", async () => { throw new Error("vault locked"); });
   assert.equal(failing.messages[0].content, WITHHELD);
   await assert.rejects(filterResults({ messages: [{ role: "tool", tool_call_id: "c", content: SECRET }] }, "chat", undefined));
+  // Each result's filter gets the call the request itself holds, in all three formats, so a result is
+  // filtered the same way after a restart as before it.
+  const got = [];
+  const record = async ({ id, text, call }) => (got.push([id, call?.name, call?.input?.limit]), text);
+  await filterResults({ messages: [{ role: "assistant", tool_calls: [{ id: "c1", function: { name: "read", arguments: "{\"limit\":9}" } }] }, { role: "tool", tool_call_id: "c1", content: "x" }] }, "chat", record);
+  await filterResults({ input: [{ type: "function_call", call_id: "c2", name: "read", arguments: "{\"limit\":8}" }, { type: "function_call_output", call_id: "c2", output: "x" }] }, "responses", record);
+  await filterResults({ messages: [{ role: "assistant", content: [{ type: "tool_use", id: "t3", name: "read", input: { limit: 7 } }] }, { role: "user", content: [{ type: "tool_result", tool_use_id: "t3", content: "x" }, { type: "tool_result", tool_use_id: "t4", content: "y" }] }] }, "messages", record);
+  assert.deepEqual(got, [["c1", "read", 9], ["c2", "read", 8], ["t3", "read", 7], ["t4", undefined, undefined]]);
 
   // Through the gateway: the model never receives the secret, and a request without a session filter isn't forwarded.
   const seen = [];
@@ -320,6 +328,8 @@ async function sessionRig(t) {
   const routes = new Map([["botkins-claude", "/claude/s/chat-a"], ["botkins-openrouter", "/key/openrouter"]]);
   sessions.set("ses_a", { bridge: "botkins-0123456789abcdef", prompt: OWN_A, routes, maxOutputTokens: 1000 });
   sessions.set("ses_b", { bridge: "botkins-fedcba9876543210", prompt: OWN_B, routes: new Map([["botkins-claude", "/claude/s/chat-b/fast"]]) });
+  sessions.set("ses_c", { bridge: "botkins-0123456789abcdef", prompt: OWN_A, routes, maxOutputTokens: 4000 });
+  sessions.set("ses_d", { bridge: "botkins-0123456789abcdef", prompt: OWN_A, routes, maxOutputTokens: 1200 });
   const results = new (await import("../desktop/harness/next-results.mjs")).ResultFilters();
   for (const bridge of ["botkins-0123456789abcdef", "botkins-fedcba9876543210"]) results.set(bridge, async ({ text }) => text);
   const logs = [];
@@ -357,6 +367,25 @@ test("gateway: a /next/c Anthropic request gets its session's prompt (cache mark
   assert.equal(claude[1].sessionKey, "chat-b");
   assert.equal(claude[1].body.system[0].text, OWN_B);
   assert.equal(claude[1].body.max_tokens, 32000, "no cap set for this session");
+});
+
+test("gateway: the reply clamp keeps Anthropic's thinking budget below max_tokens, as Pi does", async (t) => {
+  const { post, claude } = await sessionRig(t);
+  const body = (thinking) => ({ model: "claude-opus-4-7", max_tokens: 32000, thinking, system: [{ type: "text", text: PROMPT_PLACEHOLDER }], messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] });
+  await post("/next/c/botkins-claude/v1/messages", body({ type: "enabled", budget_tokens: 16000 }), "ses_c");
+  assert.equal(claude[0].body.max_tokens, 4000);
+  assert.deepEqual(claude[0].body.thinking, { type: "enabled", budget_tokens: 2976 });
+  await post("/next/c/botkins-claude/v1/messages", body({ type: "enabled", budget_tokens: 16000 }), "ses_a");
+  assert.equal(claude[1].body.max_tokens, 1000);
+  assert.equal(claude[1].body.thinking, undefined, "no room for thinking at max_tokens <= 1024");
+  await post("/next/c/botkins-claude/v1/messages", body({ type: "adaptive" }), "ses_a");
+  assert.deepEqual(claude[2].body.thinking, { type: "adaptive" }, "adaptive thinking has no budget to clamp");
+  await post("/next/c/botkins-claude/v1/messages", body({ type: "enabled", budget_tokens: 2000 }), "ses_c");
+  assert.deepEqual(claude[3].body.thinking, { type: "enabled", budget_tokens: 2000 }, "a budget that fits is left alone");
+  // A cap that leaves less than Anthropic's 1024 minimum for thinking: no thinking (a router critic's 1200).
+  await post("/next/c/botkins-claude/v1/messages", body({ type: "enabled", budget_tokens: 16000 }), "ses_d");
+  assert.equal(claude[4].body.max_tokens, 1200);
+  assert.equal(claude[4].body.thinking, undefined, "budget would be 176, under the 1024 minimum");
 });
 
 test("gateway: the placeholder becomes the session's prompt in Responses (developer message and instructions) and Chat requests, with the reply cap clamped", async (t) => {

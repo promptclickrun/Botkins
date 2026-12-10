@@ -7,7 +7,7 @@ import { botAccess } from "./access.mjs";
 import { writeAtomic } from "./atomic-write.mjs";
 
 const workspaceFields = new Set([
-  "apps", "board", "bots", "channels", "chats", "claudeArtifacts", "frames", "mcpServers", "mediaPass", "panels",
+  "apps", "board", "bots", "channels", "chats", "claudeArtifacts", "feedBriefs", "frames", "mcpServers", "mediaPass", "panels",
   "hostDispatch", "nodeHost", "outgoingDispatches", "detachedQuestions", "pendingMessages", "proactive", "projects", "runs", "sections", "settings", "skills", "spaces", "tasks", "templates",
   "toolPolicies", "toolUsage",
   "workflows", "workflowRuns", "workflowWebhookSeen", "workflowGithubActions", "workflowGithubCursors", "workflowGithubDeliveries", "workflowGithubRuns", "workflowGithubSeen",

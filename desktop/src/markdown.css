@@ -528,10 +528,18 @@
 
 .chat-carousel-dots {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  margin-top: 8px;
+  gap: 7px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 8px auto 0;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--shadow-color, #000) 14%, transparent);
 }
 .chat-carousel-dot {
   width: 7px;
@@ -539,15 +547,23 @@
   padding: 0;
   border-radius: 999px;
   border: 0;
-  background: var(--line);
-  opacity: 0.85;
+  background: var(--muted);
+  opacity: 0.8;
   cursor: pointer;
-  transition: width 0.16s ease, background 0.16s ease, opacity 0.16s ease;
+  transition: width 0.16s ease, background-color 0.16s ease, opacity 0.16s ease;
 }
-.chat-carousel-dot:hover {
+.chat-carousel-dot:hover,
+.chat-carousel-dot:focus-visible {
+  background: var(--muted);
   opacity: 1;
 }
-.chat-carousel-dot.active {
+.chat-carousel-dot:focus-visible {
+  outline: 2px solid var(--accent, var(--ink));
+  outline-offset: 2px;
+}
+.chat-carousel-dot.active,
+.chat-carousel-dot.active:hover,
+.chat-carousel-dot.active:focus-visible {
   width: 18px;
   background: var(--accent, var(--ink));
   opacity: 1;

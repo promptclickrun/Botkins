@@ -56,7 +56,7 @@ export class BotkinsHarnessSession extends ProviderSession {
   }
   on(handler) { this.listeners.add(handler); return () => this.listeners.delete(handler); }
   emit(type,data) { for (const fn of this.listeners) fn({type,data}); }
-  invoke(method, params = {}) { return this.peer.request('session.'+method,{id:this.id,lease:this.lease,...params}); }
+  invoke(method, params = {}, signal) { return this.peer.request('session.'+method,{id:this.id,lease:this.lease,...params},signal); }
   async warm() { if (!this.opened) await (this.starting ??= this.open().finally(() => {this.starting = null;})); }
   async open() {
     const {provider,spec} = this;
@@ -183,6 +183,12 @@ export class BotkinsHarnessSession extends ProviderSession {
   async setPlan(plan) {this.provider.sessions.set(this.id,{folder:this.spec.folder,plan:toTodoResult(plan)}); this.emit('session.todos_changed',{});}
   storedPlan() {const record = this.provider.sessions.get(this.id); return !this.spec.temporary && record?.folder === this.spec.folder ? record?.plan ?? null : null;}
   async todos() {return this.storedPlan();}
+  /** One model call over the conversation so far; the host neither keeps it nor runs tools for it. */
+  async sideQuestion(question,signal) {
+    await this.warm();
+    try {return scrubText(this,await this.invoke('sideQuestion',{question},signal));}
+    catch(e) {e.message = scrubText(this,e.message); throw e;}
+  }
   async compact() {await this.warm(); await this.invoke('compact');}
   async inventory() {await this.warm(); return this.invoke('inventory');}
   resolvePrompt(prompt,run,chat,host) {return resolvePrompt(this,prompt,run,chat,host);}

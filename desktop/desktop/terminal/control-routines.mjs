@@ -223,6 +223,7 @@ export function routinesApi({ workspace, handlers, bot, selection }) {
           ...(data.followUp !== undefined && { followUp: data.followUp }),
           ...(data.allowReadyTasks !== undefined && { allowReadyTasks: Boolean(data.allowReadyTasks) }),
           ...(deleteAfterRun !== undefined && { deleteAfterRun }),
+          ...(data.lightContext !== undefined && { lightContext: Boolean(data.lightContext) }),
           ...(model !== undefined && { model }),
         }
       : {
@@ -237,12 +238,14 @@ export function routinesApi({ workspace, handlers, bot, selection }) {
           ...(data.script != null && { script: data.script, followUp: data.followUp === true }),
           ...(data.allowReadyTasks === true && { allowReadyTasks: true }),
           ...(deleteAfterRun === true && { deleteAfterRun: true }),
+          ...(data.lightContext === true && { lightContext: true }),
           ...(model && { model }),
         };
     if (found && !Object.keys(app).length) throw new ControlError("Say what to change.", "BAD_ARGUMENT");
     const finalDeliver = deliver === undefined ? entry?.deliver : (deliver ?? undefined);
     const finalNotify = notify === undefined ? entry?.notify !== false : notify;
     const finalDeleteAfterRun = fields.cadence.kind !== "once" ? false : deleteAfterRun === undefined ? entry?.deleteAfterRun === true : deleteAfterRun;
+    const finalLightContext = data.lightContext !== undefined ? Boolean(data.lightContext) : entry?.lightContext === true;
     const fastMinutes = fastEvery(fields.recurring && fields.cron, fields.timezone, now);
     const times = keepsSchedule ? nextRuns(entry, 2, now).map(Date.parse) : fields.recurring ? series(fields.cron, fields.timezone, fields.nextAt, 2) : [fields.nextAt];
     return {
@@ -270,6 +273,7 @@ export function routinesApi({ workspace, handlers, bot, selection }) {
         ...((notifyChannels === undefined ? entry?.notifyChannels : notifyChannels)?.length && { channels: workspace.channels.describeNotifyTargets(notifyChannels === undefined ? entry.notifyChannels : notifyChannels) }),
         ...(data.allowReadyTasks !== undefined ? (data.allowReadyTasks ? { allowReadyTasks: true } : {}) : entry?.allowReadyTasks === true ? { allowReadyTasks: true } : {}),
         ...(finalDeleteAfterRun && { deleteAfterRun: true }),
+        ...(finalLightContext && { lightContext: true }),
         ...(found && {
           enabled: entry.enabled !== false,
           changes: [
@@ -285,6 +289,7 @@ export function routinesApi({ workspace, handlers, bot, selection }) {
             ...(model !== undefined && JSON.stringify(model ?? null) !== JSON.stringify(found.chat.model ?? null) ? ["model"] : []),
             ...(data.allowReadyTasks !== undefined && Boolean(data.allowReadyTasks) !== (entry.allowReadyTasks === true) ? ["ready tasks"] : []),
             ...(finalDeleteAfterRun !== (entry.deleteAfterRun === true) ? ["delete after running"] : []),
+            ...(finalLightContext !== (entry.lightContext === true) ? ["light context"] : []),
           ],
         }),
       },

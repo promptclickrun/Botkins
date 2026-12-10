@@ -19,6 +19,8 @@ export const WIZARD: {
   needsOne: string;
   waiting: string;
 };
+export const PREFERENCES_TITLE: string;
+export const PREFERENCES_HELP: string;
 export const ALERT: { take: string; later: string; taken: string; held: string };
 
 /** One person's entry: their own check, and whether they are notified of an alert. */

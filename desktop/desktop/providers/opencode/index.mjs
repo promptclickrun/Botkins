@@ -28,6 +28,8 @@ import { env } from "../../home.mjs";
 import { modelDetails } from "../../modeldetails.mjs";
 
 /** Every session's bridge is named with this prefix, so one rule can close them all to a session. */
+/** How long a failed MCP tool listing for the '/' menu stands before it is tried again. */
+const MCP_LIST_RETRY_MS = 60000;
 export const BRIDGE_PREFIX = "botkins-";
 const INSTRUCTIONS_KEY = "botkins";
 // A server that has just started loads its plugins and model catalog before its first answers.
@@ -45,11 +47,21 @@ const freePort = () =>
     });
   });
 
-/** The rules an OpenCode session runs under. The last matching rule wins. */
-export function sessionRules(approval, { plan = false, bridge, servers = [] } = {}) {
+/**
+ * The rules an OpenCode session runs under. The last matching rule wins.
+ *   others  MCP servers other sessions put in the same folder: closed to this one, even under
+ *           approve-all, so a bot never uses a server (and its sign-in) it wasn't given.
+ */
+export function sessionRules(approval, { plan = false, bridge, servers = [], others = [] } = {}) {
   const rule = (action, effect) => ({ action, resource: "*", effect });
+  const own = new Set(servers);
+  const closed = others.filter((name) => !own.has(name) && !name.startsWith(BRIDGE_PREFIX));
+  const ownRule = (name) => rule(name + "_*", approval === "all" ? "allow" : "ask");
   return [
     ...(approval === "all" ? [rule("*", "allow")] : [rule("shell", "ask"), rule("edit", "ask"), rule("external_directory", "ask"), ...servers.map((name) => rule(name + "_*", "ask"))]),
+    ...closed.map((name) => rule(name + "_*", "deny")),
+    // A closed server's name can begin one of this session's own (git, git_hub): its own come after.
+    ...(closed.length ? servers.filter((name) => closed.some((other) => name.startsWith(other + "_"))).map(ownRule) : []),
     ...(plan ? [rule("edit", "deny")] : []),
     // Other sessions' bridges are in the same folder: closed to this one. Its own never asks.
     rule(BRIDGE_PREFIX + "*", "deny"),
@@ -76,20 +88,36 @@ export function openCodeServer(server) {
 
 /** How long listing an MCP server's tools for their annotations may take before its tools count as unknown. */
 const MCP_HINTS_MS = 5000;
+/**
+ * How long a turn waits for an MCP server to connect before it starts without it (the server goes
+ * on connecting, and its tools join when it has). The same as the first contact Botkins' own MCP
+ * client allows (mcp-apps.mjs FIRST_LIST_MS).
+ */
+export const MCP_WAIT_MS = 10000;
+/** How long one connect call may take: longer than the 30 s the engine gives a server that doesn't answer. */
+const MCP_CONNECT_MS = 45000;
+/** After this long a waiting turn says that it is connecting tools. */
+const MCP_TELL_MS = 1500;
 
 /**
  * The names of an MCP server's read-only tools (readOnlyHint, no destructiveHint), listed with
  * Botkins' own MCP client. Empty when the server can't be listed in time: every tool stays gated.
  */
 async function listReadOnlyTools(name, config) {
+  const tools = (await listMcpTools(name, config)) ?? [];
+  return new Set(tools.filter((t) => t.annotations?.readOnlyHint === true && t.annotations.destructiveHint !== true).map((t) => t.name));
+}
+
+/** An MCP server's tools (tools/list), listed with Botkins' own MCP client. Null when it can't be listed in time. */
+async function listMcpTools(name, config) {
   const { Upstream } = await import("../../mcp-apps.mjs");
   const upstream = new Upstream({ id: "opencode-hints:" + name, name, ...config }, config);
   let timer;
   try {
-    const tools = await Promise.race([upstream.tools(), new Promise((resolve) => (timer = setTimeout(resolve, MCP_HINTS_MS, [])))]);
-    return new Set(tools.filter((t) => t.annotations?.readOnlyHint === true && t.annotations.destructiveHint !== true).map((t) => t.name));
+    const tools = await Promise.race([upstream.tools(), new Promise((resolve) => (timer = setTimeout(resolve, MCP_HINTS_MS, null)))]);
+    return Array.isArray(tools) ? tools : null;
   } catch {
-    return new Set();
+    return null;
   } finally {
     clearTimeout(timer);
     void upstream.close().catch(() => {});
@@ -379,7 +407,8 @@ export class OpenCodeSession extends ProviderSession {
       { action: "*", resource: "*", effect: "deny" },
       ...(this.bridge ? [{ action: this.bridgeName + "_*", resource: "*", effect: "allow" }] : []),
     ];
-    return sessionRules(this.spec.approval, { plan: this.mode === "plan", bridge: this.bridge && this.bridgeName, servers: Object.keys(this.spec.mcpServers ?? {}) });
+    const others = [...(this.provider.mcpConfigs?.get(this.location?.directory ?? "")?.keys() ?? [])];
+    return sessionRules(this.spec.approval, { plan: this.mode === "plan", bridge: this.bridge && this.bridgeName, servers: Object.keys(this.spec.mcpServers ?? {}), others });
   }
   /** Creates or finds the OpenCode session on first need: a session that is only opened costs nothing. */
   session() {
@@ -449,21 +478,65 @@ export class OpenCodeSession extends ProviderSession {
     this.appliedAgent = info.agent;
     await this.instruct(api, info);
     provider.attach(this);
+    // Another session may have added a server to the folder while this one started: its rules close it now.
+    const settled = this.rules();
+    if (!isDeepStrictEqual(this.appliedRules, settled)) {
+      await api.patch("/api/session/" + info.id, { permissions: settled });
+      this.appliedRules = structuredClone(settled);
+    }
     return info.id;
   }
-  /** Adds the MCP servers and the bridge to the folder; a server the engine refuses is listed as unavailable. */
+  /**
+   * Adds the MCP servers and the bridge to the folder; a server the engine refuses is listed as unavailable.
+   * Where the engine connects a server apart from adding it (provider.connectsApart), every new
+   * server is added first, which waits for nothing, and then all of them connect at once. Added
+   * one by one, each waited for the one before it: a slow server held up the bridge and the turn,
+   * and a silent one did for the engine's whole 30 seconds. The bridge is waited for; another
+   * server gets `mcpWaitMs`, and one that needs longer goes on connecting while the turn starts.
+   */
   async putServers(api, servers) {
     const { provider } = this;
     this.mcpResolved = servers;
     const failed = new Set();
+    const dir = this.location?.directory ?? "";
+    const before = new Set(provider.mcpConfigs.get(dir)?.keys() ?? []);
+    const refused = (name) => (error) => {
+      failed.add(name);
+      console.error(provider.brand + " MCP server " + name + ":", error.message);
+    };
+    const added = [];
     await Promise.all([
-      ...Object.entries(servers).map(([name, server]) => provider.putMcp(api, this.location, name, openCodeServer(server)).catch((error) => {
-        failed.add(name);
-        console.error(provider.brand + " MCP server " + name + ":", error.message);
-      })),
-      ...(this.bridge ? [provider.putMcp(api, this.location, this.bridgeName, this.bridgeConfig())] : []),
+      ...Object.entries(servers).map(([name, server]) => provider.putMcp(api, this.location, name, openCodeServer(server)).then((sent) => sent && added.push(name), refused(name))),
+      ...(this.bridge ? [provider.putMcp(api, this.location, this.bridgeName, this.bridgeConfig()).then((sent) => sent && added.push(this.bridgeName))] : []),
     ]);
+    const own = [];
+    const others = [];
+    for (const name of added) {
+      const connected = provider.connectMcp(api, this.location, name);
+      if (name === this.bridgeName) own.push(connected);
+      else others.push(connected.catch(refused(name)));
+    }
+    if (own.length || others.length) {
+      // A wait the person can see: the turn says what it is doing instead of showing nothing.
+      const telling = this.sending ? setTimeout(() => this.emit("assistant.intent", { intent: "Connecting tools…" }), MCP_TELL_MS) : undefined;
+      telling?.unref?.();
+      let giveUp;
+      try {
+        await Promise.all([
+          ...own,
+          Promise.race([Promise.all(others), new Promise((resolve) => {
+            giveUp = setTimeout(resolve, provider.mcpWaitMs ?? MCP_WAIT_MS);
+            giveUp.unref?.();
+          })]),
+        ]);
+      } finally {
+        clearTimeout(giveUp);
+        clearTimeout(telling);
+      }
+    }
     this.unavailableServers = failed;
+    // A server new to the folder is closed at once to the other sessions there (sessionRules `others`).
+    if ([...(provider.mcpConfigs.get(dir)?.keys() ?? [])].some((name) => !before.has(name))) await provider.refreshRules(api, dir, this);
   }
   /** Botkins' own tools and the skill tools, offered on the session's bridge. */
   bridgeTools() {
@@ -801,7 +874,8 @@ export class OpenCodeSession extends ProviderSession {
   toolName(raw) {
     const name = String(raw ?? "tool");
     if (name.startsWith(this.bridgeName + "_")) return [name.slice(this.bridgeName.length + 1)];
-    const server = Object.keys(this.spec.mcpServers ?? {}).find((s) => name.startsWith(s + "_"));
+    // The longest server name that begins the action (git_hub before git).
+    const server = Object.keys(this.spec.mcpServers ?? {}).filter((s) => name.startsWith(s + "_")).sort((a, b) => b.length - a.length)[0];
     return server ? [name.slice(server.length + 1), server] : [name];
   }
   /** Answers one engine permission request: "once" or "reject", with an optional message for the model. */
@@ -1010,7 +1084,34 @@ export class OpenCodeSession extends ProviderSession {
     }
     return [...out.values()];
   }
-  async inventory() {
+  /**
+   * One MCP server's tools for the '/' menu: its own tools/list, through Botkins' MCP client (the
+   * engine's server list names none), as on the Standard engine. Kept for the session while the
+   * server's config stays the same; the tools its steps have named when it can't be listed.
+   */
+  async mcpTools(server) {
+    const config = this.mcpResolved?.[server];
+    if (!config) return this.seenMcpTools(server);
+    const cache = (this.mcpToolLists ??= new Map());
+    const key = JSON.stringify(config);
+    let entry = cache.get(server);
+    // A failed listing is tried again only after a minute, so a slow server doesn't hold every menu.
+    if (entry?.key !== key || (entry.failedAt && Date.now() - entry.failedAt > MCP_LIST_RETRY_MS)) {
+      entry = { key, listing: listMcpTools(server, config) };
+      cache.set(server, entry);
+    }
+    const tools = await entry.listing;
+    if (!tools) {
+      entry.failedAt ??= Date.now();
+      return this.seenMcpTools(server);
+    }
+    return tools.filter((tool) => tool?.name).map((tool) => ({ name: tool.name, description: tool.description ?? "" }));
+  }
+  /**
+   * The '/' menu. `tools: false` (a typed command's lookup) lists servers' tools only as already
+   * seen, so resolving a message never waits on a server.
+   */
+  async inventory({ tools: listTools = true } = {}) {
     // A server the engine refused when it was added, or one Botkins couldn't set up for the session
     // (spec.unavailable), is listed as unavailable, as on the Standard engine.
     const unavailable = [...new Set([...(this.spec.unavailable ?? []), ...(this.unavailableServers ?? [])])];
@@ -1026,10 +1127,13 @@ export class OpenCodeSession extends ProviderSession {
         await new Promise((resolve) => setTimeout(resolve, 500));
         list = await read();
       }
-      servers = wanted.map((name) => {
-        const status = list.find((s) => s.name === name)?.status?.status;
-        return { name, status: status === "needs_auth" ? "needs-auth" : (status ?? "failed"), tools: this.seenMcpTools(name) };
-      });
+      servers = await Promise.all(
+        wanted.map(async (name) => {
+          const status = list.find((s) => s.name === name)?.status?.status;
+          const tools = status === "connected" && listTools ? await this.mcpTools(name) : this.seenMcpTools(name);
+          return { name, status: status === "needs_auth" ? "needs-auth" : (status ?? "failed"), tools };
+        }),
+      );
     }
     for (const name of unavailable) servers.push({ name, status: "unavailable", tools: [] });
     return buildInventory({ name: this.provider.name, tools: this.spec.tools, servers, native: skillChoices(this.skills.list), compact: true });
@@ -1094,6 +1198,12 @@ export class OpenCodeProvider extends ModelProvider {
   defaultEnabled = false;
   description = "Any model you connect in OpenCode: its own free and paid models, API keys and other plans.";
   /**
+   * Whether an MCP server is added switched off and connected with a call of its own (putMcp,
+   * connectMcp), so several connect at once. The person's own OpenCode can be any version, so it
+   * keeps the one call every version has; the Botkins harness's pinned engine has both (NextEngine).
+   */
+  connectsApart = false;
+  /**
    * @param options.dataDir  Where the session records are kept. Omit to keep them in memory.
    * @param options.bridge   The tool bridge Botkins' tools are offered through.
    * @param options.binary   A path to the OpenCode CLI, instead of looking for `opencode`.
@@ -1125,16 +1235,34 @@ export class OpenCodeProvider extends ModelProvider {
     }
     return dir;
   }
-  /** Sends an MCP PUT only when this directory's registered config differs on the running server. */
+  /**
+   * Sends an MCP PUT only when this directory's registered config differs on the running server.
+   * True when it was sent. With `connectsApart` the server is added switched off, so the PUT waits
+   * for no connection, and connectMcp connects it.
+   */
   async putMcp(api, location, name, config) {
     const dir = location?.directory ?? "";
     const existing = this.mcpConfigs.get(dir);
     if (existing && isDeepStrictEqual(existing.get(name), config)) return false;
-    await api.put("/api/experimental/mcp/" + encodeURIComponent(name), { config }, location);
+    await api.put("/api/experimental/mcp/" + encodeURIComponent(name), { config: this.connectsApart ? { ...config, disabled: true } : config }, location);
     let entries = this.mcpConfigs.get(dir);
     if (!entries) this.mcpConfigs.set(dir, (entries = new Map()));
     entries.set(name, structuredClone(config));
     return true;
+  }
+  /**
+   * Connects a server putMcp added (nothing to do where adding one connects it). Resolves when the
+   * engine has connected it or given up on it; a server it gave up on has no tools, as before.
+   * When the call itself fails the server is forgotten here, so the next turn adds it again.
+   */
+  async connectMcp(api, location, name) {
+    if (!this.connectsApart) return;
+    try {
+      await api.post("/api/experimental/mcp/" + encodeURIComponent(name) + "/connect", undefined, location, MCP_CONNECT_MS);
+    } catch (error) {
+      this.mcpConfigs.get(location?.directory ?? "")?.delete(name);
+      throw error;
+    }
   }
   async deleteMcp(api, location, name) {
     const dir = location?.directory ?? "";
@@ -1302,6 +1430,22 @@ export class OpenCodeProvider extends ModelProvider {
     if (own) return own;
     for (const session of this.open.values()) if (session.children.has(sessionID)) return session;
     return null;
+  }
+  /** Re-applies the rules of the folder's other open sessions, so a server one adds is closed to the rest. */
+  async refreshRules(api, dir, except) {
+    await Promise.all([...this.open.values()].map(async (session) => {
+      if (session === except || !session.sessionId || !session.appliedRules || (session.location?.directory ?? "") !== dir) return;
+      const rules = session.rules();
+      if (isDeepStrictEqual(session.appliedRules, rules)) return;
+      try {
+        await api.patch("/api/session/" + session.sessionId, { permissions: rules });
+        session.appliedRules = structuredClone(rules);
+      } catch {
+        // Not applied: the session syncs its rules again before its next request goes out.
+        session.appliedRules = null;
+        session.needsSync = true;
+      }
+    }));
   }
   attach(session) {
     this.open.set(session.sessionId, session);
