@@ -69,6 +69,7 @@ import {
 import { localZone } from "./routines.mjs";
 import { DEFAULT_PREFERENCES, PREFERENCES_FILE } from "./proactive-preferences.mjs";
 import { Memory } from "./memory.mjs";
+import { MemoryImporter } from "./memory-import.mjs";
 import { Teamwork, helperSessionId } from "./teamwork.mjs";
 import { ChildWork, childWorkDetail, childWorkList } from "./child-work.mjs";
 import { SUBAGENT_TYPE, Subagents } from "./subagents.mjs";
@@ -727,6 +728,7 @@ export class Workspace {
     this.integrations = new Integrations(this);
     this.plugins = new Plugins(this);
     this.memory = new Memory(this);
+    this.memoryImport = new MemoryImporter(this, options?.memoryImport);
     this.teamwork = new Teamwork(this);
     this.subagents = new Subagents(this);
     // Botkins Router ("model-router-v1", desktop/router.mjs): opt-in, nothing runs unless it is chosen.
@@ -967,6 +969,7 @@ export class Workspace {
     this.emotes.clear();
     this.voiceContext?.close();
     this.upkeep?.close();
+    this.memoryImport?.close();
     this.flushSave();
     // MCP connections close and no list starts after this. The drain is kept as `mcpClosed`: a caller that
     // removes the folder afterwards awaits it, so no program it started still writes there.

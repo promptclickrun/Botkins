@@ -1563,6 +1563,63 @@ export function boundApi(): { api: Api; isCurrent: () => boolean } {
   return { api: bound, isCurrent };
 }
 
+type MemoryImportMethod =
+  | "botMemoryImportConnectors"
+  | "botMemoryImportUploadChunk"
+  | "botMemoryImportParse"
+  | "botMemoryImportStatus"
+  | "botMemoryImportConfirm"
+  | "botMemoryImportCancel";
+
+export type BoundBotHost = {
+  hostId: string | null;
+  rawBotId: string;
+  isAlive: () => boolean;
+  call<K extends MemoryImportMethod>(
+    method: K,
+    ...rest: Calls[K] extends (botId: string, ...args: infer R) => unknown ? R : never
+  ): Promise<ReturnType<Calls[K]>>;
+};
+
+/**
+ * Pin a bot-scoped memory import flow to the exact host LinkClient and unscoped botId resolved
+ * before the picker or parse begins. Never scans payload arguments for host prefixes, and fails
+ * closed if the pinned host changes, disconnects, or is unpaired mid-flow.
+ */
+export function bindBotHost(botId: string): BoundBotHost {
+  const unified = pool.size > 0;
+  const parsed = unified ? parseScopedId(botId) : null;
+  const primaryHostId = currentOf(kept)?.serverId ?? null;
+  const targetHostId = unified
+    ? (parsed?.hostId ?? primaryHostId)
+    : (useApp.getState().pairing?.serverId ?? null);
+  const rawBotId = parsed ? parsed.rawId : botId;
+  const pinnedClient = unified ? (targetHostId ? pool.get(targetHostId)?.client ?? null : null) : client;
+
+  const isAlive = () => {
+    if (!pinnedClient) return false;
+    if (unified) {
+      return !!targetHostId && pool.get(targetHostId)?.client === pinnedClient;
+    }
+    return client === pinnedClient && (targetHostId === null || useApp.getState().pairing?.serverId === targetHostId);
+  };
+
+  return {
+    hostId: targetHostId,
+    rawBotId,
+    isAlive,
+    call<K extends MemoryImportMethod>(
+      method: K,
+      ...rest: Calls[K] extends (botId: string, ...args: infer R) => unknown ? R : never
+    ): Promise<ReturnType<Calls[K]>> {
+      if (!pinnedClient || !isAlive()) {
+        return Promise.reject(new LinkError("offline", "Computer changed or disconnected. Try again."));
+      }
+      return pinnedClient.call(method, rawBotId, ...rest);
+    },
+  };
+}
+
 /** The frame request belongs to the viewer and the computer on which it opened. */
 export async function readScreenFrame(computer: string, options: Parameters<Calls["link.screen.frame"]>[0], signal: AbortSignal) {
   const host = pool.get(computer)?.client ?? (useApp.getState().pairing?.serverId === computer ? client : null);

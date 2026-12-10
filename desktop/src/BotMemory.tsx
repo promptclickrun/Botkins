@@ -4,6 +4,8 @@ import type { Bot, MemoryExplainEntry, MemoryHistoryEntry, State } from "./types
 import { useAsk } from "./Pages";
 import { errorText } from "./SettingsRows";
 import { stopCancel } from "./SkillsSettings";
+import BotMemoryImport from "./BotMemoryImport";
+import { MEMORY_IMPORT_CAPABILITY } from "./shared/memoryImport";
 import "./integrations.css";
 
 const api = window.botkins;
@@ -18,6 +20,7 @@ const KIND_LABELS: Record<string, string> = {
   rule: "Rule",
   reflection: "Reflection",
   episode: "Daily log",
+  person: "People",
 };
 
 function formatSource(source: MemoryHistoryEntry["source"] | undefined): string {
@@ -40,8 +43,10 @@ function formatWhen(ms: number | undefined): string {
 
 /** Bots & capabilities › Memory: the bot's hot MEMORY.md plus tiered History (search, explain, forget, undo, erase). */
 export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
-  const hasContinuity = !state?.remote?.using || !!state.remote.using.capabilities?.includes("continuity-v1");
-  const [tab, setTab] = useState<"current" | "history">("current");
+  const targetRemote = state?.remote?.using ?? (state?.remote?.unified && bot.hostId && bot.hostId !== "local" ? state.remote.hosts?.find((h) => h.id === bot.hostId) : undefined);
+  const hasContinuity = !targetRemote || !!targetRemote.capabilities?.includes("continuity-v1");
+  const hasMemoryImport = !targetRemote || !!targetRemote.capabilities?.includes(MEMORY_IMPORT_CAPABILITY);
+  const [tab, setTab] = useState<"current" | "history" | "import">("current");
   const [saved, setSaved] = useState<string>();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -253,7 +258,7 @@ export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
       <div className="int-grouphead">
         <h3>Memory</h3>
         <span>
-          {hasContinuity && (
+          {(hasContinuity || hasMemoryImport) && (
             <span className="int-mem-tabs" role="tablist" aria-label="Memory views">
               <button
                 type="button"
@@ -264,14 +269,25 @@ export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
               >
                 Current
               </button>
+              {hasContinuity && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === "history"}
+                  className={"set-button" + (tab === "history" ? " primary" : "")}
+                  onClick={() => setTab("history")}
+                >
+                  History
+                </button>
+              )}
               <button
                 type="button"
                 role="tab"
-                aria-selected={tab === "history"}
-                className={"set-button" + (tab === "history" ? " primary" : "")}
-                onClick={() => setTab("history")}
+                aria-selected={tab === "import"}
+                className={"set-button" + (tab === "import" ? " primary" : "")}
+                onClick={() => setTab("import")}
               >
-                History
+                Import
               </button>
             </span>
           )}
@@ -333,6 +349,16 @@ export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
             {bot.name} loads these hot lines in every owner-only chat. {hasContinuity ? "Open History to search bank entries, daily logs, sources, and undo forgotten items." : "You can edit or remove them."}
           </p>
         </>
+      ) : tab === "import" ? (
+        <BotMemoryImport
+          bot={bot}
+          supported={hasMemoryImport}
+          hostName={targetRemote?.name}
+          onImported={() => {
+            void loadCurrent();
+            void loadHistory();
+          }}
+        />
       ) : (
         <>
           <div className="set-card">
@@ -388,7 +414,7 @@ export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
                       <div className="int-mem-text">{entry.text}</div>
                       <div className="int-mem-meta">
                         <span className="int-mem-tag">{KIND_LABELS[entry.kind] ?? entry.kind}</span>
-                        <span className="int-mem-tag">{entry.store === "daily" ? (entry.day || "daily") : "bank"}</span>
+                        <span className="int-mem-tag">{entry.store === "daily" ? (entry.day || "daily") : entry.store === "people" ? "people" : "bank"}</span>
                         <span className="int-mem-tag">{Math.round((entry.confidence ?? 0) * 100)}%</span>
                         {entry.sensitivity === "sensitive" && <span className="int-mem-tag">sensitive</span>}
                         {entry.status !== "live" && <span className="int-mem-tag">{entry.status}</span>}

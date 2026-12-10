@@ -6,6 +6,8 @@ import { ChoiceMenu } from "@/features/settings/Chat";
 import { useBot, useCapability } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { Badge, Button, Chip, EmptyState, Field, Group, Loading, Row, Segmented, Sheet, space, T, useTheme } from "@/ui";
+import MemoryImport from "./MemoryImport";
+import { MEMORY_IMPORT_CAPABILITY } from "./memoryImportHelpers";
 
 const CONTINUITY_CAP = "continuity-v1";
 const KIND_OPTIONS = [
@@ -16,6 +18,7 @@ const KIND_OPTIONS = [
   { value: "rule", label: "Rule" },
   { value: "reflection", label: "Reflection" },
   { value: "episode", label: "Daily" },
+  { value: "person", label: "People" },
 ] as const;
 
 const SHARE_OPTIONS = [
@@ -47,9 +50,10 @@ export default function Memory() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const bot = useBot(id);
   const continuitySupported = useCapability(CONTINUITY_CAP);
+  const importSupported = useCapability(MEMORY_IMPORT_CAPABILITY);
   const { height } = useWindowDimensions();
   const { colors } = useTheme();
-  const [tab, setTab] = useState<"current" | "history">("current");
+  const [tab, setTab] = useState<"current" | "history" | "import">("current");
   // undefined: loading. null: it didn't load.
   const [saved, setSaved] = useState<string | null | undefined>(undefined);
   const [text, setText] = useState("");
@@ -242,13 +246,14 @@ export default function Memory() {
       actionDisabled={!showSave || typeof saved !== "string" || text === saved}
       actionLoading={busy}
     >
-      {continuitySupported && (
+      {(continuitySupported || importSupported) && (
         <Segmented
           value={tab}
           onChange={setTab}
           options={[
             { value: "current", label: "Current" },
-            { value: "history", label: "History" },
+            ...(continuitySupported ? [{ value: "history" as const, label: "History" }] : []),
+            { value: "import", label: "Import" },
           ]}
         />
       )}
@@ -271,6 +276,16 @@ export default function Memory() {
             {!!saved && <Button title="Clear memory" variant="ghost" size="sm" onPress={clear} style={{ alignSelf: "center" }} />}
           </>
         )
+      ) : tab === "import" ? (
+        <MemoryImport
+          botId={id}
+          botName={bot.name}
+          supported={importSupported}
+          onImported={() => {
+            reloadCurrent();
+            reloadHistory();
+          }}
+        />
       ) : (
         <View style={{ gap: space.md }}>
           <Field accessibilityLabel="Search memory history" placeholder="Search bank and daily logs" value={query} onChangeText={setQuery} />
@@ -301,7 +316,7 @@ export default function Memory() {
                     </T>
                     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.xs }}>
                       <Badge label={entry.kind} />
-                      <Badge label={entry.store === "daily" ? (entry.day || "daily") : "bank"} />
+                      <Badge label={entry.store === "daily" ? (entry.day || "daily") : entry.store === "people" ? "people" : "bank"} />
                       <Badge label={`${Math.round((entry.confidence ?? 0) * 100)}%`} />
                       {entry.sensitivity === "sensitive" && <Badge label="sensitive" tone="warning" />}
                       {entry.status !== "live" && <Badge label={entry.status} tone="neutral" />}

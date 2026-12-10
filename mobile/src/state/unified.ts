@@ -1077,11 +1077,30 @@ export function activeSettingsHostId(input: {
   return input.unified ? (input.settingsHost ?? input.primaryHostId) : input.primaryHostId;
 }
 
+const MEMORY_IMPORT_METHODS = new Set([
+  "botMemoryImportConnectors",
+  "botMemoryImportUploadChunk",
+  "botMemoryImportParse",
+  "botMemoryImportStatus",
+  "botMemoryImportConfirm",
+  "botMemoryImportCancel",
+]);
+
 export function routeMobileCall(
   method: string,
   args: unknown[],
   ctx: { primaryId: string; settingsHostId: string | null; poolIds: string[] },
 ): MobileRouteResult {
+  // Memory import calls: route strictly by args[0] (botId) ONLY.
+  // Never scan or rewrite summary text, filenames, upload chunks, or candidate lists for host prefixes.
+  if (MEMORY_IMPORT_METHODS.has(method)) {
+    const rawBot = typeof args[0] === "string" ? args[0] : "";
+    const parsed = parseScopedId(rawBot);
+    const targetHost = parsed ? parsed.hostId : ctx.primaryId;
+    const nextBotId = parsed ? parsed.rawId : rawBot;
+    return { kind: "single", hostId: targetHost, args: [nextBotId, ...args.slice(1)] };
+  }
+
   // Synced cross-device preferences fan out to all pooled hosts so every computer stays aligned.
   if (method === "setPreferences" && args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) && ctx.poolIds.length > 1) {
     const patch = args[0] as Record<string, unknown>;

@@ -1774,13 +1774,13 @@ export class McpApps {
       result = filterComposioSearchResult(this.ws.state?.settings, result);
     }
     upstream = this.upstreams.get(server.id) ?? upstream;
-    if (server === composioServer(this.ws.integrations?.servers) && tool.name === "COMPOSIO_MANAGE_CONNECTIONS" && chat && run && !run.proactive) {
+    if (server === composioServer(this.ws.integrations?.servers) && tool.name === "COMPOSIO_MANAGE_CONNECTIONS" && chat && run && !run.proactive && !run.noViews) {
       const told = await this.connectCards(bot, chat, run, result);
       if (told) return told;
     }
     const text = resultText(result);
     const uri = viewOf(tool);
-    if (uri && run && !run.proactive && chat && !result?.isError) await this.card({ chat, run, server, upstream, tool, uri, args, result, text }).catch(() => {});
+    if (uri && run && !run.proactive && !run.noViews && chat && !result?.isError) await this.card({ chat, run, server, upstream, tool, uri, args, result, text }).catch(() => {});
     if (result?.isError) throw new Error(text || "The tool failed.");
     onResult?.(result);
     return text || "Done.";

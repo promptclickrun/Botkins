@@ -2698,6 +2698,14 @@ declare global {
       botMemoryUndoForget(botId: string, entryId: string): Promise<MemoryUndoForgetResult>;
       botMemoryErase(botId: string, target: string | { id?: string; text?: string }): Promise<MemoryEraseResult>;
       setBotContinuityShare(botId: string, share: "on" | "off" | "default" | null): Promise<{ botId: string; continuityShare: "on" | "off" | null }>;
+      /** Memory import with owner review ("memory-import-v1"). */
+      pickMemoryImportZip(botId: string): Promise<PickedMemoryImportZip | null>;
+      botMemoryImportConnectors(botId: string): Promise<MemoryImportConnectorsStatus>;
+      botMemoryImportUploadChunk(botId: string, chunk: MemoryImportUploadChunk): Promise<MemoryImportUploadChunkResult>;
+      botMemoryImportParse(botId: string, input: MemoryImportParseInput): Promise<MemoryImportParseResult | MemoryImportPendingResult>;
+      botMemoryImportStatus(botId: string, operationId: string): Promise<MemoryImportStatusResult>;
+      botMemoryImportConfirm(botId: string, importId: string, acceptedIds: string[]): Promise<MemoryImportConfirmResult>;
+      botMemoryImportCancel(botId: string, targetId: string): Promise<{ ok: true }>;
       /** A bot's profile files (desktop/bot-profile-files.mjs). The owner's alone; from another computer, needs "bot-profile-files-v1". */
       botProfile(botId: string): Promise<BotProfileFiles>;
       /** Saves one profile file over the text it had when it was read; refused with a plain sentence when it changed since. */
@@ -5279,7 +5287,7 @@ export type LearningPatch = {
 export type ModelSwitchSide = { model: string; provider?: string; reasoningEffort?: string; label: string };
 
 /** Tiered personal memory types ("continuity-v1", desktop/memory-tier.mjs). */
-export type MemoryKind = "world" | "experience" | "opinion" | "rule" | "reflection" | "episode";
+export type MemoryKind = "world" | "experience" | "opinion" | "rule" | "reflection" | "episode" | "person";
 export type MemorySensitivity = "normal" | "sensitive";
 export type MemoryTombstone = { at: number; by: string; reason: "forget" | "erased"; textDroppedAt?: number };
 export type MemorySourceView = {
@@ -5300,7 +5308,7 @@ export type MemorySourceView = {
 };
 export type MemoryHistoryEntry = {
   id: string;
-  store: "bank" | "daily";
+  store: "bank" | "daily" | "people";
   kind: MemoryKind;
   text: string;
   confidence: number;
@@ -5341,7 +5349,7 @@ export type MemorySearchOptions = {
 };
 export type MemorySearchEntry = {
   id: string;
-  store: "bank" | "daily";
+  store: "bank" | "daily" | "people";
   kind: MemoryKind;
   text: string;
   confidence: number;
@@ -5415,4 +5423,103 @@ export type MemoryEraseResult = {
   erasedIds: string[];
   erasedCount: number;
   restartedChats?: number;
+};
+export type PickedMemoryImportZip = {
+  path?: string;
+  uploadId?: string;
+  name: string;
+  size: number;
+  hostId?: string;
+};
+export type MemoryImportConnectorsStatus = {
+  available: boolean;
+  mail: string[];
+  calendar: string[];
+  blockedByBackgroundSync: string[];
+  modelLabel?: string;
+};
+export type MemoryImportUploadChunk = {
+  uploadId: string;
+  name: string;
+  offset: number;
+  data: string;
+  last?: boolean;
+};
+export type MemoryImportUploadChunkResult = {
+  uploadId: string;
+  name: string;
+  size: number;
+  done: boolean;
+};
+export type MemoryImportParseInput =
+  | { mode: "summary"; text: string; filename?: string; operationId?: string; background?: boolean }
+  | { mode: "zip"; path?: string; uploadId?: string; provider?: "auto" | "chatgpt" | "claude" | "gemini"; hostId?: string; operationId?: string; background?: boolean }
+  | { mode: "connectors"; days?: number; operationId?: string; background?: boolean };
+export type MemoryImportPendingResult = {
+  pending: true;
+  operationId: string;
+  botId: string;
+};
+export type MemoryImportStatusResult = {
+  status: "running" | "ready" | "error" | "cancelled" | "missing";
+  operationId: string;
+  result?: MemoryImportParseResult;
+  error?: string;
+};
+export type MemoryImportCandidateView = {
+  id: string;
+  group: "facts" | "people" | "preferences" | "projects";
+  kind: "world" | "experience" | "opinion" | "rule" | "person";
+  text: string;
+  confidence: number;
+  sensitivity: "normal";
+  source: {
+    type: "import";
+    importId: string;
+    provider: "summary" | "chatgpt" | "claude" | "gemini" | "mail" | "calendar";
+    file?: string;
+    line?: number;
+  };
+  person?: { name: string; slug: string; relation?: string; aliases?: string[] };
+  domain?: string;
+};
+export type MemoryImportStats = {
+  chunksProcessed: number;
+  totalExtracted: number;
+  filteredGuard: number;
+  filteredSensitive: number;
+  filteredErased: number;
+  filteredDuplicate: number;
+  entriesScanned?: number;
+  itemsScanned?: number;
+  bytesRead?: number;
+  connectorsUsed?: string[];
+};
+export type MemoryImportConnectorError = {
+  connector: string;
+  message: string;
+};
+export type MemoryImportParseResult = {
+  importId: string;
+  botId: string;
+  mode: "summary" | "zip" | "connectors";
+  provider: "summary" | "chatgpt" | "claude" | "gemini" | "mail" | "calendar" | "connectors";
+  detectedProvider?: "chatgpt" | "claude" | "gemini" | "unknown";
+  ambiguousProvider?: boolean;
+  filename?: string;
+  uploadId?: string;
+  noConnectorsAvailable?: boolean;
+  emptyReason?: string;
+  connectorErrors?: MemoryImportConnectorError[];
+  stats: MemoryImportStats;
+  candidates: MemoryImportCandidateView[];
+};
+export type MemoryImportConfirmResult = {
+  ok: true;
+  importId: string;
+  savedBank: number;
+  savedPeople: number;
+  duplicates: number;
+  rejected: number;
+  savedIds: string[];
 };

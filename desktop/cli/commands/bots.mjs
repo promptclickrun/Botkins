@@ -383,26 +383,123 @@ export const botsCommands = {
         },
       },
       memory: {
-        summary: "Show, search, explain, or replace a bot's memory",
-        usage: "botkins bots memory <bot> [--file <path> | --clear | --history | --search <query> | --explain <id-or-query> | --forget <entry-id> | --undo <entry-id> | --share <default|on|off>] [--kind <kind>] [--yes]",
+        summary: "Show, search, explain, preview imports for, or replace a bot's memory",
+        usage: "botkins bots memory <bot> [--file <path> | --clear | --history | --search <query> | --explain <id-or-query> | --forget <entry-id> | --undo <entry-id> | --share <default|on|off> | --import-summary <path> | --import-zip <path> | --import-connectors | --import-cancel <id>] [--kind <kind>] [--provider <auto|chatgpt|claude|gemini>] [--yes]",
         options: {
           file: { type: "string", value: "path", about: "Replace MEMORY.md with the text of this file. \"-\" reads standard input" },
           clear: { type: "boolean", about: "Clear MEMORY.md" },
           history: { type: "boolean", about: "Show tiered memory history (bank, daily logs, and recent forgotten entries)" },
           search: { type: "string", value: "query", about: "Search tiered memory entries for this bot" },
           explain: { type: "string", value: "id-or-query", about: "Explain provenance and supersede history for an entry id or query" },
-          kind: { type: "string", value: "kind", about: "Filter --history or --search by kind (world, experience, opinion, rule, reflection, episode)" },
+          kind: { type: "string", value: "kind", about: "Filter --history or --search by kind (world, experience, opinion, rule, reflection, episode, person)" },
           forget: { type: "string", value: "entry-id", about: "Forget a bank memory entry (30-day undo tombstone)" },
           undo: { type: "string", value: "entry-id", about: "Restore a forgotten bank memory entry within 30 days" },
           share: { type: "string", value: "default|on|off", about: "Set this bot's memory sharing override (default, on, or off)" },
+          "import-summary": { type: "string", value: "path", about: "Read-only preview of candidate memories from a Markdown summary file (\"-\" for stdin)" },
+          "import-zip": { type: "string", value: "path", about: "Read-only preview of candidate memories from a ChatGPT, Claude, or Gemini export ZIP" },
+          "import-connectors": { type: "boolean", about: "Show mail and calendar connectors available for 30-day import scan in the app" },
+          "import-cancel": { type: "string", value: "id", about: "Cancel an in-flight memory import preview or staged upload" },
+          provider: { type: "string", value: "auto|chatgpt|claude|gemini", about: "Export provider override for --import-zip (default: auto)" },
           ...YES,
         },
-        details: "With no option, this prints MEMORY.md (--json gives the text as it is). Use --history, --search, or --explain to inspect tiered bank and daily entries with sources. --forget marks a bank entry forgotten (restorable with --undo for 30 days). Replacing or clearing MEMORY.md asks first.",
+        details: "With no option, this prints MEMORY.md (--json gives the text as it is). Use --history, --search, or --explain to inspect tiered bank and daily entries with sources. --forget marks a bank entry forgotten (restorable with --undo for 30 days). --import-summary and --import-zip run read-only previews and discard the preview session; saving imported memories and running the 30-day mail/calendar scan require direct owner confirmation in the Botkins desktop or phone app (Bot > Memory > Import).",
         async run(context) {
           const ref = one(context, "Name the bot (its name or id).");
           const o = context.options;
-          const modes = [o.file !== undefined, Boolean(o.clear), Boolean(o.history), o.search !== undefined, o.explain !== undefined, o.forget !== undefined, o.undo !== undefined, o.share !== undefined].filter(Boolean).length;
+          const modes = [
+            o.file !== undefined,
+            Boolean(o.clear),
+            Boolean(o.history),
+            o.search !== undefined,
+            o.explain !== undefined,
+            o.forget !== undefined,
+            o.undo !== undefined,
+            o.share !== undefined,
+            o["import-summary"] !== undefined,
+            o["import-zip"] !== undefined,
+            Boolean(o["import-connectors"]),
+            o["import-cancel"] !== undefined,
+          ].filter(Boolean).length;
           if (modes > 1) throw usage("Give only one memory action at a time.");
+          if (o["import-cancel"] !== undefined) {
+            const targetId = String(o["import-cancel"]).trim();
+            if (!targetId) throw usage("Give the import or operation id to cancel.");
+            const done = await call(context, "bots.memory.import.cancel", ref, targetId);
+            return void context.print(done, (d) => `Cancelled import ${safe(d.targetId)} for ${named(d.name)}.`);
+          }
+          if (o["import-connectors"]) {
+            const status = await call(context, "bots.memory.import.connectors", ref);
+            return void context.print(status, (s) => {
+              const names = [...(s.mail ?? []), ...(s.calendar ?? [])];
+              const modelNote = s.modelLabel ? ` Extraction model: ${safe(s.modelLabel)}.` : "";
+              if (!s.available) {
+                return `No mail or calendar connectors are enabled for ${named(s.name)}.${modelNote}`;
+              }
+              return `Available for 30-day scan on ${named(s.name)}: ${names.map((n) => safe(n)).join(", ")}.${modelNote} Run and review the scan in the Botkins desktop or phone app (Bot > Memory > Import).`;
+            });
+          }
+          if (o["import-summary"] !== undefined || o["import-zip"] !== undefined) {
+            if (o.yes) {
+              throw usage("CLI memory import is preview-only. Review and save imported memories in the Botkins desktop or phone app (Bot > Memory > Import).");
+            }
+            const parseInput =
+              o["import-summary"] !== undefined
+                ? { mode: "summary", text: await textFrom(context, o["import-summary"], "summary"), background: true }
+                : (() => {
+                    const prov = o.provider ? String(o.provider).trim().toLowerCase() : "auto";
+                    if (!["auto", "chatgpt", "claude", "gemini"].includes(prov)) {
+                      throw usage("Choose auto, chatgpt, claude, or gemini for --provider.");
+                    }
+                    return { mode: "zip", path: String(o["import-zip"]), provider: prov, background: true };
+                  })();
+            let parsed = await call(context, "bots.memory.import.parse", ref, parseInput);
+            if (parsed?.pending && parsed.operationId) {
+              const opId = parsed.operationId;
+              for (;;) {
+                const st = await call(context, "bots.memory.import.status", ref, opId);
+                if (st.status === "ready" && st.result) {
+                  parsed = { id: st.id, name: st.name, ...st.result };
+                  break;
+                }
+                if (st.status === "error") throw new CliError(st.error || "Import preview failed.", EXIT.failed);
+                if (st.status === "cancelled" || st.status === "missing") {
+                  throw new CliError("Import preview was cancelled.", EXIT.failed);
+                }
+                await new Promise((r) => setTimeout(r, 250));
+              }
+            }
+            // Preview-only over CLI: discard temporary session immediately so nothing lingers or can be confirmed via socket.
+            if (parsed?.importId) {
+              await call(context, "bots.memory.import.cancel", ref, parsed.importId).catch(() => {});
+            }
+            const candidates = parsed.candidates ?? [];
+            const formatCandidatePreview = (p) => {
+              if (!candidates.length) {
+                return p.emptyReason || "No new candidate memories found for " + named(p.name) + ".";
+              }
+              const lines = [
+                `Preview for ${named(p.name)} (provider: ${safe(p.provider)}, read-only preview, nothing saved)`,
+                "",
+              ];
+              for (const c of candidates) {
+                const src = c.source?.file ? `${c.source.provider}:${c.source.file}${c.source.line ? ":" + c.source.line : ""}` : c.source?.provider || "";
+                lines.push(`[${safe(c.id)}] (${safe(c.group)} / ${safe(c.kind)}) [${safe(src)}]`);
+                lines.push(`  Text: ${safe(c.text)}`);
+                if (c.person) {
+                  const meta = [
+                    `name=${safe(c.person.name)}`,
+                    ...(c.person.relation ? [`relation=${safe(c.person.relation)}`] : []),
+                    ...(c.person.aliases?.length ? [`aliases=${c.person.aliases.map((a) => safe(a)).join(", ")}`] : []),
+                  ];
+                  lines.push(`  Person: ${meta.join(" | ")}`);
+                }
+              }
+              lines.push("");
+              lines.push("To review and save imported memories, open Bot > Memory > Import in the Botkins desktop or phone app.");
+              return lines.join("\n");
+            };
+            return void context.print(parsed, formatCandidatePreview);
+          }
           if (o.history) {
             const res = await call(context, "bots.memory.history", ref, { ...(o.kind && { kind: o.kind }) });
             const srcLabel = (s) => (s?.chatTitle ? `chat: ${s.chatTitle}` : (s?.note ?? s?.type ?? ""));
@@ -429,7 +526,7 @@ export const botsCommands = {
           }
           if (o.explain !== undefined) {
             const target = String(o.explain).trim();
-            const opts = /^(mem|day)_/.test(target) ? { id: target } : { query: target };
+            const opts = /^(mem|day|ppl)_/.test(target) ? { id: target } : { query: target };
             const res = await call(context, "bots.memory.explain", ref, opts);
             const srcLabel = (s) => (s?.chatTitle ? `chat: ${s.chatTitle}` : (s?.note ?? s?.type ?? "unknown"));
             return void context.print(res, (r) => {
