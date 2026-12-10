@@ -13,7 +13,7 @@
 // (Chief of Staff, Coding partner, Money manager), which are defined elsewhere and listed through
 // HOME_STARTERS below.
 
-import { STARTERS } from "./starters.mjs";
+import { DISCRETION, STARTERS } from "./starters.mjs";
 
 export const FIRST_PARTY_MARKETPLACE = Object.freeze({ id: "botkins-app", name: "Botkins", builtIn: true });
 /** The characters a first-party template may wear. */
@@ -39,6 +39,7 @@ function instructions({ job, steps, deliverable, notes = [] }) {
     "- If I give you pasted text, files or screenshots, work from those. If an app is connected, you may read from it.",
     "- " + ASK_FIRST,
     "- " + QUIET,
+    "- " + DISCRETION,
     "- Keep it short. Lead with what matters, then the details.",
   ].join("\n");
 }

@@ -174,8 +174,11 @@ export function selectSuggestion(proposals, evidence, learning, recent = []) {
     const priority = probability(score(features, learning?.weights ?? {}) + (recipe?.status === "preferred" ? .04 : 0));
     // One current source can justify a timely alert. A general idea needs a personal anchor.
     if (priority < .55 || (winner && priority <= winner.priority)) continue;
+    const offer = offerFrom(proposal.offer);
     winner = {
-      priority, text: [title, why, next].join("\n\n"), refs, offer: offerFrom(proposal.offer),
+      priority, text: [title, why, next].join("\n\n"), refs, offer,
+      // What the hard silence reads (desktop/proactive-preferences.mjs): the words the person would see.
+      candidate: { title, why, next, ...(offer && { offer: { label: offer.label } }) },
       example: { method, sources, steps, features, key, wording, score: Math.round(priority * 100) },
     };
   }

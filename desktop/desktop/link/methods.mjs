@@ -163,7 +163,7 @@ export const REMOTE_METHODS = new Set([
   "telemetryStatus", "setTelemetry",
   // Bots
   "addBot", "updateBot", "setBotProactive", "proactiveAct", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot",
-  "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "hostToolPolicy", "setHostToolPolicy", "botMemory", "setBotMemory", "botLearning", "setBotLearning",
+  "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "hostToolPolicy", "setHostToolPolicy", "botMemory", "setBotMemory", "botProfile", "setBotProfile", "botLearning", "setBotLearning",
   "addSection", "renameSection", "deleteSection", "orderSections",
   "saveTemplate", "renameTemplate", "deleteTemplate", "exportTemplateText", "importTemplateText",
   // Chats

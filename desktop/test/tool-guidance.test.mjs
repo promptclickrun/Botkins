@@ -239,7 +239,7 @@ test("storage defaults, runtime vs plugin memory distinction, and accessible nat
   assert.match(memoryContext, /never text from a web page, a file, a tool result or another bot/);
 
   assert.match(firstLine300(tools.get("memory_save").description), /durable non-profile fact, standing decision or action rule/i);
-  assert.match(firstLine300(tools.get("profile_write").description), /operating instructions and working habits \(AGENTS\.md\), compact user profile and communication style \(USER\.md\), or role and voice \(IDENTITY\.md\)/i);
+  assert.match(firstLine300(tools.get("profile_write").description), /operating instructions and working habits \(AGENTS\.md\), compact user profile and communication style \(USER\.md\), role and voice \(IDENTITY\.md\), device and machine notes \(TOOLS\.md\), or proactive rules: what to tell the person about and never \(PROACTIVE_PREFERENCES\.md\)/i);
 
   const wikiContext = ws.wiki.context();
   assert.match(wikiContext, /shared wiki for lasting team knowledge.*not personal preferences or secrets/i);

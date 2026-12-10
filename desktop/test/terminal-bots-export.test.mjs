@@ -67,7 +67,7 @@ test("a bot is exported with each flag, and imported back as a new bot after a l
   assert.match(plain.err, /Note: USER\.md is in the file\. It describes you/);
   const data = JSON.parse(readFileSync(path, "utf8"));
   assert.equal(data.format, "botkins.agent-bundle");
-  assert.deepEqual(Object.keys(data.agent.profile).sort(), ["IDENTITY.md", "USER.md"]);
+  assert.deepEqual(Object.keys(data.agent.profile).sort(), ["IDENTITY.md", "PROACTIVE_PREFERENCES.md", "USER.md"], "a new bot's default proactive preferences travel with it");
   assert.equal(data.agent.memory, undefined);
   assert.equal(data.agent.routines, undefined);
 
@@ -82,7 +82,7 @@ test("a bot is exported with each flag, and imported back as a new bot after a l
   const full = JSON.parse(out.out);
   assert.equal(full.agent.memory, "- Sam likes tables.\n");
   assert.deepEqual(full.agent.routines.map((routine) => routine.name), ["Digest"]);
-  assert.deepEqual(Object.keys(full.agent.profile), ["IDENTITY.md"]);
+  assert.deepEqual(Object.keys(full.agent.profile), ["IDENTITY.md", "PROACTIVE_PREFERENCES.md"]);
   assert.match(out.err, /Left out 1 routine with a script: add --include-scripts/);
 
   const scripts = await botkins(["bots", "export", "Nova", "--output", join(dir, "s.json"), "--include-routines", "--include-scripts"]);

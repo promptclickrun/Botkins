@@ -51,6 +51,8 @@ function richBot(ws) {
   writeProfile(ws, bot.id, { file: "IDENTITY.md", previous: "", text: "I am Scout.\n" });
   writeProfile(ws, bot.id, { file: "AGENTS.md", previous: "", text: "Read files under " + ws.dir + "/files first. Token for CI: " + TOKEN + "\n" });
   writeProfile(ws, bot.id, { file: "USER.md", previous: "", text: "The owner is Sam. Lives at /home/sam.\n" });
+  writeProfile(ws, bot.id, { file: "TOOLS.md", previous: "", text: "- The kitchen speaker is Pantry.\n" });
+  writeProfile(ws, bot.id, { file: "PROACTIVE_PREFERENCES.md", previous: "", text: "## Never tell me about\n- Newsletters\n" });
   ws.memory.write(bot.id, "- Sam likes short answers.\n");
   const routine = ws.panels.routines.create({ botId: bot.id, name: "Morning brief", prompt: "Summarize the news.", cadence: { kind: "daily", time: "08:00" }, timezone: "Europe/Paris", deliver: { to: "feed" } });
   ws.panels.routines.create({ botId: bot.id, name: "Disk check", prompt: "Tell me if it is full.", cadence: { kind: "weekly", time: "07:15", days: [1, 4] }, script: "df -h /srv", followUp: true });
@@ -80,7 +82,7 @@ test("an export holds the bot's setup in the versioned agent format, around a te
   assert.equal(agent.fastMode, "fast");
   assert.equal(typeof agent.harness, "string");
   assert.equal(agent.teamwork, false);
-  assert.deepEqual(Object.keys(agent.profile).sort(), ["AGENTS.md", "IDENTITY.md", "USER.md"]);
+  assert.deepEqual(Object.keys(agent.profile).sort(), ["AGENTS.md", "IDENTITY.md", "PROACTIVE_PREFERENCES.md", "TOOLS.md", "USER.md"]);
   assert.equal(agent.userProfileDescribesOwner, true);
   assert.deepEqual(agent.tools, { families: { browser: "off" }, tools: { wiki_read: "always" }, skillsOff: ["pdf"] });
   assert.deepEqual(agent.catalogSkills, [{ catalog: "demo", name: "summarize", version: "1.2.0" }]);
@@ -130,7 +132,7 @@ test("each export option adds only its own part", (t) => {
   assert.throws(() => exportAgent(ws, bot.id, { scripts: true }), /add --include-routines too/);
 
   const noUser = exported(ws, bot.id, { userProfile: false });
-  assert.deepEqual(Object.keys(noUser.data.agent.profile).sort(), ["AGENTS.md", "IDENTITY.md"]);
+  assert.deepEqual(Object.keys(noUser.data.agent.profile).sort(), ["AGENTS.md", "IDENTITY.md", "PROACTIVE_PREFERENCES.md", "TOOLS.md"]);
   assert.equal(noUser.data.agent.userProfileDescribesOwner, undefined);
 
   const json = exported(ws, bot.id, { format: "json" });
@@ -161,7 +163,7 @@ test("an export goes back in as a new bot with the same setup, its routines paus
   const again = exported(ws, copy.id, { memory: true, routines: true, scripts: true }).data;
   const strip = (doc) => ({ ...doc, exportedAt: undefined, template: { ...doc.template, name: undefined }, agent: { ...doc.agent, model: undefined, fastMode: undefined, catalogSkills: undefined } });
   assert.deepEqual(strip(again), strip(data));
-  for (const file of ["IDENTITY.md", "AGENTS.md", "USER.md"]) assert.equal(readProfile(ws, copy.id, file), data.agent.profile[file]);
+  for (const file of ["IDENTITY.md", "AGENTS.md", "USER.md", "TOOLS.md", "PROACTIVE_PREFERENCES.md"]) assert.equal(readProfile(ws, copy.id, file), data.agent.profile[file]);
   assert.equal(ws.memory.read(copy.id), data.agent.memory);
   const routines = ws.state.chats.filter((chat) => chat.botId === copy.id).flatMap((chat) => chat.schedules ?? []).filter((entry) => entry.routine);
   assert.deepEqual(routines.map((entry) => [entry.name, entry.enabled]).sort(), [["Disk check", false], ["Morning brief", false]]);

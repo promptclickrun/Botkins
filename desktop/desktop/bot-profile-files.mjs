@@ -3,7 +3,18 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSy
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 
-export const profileFiles = ["AGENTS.md", "USER.md", "IDENTITY.md"];
+// TOOLS.md holds this computer's and the person's devices' local notes (speaker and camera names, host quirks), kept
+// apart from skills, which are shared. PROACTIVE_PREFERENCES.md is what the bot tells its people about on its own
+// (desktop/proactive-preferences.mjs).
+export const profileFiles = ["AGENTS.md", "USER.md", "IDENTITY.md", "TOOLS.md", "PROACTIVE_PREFERENCES.md"];
+/** What each file is for, in the words profile_write and the apps use. */
+export const PROFILE_PURPOSE = {
+  "AGENTS.md": "your operating instructions and working habits",
+  "USER.md": "who the person is (name, time zone, location, role) and how they want you to communicate",
+  "IDENTITY.md": "your own role and voice",
+  "TOOLS.md": "notes about this computer and the person's devices: device, speaker and camera names, hosts and their quirks",
+  "PROACTIVE_PREFERENCES.md": "what you tell the person about on your own and what you never bring up (Tell me about, Never tell me about, how and when)",
+};
 const maxBytes = 64 * 1024;
 const promptChars = 8000;
 
@@ -58,9 +69,41 @@ export function writeProfile(ws, botId, { file, previous, text }) {
   return { saved: file };
 }
 
-export function profileContext(ws, botId) {
+/** The link names this when the apps may read and edit a bot's profile files (`botProfile`, `setBotProfile`). The owner's alone. */
+export const BOT_PROFILE_FILES = "bot-profile-files-v1";
+/** The plain words a save shows when the file changed since it was opened. */
+export const PROFILE_CONFLICT = "This file changed since you opened it. Reload it to see the new text, then make your change again.";
+
+/** Each profile file as the apps show it: `{ files: [{ file, purpose, text, error? }], maxBytes }`. */
+export function botProfileView(ws, botId) {
+  ws.bot(botId);
+  return {
+    maxBytes,
+    files: profileFiles.map((file) => {
+      try {
+        return { file, purpose: PROFILE_PURPOSE[file], text: readProfile(ws, botId, file) };
+      } catch (error) {
+        return { file, purpose: PROFILE_PURPOSE[file], text: "", error: String(error?.message ?? error) };
+      }
+    }),
+  };
+}
+
+/** One profile file saved from an app, only over the text it was shown (`previous`). Answers the file as it now is. */
+export function setBotProfileFile(ws, botId, file, previous, text) {
+  if (typeof previous !== "string") throw new Error("Give the text the file had when you opened it.");
+  if (!profileFiles.includes(file)) throw new Error("Choose a bot profile file: " + profileFiles.join(", "));
+  if (readProfile(ws, botId, file) !== previous) throw new Error(PROFILE_CONFLICT);
+  writeProfile(ws, botId, { file, previous, text });
+  ws.save?.();
+  return { file, text: readProfile(ws, botId, file) };
+}
+
+/** The bot's profile files for its instructions. `skip` leaves files out that the caller puts in on its own. */
+export function profileContext(ws, botId, { skip = [] } = {}) {
   const parts = [];
   for (const file of profileFiles) {
+    if (skip.includes(file)) continue;
     try {
       const text = readProfile(ws, botId, file).trim();
       if (!text) continue;

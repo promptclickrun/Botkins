@@ -176,7 +176,7 @@ test("the computer's switch off pauses every proactive bot, and on brings them b
   ws.setPreferences({ proactive: { enabled: false } });
   assert.deepEqual(managed(ws).map(({ entry }) => entry.enabled), [false, false]);
   assert.equal(ws.proactive.config("pip").enabled, true, "the bot's own switch is untouched");
-  assert.equal(ws.proactive.config("pip").instructions, "Skip newsletters.");
+  assert.equal(ws.proactive.view("pip").instructions, "Skip newsletters.", "the rules are the file's Tell me about");
   failedRun(ws, "bad", ws.createChat("patch"), "Bills");
   await tick(ws, "pip", "manual");
   assert.equal(seen.prompts.length, 0, "a paused agent doesn't wake, not even for Check now");
@@ -221,8 +221,9 @@ test("the single-bot setting of an earlier version becomes that bot's, with its 
   });
   assert.deepEqual(ws.state.settings.proactive, {
     enabled: true,
-    bots: { scout: { enabled: true, setUp: true, every: 15, sweepHours: 6, maxPerDay: 10, deliver: "feed", watch: ["runs"], instructions: "Be brief.", people: { owner: { on: true, notify: true } } } },
+    bots: { scout: { enabled: true, setUp: true, every: 15, sweepHours: 6, maxPerDay: 10, deliver: "feed", watch: ["runs"], instructions: "", people: { owner: { on: true, notify: true } } } },
   });
+  assert.equal(ws.proactive.view("scout").instructions, "Be brief.", "its rules moved into PROACTIVE_PREFERENCES.md");
   assert.equal(ws.state.proactive.botId, undefined);
   assert.deepEqual(ws.state.proactive.bots.scout.people.owner.seen, { "run:a": 5 });
   assert.equal(ws.state.proactive.bots.scout.people.owner.pings, 2);

@@ -433,7 +433,7 @@ export async function importAgent(ws, text, { name, scripts = false } = {}) {
     ...(agent.face && { face: agent.face }),
     ...(agent.voice && { voice: agent.voice }),
     ...(agent.bubbleColor && { bubbleColor: agent.bubbleColor }),
-  });
+  }, "owner", { starterFiles: false });
   const bot = ws.bot(id);
   try {
     if (agent.teamwork === false) bot.teamwork = false;
