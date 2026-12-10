@@ -32,7 +32,7 @@
 //
 // Nothing here throws into the caller. A failed send is logged and forgotten: a notification that
 // is late is worse than one that is missing.
-import { ALL_CARD, askDetail, botCard, CARD_AAD, cardMarks, cardOver, CARD_STATUS_GAP_MS, defaultLook } from "./cards.mjs";
+import { ALL_CARD, askDetail, BOT_NAME_MAX, botCard, CARD_AAD, cardMarks, cardOver, CARD_STATUS_GAP_MS, clipText, defaultLook } from "./cards.mjs";
 import { b64u, hkdf, random, seal } from "./crypto.mjs";
 import { proactiveSees } from "./proactive-rules.mjs";
 import { resolveRoutineTargets } from "./notify-targets.mjs";
@@ -757,10 +757,10 @@ export class Push {
             timestamp: Math.floor(this.now() / 1000),
             event: "start",
             "attributes-type": ACTIVITY_TYPE,
-            attributes: { chatId: run.chatId, botId: bot?.id ?? "", botName: (bot?.name ?? "Botkins").slice(0, 40), head: look.head ?? "", palette: look.palette ?? "original", eyes: look.eyes ?? "oval", colors: look.colors ?? [] },
+            attributes: { chatId: run.chatId, botId: bot?.id ?? "", botName: clipText(bot?.name, BOT_NAME_MAX) || "Botkins", head: look.head ?? "", palette: look.palette ?? "original", eyes: look.eyes ?? "oval", colors: look.colors ?? [] },
             "content-state": activityState(state, run.chatId, run, record.prefs.previews),
             "stale-date": Math.floor(this.now() / 1000) + ACTIVITY_STALE_S,
-            alert: { title: bot?.name ?? "Botkins", body: "Working on it" },
+            alert: { title: clipText(bot?.name, BOT_NAME_MAX) || "Botkins", body: "Working on it" },
           },
         },
       });
@@ -910,6 +910,8 @@ export class Push {
     // A Botkin with no saved look starts its card with the character the apps give it, not a blank face.
     const look = bot.look ?? this.store.data.looks?.[bot.id] ?? defaultLook(bot.id);
     const sealed = card.detail ? this.seal(device.id, card.detail, CARD_AAD) : null;
+    // The name is in the attributes and the alert's title: both cut, so the push stays inside Apple's 4 KB (CARD_ENVELOPE).
+    const name = clipText(bot.name, BOT_NAME_MAX) || "Botkins";
     sends.push({
       token: record.start,
       env: record.env,
@@ -921,11 +923,11 @@ export class Push {
           timestamp: Math.floor(this.now() / 1000),
           event: "start",
           "attributes-type": ACTIVITY_TYPE,
-          attributes: { chatId: "", botId: bot.id, botName: (bot.name ?? "Botkins").slice(0, 40), head: look.head ?? "", palette: look.palette ?? "original", eyes: look.eyes ?? "oval", colors: look.colors ?? [], card: "bot" },
+          attributes: { chatId: "", botId: bot.id, botName: name, head: look.head ?? "", palette: look.palette ?? "original", eyes: look.eyes ?? "oval", colors: look.colors ?? [], card: "bot" },
           "content-state": { ...card.state, ...(sealed && { sealed }) },
           "relevance-score": card.relevance,
           "stale-date": Math.floor(this.now() / 1000) + ACTIVITY_STALE_S,
-          alert: { title: bot.name ?? "Botkins", body: "Working on it" },
+          alert: { title: name, body: "Working on it" },
         },
       },
     });

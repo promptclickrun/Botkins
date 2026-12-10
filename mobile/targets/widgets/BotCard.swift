@@ -492,7 +492,9 @@ struct AskButtons: View {
         // Never answered from here: the app asks for Face ID first.
         CardButton(words: "Allow once", symbol: "lock.fill", kind: .risky, link: Links.answer(request: ask.id, chat: chat.id, host: model.host))
       }
-    } else if let ask, chat.ask == "question" {
+    } else if let ask, chat.ask == "question", ask.k != "open", (!(ask.ch ?? []).isEmpty || ask.free == true) {
+      // A question whose choices didn't fit the sealed part comes with none and `k` "open": it
+      // falls to "Open to answer" below, since a button may only ever send a choice word for word.
       let choices = ask.ch ?? []
       // One row always: with three choices, Reply… is its symbol alone.
       HStack(spacing: 8) {

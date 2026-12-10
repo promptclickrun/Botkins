@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { random } from "../link-host/crypto.mjs";
+import { CARD_PAYLOAD_MAX } from "../link-host/cards.mjs";
 import { DEFAULT_PREFS, Push } from "../link-host/push.mjs";
 import { newRelayKey } from "../link-host/relay.mjs";
 import { parseSends } from "../relay/src/push";
@@ -227,5 +228,27 @@ test("a turn that never says it ended leaves the card: the card is ended, not up
   assert.equal(mac.record().activities?.all, undefined, "and the card is forgotten");
   mac.look(60_000);
   assert.deepEqual(mac.card(), [], "no update after it ended");
+  mac.done();
+});
+
+test("the start of a Botkin's card stays under Apple's 4 KB, with the longest names, looks and rows", () => {
+  const mac = computer();
+  const record = mac.record();
+  record.cards = "bots";
+  record.start = "s".repeat(64);
+  record.activities = {};
+  // A 48-character name in CJK (three bytes each), an emoji family, and the largest look a Botkin has.
+  const wide = "日本語のタイトル".repeat(6);
+  mac.world.bots[0] = { id: "b".repeat(36), name: wide + "👨‍👩‍👧‍👦", look: { head: "face-" + "f".repeat(64), palette: "custom", eyes: "wink", colors: ["#111111", "#222222", "#333333", "#444444"] } } as any;
+  mac.world.chats = Array.from({ length: 12 }, (_, i) => ({ id: ("chat-" + i).padEnd(36, "-"), botId: "b".repeat(36), title: wide.repeat(4), messages: [] })) as any;
+  mac.world.runs = mac.world.chats.map((chat, i) => ({ id: "run" + i, chatId: chat.id, title: "", time: T0 - 20_000 - i, status: "Working", steps: [], todos: [{ title: wide.repeat(4), status: "in_progress" }] })) as any;
+  mac.world.requests = mac.world.chats.slice(0, 2).map((chat, i) => ({ id: "q" + i, chatId: chat.id, kind: "question", title: wide.repeat(3), preview: wide.repeat(3), choices: [wide, wide, wide], freeform: true }));
+  mac.look();
+  const start = mac.sent.find((item) => item.payload.aps?.event === "start");
+  assert.ok(start, "the card is started");
+  const size = Buffer.byteLength(JSON.stringify(start!.payload));
+  assert.ok(size <= CARD_PAYLOAD_MAX, "the start push is " + size + " bytes");
+  assert.ok([...start!.payload.aps.alert.title].length <= 40 && start!.payload.aps.alert.title.endsWith("…"), "the alert's title is cut like the name");
+  assert.equal(start!.payload.aps.alert.title, start!.payload.aps.attributes.botName);
   mac.done();
 });

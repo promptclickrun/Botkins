@@ -386,9 +386,12 @@ test("trimming the sealed part to fit keeps every row's title and Botkin", () =>
   assert.ok(Buffer.byteLength(JSON.stringify(card.detail)) <= 2000);
   assert.ok(card.detail!.c.every((row) => row.l.length <= 30), "the trim ran");
   for (const row of card.detail!.c) {
-    assert.ok(row.t.startsWith("word") && row.t.length <= 30, "a title stays");
-    assert.ok(row.b && row.b.length <= 24, "and so does the Botkin's name");
+    assert.ok(row.t.startsWith("word") && row.t.length <= 60, "a title stays");
+    assert.ok(row.b && row.b.length <= 40, "and so does the Botkin's name");
   }
+  // Ids this long leave room for fewer rows: the rest are counted, not lost.
+  assert.equal(card.state.chats.length + card.state.more, 3);
+  assert.equal(card.detail!.c.length, card.state.chats.length);
 });
 
 // ── Each row's title, Botkin and real status (the lock screen of 2026-12-10, part two) ─────────
@@ -459,6 +462,68 @@ test("a row's status is the run's real state, in order, and says 'Working…' on
   const quiet: any = busyWorld(1, ["patch"]);
   quiet.streams = {};
   assert.equal(botCard(quiet, null, { now: NOW })!.detail!.c[0]!.l, "Working…");
+});
+
+test("a new turn never shows the plan step the last turn left in progress", () => {
+  const state: any = busyWorld(1, ["patch"]);
+  // The last turn ended with a step still in progress: the chat keeps its to-dos.
+  state.chats[0].todos = [{ title: "Old step from the last turn", status: "in_progress" }];
+  const label = () => botCard(state, null, { now: NOW })!.detail!.c[0]!.l;
+  assert.equal(label(), "Thinking…", "the new turn has planned nothing");
+  state.runs[0].todos = [{ title: "Old step from the last turn", status: "done" }, { title: "This turn's step", status: "in_progress" }];
+  assert.equal(label(), "This turn's step");
+});
+
+test("a question's choices reach the card word for word, or not at all", () => {
+  // Choices short enough for buttons (CHOICE_MAX), in a script of three bytes a character.
+  const choices = ["本番に出す今夜👨‍👩‍👧‍👦", "月曜まで待つ", "Ship it to production t"];
+  const look = () => ({ head: "face-" + "f".repeat(64), palette: "custom", eyes: "wink", colors: ["#111111", "#222222", "#333333", "#444444"] });
+  let exact = 0;
+  let dropped = 0;
+  for (const count of [1, 3, 12]) {
+    for (const width of [1, 40]) {
+      const state: any = busyWorld(count, ["patch", "mira", "gus"]);
+      const wide = "日本語のタイトル👨‍👩‍👧‍👦".repeat(width);
+      state.bots = state.bots.map((bot: any) => ({ ...bot, name: wide }));
+      for (const chat of state.chats) chat.title = wide;
+      state.requests = state.chats.map((chat: any, i: number) => ({ id: "q" + i + "x".repeat(40), chatId: chat.id, kind: "question", title: wide, preview: wide, choices, freeform: true }));
+      const card = botCard(state, null, { now: NOW, look })!;
+      for (const row of card.detail!.c) {
+        if (row.q?.ch) {
+          assert.deepEqual(row.q.ch, choices, "every choice exact");
+          exact++;
+        } else {
+          assert.equal(row.q?.k, "open", "without its choices, the request opens the app");
+          assert.equal(row.q?.free, undefined, "and offers no Reply… that would send nothing");
+          dropped++;
+        }
+      }
+    }
+  }
+  assert.ok(exact > 0 && dropped > 0, "both cases ran");
+  // Room enough: the choices go as they are.
+  const roomy: any = busyWorld(1, ["patch"]);
+  roomy.requests = [{ id: "q", chatId: "c0", kind: "question", title: "Which?", choices: ["Yes", "No"] }];
+  assert.deepEqual(botCard(roomy, null, { now: NOW })!.detail!.c[0]!.q!.ch, ["Yes", "No"]);
+});
+
+test("a cut to fit is no rename: cardMarks reads each row's whole title", () => {
+  const state: any = busyWorld(3, ["patch", "mira", "gus"]);
+  state.chats[0].title = "A title long enough that a crowded card cuts it shorter to fit the push";
+  const roomy = botCard(state, null, { now: NOW })!;
+  // A long request on another row crowds the sealed part: every title is cut shorter, none renamed.
+  const wide = "日本語のタイトル👨‍👩‍👧‍👦".repeat(60);
+  state.bots = state.bots.map((bot: any) => ({ ...bot, name: wide }));
+  state.requests = [{ id: "q" + "x".repeat(40), chatId: "c1", kind: "question", title: wide, preview: wide, choices: ["Yes", "No"] }];
+  const look = () => ({ head: "face-" + "f".repeat(64), palette: "custom", eyes: "wink", colors: ["#111111", "#222222", "#333333", "#444444"] });
+  const crowded = botCard(state, null, { now: NOW, look })!;
+  const row = (card: typeof roomy) => card.detail!.c.find((item) => item.id === "c0")!.t;
+  assert.ok(row(crowded).length < row(roomy).length, "the crowded card cut the title");
+  const mark = (card: typeof roomy) => cardMarks(card.state, card.detail).split(",").find((part) => part.startsWith("c0:"));
+  assert.equal(mark(crowded), mark(roomy), "the same whole title marks the same");
+  // A real rename still marks.
+  state.chats[0].title = "Renamed";
+  assert.notEqual(mark(botCard(state, null, { now: NOW, look })!), mark(crowded));
 });
 
 test("a step's status line is plain words, never a tool id, an argument or a path", () => {

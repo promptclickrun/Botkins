@@ -310,9 +310,12 @@ export function stepWords(step) {
   return tool ? "Using " + tool : "Using a tool";
 }
 
-/** The plan step under way: the turn's to-do that is in progress. */
+/**
+ * The plan step under way: this turn's to-do that is in progress. Only the run's own: a chat keeps
+ * the last turn's to-dos after it ends, so a new turn would show a step it never planned.
+ */
 function planStep(row) {
-  const todos = row.run?.todos ?? row.chat?.todos;
+  const todos = row.run?.todos;
   if (!Array.isArray(todos)) return "";
   return firstLine(todos.find((todo) => todo?.status === "in_progress")?.title);
 }
@@ -368,18 +371,29 @@ function fit(detail, max) {
       if (row.b) row.b = clip(row.b, pass.b);
       row.l = clip(row.l, pass.l);
       if (row.m) row.m = clip(row.m, pass.q);
-      if (row.q) row.q = { ...row.q, t: clip(row.q.t, pass.q), ...(row.q.p && { p: clip(row.q.p, pass.q) }), ...(row.q.ch && { ch: row.q.ch.map((choice) => clip(choice, pass.q)) }) };
+      if (row.q) row.q = { ...row.q, t: clip(row.q.t, pass.q), ...(row.q.p && { p: clip(row.q.p, pass.q) }) };
     }
     if (size(next) <= max) return next;
   }
+  // A choice is the answer its button sends, word for word: it is never cut. When the words don't
+  // fit, the choices go and the request opens the app to be answered there.
+  for (const row of next.c) {
+    if (!row.q?.ch) continue;
+    const { ch, free, ...rest } = row.q;
+    row.q = { ...rest, k: "open" };
+  }
+  if (size(next) <= max) return next;
   for (const row of next.c) delete row.m;
   return size(next) <= max ? next : null;
 }
 
+/** A sealed row's whole title (rowTitle, before any cut), for cardMarks. Never sent. */
+const titleOf = new WeakMap();
+
 /** Apple's limit on a Live Activity push's whole payload. */
 export const CARD_PAYLOAD_MAX = 4096;
 /** What a push adds around the card's state: the event, its dates and relevance, an alert, and a start's attributes. */
-export const CARD_ENVELOPE = 640;
+export const CARD_ENVELOPE = 800;
 /** How long `detail` is once sealed and in base64: a 12-byte nonce and a 16-byte tag around it. */
 export const sealedLength = (detail) => Math.ceil((bytes(JSON.stringify(detail)) + 28) / 3) * 4;
 
@@ -483,6 +497,10 @@ function drawCard(state, rows, shown, { all, botOf, previews, now, linger, reply
     }, Math.min(all ? ALL_SEALED_MAX : SEALED_MAX, room));
     // Even the shortest words of these rows don't fit: the card shows one row fewer.
     if (!detail) return null;
+    for (const out of detail.c) {
+      const row = shown.find((item) => item.chat.id === out.id);
+      if (row) titleOf.set(out, rowTitle(row.chat, botOf(row)?.name, taskTitleOf(state, row.chat, row.run)));
+    }
   }
   const relevance = chats.some((chat) => chat.phase === "needs-you") ? 100 : chats.some((chat) => chat.phase === "working" || chat.phase === "thinking") ? 50 : 10;
   return { state: plain, detail, relevance, expires: nextExpiry(rows, linger) };
@@ -494,7 +512,8 @@ function drawCard(state, rows, shown, { all, botOf, previews, now, linger, reply
  * row's title (a rename or an automatic title). Anything else, such as the status line, waits its turn.
  */
 export function cardMarks(state, detail) {
-  const titles = new Map((detail?.c ?? []).map((row) => [row.id, row.t]));
+  // Each row's title before any cut to fit (kept off the wire), so a shorter cut is no rename.
+  const titles = new Map((detail?.c ?? []).map((row) => [row.id, titleOf.get(row) ?? row.t]));
   const mark = (phase) => (phase === "thinking" ? "working" : phase);
   return state.chats.map((chat) => chat.id + ":" + mark(chat.phase) + (titles.has(chat.id) ? ":" + titles.get(chat.id) : "")).join(",") + "+" + (state.more ?? 0);
 }
