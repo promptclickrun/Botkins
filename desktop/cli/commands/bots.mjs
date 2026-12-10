@@ -79,7 +79,21 @@ const learningText = (view) => {
   if (view.pending.length) lines.push(table(["PATTERN", "KIND", "TIMES", "CHATS", "LAST"], view.pending.slice(0, 10).map((p) => [safe(p.key).slice(0, 48), p.kind, String(p.count), String(p.chats.length), p.last.slice(0, 10)])));
   lines.push("", view.open.length ? "Changes being watched:" : "No changes being watched.");
   if (view.open.length) lines.push(table(["ID", "TARGET", "VERDICT", "CHANGE"], view.open.map((c) => [c.id, safe(c.target).slice(0, 20), c.verdict + " (" + safe(c.reason) + ")", safe(c.change).slice(0, 60)])));
-  if (view.learnedSkills?.length) lines.push("", "Learned skills:", table(["NAME", "STATE", "WHEN TO USE"], view.learnedSkills.map((s) => [safe(s.name), s.verdict ?? "-", safe(s.description).slice(0, 70)])));
+  if (view.learnedSkills?.length)
+    lines.push(
+      "",
+      "Learned skills:",
+      table(
+        ["NAME", "STATUS", "TREND", "NEXT REVIEW", "WHEN TO USE"],
+        view.learnedSkills.map((s) => [
+          safe(s.name),
+          safe(s.measure?.status ?? s.verdict ?? "legacy"),
+          safe(s.trend?.summary ?? "-").slice(0, 32),
+          s.nextReview ? String(s.nextReview).slice(0, 10) : "-",
+          safe(s.description).slice(0, 50),
+        ]),
+      ),
+    );
   if (view.recent.length) lines.push("", "Recently decided:", table(["ID", "TARGET", "VERDICT", "CHANGE"], view.recent.map((c) => [c.id, safe(c.target).slice(0, 20), c.verdict, safe(c.change).slice(0, 60)])));
   return lines.join("\n");
 };
@@ -417,7 +431,7 @@ export const botsCommands = {
       },
       learning: {
         summary: "Show what a bot learned from your corrections and its failures, or turn it on or off",
-        usage: "botkins bots learning <bot> [--on | --off] [--feed <on|off>] [--max-changes <1-10|default>] [--upkeep <on|off>] [--pass <id=on|off>]... [--upkeep-limit <usd|default>] [--runs] [--undo <promoteId>] [--stop] [--forget-skill <name>] [--reset] [--yes]",
+        usage: "botkins bots learning <bot> [--on | --off] [--feed <on|off>] [--max-changes <1-10|default>] [--upkeep <on|off>] [--pass <id=on|off>]... [--upkeep-limit <usd|default>] [--runs] [--undo <promoteId>] [--stop] [--keep-skill <name>] [--retire-skill <name>] [--restore-skill <name>] [--forget-skill <name>] [--reset] [--yes]",
         options: {
           on: { type: "boolean", about: "Turn the bot's self-improvement on" },
           off: { type: "boolean", about: "Turn it off: nothing is recorded and no review runs" },
@@ -429,17 +443,22 @@ export const botsCommands = {
           runs: { type: "boolean", about: "List recent background upkeep runs for this bot" },
           undo: { type: "string", value: "promoteId", about: "Undo one promoted background upkeep run" },
           stop: { type: "boolean", about: "Stop the background upkeep pass currently running for this bot" },
+          "keep-skill": { type: "string", value: "name", about: "Mark one learned skill as kept" },
+          "retire-skill": { type: "string", value: "name", about: "Retire one learned skill (moved aside, restorable)" },
+          "restore-skill": { type: "string", value: "name", about: "Restore one retired learned skill to trial" },
           "forget-skill": { type: "string", value: "name", about: "Remove one skill the bot learned" },
           reset: { type: "boolean", about: "Forget every signal, change and count it kept" },
           ...YES,
         },
-        details: "Each bot notes the times you correct it, state a rule, or one of its tools fails, with no model. When a pattern comes back (3 times in 2 chats within 30 days), when you state a rule outright, or when an earlier change can be judged, it reviews itself quietly and changes only its own memory, USER.md, AGENTS.md and its own learned skills (a shared skill's name makes a private version for this bot only), at most --max-changes changes at a time (3 unless the bot or the preference `selfImprovementMaxChanges` says otherwise), each with how to undo it. Background upkeep runs registered passes during quiet moments and overnight under a daily budget (`botkins preferences set upkeep on|off` is the computer switch). Anything other bots read comes to you as an Idea. --undo, --forget-skill and --reset ask first (--yes with no terminal).",
+        details: "Each bot notes the times you correct it, state a rule, or one of its tools fails, with no model. When a pattern comes back (3 times in 2 chats within 30 days), when you state a rule outright, or when an earlier change can be judged, it reviews itself quietly and changes only its own memory, USER.md, AGENTS.md and its own learned skills (a shared skill's name makes a private version for this bot only), at most --max-changes changes at a time (3 unless the bot or the preference `selfImprovementMaxChanges` says otherwise), each with how to undo it. Background upkeep runs registered passes during quiet moments and overnight under a daily budget (`botkins preferences set upkeep on|off` is the computer switch), including the daily `skills-review` pass that evaluates trial skills when their review window closes. Anything other bots read comes to you as an Idea. --undo, --retire-skill, --forget-skill and --reset ask first (--yes with no terminal).",
         async run(context) {
           const ref = one(context, "Name the bot (its name or id).");
           const o = context.options;
           if (o.on && o.off) throw usage("Give --on or --off, not both.");
           if (o.feed !== undefined && !["on", "off"].includes(o.feed)) throw usage("--feed is on or off.");
           if (o.upkeep !== undefined && !["on", "off"].includes(o.upkeep)) throw usage("--upkeep is on or off.");
+          const skillFlags = ["keep-skill", "retire-skill", "restore-skill", "forget-skill"].filter((k) => o[k] !== undefined);
+          if (skillFlags.length > 1) throw usage("Give only one of --keep-skill, --retire-skill, --restore-skill or --forget-skill at a time.");
           if (o.undo !== undefined) {
             const id = String(o.undo).trim();
             if (!id) throw usage("Give the promoteId of the upkeep run to undo.");
@@ -493,6 +512,25 @@ export const botsCommands = {
             ...(upkeepLimit !== undefined && { upkeepLimit }),
             ...(passes && { passes }),
           };
+          if (o["keep-skill"] !== undefined) {
+            const before = await call(context, "bots.learning", ref);
+            const skill = before.learnedSkills.find((s) => s.name === o["keep-skill"]);
+            if (!skill) throw usage(named(before.name) + " has no learned skill named " + safe(String(o["keep-skill"])) + ".");
+            patch.keepSkill = skill.name;
+          }
+          if (o["retire-skill"] !== undefined) {
+            const before = await call(context, "bots.learning", ref);
+            const skill = before.learnedSkills.find((s) => s.name === o["retire-skill"]);
+            if (!skill) throw usage(named(before.name) + " has no learned skill named " + safe(String(o["retire-skill"])) + ".");
+            if (!(await confirm(context, "Retire the skill " + safe(skill.name) + " for " + named(before.name) + "? It stops loading in sessions and stays restorable."))) return EXIT.failed;
+            patch.retireSkill = skill.name;
+          }
+          if (o["restore-skill"] !== undefined) {
+            const before = await call(context, "bots.learning", ref);
+            const skill = before.learnedSkills.find((s) => s.name === o["restore-skill"]);
+            if (!skill) throw usage(named(before.name) + " has no learned skill named " + safe(String(o["restore-skill"])) + ".");
+            patch.restoreSkill = skill.name;
+          }
           if (o["forget-skill"] !== undefined) {
             const before = await call(context, "bots.learning", ref);
             const skill = before.learnedSkills.find((s) => s.name === o["forget-skill"]);

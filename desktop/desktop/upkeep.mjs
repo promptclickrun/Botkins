@@ -680,7 +680,7 @@ export class Upkeep {
     if (!force) {
       if (!this.enabledFor(botId, pass.id)) return { ok: false, skipped: "disabled" };
       if (this.isOnBattery()) return { ok: false, skipped: "on-battery" };
-      if (pass.usesModel !== false && this.isOverCap(botId, now)) {
+      if ((pass.usesModel !== false || pass.honorCostCap) && this.isOverCap(botId, now)) {
         appendLedgerRow(this.ws, primaryScope, {
           promoteId: `budget_${runId.slice(0, 12)}_${today}`,
           runId,
@@ -735,7 +735,7 @@ export class Upkeep {
       if (!force) {
         if (!this.enabledFor(botId, pass.id)) return { ok: false, skipped: "disabled" };
         if (this.isOnBattery()) return { ok: false, skipped: "on-battery" };
-        if (pass.usesModel !== false && this.isOverCap(botId, this.now())) {
+        if ((pass.usesModel !== false || pass.honorCostCap) && this.isOverCap(botId, this.now())) {
           const ts = this.now();
           appendLedgerRow(this.ws, primaryScope, {
             promoteId: `budget_${runId.slice(0, 12)}_${dayKey(ts, tz)}`,

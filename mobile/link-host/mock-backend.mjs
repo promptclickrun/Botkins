@@ -3193,7 +3193,51 @@ export class MockBackend {
         upkeepPasses: [],
         upkeepRuns: runs,
         openRepairs: [],
-        learnedSkills: (bot.learnedSkills ?? (fresh && id === "bot-mira" ? [{ name: "meeting-times", description: "Use when giving a meeting time.", instructions: "1. Read the calendar's zone.\n2. Convert to Central.\n3. Name the zone.\n\nCheck: the reply says Central." }] : [])).map((s) => ({ ...s, verdict: "watching" })),
+        learnedSkills: (
+          bot.learnedSkills ??
+          (fresh && id === "bot-mira"
+            ? [
+                {
+                  name: "meeting-times",
+                  description: "Use when giving a meeting time.",
+                  instructions: "1. Read the calendar's zone.\n2. Convert to Central.\n3. Name the zone.\n\nCheck: the reply says Central.",
+                  at: day(7),
+                  updatedAt: day(7),
+                  measure: {
+                    evidence: [{ type: "chat", chatId: "chat-mira", message: 0, messageTime: Date.now() - 8 * 86_400_000, botId: id }],
+                    proxy: "correction:central-time",
+                    successCriterion: "Matching timezone corrections drop after adding the skill.",
+                    windowDays: 21,
+                    reviewAfter: day(-14),
+                    status: "trial",
+                    rationale: "Recurring timezone corrections across chats.",
+                  },
+                },
+              ]
+            : [])
+        ).map((s) => ({
+          ...s,
+          verdict: s.measure?.status === "kept" ? "kept" : s.measure?.status === "retired" ? "reverted" : "watching",
+          ...(s.measure?.status !== "retired" && s.measure?.reviewAfter ? { nextReview: s.measure.reviewAfter } : {}),
+          trend: {
+            verdict: s.measure?.status === "kept" ? "keep" : "wait",
+            reason: s.measure?.status === "kept" ? "matching corrections fell 12.0 -> 0.0 / 100 turns" : "18/30 turns since start",
+            metric: "watched",
+            beforeRate: 12,
+            afterRate: s.measure?.status === "kept" ? 0 : 4,
+            beforeCount: 3,
+            afterCount: s.measure?.status === "kept" ? 0 : 1,
+            beforeTurns: 25,
+            afterTurns: s.measure?.status === "kept" ? 32 : 18,
+            minTurns: 30,
+            summary: s.measure?.status === "kept" ? "12.0/100 -> 0.0/100 (32 turns)" : "18/30 turns since start",
+          },
+          evidenceLinks: (s.measure?.evidence ?? []).map((ev) =>
+            ev.type === "chat"
+              ? { type: "chat", chatId: ev.chatId, chatTitle: this.state.chats.find((c) => c.id === ev.chatId)?.title ?? "Chat", message: ev.message, messageTime: ev.messageTime, botId: ev.botId, available: this.state.chats.some((c) => c.id === ev.chatId) }
+              : { type: ev.type, label: String(ev.type), available: false },
+          ),
+        })),
         pending: fresh ? [{ key: "said:correction:central-time", kind: "correction", count: 3, chats: ["a", "b"], first: day(9), last: day(1), samples: ["No, I told you to use Central time."], rule: false }] : [],
         open: fresh ? [{ id: "c1", at: day(5), target: "AGENTS.md", change: "Give times in Central", undo: "remove the line 'Give times in Central'", scope: "own", verdict: "wait", reason: "18/30 turns since the change" }] : [],
         recent: fresh ? [{ id: "c0", at: day(20), target: "memory", change: "Prefers short lists", scope: "own", verdict: "kept" }] : [],
@@ -3218,7 +3262,33 @@ export class MockBackend {
         if (Object.keys(passes).length) next.passes = passes;
         else delete next.passes;
       }
-      if (patch?.forgetSkill) bot.learnedSkills = (bot.learnedSkills ?? []).filter((s) => s.name !== patch.forgetSkill);
+      const ensureSkills = () => {
+        if (!bot.learnedSkills && !this.learningReset?.has(id) && id === "bot-mira") {
+          bot.learnedSkills = this.handlers.botLearning.call(this, id).learnedSkills.map(({ name, description, instructions, at, updatedAt, measure }) => ({ name, description, instructions, at, updatedAt, measure }));
+        }
+        return bot.learnedSkills ?? [];
+      };
+      const transition = (name, status) => {
+        const list = ensureSkills();
+        const skill = list.find((s) => s.name === name);
+        if (!skill) throw new Error(bot.name + " has no learned skill named " + name + ".");
+        const now = Date.now();
+        const windowDays = skill.measure?.windowDays ?? 21;
+        skill.updatedAt = new Date(now).toISOString();
+        skill.measure = {
+          evidence: skill.measure?.evidence ?? [],
+          proxy: skill.measure?.proxy ?? "Matching friction signals",
+          successCriterion: skill.measure?.successCriterion ?? "Matching friction signal rate drops.",
+          windowDays,
+          reviewAfter: status === "trial" ? new Date(now + windowDays * 86_400_000).toISOString() : (skill.measure?.reviewAfter ?? new Date(now).toISOString()),
+          status,
+          rationale: status === "kept" ? "Marked kept by owner." : status === "retired" ? "Retired by owner." : "Restored by owner for a new review window.",
+        };
+      };
+      if (patch?.keepSkill) transition(patch.keepSkill, "kept");
+      if (patch?.retireSkill) transition(patch.retireSkill, "retired");
+      if (patch?.restoreSkill) transition(patch.restoreSkill, "trial");
+      if (patch?.forgetSkill) bot.learnedSkills = ensureSkills().filter((s) => s.name !== patch.forgetSkill);
       for (const key of ["on", "report", "upkeep"]) if (next[key] !== false) delete next[key];
       bot.learning = Object.keys(next).length ? next : undefined;
       if (patch?.reset === true) (this.learningReset ??= new Set()).add(id);

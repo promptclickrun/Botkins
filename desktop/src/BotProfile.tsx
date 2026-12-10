@@ -689,7 +689,7 @@ export default function BotProfile({
                   <BotTools bot={bot} supported={!state.remote?.using || state.remote.using.capabilities.includes("tool-policy-v1")} />
                 </section>
               )}
-              {detail === "learning" && <BotLearning state={state} bot={bot} />}
+              {detail === "learning" && <BotLearning state={state} bot={bot} openChat={actions.open} />}
             </section>
           ) : (
             <BotSettingsRows state={state} bot={bot} panels={panels} open={setDetail} />

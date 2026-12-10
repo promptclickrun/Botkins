@@ -161,6 +161,7 @@ import { starterById } from "./starters.mjs";
 import { botVoiceField } from "./link/voice.mjs";
 import { Board } from "./board.mjs";
 import { createFeedTasteUpkeepPass, createIdeasRetireUpkeepPass, FeedUpkeep } from "./feed-upkeep.mjs";
+import { createSkillsReviewUpkeepPass } from "./learned-skills.mjs";
 import { Projects } from "./projects.mjs";
 import { Jobs } from "./jobs.mjs";
 import { Coordinator, COORDINATOR_WAKE_NOTE } from "./coordinator.mjs";
@@ -708,6 +709,7 @@ export class Workspace {
     this.upkeep.registerPass(createIdeasRetireUpkeepPass(this));
     this.upkeep.registerPass(createFeedTasteUpkeepPass(this));
     this.upkeep.registerPass(createVoiceDigestUpkeepPass(this, this.voiceContext));
+    this.upkeep.registerPass(createSkillsReviewUpkeepPass(this));
     // Pages of panels and cards, each a person's (desktop/spaces.mjs). Every panel and card is in one.
     this.spaces = new Spaces(this);
     this.projects = new Projects(this);

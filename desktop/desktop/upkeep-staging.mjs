@@ -17,6 +17,7 @@ import {
   validateEntrySchema,
 } from "./continuity-guard.mjs";
 import { BUDGET, unattendedWrite } from "./hill-climber.mjs";
+import { activeLearnedSkills, isRetiredLearnedSkill, MAX_ACTIVE_LEARNED_SKILLS, validateSkillMeasure } from "./learned-skills.mjs";
 import { MEMORY_MAX } from "./memory.mjs";
 
 const STAGING_TTL_MS = 24 * 60 * 60 * 1000;
@@ -816,7 +817,7 @@ function isValidIsoOrTimestamp(v) {
   return false;
 }
 
-function validateWorkspaceFields(ws, kind, fields, { mode = "patch" } = {}) {
+function validateWorkspaceFields(ws, kind, fields, { mode = "patch", botId = null, existingMeasure = null } = {}) {
   if (!isPlainObject(fields) || hasForbiddenKeys(fields)) {
     return { ok: false, reason: "workspace-op-invalid-fields" };
   }
@@ -899,25 +900,16 @@ function validateWorkspaceFields(ws, kind, fields, { mode = "patch" } = {}) {
           return { ok: false, reason: "workspace-op-invalid-value" };
         }
       } else if (k === "measure") {
-        if (v !== null && v !== undefined) {
-          if (!isPlainObject(v) || hasForbiddenKeys(v) || Object.keys(v).length > 12) {
-            return { ok: false, reason: "workspace-op-invalid-value" };
-          }
-          for (const mv of Object.values(v)) {
-            if (typeof mv === "number") {
-              if (!Number.isFinite(mv)) return { ok: false, reason: "workspace-op-invalid-value" };
-            } else if (typeof mv === "boolean" || mv === null) {
-              continue;
-            } else if (typeof mv === "string") {
-              if (mv.length > 120) return { ok: false, reason: "workspace-op-invalid-value" };
-              if (mv.trim()) {
-                const guard = continuityGuard(mv, { ws, forbidSensitive: true });
-                if (!guard.ok) return { ok: false, reason: guard.reason };
-              }
-            } else {
-              return { ok: false, reason: "workspace-op-invalid-value" };
-            }
-          }
+        if (v === null || v === undefined) {
+          if (mode !== "inverse") return { ok: false, reason: "workspace-op-invalid-value" };
+        } else {
+          const check = validateSkillMeasure(v, {
+            ws,
+            botId,
+            existingMeasure,
+            mode,
+          });
+          if (!check.ok) return { ok: false, reason: check.reason };
         }
       }
     }
@@ -971,19 +963,26 @@ function validateWorkspaceOp(ws, op, { botId = null, scopes = [], mode = "patch"
   }
 
   const fields = mode === "inverse" ? op.inverse : op.patch;
-  const fieldsCheck = validateWorkspaceFields(ws, op.kind, fields, { mode });
-  if (!fieldsCheck.ok) return fieldsCheck;
 
   if (op.kind === "skill-measure" || op.kind === "skill-retire-propose") {
     if (!scopeSet.has("bot") || !botId || !BOT_ID_RE.test(botId)) {
       return { ok: false, reason: "workspace-op-requires-bot-scope" };
     }
     const current = readWorkspaceOpToken(ws, op, botId);
+    const fieldsCheck = validateWorkspaceFields(ws, op.kind, fields, {
+      mode,
+      botId,
+      existingMeasure: current.exists ? current.skill?.measure ?? null : null,
+    });
+    if (!fieldsCheck.ok) return fieldsCheck;
     if (!current.exists) {
       return requireTarget ? { ok: false, reason: "workspace-op-target-missing" } : { ok: true, missing: true };
     }
     return { ok: true, current };
   }
+
+  const fieldsCheck = validateWorkspaceFields(ws, op.kind, fields, { mode, botId });
+  if (!fieldsCheck.ok) return fieldsCheck;
 
   // Board ops: bind to owner board space, target kind, and bot ownership.
   if (!scopeSet.has("bot") && !scopeSet.has("owner")) {
@@ -1040,7 +1039,7 @@ function readWorkspaceOpToken(ws, op, botId) {
     const bot = (ws?.state?.bots ?? []).find((b) => b.id === targetBotId);
     const skill = (bot?.learnedSkills ?? []).find((s) => s.name === op.id);
     if (!skill) return { exists: false };
-    return { exists: true, token: skill.updatedAt ?? skill.at, skill, bot };
+    return { exists: true, token: skill.updatedAt ?? skill.at ?? "", skill, bot };
   }
   return { exists: false, invalid: true };
 }
@@ -1078,10 +1077,31 @@ function applyWorkspaceOpMutation(ws, op, botId, patch, nextToken) {
       if (v === undefined || (v === null && NULLABLE_WORKSPACE_FIELDS.has(k))) delete skill[k];
       else skill[k] = structuredClone(v);
     }
-    skill.updatedAt = nextToken;
+    if (nextToken === "") delete skill.updatedAt;
+    else skill.updatedAt = nextToken;
     return true;
   }
   return false;
+}
+
+function syncSkillWorkspaceOps(ws, ops, fallbackBotId = null) {
+  const botIds = new Set();
+  for (const op of ops ?? []) {
+    if (op?.kind !== "skill-measure" && op?.kind !== "skill-retire-propose") continue;
+    const id = op.botId || fallbackBotId;
+    if (id) botIds.add(id);
+  }
+  for (const botId of botIds) {
+    const bot = (ws?.state?.bots ?? []).find((b) => b.id === botId);
+    if (!bot) continue;
+    try {
+      ws?.integrations?.installLearnedSkills?.(bot);
+    } catch {
+      // Integrations may be absent in minimal test stubs.
+    }
+    ws?.releaseBotSessions?.(bot.id, { busy: true });
+    ws?.sessionPrompts?.staleWhere?.((r) => r.botId === bot.id);
+  }
 }
 
 const VALID_BOT_WRITTEN_CODES = new Set([
@@ -1787,7 +1807,11 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "", r
     }
     const liveObj = current.item ?? current.skill;
     const derivedInverse = deriveWorkspaceOpInverse(liveObj, op.patch);
-    const invCheck = validateWorkspaceFields(ws, op.kind, derivedInverse, { mode: "inverse" });
+    const invCheck = validateWorkspaceFields(ws, op.kind, derivedInverse, {
+      mode: "inverse",
+      botId,
+      existingMeasure: current.skill?.measure ?? null,
+    });
     if (!invCheck.ok) {
       return { ok: false, status: "rejected", reason: invCheck.reason };
     }
@@ -1799,6 +1823,30 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "", r
       patch: structuredClone(op.patch),
       inverse: derivedInverse,
     });
+  }
+
+  // Enforce the 20 active learned-skill cap across prepared forward skill-measure ops.
+  const activeSkillDeltas = new Map();
+  for (const op of preparedOps) {
+    if (op.kind !== "skill-measure" || !Object.prototype.hasOwnProperty.call(op.patch ?? {}, "measure")) continue;
+    const targetBotId = op.botId || botId;
+    if (!targetBotId) continue;
+    const targetBot = (ws?.state?.bots ?? []).find((b) => b.id === targetBotId);
+    const skill = (targetBot?.learnedSkills ?? []).find((s) => s.name === op.id);
+    if (!skill) continue;
+    const wasActive = !isRetiredLearnedSkill(skill);
+    const willBeActive = op.patch.measure?.status !== "retired";
+    const delta = (willBeActive ? 1 : 0) - (wasActive ? 1 : 0);
+    if (delta !== 0) {
+      activeSkillDeltas.set(targetBotId, (activeSkillDeltas.get(targetBotId) ?? 0) + delta);
+    }
+  }
+  for (const [skillBotId, delta] of activeSkillDeltas) {
+    if (delta <= 0) continue;
+    const targetBot = (ws?.state?.bots ?? []).find((b) => b.id === skillBotId);
+    if (targetBot && activeLearnedSkills(targetBot).length + delta > MAX_ACTIVE_LEARNED_SKILLS) {
+      return { ok: false, status: "rejected", reason: "workspace-op-invalid-value" };
+    }
   }
 
   // Atomic all-or-nothing staleness check (used by Hill Climber retros so mixed stale/fresh batches never partially promote).
@@ -2230,6 +2278,7 @@ export async function promoteStaged(ws, runDir, { withLock, lockAlreadyHeld = fa
         applyWorkspaceOpMutation(ws, op, manifest.botId, op.patch, op.promotedUpdatedAt);
       }
       ws?.save?.();
+      syncSkillWorkspaceOps(ws, journalOps, manifest.botId);
       _faultInject?.("after-workspace-ops", { promoteId, runDir: safeRunDir });
     }
 
@@ -2569,7 +2618,10 @@ export async function recoverStaging(ws, { withLock, now = Date.now() } = {}) {
           applyWorkspaceOpMutation(ws, op, journal.botId, op.patch, op.promotedUpdatedAt);
           opsChanged = true;
         }
-        if (opsChanged) ws?.save?.();
+        if (opsChanged) {
+          ws?.save?.();
+          syncSkillWorkspaceOps(ws, journal.workspaceOps, journal.botId);
+        }
 
         const ledgerRow = {
           promoteId: journal.promoteId,
@@ -2686,6 +2738,7 @@ export async function undoPromote(ws, { scope, promoteId, withLock, hostKey = ""
       preflightTargets.push({ t, livePath, liveBuf, backupBytes });
     }
 
+    const activeSkillDeltas = new Map();
     for (const op of targetRow.workspaceOps ?? []) {
       const check = validateWorkspaceOp(ws, op, {
         botId: targetRow.botId,
@@ -2698,6 +2751,21 @@ export async function undoPromote(ws, { scope, promoteId, withLock, hostKey = ""
       }
       if (!check.current?.exists || check.current.token !== op.promotedUpdatedAt) {
         throw new Error("A later change touched this item. Undo that first.");
+      }
+      if (op.kind === "skill-measure" && Object.prototype.hasOwnProperty.call(op.inverse ?? {}, "measure")) {
+        const wasActive = !isRetiredLearnedSkill(check.current.skill);
+        const willBeActive = op.inverse.measure?.status !== "retired";
+        const delta = (willBeActive ? 1 : 0) - (wasActive ? 1 : 0);
+        if (delta !== 0 && check.current.bot?.id) {
+          activeSkillDeltas.set(check.current.bot.id, (activeSkillDeltas.get(check.current.bot.id) ?? 0) + delta);
+        }
+      }
+    }
+    for (const [skillBotId, delta] of activeSkillDeltas) {
+      if (delta <= 0) continue;
+      const bot = (ws?.state?.bots ?? []).find((b) => b.id === skillBotId);
+      if (bot && activeLearnedSkills(bot).length + delta > MAX_ACTIVE_LEARNED_SKILLS) {
+        throw new Error("Restoring these learned skills would exceed the 20 active learned-skill limit.");
       }
     }
 
@@ -2812,6 +2880,7 @@ export async function undoPromote(ws, { scope, promoteId, withLock, hostKey = ""
         applyWorkspaceOpMutation(ws, op, targetRow.botId, op.inverse, op.expectedUpdatedAt);
       }
       ws?.save?.();
+      syncSkillWorkspaceOps(ws, targetRow.workspaceOps, targetRow.botId);
     }
 
     const undoRow = {

@@ -39,10 +39,23 @@ const runSummary = (r: UpkeepRun) => {
   return r.status === "skipped" ? "Skipped" : "No changes";
 };
 
-export default function BotLearning({ state, bot }: { state: State; bot: Bot }) {
+const SKILL_STATUS: Record<string, string> = { trial: "Trial", kept: "Kept", retired: "Retired" };
+const skillStatus = (s: LearnedSkill) => {
+  if (s.measure?.status) return SKILL_STATUS[s.measure.status] ?? s.measure.status;
+  if (s.verdict) return s.verdict === "watching" ? "Watching" : s.verdict === "kept" ? "Kept" : "Taken back";
+  return "Legacy";
+};
+const fmtDate = (iso?: string | null) => {
+  if (!iso) return "";
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? new Date(ms).toLocaleDateString() : "";
+};
+
+export default function BotLearning({ state, bot, openChat }: { state: State; bot: Bot; openChat?: (chatId: string, messageIndex?: number) => void }) {
   const [view, setView] = useState<Learning>();
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState<string>();
+  const [busySkill, setBusySkill] = useState<string>();
   const [stopping, setStopping] = useState(false);
   const [detail, setDetail] = useState<Detail>();
   const dialogs = useAsk();
@@ -63,8 +76,11 @@ export default function BotLearning({ state, bot }: { state: State; bot: Bot }) 
   useEffect(() => reload(), [reload, turns]);
   const set = (patch: LearningPatch) => {
     setError("");
+    const prev = view;
+    const skillTarget = patch.keepSkill ?? patch.retireSkill ?? patch.restoreSkill ?? patch.forgetSkill;
+    if (skillTarget) setBusySkill(skillTarget);
     // The control moves at once; the computer's answer then replaces it.
-    if (view)
+    if (view && !patch.keepSkill && !patch.retireSkill && !patch.restoreSkill)
       setView({
         ...view,
         ...(patch.on !== undefined && { on: patch.on }),
@@ -81,7 +97,13 @@ export default function BotLearning({ state, bot }: { state: State; bot: Bot }) 
     void window.botkins
       .setBotLearning(bot.id, patch)
       .then(setView)
-      .catch((e) => setError(errorText(e)));
+      .catch((e) => {
+        if (prev) setView(prev);
+        setError(errorText(e));
+      })
+      .finally(() => {
+        if (skillTarget) setBusySkill(undefined);
+      });
   };
   const stopUpkeep = async () => {
     setError("");
@@ -122,6 +144,17 @@ export default function BotLearning({ state, bot }: { state: State; bot: Bot }) 
     const yes = await dialogs.ask({ title: "Reset what " + bot.name + " noted?", body: "This forgets every correction, failure, change and count it kept for self-improvement. Its memory and profile stay as they are.", confirm: "Reset", danger: true });
     if (yes) set({ reset: true });
   };
+  const keepSkill = (skill: LearnedSkill) => set({ keepSkill: skill.name });
+  const retireSkill = async (skill: LearnedSkill) => {
+    const yes = await dialogs.ask({
+      title: "Retire the skill " + skill.name + "?",
+      body: bot.name + " stops loading this skill in new sessions, while keeping its record and measurement history so you can restore it later.",
+      confirm: "Retire",
+      danger: true,
+    });
+    if (yes) set({ retireSkill: skill.name });
+  };
+  const restoreSkill = (skill: LearnedSkill) => set({ restoreSkill: skill.name });
   const forget = async (skill: LearnedSkill) => {
     const yes = await dialogs.ask({ title: "Remove the skill " + skill.name + "?", body: bot.name + " stops using what it learned here. Its other skills, memory and profile stay as they are.", confirm: "Remove", danger: true });
     if (yes) set({ forgetSkill: skill.name });
@@ -276,10 +309,16 @@ export default function BotLearning({ state, bot }: { state: State; bot: Bot }) 
           title={TITLES[detail]}
           view={view}
           detail={detail}
+          error={error}
           busyId={busyId}
+          busySkill={busySkill}
           upkeepEnabled={upkeepEnabled}
           togglePass={(passId, enabled) => set({ passes: { [passId]: enabled } })}
-          forget={forget}
+          keepSkill={keepSkill}
+          retireSkill={(s) => void retireSkill(s)}
+          restoreSkill={restoreSkill}
+          forget={(s) => void forget(s)}
+          openChat={openChat}
           undoRun={undoRun}
           close={() => setDetail(undefined)}
         />
@@ -293,20 +332,32 @@ function LearningDetail({
   title,
   view,
   detail,
+  error,
   busyId,
+  busySkill,
   upkeepEnabled,
   togglePass,
+  keepSkill,
+  retireSkill,
+  restoreSkill,
   forget,
+  openChat,
   undoRun,
   close,
 }: {
   title: string;
   view: Learning;
   detail: Detail;
+  error?: string;
   busyId?: string;
+  busySkill?: string;
   upkeepEnabled: boolean;
   togglePass: (passId: string, enabled: boolean) => void;
+  keepSkill: (skill: LearnedSkill) => void;
+  retireSkill: (skill: LearnedSkill) => void;
+  restoreSkill: (skill: LearnedSkill) => void;
   forget: (skill: LearnedSkill) => void;
+  openChat?: (chatId: string, messageIndex?: number) => void;
   undoRun: (run: UpkeepRun) => void;
   close: () => void;
 }) {
@@ -323,6 +374,11 @@ function LearningDetail({
           <X size={19} />
         </button>
       </div>
+      {error && (
+        <p className="field-error" role="alert">
+          {error}
+        </p>
+      )}
       <ul className="learning-list">
         {detail === "passes"
           ? (view.upkeepPasses ?? []).map((p) => (
@@ -380,24 +436,85 @@ function LearningDetail({
               </li>
             ))
           : detail === "skills"
-          ? (view.learnedSkills ?? []).map((s) => (
-              <li key={s.name}>
-                <strong>
-                  {s.name}
-                  {s.verdict && <span className="muted"> · {s.verdict === "watching" ? "Watching" : s.verdict === "kept" ? "Kept" : "Taken back"}</span>}
-                </strong>
-                <p className="muted">{s.description}</p>
-                {open === s.name && <pre className="memory-peek">{s.instructions}</pre>}
-                <span className="learning-actions">
-                  <button type="button" className="textbutton" onClick={() => setOpen(open === s.name ? undefined : s.name)}>
-                    {open === s.name ? "Hide" : "View"}
-                  </button>
-                  <button type="button" className="textbutton danger" onClick={() => forget(s)}>
-                    Remove…
-                  </button>
-                </span>
-              </li>
-            ))
+          ? (view.learnedSkills ?? []).map((s) => {
+              const status = s.measure?.status;
+              const isRetired = status === "retired";
+              const isBusy = busySkill === s.name;
+              const nextReviewText = fmtDate(s.nextReview);
+              const links = s.evidenceLinks ?? [];
+              return (
+                <li key={s.name} className={isRetired ? "learning-skill-retired" : undefined}>
+                  <div className="learning-skill-head">
+                    <strong>{s.name}</strong>
+                    <span className={"learning-skill-status" + (status ? " status-" + status : "")}>{skillStatus(s)}</span>
+                  </div>
+                  <p className="muted">{s.description}</p>
+                  <div className="learning-skill-meta">
+                    {s.trend && <small className="muted">Trend: {s.trend.summary}</small>}
+                    {!isRetired && nextReviewText && <small className="muted">Next review: {nextReviewText}</small>}
+                    {isRetired && <small className="muted">Retired (not loaded in sessions)</small>}
+                    {s.measure?.proxy && <small className="muted">Proxy: {s.measure.proxy}</small>}
+                    {s.measure?.successCriterion && <small className="muted">Criterion: {s.measure.successCriterion}</small>}
+                    {s.measure?.rationale && <small className="muted">Note: {s.measure.rationale}</small>}
+                  </div>
+                  {links.length > 0 && (
+                    <div className="learning-evidence-row" aria-label="Evidence links">
+                      <small className="muted">Evidence:</small>
+                      {links.map((ev, idx) =>
+                        ev.type === "chat" && ev.available && openChat ? (
+                          <button
+                            key={ev.chatId + ":" + ev.message + ":" + idx}
+                            type="button"
+                            className="textbutton learning-evidence-link"
+                            onClick={() => {
+                              close();
+                              openChat(ev.chatId, ev.message);
+                            }}
+                          >
+                            {ev.chatTitle}
+                            {ev.messageTime ? " (" + new Date(ev.messageTime).toLocaleDateString() + ")" : ""}
+                          </button>
+                        ) : (
+                          <span key={idx} className="learning-evidence-muted">
+                            {ev.type === "chat" ? ev.chatTitle : ev.label}
+                          </span>
+                        ),
+                      )}
+                    </div>
+                  )}
+                  {open === s.name && <pre className="memory-peek">{s.instructions}</pre>}
+                  <span className="learning-actions">
+                    <button type="button" className="textbutton" onClick={() => setOpen(open === s.name ? undefined : s.name)}>
+                      {open === s.name ? "Hide" : "View"}
+                    </button>
+                    {isRetired ? (
+                      <>
+                        <button type="button" className="textbutton" disabled={isBusy} onClick={() => restoreSkill(s)}>
+                          Restore
+                        </button>
+                        <button type="button" className="textbutton" disabled={isBusy} onClick={() => keepSkill(s)}>
+                          Keep
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        {status !== "kept" && (
+                          <button type="button" className="textbutton" disabled={isBusy} onClick={() => keepSkill(s)}>
+                            Keep
+                          </button>
+                        )}
+                        <button type="button" className="textbutton danger" disabled={isBusy} onClick={() => retireSkill(s)}>
+                          Retire…
+                        </button>
+                      </>
+                    )}
+                    <button type="button" className="textbutton danger" disabled={isBusy} onClick={() => forget(s)}>
+                      Remove…
+                    </button>
+                  </span>
+                </li>
+              );
+            })
           : detail === "pending"
           ? view.pending.map((p) => (
               <li key={p.key}>
