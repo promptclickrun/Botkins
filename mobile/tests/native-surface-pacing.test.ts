@@ -298,3 +298,196 @@ test("leaving the app mid-turn brings the card fully up to date once", async (t)
     assert.match(counts.leaving.last ?? "", /\/9$/, `${cards}: the card shows every step so far`);
   }
 });
+
+test("followCards saves local and profile push keys and retries sealing when pushKey is initially absent", async (t) => {
+  fresh();
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_800_000_000_000 });
+  const { b64u, newKeyPair } = load("../src/link/crypto");
+  const { pushKeyOf } = load("../src/link/client");
+  const mkPairing = (serverId: string, deviceId: string) => ({
+    serverId,
+    serverKey: b64u(newKeyPair().publicKey),
+    deviceId,
+    secretKey: b64u(newKeyPair().secretKey),
+    hosts: ["http://127.0.0.1:47610"],
+    name: serverId,
+  });
+  const profileActive = mkPairing("host-profile", "dev-profile");
+  const localOther = mkPairing("host-local", "dev-local");
+
+  const AppState = { currentState: "active", addEventListener: () => ({ remove() {} }) };
+  standIn("react-native", { AppState, Platform: { OS: "ios" } });
+  standIn("expo-application", { getIosPushNotificationServiceEnvironmentAsync: async () => null });
+  standIn("expo-router", { router: { push() {}, navigate() {} } });
+  standIn("expo-task-manager", { defineTask() {} });
+  standIn("expo-notifications", {
+    setNotificationHandler() {},
+    addNotificationResponseReceivedListener() {},
+    getLastNotificationResponse: () => null,
+    addPushTokenListener() {},
+    registerTaskAsync: async () => {},
+    setNotificationCategoryAsync: async () => {},
+    getPermissionsAsync: async () => ({ granted: false, canAskAgain: false }),
+    clearLastNotificationResponse() {},
+    BackgroundNotificationTaskResult: {},
+  });
+  standIn("../src/state/keep", { readKept: async () => JSON.stringify({ wanted: true }), keep: async () => {}, forget: async () => {} });
+  standIn("../src/state/answers", { sendAnswers: async () => {}, startAnswers() {} });
+  standIn("../src/state/device", { answerPendingAsks: async () => 0 });
+  standIn("../src/features/chat/navigate", { openChat() {} });
+  standIn("../src/data/botLook", { lookOf: () => ({ head: "sprig", palette: "original", eyes: "oval" }) });
+  standIn("../src/state/link", {
+    api: new Proxy({}, { get: () => async () => null }),
+    attempt: async () => null,
+    callHost: async () => null,
+    chatOnScreen: () => "c",
+    onChatOnScreen() {},
+    holdBackgroundLink: () => () => {},
+    isUnifiedActive: () => false,
+    pooledEntries: () => [],
+    restIfAway() {},
+    switchComputer() {},
+    syncForPush: async () => true,
+    tellOthers: async () => {},
+    wakeForNotification() {},
+    isSavedStorageLocked: () => false,
+  });
+
+  // Simulate initial keychain failure so startAllCard runs without a stored pushKey, then recover.
+  let failKeychain = true;
+  const storedKeys = new Map<string, string>();
+  const startedStates: { state: string; detail: string | null; host: string | null; sealedAtCall: boolean }[] = [];
+  const updatedStates: { state: string; detail: string | null; host: string | null; sealedAtCall: boolean }[] = [];
+  standIn("../modules/botkins-activity", {
+    Activities: {
+      enabled: () => true,
+      addListener: () => ({ remove() {} }),
+      tokens: async () => [],
+      running: async () => [],
+      dismissEnded: async () => {},
+      hasPushKey: async (host: string | null) => !!(host && storedKeys.has(host)),
+      setPushKeys: async (keys: { host: string; key: string }[]) => {
+        if (failKeychain) throw new Error("E_KEYCHAIN");
+        storedKeys.clear();
+        for (const item of keys) storedKeys.set(item.host, item.key);
+      },
+      startAllCard: async (state: string, detail: string | null, host: string | null) => {
+        startedStates.push({ state, detail, host, sealedAtCall: !!(host && storedKeys.has(host)) });
+      },
+      updateCard: async (_key: string, state: string, detail: string | null, host: string | null) => {
+        updatedStates.push({ state, detail, host, sealedAtCall: !!(host && storedKeys.has(host)) });
+      },
+      endCard: async () => {},
+    },
+  });
+
+  const { registerProfilePairingsSource } = load("../src/state/pushKeys");
+  registerProfilePairingsSource(() => [profileActive]);
+  const { useApp } = load("../src/state/store");
+  const now = Date.now();
+  const run = { id: "r1", chatId: "c", title: "", time: now, status: "Working", steps: [] };
+  useApp.setState({
+    booted: true,
+    synced: true,
+    link: "online",
+    pairing: profileActive,
+    pairings: [localOther],
+    parts: {
+      meta: { name: "Profile Mac", capabilities: ["activity-all-v1"] },
+      bots: [BOT],
+      chats: [{ id: "c", botId: "b", title: "Fix login", count: 1, time: now }],
+      runs: [run],
+      live: { active: ["c"], streams: {}, thinking: {}, speakers: {}, intents: {}, requests: [], queued: {} },
+      phones: { [profileActive.deviceId]: { push: { activities: true, previews: true } } },
+    },
+    chats: {},
+    texts: {},
+    running: { c: run },
+  });
+
+  const push = load("../src/state/push");
+  await push.startPush();
+  await flush();
+  assert.equal(startedStates.length, 1, "card starts even while pushKey is transiently absent");
+  assert.equal(startedStates[0]!.sealedAtCall, false);
+  assert.equal((JSON.parse(startedStates[0]!.state) as { chats: { name?: string }[] }).chats[0]!.name, "Patch");
+  assert.equal(updatedStates.length, 0);
+
+  // Keychain recovers: the scheduled retry saves local + profile keys and re-seals the card.
+  failKeychain = false;
+  t.mock.timers.tick(1_000);
+  await flush();
+  assert.equal(storedKeys.get(profileActive.serverId), Buffer.from(pushKeyOf(profileActive)).toString("base64"));
+  assert.equal(storedKeys.get(localOther.serverId), Buffer.from(pushKeyOf(localOther)).toString("base64"));
+  assert.equal(updatedStates.length, 1, "followCards retries updateCard once pushKey is present");
+  assert.equal(updatedStates[0]!.sealedAtCall, true);
+  assert.ok(updatedStates[0]!.detail && updatedStates[0]!.detail.includes("Fix login"));
+  t.mock.timers.reset();
+});
+
+test("widgets.ts pins snapshot.inUse to the active host in unified mode", async (t) => {
+  fresh();
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_800_000_000_000 });
+  const appListeners: ((next: string) => void)[] = [];
+  const AppState = { currentState: "active", addEventListener: (_: string, listener: (next: string) => void) => (appListeners.push(listener), { remove() {} }) };
+  standIn("react-native", { AppState, Platform: { OS: "ios" } });
+  standIn("../src/data/botLook", { lookOf: () => ({ head: "sprig", palette: "original", eyes: "oval" }) });
+  standIn("../src/data/downloadedFaces", { watchFaces() {} });
+  standIn("../src/features/spaces/data", { readPanels: () => ({}), readSpaceOnce() {}, watchSpaceContents() {} });
+  standIn("../src/state/providerUsage", { loadProviderUsage: async () => {}, providerUsageNow: () => ({ items: [], loading: false }), watchProviderUsage() {} });
+
+  const hostA = { serverId: "host-a", deviceId: "d-a", name: "Active Mac" };
+  const hostB = { serverId: "host-b", deviceId: "d-b", name: "Secondary Box" };
+  const emptyLive = { active: [], streams: {}, thinking: {}, speakers: {}, intents: {}, requests: [], queued: {} };
+  standIn("../src/state/link", {
+    isUnifiedActive: () => true,
+    pooledEntries: () => [
+      {
+        pairing: hostA,
+        synced: true,
+        parts: { meta: { name: "Active Mac", capabilities: [] }, bots: [{ ...BOT, id: "alfie", name: "Alfie" }], chats: [], runs: [], live: emptyLive },
+      },
+      {
+        pairing: hostB,
+        synced: true,
+        parts: { meta: { name: "Secondary Box", capabilities: [] }, bots: [{ ...BOT, id: "rh~host-b~gordie", name: "Gordie" }], chats: [], runs: [], live: emptyLive },
+      },
+    ],
+  });
+
+  const written: string[] = [];
+  standIn("../modules/botkins-activity", {
+    Activities: {
+      setWidgetData: async (json: string) => written.push(json),
+      setWidgetDataFor: async (json: string) => written.push(json),
+      getWidgetData: async () => null,
+      syncWidgetFaces: async () => {},
+      installedWidgets: async () => ["BotkinsCrew"],
+    },
+  });
+
+  const { useApp } = load("../src/state/store");
+  useApp.setState({
+    booted: true,
+    synced: true,
+    link: "online",
+    pairing: hostA,
+    pairings: [hostA, hostB],
+    parts: { meta: { name: "Active Mac", capabilities: [] }, bots: [BOT], chats: [], runs: [], live: emptyLive },
+  });
+
+  const widgetsModule = load("../src/state/widgets");
+  await widgetsModule.startWidgets();
+  await flush();
+  AppState.currentState = "background";
+  for (const listener of appListeners) listener("background");
+  await flush();
+  assert.ok(written.length >= 1, "snapshot written");
+  const snapshot = JSON.parse(written.at(-1)!) as { inUse?: string; computers: Record<string, { bots: { id: string; name: string }[] }> };
+  assert.equal(snapshot.inUse, "host-a", "inUse stays pinned to the active host, not the last pooled host");
+  assert.deepEqual(Object.keys(snapshot.computers).sort(), ["host-a", "host-b"]);
+  assert.equal(snapshot.computers["host-a"]!.bots[0]!.name, "Alfie");
+  assert.equal(snapshot.computers["host-b"]!.bots[0]!.id, "gordie");
+  assert.equal(snapshot.computers["host-b"]!.bots[0]!.name, "Gordie");
+  t.mock.timers.reset();
+});

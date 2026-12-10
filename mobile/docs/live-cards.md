@@ -20,11 +20,13 @@ own. A request makes its sound through the card; a finished turn still gets its 
   that can draw it (`startAllCard` in the native module). Otherwise it asks for `"bots"` as below.
 - **Key.** `"all"`. Attributes `card: "all"`, `botName: "Botkins"`, no look.
 - **Rows.** The same rules as a Botkin's card (sections 3 to 5), across all Botkins. Each entry in
-  `chats` also has `bot` (the Botkin's id) and, when the computer has a look saved, `head`,
-  `palette`, `eyes` and (for four colors of the person's own) `colors`. The sealed rows add `b`, the
-  Botkin's name, and an ended row gets `r` (the reply's first line, at most 100) even with several
-  rows. The sealed part is kept under 2,000 bytes. A row without a look takes it, and its name, from
-  the widgets' snapshot.
+  `chats` also has `bot` (the Botkin's id), `name` (the Botkin's display name, clipped to
+  `BOT_NAME_MAX`, so unsealed rows still identify the Botkin while chat titles remain sealed only)
+  and, when the computer has a look saved, `head`, `palette`, `eyes` and (for four colors of the
+  person's own) `colors`. The sealed rows add `b`, the Botkin's name, and an ended row gets `r`
+  (the reply's first line, at most 100) even with several rows. The sealed part is kept under 2,000
+  bytes. A row without a look or plain name falls back to the widgets' snapshot across paired
+  computers (supporting raw and unified `rh~host~id` bot ids).
 - **Starting.** Only the phone starts it, while the app is in front and a chat is at work or needs
   the person. It is never started by a push: the computer could not change it until the app said
   its address, and often the app never did.

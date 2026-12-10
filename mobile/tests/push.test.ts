@@ -475,8 +475,9 @@ test("one card for all Botkins: never started from afar, kept up to date, and wh
     const row = working.payload.aps["content-state"].chats[0];
     assert.equal(row.id, "chat-blog");
     assert.equal(row.bot, "bot-quill");
+    assert.equal(row.name, "Quill");
     assert.ok(row.head, "the row has its Botkin's look");
-    assert.ok(!JSON.stringify(working.payload).includes("Quill"), "the Botkin's name travels only sealed");
+    assert.ok(!JSON.stringify(working.payload).includes("Blog"), "the chat title travels only sealed");
     assert.equal(unsealCard(paired, working.payload.aps["content-state"].sealed).c[0].b, "Quill");
 
     // The turn ends: the card shows it with an alert (the island opens and the sound plays), and the

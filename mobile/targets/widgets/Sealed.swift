@@ -5,6 +5,7 @@
 // opened (no key yet, or another computer's card), the card shows what Apple may see.
 import CryptoKit
 import Foundation
+import os.log
 import Security
 
 struct CardDetail: Decodable {
@@ -55,20 +56,34 @@ struct CardDetail: Decodable {
 
 enum Sealed {
   private static let aad = Data("botkins-card-v1".utf8)
+  private static let log = OSLog(subsystem: "app.botkins.mobile.widgets", category: "sealed")
 
   /// The detail, and the id of the computer whose key opened it.
   static func open(_ sealed: String?) -> (detail: CardDetail, host: String?)? {
-    guard let sealed, let data = Data(base64Encoded: sealed), data.count > 28, let box = try? ChaChaPoly.SealedBox(combined: data) else { return nil }
-    for (host, key) in keys() {
-      guard let plain = try? ChaChaPoly.open(box, using: SymmetricKey(data: key), authenticating: aad),
-            let detail = try? JSONDecoder().decode(CardDetail.self, from: plain) else { continue }
+    guard let sealed else { return nil }
+    guard let data = Data(base64Encoded: sealed), data.count > 28, let box = try? ChaChaPoly.SealedBox(combined: data) else {
+      os_log("Sealed.open: decrypt failed (malformed box, chars=%{public}d)", log: log, type: .debug, sealed.count)
+      return nil
+    }
+    let loaded = keys()
+    guard !loaded.keys.isEmpty else {
+      os_log("Sealed.open: no key (status=%{public}d)", log: log, type: .debug, Int32(loaded.status))
+      return nil
+    }
+    for (host, key) in loaded.keys {
+      guard let plain = try? ChaChaPoly.open(box, using: SymmetricKey(data: key), authenticating: aad) else { continue }
+      guard let detail = try? JSONDecoder().decode(CardDetail.self, from: plain) else {
+        os_log("Sealed.open: decode failed (bytes=%{public}d)", log: log, type: .debug, plain.count)
+        return nil
+      }
       return (detail, host)
     }
+    os_log("Sealed.open: decrypt failed (keys=%{public}d)", log: log, type: .debug, loaded.keys.count)
     return nil
   }
 
   /// Every push key the app keeps: one for each paired computer ("key:<id>"), or the single "key" of an older build.
-  private static func keys() -> [(String?, Data)] {
+  private static func keys() -> (keys: [(String?, Data)], status: OSStatus) {
     var query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: "app.botkins.push",
@@ -80,13 +95,14 @@ enum Sealed {
       query[kSecAttrAccessGroup as String] = group
     }
     var found: CFTypeRef?
-    guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess, let items = found as? [[String: Any]] else { return [] }
+    let status = SecItemCopyMatching(query as CFDictionary, &found)
+    guard status == errSecSuccess, let items = found as? [[String: Any]] else { return ([], status) }
     var keys: [(String?, Data)] = []
     for item in items {
       guard let key = item[kSecValueData as String] as? Data, key.count == 32, let account = item[kSecAttrAccount as String] as? String else { continue }
       if account.hasPrefix("key:") { keys.append((String(account.dropFirst(4)), key)) }
       else if account == "key" { keys.append((nil, key)) }
     }
-    return keys
+    return (keys, status)
   }
 }

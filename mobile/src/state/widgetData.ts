@@ -297,8 +297,17 @@ export function computerPart({ name, bots, chats, runs, live, defaultProvider, m
 /**
  * The snapshot with one computer's part brought up to date. Parts of computers no longer paired
  * are dropped; a computer's last usage and model names are kept when this look has none.
+ * `inUse` defaults to `serverId`; unified mode passes the active host so looping over pooled hosts
+ * does not overwrite `inUse` with the last synced computer.
  */
-export function withComputer(previous: WidgetSnapshot | undefined, serverId: string, part: WidgetComputer, paired: string[], now: number): WidgetSnapshot {
+export function withComputer(
+  previous: WidgetSnapshot | undefined,
+  serverId: string,
+  part: WidgetComputer,
+  paired: string[],
+  now: number,
+  inUse = serverId,
+): WidgetSnapshot {
   const computers: Record<string, WidgetComputer> = {};
   for (const id of paired) if (previous?.computers[id] && id !== serverId) computers[id] = previous.computers[id];
   const before = previous?.computers[serverId];
@@ -307,7 +316,7 @@ export function withComputer(previous: WidgetSnapshot | undefined, serverId: str
     ...(!part.usage && before?.usage && { usage: before.usage, ...(before.usageAt && { usageAt: before.usageAt }) }),
     models: Object.keys(part.models).length ? part.models : (before?.models ?? {}),
   };
-  return { v: 1, at: secs(now), inUse: serverId, computers };
+  return { v: 1, at: secs(now), inUse, computers };
 }
 
 /** Whether two snapshots show the same thing (the time they were written aside). */

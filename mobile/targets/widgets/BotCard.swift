@@ -139,19 +139,52 @@ struct CardModel {
   let detail: CardDetail?
   let host: String?
   let models: [String: String]
-  /// The computer's Botkins as the widgets' snapshot has them: names and looks, for the card for all Botkins.
+  /// The preferred computer's Botkins by raw id, with fallbacks from other snapshot computers.
   let bots: [String: Snapshot.Bot]
+  /// Every snapshot computer's Botkins by computer id then raw bot id (for `rh~host~id` lookups).
+  private let botsByHost: [String: [String: Snapshot.Bot]]
   let stale: Bool
 
   /// From what a card would hold, for previews.
-  init(about: BotkinActivityAttributes, state: BotkinActivityAttributes.ContentState, detail: CardDetail?, host: String? = nil, models: [String: String] = [:], bots: [String: Snapshot.Bot] = [:], stale: Bool = false) {
+  init(about: BotkinActivityAttributes, state: BotkinActivityAttributes.ContentState, detail: CardDetail?, host: String? = nil, models: [String: String] = [:], bots: [String: Snapshot.Bot] = [:], botsByHost: [String: [String: Snapshot.Bot]] = [:], stale: Bool = false) {
     self.about = about
     self.state = state
     self.detail = detail
     self.host = host
     self.models = models
     self.bots = bots
+    self.botsByHost = botsByHost
     self.stale = stale
+  }
+
+  /// Indexes a snapshot's computers with `primaryHost` prioritized first, then `snapshot.inUse`, then the rest.
+  static func indexSnapshot(_ snapshot: Snapshot?, primaryHost: String?) -> (models: [String: String], bots: [String: Snapshot.Bot], botsByHost: [String: [String: Snapshot.Bot]]) {
+    guard let snapshot else { return ([:], [:], [:]) }
+    let ordered = snapshot.computers.map { ($0.key, $0.value) }.sorted { a, b in
+      if let primaryHost, a.0 != b.0 {
+        if a.0 == primaryHost { return true }
+        if b.0 == primaryHost { return false }
+      }
+      if let inUse = snapshot.inUse, a.0 != b.0 {
+        if a.0 == inUse { return true }
+        if b.0 == inUse { return false }
+      }
+      return a.1.name != b.1.name ? a.1.name < b.1.name : a.0 < b.0
+    }
+    var mergedModels: [String: String] = [:]
+    var flatBots: [String: Snapshot.Bot] = [:]
+    var byHost: [String: [String: Snapshot.Bot]] = [:]
+    for (hostId, comp) in ordered {
+      for (modelId, modelName) in comp.models where mergedModels[modelId] == nil {
+        mergedModels[modelId] = modelName
+      }
+      let map = Dictionary(comp.bots.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+      byHost[hostId] = map
+      for (botId, bot) in map where flatBots[botId] == nil {
+        flatBots[botId] = bot
+      }
+    }
+    return (mergedModels, flatBots, byHost)
   }
 
   init(_ context: ActivityViewContext<BotkinActivityAttributes>) {
@@ -160,11 +193,30 @@ struct CardModel {
     let opened = Sealed.open(context.state.sealed)
     detail = opened?.detail
     host = opened?.host
-    let snapshot = Snapshot.load()
-    let computer = opened?.host.flatMap { snapshot?.computers[$0] } ?? snapshot?.current?.computer
-    models = computer?.models ?? [:]
-    bots = Dictionary((computer?.bots ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let indexed = CardModel.indexSnapshot(Snapshot.load(), primaryHost: opened?.host)
+    models = indexed.models
+    bots = indexed.bots
+    botsByHost = indexed.botsByHost
     stale = context.isStale
+  }
+
+  /// Resolves a row's bot id (raw id or unified `rh~<host>~<rawId>`) against snapshot computers.
+  func snapshotBot(_ id: String?) -> Snapshot.Bot? {
+    guard let id, !id.isEmpty else { return nil }
+    if let direct = bots[id] { return direct }
+    if id.hasPrefix("rh~") {
+      let rest = id.dropFirst(3)
+      if let sep = rest.firstIndex(of: "~") {
+        let encodedHost = String(rest[..<sep])
+        let rawId = String(rest[rest.index(after: sep)...])
+        if !rawId.isEmpty {
+          let hostId = encodedHost.removingPercentEncoding ?? encodedHost
+          if !hostId.isEmpty, let matched = botsByHost[hostId]?[rawId] { return matched }
+          if let fallback = bots[rawId] { return fallback }
+        }
+      }
+    }
+    return nil
   }
 
   var chats: [BotkinActivityAttributes.ContentState.Chat] { state.chats ?? [] }

@@ -22,12 +22,12 @@ extension CardModel {
   /// A row's Botkin: its look on the card, else the snapshot's, else none (a plain face).
   func look(_ chat: CardChat) -> Look? {
     if let head = chat.head, !head.isEmpty { return Look(head: head, palette: chat.palette ?? "original", eyes: chat.eyes ?? "oval", colors: chat.colors ?? []) }
-    if let id = chat.bot, let bot = bots[id] { return Look(head: bot.head, palette: bot.palette, eyes: bot.eyes, colors: bot.colors ?? []) }
+    if let bot = snapshotBot(chat.bot) { return Look(head: bot.head, palette: bot.palette, eyes: bot.eyes, colors: bot.colors ?? []) }
     return nil
   }
 
-  /// A row's Botkin's name: sealed on the card, else the snapshot's.
-  func botName(_ chat: CardChat) -> String? { named(words(chat)?.b) ?? named(chat.bot.flatMap { bots[$0]?.name }) }
+  /// A row's Botkin's name: sealed on the card, else plain on the card, else the snapshot's.
+  func botName(_ chat: CardChat) -> String? { named(words(chat)?.b) ?? named(chat.name) ?? named(snapshotBot(chat.bot)?.name) }
 
   /// A row's title, as the chat list names the chat: the sealed one (the chat's, else its task's,
   /// else its Botkin's name), else its Botkin's name, else "Botkins". Never "Chat" or "New chat"
@@ -185,9 +185,10 @@ struct FeedAsk: View {
     VStack(alignment: .leading, spacing: 6) {
       // One line, so the card stays within the Lock Screen's 160 points.
       HStack(spacing: 8) {
+        let title = model.title(chat)
         FeedFace(model: model, chat: chat, size: 22)
-        Text(model.title(chat)).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.white).lineLimit(1).layoutPriority(1)
-        if let name = model.botName(chat) { Text(name).font(.system(size: 12.5)).foregroundStyle(Tone.muted).lineLimit(1) }
+        Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.white).lineLimit(1).layoutPriority(1)
+        if let name = model.botName(chat), name != title { Text(name).font(.system(size: 12.5)).foregroundStyle(Tone.muted).lineLimit(1) }
         Spacer(minLength: 0)
       }
       AskBlock(model: model, chat: chat)

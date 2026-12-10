@@ -225,3 +225,16 @@ test("only the widget kinds whose data changed are reloaded, and nothing is writ
   assert.deepEqual(widgetWrite(["BotkinsBot"], [], false), { write: true, reload: [] }, "in the background the file is still kept for the Share sheet and Live Activities");
   assert.deepEqual(widgetWrite(["BotkinsBot"], null, true), { write: true, reload: ["BotkinsBot"] }, "unknown: as before");
 });
+
+test("unified snapshot updates keep inUse pinned to the active host across pooled computers", () => {
+  const macPart = computerPart(input({ name: "Mac Studio" }));
+  const vpsPart = computerPart(input({ name: "Cloud VPS" }));
+  const step1 = withComputer(undefined, "mac", macPart, ["mac", "vps"], NOW, "mac");
+  const step2 = withComputer(step1, "vps", vpsPart, ["mac", "vps"], NOW, "mac");
+  assert.equal(step2.inUse, "mac");
+  assert.deepEqual(Object.keys(step2.computers).sort(), ["mac", "vps"]);
+  // Updating the active host first or second still keeps inUse pinned to the active host.
+  const reversed = withComputer(withComputer(undefined, "vps", vpsPart, ["mac", "vps"], NOW, "mac"), "mac", macPart, ["mac", "vps"], NOW, "mac");
+  assert.equal(reversed.inUse, "mac");
+  assert.ok(sameSnapshot(step2, reversed));
+});

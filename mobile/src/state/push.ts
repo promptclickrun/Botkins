@@ -26,7 +26,8 @@ import { sendAnswers, startAnswers } from "./answers";
 import { ALL_CARD, cardOver } from "../../link-host/cards.mjs";
 import { botsWithWork, hasWork, MAX_CARDS, phoneCard } from "./cards";
 import { answerPendingAsks } from "./device";
-import { api, attempt, callHost, chatOnScreen, holdBackgroundLink, isUnifiedActive, onChatOnScreen, pooledEntries, restIfAway, switchComputer, syncForPush, tellOthers, wakeForNotification } from "./link";
+import { api, attempt, callHost, chatOnScreen, holdBackgroundLink, isSavedStorageLocked, isUnifiedActive, onChatOnScreen, pooledEntries, restIfAway, switchComputer, syncForPush, tellOthers, wakeForNotification } from "./link";
+import { buildPushKeyEntries, collectPushPairings, hasPushKeyMaterial, onProfilePairingsChanged, readProfilePairings } from "./pushKeys";
 import { hostPushRecords, mergePushPrefs, planBotMuteUpdate, planPushPrefsUpdate, PUSH_DEFAULTS } from "./pushPrefs";
 import { routeForNotification } from "./pushRouting";
 import { hostOfId, idForHost, unscopeId } from "./unified";
@@ -173,7 +174,7 @@ let startToken: string | undefined;
  */
 const registrar = createRegistrar({
   async prepare() {
-    const { pairing, pairings, link, parts } = useApp.getState();
+    const { pairing, link, parts } = useApp.getState();
     // A computer that still holds this phone's address after notifications were turned off (the phone
     // was using another computer then) is told now.
     if (native && pairing && link === "online" && canPush() && !usePush.getState().wanted && parts.phones?.[pairing.deviceId]?.push) {
@@ -186,10 +187,15 @@ const registrar = createRegistrar({
       usePush.setState({ status: permission.canAskAgain ? "off" : "denied" });
       return false;
     }
-    // The notification extension opens sealed alerts with these keys, one for each paired computer,
-    // so an alert from a computer the phone is not using now opens too. Each is derived from its
-    // pairing and never leaves the phone.
-    await saveKeys(pairings);
+    // The notification and widget extensions open sealed alerts and cards with these keys, one for
+    // each paired computer (local and profile), so content from any paired host opens cleanly.
+    // Each key is derived from its pairing and never leaves the phone.
+    await saveKeys(currentPushPairings());
+    if (unsealed.size > 0) {
+      sealRetryAttempt = 0;
+      clearSealRetry();
+      void followActivities();
+    }
     return true;
   },
   async osToken() {
@@ -255,6 +261,9 @@ export async function enablePush(): Promise<PushStatus> {
 export async function disablePush() {
   usePush.setState({ wanted: false, status: native ? "off" : "unsupported", problem: null });
   registrar.reset();
+  savedKeyMap.clear();
+  unsealed.clear();
+  clearSealRetry();
   void keep(KEY, JSON.stringify({ wanted: false })).catch(() => {});
   await saveKeys([]).catch(() => {});
   if (useApp.getState().link === "online") await api["link.push.unregister"]().catch(() => {});
@@ -262,12 +271,68 @@ export async function disablePush() {
   void tellOthers("link.push.unregister");
 }
 
-/** Keeps one key for each paired computer where the notification extension can read them (none removes them all). */
-async function saveKeys(pairings: Pairing[]) {
-  if (!Activities) return;
-  if (typeof Activities.setPushKeys === "function") await Activities.setPushKeys(pairings.map((pairing) => ({ host: pairing.serverId, key: base64(pushKeyOf(pairing)) })));
+const savedKeyMap = new Map<string, string>();
+let keySync: Promise<boolean> | null = null;
+let keySyncQueued = false;
+
+function currentPushPairings(): Pairing[] {
+  const state = useApp.getState();
+  return collectPushPairings({
+    active: state.pairing,
+    pooled: pooledEntries().map((entry) => entry.pairing),
+    local: state.pairings,
+    profile: readProfilePairings(),
+  });
+}
+
+/** Keeps one key for each paired computer (local and profile) where the extensions read them (none removes them all). */
+async function saveKeys(pairings: Pairing[]): Promise<boolean> {
+  if (!Activities) return false;
+  const entries = buildPushKeyEntries(pairings);
+  // Preserve existing keys when pairings have no crypto material (e.g. partial test stand-ins).
+  if (pairings.length > 0 && entries.length === 0) return false;
+  if (typeof Activities.setPushKeys === "function") await Activities.setPushKeys(entries);
   // A build from before several computers keeps one key: the one of the computer in use.
-  else await Activities.setPushKey(pairings.length ? base64(pushKeyOf(useApp.getState().pairing ?? pairings[0]!)) : null);
+  else {
+    const active = useApp.getState().pairing;
+    const fallback = active && hasPushKeyMaterial(active) ? active : pairings.find(hasPushKeyMaterial);
+    await Activities.setPushKey(fallback ? base64(pushKeyOf(fallback)) : null);
+  }
+  savedKeyMap.clear();
+  for (const entry of entries) savedKeyMap.set(entry.host, entry.key);
+  return true;
+}
+
+/** Serialized push-key sync across local, pooled, and profile pairings. */
+async function syncKeys(notify = true): Promise<boolean> {
+  if (!Activities || !usePush.getState().wanted) return false;
+  const state = useApp.getState();
+  if (!state.booted || isSavedStorageLocked()) return false;
+  if (keySync) {
+    keySyncQueued = true;
+    return keySync;
+  }
+  let ok = false;
+  keySync = (async () => {
+    do {
+      keySyncQueued = false;
+      try {
+        ok = await saveKeys(currentPushPairings());
+      } catch {
+        ok = false;
+      }
+    } while (keySyncQueued && usePush.getState().wanted);
+    return ok;
+  })().finally(() => {
+    keySync = null;
+  });
+  const result = await keySync;
+  if (notify && result && unsealed.size > 0) {
+    sealRetryAttempt = 0;
+    clearSealRetry();
+    void followActivities();
+  }
+  return result;
 }
 
 // ── Presence: the computer says nothing about a chat that is on screen ──────────────────────────
@@ -504,6 +569,8 @@ function forgetActivity(chatId: string) {
   shown.delete(chatId);
   drawn.delete(chatId);
   marked.delete(chatId);
+  unsealed.delete(chatId);
+  if (!unsealed.size) clearSealRetry();
   over.delete(chatId);
   addresses.delete(chatId);
   told.delete(chatId);
@@ -572,6 +639,55 @@ async function followActivities(leaving = false) {
 
 const drawn = new Map<string, string>(); // card key → what it last showed, as JSON
 const marked = new Map<string, string>(); // card key → its milestones when last drawn (cardMarks)
+const unsealed = new Set<string>(); // card key → drawn while pushKey was absent; retry sealing once key is saved
+const SEAL_RETRY_MS = [1000, 2000, 4000, 8000, 15_000] as const;
+let sealRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let sealRetryAttempt = 0;
+let cardsRunning: Promise<void> | null = null;
+let cardsPending: { previews: boolean; mode: "all" | "bots"; leaving: boolean } | null = null;
+
+function clearSealRetry() {
+  if (!sealRetryTimer) return;
+  clearTimeout(sealRetryTimer);
+  sealRetryTimer = null;
+}
+
+function scheduleSealRetry() {
+  if (sealRetryTimer || !unsealed.size || AppState.currentState !== "active") return;
+  if (sealRetryAttempt >= SEAL_RETRY_MS.length) return;
+  const wait = SEAL_RETRY_MS[sealRetryAttempt++]!;
+  sealRetryTimer = setTimeout(() => {
+    sealRetryTimer = null;
+    if (!unsealed.size || AppState.currentState !== "active") return;
+    void followActivities();
+  }, wait);
+}
+
+async function hasNativePushKey(host: string | null): Promise<boolean | null> {
+  if (typeof Activities?.hasPushKey !== "function") return null;
+  try {
+    return await Activities.hasPushKey(host);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Ensures the push key for `host` is saved in BotkinsKeychainGroup before sealing a card detail.
+ * Returns false when sealing cannot be confirmed, so the card is not cached as sealed and retries.
+ */
+async function ensureKeyForSeal(host: string | null): Promise<boolean> {
+  if (!Activities) return false;
+  const entries = buildPushKeyEntries(currentPushPairings());
+  const expected = host ? entries.find((entry) => entry.host === host) : entries[0];
+  const nativeBefore = await hasNativePushKey(host);
+  if (!expected) return nativeBefore ?? true;
+  if (savedKeyMap.get(expected.host) === expected.key && nativeBefore !== false) return true;
+  const synced = await syncKeys(false);
+  if (!synced || savedKeyMap.get(expected.host) !== expected.key) return false;
+  const nativeAfter = await hasNativePushKey(host);
+  return nativeAfter !== false;
+}
 
 /**
  * While the app is in front, the phone draws the cards itself (the computer holds back then, and
@@ -583,7 +699,26 @@ const marked = new Map<string, string>(); // card key → its milestones when la
  * once. Any other card (a chat's, or a Botkin's from before the card for all) is ended once its
  * turn is over, or at once when there is a card for all.
  */
-async function followCards(previews: boolean, mode: "all" | "bots", leaving = false) {
+function followCards(previews: boolean, mode: "all" | "bots", leaving = false): Promise<void> {
+  if (cardsRunning) {
+    cardsPending = { previews, mode, leaving: leaving || !!cardsPending?.leaving };
+    return cardsRunning;
+  }
+  cardsRunning = (async () => {
+    let next: { previews: boolean; mode: "all" | "bots"; leaving: boolean } | null = { previews, mode, leaving };
+    while (next) {
+      const current = next;
+      cardsPending = null;
+      await runFollowCards(current.previews, current.mode, current.leaving);
+      next = cardsPending;
+    }
+  })().finally(() => {
+    cardsRunning = null;
+  });
+  return cardsRunning;
+}
+
+async function runFollowCards(previews: boolean, mode: "all" | "bots", leaving = false) {
   // In the background the computer draws the cards; the one exception is the full update as the app leaves.
   if (!Activities?.updateCard || !Activities.endCard || (AppState.currentState !== "active" && !leaving)) return;
   const quiet = AppState.currentState === "active" && !leaving;
@@ -596,18 +731,34 @@ async function followCards(previews: boolean, mode: "all" | "bots", leaving = fa
     return bot ? lookOf(bot) : undefined;
   };
   const cardOf = (key: string) => phoneCard(known, key === ALL_CARD ? null : key.slice(4), previews, Date.now(), key === ALL_CARD ? look : undefined);
+  const justStarted = new Set<string>();
+  let keyReady: boolean | undefined;
+  const sealReady = async (hasDetail: boolean) => {
+    if (!hasDetail) return true;
+    if (keyReady === undefined) keyReady = await ensureKeyForSeal(host);
+    return keyReady;
+  };
   if (AppState.currentState === "active" && Activities.enabled()) {
     if (mode === "all") {
       const card = !shown.has(ALL_CARD) && hasWork(known) ? cardOf(ALL_CARD) : null;
       if (card && Activities.startAllCard) {
+        const ready = await sealReady(!!card.detail);
         shown.set(ALL_CARD, null);
-        drawn.set(ALL_CARD, JSON.stringify([card.state, card.detail]));
+        drawn.set(ALL_CARD, JSON.stringify([card.state, ready ? card.detail : null]));
         marked.set(ALL_CARD, cardMarks(card.state, card.detail));
         try {
           await Activities.startAllCard(JSON.stringify(card.state), card.detail && JSON.stringify(card.detail), host, card.relevance);
+          justStarted.add(ALL_CARD);
+          if (card.detail && !ready) {
+            unsealed.add(ALL_CARD);
+            scheduleSealRetry();
+          } else {
+            unsealed.delete(ALL_CARD);
+          }
         } catch {
           shown.delete(ALL_CARD);
           drawn.delete(ALL_CARD);
+          unsealed.delete(ALL_CARD);
         }
       }
     } else {
@@ -617,20 +768,30 @@ async function followCards(previews: boolean, mode: "all" | "bots", leaving = fa
         const bot = state.parts.bots?.find((item) => item.id === botId);
         const card = bot && phoneCard(known, botId, previews);
         if (!bot || !card || !Activities.startCard) continue;
+        const ready = await sealReady(!!card.detail);
         const face = lookOf(bot);
         shown.set(key, null);
-        drawn.set(key, JSON.stringify([card.state, card.detail]));
+        drawn.set(key, JSON.stringify([card.state, ready ? card.detail : null]));
         marked.set(key, cardMarks(card.state, card.detail));
         try {
           await Activities.startCard({ botId, botName: bot.name, head: face.head, palette: face.palette, eyes: face.eyes ?? "oval", colors: face.colors ?? [] }, JSON.stringify(card.state), card.detail && JSON.stringify(card.detail), host, card.relevance);
+          justStarted.add(key);
+          if (card.detail && !ready) {
+            unsealed.add(key);
+            scheduleSealRetry();
+          } else {
+            unsealed.delete(key);
+          }
         } catch {
           shown.delete(key);
           drawn.delete(key);
+          unsealed.delete(key);
         }
       }
     }
   }
   for (const key of [...shown.keys()]) {
+    if (justStarted.has(key)) continue;
     const ours = mode === "all" ? key === ALL_CARD : key.startsWith("bot:");
     if (!ours) {
       if (key.startsWith("bot:") || key === ALL_CARD) {
@@ -655,14 +816,41 @@ async function followCards(previews: boolean, mode: "all" | "bots", leaving = fa
       forgetActivity(key);
       continue;
     }
-    if (drawn.get(key) === text) continue;
+    const retrySeal = unsealed.has(key) && !!card.detail;
+    const ready = retrySeal ? await sealReady(true) : undefined;
+    if (retrySeal && !ready) {
+      const plainText = JSON.stringify([card.state, null]);
+      const marks = cardMarks(card.state, card.detail);
+      if (drawn.get(key) === plainText || (quiet && drawn.has(key) && marked.get(key) === marks)) {
+        scheduleSealRetry();
+        continue;
+      }
+      drawn.set(key, plainText);
+      marked.set(key, marks);
+      count("liveActivityUpdates");
+      await Activities.updateCard(key, JSON.stringify(card.state), card.detail && JSON.stringify(card.detail), host, card.relevance).catch(() => {});
+      scheduleSealRetry();
+      continue;
+    }
+    if (!retrySeal && drawn.get(key) === text) continue;
     // Nobody sees the card now: it changes for a milestone only, and in full when the app leaves.
     const marks = cardMarks(card.state, card.detail);
-    if (quiet && drawn.has(key) && marked.get(key) === marks) continue;
-    drawn.set(key, text);
+    if (!retrySeal && quiet && drawn.has(key) && marked.get(key) === marks) continue;
+    const sealedNow = ready ?? (await sealReady(!!card.detail));
+    drawn.set(key, JSON.stringify([card.state, sealedNow ? card.detail : null]));
     marked.set(key, marks);
     count("liveActivityUpdates");
     await Activities.updateCard(key, JSON.stringify(card.state), card.detail && JSON.stringify(card.detail), host, card.relevance).catch(() => {});
+    if (card.detail && !sealedNow) {
+      unsealed.add(key);
+      scheduleSealRetry();
+    } else {
+      unsealed.delete(key);
+      if (!unsealed.size) {
+        sealRetryAttempt = 0;
+        clearSealRetry();
+      }
+    }
   }
 }
 
@@ -807,16 +995,26 @@ export async function startPush() {
     run: () => void followActivities(),
   });
 
+  let booted = useApp.getState().booted;
   let link = useApp.getState().link;
   let meta = useApp.getState().parts.meta;
+  let pairing = useApp.getState().pairing;
   let pairings = useApp.getState().pairings;
   let unifiedSig = "";
+  onProfilePairingsChanged(() => {
+    if (usePush.getState().wanted) void syncKeys();
+  });
+  // Ensure profile.ts registers its pairings source even if push boots before any profile screen mounts.
+  void import("./profile").catch(() => {});
+  if (usePush.getState().wanted && booted) void syncKeys();
   useApp.subscribe((state, before) => {
     if (state.parts === before.parts && state.texts !== before.texts && state.running === before.running && state.chats === before.chats && state.unifiedHosts === before.unifiedHosts) return;
-    // A computer was paired or unpaired: the keys follow, so an unpaired computer's key is gone at once.
-    if (state.pairings !== pairings) {
+    // A computer was paired, unpaired, booted, or switched (including profile pairings): keep keys in sync.
+    if (state.booted !== booted || state.pairings !== pairings || state.pairing !== pairing) {
+      booted = state.booted;
       pairings = state.pairings;
-      if (usePush.getState().wanted) void saveKeys(pairings).catch(() => {});
+      pairing = state.pairing;
+      if (usePush.getState().wanted) void syncKeys();
     }
     const nextUnifiedSig = state.unified
       ? state.unifiedHosts
@@ -853,10 +1051,16 @@ export async function startPush() {
   AppState.addEventListener("change", (next) => {
     tellPresence();
     if (next === "active") {
+      if (usePush.getState().wanted && unsealed.size > 0) {
+        sealRetryAttempt = 0;
+        clearSealRetry();
+        void syncKeys();
+      }
       void syncActivities();
       void sendAnswers();
     } else {
       // The card shows again now: one full update, not just the milestones sent while in front.
+      clearSealRetry();
       activityPacer.cancel();
       void followActivities(true);
     }
