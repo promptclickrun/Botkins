@@ -5,8 +5,10 @@
 // - Chunked, verified, idempotent bot transfer over same-owner teamwork-peers (verify-before-delete, routine de-dupe)
 import { createHash, randomUUID } from "node:crypto";
 import {
+  appendFileSync,
   closeSync,
   constants,
+  copyFileSync,
   cpSync,
   existsSync,
   fstatSync,
@@ -21,6 +23,7 @@ import {
   rmSync,
   statSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { profileFiles, readProfile } from "./bot-profile-files.mjs";
@@ -34,15 +37,27 @@ import { readWorkspace } from "./workspace-file.mjs";
 import { readWorkspaceState } from "./workspace-sqlite.mjs";
 import { peerCapabilities } from "./remote-teamwork.mjs";
 import { readFeedTaste, writeFeedTaste } from "./feed-upkeep.mjs";
+import {
+  assertNoSymlinksInData,
+  FILES_MAX_BYTES,
+  goalDirPath,
+  markGoalLetterRead,
+  readLetterReadState,
+  SAFE_GOAL_ID_RE,
+} from "./goal-workspaces.mjs";
 
-export const CONVERT_SCHEMA_VERSION = 1;
+export const CONVERT_SCHEMA_VERSION = 2;
 export const MIGRATION_RECEIPT_VERSION = 2;
+export const CONTINUITY_CAPABILITY = "continuity-v1";
 export const DELETE_CONFIRM_PHRASE = "DELETE";
 export const CHUNK_BYTES = 48 * 1024; // Fits comfortably under teamwork-peers 160 KiB envelope after JSON/encryption
 export const MAX_TRANSFER_BYTES = 24 * 1024 * 1024;
 export const MAX_TRANSFER_CHUNKS = 600;
 const SNAPSHOTS_DIR = "node-convert-snapshots";
+const STAGING_DIR = "node-convert-staging";
 const VALID_ACTIONS = new Set(["move", "keep", "delete"]);
+const SHA256_RE = /^[a-f0-9]{64}$/;
+const CONTINUITY_SKIP_TOP = new Set(["MEMORY.md", "feed-taste.md", "traces.jsonl", "derived", ".undo"]);
 
 const safeText = (value, max = 80) =>
   typeof value === "string"
@@ -53,6 +68,242 @@ const sha256 = (value) =>
   createHash("sha256")
     .update(typeof value === "string" || Buffer.isBuffer(value) ? value : JSON.stringify(value))
     .digest("hex");
+
+function sha256File(filePath) {
+  const hash = createHash("sha256");
+  const buf = Buffer.allocUnsafe(CHUNK_BYTES);
+  const fd = openSync(filePath, "r");
+  let bytes = 0;
+  try {
+    while (true) {
+      const n = readSync(fd, buf, 0, buf.length, null);
+      if (n <= 0) break;
+      hash.update(n === buf.length ? buf : buf.subarray(0, n));
+      bytes += n;
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return { sha256: hash.digest("hex"), bytes };
+}
+
+function isSafeRelPath(relPath) {
+  if (typeof relPath !== "string" || !relPath || relPath.length > 240) return false;
+  if (relPath.startsWith("/") || relPath.includes("\\") || relPath.includes("\0")) return false;
+  const parts = relPath.split("/");
+  for (const part of parts) {
+    if (!part || part === "." || part === "..") return false;
+  }
+  return true;
+}
+
+function isSafeContinuityRelPath(relPath) {
+  if (!isSafeRelPath(relPath)) return false;
+  const top = relPath.split("/")[0];
+  if (CONTINUITY_SKIP_TOP.has(top) || relPath.endsWith(".tmp")) return false;
+  return true;
+}
+
+function isSafeGoalTextRelPath(relPath) {
+  if (!isSafeRelPath(relPath) || relPath.endsWith(".tmp")) return false;
+  if (relPath === "GOAL.md" || relPath === "progress.jsonl" || relPath === "study.json") return true;
+  if (relPath.startsWith("briefs/") || relPath.startsWith("notes/")) return true;
+  return false;
+}
+
+function isSafeGoalAttachmentRelPath(relPath) {
+  if (!isSafeRelPath(relPath) || relPath.endsWith(".tmp")) return false;
+  return relPath.startsWith("files/") && relPath.length > "files/".length;
+}
+
+function readBotContinuityFiles(ws, botId) {
+  if (!ws?.dir || typeof botId !== "string" || !/^[\w-]{1,80}$/.test(botId)) return {};
+  const root = join(ws.dir, "memory", botId);
+  if (!existsSync(root)) return {};
+  try {
+    assertNoSymlinksInData(ws.dir, root);
+  } catch {
+    return {};
+  }
+  const collected = [];
+  const walk = (current, prefix) => {
+    for (const entry of readdirSync(current, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.isSymbolicLink()) continue;
+      if (!prefix && CONTINUITY_SKIP_TOP.has(entry.name)) continue;
+      if (entry.name.endsWith(".tmp")) continue;
+      const full = join(current, entry.name);
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (entry.name.startsWith(".")) continue;
+        walk(full, rel);
+      } else if (entry.isFile()) {
+        collected.push([rel, readFileSync(full, "utf8")]);
+      }
+    }
+  };
+  try {
+    walk(root, "");
+  } catch {
+    return {};
+  }
+  collected.sort(([a], [b]) => a.localeCompare(b));
+  return Object.fromEntries(collected);
+}
+
+function writeBotContinuityFiles(ws, botId, files) {
+  if (!ws?.dir || !files || typeof files !== "object" || !/^[\w-]{1,80}$/.test(botId)) return;
+  const root = join(ws.dir, "memory", botId);
+  for (const [relPath, text] of Object.entries(files).sort(([a], [b]) => a.localeCompare(b))) {
+    if (typeof text !== "string" || !isSafeContinuityRelPath(relPath)) continue;
+    const dest = resolve(root, relPath);
+    if (!dest.startsWith(resolve(root) + "/")) continue;
+    assertNoSymlinksInData(ws.dir, dest);
+    mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
+    writeFileSync(dest + ".tmp", text, { mode: 0o600 });
+    renameSync(dest + ".tmp", dest);
+  }
+}
+
+function botGoalsOf(ws, botId) {
+  const allGoals = (ws.state?.board ?? []).filter((item) => item.kind === "goal");
+  const ownedTopIds = new Set(
+    allGoals.filter((g) => g.botId === botId && !g.parentGoalId).map((g) => g.id),
+  );
+  const owned = allGoals.filter(
+    (g) => g.botId === botId || (g.parentGoalId && ownedTopIds.has(g.parentGoalId)),
+  );
+  // Parents before subgoals for deterministic import and parentGoalId remapping.
+  owned.sort((a, b) => {
+    const aSub = a.parentGoalId ? 1 : 0;
+    const bSub = b.parentGoalId ? 1 : 0;
+    if (aSub !== bSub) return aSub - bSub;
+    const diff = (a.createdAt ?? 0) - (b.createdAt ?? 0);
+    return diff !== 0 ? diff : String(a.id).localeCompare(String(b.id));
+  });
+  return owned;
+}
+
+function readGoalFolderForBundle(ws, goalId) {
+  const textFiles = {};
+  const attachments = [];
+  if (!ws?.dir || !SAFE_GOAL_ID_RE.test(String(goalId ?? ""))) {
+    return { textFiles, attachments };
+  }
+  const root = goalDirPath(ws.dir, goalId);
+  if (!existsSync(root)) return { textFiles, attachments };
+  try {
+    assertNoSymlinksInData(ws.dir, root);
+  } catch {
+    return { textFiles, attachments };
+  }
+
+  for (const topFile of ["GOAL.md", "progress.jsonl", "study.json"]) {
+    const p = join(root, topFile);
+    if (!existsSync(p)) continue;
+    try {
+      const st = lstatSync(p);
+      if (st.isFile() && !st.isSymbolicLink()) {
+        textFiles[topFile] = readFileSync(p, "utf8");
+      }
+    } catch {}
+  }
+
+  const walkText = (subDir) => {
+    const dir = join(root, subDir);
+    if (!existsSync(dir)) return;
+    const walk = (cur, prefix) => {
+      for (const entry of readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+        if (entry.isSymbolicLink() || entry.name.endsWith(".tmp")) continue;
+        const full = join(cur, entry.name);
+        const rel = `${prefix}/${entry.name}`;
+        if (entry.isDirectory()) {
+          walk(full, rel);
+        } else if (entry.isFile()) {
+          textFiles[rel] = readFileSync(full, "utf8");
+        }
+      }
+    };
+    walk(dir, subDir);
+  };
+  walkText("briefs");
+  walkText("notes");
+
+  const filesRoot = join(root, "files");
+  if (existsSync(filesRoot)) {
+    let totalAttachmentBytes = 0;
+    const walkFiles = (cur, prefix) => {
+      for (const entry of readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+        if (entry.isSymbolicLink() || entry.name.endsWith(".tmp")) continue;
+        const full = join(cur, entry.name);
+        const rel = `${prefix}/${entry.name}`;
+        if (entry.isDirectory()) {
+          walkFiles(full, rel);
+        } else if (entry.isFile()) {
+          const { sha256: digest, bytes } = sha256File(full);
+          totalAttachmentBytes += bytes;
+          if (totalAttachmentBytes > FILES_MAX_BYTES) {
+            throw new Error(`Goal ${goalId} attachments exceed the ${FILES_MAX_BYTES} byte limit.`);
+          }
+          attachments.push({ relPath: rel, sha256: digest, bytes });
+        }
+      }
+    };
+    walkFiles(filesRoot, "files");
+  }
+
+  const sortedTextFiles = Object.fromEntries(
+    Object.entries(textFiles).sort(([a], [b]) => a.localeCompare(b)),
+  );
+  attachments.sort((a, b) => a.relPath.localeCompare(b.relPath));
+  return { textFiles: sortedTextFiles, attachments };
+}
+
+function readBotGoalsForBundle(ws, botId) {
+  const goals = botGoalsOf(ws, botId);
+  if (!goals.length) return [];
+  const readStateAll = ws?.dir ? readLetterReadState(ws.dir) : {};
+  return goals.map((goal) => {
+    const { textFiles, attachments } = readGoalFolderForBundle(ws, goal.id);
+    const goalReadState = readStateAll?.[goal.id];
+    const letterReadState =
+      goalReadState && typeof goalReadState === "object" && Object.keys(goalReadState).length > 0
+        ? Object.fromEntries(Object.entries(goalReadState).sort(([a], [b]) => a.localeCompare(b)))
+        : undefined;
+    return {
+      item: structuredClone(goal),
+      textFiles,
+      attachments,
+      ...(letterReadState && { letterReadState }),
+    };
+  });
+}
+
+export function bundleHasContinuityData(bundle) {
+  if (!bundle || typeof bundle !== "object") return false;
+  if (Array.isArray(bundle.goals) && bundle.goals.length > 0) return true;
+  const cFiles = bundle.continuity?.files;
+  if (cFiles && typeof cFiles === "object" && Object.keys(cFiles).length > 0) return true;
+  return false;
+}
+
+function botHasContinuityData(ws, botId) {
+  if (botGoalsOf(ws, botId).length > 0) return true;
+  return Object.keys(readBotContinuityFiles(ws, botId)).length > 0;
+}
+
+function stagingDirForTransfer(wsDir, transferId) {
+  return join(wsDir, STAGING_DIR, sha256(transferId).slice(0, 24));
+}
+
+function cleanupTransferStaging(wsDir, transferId) {
+  if (wsDir && transferId) {
+    rmSync(stagingDirForTransfer(wsDir, transferId), { recursive: true, force: true });
+  }
+}
+
+function blobKeyOf(goalId, relPath) {
+  return `${goalId}::${relPath}`;
+}
 
 /** Deterministic JSON serialization with sorted object keys for cross-host checksum verification. */
 export function canonicalJson(value) {
@@ -259,6 +510,8 @@ export function inspectLocalWorkspace(ws) {
       0,
     );
     const requiresExtendedReceipt = traceCount > 0 || proactiveCardRefCount > 0;
+    const goalCount = botGoalsOf(ws, bot.id).length;
+    const hasContinuityData = goalCount > 0 || Object.keys(readBotContinuityFiles(ws, bot.id)).length > 0;
 
     return {
       id: bot.id,
@@ -281,6 +534,8 @@ export function inspectLocalWorkspace(ws) {
       traceCount,
       proactiveCardRefCount,
       requiresExtendedReceipt,
+      goalCount,
+      hasContinuityData,
       skillCount: enabledCustomSkills.length,
       skills: enabledCustomSkills,
       plugins: botPlugins,
@@ -365,6 +620,7 @@ export async function listConversionTargets(ws, peers = ws.teamworkPeers) {
     unavailable: !!host.unavailable,
     paused: !!host.paused,
     migrationReceiptVersion: Number.isInteger(host.migrationReceiptVersion) ? host.migrationReceiptVersion : 1,
+    capabilities: Array.isArray(host.capabilities) ? host.capabilities : [],
     botCount: Array.isArray(host.bots) ? host.bots.length : 0,
   }));
 }
@@ -436,6 +692,11 @@ export function buildConversionPlan(ws, input = {}, onlineHosts = []) {
         );
         continue;
       }
+      const hostCaps = Array.isArray(host.capabilities) ? host.capabilities : [];
+      if (bot.hasContinuityData && !hostCaps.includes(CONTINUITY_CAPABILITY)) {
+        errors.push(`Update ${host.name} to move this bot.`);
+        continue;
+      }
       targetHostName = host.name;
     }
     botPlans.push({
@@ -453,6 +714,7 @@ export function buildConversionPlan(ws, input = {}, onlineHosts = []) {
       traceCount: bot.traceCount,
       proactiveCardRefCount: bot.proactiveCardRefCount,
       requiresExtendedReceipt: bot.requiresExtendedReceipt,
+      goalCount: bot.goalCount ?? 0,
       memoryBytes: bot.memoryBytes,
       profileFileCount: bot.profileFiles.length,
       skillCount: bot.skillCount,
@@ -559,6 +821,8 @@ export function exportBotBundle(ws, botId, sourceHostMeta = {}, priorRoutines = 
   const memory = ws.memory?.read ? ws.memory.read(botId) : "";
   const feedTaste = readFeedTaste(ws, botId);
   const profileMap = readBotProfileMap(ws, botId);
+  const continuityFiles = readBotContinuityFiles(ws, botId);
+  const goals = readBotGoalsForBundle(ws, botId);
 
   // Collect HTML frames owned by this bot's panels and chats.
   const frames = {};
@@ -635,6 +899,10 @@ export function exportBotBundle(ws, botId, sourceHostMeta = {}, priorRoutines = 
     memory,
     ...(feedTaste && { feedTaste }),
     ...(traces && { traces }),
+    continuity: {
+      files: continuityFiles,
+    },
+    goals,
     chats: exportedChats,
     runs: exportedRuns,
     panels: exportedPanels,
@@ -784,6 +1052,62 @@ export function computeBundleManifest(bundle) {
     0,
   );
   const requiresExtendedReceipt = traces.length > 0 || proactiveCardRefCount > 0;
+  const rawContinuityFiles =
+    bundle.continuity?.files && typeof bundle.continuity.files === "object" ? bundle.continuity.files : {};
+  const normalizedContinuityFiles = Object.fromEntries(
+    Object.entries(rawContinuityFiles)
+      .filter(([relPath, text]) => isSafeContinuityRelPath(relPath) && typeof text === "string")
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([relPath, text]) => [relPath, sha256(text)]),
+  );
+  const goals = Array.isArray(bundle.goals) ? bundle.goals : [];
+  const goalTitleById = new Map(goals.map((g) => [g?.item?.id, g?.item?.title ?? ""]));
+  let goalAttachmentCount = 0;
+  const normalizedGoals = goals
+    .map((g) => {
+      const item = g?.item ?? {};
+      const textFiles = g?.textFiles && typeof g.textFiles === "object" ? g.textFiles : {};
+      const attachments = Array.isArray(g?.attachments) ? g.attachments : [];
+      goalAttachmentCount += attachments.length;
+      const lrs = g?.letterReadState && typeof g.letterReadState === "object" ? g.letterReadState : null;
+      return {
+        title: item.title ?? "",
+        body: item.body ?? "",
+        status: item.status ?? "open",
+        category: item.category ?? "",
+        notToday: !!item.notToday,
+        isSubgoal: Boolean(item.parentGoalId),
+        parentTitle: item.parentGoalId ? (goalTitleById.get(item.parentGoalId) ?? "") : "",
+        linkedRoutineIds: Array.isArray(item.linkedRoutineIds) ? [...item.linkedRoutineIds].sort() : [],
+        progressCount: Number(item.progressCount ?? 0),
+        lastProgressAt: item.lastProgressAt ?? null,
+        textFiles: Object.fromEntries(
+          Object.entries(textFiles)
+            .filter(([relPath, text]) => isSafeGoalTextRelPath(relPath) && typeof text === "string")
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([relPath, text]) => [relPath, sha256(text)]),
+        ),
+        attachments: attachments
+          .map((att) => ({
+            relPath: att?.relPath ?? "",
+            sha256: att?.sha256 ?? "",
+            bytes: Number(att?.bytes ?? 0),
+          }))
+          .sort((a, b) => a.relPath.localeCompare(b.relPath)),
+        ...(lrs && Object.keys(lrs).length > 0 && {
+          letterReadState: Object.fromEntries(
+            Object.entries(lrs).sort(([a], [b]) => a.localeCompare(b)),
+          ),
+        }),
+      };
+    })
+    .sort((a, b) => {
+      const c1 = a.title.localeCompare(b.title);
+      if (c1 !== 0) return c1;
+      const c2 = a.parentTitle.localeCompare(b.parentTitle);
+      if (c2 !== 0) return c2;
+      return a.body.localeCompare(b.body);
+    });
 
   const baseForHash = {
     bot: {
@@ -801,6 +1125,8 @@ export function computeBundleManifest(bundle) {
     ),
     memory: memory.replace(/\r\n/g, "\n").trim(),
     ...(feedTaste && { feedTaste }),
+    ...(Object.keys(normalizedContinuityFiles).length > 0 && { continuityFiles: normalizedContinuityFiles }),
+    ...(normalizedGoals.length > 0 && { goals: normalizedGoals }),
     panels: panels
       .map((panel) => ({
         key: panel.key ?? "",
@@ -882,6 +1208,8 @@ export function computeBundleManifest(bundle) {
       .sort((a, b) => (a.main === b.main ? a.title.localeCompare(b.title) : a.main ? -1 : 1)),
   };
 
+  const bundleVersion = Number(bundle.version ?? 1);
+  const isV2 = bundleVersion >= 2;
   return {
     receiptVersion: MIGRATION_RECEIPT_VERSION,
     botId: bundle.bot?.id ?? "",
@@ -895,6 +1223,11 @@ export function computeBundleManifest(bundle) {
     skillCount: skills.length,
     pluginCount: pluginEnablement.length,
     projectRefCount: projectRefs.length,
+    ...(isV2 && {
+      goalCount: goals.length,
+      goalAttachmentCount,
+      continuityFileCount: Object.keys(normalizedContinuityFiles).length,
+    }),
     memoryBytes: Buffer.byteLength(baseForHash.memory, "utf8"),
     traceCount: traces.length,
     proactiveCardRefCount,
@@ -909,7 +1242,7 @@ export function computeBundleManifest(bundle) {
  */
 export function verifyTransferReceipt(expected, actual) {
   if (!expected || !actual) return { ok: false, reason: "Missing transfer verification receipt." };
-  const fields = [
+  const baseFields = [
     "chatCount",
     "messageCount",
     "routineCount",
@@ -921,7 +1254,7 @@ export function verifyTransferReceipt(expected, actual) {
     "memoryBytes",
     "contentSha256",
   ];
-  for (const field of fields) {
+  for (const field of baseFields) {
     if (expected[field] !== actual[field]) {
       return {
         ok: false,
@@ -944,6 +1277,28 @@ export function verifyTransferReceipt(expected, actual) {
         "Destination host does not support verifying proactive traces or alert cards. Update Botkins on the destination host before moving this bot.",
     };
   }
+  const v2Fields = ["goalCount", "goalAttachmentCount", "continuityFileCount"];
+  const hasContinuityItems =
+    (expected.goalCount ?? 0) > 0 ||
+    (expected.goalAttachmentCount ?? 0) > 0 ||
+    (expected.continuityFileCount ?? 0) > 0;
+  for (const field of v2Fields) {
+    if (expected[field] === undefined) continue;
+    if (actual[field] === undefined && hasContinuityItems) {
+      return {
+        ok: false,
+        incompatible: true,
+        reason:
+          "Destination host does not support verifying continuity stores or goals. Update Botkins on the destination host before moving this bot.",
+      };
+    }
+    if (expected[field] !== actual[field]) {
+      return {
+        ok: false,
+        reason: `Verification mismatch on ${field}: expected ${expected[field]}, target reported ${actual[field]}.`,
+      };
+    }
+  }
   if (hasExpectedExtended && hasActualExtended) {
     for (const field of ["traceCount", "proactiveCardRefCount", "extendedSha256"]) {
       if (expected[field] !== actual[field]) {
@@ -965,6 +1320,9 @@ export function readBackImportedBot(ws, importRecord) {
   const bot = ws.state.bots.find((item) => item.id === botId);
   if (!bot) throw new Error("Imported bot is missing from target workspace.");
 
+  const bundleVersion = Number(
+    importRecord.bundleVersion ?? (importRecord.manifest?.goalCount !== undefined ? 2 : 1),
+  );
   const chats = ownedBotChats(ws, botId);
   const chatIds = new Set(chats.map((chat) => chat.id));
   const panels = (ws.state.panels ?? []).filter((panel) => panel.botId === botId);
@@ -972,6 +1330,8 @@ export function readBackImportedBot(ws, importRecord) {
   const memory = ws.memory?.read ? ws.memory.read(botId) : "";
   const feedTaste = readFeedTaste(ws, botId);
   const profileMap = readBotProfileMap(ws, botId);
+  const continuityFiles = bundleVersion >= 2 ? readBotContinuityFiles(ws, botId) : {};
+  const goals = bundleVersion >= 2 ? readBotGoalsForBundle(ws, botId) : [];
 
   const frames = {};
   const frameEntries = (ws.state.frames ?? []).filter(
@@ -999,11 +1359,13 @@ export function readBackImportedBot(ws, importRecord) {
   const traces = readTracesRaw(ws, bot.id);
 
   return computeBundleManifest({
+    version: bundleVersion,
     bot,
     profileFiles: profileMap,
     memory,
     ...(feedTaste && { feedTaste }),
     ...(traces && { traces }),
+    ...(bundleVersion >= 2 && { continuity: { files: continuityFiles }, goals }),
     chats,
     runs,
     panels,
@@ -1053,7 +1415,7 @@ function writeImportedSkill(ws, skill) {
   return true;
 }
 
-function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest) {
+function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, stagedBlobs = new Map()) {
   const existing = ws.nodeHost.imports[transferId];
   if (existing && ws.state.bots.some((b) => b.id === existing.targetBotId)) {
     const verification = readBackImportedBot(ws, existing);
@@ -1185,11 +1547,18 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest) 
     }
   }
 
-  // Import memory, feed taste summary, proactive traces, & profile files.
+  // Import memory, continuity files, feed taste summary, proactive traces, & profile files.
   if (typeof bundle.memory === "string" && bundle.memory.trim()) {
     ws.memory.write(targetBotId, bundle.memory);
   }
-  if (typeof bundle.feedTaste === "string" && bundle.feedTaste.trim()) {
+  const hasContinuityFeedTaste =
+    bundle.continuity?.files &&
+    typeof bundle.continuity.files === "object" &&
+    typeof bundle.continuity.files["feed-taste.md"] === "string";
+  if (bundle.continuity?.files && typeof bundle.continuity.files === "object") {
+    writeBotContinuityFiles(ws, targetBotId, bundle.continuity.files);
+  }
+  if (!hasContinuityFeedTaste && typeof bundle.feedTaste === "string" && bundle.feedTaste.trim()) {
     writeFeedTaste(ws, targetBotId, bundle.feedTaste);
   }
   if (typeof bundle.traces === "string" && bundle.traces.trim()) {
@@ -1200,6 +1569,83 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest) 
     if (typeof text === "string" && text.length > 0) {
       writeBotProfileDirect(ws, targetBotId, file, text);
     }
+  }
+
+  // Import goals, S11 folders (textFiles + verified staged blobs), and letter read state.
+  if (Array.isArray(bundle.goals) && bundle.goals.length > 0) {
+    ws.state.board ??= [];
+    const fallbackGoalSpaceId = ws.spaces?.forCards?.("owner", "goal")?.id ?? "";
+    const spaceIds = new Set((ws.state.spaces ?? []).map((s) => s.id));
+    const orderedGoals = [...bundle.goals].sort((a, b) => {
+      const aSub = a?.item?.parentGoalId ? 1 : 0;
+      const bSub = b?.item?.parentGoalId ? 1 : 0;
+      return aSub - bSub;
+    });
+    const goalIdMap = new Map();
+    const touchedSpaces = new Set();
+    for (const entry of orderedGoals) {
+      if (!entry?.item || typeof entry.item !== "object") continue;
+      const item = structuredClone(entry.item);
+      const oldGoalId = String(item.id ?? "");
+      const validOldId = SAFE_GOAL_ID_RE.test(oldGoalId);
+      const idCollides =
+        !validOldId ||
+        ws.state.board.some((b) => b.id === oldGoalId) ||
+        existsSync(goalDirPath(ws.dir, oldGoalId));
+      const newGoalId = idCollides ? randomUUID() : oldGoalId;
+      if (oldGoalId) goalIdMap.set(oldGoalId, newGoalId);
+      item.id = newGoalId;
+      item.kind = "goal";
+      item.botId = targetBotId;
+      if (!item.spaceId || !spaceIds.has(item.spaceId)) {
+        item.spaceId = fallbackGoalSpaceId || item.spaceId || "";
+      }
+      if (item.parentGoalId) {
+        const mappedParent = goalIdMap.get(item.parentGoalId);
+        if (mappedParent) item.parentGoalId = mappedParent;
+        else delete item.parentGoalId;
+      }
+      ws.state.board.push(item);
+      if (item.spaceId) touchedSpaces.add(item.spaceId);
+
+      const folderRoot = goalDirPath(ws.dir, newGoalId);
+      const textFiles = entry.textFiles && typeof entry.textFiles === "object" ? entry.textFiles : {};
+      for (const [relPath, text] of Object.entries(textFiles)) {
+        if (!isSafeGoalTextRelPath(relPath) || typeof text !== "string") continue;
+        const dest = resolve(folderRoot, relPath);
+        if (!dest.startsWith(folderRoot + "/")) continue;
+        assertNoSymlinksInData(ws.dir, dest);
+        mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
+        const tmp = `${dest}.tmp.${process.pid}.${Date.now()}`;
+        writeFileSync(tmp, text, { mode: 0o600 });
+        renameSync(tmp, dest);
+      }
+
+      const attachments = Array.isArray(entry.attachments) ? entry.attachments : [];
+      for (const att of attachments) {
+        if (!att || !isSafeGoalAttachmentRelPath(att.relPath)) continue;
+        const staged = stagedBlobs.get(blobKeyOf(oldGoalId, att.relPath));
+        if (!staged?.tempPath || !existsSync(staged.tempPath)) {
+          throw new Error(`Missing staged attachment ${att.relPath} for goal ${oldGoalId}.`);
+        }
+        const dest = resolve(folderRoot, att.relPath);
+        if (!dest.startsWith(folderRoot + "/")) continue;
+        assertNoSymlinksInData(ws.dir, dest);
+        mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
+        const tmp = `${dest}.tmp.${process.pid}.${Date.now()}`;
+        copyFileSync(staged.tempPath, tmp);
+        renameSync(tmp, dest);
+      }
+
+      if (entry.letterReadState && typeof entry.letterReadState === "object") {
+        for (const [date, readAt] of Object.entries(entry.letterReadState)) {
+          if (typeof readAt === "number" && Number.isFinite(readAt) && readAt > 0) {
+            markGoalLetterRead(ws.dir, newGoalId, date, true, readAt);
+          }
+        }
+      }
+    }
+    for (const spaceId of touchedSpaces) ws.spaces?.touch?.(spaceId);
   }
 
   // Import custom skills.
@@ -1233,6 +1679,7 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest) 
     sourceBotId,
     targetBotId,
     botName: incomingBot.name,
+    bundleVersion: Number(bundle.version ?? 1),
     skillNames: importedSkillNames,
     manifest,
     status: "imported",
@@ -1280,6 +1727,7 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
       }
       delete ws.nodeHost.imports[transferId];
       staging.delete(transferId);
+      cleanupTransferStaging(ws.dir, transferId);
       ws.save();
     } else if (existingPresent) {
       return {
@@ -1313,8 +1761,12 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
         receiptVersion: MIGRATION_RECEIPT_VERSION,
         alreadyImported: false,
         receivedChunks: [...existingStage.chunks.keys()].sort((a, b) => a - b),
+        committedBlobs: [...(existingStage.blobs?.entries?.() ?? [])]
+          .filter(([, b]) => b.committed && existsSync(b.tempPath))
+          .map(([k]) => k),
       };
     }
+    cleanupTransferStaging(ws.dir, transferId);
     staging.set(transferId, {
       transferId,
       jobId: safeText(payload.jobId, 120),
@@ -1324,6 +1776,8 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
       totalChunks,
       totalBytes,
       chunks: new Map(),
+      blobs: new Map(),
+      stagingDir: stagingDirForTransfer(ws.dir, transferId),
       createdAt: Date.now(),
     });
     return {
@@ -1331,6 +1785,7 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
       receiptVersion: MIGRATION_RECEIPT_VERSION,
       alreadyImported: false,
       receivedChunks: [],
+      committedBlobs: [],
     };
   }
 
@@ -1352,6 +1807,138 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
     }
     stage.chunks.set(index, buf);
     return { status: "chunk_ok", index, received: stage.chunks.size, totalChunks: stage.totalChunks };
+  }
+
+  if (operation === "migrate.blob.start") {
+    const stage = staging.get(transferId);
+    if (!stage || stage.peerServerId !== peer.serverId) {
+      throw new Error("Unknown or expired migration staging session.");
+    }
+    const goalId = String(payload.goalId ?? "");
+    const relPath = String(payload.relPath ?? "");
+    const totalBytes = Number(payload.totalBytes);
+    const totalChunks = Number(payload.totalChunks);
+    const expectedSha256 = String(payload.sha256 ?? "");
+    if (!SAFE_GOAL_ID_RE.test(goalId)) throw new Error("Invalid goal ID for attachment.");
+    if (!isSafeGoalAttachmentRelPath(relPath)) throw new Error("Invalid attachment path.");
+    if (!Number.isInteger(totalBytes) || totalBytes < 0 || totalBytes > FILES_MAX_BYTES) {
+      throw new Error("Attachment exceeds size limit.");
+    }
+    const expectedChunks = totalBytes === 0 ? 0 : Math.ceil(totalBytes / CHUNK_BYTES);
+    if (!Number.isInteger(totalChunks) || totalChunks !== expectedChunks) {
+      throw new Error("Invalid attachment chunk count.");
+    }
+    if (!/^[a-f0-9]{64}$/.test(expectedSha256)) {
+      throw new Error("Invalid attachment checksum.");
+    }
+    const key = blobKeyOf(goalId, relPath);
+    let goalBytes = totalBytes;
+    for (const [k, existingBlob] of stage.blobs.entries()) {
+      if (k !== key && existingBlob.goalId === goalId) goalBytes += existingBlob.totalBytes;
+    }
+    if (goalBytes > FILES_MAX_BYTES) {
+      throw new Error("Goal attachments exceed 50 MiB cap.");
+    }
+    mkdirSync(stage.stagingDir, { recursive: true, mode: 0o700 });
+    const tempPath = join(stage.stagingDir, `${sha256(key).slice(0, 32)}.blob`);
+    writeFileSync(tempPath, Buffer.alloc(0), { mode: 0o600 });
+    stage.blobs.set(key, {
+      goalId,
+      relPath,
+      totalBytes,
+      totalChunks,
+      expectedSha256,
+      receivedChunks: new Set(),
+      tempPath,
+      committed: false,
+      actualBytes: 0,
+      actualSha256: "",
+    });
+    return { status: "blob_ready", goalId, relPath };
+  }
+
+  if (operation === "migrate.blob.chunk") {
+    const stage = staging.get(transferId);
+    if (!stage || stage.peerServerId !== peer.serverId) {
+      throw new Error("Unknown or expired migration staging session.");
+    }
+    const goalId = String(payload.goalId ?? "");
+    const relPath = String(payload.relPath ?? "");
+    const key = blobKeyOf(goalId, relPath);
+    const blob = stage.blobs.get(key);
+    if (!blob || blob.committed) {
+      throw new Error("Unknown or already committed attachment staging session.");
+    }
+    const index = Number(payload.index);
+    if (!Number.isInteger(index) || index < 0 || index >= blob.totalChunks) {
+      throw new Error("Invalid attachment chunk index.");
+    }
+    if (typeof payload.data !== "string" || typeof payload.sha256 !== "string") {
+      throw new Error("Invalid attachment chunk payload.");
+    }
+    const buf = Buffer.from(payload.data, "base64");
+    if (buf.length > CHUNK_BYTES) throw new Error("Attachment chunk exceeds chunk size.");
+    if (sha256(buf) !== payload.sha256) throw new Error("Attachment chunk checksum mismatch.");
+    const offset = index * CHUNK_BYTES;
+    const isLast = index === blob.totalChunks - 1;
+    if ((!isLast && buf.length !== CHUNK_BYTES) || offset + buf.length > blob.totalBytes || (isLast && offset + buf.length !== blob.totalBytes)) {
+      throw new Error("Attachment chunk length mismatch.");
+    }
+    const fd = openSync(blob.tempPath, "r+");
+    try {
+      writeSync(fd, buf, 0, buf.length, offset);
+    } finally {
+      closeSync(fd);
+    }
+    blob.receivedChunks.add(index);
+    return {
+      status: "blob_chunk_ok",
+      goalId,
+      relPath,
+      index,
+      received: blob.receivedChunks.size,
+      totalChunks: blob.totalChunks,
+    };
+  }
+
+  if (operation === "migrate.blob.commit") {
+    const stage = staging.get(transferId);
+    if (!stage || stage.peerServerId !== peer.serverId) {
+      throw new Error("Unknown or expired migration staging session.");
+    }
+    const goalId = String(payload.goalId ?? "");
+    const relPath = String(payload.relPath ?? "");
+    const key = blobKeyOf(goalId, relPath);
+    const blob = stage.blobs.get(key);
+    if (!blob) throw new Error("Unknown attachment staging session.");
+    if (blob.committed) {
+      return {
+        status: "blob_committed",
+        goalId,
+        relPath,
+        bytes: blob.actualBytes,
+        sha256: blob.actualSha256,
+      };
+    }
+    if (blob.receivedChunks.size !== blob.totalChunks) {
+      throw new Error(`Incomplete attachment transfer (${blob.receivedChunks.size}/${blob.totalChunks} chunks).`);
+    }
+    const actualBytes = existsSync(blob.tempPath) ? statSync(blob.tempPath).size : -1;
+    if (actualBytes !== blob.totalBytes) {
+      rmSync(blob.tempPath, { force: true });
+      stage.blobs.delete(key);
+      throw new Error("Attachment byte length mismatch.");
+    }
+    const { sha256: actualSha256 } = sha256File(blob.tempPath);
+    if (actualSha256 !== blob.expectedSha256 || (payload.sha256 && payload.sha256 !== actualSha256)) {
+      rmSync(blob.tempPath, { force: true });
+      stage.blobs.delete(key);
+      throw new Error("Attachment checksum mismatch.");
+    }
+    blob.committed = true;
+    blob.actualBytes = actualBytes;
+    blob.actualSha256 = actualSha256;
+    return { status: "blob_committed", goalId, relPath, bytes: actualBytes, sha256: actualSha256 };
   }
 
   if (operation === "migrate.commit") {
@@ -1388,10 +1975,37 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
     if (stage.manifest?.extendedSha256 && computed.extendedSha256 !== stage.manifest.extendedSha256) {
       throw new Error("Migration bundle extended checksum mismatch before import.");
     }
+    // Verify all declared goal attachments were streamed, committed, and match SHA-256 on disk.
+    for (const goal of Array.isArray(bundle.goals) ? bundle.goals : []) {
+      const goalId = String(goal?.item?.id ?? "");
+      const attachments = Array.isArray(goal?.attachments) ? goal.attachments : [];
+      let goalBytes = 0;
+      for (const att of attachments) {
+        if (!SAFE_GOAL_ID_RE.test(goalId) || !isSafeGoalAttachmentRelPath(att?.relPath)) {
+          throw new Error("Invalid goal attachment descriptor in migration bundle.");
+        }
+        goalBytes += Number(att.bytes ?? 0);
+        if (goalBytes > FILES_MAX_BYTES) throw new Error("Goal attachments exceed 50 MiB cap.");
+        const staged = stage.blobs?.get(blobKeyOf(goalId, att.relPath));
+        if (!staged || !staged.committed || !existsSync(staged.tempPath)) {
+          throw new Error(`Missing committed attachment ${att.relPath} for goal ${goalId}.`);
+        }
+        if (staged.actualBytes !== Number(att.bytes) || staged.actualSha256 !== att.sha256) {
+          throw new Error(`Attachment checksum mismatch for ${att.relPath}.`);
+        }
+        if (sha256File(staged.tempPath).sha256 !== att.sha256) {
+          throw new Error(`Staged attachment corrupted on disk for ${att.relPath}.`);
+        }
+      }
+    }
     await peer.verify();
-    const res = importBotBundleOnTarget(ws, peer, transferId, stage.jobId, bundle, computed);
-    staging.delete(transferId);
-    return res;
+    try {
+      const res = importBotBundleOnTarget(ws, peer, transferId, stage.jobId, bundle, computed, stage.blobs);
+      return res;
+    } finally {
+      staging.delete(transferId);
+      cleanupTransferStaging(ws.dir, transferId);
+    }
   }
 
   if (operation === "migrate.verify") {
@@ -1433,6 +2047,8 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
   }
 
   if (operation === "migrate.rollback") {
+    staging.delete(transferId);
+    cleanupTransferStaging(ws.dir, transferId);
     const record = ws.nodeHost.imports[transferId];
     if (!record) return { status: "not_found", disabledRoutines: 0 };
     await peer.verify();
@@ -1516,6 +2132,8 @@ export function createConversionSnapshot(ws, jobId, meta = {}) {
   copyIfExists("files");
   copyIfExists("frames");
   copyIfExists("skills");
+  copyIfExists("goals");
+  copyIfExists("goal-letter-state.json");
   copyIfExists("plugins.json");
 
   const workspaceBytes = existsSync(join(dir, "workspace.json"))
@@ -1600,6 +2218,11 @@ export async function undoConversion(ws, { snapshotId, peers } = {}) {
   restoreDir("files");
   restoreDir("frames");
   restoreDir("skills");
+  restoreDir("goals");
+  const snapLetterState = join(snapshot.path, "goal-letter-state.json");
+  const dstLetterState = join(ws.dir, "goal-letter-state.json");
+  rmSync(dstLetterState, { force: true });
+  if (existsSync(snapLetterState)) cpSync(snapLetterState, dstLetterState);
   if (existsSync(join(snapshot.path, "plugins.json"))) {
     cpSync(join(snapshot.path, "plugins.json"), join(ws.dir, "plugins.json"));
     if (ws.plugins) {
@@ -1810,16 +2433,110 @@ export function sourceBotFingerprint(ws, botId, sourceHostMeta = {}, priorRoutin
   return sourceFingerprintOf(exportBotBundle(ws, botId, sourceHostMeta, priorRoutines).payload);
 }
 
+async function streamGoalAttachmentsToTarget(ws, peers, item, pin, payload, committedBlobs) {
+  const goals = Array.isArray(payload.goals) ? payload.goals : [];
+  for (const goal of goals) {
+    const goalId = String(goal?.item?.id ?? "");
+    const attachments = Array.isArray(goal?.attachments) ? goal.attachments : [];
+    if (!goalId || !attachments.length) continue;
+    const folderRoot = goalDirPath(ws.dir, goalId);
+    for (const att of attachments) {
+      const key = blobKeyOf(goalId, att.relPath);
+      if (committedBlobs.has(key)) continue;
+      const srcPath = resolve(folderRoot, att.relPath);
+      if (!srcPath.startsWith(folderRoot + "/")) {
+        throw new Error(`Unsafe goal attachment path: ${att.relPath}`);
+      }
+      assertNoSymlinksInData(ws.dir, srcPath);
+      const totalBytes = Number(att.bytes ?? 0);
+      const totalChunks = totalBytes === 0 ? 0 : Math.ceil(totalBytes / CHUNK_BYTES);
+      await peers.call(
+        item.targetHostId,
+        "migrate.blob.start",
+        {
+          transferId: item.transferId,
+          goalId,
+          relPath: att.relPath,
+          totalBytes,
+          totalChunks,
+          sha256: att.sha256,
+        },
+        pin,
+      );
+      if (totalChunks > 0) {
+        const fd = openSync(srcPath, "r");
+        try {
+          const chunkBuf = Buffer.allocUnsafe(CHUNK_BYTES);
+          for (let index = 0; index < totalChunks; index++) {
+            const offset = index * CHUNK_BYTES;
+            const want = Math.min(CHUNK_BYTES, totalBytes - offset);
+            const read = readSync(fd, chunkBuf, 0, want, offset);
+            if (read !== want) {
+              throw new Error(`Attachment ${att.relPath} changed while streaming.`);
+            }
+            const slice = chunkBuf.subarray(0, read);
+            await peers.call(
+              item.targetHostId,
+              "migrate.blob.chunk",
+              {
+                transferId: item.transferId,
+                goalId,
+                relPath: att.relPath,
+                index,
+                data: slice.toString("base64"),
+                sha256: sha256(slice),
+              },
+              pin,
+            );
+          }
+        } finally {
+          closeSync(fd);
+        }
+      }
+      await peers.call(
+        item.targetHostId,
+        "migrate.blob.commit",
+        {
+          transferId: item.transferId,
+          goalId,
+          relPath: att.relPath,
+          sha256: att.sha256,
+        },
+        pin,
+      );
+    }
+  }
+}
+
 async function transferBotToTarget(
   ws,
   peers,
   item,
   { serverId, name },
   pin,
-  { replaceSha256 = null, replaceExtendedSha256 = null } = {},
+  { replaceSha256 = null, replaceExtendedSha256 = null, targetCapabilities = null } = {},
 ) {
-  const { payload, manifest } = exportBotBundle(ws, item.botId, { serverId, name }, item.priorRoutines);
-  const sourceFingerprint = sourceFingerprintOf(payload);
+  const exported = exportBotBundle(ws, item.botId, { serverId, name }, item.priorRoutines);
+  const sourceFingerprint = sourceFingerprintOf(exported.payload);
+  let { payload, manifest } = exported;
+  let caps = Array.isArray(targetCapabilities) ? targetCapabilities : null;
+  if (!caps) {
+    try {
+      const capRes = await peers.call(item.targetHostId, "capabilities", {}, pin);
+      caps = Array.isArray(capRes?.capabilities) ? capRes.capabilities : [];
+    } catch {
+      caps = [];
+    }
+  }
+  if (!caps.includes(CONTINUITY_CAPABILITY)) {
+    if (bundleHasContinuityData(payload)) {
+      throw new Error(`Update ${item.targetHostName || "the destination host"} to move this bot.`);
+    }
+    payload = { ...payload, version: 1 };
+    delete payload.continuity;
+    delete payload.goals;
+    manifest = computeBundleManifest(payload);
+  }
   const serialized = Buffer.from(JSON.stringify(payload), "utf8");
   if (serialized.length > MAX_TRANSFER_BYTES) {
     throw new Error(`${item.botName} exceeds the maximum transfer size (${MAX_TRANSFER_BYTES} bytes).`);
@@ -1866,6 +2583,7 @@ async function transferBotToTarget(
       return transferBotToTarget(ws, peers, item, { serverId, name }, pin, {
         replaceSha256: item.verification?.contentSha256 ?? beginRes.verification.contentSha256,
         replaceExtendedSha256: item.verification?.extendedSha256 ?? beginRes.verification.extendedSha256 ?? null,
+        targetCapabilities: caps,
       });
     }
     if (!check.ok) throw new Error(check.reason);
@@ -1887,6 +2605,9 @@ async function transferBotToTarget(
       pin,
     );
   }
+
+  const committedBlobs = new Set(Array.isArray(beginRes?.committedBlobs) ? beginRes.committedBlobs : []);
+  await streamGoalAttachmentsToTarget(ws, peers, item, pin, payload, committedBlobs);
 
   const commitRes = await peers.call(
     item.targetHostId,

@@ -772,6 +772,7 @@ export class Upkeep {
         }
         let passCost = 0;
 
+        const previousRunAt = this.state.passLastRun[`${pass.id}:${scopeKey}`] ?? 0;
         const ctx = {
           ws: this.ws,
           pass,
@@ -783,6 +784,7 @@ export class Upkeep {
           primaryScope,
           model,
           now: this.now(),
+          lastRunAt: previousRunAt,
           timeZone: tz,
           trigger,
           force: Boolean(force),
@@ -880,9 +882,9 @@ export class Upkeep {
         });
         if (promoted?.ok && promoted.status === "promoted" && typeof pass.onPromoted === "function") {
           try {
-            await pass.onPromoted(ctx, promoted);
+            await pass.onPromoted(ctx, promoted, changeSet);
           } catch {
-            // Post-promote housekeeping (such as 30-night dream pruning) must not undo a committed promotion.
+            // Post-promote housekeeping (such as 30-night dream pruning or letter events) must not undo a committed promotion.
           }
         }
         return promoted;

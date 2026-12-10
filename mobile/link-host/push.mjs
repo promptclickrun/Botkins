@@ -52,10 +52,11 @@ export const DEFAULT_PREFS = {
   activities: true,
   updates: true,
   spaces: true,
+  goalLetters: false,
   bots: { mode: "all", ids: [] },
   mutedBots: [],
 };
-const BOOL_PREFS = ["replies", "requests", "routines", "previews", "activities", "updates", "spaces"];
+const BOOL_PREFS = ["replies", "requests", "routines", "previews", "activities", "updates", "spaces", "goalLetters"];
 const MAX_BOT_IDS = 200;
 const MAX_BOT_ID_LEN = 128;
 /** A version the computer may name in an update notice ("0.16.5", "1.0.0-beta.2"). */
@@ -1130,6 +1131,27 @@ export class Push {
         .finally(() => this.updating.delete(sending));
     }
     return told;
+  }
+  /** Sends an opt-in notification when a new Goal Briefing Letter is written for an owner goal. */
+  goalLetter(payload) {
+    if (!payload?.goalId || !payload?.date) return 0;
+    const title = firstLine(payload.goalTitle || payload.title || "Goal Briefing Letter");
+    const body = firstLine(payload.nextStep || payload.preview || payload.summary || "A new Goal Briefing Letter is ready in Today > Goals.");
+    const content = {
+      t: title,
+      m: body,
+      k: "goal-letter",
+      g: String(payload.goalId),
+      d: String(payload.date),
+    };
+    const sends = [];
+    for (const device of this.store.data.devices) {
+      if (device.memberId || !this.wants(device, "goalLetters", payload.botId)) continue;
+      const record = this.store.push(device.id);
+      if (record) sends.push(this.alert(device.id, record, content, { expiration: 24 * 60 * 60, collapse: `goal-letter:${payload.goalId}:${payload.date}` }));
+    }
+    if (sends.length) void this.send(sends);
+    return sends.length;
   }
   /** Sends one notification and answers with what the relay said, so the phone's settings can show a failure. */
   async test(deviceId) {

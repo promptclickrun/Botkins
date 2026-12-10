@@ -216,6 +216,14 @@ const POLICY = {
   boardAct: ["today", "use"],
   feedBrief: ["today", "view"],
   setFeedBrief: ["today", "use"],
+  goalCreate: ["today", "create"],
+  goalRead: ["today", "view"],
+  goalProgressAdd: ["today", "use"],
+  goalDocSave: ["today", "manage"],
+  goalNoteSave: ["today", "manage"],
+  goalLetterRead: ["today", "use"],
+  goalLeads: "owner",
+  goalLeadRespond: "owner",
   // Spaces ("spaces-v1", docs/spaces.md). The scope key stays `today`. Each also needs the space (spaceRule below).
   "spaces.read": ["today", "view"],
   "spaces.create": ["today", "create"],
@@ -1015,6 +1023,29 @@ function spaceRule(principal, team, role, method, args, lookups) {
       return panel ? change(spaceOf(panel.spaceId), GONE_PANEL) : GONE_PANEL;
     }
     case "boardAct": {
+      const card = typeof args[0] === "string" ? lookup("card", args[0], lookups) : null;
+      return card && visible(role, card.botId) ? change(spaceOf(card.spaceId), GONE_CARD) : GONE_CARD;
+    }
+    case "goalCreate": {
+      const data = args[0];
+      if (data?.botId && !visible(role, data.botId)) return "That bot isn't available to your team role.";
+      if (data?.parentGoalId) {
+        const parent = lookup("card", data.parentGoalId, lookups);
+        if (!parent || !visible(role, parent.botId)) return GONE_CARD;
+        return change(spaceOf(parent.spaceId), GONE_CARD);
+      }
+      if (data?.spaceId) return change(spaceOf(data.spaceId), GONE_SPACE);
+      return "";
+    }
+    case "goalRead": {
+      const card = typeof args[0] === "string" ? lookup("card", args[0], lookups) : null;
+      if (!card || !visible(role, card.botId)) return GONE_CARD;
+      return canIn(spaceOf(card.spaceId)) ? "" : GONE_CARD;
+    }
+    case "goalProgressAdd":
+    case "goalDocSave":
+    case "goalNoteSave":
+    case "goalLetterRead": {
       const card = typeof args[0] === "string" ? lookup("card", args[0], lookups) : null;
       return card && visible(role, card.botId) ? change(spaceOf(card.spaceId), GONE_CARD) : GONE_CARD;
     }

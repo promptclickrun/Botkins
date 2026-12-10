@@ -25,6 +25,7 @@ import {
   validateSynthesisMarkdown,
 } from "./dreaming.mjs";
 import { MEMORY_MAX } from "./memory.mjs";
+import { listGoalNotes, rotateGoalBriefs } from "./goal-workspaces.mjs";
 
 const STAGING_TTL_MS = 24 * 60 * 60 * 1000;
 const QUARANTINE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
@@ -44,6 +45,8 @@ const NULLABLE_WORKSPACE_FIELDS = new Set([
   "progress",
   "progressNote",
   "progressAt",
+  "progressCount",
+  "lastProgressAt",
   "lastStudiedAt",
   "measuredAt",
   "uses",
@@ -383,19 +386,49 @@ export function classifyTarget(relPath, { scopes = [], botId } = {}) {
   }
   // S11: goals/<goalId>/...
   if ((m = /^goals\/([\w-]{1,80})\/(GOAL\.md|progress\.jsonl|study\.json|briefs\/\d{4}-\d{2}-\d{2}\.md)$/.exec(clean))) {
-    const err = checkOwner();
-    if (err) return err;
     const sub = m[2];
     if (sub === "GOAL.md") {
+      const err = checkOwner();
+      if (err) return err;
       return { ok: true, storeId: "S11-goal", scope: "goals", goalId: m[1], isMarkdown: true, maxBytes: STORE_CAPS.goalMdBytes, promptVisible: false, forbidSensitive: false, allowToolSource: false };
     }
+    const ownerAllowed = scopeSet.has("owner");
+    if (!ownerAllowed) {
+      if (!scopeSet.has("bot") || !botId || !BOT_ID_RE.test(botId)) {
+        return { ok: false, reason: "scope-missing-bot" };
+      }
+    }
+    const needsGoalOwnershipCheck = !ownerAllowed;
     if (sub === "progress.jsonl") {
-      return { ok: true, storeId: "S11-progress", scope: "goals", goalId: m[1], isJsonl: true, maxBytes: STORE_CAPS.goalProgressBytes, maxEntries: STORE_CAPS.goalProgressEntries, promptVisible: false, forbidSensitive: false, allowToolSource: true };
+      return { ok: true, storeId: "S11-progress", scope: "goals", goalId: m[1], botId: needsGoalOwnershipCheck ? botId : null, needsGoalOwnershipCheck, isJsonl: true, maxBytes: STORE_CAPS.goalProgressBytes, maxEntries: STORE_CAPS.goalProgressEntries, promptVisible: false, forbidSensitive: false, allowToolSource: true };
     }
     if (sub === "study.json") {
-      return { ok: true, storeId: "S11-study", scope: "goals", goalId: m[1], isJson: true, maxBytes: STORE_CAPS.goalStudyBytes, promptVisible: false, forbidSensitive: false, allowToolSource: false };
+      return { ok: true, storeId: "S11-study", scope: "goals", goalId: m[1], botId: needsGoalOwnershipCheck ? botId : null, needsGoalOwnershipCheck, isJson: true, maxBytes: STORE_CAPS.goalStudyBytes, promptVisible: false, forbidSensitive: false, allowToolSource: false };
     }
-    return { ok: true, storeId: "S11-brief", scope: "goals", goalId: m[1], isMarkdown: true, maxBytes: STORE_CAPS.goalBriefBytes, promptVisible: false, forbidSensitive: false, allowToolSource: false };
+    return { ok: true, storeId: "S11-brief", scope: "goals", goalId: m[1], botId: needsGoalOwnershipCheck ? botId : null, needsGoalOwnershipCheck, isMarkdown: true, maxBytes: STORE_CAPS.goalBriefBytes, promptVisible: false, forbidSensitive: true, allowToolSource: false };
+  }
+  // S11-notes: goals/<goalId>/notes/<safe-file>
+  if ((m = /^goals\/([\w-]{1,80})\/notes\/([a-zA-Z0-9][a-zA-Z0-9._-]{0,120}(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,120}){0,3})$/.exec(clean))) {
+    const ownerAllowed = scopeSet.has("owner");
+    if (!ownerAllowed) {
+      if (!scopeSet.has("bot") || !botId || !BOT_ID_RE.test(botId)) {
+        return { ok: false, reason: "scope-missing-bot" };
+      }
+    }
+    const needsGoalOwnershipCheck = !ownerAllowed;
+    return {
+      ok: true,
+      storeId: "S11-notes",
+      scope: "goals",
+      goalId: m[1],
+      botId: needsGoalOwnershipCheck ? botId : null,
+      needsGoalOwnershipCheck,
+      isMarkdown: true,
+      maxBytes: STORE_CAPS.goalNotesBytes,
+      promptVisible: false,
+      forbidSensitive: false,
+      allowToolSource: false,
+    };
   }
   // S17: files/<botId>/(AGENTS|USER|TOOLS|PROACTIVE_PREFERENCES).md (never IDENTITY.md)
   if ((m = /^files\/([\w-]{1,80})\/(AGENTS\.md|USER\.md|TOOLS\.md|PROACTIVE_PREFERENCES\.md|IDENTITY\.md)$/.exec(clean))) {
@@ -433,12 +466,12 @@ export function classifyTarget(relPath, { scopes = [], botId } = {}) {
       maxBytes: STORE_CAPS.feedTasteBytes, promptVisible: true, forbidSensitive: true, allowToolSource: false,
     };
   }
-  // S20: memory/@owner/goal-leads.jsonl
-  if (clean === "memory/@owner/goal-leads.jsonl") {
-    const err = checkOwner();
+  // S20: memory/<botId>/goal-leads.jsonl
+  if ((m = /^memory\/([\w-]{1,80})\/goal-leads\.jsonl$/.exec(clean))) {
+    const err = checkBot(m[1]);
     if (err) return err;
     return {
-      ok: true, storeId: "S20", scope: "owner", isJsonl: true,
+      ok: true, storeId: "S20", scope: "bot", botId: m[1], isJsonl: true,
       maxBytes: STORE_CAPS.goalLeadsBytes, maxEntries: STORE_CAPS.goalLeadsEntries,
       promptVisible: false, forbidSensitive: false, allowToolSource: false,
     };
@@ -676,6 +709,7 @@ function forEachContinuityJsonlFile(ws, visitor) {
         visitDir(join(botDir, "daily"));
         visitFile(join(botDir, "alignment", "repairs.jsonl"));
         visitFile(join(botDir, "traces.jsonl"));
+        visitFile(join(botDir, "goal-leads.jsonl"));
       }
     }
   } catch { /* ignore */ }
@@ -693,7 +727,7 @@ function forEachContinuityJsonlFile(ws, visitor) {
 }
 
 /** Collects all erased text hashes across every continuity JSONL store on the host (§4.5). */
-function collectAllErasedHashes(ws, hostKey = "") {
+export function collectAllErasedHashes(ws, hostKey = "") {
   const erasedHashes = new Set();
   forEachContinuityJsonlFile(ws, (_filePath, buf) => {
     for (const line of buf.toString("utf8").split("\n")) {
@@ -766,6 +800,7 @@ function collectLiveEntryIds(ws, botId) {
     scanDir(join(ws.dir, "memory", botId, "daily"));
     scanFile(join(ws.dir, "memory", botId, "alignment", "repairs.jsonl"));
     scanFile(join(ws.dir, "memory", botId, "traces.jsonl"));
+    scanFile(join(ws.dir, "memory", botId, "goal-leads.jsonl"));
     const stateBuf = readBytesOrNull(join(ws.dir, "memory", botId, "alignment", "state.json"), ws);
     if (stateBuf) {
       try {
@@ -836,7 +871,7 @@ function canBankCurateDemote(line, liveMemoryLength, bankEntries, hostKey = "") 
 
 // ── Workspace ops helpers (§7.4 / §7.5) ──
 
-function isOwnerBoardSpace(ws, spaceId) {
+export function isOwnerBoardSpace(ws, spaceId) {
   if (!spaceId) return true;
   const spaces = ws?.state?.spaces;
   if (!Array.isArray(spaces) || spaces.length === 0) return true;
@@ -890,11 +925,15 @@ function validateWorkspaceFields(ws, kind, fields, { mode = "patch", botId = nul
   }
 
   if (kind === "board-goal-progress") {
-    const allowed = new Set(["progress", "progressNote", "progressAt", "lastStudiedAt", "status"]);
+    const allowed = new Set(["progress", "progressNote", "progressAt", "progressCount", "lastProgressAt", "lastStudiedAt", "status"]);
     for (const [k, v] of entries) {
       if (!allowed.has(k)) return { ok: false, reason: "workspace-op-disallowed-field" };
       if (k === "progress") {
         if (v !== null && v !== undefined && !(typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100)) {
+          return { ok: false, reason: "workspace-op-invalid-value" };
+        }
+      } else if (k === "progressCount") {
+        if (v !== null && v !== undefined && !(typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 100000)) {
           return { ok: false, reason: "workspace-op-invalid-value" };
         }
       } else if (k === "progressNote") {
@@ -905,7 +944,7 @@ function validateWorkspaceFields(ws, kind, fields, { mode = "patch", botId = nul
             if (!guard.ok) return { ok: false, reason: guard.reason };
           }
         }
-      } else if (k === "progressAt" || k === "lastStudiedAt") {
+      } else if (k === "progressAt" || k === "lastProgressAt" || k === "lastStudiedAt") {
         if (v !== null && v !== undefined && !(typeof v === "number" && Number.isFinite(v) && v > 0)) {
           return { ok: false, reason: "workspace-op-invalid-value" };
         }
@@ -1300,7 +1339,12 @@ const VALID_STATIC_REJECTION_CODES = new Set([
   "jsonl-noop",
   "erased-tombstone-removed",
   "wrong-bank-kind",
+  "wrong-entry-kind",
+  "goal-not-found",
+  "goal-not-owner-space",
+  "goal-wrong-bot",
   "cap-exceeded-bytes",
+  "cap-exceeded-goal-notes",
   "memory-over-max",
   "cap-exceeded-entries",
   "cap-exceeded-open-repairs",
@@ -1721,6 +1765,18 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "", r
     if (!meta.ok) {
       return { ok: false, status: "rejected", reason: meta.reason };
     }
+    if (meta.needsGoalOwnershipCheck) {
+      const goal = (ws?.state?.board ?? []).find((i) => i.id === meta.goalId && i.kind === "goal");
+      if (!goal) {
+        return { ok: false, status: "rejected", reason: "goal-not-found" };
+      }
+      if (!isOwnerBoardSpace(ws, goal.spaceId)) {
+        return { ok: false, status: "rejected", reason: "goal-not-owner-space" };
+      }
+      if (!botId || goal.botId !== botId) {
+        return { ok: false, status: "rejected", reason: "goal-wrong-bot" };
+      }
+    }
     let livePath;
     try {
       livePath = resolveDataPath(ws, target.path).full;
@@ -1928,6 +1984,7 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "", r
   }
 
   // Rules 1-5 on every prepared target
+  const stagedNotesByGoal = new Map();
   for (const item of preparedTargets) {
     const { target, meta, liveBuf, finalBuf, touchedIndices } = item;
     const text = finalBuf.toString("utf8");
@@ -1935,6 +1992,17 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "", r
     // Rule 2: §3.2 byte/char caps
     if (meta.maxBytes && finalBuf.length > meta.maxBytes) {
       return { ok: false, status: "rejected", reason: "cap-exceeded-bytes" };
+    }
+    if (meta.storeId === "S11-notes" && meta.goalId) {
+      let entry = stagedNotesByGoal.get(meta.goalId);
+      if (!entry) {
+        entry = { totalBytes: listGoalNotes(ws.dir, meta.goalId, { limit: 1000 }).totalBytes };
+        stagedNotesByGoal.set(meta.goalId, entry);
+      }
+      entry.totalBytes = entry.totalBytes - (liveBuf ? liveBuf.length : 0) + finalBuf.length;
+      if (entry.totalBytes > STORE_CAPS.goalNotesBytes) {
+        return { ok: false, status: "rejected", reason: "cap-exceeded-goal-notes" };
+      }
     }
     if (meta.isMemory && text.length > MEMORY_MAX) {
       return { ok: false, status: "rejected", reason: "memory-over-max" };
@@ -1996,6 +2064,12 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "", r
             if (meta.bankKind && rec.kind !== meta.bankKind) {
               return { ok: false, status: "rejected", reason: `line-${i + 1}:wrong-bank-kind` };
             }
+            if (meta.storeId === "S20" && rec.kind !== "goal-lead") {
+              return { ok: false, status: "rejected", reason: `line-${i + 1}:wrong-entry-kind` };
+            }
+            if (meta.storeId === "S11-progress" && rec.kind !== "progress") {
+              return { ok: false, status: "rejected", reason: `line-${i + 1}:wrong-entry-kind` };
+            }
             const guard = continuityGuard(rec, {
               ws,
               knownEntryIds: knownIds,
@@ -2023,6 +2097,17 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "", r
         parsed = JSON.parse(text);
       } catch {
         return { ok: false, status: "rejected", reason: "invalid-json" };
+      }
+      if (meta.storeId === "S11-study") {
+        const lines = text.split(/\r?\n/);
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i];
+          if (!line.trim()) continue;
+          const guard = continuityGuard(line, { ws, forbidSensitive: false });
+          if (!guard.ok) {
+            return { ok: false, status: "rejected", reason: `line-${i + 1}:${guard.reason}` };
+          }
+        }
       }
       if (meta.maxItems) {
         const count = Array.isArray(parsed)
@@ -2368,10 +2453,19 @@ export async function promoteStaged(ws, runDir, { withLock, lockAlreadyHeld = fa
     _faultInject?.("after-promote-journal", { promoteId, runDir: safeRunDir });
 
     // Step 3: Atomically replace/write each staged target file.
+    const briefGoalsRotated = new Set();
     for (let i = 0; i < preparedTargets.length; i++) {
       const item = preparedTargets[i];
       safeWriteAtomic(ws, item.livePath, item.finalBuf);
+      if (item.meta.storeId === "S11-brief" && item.meta.goalId) {
+        briefGoalsRotated.add(item.meta.goalId);
+      }
       _faultInject?.("after-target", { promoteId, runDir: safeRunDir, index: i, path: item.target.path });
+    }
+    for (const goalId of briefGoalsRotated) {
+      try {
+        rotateGoalBriefs(ws.dir, goalId);
+      } catch { /* best-effort archival rotation after atomic write */ }
     }
 
     // Step 4: Apply workspaceOps and save workspace state.

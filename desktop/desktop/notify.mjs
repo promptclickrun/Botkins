@@ -100,6 +100,15 @@ export function decide(event, { settings, focused, now = new Date(), timeZone, m
       body: firstLine(event.body) || "Workflow notification.",
     };
   }
+  if (event.type === "goal.letter") {
+    if (prefs.goalLetters !== true) return null;
+    const botId = event.bot?.id ?? event.botId ?? null;
+    if (botId && !allowsBot(prefs, botId)) return null;
+    return {
+      title: (event.title || "Goal briefing") + (event.date ? " · " + event.date : ""),
+      body: firstLine(event.preview || event.headline) || "A new Goal Briefing Letter is ready in Today › Goals.",
+    };
+  }
   if (event.type !== "turn") return null;
   const { chat, run } = event;
   if (!run || run.notify === false || run.status === "Stopped" || run.status === "Working" || chat?.temporary) return null;
@@ -190,6 +199,9 @@ export class Notifier {
     );
     workspace.events.on("workflow.notify", (payload) =>
       this.consider({ type: "workflow.notify", ...payload }),
+    );
+    workspace.events.on("goal.letter", (payload) =>
+      this.consider({ type: "goal.letter", ...payload, bot: this.bot(payload?.botId) }),
     );
   }
   bot(id) {

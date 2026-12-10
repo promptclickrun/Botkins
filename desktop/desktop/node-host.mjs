@@ -769,6 +769,7 @@ export class NodeHost {
     return {
       version: CAPABILITIES_VERSION,
       migrationReceiptVersion: MIGRATION_RECEIPT_VERSION,
+      capabilities: ["continuity-v1"],
       role: this.enabled ? "node" : "standard",
       name: this.enabled && this.name ? this.name : undefined,
       online: this.enabled ? !this.paused : true,

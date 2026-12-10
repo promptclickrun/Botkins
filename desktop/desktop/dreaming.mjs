@@ -614,6 +614,7 @@ function collectErasedHashesForHost(ws, hostKey = "") {
           scanDirJsonl(join("memory", bId, "daily"));
           scanJsonl(join("memory", bId, "alignment", "repairs.jsonl"));
           scanJsonl(join("memory", bId, "traces.jsonl"));
+          scanJsonl(join("memory", bId, "goal-leads.jsonl"));
           const stateRaw = safeReadUtf8(ws, join("memory", bId, "alignment", "state.json"));
           if (stateRaw) {
             try {
@@ -677,6 +678,7 @@ function collectLiveEntryIdsForBot(ws, botId) {
     scanDirJsonl(join("memory", botId, "daily"));
     scanJsonl(join("memory", botId, "alignment", "repairs.jsonl"));
     scanJsonl(join("memory", botId, "traces.jsonl"));
+    scanJsonl(join("memory", botId, "goal-leads.jsonl"));
     const stateRaw = safeReadUtf8(ws, join("memory", botId, "alignment", "state.json"));
     if (stateRaw) {
       try {

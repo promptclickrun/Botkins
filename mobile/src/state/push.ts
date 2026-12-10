@@ -330,6 +330,13 @@ function taskOf(response: import("expo-notifications").NotificationResponse): st
   const id = payload?.taskId ?? (request.content.data as Record<string, unknown> | undefined)?.taskId;
   return typeof id === "string" && id ? id : undefined;
 }
+/** The goal a "goal-letter" alert is about ("goal-workspaces-v1"). */
+function goalOf(response: import("expo-notifications").NotificationResponse): string | undefined {
+  const request = response.notification.request;
+  const payload = request.trigger && "payload" in request.trigger ? (request.trigger.payload as Record<string, unknown> | undefined) : undefined;
+  const id = payload?.goalId ?? (request.content.data as Record<string, unknown> | undefined)?.goalId;
+  return typeof id === "string" && id ? id : undefined;
+}
 function kindOf(response: import("expo-notifications").NotificationResponse): string | undefined {
   const request = response.notification.request;
   const payload = request.trigger && "payload" in request.trigger ? (request.trigger.payload as Record<string, unknown> | undefined) : undefined;
@@ -408,6 +415,7 @@ function openFrom(response: import("expo-notifications").NotificationResponse | 
       spaceId: scope(about.spaceId),
       panelId: scope(about.panelId),
       taskId: scope(taskOf(response)),
+      goalId: scope(goalOf(response)),
       activeHostId: inUnifiedPool && host ? host : state.pairing?.serverId,
       pairedHostIds: state.pairings.map((pairing) => pairing.serverId),
       chatOnScreen: chatOnScreen(),

@@ -18,6 +18,7 @@ export const PUSH_DEFAULTS: PushPrefs = {
   activities: true,
   updates: true,
   spaces: true,
+  goalLetters: false,
   bots: { mode: "all", ids: [] },
   mutedBots: [],
 };

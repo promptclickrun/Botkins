@@ -16,6 +16,7 @@ import { Workspace } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import {
   buildConversionPlan,
+  computeBundleManifest,
   CONVERT_SCHEMA_VERSION,
   DELETE_CONFIRM_PHRASE,
   exportBotBundle,
@@ -31,6 +32,7 @@ import { appendTrace, buildTraceRecord } from "../desktop/proactive-traces.mjs";
 import { REMOTE_METHODS } from "../desktop/link/methods.mjs";
 import { remoteNodeControl, remoteNodeStatus } from "../desktop/remote-teamwork.mjs";
 import { writeProfile, readProfile } from "../desktop/bot-profile-files.mjs";
+import { writeFeedTaste } from "../desktop/feed-upkeep.mjs";
 import { main as cliMain } from "../cli/main.mjs";
 
 function makeWorkspace(t) {
@@ -1133,7 +1135,7 @@ function legacyV1OnlyReceipt(manifest) {
 }
 
 test("trace-free migration preserves legacy v1 digest across both host version directions when messages carry runId", async (t) => {
-  assert.equal(CONVERT_SCHEMA_VERSION, 1);
+  assert.equal(CONVERT_SCHEMA_VERSION, 2);
   assert.equal(MIGRATION_RECEIPT_VERSION, 2);
 
   // 1) Digest parity: ordinary chat message with runId matches legacy v1 contentSha256 exactly.
@@ -1191,6 +1193,7 @@ test("trace-free migration preserves legacy v1 digest across both host version d
       if (op === "capabilities") {
         const caps = legacyTgtWs.nodeHost.capabilities();
         delete caps.migrationReceiptVersion;
+        delete caps.capabilities;
         return caps;
       }
       if (op === "migrate.begin") {
@@ -1382,6 +1385,7 @@ test("trace-bearing and proactive-card bots require an updated v2 target and ref
 
     // verifyTransferReceipt itself fails closed with incompatible: true when target returns legacy v1 receipt.
     const exp = exportBotBundle(srcWs, botId);
+    assert.equal(exp.payload.continuity?.files?.["traces.jsonl"], undefined, "traces.jsonl must stay in payload.traces, never continuity.files");
     const receiptCheck = verifyTransferReceipt(exp.manifest, legacyV1OnlyReceipt(exp.manifest));
     assert.equal(receiptCheck.ok, false);
     assert.equal(receiptCheck.incompatible, true);
@@ -1606,6 +1610,7 @@ test("populated feedTaste round-trips across export, import, and v1/v2 receipts 
       if (op === "capabilities") {
         const caps = legacyTgtWs.nodeHost.capabilities();
         delete caps.migrationReceiptVersion;
+        delete caps.capabilities;
         return caps;
       }
       if (op === "migrate.begin") {
@@ -1695,5 +1700,98 @@ test("populated feedTaste round-trips across export, import, and v1/v2 receipts 
   const tamperedReadBack = readBackImportedBot(v2TgtWs, { targetBotId: committed.targetBotId, skillNames: [] });
   assert.equal(verifyTransferReceipt(oldBundle.manifest, tamperedReadBack).ok, false, "tampered feed-taste.md fails v2 receipt");
   assert.equal(verifyTransferReceipt(v1SourceManifest, tamperedReadBack).ok, false, "tampered feed-taste.md fails v1 receipt");
+});
+
+test("cross-version bot migration (v2->v1 and v1->v2) handles feed-taste.md cleanly without manifest or checksum drift", async (t) => {
+  // 1. v2 -> v1: bot has feed-taste.md (no goals or other continuity stores) moving to a v1 host that omits v2 manifest fields.
+  const { ws: srcV2 } = makeWorkspace(t);
+  const { ws: dstV1 } = makeWorkspace(t);
+  const moverId = seedBot(srcV2, { name: "FeedTasteBot", memory: "- Prefers deep technical essays" });
+  writeFeedTaste(srcV2, moverId, "# Feed Taste\n- Likes systems engineering.");
+  const keepIds = srcV2.state.bots.filter((b) => b.id !== moverId).map((b) => b.id);
+
+  // Confirm exportBotBundle does NOT put feed-taste.md into continuity.files (only feedTaste).
+  const exported = exportBotBundle(srcV2, moverId);
+  assert.match(exported.payload.feedTaste ?? "", /systems engineering/);
+  assert.equal(exported.payload.continuity?.files?.["feed-taste.md"], undefined);
+
+  // Simulate a v1 target: capabilities omit continuity-v1, and migrate.commit returns a v1 receipt (no goalCount/goalAttachmentCount/continuityFileCount).
+  let sentManifestToV1 = null;
+  const v1Peers = makeDirectPeers(dstV1, {
+    intercept: async (_hostId, op, payload) => {
+      if (op === "capabilities") return { capabilities: [] };
+      if (op === "migrate.begin") {
+        sentManifestToV1 = payload.manifest;
+        assert.equal(payload.manifest.goalCount, undefined, "v1 manifest must omit goalCount");
+        assert.equal(payload.manifest.goalAttachmentCount, undefined, "v1 manifest must omit goalAttachmentCount");
+        assert.equal(payload.manifest.continuityFileCount, undefined, "v1 manifest must omit continuityFileCount");
+      }
+      if (op === "migrate.commit") {
+        const res = await dstV1.nodeHost.receive(
+          { profileId: "owner-profile", serverId: "host-source", serverKey: "s", targetId: "host-target", targetKey: "t", name: "Source", targetName: "V1 Target", verify: async () => {} },
+          op,
+          payload,
+        );
+        // Strip v2 keys like an actual v1 host would.
+        const v1Verification = { ...res.verification };
+        delete v1Verification.goalCount;
+        delete v1Verification.goalAttachmentCount;
+        delete v1Verification.continuityFileCount;
+        return { ...res, verification: v1Verification };
+      }
+      return undefined;
+    },
+  });
+
+  const v2ToV1 = await runConversion(
+    srcV2,
+    {
+      nodeName: "Node V2",
+      botActions: [
+        ...keepIds.map((id) => ({ botId: id, action: "keep" })),
+        { botId: moverId, action: "move", targetHostId: "host-target" },
+      ],
+    },
+    { peers: v1Peers },
+  );
+  assert.equal(v2ToV1.job.status, "completed", v2ToV1.job.error || "v2->v1 conversion with feed-taste.md must succeed");
+  assert.ok(sentManifestToV1);
+  assert.match(readFileSync(join(dstV1.dir, "memory", moverId, "feed-taste.md"), "utf8"), /systems engineering/);
+
+  // 2. v1 -> v2: a v1 sender pushes a version:1 bundle with feedTaste to a v2 target; readBackImportedBot matches contentSha256 and omits v2 manifest fields.
+  const { ws: dstV2 } = makeWorkspace(t);
+  const v1Payload = { ...exported.payload, version: 1 };
+  delete v1Payload.continuity;
+  delete v1Payload.goals;
+  const v1Manifest = computeBundleManifest(v1Payload);
+  assert.equal(v1Manifest.goalCount, undefined);
+  assert.equal(v1Manifest.continuityFileCount, undefined);
+
+  const rawBuf = Buffer.from(JSON.stringify(v1Payload), "utf8");
+  const payloadSha = createHash("sha256").update(rawBuf).digest("hex");
+  const peer = { serverId: "host-v1-source", name: "V1 Source", verify: async () => {} };
+  const transferId = "xfer-v1-to-v2";
+  const jobId = "job-v1-to-v2";
+  const begin = await receiveMigration(dstV2, peer, "migrate.begin", {
+    transferId,
+    jobId,
+    botId: moverId,
+    manifest: v1Manifest,
+    payloadSha256: payloadSha,
+    totalChunks: 1,
+    totalBytes: rawBuf.length,
+  });
+  assert.equal(begin.status, "ready");
+  await receiveMigration(dstV2, peer, "migrate.chunk", {
+    transferId,
+    index: 0,
+    data: rawBuf.toString("base64"),
+    sha256: payloadSha,
+  });
+  const commit = await receiveMigration(dstV2, peer, "migrate.commit", { transferId });
+  assert.equal(commit.verification.goalCount, undefined, "v2 readback of a v1 bundle must omit v2 manifest keys");
+  assert.equal(commit.verification.contentSha256, v1Manifest.contentSha256, "v1->v2 contentSha256 must match without double-including feed-taste.md");
+  assert.equal(verifyTransferReceipt(v1Manifest, commit.verification).ok, true);
+  assert.match(readFileSync(join(dstV2.dir, "memory", moverId, "feed-taste.md"), "utf8"), /systems engineering/);
 });
 

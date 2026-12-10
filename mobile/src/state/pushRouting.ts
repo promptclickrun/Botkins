@@ -7,6 +7,8 @@ export type NotificationRouteTarget =
   | { pathname: "/open/answer"; params: { request: string; chat: string; host?: string } }
   | { pathname: "/settings/team"; params: { section: "requests" } }
   | "/settings/desktop"
+  | "/today"
+  | { pathname: "/today/goal"; params: { id: string } }
   | { pathname: "/chat/[id]"; params: { id: string } }
   | { pathname: "/task/[id]"; params: { id: string } }
   | ReturnType<typeof spaceRoute>;
@@ -22,6 +24,8 @@ export type NotificationTapInput = {
   panelId?: string;
   /** A task that now waits on the person ("task-factory-v1"): the tap opens it. */
   taskId?: string;
+  /** A Goal Briefing Letter notification ("goal-workspaces-v1"): the tap opens its goal workspace. */
+  goalId?: string;
   activeHostId?: string;
   pairedHostIds: string[];
   chatOnScreen?: string;
@@ -68,7 +72,7 @@ export function routeForPendingRequest(request: { id: string; chatId: string; no
  * directly and never route to `/chat/[id]`.
  */
 export function routeForNotification(input: NotificationTapInput): NotificationRoutingDecision {
-  const { chatId, requestId, host, kind, nodeJob, actionIdentifier, spaceId, panelId, taskId, activeHostId, pairedHostIds, chatOnScreen } = input;
+  const { chatId, requestId, host, kind, nodeJob, actionIdentifier, spaceId, panelId, taskId, goalId, activeHostId, pairedHostIds, chatOnScreen } = input;
   const switchHost = host && host !== activeHostId && pairedHostIds.includes(host) ? host : undefined;
 
   if (isNodeJobRequest({ chatId, nodeJob })) {
@@ -96,6 +100,12 @@ export function routeForNotification(input: NotificationTapInput): NotificationR
 
   if (kind === "task" && taskId) {
     return { switchHost, route: { pathname: "/task/[id]", params: { id: taskId } } };
+  }
+  if (kind === "goal-letter") {
+    return {
+      switchHost,
+      route: goalId ? { pathname: "/today/goal", params: { id: goalId } } : "/today",
+    };
   }
   if (!chatId && kind !== "team" && kind !== "update" && kind !== "space") {
     return { route: null };

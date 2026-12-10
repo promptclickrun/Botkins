@@ -368,6 +368,8 @@ export const defaultSettings = {
     requests: true,
     // One plain nudge when something is left waiting on a person (desktop/reminders.mjs). No model.
     reminders: true,
+    // Opt-in alerts when the nightly goal-study pass writes a new Goal Briefing Letter.
+    goalLetters: false,
     quietHours: { enabled: false, from: "22:00", to: "07:00" },
     bots: { mode: "all", ids: [] },
     mutedBots: [],
@@ -547,10 +549,11 @@ export function changeSettings(settings, patch) {
           !value ||
           typeof value !== "object" ||
           Object.keys(n).some(
-            (k) => !["replies", "routines", "requests", "reminders", "quietHours", "bots", "mutedBots"].includes(k),
+            (k) => !["replies", "routines", "requests", "reminders", "goalLetters", "quietHours", "bots", "mutedBots"].includes(k),
           ) ||
           ["replies", "routines", "requests"].some((k) => typeof n[k] !== "boolean") ||
           (n.reminders !== undefined && typeof n.reminders !== "boolean") ||
+          (n.goalLetters !== undefined && typeof n.goalLetters !== "boolean") ||
           typeof n.quietHours.enabled !== "boolean" ||
           !clock.test(n.quietHours.from) ||
           !clock.test(n.quietHours.to)
@@ -580,6 +583,8 @@ export function changeSettings(settings, patch) {
           requests: n.requests,
           // Saved before reminders, it is on.
           reminders: n.reminders !== false,
+          // Goal Briefing Letter notifications stay opt-in.
+          goalLetters: n.goalLetters === true,
           quietHours: {
             enabled: n.quietHours.enabled,
             from: n.quietHours.from,

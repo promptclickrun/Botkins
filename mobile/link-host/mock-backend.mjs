@@ -1560,7 +1560,7 @@ export class MockBackend {
     // What this stand-in app supports itself, beyond the link's own list.
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
-    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "upkeep-v1", "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
+    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "upkeep-v1", "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "goal-workspaces-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
     this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "compaction-models-v1", ROUTINE_RUNS, "usage-export-v1", "usage-range-v1", ...(process.env.BOTKINS_DEV_COST === "off" ? [] : ["usage-cost-v2"]));
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
@@ -4564,7 +4564,9 @@ export class MockBackend {
       const item = this.state.board.find((b) => b.id === id);
       if (!item) throw new Error("This item no longer exists.");
       item.updatedAt = now();
-      if (action === "delete") this.state.board = this.state.board.filter((b) => b !== item);
+      if (action === "delete") {
+        this.state.board = this.state.board.filter((b) => b !== item && b.parentGoalId !== item.id);
+      }
       else if (action === "read") item.read = true;
       else if (action === "unread") item.read = false;
       else if (action === "clear") item.status = "cleared";
@@ -4624,6 +4626,127 @@ export class MockBackend {
         queued,
         message: next ? "Saved Feed Brief. Queued one fresh Feed check in the background." : "Cleared Feed Brief.",
       };
+    },
+    // Goal workspaces (demo stand-in)
+    goalCreate(input = {}) {
+      const title = typeof input.title === "string" ? input.title.trim() : "";
+      if (!title) throw new Error("Goal title is required.");
+      const parentGoalId = typeof input.parentGoalId === "string" && input.parentGoalId.trim() ? input.parentGoalId.trim() : undefined;
+      if (parentGoalId) {
+        const parent = this.state.board.find((b) => b.id === parentGoalId && b.kind === "goal");
+        if (!parent) throw new Error("Parent goal not found.");
+        if (parent.parentGoalId) throw new Error("Subgoals can only be one level deep.");
+      }
+      const goal = {
+        id: "board-" + randomUUID().slice(0, 8),
+        botId: input.botId || this.state.bots[0]?.id || "bot-1",
+        kind: "goal",
+        title,
+        body: typeof input.body === "string" ? input.body : "",
+        status: "open",
+        read: true,
+        category: typeof input.category === "string" ? input.category : "other",
+        ...(parentGoalId ? { parentGoalId } : {}),
+        ...(input.spaceId ? { spaceId: input.spaceId } : {}),
+        progressCount: 0,
+        lastProgressAt: null,
+        createdAt: now(),
+        updatedAt: now(),
+      };
+      this.state.board.unshift(goal);
+      this.state.goalWorkspaces ??= {};
+      this.state.goalWorkspaces[goal.id] = { goalMd: typeof input.goalMd === "string" ? input.goalMd : "", study: null, progress: [], briefs: [], notes: [], files: [] };
+      return goal;
+    },
+    goalRead(goalId, _options = {}) {
+      const id = typeof goalId === "string" ? goalId : goalId?.goalId;
+      const goal = this.state.board.find((b) => b.id === id && b.kind === "goal");
+      if (!goal) throw new Error("Goal not found.");
+      this.state.goalWorkspaces ??= {};
+      const ws = this.state.goalWorkspaces[goal.id] ?? { goalMd: "", study: null, progress: [], briefs: [], notes: [], files: [] };
+      const subgoals = this.state.board
+        .filter((b) => b.kind === "goal" && b.parentGoalId === goal.id)
+        .map((s) => ({ id: s.id, botId: s.botId, spaceId: s.spaceId, parentGoalId: s.parentGoalId, title: s.title, body: s.body ?? "", status: s.status, category: s.category, progressCount: s.progressCount ?? 0, lastProgressAt: s.lastProgressAt ?? null, createdAt: s.createdAt, updatedAt: s.updatedAt }));
+      const unreadBriefCount = ws.briefs.filter((b) => !b.read).length;
+      return {
+        exists: true,
+        goalId: goal.id,
+        goal,
+        subgoals,
+        latestBrief: goal.latestBrief ?? null,
+        goalMd: ws.goalMd,
+        study: ws.study,
+        progress: { total: ws.progress.length, entries: ws.progress },
+        briefs: ws.briefs,
+        archivedBriefCount: 0,
+        unreadBriefCount,
+        notes: { totalBytes: ws.notes.reduce((sum, n) => sum + (n.bytes || 0), 0), files: ws.notes },
+        files: { totalBytes: ws.files.reduce((sum, f) => sum + (f.bytes || 0), 0), files: ws.files },
+      };
+    },
+    goalProgressAdd(goalId, input = {}) {
+      const goal = this.state.board.find((b) => b.id === goalId && b.kind === "goal");
+      if (!goal) throw new Error("Goal not found.");
+      const text = typeof input.text === "string" ? input.text.trim() : "";
+      if (!text) throw new Error("Progress text is required.");
+      this.state.goalWorkspaces ??= {};
+      const ws = (this.state.goalWorkspaces[goal.id] ??= { goalMd: "", study: null, progress: [], briefs: [], notes: [], files: [] });
+      const ts = now();
+      const entry = { id: "gol_" + randomUUID().slice(0, 12), v: 1, kind: "progress", text, observedAt: ts, createdAt: ts, updatedAt: ts };
+      ws.progress.unshift(entry);
+      goal.progressCount = ws.progress.length;
+      goal.lastProgressAt = ts;
+      goal.updatedAt = ts;
+      return { entry, progressCount: goal.progressCount, lastProgressAt: ts };
+    },
+    goalDocSave(goalId, content = "") {
+      const goal = this.state.board.find((b) => b.id === goalId && b.kind === "goal");
+      if (!goal) throw new Error("Goal not found.");
+      this.state.goalWorkspaces ??= {};
+      const ws = (this.state.goalWorkspaces[goal.id] ??= { goalMd: "", study: null, progress: [], briefs: [], notes: [], files: [] });
+      ws.goalMd = typeof content === "string" ? content : "";
+      return { goalId: goal.id, path: "GOAL.md", bytes: Buffer.byteLength(ws.goalMd, "utf8") };
+    },
+    goalNoteSave(goalId, name, content = "") {
+      const goal = this.state.board.find((b) => b.id === goalId && b.kind === "goal");
+      if (!goal) throw new Error("Goal not found.");
+      const safePath = typeof name === "string" ? name.trim() : "";
+      if (!safePath) throw new Error("Note name is required.");
+      this.state.goalWorkspaces ??= {};
+      const ws = (this.state.goalWorkspaces[goal.id] ??= { goalMd: "", study: null, progress: [], briefs: [], notes: [], files: [] });
+      const text = typeof content === "string" ? content : "";
+      const bytes = Buffer.byteLength(text, "utf8");
+      const existing = ws.notes.find((n) => n.path === safePath);
+      if (existing) {
+        existing.content = text;
+        existing.bytes = bytes;
+        existing.updatedAt = now();
+      } else {
+        ws.notes.push({ path: safePath, content: text, bytes, updatedAt: now() });
+      }
+      const totalBytes = ws.notes.reduce((sum, n) => sum + (n.bytes || 0), 0);
+      return { goalId: goal.id, name: safePath, bytes, totalBytes };
+    },
+    goalLetterRead(goalId, date, read = true) {
+      const goal = this.state.board.find((b) => b.id === goalId && b.kind === "goal");
+      if (!goal) throw new Error("Goal not found.");
+      this.state.goalWorkspaces ??= {};
+      const ws = (this.state.goalWorkspaces[goal.id] ??= { goalMd: "", study: null, progress: [], briefs: [], notes: [], files: [] });
+      const nextRead = read !== false;
+      const brief = ws.briefs.find((b) => b.date === date) ?? ws.briefs[0];
+      if (brief) {
+        brief.read = nextRead;
+        brief.readAt = nextRead ? now() : null;
+      }
+      const unreadCount = ws.briefs.filter((b) => !b.read).length;
+      if (goal.latestBrief) goal.latestBrief = { ...goal.latestBrief, latestBriefRead: nextRead, unreadBriefCount: unreadCount };
+      return { goalId: goal.id, date: brief?.date ?? date ?? "", read: nextRead, readAt: nextRead ? now() : null, unreadCount };
+    },
+    goalLeads() {
+      return [];
+    },
+    goalLeadRespond() {
+      throw new Error("Goal lead not found.");
     },
     // Skills
     skills() {
