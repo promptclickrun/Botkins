@@ -3,12 +3,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { createElement as el } from "react";
 import { MAX_ARTIFACT_CHUNK, MAX_RESOLVE_PATHS, REMOTE_METHODS, remoteArgs } from "../link-host/methods.mjs";
 import { detectPaths, isLinkablePath } from "../src/features/chat/paths";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import type { Artifact, ArtifactChunk, ArtifactPage } from "../src/link/types";
 import { isHtmlFile, openRoute, PAGE_LIMIT, pickArtifact, readWholePage } from "../../desktop/src/shared/htmlFile";
 import { batches, canSaveToPhotos, extOf, FILTERS, groupGalleryParts, inFilter, isBig, isMedia, isTextPreview, isVisualMedia, kindOf, type Known, linkedSpans, linkKey, mediaOf, messageParts, PathResolver, type PreviewKind, previewKind, rowLine, sizeWords, sourceWord, TEXT_LIMIT, textView, uniquePaths, visualMediaFromParts } from "../src/features/artifacts/logic";
+import { type Colors, contrast, THEMES } from "../src/ui/themes";
+import { mount, phoneModule } from "./render-phone";
 
 const said = (fn: () => unknown) => {
   try {
@@ -501,4 +504,78 @@ test("a file a chat named keeps being read from this computer when it is opened 
   assert.equal(pick.local, false);
   assert.equal(pickArtifact(pick, chatFile).local, true, "and back again");
   assert.equal(pickArtifact(pick, null).item, null);
+});
+
+const blendHex = (fg: string, bg: string, alpha: number) => {
+  const ch = (hex: string, i: number) => parseInt(hex.slice(i, i + 2), 16);
+  return "#" + [1, 3, 5]
+    .map((i) => Math.round(ch(fg, i) * alpha + ch(bg, i) * (1 - alpha)).toString(16).padStart(2, "0"))
+    .join("")
+    .toUpperCase();
+};
+
+test("MediaCarousel renders a bordered pill bar whose active and inactive dots meet 3:1 contrast in every theme", async () => {
+  let currentColors: Colors = THEMES[0].light;
+  const icon = () => el("Icon");
+  const { MediaCarousel } = phoneModule("../src/features/artifacts/ArtifactBits.tsx", {
+    "expo-image": { Image: "Image" },
+    "lucide-react-native": { File: icon, FileCode: icon, FileText: icon, Film: icon, Folder: icon, Image: icon, Music: icon, Package: icon, Play: icon },
+    "react-native": { View: "View", FlatList: (props: Record<string, unknown>) => el("FlatList", props) },
+    "@/state/hooks": { useCapability: () => true },
+    "@/ui": {
+      Group: "Group",
+      IconTile: "IconTile",
+      Label: "Label",
+      Row: "Row",
+      T: "T",
+      Tap: "Tap",
+      radius: { pill: 999, md: 12, lg: 16 },
+      space: { xs: 4, sm: 8, md: 12 },
+      useTheme: () => ({ colors: currentColors }),
+    },
+    "./data": {
+      openArtifact: () => {},
+      openArtifactList: () => {},
+      openMediaGallery: () => {},
+      useArtifactList: () => ({ items: [] }),
+      useInlinePicture: () => null,
+      useThumbnail: () => null,
+    },
+  });
+
+  const items = [
+    art({ id: "p1", path: "/Users/sam/1.png", name: "1.png", kind: "image", mime: "image/png" }),
+    art({ id: "p2", path: "/Users/sam/2.png", name: "2.png", kind: "image", mime: "image/png" }),
+    art({ id: "p3", path: "/Users/sam/3.png", name: "3.png", kind: "image", mime: "image/png" }),
+  ];
+
+  const failures: string[] = [];
+  for (const theme of THEMES) {
+    for (const mode of ["light", "dark"] as const) {
+      currentColors = theme[mode];
+      const mounted = await mount(el(MediaCarousel, { items }));
+      try {
+        const pill = mounted.root.root.findAllByType("View" as never).find((v) => {
+          const s = v.props.style as Record<string, unknown> | undefined;
+          return s?.flexDirection === "row" && Array.isArray(v.children) && v.children.length === items.length;
+        });
+        assert.ok(pill, `${theme.id} ${mode}: carousel dot pill container not found`);
+        const pillStyle = pill.props.style as { backgroundColor?: string; borderColor?: string; borderWidth?: number };
+        assert.match(pillStyle.backgroundColor ?? "", /^#[0-9A-F]{6}$/i, `${theme.id} ${mode}: pill needs opaque background`);
+        assert.ok((pillStyle.borderWidth ?? 0) >= 1 && pillStyle.borderColor, `${theme.id} ${mode}: pill needs visible border`);
+
+        const dots = pill.findAllByType("View" as never).filter((v) => v !== pill);
+        assert.equal(dots.length, items.length);
+        for (const [idx, dot] of dots.entries()) {
+          const s = dot.props.style as { backgroundColor: string; opacity?: number };
+          const effective = blendHex(s.backgroundColor, pillStyle.backgroundColor!, s.opacity ?? 1);
+          const ratio = contrast(effective, pillStyle.backgroundColor!);
+          if (ratio < 3) failures.push(`${theme.id} ${mode} dot[${idx}]: ${ratio.toFixed(2)}:1`);
+        }
+      } finally {
+        await mounted.unmount();
+      }
+    }
+  }
+  assert.deepEqual(failures, []);
 });
