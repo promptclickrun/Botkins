@@ -227,6 +227,39 @@ export default function Chat() {
               )}
             </Group>
           )}
+          {(settings.continuityShare !== undefined || settings.continuityParts !== undefined) && (
+            <Group>
+              {settings.continuityShare !== undefined &&
+                (canManage && online ? (
+                  <ChoiceMenu
+                    title="Share memory bank across bots"
+                    subtitle="Non-sensitive entries only"
+                    value={settings.continuityShare ?? "off"}
+                    options={[
+                      { value: "off", label: "Off (separate)" },
+                      { value: "people", label: "People and groups" },
+                      { value: "all", label: "All bots" },
+                    ]}
+                    onChange={(continuityShare) => void attempt(api.setPreferences({ continuityShare: continuityShare as "off" | "people" | "all" }))}
+                  />
+                ) : (
+                  <Row
+                    title="Share memory bank across bots"
+                    subtitle={canManage ? "Change it when your computer is back" : "The computer's owner changes it"}
+                    value={settings.continuityShare ?? "off"}
+                  />
+                ))}
+              {settings.continuityParts !== undefined && (
+                <Row
+                  title="Personal continuity context"
+                  subtitle={canManage && online ? "Include personal context parts in owner-only chats" : canManage ? "Change it when your computer is back" : "The computer's owner changes it"}
+                  toggled={settings.continuityParts !== "off"}
+                  disabled={!canManage || !online}
+                  onToggle={(on) => void attempt(api.setPreferences({ continuityParts: on ? "on" : "off" }))}
+                />
+              )}
+            </Group>
+          )}
           <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, paddingTop: space.sm }}>
             Bots note your corrections and their own failures, and quietly improve their own memory, instructions and skills.
           </T>

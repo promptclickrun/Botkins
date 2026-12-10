@@ -1050,6 +1050,30 @@ export function SelfImprovementSettings({ settings, change, fail }: Props) {
           </select>
         )}
       </Row>
+      {settings.continuityShare !== undefined && (
+        <Row label="Share memory bank across bots" help="Off keeps each bot separate; People shares people and group pages; All shares non-sensitive bank entries too. Sensitive memories are never shared.">
+          {(id, d) => (
+            <select
+              id={id}
+              aria-describedby={d}
+              value={settings.continuityShare ?? "off"}
+              onChange={(e) => void change({ continuityShare: e.target.value as "off" | "people" | "all" }).catch(fail)}
+            >
+              <option value="off">Off (each bot separate)</option>
+              <option value="people">People and groups</option>
+              <option value="all">All bots (non-sensitive)</option>
+            </select>
+          )}
+        </Row>
+      )}
+      {settings.continuityParts !== undefined && (
+        <SwitchRow
+          label="Personal continuity context"
+          help="Include personal tools, preferences, people, domains, synthesis, and memory in owner-only chats."
+          checked={settings.continuityParts !== "off"}
+          onChange={(on) => void change({ continuityParts: on ? "on" : "off" }).catch(fail)}
+        />
+      )}
     </Group>
   );
 }

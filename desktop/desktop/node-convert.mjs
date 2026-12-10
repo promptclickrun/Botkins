@@ -25,7 +25,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { profileFiles, readProfile } from "./bot-profile-files.mjs";
 import { readRetainedTracesRaw, readTracesRaw, sanitizeTracesRaw, writeTracesRaw } from "./proactive-traces.mjs";
 import { conversations } from "./link/main-chat.mjs";
@@ -45,19 +45,43 @@ import {
   readLetterReadState,
   SAFE_GOAL_ID_RE,
 } from "./goal-workspaces.mjs";
+import {
+  CONTINUITY_CAPABILITY,
+  exportOwnerBankSlice,
+  importOwnerBankSlice,
+  ownerScopeDir,
+  readJsonlFile,
+  rebuildMemoryFtsIndex,
+  remapContinuityEntryProvenance,
+  stampMigratedMarker,
+  writeJsonlFile,
+} from "./memory-tier.mjs";
 
+export { CONTINUITY_CAPABILITY };
 export const CONVERT_SCHEMA_VERSION = 2;
 export const MIGRATION_RECEIPT_VERSION = 2;
-export const CONTINUITY_CAPABILITY = "continuity-v1";
 export const DELETE_CONFIRM_PHRASE = "DELETE";
 export const CHUNK_BYTES = 48 * 1024; // Fits comfortably under teamwork-peers 160 KiB envelope after JSON/encryption
 export const MAX_TRANSFER_BYTES = 24 * 1024 * 1024;
 export const MAX_TRANSFER_CHUNKS = 600;
+export const MAX_GOAL_ATTACHMENT_BYTES = FILES_MAX_BYTES;
 const SNAPSHOTS_DIR = "node-convert-snapshots";
 const STAGING_DIR = "node-convert-staging";
 const VALID_ACTIONS = new Set(["move", "keep", "delete"]);
-const SHA256_RE = /^[a-f0-9]{64}$/;
-const CONTINUITY_SKIP_TOP = new Set(["MEMORY.md", "feed-taste.md", "traces.jsonl", "derived", ".undo"]);
+const CONTINUITY_EXCLUDED_TOP = new Set([
+  "MEMORY.md",
+  "feed-taste.md",
+  "traces.jsonl",
+  "derived",
+  ".undo",
+  ".staged",
+  ".staging",
+  ".upkeep-state.json",
+  ".migrated.json",
+]);
+const SAFE_ID_RE = /^[\w-]{1,120}$/;
+const SAFE_JSONL_PAGE_RE = /^[\w.-]{1,120}\.jsonl$/;
+const SHA256_RE = /^[0-9a-f]{64}$/;
 
 const safeText = (value, max = 80) =>
   typeof value === "string"
@@ -69,7 +93,7 @@ const sha256 = (value) =>
     .update(typeof value === "string" || Buffer.isBuffer(value) ? value : JSON.stringify(value))
     .digest("hex");
 
-function sha256File(filePath) {
+function sha256FileInfo(filePath) {
   const hash = createHash("sha256");
   const buf = Buffer.allocUnsafe(CHUNK_BYTES);
   const fd = openSync(filePath, "r");
@@ -88,19 +112,12 @@ function sha256File(filePath) {
 }
 
 function isSafeRelPath(relPath) {
-  if (typeof relPath !== "string" || !relPath || relPath.length > 240) return false;
+  if (typeof relPath !== "string" || !relPath || relPath.length > 300) return false;
   if (relPath.startsWith("/") || relPath.includes("\\") || relPath.includes("\0")) return false;
   const parts = relPath.split("/");
   for (const part of parts) {
     if (!part || part === "." || part === "..") return false;
   }
-  return true;
-}
-
-function isSafeContinuityRelPath(relPath) {
-  if (!isSafeRelPath(relPath)) return false;
-  const top = relPath.split("/")[0];
-  if (CONTINUITY_SKIP_TOP.has(top) || relPath.endsWith(".tmp")) return false;
   return true;
 }
 
@@ -114,54 +131,6 @@ function isSafeGoalTextRelPath(relPath) {
 function isSafeGoalAttachmentRelPath(relPath) {
   if (!isSafeRelPath(relPath) || relPath.endsWith(".tmp")) return false;
   return relPath.startsWith("files/") && relPath.length > "files/".length;
-}
-
-function readBotContinuityFiles(ws, botId) {
-  if (!ws?.dir || typeof botId !== "string" || !/^[\w-]{1,80}$/.test(botId)) return {};
-  const root = join(ws.dir, "memory", botId);
-  if (!existsSync(root)) return {};
-  try {
-    assertNoSymlinksInData(ws.dir, root);
-  } catch {
-    return {};
-  }
-  const collected = [];
-  const walk = (current, prefix) => {
-    for (const entry of readdirSync(current, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-      if (entry.isSymbolicLink()) continue;
-      if (!prefix && CONTINUITY_SKIP_TOP.has(entry.name)) continue;
-      if (entry.name.endsWith(".tmp")) continue;
-      const full = join(current, entry.name);
-      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) {
-        if (entry.name.startsWith(".")) continue;
-        walk(full, rel);
-      } else if (entry.isFile()) {
-        collected.push([rel, readFileSync(full, "utf8")]);
-      }
-    }
-  };
-  try {
-    walk(root, "");
-  } catch {
-    return {};
-  }
-  collected.sort(([a], [b]) => a.localeCompare(b));
-  return Object.fromEntries(collected);
-}
-
-function writeBotContinuityFiles(ws, botId, files) {
-  if (!ws?.dir || !files || typeof files !== "object" || !/^[\w-]{1,80}$/.test(botId)) return;
-  const root = join(ws.dir, "memory", botId);
-  for (const [relPath, text] of Object.entries(files).sort(([a], [b]) => a.localeCompare(b))) {
-    if (typeof text !== "string" || !isSafeContinuityRelPath(relPath)) continue;
-    const dest = resolve(root, relPath);
-    if (!dest.startsWith(resolve(root) + "/")) continue;
-    assertNoSymlinksInData(ws.dir, dest);
-    mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
-    writeFileSync(dest + ".tmp", text, { mode: 0o600 });
-    renameSync(dest + ".tmp", dest);
-  }
 }
 
 function botGoalsOf(ws, botId) {
@@ -239,7 +208,7 @@ function readGoalFolderForBundle(ws, goalId) {
         if (entry.isDirectory()) {
           walkFiles(full, rel);
         } else if (entry.isFile()) {
-          const { sha256: digest, bytes } = sha256File(full);
+          const { sha256: digest, bytes } = sha256FileInfo(full);
           totalAttachmentBytes += bytes;
           if (totalAttachmentBytes > FILES_MAX_BYTES) {
             throw new Error(`Goal ${goalId} attachments exceed the ${FILES_MAX_BYTES} byte limit.`);
@@ -280,15 +249,7 @@ function readBotGoalsForBundle(ws, botId) {
 
 export function bundleHasContinuityData(bundle) {
   if (!bundle || typeof bundle !== "object") return false;
-  if (Array.isArray(bundle.goals) && bundle.goals.length > 0) return true;
-  const cFiles = bundle.continuity?.files;
-  if (cFiles && typeof cFiles === "object" && Object.keys(cFiles).length > 0) return true;
-  return false;
-}
-
-function botHasContinuityData(ws, botId) {
-  if (botGoalsOf(ws, botId).length > 0) return true;
-  return Object.keys(readBotContinuityFiles(ws, botId)).length > 0;
+  return continuityHasData(bundle.continuity ?? {}, bundle.goals ?? []);
 }
 
 function stagingDirForTransfer(wsDir, transferId) {
@@ -299,10 +260,6 @@ function cleanupTransferStaging(wsDir, transferId) {
   if (wsDir && transferId) {
     rmSync(stagingDirForTransfer(wsDir, transferId), { recursive: true, force: true });
   }
-}
-
-function blobKeyOf(goalId, relPath) {
-  return `${goalId}::${relPath}`;
 }
 
 /** Deterministic JSON serialization with sorted object keys for cross-host checksum verification. */
@@ -464,6 +421,564 @@ function readBotProfileMap(ws, botId) {
   return out;
 }
 
+function isSafeWithinRoot(rootDir, targetPath, { allowMissing = false } = {}) {
+  try {
+    if (lstatSync(rootDir).isSymbolicLink()) return false;
+    const rootReal = realpathSync(rootDir);
+    const rel = relative(rootDir, targetPath).replace(/\\/g, "/");
+    if (rel === ".." || rel.startsWith("../")) return false;
+    if (!rel || rel === ".") return true;
+    let cur = rootDir;
+    for (const part of rel.split("/")) {
+      cur = join(cur, part);
+      let st;
+      try {
+        st = lstatSync(cur);
+      } catch {
+        return allowMissing;
+      }
+      if (st.isSymbolicLink()) return false;
+    }
+    const targetReal = realpathSync(targetPath);
+    return targetReal === rootReal || targetReal.startsWith(rootReal + "/");
+  } catch {
+    return false;
+  }
+}
+
+function isContinuityProvenanceRecord(obj) {
+  return Boolean(
+    obj &&
+      typeof obj === "object" &&
+      !Array.isArray(obj) &&
+      ((obj.source && typeof obj.source === "object" && !Array.isArray(obj.source)) || Array.isArray(obj.bots)),
+  );
+}
+
+function collectBotContinuityFiles(ws, botId) {
+  if (!SAFE_ID_RE.test(botId)) return {};
+  const dir = join(ws.dir, "memory", botId);
+  if (!existsSync(dir) || !isSafeWithinRoot(ws.dir, dir)) return {};
+  const rootReal = realpathSync(dir);
+  const files = {};
+  const walk = (cur) => {
+    const entries = readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.isSymbolicLink() || entry.name.endsWith(".tmp")) continue;
+      const full = join(cur, entry.name);
+      if (!isSafeWithinRoot(ws.dir, full)) continue;
+      const real = realpathSync(full);
+      const rel = relative(rootReal, real).replace(/\\/g, "/");
+      if (!isSafeRelPath(rel)) continue;
+      const top = rel.split("/")[0];
+      if (CONTINUITY_EXCLUDED_TOP.has(top)) continue;
+      if (entry.isDirectory()) {
+        walk(real);
+      } else if (entry.isFile()) {
+        const st = lstatSync(real);
+        if (st.isSymbolicLink() || !st.isFile() || st.size > 4 * 1024 * 1024) continue;
+        files[rel] = readFileSync(real, "utf8");
+      }
+    }
+  };
+  walk(rootReal);
+  return Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)));
+}
+
+function namedEntryKey(entry) {
+  if (!entry || typeof entry !== "object") return "";
+  if (typeof entry.slug === "string" && entry.slug) return entry.slug;
+  if (typeof entry.id === "string" && entry.id) return entry.id;
+  return "";
+}
+
+function readNamedIndexJson(indexPath) {
+  if (!existsSync(indexPath)) return [];
+  try {
+    const parsed = JSON.parse(readFileSync(indexPath, "utf8"));
+    if (Array.isArray(parsed)) return parsed;
+    if (parsed && typeof parsed === "object") {
+      if (Array.isArray(parsed.items)) return parsed.items;
+      if (Array.isArray(parsed.entries)) return parsed.entries;
+      if (Array.isArray(parsed.people)) return parsed.people;
+      if (Array.isArray(parsed.groups)) return parsed.groups;
+    }
+  } catch {}
+  return [];
+}
+
+function writeNamedIndexJson(indexPath, items) {
+  mkdirSync(dirname(indexPath), { recursive: true, mode: 0o700 });
+  const tmp = indexPath + ".tmp";
+  writeFileSync(tmp, JSON.stringify(items, null, 2) + "\n", { mode: 0o600 });
+  renameSync(tmp, indexPath);
+}
+
+function parseJsonlContent(content) {
+  const out = [];
+  for (const line of String(content ?? "").split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const rec = JSON.parse(trimmed);
+      if (rec && typeof rec === "object") out.push(rec);
+    } catch {}
+  }
+  return out;
+}
+
+function sanitizeIndexEntryWithoutBots(entry, botId) {
+  const safe = {};
+  if (typeof entry.slug === "string" && entry.slug) safe.slug = entry.slug;
+  if (typeof entry.id === "string" && entry.id) safe.id = entry.id;
+  if (typeof entry.name === "string" && entry.name) safe.name = entry.name;
+  if (typeof entry.label === "string" && entry.label) safe.label = entry.label;
+  safe.bots = [botId];
+  return safe;
+}
+
+function namedEntryMetaSignature(entry) {
+  if (!entry || typeof entry !== "object") return "";
+  const { bots: _bots, ...rest } = entry;
+  return canonicalJson(rest);
+}
+
+function rebuildBotNamedDerivedView(ws, botId, storeName) {
+  if (!SAFE_ID_RE.test(botId)) return;
+  const storeDir = join(ownerScopeDir(ws.dir), storeName);
+  if (!existsSync(storeDir) || !isSafeWithinRoot(ws.dir, storeDir)) return;
+  const derivedDir = join(ws.dir, "memory", botId, "derived");
+  const outPath = join(derivedDir, `${storeName}-index.md`);
+  if (!isSafeWithinRoot(ws.dir, outPath, { allowMissing: true })) return;
+
+  const indexPath = join(storeDir, "index.json");
+  const allIndex =
+    existsSync(indexPath) && isSafeWithinRoot(ws.dir, indexPath) ? readNamedIndexJson(indexPath) : [];
+  const metaByKey = new Map();
+  for (const entry of allIndex) {
+    const key = namedEntryKey(entry);
+    if (!key) continue;
+    if (!Array.isArray(entry.bots) || !entry.bots.includes(botId)) continue;
+    if (!metaByKey.has(key)) metaByKey.set(key, entry);
+  }
+
+  const recordsByKey = new Map();
+  for (const dirent of readdirSync(storeDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    if (dirent.isSymbolicLink() || !dirent.isFile()) continue;
+    if (dirent.name === "index.jsonl" || !SAFE_JSONL_PAGE_RE.test(dirent.name)) continue;
+    const full = join(storeDir, dirent.name);
+    if (!isSafeWithinRoot(ws.dir, full)) continue;
+    const slug = dirent.name.slice(0, -".jsonl".length);
+    const live = readJsonlFile(full).filter(
+      (rec) =>
+        rec &&
+        typeof rec === "object" &&
+        !rec.tombstone &&
+        !rec.supersededBy &&
+        rec.sensitivity !== "sensitive" &&
+        Array.isArray(rec.bots) &&
+        rec.bots.includes(botId),
+    );
+    if (live.length > 0) recordsByKey.set(slug, live);
+  }
+
+  const keys = Array.from(new Set([...metaByKey.keys(), ...recordsByKey.keys()])).sort((a, b) => a.localeCompare(b));
+  if (keys.length === 0) return;
+
+  const heading = storeName === "groups" ? "# Groups" : "# People";
+  const lines = [heading];
+  for (const key of keys) {
+    const meta = metaByKey.get(key);
+    const label = safeText(meta?.label || meta?.name || key, 80) || key;
+    const relation = safeText(meta?.relation || meta?.role || "", 60);
+    const recs = recordsByKey.get(key) ?? [];
+    const latest = recs.at(-1);
+    const summary = safeText(latest?.text || "", 180);
+    const header = relation ? `**${label}** (${relation}, \`${key}\`)` : `**${label}** (\`${key}\`)`;
+    lines.push(summary ? `- ${header}: ${summary}` : `- ${header}`);
+  }
+  mkdirSync(derivedDir, { recursive: true, mode: 0o700 });
+  writeFileSync(outPath + ".tmp", lines.join("\n") + "\n", { mode: 0o600 });
+  renameSync(outPath + ".tmp", outPath);
+}
+
+function collectOwnerNamedSlice(ws, botId, storeName) {
+  const storeDir = join(ownerScopeDir(ws.dir), storeName);
+  if (!existsSync(storeDir) || !isSafeWithinRoot(ws.dir, storeDir)) return { index: [], pages: {} };
+  const jsonIndexPath = join(storeDir, "index.json");
+  const jsonlIndexPath = join(storeDir, "index.jsonl");
+  const allIndex =
+    existsSync(jsonIndexPath) && isSafeWithinRoot(ws.dir, jsonIndexPath)
+      ? readNamedIndexJson(jsonIndexPath)
+      : existsSync(jsonlIndexPath) && isSafeWithinRoot(ws.dir, jsonlIndexPath)
+        ? readJsonlFile(jsonlIndexPath)
+        : [];
+
+  // Spec §3.2 S4/S5: export ONLY proven bot-scoped JSONL records; never export legacy `.md` pages
+  // or follow symlinks outside the workspace.
+  const pages = {};
+  const matchedSlugs = new Set();
+  for (const dirent of readdirSync(storeDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    if (dirent.isSymbolicLink() || !dirent.isFile()) continue;
+    if (dirent.name === "index.jsonl" || !SAFE_JSONL_PAGE_RE.test(dirent.name)) continue;
+    const full = join(storeDir, dirent.name);
+    if (!isSafeWithinRoot(ws.dir, full)) continue;
+    const records = readJsonlFile(full)
+      .filter((entry) => entry && typeof entry.id === "string" && Array.isArray(entry.bots) && entry.bots.includes(botId))
+      .map((entry) => ({ ...structuredClone(entry), bots: [botId] }))
+      .sort((a, b) => a.id.localeCompare(b.id));
+    if (records.length > 0) {
+      pages[dirent.name] = records.map((r) => JSON.stringify(r)).join("\n") + "\n";
+      matchedSlugs.add(dirent.name.slice(0, -".jsonl".length));
+    }
+  }
+
+  const index = allIndex
+    .filter((entry) => {
+      const key = namedEntryKey(entry);
+      if (!key) return false;
+      if (Array.isArray(entry.bots)) return entry.bots.includes(botId);
+      return matchedSlugs.has(key);
+    })
+    .map((entry) => {
+      if (!Array.isArray(entry.bots)) {
+        return sanitizeIndexEntryWithoutBots(entry, botId);
+      }
+      const copy = structuredClone(entry);
+      copy.bots = [botId];
+      return copy;
+    })
+    .sort((a, b) => {
+      const ka = namedEntryKey(a);
+      const kb = namedEntryKey(b);
+      if (ka !== kb) return ka.localeCompare(kb);
+      return canonicalJson(a).localeCompare(canonicalJson(b));
+    });
+
+  return {
+    index,
+    pages: Object.fromEntries(Object.entries(pages).sort(([a], [b]) => a.localeCompare(b))),
+  };
+}
+
+function importOwnerNamedSlice(ws, targetBotId, storeName, slice, idMaps = null) {
+  if (!slice || typeof slice !== "object") return;
+  const incomingIndex = Array.isArray(slice.index) ? slice.index : [];
+  const incomingPages = slice.pages && typeof slice.pages === "object" ? slice.pages : {};
+  if (incomingIndex.length === 0 && Object.keys(incomingPages).length === 0) return;
+  const storeDir = join(ownerScopeDir(ws.dir), storeName);
+  if (!isSafeWithinRoot(ws.dir, storeDir, { allowMissing: true })) {
+    throw new Error(`Refusing out-of-scope ${storeName} store path.`);
+  }
+  mkdirSync(storeDir, { recursive: true, mode: 0o700 });
+  const remapOpts = idMaps ? { ...idMaps, targetBotId } : { targetBotId };
+
+  if (incomingIndex.length > 0) {
+    const indexPath = join(storeDir, "index.json");
+    if (!isSafeWithinRoot(ws.dir, indexPath, { allowMissing: true })) {
+      throw new Error(`Refusing out-of-scope ${storeName} index path.`);
+    }
+    const existing = readNamedIndexJson(indexPath);
+    let dirty = false;
+    for (const raw of incomingIndex) {
+      const key = namedEntryKey(raw);
+      if (!key) continue;
+      const normalizedIncoming = isContinuityProvenanceRecord(raw)
+        ? { ...remapContinuityEntryProvenance(raw, remapOpts), bots: [targetBotId] }
+        : { ...structuredClone(raw), bots: [targetBotId] };
+      const sig = namedEntryMetaSignature(normalizedIncoming);
+      const matchIdx = existing.findIndex(
+        (cur) => namedEntryKey(cur) === key && namedEntryMetaSignature(cur) === sig,
+      );
+      if (matchIdx >= 0) {
+        const cur = existing[matchIdx];
+        const bots = Array.isArray(cur.bots) ? [...cur.bots] : [];
+        if (!bots.includes(targetBotId)) {
+          bots.push(targetBotId);
+          existing[matchIdx] = { ...cur, bots };
+          dirty = true;
+        }
+      } else {
+        existing.push(normalizedIncoming);
+        dirty = true;
+      }
+    }
+    if (dirty) writeNamedIndexJson(indexPath, existing);
+  }
+
+  for (const [name, content] of Object.entries(incomingPages)) {
+    // Refuse legacy `.md` or unsafe filenames so destination Markdown pages are never overwritten.
+    if (name === "index.jsonl" || !SAFE_JSONL_PAGE_RE.test(name) || typeof content !== "string") continue;
+    const dest = join(storeDir, name);
+    if (!isSafeWithinRoot(ws.dir, dest, { allowMissing: true })) continue;
+    const incoming = parseJsonlContent(content);
+    const existing = readJsonlFile(dest);
+    const byId = new Map(existing.map((e, i) => [e.id, i]).filter(([id]) => typeof id === "string"));
+    let dirty = false;
+    for (const raw of incoming) {
+      if (!raw || typeof raw.id !== "string") continue;
+      const idx = byId.get(raw.id);
+      if (idx !== undefined) {
+        const cur = existing[idx];
+        const bots = Array.isArray(cur.bots) ? [...cur.bots] : [];
+        if (!bots.includes(targetBotId)) {
+          bots.push(targetBotId);
+          existing[idx] = { ...cur, bots };
+          dirty = true;
+        }
+      } else {
+        byId.set(raw.id, existing.length);
+        const mapped = remapContinuityEntryProvenance(raw, remapOpts);
+        existing.push({ ...mapped, bots: [targetBotId] });
+        dirty = true;
+      }
+    }
+    if (dirty) writeJsonlFile(dest, existing);
+  }
+
+  rebuildBotNamedDerivedView(ws, targetBotId, storeName);
+}
+
+function removeBotFromOwnerNamedStore(ws, botId, storeName) {
+  const storeDir = join(ownerScopeDir(ws.dir), storeName);
+  if (!existsSync(storeDir) || !isSafeWithinRoot(ws.dir, storeDir)) return;
+  const emptiedSlugs = new Set();
+  for (const dirent of readdirSync(storeDir, { withFileTypes: true })) {
+    if (dirent.isSymbolicLink() || !dirent.isFile()) continue;
+    if (dirent.name === "index.jsonl" || !SAFE_JSONL_PAGE_RE.test(dirent.name)) continue;
+    const full = join(storeDir, dirent.name);
+    if (!isSafeWithinRoot(ws.dir, full)) continue;
+    const existing = readJsonlFile(full);
+    const next = [];
+    let dirty = false;
+    for (const entry of existing) {
+      if (!Array.isArray(entry?.bots) || !entry.bots.includes(botId)) {
+        next.push(entry);
+        continue;
+      }
+      dirty = true;
+      const remaining = entry.bots.filter((b) => b !== botId);
+      if (remaining.length > 0) next.push({ ...entry, bots: remaining });
+    }
+    if (dirty) {
+      if (next.length === 0) {
+        rmSync(full, { force: true });
+        emptiedSlugs.add(dirent.name.slice(0, -".jsonl".length));
+      } else {
+        writeJsonlFile(full, next);
+      }
+    }
+  }
+
+  const jsonIndexPath = join(storeDir, "index.json");
+  if (existsSync(jsonIndexPath) && isSafeWithinRoot(ws.dir, jsonIndexPath)) {
+    const existing = readNamedIndexJson(jsonIndexPath);
+    const next = [];
+    let dirty = false;
+    for (const entry of existing) {
+      const key = namedEntryKey(entry);
+      if (Array.isArray(entry?.bots) && entry.bots.includes(botId)) {
+        dirty = true;
+        const remaining = entry.bots.filter((b) => b !== botId);
+        if (remaining.length > 0) next.push({ ...entry, bots: remaining });
+      } else if (key && emptiedSlugs.has(key) && !Array.isArray(entry?.bots)) {
+        dirty = true;
+      } else {
+        next.push(entry);
+      }
+    }
+    if (dirty) writeNamedIndexJson(jsonIndexPath, next);
+  }
+
+  const legacyIndexPath = join(storeDir, "index.jsonl");
+  if (existsSync(legacyIndexPath) && isSafeWithinRoot(ws.dir, legacyIndexPath)) {
+    const existing = readJsonlFile(legacyIndexPath);
+    const next = [];
+    let dirty = false;
+    for (const entry of existing) {
+      if (!Array.isArray(entry?.bots) || !entry.bots.includes(botId)) {
+        next.push(entry);
+        continue;
+      }
+      dirty = true;
+      const remaining = entry.bots.filter((b) => b !== botId);
+      if (remaining.length > 0) next.push({ ...entry, bots: remaining });
+    }
+    if (dirty) writeJsonlFile(legacyIndexPath, next);
+  }
+}
+
+function collectBotContinuity(ws, botId) {
+  return {
+    files: collectBotContinuityFiles(ws, botId),
+    owner: {
+      bank: exportOwnerBankSlice(ws, botId),
+      people: collectOwnerNamedSlice(ws, botId, "people"),
+      groups: collectOwnerNamedSlice(ws, botId, "groups"),
+    },
+  };
+}
+
+function continuityHasData(continuity, goals) {
+  if (Object.keys(continuity.files ?? {}).length > 0) return true;
+  if ((continuity.owner?.bank?.length ?? 0) > 0) return true;
+  if ((continuity.owner?.people?.index?.length ?? 0) > 0) return true;
+  if (Object.keys(continuity.owner?.people?.pages ?? {}).length > 0) return true;
+  if ((continuity.owner?.groups?.index?.length ?? 0) > 0) return true;
+  if (Object.keys(continuity.owner?.groups?.pages ?? {}).length > 0) return true;
+  if ((goals?.length ?? 0) > 0) return true;
+  return false;
+}
+
+export function botHasContinuityData(ws, botId) {
+  return continuityHasData(collectBotContinuity(ws, botId), readBotGoalsForBundle(ws, botId));
+}
+
+export function targetSupportsContinuity(host) {
+  return Array.isArray(host?.capabilities) && host.capabilities.includes(CONTINUITY_CAPABILITY);
+}
+
+function canonicalizeContinuityEntryForManifest(entry, { botId = "", chatSigById, runSigById } = {}) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+  const out = structuredClone(entry);
+  if (Array.isArray(out.bots)) {
+    out.bots = out.bots
+      .map((b) => (botId && b === botId ? "<self>" : b))
+      .sort((a, b) => String(a).localeCompare(String(b)));
+  }
+  if (out.source && typeof out.source === "object" && !Array.isArray(out.source)) {
+    const src = { ...out.source };
+    if (botId && src.botId === botId) src.botId = "<self>";
+    if (src.type === "chat") {
+      const rawChatId = typeof src.chatId === "string" ? src.chatId : "";
+      const rawRunId = typeof src.runId === "string" ? src.runId : "";
+      delete src.chatId;
+      delete src.runId;
+      if (!src.unmoved && rawChatId && chatSigById?.has(rawChatId)) {
+        src.chatRef = chatSigById.get(rawChatId);
+        delete src.unmoved;
+        if (rawRunId && runSigById?.has(rawRunId)) {
+          src.runRef = runSigById.get(rawRunId);
+        }
+      } else {
+        src.unmoved = true;
+      }
+    } else {
+      let unmoved = Boolean(src.unmoved);
+      if (typeof src.chatId === "string") {
+        const rawChatId = src.chatId;
+        delete src.chatId;
+        if (!unmoved && chatSigById?.has(rawChatId)) {
+          src.chatRef = chatSigById.get(rawChatId);
+        } else {
+          unmoved = true;
+        }
+      }
+      if (typeof src.runId === "string") {
+        const rawRunId = src.runId;
+        delete src.runId;
+        if (!unmoved && runSigById?.has(rawRunId)) {
+          src.runRef = runSigById.get(rawRunId);
+        } else {
+          unmoved = true;
+        }
+      }
+      if (unmoved) {
+        delete src.chatRef;
+        delete src.runRef;
+        src.unmoved = true;
+      }
+    }
+    out.source = src;
+  }
+  return out;
+}
+
+function canonicalizeJsonlForManifest(text, ctx, { sortById = false } = {}) {
+  const lines = String(text ?? "")
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .filter((l) => l.trim().length > 0);
+  const parsed = lines.map((line) => {
+    try {
+      const obj = JSON.parse(line);
+      if (isContinuityProvenanceRecord(obj)) {
+        return {
+          id: typeof obj.id === "string" ? obj.id : "",
+          text: canonicalJson(canonicalizeContinuityEntryForManifest(obj, ctx)),
+        };
+      }
+    } catch {}
+    return { id: "", text: line.trim() };
+  });
+  if (sortById) {
+    parsed.sort((a, b) => {
+      if (a.id !== b.id) return a.id.localeCompare(b.id);
+      return a.text.localeCompare(b.text);
+    });
+  }
+  return parsed.map((p) => p.text).join("\n");
+}
+
+function remapJsonlTextForImport(text, idMaps) {
+  const normalized = String(text ?? "").replace(/\r\n/g, "\n");
+  const lines = normalized.split("\n");
+  const out = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const obj = JSON.parse(trimmed);
+      if (isContinuityProvenanceRecord(obj)) {
+        out.push(JSON.stringify(remapContinuityEntryProvenance(obj, idMaps)));
+        continue;
+      }
+    } catch {}
+    out.push(trimmed);
+  }
+  return out.length > 0 ? out.join("\n") + "\n" : "";
+}
+
+function writeContinuityFilesDirect(ws, botId, files, idMaps = null) {
+  if (!SAFE_ID_RE.test(botId) || !files || typeof files !== "object") {
+    return { hasPremigration: false, wroteDaily: false };
+  }
+  const entries = Object.entries(files);
+  if (entries.length === 0) return { hasPremigration: false, wroteDaily: false };
+  const root = join(ws.dir, "memory", botId);
+  if (!isSafeWithinRoot(ws.dir, root, { allowMissing: true })) {
+    throw new Error("Refusing out-of-scope bot memory directory.");
+  }
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const rootReal = realpathSync(root);
+  const remapOpts = idMaps ? { ...idMaps, targetBotId: botId } : { targetBotId: botId };
+  let hasPremigration = false;
+  let wroteDaily = false;
+  for (const [relPath, text] of entries) {
+    if (!isSafeRelPath(relPath) || typeof text !== "string") continue;
+    const top = relPath.split("/")[0];
+    if (CONTINUITY_EXCLUDED_TOP.has(top)) continue;
+    const dest = resolve(rootReal, relPath);
+    if (!dest.startsWith(rootReal + "/") || !isSafeWithinRoot(ws.dir, dest, { allowMissing: true })) {
+      throw new Error(`Refusing out-of-scope continuity file path: ${relPath}`);
+    }
+    mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
+    const content =
+      relPath.endsWith(".jsonl") && top !== ".premigration"
+        ? remapJsonlTextForImport(text, remapOpts)
+        : text;
+    writeFileSync(dest + ".tmp", content, { mode: 0o600 });
+    renameSync(dest + ".tmp", dest);
+    if (top === ".premigration") hasPremigration = true;
+    if (top === "daily") wroteDaily = true;
+  }
+  return { hasPremigration, wroteDaily };
+}
+
+function blobKeyOf(goalId, relPath) {
+  return `${goalId}\u0000${relPath}`;
+}
+
 /**
  * Inspects every local entity in the workspace, grouped into bots + shared host resources.
  * Never returns vault secret values — only entry labels/kinds and a clear security note.
@@ -511,7 +1026,7 @@ export function inspectLocalWorkspace(ws) {
     );
     const requiresExtendedReceipt = traceCount > 0 || proactiveCardRefCount > 0;
     const goalCount = botGoalsOf(ws, bot.id).length;
-    const hasContinuityData = goalCount > 0 || Object.keys(readBotContinuityFiles(ws, bot.id)).length > 0;
+    const hasContinuityData = botHasContinuityData(ws, bot.id);
 
     return {
       id: bot.id,
@@ -670,6 +1185,7 @@ export function buildConversionPlan(ws, input = {}, onlineHosts = []) {
     }
     let targetHostId = null;
     let targetHostName = null;
+    let targetHasContinuity = false;
     if (choice.action === "move") {
       targetHostId = typeof choice.targetHostId === "string" ? choice.targetHostId.trim() : "";
       if (!targetHostId) {
@@ -692,8 +1208,8 @@ export function buildConversionPlan(ws, input = {}, onlineHosts = []) {
         );
         continue;
       }
-      const hostCaps = Array.isArray(host.capabilities) ? host.capabilities : [];
-      if (bot.hasContinuityData && !hostCaps.includes(CONTINUITY_CAPABILITY)) {
+      targetHasContinuity = targetSupportsContinuity(host);
+      if (!targetHasContinuity && bot.hasContinuityData) {
         errors.push(`Update ${host.name} to move this bot.`);
         continue;
       }
@@ -706,6 +1222,7 @@ export function buildConversionPlan(ws, input = {}, onlineHosts = []) {
       action: choice.action,
       targetHostId,
       targetHostName,
+      targetSupportsContinuity: targetHasContinuity,
       chatCount: bot.chatCount,
       messageCount: bot.messageCount,
       routineCount: bot.routineCount,
@@ -801,9 +1318,22 @@ export function buildConversionPlan(ws, input = {}, onlineHosts = []) {
 /**
  * Exports one bot's complete transferable bundle (never includes vault secret values).
  */
-export function exportBotBundle(ws, botId, sourceHostMeta = {}, priorRoutines = null) {
+export function exportBotBundle(
+  ws,
+  botId,
+  sourceHostMeta = {},
+  priorRoutines = null,
+  { schemaVersion = CONVERT_SCHEMA_VERSION } = {},
+) {
   const bot = ws.state.bots.find((item) => item.id === botId);
   if (!bot) throw new Error("Bot not found: " + botId);
+
+  const version = schemaVersion >= 2 ? CONVERT_SCHEMA_VERSION : 1;
+  const continuity = collectBotContinuity(ws, botId);
+  const goals = readBotGoalsForBundle(ws, botId);
+  if (version < 2 && continuityHasData(continuity, goals)) {
+    throw new Error("Update the destination host to move this bot.");
+  }
 
   const priorEnabledMap = new Map();
   if (Array.isArray(priorRoutines)) {
@@ -821,8 +1351,6 @@ export function exportBotBundle(ws, botId, sourceHostMeta = {}, priorRoutines = 
   const memory = ws.memory?.read ? ws.memory.read(botId) : "";
   const feedTaste = readFeedTaste(ws, botId);
   const profileMap = readBotProfileMap(ws, botId);
-  const continuityFiles = readBotContinuityFiles(ws, botId);
-  const goals = readBotGoalsForBundle(ws, botId);
 
   // Collect HTML frames owned by this bot's panels and chats.
   const frames = {};
@@ -893,16 +1421,13 @@ export function exportBotBundle(ws, botId, sourceHostMeta = {}, priorRoutines = 
   const traces = readRetainedTracesRaw(ws, botId);
 
   const payload = {
-    version: CONVERT_SCHEMA_VERSION,
+    version,
     bot: exportedBot,
     profileFiles: profileMap,
     memory,
     ...(feedTaste && { feedTaste }),
     ...(traces && { traces }),
-    continuity: {
-      files: continuityFiles,
-    },
-    goals,
+    ...(version >= 2 && { continuity, goals }),
     chats: exportedChats,
     runs: exportedRuns,
     panels: exportedPanels,
@@ -1051,24 +1576,71 @@ export function computeBundleManifest(bundle) {
     (sum, chat) => sum + allChatMessages(chat).filter(hasProactiveCardRef).length,
     0,
   );
-  const requiresExtendedReceipt = traces.length > 0 || proactiveCardRefCount > 0;
-  const rawContinuityFiles =
-    bundle.continuity?.files && typeof bundle.continuity.files === "object" ? bundle.continuity.files : {};
-  const normalizedContinuityFiles = Object.fromEntries(
-    Object.entries(rawContinuityFiles)
-      .filter(([relPath, text]) => isSafeContinuityRelPath(relPath) && typeof text === "string")
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([relPath, text]) => [relPath, sha256(text)]),
-  );
-  const goals = Array.isArray(bundle.goals) ? bundle.goals : [];
-  const goalTitleById = new Map(goals.map((g) => [g?.item?.id, g?.item?.title ?? ""]));
-  let goalAttachmentCount = 0;
-  const normalizedGoals = goals
+  const isV2 = Number(bundle.version ?? 1) >= 2 || bundle.continuity !== undefined || bundle.goals !== undefined;
+
+  const manifestCtx = { botId: bundle.bot?.id ?? "", chatSigById, runSigById };
+  const rawContinuity = bundle.continuity && typeof bundle.continuity === "object" ? bundle.continuity : null;
+  const continuityFiles =
+    rawContinuity?.files && typeof rawContinuity.files === "object"
+      ? Object.fromEntries(
+          Object.entries(rawContinuity.files)
+            .filter(([, text]) => typeof text === "string")
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([p, text]) => [
+              p,
+              p.endsWith(".jsonl") && !p.startsWith(".premigration/")
+                ? canonicalizeJsonlForManifest(text, manifestCtx)
+                : text.replace(/\r\n/g, "\n"),
+            ]),
+        )
+      : {};
+  const continuityBank = Array.isArray(rawContinuity?.owner?.bank)
+    ? rawContinuity.owner.bank
+        .filter((entry) => entry && typeof entry.id === "string")
+        .map((entry) => canonicalizeContinuityEntryForManifest(entry, manifestCtx))
+        .sort((a, b) => a.id.localeCompare(b.id))
+    : [];
+  const normalizeNamed = (slice) => ({
+    index: Array.isArray(slice?.index)
+      ? slice.index
+          .filter((entry) => Boolean(namedEntryKey(entry)))
+          .map((entry) => canonicalizeContinuityEntryForManifest(entry, manifestCtx))
+          .sort((a, b) => {
+            const ka = namedEntryKey(a);
+            const kb = namedEntryKey(b);
+            if (ka !== kb) return ka.localeCompare(kb);
+            return canonicalJson(a).localeCompare(canonicalJson(b));
+          })
+      : [],
+    pages:
+      slice?.pages && typeof slice.pages === "object"
+        ? Object.fromEntries(
+            Object.entries(slice.pages)
+              .filter(([, text]) => typeof text === "string")
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([name, text]) => [
+                name,
+                name.endsWith(".jsonl")
+                  ? canonicalizeJsonlForManifest(text, manifestCtx, { sortById: true })
+                  : text.replace(/\r\n/g, "\n"),
+              ]),
+          )
+        : {},
+  });
+  const continuityPeople = normalizeNamed(rawContinuity?.owner?.people);
+  const continuityGroups = normalizeNamed(rawContinuity?.owner?.groups);
+  const peopleIndexCount = continuityPeople.index.length;
+  const peoplePageCount = Object.keys(continuityPeople.pages).length;
+  const groupsIndexCount = continuityGroups.index.length;
+  const groupsPageCount = Object.keys(continuityGroups.pages).length;
+
+  const rawGoals = Array.isArray(bundle.goals) ? bundle.goals : [];
+  const goalTitleById = new Map(rawGoals.map((g) => [g?.item?.id, g?.item?.title ?? ""]));
+  const normalizedGoals = rawGoals
     .map((g) => {
-      const item = g?.item ?? {};
+      const item = g?.item && typeof g.item === "object" ? g.item : {};
       const textFiles = g?.textFiles && typeof g.textFiles === "object" ? g.textFiles : {};
       const attachments = Array.isArray(g?.attachments) ? g.attachments : [];
-      goalAttachmentCount += attachments.length;
       const lrs = g?.letterReadState && typeof g.letterReadState === "object" ? g.letterReadState : null;
       return {
         title: item.title ?? "",
@@ -1085,12 +1657,12 @@ export function computeBundleManifest(bundle) {
           Object.entries(textFiles)
             .filter(([relPath, text]) => isSafeGoalTextRelPath(relPath) && typeof text === "string")
             .sort(([a], [b]) => a.localeCompare(b))
-            .map(([relPath, text]) => [relPath, sha256(text)]),
+            .map(([relPath, text]) => [relPath, sha256(text.replace(/\r\n/g, "\n"))]),
         ),
         attachments: attachments
           .map((att) => ({
-            relPath: att?.relPath ?? "",
-            sha256: att?.sha256 ?? "",
+            relPath: String(att?.relPath ?? ""),
+            sha256: String(att?.sha256 ?? ""),
             bytes: Number(att?.bytes ?? 0),
           }))
           .sort((a, b) => a.relPath.localeCompare(b.relPath)),
@@ -1106,8 +1678,21 @@ export function computeBundleManifest(bundle) {
       if (c1 !== 0) return c1;
       const c2 = a.parentTitle.localeCompare(b.parentTitle);
       if (c2 !== 0) return c2;
-      return a.body.localeCompare(b.body);
+      const c3 = a.body.localeCompare(b.body);
+      if (c3 !== 0) return c3;
+      return canonicalJson(a).localeCompare(canonicalJson(b));
     });
+  const goalAttachmentCount = normalizedGoals.reduce((sum, g) => sum + g.attachments.length, 0);
+  const hasContinuityContent =
+    Object.keys(continuityFiles).length > 0 ||
+    continuityBank.length > 0 ||
+    peopleIndexCount > 0 ||
+    peoplePageCount > 0 ||
+    groupsIndexCount > 0 ||
+    groupsPageCount > 0 ||
+    normalizedGoals.length > 0 ||
+    goalAttachmentCount > 0;
+  const requiresExtendedReceipt = traces.length > 0 || proactiveCardRefCount > 0 || hasContinuityContent;
 
   const baseForHash = {
     bot: {
@@ -1125,8 +1710,6 @@ export function computeBundleManifest(bundle) {
     ),
     memory: memory.replace(/\r\n/g, "\n").trim(),
     ...(feedTaste && { feedTaste }),
-    ...(Object.keys(normalizedContinuityFiles).length > 0 && { continuityFiles: normalizedContinuityFiles }),
-    ...(normalizedGoals.length > 0 && { goals: normalizedGoals }),
     panels: panels
       .map((panel) => ({
         key: panel.key ?? "",
@@ -1190,10 +1773,22 @@ export function computeBundleManifest(bundle) {
     return entries;
   };
 
-  // Extended v2 digest adds normalized run/card references (including saved forks) and retained proactive traces.
+  // Extended v2 digest adds normalized run/card references (including saved forks), retained proactive traces,
+  // and Bundle v2 continuity/goals data.
   const normalizedV2 = {
     ...baseForHash,
     ...(traces.length > 0 && { traces }),
+    ...(isV2 && {
+      continuity: {
+        files: continuityFiles,
+        owner: {
+          bank: continuityBank,
+          people: continuityPeople,
+          groups: continuityGroups,
+        },
+      },
+      goals: normalizedGoals,
+    }),
     chats: chats
       .map((chat) => {
         const savedForkRefs = normalizeSavedForkRefs(chat);
@@ -1208,8 +1803,6 @@ export function computeBundleManifest(bundle) {
       .sort((a, b) => (a.main === b.main ? a.title.localeCompare(b.title) : a.main ? -1 : 1)),
   };
 
-  const bundleVersion = Number(bundle.version ?? 1);
-  const isV2 = bundleVersion >= 2;
   return {
     receiptVersion: MIGRATION_RECEIPT_VERSION,
     botId: bundle.bot?.id ?? "",
@@ -1223,15 +1816,21 @@ export function computeBundleManifest(bundle) {
     skillCount: skills.length,
     pluginCount: pluginEnablement.length,
     projectRefCount: projectRefs.length,
-    ...(isV2 && {
-      goalCount: goals.length,
-      goalAttachmentCount,
-      continuityFileCount: Object.keys(normalizedContinuityFiles).length,
-    }),
     memoryBytes: Buffer.byteLength(baseForHash.memory, "utf8"),
     traceCount: traces.length,
     proactiveCardRefCount,
     requiresExtendedReceipt,
+    ...(isV2 && {
+      schemaVersion: CONVERT_SCHEMA_VERSION,
+      continuityFileCount: Object.keys(continuityFiles).length,
+      bankEntryCount: continuityBank.length,
+      peopleIndexCount,
+      peoplePageCount,
+      groupsIndexCount,
+      groupsPageCount,
+      goalCount: normalizedGoals.length,
+      goalAttachmentCount,
+    }),
     contentSha256: sha256(canonicalJson(normalizedV1)),
     extendedSha256: sha256(canonicalJson(normalizedV2)),
   };
@@ -1262,10 +1861,20 @@ export function verifyTransferReceipt(expected, actual) {
       };
     }
   }
+  const hasContinuityContent =
+    (expected.continuityFileCount ?? 0) > 0 ||
+    (expected.bankEntryCount ?? 0) > 0 ||
+    (expected.peopleIndexCount ?? 0) > 0 ||
+    (expected.peoplePageCount ?? 0) > 0 ||
+    (expected.groupsIndexCount ?? 0) > 0 ||
+    (expected.groupsPageCount ?? 0) > 0 ||
+    (expected.goalCount ?? 0) > 0 ||
+    (expected.goalAttachmentCount ?? 0) > 0;
   const needsExtended = Boolean(
     expected.requiresExtendedReceipt ||
       (expected.traceCount ?? 0) > 0 ||
-      (expected.proactiveCardRefCount ?? 0) > 0,
+      (expected.proactiveCardRefCount ?? 0) > 0 ||
+      hasContinuityContent,
   );
   const hasExpectedExtended = typeof expected.extendedSha256 === "string" && expected.extendedSha256.length > 0;
   const hasActualExtended = typeof actual.extendedSha256 === "string" && actual.extendedSha256.length > 0;
@@ -1274,17 +1883,22 @@ export function verifyTransferReceipt(expected, actual) {
       ok: false,
       incompatible: true,
       reason:
-        "Destination host does not support verifying proactive traces or alert cards. Update Botkins on the destination host before moving this bot.",
+        "Destination host does not support verifying proactive traces, alert cards, or continuity data. Update Botkins on the destination host before moving this bot.",
     };
   }
-  const v2Fields = ["goalCount", "goalAttachmentCount", "continuityFileCount"];
-  const hasContinuityItems =
-    (expected.goalCount ?? 0) > 0 ||
-    (expected.goalAttachmentCount ?? 0) > 0 ||
-    (expected.continuityFileCount ?? 0) > 0;
-  for (const field of v2Fields) {
+  const v2CountFields = [
+    "continuityFileCount",
+    "bankEntryCount",
+    "peopleIndexCount",
+    "peoplePageCount",
+    "groupsIndexCount",
+    "groupsPageCount",
+    "goalCount",
+    "goalAttachmentCount",
+  ];
+  for (const field of v2CountFields) {
     if (expected[field] === undefined) continue;
-    if (actual[field] === undefined && hasContinuityItems) {
+    if (actual[field] === undefined && hasContinuityContent) {
       return {
         ok: false,
         incompatible: true,
@@ -1321,8 +1935,11 @@ export function readBackImportedBot(ws, importRecord) {
   if (!bot) throw new Error("Imported bot is missing from target workspace.");
 
   const bundleVersion = Number(
-    importRecord.bundleVersion ?? (importRecord.manifest?.goalCount !== undefined ? 2 : 1),
+    importRecord.bundleVersion ??
+      importRecord.schemaVersion ??
+      (importRecord.manifest?.goalCount !== undefined || (importRecord.manifest?.schemaVersion ?? 1) >= 2 ? 2 : 1),
   );
+  const isV2 = bundleVersion >= 2;
   const chats = ownedBotChats(ws, botId);
   const chatIds = new Set(chats.map((chat) => chat.id));
   const panels = (ws.state.panels ?? []).filter((panel) => panel.botId === botId);
@@ -1330,8 +1947,8 @@ export function readBackImportedBot(ws, importRecord) {
   const memory = ws.memory?.read ? ws.memory.read(botId) : "";
   const feedTaste = readFeedTaste(ws, botId);
   const profileMap = readBotProfileMap(ws, botId);
-  const continuityFiles = bundleVersion >= 2 ? readBotContinuityFiles(ws, botId) : {};
-  const goals = bundleVersion >= 2 ? readBotGoalsForBundle(ws, botId) : [];
+  const continuity = isV2 ? collectBotContinuity(ws, botId) : undefined;
+  const goals = isV2 ? readBotGoalsForBundle(ws, botId) : undefined;
 
   const frames = {};
   const frameEntries = (ws.state.frames ?? []).filter(
@@ -1359,13 +1976,13 @@ export function readBackImportedBot(ws, importRecord) {
   const traces = readTracesRaw(ws, bot.id);
 
   return computeBundleManifest({
-    version: bundleVersion,
+    version: isV2 ? CONVERT_SCHEMA_VERSION : 1,
     bot,
     profileFiles: profileMap,
     memory,
     ...(feedTaste && { feedTaste }),
     ...(traces && { traces }),
-    ...(bundleVersion >= 2 && { continuity: { files: continuityFiles }, goals }),
+    ...(isV2 && { continuity, goals }),
     chats,
     runs,
     panels,
@@ -1420,6 +2037,80 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, 
   if (existing && ws.state.bots.some((b) => b.id === existing.targetBotId)) {
     const verification = readBackImportedBot(ws, existing);
     return { status: existing.status, targetBotId: existing.targetBotId, verification, alreadyImported: true };
+  }
+
+  const isV2 = (bundle.version ?? 1) >= 2 || bundle.continuity !== undefined || bundle.goals !== undefined;
+  const incomingGoals = isV2 && Array.isArray(bundle.goals) ? bundle.goals : [];
+
+  // Pre-validate Bundle v2 continuity paths so out-of-scope filenames, legacy Markdown
+  // pages, and symlinked destination paths are refused before mutating workspace state.
+  if (isV2 && bundle.continuity && typeof bundle.continuity === "object") {
+    for (const relPath of Object.keys(bundle.continuity.files ?? {})) {
+      if (!isSafeRelPath(relPath)) {
+        throw new Error(`Refusing out-of-scope continuity file: ${relPath}`);
+      }
+    }
+    const bankEntries = Array.isArray(bundle.continuity.owner?.bank) ? bundle.continuity.owner.bank : [];
+    if (bankEntries.length > 0) {
+      const bankDir = join(ownerScopeDir(ws.dir), "bank");
+      if (!isSafeWithinRoot(ws.dir, bankDir, { allowMissing: true })) {
+        throw new Error("Refusing out-of-scope bank directory on destination.");
+      }
+      for (const entry of bankEntries) {
+        if (entry && typeof entry.kind === "string" && /^[a-z]{1,20}$/.test(entry.kind)) {
+          if (!isSafeWithinRoot(ws.dir, join(bankDir, `${entry.kind}.jsonl`), { allowMissing: true })) {
+            throw new Error(`Refusing symlinked destination bank file for kind ${entry.kind}.`);
+          }
+        }
+      }
+    }
+    for (const storeName of ["people", "groups"]) {
+      const slice = bundle.continuity.owner?.[storeName];
+      const pages = slice?.pages && typeof slice.pages === "object" ? slice.pages : {};
+      const storeDir = join(ownerScopeDir(ws.dir), storeName);
+      if (slice?.index?.length || Object.keys(pages).length) {
+        if (!isSafeWithinRoot(ws.dir, storeDir, { allowMissing: true })) {
+          throw new Error(`Refusing out-of-scope ${storeName} directory on destination.`);
+        }
+        if (!isSafeWithinRoot(ws.dir, join(storeDir, "index.json"), { allowMissing: true })) {
+          throw new Error(`Refusing symlinked destination ${storeName} index.json.`);
+        }
+      }
+      for (const name of Object.keys(pages)) {
+        if (name === "index.jsonl" || !SAFE_JSONL_PAGE_RE.test(name)) {
+          throw new Error(`Refusing out-of-scope ${storeName} page: ${name}`);
+        }
+        if (!isSafeWithinRoot(ws.dir, join(storeDir, name), { allowMissing: true })) {
+          throw new Error(`Refusing symlinked destination ${storeName} page: ${name}`);
+        }
+      }
+    }
+  }
+
+  // Pre-validate every goal attachment blob before mutating workspace state.
+  const verifiedGoalBlobs = new Map();
+  for (const goal of incomingGoals) {
+    const sourceGoalId = String(goal?.item?.id ?? "");
+    let goalBytes = 0;
+    for (const att of goal?.attachments ?? []) {
+      const relPath = String(att?.relPath ?? "");
+      if (!SAFE_GOAL_ID_RE.test(sourceGoalId) || !isSafeGoalAttachmentRelPath(relPath)) {
+        throw new Error(`Invalid goal attachment path: ${relPath}`);
+      }
+      const key = blobKeyOf(sourceGoalId, relPath);
+      const blob = stagedBlobs.get(key);
+      if (!blob || !blob.committed || !existsSync(blob.tempPath)) {
+        throw new Error(`Missing staged goal attachment ${relPath} for goal ${sourceGoalId}.`);
+      }
+      if (blob.actualSha256 !== att.sha256 || blob.actualBytes !== Number(att.bytes)) {
+        throw new Error(`Goal attachment verification failed for ${relPath}.`);
+      }
+      goalBytes += blob.actualBytes;
+      if (goalBytes > MAX_GOAL_ATTACHMENT_BYTES) {
+        throw new Error(`Goal ${sourceGoalId} attachments exceed ${MAX_GOAL_ATTACHMENT_BYTES} bytes.`);
+      }
+      verifiedGoalBlobs.set(key, blob);
+    }
   }
 
   const incomingBot = structuredClone(bundle.bot);
@@ -1547,17 +2238,15 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, 
     }
   }
 
-  // Import memory, continuity files, feed taste summary, proactive traces, & profile files.
+  // Import memory, feed taste summary, proactive traces, & profile files.
   if (typeof bundle.memory === "string" && bundle.memory.trim()) {
     ws.memory.write(targetBotId, bundle.memory);
   }
   const hasContinuityFeedTaste =
+    isV2 &&
     bundle.continuity?.files &&
     typeof bundle.continuity.files === "object" &&
     typeof bundle.continuity.files["feed-taste.md"] === "string";
-  if (bundle.continuity?.files && typeof bundle.continuity.files === "object") {
-    writeBotContinuityFiles(ws, targetBotId, bundle.continuity.files);
-  }
   if (!hasContinuityFeedTaste && typeof bundle.feedTaste === "string" && bundle.feedTaste.trim()) {
     writeFeedTaste(ws, targetBotId, bundle.feedTaste);
   }
@@ -1571,81 +2260,107 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, 
     }
   }
 
-  // Import goals, S11 folders (textFiles + verified staged blobs), and letter read state.
-  if (Array.isArray(bundle.goals) && bundle.goals.length > 0) {
-    ws.state.board ??= [];
-    const fallbackGoalSpaceId = ws.spaces?.forCards?.("owner", "goal")?.id ?? "";
-    const spaceIds = new Set((ws.state.spaces ?? []).map((s) => s.id));
-    const orderedGoals = [...bundle.goals].sort((a, b) => {
-      const aSub = a?.item?.parentGoalId ? 1 : 0;
-      const bSub = b?.item?.parentGoalId ? 1 : 0;
-      return aSub - bSub;
-    });
-    const goalIdMap = new Map();
-    const touchedSpaces = new Set();
-    for (const entry of orderedGoals) {
-      if (!entry?.item || typeof entry.item !== "object") continue;
-      const item = structuredClone(entry.item);
-      const oldGoalId = String(item.id ?? "");
-      const validOldId = SAFE_GOAL_ID_RE.test(oldGoalId);
-      const idCollides =
-        !validOldId ||
-        ws.state.board.some((b) => b.id === oldGoalId) ||
-        existsSync(goalDirPath(ws.dir, oldGoalId));
-      const newGoalId = idCollides ? randomUUID() : oldGoalId;
-      if (oldGoalId) goalIdMap.set(oldGoalId, newGoalId);
-      item.id = newGoalId;
-      item.kind = "goal";
-      item.botId = targetBotId;
-      if (!item.spaceId || !spaceIds.has(item.spaceId)) {
-        item.spaceId = fallbackGoalSpaceId || item.spaceId || "";
-      }
-      if (item.parentGoalId) {
-        const mappedParent = goalIdMap.get(item.parentGoalId);
-        if (mappedParent) item.parentGoalId = mappedParent;
-        else delete item.parentGoalId;
-      }
-      ws.state.board.push(item);
-      if (item.spaceId) touchedSpaces.add(item.spaceId);
-
-      const folderRoot = goalDirPath(ws.dir, newGoalId);
-      const textFiles = entry.textFiles && typeof entry.textFiles === "object" ? entry.textFiles : {};
-      for (const [relPath, text] of Object.entries(textFiles)) {
-        if (!isSafeGoalTextRelPath(relPath) || typeof text !== "string") continue;
-        const dest = resolve(folderRoot, relPath);
-        if (!dest.startsWith(folderRoot + "/")) continue;
-        assertNoSymlinksInData(ws.dir, dest);
-        mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
-        const tmp = `${dest}.tmp.${process.pid}.${Date.now()}`;
-        writeFileSync(tmp, text, { mode: 0o600 });
-        renameSync(tmp, dest);
-      }
-
-      const attachments = Array.isArray(entry.attachments) ? entry.attachments : [];
-      for (const att of attachments) {
-        if (!att || !isSafeGoalAttachmentRelPath(att.relPath)) continue;
-        const staged = stagedBlobs.get(blobKeyOf(oldGoalId, att.relPath));
-        if (!staged?.tempPath || !existsSync(staged.tempPath)) {
-          throw new Error(`Missing staged attachment ${att.relPath} for goal ${oldGoalId}.`);
+  // Import Bundle v2 continuity files, owner-scoped slices, and goal workspaces.
+  if (isV2) {
+    const idMaps = { sourceBotId, targetBotId, chatIdMap, runIdMap };
+    const { hasPremigration, wroteDaily } = writeContinuityFilesDirect(
+      ws,
+      targetBotId,
+      bundle.continuity?.files,
+      idMaps,
+    );
+    const bankEntries = bundle.continuity?.owner?.bank;
+    let importedBank = 0;
+    if (Array.isArray(bankEntries) && bankEntries.length > 0) {
+      importedBank = importOwnerBankSlice(ws, targetBotId, bankEntries, idMaps);
+    }
+    if (wroteDaily && importedBank === 0) {
+      rebuildMemoryFtsIndex(ws);
+    }
+    importOwnerNamedSlice(ws, targetBotId, "people", bundle.continuity?.owner?.people, idMaps);
+    importOwnerNamedSlice(ws, targetBotId, "groups", bundle.continuity?.owner?.groups, idMaps);
+    if (hasPremigration || (Array.isArray(bankEntries) && bankEntries.length > 0)) {
+      stampMigratedMarker(ws, targetBotId, {
+        memoryText: typeof bundle.memory === "string" ? bundle.memory : "",
+        userText: typeof bundle.profileFiles?.["USER.md"] === "string" ? bundle.profileFiles["USER.md"] : "",
+      });
+    }
+    if (incomingGoals.length > 0) {
+      ws.state.board ??= [];
+      const fallbackGoalSpaceId = ws.spaces?.forCards?.("owner", "goal")?.id ?? "";
+      const spaceIds = new Set((ws.state.spaces ?? []).map((s) => s.id));
+      const orderedGoals = [...incomingGoals].sort((a, b) => {
+        const aSub = a?.item?.parentGoalId ? 1 : 0;
+        const bSub = b?.item?.parentGoalId ? 1 : 0;
+        return aSub - bSub;
+      });
+      const goalIdMap = new Map();
+      const touchedSpaces = new Set();
+      for (const entry of orderedGoals) {
+        if (!entry?.item || typeof entry.item !== "object") continue;
+        const item = structuredClone(entry.item);
+        const oldGoalId = String(item.id ?? "");
+        const validOldId = SAFE_GOAL_ID_RE.test(oldGoalId);
+        const idCollides =
+          !validOldId ||
+          ws.state.board.some((b) => b.id === oldGoalId) ||
+          existsSync(goalDirPath(ws.dir, oldGoalId));
+        const newGoalId = idCollides ? randomUUID() : oldGoalId;
+        if (oldGoalId) goalIdMap.set(oldGoalId, newGoalId);
+        item.id = newGoalId;
+        item.kind = "goal";
+        item.botId = targetBotId;
+        if (!item.spaceId || !spaceIds.has(item.spaceId)) {
+          item.spaceId = fallbackGoalSpaceId || item.spaceId || "";
         }
-        const dest = resolve(folderRoot, att.relPath);
-        if (!dest.startsWith(folderRoot + "/")) continue;
-        assertNoSymlinksInData(ws.dir, dest);
-        mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
-        const tmp = `${dest}.tmp.${process.pid}.${Date.now()}`;
-        copyFileSync(staged.tempPath, tmp);
-        renameSync(tmp, dest);
-      }
+        if (item.parentGoalId) {
+          const mappedParent = goalIdMap.get(item.parentGoalId);
+          if (mappedParent) item.parentGoalId = mappedParent;
+          else delete item.parentGoalId;
+        }
+        ws.state.board.push(item);
+        if (item.spaceId) touchedSpaces.add(item.spaceId);
 
-      if (entry.letterReadState && typeof entry.letterReadState === "object") {
-        for (const [date, readAt] of Object.entries(entry.letterReadState)) {
-          if (typeof readAt === "number" && Number.isFinite(readAt) && readAt > 0) {
-            markGoalLetterRead(ws.dir, newGoalId, date, true, readAt);
+        const folderRoot = goalDirPath(ws.dir, newGoalId);
+        const textFiles = entry.textFiles && typeof entry.textFiles === "object" ? entry.textFiles : {};
+        for (const [relPath, text] of Object.entries(textFiles)) {
+          if (!isSafeGoalTextRelPath(relPath) || typeof text !== "string") continue;
+          const dest = resolve(folderRoot, relPath);
+          if (!dest.startsWith(folderRoot + "/")) continue;
+          assertNoSymlinksInData(ws.dir, dest);
+          mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
+          const tmp = `${dest}.tmp.${process.pid}.${Date.now()}`;
+          writeFileSync(tmp, text, { mode: 0o600 });
+          renameSync(tmp, dest);
+        }
+
+        const attachments = Array.isArray(entry.attachments) ? entry.attachments : [];
+        for (const att of attachments) {
+          if (!att || !isSafeGoalAttachmentRelPath(att.relPath)) continue;
+          const staged = verifiedGoalBlobs.get(blobKeyOf(oldGoalId, att.relPath));
+          if (!staged?.tempPath || !existsSync(staged.tempPath)) {
+            throw new Error(`Missing staged attachment ${att.relPath} for goal ${oldGoalId}.`);
+          }
+          const dest = resolve(folderRoot, att.relPath);
+          if (!dest.startsWith(folderRoot + "/")) continue;
+          assertNoSymlinksInData(ws.dir, dest);
+          mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
+          const tmp = `${dest}.tmp.${process.pid}.${Date.now()}`;
+          copyFileSync(staged.tempPath, tmp);
+          renameSync(tmp, dest);
+        }
+
+        if (entry.letterReadState && typeof entry.letterReadState === "object") {
+          for (const [date, readAt] of Object.entries(entry.letterReadState)) {
+            if (typeof readAt === "number" && Number.isFinite(readAt) && readAt > 0) {
+              markGoalLetterRead(ws.dir, newGoalId, date, true, readAt);
+            }
           }
         }
       }
+      for (const spaceId of touchedSpaces) ws.spaces?.touch?.(spaceId);
     }
-    for (const spaceId of touchedSpaces) ws.spaces?.touch?.(spaceId);
+    ws.memory?.rebuildIndex?.();
   }
 
   // Import custom skills.
@@ -1681,6 +2396,7 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, 
     botName: incomingBot.name,
     bundleVersion: Number(bundle.version ?? 1),
     skillNames: importedSkillNames,
+    schemaVersion: isV2 ? CONVERT_SCHEMA_VERSION : 1,
     manifest,
     status: "imported",
     routinesActivated: false,
@@ -1814,11 +2530,11 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
     if (!stage || stage.peerServerId !== peer.serverId) {
       throw new Error("Unknown or expired migration staging session.");
     }
-    const goalId = String(payload.goalId ?? "");
-    const relPath = String(payload.relPath ?? "");
+    const goalId = safeText(payload.goalId, 80);
+    const relPath = typeof payload.relPath === "string" ? payload.relPath : "";
     const totalBytes = Number(payload.totalBytes);
     const totalChunks = Number(payload.totalChunks);
-    const expectedSha256 = String(payload.sha256 ?? "");
+    const expectedSha256 = typeof payload.sha256 === "string" ? payload.sha256 : "";
     if (!SAFE_GOAL_ID_RE.test(goalId)) throw new Error("Invalid goal ID for attachment.");
     if (!isSafeGoalAttachmentRelPath(relPath)) throw new Error("Invalid attachment path.");
     if (!Number.isInteger(totalBytes) || totalBytes < 0 || totalBytes > FILES_MAX_BYTES) {
@@ -1828,10 +2544,20 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
     if (!Number.isInteger(totalChunks) || totalChunks !== expectedChunks) {
       throw new Error("Invalid attachment chunk count.");
     }
-    if (!/^[a-f0-9]{64}$/.test(expectedSha256)) {
+    if (!SHA256_RE.test(expectedSha256)) {
       throw new Error("Invalid attachment checksum.");
     }
     const key = blobKeyOf(goalId, relPath);
+    const prev = stage.blobs.get(key);
+    if (
+      prev &&
+      prev.committed &&
+      prev.actualSha256 === expectedSha256 &&
+      prev.actualBytes === totalBytes &&
+      existsSync(prev.tempPath)
+    ) {
+      return { status: "already_committed", goalId, relPath, key };
+    }
     let goalBytes = totalBytes;
     for (const [k, existingBlob] of stage.blobs.entries()) {
       if (k !== key && existingBlob.goalId === goalId) goalBytes += existingBlob.totalBytes;
@@ -1862,8 +2588,8 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
     if (!stage || stage.peerServerId !== peer.serverId) {
       throw new Error("Unknown or expired migration staging session.");
     }
-    const goalId = String(payload.goalId ?? "");
-    const relPath = String(payload.relPath ?? "");
+    const goalId = safeText(payload.goalId, 80);
+    const relPath = typeof payload.relPath === "string" ? payload.relPath : "";
     const key = blobKeyOf(goalId, relPath);
     const blob = stage.blobs.get(key);
     if (!blob || blob.committed) {
@@ -1878,15 +2604,22 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
     }
     const buf = Buffer.from(payload.data, "base64");
     if (buf.length > CHUNK_BYTES) throw new Error("Attachment chunk exceeds chunk size.");
-    if (sha256(buf) !== payload.sha256) throw new Error("Attachment chunk checksum mismatch.");
+    if (sha256(buf) !== payload.sha256) throw new Error("Goal attachment chunk checksum mismatch.");
     const offset = index * CHUNK_BYTES;
     const isLast = index === blob.totalChunks - 1;
-    if ((!isLast && buf.length !== CHUNK_BYTES) || offset + buf.length > blob.totalBytes || (isLast && offset + buf.length !== blob.totalBytes)) {
+    if (
+      (!isLast && buf.length !== CHUNK_BYTES) ||
+      offset + buf.length > blob.totalBytes ||
+      (isLast && offset + buf.length !== blob.totalBytes)
+    ) {
       throw new Error("Attachment chunk length mismatch.");
     }
     const fd = openSync(blob.tempPath, "r+");
     try {
-      writeSync(fd, buf, 0, buf.length, offset);
+      let off = 0;
+      while (off < buf.length) {
+        off += writeSync(fd, buf, off, buf.length - off, offset + off);
+      }
     } finally {
       closeSync(fd);
     }
@@ -1906,8 +2639,8 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
     if (!stage || stage.peerServerId !== peer.serverId) {
       throw new Error("Unknown or expired migration staging session.");
     }
-    const goalId = String(payload.goalId ?? "");
-    const relPath = String(payload.relPath ?? "");
+    const goalId = safeText(payload.goalId, 80);
+    const relPath = typeof payload.relPath === "string" ? payload.relPath : "";
     const key = blobKeyOf(goalId, relPath);
     const blob = stage.blobs.get(key);
     if (!blob) throw new Error("Unknown attachment staging session.");
@@ -1929,7 +2662,7 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
       stage.blobs.delete(key);
       throw new Error("Attachment byte length mismatch.");
     }
-    const { sha256: actualSha256 } = sha256File(blob.tempPath);
+    const { sha256: actualSha256 } = sha256FileInfo(blob.tempPath);
     if (actualSha256 !== blob.expectedSha256 || (payload.sha256 && payload.sha256 !== actualSha256)) {
       rmSync(blob.tempPath, { force: true });
       stage.blobs.delete(key);
@@ -1993,7 +2726,7 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
         if (staged.actualBytes !== Number(att.bytes) || staged.actualSha256 !== att.sha256) {
           throw new Error(`Attachment checksum mismatch for ${att.relPath}.`);
         }
-        if (sha256File(staged.tempPath).sha256 !== att.sha256) {
+        if (sha256FileInfo(staged.tempPath).sha256 !== att.sha256) {
           throw new Error(`Staged attachment corrupted on disk for ${att.relPath}.`);
         }
       }
@@ -2113,10 +2846,10 @@ export function createConversionSnapshot(ws, jobId, meta = {}) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
 
   const copied = [];
-  const copyIfExists = (name) => {
+  const copyIfExists = (name, filter = null) => {
     const src = join(ws.dir, name);
     if (!existsSync(src)) return;
-    cpSync(src, join(dir, name), { recursive: true });
+    cpSync(src, join(dir, name), filter ? { recursive: true, filter } : { recursive: true });
     copied.push(name);
   };
 
@@ -2128,7 +2861,10 @@ export function createConversionSnapshot(ws, jobId, meta = {}) {
   } else {
     copyIfExists("workspace.json");
   }
-  copyIfExists("memory");
+  copyIfExists("memory", (src) => {
+    const base = basename(src);
+    return base !== ".staged" && base !== ".upkeep-state.json";
+  });
   copyIfExists("files");
   copyIfExists("frames");
   copyIfExists("skills");
@@ -2280,6 +3016,7 @@ export async function undoConversion(ws, { snapshotId, peers } = {}) {
     }
   }
   ws.clearCatalogs?.();
+  ws.memory?.rebuildIndex?.();
   ws.save();
 
   return {
@@ -2346,10 +3083,18 @@ export async function removeBotForConversion(ws, botId) {
   }
   for (const chatId of chatIds) ws.frames?.removeOwner?.("chat:" + chatId);
   ws.state.panels = ws.state.panels.filter((p) => p.botId !== botId);
+  const removedGoalIds = botGoalsOf(ws, botId)
+    .map((item) => item.id)
+    .filter((id) => SAFE_GOAL_ID_RE.test(String(id ?? "")));
   ws.board?.removeBot?.(botId);
+  for (const goalId of removedGoalIds) {
+    rmSync(goalDirPath(ws.dir, goalId), { recursive: true, force: true });
+  }
   ws.apps?.removeChats?.([...chatIds]);
   ws.tasks?.removeBot?.(botId);
   ws.memory?.remove?.(botId);
+  removeBotFromOwnerNamedStore(ws, botId, "people");
+  removeBotFromOwnerNamedStore(ws, botId, "groups");
   // Remove bot profile files directory (<data>/files/<botId>).
   rmSync(join(ws.dir, "files", botId), { recursive: true, force: true });
   ws.sessionPrompts?.forget?.((record) => record.botId === botId || chatIds.has(record.chatId));
@@ -2429,8 +3174,8 @@ function sourceFingerprintOf(payload) {
   return sha256(canonicalJson(rest));
 }
 
-export function sourceBotFingerprint(ws, botId, sourceHostMeta = {}, priorRoutines = null) {
-  return sourceFingerprintOf(exportBotBundle(ws, botId, sourceHostMeta, priorRoutines).payload);
+export function sourceBotFingerprint(ws, botId, sourceHostMeta = {}, priorRoutines = null, options = {}) {
+  return sourceFingerprintOf(exportBotBundle(ws, botId, sourceHostMeta, priorRoutines, options).payload);
 }
 
 async function streamGoalAttachmentsToTarget(ws, peers, item, pin, payload, committedBlobs) {
@@ -2450,7 +3195,7 @@ async function streamGoalAttachmentsToTarget(ws, peers, item, pin, payload, comm
       assertNoSymlinksInData(ws.dir, srcPath);
       const totalBytes = Number(att.bytes ?? 0);
       const totalChunks = totalBytes === 0 ? 0 : Math.ceil(totalBytes / CHUNK_BYTES);
-      await peers.call(
+      const startRes = await peers.call(
         item.targetHostId,
         "migrate.blob.start",
         {
@@ -2463,6 +3208,7 @@ async function streamGoalAttachmentsToTarget(ws, peers, item, pin, payload, comm
         },
         pin,
       );
+      if (startRes?.status === "already_committed") continue;
       if (totalChunks > 0) {
         const fd = openSync(srcPath, "r");
         try {
@@ -2514,29 +3260,25 @@ async function transferBotToTarget(
   item,
   { serverId, name },
   pin,
-  { replaceSha256 = null, replaceExtendedSha256 = null, targetCapabilities = null } = {},
+  { replaceSha256 = null, replaceExtendedSha256 = null, targetCapabilities = null, schemaVersion = null } = {},
 ) {
-  const exported = exportBotBundle(ws, item.botId, { serverId, name }, item.priorRoutines);
-  const sourceFingerprint = sourceFingerprintOf(exported.payload);
-  let { payload, manifest } = exported;
+  let effectiveSchema = schemaVersion;
   let caps = Array.isArray(targetCapabilities) ? targetCapabilities : null;
-  if (!caps) {
-    try {
-      const capRes = await peers.call(item.targetHostId, "capabilities", {}, pin);
-      caps = Array.isArray(capRes?.capabilities) ? capRes.capabilities : [];
-    } catch {
-      caps = [];
+  if (effectiveSchema == null) {
+    if (!caps) {
+      try {
+        const capRes = await peers.call(item.targetHostId, "capabilities", {}, pin);
+        caps = Array.isArray(capRes?.capabilities) ? capRes.capabilities : [];
+      } catch {
+        caps = [];
+      }
     }
+    effectiveSchema = caps.includes(CONTINUITY_CAPABILITY) ? CONVERT_SCHEMA_VERSION : 1;
   }
-  if (!caps.includes(CONTINUITY_CAPABILITY)) {
-    if (bundleHasContinuityData(payload)) {
-      throw new Error(`Update ${item.targetHostName || "the destination host"} to move this bot.`);
-    }
-    payload = { ...payload, version: 1 };
-    delete payload.continuity;
-    delete payload.goals;
-    manifest = computeBundleManifest(payload);
-  }
+  const { payload, manifest } = exportBotBundle(ws, item.botId, { serverId, name }, item.priorRoutines, {
+    schemaVersion: effectiveSchema,
+  });
+  const sourceFingerprint = sourceFingerprintOf(payload);
   const serialized = Buffer.from(JSON.stringify(payload), "utf8");
   if (serialized.length > MAX_TRANSFER_BYTES) {
     throw new Error(`${item.botName} exceeds the maximum transfer size (${MAX_TRANSFER_BYTES} bytes).`);
@@ -2584,6 +3326,7 @@ async function transferBotToTarget(
         replaceSha256: item.verification?.contentSha256 ?? beginRes.verification.contentSha256,
         replaceExtendedSha256: item.verification?.extendedSha256 ?? beginRes.verification.extendedSha256 ?? null,
         targetCapabilities: caps,
+        schemaVersion: effectiveSchema,
       });
     }
     if (!check.ok) throw new Error(check.reason);
@@ -2606,8 +3349,10 @@ async function transferBotToTarget(
     );
   }
 
-  const committedBlobs = new Set(Array.isArray(beginRes?.committedBlobs) ? beginRes.committedBlobs : []);
-  await streamGoalAttachmentsToTarget(ws, peers, item, pin, payload, committedBlobs);
+  if (effectiveSchema >= 2 && Array.isArray(payload.goals) && payload.goals.length > 0) {
+    const committedBlobs = new Set(Array.isArray(beginRes?.committedBlobs) ? beginRes.committedBlobs : []);
+    await streamGoalAttachmentsToTarget(ws, peers, item, pin, payload, committedBlobs);
+  }
 
   const commitRes = await peers.call(
     item.targetHostId,
@@ -2652,10 +3397,12 @@ export async function runConversion(ws, input = {}, { peers, link, announce, onP
       ? [...ws.nodeHost.conversionJobs].reverse().find((j) => j.status === "failed" || j.status === "paused" || j.status === "running")
       : null;
 
+  let capHosts = null;
   if (!job) {
     const onlineHosts = effectivePeers?.available?.()
       ? await listConversionTargets(ws, effectivePeers)
       : [];
+    capHosts = onlineHosts;
     const plan = buildConversionPlan(ws, { ...input, requireConfirmation: true }, onlineHosts);
     if (!plan.valid) throw new Error(plan.errors[0] || "Conversion plan is incomplete.");
 
@@ -2677,6 +3424,7 @@ export async function runConversion(ws, input = {}, { peers, link, announce, onP
         action: bp.action,
         targetHostId: bp.targetHostId,
         targetHostName: bp.targetHostName,
+        targetSupportsContinuity: !!bp.targetSupportsContinuity,
         transferId: bp.action === "move" ? `convert-${jobId}-${bp.botId}` : null,
         targetBotId: null,
         stage: "pending",
@@ -2711,8 +3459,9 @@ export async function runConversion(ws, input = {}, { peers, link, announce, onP
     emit();
   }
 
-  // Build peer pin map for move operations.
+  // Build peer pin & capability maps for move operations.
   const pinByHost = new Map();
+  const hostById = new Map();
   if (job.items.some((item) => item.action === "move" && item.stage !== "done")) {
     if (!effectivePeers?.available?.()) {
       job.status = "failed";
@@ -2722,7 +3471,13 @@ export async function runConversion(ws, input = {}, { peers, link, announce, onP
     }
     try {
       const hosts = await effectivePeers.hosts(true);
-      for (const host of hosts) pinByHost.set(host.serverId, host.pin);
+      for (const host of hosts) {
+        pinByHost.set(host.serverId, host.pin);
+      }
+      const targetCaps = capHosts ?? (hosts.length > 0 ? await listConversionTargets(ws, effectivePeers) : []);
+      for (const host of targetCaps) {
+        hostById.set(host.serverId, host);
+      }
     } catch (error) {
       job.status = "failed";
       job.error = String(error?.message || "Could not look up destination hosts.");
@@ -2823,6 +3578,17 @@ export async function runConversion(ws, input = {}, { peers, link, announce, onP
           continue;
         }
 
+        const targetHost = hostById.get(item.targetHostId);
+        const supportsContinuity =
+          targetHost && !targetHost.unavailable
+            ? targetSupportsContinuity(targetHost)
+            : item.targetSupportsContinuity === true;
+        item.targetSupportsContinuity = supportsContinuity;
+        if (!supportsContinuity && botHasContinuityData(ws, item.botId)) {
+          throw new Error(`Update ${item.targetHostName || targetHost?.name || "the destination host"} to move this bot.`);
+        }
+        const schemaVersion = supportsContinuity ? CONVERT_SCHEMA_VERSION : 1;
+
         // 2b. Disable routines on source FIRST so nothing can ever run twice!
         if (item.stage === "pending" || item.stage === "failed") {
           item.priorRoutines = disableSourceRoutines(ws, item.botId);
@@ -2844,6 +3610,7 @@ export async function runConversion(ws, input = {}, { peers, link, announce, onP
             {
               replaceSha256: item.needsReplaceSha256 ?? null,
               replaceExtendedSha256: item.needsReplaceExtendedSha256 ?? null,
+              schemaVersion,
             },
           );
           item.targetBotId = targetBotId;
@@ -2868,7 +3635,8 @@ export async function runConversion(ws, input = {}, { peers, link, announce, onP
           for (let attempt = 0; ; attempt++) {
             if (
               item.sourceFingerprint &&
-              sourceBotFingerprint(ws, item.botId, sourceHostMeta, item.priorRoutines) === item.sourceFingerprint
+              sourceBotFingerprint(ws, item.botId, sourceHostMeta, item.priorRoutines, { schemaVersion }) ===
+                item.sourceFingerprint
             ) {
               break;
             }
@@ -2891,7 +3659,7 @@ export async function runConversion(ws, input = {}, { peers, link, announce, onP
               item,
               sourceHostMeta,
               pin,
-              { replaceSha256, replaceExtendedSha256 },
+              { replaceSha256, replaceExtendedSha256, schemaVersion },
             );
             item.targetBotId = targetBotId;
             item.verification = verification;

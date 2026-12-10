@@ -108,6 +108,16 @@ export const GOAL_METHODS = [
   "goalLeads",
   "goalLeadRespond",
 ];
+/** Tiered personal continuity memory calls ("continuity-v1", desktop/memory.mjs + memory-tier.mjs). Owner-only; botMemoryErase is OWNER_DEVICE_ONLY. */
+export const CONTINUITY_MEMORY_METHODS = [
+  "botMemoryHistory",
+  "botMemorySearch",
+  "botMemoryExplain",
+  "botMemoryForget",
+  "botMemoryUndoForget",
+  "botMemoryErase",
+  "setBotContinuityShare",
+];
 /** Live iOS Simulator and Android Emulator host/node calls ("simulators-v1", desktop/simulators.mjs). Owner-only. */
 export const SIMULATOR_METHODS = [
   "simulators.status",
@@ -183,7 +193,7 @@ export const REMOTE_METHODS = new Set([
   "telemetryStatus", "setTelemetry",
   // Bots
   "addBot", "updateBot", "setBotProactive", "proactiveAct", "proactiveTraces", "proactiveTrace", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot",
-  "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "hostToolPolicy", "setHostToolPolicy", "botMemory", "setBotMemory", "botProfile", "setBotProfile", "botVoiceContext", "rebuildBotVoiceContext", "botLearning", "setBotLearning", ...UPKEEP_METHODS,
+  "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "hostToolPolicy", "setHostToolPolicy", "botMemory", "setBotMemory", ...CONTINUITY_MEMORY_METHODS, "botProfile", "setBotProfile", "botVoiceContext", "rebuildBotVoiceContext", "botLearning", "setBotLearning", ...UPKEEP_METHODS,
   "addSection", "renameSection", "deleteSection", "orderSections",
   "saveTemplate", "renameTemplate", "deleteTemplate", "exportTemplateText", "importTemplateText",
   // Chats
@@ -1071,7 +1081,7 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
     if (!botId || !runId) throw new Error("Choose a bot and proactive run.");
     return [botId, runId];
   }
-  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? imageArgs(method, args) ?? upkeepArgs(method, args) ?? goalArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? routerArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
+  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? imageArgs(method, args) ?? upkeepArgs(method, args) ?? goalArgs(method, args) ?? continuityMemoryArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? routerArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
 }
 
 /**
@@ -1476,6 +1486,103 @@ function goalArgs(method, args) {
       if (typeof opts.category === "string" && opts.category.length <= 80) cleanOpts.category = opts.category.trim();
       if (typeof opts.parentGoalId === "string" && opts.parentGoalId.trim()) cleanOpts.parentGoalId = reqId(opts.parentGoalId, "parent goal");
       return [botId, leadId, decision, cleanOpts];
+    }
+    default:
+      return null;
+  }
+}
+
+/** Tiered personal continuity memory calls ("continuity-v1"), validated to bounded shapes. */
+function continuityMemoryArgs(method, args) {
+  if (!CONTINUITY_MEMORY_METHODS.includes(method)) return null;
+  const KINDS = new Set(["world", "experience", "opinion", "rule", "reflection", "episode"]);
+  const reqId = (value, label = "id") => {
+    if (typeof value !== "string" || !value.trim() || value.trim().length > 160 || /[\r\n\0]/.test(value)) refuse(`Invalid ${label}.`);
+    return value.trim();
+  };
+  const optString = (value, max = 400) => {
+    if (value === undefined || value === null || value === "") return undefined;
+    if (typeof value !== "string" || value.length > max || /[\0]/.test(value)) refuse("Invalid text value.");
+    return value;
+  };
+  const optKind = (value) => {
+    if (value === undefined || value === null || value === "") return undefined;
+    if (typeof value !== "string" || !KINDS.has(value)) refuse("Invalid memory kind.");
+    return value;
+  };
+  const optDate = (value) => {
+    if (value === undefined || value === null || value === "") return undefined;
+    if (typeof value !== "string" || value.length > 40 || /[\r\n\0]/.test(value)) refuse("Invalid date filter.");
+    return value.trim();
+  };
+  const optLimit = (value, max) => {
+    if (value === undefined || value === null) return undefined;
+    if (!Number.isInteger(value) || value < 1 || value > max) refuse(`Limit must be an integer between 1 and ${max}.`);
+    return value;
+  };
+  const botId = reqId(args[0], "botId");
+  switch (method) {
+    case "botMemoryHistory": {
+      const raw = args[1] && typeof args[1] === "object" && !Array.isArray(args[1]) ? args[1] : {};
+      const opts = {};
+      const query = optString(raw.query, 400);
+      if (query !== undefined) opts.query = query;
+      const kind = optKind(raw.kind);
+      if (kind) opts.kind = kind;
+      if (typeof raw.includeForgotten === "boolean") opts.includeForgotten = raw.includeForgotten;
+      if (typeof raw.includeDaily === "boolean") opts.includeDaily = raw.includeDaily;
+      if (typeof raw.includeSuperseded === "boolean") opts.includeSuperseded = raw.includeSuperseded;
+      const limit = optLimit(raw.limit, 500);
+      if (limit !== undefined) opts.limit = limit;
+      return [botId, opts];
+    }
+    case "botMemorySearch": {
+      const raw = args[1] && typeof args[1] === "object" && !Array.isArray(args[1]) ? args[1] : {};
+      const opts = {};
+      const query = optString(raw.query, 400);
+      if (query !== undefined) opts.query = query;
+      const kind = optKind(raw.kind);
+      if (kind) opts.kind = kind;
+      const since = optDate(raw.since);
+      if (since) opts.since = since;
+      const until = optDate(raw.until);
+      if (until) opts.until = until;
+      if (raw.includeDaily === false) opts.includeDaily = false;
+      else if (raw.includeDaily === true) opts.includeDaily = true;
+      const limit = optLimit(raw.limit, 100);
+      if (limit !== undefined) opts.limit = limit;
+      return [botId, opts];
+    }
+    case "botMemoryExplain": {
+      const raw = args[1] && typeof args[1] === "object" && !Array.isArray(args[1]) ? args[1] : {};
+      const opts = {};
+      if (raw.id !== undefined && raw.id !== null && raw.id !== "") opts.id = reqId(raw.id, "entryId");
+      const query = optString(raw.query, 400);
+      if (query !== undefined) opts.query = query;
+      const limit = optLimit(raw.limit, 25);
+      if (limit !== undefined) opts.limit = limit;
+      return [botId, opts];
+    }
+    case "botMemoryForget":
+    case "botMemoryUndoForget":
+      return [botId, reqId(args[1], "entryId")];
+    case "botMemoryErase": {
+      const raw = args[1];
+      if (typeof raw === "string") return [botId, reqId(raw, "entryId")];
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) refuse("Specify an entry id or text to erase.");
+      const target = {};
+      if (raw.id !== undefined && raw.id !== null && raw.id !== "") target.id = reqId(raw.id, "entryId");
+      const text = optString(raw.text, 600);
+      if (text !== undefined) target.text = text;
+      if (!target.id && !target.text) refuse("Specify an entry id or text to erase.");
+      if (raw.confirm === true) target.confirm = true;
+      return [botId, target];
+    }
+    case "setBotContinuityShare": {
+      const share = args[1];
+      if (share === null || share === undefined || share === "" || share === "default") return [botId, null];
+      if (share !== "on" && share !== "off") refuse("Continuity sharing must be on, off, or default.");
+      return [botId, share];
     }
     default:
       return null;

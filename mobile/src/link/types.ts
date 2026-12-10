@@ -227,6 +227,8 @@ export type Bot = {
   teamwork?: boolean;
   /** Self-improvement and background upkeep: only overrides are kept; on is the default (the computer's desktop/hill-climber.mjs, desktop/upkeep.mjs). */
   learning?: { on?: false; report?: false; maxChanges?: number; protectedSkills?: string[]; upkeep?: false; upkeepLimit?: number; passes?: Record<string, false> };
+  /** Per-bot continuity bank sharing override ("continuity-v1"): "on", "off", or null/omitted to follow host preference. */
+  continuityShare?: "on" | "off" | null;
   /** Skills this bot's self-improvement wrote for itself: in its sessions only, never in a template or a copy. */
   learnedSkills?: { name: string; description: string; instructions: string; at?: string }[];
   avatar?: BotAvatarSpec;
@@ -2111,7 +2113,9 @@ export type Preferences = {
   selfImprovement?: boolean;
   /** On (the default): background upkeep passes run on this computer. Each bot has its own switch too. Missing on an older computer. */
   upkeep?: boolean;
-  /** On (the default): inject owner continuity prompt parts such as alignment synthesis. Set to "off" to suppress them cleanly. */
+  /** Whether owner-scoped bank memories are shared across bots ("continuity-v1"): "off" (default), "people", or "all". */
+  continuityShare?: "off" | "people" | "all";
+  /** Include personal continuity context parts in owner-only prompts ("continuity-v1"): "on" (default) or "off". */
   continuityParts?: "on" | "off";
   /** Changes one self-improvement review may make, for bots without their own number (1 to 10). Missing until set or on an older computer. */
   selfImprovementMaxChanges?: number;
@@ -3590,6 +3594,14 @@ export type Calls = {
   proactiveTrace(botId: string, runId: string): ProactiveTrace | null;
   botMemory(botId: string): string;
   setBotMemory(botId: string, text: string): void;
+  /** Tiered memory history, search, explain, forget, undo, and owner-only permanent erase ("continuity-v1"). */
+  botMemoryHistory(botId: string, options?: MemoryHistoryOptions): MemoryHistoryView;
+  botMemorySearch(botId: string, options?: MemorySearchOptions): MemorySearchView;
+  botMemoryExplain(botId: string, options?: MemoryExplainOptions): MemoryExplainView;
+  botMemoryForget(botId: string, entryId: string): MemoryForgetResult;
+  botMemoryUndoForget(botId: string, entryId: string): MemoryUndoForgetResult;
+  botMemoryErase(botId: string, target: string | { id?: string; text?: string }): MemoryEraseResult;
+  setBotContinuityShare(botId: string, share: "on" | "off" | "default" | null): { botId: string; continuityShare: "on" | "off" | null };
   /** A bot's profile files, the owner's alone. Needs "bot-profile-files-v1". */
   botProfile(botId: string): BotProfileFiles;
   /**
@@ -4517,3 +4529,142 @@ export type LearningPatch = {
 
 /** One side of a model-switch divider: the choice and its label as the model picker names it. */
 export type ModelSwitchSide = { model: string; provider?: string; reasoningEffort?: string; label: string };
+
+/** Tiered personal memory types ("continuity-v1", desktop/memory-tier.mjs). */
+export type MemoryKind = "world" | "experience" | "opinion" | "rule" | "reflection" | "episode";
+export type MemorySensitivity = "normal" | "sensitive";
+export type MemoryTombstone = { at: number; by: string; reason: "forget" | "erased"; textDroppedAt?: number };
+export type MemorySourceView = {
+  type: string;
+  status: "found" | "missing";
+  chatId?: string;
+  chatTitle?: string;
+  message?: number;
+  messageTime?: number;
+  botId?: string;
+  excerpt?: string;
+  file?: string;
+  line?: number;
+  provider?: string;
+  importId?: string;
+  from?: string[];
+  note?: string;
+};
+export type MemoryHistoryEntry = {
+  id: string;
+  store: "bank" | "daily";
+  kind: MemoryKind;
+  text: string;
+  confidence: number;
+  sensitivity: MemorySensitivity;
+  by?: string;
+  bots?: string[];
+  day?: string;
+  createdAt: number;
+  updatedAt: number;
+  status: "live" | "forgotten" | "superseded" | "erased";
+  canUndo: boolean;
+  tombstone?: MemoryTombstone;
+  supersedes?: string[];
+  supersededBy?: string;
+  source: MemorySourceView;
+};
+export type MemoryHistoryOptions = {
+  query?: string;
+  kind?: string;
+  includeDaily?: boolean;
+  includeForgotten?: boolean;
+  includeSuperseded?: boolean;
+  limit?: number;
+};
+export type MemoryHistoryView = {
+  botId: string;
+  total: number;
+  entries: MemoryHistoryEntry[];
+};
+export type MemorySearchOptions = {
+  query?: string;
+  kind?: string;
+  since?: string | number;
+  until?: string | number;
+  includeDaily?: boolean;
+  includeSensitive?: boolean;
+  limit?: number;
+};
+export type MemorySearchEntry = {
+  id: string;
+  store: "bank" | "daily";
+  kind: MemoryKind;
+  text: string;
+  confidence: number;
+  sensitivity: MemorySensitivity;
+  day?: string;
+  createdAt: number;
+  updatedAt: number;
+  source: MemorySourceView;
+};
+export type MemorySearchView = {
+  note: string;
+  query: string;
+  mode: "fts" | "scan";
+  count: number;
+  entries: MemorySearchEntry[];
+};
+export type MemoryExplainOptions = {
+  id?: string;
+  query?: string;
+  limit?: number;
+};
+export type MemoryExplainStep = {
+  id: string;
+  store: "bank" | "daily";
+  kind: MemoryKind;
+  text: string;
+  confidence: number;
+  sensitivity: MemorySensitivity;
+  by?: string;
+  createdAt: number;
+  updatedAt: number;
+  source: MemorySourceView;
+  supersedes?: string[];
+  supersededBy?: string;
+  tombstone?: MemoryTombstone;
+};
+export type MemoryExplainEntry = {
+  id: string;
+  store: "bank" | "daily";
+  kind: MemoryKind;
+  text: string;
+  status: "live" | "forget" | "superseded" | "erased";
+  confidence: number;
+  sensitivity: MemorySensitivity;
+  by?: string;
+  bots?: string[];
+  day?: string;
+  createdAt: number;
+  updatedAt: number;
+  source: MemorySourceView;
+  chain: MemoryExplainStep[];
+};
+export type MemoryExplainView = {
+  note: string;
+  query: string;
+  count: number;
+  entries: MemoryExplainEntry[];
+};
+export type MemoryForgetResult = {
+  ok: true;
+  id: string;
+  tombstone?: MemoryTombstone;
+  alreadyForgotten?: boolean;
+};
+export type MemoryUndoForgetResult = {
+  ok: true;
+  entry: { id: string; text: string; kind: MemoryKind };
+};
+export type MemoryEraseResult = {
+  ok: true;
+  erasedIds: string[];
+  erasedCount: number;
+  restartedChats?: number;
+};

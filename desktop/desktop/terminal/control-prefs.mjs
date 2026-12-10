@@ -60,7 +60,8 @@ export const PREFERENCES = {
   teamwork: switches("Bots may ask each other for help from a chat"),
   selfImprovement: switches("Bots learn from your corrections and their own failures (each bot's own switch is `botkins bots learning`)"),
   upkeep: switches("Run background learning and memory upkeep passes when chats go quiet and overnight (each bot's own switch is `botkins bots learning`)"),
-  continuityParts: choice(CONTINUITY_PARTS_VALUES, "Include personal continuity prompt parts (such as alignment synthesis and repairs) in owner chats: on (default) or off"),
+  continuityShare: choice(["off", "people", "all"], "Whether owner-scoped continuity is shared across bots: off (per bot, the default), people (people and group pages), or all (non-sensitive bank entries too)"),
+  continuityParts: choice(CONTINUITY_PARTS_VALUES, "Include personal continuity context parts (tools, preferences, people, domains, synthesis, repairs, memory) in owner-only prompts: on (the default) or off"),
   nativeBrowser: switches("Allow interactive owner chats to use the built-in isolated Chromium browser"),
   nativeBrowserDisplay: choice(["auto", "visible", "headless"], "How the built-in Chromium browser displays: auto (visible on Linux X11 Screen, headless elsewhere), visible, or headless"),
   nativeBrowserArgs: { type: "text", max: 2000, about: "Extra Chromium flags for the built-in browser, separated by spaces (used from its next start; flags that weaken its isolation are refused)" },
@@ -174,6 +175,7 @@ function wholeSettings(settings = {}) {
     workspacePrune: workspacePruneField(settings.workspacePrune),
     toolLoading: toolLoadingField(settings.toolLoading),
     modelMeter: MODEL_METER_VALUES.includes(settings.modelMeter) ? settings.modelMeter : "auto",
+    continuityShare: ["off", "people", "all"].includes(settings.continuityShare) ? settings.continuityShare : "off",
     continuityParts: CONTINUITY_PARTS_VALUES.includes(settings.continuityParts) ? settings.continuityParts : "on",
     harnessEngine: HARNESS_ENGINE_VALUES.includes(settings.harnessEngine) ? settings.harnessEngine : "standard",
     // The limits in force: the person's setting, else the environment's, else unlimited (0).

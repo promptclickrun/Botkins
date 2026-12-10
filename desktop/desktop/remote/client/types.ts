@@ -204,6 +204,8 @@ export type Bot = {
   skillsOff?: string[];
   mcpOff?: string[];
   teamwork?: boolean;
+  /** Per-bot continuity bank sharing override ("continuity-v1"): "on", "off", or null/omitted to follow host preference. */
+  continuityShare?: "on" | "off" | null;
   avatar?: BotAvatarSpec;
   /** The Botkin chosen for this bot on a phone. Without one, the bot shows its default character. */
   look?: BotkinLook;
@@ -1199,6 +1201,10 @@ export type Preferences = {
   harness?: "botkins" | "copilot" | "provider" | "pi" | "omp";
   /** Keep prompt cache longer: on (the default), a chat's prompt cache is kept for about an hour instead of five minutes where the provider supports it. Missing on an older computer. */
   longPromptCache?: boolean;
+  /** Whether owner-scoped bank memories are shared across bots ("continuity-v1"): "off" (default), "people", or "all". */
+  continuityShare?: "off" | "people" | "all";
+  /** Include personal continuity context parts in owner-only prompts ("continuity-v1"): "on" (default) or "off". */
+  continuityParts?: "on" | "off";
   /** Tools that run in Botkins on a Mac, switched there only: iMessage and Mail. Missing on an older computer or one that isn't a Mac. */
   macTools?: { imessage?: DeviceLevel; mail?: DeviceLevel };
   /** Model used by headless Claude Code artifact sub-runs. */
@@ -1932,6 +1938,14 @@ export type Calls = {
   setBotProactive(botId: string, patch: Partial<ProactiveBotSettings> | null): void;
   botMemory(botId: string): string;
   setBotMemory(botId: string, text: string): void;
+  /** Tiered memory history, search, explain, forget, undo, and owner-only permanent erase ("continuity-v1"). */
+  botMemoryHistory(botId: string, options?: Record<string, unknown>): unknown;
+  botMemorySearch(botId: string, options?: Record<string, unknown>): unknown;
+  botMemoryExplain(botId: string, options?: Record<string, unknown>): unknown;
+  botMemoryForget(botId: string, entryId: string): unknown;
+  botMemoryUndoForget(botId: string, entryId: string): unknown;
+  botMemoryErase(botId: string, target: string | { id?: string; text?: string }): unknown;
+  setBotContinuityShare(botId: string, share: "on" | "off" | "default" | null): { botId: string; continuityShare: "on" | "off" | null };
   saveTemplate(botId: string, name?: string): string;
   deleteTemplate(id: string): void;
   /** A template, or a bot as one, as the text of its file. Needs "files-v1". */
