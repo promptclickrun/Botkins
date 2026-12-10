@@ -12,7 +12,7 @@ import { turnLive } from "./child-work.mjs";
 
 export const MEMORY_MAX = 24000; // characters kept in the file
 const PROMPT_MAX = 12000; // characters placed in a conversation's instructions
-const ENTRY_MAX = 600;
+export const ENTRY_MAX = 600;
 const PER_TURN = 12;
 
 const entryText = (value) => {
@@ -62,9 +62,11 @@ export class Memory {
     // stay in a session's prompt or in its record: those begin afresh at their next turn.
     const now = new Set(clean.split("\n").map((line) => line.trim()).filter(Boolean));
     if (before.some((line) => !now.has(line))) this.ws.sessionPrompts?.staleWhere((record) => record.botId === botId);
+    this.ws.voiceContext?.schedule(botId);
     this.ws.notify();
   }
   remove(botId) {
+    this.ws.voiceContext?.removeBot(botId);
     rmSync(join(this.dir, botId), { recursive: true, force: true });
   }
   entries(botId) {

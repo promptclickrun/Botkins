@@ -24,6 +24,13 @@ import { MANIFESTS as PLUGIN_MANIFESTS } from "./plugin-reading.mjs";
 import { isRef } from "./vault.mjs";
 import { SCRIPT_FILE, SCRIPT_KIND, cleanScriptCommand, commandKind, hashScript, scriptSkillFile } from "./script-commands.mjs";
 import { normalizeBackgroundSync } from "./background-sync.mjs";
+import {
+  MAX_ACTIVE_LEARNED_SKILLS,
+  activeLearnedSkills,
+  isRetiredLearnedSkill,
+  nextSkillUpdatedAt,
+  validateSkillMeasure,
+} from "./learned-skills.mjs";
 import { reachable } from "./terminal/reach.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -745,10 +752,10 @@ export class Integrations {
       throw new Error("The learned skills folder cannot be a symbolic link.");
     return join(root, createHash("sha256").update(bot.id).digest("hex"));
   }
-  /** Writes the bot's learned skills folder again from `bot.learnedSkills`, whole, then swaps it in. */
+  /** Writes the bot's active learned skills folder again from `bot.learnedSkills`, whole, then swaps it in. */
   installLearnedSkills(bot) {
     const dir = this.learnedSkillDirectory(bot);
-    const skills = bot.learnedSkills ?? [];
+    const skills = activeLearnedSkills(bot);
     if (!skills.length) return void rmSync(dir, { recursive: true, force: true });
     mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
     if (lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("The learned skills folder cannot be a symbolic link.");
@@ -776,14 +783,45 @@ export class Integrations {
     if (this.skillState.disabled.includes(name) || bot.skillsOff?.includes(name)) return "The person switched " + name + " off. Leave it off.";
     return null;
   }
-  /** Creates or replaces one learned skill of a bot. Returns the previous one, or null. */
-  saveLearnedSkill(bot, { name, description, instructions, at = new Date().toISOString() }) {
+  /** Creates or replaces one learned skill of a bot, preserving `measure` on edit and stamping `updatedAt`. Returns the previous one, or null. */
+  saveLearnedSkill(bot, { name, description, instructions, at, updatedAt, measure }) {
     const refused = this.learnedSkillRefusal(bot, name);
     if (refused) throw new Error(refused);
     const list = bot.learnedSkills ?? [];
     const previous = list.find((s) => s.name === name) ?? null;
-    if (!previous && list.length >= 20) throw new Error("A bot keeps up to 20 learned skills. Improve or remove one first.");
-    bot.learnedSkills = [...list.filter((s) => s.name !== name), { name, description, instructions, at }].sort((a, b) => a.name.localeCompare(b.name));
+
+    let nextMeasure;
+    if (measure !== undefined) {
+      if (measure === null) {
+        nextMeasure = undefined;
+      } else {
+        const check = validateSkillMeasure(measure, { ws: this.ws, botId: bot.id, existingMeasure: previous?.measure });
+        if (!check.ok) throw new Error("Invalid learned skill measure (" + check.reason + ").");
+        nextMeasure = check.value;
+      }
+    } else if (previous?.measure !== undefined) {
+      nextMeasure = structuredClone(previous.measure);
+    }
+
+    const willBeActive = nextMeasure?.status !== "retired";
+    const wasActive = Boolean(previous && !isRetiredLearnedSkill(previous));
+    if (willBeActive && !wasActive && activeLearnedSkills(list).length >= MAX_ACTIVE_LEARNED_SKILLS) {
+      throw new Error("A bot keeps up to 20 active learned skills. Improve, retire, or remove one first.");
+    }
+
+    const now = Date.now();
+    const nextAt = previous?.at ?? at ?? new Date(now).toISOString();
+    const nextUpdated = updatedAt ?? nextSkillUpdatedAt(previous, now);
+    const record = {
+      name,
+      description,
+      instructions,
+      at: nextAt,
+      updatedAt: nextUpdated,
+      ...(nextMeasure !== undefined && { measure: nextMeasure }),
+    };
+
+    bot.learnedSkills = [...list.filter((s) => s.name !== name), record].sort((a, b) => a.name.localeCompare(b.name));
     try {
       this.installLearnedSkills(bot);
     } catch (error) {
@@ -792,6 +830,44 @@ export class Integrations {
     }
     this.changed();
     return previous;
+  }
+  /** Updates `measure` on an existing learned skill (e.g. Keep, Retire, Restore), enforcing the 20 active skill cap and syncing disk/sessions. */
+  updateLearnedSkillMeasure(bot, name, updater, now = Date.now()) {
+    const list = bot.learnedSkills ?? [];
+    const previous = list.find((s) => s.name === name) ?? null;
+    if (!previous) throw new Error(bot.name + " has no learned skill named " + String(name).slice(0, 64) + ".");
+    const rawNext = typeof updater === "function" ? updater(previous) : updater;
+    let nextMeasure;
+    if (rawNext === null || rawNext === undefined) {
+      nextMeasure = undefined;
+    } else {
+      const check = validateSkillMeasure(rawNext, { ws: this.ws, botId: bot.id, existingMeasure: previous.measure });
+      if (!check.ok) throw new Error("Invalid learned skill measure (" + check.reason + ").");
+      nextMeasure = check.value;
+    }
+    const willBeActive = nextMeasure?.status !== "retired";
+    const wasActive = !isRetiredLearnedSkill(previous);
+    if (willBeActive && !wasActive && activeLearnedSkills(list).length >= MAX_ACTIVE_LEARNED_SKILLS) {
+      throw new Error("A bot keeps up to 20 active learned skills. Retire or remove one before restoring.");
+    }
+    const updated = {
+      ...previous,
+      updatedAt: nextSkillUpdatedAt(previous, now),
+    };
+    if (nextMeasure === undefined) delete updated.measure;
+    else updated.measure = nextMeasure;
+
+    bot.learnedSkills = [...list.filter((s) => s.name !== name), updated].sort((a, b) => a.name.localeCompare(b.name));
+    try {
+      this.installLearnedSkills(bot);
+    } catch (error) {
+      bot.learnedSkills = list;
+      throw error;
+    }
+    this.ws.releaseBotSessions?.(bot.id, { busy: true });
+    this.ws.sessionPrompts?.staleWhere?.((r) => r.botId === bot.id);
+    this.changed();
+    return updated;
   }
   /** Removes one learned skill of a bot. Returns it, or null when there was none. */
   removeLearnedSkill(bot, name) {
@@ -815,7 +891,7 @@ export class Integrations {
     const add = (list, source) => {
       for (const s of list) if (!seen.has(s.name)) (seen.add(s.name), out.push({ ...s, source }));
     };
-    add((bot.learnedSkills ?? []).map((s) => ({ name: s.name, description: s.description, path: join(this.learnedSkillDirectory(bot), s.name) })), "learned");
+    add(activeLearnedSkills(bot).map((s) => ({ name: s.name, description: s.description, path: join(this.learnedSkillDirectory(bot), s.name) })), "learned");
     add((bot.bundle?.skills ?? []).map((s) => ({ name: s.name, description: s.description, path: join(this.botSkillDirectory(bot), s.name) })), "private");
     if (bot.catalogSkills?.length) add(skillsIn(this.botCatalogDirectory(bot), "marketplace"), "marketplace");
     add(this.skills().filter((s) => !s.command).map((s) => ({ name: s.name, description: s.description, path: s.path })).filter((s) => s.path && !s.path.startsWith(bundledSkills)), "shared");
@@ -1221,7 +1297,7 @@ export class Integrations {
       base.unshift(dir);
     }
     // A learned skill (desktop/hill-climber.mjs) wins every other of its name, in this bot's sessions only.
-    if (bot?.learnedSkills?.length) {
+    if (activeLearnedSkills(bot).length) {
       const dir = this.learnedSkillDirectory(bot);
       const info = lstatSync(dir, { throwIfNoEntry: false });
       if (!info) this.installLearnedSkills(bot);

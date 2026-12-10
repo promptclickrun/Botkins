@@ -31,6 +31,7 @@ export const LIVE_PARTS = {
   subagents: "Subagents",
   wiki: "Wiki",
   notes: "Working notes",
+  repairs: "Open repairs",
   memory: "Your memory",
 };
 

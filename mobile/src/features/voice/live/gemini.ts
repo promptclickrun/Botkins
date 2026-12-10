@@ -30,7 +30,7 @@ export function formatGeminiCloseError(reason: string | undefined, beforeSetup: 
 export class GeminiTransport extends LiveBase {
   private socket: SocketLike | null = null;
   private subscriptions: { remove(): void }[] = [];
-  private talking = new OutputLevel((on) => this.setStatus(on ? "talking" : "listening"));
+  private talking = new OutputLevel((on) => this.setStatus(on ? "speaking" : "listening"));
   private turn = 0;
   private youOpen = false;
   private confirmedInput = "";

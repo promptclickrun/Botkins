@@ -122,7 +122,7 @@ const previewOf = (text: string) =>
 export type WorkerLinks = { open: (row: ChildWorkRow) => void; selected?: string };
 
 export type PageActions = {
-  open: (chatId: string) => void;
+  open: (chatId: string, messageIndex?: number) => void;
   botChat: (bot: Bot) => void;
   /** Marks every unread chat that counts toward this bot's side-menu dot as read. */
   markBotRead: (botId: string) => void;

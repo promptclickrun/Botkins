@@ -518,7 +518,12 @@ export default function BotProfile({
                   )}
                 </>
               )}
-              {detail === "voice" && <BotVoiceCard bot={bot} />}
+              {detail === "voice" && (
+                <BotVoiceCard
+                  bot={bot}
+                  showVoiceContext={!memberTeam(state) && !state.remote?.using?.member && (!state.remote?.using || state.remote.using.capabilities.includes("bot-voice-context-v1"))}
+                />
+              )}
               {(detail === "look" || detail === "instructions") && (
             <section className="profile-card profile-edit">
               <div className="sectionhead">
@@ -684,7 +689,7 @@ export default function BotProfile({
                   <BotTools bot={bot} supported={!state.remote?.using || state.remote.using.capabilities.includes("tool-policy-v1")} />
                 </section>
               )}
-              {detail === "learning" && <BotLearning state={state} bot={bot} />}
+              {detail === "learning" && <BotLearning state={state} bot={bot} openChat={actions.open} />}
             </section>
           ) : (
             <BotSettingsRows state={state} bot={bot} panels={panels} open={setDetail} />

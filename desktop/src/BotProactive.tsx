@@ -31,7 +31,7 @@ const WATCH: { id: ProactiveWatch; label: string; help: string }[] = [
 ];
 const minutes = (m: number) => (m < 60 ? m + " minutes" : m / 60 + (m === 60 ? " hour" : " hours"));
 const OUTCOME = { alerted: "Told you", silent: "Nothing to say", silenced: "Kept quiet: on your never list", held: "Held for primary-source check", failed: "Failed" } as const;
-const REASON = { review: "Planned follow-up", context: "Personal context changed", signals: "Something changed", sweep: "Look around", check: "Check now" } as const;
+const REASON = { review: "Planned follow-up", context: "Personal context changed", signals: "Something changed", sweep: "Look around", check: "Check now", brief: "Feed brief" } as const;
 
 /** Whether the computer this window uses has per-bot Proactive agents ("proactive-agent-v2"). */
 export const hasProactive = (state: State) => !state.remote?.using || !!state.remote.using.capabilities?.includes("proactive-agent-v2");

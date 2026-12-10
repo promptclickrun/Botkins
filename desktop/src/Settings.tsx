@@ -41,7 +41,7 @@ import type { AppUpdate, AppInfo, TelemetryStatus, Bot, MarketAgentTemplate, Pre
 import ModelPicker from "./ModelPicker";
 import ModelHolds from "./ModelHolds";
 import { useModelCatalog } from "./providers";
-import { AppearanceSettings, BehaviorSettings, ChatDisplaySettings, CompactOnResumeSettings, BackgroundSettings, HarnessSettings, SelfImprovementSettings, SummarySettings, TaskSettings } from "./Preferences";
+import { AppearanceSettings, BehaviorSettings, ChatDisplaySettings, CompactOnResumeSettings, BackgroundSettings, HarnessSettings, QuickChatSettings, SelfImprovementSettings, SummarySettings, TaskSettings } from "./Preferences";
 import Usage from "./Usage";
 import FleetSettings from "./FleetSettings";
 import AccessSettings from "./AccessSettings";
@@ -174,6 +174,8 @@ export default function Settings({
   const subagentModels = !state.remote?.using || !!state.remote.using.capabilities?.includes("subagent-models-v1");
   // Compaction has its own default and compact-on-resume window from "compaction-models-v1".
   const compactionModels = !state.remote?.using || !!state.remote.using.capabilities?.includes("compaction-models-v1");
+  // Background upkeep has its own default model from "upkeep-v1".
+  const upkeepModels = !state.remote?.using || !!state.remote.using.capabilities?.includes("upkeep-v1");
   // A Backup model, and the holds it covers, from "model-failover-v1".
   const failover = !state.remote?.using || !!state.remote.using.capabilities?.includes("model-failover-v1");
   const modelCatalog = useModelCatalog();
@@ -445,6 +447,13 @@ export default function Settings({
                   <CompactOnResumeSettings settings={preferences} change={changePreferences} fail={fail} />
                 </Group>
               )}
+              {upkeepModels && !memberHost && (
+                <Group title="Default upkeep model" footer="Background upkeep passes use this model. With none set, each pass uses the cheap model picked from the bot's own model.">
+                  <div className="set-row stacked set-picker">
+                    <ModelPicker scope="upkeep" id={null} value={settings.upkeepModel} bot={bots[0]} openProviders={() => setSection("account")} />
+                  </div>
+                </Group>
+              )}
               {failover && (
                 <Group title="Backup model" footer="When a model reaches its usage limit or its provider signs out, the turn goes on with this one, also in routines, tasks and workflows. It is used only when it can do what the turn needs: its files, tools, browser and computer control, and pictures. With none set, the turn ends and says why.">
                   <div className="set-row stacked set-picker">
@@ -502,6 +511,7 @@ export default function Settings({
           )}
           {section === "running" && (
             <>
+              <QuickChatSettings settings={preferences} change={changePreferences} fail={fail} />
               <BackgroundSettings settings={preferences} change={changePreferences} fail={fail} />
               <TaskSettings settings={preferences} limits={state.taskLimits} change={changePreferences} fail={fail} />
             </>
@@ -564,7 +574,7 @@ export default function Settings({
           {section === "node" && <NodeHostSettings state={state} fail={fail} />}
           {section === "channels" && <ChannelsSettings state={state} />}
           {section === "github" && <GithubSettings state={state} />}
-          {section === "voice" && <VoiceSettings state={state} />}
+          {section === "voice" && <VoiceSettings state={state} preferences={preferences} changePreferences={changePreferences} />}
           {section === "usage" && (
             <Usage
               key={state.remote?.unified ? (state.remote.settingsHost ?? "local") : (state.remote?.using?.id ?? "local")}

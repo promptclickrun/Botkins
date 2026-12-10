@@ -80,6 +80,8 @@ import { teammatesForBot } from "./composerAutocomplete";
 import { applyAppearance, startAppearance } from "./appearance";
 import { BackdropLayer } from "./Backdrop";
 import { backdropOf } from "./themes";
+import QuickChat from "./QuickChat";
+import DictationCapture from "./DictationCapture";
 import { memberTeam, teamCan } from "./teamAccess";
 import { chatMentionPeople } from "./peopleView";
 import { leftEmpty, newChatToReuse } from "./emptyChat";
@@ -1054,6 +1056,7 @@ function App() {
         botName={isGroupChat ? "The group" : (agent ?? target).name}
         botLook={(agent ?? target).look}
         botVoice={(agent ?? target).voice}
+        asking={key !== "home" && state!.requests.some((request) => request.chatId === key && !request.detached)}
         noVoice={!!projectChat}
         agent={projectChat ? (
           <AgentPicker
@@ -1880,6 +1883,14 @@ function App() {
     </AvatarAnimations>
   );
 }
-// Read local artwork at boot. The catalog is opened explicitly from Bot Studio.
-void window.botkins.installedFaces?.().then(setFaces).catch(console.warn);
-createRoot(document.getElementById("root")!).render(<App />);
+const windowMode = new URLSearchParams(window.location.search).get("mode");
+if (windowMode === "dictation-capture") {
+  createRoot(document.getElementById("root")!).render(<DictationCapture />);
+} else if (windowMode === "quick-chat") {
+  void window.botkins.installedFaces?.().then(setFaces).catch(console.warn);
+  createRoot(document.getElementById("root")!).render(<QuickChat />);
+} else {
+  // Read local artwork at boot. The catalog is opened explicitly from Bot Studio.
+  void window.botkins.installedFaces?.().then(setFaces).catch(console.warn);
+  createRoot(document.getElementById("root")!).render(<App />);
+}

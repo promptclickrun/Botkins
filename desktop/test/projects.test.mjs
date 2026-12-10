@@ -8,7 +8,7 @@ import { Workspace, readPersistedWorkspace } from "./starter.mjs";
 import { MAX_PROJECT_ARTIFACTS, PROJECT_ARTIFACTS, Projects, parseStatus } from "../desktop/projects.mjs";
 import { CAPABILITIES, linkCapabilities } from "../desktop/runtime.mjs";
 import { JOB_CALLS, PROJECT_JOBS } from "../desktop/jobs.mjs";
-import { PAYMENT_METHODS, PI_PACKAGE_METHODS, WORKFLOW_METHODS } from "../desktop/link/methods.mjs";
+import { PAYMENT_METHODS, PI_PACKAGE_METHODS, UPKEEP_METHODS, WORKFLOW_METHODS } from "../desktop/link/methods.mjs";
 import { decide } from "../desktop/providers/copilot/permissions.mjs";
 
 function setup(t) {
@@ -249,11 +249,17 @@ test("artifacts on a project: attach, move to the front, take off, and one that 
   assert.equal(PROJECT_ARTIFACTS, "project-artifacts-v1");
   assert.ok(CAPABILITIES.includes(PROJECT_ARTIFACTS));
   // A paired device hears of it only when the link carries all three calls.
-  const gated = new Set(["agent-template-bundles-v1", "message-reactions-v1", "project-folders-v1", "project-mode-v1", "project-clone-v1", "project-jobs-v1", "project-chat-v1", "project-coordinator-v1", "decision-routing-v1", "model-router-v1", "task-roles-v1", "task-pipelines-v1", "spaces-v1", "voice-history-v1", "voice-turns-v1", "market-refresh-v1", "mcp-apps-v1", "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", "marketplace-v2-v1", "a2ui-recipes-market-v1", "script-commands-v1", "mcp-catalog-v1", "chat-title-regeneration-v1", "chat-export-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "routine-runs-v1", "workflows-v1", "claude-artifacts-v1", "channels-v1", "workspace-prune-v1", "tool-policy-v1", "payments-v1", "simulators-v1", "usage-export-v1", "usage-cost-v2", "node-remote-v1", "proactive-traces-v1", "background-sync-v1"]);
+  const gated = new Set(["agent-template-bundles-v1", "message-reactions-v1", "project-folders-v1", "project-mode-v1", "project-clone-v1", "project-jobs-v1", "project-chat-v1", "project-coordinator-v1", "decision-routing-v1", "model-router-v1", "task-roles-v1", "task-pipelines-v1", "spaces-v1", "voice-history-v1", "voice-turns-v1", "market-refresh-v1", "mcp-apps-v1", "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", "marketplace-v2-v1", "a2ui-recipes-market-v1", "script-commands-v1", "mcp-catalog-v1", "chat-title-regeneration-v1", "chat-export-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "routine-runs-v1", "workflows-v1", "claude-artifacts-v1", "channels-v1", "workspace-prune-v1", "tool-policy-v1", "payments-v1", "simulators-v1", "usage-export-v1", "usage-cost-v2", "node-remote-v1", "proactive-traces-v1", "background-sync-v1", "bot-voice-context-v1", "feed-brief-v1", "upkeep-v1"]);
   assert.equal(linkCapabilities(new Set(["proactiveTraces"])).includes("proactive-traces-v1"), false);
   assert.ok(linkCapabilities(new Set(["proactiveTraces", "proactiveTrace"])).includes("proactive-traces-v1"));
   assert.equal(linkCapabilities(new Set()).includes("background-sync-v1"), false);
   assert.ok(linkCapabilities(new Set(["setBackgroundSync"])).includes("background-sync-v1"));
+  assert.equal(linkCapabilities(new Set(["botVoiceContext"])).includes("bot-voice-context-v1"), false);
+  assert.ok(linkCapabilities(new Set(["botVoiceContext", "rebuildBotVoiceContext"])).includes("bot-voice-context-v1"));
+  assert.equal(linkCapabilities(new Set(["feedBrief"])).includes("feed-brief-v1"), false);
+  assert.ok(linkCapabilities(new Set(["feedBrief", "setFeedBrief"])).includes("feed-brief-v1"));
+  assert.equal(linkCapabilities(new Set(UPKEEP_METHODS.slice(1))).includes("upkeep-v1"), false);
+  assert.ok(linkCapabilities(new Set(UPKEEP_METHODS)).includes("upkeep-v1"));
   assert.ok(linkCapabilities(new Set(["routerStatus", "setRouter"])).includes("model-router-v1"), "model router is offered only with its calls");
   assert.ok(!linkCapabilities(new Set(["routerStatus"])).includes("model-router-v1"));
   assert.equal(linkCapabilities(new Set(["botTools"])).includes("tool-policy-v1"), false);

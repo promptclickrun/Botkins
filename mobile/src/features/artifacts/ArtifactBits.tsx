@@ -280,22 +280,38 @@ export function MediaCarousel({
         </View>
       </View>
       {count > 1 && (
-        <View style={{ width: cardWidth, flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 5, marginTop: 7 }}>
-          {Array.from({ length: dotCount }, (_, i) => {
-            const mapped = count <= dotCount ? i : Math.round((i / (dotCount - 1)) * (count - 1));
-            const isCurrent = count <= dotCount ? i === active : Math.abs(mapped - active) <= Math.floor(count / dotCount / 2);
-            return (
-              <View
-                key={i}
-                style={{
-                  width: isCurrent ? 16 : 6,
-                  height: 6,
-                  borderRadius: 3,
-                  backgroundColor: isCurrent ? colors.accent : colors.line,
-                }}
-              />
-            );
-          })}
+        <View style={{ width: cardWidth, alignItems: "center", marginTop: 8 }}>
+          <View
+            style={{
+              flexDirection: "row",
+              justifyContent: "center",
+              alignItems: "center",
+              gap: 6,
+              paddingHorizontal: 10,
+              paddingVertical: 6,
+              borderRadius: radius.pill,
+              backgroundColor: colors.raised,
+              borderWidth: 1,
+              borderColor: colors.lineStrong,
+            }}
+          >
+            {Array.from({ length: dotCount }, (_, i) => {
+              const mapped = count <= dotCount ? i : Math.round((i / (dotCount - 1)) * (count - 1));
+              const isCurrent = count <= dotCount ? i === active : Math.abs(mapped - active) <= Math.floor(count / dotCount / 2);
+              return (
+                <View
+                  key={i}
+                  style={{
+                    width: isCurrent ? 16 : 6,
+                    height: 6,
+                    borderRadius: 3,
+                    backgroundColor: isCurrent ? colors.accent : colors.muted,
+                    opacity: isCurrent ? 1 : 0.8,
+                  }}
+                />
+              );
+            })}
+          </View>
         </View>
       )}
     </View>

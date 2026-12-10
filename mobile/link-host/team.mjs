@@ -68,8 +68,14 @@ const POLICY = {
   // A bot's profile files ("bot-profile-files-v1"): the owner's alone, as its memory is.
   botProfile: "owner",
   setBotProfile: "owner",
+  // A bot's compiled voice context digest ("bot-voice-context-v1"): the owner's alone.
+  botVoiceContext: "owner",
+  rebuildBotVoiceContext: "owner",
   botLearning: "owner",
   setBotLearning: "owner",
+  upkeepRuns: "owner",
+  upkeepUndo: "owner",
+  upkeepStop: "owner",
   addSection: ["agents", "manage"],
   renameSection: ["agents", "manage"],
   deleteSection: ["agents", "manage"],
@@ -208,6 +214,8 @@ const POLICY = {
   changePanel: ["today", "manage"],
   routine: ["today", "manage"],
   boardAct: ["today", "use"],
+  feedBrief: ["today", "view"],
+  setFeedBrief: ["today", "use"],
   // Spaces ("spaces-v1", docs/spaces.md). The scope key stays `today`. Each also needs the space (spaceRule below).
   "spaces.read": ["today", "view"],
   "spaces.create": ["today", "create"],
@@ -673,7 +681,7 @@ const SELF_METHODS = new Set([
   "setMyAvatar",
   "link.feedback.send",
 ]);
-const BOT_METHODS = new Set(["updateBot", "setBotProactive", "proactiveAct", "proactiveTraces", "proactiveTrace", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "botMemory", "setBotMemory", "botProfile", "setBotProfile", "botLearning", "setBotLearning", "saveTemplate", "exportTemplateText", "link.setLook"]);
+const BOT_METHODS = new Set(["updateBot", "setBotProactive", "proactiveAct", "proactiveTraces", "proactiveTrace", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "botMemory", "setBotMemory", "botProfile", "setBotProfile", "botVoiceContext", "rebuildBotVoiceContext", "botLearning", "setBotLearning", "saveTemplate", "exportTemplateText", "link.setLook"]);
 const CHAT_METHODS = new Set(["changeMainFork", "setChatFlags", "renameChat", "regenerateChatTitle", "exportChatText", "deleteChat", "forkChat", "reactToMessage", "chat.a2uiAction", "chat.a2uiFunction", "chat.a2uiPatchData", "warmChat", "setChatProject", "recordVoiceLine", "send", "stop", "stopHelper", "childWorkDetail", "unqueue", "sendNow", "compact", "sideQuestion", "clearApprovals", "mentionables", "link.messages", "link.step", "sidePane", "changeSchedule", "link.voice.live", "link.team.inviteToChat", "link.team.removeFromChat", "link.chats.setSection", "link.chats.setMessagePin", "mcpApps.view", "mcpApps.callTool", "mcpApps.readResource"]);
 /** What only the person who started a chat (or the owner) may do to it; someone invited may not. */
 const CREATOR_METHODS = new Set(["changeMainFork", "renameChat", "regenerateChatTitle", "deleteChat", "setChatProject", "changeSchedule", "setModel", "clearApprovals", "compact", "link.team.inviteToChat"]);
@@ -1439,6 +1447,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
   if (method === "workflowRetryRun" && args[2]?.allowUncertainRetry === true) return "Only the owner can retry an uncertain GitHub action.";
   if (((method === "skills.upload" && args[0]?.replace?.length) || (method === "skillsCatalog.install" && args[1]?.length)) && !hasAction(role.perms, "skills", "manage")) return "Your team role cannot replace skills.";
   if (method === "setModel" && args[0] === "decision") return "Only the owner can choose a decision model.";
+  if (method === "setModel" && args[0] === "upkeep") return "Only the owner can choose an upkeep model.";
   // Botkins Router ("model-router-v1") spends the owner's whole pool: a member may choose it for a chat or a bot they can see, never as a host default.
   // Canonicalize both `{ provider: "botkins-router", model: "router" }` and the provider-less alias `"router"` / `{ model: "router" }`.
   if (
@@ -1791,7 +1800,11 @@ export function filterParts(parts, principal, team, extra = {}) {
   }
   if (mayManage && parts.settings?.fastMode) out.settings.fastMode = parts.settings.fastMode;
   // The artifact index's count of changes only: a phone asks again for a picture it looked up before the index had it.
-  out.revs = can("agents", "chat") && Number.isFinite(parts.revs?.artifacts) ? { artifacts: parts.revs.artifacts } : {};
+  // `feedBrief` rev signals a person's own Feed Brief changed without putting anyone's brief text in the shared snapshot.
+  out.revs = {
+    ...(can("agents", "chat") && Number.isFinite(parts.revs?.artifacts) ? { artifacts: parts.revs.artifacts } : {}),
+    ...(can("today", "view") && Number.isFinite(parts.revs?.feedBrief) ? { feedBrief: parts.revs.feedBrief } : {}),
+  };
   // The owner's name as a person comes with the owner's own team part; else the computer's name stands in.
   out.team = teamPart(team, false, principal, parts.team?.people?.find((person) => person.id === OWNER)?.name ?? parts.meta?.name, extra.memberDevices);
   // Who is on the team is for someone who can start a chat and invite to it. Anyone else gets the

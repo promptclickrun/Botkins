@@ -263,6 +263,23 @@ test("local live voice carries bounded context and actual chat, not secret recei
   assert.doesNotMatch(args.instructions, /near /, "the desktop did not claim location permission");
 });
 
+test("desktop live voice passes the compiled voice digest into instructions when present", async () => {
+  const ws = fakeWorkspace({
+    liveContext: async () => ({
+      userName: "Alex Example",
+      digest: "## Bot\nPip keeps concise garden notes.\n\n## Hard Silences\n- Never ping after 10pm.",
+    }),
+  });
+  const voice = fakeVoice();
+  const desk = new VoiceDesk({ voice: () => voice, workspace: () => ws });
+  await desk.startLive("chat-1", { sdp: "v=0 offer" });
+  const [, args] = voice.calls.find((call) => call[0] === "live");
+  assert.match(args.instructions, /The person's name is Alex Example\./);
+  assert.match(args.instructions, /What Pip knows:\n## Bot\nPip keeps concise garden notes\./);
+  assert.match(args.instructions, /Never ping after 10pm\./);
+  assert.doesNotMatch(args.instructions, /Pip's identity:|About Alex Example:/);
+});
+
 test("a slow local live context hook fails open after two seconds", async () => {
   const ws = fakeWorkspace({ liveContext: () => new Promise(() => {}) });
   const voice = fakeVoice();

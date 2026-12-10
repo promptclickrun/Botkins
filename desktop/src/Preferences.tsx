@@ -2,11 +2,12 @@ import { saveChatDisplay } from "./chatDisplay";
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Check } from "lucide-react";
 import { Button, Slider } from "glisse";
-import type { Preferences as Values, Appearance, BackdropId, HarnessStatus, TaskLimits } from "./types";
+import type { Preferences as Values, Appearance, BackdropId, HarnessStatus, QuickChatStatus, TaskLimits } from "./types";
 import { BackdropPreview } from "./Backdrop";
 import { GlassSegmented, tabWidthCss } from "./GlisseUI";
 import { ProviderInstall } from "./ProviderSetup";
-import { Group, Row, SwitchRow, ValueRow } from "./SettingsRows";
+import { formatShortcutForDisplay, keyEventToAccelerator } from "./quickChatShortcut";
+import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
 import { modeOf, previewContrast } from "./appearance";
 import { AGENT_BUBBLE_SWATCHES, BACKDROPS, backdropOf, inkOn, type Mode, TEXT_SIZES, THEMES, type ThemeColors, fontShown, fontsHere, themeFor, themeOf } from "./themes";
 
@@ -299,6 +300,144 @@ export function BackgroundSettings({ settings, change, fail }: Props) {
         onChange={(on) => set({ keepRunning: on })}
       />
       <SwitchRow label="Run at startup" help="Launch in the background at sign-in." checked={background.runAtStartup} onChange={(on) => set({ runAtStartup: on })} />
+    </Group>
+  );
+}
+
+const QUICK_CHAT_PRESETS = [
+  "Alt+Space",
+  "Alt+Shift+Space",
+  "CommandOrControl+Shift+Space",
+  "Control+Alt+Space",
+  "CommandOrControl+Shift+B",
+];
+
+/** Settings › This computer › Running: Quick Chat global shortcut (computer-local). */
+export function QuickChatSettings({ settings, change }: Props) {
+  const mac = /Mac/.test(navigator.platform);
+  const win = /Win/.test(navigator.platform);
+  const current = settings.quickChat ?? { enabled: true, shortcut: "Alt+Space" };
+  const [status, setStatus] = useState<QuickChatStatus | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [conflict, setConflict] = useState("");
+
+  useEffect(() => {
+    let alive = true;
+    void window.botkins.quickChatStatus?.().then((s) => alive && setStatus(s)).catch(() => {});
+    const stop = window.botkins.onQuickChatStatus?.((s) => alive && setStatus(s));
+    return () => {
+      alive = false;
+      stop?.();
+    };
+  }, []);
+
+  const saveQuickChat = async (next: { enabled: boolean; shortcut: string }) => {
+    setSaving(true);
+    setConflict("");
+    try {
+      await change({ quickChat: next });
+      const fresh = await window.botkins.quickChatStatus?.().catch(() => null);
+      if (fresh) setStatus(fresh);
+    } catch (e) {
+      setConflict(errorText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!recording) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") {
+        setRecording(false);
+        return;
+      }
+      const accel = keyEventToAccelerator(event, mac);
+      if (!accel) return;
+      setRecording(false);
+      void saveQuickChat({ enabled: true, shortcut: accel });
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [recording, mac, current.enabled, current.shortcut]);
+
+  const presets = QUICK_CHAT_PRESETS.includes(current.shortcut)
+    ? QUICK_CHAT_PRESETS
+    : [current.shortcut, ...QUICK_CHAT_PRESETS];
+  const activeError = conflict || (status?.error ?? "");
+
+  return (
+    <Group
+      title="Quick Chat"
+      footer={
+        mac
+          ? "Saved on this Mac only. Press the shortcut from any app to open a small composer to your last-used bot."
+          : "Saved on this computer only. Press the shortcut from any app to open a small composer to your last-used bot."
+      }
+    >
+      <SwitchRow
+        label="Global Quick Chat shortcut"
+        help={"Opens Quick Chat even when Botkins is hidden in the " + (mac ? "menu bar." : "tray.")}
+        checked={current.enabled}
+        onChange={(enabled) => void saveQuickChat({ enabled, shortcut: current.shortcut })}
+      />
+      {current.enabled && (
+        <Row
+          label="Shortcut"
+          help={
+            recording
+              ? "Press a modifier plus a key now, or press Esc to cancel."
+              : "Pick a preset or record your own key combination."
+          }
+        >
+          {(id, describedBy) => (
+            <div className="quick-chat-shortcut-controls">
+              <select
+                id={id}
+                aria-describedby={describedBy}
+                disabled={saving || recording}
+                value={current.shortcut}
+                onChange={(e) => void saveQuickChat({ enabled: true, shortcut: e.target.value })}
+              >
+                {presets.map((accel) => (
+                  <option key={accel} value={accel}>
+                    {formatShortcutForDisplay(accel, mac, win)}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className={"set-button" + (recording ? " primary" : "")}
+                disabled={saving}
+                onClick={() => {
+                  setConflict("");
+                  setRecording((v) => !v);
+                }}
+              >
+                {recording ? "Press keys…" : "Record"}
+              </button>
+              {current.shortcut !== "Alt+Space" && (
+                <button
+                  type="button"
+                  className="set-button"
+                  disabled={saving || recording}
+                  onClick={() => void saveQuickChat({ enabled: true, shortcut: "Alt+Space" })}
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          )}
+        </Row>
+      )}
+      {activeError && (
+        <p className="set-status error-text voice-inline" role="alert">
+          {activeError}
+        </p>
+      )}
     </Group>
   );
 }
@@ -886,8 +1025,17 @@ export function SummarySettings({ settings, change, fail }: Props) {
 export function SelfImprovementSettings({ settings, change, fail }: Props) {
   if (settings.selfImprovement === undefined) return null;
   return (
-    <Group title="Self-improvement" footer="Bots learn from your corrections and their own failures. Each bot's page has its own switch and change log.">
+    <Group title="Self-improvement" footer="Bots learn from your corrections and their own failures, and run quiet background upkeep passes. Each bot's page has its own switches and change log.">
       <SwitchRow label="Bots learn from chats" checked={settings.selfImprovement !== false} onChange={(selfImprovement) => void change({ selfImprovement }).catch(fail)} />
+      {settings.upkeep !== undefined && (
+        <SwitchRow
+          label="Background upkeep"
+          help="Quiet-moment and scheduled upkeep passes for bots on this computer."
+          checked={settings.upkeep !== false}
+          disabled={settings.selfImprovement === false}
+          onChange={(upkeep) => void change({ upkeep }).catch(fail)}
+        />
+      )}
       <Row label="Changes per review">
         {(id) => (
           <select id={id} value={settings.selfImprovementMaxChanges ?? 3} disabled={settings.selfImprovement === false} onChange={(e) => void change({ selfImprovementMaxChanges: Number(e.target.value) }).catch(fail)}>

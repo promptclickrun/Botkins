@@ -89,7 +89,7 @@ export function headlessHost({ version, packaged = false, keys = async () => nul
     theme: { set() {} },
     background: { apply() {}, refresh() {} },
     // A server doesn't sleep the way a laptop does. `resumed()` is there for a program that knows it woke.
-    power: { onResume: (fn) => void resumed.add(fn) },
+    power: { onResume: (fn) => void resumed.add(fn), onBattery: () => null },
     resumed: () => {
       for (const fn of resumed) fn();
     },

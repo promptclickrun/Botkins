@@ -22,7 +22,7 @@ export const WATCHES: { id: ProactiveWatch; title: string; subtitle: string }[] 
   { id: "requests", title: "Unanswered requests", subtitle: "Open for more than 15 minutes" },
 ];
 export const OUTCOME = { alerted: "Told you", silent: "Nothing to say", silenced: "Kept quiet: on your never list", held: "Held for primary-source check", failed: "Failed" } as const;
-export const REASON = { review: "Planned follow-up", context: "Personal context changed", signals: "Something changed", sweep: "Look around", check: "Check now" } as const;
+export const REASON = { review: "Planned follow-up", context: "Personal context changed", signals: "Something changed", sweep: "Look around", check: "Check now", brief: "Feed brief" } as const;
 
 export const USUAL: ProactiveBotSettings = { enabled: false, setUp: false, every: 30, sweepHours: 3, maxPerDay: 6, deliver: "chat", watch: ["runs", "tasks", "requests", "context"], instructions: "", people: {} };
 

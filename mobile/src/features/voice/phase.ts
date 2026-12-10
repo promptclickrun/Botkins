@@ -1,0 +1,17 @@
+// The voice phases and their two lines. The rules are shared with the desktop app; edit
+// desktop/src/shared/voicePhase.ts. This file adds the phone's words for a failure.
+import { problemLine, problemWords, type VoiceProblem } from "../../../../desktop/src/shared/voicePhase";
+
+export * from "../../../../desktop/src/shared/voicePhase";
+
+const WHERE = { micSettings: "the phone's Settings" };
+
+/** A failure on this phone, in plain words. Talk, Live and dictation all use it. */
+export function phoneProblem(problem: VoiceProblem): string {
+  return problemWords(problem, WHERE);
+}
+
+/** Any thrown error or native message, as the line the person reads (`problemLine`). */
+export function phoneProblemOf(error: unknown, fallback: VoiceProblem = "start-failed"): string {
+  return problemLine(error, WHERE, fallback);
+}

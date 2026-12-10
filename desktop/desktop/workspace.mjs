@@ -136,6 +136,8 @@ import {
 import { carouselOrderField, chatChipOrderField, chatDisplayField, usageViewsField } from "./link/settings-sync.mjs";
 import { taskFiltersField } from "./link/task-factory.mjs";
 import { backgroundField } from "./startup.mjs";
+import { defaultQuickChat, quickChatField } from "./quick-chat.mjs";
+import { defaultHoldDictate, holdDictateField } from "./hold-dictate.mjs";
 import { DEFAULT_HARNESS, EARLIER_DEFAULT_HARNESS, HARNESSES, Harness, harnessField } from "./harness/index.mjs";
 import { adjustContextToolTokens } from "./harness/claude-defer.mjs";
 import { friendlyModel } from "./modelnames.mjs";
@@ -170,6 +172,8 @@ import { linkLooks, lookField, migrateLooks, nextLook } from "./looks.mjs";
 import { starterById } from "./starters.mjs";
 import { botVoiceField } from "./link/voice.mjs";
 import { Board } from "./board.mjs";
+import { createFeedTasteUpkeepPass, createIdeasRetireUpkeepPass, FeedUpkeep } from "./feed-upkeep.mjs";
+import { createSkillsReviewUpkeepPass } from "./learned-skills.mjs";
 import { Projects } from "./projects.mjs";
 import { Jobs } from "./jobs.mjs";
 import { Coordinator, COORDINATOR_WAKE_NOTE } from "./coordinator.mjs";
@@ -226,6 +230,9 @@ import { Tasks } from "./tasks.mjs";
 import { taskLimits } from "./task-limits.mjs";
 import { Proactive } from "./proactive.mjs";
 import { HillClimber } from "./hill-climber.mjs";
+import { createVoiceDigestUpkeepPass, VoiceContext } from "./voice-context.mjs";
+import { Upkeep } from "./upkeep.mjs";
+import { isOwnerOnlyChat } from "./continuity-guard.mjs";
 import { Reminders } from "./reminders.mjs";
 import { sweepOld } from "./disk-health.mjs";
 import { sweepRouterSandboxes } from "./router-sandbox.mjs";
@@ -467,6 +474,7 @@ export class Workspace {
     this.notify = notify;
     // "turn" fires with {chat, run} when a reply finishes; "request" fires with an approval or question view.
     this.events = new EventEmitter();
+    this.events.setMaxListeners(32);
     this.secureInputs = new SecureInputs(this, options?.secureUse, options);
     this.linkWallet = options?.linkWallet ?? new LinkWallet({
       dir,
@@ -558,6 +566,16 @@ export class Workspace {
       this.state.settings.background = backgroundField(this.state.settings.background);
     } catch {
       this.state.settings.background = backgroundField();
+    }
+    try {
+      this.state.settings.quickChat = quickChatField(this.state.settings.quickChat);
+    } catch {
+      this.state.settings.quickChat = defaultQuickChat();
+    }
+    try {
+      this.state.settings.holdDictate = holdDictateField(this.state.settings.holdDictate);
+    } catch {
+      this.state.settings.holdDictate = defaultHoldDictate();
     }
     // The iMessage and Mail choice made whole: both tools, Off unless saved as a known level.
     this.state.settings.macTools = macToolsField(this.state.settings.macTools);
@@ -679,6 +697,10 @@ export class Workspace {
     this.summaries = new Summaries(this);
     // Each bot's self-improvement on every harness: signals, a free gate and a silent retro (desktop/hill-climber.mjs).
     this.hillClimber = new HillClimber(this);
+    // Each bot's compiled voice context digest (desktop/voice-context.mjs).
+    this.voiceContext = new VoiceContext(this, options?.voiceContext);
+    // Per-host background upkeep runner: quiet-moment trigger, staging, atomic promote and undo (desktop/upkeep.mjs).
+    this.upkeep = new Upkeep(this, { isOnBattery: options?.onBattery });
     // The shared wiki of goals, projects and people (desktop/wiki.mjs)
     this.wiki = new Wiki(this);
     // Working notes that bots leave each other on a task or in a project (desktop/notes.mjs)
@@ -699,6 +721,12 @@ export class Workspace {
     this.simulators = new DeviceSimulators(this, options?.simulators);
     this.agents = new Agents(this);
     this.board = new Board(this);
+    // Daily Feed upkeep helper (passes are registered on this.upkeep so switches, battery guard, staging and undo own them).
+    this.feedUpkeep = new FeedUpkeep(this);
+    this.upkeep.registerPass(createIdeasRetireUpkeepPass(this));
+    this.upkeep.registerPass(createFeedTasteUpkeepPass(this));
+    this.upkeep.registerPass(createVoiceDigestUpkeepPass(this, this.voiceContext));
+    this.upkeep.registerPass(createSkillsReviewUpkeepPass(this));
     // Pages of panels and cards, each a person's (desktop/spaces.mjs). Every panel and card is in one.
     this.spaces = new Spaces(this);
     this.projects = new Projects(this);
@@ -875,10 +903,13 @@ export class Workspace {
       clearInterval(this.watchdogTimer);
       this.watchdogTimer = null;
     }
+    this.feedUpkeep?.stop();
     for (const [id, { chat }] of this.childWork.live) this.childWork.stop(chat.id, id);
     for (const task of this.active.values()) clearTimeout(task.forceStopTimer);
     for (const entry of this.emotes.values()) clearTimeout(entry.timer);
     this.emotes.clear();
+    this.voiceContext?.close();
+    this.upkeep?.close();
     this.flushSave();
     // MCP connections close and no list starts after this. The drain is kept as `mcpClosed`: a caller that
     // removes the folder afterwards awaits it, so no program it started still writes there.
@@ -1016,13 +1047,17 @@ export class Workspace {
     if (announce) this.notify();
   }
   snapshot() {
+    const { feedBriefs: _feedBriefs, ...restState } = this.state;
     return {
-      ...this.state,
+      ...restState,
       chats: this.state.chats.map(visibleChat),
       // The harness that runs turns: the default gives way while its program isn't here and nobody chose.
       settings: { ...this.state.settings, harness: this.harness.effective() },
       // Decision-model calls are read through the usage reports (desktop/decision-savings.mjs), never sent whole.
       decisionCalls: undefined,
+      // Per-person Feed Briefs stay isolated on the host and are fetched per principal via feedBrief().
+      feedBrief: this.board.getFeedBrief("owner"),
+      feedBriefRevision: this.board.feedBriefRevision,
       // Models and providers on hold for a quota or a sign-out ("model-failover-v1"), soonest to end first.
       modelHolds: this.holds.list(),
       // The Task Board's limits in force, and each one's value without the person's setting (desktop/task-limits.mjs).
@@ -1331,7 +1366,7 @@ export class Workspace {
    * A routine's own model is its chat's.
    */
   async setModel(scope, id, value, fastMode) {
-    const defaults = { routines: "routineModel", subagents: "subagentModel", compaction: "compactionModel", backup: "backupModel" };
+    const defaults = { routines: "routineModel", subagents: "subagentModel", compaction: "compactionModel", backup: "backupModel", upkeep: "upkeepModel" };
     // The Decision model ("decision-routing-v1"): a classifier from a keyed provider, never a chat model, so it is
     // checked against the decision models that provider lists (decisionModels), not the chat catalog. null clears it.
     if (scope === "decision") {
@@ -2529,6 +2564,8 @@ export class Workspace {
         wiki: this.wiki.context(),
         // How working notes work, where there is a project or a task to note on (desktop/notes.mjs). No note is in it.
         notes: this.notes.context(chat, bot),
+        // Content-free open repair pointers for owner-only chats (desktop/hill-climber.mjs).
+        repairs: lightContext || !isOwnerOnlyChat(this, chat) ? "" : this.hillClimber.openRepairsNote(bot.id),
         // The bot's memory goes to a session as its `context`, after the instructions.
         memory: lightContext ? "" : this.memory.context(bot),
       },
@@ -2545,7 +2582,7 @@ export class Workspace {
   /** The instructions a session is given, from instructionParts (without the memory, which is the session's `context`). */
   composeInstructions({ fixed, live }) {
     // (A record from before working notes has no `notes` part: its session is told of it as a change.)
-    return fixed.head + (live.asking ?? "") + (fixed.deferredTools ?? "") + live.project + live.space + fixed.group + live.team + live.subagents + (live.router ?? "") + live.wiki + (live.notes ?? "") + (fixed.sessions ?? "") + fixed.extra + (fixed.channel ?? "") + fixed.profile + fixed.own;
+    return fixed.head + (live.asking ?? "") + (fixed.deferredTools ?? "") + live.project + live.space + fixed.group + live.team + live.subagents + (live.router ?? "") + live.wiki + (live.notes ?? "") + (live.repairs ?? "") + (fixed.sessions ?? "") + fixed.extra + (fixed.channel ?? "") + fixed.profile + fixed.own;
   }
   /** What a bot is told at the start of a conversation, as it is now. */
   instructionsFor(chat, bot) {
@@ -2826,7 +2863,7 @@ export class Workspace {
         "memory_read", "profile_read", "wiki_search", "wiki_read", "note_list", "session_search", "session_read",
         "how_to_botkins", "usage_report", "project_info", "todo_list", "task_list",
         "list_host_teammates", "list_node_hosts", "list_node_files", "node_read_file", "node_stat_file",
-        "node_search_files", "node_which", "today_list", "space_list", "side_pane_list", "board_list",
+        "node_search_files", "node_which", "today_list", "space_list", "side_pane_list", "board_list", "feed_brief_get",
         "routine_list", "workflow_list", "workflow_get", "script_command_list",
         "tool_search", "tool_get", "tool_call", "skill_read", "read", "grep", "find", "ls",
       ]);

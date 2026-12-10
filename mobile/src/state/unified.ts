@@ -533,6 +533,8 @@ export function mergeUnifiedParts(
   const phones: NonNullable<Parts["phones"]> = {};
   let artifactsRev = 0;
   let hasArtifactsRev = false;
+  let feedBriefRev = 0;
+  let hasFeedBriefRev = false;
 
   for (const h of hosts) {
     if (!isUsableHost(h)) continue;
@@ -574,6 +576,10 @@ export function mergeUnifiedParts(
       artifactsRev += p.revs.artifacts;
       hasArtifactsRev = true;
     }
+    if (typeof p.revs?.feedBrief === "number" && Number.isFinite(p.revs.feedBrief)) {
+      feedBriefRev += p.revs.feedBrief;
+      hasFeedBriefRev = true;
+    }
   }
 
   chats.sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
@@ -610,8 +616,12 @@ export function mergeUnifiedParts(
   if (Object.keys(proactiveBots).length || anyProactiveEnabled) {
     merged.proactive = { enabled: anyProactiveEnabled, ...(proactiveChatMode && { chatMode: proactiveChatMode }), bots: proactiveBots };
   }
-  if (hasArtifactsRev) {
-    merged.revs = { ...(merged.revs ?? { wiki: 0, providers: 0 }), artifacts: artifactsRev };
+  if (hasArtifactsRev || hasFeedBriefRev) {
+    merged.revs = {
+      ...(merged.revs ?? { wiki: 0, providers: 0 }),
+      ...(hasArtifactsRev ? { artifacts: artifactsRev } : {}),
+      ...(hasFeedBriefRev ? { feedBrief: feedBriefRev } : {}),
+    };
   }
   return merged;
 }

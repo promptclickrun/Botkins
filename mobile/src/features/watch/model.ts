@@ -5,13 +5,15 @@ import { lookOf } from "@/data/botLook";
 import { chatForTap } from "@/features/chat/habits";
 import { activityLabel, chatActivity } from "@/state/sessionActivity";
 import type { AppState, ChatView } from "@/state/store";
+import type { WireStatus } from "@/features/voice/phase";
 
 export const WATCH_PROTOCOL = 1;
 export const WATCH_SNAPSHOT_BYTES = 32 * 1024;
 export const WATCH_MESSAGE_LIMIT = 8;
 export const WATCH_TEXT_LIMIT = 1_500;
 
-export type WatchVoiceStatus = "idle" | "connecting" | "listening" | "thinking" | "talking" | "ended" | "error";
+/** The Watch app's words for a call, older than the voice phases; `features/watch/voice.ts` translates. */
+export type WatchVoiceStatus = WireStatus;
 export type WatchVoice = {
   status: WatchVoiceStatus;
   sessionId?: string;

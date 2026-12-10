@@ -4,13 +4,14 @@
 // system voice is kept in this window's own settings, because a system voice isn't portable.
 // The phone has the same card (mobile/src/features/bots/BotVoice.tsx), in the same words.
 import { useEffect, useRef, useState } from "react";
-import { Play, Square } from "lucide-react";
+import { Play, RotateCw, Square } from "lucide-react";
 import { botDeviceVoices, botVoiceSummary, effectiveLive, effectiveTts, LIVE_NAMES, providerLack, setBotDeviceVoice, tidyVoice, TTS_NAMES, unpinIfBare, withProvider, withSection, withWorking } from "./botVoice";
 import { DEFAULT_WORKING_LEVEL, WORKING_LEVEL_NAMES, WORKING_LEVELS, type WorkingLevel } from "./shared/workingSound";
-import type { Bot, BotVoice, DeskVoiceSettings, LiveProvider, TtsProvider } from "./types";
+import type { Bot, BotVoice, BotVoiceContext, DeskVoiceSettings, LiveProvider, TtsProvider } from "./types";
 import { errorText } from "./SettingsRows";
 import { useOptions } from "./VoiceSettings";
 import { canPreviewLiveProvider, previewLiveVoice, readAloud, stopReading, systemVoices, useReading } from "./voice";
+import VibeShortlist from "./VibeShortlist";
 import "./voice.css";
 
 const api = window.botkins;
@@ -40,8 +41,115 @@ function Pick({ label, value, empty, items, change, disabledIds = [] }: { label:
   );
 }
 
+/** Formats a byte count cleanly for the voice digest metadata line. */
+function formatDigestSize(bytes: number, maxBytes: number): string {
+  const maxKb = Math.round(maxBytes / 1024);
+  if (bytes < 1024) return `${bytes} B of ${maxKb} KB`;
+  return `${(bytes / 1024).toFixed(1)} KB of ${maxKb} KB`;
+}
+
+/** Formats an ISO timestamp for the voice digest metadata line. */
+function formatDigestTime(iso: string | null): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** Read-only compiled voice digest section with manual rebuild trigger (owner-only). */
+function VoiceDigestSection({ botId }: { botId: string }) {
+  const [digest, setDigest] = useState<BotVoiceContext | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [rebuilding, setRebuilding] = useState(false);
+  const [error, setError] = useState("");
+  const mountedRef = useRef(true);
+  const activeBotRef = useRef(botId);
+  const requestSeqRef = useRef(0);
+  activeBotRef.current = botId;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      requestSeqRef.current += 1;
+    };
+  }, []);
+  const isCurrent = (seq: number, targetBotId: string) =>
+    mountedRef.current && activeBotRef.current === targetBotId && requestSeqRef.current === seq;
+  useEffect(() => {
+    const seq = ++requestSeqRef.current;
+    const targetBotId = botId;
+    setDigest(null);
+    setRebuilding(false);
+    setLoading(true);
+    setError("");
+    api
+      .botVoiceContext(targetBotId)
+      .then((next) => {
+        if (isCurrent(seq, targetBotId)) setDigest(next);
+      })
+      .catch((e) => {
+        if (isCurrent(seq, targetBotId)) setError(errorText(e));
+      })
+      .finally(() => {
+        if (isCurrent(seq, targetBotId)) setLoading(false);
+      });
+    return () => {
+      if (requestSeqRef.current === seq) requestSeqRef.current += 1;
+    };
+  }, [botId]);
+  async function rebuild() {
+    const targetBotId = botId;
+    const seq = ++requestSeqRef.current;
+    setRebuilding(true);
+    setError("");
+    try {
+      const next = await api.rebuildBotVoiceContext(targetBotId);
+      if (!isCurrent(seq, targetBotId)) return;
+      setDigest(next);
+      if (next.lastError) setError(next.lastError);
+    } catch (e) {
+      if (!isCurrent(seq, targetBotId)) return;
+      setError(errorText(e));
+    } finally {
+      if (isCurrent(seq, targetBotId)) setRebuilding(false);
+    }
+  }
+  const updated = formatDigestTime(digest?.generatedAt ?? null);
+  const metaParts = digest?.body
+    ? [updated ? `Updated ${updated}` : null, formatDigestSize(digest.bytes, digest.maxBytes), digest.stale ? "Update scheduled" : null].filter(Boolean)
+    : [];
+  const shownError = error || digest?.lastError || "";
+  return (
+    <fieldset className="bot-voice-digest-section">
+      <legend>What your bot knows in voice</legend>
+      <small className="muted">
+        Compiled brief sent to live voice calls from this bot&apos;s identity, user profile, preferences, and memory. Rebuilds automatically when those files change.
+      </small>
+      {loading ? (
+        <small className="muted">Reading voice digest…</small>
+      ) : digest?.body ? (
+        <>
+          {metaParts.length > 0 && <small className="muted bot-voice-digest-meta">{metaParts.join(" · ")}</small>}
+          <pre className="bot-voice-digest" aria-label="What your bot knows in voice">
+            {digest.body}
+          </pre>
+        </>
+      ) : (
+        <small className="muted">Not built yet. Live voice uses IDENTITY.md and USER.md until the first digest is built.</small>
+      )}
+      <div className="bot-voice-actions">
+        <button type="button" className="secondary" disabled={loading || rebuilding} onClick={() => void rebuild()}>
+          <RotateCw size={13} aria-hidden="true" />
+          {rebuilding ? "Rebuilding…" : "Rebuild"}
+        </button>
+      </div>
+      {shownError && <p className="field-error" role="alert">{shownError}</p>}
+    </fieldset>
+  );
+}
+
 /** The bot page's Voice card. */
-export default function BotVoiceCard({ bot }: { bot: Bot }) {
+export default function BotVoiceCard({ bot, showVoiceContext = false }: { bot: Bot; showVoiceContext?: boolean }) {
   const [shared, setShared] = useState<DeskVoiceSettings>();
   const [error, setError] = useState("");
   const [systems, setSystems] = useState<Item[]>([]);
@@ -154,6 +262,36 @@ export default function BotVoiceCard({ bot }: { bot: Bot }) {
           </label>
         )}
         {onComputer ? <small className="muted">Voice and speed are saved on this computer.</small> : tts.provider === "gemini" ? <small className="muted">Gemini reads at its own speed.</small> : null}
+        <VibeShortlist
+          compact
+          title="Suggest a voice by vibe"
+          provider={tts.provider}
+          activeVoice={onComputer ? (local?.voice ?? "") : (own?.tts?.voice ?? tts.voice ?? "")}
+          availableVoices={onComputer ? systems : ttsOptions.options.voices}
+          settings={shared}
+          onPick={(suggestion) => {
+            if (suggestion.provider === "device") {
+              save(withProvider(own, "tts", shared.tts.provider === "device" ? undefined : "device"));
+              setBotDeviceVoice(bot.id, { voice: suggestion.id });
+              setLocal(botDeviceVoices()[bot.id]);
+              return;
+            }
+            const nextProvider =
+              suggestion.provider === tts.provider || !lackOf("tts", suggestion.provider)
+                ? (suggestion.provider as TtsProvider)
+                : tts.provider;
+            save(
+              unpinIfBare(
+                withSection(own, "tts", {
+                  provider: nextProvider === shared.tts.provider ? own?.tts?.provider : nextProvider,
+                  voice: suggestion.id,
+                }),
+                "tts",
+                shared.tts.provider,
+              ),
+            );
+          }}
+        />
         <div className="bot-voice-actions">
           <button type="button" className="secondary" aria-label={playing ? "Stop the sample" : "Play a sample"} onClick={() => void readAloud(SAMPLE_KEY, SAMPLE, bot.id)}>
             {playing ? <Square size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
@@ -218,6 +356,7 @@ export default function BotVoiceCard({ bot }: { bot: Bot }) {
         />
         <small className="muted">Plays in voice mode while this bot works on a reply. Its choice wins over Settings › Voice.</small>
       </fieldset>
+      {showVoiceContext && <VoiceDigestSection botId={bot.id} />}
       {error && <p className="field-error" role="alert">{error}</p>}
     </section>
   );

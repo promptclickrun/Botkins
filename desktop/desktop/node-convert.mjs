@@ -33,6 +33,7 @@ import { nextTime } from "./panels.mjs";
 import { readWorkspace } from "./workspace-file.mjs";
 import { readWorkspaceState } from "./workspace-sqlite.mjs";
 import { peerCapabilities } from "./remote-teamwork.mjs";
+import { readFeedTaste, writeFeedTaste } from "./feed-upkeep.mjs";
 
 export const CONVERT_SCHEMA_VERSION = 1;
 export const MIGRATION_RECEIPT_VERSION = 2;
@@ -88,83 +89,6 @@ function hasProactiveCardRef(msg) {
 
 function hasRunOrCardRef(msg) {
   return Boolean(msg?.runId) || hasProactiveCardRef(msg);
-}
-
-const FEED_TASTE_FILE = "feed-taste.md";
-const FEED_TASTE_MAX_BYTES = 1024;
-const FEED_TASTE_CONTENT_MAX_BYTES = FEED_TASTE_MAX_BYTES - 1;
-
-function truncateUtf8Bytes(text, maxBytes) {
-  const raw = String(text ?? "");
-  if (Buffer.byteLength(raw, "utf8") <= maxBytes) return raw;
-  let end = raw.length;
-  while (end > 0 && Buffer.byteLength(raw.slice(0, end), "utf8") > maxBytes) {
-    end -= 1;
-  }
-  return raw.slice(0, end).trimEnd();
-}
-
-function normalizeFeedTasteText(text) {
-  const safeLines = String(text ?? "")
-    .replace(/\r\n?/g, "\n")
-    .split("\n")
-    .map((line) => line.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim())
-    .filter(Boolean);
-  return truncateUtf8Bytes(safeLines.join("\n").trim(), FEED_TASTE_CONTENT_MAX_BYTES);
-}
-
-function botMemoryDir(ws, botId, create = false) {
-  if (!/^[\w-]{1,80}$/.test(String(botId ?? ""))) throw new Error("Invalid bot id.");
-  const root = realpathSync(ws.dir);
-  const base = join(root, "memory");
-  const folder = join(base, botId);
-  for (const dir of [base, folder]) {
-    if (create) mkdirSync(dir, { recursive: true, mode: 0o700 });
-    try {
-      if (realpathSync(dir) !== dir) throw new Error("Bot memory directory must stay inside workspace.");
-    } catch (error) {
-      if (error.code === "ENOENT" && !create) return folder;
-      throw error;
-    }
-  }
-  return folder;
-}
-
-function readFeedTasteFile(ws, botId) {
-  let fd;
-  try {
-    const filePath = join(botMemoryDir(ws, botId, false), FEED_TASTE_FILE);
-    if (!lstatSync(filePath).isFile()) return "";
-    fd = openSync(filePath, constants.O_RDONLY | (constants.O_NONBLOCK || 0) | (constants.O_NOFOLLOW || 0));
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size > FEED_TASTE_MAX_BYTES * 4) return "";
-    const bytes = Buffer.alloc(stat.size);
-    let offset = 0;
-    while (offset < bytes.length) {
-      const n = readSync(fd, bytes, offset, bytes.length - offset, null);
-      if (!n) break;
-      offset += n;
-    }
-    return truncateUtf8Bytes(bytes.toString("utf8", 0, offset).trim(), FEED_TASTE_CONTENT_MAX_BYTES);
-  } catch (error) {
-    if (error.code === "ENOENT") return "";
-    throw error;
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-  }
-}
-
-function writeFeedTasteFile(ws, botId, text) {
-  const bounded = normalizeFeedTasteText(text);
-  const filePath = join(botMemoryDir(ws, botId, true), FEED_TASTE_FILE);
-  const tmp = filePath + "." + randomUUID() + ".tmp";
-  try {
-    writeFileSync(tmp, bounded ? bounded + "\n" : "", { flag: "wx", mode: 0o600 });
-    renameSync(tmp, filePath);
-  } finally {
-    rmSync(tmp, { force: true });
-  }
-  return bounded;
 }
 
 function chatSchedulesOf(chats) {
@@ -633,7 +557,7 @@ export function exportBotBundle(ws, botId, sourceHostMeta = {}, priorRoutines = 
   const panels = (ws.state.panels ?? []).filter((panel) => panel.botId === botId);
   const runs = (ws.state.runs ?? []).filter((run) => chatIds.has(run.chatId));
   const memory = ws.memory?.read ? ws.memory.read(botId) : "";
-  const feedTaste = readFeedTasteFile(ws, botId);
+  const feedTaste = readFeedTaste(ws, botId);
   const profileMap = readBotProfileMap(ws, botId);
 
   // Collect HTML frames owned by this bot's panels and chats.
@@ -1046,7 +970,7 @@ export function readBackImportedBot(ws, importRecord) {
   const panels = (ws.state.panels ?? []).filter((panel) => panel.botId === botId);
   const runs = (ws.state.runs ?? []).filter((run) => chatIds.has(run.chatId));
   const memory = ws.memory?.read ? ws.memory.read(botId) : "";
-  const feedTaste = readFeedTasteFile(ws, botId);
+  const feedTaste = readFeedTaste(ws, botId);
   const profileMap = readBotProfileMap(ws, botId);
 
   const frames = {};
@@ -1101,6 +1025,9 @@ function writeBotProfileDirect(ws, botId, file, text) {
   const target = join(folder, file);
   writeFileSync(target + ".tmp", text, { mode: 0o600 });
   renameSync(target + ".tmp", target);
+  if (file === "IDENTITY.md" || file === "USER.md" || file === "PROACTIVE_PREFERENCES.md") {
+    ws.voiceContext?.schedule(botId);
+  }
 }
 
 function writeImportedSkill(ws, skill) {
@@ -1263,7 +1190,7 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest) 
     ws.memory.write(targetBotId, bundle.memory);
   }
   if (typeof bundle.feedTaste === "string" && bundle.feedTaste.trim()) {
-    writeFeedTasteFile(ws, targetBotId, bundle.feedTaste);
+    writeFeedTaste(ws, targetBotId, bundle.feedTaste);
   }
   if (typeof bundle.traces === "string" && bundle.traces.trim()) {
     const cleanTraces = sanitizeTracesRaw(targetBotId, bundle.traces, Date.now(), { chatIdMap, runIdMap });

@@ -29,7 +29,7 @@ const BOT_ID_RE = /^[\w-]{1,80}$/;
 const OPAQUE_ID_RE = /^[a-zA-Z0-9:._-]{1,120}$/;
 const TOOL_NAME_RE = /^[a-zA-Z0-9:._/-]{1,120}$/;
 
-const TRACE_WAKE_REASONS = new Set(["signal", "signals", "context", "review", "sweep", "check", "scheduled", "manual", "retry"]);
+const TRACE_WAKE_REASONS = new Set(["signal", "signals", "context", "review", "sweep", "check", "brief", "scheduled", "manual", "retry"]);
 const TRACE_OUTCOMES = new Set(["alerted", "held", "silenced", "silent", "deferred", "failed"]);
 const TRACE_CANDIDATE_STATUSES = new Set(["selected", "held", "silenced", "deduped", "outranked", "rejected"]);
 const TRACE_CANDIDATE_METHODS = new Set(["prepare", "connect", "discover", "unblock", "alert"]);

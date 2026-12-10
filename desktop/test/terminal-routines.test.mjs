@@ -488,7 +488,7 @@ test("`models --routines` needs a model it knows, and `none` clears the routines
 });
 
 test("`models --subagents` needs a model it knows, and `none` clears the subagents default", { skip }, async () => {
-  assert.match((await botkins(["models", "--effort", "high"])).err, /--effort goes with --routines, --subagents or --compaction/);
+  assert.match((await botkins(["models", "--effort", "high"])).err, /--effort goes with --routines, --subagents, --compaction or --upkeep/);
   assert.match((await botkins(["models", "--routines", "none", "--subagents", "none"])).err, /one at a time/);
   assert.match((await botkins(["models", "--subagents", "nobody/nothing"])).err, /No connected provider offers nobody\/nothing/);
   const cleared = await botkins(["models", "--subagents", "none"]);

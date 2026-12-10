@@ -2577,6 +2577,13 @@ export function evaluateSuggestions(proposals, evidence, learning, recent = []) 
     }
     winnerIndex = i;
     traceEntry.status = "selected";
+    const rationale = isGentle ? "" : shortText(proposal.rationale, 400);
+    const rawDeadline = isGentle
+      ? undefined
+      : (typeof proposal.deadlineAt === "number"
+          ? proposal.deadlineAt
+          : (typeof proposal.deadlineAt === "string" && proposal.deadlineAt.trim() ? Date.parse(proposal.deadlineAt.trim()) : undefined));
+    const deadlineAt = Number.isFinite(rawDeadline) && rawDeadline > 0 ? Math.trunc(rawDeadline) : undefined;
     winner = {
       candidateId,
       priority, text: [title, why, next].join("\n\n"), refs, offer,
@@ -2588,6 +2595,8 @@ export function evaluateSuggestions(proposals, evidence, learning, recent = []) 
           ...(verification.rechecked && { rechecked: true }),
         },
       }),
+      ...(rationale && { rationale }),
+      ...(deadlineAt !== undefined && { deadlineAt }),
       // What the hard silence reads (desktop/proactive-preferences.mjs): the words the person would see.
       candidate: { title, why, next, ...(offer && { offer: { label: offer.label } }) },
       example: { method, sources, steps, features, key, wording, score: Math.round(priority * 100) },

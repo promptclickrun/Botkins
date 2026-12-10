@@ -60,13 +60,40 @@ const placeText = (bot) =>
 const learningText = (view) => {
   const state = !view.hostOn ? "off on this computer (`botkins preferences set selfImprovement on`)" : view.on ? "on" + (view.running ? ", reviewing now" : "") : "off";
   const lines = [named(view.name) + ": self-improvement is " + state + ". " + count(view.turns30, "turn") + " in the last 30 days." + (view.report ? "" : " Feed posts are off.")];
+  if (view.upkeepHostOn !== undefined) {
+    const upkeepState = !view.upkeepHostOn
+      ? "off on this computer (`botkins preferences set upkeep on`)"
+      : view.upkeep !== false
+        ? "on" + (view.upkeepActivePass ? ", running " + safe(view.upkeepActivePass.passId) : "")
+        : "off";
+    const spend = Number(view.upkeepSpendToday ?? 0).toFixed(2);
+    const cap = Number(view.upkeepDailyCap ?? 0.25).toFixed(2);
+    lines.push("Background upkeep: " + upkeepState + ". Today's spend: $" + spend + " / $" + cap + (view.upkeepLimitFrom === "bot" ? " (this bot's cap)" : "") + ".");
+  }
   lines.push("Changes per review: " + view.maxChanges + (view.maxChangesFrom === "bot" ? " (this bot's own)" : view.maxChangesFrom === "computer" ? " (the computer's default)" : " (the default)") + ".");
   if (view.lastRetro) lines.push("Last review: " + view.lastRetro.at.slice(0, 16).replace("T", " ") + " (" + view.lastRetro.mode + ", " + (view.lastRetro.status ?? "done") + ")" + (view.lastRetro.error ? ": " + safe(view.lastRetro.error) : "") + ".");
+  if (view.upkeepPasses?.length) lines.push("", "Background passes:", table(["PASS", "CADENCE", "ENABLED", "LAST RUN"], view.upkeepPasses.map((p) => [safe(p.id), safe(p.cadence), p.enabled ? "on" : "off", p.lastRun ? p.lastRun.slice(0, 16).replace("T", " ") : "-"])));
+  if (view.openRepairs?.length) lines.push("", "Open repairs:", table(["ID", "LABEL", "STATUS", "OPENED"], view.openRepairs.slice(0, 10).map((r) => [safe(r.id), safe(r.label).slice(0, 48), safe(r.status), String(r.openedAt ?? "").slice(0, 10)])));
+  if (view.upkeepRuns?.length) lines.push("", "Recent upkeep runs:", table(["PROMOTE ID", "PASS", "STATUS", "COST", "TIME", "CHANGES"], view.upkeepRuns.slice(0, 15).map((r) => [safe(r.promoteId ?? "-"), safe(r.passId ?? ""), safe(r.status ?? ""), r.cost != null ? "$" + Number(r.cost).toFixed(4) : "-", String(r.at ?? "").slice(0, 16).replace("T", " "), safe(r.summary ?? "").slice(0, 50)])));
   lines.push("", view.pending.length ? "Waiting to review:" : "Nothing waiting to review.");
   if (view.pending.length) lines.push(table(["PATTERN", "KIND", "TIMES", "CHATS", "LAST"], view.pending.slice(0, 10).map((p) => [safe(p.key).slice(0, 48), p.kind, String(p.count), String(p.chats.length), p.last.slice(0, 10)])));
   lines.push("", view.open.length ? "Changes being watched:" : "No changes being watched.");
   if (view.open.length) lines.push(table(["ID", "TARGET", "VERDICT", "CHANGE"], view.open.map((c) => [c.id, safe(c.target).slice(0, 20), c.verdict + " (" + safe(c.reason) + ")", safe(c.change).slice(0, 60)])));
-  if (view.learnedSkills?.length) lines.push("", "Learned skills:", table(["NAME", "STATE", "WHEN TO USE"], view.learnedSkills.map((s) => [safe(s.name), s.verdict ?? "-", safe(s.description).slice(0, 70)])));
+  if (view.learnedSkills?.length)
+    lines.push(
+      "",
+      "Learned skills:",
+      table(
+        ["NAME", "STATUS", "TREND", "NEXT REVIEW", "WHEN TO USE"],
+        view.learnedSkills.map((s) => [
+          safe(s.name),
+          safe(s.measure?.status ?? s.verdict ?? "legacy"),
+          safe(s.trend?.summary ?? "-").slice(0, 32),
+          s.nextReview ? String(s.nextReview).slice(0, 10) : "-",
+          safe(s.description).slice(0, 50),
+        ]),
+      ),
+    );
   if (view.recent.length) lines.push("", "Recently decided:", table(["ID", "TARGET", "VERDICT", "CHANGE"], view.recent.map((c) => [c.id, safe(c.target).slice(0, 20), c.verdict, safe(c.change).slice(0, 60)])));
   return lines.join("\n");
 };
@@ -440,32 +467,122 @@ export const botsCommands = {
             : "No matching proactive traces."));
         },
       },
+      "voice-context": {
+        summary: "Show or rebuild a bot's compiled voice context digest",
+        usage: "botkins bots voice-context <bot> [--rebuild]",
+        options: {
+          rebuild: { type: "boolean", about: "Rebuild the voice context digest now from the bot's sources" },
+        },
+        details: "Shows the short compiled brief the bot uses in live voice calls, or rebuilds it from IDENTITY.md, USER.md, MEMORY.md, PROACTIVE_PREFERENCES.md and any continuity files.",
+        async run(context) {
+          if (context.args.length !== 1) throw usage("Name the bot (its name or id).");
+          const [ref] = context.args;
+          const result = await call(context, context.options.rebuild ? "bots.voiceContext.rebuild" : "bots.voiceContext", ref);
+          context.print(result, (v) => (v.body ? safeLines(v.body) : named(v.name) + " has no compiled voice digest yet."));
+        },
+      },
       learning: {
         summary: "Show what a bot learned from your corrections and its failures, or turn it on or off",
-        usage: "botkins bots learning <bot> [--on | --off] [--feed <on|off>] [--max-changes <1-10|default>] [--forget-skill <name>] [--reset] [--yes]",
+        usage: "botkins bots learning <bot> [--on | --off] [--feed <on|off>] [--max-changes <1-10|default>] [--upkeep <on|off>] [--pass <id=on|off>]... [--upkeep-limit <usd|default>] [--runs] [--undo <promoteId>] [--stop] [--keep-skill <name>] [--retire-skill <name>] [--restore-skill <name>] [--forget-skill <name>] [--reset] [--yes]",
         options: {
           on: { type: "boolean", about: "Turn the bot's self-improvement on" },
           off: { type: "boolean", about: "Turn it off: nothing is recorded and no review runs" },
           feed: { type: "string", value: "on|off", about: "Post one Feed item when a review changes something" },
           "max-changes": { type: "string", value: "n", about: "Changes one review may make: 1 to 10, or default (the computer's, else 3)" },
+          upkeep: { type: "string", value: "on|off", about: "Turn background memory and learning upkeep passes on or off for this bot" },
+          pass: { type: "string", multiple: true, value: "id=on|off", about: "Turn one background upkeep pass on or off for this bot (repeat for more)" },
+          "upkeep-limit": { type: "string", value: "usd|default", about: "Daily cost cap in USD for this bot's upkeep passes (0 to 1000, or default for $0.25)" },
+          runs: { type: "boolean", about: "List recent background upkeep runs for this bot" },
+          undo: { type: "string", value: "promoteId", about: "Undo one promoted background upkeep run" },
+          stop: { type: "boolean", about: "Stop the background upkeep pass currently running for this bot" },
+          "keep-skill": { type: "string", value: "name", about: "Mark one learned skill as kept" },
+          "retire-skill": { type: "string", value: "name", about: "Retire one learned skill (moved aside, restorable)" },
+          "restore-skill": { type: "string", value: "name", about: "Restore one retired learned skill to trial" },
           "forget-skill": { type: "string", value: "name", about: "Remove one skill the bot learned" },
           reset: { type: "boolean", about: "Forget every signal, change and count it kept" },
           ...YES,
         },
-        details: "Each bot notes the times you correct it, state a rule, or one of its tools fails, with no model. When a pattern comes back (3 times in 2 chats within 30 days), when you state a rule outright, or when an earlier change can be judged, it reviews itself quietly and changes only its own memory, USER.md, AGENTS.md and its own learned skills (a shared skill's name makes a private version for this bot only), at most --max-changes changes at a time (3 unless the bot or the preference `selfImprovementMaxChanges` says otherwise), each with how to undo it. Anything other bots read comes to you as an Idea. With no option this shows the patterns waiting, the changes being watched with their verdicts (keep, revert or wait), its learned skills and the latest decided. The computer's switch is the preference `selfImprovement`. --forget-skill and --reset ask first (--yes with no terminal).",
+        details: "Each bot notes the times you correct it, state a rule, or one of its tools fails, with no model. When a pattern comes back (3 times in 2 chats within 30 days), when you state a rule outright, or when an earlier change can be judged, it reviews itself quietly and changes only its own memory, USER.md, AGENTS.md and its own learned skills (a shared skill's name makes a private version for this bot only), at most --max-changes changes at a time (3 unless the bot or the preference `selfImprovementMaxChanges` says otherwise), each with how to undo it. Background upkeep runs registered passes during quiet moments and overnight under a daily budget (`botkins preferences set upkeep on|off` is the computer switch), including the daily `skills-review` pass that evaluates trial skills when their review window closes. Anything other bots read comes to you as an Idea. --undo, --retire-skill, --forget-skill and --reset ask first (--yes with no terminal).",
         async run(context) {
           const ref = one(context, "Name the bot (its name or id).");
           const o = context.options;
           if (o.on && o.off) throw usage("Give --on or --off, not both.");
           if (o.feed !== undefined && !["on", "off"].includes(o.feed)) throw usage("--feed is on or off.");
+          if (o.upkeep !== undefined && !["on", "off"].includes(o.upkeep)) throw usage("--upkeep is on or off.");
+          const skillFlags = ["keep-skill", "retire-skill", "restore-skill", "forget-skill"].filter((k) => o[k] !== undefined);
+          if (skillFlags.length > 1) throw usage("Give only one of --keep-skill, --retire-skill, --restore-skill or --forget-skill at a time.");
+          if (o.undo !== undefined) {
+            const id = String(o.undo).trim();
+            if (!id) throw usage("Give the promoteId of the upkeep run to undo.");
+            const view = await call(context, "bots.upkeep", ref);
+            if (!(view.runs ?? []).some((r) => r.promoteId === id)) {
+              throw usage("No upkeep run " + safe(id) + " was found for " + named(view.name ?? ref) + ".");
+            }
+            if (!(await confirm(context, "Undo upkeep run " + safe(id) + "?"))) return EXIT.failed;
+            const res = await call(context, "bots.upkeep.undo", id);
+            return void context.print(res, (r) => (r.ok ? "Undid upkeep run " + safe(r.promoteId ?? id) + "." : "Could not undo " + safe(id) + ": " + safe(r.reason ?? "unknown error") + "."));
+          }
+          if (o.stop) {
+            const res = await call(context, "bots.upkeep.stop", ref);
+            return void context.print(res, (r) => (r.stopped?.length ? "Stopped the active upkeep pass for " + named(r.name ?? ref) + "." : "No background upkeep pass is currently running for " + named(r.name ?? ref) + "."));
+          }
+          if (o.runs) {
+            const view = await call(context, "bots.upkeep", ref);
+            return void context.print(view, (v) =>
+              v.runs?.length
+                ? table(["PROMOTE ID", "PASS", "STATUS", "COST", "TIME", "CHANGES"], v.runs.map((r) => [safe(r.promoteId ?? "-"), safe(r.passId ?? ""), safe(r.status ?? ""), r.cost != null ? "$" + Number(r.cost).toFixed(4) : "-", String(r.at ?? "").slice(0, 16).replace("T", " "), safe(r.summary ?? "").slice(0, 60)]))
+                : "No background upkeep runs yet.",
+            );
+          }
           const max = o["max-changes"];
           if (max !== undefined && max !== "default" && !/^(?:[1-9]|10)$/.test(String(max).trim())) throw usage("--max-changes is a whole number from 1 to 10, or default.");
+          let upkeepLimit;
+          if (o["upkeep-limit"] !== undefined) {
+            const raw = String(o["upkeep-limit"]).trim().toLowerCase();
+            if (raw === "default") upkeepLimit = null;
+            else {
+              const n = Number(raw.replace(/^\$/, ""));
+              if (!Number.isFinite(n) || n < 0 || n > 1000) throw usage("--upkeep-limit is a USD amount from 0 to 1000, or default.");
+              upkeepLimit = Number(n.toFixed(4));
+            }
+          }
+          let passes;
+          if (o.pass?.length) {
+            passes = {};
+            for (const item of o.pass) {
+              const match = /^([a-z0-9._-]+)=(on|off)$/i.exec(String(item).trim());
+              if (!match) throw usage("--pass expects <id>=on or <id>=off.");
+              passes[match[1]] = match[2].toLowerCase() === "on";
+            }
+          }
           const patch = {
             ...(max !== undefined && { maxChanges: max === "default" ? null : Number(String(max).trim()) }),
             ...(o.on && { on: true }),
             ...(o.off && { on: false }),
             ...(o.feed !== undefined && { report: o.feed === "on" }),
+            ...(o.upkeep !== undefined && { upkeep: o.upkeep === "on" }),
+            ...(upkeepLimit !== undefined && { upkeepLimit }),
+            ...(passes && { passes }),
           };
+          if (o["keep-skill"] !== undefined) {
+            const before = await call(context, "bots.learning", ref);
+            const skill = before.learnedSkills.find((s) => s.name === o["keep-skill"]);
+            if (!skill) throw usage(named(before.name) + " has no learned skill named " + safe(String(o["keep-skill"])) + ".");
+            patch.keepSkill = skill.name;
+          }
+          if (o["retire-skill"] !== undefined) {
+            const before = await call(context, "bots.learning", ref);
+            const skill = before.learnedSkills.find((s) => s.name === o["retire-skill"]);
+            if (!skill) throw usage(named(before.name) + " has no learned skill named " + safe(String(o["retire-skill"])) + ".");
+            if (!(await confirm(context, "Retire the skill " + safe(skill.name) + " for " + named(before.name) + "? It stops loading in sessions and stays restorable."))) return EXIT.failed;
+            patch.retireSkill = skill.name;
+          }
+          if (o["restore-skill"] !== undefined) {
+            const before = await call(context, "bots.learning", ref);
+            const skill = before.learnedSkills.find((s) => s.name === o["restore-skill"]);
+            if (!skill) throw usage(named(before.name) + " has no learned skill named " + safe(String(o["restore-skill"])) + ".");
+            patch.restoreSkill = skill.name;
+          }
           if (o["forget-skill"] !== undefined) {
             const before = await call(context, "bots.learning", ref);
             const skill = before.learnedSkills.find((s) => s.name === o["forget-skill"]);
