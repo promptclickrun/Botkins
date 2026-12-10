@@ -1510,7 +1510,7 @@ export class McpApps {
       if (bot?.mcpOff?.includes(server.id)) return "is off for this bot";
       if (background && !isMcpServerAllowedInBackground(current)) return "is denied for background sync";
     }
-    if (background && (isComposioServer(server) || proxyName(server.name, tool.name).startsWith("composio__"))) {
+    if (background && (isComposioServer(server) || proxyName(server.name, tool.name).toLowerCase().startsWith("composio__"))) {
       if (composioToolBlockedInBackground(this.ws.state?.settings, tool.name)) return "is denied for background sync";
     }
     if (this.ws.mcpServerPolicy?.(bot, server.name)?.setting === "off") return "is set to Off";
@@ -1526,7 +1526,7 @@ export class McpApps {
   async invoke({ bot, chat, run, task, alive = () => {} }, server, stored, args) {
     const ident = this.identity(server);
     const background = isBackgroundTurn(chat, run);
-    const isComposio = isComposioServer(server) || proxyName(server.name, stored.name).startsWith("composio__");
+    const isComposio = isComposioServer(server) || proxyName(server.name, stored.name).toLowerCase().startsWith("composio__");
     const checkComposioBackground = () => {
       if (!background || !isComposio) return;
       if (composioToolBlockedInBackground(this.ws.state?.settings, stored.name)) {

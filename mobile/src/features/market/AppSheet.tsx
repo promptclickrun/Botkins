@@ -49,8 +49,9 @@ export default function AppSheet() {
   const accounts = useComposio((state) => state.accounts[slug]);
   const statusFailed = useComposio((state) => !!state.statusFailed[slug]);
   const connecting = useComposio((state) => !!state.connecting[slug]);
+  const bgSyncSupported = useCapability(BACKGROUND_SYNC);
   const member = useMember();
-  const canBgSync = !member && useCapability(BACKGROUND_SYNC);
+  const canBgSync = !member && bgSyncSupported;
   const settings = useSettings();
   const mcp = usePart("mcp");
   const [pendingBg, setPendingBg] = useState<boolean | undefined>(undefined);

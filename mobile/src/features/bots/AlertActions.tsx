@@ -39,8 +39,9 @@ export function AlertActions({
 }) {
   const { colors } = useTheme();
   const teamSupported = useCapability(PROACTIVE_TEAM);
+  const traceSupported = useCapability(PROACTIVE_TRACES);
   const member = useMember();
-  const canTrace = !member && useCapability(PROACTIVE_TRACES);
+  const canTrace = !member && traceSupported;
   const [busy, setBusy] = useState(false);
   const [whyOpen, setWhyOpen] = useState(false);
   const [whyState, setWhyState] = useState<"idle" | "loading" | "done" | "error">("idle");

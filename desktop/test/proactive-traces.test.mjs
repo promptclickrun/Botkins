@@ -28,7 +28,7 @@ import { authorize, defaultTeam } from "../desktop/link/team.mjs";
 import { createHash } from "node:crypto";
 import { exportBotBundle, receiveMigration } from "../desktop/node-convert.mjs";
 
-function setup(t) {
+function setup(t, { team = null, people = undefined } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "botkins-traces-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const seen = { prompts: [], reply: "[SILENT]" };
@@ -48,7 +48,7 @@ function setup(t) {
     },
   };
   const client = async () => ({ createSession: async () => session, resumeSession: async () => session, deleteSession: async () => {} });
-  const ws = new Workspace(dir, client, () => {}, { team: () => null });
+  const ws = new Workspace(dir, client, () => {}, { team: () => team, ...(people ? { people } : {}) });
   return { ws, seen, dir };
 }
 
@@ -234,14 +234,14 @@ test("trace JSONL enforces URL hygiene, 30-day retention pruning, and 1 MiB size
   const now = Date.UTC(2026, 11, 10, 12, 0, 0);
   const day = 24 * 60 * 60 * 1000;
 
-  // URL hygiene: http/https kept when fetched in run, unsafe schemes dropped.
+  // URL hygiene: http/https kept when fetched in run, credentials/query/hash stripped, unsafe schemes dropped.
   const rec = buildTraceRecord(
     "pip",
     {
       runId: "run-url",
       wakeReason: "sweep",
       sources: [
-        { tool: "calendar__list", evidenceId: "ev-1", url: "https://calendar.example/event/1" },
+        { tool: "calendar__list", evidenceId: "ev-1", url: "https://user:pass@calendar.example/event/1?api_key=secret&q=private#details" },
         { tool: "evil__tool", evidenceId: "ev-2", url: "javascript:alert(1)" },
       ],
       candidates: [{ id: "c1", status: "selected", verification: { status: "verified" } }],
@@ -304,7 +304,18 @@ test("trace JSONL enforces URL hygiene, 30-day retention pruning, and 1 MiB size
 });
 
 test("proactive_trace bot tool is owner-only, answers card/topic/time queries, Link auth enforces owner-only, and node-convert carries traces", async (t) => {
-  const { ws } = setup(t);
+  const baseTeam = defaultTeam();
+  const team = {
+    ...baseTeam,
+    roles: [...baseTeam.roles, { id: "r_mgr", name: "Mgr", perms: { agents: ["view", "chat", "manage"] }, bots: ["pip"] }],
+    groups: [...baseTeam.groups, { id: "g_mgr", name: "Mgrs", roleId: "r_mgr" }],
+    members: [{ id: "m_avery", name: "Avery", groupId: "g_mgr", joinedAt: 1, deviceIds: [] }],
+  };
+  const invitedByChat = new Map();
+  const { ws } = setup(t, {
+    team,
+    people: (chatId) => ({ createdBy: ws.chat(chatId)?.createdBy ?? null, invited: invitedByChat.get(chatId) ?? [] }),
+  });
   const ts = Date.UTC(2026, 11, 10, 7, 5, 0);
   appendTrace(
     ws,
@@ -322,7 +333,7 @@ test("proactive_trace bot tool is owner-only, answers card/topic/time queries, L
     ts,
   );
 
-  // Owner chat gets proactive_trace tool and can query by topic and time.
+  // Owner private chat gets proactive_trace tool and can query by topic and time.
   const ownerChat = ws.chat(ws.createChat("pip"));
   const run = { id: "r-owner", chatId: ownerChat.id };
   const task = { stopped: false };
@@ -339,20 +350,42 @@ test("proactive_trace bot tool is owner-only, answers card/topic/time queries, L
   assert.equal(byCard.count, 1);
   assert.equal(byCard.traces[0].delivery.itemId, "card-dentist");
 
-  // Member chat does NOT receive proactive_trace tool.
+  // Member-created chat does NOT receive proactive_trace tool.
   const memberChat = ws.chat(ws.createChat("pip"));
   memberChat.createdBy = "m_avery";
   const memberTools = ws.memory.tools(ws.bot("pip"), memberChat, { id: "r-mem", chatId: memberChat.id }, task);
   assert.equal(memberTools.some((tool) => tool.name === "proactive_trace"), false, "member chat hides proactive_trace");
 
+  // Invited member posting in an owner-created shared chat does NOT receive proactive_trace tool.
+  const sharedChat = ws.chat(ws.createChat("pip"));
+  const memberTurnTask = { stopped: false, author: { memberId: "m_avery" } };
+  const memberInOwnerChatTools = ws.memory.tools(
+    ws.bot("pip"),
+    sharedChat,
+    { id: "r-mem-shared", chatId: sharedChat.id },
+    memberTurnTask,
+  );
+  assert.equal(
+    memberInOwnerChatTools.some((tool) => tool.name === "proactive_trace"),
+    false,
+    "invited member in owner-created chat hides proactive_trace",
+  );
+
+  // Owner posting in an owner-created chat with invited members also hides proactive_trace to prevent shared-history leakage.
+  invitedByChat.set(sharedChat.id, ["m_avery"]);
+  const ownerInSharedChatTools = ws.memory.tools(
+    ws.bot("pip"),
+    sharedChat,
+    { id: "r-owner-shared", chatId: sharedChat.id },
+    task,
+  );
+  assert.equal(
+    ownerInSharedChatTools.some((tool) => tool.name === "proactive_trace"),
+    false,
+    "shared chat with invited members hides proactive_trace",
+  );
+
   // Link authorization restricts proactiveTraces and proactiveTrace to owner.
-  const baseTeam = defaultTeam();
-  const team = {
-    ...baseTeam,
-    roles: [...baseTeam.roles, { id: "r_mgr", name: "Mgr", perms: { agents: ["view", "chat", "manage"] }, bots: ["pip"] }],
-    groups: [...baseTeam.groups, { id: "g_mgr", name: "Mgrs", roleId: "r_mgr" }],
-    members: [{ id: "m_avery", name: "Avery", groupId: "g_mgr", joinedAt: 1, deviceIds: [] }],
-  };
   assert.equal(authorize({ kind: "owner" }, team, "proactiveTraces", ["pip", {}]), "");
   assert.equal(authorize({ kind: "owner" }, team, "proactiveTrace", ["pip", "run-7am"]), "");
   assert.notEqual(authorize({ kind: "member", memberId: "m_avery" }, team, "proactiveTraces", ["pip", {}]), "");
@@ -384,3 +417,52 @@ test("proactive_trace bot tool is owner-only, answers card/topic/time queries, L
   assert.equal(importedTraces.length, 1);
   assert.equal(importedTraces[0].runId, "run-7am");
 });
+
+test("non-owner member proactive runs never write into the owner's memory/<botId>/traces.jsonl", async (t) => {
+  const baseTeam = defaultTeam();
+  const team = {
+    ...baseTeam,
+    roles: [...baseTeam.roles, { id: "r_mgr", name: "Mgr", perms: { agents: ["view", "chat", "manage"] }, bots: ["pip"] }],
+    groups: [...baseTeam.groups, { id: "g_mgr", name: "Mgrs", roleId: "r_mgr" }],
+    members: [{ id: "m_avery", name: "Avery", groupId: "g_mgr", joinedAt: 1, deviceIds: [] }],
+  };
+  const { ws, seen, dir } = setup(t, { team });
+  ws.proactive.setBot("pip", {
+    enabled: true,
+    setUp: true,
+    people: { owner: { on: true }, m_avery: { on: true, notify: true } },
+    sweepHours: 0,
+  });
+  const memberChatId = ws.createChat("pip");
+  ws.chat(memberChatId).createdBy = "m_avery";
+  ws.state.runs.unshift({
+    id: "run-avery-1",
+    chatId: memberChatId,
+    scheduleId: 9,
+    status: "Needs you",
+    title: "Avery private budget task",
+    time: Date.now(),
+    finished: Date.now(),
+  });
+  seen.reply = (prompt) =>
+    JSON.stringify({
+      candidates: [
+        {
+          title: "Avery private budget needs follow-up",
+          refs: [packet(prompt)[0]?.id],
+          method: "alert",
+          why: "Avery's task failed and needs review.",
+          next: "Open the task to retry.",
+          verification: { status: "verified", primarySource: "runs" },
+        },
+      ],
+    });
+  const { chat, entry } = ws.proactive.routine("pip", "m_avery");
+  await dispatch(ws, chat, entry, "scheduled");
+
+  const averyMessages = ws.chat(ws.mainChat("pip", "m_avery")).messages;
+  assert.ok(averyMessages.some((m) => m.proactiveRunId), "member proactive alert still delivered to member");
+  assert.equal(existsSync(join(dir, "memory", "pip", TRACES_FILE)), false, "member proactive run does not create owner traces.jsonl");
+  assert.equal(readTracesRaw(ws, "pip"), "");
+});
+

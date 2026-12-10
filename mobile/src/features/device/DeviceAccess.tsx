@@ -110,8 +110,9 @@ function SourceCard({ source, held, onHeld }: { source: DeviceSource; held: Held
 function MacTools() {
   const settings = useSettings();
   const meta = usePart("meta");
+  const bgSyncSupported = useCapability(BACKGROUND_SYNC);
   const member = useMember();
-  const canBgSync = !member && useCapability(BACKGROUND_SYNC);
+  const canBgSync = !member && bgSyncSupported;
   const [pendingBg, setPendingBg] = useState<Partial<Record<"imessage" | "mail", boolean>>>({});
   if (!meta) return null;
   if (meta.platform !== "darwin")

@@ -186,8 +186,9 @@ function FormLabel({ children }: { children: string }) {
 
 function Editor({ server }: { server: McpServer | undefined }) {
   const { colors } = useTheme();
+  const bgSyncSupported = useCapability(BACKGROUND_SYNC);
   const member = useMember();
-  const canBgSync = !member && useCapability(BACKGROUND_SYNC);
+  const canBgSync = !member && bgSyncSupported;
   const [start] = useState(() => draftOf(server));
   const [draft, setDraft] = useState(start);
   const [checked, setChecked] = useState(false);

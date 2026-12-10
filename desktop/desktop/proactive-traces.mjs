@@ -55,7 +55,7 @@ const cleanStr = (value, max) => {
   return value.replace(/\s+/g, " ").trim().slice(0, max);
 };
 
-/** Validates a fetched URL (http/https only, stripped of credentials, capped at 500 chars). */
+/** Validates a fetched URL (http/https only, stripped of credentials, query string, and hash, capped at 500 chars). */
 export function safeFetchedUrl(value) {
   if (typeof value !== "string" || !value.trim()) return "";
   try {
@@ -63,6 +63,8 @@ export function safeFetchedUrl(value) {
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
     parsed.username = "";
     parsed.password = "";
+    parsed.search = "";
+    parsed.hash = "";
     const out = parsed.toString();
     return out.length <= 500 ? out : "";
   } catch {

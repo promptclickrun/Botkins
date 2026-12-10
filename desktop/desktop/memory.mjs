@@ -181,9 +181,11 @@ export class Memory {
             { rule: { type: "string", enum: ["never", "always"] }, topic: { type: "string" } }, ["rule", "topic"],
             limited(({ rule, topic }) => this.ws.proactive.learn(bot.id, rule, topic)),
           )]),
-      ...(chat.channel || (chat.createdBy && chat.createdBy !== "owner")
-        ? []
-        : [tool(
+      ...(!chat.channel &&
+      !(chat.createdBy && chat.createdBy !== "owner") &&
+      !this.ws.accessForTurn?.(chat, task)?.member &&
+      (this.ws.chatPeople?.(chat.id)?.invited?.length ?? 0) === 0
+        ? [tool(
             "proactive_trace",
             "Look up your recent proactive run traces to answer questions like \"why did you ping me about X?\" or \"did my 7am check run?\". Returns wake reason, sources checked (tool and evidence ID), candidate outcomes, filters applied (hard silence, dedupe, verification), and final result.",
             {
@@ -202,7 +204,8 @@ export class Memory {
               const traces = this.ws.proactiveTraces(bot.id, args);
               return { count: traces.length, traces };
             },
-          )]),
+          )]
+        : []),
     ];
   }
 }

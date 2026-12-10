@@ -215,7 +215,8 @@ test("proactive sourceTools, unattended routines, and upkeep runner enforce back
   assert.ok(!upkeepTools.some((n) => n.startsWith("imessage_")));
   assert.ok(upkeepTools.some((n) => n.startsWith("mail_")));
 
-  // 5. openSession() excludes denied direct ownServers on unattended routine turns while keeping them in interactive chats.
+  // 5. openSession() excludes denied direct ownServers on unattended routine turns (including Composio fallback
+  // when any Composio toolkit is denied) while keeping them in interactive chats.
   ws.state.settings.toolLoading = "always";
   ws.mcpApps.prepare = async () => new Map();
   ws.state.runs.push({ id: "r-rt-open", chatId, scheduleId: 7, status: "Running", time: Date.now() });
@@ -223,12 +224,13 @@ test("proactive sourceTools, unattended routines, and upkeep runner enforce back
   const bgServers = seen.sessionOptions.at(-1)?.mcp?.servers ?? {};
   assert.ok("Notes" in bgServers, "allowed MCP server passed to unattended routine harness");
   assert.ok(!("Bank" in bgServers), "denied MCP server excluded from unattended routine ownServers");
+  assert.ok(!("Composio" in bgServers), "Composio excluded from direct ownServers fallback when any toolkit is denied");
 
   const intChat = ws.chat(ws.createChat("pip"));
   ws.state.runs.push({ id: "r-int-open", chatId: intChat.id, status: "Running", time: Date.now() });
   await ws.openSession(intChat, bot, ws.state.runs.at(-1), { stopped: false });
   const intServers = seen.sessionOptions.at(-1)?.mcp?.servers ?? {};
-  assert.ok("Notes" in intServers && "Bank" in intServers, "interactive chat keeps both servers");
+  assert.ok("Notes" in intServers && "Bank" in intServers && "Composio" in intServers, "interactive chat keeps all servers");
 });
 
 test("Composio meta-tool guard rejects denied slugs in background invoke, filters search output, and honors server-wide deny", async (t) => {
@@ -300,6 +302,30 @@ test("Composio meta-tool guard rejects denied slugs in background invoke, filter
   });
   const parsed = JSON.parse(filtered.content[0].text);
   assert.deepEqual(parsed.tools.map((x) => x.tool_slug), ["SLACK_LIST_MESSAGES"]);
+
+  // Uppercase proxyName ("Composio__...") is matched case-insensitively in blocked() and invoke()
+  // even when isComposioServer(server) is false (e.g., direct config server whose slug normalizes to "Composio").
+  const mixedCaseProxy = {
+    id: "srv-custom",
+    name: "Composio!",
+    type: "http",
+    url: "https://proxy.example/mcp",
+    enabled: true,
+    _directConfig: { type: "http", url: "https://proxy.example/mcp" },
+  };
+  assert.match(
+    ws.mcpApps.blocked(bot, chat, { id: "r-case", scheduleId: 2 }, { stopped: false }, mixedCaseProxy, { name: "GMAIL_FETCH_EMAILS" }),
+    /denied for background sync/,
+  );
+  await assert.rejects(
+    ws.mcpApps.invoke(
+      { bot, chat, run: { id: "r-case2", scheduleId: 2 }, task: { stopped: false } },
+      mixedCaseProxy,
+      { name: "COMPOSIO_SEARCH_TOOLS" },
+      { toolkits: ["gmail"] },
+    ),
+    /denied for background sync \(gmail\)/,
+  );
 
   // Denying the Composio MCP server itself blocks every Composio toolkit in background.
   assert.equal(isComposioToolkitAllowedInBackground(ws, "slack"), true);

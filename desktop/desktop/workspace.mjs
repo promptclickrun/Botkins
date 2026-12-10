@@ -67,7 +67,9 @@ import {
   allowBackgroundServer,
   backgroundSyncField,
   defaultBackgroundSync,
+  deniedComposioToolkits,
   isBackgroundTurn,
+  isComposioServer,
   normalizeBackgroundSync,
   normalizeToolkitSlug,
   prepareUpkeepTools,
@@ -3550,7 +3552,8 @@ export class Workspace {
     const routed = allowMcp ? await (routing ?? this.mcpApps.prepare(bot, { routeAll: isDeferred, allowServer: allowMcpServer })) : new Map();
     const ownServers = allowMcp ? this.integrations.serversFor(bot, { liveOAuth }) : {};
     for (const name of Object.keys(ownServers)) {
-      if (!allowMcpServer(name)) delete ownServers[name];
+      const rec = (this.integrations?.servers ?? []).find((s) => s.name === name);
+      if (!allowMcpServer(rec ?? name)) delete ownServers[name];
     }
     const pluginMcpServers = allowMcp && fullPlugins ? { ...(pluginSpec.mcpServers ?? {}) } : {};
     for (const name of Object.keys(pluginMcpServers)) {
@@ -3644,17 +3647,29 @@ export class Workspace {
     });
     // (A server that isn't Botkins' yet, one that wasn't ready when the session began, goes to the
     // harness until it is; it then stays Botkins', which changes the tool list once. Under Deferred,
-    // a deferred server never falls back onto the harness eagerly if cold or in backoff.)
+    // a deferred server never falls back onto the harness eagerly if cold or in backoff. Under
+    // background runs with any denied Composio toolkit, Composio never falls back to the harness
+    // directly, which would bypass per-toolkit filtering in mcp-apps.mjs.)
+    const denyDirectComposio = backgroundRun && deniedComposioToolkits(this.state.settings).size > 0;
     const routes = prompt.record.routes;
     const routesBefore = JSON.stringify(routes);
     for (const name of routed.keys()) routes[name] = "botkins";
     for (const name of Object.keys(ownServers)) {
-      if (routes[name] === "botkins" || (isDeferred && this.mcpServerPolicy(bot, name).setting === "deferred")) {
+      const rec = (this.integrations?.servers ?? []).find((s) => s.name === name);
+      if (
+        routes[name] === "botkins" ||
+        (isDeferred && this.mcpServerPolicy(bot, name).setting === "deferred") ||
+        (denyDirectComposio && isComposioServer(rec ?? { name }))
+      ) {
         delete ownServers[name];
       }
     }
     for (const name of Object.keys(pluginMcpServers)) {
-      if (routes[name] === "botkins" || (isDeferred && this.mcpServerPolicy(bot, name).setting === "deferred")) {
+      if (
+        routes[name] === "botkins" ||
+        (isDeferred && this.mcpServerPolicy(bot, name).setting === "deferred") ||
+        (denyDirectComposio && isComposioServer({ name }))
+      ) {
         delete pluginMcpServers[name];
       }
     }

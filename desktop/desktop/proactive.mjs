@@ -898,35 +898,37 @@ export class Proactive {
     const logOutcome = outcome === "deferred" ? "silent" : outcome;
     gate.log.unshift({ at: check?.at ?? run.time, reason: check?.reason ?? "check", signals: check?.signals ?? 0, outcome: logOutcome, runId: run.id, ...(outcome === "alerted" && reply && { said: firstLine(reply, 160) }), ...(check?.choice && { score: check.choice.score }), ...silenced, ...held });
     gate.log.length = Math.min(gate.log.length, LOG_SIZE);
-    try {
-      const localSources = (check?.evidence ?? []).map((e) => ({ tool: "local:" + e.kind, evidenceId: e.id }));
-      const liveSources = (check?.traceSources ?? []).map((s) => ({
-        tool: s.tool,
-        evidenceId: s.evidenceId,
-        ...(s.url && { url: s.url }),
-      }));
-      const topic = outcome === "alerted" ? (check?.alertTopic || (reply ? firstLine(reply, 120) : "")) : "";
-      appendTrace(this.ws, botId, {
-        runId: run.id,
-        at: check?.at ?? run.time,
-        person,
-        wakeReason: check?.reason ?? "check",
-        sweep: !!check?.sweep,
-        sources: [...localSources, ...liveSources],
-        candidates: check?.trace?.candidates ?? [],
-        filters: check?.trace?.filters ?? [],
-        outcome,
-        delivery: run.delivery
-          ? {
-              ...(run.delivery.chatId ? { to: "chat", chatId: run.delivery.chatId } : {}),
-              ...(run.delivery.itemId ? { to: "feed", itemId: run.delivery.itemId } : {}),
-            }
-          : undefined,
-        ...(topic && { topic }),
-        ...(outcome === "failed" && run.detail && { error: String(run.detail).slice(0, 200) }),
-      });
-    } catch {
-      // Trace persistence is best-effort and must not disrupt alert delivery or state save.
+    if (person === OWNER) {
+      try {
+        const localSources = (check?.evidence ?? []).map((e) => ({ tool: "local:" + e.kind, evidenceId: e.id }));
+        const liveSources = (check?.traceSources ?? []).map((s) => ({
+          tool: s.tool,
+          evidenceId: s.evidenceId,
+          ...(s.url && { url: s.url }),
+        }));
+        const topic = outcome === "alerted" ? (check?.alertTopic || (reply ? firstLine(reply, 120) : "")) : "";
+        appendTrace(this.ws, botId, {
+          runId: run.id,
+          at: check?.at ?? run.time,
+          person,
+          wakeReason: check?.reason ?? "check",
+          sweep: !!check?.sweep,
+          sources: [...localSources, ...liveSources],
+          candidates: check?.trace?.candidates ?? [],
+          filters: check?.trace?.filters ?? [],
+          outcome,
+          delivery: run.delivery
+            ? {
+                ...(run.delivery.chatId ? { to: "chat", chatId: run.delivery.chatId } : {}),
+                ...(run.delivery.itemId ? { to: "feed", itemId: run.delivery.itemId } : {}),
+              }
+            : undefined,
+          ...(topic && { topic }),
+          ...(outcome === "failed" && run.detail && { error: String(run.detail).slice(0, 200) }),
+        });
+      } catch {
+        // Trace persistence is best-effort and must not disrupt alert delivery or state save.
+      }
     }
     this.ws.save();
   }
