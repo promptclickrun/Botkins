@@ -175,6 +175,11 @@ export function chatsApi({ workspace, handlers, bot, remote }) {
   const resolveChat = async (ref, signal) => {
     const wanted = typeof ref === "string" ? ref.trim() : "";
     const parsed = parseScopedId(wanted);
+    // This computer's own chat by its exact id stays local while focused (a local routine's own chat).
+    if (focusedHost() && !parsed) {
+      const localById = state().chats.find((entry) => entry.id === wanted);
+      if (localById) return { kind: "local", chat: localById };
+    }
     if (focusedHost()) {
       if (parsed && parsed.hostId !== focusedHost().id) remote.refuseInactiveScopedId(wanted, "chat");
       const { host, snapshot } = await remote.ensureFocusedReady(signal);

@@ -157,7 +157,14 @@ export function createRemoteControl({ service, workspace, link }) {
 
   const remote = () => service.remote ?? null;
   const isUnified = () => remote()?.isUnified() === true;
-  const focusedHost = () => (!isUnified() ? remote()?.inUse() ?? null : null);
+  // Focus is the terminal host's own (`botkins hosts focus`). In the app the same RemoteHosts backs the
+  // window's computer switcher: a bot's shell or a routine script there always means this computer, so
+  // picking another computer in the window never sends its `botkins` calls there.
+  const focusedHost = () => (!service.inApp && !isUnified() ? remote()?.inUse() ?? null : null);
+  /** Whether a chat id is one of this computer's own (exact id): it stays here even while focused. */
+  const isLocalChatId = (id) => typeof id === "string" && !!id && (workspace.state.chats ?? []).some((chat) => chat.id === id);
+  /** Whether a request id is one waiting on this computer (exact id). */
+  const isLocalRequestId = (id) => typeof id === "string" && !!id && (workspace.interactions?.snapshot?.() ?? []).some((request) => request.id === id);
   const localHostName = () => link.status().name || "This computer";
   const ownSettings = () => workspace.state.settings ?? {};
   const remoteEntries = () => (isUnified() ? remote().unifiedEntries(ownSettings()) : []);
@@ -281,6 +288,8 @@ export function createRemoteControl({ service, workspace, link }) {
       return { hostId: entry.host.id, host: entry.host, rawId: parsed.rawId, chatId: wanted, scoped: true, entry };
     }
     const focused = focusedHost();
+    // This computer's own chat, by its exact id: a local routine's own chat stays local while focused.
+    if (focused && !parsed && isLocalChatId(wanted)) return null;
     if (focused) {
       if (parsed && parsed.hostId !== focused.id) {
         refuseInactiveScopedId(wanted, "chat");
@@ -645,6 +654,8 @@ export function createRemoteControl({ service, workspace, link }) {
     remote,
     isUnified,
     focusedHost,
+    isLocalChatId,
+    isLocalRequestId,
     localHostName,
     ownSettings,
     remoteEntries,

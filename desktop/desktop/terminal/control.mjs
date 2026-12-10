@@ -1055,7 +1055,7 @@ export function controlApi(service) {
         throw new ControlError("A yes to a request that waits in a chat needs a yes of the person. Show the request to the person, and give `{ \"agreed\": true }` as the last argument (on the command line, `botkins chat` asks the person at a terminal; no flag gives it).", "NEEDS_YES");
       const parsed = parseScopedId(String(requestId));
       const yes = ["approve", "today", "remember"].includes(answer?.action);
-      if (focusedHost()) {
+      if (focusedHost() && !(!parsed && remoteControl.isLocalRequestId(String(requestId)))) {
         const { host, snapshot } = await remoteControl.ensureFocusedReady(signal);
         if (parsed && parsed.hostId !== host.id) remoteControl.refuseInactiveScopedId(requestId, "request");
         const rawReqId = parsed ? parsed.rawId : String(requestId);
