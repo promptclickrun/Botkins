@@ -8,6 +8,12 @@
 
 /** A chat stays on its Botkin's card this long after its turn ends. (push.mjs: ACTIVITY_LINGER_MS.) */
 export const CARD_LINGER_MS = 30 * 60_000;
+/**
+ * A turn that says "Working" but that the computer no longer runs (no live turn in `streams` or
+ * `intents`, no request) and that showed no sign of life (a step started or ended) for this long
+ * has lost its ending: it leaves the card. A live turn stays however quiet it is.
+ */
+export const CARD_HEARTBEAT_MS = 10 * 60_000;
 /** The most chats one card shows; the rest are counted in `more`. */
 export const CARD_CHATS = 3;
 /** The sealed part is kept under this many bytes, so a push stays under Apple's 4 KB. */
@@ -128,13 +134,28 @@ export function endedWord(run) {
   return kind === "timed-out" ? "Timed out" : kind === "stopped" ? "Stopped" : kind === "interrupted" ? "Interrupted" : "Failed";
 }
 
+/** The newest sign of life of a turn: its start, or a step that started or ended since. */
+export function lastBeat(run) {
+  let beat = Number(run?.time) || 0;
+  for (const step of run?.steps ?? []) beat = Math.max(beat, Number(step?.started) || 0, Number(step?.finished) || 0);
+  return beat;
+}
+const has = (map, key) => !!map && typeof map === "object" && Object.prototype.hasOwnProperty.call(map, key);
+/**
+ * Whether the computer runs a turn in this chat now. Its state lists every live turn in `streams`
+ * and `intents`, quiet ones too; the phone has the same list as `active`.
+ */
+const liveTurn = (state, chatId) => has(state.streams, chatId) || has(state.intents, chatId) || !!state.thinking?.[chatId] || (Array.isArray(state.active) && state.active.includes(chatId));
+
 /**
  * A Botkin's chats as its card shows them (every Botkin's when `botId` is null), in order: one with
  * an open request first, then working ones (the newest start first), then ended ones (the newest end
- * first). A chat counts while its turn works and for `linger` after it ends. `visible(chat)` leaves
- * out chats a device may not see.
+ * first). A chat counts while its turn works and for `linger` after it ends. A turn still marked
+ * "Working" that the computer doesn't run and that showed no sign of life for `heartbeat` counts as
+ * neither: it is gone. A chat with no turn (a session opened ahead of one) never counts.
+ * `visible(chat)` leaves out chats a device may not see.
  */
-export function cardRows(state, botId, { now = Date.now(), linger = CARD_LINGER_MS, visible = () => true } = {}) {
+export function cardRows(state, botId, { now = Date.now(), linger = CARD_LINGER_MS, heartbeat = CARD_HEARTBEAT_MS, visible = () => true } = {}) {
   const latest = new Map();
   for (const run of state.runs ?? []) {
     if (!run || !ownRun(run)) continue;
@@ -149,20 +170,37 @@ export function cardRows(state, botId, { now = Date.now(), linger = CARD_LINGER_
     const asked = requests.findIndex((request) => request.chatId === chat.id);
     const request = asked >= 0 ? requests[asked] : undefined;
     if (!run && !request) continue;
-    const working = run?.status === "Working";
+    const marked = run?.status === "Working";
+    // A turn with an open request or a live turn on the computer is alive whatever its clock says.
+    const live = !!request || liveTurn(state, chat.id);
+    const staleAt = marked && !live ? lastBeat(run) + heartbeat : undefined;
+    if (staleAt !== undefined && now >= staleAt) continue;
+    const working = marked;
     const ended = run && !working ? (run.finished ?? run.time) : undefined;
     if (!request && !working && !(ended !== undefined && now - ended < linger)) continue;
-    rows.push({ chat, run, request, asked, working, ended });
+    rows.push({ chat, run, request, asked, working, ended, ...(staleAt !== undefined && { staleAt }) });
   }
   const rank = (row) => (row.request ? 0 : row.working ? 1 : 2);
   rows.sort((a, b) => rank(a) - rank(b) || (a.request && b.request ? a.asked - b.asked : a.working ? (b.run?.time ?? 0) - (a.run?.time ?? 0) : (b.ended ?? 0) - (a.ended ?? 0)));
   return rows;
 }
 
-/** When the next ended chat drops off a card, or null when none will. For a timer that looks again then. */
+/**
+ * When the next chat drops off a card (an ended one after `linger`, a turn with no sign of life
+ * after the heartbeat), or null when none will. For a timer that looks again then.
+ */
 export function nextExpiry(rows, linger = CARD_LINGER_MS) {
-  const ends = rows.filter((row) => row.ended !== undefined && !row.request).map((row) => row.ended + linger);
+  const ends = rows.flatMap((row) => [...(row.ended !== undefined && !row.request ? [row.ended + linger] : []), ...(row.staleAt !== undefined ? [row.staleAt] : [])]);
   return ends.length ? Math.min(...ends) : null;
+}
+
+/** Whether a chat's title is one a person would recognize: not empty, and not the placeholder a new chat starts with. */
+const UNTITLED = /^(new chat|chat)$/i;
+/** A row's title: the chat's, else its Botkin's name, else "Botkins". Never "Chat" or "New chat". */
+export function rowTitle(chat, botName) {
+  const title = firstLine(chat?.title);
+  if (title && !UNTITLED.test(title)) return title;
+  return firstLine(botName) || "Botkins";
 }
 
 const HIDDEN_STEP = /^(tool_search|tool_get|toolsearch|tool_call)$/i;
@@ -210,8 +248,10 @@ function fit(detail, max) {
     for (const row of next.c) delete row[field];
     if (bytes(JSON.stringify(next)) <= max) return next;
   }
+  // The title and the Botkin's name are what a row is read by: they are shortened, never dropped.
   for (const row of next.c) {
     row.t = clip(row.t, 30);
+    if (row.b) row.b = clip(row.b, 24);
     row.l = clip(row.l, 30);
     if (row.q) row.q = { ...row.q, t: clip(row.q.t, 60), ...(row.q.p && { p: clip(row.q.p, 60) }) };
   }
@@ -222,7 +262,9 @@ function fit(detail, max) {
  * A Botkin's card now (the card for all Botkins when `botId` is null), or null when it has no chat
  * to show (then it ends).
  *
- *   state    what the card shows, as Apple may see it: phases, counts, times and the provider
+ *   state    what the card shows, as Apple may see it: phases, counts, times and the provider.
+ *            `working`, `asking` and `botkins` count every row, shown or in `more`: the chats at
+ *            work, the chats that need the person, and the Botkins at work. The header reads them.
  *   detail   what only the phone may see, sealed before it is sent (null with previews off)
  *   relevance  100 when a chat needs the person, 50 while one works, 10 when all ended
  *   expires  when the next ended chat drops off, or null
@@ -232,8 +274,8 @@ function fit(detail, max) {
  * its own way. On the card for all Botkins each row names its Botkin (`bot`) and carries its look
  * from `look(botId)` when there is one; the Botkin's name is sealed (`b`).
  */
-export function botCard(state, botId, { previews = true, now = Date.now(), linger = CARD_LINGER_MS, visible, reply = defaultReply, look = () => undefined } = {}) {
-  const rows = cardRows(state, botId, { now, linger, visible });
+export function botCard(state, botId, { previews = true, now = Date.now(), linger = CARD_LINGER_MS, heartbeat = CARD_HEARTBEAT_MS, visible, reply = defaultReply, look = () => undefined } = {}) {
+  const rows = cardRows(state, botId, { now, linger, heartbeat, visible });
   if (!rows.length) return null;
   const all = botId == null;
   const botOf = (row) => (state.bots ?? []).find((item) => item.id === (all ? row.chat.botId : botId));
@@ -258,6 +300,8 @@ export function botCard(state, botId, { previews = true, now = Date.now(), linge
   });
   const first = chats[0];
   const writing = first.phase === "working" && !!state.streams?.[first.id];
+  // The header counts every row, the ones `more` hides too, so its words and "+N more" agree.
+  const busy = rows.filter((row) => row.working && !row.request);
   const plain = {
     v: 1,
     phase: first.phase,
@@ -267,13 +311,16 @@ export function botCard(state, botId, { previews = true, now = Date.now(), linge
     ...(first.finishedAt !== undefined && { finishedAt: first.finishedAt }),
     chats,
     more: rows.length - shown.length,
+    working: busy.length,
+    asking: rows.filter((row) => row.request).length,
+    botkins: new Set(busy.map((row) => row.chat.botId)).size,
   };
   let detail = null;
   if (previews) {
     detail = fit({
       c: shown.map((row) => {
         const model = row.chat.model ?? botOf(row)?.model ?? state.settings?.model;
-        const out = { id: row.chat.id, t: clip(firstLine(row.chat.title) || "New chat", 60), l: rowLabel(row, state) };
+        const out = { id: row.chat.id, t: clip(rowTitle(row.chat, botOf(row)?.name), 60), l: rowLabel(row, state) };
         if (all && botOf(row)?.name) out.b = clip(botOf(row).name, 40);
         if (typeof model?.model === "string" && model.model) out.m = clip(model.model, 60);
         if (single && row.run) {

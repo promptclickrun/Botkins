@@ -1,5 +1,6 @@
 // Types for cards.mjs, for the phone's TypeScript (src/state/cards.ts) and the tests.
 export const CARD_LINGER_MS: number;
+export const CARD_HEARTBEAT_MS: number;
 export const CARD_CHATS: number;
 export const SEALED_MAX: number;
 export const ALL_SEALED_MAX: number;
@@ -18,7 +19,23 @@ export type CardLook = { head: string; palette?: string; eyes?: string; colors?:
  */
 export type CardChat = { id: string; phase: CardPhase; steps: number; startedAt: number; finishedAt?: number; provider?: string; ask?: CardAsk; bot?: string; head?: string; palette?: string; eyes?: string; colors?: string[] };
 /** A card's state as Apple sees it (docs/live-cards.md, section 4). `sealed` is added when it is sent. */
-export type CardState = { v: 1; phase: CardPhase; label: string; steps: number; startedAt: number; finishedAt?: number; chats: CardChat[]; more: number; sealed?: string };
+export type CardState = {
+  v: 1;
+  phase: CardPhase;
+  label: string;
+  steps: number;
+  startedAt: number;
+  finishedAt?: number;
+  chats: CardChat[];
+  more: number;
+  /** The chats at work on the whole card, the ones in `more` too. */
+  working: number;
+  /** The chats that need the person on the whole card. */
+  asking: number;
+  /** The distinct Botkins of the chats at work. */
+  botkins: number;
+  sealed?: string;
+};
 /** A request as a card and a notification carry it (sealed). */
 export type AskDetail = { id: string; k: string; t: string; p?: string; ch?: string[]; rm?: true; free?: true; x?: true };
 export type CardStep = { k: string; l: string; d: 0 | 1 | 2; at?: number };
@@ -36,6 +53,8 @@ export type CardWorld = {
   streams?: Record<string, unknown>;
   thinking?: Record<string, string | undefined>;
   intents?: Record<string, string | undefined>;
+  /** The chats whose turn the computer runs now (the phone's `live.active`). */
+  active?: string[];
   settings?: { model?: { provider?: string; model?: string } };
 };
 
@@ -46,12 +65,14 @@ export function looksDangerous(request: { preview?: string; label?: string; titl
 export function askOf(request: CardWorld["requests"] extends (infer R)[] | undefined ? R | undefined : never): CardAsk | undefined;
 export function askDetail(request: NonNullable<CardWorld["requests"]>[number]): AskDetail;
 export function endedWord(run: { status: string; detail?: string; ending?: string }): string;
-export function cardRows(state: CardWorld, botId: string | null, options?: { now?: number; linger?: number; visible?: (chat: any) => boolean }): any[];
+export function lastBeat(run: { time: number; steps?: { started?: number; finished?: number }[] } | undefined): number;
+export function rowTitle(chat: { title?: string } | undefined, botName: string | undefined): string;
+export function cardRows(state: CardWorld, botId: string | null, options?: { now?: number; linger?: number; heartbeat?: number; visible?: (chat: any) => boolean }): any[];
 export function nextExpiry(rows: any[], linger?: number): number | null;
 /** A Botkin's card, or the card for all Botkins when `botId` is null. */
 export function botCard(
   state: CardWorld,
   botId: string | null,
-  options?: { previews?: boolean; now?: number; linger?: number; visible?: (chat: any) => boolean; reply?: (chat: any, run: any) => string | undefined; look?: (botId: string) => CardLook | undefined },
+  options?: { previews?: boolean; now?: number; linger?: number; heartbeat?: number; visible?: (chat: any) => boolean; reply?: (chat: any, run: any) => string | undefined; look?: (botId: string) => CardLook | undefined },
 ): Card | null;
 export function cardOver(state: CardState | null | undefined): boolean;

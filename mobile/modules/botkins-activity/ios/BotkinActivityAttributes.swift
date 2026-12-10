@@ -31,6 +31,11 @@ public struct BotkinActivityAttributes: ActivityAttributes {
     public var chats: [Chat]?
     /// How many more chats there are than the card shows.
     public var more: Int?
+    /// On the whole card, the chats `more` hides too: how many are at work, how many need the
+    /// person, and how many Botkins are at work. Missing from an older computer: then the rows count.
+    public var working: Int?
+    public var asking: Int?
+    public var botkins: Int?
     /// The chats' titles, steps, thinking and requests, sealed for this phone (opened by the extension).
     public var sealed: String?
     /// Set on the phone only, when the person answered on the card: the answer's words, until the computer's next update.

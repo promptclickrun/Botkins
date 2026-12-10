@@ -2,7 +2,7 @@
 // phone both use (docs/live-cards.md).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askDetail, askOf, botCard, CARD_LINGER_MS, cardOver, cardRows, DANGER, latestThought, SEALED_MAX, stepKind } from "../link-host/cards.mjs";
+import { askDetail, askOf, botCard, CARD_HEARTBEAT_MS, CARD_LINGER_MS, cardOver, cardRows, DANGER, latestThought, SEALED_MAX, stepKind } from "../link-host/cards.mjs";
 import { looksDangerous } from "../src/features/chat/request/logic";
 
 const NOW = 1_795_200_000_000;
@@ -44,7 +44,8 @@ function world() {
       { id: "r-week", chatId: "week", status: "Working", time: NOW - 3 * MIN },
     ],
     requests: [] as any[],
-    streams: {} as Record<string, string>,
+    // The computer runs these turns now (an empty stream: no reply written yet).
+    streams: { login: "", pr: "", week: "", group: "" } as Record<string, string>,
     thinking: { login: "The bug shows after a cold start. If the retry waits for the first renew, the token rotates once. So the fix is" } as Record<string, string>,
     intents: {} as Record<string, string>,
   };
@@ -114,7 +115,7 @@ test("a card with one chat carries its steps and thinking, sealed; Apple sees no
   const state = world();
   state.chats = state.chats.filter((chat) => chat.id === "login");
   const card = botCard(state, "patch", { now: NOW })!;
-  assert.deepEqual(card.state, { v: 1, phase: "working", label: "Working", steps: 3, startedAt: (NOW - 2 * MIN) / 1000, chats: [{ id: "login", phase: "working", steps: 3, startedAt: (NOW - 2 * MIN) / 1000, provider: "claude" }], more: 0 });
+  assert.deepEqual(card.state, { v: 1, phase: "working", label: "Working", steps: 3, startedAt: (NOW - 2 * MIN) / 1000, chats: [{ id: "login", phase: "working", steps: 3, startedAt: (NOW - 2 * MIN) / 1000, provider: "claude" }], more: 0, working: 1, asking: 0, botkins: 1 });
   assert.equal(card.relevance, 50);
   assert.deepEqual(card.detail, {
     c: [
@@ -255,6 +256,134 @@ test("one card for all Botkins stays under Apple's 4 KB however long the words a
   // What a push adds around the content: the event, the dates, the relevance and an alert.
   const around = 400;
   assert.ok(Buffer.byteLength(JSON.stringify(card.state)) + sealedLength + around < 4096);
+});
+
+// ── The header's count, ended and lost turns, and names (the lock screen of 2026-12-10) ────────
+
+/** `count` chats at work, spread over `bots`, each started `ago` before NOW with no step since. */
+function busyWorld(count: number, bots: string[], ago = MIN) {
+  return {
+    bots: bots.map((id) => ({ id, name: id[0]!.toUpperCase() + id.slice(1) })),
+    chats: Array.from({ length: count }, (_, i) => ({ id: "c" + i, botId: bots[i % bots.length]!, title: "Chat number " + i, messages: [] as any[] })),
+    runs: Array.from({ length: count }, (_, i) => ({ id: "r" + i, chatId: "c" + i, status: "Working", time: NOW - ago - i * 1000 })) as any[],
+    requests: [] as any[],
+    streams: Object.fromEntries(Array.from({ length: count }, (_, i) => ["c" + i, ""])) as Record<string, string>,
+    thinking: {} as Record<string, string>,
+    intents: {} as Record<string, string>,
+  };
+}
+
+test("the header counts every chat at work, the ones in `more` too: 12 chats of 3 Botkins", () => {
+  const card = botCard(busyWorld(12, ["patch", "mira", "gus"]), null, { now: NOW })!;
+  assert.equal(card.state.chats.length, 3);
+  assert.equal(card.state.more, 9);
+  assert.equal(card.state.working, 12);
+  assert.equal(card.state.botkins, 3, "three Botkins at work, not the one of the rows on show");
+  assert.equal(card.state.asking, 0);
+  // Three rows of one Botkin, nine more of others: the header still says three.
+  const one = busyWorld(12, ["patch", "mira", "gus"]);
+  one.runs.forEach((run, i) => (run.time = NOW - (["patch"].includes(one.chats[i]!.botId) ? 1000 : 60 * 1000) - i));
+  const led = botCard(one, null, { now: NOW })!;
+  assert.ok(led.state.chats.every((chat) => chat.bot === "patch"));
+  assert.equal(led.state.botkins, 3);
+  assert.equal(led.state.working, led.state.chats.length + led.state.more);
+});
+
+test("a turn that ended, failed, was stopped or was interrupted stops counting, then leaves the card", () => {
+  for (const status of ["Completed", "Needs you", "Stopped", "Interrupted"]) {
+    const state = busyWorld(2, ["patch"]);
+    const before = botCard(state, null, { now: NOW })!;
+    assert.equal(before.state.working, 2);
+    Object.assign(state.runs[0], { status, finished: NOW });
+    delete state.streams.c0;
+    const after = botCard(state, null, { now: NOW })!;
+    assert.equal(after.state.working, 1, status + ": the count went down");
+    assert.ok(["done", "failed"].includes(after.state.chats.find((chat) => chat.id === "c0")!.phase), status + ": the row says it ended");
+    const later = botCard(state, null, { now: NOW + CARD_LINGER_MS })!;
+    assert.deepEqual(later.state.chats.map((chat) => chat.id), ["c1"], status + ": and drops off after the linger");
+  }
+});
+
+test("a session opened ahead of a turn (a prewarm) never makes a row", () => {
+  const state = busyWorld(1, ["patch"]);
+  state.chats.push({ id: "warm", botId: "patch", title: "Warmed", messages: [] });
+  const card = botCard(state, null, { now: NOW })!;
+  assert.deepEqual(card.state.chats.map((chat) => chat.id), ["c0"]);
+  assert.equal(card.state.working, 1);
+  state.runs.length = 0;
+  state.streams = {};
+  assert.equal(botCard(state, null, { now: NOW }), null, "no turn at all: no card, and the push layer ends it");
+});
+
+test("a turn still marked Working that the computer no longer runs leaves after the heartbeat", () => {
+  const state = busyWorld(2, ["patch"]);
+  delete state.streams.c0;
+  const quiet = botCard(state, null, { now: NOW })!;
+  assert.equal(quiet.state.working, 2, "a few minutes quiet still counts");
+  assert.equal(quiet.expires, NOW - MIN + CARD_HEARTBEAT_MS, "and the computer looks again when it would expire");
+  const gone = botCard(state, null, { now: NOW - MIN + CARD_HEARTBEAT_MS })!;
+  assert.deepEqual(gone.state.chats.map((chat) => chat.id), ["c1"]);
+  assert.equal(gone.state.working, 1, "the count went down");
+  // A step is a sign of life.
+  state.runs[0].steps = [{ id: "s", name: "bash", status: "Done", started: NOW - 30_000, finished: NOW - 20_000 }];
+  assert.equal(botCard(state, null, { now: NOW - MIN + CARD_HEARTBEAT_MS })!.state.working, 2);
+  // A turn the computer runs stays however quiet it is.
+  const live = busyWorld(1, ["patch"], 3 * 60 * MIN);
+  assert.equal(botCard(live, null, { now: NOW })!.state.working, 1);
+  // So does one waiting on the person.
+  delete live.streams.c0;
+  live.requests.push({ id: "q", chatId: "c0", kind: "question", title: "Which?" });
+  assert.equal(botCard(live, null, { now: NOW })!.state.asking, 1);
+  // The phone knows live turns by `active`.
+  live.requests.length = 0;
+  assert.equal(cardRows({ ...live, active: ["c0"] } as any, null, { now: NOW }).length, 1);
+  assert.equal(cardRows(live, null, { now: NOW }).length, 0);
+});
+
+test("the screenshot: three rows 'Working' from 90 minutes ago with no activity are not on the card", () => {
+  const state = busyWorld(12, ["patch"], 90 * MIN);
+  state.streams = {};
+  assert.equal(botCard(state, null, { now: NOW }), null);
+  assert.equal(botCard(state, "patch", { now: NOW }), null);
+});
+
+test("every row has a real title: the chat's, else its Botkin's name, never 'Chat' or 'New chat'", () => {
+  const state = busyWorld(3, ["patch", "mira"]);
+  state.chats[0]!.title = "New chat";
+  state.chats[1]!.title = "";
+  state.bots.push({ id: "nameless", name: "" });
+  state.chats[2]!.botId = "nameless";
+  state.chats[2]!.title = "Chat";
+  const card = botCard(state, null, { now: NOW })!;
+  assert.deepEqual(
+    card.detail!.c.map((row) => [row.id, row.t, row.b]),
+    [
+      ["c0", "Patch", "Patch"],
+      ["c1", "Mira", "Mira"],
+      ["c2", "Botkins", undefined],
+    ],
+  );
+  assert.equal(botCard(state, "patch", { now: NOW })!.detail!.c[0]!.t, "Patch");
+  // The Botkin's id is in the clear too, so the phone finds its name in its snapshot without the sealed part.
+  assert.deepEqual(card.state.chats.map((chat) => chat.bot), ["patch", "mira", "nameless"]);
+});
+
+test("trimming the sealed part to fit keeps every row's title and Botkin", () => {
+  const state = busyWorld(3, ["patch", "mira", "gus"]);
+  const long = "word ".repeat(400);
+  state.bots = state.bots.map((bot) => ({ ...bot, name: bot.name + " " + long }));
+  // Long ids and a request on each row: more than ALL_SEALED_MAX before the trim.
+  const id = (chatId: string) => chatId + "-".repeat(300);
+  state.chats = state.chats.map((chat) => ({ ...chat, id: id(chat.id), title: long }));
+  state.runs = state.runs.map((run) => ({ ...run, chatId: id(run.chatId) }));
+  state.requests = state.chats.map((chat, i) => ({ id: "q" + i, chatId: chat.id, kind: "permission", title: long, preview: long }));
+  const card = botCard(state, null, { now: NOW })!;
+  assert.ok(Buffer.byteLength(JSON.stringify(card.detail)) <= 2000);
+  assert.ok(card.detail!.c.every((row) => row.l.length <= 30), "the trim ran");
+  for (const row of card.detail!.c) {
+    assert.ok(row.t.startsWith("word") && row.t.length <= 30, "a title stays");
+    assert.ok(row.b && row.b.length <= 24, "and so does the Botkin's name");
+  }
 });
 
 // ── What the widget extension decodes (targets/widgets) ────────────────────────────────────────
