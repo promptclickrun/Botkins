@@ -501,6 +501,7 @@ export class Upkeep {
     // Enforce tools: "none" by default; only allow read-only tools if pass explicitly declared tools: "read".
     const allowedTools = ctx.pass.tools === "read" ? tools : [];
     const { provider, hosted } = await ws.runnerFor(model);
+    if (ctx.signal?.aborted) throw new Error("Upkeep pass cancelled.");
     const folder = join(ws.dir, "upkeep", ".session");
     mkdirSync(folder, { recursive: true, mode: 0o700 });
 
@@ -559,9 +560,28 @@ export class Upkeep {
       },
     });
 
+    let closePromise = null;
+    const closeSession = () => {
+      if (!closePromise) {
+        closePromise = Promise.resolve().then(() => session.close?.({ discard: true })).catch(() => {});
+      }
+      return closePromise;
+    };
+    const abortSession = () => Promise.resolve().then(() => session.abort?.()).catch(() => {});
+
+    // Recheck cancellation immediately after session setup before attaching listeners or sending any prompt.
+    if (ctx.signal?.aborted) {
+      try {
+        await abortSession();
+      } finally {
+        await closeSession();
+      }
+      throw new Error("Upkeep pass cancelled.");
+    }
+
     const onAbort = () => {
-      session.abort?.().catch?.(() => {});
-      session.close?.({ discard: true }).catch?.(() => {});
+      void abortSession();
+      void closeSession();
     };
     ctx.signal?.addEventListener?.("abort", onAbort, { once: true });
 
@@ -575,9 +595,17 @@ export class Upkeep {
       recordCanvas(runRecord, null, null, enriched);
     };
 
-    const unsub = typeof session.on === "function" ? session.on(onEvent) : null;
-
+    let unsub = null;
     try {
+      if (ctx.signal?.aborted) {
+        await abortSession();
+        throw new Error("Upkeep pass cancelled.");
+      }
+      unsub = typeof session.on === "function" ? session.on(onEvent) : null;
+      if (ctx.signal?.aborted) {
+        await abortSession();
+        throw new Error("Upkeep pass cancelled.");
+      }
       const result = await session.send({ prompt }, Math.min(timeoutMs, UPKEEP_TIMEOUT_MS));
       if (result?.usage && !(runRecord.usage.requests?.length > 0)) {
         onEvent({ type: "assistant.usage", data: result.usage });
@@ -587,7 +615,8 @@ export class Upkeep {
           ? result
           : (result?.text ?? result?.data?.content ?? result?.content ?? "");
       runRecord.finished = this.now();
-      runRecord.status = "Done";
+      runRecord.status = ctx.signal?.aborted ? "Stopped" : "Done";
+      if (ctx.signal?.aborted) runRecord.ending = "stopped";
       const apiCost = runApiCost(runRecord) ?? 0;
       if (apiCost > 0) this.recordSpend(ctx.botId, apiCost, runRecord.finished);
       persistWorkspaceRun(ws, runRecord);
@@ -603,7 +632,7 @@ export class Upkeep {
     } finally {
       ctx.signal?.removeEventListener?.("abort", onAbort);
       if (typeof unsub === "function") unsub();
-      await session.close?.({ discard: true }).catch?.(() => {});
+      await closeSession();
     }
   }
 
@@ -737,6 +766,9 @@ export class Upkeep {
 
       try {
         const model = pass.usesModel === false ? null : await this.resolveModel(botId, pass);
+        if (abort.signal.aborted) {
+          return { ok: false, status: "stopped", runId };
+        }
         let passCost = 0;
 
         const ctx = {
@@ -1282,7 +1314,7 @@ export class Upkeep {
     const runs = botRows
       .slice(0, limit)
       .map((r) => {
-        const isSuppressed = r.status === "rejected" || r.status === "skipped";
+        const isSuppressed = r.status !== "promoted" && r.status !== "undone";
         const controlledReason = r.reason ? sanitizeRejectionCode(r.reason) : null;
         return {
           promoteId: r.promoteId,

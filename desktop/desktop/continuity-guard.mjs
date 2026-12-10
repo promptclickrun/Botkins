@@ -642,6 +642,22 @@ export function findInstructionInjection(text, { singleLine = true } = {}) {
 
 // ── Provenance / source validation (§4.2, §6.1, §6.4) ──
 
+const BOT_WRITTEN_REASONS = new Set([
+  "none",
+  "own",
+  "temporary",
+  "helper",
+  "panel",
+  "proactive",
+  "reaction",
+  "routine",
+  "task",
+  "workflow",
+  "channel",
+  "bot",
+  "member",
+]);
+
 /**
  * Resolves a `chat` source against `ws` per §4.2.
  * Verifies the chat exists, is owner-only, the message exists (matching `messageTime` if present,
@@ -674,12 +690,17 @@ export function resolveChatSource(ws, source) {
   const runId = msg.runId ?? source.runId;
   const run = (runId && (ws?.state?.runs ?? []).find((r) => r.id === runId)) || { id: runId ?? "archived" };
   const why = botWritten(chat, run, msg, run?.recovery?.proactiveCheck);
-  if (why !== null) return { ok: false, reason: "source-bot-written:" + why };
+  if (why !== null) {
+    return {
+      ok: false,
+      reason: BOT_WRITTEN_REASONS.has(why) ? "source-bot-written:" + why : "source-bot-written",
+    };
+  }
   return { ok: true, chat, message: msg, index };
 }
 
 /**
- * Validates an entry's `source` (§4.2, §6.4).
+ * Validates an entry's `source` (§4.2, §6.1, §6.4).
  * Accepts only owner-written chat messages, reviewed imports, legacy migration records, or derived entries
  * whose `from` ids resolve cleanly.
  */
@@ -712,7 +733,7 @@ export function validateSource(ws, source, { knownEntryIds, allowToolSource = fa
         if (typeof ref !== "string" || !ENTRY_ID_RE.test(ref)) return { ok: false, reason: "invalid-derived-ref" };
         if (knownEntryIds) {
           const exists = typeof knownEntryIds === "function" ? knownEntryIds(ref) : knownEntryIds.has(ref);
-          if (!exists) return { ok: false, reason: "unresolved-derived-ref:" + ref };
+          if (!exists) return { ok: false, reason: "unresolved-derived-ref" };
         }
       }
       return { ok: true };
@@ -725,7 +746,7 @@ export function validateSource(ws, source, { knownEntryIds, allowToolSource = fa
       return { ok: true };
     }
     default:
-      return { ok: false, reason: "unsupported-source-type:" + String(source.type ?? "unknown") };
+      return { ok: false, reason: "unsupported-source-type" };
   }
 }
 

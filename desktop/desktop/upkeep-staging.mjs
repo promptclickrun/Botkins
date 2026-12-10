@@ -1084,10 +1084,286 @@ function applyWorkspaceOpMutation(ws, op, botId, patch, nextToken) {
   return false;
 }
 
-/** Keeps rejection/quarantine ledger reasons strictly within controlled code characters. */
+const VALID_BOT_WRITTEN_CODES = new Set([
+  "none",
+  "own",
+  "temporary",
+  "helper",
+  "panel",
+  "proactive",
+  "reaction",
+  "routine",
+  "task",
+  "workflow",
+  "channel",
+  "bot",
+  "member",
+  "other",
+]);
+
+const VALID_SECRET_CODES = new Set([
+  "credential",
+  "ssn",
+  "gov-id",
+  "bank-account",
+  "card-code",
+  "payment-card",
+]);
+
+const VALID_INJECTION_CODES = new Set([
+  "role-tag",
+  "prompt-template",
+  "role-prefix",
+  "role-heading",
+  "ignore-previous",
+  "imperative-rule",
+  "tool-name",
+  "exfil-link",
+]);
+
+const VALID_SOURCE_CODES = new Set([
+  "invalid-chat-source",
+  "missing-chat-id",
+  "invalid-message-index",
+  "invalid-bot-id",
+  "chat-not-found",
+  "not-owner-only-chat",
+  "invalid-message-time",
+  "source-no-longer-in-chat",
+  "message-out-of-range",
+  "source-not-user-message",
+  "source-member-authored",
+  "source-bot-written",
+  "missing-source",
+  "missing-workspace-for-chat-source",
+  "invalid-import-id",
+  "invalid-import-provider",
+  "invalid-import-file",
+  "invalid-import-line",
+  "legacy-source-requires-migration",
+  "invalid-legacy-file",
+  "invalid-legacy-line",
+  "invalid-legacy-bot",
+  "empty-derived-from",
+  "invalid-derived-ref",
+  "unresolved-derived-ref",
+  "tool-source-forbidden",
+  "invalid-tool-name",
+  "invalid-evidence-id",
+  "invalid-tool-timestamp",
+  "unsupported-source-type",
+]);
+
+const VALID_SCHEMA_CODES = new Set([
+  "entry-not-object",
+  "invalid-schema-version",
+  "invalid-entry-id",
+  "invalid-entry-kind",
+  "invalid-entry-text",
+  "erased-entry-must-clear-text",
+  "empty-entry-text",
+  "entry-text-over-limit",
+  "invalid-confidence",
+  "invalid-sensitivity",
+  "missing-source",
+  "invalid-by",
+  "invalid-bots",
+  "invalid-createdAt",
+  "invalid-observedAt",
+  "invalid-updatedAt",
+  "invalid-lastConfirmedAt",
+  "invalid-subject",
+  "invalid-subject-slug",
+  "invalid-domain",
+  "invalid-supersedes",
+  "invalid-supersededBy",
+  "invalid-tombstone",
+  "invalid-textHash",
+  "invalid-legacyKey",
+]);
+
+const VALID_STATIC_REJECTION_CODES = new Set([
+  "rejected",
+  "budget",
+  "disabled",
+  "on-battery",
+  "bot-busy",
+  "stopped",
+  "already-promoted",
+  "undone",
+  "invalid-text",
+  "hidden-characters",
+  "sensitive-forbidden",
+  "sensitive-low-confidence",
+  "sensitive-mislabeled",
+  "unreviewed-import-confidence-over-cap",
+  "invalid-path",
+  "invalid-bot-id",
+  "scope-missing-bot",
+  "wrong-bot-scope",
+  "scope-missing-owner",
+  "identity-readonly",
+  "disallowed-target-path",
+  "unsafe-staging-path",
+  "missing-changeset",
+  "staging-run-over-4mib",
+  "corrupt-changeset",
+  "invalid-manifest-identifiers",
+  "invalid-scopes",
+  "invalid-scope",
+  "invalid-manifest-collections",
+  "invalid-target",
+  "unsafe-target-path",
+  "unsafe-staged-file",
+  "missing-staged-file",
+  "staged-hash-mismatch",
+  "unknown-target-op",
+  "stale-target",
+  "target-already-exists",
+  "base-hash-mismatch",
+  "jsonl-op-on-non-jsonl",
+  "invalid-jsonl-ops",
+  "invalid-jsonl-ops-key",
+  "invalid-jsonl-ops-append",
+  "invalid-jsonl-ops-patch",
+  "invalid-jsonl-append-ops",
+  "empty-jsonl-patch-ops",
+  "malformed-jsonl-append-item",
+  "malformed-jsonl-patch-item",
+  "malformed-jsonl-patch-id",
+  "malformed-jsonl-patch-set",
+  "patch-cannot-modify-tombstone",
+  "empty-jsonl-patch-set",
+  "patch-target-missing",
+  "patch-target-tombstoned",
+  "duplicate-entry-id",
+  "duplicate-legacy-key",
+  "erased-text-blocked",
+  "live-jsonl-corrupt",
+  "jsonl-noop",
+  "erased-tombstone-removed",
+  "wrong-bank-kind",
+  "cap-exceeded-bytes",
+  "memory-over-max",
+  "cap-exceeded-entries",
+  "cap-exceeded-open-repairs",
+  "invalid-json",
+  "cap-exceeded-items",
+  "invalid-workspace-op",
+  "missing-expectedUpdatedAt",
+  "workspace-op-invalid-fields",
+  "workspace-op-empty-fields",
+  "workspace-op-disallowed-field",
+  "workspace-op-invalid-status",
+  "workspace-op-invalid-value",
+  "workspace-op-missing-retire-status",
+  "workspace-op-invalid-bot",
+  "workspace-op-wrong-bot",
+  "workspace-op-requires-bot-scope",
+  "workspace-op-target-missing",
+  "workspace-op-invalid-scope",
+  "workspace-op-non-owner-space",
+  "workspace-op-wrong-kind",
+  "workspace-op-not-open",
+  "stale-workspace-op",
+]);
+
+const VALID_PROFILE_FILES = new Set([
+  "AGENTS.md",
+  "USER.md",
+  "TOOLS.md",
+  "PROACTIVE_PREFERENCES.md",
+  "IDENTITY.md",
+]);
+
+const VALID_PROFILE_UNATTENDED_CODES = new Set([
+  "disallowed-file",
+  "budget-exceeded",
+  "proactive-rule-wrong-file",
+  "cannot-remove-lines",
+  "cross-file-duplicate",
+  "rejected",
+]);
+
+const VALID_STALE_REASONS = new Set([
+  "target-already-exists",
+  "base-hash-mismatch",
+  "jsonl-noop",
+  "stale-workspace-op",
+]);
+
+const VALID_RECOVERY_CODES = new Set([
+  "invalid-journal",
+  "invalid-target",
+  "unsafe-target-path",
+  "diverged",
+  "unsafe-staged-path",
+  "missing-staged-copy",
+  "invalid-workspace-op",
+  "workspace-op-diverged",
+]);
+
+function validateLeafRejectionCode(code) {
+  if (VALID_STATIC_REJECTION_CODES.has(code) || VALID_SCHEMA_CODES.has(code)) return code;
+  if (code.startsWith("secret-or-id:")) {
+    return VALID_SECRET_CODES.has(code.slice("secret-or-id:".length)) ? code : null;
+  }
+  if (code.startsWith("injection:")) {
+    return VALID_INJECTION_CODES.has(code.slice("injection:".length)) ? code : null;
+  }
+  if (code.startsWith("schema:")) {
+    return VALID_SCHEMA_CODES.has(code.slice("schema:".length)) ? code : null;
+  }
+  if (code.startsWith("invalid-source:")) {
+    const sub = code.slice("invalid-source:".length);
+    if (VALID_SOURCE_CODES.has(sub)) return code;
+    if (sub.startsWith("source-bot-written:")) {
+      return VALID_BOT_WRITTEN_CODES.has(sub.slice("source-bot-written:".length)) ? code : null;
+    }
+    return null;
+  }
+  if (code.startsWith("source-bot-written:")) {
+    return VALID_BOT_WRITTEN_CODES.has(code.slice("source-bot-written:".length)) ? code : null;
+  }
+  return null;
+}
+
+/**
+ * Keeps rejection/quarantine ledger reasons strictly within enumerated codes and validated
+ * numeric counts/line numbers. Free-text or candidate-derived fragments always collapse to "rejected".
+ */
 export function sanitizeRejectionCode(reason) {
-  const raw = String(reason ?? "rejected").trim();
-  if (/^[a-zA-Z0-9:._ ()-]{1,120}$/.test(raw)) return raw;
+  if (typeof reason !== "string") return "rejected";
+  const raw = reason.trim();
+  if (!raw) return "rejected";
+
+  const direct = validateLeafRejectionCode(raw);
+  if (direct) return direct;
+
+  let m = /^line-([1-9]\d{0,6}):(.+)$/.exec(raw);
+  if (m) {
+    const nested = validateLeafRejectionCode(m[2]);
+    return nested ? `line-${m[1]}:${nested}` : "rejected";
+  }
+
+  if (/^invalid-jsonl-line:[1-9]\d{0,6}$/.test(raw)) return raw;
+  if (/^memory-line-over-600:line-[1-9]\d{0,6}$/.test(raw)) return raw;
+  if (/^memory-exceeds-max:\d{1,9}$/.test(raw)) return raw;
+  if (/^memory-unattended:cannot-remove-lines:[1-9]\d{0,6}$/.test(raw)) return raw;
+
+  m = /^profile-unattended:([a-z-]+):([A-Z_]+\.md)$/.exec(raw);
+  if (m && VALID_PROFILE_UNATTENDED_CODES.has(m[1]) && VALID_PROFILE_FILES.has(m[2])) return raw;
+
+  m = /^profile-budget-exceeded:([A-Z_]+\.md)$/.exec(raw);
+  if (m && VALID_PROFILE_FILES.has(m[1])) return raw;
+
+  if (raw === "rebased: skipped") return raw;
+  m = /^rebased: skipped \(([a-z-]+)\)$/.exec(raw);
+  if (m && VALID_STALE_REASONS.has(m[1])) return raw;
+
+  m = /^recovery: ([a-z-]+)$/.exec(raw);
+  if (m && VALID_RECOVERY_CODES.has(m[1])) return raw;
+
   return "rejected";
 }
 

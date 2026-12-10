@@ -32,6 +32,35 @@ const HIDDEN_GLOBAL = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_
 export const VOICE_CONTEXT_PROFILE_FILES = new Set(["IDENTITY.md", "USER.md", "PROACTIVE_PREFERENCES.md"]);
 
 const sha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex");
+const sha256Bytes = (buf) => createHash("sha256").update(buf).digest("hex");
+
+/** Reads raw bytes of `<data>/memory/<botId>/derived/voice-context.md` safely (no symlinks/hardlinks), or null if absent. */
+function readDigestBytesSafe(ws, botId) {
+  const dir = ensureSafeDirectoryChain(ws.dir, ["memory", botId, "derived"], { create: false });
+  if (!dir) return null;
+  const target = join(dir, "voice-context.md");
+  let stat;
+  try {
+    stat = lstatSync(target);
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  }
+  if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("Refused unsafe file: voice-context.md");
+  if (stat.nlink !== 1) throw new Error("Refused hardlinked file: voice-context.md");
+  if (stat.size > SOURCE_MAX_BYTES) throw new Error("File exceeds size cap: voice-context.md");
+  const flags = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0);
+  const fd = openSync(target, flags);
+  try {
+    const fdStat = fstatSync(fd);
+    if (!fdStat.isFile()) throw new Error("Refused non-regular file: voice-context.md");
+    if (fdStat.nlink !== 1) throw new Error("Refused hardlinked file: voice-context.md");
+    if (fdStat.size > SOURCE_MAX_BYTES) throw new Error("File exceeds size cap: voice-context.md");
+    return readFileSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
 
 function assertBotId(botId) {
   if (typeof botId !== "string" || !BOT_ID.test(botId)) throw new Error("Unknown bot");
@@ -858,9 +887,24 @@ export class VoiceContext {
     }
     const prompt = buildCompilerPrompt(bot, filteredSources);
     try {
+      const preBytes = readDigestBytesSafe(this.ws, botId);
+      const preCreated = preBytes === null;
+      const preBaseHash = preBytes ? sha256Bytes(preBytes) : null;
       const rawOutput = this.compileFn
         ? await this.compileFn({ bot, prompt, sources: filteredSources, ws: this.ws })
         : await compileWithCheapModel(this.ws, bot, prompt);
+      if (!force) {
+        const latestSources = this.collectSources(botId);
+        const latestBytes = readDigestBytesSafe(this.ws, botId);
+        const latestHash = latestBytes ? sha256Bytes(latestBytes) : null;
+        if (!hashesEqual(latestSources.sourceHashes, sourceHashes)) {
+          entry.dirty = true;
+          return { status: "skipped", reason: "superseded" };
+        }
+        if (preCreated ? latestBytes !== null : latestHash !== preBaseHash) {
+          return { status: "skipped", reason: "superseded" };
+        }
+      }
       const validBody = sanitizeAndValidateDigestBody(rawOutput);
       const generatedAt = this.now().toISOString();
       const formatted = formatVoiceDigest({
@@ -991,8 +1035,12 @@ export function createVoiceDigestUpkeepPass(ws, voiceContext) {
         entry.lastError = "";
         return null;
       }
+      if (ctx.signal?.aborted) return null;
       const prompt = buildCompilerPrompt(bot, filteredSources);
       try {
+        const preBytes = readDigestBytesSafe(ws, botId);
+        const preCreated = preBytes === null;
+        const preBaseHash = preBytes ? sha256Bytes(preBytes) : null;
         let rawOutput;
         if (voiceContext.compileFn) {
           rawOutput = await voiceContext.compileFn({ bot, prompt, sources: filteredSources, ws });
@@ -1003,6 +1051,19 @@ export function createVoiceDigestUpkeepPass(ws, voiceContext) {
             timeoutMs: COMPILE_TIMEOUT_MS,
           });
           rawOutput = res?.text ?? res?.content ?? "";
+        }
+        if (ctx.signal?.aborted) return null;
+        // Re-check both observed source hashes and destination bytes so an older automatic compile
+        // never overwrites newer sources or a completed explicit owner rebuild.
+        const latestSources = voiceContext.collectSources(botId);
+        if (!hashesEqual(latestSources.sourceHashes, sourceHashes)) {
+          if (voiceContext.isStale(botId)) voiceContext.schedule(botId);
+          return null;
+        }
+        const latestBytes = readDigestBytesSafe(ws, botId);
+        const latestHash = latestBytes ? sha256Bytes(latestBytes) : null;
+        if (preCreated ? latestBytes !== null : latestHash !== preBaseHash) {
+          return null;
         }
         const validBody = sanitizeAndValidateDigestBody(rawOutput);
         const generatedAt = voiceContext.now().toISOString();
@@ -1019,14 +1080,18 @@ export function createVoiceDigestUpkeepPass(ws, voiceContext) {
             {
               path: `memory/${botId}/derived/voice-context.md`,
               op: "replace",
+              created: preCreated,
+              baseHash: preBaseHash,
               content: formatted.full,
               summary: `Updated voice-context.md (${formatted.bytes} B)`,
             },
           ],
         };
       } catch (error) {
-        const msg = scrub(error instanceof Error ? error.message : String(error ?? "Voice digest build failed."));
-        entry.lastError = msg || "Voice digest build failed.";
+        if (!ctx.signal?.aborted) {
+          const msg = scrub(error instanceof Error ? error.message : String(error ?? "Voice digest build failed."));
+          entry.lastError = msg || "Voice digest build failed.";
+        }
         throw error;
       }
     },
