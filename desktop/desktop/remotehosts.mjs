@@ -611,6 +611,24 @@ export class RemoteHosts {
       slot.client.watch(next);
     }
   }
+  /** Ensures one remote chat is in that host's watch list (up to WATCHED), without dropping other hosts' watches. */
+  followChat(hostId, rawId) {
+    if (!hostId || !rawId) return;
+    if (this.isUnified()) {
+      const slot = this.pool.get(hostId);
+      if (!slot || slot.watching.includes(rawId)) return;
+      const next = [rawId, ...slot.watching].slice(0, WATCHED);
+      slot.watching = next;
+      slot.client.watch(next);
+      return;
+    }
+    if (this.current === hostId && this.client) {
+      if (this.watching.includes(rawId)) return;
+      const next = [rawId, ...this.watching].slice(0, WATCHED);
+      this.watching = next;
+      this.client.watch(next);
+    }
+  }
   /** Tells every online pooled host whether the window is focused and if its chat is on screen. */
   presenceUnified(front, viewingChat) {
     const parsed = parseScopedId(viewingChat);

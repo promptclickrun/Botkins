@@ -101,7 +101,15 @@ export async function examine({ paths, client, env, fetcher = fetch, node = proc
       const ok = provider.error ? false : provider.connected ? true : null;
       checks.push(check("Provider: " + provider.name, ok, provider.error ? provider.error : !provider.installed ? (provider.message ?? "Its command-line tool isn't installed.") : provider.connected ? "Signed in" + (provider.account ? " as " + provider.account : "") + (provider.plan ? " (" + provider.plan + ")" : "") + "." : (provider.message ?? "Signed out."), provider.connected || provider.error ? undefined : provider.installed ? "`botkins providers login " + provider.id + "`" : undefined));
     }
-    if (!seen.providers.some((provider) => provider.enabled && provider.connected)) checks.push(check("Model providers", false, "No provider is signed in, so no bot can answer.", "Sign one in with `botkins providers login <provider>`."));
+    if (!seen.providers.some((provider) => provider.enabled && provider.connected)) {
+      const pairedHosts = Array.isArray(seen.hosts) ? seen.hosts : [];
+      if (pairedHosts.length > 0) {
+        const onlineCount = pairedHosts.filter((host) => host.state === "online").length;
+        checks.push(check("Model providers", null, "No local provider is signed in (" + pairedHosts.length + " paired computer" + (pairedHosts.length === 1 ? "" : "s") + (onlineCount ? ", " + onlineCount + " online" : "") + " can still answer remotely).", "Sign one in with `botkins providers login <provider>` if you also want local bots."));
+      } else {
+        checks.push(check("Model providers", false, "No provider is signed in, so no bot can answer.", "Sign one in with `botkins providers login <provider>`."));
+      }
+    }
   } else if (config) {
     const free = await freePort(config.link.port);
     checks.push(check("Phone link port", free ? true : null, "Port " + config.link.port + (free ? " is free." : " is in use by another program.") , free ? undefined : "Choose another with `botkins config set link.port`."));
@@ -223,6 +231,11 @@ export const service = {
                     : []),
                 ]
               : []),
+            ...(status.unified
+              ? [["View", "Unified (" + (status.hosts?.length ?? 0) + " paired computer" + ((status.hosts?.length ?? 0) === 1 ? "" : "s") + ")"]]
+              : status.using
+                ? [["View", "Focused on " + status.using.name + " (" + status.using.state + ")"]]
+                : []),
             ["Workspace", status.workspace.bots + " bots, " + status.workspace.chats + " chats, " + status.workspace.routines + " routines" + (status.workspace.working ? ", " + status.workspace.working + " working" : "") + (status.workspace.waiting ? ", " + status.workspace.waiting + " waiting for an answer" : "")],
             ["Secrets", status.vault.locked ? color.red("vault locked") : "wrapped by the " + status.secrets.where],
             ["Memory", status.memory.rssMb + " MB"],

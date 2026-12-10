@@ -1,5 +1,6 @@
 // Connected computers and unified multi-host view for the control socket (`botkins hosts`).
 import { ControlError } from "./socket.mjs";
+import { remoteHostLiveStats } from "./control-remote.mjs";
 
 const hostRef = (remote, ref) => {
   const wanted = String(ref ?? "").trim();
@@ -20,14 +21,13 @@ const statusView = (service) => {
   if (!remote) {
     return { localName, unified: false, unifiedEnabled: false, using: null, hosts: [] };
   }
-  const unifiedStats = new Map(remote.unifiedHostsStatus().map((entry) => [entry.id, entry]));
   return {
     localName,
     unified: remote.isUnified(),
     unifiedEnabled: remote.unifiedEnabled(),
     using: remote.inUse(),
     hosts: remote.list().map((host) => {
-      const live = unifiedStats.get(host.id);
+      const live = remoteHostLiveStats(remote, host.id);
       return {
         ...host,
         ...(live && { bots: live.bots, requests: live.requests }),

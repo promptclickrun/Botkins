@@ -138,11 +138,13 @@ export async function startAppControl({ runtime, profile = runtime?.profile, rem
   let control;
   try {
     control = await startControl({ service, socket, log, refuse: NOT_IN_THE_APP });
-    // Any change of the workspace wakes a command line that waits.
+    // Any change of the workspace or connected remote hosts wakes a command line that waits.
     const unsubscribe = runtime.subscribe(counter.bump);
+    const unsubscribeRemote = remote?.onChange?.(counter.bump);
     const closed = control.close;
     control.close = async () => {
       unsubscribe?.();
+      unsubscribeRemote?.();
       await closed();
     };
     prepareReach({ dataDir: root, socket, env, app: true });

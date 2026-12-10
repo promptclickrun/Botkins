@@ -42,6 +42,7 @@ import { paymentsApi } from "./control-payments.mjs";
 import { simulatorsApi } from "./control-simulators.mjs";
 import { permissionsApi } from "./control-permissions.mjs";
 import { parseScopedId, scopeId } from "../unified-hosts.mjs";
+import { chatViewMark, createRemoteControl, isRemoteChatWorking, remoteChatCount, remoteWorkingIds } from "./control-remote.mjs";
 import { checkReach } from "./reach.mjs";
 import { normaliseConfig } from "../providers/keyed/config.mjs";
 
@@ -226,64 +227,22 @@ export function controlApi(service) {
     return { changed: keys, restart: keys.filter((key) => SETTINGS[key].restart) };
   };
 
-  const remote = () => service.remote;
-  const isUnified = () => remote()?.isUnified() === true;
-  const localHostName = () => link.status().name || "This computer";
-  const remoteEntries = () => (isUnified() ? remote().unifiedEntries(state().settings ?? {}) : []);
-  const findRemoteBot = (ref) => {
-    const wanted = String(ref ?? "").trim();
-    const parsed = parseScopedId(wanted);
-    const entries = remoteEntries();
-    if (parsed) {
-      const entry = entries.find((item) => item.host.id === parsed.hostId);
-      const found = entry?.snapshot.bots?.find((b) => b.id === parsed.rawId);
-      return found ? { host: entry.host, bot: found } : null;
-    }
-    const lower = wanted.toLowerCase();
-    const matches = [];
-    for (const entry of entries) {
-      for (const b of entry.snapshot.bots ?? []) {
-        if (b.hidden) continue;
-        if (b.name.toLowerCase() === lower) matches.push({ host: entry.host, bot: b });
-      }
-    }
-    if (matches.length > 1) throw new ControlError("More than one bot is called " + wanted + " across your computers. Use its id (see `botkins bots list`).", "AMBIGUOUS");
-    return matches[0] ?? null;
-  };
-  const remoteChatView = (hostId, rawId, after = 0) => {
-    const entry = remoteEntries().find((item) => item.host.id === hostId);
-    const snap = entry?.snapshot;
-    const chat = snap?.chats?.find((c) => c.id === rawId);
-    if (!entry || !chat) throw new ControlError("No chat " + scopeId(hostId, rawId) + " is available on " + (entry?.host?.name ?? hostId) + ".", "NOT_FOUND");
-    const task = snap.active?.[rawId];
-    const rawMessages = Array.isArray(chat.messages) ? chat.messages : [];
-    const messages = rawMessages
-      .map((message, index) => ({ index, role: message.role, text: message.text ?? "", ...(message.interim && { interim: true }) }))
-      .filter((message) => message.index >= after && !message.interim && !isSilentMessage(message));
-    const request = (snap.requests ?? []).find((r) => r.chatId === rawId);
-    const run = (snap.runs ?? []).find((r) => r.chatId === rawId && (!chat.main || r.forkId === chat.activeFork)) ?? null;
-    return {
-      chatId: scopeId(hostId, rawId),
-      hostId,
-      hostName: entry.host.name,
-      working: !!task,
-      stream: visibleStream(task?.stream),
-      ...(task?.intent && { intent: task.intent }),
-      messages,
-      count: rawMessages.length,
-      ...(request && {
-        request: {
-          id: scopeId(hostId, request.id),
-          kind: request.kind,
-          title: request.title,
-          ...(request.dispatch && { dispatch: true }),
-          ...(request.review && { review: true }),
-          ...((request.dispatch || request.review) && { detail: request.detail, label: request.label }),
-        },
-      }),
-      run,
-    };
-  };
+  const remoteControl = createRemoteControl({ service, workspace, link });
+  const { remote, isUnified, focusedHost, localHostName, remoteEntries, findRemoteBot } = remoteControl;
+  const remoteBotView = (entry, host, snapshot, scoped) => ({
+    id: scoped ? scopeId(host.id, entry.id) : entry.id,
+    name: entry.name,
+    role: entry.role ?? "",
+    ...(entry.instructions !== undefined && { instructions: entry.instructions }),
+    ...(entry.model && { model: entry.model }),
+    ...(entry.voice && { voice: entry.voice }),
+    ...(entry.bubbleColor && { bubbleColor: entry.bubbleColor }),
+    ...(entry.primary && { primary: true }),
+    chats: (snapshot.chats ?? []).filter((chat) => chat.botId === entry.id && !chat.temporary).length,
+    working: (snapshot.chats ?? []).some((chat) => chat.botId === entry.id && isRemoteChatWorking(snapshot, chat.id)),
+    hostId: host.id,
+    hostName: host.name,
+  });
   const api = {
     // ── The service ──────────────────────────────────────────────────────────────────────────
     async status() {
@@ -291,11 +250,28 @@ export function controlApi(service) {
       const memory = process.memoryUsage();
       const keys = service.keys();
       const unified = isUnified();
+      const focused = focusedHost();
       const entries = unified ? remoteEntries() : [];
+      const focusedSnap = focused ? remote().snapshot(state().settings ?? {}) : null;
       const remoteBots = entries.reduce((sum, e) => sum + (e.snapshot.bots ?? []).filter((b) => !b.hidden).length, 0);
       const remoteChats = entries.reduce((sum, e) => sum + (e.snapshot.chats ?? []).filter((c) => !c.temporary).length, 0);
-      const remoteWorking = entries.reduce((sum, e) => sum + Object.keys(e.snapshot.active ?? {}).length, 0);
+      const remoteWorking = entries.reduce((sum, e) => sum + remoteWorkingIds(e.snapshot).size, 0);
       const remoteWaiting = entries.reduce((sum, e) => sum + (e.snapshot.requests ?? []).length, 0);
+      const workspaceSummary = focusedSnap
+        ? {
+            bots: (focusedSnap.bots ?? []).filter((b) => !b.hidden).length,
+            chats: (focusedSnap.chats ?? []).filter((c) => !c.temporary).length,
+            routines: (focusedSnap.chats ?? []).reduce((sum, c) => sum + (Array.isArray(c.schedules) ? c.schedules.length : 0), 0),
+            working: remoteWorkingIds(focusedSnap).size,
+            waiting: (focusedSnap.requests ?? []).length,
+          }
+        : {
+            bots: state().bots.length + remoteBots,
+            chats: state().chats.filter((chat) => !chat.temporary).length + remoteChats,
+            routines: routines().list().length,
+            working: workspace.active.size + remoteWorking,
+            waiting: workspace.interactions.snapshot().length + remoteWaiting,
+          };
       return {
         running: true,
         version: service.version,
@@ -320,14 +296,9 @@ export function controlApi(service) {
           connected: status.devices.filter((entry) => entry.connected).length,
         },
         relay: relayView(),
-        workspace: {
-          bots: state().bots.length + remoteBots,
-          chats: state().chats.filter((chat) => !chat.temporary).length + remoteChats,
-          routines: routines().list().length,
-          working: workspace.active.size + remoteWorking,
-          waiting: workspace.interactions.snapshot().length + remoteWaiting,
-        },
+        workspace: workspaceSummary,
         ...(unified && { unified: true, hosts: remote().unifiedHostsStatus() }),
+        ...(focused && { using: focused }),
         secrets: keys ? { source: keys.source, where: keys.where } : { source: "file", where: "key files in the data folder (a trial run)" },
         vault: { locked: workspace.vault.locked === true, entries: workspace.vault.list().length },
         nodeHost: workspace.nodeHost.view(),
@@ -354,6 +325,8 @@ export function controlApi(service) {
         vault: { locked: workspace.vault.locked === true, ...(workspace.vault.reason && { reason: workspace.vault.reason }) },
         secrets: service.keys() ?? { source: "file", where: "key files in the data folder (a trial run)" },
         providers: statuses.map((entry) => ({ id: entry.id, name: entry.name, enabled: entry.enabled, installed: entry.installed !== false, connected: entry.connected === true, ...(entry.account && { account: entry.account }), ...(entry.plan && { plan: entry.plan }), ...(entry.message && { message: entry.message }), ...(entry.error && { error: entry.error }) })),
+        hosts: remote()?.list().map((host) => ({ id: host.id, name: host.name, state: host.state ?? "idle", current: host.current, included: host.included })) ?? [],
+        unified: isUnified(),
         desktopOnly: DESKTOP_ONLY,
         // What a bot's shell finds: asked of this process, with its own environment (desktop/terminal/reach.mjs).
         botShell: await checkReach(),
@@ -453,7 +426,11 @@ export function controlApi(service) {
     },
 
     // ── Bots ─────────────────────────────────────────────────────────────────────────────────
-    "bots.list": () => {
+    "bots.list": async (_args, { signal } = {}) => {
+      if (focusedHost()) {
+        const { host, snapshot } = await remoteControl.ensureFocusedReady(signal);
+        return (snapshot.bots ?? []).filter((entry) => !entry.hidden).map((entry) => remoteBotView(entry, host, snapshot, false));
+      }
       const local = state().bots.map(botView);
       if (!isUnified()) return local;
       const localName = localHostName();
@@ -461,24 +438,41 @@ export function controlApi(service) {
       for (const { host, snapshot } of remoteEntries()) {
         for (const entry of snapshot.bots ?? []) {
           if (entry.hidden) continue;
-          rows.push({
-            id: scopeId(host.id, entry.id),
-            name: entry.name,
-            role: entry.role ?? "",
-            ...(entry.model && { model: entry.model }),
-            ...(entry.voice && { voice: entry.voice }),
-            ...(entry.bubbleColor && { bubbleColor: entry.bubbleColor }),
-            ...(entry.primary && { primary: true }),
-            chats: (snapshot.chats ?? []).filter((chat) => chat.botId === entry.id && !chat.temporary).length,
-            working: (snapshot.chats ?? []).some((chat) => chat.botId === entry.id && Boolean(snapshot.active?.[chat.id])),
-            hostId: host.id,
-            hostName: host.name,
-          });
+          rows.push(remoteBotView(entry, host, snapshot, true));
         }
       }
       return rows;
     },
-    "bots.get": ([ref]) => botView(bot(ref)),
+    "bots.get": async ([ref], { signal } = {}) => {
+      if (focusedHost()) {
+        const { host, snapshot } = await remoteControl.ensureFocusedReady(signal);
+        const parsed = parseScopedId(String(ref ?? "").trim());
+        if (parsed && parsed.hostId !== host.id) remoteControl.refuseInactiveScopedId(ref, "bot");
+        const found = findRemoteBot(ref, [{ host, snapshot }]);
+        if (!found) throw new ControlError("There is no bot called " + String(ref ?? "").trim() + ". See `botkins bots list`.", "NOT_FOUND");
+        return remoteBotView(found.bot, host, snapshot, false);
+      }
+      if (isUnified()) {
+        const parsed = parseScopedId(String(ref ?? "").trim());
+        if (parsed) {
+          const found = findRemoteBot(ref);
+          if (!found) throw new ControlError("There is no bot called " + String(ref ?? "").trim() + ". See `botkins bots list`.", "NOT_FOUND");
+          const entry = remoteEntries().find((item) => item.host.id === found.host.id);
+          return remoteBotView(found.bot, found.host, entry?.snapshot ?? {}, true);
+        }
+        try {
+          return { ...botView(bot(ref)), hostId: "local", hostName: localHostName() };
+        } catch (error) {
+          if (error?.code !== "NOT_FOUND") throw error;
+          const found = findRemoteBot(ref);
+          if (!found) throw error;
+          const entry = remoteEntries().find((item) => item.host.id === found.host.id);
+          return remoteBotView(found.bot, found.host, entry?.snapshot ?? {}, true);
+        }
+      }
+      remoteControl.refuseInactiveScopedId(ref, "bot");
+      return botView(bot(ref));
+    },
     async "bots.add"([data = {}]) {
       const name = text(data.name, 48, "the bot a name");
       // The model is looked up first, so a bot is never left behind half made.
@@ -686,12 +680,23 @@ export function controlApi(service) {
     "models.holds.clear": async ([key]) => workspace.clearModelHold(key),
 
     // ── Chat ─────────────────────────────────────────────────────────────────────────────────
-    async "chat.main"([ref]) {
+    async "chat.main"([ref], { signal } = {}) {
+      if (focusedHost()) {
+        const { host, snapshot } = await remoteControl.ensureFocusedReady(signal);
+        const parsed = parseScopedId(String(ref ?? "").trim());
+        if (parsed && parsed.hostId !== host.id) remoteControl.refuseInactiveScopedId(ref, "bot");
+        const found = findRemoteBot(ref, [{ host, snapshot }]);
+        if (!found) throw new ControlError("There is no bot called " + String(ref ?? "").trim() + ". See `botkins bots list`.", "NOT_FOUND");
+        const chatId = await remote().callHost(host.id, "mainChat", [found.bot.id]);
+        remoteControl.followChat(host.id, chatId);
+        return { chatId, bot: { id: found.bot.id, name: found.bot.name, hostId: host.id, hostName: host.name } };
+      }
       if (isUnified()) {
         const parsed = parseScopedId(String(ref ?? "").trim());
         const remoteMatch = parsed ? findRemoteBot(ref) : null;
         if (remoteMatch) {
           const chatId = await remote().callHost(remoteMatch.host.id, "mainChat", [remoteMatch.bot.id]);
+          remoteControl.followChat(remoteMatch.host.id, chatId);
           return { chatId: scopeId(remoteMatch.host.id, chatId), bot: { id: scopeId(remoteMatch.host.id, remoteMatch.bot.id), name: remoteMatch.bot.name, hostId: remoteMatch.host.id, hostName: remoteMatch.host.name } };
         }
         try {
@@ -702,18 +707,31 @@ export function controlApi(service) {
           const byName = findRemoteBot(ref);
           if (!byName) throw error;
           const chatId = await remote().callHost(byName.host.id, "mainChat", [byName.bot.id]);
+          remoteControl.followChat(byName.host.id, chatId);
           return { chatId: scopeId(byName.host.id, chatId), bot: { id: scopeId(byName.host.id, byName.bot.id), name: byName.bot.name, hostId: byName.host.id, hostName: byName.host.name } };
         }
       }
+      remoteControl.refuseInactiveScopedId(ref, "bot");
       const found = bot(ref);
       return { chatId: handlers.mainChat(found.id), bot: { id: found.id, name: found.name } };
     },
-    async "chat.open"([ref]) {
+    async "chat.open"([ref], { signal } = {}) {
+      if (focusedHost()) {
+        const { host, snapshot } = await remoteControl.ensureFocusedReady(signal);
+        const parsed = parseScopedId(String(ref ?? "").trim());
+        if (parsed && parsed.hostId !== host.id) remoteControl.refuseInactiveScopedId(ref, "bot");
+        const found = findRemoteBot(ref, [{ host, snapshot }]);
+        if (!found) throw new ControlError("There is no bot called " + String(ref ?? "").trim() + ". See `botkins bots list`.", "NOT_FOUND");
+        const chatId = await remote().callHost(host.id, "createChat", [found.bot.id]);
+        remoteControl.followChat(host.id, chatId);
+        return { chatId, bot: { id: found.bot.id, name: found.bot.name, hostId: host.id, hostName: host.name } };
+      }
       if (isUnified()) {
         const parsed = parseScopedId(String(ref ?? "").trim());
         const remoteMatch = parsed ? findRemoteBot(ref) : null;
         if (remoteMatch) {
           const chatId = await remote().callHost(remoteMatch.host.id, "createChat", [remoteMatch.bot.id]);
+          remoteControl.followChat(remoteMatch.host.id, chatId);
           return { chatId: scopeId(remoteMatch.host.id, chatId), bot: { id: scopeId(remoteMatch.host.id, remoteMatch.bot.id), name: remoteMatch.bot.name, hostId: remoteMatch.host.id, hostName: remoteMatch.host.name } };
         }
         try {
@@ -724,14 +742,42 @@ export function controlApi(service) {
           const byName = findRemoteBot(ref);
           if (!byName) throw error;
           const chatId = await remote().callHost(byName.host.id, "createChat", [byName.bot.id]);
+          remoteControl.followChat(byName.host.id, chatId);
           return { chatId: scopeId(byName.host.id, chatId), bot: { id: scopeId(byName.host.id, byName.bot.id), name: byName.bot.name, hostId: byName.host.id, hostName: byName.host.name } };
         }
       }
+      remoteControl.refuseInactiveScopedId(ref, "bot");
       const found = bot(ref);
       return { chatId: handlers.createChat(found.id), bot: { id: found.id, name: found.name } };
     },
-    "chat.list": ([ref]) => {
+    "chat.list": async ([ref], { signal } = {}) => {
+      if (focusedHost()) {
+        const { host, snapshot } = await remoteControl.ensureFocusedReady(signal);
+        let onlyBot = null;
+        if (ref) {
+          const parsed = parseScopedId(String(ref).trim());
+          if (parsed && parsed.hostId !== host.id) remoteControl.refuseInactiveScopedId(ref, "bot");
+          const found = findRemoteBot(ref, [{ host, snapshot }]);
+          if (!found) throw new ControlError("There is no bot called " + ref + ". See `botkins bots list`.", "NOT_FOUND");
+          onlyBot = found.bot.id;
+        }
+        const remoteReqs = new Set((snapshot.requests ?? []).map((r) => r.chatId));
+        return (snapshot.chats ?? [])
+          .filter((chat) => !chat.temporary && (!onlyBot || chat.botId === onlyBot))
+          .map((chat) => ({
+            id: chat.id,
+            title: chat.title,
+            botId: chat.botId,
+            bot: (snapshot.bots ?? []).find((entry) => entry.id === chat.botId)?.name ?? null,
+            messages: remoteChatCount(chat),
+            working: isRemoteChatWorking(snapshot, chat.id),
+            ...(remoteReqs.has(chat.id) && { waiting: true }),
+            hostId: host.id,
+            hostName: host.name,
+          }));
+      }
       if (!isUnified()) {
+        remoteControl.refuseInactiveScopedId(ref, "bot");
         const only = ref ? bot(ref).id : null;
         return state().chats.filter((chat) => !chat.temporary && (!only || chat.botId === only)).map((chat) => ({ id: chat.id, title: chat.title, botId: chat.botId, bot: state().bots.find((entry) => entry.id === chat.botId)?.name ?? null, messages: chat.messages.length, working: workspace.active.has(chat.id) }));
       }
@@ -783,8 +829,8 @@ export function controlApi(service) {
               title: chat.title,
               botId: scopeId(host.id, chat.botId),
               bot: (snapshot.bots ?? []).find((entry) => entry.id === chat.botId)?.name ?? null,
-              messages: Array.isArray(chat.messages) ? chat.messages.length : Number(chat.messageCount ?? 0),
-              working: Boolean(snapshot.active?.[chat.id]),
+              messages: remoteChatCount(chat),
+              working: isRemoteChatWorking(snapshot, chat.id),
               ...(remoteReqs.has(chat.id) && { waiting: true }),
               hostId: host.id,
               hostName: host.name,
@@ -796,7 +842,7 @@ export function controlApi(service) {
     },
     /** The script command that a message would run or set up, { name, args, via? }, or null. The command line shows it to the person before it sends one. */
     "chat.scriptCommand": ([chatId, message]) => {
-      if (parseScopedId(String(chatId))) return null;
+      if (focusedHost() || parseScopedId(String(chatId))) return null;
       workspace.chat(String(chatId));
       return typeof message === "string" ? workspace.scriptCommandIn(message) : null;
     },
@@ -806,14 +852,17 @@ export function controlApi(service) {
      * `{ agreed: true }` as the last argument: the caller showed the person the command and its words and got a yes (the command
      * line asks at a terminal, or takes --yes). Without it the call is refused. Any other message is plain text and needs no mark.
      */
-    async "chat.send"([chatId, message, mark]) {
-      const parsed = parseScopedId(String(chatId));
-      if (parsed && isUnified()) {
-        const entry = remoteEntries().find((item) => item.host.id === parsed.hostId);
-        const existing = entry?.snapshot.chats?.find((c) => c.id === parsed.rawId);
-        const before = Array.isArray(existing?.messages) ? existing.messages.length : 0;
-        await remote().callHost(parsed.hostId, "send", [parsed.rawId, text(message, 200_000, "a message"), { delivery: "queue" }]);
-        return { chatId: String(chatId), after: before };
+    async "chat.send"([chatId, message, mark], { signal } = {}) {
+      const target = await remoteControl.resolveChatTarget(chatId, signal);
+      if (target) {
+        const existing = target.entry.snapshot.chats?.find((c) => c.id === target.rawId);
+        const before = remoteChatCount(existing);
+        const body = text(message, 200_000, "a message");
+        const clientMessageId = remoteControl.newClientMessageId();
+        remoteControl.followChat(target.hostId, target.rawId);
+        await remote().callHost(target.hostId, "send", [target.rawId, body, { delivery: "queue", clientMessageId }]);
+        remoteControl.recordPendingSend(target.hostId, target.rawId, { clientMessageId, text: body, beforeCount: before });
+        return { chatId: target.chatId, after: before, clientMessageId };
       }
       const chat = workspace.chat(String(chatId));
       const before = chat.messages.length;
@@ -825,45 +874,52 @@ export function controlApi(service) {
       return { chatId: chat.id, after: before };
     },
     /** A chat as it stands. With `wait`, answers when it differs from what the caller has (`seen`: stream length, message count, working), or after a while. */
-    async "chat.read"([chatId, options = {}], { signal }) {
-      const mark = (view) => view.stream.length + ":" + view.count + ":" + view.working + ":" + (view.request?.id ?? "");
-      const parsed = parseScopedId(String(chatId));
-      if (parsed && isUnified()) {
-        remote().watchUnified([String(chatId)]);
-        let view = remoteChatView(parsed.hostId, parsed.rawId, options.after);
-        if (options.wait && typeof options.seen === "string") {
-          const until = Date.now() + WAIT_MS;
-          let revision = service.revision();
-          while (mark(view) === options.seen && Date.now() < until && !signal?.aborted) {
-            ({ revision } = await service.waitForChange({ after: revision, ms: Math.max(1, until - Date.now()), signal }));
-            view = remoteChatView(parsed.hostId, parsed.rawId, options.after);
-          }
-        }
-        return { ...view, seen: mark(view) };
+    async "chat.read"([chatId, options = {}], { signal } = {}) {
+      const target = await remoteControl.resolveChatTarget(chatId, signal);
+      if (target) {
+        return remoteControl.readRemoteChat(target.hostId, target.rawId, { ...options, scoped: target.scoped }, { signal });
       }
       const chat = workspace.chat(String(chatId));
       let view = chatView(chat, options.after);
       if (options.wait && typeof options.seen === "string") {
         const until = Date.now() + WAIT_MS;
         let revision = service.revision();
-        while (mark(view) === options.seen && Date.now() < until && !signal?.aborted) {
+        while (chatViewMark(view) === options.seen && Date.now() < until && !signal?.aborted) {
           ({ revision } = await service.waitForChange({ after: revision, ms: Math.max(1, until - Date.now()), signal }));
           view = chatView(chat, options.after);
         }
       }
-      return { ...view, seen: mark(view) };
+      return { ...view, seen: chatViewMark(view) };
     },
-    async "chat.stop"([chatId]) {
-      const parsed = parseScopedId(String(chatId));
-      if (parsed && isUnified()) {
-        await remote().callHost(parsed.hostId, "stop", [parsed.rawId]);
+    async "chat.stop"([chatId], { signal } = {}) {
+      const target = await remoteControl.resolveChatTarget(chatId, signal);
+      if (target) {
+        await remote().callHost(target.hostId, "stop", [target.rawId]);
         return;
       }
       handlers.stop(String(chatId));
     },
     /** The latest runs (a turn of a chat, a routine's run), newest first. */
-    "runs.list": ([limit = 20]) => {
+    "runs.list": async ([limit = 20], { signal } = {}) => {
       const cap = Math.max(1, Math.min(200, Number(limit) || 20));
+      if (focusedHost()) {
+        const { host, snapshot } = await remoteControl.ensureFocusedReady(signal);
+        return (snapshot.runs ?? []).slice(0, cap).map((run) => {
+          const chat = (snapshot.chats ?? []).find((entry) => entry.id === run.chatId);
+          return {
+            id: run.id,
+            chatId: run.chatId,
+            title: run.title,
+            status: run.status,
+            ...(run.detail && { detail: String(run.detail).slice(0, 300) }),
+            time: run.time ? new Date(run.time).toISOString() : null,
+            bot: (snapshot.bots ?? []).find((entry) => entry.id === chat?.botId)?.name ?? null,
+            ...(run.scheduleId != null && { routine: true }),
+            hostId: host.id,
+            hostName: host.name,
+          };
+        });
+      }
       const localRuns = state()
         .runs.slice(0, cap)
         .map((run) => {
@@ -902,17 +958,17 @@ export function controlApi(service) {
       return merged.sort((a, b) => Date.parse(b.time || 0) - Date.parse(a.time || 0)).slice(0, cap);
     },
     /** Pending interactions (approvals, questions, forms, secure inputs, and node-job requests). */
-    "interactions.list": ([options = {}] = []) => {
+    "interactions.list": async ([options = {}] = [], { signal } = {}) => {
       const onlyNode = options?.nodeJob === true;
-      const mapEntry = (entry, hostMeta) => ({
-        id: hostMeta ? scopeId(hostMeta.id, entry.id) : entry.id,
+      const mapEntry = (entry, hostMeta, scoped) => ({
+        id: hostMeta && scoped ? scopeId(hostMeta.id, entry.id) : entry.id,
         kind: entry.kind,
         title: entry.title,
         ...(entry.label && { label: entry.label }),
         ...(entry.preview && { preview: entry.preview }),
         ...(entry.detail && { detail: entry.detail }),
-        chatId: hostMeta && entry.chatId ? scopeId(hostMeta.id, entry.chatId) : entry.chatId,
-        botId: hostMeta && entry.botId ? scopeId(hostMeta.id, entry.botId) : entry.botId,
+        chatId: hostMeta && scoped && entry.chatId ? scopeId(hostMeta.id, entry.chatId) : entry.chatId,
+        botId: hostMeta && scoped && entry.botId ? scopeId(hostMeta.id, entry.botId) : entry.botId,
         ...(entry.nodeJob && { nodeJob: true }),
         ...(entry.dispatch && { dispatch: true }),
         ...(entry.review && { review: true }),
@@ -926,32 +982,49 @@ export function controlApi(service) {
         ...(entry.choices && { choices: entry.choices }),
         ...(entry.freeform !== undefined && { freeform: entry.freeform }),
         ...(entry.time !== undefined && { time: entry.time }),
-        ...(isUnified() && {
+        ...((isUnified() || hostMeta) && {
           hostId: hostMeta ? hostMeta.id : "local",
           hostName: hostMeta ? hostMeta.name : localHostName(),
         }),
       });
+      if (focusedHost()) {
+        const { host, snapshot } = await remoteControl.ensureFocusedReady(signal);
+        return (snapshot.requests ?? [])
+          .filter((entry) => !onlyNode || entry.nodeJob === true)
+          .map((entry) => mapEntry(entry, host, false))
+          .sort((a, b) => Number(a.time ?? 0) - Number(b.time ?? 0));
+      }
       const localList = workspace.interactions
         .snapshot()
         .filter((entry) => !onlyNode || entry.nodeJob === true)
-        .map((entry) => mapEntry(entry, null));
+        .map((entry) => mapEntry(entry, null, false));
       if (!isUnified()) return localList;
       const merged = [...localList];
       for (const { host, snapshot } of remoteEntries()) {
         for (const entry of snapshot.requests ?? []) {
           if (onlyNode && entry.nodeJob !== true) continue;
-          merged.push(mapEntry(entry, host));
+          merged.push(mapEntry(entry, host, true));
         }
       }
       return merged.sort((a, b) => Number(a.time ?? 0) - Number(b.time ?? 0));
     },
     // The answer says which chat and which kind of request (never its text or the answer's), for the log line (coverage.mjs). The request is gone once it is answered, so it is read first.
     // A yes to a request (`approve`, `today` or `remember`) needs the mark `{ agreed: true }` as the last argument: a bot's shell must not approve its own request by a quiet call. A no, a cancel and an answer to a question need none.
-    "chat.respond": async ([requestId, answer, mark]) => {
+    "chat.respond": async ([requestId, answer, mark], { signal } = {}) => {
       if (["approve", "today", "remember"].includes(answer?.action) && !(mark !== null && typeof mark === "object" && !Array.isArray(mark) && mark.agreed === true))
         throw new ControlError("A yes to a request that waits in a chat needs a yes of the person. Show the request to the person, and give `{ \"agreed\": true }` as the last argument (on the command line, `botkins chat` asks the person at a terminal; no flag gives it).", "NEEDS_YES");
       const parsed = parseScopedId(String(requestId));
       const yes = ["approve", "today", "remember"].includes(answer?.action);
+      if (focusedHost()) {
+        const { host, snapshot } = await remoteControl.ensureFocusedReady(signal);
+        if (parsed && parsed.hostId !== host.id) remoteControl.refuseInactiveScopedId(requestId, "request");
+        const rawReqId = parsed ? parsed.rawId : String(requestId);
+        const asked = (snapshot.requests ?? []).find((r) => r.id === rawReqId);
+        if (asked?.review && yes && mark.reviewed !== true)
+          throw new ControlError("This request holds a script. Show all of it to the person, and give `{ \"agreed\": true, \"reviewed\": true }` as the last argument (`botkins chats approve` shows it and asks at a terminal).", "NEEDS_YES");
+        await remote().callHost(host.id, "respond", [rawReqId, asked?.review && yes ? { ...answer, reviewed: true } : answer]);
+        return { chatId: asked?.chatId ?? null, kind: asked?.kind ?? null, answered: answer?.action === "deny" || answer?.action === "cancel" ? "no" : "yes" };
+      }
       if (parsed && isUnified()) {
         const entry = remoteEntries().find((item) => item.host.id === parsed.hostId);
         const asked = (entry?.snapshot.requests ?? []).find((r) => r.id === parsed.rawId);
@@ -960,6 +1033,7 @@ export function controlApi(service) {
         await remote().callHost(parsed.hostId, "respond", [parsed.rawId, asked?.review && yes ? { ...answer, reviewed: true } : answer]);
         return { chatId: asked?.chatId ? scopeId(parsed.hostId, asked.chatId) : null, kind: asked?.kind ?? null, answered: answer?.action === "deny" || answer?.action === "cancel" ? "no" : "yes" };
       }
+      if (parsed) remoteControl.refuseInactiveScopedId(requestId, "request");
       const asked = workspace.interactions.snapshot().find((entry) => entry.id === String(requestId));
       // A request that holds a script (`review`) is answered with a yes only by a caller that showed all of it: `{ agreed: true, reviewed: true }`
       // (the command line's `chats approve` and `chat` print the whole script before they ask at a terminal).
@@ -1048,7 +1122,7 @@ export function controlApi(service) {
   Object.assign(api, pluginsApi({ workspace, handlers, bot, signIns, log: (line) => log?.info?.(line) }));
   // The rest of the workspace, one file for each area (desktop/terminal/control-<area>.mjs). A name that is there already is not replaced.
   for (const area of [botsApi, chatsApi, routinesApi, projectsApi, wikiApi, peopleApi, prefsApi, credentialsApi, voiceApi, imagesApi, spacesApi, sharingApi, teamApi, appsApi, nodeApi, channelsApi, paymentsApi, simulatorsApi, permissionsApi]) {
-    for (const [name, call] of Object.entries(area({ workspace, handlers, bot, signIns, selection }))) {
+    for (const [name, call] of Object.entries(area({ workspace, handlers, bot, signIns, selection, remote: remoteControl }))) {
       if (Object.hasOwn(api, name)) throw new Error("Two control calls have the name " + name + ".");
       api[name] = call;
     }

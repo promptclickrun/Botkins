@@ -868,10 +868,10 @@ botkins hosts rename local "Studio server"
 botkins hosts rename "Studio Mac" "Office Mac"
 ```
 
-- **`botkins hosts list`** lists paired computers, their connection state, whether each is included in the unified view, and bot / pending-approval counts.
-- **`botkins hosts unified on|off`** enables or disables operating all included computers together. While unified view is on, `botkins bots list`, `botkins chat`, `botkins chats approve <chat-id>`, `botkins status`, and the TUI dashboard merge local and remote bots, chats, approvals and runs with host labels.
+- **`botkins hosts list`** lists paired computers, their connection state, whether each is included in the unified view, and bot / pending-approval counts (in both unified and focused views).
+- **`botkins hosts unified on|off`** enables or disables operating all included computers together. While unified view is on, `botkins bots list`, `botkins chat`, `botkins chats list`, `botkins chats show`, `botkins chats messages`, `botkins chats approve <chat-id>`, `botkins status`, and the TUI dashboard merge local and remote bots, chats, approvals and runs with host labels.
 - **`botkins hosts include <host> on|off`** controls which paired computers participate in the unified view.
-- **`botkins hosts focus <host|local>`** switches back to operating a single computer (either `local` or a paired host) and turns unified view off.
+- **`botkins hosts focus <host|local>`** switches back to operating a single computer (either `local` or a paired host) and turns unified view off. When focused on a paired host, `botkins bots list`, `botkins chat`, `botkins chats`, `botkins status`, and `botkins hosts list` operate against that host.
 - **`botkins hosts rename <host|local> <name>`** renames this host or one of your paired computers. The computer keeps the name itself, so every phone and computer paired with it, and your Botkins profile, show it. A team you joined, or a computer on an older release, is renamed on this host only.
 
 ## Device simulators (iOS & Android)
@@ -1314,7 +1314,6 @@ The terminal host runs the workspace without an Electron window. These features 
 - The iMessage and Mail tools work on a Mac only. `botkins mac-tools status` on another computer says so.
 - Exporting the wiki as a PDF. The zip and HTML exports work.
 - Picture thumbnails of files.
-- Using the Botkins of a different computer from this one.
 
 ## Troubleshooting
 

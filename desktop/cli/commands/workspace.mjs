@@ -153,7 +153,7 @@ async function turn(context, chatId, message, { live, typed = false }) {
     printed = text;
   };
   for (;;) {
-    const view = await client.call("chat.read", chatId, { after: sent.after + 1, wait: seen !== undefined, seen });
+    const view = await client.call("chat.read", chatId, { after: sent.after + 1, wait: seen !== undefined, seen, ...(sent.clientMessageId && { clientMessageId: sent.clientMessageId }) });
     seen = view.seen;
     if (view.working && view.stream) show(view.stream);
     if (view.request && !answered.has(view.request.id)) {
