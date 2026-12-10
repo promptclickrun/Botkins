@@ -148,3 +148,35 @@ test("primeChat hands off to watchChat in one batched watch with identical reply
   become("active");
   assert.deepEqual(watches.at(-1), [["tapped"], undefined, []]);
 });
+
+test("a cache made from the same lists and pages is not written again, and a wake in the background follows no chat", async () => {
+  const { flushBootCache, watchChat, holdBackgroundLink, restIfAway } = load("../src/state/link");
+  const { useApp } = load("../src/state/store");
+  become("active");
+  // The chat the last test left followed ahead of its screen is taken over and closed.
+  watchChat("tapped", false)();
+  const row = { id: "one", botId: "b", title: "One", time: 1, count: 1 };
+  useApp.setState({ synced: true, parts: { chats: [row], bots: [] }, chats: {} });
+  await flushBootCache();
+  const written = bootCacheWrites;
+  // A reply's words, a run's steps and who is typing change many times a second: none of it is the cache's.
+  useApp.setState((state: { parts: object }) => ({ parts: { ...state.parts, runs: [{ id: "r1" }], live: { streams: { one: true }, thinking: {}, intents: {}, speakers: {}, queued: {}, requests: [], active: ["one"] } } }));
+  await flushBootCache();
+  await flushBootCache();
+  assert.equal(bootCacheWrites, written, "nothing the cache holds changed, so nothing is written");
+  useApp.setState((state: { parts: object }) => ({ parts: { ...state.parts, chats: [{ ...row, time: 2, count: 2 }] } }));
+  await flushBootCache();
+  assert.equal(bootCacheWrites, written + 1, "a changed list is written once");
+
+  // The chat that was open when the phone was put away: a push's wake in the background does not follow it.
+  const close = watchChat("one", true);
+  become("background");
+  close();
+  restIfAway();
+  watches.length = 0;
+  const release = holdBackgroundLink("push");
+  assert.ok(!watches.some(([ids]) => ids.includes("one")), "a wake in the background follows nothing that isn't shown");
+  release();
+  become("active");
+  assert.deepEqual(watches.at(-1), [["one"], undefined, []], "back in front, the chat is followed at once");
+});

@@ -16,11 +16,15 @@ export function readBootCache(topology: string): BootCache | null {
   }
 }
 
-/** Writes a cache, through a temporary file so a cut write never leaves half a file. */
-export async function writeBootCache(cache: BootCache): Promise<void> {
+/**
+ * Writes a cache, through a temporary file so a cut write never leaves half a file. False when the
+ * file could not be written, so the caller tries the same cache again; true also for a cache that
+ * can't be made to fit, which the same try would not change.
+ */
+export async function writeBootCache(cache: BootCache): Promise<boolean> {
   try {
     const text = serializeBootCache(cache);
-    if (!text) return;
+    if (!text) return true;
     const dir = folder();
     dir.create({ idempotent: true, intermediates: true });
     const name = fileNameOf(cache.topology);
@@ -29,8 +33,10 @@ export async function writeBootCache(cache: BootCache): Promise<void> {
     const target = new File(dir, name);
     if (target.exists) target.delete();
     temp.moveSync(target);
+    return true;
   } catch {
     // The next save tries again.
+    return false;
   }
 }
 

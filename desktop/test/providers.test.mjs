@@ -282,6 +282,35 @@ test("opening a new chat starts the harness's runtime without opening a session"
   assert.equal(warmed, 2, "launch starts the default harness's runtime too");
 });
 
+test("launch opens the chat written in last of each bot used last, only where the harness keeps one ready cheaply", async (t) => {
+  const { ws, copilot } = warm(t);
+  const first = ws.createChat("pip");
+  const second = ws.createChat("pip");
+  const other = ws.createChat("scout");
+  const unused = ws.createChat("patch");
+  await ws.send(first, "One");
+  await ws.send(second, "Two");
+  await ws.send(other, "Three");
+  Object.assign(ws.chat(first), { time: 1 });
+  Object.assign(ws.chat(second), { time: 3 });
+  Object.assign(ws.chat(other), { time: 2 });
+  const opened = [];
+  ws.prewarm = async (id) => void opened.push(id);
+  await ws.warmRecent();
+  assert.deepEqual(opened, [], "a harness that says nothing of it is not opened ahead");
+  copilot.warmsAhead = () => true;
+  await ws.warmRecent();
+  assert.deepEqual(opened, [second, other], "each bot's newest chat, the bot used last first; a chat with no conversation is left");
+  assert.ok(!opened.includes(unused));
+  opened.length = 0;
+  await ws.warmRecent(1);
+  assert.deepEqual(opened, [second], "no more bots than the limit");
+  // Launch does it after the runtime is up.
+  opened.length = 0;
+  await ws.warmUp();
+  assert.deepEqual(opened, [second, other]);
+});
+
 test("Copilot activity keeps a turn alive beyond the old wall-clock deadline", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   const { ws, copilot } = warm(t, undefined, {

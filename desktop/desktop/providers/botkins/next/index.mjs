@@ -798,9 +798,13 @@ export class NextEngine extends OpenCodeProvider {
   name = "Botkins";
   brand = "The Botkins harness";
   harness = true;
+  // The pinned engine adds an MCP server switched off and connects it with a call of its own, so a
+  // turn's servers connect at once and none waits for another (OpenCodeSession.putServers).
+  connectsApart = true;
 
   /**
    * @param options.dataDir   The Botkins harness data folder; the engine's folders go in it.
+   * @param options.mcpWaitMs How long a turn waits for a slow MCP server before it starts without it, for tests.
    * @param options.bridge    The tool bridge.
    * @param options.inference Gives the connections a session's model is served through (harness/index.mjs session).
    * @param options.install   An EngineInstall, for tests.
@@ -809,8 +813,9 @@ export class NextEngine extends OpenCodeProvider {
   /**
    * @param options.trusted  The prompts the gateway trusts (harness/next-scrub.mjs), for tests.
    */
-  constructor({ dataDir, bridge, install, baseEnv, trusted = trustedPrompts, results = resultFilters, timings = nextTimings, sessions = nextSessions, idleMs = IDLE_MS, maxWarm = MAX_WARM, ...rest }) {
+  constructor({ dataDir, bridge, install, baseEnv, trusted = trustedPrompts, results = resultFilters, timings = nextTimings, sessions = nextSessions, idleMs = IDLE_MS, maxWarm = MAX_WARM, mcpWaitMs, ...rest }) {
     super({ dataDir: join(dataDir, "next"), bridge, ...rest });
+    if (mcpWaitMs !== undefined) this.mcpWaitMs = mcpWaitMs;
     this.dirs = engineDirs(join(dataDir, "next"));
     // While the engine downloads, each waiting turn says so (its status line), instead of seeming stuck.
     this.install = install ?? new EngineInstall({ dir: join(dataDir, "next", "bin"), onInstall: () => this.installing() });

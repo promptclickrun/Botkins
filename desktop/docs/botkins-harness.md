@@ -80,6 +80,17 @@ Going back to Standard deletes Standard's own copy of the conversation, which is
     turns reuse the server's single empty isolated directory instead of registering unique check dirs.
     `NextSession` and `/next` gateway routes emit first-request `turn.timing` spans (`host`,
     `session`, `request`, `response`) into `turn-timing-*.jsonl`.
+  - *MCP servers connect at once.* A server the engine runs (one Botkins' own MCP client doesn't:
+    Tool loading on Always, or a server not ready when the session began) is added switched off,
+    which waits for nothing, and then every new one connects with a call of its own
+    (`OpenCodeProvider.putMcp` and `connectMcp`, `connectsApart`). Added the engine's usual way,
+    each waited for the one before it, and a server that never answers held the turn for the
+    engine's 30 seconds. The bridge is waited for; another server gets 10 seconds (`MCP_WAIT_MS`),
+    then the turn starts and that server goes on connecting. A turn that waits says "Connecting
+    tools…". The servers are kept per folder, so a bot's chats share them.
+  - *Warm at launch.* `Workspace.warmUp` starts the engine, then `warmRecent` opens the chat
+    written in last of each of the four bots used last (`warmsAhead`): their servers are connected
+    and their sessions parked before the person writes.
   - *Compaction.* `compaction.triggerPercent` becomes the engine's `compaction.buffer` (the share of
     the window kept free). `keepPercent` has no equivalent and is not mapped.
   - *Tool search.* Claude models use the bridge's tool_search, not the gateway's in-request deferral,

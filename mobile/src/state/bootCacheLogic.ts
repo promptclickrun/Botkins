@@ -15,6 +15,10 @@ import { buildUnifiedHostsStatus, mergeUnifiedParts, type UnifiedHostStatus } fr
 
 export const BOOT_CACHE_VERSION = 1;
 export const BOOT_CACHE_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+/**
+ * The most a cache file holds, in characters of its text (what reading it at launch costs). Text
+ * outside Latin letters takes more bytes on disk than this; the file is small either way.
+ */
 export const BOOT_CACHE_MAX_BYTES = 512 * 1024;
 /** Messages kept of the Home chat. */
 export const BOOT_CHAT_MESSAGES = 40;
@@ -145,15 +149,10 @@ export function trimChatView(view: ChatView, keep = BOOT_CHAT_MESSAGES): ChatVie
   };
 }
 
-const byteLength = (text: string) => {
-  // UTF-8 length without TextEncoder (Hermes has it, but the size only has to be close).
-  let bytes = 0;
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code >= 0xd800 && code < 0xdc00 ? (i++, 4) : 3;
-  }
-  return bytes;
-};
+// A cache's size is the length of its text. Counting bytes character by character in JavaScript
+// took longer than writing the file: the phone's engine runs such a loop slowly, and it ran over
+// the whole text once for every step of making a big cache fit.
+const sizeOf = (text: string) => text.length;
 
 function knownChatIdsOf(hosts: readonly CachedHost[]): Set<string> {
   const ids = new Set<string>();
@@ -182,7 +181,7 @@ function isValidCachedChat(value: unknown): value is CachedChat {
 function trimRecentChat(chat: CachedChat, maxBytes = BOOT_RECENT_CHAT_MAX_BYTES): CachedChat | null {
   for (const keep of [BOOT_RECENT_CHAT_MESSAGES, 10, 5]) {
     const entry: CachedChat = { chatId: chat.chatId, view: trimChatView(chat.view, keep) };
-    if (byteLength(JSON.stringify(entry)) <= maxBytes) return entry;
+    if (sizeOf(JSON.stringify(entry)) <= maxBytes) return entry;
   }
   return null;
 }
@@ -208,42 +207,64 @@ function filterRecentChats(
 }
 
 /**
- * The text to write, under `maxBytes`, or null when it can't be made to fit. It shrinks by whole
- * rows only (oldest recent chats, then fewer messages, then older chats and finished tasks), never
- * by cutting a field: a cached row may be shown in an editor, and a cut one must never be written back.
+ * The text to write, at most `maxBytes` long, or null when it can't be made to fit. It shrinks by
+ * whole rows only, never by cutting a field: a cached row may be shown in an editor, and a cut one
+ * must never be written back.
+ *
+ * What goes first is what a first frame needs least. The chat pages are why a cold start opens on
+ * real messages, and they are small; a list of a thousand chat rows is big, and the newest few
+ * hundred fill every screen until the link brings the rest a moment later. So the lists are cut
+ * first (older chats, finished tasks), then the oldest recent chats, then the Home chat's messages.
+ *
+ * Each part is made into text once, and the file's text is put together from those parts, so a
+ * step that drops one part doesn't write every other part again.
  */
 export function serializeBootCache(cache: BootCache, maxBytes = BOOT_CACHE_MAX_BYTES): string | null {
-  let next = cache;
-  const fits = (value: BootCache) => {
-    const text = JSON.stringify(value);
-    return byteLength(text) <= maxBytes ? text : null;
+  const head = '{"v":' + JSON.stringify(cache.v) + ',"savedAt":' + JSON.stringify(cache.savedAt) + ',"topology":' + JSON.stringify(cache.topology) + ',"primaryId":' + JSON.stringify(cache.primaryId ?? null);
+  let hosts = JSON.stringify(cache.hosts);
+  let active = cache.activeChat ? JSON.stringify(cache.activeChat) : "";
+  const recents = (cache.recentChats ?? []).map((chat) => JSON.stringify(chat));
+  const fitted = () => {
+    const text = head + ',"hosts":' + hosts + (active && ',"activeChat":' + active) + (recents.length ? ',"recentChats":[' + recents.join(",") + "]" : "") + "}";
+    return sizeOf(text) <= maxBytes ? text : null;
   };
-  let text = fits(next);
-  if (text) return text;
-  // 0. Drop oldest recent non-Home chats first so Home chat and lists stay intact.
-  while (next.recentChats?.length) {
-    const kept = next.recentChats.slice(0, -1);
-    next = kept.length ? { ...next, recentChats: kept } : (({ recentChats: _r, ...rest }) => rest)(next);
-    if ((text = fits(next))) return text;
-  }
-  // 1. Fewer messages of the Home chat, then none.
-  for (const keep of [20, 10, 0]) {
-    if (!next.activeChat) break;
-    next = keep ? { ...next, activeChat: { ...next.activeChat, view: trimChatView(next.activeChat.view, keep) } } : (({ activeChat: _a, ...rest }) => rest)(next);
-    if ((text = fits(next))) return text;
-  }
-  // 2. Only the newest chats (archived ones first to go), and open tasks only.
-  for (const limit of [400, 200, 100, 50]) {
-    next = {
-      ...next,
-      hosts: next.hosts.map((host) => {
+  // Only the newest chats (archived ones first to go), and open tasks only.
+  const cutLists = (limit: number) => {
+    hosts = JSON.stringify(
+      cache.hosts.map((host) => {
         const chats = host.parts.chats;
         const tasks = host.parts.tasks?.filter((task) => task.status !== "done");
-        const kept = chats && chats.length > limit / next.hosts.length ? newestChats(chats, Math.max(10, Math.floor(limit / next.hosts.length))) : chats;
+        const kept = chats && chats.length > limit / cache.hosts.length ? newestChats(chats, Math.max(10, Math.floor(limit / cache.hosts.length))) : chats;
         return { ...host, parts: { ...host.parts, ...(kept && { chats: kept }), ...(tasks && { tasks }) } };
       }),
-    };
-    if ((text = fits(next))) return text;
+    );
+  };
+  let text = fitted();
+  if (text) return text;
+  // 1. The lists: the newest 400 chats, then 200.
+  for (const limit of [400, 200]) {
+    cutLists(limit);
+    if ((text = fitted())) return text;
+  }
+  // 2. The oldest recent non-Home chats.
+  while (recents.length) {
+    recents.pop();
+    if ((text = fitted())) return text;
+  }
+  // 3. Fewer messages of the Home chat.
+  for (const keep of [20, 10]) {
+    if (!cache.activeChat) break;
+    active = JSON.stringify({ ...cache.activeChat, view: trimChatView(cache.activeChat.view, keep) });
+    if ((text = fitted())) return text;
+  }
+  // 4. Fewer chats still, then no Home chat.
+  for (const limit of [100, 50]) {
+    cutLists(limit);
+    if ((text = fitted())) return text;
+  }
+  if (active) {
+    active = "";
+    if ((text = fitted())) return text;
   }
   return null;
 }
