@@ -1,7 +1,13 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Switch } from "glisse";
+import type { State } from "./types";
 import "./settings.css";
+
+/** Whether the owner can change per-connector Background Sync on the active host. */
+export const canSetBackgroundSync = (state: State) =>
+  !(state.team && "me" in state.team) &&
+  (!state.remote?.using || (!state.remote.using.member && !!state.remote.using.capabilities?.includes("background-sync-v1")));
 
 /** A main-process error as a sentence: drops Electron's "Error invoking remote method …" prefix. */
 export function errorText(e: unknown) {

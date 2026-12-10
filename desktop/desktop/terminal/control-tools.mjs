@@ -91,6 +91,7 @@ export function toolsApi({ workspace, handlers, bot, signIns, log }) {
     type: server.type,
     enabled: server.enabled !== false,
     ...(server.exposure && { exposure: server.exposure }),
+    ...(server.backgroundSync && { backgroundSync: server.backgroundSync }),
     ...(runs(server) ? { command: server.command, args: server.args ?? [], ...(server.cwd && { cwd: server.cwd }), runs: runs(server) } : { url: server.url }),
     env: server.env ?? [],
     headers: server.headers ?? [],
@@ -102,8 +103,8 @@ export function toolsApi({ workspace, handlers, bot, signIns, log }) {
     const raw = (state().mcpServers ?? []).find((entry) => entry.id === id);
     const kept = (map) => Object.fromEntries(Object.keys(map ?? {}).map((key) => [key, null]));
     return raw.type === "stdio"
-      ? { id, name: raw.name, type: "stdio", enabled: raw.enabled, ...(raw.exposure && { exposure: raw.exposure }), command: raw.command, args: [...(raw.args ?? [])], env: kept(raw.env), ...(raw.cwd && { cwd: raw.cwd }) }
-      : { id, name: raw.name, type: raw.type, enabled: raw.enabled, ...(raw.exposure && { exposure: raw.exposure }), url: raw.url, headers: kept(raw.headers), ...(raw.oauth && { oauth: { clientId: raw.oauth.clientId, scope: raw.oauth.scope, clientSecret: raw.oauth.clientSecret ? null : undefined } }) };
+      ? { id, name: raw.name, type: "stdio", enabled: raw.enabled, ...(raw.exposure && { exposure: raw.exposure }), ...(raw.backgroundSync && { backgroundSync: raw.backgroundSync }), command: raw.command, args: [...(raw.args ?? [])], env: kept(raw.env), ...(raw.cwd && { cwd: raw.cwd }) }
+      : { id, name: raw.name, type: raw.type, enabled: raw.enabled, ...(raw.exposure && { exposure: raw.exposure }), ...(raw.backgroundSync && { backgroundSync: raw.backgroundSync }), url: raw.url, headers: kept(raw.headers), ...(raw.oauth && { oauth: { clientId: raw.oauth.clientId, scope: raw.oauth.scope, clientSecret: raw.oauth.clientSecret ? null : undefined } }) };
   };
   const skillList = () => handlers.skills();
   /** What a file of tools holds, before anything is saved. */
@@ -219,6 +220,12 @@ export function toolsApi({ workspace, handlers, bot, signIns, log }) {
       if (on === true && found.enabled === false && runs(found)) needAgreed(options, "Turning on \"" + found.name + "\"");
       await handlers.setMcpServerEnabled(found.id, on === true);
       return toolView(tool(found.id));
+    },
+    async "tools.backgroundSync"([target = {}]) {
+      if (!target || typeof target !== "object" || Array.isArray(target)) throw new ControlError("Give { kind, id, setting } for background sync.", "BAD_ARGUMENT");
+      const kind = target.kind ?? "mcp";
+      const id = kind === "mcp" ? tool(target.id).id : target.id;
+      return handlers.setBackgroundSync(kind, id, target.setting);
     },
     /** Connects the tool once and lists what it offers. A tool that is a command is started for it; one that is switched off needs `options.agreed: true`. */
     async "tools.test"([ref, options]) {

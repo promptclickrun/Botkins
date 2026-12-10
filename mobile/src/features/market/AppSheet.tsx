@@ -1,8 +1,11 @@
 import { useLocalSearchParams } from "expo-router";
 import { AlertCircle, CheckCircle2, SearchX } from "lucide-react-native";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { ActivityIndicator, Alert, View } from "react-native";
 import { type Account, useComposio } from "@/composio/store";
+import { BACKGROUND_SYNC } from "@/features/bots/proactive";
+import { useCapability, useMember, usePart, useSettings } from "@/state/hooks";
+import { api, attempt } from "@/state/link";
 import { AppLogo, Button, EmptyState, Group, Label, Loading, radius, Row, Sheet, space, T, Tap, useTheme } from "@/ui";
 
 function AccountRow({ slug, app, account }: { slug: string; app: string; account: Account }) {
@@ -46,6 +49,12 @@ export default function AppSheet() {
   const accounts = useComposio((state) => state.accounts[slug]);
   const statusFailed = useComposio((state) => !!state.statusFailed[slug]);
   const connecting = useComposio((state) => !!state.connecting[slug]);
+  const bgSyncSupported = useCapability(BACKGROUND_SYNC);
+  const member = useMember();
+  const canBgSync = !member && bgSyncSupported;
+  const settings = useSettings();
+  const mcp = usePart("mcp");
+  const [pendingBg, setPendingBg] = useState<boolean | undefined>(undefined);
   const app = catalog?.bySlug.get(slug);
 
   useEffect(() => {
@@ -149,6 +158,35 @@ export default function AppSheet() {
       </View>
 
       {body}
+
+      {canBgSync && (signedIn || app.noAuth) && (() => {
+        const normalizedSlug = app.slug.trim().toLowerCase();
+        const allowed = pendingBg ?? (settings?.backgroundSync?.composio?.[normalizedSlug] !== "deny");
+        const composioDenied = mcp?.some((s) => /composio\.dev\/mcp/i.test(s.url ?? "") && s.backgroundSync === "deny") ?? false;
+        const toggleBg = async (on: boolean) => {
+          setPendingBg(on);
+          await attempt(api.setBackgroundSync("composio", normalizedSlug, on ? "allow" : "deny"));
+          setPendingBg(undefined);
+        };
+        return (
+          <View style={{ gap: space.xs }}>
+            <Group>
+              <Row
+                title="Background sync"
+                subtitle={"Allow proactive sweeps, unattended routines, and upkeep passes to read " + app.name + "."}
+                subtitleLines={3}
+                toggled={allowed}
+                onToggle={(on) => void toggleBg(on)}
+              />
+            </Group>
+            {composioDenied && (
+              <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
+                The Composio MCP server currently has Background sync off, which blocks all Composio background reads until re-enabled in Tools.
+              </T>
+            )}
+          </View>
+        );
+      })()}
 
       {!app.noAuth && (
         <T variant="footnote" color="muted" center>

@@ -43,7 +43,7 @@ function setup(t, { team, dir = mkdtempSync(join(tmpdir(), "botkins-proactive-")
 
 const packet = (prompt) => JSON.parse(prompt.split("\n\n").at(-2));
 const candidate = (title, refs, method = "alert") => ({ title, refs, method, why: "This affects the next step.", next: "Check the details today." });
-const proposal = (title) => (prompt) => JSON.stringify({ candidates: [candidate(title, [packet(prompt)[0]?.id])] });
+const proposal = (title, method = "alert") => (prompt) => JSON.stringify({ candidates: [candidate(title, [packet(prompt)[0]?.id], method)] });
 
 /** Turns a bot's agent on for one person, as finishing its setup steps does. */
 const on = (ws, botId, patch = {}, person = "owner") => ws.proactive.setBot(botId, { enabled: true, setUp: true, people: { [person]: { on: true } }, ...patch });
@@ -107,7 +107,7 @@ test("each proactive bot keeps its own seen signals, alerts a day, look-around c
   assert.ok(Object.keys(ws.state.proactive.bots.pip.people.owner.seen).length > 0);
 
   ws.memory.save("scout", "The next review is tomorrow.");
-  seen.reply = proposal("Prepare for your review.");
+  seen.reply = proposal("Prepare for your review.", "prepare");
   await tick(ws, "scout", "manual");
   assert.equal(seen.prompts.length, 2, "Check now wakes it whatever the other did");
   assert.equal(ws.state.proactive.bots.scout.people.owner.pings, 1);
@@ -145,7 +145,7 @@ test("the gate wakes the bot once per signal, sweeps on its clock, and keeps qui
   assert.equal(seen.prompts.length, 2, "Check now always wakes it");
 
   ws.memory.save("pip", "The Bills routine depends on the Gmail sign-in.");
-  seen.reply = proposal("Bills routine is failing: Gmail sign-in expired.");
+  seen.reply = proposal("Refresh the Gmail sign-in used by the Bills routine.", "unblock");
   ws.proactive.setBot("pip", { sweepHours: 1 });
   ws.state.proactive.bots.pip.people.owner.lastSweepAt = 0;
   await go();
@@ -153,7 +153,7 @@ test("the gate wakes the bot once per signal, sweeps on its clock, and keeps qui
   assert.match(seen.prompts[2], /inbox, calendar/, "the owner's bot may look at the sources its tools reach");
   assert.equal(ws.state.proactive.bots.pip.people.owner.log[0].outcome, "alerted");
   assert.equal(ws.state.proactive.bots.pip.people.owner.pings, 1);
-  assert.match(ws.proactive.prompt("pip", ws.proactive.wake("pip", "manual")), /already told the person[\s\S]*Gmail sign-in expired/);
+  assert.match(ws.proactive.prompt("pip", ws.proactive.wake("pip", "manual")), /already told the person[\s\S]*Gmail sign-in/);
 
   ws.state.proactive.bots.pip.people.owner.pings = 3;
   ws.state.proactive.bots.pip.people.owner.lastSweepAt = 0;
@@ -468,7 +468,7 @@ test("prior-session grounding and delivery stay inside the recipient and bot bou
   ws.peopleOf = (id) => ({ invited: id === shared.id ? ["m_blake"] : [] });
   ws.setPreferences({ proactive: { enabled: true } });
   on(ws, "pip", {}, "m_avery");
-  seen.reply = proposal("Plan a poster rehearsal");
+  seen.reply = proposal("Plan a poster rehearsal", "prepare");
   await tick(ws, "pip");
   assert.match(seen.prompts[0], /conference poster/);
   assert.doesNotMatch(seen.prompts[0], /PRIVATE/);
@@ -538,7 +538,7 @@ test("an enabled live read supplies an evidence ID, invented IDs cannot alert, o
     const ref = result.split(" ")[0];
     return JSON.stringify({ candidates: [
       { ...candidate("Check gate seven", ["live-unknown"]), timeSensitive: true },
-      { ...candidate("Leave for the train earlier", [ref]), timeSensitive: true },
+      { ...candidate("Should you leave for the train earlier?", [ref]), timeSensitive: true, verification: { status: "gentle_check", topic: "your train departure" } },
     ] });
   };
   await tick(ws, "pip");
@@ -546,7 +546,12 @@ test("an enabled live read supplies an evidence ID, invented IDs cannot alert, o
   assert.equal(ws.board.items.length, 0);
   const run = ws.state.runs[0];
   assert.equal(run.delivery?.to, "chat");
-  assert.match(ws.chat(run.delivery.chatId).messages.at(-1).text, /Leave for the train/);
+  const deliveredText = ws.chat(run.delivery.chatId).messages.at(-1).text;
+  assert.match(deliveredText, /Could you confirm the current status of your train departure\?/);
+  assert.match(deliveredText, /not been confirmed against the primary source/i);
+  assert.doesNotMatch(deliveredText, /Should you leave for the train earlier\?/);
+  assert.doesNotMatch(deliveredText, /This affects the next step\./);
+  assert.doesNotMatch(deliveredText, /Check the details today\./);
   assert.equal(ws.proactive.view("pip").pings, 1);
 });
 
@@ -582,7 +587,7 @@ test("a persisted in-flight check resumes once after restart, and refuses a late
   on(ws, "pip", { sweepHours: 0 });
   ws.memory.save("pip", "I want to practise French before my trip.");
   const started = Promise.withResolvers(), finish = Promise.withResolvers();
-  seen.reply = async (prompt) => { started.resolve(); await finish.promise; return proposal("A French rehearsal")(prompt); };
+  seen.reply = async (prompt) => { started.resolve(); await finish.promise; return proposal("A French rehearsal", "prepare")(prompt); };
   const pending = tick(ws, "pip");
   await started.promise;
   const copyWorkspace = (fromDir, toDir) => {
@@ -593,7 +598,7 @@ test("a persisted in-flight check resumes once after restart, and refuses a late
   };
   const restarted = setup(t, { before: (other) => copyWorkspace(dir, other) });
   restarted.ws.memory.write("pip", ws.memory.read("pip"));
-  restarted.seen.reply = proposal("A French rehearsal");
+  restarted.seen.reply = proposal("A French rehearsal", "prepare");
   await Promise.all(restarted.ws.resumeActive());
   assert.deepEqual(restarted.ws.resumeActive(), []);
   const gate = restarted.ws.proactive.gate("pip");

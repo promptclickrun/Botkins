@@ -415,6 +415,58 @@ export const botsCommands = {
           context.print(await call(context, "bots.profile.set", ref, held.file, held.text, text), (done) => "Saved " + done.file + " of " + named(done.name) + " (" + count(done.characters, "character") + ").");
         },
       },
+      traces: {
+        summary: "Show proactive run traces for a bot, or one trace by run or card",
+        usage: "botkins bots traces <bot> [--run <runId>] [--card <cardId>] [--topic <text>] [--since <iso>] [--until <iso>] [--limit <1-50>]",
+        options: {
+          run: { type: "string", value: "id", about: "Look up one proactive run by id" },
+          card: { type: "string", value: "id", about: "Filter by delivered card id" },
+          topic: { type: "string", value: "text", about: "Filter by topic word or phrase" },
+          since: { type: "string", value: "iso", about: "Only traces at or after this ISO time" },
+          until: { type: "string", value: "iso", about: "Only traces at or before this ISO time" },
+          limit: { type: "string", value: "n", about: "Maximum traces to return (1 to 50)" },
+        },
+        async run(context) {
+          const ref = one(context, "Name the bot (its name or id).");
+          const o = context.options;
+          if (o.run && !o.card && !o.topic && !o.since && !o.until && !o.limit) {
+            const trace = await call(context, "bots.trace", ref, o.run);
+            context.print(trace, (entry) => entry ? [
+              entry.id + "  " + (entry.observedAt ?? entry.createdAt ?? "") + "  " + entry.outcome + "  (" + entry.wakeReason + ")",
+              entry.topic ? "Topic: " + safe(entry.topic) : null,
+              "Sources: " + (entry.sources?.length ? entry.sources.map((s) => safe(s.tool)).join(", ") : "none"),
+              "Candidates: " + (entry.candidates?.length ?? 0),
+              entry.filters?.length ? "Filters: " + entry.filters.map((f) => f.name + "=" + f.result + (f.reason ? "(" + safe(f.reason) + ")" : "")).join(", ") : null,
+            ].filter(Boolean).join("\n") : "No proactive trace found for that run.");
+            return;
+          }
+          const query = {};
+          if (o.run) query.runId = o.run;
+          if (o.card) query.cardId = o.card;
+          if (o.topic) query.topic = o.topic;
+          if (o.since) query.since = o.since;
+          if (o.until) query.until = o.until;
+          if (o.limit !== undefined) {
+            const n = Number(String(o.limit).trim());
+            if (!Number.isInteger(n) || n < 1 || n > 50) throw usage("--limit must be a whole number from 1 to 50.");
+            query.limit = n;
+          }
+          const result = await call(context, "bots.traces", ref, query);
+          context.print(result, (data) => (data.traces?.length
+            ? table(
+                ["TIME", "OUTCOME", "WAKE", "SOURCES", "FILTERS", "RUN"],
+                data.traces.map((entry) => [
+                  entry.observedAt ?? entry.createdAt ?? "",
+                  entry.outcome,
+                  entry.wakeReason,
+                  (entry.sources ?? []).map((s) => safe(s.tool)).join(", ") || "-",
+                  (entry.filters ?? []).map((f) => f.name + ":" + f.result).join(", ") || "-",
+                  entry.runId ?? entry.id,
+                ]),
+              )
+            : "No matching proactive traces."));
+        },
+      },
       "voice-context": {
         summary: "Show or rebuild a bot's compiled voice context digest",
         usage: "botkins bots voice-context <bot> [--rebuild]",

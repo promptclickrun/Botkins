@@ -236,7 +236,7 @@ test("saving a changed Feed Brief queues one proactive check without mutating ex
         {
           method: "alert",
           refs: [evidence[0].id],
-          title: "Fresh post steered by brief",
+          title: "Release check failed",
           why: "Release check needs review.",
           rationale: "Flagged because the nightly release check failed.",
           next: "Inspect the failed step.",
@@ -277,7 +277,7 @@ test("saving a changed Feed Brief queues one proactive check without mutating ex
 
   const fresh = ws.state.board.find((item) => item.id !== existingCard.id);
   assert.ok(fresh, "expected one fresh Feed card");
-  assert.equal(fresh.title, "Fresh post steered by brief");
+  assert.equal(fresh.title, "Release check failed");
   assert.ok(fresh.provenance, "proactive delivery should persist provenance");
   assert.equal(fresh.provenance.rationale, "Flagged because the nightly release check failed.");
   assert.ok(fresh.provenance.evidence.length >= 1);

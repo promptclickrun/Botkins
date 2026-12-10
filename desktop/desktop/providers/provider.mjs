@@ -123,9 +123,10 @@ export function defineTool(
     skipPermission = true,
     defer = "never",
     family,
+    sourceMeta,
   },
 ) {
-  return {
+  const tool = {
     name,
     description,
     ...(shortDescription ? { shortDescription } : {}),
@@ -139,6 +140,10 @@ export function defineTool(
     defer,
     ...(family ? { family } : {}),
   };
+  if (sourceMeta && typeof sourceMeta === "object") {
+    Object.defineProperty(tool, "sourceMeta", { value: sourceMeta, enumerable: false, configurable: true });
+  }
+  return tool;
 }
 
 const SCHEMA_VALUES = new Set(["enum", "const", "default", "examples"]);

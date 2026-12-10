@@ -5,11 +5,17 @@
 // - Chunked, verified, idempotent bot transfer over same-owner teamwork-peers (verify-before-delete, routine de-dupe)
 import { createHash, randomUUID } from "node:crypto";
 import {
+  closeSync,
+  constants,
   cpSync,
   existsSync,
+  fstatSync,
+  lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -18,6 +24,7 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { profileFiles, readProfile } from "./bot-profile-files.mjs";
+import { readRetainedTracesRaw, readTracesRaw, sanitizeTracesRaw, writeTracesRaw } from "./proactive-traces.mjs";
 import { conversations } from "./link/main-chat.mjs";
 import { isGroup, GROUP_MIN, memberSessionId } from "./groups.mjs";
 import { holderSessions } from "./providers/sessions.mjs";
@@ -29,6 +36,7 @@ import { peerCapabilities } from "./remote-teamwork.mjs";
 import { readFeedTaste, writeFeedTaste } from "./feed-upkeep.mjs";
 
 export const CONVERT_SCHEMA_VERSION = 1;
+export const MIGRATION_RECEIPT_VERSION = 2;
 export const DELETE_CONFIRM_PHRASE = "DELETE";
 export const CHUNK_BYTES = 48 * 1024; // Fits comfortably under teamwork-peers 160 KiB envelope after JSON/encryption
 export const MAX_TRANSFER_BYTES = 24 * 1024 * 1024;
@@ -58,6 +66,29 @@ export function canonicalJson(value) {
 
 function ownedBotChats(ws, botId) {
   return ws.state.chats.filter((chat) => chat.botId === botId && !isGroup(chat));
+}
+
+function savedForkEntries(chat) {
+  if (!chat?.savedForks || typeof chat.savedForks !== "object") return [];
+  return Object.entries(chat.savedForks)
+    .filter(([forkId, fork]) => typeof forkId === "string" && fork && typeof fork === "object" && Array.isArray(fork.messages))
+    .sort(([a], [b]) => a.localeCompare(b));
+}
+
+function allChatMessages(chat) {
+  const out = Array.isArray(chat?.messages) ? [...chat.messages] : [];
+  for (const [, fork] of savedForkEntries(chat)) {
+    out.push(...fork.messages);
+  }
+  return out;
+}
+
+function hasProactiveCardRef(msg) {
+  return Boolean(msg?.proactiveRunId) || Boolean(msg?.alert && typeof msg.alert === "object");
+}
+
+function hasRunOrCardRef(msg) {
+  return Boolean(msg?.runId) || hasProactiveCardRef(msg);
 }
 
 function chatSchedulesOf(chats) {
@@ -221,6 +252,13 @@ export function inspectLocalWorkspace(ws) {
       .filter((row) => row.enabled && (row.bots === "all" || (Array.isArray(row.bots) && row.bots.includes(bot.id))))
       .map((row) => ({ id: row.id, name: row.name || row.id }));
     const groupChatCount = (ws.state.chats ?? []).filter((chat) => isGroup(chat) && chat.botIds?.includes(bot.id)).length;
+    const retainedTracesRaw = readRetainedTracesRaw(ws, bot.id);
+    const traceCount = retainedTracesRaw ? retainedTracesRaw.split("\n").filter(Boolean).length : 0;
+    const proactiveCardRefCount = chats.reduce(
+      (sum, chat) => sum + allChatMessages(chat).filter(hasProactiveCardRef).length,
+      0,
+    );
+    const requiresExtendedReceipt = traceCount > 0 || proactiveCardRefCount > 0;
 
     return {
       id: bot.id,
@@ -240,6 +278,9 @@ export function inspectLocalWorkspace(ws) {
       memoryEntries,
       profileFiles: Object.keys(profiles),
       panelCount: panels.length,
+      traceCount,
+      proactiveCardRefCount,
+      requiresExtendedReceipt,
       skillCount: enabledCustomSkills.length,
       skills: enabledCustomSkills,
       plugins: botPlugins,
@@ -323,6 +364,7 @@ export async function listConversionTargets(ws, peers = ws.teamworkPeers) {
     online: host.online !== false && !host.unavailable,
     unavailable: !!host.unavailable,
     paused: !!host.paused,
+    migrationReceiptVersion: Number.isInteger(host.migrationReceiptVersion) ? host.migrationReceiptVersion : 1,
     botCount: Array.isArray(host.bots) ? host.bots.length : 0,
   }));
 }
@@ -387,6 +429,13 @@ export function buildConversionPlan(ws, input = {}, onlineHosts = []) {
         errors.push(`Destination host ${host.name} is offline. Bring it online or pick another choice for ${bot.name}.`);
         continue;
       }
+      const peerReceiptVersion = Number.isInteger(host.migrationReceiptVersion) ? host.migrationReceiptVersion : 1;
+      if (bot.requiresExtendedReceipt && peerReceiptVersion < MIGRATION_RECEIPT_VERSION) {
+        errors.push(
+          `Update Botkins on ${host.name} before moving ${bot.name}: it has proactive traces or alert cards that older host versions cannot transfer or verify.`,
+        );
+        continue;
+      }
       targetHostName = host.name;
     }
     botPlans.push({
@@ -401,6 +450,9 @@ export function buildConversionPlan(ws, input = {}, onlineHosts = []) {
       routineCount: bot.routineCount,
       activeRoutineCount: bot.activeRoutineCount,
       panelCount: bot.panelCount,
+      traceCount: bot.traceCount,
+      proactiveCardRefCount: bot.proactiveCardRefCount,
+      requiresExtendedReceipt: bot.requiresExtendedReceipt,
       memoryBytes: bot.memoryBytes,
       profileFileCount: bot.profileFiles.length,
       skillCount: bot.skillCount,
@@ -574,6 +626,7 @@ export function exportBotBundle(ws, botId, sourceHostMeta = {}, priorRoutines = 
   const exportedBot = structuredClone(bot);
   const exportedPanels = panels.map((panel) => structuredClone(panel));
   const exportedRuns = runs.map((run) => structuredClone(run));
+  const traces = readRetainedTracesRaw(ws, botId);
 
   const payload = {
     version: CONVERT_SCHEMA_VERSION,
@@ -581,6 +634,7 @@ export function exportBotBundle(ws, botId, sourceHostMeta = {}, priorRoutines = 
     profileFiles: profileMap,
     memory,
     ...(feedTaste && { feedTaste }),
+    ...(traces && { traces }),
     chats: exportedChats,
     runs: exportedRuns,
     panels: exportedPanels,
@@ -598,12 +652,117 @@ export function exportBotBundle(ws, botId, sourceHostMeta = {}, priorRoutines = 
   return { payload, manifest };
 }
 
+function buildManifestSignatureMaps(chats, runs) {
+  const chatSigById = new Map();
+  for (const chat of chats ?? []) {
+    if (!chat?.id) continue;
+    chatSigById.set(
+      chat.id,
+      sha256(
+        canonicalJson({
+          title: chat.title ?? "",
+          main: !!chat.main,
+          messages: (chat.messages ?? []).map((msg) => ({
+            role: msg.role ?? "",
+            text: msg.text ?? "",
+            time: msg.time ?? 0,
+          })),
+        }),
+      ),
+    );
+  }
+  const runSigById = new Map();
+  for (const run of runs ?? []) {
+    if (!run?.id) continue;
+    runSigById.set(
+      run.id,
+      sha256(
+        canonicalJson({
+          chatRef: chatSigById.get(run.chatId) ?? run.chatId ?? "",
+          status: run.status ?? "",
+          proactive: !!run.proactive,
+          silent: !!run.silent,
+          time: run.time ?? run.createdAt ?? run.startedAt ?? 0,
+        }),
+      ),
+    );
+  }
+  return { chatSigById, runSigById };
+}
+
+function normalizeTracesForManifest(tracesRaw, { botId, chatSigById, runSigById }) {
+  if (typeof tracesRaw !== "string" || !tracesRaw.trim()) return [];
+  const out = [];
+  for (const line of tracesRaw.replace(/\r\n/g, "\n").split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const entry = JSON.parse(trimmed);
+      if (!entry || typeof entry !== "object") {
+        out.push({ raw: trimmed });
+        continue;
+      }
+      const { bots, delivery, runId, ...rest } = entry;
+      const normalizedBots = Array.isArray(bots)
+        ? bots.map((id) => (botId && id === botId ? "<self>" : id))
+        : [];
+      let normalizedDelivery;
+      if (delivery && typeof delivery === "object") {
+        const { chatId, ...deliveryRest } = delivery;
+        normalizedDelivery = {
+          ...deliveryRest,
+          ...(chatId
+            ? chatSigById.has(chatId)
+              ? { chatRef: chatSigById.get(chatId) }
+              : { chatId }
+            : {}),
+        };
+      }
+      const normalizedRunId =
+        typeof runId === "string" && runId ? (runSigById.get(runId) ?? runId) : undefined;
+      out.push({
+        ...rest,
+        bots: normalizedBots,
+        ...(normalizedRunId !== undefined && { runId: normalizedRunId }),
+        ...(normalizedDelivery && { delivery: normalizedDelivery }),
+      });
+    } catch {
+      out.push({ raw: trimmed });
+    }
+  }
+  return out;
+}
+
+function normalizeMessageForManifest(msg, runSigById) {
+  const normalizeRunRef = (id) => (typeof id === "string" && id ? (runSigById.get(id) ?? id) : undefined);
+  const runId = normalizeRunRef(msg?.runId);
+  const proactiveRunId = normalizeRunRef(msg?.proactiveRunId);
+  let alert;
+  if (msg?.alert && typeof msg.alert === "object") {
+    const alertRunId = normalizeRunRef(msg.alert.runId);
+    alert = {
+      ...(alertRunId !== undefined && { runId: alertRunId }),
+      ...(msg.alert.offer !== undefined && { offer: msg.alert.offer }),
+      ...(msg.alert.chosen !== undefined && { chosen: msg.alert.chosen }),
+    };
+  }
+  return {
+    role: msg?.role ?? "",
+    text: msg?.text ?? "",
+    time: msg?.time ?? 0,
+    ...(runId !== undefined && { runId }),
+    ...(proactiveRunId !== undefined && { proactiveRunId }),
+    ...(alert !== undefined && { alert }),
+  };
+}
+
 /**
  * Computes deterministic counts and SHA-256 checksum for a bot bundle.
  * Used on both source (before send) and target (read-back after persist) for verify-before-delete.
  */
 export function computeBundleManifest(bundle) {
   const chats = Array.isArray(bundle.chats) ? bundle.chats : [];
+  const runs = Array.isArray(bundle.runs) ? bundle.runs : [];
   const messageCount = chats.reduce((sum, chat) => sum + (chat.messages?.length ?? 0), 0);
   const routineCount = chats.reduce((sum, chat) => sum + (chat.schedules?.length ?? 0), 0);
   const panels = Array.isArray(bundle.panels) ? bundle.panels : [];
@@ -614,8 +773,19 @@ export function computeBundleManifest(bundle) {
   const projectRefs = Array.isArray(bundle.projectRefs) ? bundle.projectRefs : [];
   const memory = typeof bundle.memory === "string" ? bundle.memory : "";
   const feedTaste = typeof bundle.feedTaste === "string" ? bundle.feedTaste.replace(/\r\n/g, "\n").trim() : "";
+  const { chatSigById, runSigById } = buildManifestSignatureMaps(chats, runs);
+  const traces = normalizeTracesForManifest(bundle.traces, {
+    botId: bundle.bot?.id ?? "",
+    chatSigById,
+    runSigById,
+  });
+  const proactiveCardRefCount = chats.reduce(
+    (sum, chat) => sum + allChatMessages(chat).filter(hasProactiveCardRef).length,
+    0,
+  );
+  const requiresExtendedReceipt = traces.length > 0 || proactiveCardRefCount > 0;
 
-  const normalizedForHash = {
+  const baseForHash = {
     bot: {
       name: bundle.bot?.name ?? "",
       role: bundle.bot?.role ?? "",
@@ -631,25 +801,6 @@ export function computeBundleManifest(bundle) {
     ),
     memory: memory.replace(/\r\n/g, "\n").trim(),
     ...(feedTaste && { feedTaste }),
-    chats: chats
-      .map((chat) => ({
-        title: chat.title ?? "",
-        main: !!chat.main,
-        messages: (chat.messages ?? []).map((msg) => ({
-          role: msg.role ?? "",
-          text: msg.text ?? "",
-          time: msg.time ?? 0,
-        })),
-        schedules: (chat.schedules ?? []).map((sched) => ({
-          name: sched.name ?? "",
-          prompt: sched.prompt ?? "",
-          cron: sched.cron ?? "",
-          timezone: sched.timezone ?? "",
-          recurring: !!sched.recurring,
-          routine: !!sched.routine,
-        })),
-      }))
-      .sort((a, b) => (a.main === b.main ? a.title.localeCompare(b.title) : a.main ? -1 : 1)),
     panels: panels
       .map((panel) => ({
         key: panel.key ?? "",
@@ -671,7 +822,68 @@ export function computeBundleManifest(bundle) {
       .sort((a, b) => a.id.localeCompare(b.id)),
   };
 
+  const normalizeSchedules = (chat) =>
+    (chat.schedules ?? []).map((sched) => ({
+      name: sched.name ?? "",
+      prompt: sched.prompt ?? "",
+      cron: sched.cron ?? "",
+      timezone: sched.timezone ?? "",
+      recurring: !!sched.recurring,
+      routine: !!sched.routine,
+    }));
+
+  // Legacy v1 digest keeps exact compatibility with older hosts for trace-free transfers.
+  const normalizedV1 = {
+    ...baseForHash,
+    chats: chats
+      .map((chat) => ({
+        title: chat.title ?? "",
+        main: !!chat.main,
+        messages: (chat.messages ?? []).map((msg) => ({
+          role: msg.role ?? "",
+          text: msg.text ?? "",
+          time: msg.time ?? 0,
+        })),
+        schedules: normalizeSchedules(chat),
+      }))
+      .sort((a, b) => (a.main === b.main ? a.title.localeCompare(b.title) : a.main ? -1 : 1)),
+  };
+
+  const normalizeSavedForkRefs = (chat) => {
+    const entries = [];
+    for (const [forkId, fork] of savedForkEntries(chat)) {
+      const refs = fork.messages
+        .map((msg, index) => ({ msg, index }))
+        .filter(({ msg }) => hasRunOrCardRef(msg))
+        .map(({ msg, index }) => ({
+          index,
+          ...normalizeMessageForManifest(msg, runSigById),
+        }));
+      if (refs.length > 0) entries.push({ forkId, refs });
+    }
+    return entries;
+  };
+
+  // Extended v2 digest adds normalized run/card references (including saved forks) and retained proactive traces.
+  const normalizedV2 = {
+    ...baseForHash,
+    ...(traces.length > 0 && { traces }),
+    chats: chats
+      .map((chat) => {
+        const savedForkRefs = normalizeSavedForkRefs(chat);
+        return {
+          title: chat.title ?? "",
+          main: !!chat.main,
+          messages: (chat.messages ?? []).map((msg) => normalizeMessageForManifest(msg, runSigById)),
+          ...(savedForkRefs.length > 0 && { savedForkRefs }),
+          schedules: normalizeSchedules(chat),
+        };
+      })
+      .sort((a, b) => (a.main === b.main ? a.title.localeCompare(b.title) : a.main ? -1 : 1)),
+  };
+
   return {
+    receiptVersion: MIGRATION_RECEIPT_VERSION,
     botId: bundle.bot?.id ?? "",
     botName: bundle.bot?.name ?? "",
     chatCount: chats.length,
@@ -679,12 +891,16 @@ export function computeBundleManifest(bundle) {
     routineCount,
     panelCount: panels.length,
     frameCount: Object.keys(frames).length,
-    profileFileCount: Object.keys(normalizedForHash.profileFiles).length,
+    profileFileCount: Object.keys(baseForHash.profileFiles).length,
     skillCount: skills.length,
     pluginCount: pluginEnablement.length,
     projectRefCount: projectRefs.length,
-    memoryBytes: Buffer.byteLength(normalizedForHash.memory, "utf8"),
-    contentSha256: sha256(canonicalJson(normalizedForHash)),
+    memoryBytes: Buffer.byteLength(baseForHash.memory, "utf8"),
+    traceCount: traces.length,
+    proactiveCardRefCount,
+    requiresExtendedReceipt,
+    contentSha256: sha256(canonicalJson(normalizedV1)),
+    extendedSha256: sha256(canonicalJson(normalizedV2)),
   };
 }
 
@@ -713,6 +929,31 @@ export function verifyTransferReceipt(expected, actual) {
       };
     }
   }
+  const needsExtended = Boolean(
+    expected.requiresExtendedReceipt ||
+      (expected.traceCount ?? 0) > 0 ||
+      (expected.proactiveCardRefCount ?? 0) > 0,
+  );
+  const hasExpectedExtended = typeof expected.extendedSha256 === "string" && expected.extendedSha256.length > 0;
+  const hasActualExtended = typeof actual.extendedSha256 === "string" && actual.extendedSha256.length > 0;
+  if (needsExtended && (!hasExpectedExtended || !hasActualExtended)) {
+    return {
+      ok: false,
+      incompatible: true,
+      reason:
+        "Destination host does not support verifying proactive traces or alert cards. Update Botkins on the destination host before moving this bot.",
+    };
+  }
+  if (hasExpectedExtended && hasActualExtended) {
+    for (const field of ["traceCount", "proactiveCardRefCount", "extendedSha256"]) {
+      if (expected[field] !== actual[field]) {
+        return {
+          ok: false,
+          reason: `Verification mismatch on ${field}: expected ${expected[field]}, target reported ${actual[field]}.`,
+        };
+      }
+    }
+  }
   return { ok: true };
 }
 
@@ -725,7 +966,9 @@ export function readBackImportedBot(ws, importRecord) {
   if (!bot) throw new Error("Imported bot is missing from target workspace.");
 
   const chats = ownedBotChats(ws, botId);
+  const chatIds = new Set(chats.map((chat) => chat.id));
   const panels = (ws.state.panels ?? []).filter((panel) => panel.botId === botId);
+  const runs = (ws.state.runs ?? []).filter((run) => chatIds.has(run.chatId));
   const memory = ws.memory?.read ? ws.memory.read(botId) : "";
   const feedTaste = readFeedTaste(ws, botId);
   const profileMap = readBotProfileMap(ws, botId);
@@ -753,13 +996,16 @@ export function readBackImportedBot(ws, importRecord) {
 
   const pluginEnablement = Array.isArray(bot.migratedPluginEnablement) ? bot.migratedPluginEnablement : [];
   const projectRefs = Array.isArray(bot.migratedProjectRefs) ? bot.migratedProjectRefs : [];
+  const traces = readTracesRaw(ws, bot.id);
 
   return computeBundleManifest({
     bot,
     profileFiles: profileMap,
     memory,
     ...(feedTaste && { feedTaste }),
+    ...(traces && { traces }),
     chats,
+    runs,
     panels,
     frames,
     skills,
@@ -858,17 +1104,46 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest) 
   ws.state.chats.push(...importedChats);
 
   // Import runs associated with the imported chats.
+  const runIdMap = new Map();
   const importedRuns = [];
   for (const rawRun of bundle.runs ?? []) {
     const mappedChatId = chatIdMap.get(rawRun.chatId);
     if (!mappedChatId) continue;
     const run = structuredClone(rawRun);
-    if (ws.state.runs.some((r) => r.id === run.id)) run.id = randomUUID();
+    const oldRunId = run.id;
+    const newRunId = ws.state.runs.some((r) => r.id === oldRunId) ? randomUUID() : oldRunId;
+    if (oldRunId) runIdMap.set(oldRunId, newRunId);
+    run.id = newRunId;
     run.chatId = mappedChatId;
     if (run.botId === sourceBotId) run.botId = targetBotId;
+    if (run.delivery?.chatId && chatIdMap.has(run.delivery.chatId)) {
+      run.delivery = { ...run.delivery, chatId: chatIdMap.get(run.delivery.chatId) };
+    }
     importedRuns.push(run);
   }
   ws.state.runs.push(...importedRuns);
+
+  // Rebind chat message run references (including nested delivered-card alert.runId) when colliding run IDs were remapped.
+  if (runIdMap.size > 0) {
+    const rebindMessageRuns = (messages) => {
+      for (const msg of messages ?? []) {
+        if (!msg || typeof msg !== "object") continue;
+        if (msg.runId && runIdMap.has(msg.runId)) msg.runId = runIdMap.get(msg.runId);
+        if (msg.proactiveRunId && runIdMap.has(msg.proactiveRunId)) msg.proactiveRunId = runIdMap.get(msg.proactiveRunId);
+        if (msg.alert && typeof msg.alert === "object" && msg.alert.runId && runIdMap.has(msg.alert.runId)) {
+          msg.alert = { ...msg.alert, runId: runIdMap.get(msg.alert.runId) };
+        }
+      }
+    };
+    for (const chat of importedChats) {
+      rebindMessageRuns(chat.messages);
+      if (chat.savedForks && typeof chat.savedForks === "object") {
+        for (const fork of Object.values(chat.savedForks)) {
+          rebindMessageRuns(fork?.messages);
+        }
+      }
+    }
+  }
 
   // Import Today panels and remap panel IDs & frame owners cleanly.
   const panelIdMap = new Map();
@@ -910,12 +1185,16 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest) 
     }
   }
 
-  // Import memory, feed taste summary & profile files.
+  // Import memory, feed taste summary, proactive traces, & profile files.
   if (typeof bundle.memory === "string" && bundle.memory.trim()) {
     ws.memory.write(targetBotId, bundle.memory);
   }
   if (typeof bundle.feedTaste === "string" && bundle.feedTaste.trim()) {
     writeFeedTaste(ws, targetBotId, bundle.feedTaste);
+  }
+  if (typeof bundle.traces === "string" && bundle.traces.trim()) {
+    const cleanTraces = sanitizeTracesRaw(targetBotId, bundle.traces, Date.now(), { chatIdMap, runIdMap });
+    if (cleanTraces) writeTracesRaw(ws, targetBotId, cleanTraces);
   }
   for (const [file, text] of Object.entries(bundle.profileFiles ?? {})) {
     if (typeof text === "string" && text.length > 0) {
@@ -982,13 +1261,18 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
     // The source changed after verification: drop the stale, never-activated copy so a fresh one replaces it.
     // Only a copy that still matches what the source verified is replaced, so edits made here are never dropped.
     const existingPresent = existing && ws.state.bots.some((b) => b.id === existing.targetBotId);
+    const existingVerification = existingPresent ? readBackImportedBot(ws, existing) : null;
+    const matchesReplace =
+      !existingPresent ||
+      (existingVerification.contentSha256 === payload.replaceSha256 &&
+        (!payload.replaceExtendedSha256 || existingVerification.extendedSha256 === payload.replaceExtendedSha256));
     if (
       typeof payload.replaceSha256 === "string" &&
       existing &&
       !existing.routinesActivated &&
       existing.status !== "committed" &&
       existing.sourceHostId === peer.serverId &&
-      (!existingPresent || readBackImportedBot(ws, existing).contentSha256 === payload.replaceSha256)
+      matchesReplace
     ) {
       await peer.verify();
       if (existingPresent) {
@@ -998,12 +1282,12 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
       staging.delete(transferId);
       ws.save();
     } else if (existingPresent) {
-      const verification = readBackImportedBot(ws, existing);
       return {
         status: existing.status,
+        receiptVersion: MIGRATION_RECEIPT_VERSION,
         alreadyImported: true,
         targetBotId: existing.targetBotId,
-        verification,
+        verification: existingVerification,
       };
     }
     const totalChunks = Number(payload.totalChunks);
@@ -1021,10 +1305,12 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
       existingStage.totalChunks === totalChunks &&
       existingStage.totalBytes === totalBytes &&
       existingStage.manifest?.contentSha256 === (payload.manifest?.contentSha256 ?? null) &&
+      (existingStage.manifest?.extendedSha256 ?? null) === (payload.manifest?.extendedSha256 ?? null) &&
       (!payload.payloadSha256 || existingStage.payloadSha256 === payload.payloadSha256)
     ) {
       return {
         status: "ready",
+        receiptVersion: MIGRATION_RECEIPT_VERSION,
         alreadyImported: false,
         receivedChunks: [...existingStage.chunks.keys()].sort((a, b) => a - b),
       };
@@ -1040,7 +1326,12 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
       chunks: new Map(),
       createdAt: Date.now(),
     });
-    return { status: "ready", alreadyImported: false, receivedChunks: [] };
+    return {
+      status: "ready",
+      receiptVersion: MIGRATION_RECEIPT_VERSION,
+      alreadyImported: false,
+      receivedChunks: [],
+    };
   }
 
   if (operation === "migrate.chunk") {
@@ -1093,6 +1384,9 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
     const computed = computeBundleManifest(bundle);
     if (stage.manifest?.contentSha256 && computed.contentSha256 !== stage.manifest.contentSha256) {
       throw new Error("Migration bundle checksum mismatch before import.");
+    }
+    if (stage.manifest?.extendedSha256 && computed.extendedSha256 !== stage.manifest.extendedSha256) {
+      throw new Error("Migration bundle extended checksum mismatch before import.");
     }
     await peer.verify();
     const res = importBotBundleOnTarget(ws, peer, transferId, stage.jobId, bundle, computed);
@@ -1516,7 +1810,14 @@ export function sourceBotFingerprint(ws, botId, sourceHostMeta = {}, priorRoutin
   return sourceFingerprintOf(exportBotBundle(ws, botId, sourceHostMeta, priorRoutines).payload);
 }
 
-async function transferBotToTarget(ws, peers, item, { serverId, name }, pin, { replaceSha256 = null } = {}) {
+async function transferBotToTarget(
+  ws,
+  peers,
+  item,
+  { serverId, name },
+  pin,
+  { replaceSha256 = null, replaceExtendedSha256 = null } = {},
+) {
   const { payload, manifest } = exportBotBundle(ws, item.botId, { serverId, name }, item.priorRoutines);
   const sourceFingerprint = sourceFingerprintOf(payload);
   const serialized = Buffer.from(JSON.stringify(payload), "utf8");
@@ -1540,9 +1841,17 @@ async function transferBotToTarget(ws, peers, item, { serverId, name }, pin, { r
       totalChunks: chunks.length,
       totalBytes: serialized.length,
       ...(replaceSha256 && { replaceSha256 }),
+      ...(replaceExtendedSha256 && { replaceExtendedSha256 }),
     },
     pin,
   );
+
+  const peerReceiptVersion = Number.isInteger(beginRes?.receiptVersion) ? beginRes.receiptVersion : 1;
+  if (manifest.requiresExtendedReceipt && peerReceiptVersion < MIGRATION_RECEIPT_VERSION) {
+    throw new Error(
+      `Update Botkins on ${item.targetHostName || "the destination host"} before moving ${item.botName}: it has proactive traces or alert cards that older host versions cannot transfer or verify.`,
+    );
+  }
 
   if (beginRes?.alreadyImported) {
     if (replaceSha256) {
@@ -1551,10 +1860,12 @@ async function transferBotToTarget(ws, peers, item, { serverId, name }, pin, { r
       );
     }
     const check = verifyTransferReceipt(manifest, beginRes.verification);
+    if (check.incompatible) throw new Error(check.reason);
     // A stale, not-yet-activated copy from an earlier attempt: replace it with the current source state.
     if (!check.ok && beginRes.verification?.contentSha256) {
       return transferBotToTarget(ws, peers, item, { serverId, name }, pin, {
         replaceSha256: item.verification?.contentSha256 ?? beginRes.verification.contentSha256,
+        replaceExtendedSha256: item.verification?.extendedSha256 ?? beginRes.verification.extendedSha256 ?? null,
       });
     }
     if (!check.ok) throw new Error(check.reason);
@@ -1809,12 +2120,16 @@ export async function runConversion(ws, input = {}, { peers, link, announce, onP
             item,
             sourceHostMeta,
             pin,
-            { replaceSha256: item.needsReplaceSha256 ?? null },
+            {
+              replaceSha256: item.needsReplaceSha256 ?? null,
+              replaceExtendedSha256: item.needsReplaceExtendedSha256 ?? null,
+            },
           );
           item.targetBotId = targetBotId;
           item.verification = verification;
           item.sourceFingerprint = sourceFingerprint;
           item.needsReplaceSha256 = null;
+          item.needsReplaceExtendedSha256 = null;
           item.stage = "verified";
           recordSnapshotTransfer(item);
           emit();
@@ -1840,11 +2155,14 @@ export async function runConversion(ws, input = {}, { peers, link, announce, onP
               throw new Error(`${item.botName} keeps changing on this computer. Let its chats finish, then resume.`);
             }
             const replaceSha256 = item.needsReplaceSha256 ?? item.verification?.contentSha256 ?? null;
+            const replaceExtendedSha256 =
+              item.needsReplaceExtendedSha256 ?? item.verification?.extendedSha256 ?? null;
             // Invalidate the prior verified checkpoint before replacing the target copy so an offline
             // interruption after target drops the stale copy can never resume straight into local deletion.
             item.stage = "transferring";
             item.sourceFingerprint = null;
             item.needsReplaceSha256 = replaceSha256;
+            item.needsReplaceExtendedSha256 = replaceExtendedSha256;
             emit();
             const { targetBotId, verification, sourceFingerprint } = await transferBotToTarget(
               ws,
@@ -1852,12 +2170,13 @@ export async function runConversion(ws, input = {}, { peers, link, announce, onP
               item,
               sourceHostMeta,
               pin,
-              { replaceSha256 },
+              { replaceSha256, replaceExtendedSha256 },
             );
             item.targetBotId = targetBotId;
             item.verification = verification;
             item.sourceFingerprint = sourceFingerprint;
             item.needsReplaceSha256 = null;
+            item.needsReplaceExtendedSha256 = null;
             item.stage = "verified";
             recordSnapshotTransfer(item);
             emit();

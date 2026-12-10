@@ -313,6 +313,33 @@ test("through the link: the owner sets anyone, a member only their own entry, ea
     const later = await owner.call<any>("proactiveAct", "bot-mira", ownersRun, "later");
     assert.ok(later.until > Date.now());
 
+    await t.test("proactive traces and backgroundSync RPCs work for the owner and stay owner-only", async () => {
+      assert.equal(typeof ALERT.why, "string");
+      const traces = await owner.call<any[]>("proactiveTraces", "bot-mira", { limit: 10 });
+      assert.ok(Array.isArray(traces) && traces.length >= 1);
+      const trace = await owner.call<any>("proactiveTrace", "bot-mira", ownersRun);
+      assert.equal(trace?.kind, "trace");
+      assert.equal(trace?.runId, ownersRun);
+      assert.ok(Array.isArray(trace?.sources));
+      assert.ok(Array.isArray(trace?.candidates));
+      assert.ok(Array.isArray(trace?.filters));
+
+      await assert.rejects(sam.client.call("proactiveTraces", "bot-mira", {}), /Only the owner|can't do that/);
+      await assert.rejects(sam.client.call("proactiveTrace", "bot-mira", ownersRun), /Only the owner|can't do that/);
+      await assert.rejects(sam.client.call("setBackgroundSync", "composio", "gmail", "deny"), /Only the owner|can't do that/);
+
+      const mcpId = ownerParts.mcp?.[0]?.id;
+      if (mcpId) {
+        assert.deepEqual(await owner.call("setBackgroundSync", "mcp", mcpId, "deny"), { kind: "mcp", id: mcpId, setting: "deny" });
+        await until(() => ownerParts.mcp?.find((s: any) => s.id === mcpId)?.backgroundSync === "deny", "mcp backgroundSync deny");
+      }
+      assert.deepEqual(await owner.call("setBackgroundSync", "mac", "imessage", "deny"), { kind: "mac", id: "imessage", setting: "deny" });
+      assert.deepEqual(await owner.call("setBackgroundSync", "composio", "gmail", "deny"), { kind: "composio", id: "gmail", setting: "deny" });
+      await until(() => ownerParts.settings?.backgroundSync?.composio?.gmail === "deny", "composio backgroundSync deny");
+      assert.equal(ownerParts.settings?.backgroundSync?.mac?.imessage, "deny");
+      assert.equal("backgroundSync" in (sam.parts.settings ?? {}), false, "member parts redact settings.backgroundSync");
+    });
+
     // A member's null takes only that member out; the owner's forgets everything.
     await sam.client.call("setBotProactive", "bot-mira", null);
     assert.deepEqual(Object.keys(mira().people), ["owner"]);

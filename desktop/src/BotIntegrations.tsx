@@ -4,7 +4,7 @@ import { Switch } from "glisse";
 import type { Bot, State } from "./types";
 import { Group, SwitchRow, errorText } from "./SettingsRows";
 import { skillOrigin, useSkills } from "./SkillsSettings";
-import { serverSummary } from "./McpSettings";
+import { canSetBackgroundSync, serverSummary } from "./McpSettings";
 import { botSkillRows } from "../desktop/link/bot-skills.mjs";
 import "./integrations.css";
 
@@ -39,6 +39,18 @@ export default function BotIntegrations({
     setError("");
     void api.setBotIntegrations(bot.id, patch).catch((e) => setError(errorText(e)));
   };
+  const canBgSync = canSetBackgroundSync(state);
+  const toggleBgSync = (kind: "mcp" | "mac", target: string, allow: boolean) => {
+    setError("");
+    void api.setBackgroundSync(kind, target, allow ? "allow" : "deny").catch((e) => setError(errorText(e)));
+  };
+  const macLevels = state.settings.macTools ?? { imessage: "off", mail: "off" };
+  const macSources = (
+    [
+      { id: "imessage" as const, name: "iMessage", level: macLevels.imessage },
+      { id: "mail" as const, name: "Mail", level: macLevels.mail },
+    ] as const
+  ).filter((item) => state.macTools?.available && item.level !== "off");
   const flip = (list: string[], item: string, on: boolean) => (on ? list.filter((x) => x !== item) : [...new Set([...list, item])]);
   const shownSkills = skills.filter((s) => match(s.name + " " + s.description));
   const shownServers = servers.filter((s) => match(s.name + " " + serverSummary(s)));
@@ -111,10 +123,26 @@ export default function BotIntegrations({
             shownServers.map((s) => (
               <div className="set-row int-item compact" key={s.id}>
                 <div className="set-label">
-                  <span className="set-name">{s.name}</span>
+                  <span className="int-title">
+                    <span className="set-name">{s.name}</span>
+                    {s.backgroundSync === "deny" && <span className="int-origin">Interactive only</span>}
+                  </span>
                   <small className="int-mono int-line" title={serverSummary(s)}>
                     {serverSummary(s)}
                   </small>
+                  {canBgSync && (
+                    <small className="int-note">
+                      {"Background sync: " + (s.backgroundSync === "deny" ? "Deny" : "Allow")}
+                      <button
+                        type="button"
+                        className="set-link int-more"
+                        aria-label={(s.backgroundSync === "deny" ? "Allow" : "Deny") + " background sync for " + s.name}
+                        onClick={() => toggleBgSync("mcp", s.id, s.backgroundSync === "deny")}
+                      >
+                        {s.backgroundSync === "deny" ? "Allow" : "Deny"}
+                      </button>
+                    </small>
+                  )}
                 </div>
                 <div className="set-control">
                   <Switch
@@ -125,6 +153,20 @@ export default function BotIntegrations({
                 </div>
               </div>
             ))
+          )}
+          {canBgSync && macSources.length > 0 && (
+            <>
+              <div className="int-subhead">Mac sources (background sync)</div>
+              {macSources.map((source) => (
+                <SwitchRow
+                  key={source.id}
+                  label={source.name}
+                  help="Allow proactive sweeps, unattended routines, and upkeep passes to read this Mac source."
+                  checked={state.settings.backgroundSync?.mac?.[source.id] !== "deny"}
+                  onChange={(on) => toggleBgSync("mac", source.id, on)}
+                />
+              ))}
+            </>
           )}
           {q && !shownSkills.length && !shownServers.length && (
             <div className="set-row">

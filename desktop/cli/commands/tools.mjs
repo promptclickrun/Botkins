@@ -322,6 +322,7 @@ const toolText = (tool) =>
     safe(tool.name) + (tool.enabled ? "" : " (off)") + "   " + tool.id,
     (tool.kind === "command" ? "Starts: " : "Reaches: ") + toolLine(tool) + (tool.cwd ? "   (in " + JSON.stringify(safe(tool.cwd)) + ")" : ""),
     tool.exposure ? "Exposure: " + tool.exposure : null,
+    tool.backgroundSync === "deny" ? "Background sync: deny" : null,
     tool.env.length ? "Environment values: " + tool.env.map(safe).join(", ") : null,
     tool.headers.length ? "Headers: " + tool.headers.map(safe).join(", ") : null,
     tool.needs?.length ? "Needs its value again: " + tool.needs.map(safe).join(", ") : null,
@@ -514,6 +515,23 @@ export const tools = {
         usage: "botkins tools disable <tool>",
         async run(context) {
           context.print(await context.client.call("tools.enable", one(context, "Name the tool (its name or id)."), false), (now) => now.name + " is off.");
+        },
+      },
+      "background-sync": {
+        summary: "Allow or deny background reads for an MCP tool, Mac source, or Composio app",
+        usage: "botkins tools background-sync <target> <allow|deny> [--kind <mcp|mac|composio>]",
+        options: {
+          kind: { type: "string", value: "mcp|mac|composio", about: "Connector kind (default: mcp)" },
+        },
+        details: "Allow is the default. Deny keeps the connector available in interactive chats while blocking proactive sweeps, unattended routines, and upkeep passes from reading it.",
+        async run(context) {
+          if (context.args.length !== 2) throw usage("Give the target (tool name or id, imessage/mail, or Composio app slug) and allow or deny.");
+          const [id, setting] = context.args;
+          const kind = context.options.kind ?? "mcp";
+          if (!["mcp", "mac", "composio"].includes(kind)) throw usage("--kind must be mcp, mac, or composio.");
+          if (setting !== "allow" && setting !== "deny") throw usage("Choose allow or deny.");
+          const done = await context.client.call("tools.backgroundSync", { kind, id, setting });
+          context.print(done, (result) => safe(result.id) + " (" + result.kind + ") background sync: " + result.setting + ".");
         },
       },
       test: {

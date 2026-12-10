@@ -23,6 +23,7 @@ import { McpOAuth, REDIRECT_PORT } from "./oauth.mjs";
 import { MANIFESTS as PLUGIN_MANIFESTS } from "./plugin-reading.mjs";
 import { isRef } from "./vault.mjs";
 import { SCRIPT_FILE, SCRIPT_KIND, cleanScriptCommand, commandKind, hashScript, scriptSkillFile } from "./script-commands.mjs";
+import { normalizeBackgroundSync } from "./background-sync.mjs";
 import {
   MAX_ACTIVE_LEARNED_SKILLS,
   activeLearnedSkills,
@@ -140,7 +141,8 @@ export function serverField(data, existing, seal) {
   if (!SERVER_NAME.test(name)) throw new Error("Name the server with letters, numbers, dashes or underscores (up to 48), starting with a letter or number.");
   const type = data.type === "local" ? "stdio" : (data.type ?? (data.url ? "http" : "stdio"));
   const exposure = exposureField(data.exposure, existing?.exposure);
-  const base = { name, type, enabled: data.enabled !== false, ...(exposure && { exposure }) };
+  const backgroundSync = data.backgroundSync === undefined ? existing?.backgroundSync : normalizeBackgroundSync(data.backgroundSync);
+  const base = { name, type, enabled: data.enabled !== false, ...(exposure && { exposure }), ...(backgroundSync && { backgroundSync }) };
   if (type === "http" || type === "sse") {
     let url;
     try {
@@ -612,6 +614,15 @@ export class Integrations {
   setServerEnabled(id, enabled) {
     this.server(id).enabled = enabled === true;
     this.changed();
+  }
+  setServerBackgroundSync(id, setting) {
+    const server = this.server(id);
+    const normalized = normalizeBackgroundSync(setting);
+    if (normalized === undefined) delete server.backgroundSync;
+    else server.backgroundSync = normalized;
+    this.changed();
+    this.ws.releaseServerSessions?.();
+    return normalized ?? "allow";
   }
   removeServer(id) {
     const server = this.server(id);

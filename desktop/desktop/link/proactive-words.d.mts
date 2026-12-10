@@ -1,5 +1,7 @@
 // Types for proactive-words.mjs and proactive-rules.mjs, for the two apps' screens.
 export const PROACTIVE_TEAM: "proactive-team-v1";
+export const PROACTIVE_TRACES: "proactive-traces-v1";
+export const BACKGROUND_SYNC: "background-sync-v1";
 
 export type WizardStep = "people" | "notify" | "matters" | "often";
 export const WIZARD_STEPS: WizardStep[];
@@ -21,7 +23,10 @@ export const WIZARD: {
 };
 export const PREFERENCES_TITLE: string;
 export const PREFERENCES_HELP: string;
-export const ALERT: { take: string; later: string; taken: string; held: string };
+export const ALERT: { take: string; later: string; taken: string; held: string; why: string; whyHide: string; whyEmpty: string };
+export const TRACE_REASON: Record<"signals" | "sweep" | "check" | "context" | "review", string>;
+export const TRACE_OUTCOME: Record<"alerted" | "silent" | "silenced" | "held" | "deferred" | "failed", string>;
+export const TRACE_FILTER_REASON: Record<string, string>;
 
 /** One person's entry: their own check, and whether they are notified of an alert. */
 export type ProactivePerson = { on: boolean; notify: boolean };

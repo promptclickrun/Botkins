@@ -848,6 +848,42 @@ test("routeMobileCall routes usage, usageTurns, usagePrices, and exportUsage* to
   }
 });
 
+test("routeMobileCall routes proactiveTraces, proactiveTrace, and setBackgroundSync across hosts", () => {
+  const ctx = {
+    primaryId: "host-mac",
+    settingsHostId: "host-cloud",
+    poolIds: ["host-mac", "host-cloud"],
+  };
+  const remoteBot = scopeId("host-cloud", "bot-mira");
+  const remoteMcp = scopeId("host-cloud", "mcp-bank");
+
+  assert.deepEqual(routeMobileCall("proactiveTraces", [remoteBot, { outcome: "alerted" }], ctx), {
+    kind: "single",
+    hostId: "host-cloud",
+    args: ["bot-mira", { outcome: "alerted" }],
+  });
+  assert.deepEqual(routeMobileCall("proactiveTrace", [remoteBot, "run-7am"], ctx), {
+    kind: "single",
+    hostId: "host-cloud",
+    args: ["bot-mira", "run-7am"],
+  });
+  assert.deepEqual(routeMobileCall("setBackgroundSync", ["mcp", remoteMcp, "deny"], ctx), {
+    kind: "single",
+    hostId: "host-cloud",
+    args: ["mcp", "mcp-bank", "deny"],
+  });
+  assert.deepEqual(routeMobileCall("setBackgroundSync", ["mac", "imessage", "deny"], ctx), {
+    kind: "single",
+    hostId: "host-cloud",
+    args: ["mac", "imessage", "deny"],
+  });
+  assert.deepEqual(routeMobileCall("setBackgroundSync", ["composio", "gmail", "deny"], ctx), {
+    kind: "single",
+    hostId: "host-cloud",
+    args: ["composio", "gmail", "deny"],
+  });
+});
+
 test("mergeUsageReports combines multi-host Usage reports with billing separation, decision savings, and scoped bot IDs", () => {
   const mkReport = (turns: number, input: number, output: number, apiCost: number, botName: string, model: string, decisionSavedTokens: number, decisionSavedUsd: number) => ({
     days: 7,

@@ -164,7 +164,7 @@ export const REMOTE_METHODS = new Set([
   // Usage and diagnostics ("telemetry-v1"): the switch, and this computer's Object and Device IDs. The owner's only.
   "telemetryStatus", "setTelemetry",
   // Bots
-  "addBot", "updateBot", "setBotProactive", "proactiveAct", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot",
+  "addBot", "updateBot", "setBotProactive", "proactiveAct", "proactiveTraces", "proactiveTrace", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot",
   "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "hostToolPolicy", "setHostToolPolicy", "botMemory", "setBotMemory", "botProfile", "setBotProfile", "botVoiceContext", "rebuildBotVoiceContext", "botLearning", "setBotLearning", ...UPKEEP_METHODS,
   "addSection", "renameSection", "deleteSection", "orderSections",
   "saveTemplate", "renameTemplate", "deleteTemplate", "exportTemplateText", "importTemplateText",
@@ -194,7 +194,7 @@ export const REMOTE_METHODS = new Set([
   ...SPACE_METHODS,
   // Skills and MCP servers
   "skills", "readSkill", "saveSkill", "removeSkill", "setSkillEnabled", "removeSkillFolder",
-  "saveMcpServer", "setMcpServerEnabled", "removeMcpServer", "testMcpServer", "signInMcpServer",
+  "saveMcpServer", "setMcpServerEnabled", "setBackgroundSync", "removeMcpServer", "testMcpServer", "signInMcpServer",
   "cancelMcpSignIn", "signOutMcpServer", "importMcpServers",
   "credentials", "removeCredential",
   // Projects
@@ -1004,6 +1004,47 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
       next[at] = patched;
       return next;
     }
+  }
+  if (method === "setBackgroundSync") {
+    const kind = args[0];
+    if (kind !== "mcp" && kind !== "mac" && kind !== "composio") throw new Error("Choose mcp, mac or composio for background sync.");
+    const id = typeof args[1] === "string" ? args[1].trim() : "";
+    if (!id || id.length > 200 || /[\u0000-\u001f]/.test(id)) throw new Error("Name the connector for background sync.");
+    const setting = args[2] === "allow" || args[2] === "deny" ? args[2] : null;
+    if (!setting) throw new Error("Choose allow or deny for background sync.");
+    return [kind, id, setting];
+  }
+  if (method === "proactiveTraces") {
+    const botId = clean(args[0]) && args[0].length <= 200 ? args[0] : null;
+    if (!botId) throw new Error("Choose a bot.");
+    const raw = args[1];
+    if (raw === undefined || raw === null) return [botId, {}];
+    if (!plain(raw)) throw new Error("Give trace filters as an object.");
+    const out = {};
+    for (const key of ["runId", "itemId", "cardId", "chatId", "query", "topic", "date", "outcome"]) {
+      if (raw[key] !== undefined && raw[key] !== null) {
+        if (typeof raw[key] !== "string" || raw[key].length > 200 || /[\u0000-\u001f]/.test(raw[key])) throw new Error("Invalid trace filter: " + key + ".");
+        out[key] = raw[key];
+      }
+    }
+    for (const key of ["since", "until"]) {
+      if (raw[key] !== undefined && raw[key] !== null) {
+        if (typeof raw[key] === "number" && Number.isFinite(raw[key])) out[key] = raw[key];
+        else if (typeof raw[key] === "string" && raw[key].length <= 64 && !/[\u0000-\u001f]/.test(raw[key])) out[key] = raw[key];
+        else throw new Error("Invalid trace time filter: " + key + ".");
+      }
+    }
+    if (raw.limit !== undefined && raw.limit !== null) {
+      if (!Number.isInteger(raw.limit) || raw.limit < 1 || raw.limit > 50) throw new Error("Choose a trace limit from 1 to 50.");
+      out.limit = raw.limit;
+    }
+    return [botId, out];
+  }
+  if (method === "proactiveTrace") {
+    const botId = clean(args[0]) && args[0].length <= 200 ? args[0] : null;
+    const runId = clean(args[1]) && args[1].length <= 200 ? args[1] : null;
+    if (!botId || !runId) throw new Error("Choose a bot and proactive run.");
+    return [botId, runId];
   }
   return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? upkeepArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? routerArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
 }
