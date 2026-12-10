@@ -36,6 +36,7 @@ export function cardWorld({ parts, running, texts }: Known): CardWorld {
     streams: live?.streams,
     thinking,
     intents: live?.intents,
+    active: live?.active,
     settings: parts.settings as CardWorld["settings"],
   };
 }

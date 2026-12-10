@@ -171,7 +171,11 @@ struct CardModel {
   var first: BotkinActivityAttributes.ContentState.Chat? { chats.first }
   /// The card shows one chat in full: it has one, or the first needs the person.
   var single: Bool { chats.count == 1 || first?.phase == "needs-you" }
-  var working: Int { chats.filter { $0.phase == "working" || $0.phase == "thinking" || $0.phase == "needs-you" }.count }
+  /// The chats at work or waiting for the person on the whole card (the ones in `more` too); an older computer sends no counts, so the rows count.
+  var working: Int {
+    if let busy = state.working { return busy + (state.asking ?? 0) }
+    return chats.filter { $0.phase == "working" || $0.phase == "thinking" || $0.phase == "needs-you" }.count
+  }
   var others: Int { max(0, chats.count - 1) + (state.more ?? 0) }
 
   func words(_ chat: BotkinActivityAttributes.ContentState.Chat) -> CardDetail.Chat? { detail?.chat(chat.id) }
@@ -554,7 +558,7 @@ struct ChatRow: View {
     let over = chat.phase == "done" || chat.phase == "failed"
     HStack(spacing: 8) {
       ProviderMark(id: chat.provider).foregroundStyle(Tone.muted)
-      Text(model.words(chat)?.t ?? "Chat").font(.system(size: 13, weight: .semibold)).foregroundStyle(over ? Tone.muted : Color.white).lineLimit(1).layoutPriority(1)
+      Text(model.words(chat)?.t ?? (model.about.botName.isEmpty ? "Botkins" : model.about.botName)).font(.system(size: 13, weight: .semibold)).foregroundStyle(over ? Tone.muted : Color.white).lineLimit(1).layoutPriority(1)
       Text(chat.phase == "done" ? "" : model.label(chat)).font(.system(size: 13)).foregroundStyle(chat.phase == "needs-you" ? Tone.amber : Tone.muted).lineLimit(1)
       Spacer(minLength: 4)
       if chat.phase == "done" {

@@ -23,18 +23,27 @@ extension CardModel {
   /// A row's Botkin's name: sealed on the card, else the snapshot's.
   func botName(_ chat: CardChat) -> String? { words(chat)?.b ?? chat.bot.flatMap { bots[$0]?.name } }
 
-  var needYou: Int { chats.filter { $0.phase == "needs-you" }.count }
-  var atWork: Int { chats.filter { $0.phase == "working" || $0.phase == "thinking" }.count }
-  var allEnded: Bool { !chats.isEmpty && chats.allSatisfy { $0.phase == "done" || $0.phase == "failed" } }
+  /// A row's title: the chat's, else its Botkin's name, else "Botkins". Never "Chat" (link-host/cards.mjs, rowTitle).
+  func title(_ chat: CardChat) -> String {
+    if let t = words(chat)?.t, !t.isEmpty { return t }
+    return botName(chat) ?? "Botkins"
+  }
+
+  // The counts are the whole card's (the chats in `more` too), from the computer. An older one
+  // sends none: then the rows on show are counted.
+  private var shownWorking: [CardChat] { chats.filter { $0.phase == "working" || $0.phase == "thinking" } }
+  var needYou: Int { state.asking ?? chats.filter { $0.phase == "needs-you" }.count }
+  var atWork: Int { state.working ?? shownWorking.count }
+  var botkinsAtWork: Int { state.botkins ?? Set(shownWorking.map { $0.bot ?? $0.id }).count }
+  var allEnded: Bool { !chats.isEmpty && chats.allSatisfy { $0.phase == "done" || $0.phase == "failed" } && atWork == 0 && needYou == 0 }
 
   /// The header's left words: who needs you, who is at work, or how it all ended.
   var feedTitle: String {
     if needYou > 0 { return needYou == 1 ? "1 needs you" : "\(needYou) need you" }
     if allEnded { return chats.allSatisfy { $0.phase == "failed" } ? "Stopped" : "All done" }
-    let working = chats.filter { $0.phase == "working" || $0.phase == "thinking" }
-    let botkins = Set(working.map { $0.bot ?? $0.id })
-    if botkins.count == 1, let first = working.first, let name = botName(first) { return name + " is at work" }
-    return botkins.count == 1 ? "1 Botkin at work" : "\(botkins.count) Botkins at work"
+    let botkins = botkinsAtWork
+    if botkins == 1, let first = shownWorking.first, let name = botName(first) { return name + " is at work" }
+    return botkins == 1 ? "1 Botkin at work" : "\(botkins) Botkins at work"
   }
 
   /// The header's right words: how many others, or how long it all took.
@@ -123,7 +132,7 @@ struct FeedRow: View {
       FeedFace(model: model, chat: chat, size: compact ? 20 : 28)
       VStack(alignment: .leading, spacing: 1) {
         // White, not the tint a Link gives its words.
-        Text(model.words(chat)?.t ?? model.botName(chat) ?? "Chat").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.white).lineLimit(1)
+        Text(model.title(chat)).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.white).lineLimit(1)
         if !compact { Text(model.feedLine(chat)).font(.system(size: 12)).foregroundStyle(Tone.muted).lineLimit(1) }
       }
       Spacer(minLength: 6)
@@ -158,7 +167,7 @@ struct FeedAsk: View {
       // One line, so the card stays within the Lock Screen's 160 points.
       HStack(spacing: 8) {
         FeedFace(model: model, chat: chat, size: 22)
-        Text(model.words(chat)?.t ?? "A chat").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.white).lineLimit(1).layoutPriority(1)
+        Text(model.title(chat)).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.white).lineLimit(1).layoutPriority(1)
         if let name = model.botName(chat) { Text(name).font(.system(size: 12.5)).foregroundStyle(Tone.muted).lineLimit(1) }
         Spacer(minLength: 0)
       }
@@ -178,7 +187,7 @@ struct FeedStrip: View {
       HStack(spacing: -5) {
         ForEach(Array(chats.prefix(3)), id: \.id) { chat in FeedFace(model: model, chat: chat, size: 16) }
       }
-      Text(others == 1 ? (model.words(chats[0])?.t ?? "1 other chat") : "\(others) other chats").lineLimit(1)
+      Text(others == 1 ? model.title(chats[0]) : "\(others) other chats").lineLimit(1)
       if others == 1, chats[0].phase == "working" || chats[0].phase == "thinking" {
         Text("·")
         Running(since: chats[0].startedAt).frame(maxWidth: 44, alignment: .leading)
