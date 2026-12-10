@@ -4,9 +4,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import type { ModelInfo } from "../src/link/types";
+import { act, createElement as el } from "react";
+import type { Bot, ModelInfo, ProviderStatus } from "../src/link/types";
 import { createHostLists, hostListsWatch } from "../src/state/hostLists";
+import { hostListErrorMessage, resolveListHostMeta } from "../src/state/hostListError";
 import { buildUnifiedHostsStatus, itemListHost, scopePartsForHost } from "../src/state/unified";
+import { mount, phoneModule } from "./render-phone";
 
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -101,4 +104,355 @@ test("a bot's own backup model is saved on the bot's computer, like its model", 
   }
   // A host-wide backup model is still the Settings computer's.
   assert.equal((routeMobileCall("setModel", ["backup", null, value], ctx) as { hostId?: string }).hostId, "host-a");
+});
+
+test("hostListErrorMessage formats disconnected and non-connection errors with the computer's name", () => {
+  assert.deepEqual(hostListErrorMessage("That computer is not connected.", "Studio", true), { title: "Studio isn't connected" });
+  assert.deepEqual(hostListErrorMessage("not connected", "Studio", false), { title: "Studio isn't connected" });
+  assert.deepEqual(hostListErrorMessage("Your computer can't be reached right now.", "Mac Mini", false), { title: "Mac Mini isn't connected" });
+  assert.deepEqual(hostListErrorMessage("not connected", undefined, false), { title: "That computer isn't connected" });
+  assert.deepEqual(hostListErrorMessage("Provider crashed", "Studio", false), { title: "Couldn't load models from Studio", text: "Provider crashed" });
+  assert.deepEqual(hostListErrorMessage("Provider crashed", "Studio", false, "providers"), { title: "Couldn't load providers from Studio", text: "Provider crashed" });
+
+  const meta = resolveListHostMeta(
+    {
+      unified: true,
+      unifiedHosts: [
+        { id: "host-a", name: "MacBook", state: "online", included: true },
+        { id: "host-b", name: "Studio", state: "offline", included: true },
+        { id: "host-c", name: "Server", state: "offline", included: false },
+      ],
+      pairings: [{ serverId: "host-a", name: "MacBook" }, { serverId: "host-b", name: "Studio" }, { serverId: "host-c", name: "Server" }],
+      pairing: { serverId: "host-a", name: "MacBook" },
+      settingsHostId: "host-a",
+    },
+    "host-b",
+  );
+  assert.deepEqual(meta, { name: "Studio", disconnected: true });
+  assert.deepEqual(
+    resolveListHostMeta(
+      {
+        unified: true,
+        unifiedHosts: [{ id: "host-c", name: "Server", state: "offline", included: false }],
+        pairings: [],
+        pairing: null,
+        settingsHostId: "host-a",
+      },
+      "host-c",
+    ),
+    { name: "Server", disconnected: true },
+  );
+});
+
+const stub = (name: string) => ({ children, ...props }: Record<string, unknown>) => el(name, props, children as never);
+
+function createHooksHarness(callHost: (hostId: string, method: string, ...args: unknown[]) => Promise<unknown>) {
+  const { create } = require("zustand") as typeof import("zustand");
+  const useApp = create<Record<string, any>>(() => ({
+    unified: true,
+    pairing: { serverId: "host-a", name: "MacBook" },
+    pairings: [{ serverId: "host-a", name: "MacBook" }, { serverId: "host-b", name: "Studio" }],
+    unifiedHosts: [
+      { id: "host-a", name: "MacBook", state: "online", included: true, primary: true, bots: 1, providersRevision: 1 },
+      { id: "host-b", name: "Studio", state: "offline", included: true, primary: false, bots: 1, providersRevision: 1 },
+    ],
+    settingsHostId: "host-a",
+    link: "online",
+    parts: {
+      bots: [
+        { id: "b1", name: "Pip", role: "", instructions: "", hostId: "host-a", hostName: "MacBook" },
+        { id: "rh~host-b~b2", name: "Scout", role: "", instructions: "", hostId: "host-b", hostName: "Studio" },
+      ] as Bot[],
+      chats: [],
+      settings: {},
+      revs: { wiki: 0, providers: 1 },
+      meta: { capabilities: [], you: { kind: "owner" } },
+    },
+    models: [{ id: "a-model", name: "A model", provider: "copilot", providerName: "Copilot", efforts: [], available: true }] as ModelInfo[],
+    modelsHostId: "host-a",
+    providers: [{ id: "copilot", name: "Copilot", enabled: true, installed: true, connected: true, default: true }] as ProviderStatus[],
+    providersHostId: "host-a",
+  }));
+  const resets = new Set<() => void>();
+  const hooks = phoneModule("../src/state/hooks.ts", {
+    "@/ui/useOnShow": { useOnShow: () => true },
+    "./useAppActive": { useAppActive: (v: boolean) => v },
+    "./sessionActivity": { activityLabel: () => "", botActivity: () => "idle", chatActivity: () => "idle" },
+    "@/ui/avatarEngine": { isWorkingState: () => false, STATE_META: {} },
+    "../../link-host/avatar-activity.mjs": { IDLE_SLEEP_MS: 900_000 },
+    "./byId": { byId: (list: Array<{ id: string }> | undefined, id: string | undefined) => list?.find((x) => x.id === id) },
+    "./link": {
+      api: {
+        models: () => callHost("host-a", "models"),
+        providers: () => callHost("host-a", "providers"),
+        skills: () => Promise.resolve({ skills: [] }),
+        setModel: () => Promise.resolve(),
+      },
+      callHost,
+      watchChat: () => () => {},
+    },
+    "./store": { useApp, onComputerChange: (fn: () => void) => void resets.add(fn) },
+    "./team": { can: () => true },
+    "./unified": require("../src/state/unified"),
+    "./hostLists": require("../src/state/hostLists"),
+    "./hostListError": require("../src/state/hostListError"),
+    "./bootCacheLogic": { isReady: () => true },
+  }) as typeof import("../src/state/hooks");
+  return { useApp, hooks, resetComputer: () => resets.forEach((fn) => fn()) };
+}
+
+function loadModelPicker(hooks: typeof import("../src/state/hooks"), params: { scope?: string; id?: string }) {
+  const ui = {
+    Badge: stub("Badge"),
+    EmptyState: stub("EmptyState"),
+    Group: stub("Group"),
+    haptic: { select: () => {} },
+    IconButton: stub("IconButton"),
+    Label: stub("Label"),
+    Loading: stub("Loading"),
+    ProviderIcon: stub("ProviderIcon"),
+    radius: { md: 10 },
+    Row: stub("Row"),
+    Segmented: stub("Segmented"),
+    Sheet: stub("Sheet"),
+    space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20 },
+    T: stub("T"),
+    Tap: stub("Tap"),
+    useTheme: () => ({ colors: { accentText: "#000", faint: "#999", muted: "#666", sunken: "#eee", accent: "#000", ink: "#111" }, dark: false, type: { callout: {} } }),
+  };
+  return phoneModule("../src/features/models/ModelPicker.tsx", {
+    "expo-router": { router: { push: () => {}, back: () => {}, dismissTo: () => {} }, useLocalSearchParams: () => params },
+    "lucide-react-native": new Proxy({}, { get: (_t, name: string) => stub(name) }),
+    "react-native": { TextInput: stub("TextInput"), View: stub("View") },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
+    "@/state/hooks": hooks,
+    "@/state/hostListError": require("../src/state/hostListError"),
+    "@/state/link": { api: { setModel: () => Promise.resolve() }, attempt: (p: Promise<unknown>) => p },
+    "@/state/prefs": { setPrefs: () => {}, usePrefs: (sel: (p: { foldedProviders: string[] }) => unknown) => sel({ foldedProviders: [] }) },
+    "@/state/models": require("../src/state/models"),
+    "@/features/projects/projectChat": { heldMessageModel: () => null },
+    "@/features/work/routineModel": { heldRoutineModel: () => null },
+    "@/state/providerUsage": { useProviderUsage: () => ({ of: () => undefined }) },
+    "@/ui": ui,
+    "./facts": { contextFact: () => undefined },
+    "./modelRouter": { isRouterChoice: () => false, LEVEL_TEXT: {}, ROUTER_LEVELS: [] },
+    "./thinking": { fastCanChange: () => false, fastFlip: () => "off", SLIDER: { height: 32 }, sliderTarget: () => null },
+    "./ThinkingSlider": { FastSwitch: stub("FastSwitch"), ThinkingSlider: stub("ThinkingSlider") },
+    "./limits": { limitLine: () => undefined, limitTone: () => "ok", primaryLimit: () => undefined },
+    "./pages": require("../src/features/models/pages"),
+    "./shared": {
+      defaultProviderOf: (providers: ProviderStatus[] | undefined) => providers?.find((p) => p.default)?.id,
+      describeChoice: () => ({ provider: undefined, providerLabel: undefined, label: "Default" }),
+    },
+  }).default as React.ComponentType;
+}
+
+test("useHostList / useModelsFor / useProvidersFor return stable { value, error } snapshots and never fall back to host A", async (t) => {
+  let bOnline = false;
+  const calls: Array<[string, string]> = [];
+  const bModels: ModelInfo[] = [{ id: "b-model", name: "B model", provider: "claude", providerName: "Claude", efforts: [], available: true }];
+  const bProviders: ProviderStatus[] = [{ id: "claude", name: "Claude", enabled: true, installed: true, connected: true, default: true }];
+  const { hooks } = createHooksHarness(async (hostId, method) => {
+    calls.push([hostId, method]);
+    if (hostId === "host-b" && !bOnline) throw new Error("That computer is not connected.");
+    if (method === "models") return bModels;
+    if (method === "providers") return bProviders;
+    return [];
+  });
+
+  const snapshots: Array<{ models: ReturnType<typeof hooks.useModelsFor>; providers: ReturnType<typeof hooks.useProvidersFor> }> = [];
+  function Probe({ tick }: { tick: number }) {
+    void tick;
+    const models = hooks.useModelsFor("host-b");
+    const providers = hooks.useProvidersFor("host-b");
+    snapshots.push({ models, providers });
+    return el("Probe");
+  }
+
+  const mounted = await mount(el(Probe, { tick: 0 }));
+  t.after(mounted.unmount);
+  // Let the initial rejected promises settle.
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+  });
+
+  const failed = snapshots.at(-1)!;
+  assert.equal(failed.models.value, undefined, "failed host never falls back to host A's models");
+  assert.equal(failed.models.error, "That computer is not connected.");
+  assert.equal(failed.models.loading, false);
+  assert.equal(failed.providers.value, undefined, "failed host never falls back to host A's providers");
+  assert.equal(failed.providers.error, "That computer is not connected.");
+  assert.equal(failed.providers.loading, false);
+
+  // Re-rendering without store changes keeps the exact same snapshot references (no useSyncExternalStore churn).
+  await act(async () => {
+    mounted.root.update(el(Probe, { tick: 1 }));
+  });
+  assert.equal(snapshots.at(-1)!.models, failed.models);
+  assert.equal(snapshots.at(-1)!.providers, failed.providers);
+
+  // Reloading after B comes back online clears the error and populates B's lists.
+  bOnline = true;
+  await act(async () => {
+    await Promise.all([failed.models.reload(), failed.providers.reload()]);
+  });
+  const recovered = snapshots.at(-1)!;
+  assert.deepEqual(recovered.models.value?.map((m) => m.id), ["b-model"]);
+  assert.equal(recovered.models.error, undefined);
+  assert.equal(recovered.models.loading, false);
+  assert.deepEqual(recovered.providers.value?.map((p) => p.id), ["claude"]);
+  assert.equal(recovered.providers.error, undefined);
+  assert.ok(calls.filter(([h, m]) => h === "host-b" && m === "models").length >= 2);
+  assert.ok(calls.filter(([h, m]) => h === "host-b" && m === "providers").length >= 2);
+});
+
+test("ModelPicker shows '<computer> isn't connected' with Retry on failed host list, and Retry reloads B's models and providers", async (t) => {
+  let mode: "offline" | "pending" | "online" = "offline";
+  const calls: Array<[string, string]> = [];
+  const pendingResolvers: Array<() => void> = [];
+  const bModels: ModelInfo[] = [{ id: "b-model", name: "B model", provider: "claude", providerName: "Claude", efforts: [], available: true }];
+  const bProviders: ProviderStatus[] = [{ id: "claude", name: "Claude", enabled: true, installed: true, connected: true, default: true }];
+
+  const { hooks } = createHooksHarness((hostId, method) => {
+    calls.push([hostId, method]);
+    if (hostId !== "host-b") return Promise.reject(new Error("Unexpected call to " + hostId));
+    if (mode === "offline") return Promise.reject(new Error("That computer is not connected."));
+    const answer = method === "models" ? bModels : bProviders;
+    if (mode === "pending") {
+      return new Promise((resolve) => {
+        pendingResolvers.push(() => resolve(answer));
+      });
+    }
+    return Promise.resolve(answer);
+  });
+
+  const ModelPicker = loadModelPicker(hooks, { scope: "bot", id: "rh~host-b~b2" });
+  const view = await mount(el(ModelPicker));
+  t.after(view.unmount);
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+  });
+
+  // Exits loading state and shows the error with Retry; never shows host A's models.
+  assert.equal(view.root.root.findAll((n) => (n.type as unknown) === "Loading").length, 0, "loading state is exited");
+  const empties = view.root.root.findAll((n) => (n.type as unknown) === "EmptyState");
+  assert.equal(empties.length, 1);
+  assert.equal(empties[0].props.title, "Studio isn't connected");
+  assert.equal(empties[0].props.action, "Retry");
+  assert.equal(JSON.stringify(view.root.toJSON()).includes("A model"), false, "never falls back to host A's models");
+  assert.equal(view.root.root.findByType("Sheet" as never).props.actionDisabled, true);
+
+  // Tapping Retry while B is still offline retries both lists and returns to the error state (not stuck loading).
+  const beforeCalls = calls.length;
+  await act(async () => {
+    empties[0].props.onAction();
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  assert.deepEqual(calls.slice(beforeCalls), [["host-b", "models"], ["host-b", "providers"]]);
+  assert.equal(view.root.root.findAll((n) => (n.type as unknown) === "Loading").length, 0);
+  assert.equal(view.root.root.findAll((n) => (n.type as unknown) === "EmptyState")[0]?.props.title, "Studio isn't connected");
+
+  // Bring B back online (deferred) and tap Retry: shows Loading while in flight, then renders B's models once resolved.
+  mode = "pending";
+  const retryCallsStart = calls.length;
+  await act(async () => {
+    view.root.root.findAll((n) => (n.type as unknown) === "EmptyState")[0]!.props.onAction();
+  });
+  assert.deepEqual(calls.slice(retryCallsStart), [["host-b", "models"], ["host-b", "providers"]]);
+  assert.equal(view.root.root.findAll((n) => (n.type as unknown) === "Loading").length, 1, "shows loading while Retry is in flight");
+  assert.equal(view.root.root.findAll((n) => (n.type as unknown) === "EmptyState").length, 0);
+
+  await act(async () => {
+    while (pendingResolvers.length) pendingResolvers.shift()!();
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  assert.equal(view.root.root.findAll((n) => (n.type as unknown) === "Loading").length, 0);
+  assert.equal(view.root.root.findAll((n) => (n.type as unknown) === "EmptyState").length, 0);
+  const rendered = JSON.stringify(view.root.toJSON());
+  assert.ok(rendered.includes("B model"), "renders host B's models after Retry succeeds");
+  assert.equal(rendered.includes("A model"), false, "never renders host A's models");
+});
+
+test("ModelInfo shows '<computer> isn't connected' with Retry when its host list fails", async (t) => {
+  let online = false;
+  const bModels: ModelInfo[] = [{ id: "b-model", name: "B model", provider: "claude", providerName: "Claude", efforts: [], available: true }];
+  const bProviders: ProviderStatus[] = [{ id: "claude", name: "Claude", enabled: true, installed: true, connected: true, default: true }];
+  const { hooks } = createHooksHarness(async (hostId, method) => {
+    if (hostId === "host-b" && !online) throw new Error("That computer is not connected.");
+    return method === "models" ? bModels : bProviders;
+  });
+  const ui = {
+    EmptyState: stub("EmptyState"),
+    Group: stub("Group"),
+    Label: stub("Label"),
+    Loading: stub("Loading"),
+    ProviderIcon: stub("ProviderIcon"),
+    Row: stub("Row"),
+    Sheet: stub("Sheet"),
+    space: { xs: 4, sm: 8, md: 12, lg: 16 },
+    T: stub("T"),
+  };
+  const ModelInfo = phoneModule("../src/features/models/ModelInfo.tsx", {
+    "expo-router": { router: { back: () => {} }, useLocalSearchParams: () => ({ model: "b-model", provider: "claude", hostId: "host-b" }) },
+    "lucide-react-native": { CircleHelp: stub("CircleHelp") },
+    "react-native": { View: stub("View") },
+    "@/state/hooks": hooks,
+    "@/state/hostListError": require("../src/state/hostListError"),
+    "@/state/models": require("../src/state/models"),
+    "@/ui": ui,
+    "./facts": { effortRows: () => [], modelFacts: () => [] },
+    "./modelRouter": { isRouterChoice: () => false, LEVEL_TEXT: {} },
+  }).default as React.ComponentType;
+
+  const view = await mount(el(ModelInfo));
+  t.after(view.unmount);
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  assert.equal(view.root.root.findAll((n) => (n.type as unknown) === "Loading").length, 0);
+  const empty = view.root.root.findAll((n) => (n.type as unknown) === "EmptyState")[0];
+  assert.equal(empty?.props.title, "Studio isn't connected");
+  assert.equal(empty?.props.action, "Retry");
+
+  online = true;
+  await act(async () => {
+    empty.props.onAction();
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  assert.equal(view.root.root.findAll((n) => (n.type as unknown) === "EmptyState").length, 0);
+  assert.ok(JSON.stringify(view.root.toJSON()).includes("B model"));
+});
+
+test("when the Settings host itself is offline in unified mode, useModelsFor returns its error and recovers on reload", async (t) => {
+  let bOnline = false;
+  const bModels: ModelInfo[] = [{ id: "b-model", name: "B model", provider: "claude", providerName: "Claude", efforts: [], available: true }];
+  const { useApp, hooks } = createHooksHarness(async (hostId, method) => {
+    if (hostId === "host-b" && !bOnline) throw new Error("That computer is not connected.");
+    return method === "models" ? bModels : [];
+  });
+  useApp.setState({ settingsHostId: "host-b", models: undefined, modelsHostId: null, providers: undefined, providersHostId: null });
+
+  const seen: Array<ReturnType<typeof hooks.useModelsFor>> = [];
+  function Probe() {
+    seen.push(hooks.useModelsFor("host-b"));
+    return el("Probe");
+  }
+  const mounted = await mount(el(Probe));
+  t.after(mounted.unmount);
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  const failed = seen.at(-1)!;
+  assert.equal(failed.value, undefined);
+  assert.equal(failed.error, "That computer is not connected.");
+  assert.equal(failed.loading, false);
+
+  bOnline = true;
+  await act(async () => {
+    await failed.reload();
+  });
+  const ok = seen.at(-1)!;
+  assert.deepEqual(ok.value?.map((m) => m.id), ["b-model"]);
+  assert.equal(ok.error, undefined);
+  assert.equal(ok.loading, false);
 });

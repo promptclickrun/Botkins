@@ -3,16 +3,21 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { CircleHelp } from "lucide-react-native";
 import { View } from "react-native";
-import { useModels, usePart, useProviders } from "@/state/hooks";
+import { useItemListHost, useListHostMeta, useModelsFor, usePart, useProvidersFor } from "@/state/hooks";
+import { hostListErrorMessage } from "@/state/hostListError";
 import { effortLabel, providerName } from "@/state/models";
 import { EmptyState, Group, Label, Loading, ProviderIcon, Row, Sheet, space, T } from "@/ui";
 import { effortRows, modelFacts } from "./facts";
 import { isRouterChoice, LEVEL_TEXT, type RouterLevel } from "./modelRouter";
 
 export default function ModelInfo() {
-  const params = useLocalSearchParams<{ model?: string; provider?: string }>();
-  const models = useModels();
-  const providers = useProviders();
+  const params = useLocalSearchParams<{ model?: string; provider?: string; hostId?: string }>();
+  const listHost = useItemListHost(params.hostId);
+  const modelsState = useModelsFor(params.hostId);
+  const providersState = useProvidersFor(params.hostId);
+  const hostMeta = useListHostMeta(listHost);
+  const models = modelsState.value;
+  const providers = providersState.value;
   const detailed = !!usePart("meta")?.capabilities.includes("models-v2");
   const model = models?.find((m) => m.id === params.model && (m.provider ?? "") === (params.provider ?? "")) ?? models?.find((m) => m.id === params.model && !params.provider);
   const provider = providers?.find((p) => p.id === model?.provider);
@@ -20,7 +25,18 @@ export default function ModelInfo() {
   if (!models)
     return (
       <Sheet title="Model">
-        <Loading />
+        {modelsState.error && !modelsState.loading ? (
+          <EmptyState
+            {...hostListErrorMessage(modelsState.error, hostMeta.name, hostMeta.disconnected)}
+            action="Retry"
+            onAction={() => {
+              void modelsState.reload();
+              void providersState.reload();
+            }}
+          />
+        ) : (
+          <Loading />
+        )}
       </Sheet>
     );
   if (!model)

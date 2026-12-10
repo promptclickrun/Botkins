@@ -52,8 +52,8 @@ export default function ContextSheet() {
   const activeRun = useApp((state) => state.running[chatId]);
   const running = activeRun?.status === "Working";
   const settings = useSettings();
-  const models = useModelsFor(chat?.hostId);
-  const providers = useProvidersFor(chat?.hostId);
+  const { value: models } = useModelsFor(chat?.hostId);
+  const { value: providers } = useProvidersFor(chat?.hostId);
   const loaded = useLoaded(chat?.botId, chatId);
   const [compacting, setCompacting] = useState(false);
 
