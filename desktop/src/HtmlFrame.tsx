@@ -44,8 +44,9 @@ export default function HtmlFrame({ frame, height, title, store }: { frame: stri
   const toldRev = useRef(store?.rev);
   const [size, setSize] = useState(() => clamp(height, 160));
   const [phase, setPhase] = useState<"loading" | "ready" | "failed">("loading");
-  // Reload makes a new frame.
+  // Reload makes a new frame; frameRev changes when a panel build updates or rolls back with a preserved frame id.
   const [attempt, setAttempt] = useState(0);
+  const frameRev = store?.frameRev ?? 0;
   const name = title || "View from a bot";
   // The bridge says "ready" each time the page loads. A load without it is something else: an error page.
   const heard = useRef(false);
@@ -89,6 +90,23 @@ export default function HtmlFrame({ frame, height, title, store }: { frame: stri
             post({ botkins: 1, type: "result", id: m.id, value: true });
           }, refuse);
       }
+      // botkins.db.query(): read-only SQLite query on opt-in panels (allowed on load without gesture).
+      else if (m.type === "dbQuery") {
+        const query = held.current?.dbQuery;
+        if (!query) reply(m.id, Promise.reject(new Error("This panel does not have a database.")));
+        else reply(m.id, query(String(m.sql ?? ""), m.params as unknown[] | Record<string, unknown> | undefined));
+      }
+      // botkins.db.exec(): allowlisted table DML/DDL gated by user interaction and host pacing.
+      else if (m.type === "dbExec") {
+        const exec = held.current?.dbExec;
+        if (!exec) {
+          reply(m.id, Promise.reject(new Error(held.current?.dbQuery ? "You can look at this space, not change it." : "This panel does not have a database.")));
+        } else if (!gateOf(frame).allow()) {
+          reply(m.id, Promise.reject(new Error("Interact with this panel before saving changes.")));
+        } else {
+          reply(m.id, exec(String(m.sql ?? ""), m.params as unknown[] | Record<string, unknown> | undefined));
+        }
+      }
       else if (m.type === "answer" || m.type === "open") {
         // Only a view the person is working in may hand over text or ask to open a page: the frame has
         // the focus once they click or tab into it. A view that is merely on screen can't act by itself.
@@ -110,7 +128,7 @@ export default function HtmlFrame({ frame, height, title, store }: { frame: stri
       watch.disconnect();
       window.clearTimeout(timer);
     };
-  }, [frame, attempt]);
+  }, [frame, attempt, frameRev]);
 
   // botkins.state.onChange(): the page hears of a change someone else made, not of its own save.
   const rev = store?.rev;
@@ -135,10 +153,10 @@ export default function HtmlFrame({ frame, height, title, store }: { frame: stri
   return (
     <div className={"html-frame" + (phase === "loading" ? " loading" : "")} style={{ ["--frame-start" as string]: clamp(height, 160) + "px" }}>
       <iframe
-        key={attempt}
+        key={attempt + "-" + frameRev}
         ref={ref}
         sandbox="allow-scripts"
-        src={"botkins-app://frame-" + frame + "/"}
+        src={"botkins-app://frame-" + frame + "/" + (frameRev ? "?v=" + frameRev : "")}
         referrerPolicy="no-referrer"
         title={name}
         height={size}

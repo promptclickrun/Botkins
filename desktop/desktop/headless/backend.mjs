@@ -148,6 +148,7 @@ export function headlessBackend(rawRequest, version, { team = () => null, log = 
   let hasVideo = false;
   let superKey = false;
   let hasPointer = false;
+  let hasGeofence = false;
   // Set when the list of capabilities was dropped: the next look asks for a whole answer, so a
   // workspace that comes back with the same epoch still sends its list.
   let needList = false;
@@ -244,6 +245,9 @@ export function headlessBackend(rawRequest, version, { team = () => null, log = 
       startMcpSignIn: (...args) => request("startMcpSignIn", args),
       finishMcpSignIn: (...args) => request("finishMcpSignIn", args),
     },
+    get onGeofence() {
+      return hasGeofence ? (payload, meta) => request("geofence", [payload, meta]) : undefined;
+    },
     screen: {
       get superKey() { return available && superKey; },
       get openVideo() { return available && hasVideo ? openWorkspaceVideo : undefined; },
@@ -276,7 +280,7 @@ export function headlessBackend(rawRequest, version, { team = () => null, log = 
         if (!telling) held = typeof next.team === "string" ? next.team : null;
         await tell();
         for (const person of [...toRelease]) await release(person).catch(() => {});
-        const changed = revision !== next.version || available !== next.display;
+        const changed = revision !== next.version || available !== next.display || hasGeofence !== (next.geofence === true);
         if (next.snapshot) {
           snapshot = next.snapshot;
           // Only an answer that carries the whole list sets it. One that was asked before a drop
@@ -296,6 +300,7 @@ export function headlessBackend(rawRequest, version, { team = () => null, log = 
         hasVideo = next.video === true;
         superKey = next.superKey === true;
         hasPointer = next.pointer === true;
+        hasGeofence = next.geofence === true;
         // What people did in a space since the last look (a workspace from before this sends none). The snapshot above is already
         // the one that holds it. Handed over before the change is told, so that nothing that listens there can lose it.
         handSpaceEvents(next.spaceEvents, spaceEvent);
@@ -313,8 +318,9 @@ export function headlessBackend(rawRequest, version, { team = () => null, log = 
         // stay: without them a phone would say "update the app" for a computer that only cannot
         // be reached. The next look asks for a whole answer, and that answer replaces the list.
         const hadPromise = dropPromises();
-        if (available || hadPromise) {
+        if (available || hadPromise || hasGeofence) {
           available = false;
+          hasGeofence = false;
           changes.emit("change");
         }
       }

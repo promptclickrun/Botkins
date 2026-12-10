@@ -17,6 +17,7 @@ import { streamFetch } from "@/link/stream";
 import type { A2uiActionPayload, A2uiFunctionRpcPayload, A2uiPatchDataPayload, Calls, ChatDetail, Parts, ScreenFrame, ScreenInput } from "@/link/types";
 import { textMode, useChatPrefs } from "./chatPrefs";
 import { loadPrefs, setPrefs, usePrefs } from "./prefs";
+import { bootGeofences } from "@/device/geofences";
 import { newPresenceKey, removePresenceKey } from "./presence";
 import { currentOf, hasRoom, indexOf, type Kept, NO_COMPUTERS, pairingKey, readKeptComputers, savedIds, startupComputers, tidy, TOO_MANY, using, withDetails, withPairing, without } from "./computers";
 import { applyParts, forgetComputer, mergeChat, onComputerChange, showToast, useApp } from "./store";
@@ -853,6 +854,7 @@ async function startApp() {
     }
   }
   await prefsRead;
+  void bootGeofences();
   kept = startupComputers(kept, usePrefs.getState().primaryHost);
   const held = useApp.getState();
   const pairing = savedStorageLocked ? held.pairing : currentOf(kept);
@@ -1434,11 +1436,24 @@ async function handleMergedSpaceCall(method: string, args: unknown[], primaryId:
     };
     pushList(input.order, "order");
     pushList(input.pinned, "pinned");
+    // Build canonical cross-host pinOrder so desktop and phone sync the exact pinned order across all hosts.
+    const pinOrder: string[] = [];
+    for (const id of input.pinned ?? []) {
+      const m = mergedById.get(id);
+      const key = m?.builtin
+        ? "builtin:" + m.builtin
+        : (() => {
+            const hid = hostOfId(id, primaryId);
+            if (!hid) return null;
+            return "host:" + hid + ":" + unscopeId(id);
+          })();
+      if (key && !pinOrder.includes(key)) pinOrder.push(key);
+    }
     await Promise.all(
       [...perHost.entries()].map(([hid, plan]) => {
         const entry = pool.get(hid);
         if (!entry || entry.link !== "online") return Promise.resolve();
-        return entry.client.call("link.spaces.arrange", plan).catch(() => {});
+        return entry.client.call("link.spaces.arrange", { ...plan, pinOrder }).catch(() => {});
       }),
     );
     return null;
@@ -1512,6 +1527,9 @@ export const api = new Proxy({} as Api, {
         settingsHostId: usePrefs.getState().settingsHost,
         poolIds: [...pool.keys()],
       });
+      if (route.kind === "unavailable") {
+        return Promise.reject(new LinkError("offline", route.error));
+      }
       if (route.kind === "fanout") {
         return Promise.all(
           route.calls.map((c) => {
@@ -1543,6 +1561,63 @@ export function boundApi(): { api: Api; isCurrent: () => boolean } {
     },
   });
   return { api: bound, isCurrent };
+}
+
+type MemoryImportMethod =
+  | "botMemoryImportConnectors"
+  | "botMemoryImportUploadChunk"
+  | "botMemoryImportParse"
+  | "botMemoryImportStatus"
+  | "botMemoryImportConfirm"
+  | "botMemoryImportCancel";
+
+export type BoundBotHost = {
+  hostId: string | null;
+  rawBotId: string;
+  isAlive: () => boolean;
+  call<K extends MemoryImportMethod>(
+    method: K,
+    ...rest: Calls[K] extends (botId: string, ...args: infer R) => unknown ? R : never
+  ): Promise<ReturnType<Calls[K]>>;
+};
+
+/**
+ * Pin a bot-scoped memory import flow to the exact host LinkClient and unscoped botId resolved
+ * before the picker or parse begins. Never scans payload arguments for host prefixes, and fails
+ * closed if the pinned host changes, disconnects, or is unpaired mid-flow.
+ */
+export function bindBotHost(botId: string): BoundBotHost {
+  const unified = pool.size > 0;
+  const parsed = unified ? parseScopedId(botId) : null;
+  const primaryHostId = currentOf(kept)?.serverId ?? null;
+  const targetHostId = unified
+    ? (parsed?.hostId ?? primaryHostId)
+    : (useApp.getState().pairing?.serverId ?? null);
+  const rawBotId = parsed ? parsed.rawId : botId;
+  const pinnedClient = unified ? (targetHostId ? pool.get(targetHostId)?.client ?? null : null) : client;
+
+  const isAlive = () => {
+    if (!pinnedClient) return false;
+    if (unified) {
+      return !!targetHostId && pool.get(targetHostId)?.client === pinnedClient;
+    }
+    return client === pinnedClient && (targetHostId === null || useApp.getState().pairing?.serverId === targetHostId);
+  };
+
+  return {
+    hostId: targetHostId,
+    rawBotId,
+    isAlive,
+    call<K extends MemoryImportMethod>(
+      method: K,
+      ...rest: Calls[K] extends (botId: string, ...args: infer R) => unknown ? R : never
+    ): Promise<ReturnType<Calls[K]>> {
+      if (!pinnedClient || !isAlive()) {
+        return Promise.reject(new LinkError("offline", "Computer changed or disconnected. Try again."));
+      }
+      return pinnedClient.call(method, rawBotId, ...rest);
+    },
+  };
 }
 
 /** The frame request belongs to the viewer and the computer on which it opened. */

@@ -780,3 +780,27 @@ test("unified desktop usage export fetches from bound settingsHost and fails wit
   assert.equal(existsSync(outFail), false, "no file written when remote settingsHost is disconnected");
 });
 
+test("unified desktop routes all 9 people-graph-v1 methods to selected settingsHost", async () => {
+  const { PEOPLE_GRAPH_METHODS } = await import("../desktop/link/methods.mjs");
+  assert.equal(PEOPLE_GRAPH_METHODS.length, 9);
+  for (const method of PEOPLE_GRAPH_METHODS) {
+    assert.deepEqual(
+      routeUnifiedCall(method, [{}], { settingsHost: "srv-linux" }),
+      { kind: "remote", hostId: "srv-linux", name: method, args: [{}] },
+      `${method} must route to remote settingsHost`,
+    );
+    assert.deepEqual(
+      routeUnifiedCall(method, [{}], { settingsHost: "local" }),
+      { kind: "local", args: [{}] },
+      `${method} must stay local when settingsHost is local`,
+    );
+  }
+  const hostShapedFact = scopeId("srv-other", "token-42");
+  const saveArgs = [{ kind: "person", name: "Alex", fact: hostShapedFact, summary: hostShapedFact }];
+  assert.deepEqual(
+    routeUnifiedCall("peopleSave", saveArgs, { settingsHost: "srv-linux" }),
+    { kind: "remote", hostId: "srv-linux", name: "peopleSave", args: saveArgs },
+    "peopleSave with host-shaped free text must stay on settingsHost without mutating arguments",
+  );
+});
+

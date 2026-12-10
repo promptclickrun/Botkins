@@ -16,6 +16,7 @@ const KINDS: { value: Kind; label: string }[] = [
   { value: "weekdays", label: "Weekdays" },
   { value: "weekly", label: "Weekly" },
   { value: "custom", label: "Custom" },
+  { value: "geofence", label: "Place" },
 ];
 const DAYS = [
   { letter: "S", name: "Sunday" },
@@ -29,14 +30,23 @@ const DAYS = [
 /** The phone's own time zone. */
 export const phoneZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-export type CadenceDraft = { kind: Kind; time: string; days: number[]; date: string; cron: string };
+export type CadenceDraft = {
+  kind: Kind;
+  time: string;
+  days: number[];
+  date: string;
+  cron: string;
+  label?: string;
+  event?: "enter" | "exit" | "both";
+};
 
 /** A draft for a cadence, or the default one: weekdays at 9. */
 export function draftOfCadence(cadence: Cadence | undefined): CadenceDraft {
   const tomorrow = dateToDay(new Date(Date.now() + 24 * 60 * 60 * 1000));
-  const base: CadenceDraft = { kind: "weekdays", time: "09:00", days: [1], date: tomorrow, cron: "" };
+  const base: CadenceDraft = { kind: "weekdays", time: "09:00", days: [1], date: tomorrow, cron: "", label: "Home", event: "enter" };
   if (!cadence) return base;
   if (cadence.kind === "custom") return { ...base, kind: "custom", cron: cadence.cron };
+  if (cadence.kind === "geofence") return { ...base, kind: "geofence", label: cadence.label, event: cadence.event };
   if (cadence.kind === "once") return { ...base, kind: "once", time: cadence.time, date: cadence.date };
   if (cadence.kind === "weekly") return { ...base, kind: "weekly", time: cadence.time, days: cadence.days };
   return { ...base, kind: cadence.kind, time: cadence.time };
@@ -50,6 +60,8 @@ export function cadenceOf(draft: CadenceDraft): Cadence {
       return { kind: "weekly", time: draft.time, days: [...draft.days].sort((a, b) => a - b) };
     case "custom":
       return { kind: "custom", cron: draft.cron.trim().replace(/\s+/g, " ") };
+    case "geofence":
+      return { kind: "geofence", label: (draft.label ?? "Home").trim() || "Home", event: draft.event ?? "enter" };
     default:
       return { kind: draft.kind, time: draft.time };
   }
@@ -89,7 +101,7 @@ export function usePreview(cadence: Cadence, timezone: string): Preview {
 export const scheduleOk = (preview: Preview, kind: Kind) => preview.state === "ok" || (preview.state === "loading" && kind !== "custom");
 
 /** The kinds, the days, the time or date or cron, and the next run. `label` names the group ("Schedule", "Repeats"). */
-export function CadenceFields({ draft, onChange, preview, allowOnce = true, label = "Schedule" }: { draft: CadenceDraft; onChange: (patch: Partial<CadenceDraft>) => void; preview: Preview; allowOnce?: boolean; label?: string }) {
+export function CadenceFields({ draft, onChange, preview, allowOnce = true, allowGeofence = false, label = "Schedule" }: { draft: CadenceDraft; onChange: (patch: Partial<CadenceDraft>) => void; preview: Preview; allowOnce?: boolean; allowGeofence?: boolean; label?: string }) {
   const { colors } = useTheme();
   const [picker, setPicker] = useState<"time" | "date" | null>(null);
   const pick = (mode: "time" | "date") => {
@@ -97,12 +109,12 @@ export function CadenceFields({ draft, onChange, preview, allowOnce = true, labe
     const apply = (date: Date) => onChange(mode === "time" ? { time: dateToTime(date) } : { date: dateToDay(date) });
     if (!openAndroidPicker(mode, value, apply)) setPicker(picker === mode ? null : mode);
   };
-  const hasTime = draft.kind !== "custom";
+  const hasTime = draft.kind !== "custom" && draft.kind !== "geofence";
   return (
     <View style={{ gap: space.md }}>
       <Label style={{ marginBottom: 0 }}>{label}</Label>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginHorizontal: -space.xl }} contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.sm }}>
-        {KINDS.filter((kind) => allowOnce || kind.value !== "once").map((kind) => (
+        {KINDS.filter((kind) => (allowOnce || kind.value !== "once") && (allowGeofence || draft.kind === "geofence" || kind.value !== "geofence")).map((kind) => (
           <Chip
             key={kind.value}
             label={kind.label}
@@ -139,7 +151,33 @@ export function CadenceFields({ draft, onChange, preview, allowOnce = true, labe
         </View>
       )}
 
-      {draft.kind === "custom" ? (
+      {draft.kind === "geofence" ? (
+        <View style={{ gap: space.md }}>
+          <Field
+            label="Place name"
+            placeholder="Home, Work, or Gym"
+            value={draft.label ?? ""}
+            onChangeText={(labelText) => onChange({ label: labelText })}
+            hint="Matches a place configured in Settings > Location on your phone."
+          />
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
+            {(
+              [
+                ["enter", "When arriving"],
+                ["exit", "When leaving"],
+                ["both", "Arriving or leaving"],
+              ] as const
+            ).map(([ev, text]) => (
+              <Chip
+                key={ev}
+                label={text}
+                selected={(draft.event ?? "enter") === ev}
+                onPress={() => onChange({ event: ev })}
+              />
+            ))}
+          </View>
+        </View>
+      ) : draft.kind === "custom" ? (
         <Field
           mono
           placeholder="0 9 * * 1-5"

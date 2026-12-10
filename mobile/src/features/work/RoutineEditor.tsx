@@ -358,7 +358,12 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
         )}
       </View>
 
-      <CadenceFields draft={draft} onChange={set} preview={preview} />
+      <CadenceFields
+        draft={draft}
+        onChange={set}
+        preview={preview}
+        allowGeofence={meta?.you?.kind !== "member" && !!capabilities?.includes("geofences-v1")}
+      />
 
       {canDeliver && (
         <View style={{ gap: space.md }}>

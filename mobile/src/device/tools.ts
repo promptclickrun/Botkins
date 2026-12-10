@@ -27,7 +27,7 @@ export const PHONE_TOOLS = {
   phone_health_summary: { source: "health", level: "read", args: ["from", "to"], label: "Read your Health summary" },
   phone_health_samples: { source: "health", level: "read", args: ["type", "from", "to", "limit"], label: "Read your Health records" },
   phone_health_log: { source: "health", level: "interact", args: ["type", "value", "at"], label: "Logged to Health" },
-  phone_location: { source: "location", level: "read", args: [], label: "Checked where you are" },
+  phone_location: { source: "location", level: "read", args: ["detail"], label: "Checked where you are" },
   phone_photos_recent: { source: "photos", level: "read", args: ["limit", "from", "to", "album", "kind"], label: "Listed your photos" },
   phone_photos_get: { source: "photos", level: "read", args: ["id", "maxSize"], label: "Brought over a photo" },
   phone_photos_save: { source: "photos", level: "interact", args: ["path", "album"], label: "Saved a picture to Photos" },

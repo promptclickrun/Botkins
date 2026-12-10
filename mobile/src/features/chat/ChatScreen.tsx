@@ -15,7 +15,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Bot, ChatContext, ChatSummary, Message, MessagePin, Preferences, Project, QueuedMessage, Run } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { type AvatarState, useBot, useBots, useCan, useCapability, useChat, useChatActivity, useChatAvatarState, useModels, usePart, useSettings, useWatchedChat } from "@/state/hooks";
-import { api, attempt, loadEarlier, reactToMessage } from "@/state/link";
+import { api, attempt, hostView, loadEarlier, reactToMessage } from "@/state/link";
+import { parseScopedId } from "@/state/unified";
+import { detectClientTimeZone } from "@/state/timezones";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { effectiveModel, effortLabel, findModel, modelName } from "@/state/models";
 import { AgentChip } from "@/features/projects/AgentChip";
@@ -1013,8 +1015,12 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       mentions: card && boardMentions ? [{ kind: "board" as const, id: card.id, label: card.title, body: card.body, board: card.kind }, ...mentions].slice(0, MAX_MENTIONS) : mentions };
     const legacy = withIds ? undefined : { from: before.length, queued: new Set(queued?.map(q => q.id)) };
     const delivery = options?.delivery ?? useChatPrefs.getState().busyDelivery ?? "steer";
+    // Resolve the destination chat's host owner identity before attaching client time zone.
+    const destHostId = parseScopedId(chatId)?.hostId ?? useApp.getState().pairing?.serverId;
+    const destOwner = destHostId ? hostView(destHostId).parts.meta?.you?.kind === "owner" : false;
+    const clientTz = destOwner ? detectClientTimeZone() : undefined;
     return pendingSends.send(chatId, bubble, () => api.send(chatId, message, {
-      ...sent, ...(withIds && { clientMessageId }), delivery, ...(agent && { agent }),
+      ...sent, ...(withIds && { clientMessageId }), delivery, ...(agent && { agent }), ...(clientTz && { tz: clientTz }),
     }), legacy).then(
       () => {
         // A model picked in a project chat is for that one message: the next goes to the agent's default.

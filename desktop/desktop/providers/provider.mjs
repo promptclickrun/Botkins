@@ -123,6 +123,9 @@ export function defineTool(
     skipPermission = true,
     defer = "never",
     family,
+    mcpServer,
+    readOnly,
+    annotations,
     sourceMeta,
   },
 ) {
@@ -139,6 +142,9 @@ export function defineTool(
     skipPermission,
     defer,
     ...(family ? { family } : {}),
+    ...(mcpServer ? { mcpServer } : {}),
+    ...(typeof readOnly === "boolean" ? { readOnly } : {}),
+    ...(annotations && typeof annotations === "object" ? { annotations } : {}),
   };
   if (sourceMeta && typeof sourceMeta === "object") {
     Object.defineProperty(tool, "sourceMeta", { value: sourceMeta, enumerable: false, configurable: true });

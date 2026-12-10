@@ -398,6 +398,75 @@
 .int-mem-chain small {
   color: var(--muted);
 }
+.int-mem-import {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.int-mem-import-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.int-mem-import-head strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.int-mem-import-controls,
+.int-mem-import-override {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.int-mem-import-status {
+  font-weight: 500;
+  margin: 0;
+}
+.int-mem-import-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 14px 10px;
+}
+.int-mem-import-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.int-mem-import-grouphead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0 2px;
+}
+.int-mem-import-groupactions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.int-mem-import-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+.int-mem-import-row input[type="checkbox"] {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+.int-mem-import-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
 .memory-peek {
   margin: 4px 0 6px;
   padding: 8px 10px;

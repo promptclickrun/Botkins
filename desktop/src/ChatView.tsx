@@ -7,6 +7,7 @@ import { ImageGenItem } from "./ImageGenItem"; // Image generation mount
 import { IncomingAgentMessage } from "./IncomingAgentMessage";
 import AlertActions, { hasProactiveTeam, hasProactiveTraces } from "./AlertActions";
 import { helloLine, starterPrompts } from "./shared/starterPrompts";
+import { detectClientTimeZone } from "./shared/timezones";
 import WorkflowActionCard from "./WorkflowActionCard";
 import A2uiSurface from "./A2uiSurface";
 import {
@@ -1801,7 +1802,7 @@ function ChatViewBody({
         {!live && !group && openLine(run) && (
           <div className="timeline-open" role="status">
             <span>{openLine(run)}</span>
-            {run.id === lastUserRun && !busy && <button className="secondary" onClick={() => void window.botkins.send(chat.id, CONTINUE_OPEN_STEPS).catch((e) => setNotice(e.message))}>Continue</button>}
+            {run.id === lastUserRun && !busy && <button className="secondary" onClick={() => { const tz = state.remote?.using?.member !== true && !(chat as { createdBy?: string }).createdBy ? detectClientTimeZone() : undefined; void window.botkins.send(chat.id, CONTINUE_OPEN_STEPS, tz ? { tz } : undefined).catch((e) => setNotice(e.message)); }}>Continue</button>}
           </div>
         )}
       </Fragment>

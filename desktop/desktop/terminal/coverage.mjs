@@ -47,8 +47,20 @@ export const WORKSPACE = {
   setBotProactive: cmd("bots proactive"),
   proactiveAct: cmd("bots alert"),
   ...each("proactiveTraces proactiveTrace", cmd("bots traces")),
-  ...each("botMemory setBotMemory botMemoryHistory botMemorySearch botMemoryExplain botMemoryForget botMemoryUndoForget setBotContinuityShare", cmd("bots memory")),
+  ...each("botMemory setBotMemory botMemoryHistory botMemorySearch botMemoryExplain botMemoryForget botMemoryUndoForget setBotContinuityShare botMemoryImportConnectors botMemoryImportParse botMemoryImportStatus botMemoryImportCancel", cmd("bots memory")),
+  botMemoryImportUploadChunk: no("phone's own"), // chunked 100 MiB ZIP transfer over the phone/remote Link (the command takes --import-zip <path> directly)
   botMemoryErase: no("person"), // permanent owner-device erase with explicit confirmation in the desktop/mobile app UI
+  botMemoryImportConfirm: no("person"), // owner-reviewed memory import confirmation requires verified owner in the desktop/mobile app (never the shared bot control socket)
+  // ── Owner relationships graph (people/ and groups/, control-people.mjs) ──
+  peopleList: cmd("people list"),
+  peopleRead: cmd("people show"),
+  peopleSearch: cmd("people search"),
+  peopleSave: cmd("people save"),
+  peopleMerge: cmd("people merge"),
+  peopleForgetFact: cmd("people forget"),
+  peopleDelete: cmd("people delete"),
+  peopleExplain: cmd("people explain"),
+  peopleErase: no("person"), // permanent owner-device erase with explicit confirmation in the desktop/mobile app UI
   ...each("botProfile setBotProfile", cmd("bots profile")),
   ...each("botVoiceContext rebuildBotVoiceContext", cmd("bots voice-context")),
   ...each("botLearning setBotLearning", cmd("bots learning")),
@@ -359,10 +371,20 @@ export const WORKSPACE = {
   // service's memory, so every later caller of the socket could list the person's logins. And a
   // field that is linked under a name that the caller chose is a secret that the person's own
   // picker then hands over. (`passwordManagers` and `lockPasswordManager` have commands.)
-  ...each("unlockPasswordManager passwordManagerVaults passwordManagerItems passwordManagerItem linkPasswordManagerField copyPasswordManagerField setCredentialGrant", no("person")),
+  ...each("unlockPasswordManager passwordManagerVaults passwordManagerItems passwordManagerItem linkPasswordManagerField copyPasswordManagerField setCredentialGrant setRecipientGrant", no("person")),
   credentialGrants: cmd("credentials grants"),
   revokeCredentialGrant: cmd("credentials revoke"),
   credentialAudit: cmd("credentials audit"),
+  recipientGrants: cmd("permissions recipients"),
+  revokeRecipientGrant: cmd("permissions recipient-revoke"),
+  recipientAudit: cmd("permissions recipient-audit"),
+  otpHandles: cmd("permissions codes"),
+  revokeOtpHandle: cmd("permissions code-revoke"),
+  permissionsOverview: cmd("permissions show"),
+  routineToolScopes: cmd("permissions routines"),
+  setRoutineToolScope: cmd("permissions routine-set"),
+  spaceToolScopes: cmd("permissions spaces"),
+  setSpaceToolScope: cmd("permissions space-set"),
   // ── Link Agent Wallet / payments (control-payments.mjs) ──
   linkWalletStatus: cmd("payments status"),
   ...each("linkWalletConnectStart linkWalletConnectPoll linkWalletConnectCancel", cmd("payments connect")),
@@ -434,6 +456,11 @@ export const WORKSPACE = {
   "spaces.patchState": cmd("panels set-state"),
   "spaces.note": cmd("panels note"),
   "spaces.removeNote": cmd("panels remove-note"),
+  "spaces.dbQuery": cmd("panels db-query"),
+  "spaces.dbExec": cmd("panels db-exec"),
+  "spaces.versions": cmd("panels versions"),
+  "spaces.rollback": cmd("panels rollback"),
+  "spaces.exportSnapshot": cmd("panels snapshot"),
   // Sharing a space (control-sharing.mjs). `seen` and `here` say that a person opened a space on a device, or looks at it now: the window sends them on its own as a space comes into view, and a terminal is no device.
   "link.spaces.share": cmd("sharing set"), // (a link is made by `sharing link`, which uses this call too)
   "link.spaces.newLink": cmd("sharing link"),
@@ -509,7 +536,7 @@ export const WORKSPACE = {
   "simulators.input": cmd("simulators input"),
   "simulators.open": cmd("simulators open"),
   // ── What needs a window ──
-  ...each("chooseFiles savePastedFile clipboardFiles chooseProjectFolder pickPluginFolder pickSkillUpload addSkillFolder", no("window")), // a file or folder dialog, and pasted data or copied files from the window's clipboard (a path is given to the command instead)
+  ...each("chooseFiles savePastedFile clipboardFiles chooseProjectFolder pickPluginFolder pickSkillUpload pickMemoryImportZip addSkillFolder", no("window")), // a file or folder dialog, and pasted data or copied files from the window's clipboard (a path is given to the command instead)
   ...each("revealProject revealSkill revealWiki revealWikiExport openChatPath openLink openAppRelease", no("window")), // opens a folder, a file or a link on the computer's screen
   ...each("copyText copyReply", no("window")), // the clipboard
   ...each("exportTemplate importTemplate exportUsage saveUsageExport exportWiki", no("window")), // a save or open dialog; the text forms have commands
@@ -577,10 +604,11 @@ export const LINK = {
   "link.team.setAdminMode": no("phone's own"),
   // A phone's way to the computer's saved credentials and password managers. The owner at the terminal has the commands of the app's own calls for what a command covers; the rest needs a person at the app.
   ...each("link.credentials.audit link.credentials.check link.credentials.copy link.credentials.grants link.credentials.item link.credentials.items link.credentials.link link.credentials.lock link.credentials.managers link.credentials.remove link.credentials.revokeGrant link.credentials.save link.credentials.setGrant link.credentials.unlock link.credentials.vaults", no("phone's own")),
+  ...each("link.recipients.grants link.recipients.setGrant link.recipients.revokeGrant link.recipients.audit link.otp.list link.otp.revoke", no("phone's own")),
   ...each("link.credentials.protonPassInstallPlan link.credentials.protonPassInstall", cmd("password-managers install")),
   ...each("link.credentials.protonPassSignInStart link.credentials.protonPassSignInRead link.credentials.protonPassSignInInput link.credentials.protonPassSignInCancel", cmd("password-managers sign-in")),
   "link.credentials.protonPassDisconnect": cmd("password-managers disconnect"),
-  ...each("link.device.answer link.device.file link.device.sources link.browser.answer link.browser.state link.upload link.pullRequests", no("phone's own")),
+  ...each("link.device.answer link.device.file link.device.sources link.device.geofence link.browser.answer link.browser.state link.upload link.pullRequests", no("phone's own")),
   ...each("link.push.activity link.push.prefs link.push.presence link.push.register link.push.test link.push.unregister", no("phone's own")),
   ...each("link.screen.frame link.screen.grant.begin link.screen.grant.confirm link.screen.info link.screen.input link.screen.revoke link.screen.stop link.screen.video.open link.screen.video.read link.screen.video.close", no("phone's own")),
   ...each("link.pullRequest link.pullRequestDiff", no("window's own")),
@@ -625,6 +653,11 @@ export const CHANGES = {
   "bots.add": (args) => args?.[0]?.name,
   "bots.edit": 0,
   "bots.remove": 0,
+  // ── Owner relationships graph (control-people.mjs): log slug or entry id only, never personal fact text. ──
+  "people.save": (_args, value) => value?.slug ?? null,
+  "people.merge": (_args, value) => value?.targetSlug ?? null,
+  "people.forget": 0,
+  "people.delete": (args) => args?.[1] ?? null,
   "providers.enable": 0,
   "providers.login": 0,
   "providers.logout": 0,
@@ -708,6 +741,8 @@ export const CHANGES = {
   "bots.memory.forget": (args, value) => (value?.name && args?.[1] ? value.name + " " + args[1] : (value?.name ?? args?.[0] ?? null)),
   "bots.memory.undoForget": (args, value) => (value?.name && args?.[1] ? value.name + " " + args[1] : (value?.name ?? args?.[0] ?? null)),
   "bots.memory.share": (args, value) => value?.name ?? args?.[0],
+  // Only the bot name and import id; never log imported text.
+  "bots.memory.import.cancel": (args, value) => (value?.name && args?.[1] ? value.name + " " + args[1] : (value?.name ?? args?.[0] ?? null)),
   // A profile file saved: the bot and the file's name, never its text.
   "bots.profile.set": (args, value) => (value?.name && value?.file ? value.name + " " + value.file : (args?.[0] ?? null)),
   "bots.voiceContext.rebuild": (args, value) => value?.name ?? args?.[0],
@@ -924,6 +959,8 @@ export const CHANGES = {
   "panel.state": (args, value) => value?.panel?.id,
   "panel.note": (args, value) => value?.panel?.id,
   "panel.noteRemove": (args, value) => value?.panel?.id,
+  "panel.dbExec": (args, value) => value?.panel?.id,
+  "panel.rollback": (args, value) => (value?.panel?.id ? value.panel.id + " (" + value.versionId + ")" : null),
   "card.act": (args, value) => (value?.card?.id ? value.card.id + " (" + value.action + ")" : null),
   "card.setBrief": (args, value) => (value?.changed ? (value.queued ? "updated (fresh post queued)" : "updated") : "unchanged"),
   // ── Sharing a space (control-sharing.mjs) ──
@@ -1021,22 +1058,28 @@ export const CHANGES = {
   "simulators.shutdown": (args, value) => value?.deviceId ?? args?.[0]?.deviceId ?? null,
   "simulators.input": (args) => (args?.[0]?.deviceId ? `${args[0].deviceId} (${args?.[0]?.action?.kind ?? "input"})` : null),
   "simulators.open": (args) => args?.[0]?.chatId ?? null,
+  // Permissions scopes, standing recipient approvals, and OTP handle discards: log ids/targets only, never secrets or digits.
+  "permissions.routine.set": (args) => (args?.[0] && args?.[1] ? `${args[0]} ${args[1]} (${args[2] ?? "inherit"})` : args?.[0] ?? null),
+  "permissions.space.set": (args) => (args?.[0] && args?.[1] ? `${args[0]} ${args[1]} (${args[2] ?? "inherit"})` : args?.[0] ?? null),
+  "permissions.recipients.revoke": (args) => args?.[0] ?? null,
+  "permissions.codes.revoke": (args) => args?.[0] ?? null,
 };
 /** The service's own calls that only read, wait or talk in a chat: no line. Every call is in this list, in CHANGES or in LOGS_ITSELF. */
 export const READS = ["interactions.list", "skills.review", "chat.scriptCommand", "skillsCatalog.search", "skillsCatalog.preview", "skillsCatalog.featured", "market.catalog", "market.skillImage", "market.skillPreview", "market.packPreview", "market.templatePreview", "market.recipeList", "market.recipePreview", "mcpCatalog.list", "piPackages.browse", "piPackages.preview", "piPackages.list", "status", "logs.read", "doctor", "events.wait", "pair.status", "devices.list", "bots.list", "bots.get", "providers.list", "providers.services", "providers.login.read", "providers.login.input", "providers.login.cancel", "models", "models.holds", "models.decisions", "chat.open", "chat.list", "chat.send", "chat.read", "chat.stop", "runs.list", "routines.list", "plugins.list", "plugins.marketplaces", "plugins.refresh", "plugins.browse", "plugins.preview", "config.get", "config.describe", "relay.status", "update.status", "update.check", "methods", "telemetry.status", "plugins.get", "tools.list", "tools.get", "tools.import.preview", "tools.signIn.read", "tools.signIn.input", "tools.signIn.cancel", "skills.list", "skills.get", "bots.tools", "bots.toolPolicy.list", "bots.access", "bots.menu", "folders.list", "gadgets.get", "profile.status", "profile.home"];
 // The reads of the rest of the workspace, one line for each area (each area's builder writes only its own line).
 export const MORE_READS = {
-  bots: ["bots.flags", "bots.proactive", "bots.traces", "bots.trace", "bots.memory", "bots.memory.history", "bots.memory.search", "bots.memory.explain", "bots.profile", "bots.voiceContext", "bots.learning", "bots.upkeep", "bots.sections", "bots.sections.get", "bots.importable", "bots.import.preview", "bots.export", "bots.importFile.preview", "templates.list", "templates.get", "templates.import.preview", "templates.browse", "templates.market"],
+  people: ["people.list", "people.show", "people.search", "people.explain"],
+  bots: ["bots.flags", "bots.proactive", "bots.traces", "bots.trace", "bots.memory", "bots.memory.history", "bots.memory.search", "bots.memory.explain", "bots.memory.import.connectors", "bots.memory.import.parse", "bots.memory.import.status", "bots.profile", "bots.voiceContext", "bots.learning", "bots.upkeep", "bots.sections", "bots.sections.get", "bots.importable", "bots.import.preview", "bots.export", "bots.importFile.preview", "templates.list", "templates.get", "templates.import.preview", "templates.browse", "templates.market"],
   chats: ["chats.list", "chats.get", "chats.search", "chats.queue", "chats.helpers", "chats.mentions", "chats.aside", "chats.sections", "chats.projectLook", "chats.messages", "chats.export", "workers.list", "workers.show"], // (`chats.aside` asks the chat's model a question that the chat does not keep.)
   routines: ["routines.get", "routines.runs", "routines.runDetail", "routines.review", "routines.when", "routines.schedules", "workflows.list", "workflows.export", "workflows.deliveries", "workflows.pipelines", "github.status", "github.installUrl"],
   projects: ["projects.list", "projects.get", "projects.threadStatus", "projects.route", "projects.artifacts", "projects.changes", "projects.diff", "jobs.list", "jobs.setup", "jobs.status", "todos.list", "todos.get", "tasks.list", "tasks.inbox", "tasks.stats", "tasks.filters", "tasks.filterApply", "tasks.get", "tasks.notes", "notes.list", "notes.get", "artifacts.list", "artifacts.read", "artifacts.resolve"],
   wiki: ["wiki.tree", "wiki.find", "wiki.page", "wiki.search", "wiki.history", "wiki.version", "wiki.exportPlan"],
   prefs: ["preferences.get", "preferences.harnesses", "usage.report", "usage.export", "usage.turns", "usage.chat", "usage.job", "usage.prices", "cache.info", "workspace.stats", "macTools.status"],
-  credentials: ["credentials.list", "credentials.grants", "credentials.audit", "credentials.vault", "credentials.managers", "protonPass.installPlan", "protonPass.signInRead", "providers.usage", "providers.installPlan", "providers.install.read", "providers.install.input", "providers.install.cancel"],
+  credentials: ["credentials.list", "credentials.grants", "credentials.audit", "credentials.vault", "credentials.managers", "protonPass.installPlan", "protonPass.signInRead", "providers.usage", "providers.installPlan", "providers.install.read", "providers.install.input", "providers.install.cancel", "permissions.overview", "permissions.routines", "permissions.spaces", "permissions.recipients.list", "permissions.recipients.audit", "permissions.codes.list"],
   voice: ["voice.get", "voice.options", "voice.models.list"], // (Image generation: `images.test` sends one test prompt to the chosen provider and keeps nothing.)
   images: ["images.get", "images.test"], // (`voice.options` can make the service ask a provider for its lists, with the saved key, at the address that the app saved: the call cannot choose it.)
   // (Spaces and panels)
-  spaces: ["space.list", "space.get", "panel.list", "panel.get", "panel.routine.review", "card.list", "card.get", "card.brief", "goal.read", "goal.leads"],
+  spaces: ["space.list", "space.get", "panel.list", "panel.get", "panel.routine.review", "panel.dbQuery", "panel.versions", "panel.snapshot", "card.list", "card.get", "card.brief", "goal.read", "goal.leads"],
   // (Sharing a space)
   sharing: ["sharing.list", "sharing.get", "sharing.preview", "sharing.getLinks"], // (`sharing.preview` changes nothing: it says who a change would add.)
   // (The team)

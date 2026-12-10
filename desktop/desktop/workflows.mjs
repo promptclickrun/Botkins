@@ -9,6 +9,8 @@ import { join } from "node:path";
 import { defineTool } from "./providers/provider.mjs";
 import { nextTime } from "./panels.mjs";
 import { compileCadence, describeCadence, localZone } from "./routines.mjs";
+import { resolveOwnerHostTimeZone } from "./time-location.mjs";
+import { geofenceEventMatches, geofenceLabelMatches } from "./geofences.mjs";
 import { applyA2uiMessages, summarizeA2uiSurface } from "./link/a2ui.mjs";
 import { collectChatSurfaces, detachPromotedA2uiSurface } from "./a2ui-host.mjs";
 import {
@@ -1480,7 +1482,7 @@ export class Workflows {
             date: cfg.date,
             cron: cfg.cron,
           },
-          cfg.timezone || localZone(),
+          cfg.timezone || resolveOwnerHostTimeZone(this.ws?.state?.settings, localZone()).zone,
         );
         node.config = {
           ...cfg,
@@ -2935,6 +2937,35 @@ export class Workflows {
     }
   }
 
+  /** Handles validated owner geofence transitions (`{ label, event, at }`, never coordinates). */
+  onGeofence({ label, event, at } = {}) {
+    if (!label || (event !== "enter" && event !== "exit")) return [];
+    const started = [];
+    const iso = new Date(Number.isFinite(at) ? at : Date.now()).toISOString();
+    for (const wf of this.all) {
+      if (!wf.enabled) continue;
+      // Coalesce open runs so rapid or replayed geofence events cannot pile up active runs.
+      const hasOpenRun = this.runs.some(
+        (r) => r.workflowId === wf.id && (r.status === "running" || r.status === "waiting"),
+      );
+      if (hasOpenRun) continue;
+      for (const node of wf.nodes) {
+        if (node.kind !== "trigger" || node.triggerKind !== "geofence") continue;
+        const cfg = node.config ?? {};
+        if (!geofenceLabelMatches(cfg.label ?? cfg.place, label)) continue;
+        if (!geofenceEventMatches(cfg.event, event)) continue;
+        const run = this.startRun(wf, node, {
+          label: String(label),
+          event,
+          at: iso,
+        });
+        if (run?.id) started.push({ workflowId: wf.id, runId: run.id });
+        break;
+      }
+    }
+    return started;
+  }
+
   /** Handles inbound messages from external Channel Hooks (Slack, Telegram, Discord, iMessage). */
   onChannelMessage({ channel, connection, conversation, sender, text, isDirect, mentionsBot } = {}) {
     if (!channel || !connection) return;
@@ -3742,7 +3773,7 @@ export class Workflows {
 
   /** Runs a one-shot LLM model step with NO tools and optional structured JSON output fields. */
   async executeModelNode(wf, run, node) {
-    const reader = ["github", "webhook", "channel"].includes(run.triggerKind) && !run.manual ? "model" : "person";
+    const reader = ["github", "webhook", "channel", "geofence"].includes(run.triggerKind) && !run.manual ? "model" : "person";
     const stepPrompt = resolveTemplate(node.config?.prompt || "", run.context, { reader });
     if (!stepPrompt.trim()) throw new Error("Model step prompt is empty.");
     const prompt = frameExternalPrompt(stepPrompt, run);

@@ -16,7 +16,9 @@ import { gzipSync } from "node:zlib";
 import { assertProject } from "./access.mjs";
 import { PLAIN_UNSHOWN } from "./shown-text.mjs";
 import { nextTime, textField } from "./panels.mjs";
-import { memberSeesBot } from "./team-turn.mjs";
+import { memberCanSpaces, memberSeesBot } from "./team-turn.mjs";
+import { buildStaticPanelSnapshot, panelHasSqliteFrames } from "./panel-snapshot.mjs";
+import { unshadow } from "./view-guard.mjs";
 
 export const SPACES = "spaces-v1";
 export const OWNER = "owner";
@@ -31,6 +33,8 @@ export const COPY_BYTES = 4 * 1024 * 1024 - 28;
 export const PACE = {
   state: { burst: 10, every: 1000, wait: "Wait a moment before you change this panel again." },
   note: { burst: 5, every: 5000, wait: "Wait a moment before you write another note." },
+  dbQuery: { burst: 60, every: 100, wait: "Wait a moment before querying this panel again." },
+  dbExec: { burst: 10, every: 1000, wait: "Wait a moment before you change this panel again." },
 };
 
 const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
@@ -215,14 +219,36 @@ export class Spaces {
    * space, and no project, no chat they are not in, and no routine's prompt unless they may
    * change the space.
    */
+  panelVisible(panel, can) {
+    return can !== "view" || !panel.hidden;
+  }
   read(id, person = OWNER) {
     const space = this.get(id);
     const can = this.need(space, person);
+    if (person !== OWNER && !memberCanSpaces(person, this.ws.teamOf(), "view")) {
+      throw new Error("This space no longer exists.");
+    }
     const change = can !== "view";
+    const metaOf = (panel) => {
+      const htmlBlocks = (panel.blocks ?? []).filter((b) => b?.type === "html" && typeof b.frame === "string");
+      if (!htmlBlocks.length || !this.ws.frames) return {};
+      try {
+        const primary = this.ws.frames.listVersions(htmlBlocks[0].frame);
+        const hasSqlite = panelHasSqliteFrames(panel, this.ws.frames);
+        return {
+          ...(hasSqlite ? { sqlite: true } : {}),
+          ...(primary.liveVersion != null ? { liveVersion: primary.liveVersion } : {}),
+          ...(primary.versions.length ? { versionCount: primary.versions.length } : {}),
+        };
+      } catch {
+        return {};
+      }
+    };
     const view = (panel) => {
       const { lastWriter: _lastWriter, ...rest } = panel;
-      if (person === OWNER) return rest;
-      const { projectId: _projectId, chatId, refreshChatId, routine, ...out } = rest;
+      const enriched = { ...rest, ...metaOf(panel) };
+      if (person === OWNER) return enriched;
+      const { projectId: _projectId, chatId, refreshChatId, routine, ...out } = enriched;
       return {
         ...out,
         ...(chatId && this.ws.inChat(chatId, person) && { chatId }),
@@ -233,7 +259,7 @@ export class Spaces {
     return {
       id: space.id,
       rev: space.rev,
-      panels: this.panels(id).filter((panel) => this.seesBot(person, panel.botId) && (change || !panel.hidden)).map(view),
+      panels: this.panels(id).filter((panel) => this.seesBot(person, panel.botId) && this.panelVisible(panel, can)).map(view),
       cards: this.ws.board.snapshotItems(this.cards(id).filter((card) => this.seesBot(person, card.botId))),
     };
   }
@@ -257,6 +283,7 @@ export class Spaces {
     this.ws.state.board = this.ws.state.board.filter((card) => card.spaceId !== id);
     this.ws.board.cleanupGoalIds(removedGoalIds);
     this.ws.state.spaces = this.all.filter((item) => item !== space);
+    this.ws.clearSpaceToolScopes?.(id);
     for (const chat of this.ws.state.chats) if (chat.spaceId === id) delete chat.spaceId;
     this.ws.save();
     // A refresh chat is of no use without its panel. A chat that is gone already is no reason to stop.
@@ -411,7 +438,7 @@ export class Spaces {
         size: ["small", "wide", "tall"].includes(panel.size) ? panel.size : "wide",
         bot: bot(panel.botId),
         updatedAt: panel.updatedAt ?? 0,
-        blocks: (panel.blocks ?? []).map((block) => (block.type === "html" ? { type: "html", height: block.height, page: this.ws.frames.html(block.frame), ...(this.ws.frames.data(block.frame) !== undefined && { data: this.ws.frames.data(block.frame) }) } : block)),
+        blocks: (panel.blocks ?? []).map((block) => (block.type === "html" ? { type: "html", height: block.height, page: unshadow(this.ws.frames.html(block.frame)), ...(this.ws.frames.data(block.frame) !== undefined && { data: this.ws.frames.data(block.frame) }) } : block)),
         ...(panel.state && { state: panel.state }),
       }));
     const cards = this.cards(id)
@@ -585,6 +612,118 @@ export class Spaces {
     panel.notes = panel.notes.filter((item) => item !== note);
     this.touch(panel.spaceId);
     this.ws.save();
+  }
+
+  // ── Per-panel SQLite, versioned builds, rollback, and static snapshots (Continuity 13) ───────
+
+  /**
+   * Resolves a panel for `person` while enforcing space access (`spaceCan`), bot visibility
+   * (`seesBot`), and role permissions (`memberCanSpaces`). Unauthorized callers always receive
+   * the standard not-found refusal so private spaces/panels cannot be enumerated.
+   */
+  _panelFor(panelId, person = OWNER, { level = "open", roleAction = "view" } = {}) {
+    const panel = this.ws.state.panels.find((item) => item.id === panelId);
+    if (!panel) throw new Error("This panel no longer exists.");
+    const space = this.all.find((item) => item.id === panel.spaceId);
+    if (!space) throw new Error("This panel no longer exists.");
+    const can = this.can(space, person);
+    if (!can || !this.seesBot(person, panel.botId) || !this.panelVisible(panel, can)) {
+      throw new Error("This panel no longer exists.");
+    }
+    if (person !== OWNER && !memberCanSpaces(person, this.ws.teamOf(), "view")) {
+      throw new Error("This panel no longer exists.");
+    }
+    if (level === "change") {
+      if (can === "view") throw new Error("You can look at this space, not change it.");
+      if (person !== OWNER && roleAction && !memberCanSpaces(person, this.ws.teamOf(), roleAction)) {
+        throw new Error("Your team role can't do that.");
+      }
+    }
+    return { panel, space, can };
+  }
+
+  _primaryHtmlFrame(panel) {
+    const htmlBlock = (panel.blocks ?? []).find((b) => b?.type === "html" && typeof b.frame === "string");
+    return htmlBlock ? htmlBlock.frame : null;
+  }
+
+  _sqliteHtmlFrame(panel) {
+    const htmlBlock = (panel.blocks ?? []).find(
+      (b) => b?.type === "html" && typeof b.frame === "string" && this.ws.frames.hasSqlite(b.frame),
+    );
+    return htmlBlock ? htmlBlock.frame : null;
+  }
+
+  /** Run a read-only allowlisted SQLite query against a SQLite-enabled app panel. */
+  dbQuery(panelId, sql, params, person = OWNER) {
+    const { panel } = this._panelFor(panelId, person, { level: "open", roleAction: "view" });
+    const frameId = this._sqliteHtmlFrame(panel);
+    if (!frameId) {
+      throw new Error("This panel does not have a database.");
+    }
+    this.ws.frames.recoverPendingRollback(frameId);
+    this.paced("dbQuery", person, panel.id);
+    return this.ws.frames.sqlite.query(frameId, sql, params);
+  }
+
+  /** Run an allowlisted table DML/DDL write against a SQLite-enabled app panel. */
+  dbExec(panelId, sql, params, person = OWNER) {
+    const { panel } = this._panelFor(panelId, person, { level: "change", roleAction: "use" });
+    const frameId = this._sqliteHtmlFrame(panel);
+    if (!frameId) {
+      throw new Error("This panel does not have a database.");
+    }
+    this.ws.frames.recoverPendingRollback(frameId);
+    this.paced("dbExec", person, panel.id);
+    const result = this.ws.frames.sqlite.exec(frameId, sql, params);
+    const now = Date.now();
+    const who = this.named(person);
+    panel.last = { by: who.id, name: who.name, label: "updated data", at: now };
+    panel.updatedAt = now;
+    this.touch(panel.spaceId, now);
+    this.ws.save();
+    this.happened({ spaceId: panel.spaceId, panelId: panel.id, by: who.id, kind: "change", label: "updated data" });
+    return result;
+  }
+
+  /** List saved versions (`v1`, `v2`, ...) for a panel's HTML app build. */
+  versions(panelId, person = OWNER) {
+    const { panel } = this._panelFor(panelId, person, { level: "open", roleAction: "view" });
+    const frameId = this._primaryHtmlFrame(panel);
+    if (!frameId) {
+      return { frameId: null, liveVersion: null, hasSqlite: false, versions: [] };
+    }
+    return this.ws.frames.listVersions(frameId);
+  }
+
+  /** Atomically roll back a panel to a saved version (`v1`, `v2`, ...), restoring HTML/data and paired DB snapshot. */
+  rollback(panelId, versionId, person = OWNER) {
+    const { panel } = this._panelFor(panelId, person, { level: "change", roleAction: "manage" });
+    const frameId = this._primaryHtmlFrame(panel);
+    if (!frameId) throw new Error("This panel has no saved versions.");
+    const restored = this.ws.frames.rollback(frameId, versionId);
+    const now = Date.now();
+    const who = this.named(person);
+    panel.revision = (panel.revision ?? 0) + 1;
+    panel.frameRev = (panel.frameRev ?? 0) + 1;
+    panel.updatedAt = now;
+    panel.last = { by: who.id, name: who.name, label: "rolled back to " + restored.versionId, at: now };
+    this.touch(panel.spaceId, now);
+    this.ws.save();
+    this.happened({ spaceId: panel.spaceId, panelId: panel.id, by: who.id, kind: "change", label: panel.last.label });
+    return {
+      version: restored.version,
+      versionId: restored.versionId,
+      revision: panel.revision,
+      frameRev: panel.frameRev,
+      restoredDb: restored.restoredDb,
+    };
+  }
+
+  /** Export a self-contained static HTML snapshot of a panel (no live DB, no live bridge, network-blocking CSP). */
+  exportSnapshot(panelId, person = OWNER) {
+    const { panel } = this._panelFor(panelId, person, { level: "open", roleAction: "view" });
+    return buildStaticPanelSnapshot({ panel, frames: this.ws.frames });
   }
 }
 

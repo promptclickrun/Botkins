@@ -5,6 +5,7 @@ import { DeviceError } from "./args";
 type Calendar = typeof import("expo-calendar");
 type Contacts = typeof import("expo-contacts");
 type Location = typeof import("expo-location");
+type TaskManager = typeof import("expo-task-manager");
 type Media = typeof import("expo-media-library");
 type Manipulator = typeof import("expo-image-manipulator");
 type Mail = typeof import("expo-mail-composer");
@@ -26,6 +27,7 @@ function load<T>(get: () => T): () => T | null {
 export const calendarModule = load<Calendar>(() => require("expo-calendar"));
 export const contactsModule = load<Contacts>(() => require("expo-contacts"));
 export const locationModule = load<Location>(() => require("expo-location"));
+export const taskManagerModule = load<TaskManager>(() => require("expo-task-manager"));
 export const mediaModule = load<Media>(() => require("expo-media-library"));
 export const manipulatorModule = load<Manipulator>(() => require("expo-image-manipulator"));
 export const mailModule = load<Mail>(() => require("expo-mail-composer"));

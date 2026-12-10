@@ -39,9 +39,11 @@ import type {
   PasswordManagerStatus,
   PasswordManagerVault,
   PaymentCardType,
+  RecipientGrant,
   SavedCredential,
   SavedCredentialInput,
 } from "./types";
+import { connectorShortLabel, recipientChannelLabel } from "./shared/permissions";
 import { useAsk } from "./Pages";
 import { Group, Sheet, errorText } from "./SettingsRows";
 import { UpdateHost, needsUpdate } from "./UpdateHost";
@@ -175,6 +177,7 @@ export default function SavedCredentials({ remote }: { remote?: { id: string; na
   const [checking, setChecking] = useState(false);
   const [list, setList] = useState<{ locked?: boolean; entries: SavedCredential[] }>();
   const [grants, setGrants] = useState<CredentialGrant[]>();
+  const [recipientGrants, setRecipientGrants] = useState<RecipientGrant[]>();
   const [audit, setAudit] = useState<CredentialAuditEntry[]>();
   const [checks, setChecks] = useState<Record<string, { ok: boolean; message?: string } | "checking">>({});
   const [unlockedHere, setUnlockedHere] = useState<PasswordManagerId[]>([]);
@@ -193,6 +196,11 @@ export default function SavedCredentials({ remote }: { remote?: { id: string; na
       .credentialGrants?.()
       .then((rows) => setGrants(rows))
       .catch((e) => setError(errorText(e)));
+  const loadRecipientGrants = () =>
+    api
+      .recipientGrants?.()
+      .then((rows) => setRecipientGrants(rows))
+      .catch(() => setRecipientGrants([]));
   const loadAudit = () =>
     api
       .credentialAudit?.({ limit: 50 })
@@ -214,6 +222,7 @@ export default function SavedCredentials({ remote }: { remote?: { id: string; na
     void load();
     void loadManagers();
     void loadGrants();
+    void loadRecipientGrants();
     void loadAudit();
   }, []);
   const put = (status: PasswordManagerStatus) => setManagers((now) => now?.map((m) => (m.id === status.id ? status : m)) ?? [status]);
@@ -253,6 +262,13 @@ export default function SavedCredentials({ remote }: { remote?: { id: string; na
     void loadGrants();
   }
   async function revokeGrant(g: CredentialGrant) {
+    const ok = await dialogs.ask({
+      title: "Revoke standing credential grant?",
+      body: `${g.botName || g.botId} will ask before using ${g.credentialName || g.credentialId} on ${g.destination}.`,
+      confirm: "Revoke",
+      danger: true,
+    });
+    if (!ok) return;
     setNote("");
     setError("");
     try {
@@ -260,6 +276,24 @@ export default function SavedCredentials({ remote }: { remote?: { id: string; na
       setNote(`Revoked ${g.botName || g.botId} access to ${g.credentialName || g.credentialId} on ${g.destination}.`);
       await loadGrants();
       void loadAudit();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+  async function revokeRecipient(g: RecipientGrant) {
+    const ok = await dialogs.ask({
+      title: "Revoke standing recipient approval?",
+      body: `${g.botName || g.botId} will ask before sending ${recipientChannelLabel(g.channel)} messages to ${g.recipient}.`,
+      confirm: "Revoke",
+      danger: true,
+    });
+    if (!ok) return;
+    setNote("");
+    setError("");
+    try {
+      await api.revokeRecipientGrant(g.id);
+      setNote(`Revoked ${g.botName || g.botId} standing approval for ${g.recipient}.`);
+      await loadRecipientGrants();
     } catch (e) {
       setError(errorText(e));
     }
@@ -451,6 +485,59 @@ export default function SavedCredentials({ remote }: { remote?: { id: string; na
               </div>
             );
           })
+        )}
+      </Group>
+      <Group
+        title="Standing recipient approvals"
+        footer="Each grant covers one bot, channel, and exact recipient. Unknown recipients still ask."
+        actions={
+          <button type="button" className="set-button" onClick={() => void loadRecipientGrants()}>
+            <RefreshCw size={14} aria-hidden="true" />
+            Refresh
+          </button>
+        }
+      >
+        {recipientGrants === undefined ? (
+          <div className="set-row">
+            <small>Loading…</small>
+          </div>
+        ) : !recipientGrants.length ? (
+          <div className="int-empty">
+            <span className="int-empty-icon" aria-hidden="true">
+              <ShieldCheck size={20} />
+            </span>
+            <strong>No standing recipient approvals</strong>
+            <p>Choose “Always allow for …” on an email or iMessage approval card to add one.</p>
+          </div>
+        ) : (
+          recipientGrants.map((g) => (
+            <div className="set-row int-item scred-grant-row" key={g.id} aria-label={`${g.botName || g.botId} — ${g.recipient}`}>
+              <span className="int-glyph" aria-hidden="true">
+                <ShieldCheck size={14} />
+              </span>
+              <div className="set-label">
+                <span className="int-title">
+                  <span className="set-name">{g.botName || g.botId}</span>
+                  <span className="int-origin">{g.recipient}</span>
+                  <span className="set-pill ok">{recipientChannelLabel(g.channel)}</span>
+                </span>
+                <small className="int-line">
+                  <code className="int-mono">{connectorShortLabel(g.connector)}</code>
+                  {g.account ? ` · ${g.account}` : ""} · Last used: {formatWhen(g.lastUsedAt)}
+                </small>
+              </div>
+              <div className="set-control int-trailing">
+                <button
+                  type="button"
+                  className="set-button scred-small danger"
+                  aria-label={`Revoke ${g.botName || g.botId} approval for ${g.recipient}`}
+                  onClick={() => void revokeRecipient(g)}
+                >
+                  Revoke
+                </button>
+              </div>
+            </div>
+          ))
         )}
       </Group>
       <Group

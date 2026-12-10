@@ -33,42 +33,44 @@ test("a panel's html block is stored as a frame, out of the workspace file and t
   assert.equal(block.height, 1200, "the height is kept within bounds");
   assert.match(block.frame, /^[0-9a-f-]{36}$/);
   assert.deepEqual(ws.state.frames.map((f) => [f.owner, f.botId]), [["panel:" + panel.id, "pip"]]);
-  assert.deepEqual(files(), [block.frame + ".html", block.frame + ".json"]);
+  assert.deepEqual(files(), [block.frame + ".html", block.frame + ".json", block.frame + ".versions"]);
   for (const text of [readPersistedWorkspaceText(dir), JSON.stringify(ws.snapshot())])
     assert.doesNotMatch(text, /Sales<\/h1>|points/, "the page and its data stay out");
   assert.equal(ws.frames.html(block.frame), PAGE);
   assert.deepEqual(ws.frames.data(block.frame), { title: "Q3", points: [1, 2, 3] });
   // The bot reads its panel back: data in full, the page itself only when it is short or asked for.
   const read = ws.panels.readable(panel);
-  assert.deepEqual(read.blocks[1], { type: "html", height: 1200, data: { title: "Q3", points: [1, 2, 3] }, html: PAGE });
+  assert.deepEqual(read.blocks[1], { type: "html", height: 1200, data: { title: "Q3", points: [1, 2, 3] }, liveVersion: 1, versionCount: 1, html: PAGE });
   ws.panels.write("pip", "c", { key: "big", title: "Big", blocks: [{ type: "html", html: "<p>" + "x".repeat(3000) + "</p>" }] });
   const big = ws.panels.readable(ws.state.panels[1]).blocks[0];
   assert.deepEqual([big.html, big.html_start.length, big.html_characters], [undefined, 1200, 3007]);
   assert.equal(ws.panels.readable(ws.state.panels[1], true).blocks[0].html.length, 3007);
 });
 
-test("updating a panel replaces its frames, and a block without a page keeps the page with new data", (t) => {
+test("updating a panel preserves its frame id across versioned builds, and a block without a page keeps the page with new data", (t) => {
   const { ws, files } = setup(t);
   const publish = (blocks, revision) => ws.panels.write("pip", "c", { key: "k", title: "T", blocks, revision });
   publish([{ type: "html", html: PAGE, data: { title: "one" } }]);
   const first = ws.state.panels[0].blocks[0].frame;
-  // Only data: the page stays, a new frame holds it with the new data, and the old frame is gone.
+  // Only data: the page stays, the same frame id is preserved, and v2 is recorded under .versions/.
   publish([{ type: "html", data: { title: "two" } }], 1);
   const second = ws.state.panels[0].blocks[0].frame;
-  assert.notEqual(second, first);
+  assert.equal(second, first);
   assert.equal(ws.frames.html(second), PAGE);
   assert.deepEqual(ws.frames.data(second), { title: "two" });
-  assert.deepEqual(files(), [second + ".html", second + ".json"]);
-  assert.throws(() => ws.frames.html(first), /no longer exists/);
+  assert.deepEqual(files(), [second + ".html", second + ".json", second + ".versions"]);
+  assert.equal(ws.frames.listVersions(second).liveVersion, 2);
   // Nothing sent for the block at all: the same frame stays.
   publish([{ type: "html" }, { type: "metric", label: "A", value: "1" }], 2);
   assert.equal(ws.state.panels[0].blocks[0].frame, second);
-  // A new page replaces it.
+  // A new page updates in place as v3 while keeping the same frame id.
   publish([{ type: "html", html: "<p>new</p>" }], 3);
   const third = ws.state.panels[0].blocks[0].frame;
+  assert.equal(third, first);
   assert.equal(ws.frames.html(third), "<p>new</p>");
   assert.equal(ws.frames.data(third), null);
-  assert.deepEqual(files(), [third + ".html", third + ".json"]);
+  assert.deepEqual(files(), [third + ".html", third + ".json", third + ".versions"]);
+  assert.equal(ws.frames.listVersions(third).liveVersion, 3);
   // A refused write stores nothing.
   assert.throws(() => publish([{ type: "html", html: "<p>x</p>" }, { type: "metric", label: "", value: "1" }], 4), /Invalid label/);
   assert.throws(() => publish([{ type: "html", html: "<p>x</p>" }], 1), /Panel changed/);
@@ -76,7 +78,7 @@ test("updating a panel replaces its frames, and a block without a page keeps the
   assert.throws(() => publish([{ type: "html", html: "x".repeat(300001) }], 4), /under 300,000 characters/);
   assert.throws(() => publish([{ type: "html", html: "<p>x</p>", data: "y".repeat(200001) }], 4), /data under 200,000/);
   assert.throws(() => publish([1, 2, 3].map(() => ({ type: "html", html: "<p>x</p>" })), 4), /at most two html blocks/);
-  assert.deepEqual(files(), [third + ".html", third + ".json"]);
+  assert.deepEqual(files(), [third + ".html", third + ".json", third + ".versions"]);
   assert.throws(() => ws.panels.write("pip", "c", { key: "fresh", title: "T", blocks: [{ type: "html", data: {} }] }), /An html block needs its page/);
   ws.panels.write("pip", "c", { key: "plain", title: "T", blocks: [{ type: "metric", label: "A", value: "1" }] });
   assert.throws(() => ws.panels.write("pip", "c", { key: "plain", title: "T", revision: 1, blocks: [{ type: "html", data: {} }] }), /has no html block to keep/);

@@ -20,10 +20,126 @@ import { RESTRICTED_READ_ONLY_TOOLS } from "./channels/security.mjs";
 import { isOwnerOnlyChat } from "./continuity-guard.mjs";
 import { turnAccess } from "./team-turn.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
+import { DEVICE_TOOLS } from "./link/device.mjs";
+import {
+  COMPOSIO_META_TOOLS,
+  composioToolBlockedInBackground,
+  findComposioServer,
+  isBackgroundTurn,
+  isMacSourceAllowedInBackground,
+  isMcpServerAllowedInBackground,
+  normalizeToolkitSlug,
+} from "./background-sync.mjs";
 
 export const TOOL_POLICY_CAPABILITY = "tool-policy-v1";
+export const PERMISSIONS_CAPABILITY = "permissions-v1";
 export const TOOL_POLICY_SETTINGS = ["always", "deferred", "off"];
+export const SCOPE_LEVELS = ["inherit", "off", "read", "write"];
+export const STORED_SCOPE_LEVELS = ["off", "read", "write"];
 const SETTING_SET = new Set(TOOL_POLICY_SETTINGS);
+const STORED_SCOPE_SET = new Set(STORED_SCOPE_LEVELS);
+const SCOPE_RANK = { off: 0, read: 1, write: 2, inherit: 3 };
+
+/** Granular built-in connector targets that routines and Spaces can scope independently of their parent family. */
+export const CONNECTOR_SCOPE_TARGETS = [
+  { id: "mac_imessage", family: "mac", label: "iMessage (Mac)" },
+  { id: "mac_mail", family: "mac", label: "Mail (Mac)" },
+  { id: "phone_calendar", family: "phone", label: "Calendar (Phone)" },
+  { id: "phone_contacts", family: "phone", label: "Contacts (Phone)" },
+  { id: "phone_health", family: "phone", label: "Health (Phone)" },
+  { id: "phone_location", family: "phone", label: "Location (Phone)" },
+  { id: "phone_photos", family: "phone", label: "Photos (Phone)" },
+  { id: "phone_music", family: "phone", label: "Apple Music (Phone)" },
+  { id: "phone_mail", family: "phone", label: "Mail (Phone)" },
+];
+const CONNECTOR_TARGET_MAP = new Map(CONNECTOR_SCOPE_TARGETS.map((entry) => [entry.id, entry]));
+const COMPOSIO_CONNECTOR_RE = /^composio:([a-z0-9][a-z0-9_-]{0,63})$/i;
+const PHONE_READ_ONLY_TOOLS = new Set(DEVICE_TOOLS.filter((tool) => tool.level === "read").map((tool) => tool.name));
+const PHONE_SOURCE_BY_TOOL = new Map(DEVICE_TOOLS.map((tool) => [tool.name, tool.source]));
+
+/**
+ * Built-in Botkins tools explicitly verified as read-only (no external side effects, no state mutation).
+ * Any tool not explicitly verified here or via `tool.readOnly === true` / `tool.sourceMeta?.readOnly === true`
+ * / `DEVICE_TOOLS` `level === "read"` / MCP `annotations.readOnlyHint === true` defaults to write (fail-closed).
+ */
+export const VERIFIED_READ_ONLY_TOOLS = new Set([
+  // Memory & profile reads
+  "memory_read",
+  "memory_search",
+  "memory_explain",
+  "profile_read",
+  "proactive_trace",
+  // Wiki, notes, sessions, help, usage
+  "wiki_search",
+  "wiki_read",
+  "note_list",
+  "session_search",
+  "session_read",
+  "how_to_botkins",
+  "usage_report",
+  // Projects, tasks, panels, board, routines, workflows, scripts (read-only queries)
+  "project_info",
+  "todo_list",
+  "task_list",
+  "today_list",
+  "space_list",
+  "side_pane_list",
+  "board_list",
+  "feed_brief_get",
+  "routine_list",
+  "routine_notify_targets",
+  "workflow_list",
+  "workflow_get",
+  "script_command_list",
+  "search_plugins",
+  "check_app_update",
+  // Teamwork & node read-only discovery/file reads
+  "list_host_teammates",
+  "list_node_hosts",
+  "list_node_files",
+  "node_read_file",
+  "node_stat_file",
+  "node_search_files",
+  "node_which",
+  "node_computer_apps",
+  "node_computer_observe",
+  "node_screen_info",
+  "node_screen_capture",
+  // Subagent read-only status/wait
+  "subagent_status",
+  "subagent_wait",
+  // Mac read-only tools
+  "imessage_chats",
+  "imessage_history",
+  "imessage_search",
+  "imessage_capabilities",
+  "mail_mailboxes",
+  "mail_search",
+  "mail_read",
+  // Phone read-only tools
+  ...PHONE_READ_ONLY_TOOLS,
+  // Browser read-only inspection
+  "browser_list",
+  "browser_tabs",
+  "browser_snapshot",
+  "browser_screenshot",
+  "browser_read",
+  "browser_text",
+  // Computer use & simulator read-only inspection
+  "computer_apps",
+  "computer_observe",
+  "simulator_list",
+  "simulator_screenshot",
+  // Tool deferral discovery (always read-only)
+  "tool_search",
+  "tool_get",
+  // Credential / OTP metadata lookup (never mutates external systems)
+  "find_saved_credentials",
+  "find_verification_code",
+  "payment_status",
+  // Skill reading
+  "skill_read",
+]);
 
 /**
  * Canonical tool families in display order.
@@ -32,6 +148,7 @@ const SETTING_SET = new Set(TOOL_POLICY_SETTINGS);
 export const TOOL_FAMILIES = [
   { id: "memory", label: "Memory", description: "Remember, read, and forget durable facts." },
   { id: "profile", label: "Profile", description: "Read and edit the bot's profile files." },
+  { id: "people", label: "People & groups", description: "Read, search, and update the owner's relationships graph." },
   { id: "wiki", label: "Wiki", description: "Search, read, and update shared wiki pages." },
   { id: "notes", label: "Working notes", description: "Leave and resolve notes on tasks and projects." },
   { id: "sessions", label: "Past chats", description: "Search and read earlier conversations.", aliases: ["sessionSearch", "session_search", "pastChats"] },
@@ -90,6 +207,9 @@ export const DEFAULT_ALWAYS_TOOLS = new Set([
   "memory_forget",
   "memory_search",
   "memory_explain",
+  // The people INDEX in the prompt points to people_read for a full page; people_search and
+  // people_update load on demand to keep every request's tool list within its budget.
+  "people_read",
   "proactive_rule",
   "proactive_trace",
   "wiki_search",
@@ -125,6 +245,11 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["profile_write", "profile"],
   ["proactive_rule", "profile"],
   ["proactive_trace", "profile"],
+  ["resolve_location", "profile"],
+  // people
+  ["people_read", "people"],
+  ["people_search", "people"],
+  ["people_update", "people"],
   // wiki
   ["wiki_search", "wiki"],
   ["wiki_read", "wiki"],
@@ -191,6 +316,8 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["today_list", "panels"],
   ["space_list", "panels"],
   ["today_publish", "panels"],
+  ["today_db_query", "panels"],
+  ["today_db_exec", "panels"],
   ["render_card", "panels"],
   ["today_routine", "panels"],
   ["today_remove", "panels"],
@@ -249,6 +376,8 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["use_secure_input", "secureInputs"],
   ["find_saved_credentials", "secureInputs"],
   ["use_credential", "secureInputs"],
+  ["find_verification_code", "secureInputs"],
+  ["use_verification_code", "secureInputs"],
   // payments
   ["payment_request", "payments"],
   ["payment_status", "payments"],
@@ -343,6 +472,8 @@ const OWNER_ONLY_FAMILIES = new Set(["memory", "profile", "people", "notes", "sc
 const OWNER_ONLY_TOOLS = new Set([
   "find_saved_credentials",
   "use_credential",
+  "find_verification_code",
+  "use_verification_code",
   "list_host_teammates",
   "list_node_hosts",
   "list_node_files",
@@ -362,6 +493,8 @@ const OWNER_ONLY_TOOLS = new Set([
   "node_screen_capture",
   "node_screen_input",
   "node_notify",
+  "phone_location",
+  "resolve_location",
 ]);
 
 const MCP_SERVER_FAMILY_RE = /^mcp:([a-z0-9][a-z0-9_-]{0,63})$/i;
@@ -452,6 +585,7 @@ export function familyForTool(toolName, toolObj = null, catalogMap = null) {
   if (name.startsWith("wiki_")) return "wiki";
   if (name.startsWith("memory_")) return "memory";
   if (name.startsWith("profile_")) return "profile";
+  if (name.startsWith("people_")) return "people";
   if (name.startsWith("note_")) return "notes";
   if (name.startsWith("todo_") || name.startsWith("project_")) return "projects";
   if (name.startsWith("composio__")) return "composio";
@@ -707,6 +841,16 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
   // Reaction turns and proactive checks cannot use script commands
   if ((run?.reaction || run?.recovery?.proactiveCheck) && family === "scriptCommands") return true;
 
+  // Owner location resolution and phone location reads are strictly owner-only (never accessible in member/shared/channel chats).
+  if ((toolName === "resolve_location" || toolName === "phone_location") && !isOwnerOnlyChat(context, chat)) return true;
+  // Fresh phone location reads never run in unattended, routine, proactive, task, panel, helper, or workflow turns.
+  if (
+    toolName === "phone_location" &&
+    (isRoutine || run?.proactive || run?.recovery?.proactiveCheck || run?.panelId || run?.taskId || run?.workflowRunId || chat?.helper || isRoutineChat(chat))
+  ) {
+    return true;
+  }
+
   // Agent payments are strictly restricted to interactive, private owner chats.
   // Deny in reaction/proactive/proactiveCheck turns, all channel chats (including standard profile),
   // subagent chats, temporary chats, and shared/multi-person chats (fail-closed).
@@ -726,27 +870,491 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
   return false;
 }
 
+/** Validate a routine or Space connector scope level ("inherit" | "off" | "read" | "write"), or null if invalid. */
+export function normalizeScopeLevel(value) {
+  if (value === null || value === undefined || value === "") return "inherit";
+  if (typeof value !== "string") return null;
+  const low = value.trim().toLowerCase();
+  if (low === "inherit" || low === "default" || low === "unset") return "inherit";
+  return STORED_SCOPE_SET.has(low) ? low : null;
+}
+
+/**
+ * Normalize a routine or Space scope target: a granular connector (`mac_imessage`, `mac_mail`,
+ * `phone_calendar`, `composio:<toolkit>`, `mcp:<slug>`) or any canonical tool family ID.
+ */
+export function normalizeScopeTarget(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 100) return null;
+  const lower = trimmed.toLowerCase();
+  if (CONNECTOR_TARGET_MAP.has(lower)) return lower;
+  const comp = COMPOSIO_CONNECTOR_RE.exec(trimmed);
+  if (comp) {
+    const slug = normalizeToolkitSlug(comp[1]);
+    return slug ? `composio:${slug}` : null;
+  }
+  return normalizeFamilyId(trimmed);
+}
+
+/** Return the parent family for a scope target (e.g. `mac_mail` -> `mac`, `composio:gmail` -> `composio`). */
+export function parentFamilyForScopeTarget(target) {
+  const norm = normalizeScopeTarget(target);
+  if (!norm) return null;
+  if (CONNECTOR_TARGET_MAP.has(norm)) return CONNECTOR_TARGET_MAP.get(norm).family;
+  if (norm.startsWith("composio:")) return "composio";
+  if (isMcpServerFamily(norm)) return "mcp";
+  return norm;
+}
+
+/**
+ * Sanitize a persisted `{ [scopeId]: { [target]: { scope, updatedAt } } }` map so trust-scope records
+ * contain ONLY IDs, valid scope levels (`off` | `read` | `write`), and timestamps (Spec §6.5, §9).
+ */
+export function sanitizeScopePolicyMap(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const [rawId, targets] of Object.entries(raw)) {
+    const scopeId = typeof rawId === "string" ? rawId.trim() : "";
+    if (!scopeId || scopeId.length > 160 || !targets || typeof targets !== "object" || Array.isArray(targets)) continue;
+    const cleanTargets = {};
+    for (const [rawTarget, entry] of Object.entries(targets)) {
+      const target = normalizeScopeTarget(rawTarget);
+      if (!target) continue;
+      const rawScope = typeof entry === "string" ? entry : entry?.scope;
+      const scope = STORED_SCOPE_SET.has(String(rawScope ?? "").trim().toLowerCase())
+        ? String(rawScope).trim().toLowerCase()
+        : null;
+      if (!scope) continue;
+      const updatedAt = Number.isFinite(Number(entry?.updatedAt)) && Number(entry?.updatedAt) > 0
+        ? Math.floor(Number(entry.updatedAt))
+        : 0;
+      cleanTargets[target] = { scope, updatedAt };
+    }
+    if (Object.keys(cleanTargets).length) out[scopeId] = cleanTargets;
+  }
+  return out;
+}
+
+/** Extract the Composio toolkit slug from a Composio tool name or inner slug (e.g. `GMAIL_SEND_EMAIL` -> `gmail`). */
+export function composioToolkitFromSlug(rawName) {
+  if (typeof rawName !== "string") return "";
+  const stripped = rawName.trim().replace(/^composio__/i, "");
+  if (!stripped) return "";
+  const upper = stripped.toUpperCase();
+  if (COMPOSIO_META_TOOLS.has(upper) || upper.startsWith("COMPOSIO_")) return "";
+  const idx = stripped.indexOf("_");
+  const prefix = idx > 0 ? stripped.slice(0, idx) : stripped;
+  return normalizeToolkitSlug(prefix);
+}
+
+/**
+ * Ordered list of scope target keys that apply to `toolName` (from most specific connector to parent family).
+ */
+export function scopeTargetsForTool(toolName, toolObj = null, catalogMap = null) {
+  const name = typeof toolName === "string" ? toolName.trim() : String(toolObj?.name ?? "").trim();
+  const family = familyForTool(name, toolObj, catalogMap);
+  const targets = [];
+  const add = (key) => {
+    const norm = normalizeScopeTarget(key);
+    if (norm && !targets.includes(norm)) targets.push(norm);
+  };
+  const metaConnector = typeof toolObj?.sourceMeta?.connector === "string" ? toolObj.sourceMeta.connector.trim().toLowerCase() : "";
+  if (metaConnector) add(metaConnector);
+  if (name.startsWith("imessage_")) add("mac_imessage");
+  else if (name.startsWith("mail_")) add("mac_mail");
+  else if (PHONE_SOURCE_BY_TOOL.has(name)) add(`phone_${PHONE_SOURCE_BY_TOOL.get(name)}`);
+  else if (name.startsWith("phone_")) {
+    const source = name.slice("phone_".length).split("_")[0];
+    if (source) add(`phone_${source}`);
+  }
+  if (family === "composio" || name.startsWith("composio__")) {
+    const slug = composioToolkitFromSlug(name);
+    if (slug) add(`composio:${slug}`);
+  }
+  if (family) add(family);
+  if (isMcpServerFamily(family)) add("mcp");
+  return targets;
+}
+
+/**
+ * Fail-closed read-only classification for routine/Space `read` scope enforcement.
+ * Only explicitly verified read-only tools return true. Unknown or unannotated tools default to write (false).
+ */
+export function isToolVerifiedReadOnly(toolName, toolObj = null, catalogMap = null) {
+  const name = typeof toolName === "string" ? toolName.trim() : String(toolObj?.name ?? "").trim();
+  if (!name) return false;
+  const family = familyForTool(name, toolObj, catalogMap);
+  const isMcp = family === "mcp" || family === "composio" || isMcpServerFamily(family) || name.includes("__");
+
+  // MCP tools (including Composio proxy tools) MUST have explicit MCP annotations.readOnlyHint === true
+  // and must not be marked destructive. Unannotated MCP tools default to write (fail-closed).
+  if (isMcp) {
+    const bareUpper = name.replace(/^composio__/i, "").toUpperCase();
+    // `COMPOSIO_MULTI_EXECUTE_TOOL` is a batch dispatcher whose inner slugs are each verified fail-closed
+    // individually at dispatch via `evaluateComposioMultiExecuteScopes` before any upstream call runs.
+    if (bareUpper === "COMPOSIO_MULTI_EXECUTE_TOOL" && toolObj?.__composioOuterDispatchCheck === true) {
+      return true;
+    }
+    if (toolObj?.annotations && typeof toolObj.annotations === "object") {
+      return toolObj.annotations.readOnlyHint === true && toolObj.annotations.destructiveHint !== true;
+    }
+    if (catalogMap) {
+      const entry = catalogMap instanceof Map ? catalogMap.get(name) : catalogMap[name];
+      if (entry?.annotations && typeof entry.annotations === "object") {
+        return entry.annotations.readOnlyHint === true && entry.annotations.destructiveHint !== true;
+      }
+      if (entry?.full_definition_json) {
+        try {
+          const parsed = JSON.parse(entry.full_definition_json);
+          if (parsed?.annotations && typeof parsed.annotations === "object") {
+            return parsed.annotations.readOnlyHint === true && parsed.annotations.destructiveHint !== true;
+          }
+        } catch {}
+      }
+    }
+    // `request_app_connection` is a built-in Composio connect helper, not read-only.
+    return false;
+  }
+
+  // Built-in / device / Mac tools: check explicit metadata first (respecting explicit `false`).
+  if (toolObj?.annotations && typeof toolObj.annotations === "object") {
+    if (toolObj.annotations.destructiveHint === true) return false;
+    if (typeof toolObj.annotations.readOnlyHint === "boolean") return toolObj.annotations.readOnlyHint === true;
+  }
+  if (toolObj?.sourceMeta && typeof toolObj.sourceMeta === "object" && typeof toolObj.sourceMeta.readOnly === "boolean") {
+    return toolObj.sourceMeta.readOnly === true;
+  }
+  if (typeof toolObj?.readOnly === "boolean") {
+    return toolObj.readOnly === true;
+  }
+  if (DEVICE_TOOLS.some((d) => d.name === name)) {
+    return PHONE_READ_ONLY_TOOLS.has(name);
+  }
+  if (catalogMap) {
+    const entry = catalogMap instanceof Map ? catalogMap.get(name) : catalogMap[name];
+    if (typeof entry?.readOnly === "boolean") return entry.readOnly === true;
+    if (entry?.full_definition_json) {
+      try {
+        const parsed = JSON.parse(entry.full_definition_json);
+        if (typeof parsed?.readOnly === "boolean") return parsed.readOnly === true;
+      } catch {}
+    }
+  }
+  return VERIFIED_READ_ONLY_TOOLS.has(name);
+}
+
+/** Resolve the Space ID governing a turn (`chat.spaceId` or `panel.spaceId` via `run.panelId` / `chat.panelId` / `chat.aboutPanelId`). */
+export function resolveSpaceIdForTurn(context, chat, run) {
+  if (typeof chat?.spaceId === "string" && chat.spaceId.trim()) return chat.spaceId.trim();
+  const panelId = run?.panelId || chat?.panelId || chat?.aboutPanelId;
+  if (!panelId) return null;
+  const panels = context?.state?.panels;
+  if (Array.isArray(panels)) {
+    const panel = panels.find((p) => p?.id === panelId);
+    if (typeof panel?.spaceId === "string" && panel.spaceId.trim()) return panel.spaceId.trim();
+  }
+  return null;
+}
+
+/** Resolve routine scope IDs governing a turn (`chat.id` and `run.scheduleId` when running as a routine). */
+export function resolveRoutineIdsForTurn(chat, run) {
+  const ids = [];
+  const add = (id) => {
+    const s = id == null ? "" : String(id).trim();
+    if (s && !ids.includes(s)) ids.push(s);
+  };
+  const routineTurn = run?.scheduleId != null || isRoutineChat(chat);
+  if (!routineTurn) return ids;
+  if (chat?.id) add(chat.id);
+  if (run?.scheduleId != null) add(run.scheduleId);
+  if (Array.isArray(chat?.schedules)) {
+    for (const sched of chat.schedules) {
+      if (sched?.routine && sched.id != null) add(sched.id);
+    }
+  }
+  return ids;
+}
+
+/**
+ * Resolve the strictest active routine/Space connector scope across all matching targets.
+ * Returns `{ scope: "inherit" | "off" | "read" | "write", source: "routine" | "space" | null, scopeId, target }`.
+ */
+export function resolveEffectiveConnectorScope(context, chat, run, targets) {
+  let best = { scope: "inherit", source: null, scopeId: null, target: null };
+  if (!context || !Array.isArray(targets) || !targets.length) return best;
+
+  const consider = (source, scopeId, map) => {
+    if (!map || typeof map !== "object") return;
+    for (const target of targets) {
+      const entry = map[target];
+      const level = typeof entry === "string" ? entry : entry?.scope;
+      if (!STORED_SCOPE_SET.has(level)) continue;
+      if (SCOPE_RANK[level] < SCOPE_RANK[best.scope]) {
+        best = { scope: level, source, scopeId, target };
+      }
+    }
+  };
+
+  const routineIds = resolveRoutineIdsForTurn(chat, run);
+  for (const routineId of routineIds) {
+    const map = context.getRoutineToolScope
+      ? context.getRoutineToolScope(routineId)
+      : context.state?.toolPolicies?.routines?.[routineId];
+    consider("routine", routineId, map);
+  }
+
+  const spaceId = resolveSpaceIdForTurn(context, chat, run);
+  if (spaceId) {
+    const map = context.getSpaceToolScope
+      ? context.getSpaceToolScope(spaceId)
+      : context.state?.toolPolicies?.spaces?.[spaceId];
+    consider("space", spaceId, map);
+  }
+
+  return best;
+}
+
+/** Check whether Background Sync policy denies this tool in a background turn (narrowing-only, never overridden by scopes). */
+export function isDeniedByBackgroundSync(context, chat, run, toolName, family, toolObj = null) {
+  if (!context || !isBackgroundTurn(chat, run)) return false;
+  const settings = context.state?.settings;
+  const name = typeof toolName === "string" ? toolName.trim() : String(toolObj?.name ?? "").trim();
+  const metaConnector = typeof toolObj?.sourceMeta?.connector === "string" ? toolObj.sourceMeta.connector.trim().toLowerCase() : "";
+  if (metaConnector === "mac_imessage" || name.startsWith("imessage_")) {
+    return !isMacSourceAllowedInBackground(settings, "imessage");
+  }
+  if (metaConnector === "mac_mail" || name.startsWith("mail_")) {
+    return !isMacSourceAllowedInBackground(settings, "mail");
+  }
+  if (family === "composio" || name.startsWith("composio__")) {
+    const servers = context.integrations?.servers ?? [];
+    const comp = findComposioServer(servers);
+    if (comp && !isMcpServerAllowedInBackground(comp)) return true;
+    if (composioToolBlockedInBackground(settings, name)) return true;
+  }
+  if (isMcpServerFamily(family)) {
+    const slug = mcpServerSlugFromFamily(family);
+    const servers = context.integrations?.servers ?? [];
+    const server = servers.find((s) => s?.name && mcpServerSlug(s.name) === slug);
+    if (server && !isMcpServerAllowedInBackground(server)) return true;
+  }
+  return false;
+}
+
+/**
+ * Return whether the turn has ANY active routine/Space connector scope narrowing targeting Composio
+ * (`composio` itself or any `composio:<toolkit>` entry set to `off` or `read`).
+ */
+export function hasNarrowingComposioScope(context, chat, run) {
+  if (!context) return false;
+  const checkMap = (map) => {
+    if (!map || typeof map !== "object") return false;
+    for (const [target, entry] of Object.entries(map)) {
+      if (target !== "composio" && !target.startsWith("composio:")) continue;
+      const level = typeof entry === "string" ? entry : entry?.scope;
+      if (level === "off" || level === "read") return true;
+    }
+    return false;
+  };
+  for (const routineId of resolveRoutineIdsForTurn(chat, run)) {
+    const map = context.getRoutineToolScope
+      ? context.getRoutineToolScope(routineId)
+      : context.state?.toolPolicies?.routines?.[routineId];
+    if (checkMap(map)) return true;
+  }
+  const spaceId = resolveSpaceIdForTurn(context, chat, run);
+  if (spaceId) {
+    const map = context.getSpaceToolScope
+      ? context.getSpaceToolScope(spaceId)
+      : context.state?.toolPolicies?.spaces?.[spaceId];
+    if (checkMap(map)) return true;
+  }
+  return false;
+}
+
+/**
+ * Evaluate full policy + routine/Space connector scope narrowing for one tool invocation.
+ * Returns `{ setting, allowed, reason, scope, scopeSource, scopeId, scopeTarget, readOnly }`.
+ */
+export function evaluateToolScopeDecision(
+  context,
+  bot,
+  chat,
+  run,
+  task,
+  toolName,
+  { tool = null, allowMultiExecuteOuter = true } = {},
+) {
+  const catalogMap = context?.toolCatalogMap?.() ?? context?.catalogMap ?? null;
+  const family = familyForTool(toolName, tool, catalogMap);
+  if (isDeniedByTurn(context, bot, chat, run, task, toolName, family)) {
+    return {
+      setting: "denied",
+      allowed: false,
+      reason: `Tool "${toolName}" is not allowed in this turn.`,
+      scope: "inherit",
+      scopeSource: null,
+      scopeId: null,
+      scopeTarget: null,
+      readOnly: isToolVerifiedReadOnly(toolName, tool, catalogMap),
+    };
+  }
+  if (isDeniedByBackgroundSync(context, chat, run, toolName, family, tool)) {
+    return {
+      setting: "denied",
+      allowed: false,
+      reason: `Tool "${toolName}" is blocked by Background Sync policy.`,
+      scope: "inherit",
+      scopeSource: null,
+      scopeId: null,
+      scopeTarget: null,
+      readOnly: isToolVerifiedReadOnly(toolName, tool, catalogMap),
+    };
+  }
+  const botId = typeof bot === "string" ? bot : bot?.id;
+  const policy = botId && context?.getBotToolPolicy ? context.getBotToolPolicy(botId) : emptyBotPolicy();
+  const hostPolicy = context?.getHostToolPolicy ? context.getHostToolPolicy() : null;
+  const baseline = resolveBotToolSetting(policy, toolName, family, hostPolicy).setting;
+  const readOnly = isToolVerifiedReadOnly(toolName, tool, catalogMap);
+  if (baseline === "off") {
+    return {
+      setting: "off",
+      allowed: false,
+      reason: `Tool "${toolName}" is turned off for this bot.`,
+      scope: "inherit",
+      scopeSource: null,
+      scopeId: null,
+      scopeTarget: null,
+      readOnly,
+    };
+  }
+  const targets = scopeTargetsForTool(toolName, tool, catalogMap);
+  const eff = resolveEffectiveConnectorScope(context, chat, run, targets);
+  if (eff.scope === "off") {
+    const kindLabel = eff.source === "routine" ? "routine" : "Space";
+    return {
+      setting: "off",
+      allowed: false,
+      reason: `Tool "${toolName}" is disabled by this ${kindLabel}'s connector scope (${eff.target}: Off).`,
+      scope: eff.scope,
+      scopeSource: eff.source,
+      scopeId: eff.scopeId,
+      scopeTarget: eff.target,
+      readOnly,
+    };
+  }
+  if (eff.scope === "read" && !readOnly) {
+    const bareUpper = String(toolName ?? "").replace(/^composio__/i, "").toUpperCase();
+    // Allow COMPOSIO_MULTI_EXECUTE_TOOL outer wrapper under `read` scope only because mcp-apps.mjs
+    // enforces fail-closed inner-slug verification on every batch item before execution.
+    if (
+      allowMultiExecuteOuter &&
+      bareUpper === "COMPOSIO_MULTI_EXECUTE_TOOL" &&
+      (family === "composio" || String(toolName ?? "").startsWith("composio__"))
+    ) {
+      return {
+        setting: baseline,
+        allowed: true,
+        requiresInnerScopeCheck: true,
+        reason: null,
+        scope: eff.scope,
+        scopeSource: eff.source,
+        scopeId: eff.scopeId,
+        scopeTarget: eff.target,
+        readOnly: false,
+      };
+    }
+    const kindLabel = eff.source === "routine" ? "routine" : "Space";
+    return {
+      setting: "off",
+      allowed: false,
+      reason: `Tool "${toolName}" requires Write access, but this ${kindLabel}'s connector scope is set to Read only (${eff.target}).`,
+      scope: eff.scope,
+      scopeSource: eff.source,
+      scopeId: eff.scopeId,
+      scopeTarget: eff.target,
+      readOnly,
+    };
+  }
+  return {
+    setting: baseline,
+    allowed: true,
+    reason: null,
+    scope: eff.scope,
+    scopeSource: eff.source,
+    scopeId: eff.scopeId,
+    scopeTarget: eff.target,
+    readOnly,
+  };
+}
+
+/**
+ * Evaluate every inner tool slug of a `COMPOSIO_MULTI_EXECUTE_TOOL` batch against routine/Space scopes
+ * and Background Sync rules before execution. Fail-closed: unknown/unannotated inner slugs are treated as write.
+ * Returns `{ allowed: boolean, blocked: Array<{ slug, target, reason }> }`.
+ */
+export function evaluateComposioMultiExecuteScopes(context, bot, chat, run, task, args, { innerToolLookup = null } = {}) {
+  const hasToolsArray = Array.isArray(args?.tools);
+  const items = hasToolsArray ? args.tools : [];
+  const blocked = [];
+  if (!hasToolsArray || items.length === 0) {
+    // Fail closed when any narrowing Composio scope (`composio` or `composio:*` set to off/read) is active.
+    if (hasNarrowingComposioScope(context, chat, run)) {
+      blocked.push({
+        slug: "(empty)",
+        target: "composio",
+        reason: "COMPOSIO_MULTI_EXECUTE_TOOL requires a non-empty tools array when a Composio connector scope is active.",
+      });
+    }
+    return { allowed: blocked.length === 0, blocked };
+  }
+  for (const item of items) {
+    const slug = String(item?.tool_slug ?? item?.toolSlug ?? item?.slug ?? item?.name ?? "").trim();
+    if (!slug) {
+      blocked.push({ slug: "(missing)", target: "composio", reason: "Missing inner tool_slug in COMPOSIO_MULTI_EXECUTE_TOOL batch." });
+      continue;
+    }
+    const bareUpper = slug.replace(/^composio__/i, "").toUpperCase();
+    if (bareUpper === "COMPOSIO_MULTI_EXECUTE_TOOL") {
+      blocked.push({
+        slug,
+        target: "composio",
+        reason: "Nested COMPOSIO_MULTI_EXECUTE_TOOL calls are not allowed.",
+      });
+      continue;
+    }
+    const proxyName = slug.startsWith("composio__") ? slug : `composio__${slug}`;
+    const toolkit = composioToolkitFromSlug(slug);
+    const meta = typeof innerToolLookup === "function" ? innerToolLookup(slug) : null;
+    const toolObj = {
+      name: proxyName,
+      family: "composio",
+      ...(meta?.annotations && { annotations: meta.annotations }),
+    };
+    const decision = evaluateToolScopeDecision(context, bot, chat, run, task, proxyName, {
+      tool: toolObj,
+      allowMultiExecuteOuter: false,
+    });
+    if (!decision.allowed) {
+      blocked.push({ slug, target: toolkit ? `composio:${toolkit}` : "composio", reason: decision.reason });
+    }
+  }
+  return { allowed: blocked.length === 0, blocked };
+}
+
 /**
  * Single enforcement decision function for a bot + turn + tool.
  *
  * Returns `"always" | "deferred" | "off" | "denied"`:
- * - `"denied"`: forbidden by turn kind, member role (`turnAccess`), or channel profile, even if
- *               the bot's policy is `"always"`.
- * - `"off"`:    disabled for this bot by per-tool or per-family setting.
- * - `"deferred"`: allowed on demand (treated like `"always"` in PR 1 `sessionTools`).
+ * - `"denied"`: forbidden by turn kind, member role (`turnAccess`), channel profile, or Background Sync,
+ *               even if the bot's policy is `"always"`.
+ * - `"off"`:    disabled for this bot or narrowed off/read-only by a routine or Space connector scope.
+ * - `"deferred"`: allowed on demand.
  * - `"always"`: always included in the turn's tool list.
- *
- * Designed as the single place this decision is made — used by `workspace.sessionTools` in PR 1
- * and `tool_call` in PR 2.
  */
 export function policyFor(context, bot, chat, run, task, toolName, { tool = null } = {}) {
-  const catalogMap = context?.toolCatalogMap?.() ?? context?.catalogMap ?? null;
-  const family = familyForTool(toolName, tool, catalogMap);
-  if (isDeniedByTurn(context, bot, chat, run, task, toolName, family)) return "denied";
-  const botId = typeof bot === "string" ? bot : bot?.id;
-  const policy = botId && context?.getBotToolPolicy ? context.getBotToolPolicy(botId) : emptyBotPolicy();
-  const hostPolicy = context?.getHostToolPolicy ? context.getHostToolPolicy() : null;
-  return resolveBotToolSetting(policy, toolName, family, hostPolicy).setting;
+  return evaluateToolScopeDecision(context, bot, chat, run, task, toolName, { tool }).setting;
 }
 
 /** Clip a tool description to one short human-readable summary line for `tool_catalog.short_description`. */
@@ -774,11 +1382,21 @@ export function buildCatalogEntry(tool, now = Date.now()) {
       ? tool.parameters
       : { type: "object", properties: {} });
   const inputExamples = Array.isArray(tool?.inputExamples) && tool.inputExamples.length ? tool.inputExamples : undefined;
+  const readOnly =
+    tool?.annotations && typeof tool.annotations === "object"
+      ? tool.annotations.readOnlyHint === true && tool.annotations.destructiveHint !== true
+      : typeof tool?.sourceMeta?.readOnly === "boolean"
+        ? tool.sourceMeta.readOnly
+        : typeof tool?.readOnly === "boolean"
+          ? tool.readOnly
+          : undefined;
   const fullDefinition = {
     name,
     family,
     description,
     parameters,
+    ...(readOnly !== undefined && { readOnly }),
+    ...(tool?.annotations && typeof tool.annotations === "object" && { annotations: tool.annotations }),
     ...(inputExamples && { input_examples: inputExamples }),
   };
   const full_definition_json = JSON.stringify(fullDefinition);

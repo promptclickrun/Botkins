@@ -16,6 +16,18 @@ import { AUTOMATION_PROBE, MAIL_MAILBOXES, MAIL_MARK, MAIL_READ, MAIL_SEARCH, MA
 import { describeCapabilities, ImsgStatusCache, probeImsgStatus, SEND_EFFECTS, STANDARD_TAPBACKS, supports } from "./imsg-capabilities.mjs";
 import { turnLive } from "./child-work.mjs";
 import { isBackgroundTurn, isMacSourceAllowedInBackground } from "./background-sync.mjs";
+import { evaluateToolScopeDecision } from "./tool-policy.mjs";
+import { canonicalRecipientApprovalKey, evaluateRecipientSendApproval } from "./recipient-grants.mjs";
+import { displayValue } from "./display.mjs";
+
+const IMESSAGE_RECIPIENT_SEND_TOOLS = new Set([
+  "imessage_send",
+  "imessage_send_rich",
+  "imessage_poll",
+  "imessage_tapback",
+  "imessage_edit",
+  "imessage_unsend",
+]);
 
 export const MAC_TOOLS = ["imessage", "mail"];
 export const MAC_LEVELS = ["off", "read", "interact"];
@@ -29,6 +41,7 @@ const TEXT_MAX = 2000; // characters in one text
 const ITEMS_MAX = 20; // entries in one list inside an item
 const OUTPUT_MAX = 40000; // characters in one answer
 const CHATS = { fallback: 20, max: 50 };
+export const MAC_CHATS_MAX = CHATS.max;
 const HISTORY = { fallback: 25, max: 100 };
 const SEARCH = { fallback: 20, max: 50 };
 const MAILBOXES_MAX = 200;
@@ -399,13 +412,15 @@ export class MacTools {
     const whole = (description) => ({ type: "integer", description });
     const tool = (name, description, properties, required, handler, { skipPermission = true } = {}) => {
       const source = name.startsWith("mail_") ? "mail" : "imessage";
-      return defineTool(name, {
+      const readOnly = skipPermission === true;
+      const def = defineTool(name, {
         family: "mac",
+        readOnly,
         sourceMeta: Object.freeze({
           kind: "mac",
           connector: source === "mail" ? "mac_mail" : "mac_imessage",
           operation: name,
-          readOnly: true,
+          readOnly,
         }),
         description,
         parameters: { type: "object", properties, required, additionalProperties: false },
@@ -415,9 +430,47 @@ export class MacTools {
           if (background && !isMacSourceAllowedInBackground(this.ws.state?.settings, source)) {
             fail(NAMES[source] + " background sync is denied, so it cannot be read in background runs.");
           }
+          const scopeDecision = evaluateToolScopeDecision(this.ws, bot, chat, run, task, name, { tool: def });
+          if (!scopeDecision.allowed) {
+            fail(scopeDecision.reason || `Tool "${name}" is not allowed in this turn.`);
+          }
+          if (this.ws.recipientGrants && (name === "mail_send" || IMESSAGE_RECIPIENT_SEND_TOOLS.has(name))) {
+            const approvedKey = canonicalRecipientApprovalKey(name, args ?? {});
+            const alreadyApproved = task?._recipientApproved?.has?.(approvedKey);
+            if (alreadyApproved) {
+              task._recipientApproved.delete(approvedKey);
+            } else {
+              const isMail = name === "mail_send";
+              let resolvedChat = null;
+              if (!isMail && args?.chat_id != null && !args?.to) {
+                try {
+                  const list = await this.chats({ limit: CHATS.max });
+                  resolvedChat = (list?.chats ?? []).find((c) => String(c?.id ?? c?.chat_id ?? "") === String(args.chat_id)) ?? null;
+                } catch {
+                  resolvedChat = null;
+                }
+              }
+              const decision = await evaluateRecipientSendApproval({
+                ws: this.ws,
+                bot,
+                chat,
+                run,
+                task,
+                channel: isMail ? "email" : "imessage",
+                connector: isMail ? "mac_mail" : "mac_imessage",
+                args: args ?? {},
+                title: isMail ? "Send email via Mail?" : "Send iMessage?",
+                label: isMail ? "Mail / mail_send" : "iMessage / " + name,
+                preview: displayValue(args ?? {}, Infinity),
+                resolvedChat,
+              });
+              if (!decision.allow) fail("The person didn't allow sending this message.");
+            }
+          }
           return JSON.stringify(await handler(args ?? {}));
         },
       });
+      return def;
     };
     // A call that is refused for what it asked (a bad address) doesn't use up the count; one in progress does.
     let pending = 0;

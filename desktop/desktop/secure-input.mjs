@@ -12,10 +12,91 @@ import { runAppFill, isAppFillEnabled } from "./secure-app-fill.mjs";
 import { BLOCKED_SHELLS, resolveTrustedExecutable } from "./trusted-executable.mjs";
 import { turnLive } from "./child-work.mjs";
 import { credentialDestinationAllowed } from "./workflow-credential-destinations.mjs";
+import { evaluateToolScopeDecision } from "./tool-policy.mjs";
 
 export { BLOCKED_SHELLS, resolveTrustedExecutable };
 
 const ttl = 5 * 60_000;
+export const OTP_TTL_MS = 10 * 60_000;
+export const OTP_DEFAULT_WINDOW_MS = 10 * 60_000;
+const OTP_MAX_WINDOW_MS = 30 * 60_000;
+const OTP_MAX_HANDLES = 32;
+export const OTP_HANDLE_RE = /^\[credential:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]$/i;
+
+const RESET_OR_MAGIC_LINK_RE =
+  /\b(?:reset\s+(?:your\s+)?password|password\s+reset|magic\s+(?:sign[- ]?in\s+)?link|click\s+(?:here|the\s+link|below)\s+to\s+(?:sign\s+in|log\s+in|reset|verify))\b|https?:\/\/\S*(?:reset[-_]?pass|password[-_]?reset|magic[-_]?link|signin[-_]?token|login[-_]?link|auth\/magic)/i;
+const OTP_LABELED_AFTER_RE =
+  /\b(?:verification|one[- ]?time|security|login|sign[- ]?in|confirmation|2fa|mfa|auth(?:entication)?|otp|checkout|payment)\s*(?:code|pin|passcode|number)?\s*(?:is|:|#|-)?\s*([0-9]{4,8}|[0-9]{3}[- ][0-9]{3})\b/i;
+const OTP_LABELED_BEFORE_RE =
+  /\b([0-9]{4,8}|[0-9]{3}[- ][0-9]{3})\s+is\s+your\s+(?:[a-z0-9._-]+\s+){0,3}(?:verification|one[- ]?time|security|login|sign[- ]?in|confirmation|2fa|mfa|otp|checkout|payment)?\s*(?:code|pin|passcode)\b/i;
+const OTP_GOOGLE_RE = /\bG-([0-9]{6})\b/;
+
+/** Sanitize a sender label so no OTP digits or raw URLs ever leak in metadata. */
+function safeOtpSender(raw) {
+  if (typeof raw !== "string") return "";
+  return raw
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/\b\d{4,8}\b/g, "")
+    .replace(/[\x00-\x1f\x7f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80);
+}
+
+/** Extract host tokens from an HTTPS origin for matching relevant OTP messages. */
+function originTokens(origin) {
+  try {
+    const host = new URL(origin).hostname.toLowerCase();
+    const parts = host.split(".").filter(Boolean);
+    const tokens = new Set([host]);
+    if (parts.length >= 2) {
+      const reg = parts.slice(-2).join(".");
+      tokens.add(reg);
+      const sld = parts[parts.length - 2];
+      if (sld && sld.length >= 3) tokens.add(sld);
+    }
+    return [...tokens];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Strictly extract a short verification code from a recent message matching the requested origin.
+ * Refuses stale messages, unrelated sites, password-reset links, magic sign-in URLs, and messages
+ * without an explicit verification code. Returns `{ code, sender, source, receivedAt }` or `null`.
+ */
+export function extractOtpFromMessage(message, { origin, senderFilter = "", windowMs = OTP_DEFAULT_WINDOW_MS, now = Date.now() } = {}) {
+  if (!message || typeof message !== "object") return null;
+  const textBody = [message.subject, message.text, message.body].filter((v) => typeof v === "string" && v.trim()).join("\n");
+  if (!textBody) return null;
+
+  const receivedAt = Number(message.receivedAt ?? message.time ?? message.date);
+  if (!Number.isFinite(receivedAt) || receivedAt <= 0) return null;
+  if (now - receivedAt > windowMs || receivedAt - now > 2 * 60_000) return null;
+
+  // Refuse password-reset links and magic sign-in links.
+  if (RESET_OR_MAGIC_LINK_RE.test(textBody)) return null;
+
+  const senderRaw = typeof message.sender === "string" ? message.sender : typeof message.from === "string" ? message.from : "";
+  const haystack = `${senderRaw}\n${textBody}`.toLowerCase();
+  if (senderFilter && !haystack.includes(String(senderFilter).trim().toLowerCase())) return null;
+
+  const tokens = originTokens(origin);
+  if (tokens.length > 0 && !tokens.some((tok) => haystack.includes(tok))) return null;
+
+  const match = OTP_LABELED_AFTER_RE.exec(textBody) || OTP_LABELED_BEFORE_RE.exec(textBody) || OTP_GOOGLE_RE.exec(textBody);
+  if (!match) return null;
+  const digits = String(match[1] ?? "").replace(/[\s-]/g, "");
+  if (!/^\d{4,8}$/.test(digits)) return null;
+
+  return {
+    code: digits,
+    source: typeof message.source === "string" && message.source.trim() ? message.source.trim().toLowerCase() : "inbox",
+    sender: safeOtpSender(senderRaw) || (tokens[1] ?? tokens[0] ?? ""),
+    receivedAt: Math.floor(receivedAt),
+  };
+}
 const operations = {
   https_form: "POST these fields as a form to",
   bearer_get: "Send this value as an Authorization bearer token in a GET request to",
@@ -794,6 +875,7 @@ function sanitizeCredentialHit(entry) {
 
 export class SecureInputs {
   #grants = new Map();
+  #otpHandles = new Map(); // "[credential:<uuid>]" -> { id, handle, code, origin, source, sender, botId, botName, chatId, receivedAt, createdAt, expiresAt, paymentHandle, tabId, browserDeviceId, timer }
   #inFlight = new Map();
   #recentSecrets = new Map(); // secret -> expiresAt (TTL 10 min) for host-side browser tool scrubbing
 
@@ -810,6 +892,9 @@ export class SecureInputs {
       allowLocalHttp = false,
       trustedExecDirs = null,
       settings,
+      otpSources = null,
+      otpTtlMs = OTP_TTL_MS,
+      now = Date.now,
     } = {},
   ) {
     Object.assign(this, {
@@ -822,6 +907,9 @@ export class SecureInputs {
       allowLocalHttp,
       trustedExecDirs,
       settings,
+      otpSources,
+      otpTtlMs: Number.isFinite(Number(otpTtlMs)) && Number(otpTtlMs) > 0 ? Number(otpTtlMs) : OTP_TTL_MS,
+      now: typeof now === "function" ? now : Date.now,
     });
     this.ws = ws;
     this.use = use ?? performSecureUse;
@@ -1057,8 +1145,304 @@ export class SecureInputs {
 
   cancel(chatId) {
     for (const grant of this.#grants.values()) if (!chatId || grant.chatId === chatId) this.#forget(grant);
+    for (const entry of [...this.#otpHandles.values()]) if (!chatId || entry.chatId === chatId) this.#forgetOtp(entry, { notify: false });
     for (const [controller, id] of this.#inFlight) if (!chatId || chatId === id) controller.abort();
     if (!chatId) this.#recentSecrets.clear();
+  }
+
+  #forgetOtp(entry, { notify = true } = {}) {
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    entry.code = "";
+    this.#otpHandles.delete(entry.handle);
+    if (notify) this.ws?.notify?.();
+  }
+
+  /** Prune expired OTP handles and return safe metadata ONLY (never digits). */
+  listOtpHandles() {
+    const now = this.now();
+    const list = [];
+    for (const entry of [...this.#otpHandles.values()]) {
+      if (entry.expiresAt <= now || !entry.code) {
+        this.#forgetOtp(entry, { notify: false });
+        continue;
+      }
+      list.push({
+        id: entry.id,
+        handle: entry.handle,
+        origin: entry.origin,
+        source: entry.source,
+        sender: entry.sender,
+        botId: entry.botId,
+        botName: entry.botName,
+        chatId: entry.chatId,
+        receivedAt: entry.receivedAt,
+        createdAt: entry.createdAt,
+        expiresAt: entry.expiresAt,
+        ...(entry.paymentHandle && { paymentHandle: entry.paymentHandle }),
+      });
+    }
+    return list.sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  /** Immediately wipe and discard an in-memory protected OTP handle by ID or `[credential:<uuid>]`. */
+  revokeOtpHandle(idOrHandle) {
+    const raw = typeof idOrHandle === "string" ? idOrHandle.trim() : "";
+    if (!raw) return false;
+    let entry = this.#otpHandles.get(raw) ?? null;
+    if (!entry) {
+      for (const candidate of this.#otpHandles.values()) {
+        if (candidate.id === raw) {
+          entry = candidate;
+          break;
+        }
+      }
+    }
+    if (!entry) return false;
+    this.#forgetOtp(entry, { notify: true });
+    return true;
+  }
+
+  #otpConnectorAllowed(bot, chat, run, task, source) {
+    const clean = String(source ?? "").trim().toLowerCase();
+    if (!clean) return false;
+    if (clean === "mac_imessage" || clean === "imessage") {
+      return evaluateToolScopeDecision(this.ws, bot, chat, run, task, "imessage_search", {
+        tool: { name: "imessage_search", family: "mac", readOnly: true, sourceMeta: { connector: "mac_imessage", readOnly: true } },
+      }).allowed;
+    }
+    if (clean === "mac_mail" || clean === "mail") {
+      return evaluateToolScopeDecision(this.ws, bot, chat, run, task, "mail_search", {
+        tool: { name: "mail_search", family: "mac", readOnly: true, sourceMeta: { connector: "mac_mail", readOnly: true } },
+      }).allowed;
+    }
+    if (clean.startsWith("composio:")) {
+      const toolkit = clean.slice("composio:".length);
+      const fakeProxy = `composio__${toolkit.toUpperCase()}_LIST_MESSAGES`;
+      return evaluateToolScopeDecision(this.ws, bot, chat, run, task, fakeProxy, {
+        tool: { name: fakeProxy, family: "composio", annotations: { readOnlyHint: true } },
+      }).allowed;
+    }
+    if (clean === "composio") {
+      return evaluateToolScopeDecision(this.ws, bot, chat, run, task, "composio__COMPOSIO_SEARCH_TOOLS", {
+        tool: { name: "composio__COMPOSIO_SEARCH_TOOLS", family: "composio", annotations: { readOnlyHint: true } },
+      }).allowed;
+    }
+    if (clean.startsWith("phone_")) {
+      return evaluateToolScopeDecision(this.ws, bot, chat, run, task, `${clean}_read`, {
+        tool: { name: `${clean}_read`, family: "phone", readOnly: true, sourceMeta: { connector: clean, readOnly: true } },
+      }).allowed;
+    }
+    return true;
+  }
+
+  async #readOtpCandidates({ bot, chat, run, task, origin, source = "auto", senderFilter = "", windowMs = OTP_DEFAULT_WINDOW_MS }) {
+    const wanted = String(source ?? "auto").trim().toLowerCase() || "auto";
+    if (typeof this.otpSources === "function") {
+      const custom = await this.otpSources({ origin, source: wanted, sender: senderFilter, windowMs, bot, chat, run, task });
+      return (Array.isArray(custom) ? custom : []).filter((msg) => {
+        const src = String(msg?.source ?? "").trim().toLowerCase();
+        if (wanted !== "auto" && src !== wanted && !src.startsWith(wanted + ":")) return false;
+        return this.#otpConnectorAllowed(bot, chat, run, task, src);
+      });
+    }
+    const candidates = [];
+    const tokens = originTokens(origin);
+    const primaryQuery = senderFilter || tokens[tokens.length - 1] || "code";
+    const sinceIso = new Date(this.now() - windowMs).toISOString();
+
+    if ((wanted === "auto" || wanted === "mac_imessage") && this.ws.mac?.available?.() && this.ws.mac.levels().imessage !== "off") {
+      if (this.#otpConnectorAllowed(bot, chat, run, task, "mac_imessage")) {
+        try {
+          const res = await this.ws.mac.search({ query: primaryQuery, limit: 10 });
+          for (const row of res?.results ?? []) {
+            const receivedAt = Date.parse(row.date ?? row.created_at ?? row.time ?? "");
+            candidates.push({
+              source: "mac_imessage",
+              sender: row.sender ?? row.handle ?? row.chat_identifier ?? "",
+              text: row.text ?? row.body ?? "",
+              receivedAt: Number.isFinite(receivedAt) ? receivedAt : 0,
+            });
+          }
+        } catch {
+          // Best-effort per connector.
+        }
+      }
+    }
+
+    if ((wanted === "auto" || wanted === "mac_mail") && this.ws.mac?.available?.() && this.ws.mac.levels().mail !== "off") {
+      if (this.#otpConnectorAllowed(bot, chat, run, task, "mac_mail")) {
+        try {
+          const res = await this.ws.mac.mailSearch({ subject: "code", since: sinceIso, limit: 10 });
+          for (const row of (res?.messages ?? []).slice(0, 5)) {
+            if (row?.id == null || !row?.mailbox) continue;
+            const full = await this.ws.mac.mailRead({ id: row.id, mailbox: row.mailbox, ...(row.account && { account: row.account }), max_chars: 2000 }).catch(() => null);
+            if (!full) continue;
+            const receivedAt = Date.parse(full.date ?? row.date ?? "");
+            candidates.push({
+              source: "mac_mail",
+              sender: full.sender ?? row.sender ?? "",
+              subject: full.subject ?? row.subject ?? "",
+              text: full.body ?? "",
+              receivedAt: Number.isFinite(receivedAt) ? receivedAt : 0,
+            });
+          }
+        } catch {
+          // Best-effort per connector.
+        }
+      }
+    }
+    return candidates;
+  }
+
+  async #useOtpHandle({ bot, chat, run, task, checkPrivate, handle, url, fields, submit, target, browser, tabId, paymentHandle }) {
+    checkPrivate();
+    const cleanHandle = typeof handle === "string" ? handle.trim() : "";
+    if (!OTP_HANDLE_RE.test(cleanHandle)) {
+      throw new Error("Give a valid verification code handle (`[credential:<uuid>]`) from find_verification_code.");
+    }
+    const entry = this.#otpHandles.get(cleanHandle);
+    if (!entry || entry.chatId !== chat.id || entry.botId !== bot.id) {
+      throw new Error("Unknown or already-used verification code handle.");
+    }
+    if (entry.expiresAt <= this.now() || !entry.code) {
+      this.#forgetOtp(entry, { notify: true });
+      throw new Error("Verification code handle has expired.");
+    }
+
+    // Strict origin pinning: requested URL (if any) must match the handle's exact pinned origin.
+    if (url !== undefined && url !== null && String(url).trim()) {
+      const parsed = parseWebUrl(url, { allowLocalHttp: this.allowLocalHttp });
+      if (!parsed) throw new Error("Give a valid HTTPS site address.");
+      if (parsed.origin !== entry.origin) {
+        throw new Error(`Verification code handle is pinned to ${entry.origin} and cannot be used on ${parsed.origin}.`);
+      }
+    }
+
+    // Optional agent-payments checkout handle interoperability (verified against same chat, bot, origin, and tab).
+    const rawTarget =
+      target !== undefined
+        ? target
+        : browser !== undefined || tabId !== undefined
+          ? { ...(browser !== undefined && { browser }), ...(tabId !== undefined && { tabId }) }
+          : undefined;
+    let explicitTarget = parseTarget(rawTarget, "page_fill");
+    const payHandle = (typeof paymentHandle === "string" && paymentHandle.trim()) || entry.paymentHandle || "";
+    if (payHandle) {
+      if (!this.ws.agentPayments?.verifyCheckoutHandle) {
+        throw new Error("Payment handle verification is unavailable on this host.");
+      }
+      const verified = this.ws.agentPayments.verifyCheckoutHandle(payHandle, {
+        chatId: chat.id,
+        botId: bot.id,
+        origin: entry.origin,
+      });
+      if (verified.tabId != null) {
+        if (explicitTarget?.tabId != null && explicitTarget.tabId !== verified.tabId) {
+          throw new Error("Target tab does not match the active checkout payment handle's pinned tab.");
+        }
+        explicitTarget = {
+          ...(explicitTarget ?? {}),
+          ...(verified.browserDeviceId && !explicitTarget?.browser ? { browser: verified.browserDeviceId } : {}),
+          tabId: verified.tabId,
+        };
+      }
+    }
+
+    const submitSpec = submit === undefined ? null : cleanSubmit(submit);
+    const hasFields = Array.isArray(fields) && fields.length > 0;
+    const planFields = hasFields
+      ? fields.map((f, idx) => ({
+          key: f?.key || (idx === 0 ? "code" : `code_${idx}`),
+          ...(f?.name && { name: f.name }),
+          ...(f?.id && { id: f.id }),
+          ...(f?.selector && { selector: f.selector }),
+          ...(f?.ref && { ref: f.ref }),
+          kind: "code",
+          source: "totp",
+        }))
+      : [{ key: "code", kind: "code", source: "totp" }];
+    const operation = submitSpec ? "page_fill_submit" : "page_fill";
+    const plan = {
+      operation,
+      origin: entry.origin,
+      url: entry.origin,
+      destinations: [entry.origin],
+      fields: planFields,
+      autoMap: !hasFields,
+      ...(submitSpec && { submit: submitSpec }),
+      ...(this.allowLocalHttp && { allowLocalHttp: true }),
+    };
+
+    const resolvedTarget = await this.#resolveBrowserTarget(plan, explicitTarget, {
+      botId: bot.id,
+      chatId: chat.id,
+      unattended: false,
+      member: false,
+      forUseCredential: false,
+    });
+    if (explicitTarget && !resolvedTarget) {
+      throw new Error(`Could not find the requested browser tab on ${entry.origin}.`);
+    }
+    if (!resolvedTarget && this.pageUnavailable) {
+      throw new Error(this.pageUnavailable);
+    }
+
+    const host = new URL(entry.origin).host;
+    // One-tap owner approval only — never standing grants for OTP handles.
+    const answer = await this.ws.interactions.request(chat, task, {
+      kind: "permission",
+      otpGrant: true,
+      botId: bot.id,
+      botName: bot.name || bot.id,
+      title: `Fill verification code on ${host}?`,
+      label: host,
+      otpOrigin: entry.origin,
+      otpSource: entry.source,
+      otpSender: entry.sender,
+      expiresAt: entry.expiresAt,
+      remember: null,
+    });
+    checkPrivate();
+    if (answer.action !== "approve") {
+      throw new Error("The person did not allow filling the verification code.");
+    }
+
+    // Re-verify handle after approval wait, then consume & wipe BEFORE awaiting fill (single-use).
+    const current = this.#otpHandles.get(cleanHandle);
+    if (!current || current !== entry || current.expiresAt <= this.now() || !current.code) {
+      throw new Error("Verification code handle is no longer valid.");
+    }
+    const code = current.code;
+    this.rememberSecrets([code], this.otpTtlMs);
+    this.#forgetOtp(current, { notify: true });
+
+    const values = Object.fromEntries(planFields.map((f) => [f.key, code]));
+    const execPlan = resolvedTarget ? { ...plan, extension: resolvedTarget } : plan;
+    const controller = new AbortController();
+    this.#inFlight.set(controller, chat.id);
+    try {
+      const result = await this.use(execPlan, values, {
+        signal: controller.signal,
+        fillExtension: this.#extensionFiller({ unattended: false, member: false }),
+        settings: typeof this.settings === "function" ? this.settings() : this.ws.state?.settings ?? {},
+      });
+      const payload = {
+        applied: true,
+        operation,
+        origin: entry.origin,
+        source: entry.source,
+        ...(payHandle && { paymentHandle: payHandle }),
+        ...(result && typeof result === "object" ? result : {}),
+      };
+      return this.scrubRecent(scrub(JSON.stringify(payload), [code]));
+    } catch (error) {
+      const safeMsg = this.scrubRecent(scrub(secureRefusal(error) || error?.message || "Could not fill the verification code.", [code]));
+      throw new Error(safeMsg);
+    } finally {
+      wipeValues(values);
+      this.#inFlight.delete(controller);
+    }
   }
 
   rememberSecrets(list, ttlMs = 10 * 60_000) {
@@ -1114,7 +1498,9 @@ export class SecureInputs {
       if (task.stopped || task.ended || this.ws.closing || !turnLive(this.ws, chat, task)) throw new Error("This turn has ended.");
     };
     const privateChat = () => {
-      if (this.ws.accessForTurn(chat, task).member) return false;
+      if (typeof this.ws?.accessForTurn === "function" ? this.ws.accessForTurn(chat, task)?.member : Boolean(task?.author?.memberId)) {
+        return false;
+      }
       if (!this.ws.peopleOf) return true;
       // The split workspace relies on the link host for invites. An expired team snapshot
       // cannot establish that an owner chat is private.
@@ -1472,6 +1858,25 @@ export class SecureInputs {
             },
             handler: async (rawArgs) => {
               checkPrivate();
+              if (typeof rawArgs?.credentialId === "string" && OTP_HANDLE_RE.test(rawArgs.credentialId.trim())) {
+                if (!["page_fill", "page_fill_submit", "extension_fill"].includes(rawArgs.operation)) {
+                  throw new Error("Protected verification code handles can only be used with browser page_fill.");
+                }
+                return this.#useOtpHandle({
+                  bot,
+                  chat,
+                  run,
+                  task,
+                  checkPrivate,
+                  handle: rawArgs.credentialId,
+                  url: rawArgs.destination,
+                  fields: rawArgs.fields,
+                  submit: rawArgs.submit,
+                  target: rawArgs.target,
+                  browser: rawArgs.browser,
+                  tabId: rawArgs.tabId,
+                });
+              }
               const isOwnerPrivateChat = privateChat();
               const store = this.getCredentials();
               if (!store) throw new Error("Saved credentials are not ready yet.");
@@ -2210,6 +2615,186 @@ export class SecureInputs {
           }),
         );
       }
+    }
+
+    // Protected OTP handles (Spec §9): strictly interactive, private owner chats only
+    // (does not require a saved password vault — reads from connected inbox/phone connectors).
+    const allowOtpTools =
+      catalog ||
+      (!isWorkflowCredTurn &&
+        !chat.channel &&
+        !chat.subagent &&
+        !chat.temporary &&
+        !run?.proactive &&
+        !run?.upkeep &&
+        !run?.reaction &&
+        !task?.unattended &&
+        privateChat());
+    if (allowOtpTools) {
+      tools.push(
+          defineTool("find_verification_code", {
+            family: "secureInputs",
+            readOnly: true,
+            description:
+              "Look up a recent one-time verification code (OTP) from connected inbox or phone connectors for a specific HTTPS site or checkout origin. Returns only an opaque handle (`[credential:<uuid>]`) and safe metadata (source, sender, receivedAt, expiresAt); the bot never sees the digits. Pass the handle to use_verification_code (or use_credential page_fill) for one-tap approved browser fill.",
+            parameters: {
+              type: "object",
+              additionalProperties: false,
+              required: ["url"],
+              properties: {
+                url: text,
+                source: { type: "string", enum: ["auto", "mac_imessage", "mac_mail", "composio", "phone"] },
+                sender: text,
+                windowSeconds: { type: "integer", minimum: 30, maximum: 1800 },
+                paymentHandle: text,
+              },
+            },
+            handler: async ({ url, source = "auto", sender = "", windowSeconds, paymentHandle } = {}) => {
+              checkPrivate();
+              const parsed = parseWebUrl(url, { allowLocalHttp: this.allowLocalHttp });
+              if (!parsed) throw new Error("Give the HTTPS site address for the verification code.");
+              const origin = parsed.origin;
+              const cleanPayHandle = typeof paymentHandle === "string" ? paymentHandle.trim() : "";
+              let verifiedPay = null;
+              if (cleanPayHandle) {
+                if (!this.ws.agentPayments?.verifyCheckoutHandle) {
+                  throw new Error("Payment handle verification is unavailable on this host.");
+                }
+                verifiedPay = this.ws.agentPayments.verifyCheckoutHandle(cleanPayHandle, {
+                  chatId: chat.id,
+                  botId: bot.id,
+                  origin,
+                });
+              }
+              const windowMs = Number.isFinite(Number(windowSeconds))
+                ? Math.max(30_000, Math.min(OTP_MAX_WINDOW_MS, Math.floor(Number(windowSeconds)) * 1000))
+                : OTP_DEFAULT_WINDOW_MS;
+              const candidates = await this.#readOtpCandidates({
+                bot,
+                chat,
+                run,
+                task,
+                origin,
+                source,
+                senderFilter: typeof sender === "string" ? sender.trim() : "",
+                windowMs,
+              });
+              checkPrivate();
+              const now = this.now();
+              const extracted = candidates
+                .map((msg) => extractOtpFromMessage(msg, { origin, senderFilter: sender, windowMs, now }))
+                .filter(Boolean)
+                .sort((a, b) => b.receivedAt - a.receivedAt);
+              const best = extracted[0] ?? null;
+              if (!best) {
+                return JSON.stringify({
+                  found: false,
+                  origin,
+                  message: "No recent verification code found for this site.",
+                });
+              }
+
+              // Evict oldest active OTP handle if cap reached.
+              while (this.#otpHandles.size >= OTP_MAX_HANDLES) {
+                const oldest = [...this.#otpHandles.values()].sort((a, b) => a.createdAt - b.createdAt)[0];
+                if (!oldest) break;
+                this.#forgetOtp(oldest, { notify: false });
+              }
+
+              const id = randomUUID();
+              const handle = `[credential:${id}]`;
+              const createdAt = this.now();
+              const expiresAt = createdAt + this.otpTtlMs;
+              const entry = {
+                id,
+                handle,
+                code: best.code,
+                origin,
+                source: best.source,
+                sender: best.sender,
+                botId: bot.id,
+                botName: bot.name || bot.id,
+                chatId: chat.id,
+                receivedAt: best.receivedAt,
+                createdAt,
+                expiresAt,
+                paymentHandle: cleanPayHandle || null,
+                tabId: verifiedPay?.tabId ?? null,
+                browserDeviceId: verifiedPay?.browserDeviceId ?? null,
+                timer: null,
+              };
+              entry.timer = setTimeout(() => this.#forgetOtp(entry, { notify: true }), this.otpTtlMs);
+              entry.timer.unref?.();
+              this.#otpHandles.set(handle, entry);
+              this.rememberSecrets([best.code], this.otpTtlMs);
+              this.ws?.notify?.();
+
+              const safeOut = {
+                found: true,
+                handle,
+                origin,
+                source: entry.source,
+                sender: entry.sender,
+                receivedAt: entry.receivedAt,
+                expiresAt: entry.expiresAt,
+                ...(cleanPayHandle && { paymentHandle: cleanPayHandle }),
+              };
+              return this.scrubRecent(scrub(JSON.stringify(safeOut), [best.code]));
+            },
+          }),
+          defineTool("use_verification_code", {
+            family: "secureInputs",
+            readOnly: false,
+            description:
+              "Fill an opaque protected verification code handle (`[credential:<uuid>]` from find_verification_code) into the pinned HTTPS browser or checkout page after one tap of owner approval. Single-use: wiped from memory immediately after fill. Optionally pass `paymentHandle` (`pay_<uuid>` from payment_request) to verify and target the same checkout tab.",
+            parameters: {
+              type: "object",
+              additionalProperties: false,
+              required: ["handle"],
+              properties: {
+                handle: text,
+                url: text,
+                fields: {
+                  type: "array",
+                  minItems: 1,
+                  maxItems: 4,
+                  items: {
+                    type: "object",
+                    additionalProperties: false,
+                    properties: {
+                      key: text,
+                      name: text,
+                      id: text,
+                      selector: text,
+                      ref: text,
+                    },
+                  },
+                },
+                submit: submitSchema,
+                target: targetSchema,
+                browser: text,
+                tabId: { type: "number" },
+                paymentHandle: text,
+              },
+            },
+            handler: async (args = {}) =>
+              this.#useOtpHandle({
+                bot,
+                chat,
+                run,
+                task,
+                checkPrivate,
+                handle: args.handle,
+                url: args.url,
+                fields: args.fields,
+                submit: args.submit,
+                target: args.target,
+                browser: args.browser,
+                tabId: args.tabId,
+                paymentHandle: args.paymentHandle,
+              }),
+          }),
+        );
     }
     return tools;
   }

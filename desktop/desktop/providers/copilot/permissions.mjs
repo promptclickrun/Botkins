@@ -70,9 +70,20 @@ export function describeRequest(req, invocation = {}) {
   const scope = reusable(req);
   const remember =
     scope && scope.length > 1 && scope.slice(1).every((v) => typeof v === "string" && v.length > 0) ? scope : null;
+  const toolArgs =
+    req.toolArgs && typeof req.toolArgs === "object"
+      ? req.toolArgs
+      : req.arguments && typeof req.arguments === "object"
+        ? req.arguments
+        : req.args && typeof req.args === "object"
+          ? req.args
+          : req.input && typeof req.input === "object"
+            ? req.input
+            : undefined;
   return permissionRequest({
     kind: req.kind,
     toolName: req.toolName,
+    toolArgs,
     // (For a hook's question the title says who asks: a plugin, not the bot.)
     title: req.kind === "hook" ? "A plugin asks before " + (req.toolName || "a tool") + " runs" : req.intention || req.toolTitle,
     remember,

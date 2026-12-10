@@ -94,6 +94,15 @@ A chat counts while its newest turn is "Working", and for 30 minutes after that 
 
 `more` counts the rest. The card ends when no chat counts any more.
 
+A chat with no turn (a session opened ahead of one, a prewarm) never counts. A turn still marked
+"Working" that the computer no longer runs (its chat is in neither `streams` nor `intents`, the
+phone's `live.active`, and has no request) and that showed no sign of life (its start, or a step
+that started or ended) for 10 minutes (`CARD_HEARTBEAT_MS`) has lost its ending: it leaves the card
+at once. A turn the computer runs stays however quiet it is.
+
+A row's title is the chat's, else its Botkin's name, else "Botkins" (`rowTitle`); never "Chat" or
+"New chat". Trimming the sealed part to fit shortens a row's title and Botkin's name, never drops them.
+
 ## 4. What Apple sees (`content-state`, plain)
 
 ```jsonc
@@ -111,6 +120,10 @@ A chat counts while its newest turn is "Working", and for 30 minutes after that 
     "ask": "approve" | "risky" | "question" | "open"   // what the buttons are; absent without a request
   }],
   "more": 0,
+  // The whole card's counts, the chats in `more` too. The header reads these, never the rows on show.
+  "working": 1,                         // chats at work
+  "asking": 0,                          // chats that need the person
+  "botkins": 1,                         // distinct Botkins at work ("2 Botkins at work")
   "sealed": "<base64>"                  // absent when previews are off
 }
 ```

@@ -18,6 +18,7 @@ import {
   continuityGuard,
   continuityTextHash,
   detectSensitiveKind,
+  isChildRelation,
   isOwnerOnlyChat,
   normalizeContinuityText,
   resolveChatSource,
@@ -80,6 +81,22 @@ export function makeUlid(now = Date.now()) {
 
 export const newBankId = (now = Date.now()) => "mem_" + makeUlid(now);
 export const newDailyId = (now = Date.now()) => "day_" + makeUlid(now);
+export const newPersonId = (now = Date.now()) => "ppl_" + makeUlid(now);
+
+const PERSON_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,79}$/;
+
+/** Build a safe S4 person slug matching `^[a-z0-9][a-z0-9-]{0,79}$`. */
+export function personSlugOf(name) {
+  const base = String(name ?? "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 70);
+  if (base && PERSON_SLUG_RE.test(base)) return base;
+  return "person-" + sha256Hex(String(name ?? "")).slice(0, 12);
+}
 
 /** Default bank kind inference when a caller omits `kind`. */
 export function inferMemoryKind(text) {
@@ -122,6 +139,20 @@ export function ownerBankDir(dir) {
 
 export function ownerBankPath(dir, kind) {
   return join(ownerBankDir(dir), safeBankKind(kind) + ".jsonl");
+}
+
+export function ownerPeopleDir(dir) {
+  return join(ownerScopeDir(dir), "people");
+}
+
+export function ownerPeopleIndexPath(dir) {
+  return join(ownerPeopleDir(dir), "index.json");
+}
+
+export function ownerPersonPath(dir, slug) {
+  const clean = String(slug ?? "");
+  if (!PERSON_SLUG_RE.test(clean)) throw new Error("Invalid person slug: " + clean);
+  return join(ownerPeopleDir(dir), clean + ".jsonl");
 }
 
 export function botMemoryDir(dir, botId) {
@@ -226,6 +257,42 @@ export function readAllBankEntries(dir) {
   return all;
 }
 
+/** Read the owner-scoped S4 people index (`memory/@owner/people/index.json`). */
+export function readPeopleIndex(dir) {
+  const file = ownerPeopleIndexPath(dir);
+  if (!existsSync(file) || !isSafeNonSymlinkPath(dir, file)) return [];
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8"));
+    if (Array.isArray(parsed)) return parsed;
+    if (parsed && typeof parsed === "object") {
+      if (Array.isArray(parsed.people)) return parsed.people;
+      if (Array.isArray(parsed.items)) return parsed.items;
+      if (Array.isArray(parsed.entries)) return parsed.entries;
+    }
+  } catch {}
+  return [];
+}
+
+/** Read all owner-scoped S4 people JSONL entries (`memory/@owner/people/<slug>.jsonl`). */
+export function readAllPeopleEntries(dir) {
+  const pDir = ownerPeopleDir(dir);
+  if (!existsSync(pDir) || !isSafeNonSymlinkPath(dir, pDir)) return [];
+  const all = [];
+  try {
+    for (const dirent of readdirSync(pDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (dirent.isSymbolicLink() || !dirent.isFile() || !dirent.name.endsWith(".jsonl") || dirent.name === "index.jsonl") continue;
+      const slug = dirent.name.slice(0, -6);
+      if (!PERSON_SLUG_RE.test(slug)) continue;
+      const full = join(pDir, dirent.name);
+      if (!isSafeNonSymlinkPath(dir, full)) continue;
+      for (const rec of readJsonlFile(full)) {
+        all.push({ ...rec, kind: rec.kind || "person", slug });
+      }
+    }
+  } catch {}
+  return all;
+}
+
 /** Read daily log entries for one bot (optionally filtered by YYYY-MM-DD bounds). */
 export function readBotDailyEntries(dir, botId, { sinceDay, untilDay } = {}) {
   const dailyDir = botDailyDir(dir, botId);
@@ -264,16 +331,20 @@ export function listMemoryBotIds(dir) {
   }
 }
 
-/** Collect all erased `textHash` values across S3 bank files (and any erased text). */
+/** Collect all erased `textHash` values across S3 bank, S4 people, and S5 groups files. */
 export function collectErasedHashes(dir, hostKey = "", fallbackKey = "") {
   const set = new Set();
-  for (const entry of readAllBankEntries(dir)) {
-    if (entry.tombstone?.reason !== "erased") continue;
+  const addEntry = (entry) => {
+    if (entry?.tombstone?.reason !== "erased") return;
     if (typeof entry.textHash === "string" && entry.textHash) set.add(entry.textHash);
     if (typeof entry.text === "string" && entry.text) {
       set.add(continuityTextHash(entry.text, hostKey));
       if (fallbackKey !== hostKey) set.add(continuityTextHash(entry.text, fallbackKey));
     }
+  };
+  for (const entry of readAllBankEntries(dir)) addEntry(entry);
+  for (const storeName of ["people", "groups"]) {
+    for (const { entry } of readAllNamedEntries(dir, storeName)) addEntry(entry);
   }
   return set;
 }
@@ -411,6 +482,7 @@ function ownerMessageCorroboratesFact(ownerMsgText, factText) {
 function canGrantCoOwnership(ws, botId, existing, candidate, { actorBy, skipSourceCheck }) {
   if (actorBy === "owner") return true;
   const src = candidate?.source;
+  if (actorBy === "import" && src?.type === "import" && src.reviewed === true) return true;
   if (typeof actorBy === "string" && actorBy.startsWith("upkeep:")) {
     if (!src) return false;
     if (src.type === "chat") return canBotReadSourceChat(ws, botId, src);
@@ -688,7 +760,7 @@ function isLiveEntry(entry) {
   return !!entry && !entry.tombstone && !entry.supersededBy && typeof entry.text === "string" && entry.text.trim().length > 0;
 }
 
-/** Rebuild `memory_fts` from all live bank and non-suppressed daily-log entries on disk. */
+/** Rebuild `memory_fts` from all live bank, non-suppressed daily-log, and S4/S5 people/groups entries on disk. */
 export function rebuildMemoryFtsIndex(ws) {
   if (!ws?.sqlite?.hasMemoryFts?.()) return false;
   const allBank = readAllBankEntries(ws.dir);
@@ -702,6 +774,19 @@ export function rebuildMemoryFtsIndex(ws) {
       if (isLiveEntry(entry) && !isDailyEntrySuppressed(entry, suppression)) {
         docs.push(toFtsDoc(entry, { store: "daily", botId, day: entry.day }));
       }
+    }
+  }
+  for (const storeName of ["people", "groups"]) {
+    const metaLists = readNamedIndexMetaLists(ws.dir, storeName);
+    for (const { entry, slug } of readAllNamedEntries(ws.dir, storeName)) {
+      if (!isLiveEntry(entry)) continue;
+      const meta = resolveNamedMetaForEntry(metaLists, slug, entry);
+      const prefix = meta
+        ? [meta.name ?? meta.label, ...(Array.isArray(meta.aliases) ? meta.aliases : []), meta.relation].filter(Boolean).join(" · ")
+        : "";
+      const doc = toFtsDoc(entry, { store: storeName });
+      if (prefix) doc.body = `${prefix}: ${doc.body}`;
+      docs.push(doc);
     }
   }
   return ws.sqlite.rebuildMemoryFts(docs);
@@ -1164,7 +1249,7 @@ export function saveTieredEntry(
           ws.sqlite.upsertMemoryFtsDoc(toFtsDoc(otherExisting, { store: "bank" }));
         }
         const hotEligible = otherExisting.sensitivity === "normal" && otherExisting.confidence >= HOT_CONFIDENCE_MIN;
-        return { storedIn: "bank", entry: otherExisting, duplicate: true, hotEligible, supersededIds: [] };
+        return { storedIn: "bank", entry: otherExisting, duplicate: true, coOwned: true, hotEligible, supersededIds: [] };
       }
       if (canBotSeeEntry(ws, id, otherExisting)) {
         return {
@@ -1242,6 +1327,231 @@ export function saveTieredEntry(
     supersededTexts: supersededMatches.map((m) => m.entry.text),
     supersededBots: [...supersededBots],
   };
+}
+
+function writePeopleIndexJson(dir, items) {
+  const indexPath = ownerPeopleIndexPath(dir);
+  if (!isSafeNonSymlinkPath(dir, indexPath, { allowMissing: true })) {
+    throw new Error("Refusing to write out-of-scope people index.");
+  }
+  const serialized = JSON.stringify(items, null, 2) + "\n";
+  if (Buffer.byteLength(serialized, "utf8") > STORE_CAPS.peopleIndexBytes) {
+    throw new Error("People index reached its 128 KiB limit.");
+  }
+  mkdirSync(dirname(indexPath), { recursive: true, mode: 0o700 });
+  const tmp = indexPath + ".tmp." + process.pid + "." + randomBytes(4).toString("hex");
+  writeFileSync(tmp, serialized, { mode: 0o600 });
+  renameSync(tmp, indexPath);
+}
+
+/**
+ * Save a fact about a person into the owner-scoped S4 people store
+ * (`memory/@owner/people/index.json` + `memory/@owner/people/<slug>.jsonl`),
+ * enforcing continuityGuard, erased-hash refusal, symlink checks, and §3.2 caps.
+ */
+export function savePersonEntry(ws, botId, input, { now = Date.now() } = {}) {
+  const id = safeBotId(botId);
+  const text = String(input?.text ?? "").replace(/\r?\n/g, " ").trim();
+  if (!text) throw new Error("Give a person fact to save.");
+  if (text.length > ENTRY_MAX) throw new Error("Keep each memory under " + ENTRY_MAX + " characters.");
+
+  const rawPerson = input?.person && typeof input.person === "object" ? input.person : {};
+  const personName = String(rawPerson.name ?? "").replace(/\r?\n/g, " ").trim().slice(0, 120);
+  if (!personName) throw new Error("Give the person's name.");
+  const nameGuard = continuityGuard({ kind: "markdown", text: personName }, { ws, forbidSensitive: true });
+  if (!nameGuard.ok) throw new Error(nameGuard.detail || "Person name rejected by continuity guard: " + nameGuard.reason);
+
+  let relation = typeof rawPerson.relation === "string" ? rawPerson.relation.replace(/\r?\n/g, " ").trim().slice(0, 80) : "";
+  if (relation) {
+    const relGuard = continuityGuard({ kind: "markdown", text: relation }, { ws, forbidSensitive: true });
+    if (!relGuard.ok) relation = "";
+  }
+  const aliases = [];
+  if (Array.isArray(rawPerson.aliases)) {
+    for (const rawAlias of rawPerson.aliases.slice(0, 8)) {
+      const a = String(rawAlias ?? "").replace(/\r?\n/g, " ").trim().slice(0, 80);
+      if (!a || a.toLowerCase() === personName.toLowerCase()) continue;
+      if (continuityGuard({ kind: "markdown", text: a }, { ws, forbidSensitive: true }).ok && !aliases.includes(a)) {
+        aliases.push(a);
+      }
+    }
+  }
+
+  const slug =
+    typeof rawPerson.slug === "string" && PERSON_SLUG_RE.test(rawPerson.slug)
+      ? rawPerson.slug
+      : personSlugOf(personName);
+
+  const rawConfidence = input?.confidence;
+  const confidence =
+    rawConfidence === undefined || rawConfidence === null
+      ? 0.8
+      : Number.isFinite(Number(rawConfidence))
+        ? Math.max(0, Math.min(1, Number(rawConfidence)))
+        : 0.8;
+
+  const detected = detectSensitiveKind(text, {
+    sensitivity: input?.sensitivity,
+    sensitiveKind: input?.sensitiveKind,
+  });
+  if (detected.sensitive && confidence < SENSITIVE_CONFIDENCE_MIN) {
+    throw new Error("Sensitive facts require confidence 0.9 or higher.");
+  }
+
+  const hostKey = readEraseKeyIfPresent(ws.dir);
+  const fallbackKey = ws?.hostId ?? "";
+  const erasedHashes = collectErasedHashes(ws.dir, hostKey, fallbackKey);
+  if (matchesErasedText(text, erasedHashes, hostKey, fallbackKey)) {
+    throw new Error("That fact was previously erased and cannot be saved again.");
+  }
+
+  const actorBy = input?.by ?? "import";
+  const entry = {
+    v: 1,
+    id: newPersonId(now),
+    kind: "person",
+    text,
+    confidence,
+    sensitivity: detected.sensitivity,
+    source: input?.source,
+    by: actorBy,
+    bots: [id],
+    createdAt: now,
+    observedAt: now,
+    updatedAt: now,
+    subject: { type: "person", slug },
+  };
+
+  const guard = continuityGuard(entry, { ws });
+  if (!guard.ok) throw new Error(guard.detail || "Entry rejected by continuity guard: " + guard.reason);
+
+  const pDir = ownerPeopleDir(ws.dir);
+  const personFile = ownerPersonPath(ws.dir, slug);
+  if (!isSafeNonSymlinkPath(ws.dir, pDir, { allowMissing: true }) || !isSafeNonSymlinkPath(ws.dir, personFile, { allowMissing: true })) {
+    throw new Error("Refusing to write out-of-scope person file.");
+  }
+
+  const deriveIndexMetaFromByEntry = (byEntry, fallbackName) => {
+    const entries = Object.values(byEntry || {}).filter((v) => v && typeof v === "object");
+    let derivedName = "";
+    let derivedRelation = "";
+    const derivedAliases = [];
+    for (const meta of entries) {
+      if (!derivedName && typeof meta.name === "string" && meta.name.trim()) derivedName = meta.name.trim();
+      if (!derivedRelation && typeof meta.relation === "string" && meta.relation.trim()) derivedRelation = meta.relation.trim();
+      if (Array.isArray(meta.aliases)) {
+        for (const a of meta.aliases) {
+          if (typeof a === "string" && a.trim() && !derivedAliases.includes(a.trim())) {
+            derivedAliases.push(a.trim());
+          }
+        }
+      }
+    }
+    return {
+      name: derivedName || fallbackName,
+      ...(derivedRelation ? { relation: derivedRelation } : {}),
+      ...(derivedAliases.length ? { aliases: derivedAliases.slice(0, 8) } : {}),
+    };
+  };
+
+  // Scope people/index.json metadata (name, relation, aliases) per owning bot and per supporting entry ID
+  // so node-convert never leaks across bots and partial Erase removes unsupported relation/aliases.
+  const ensureIndexUpdated = (supportingEntryId) => {
+    const index = readPeopleIndex(ws.dir).map((item) => (item && typeof item === "object" ? { ...item } : null)).filter(Boolean);
+    const ownIdx = index.findIndex(
+      (item) => item.slug === slug && Array.isArray(item.bots) && item.bots.length === 1 && item.bots[0] === id,
+    );
+    const entryMeta = {
+      name: personName,
+      ...(relation ? { relation } : {}),
+      ...(aliases.length ? { aliases } : {}),
+    };
+    if (ownIdx >= 0) {
+      const cur = index[ownIdx];
+      const byEntry =
+        cur.byEntry && typeof cur.byEntry === "object" && !Array.isArray(cur.byEntry)
+          ? { ...cur.byEntry }
+          : {};
+      if (supportingEntryId) byEntry[supportingEntryId] = entryMeta;
+      const derived = Object.keys(byEntry).length > 0 ? deriveIndexMetaFromByEntry(byEntry, cur.name || personName) : {
+        name: cur.name || personName,
+        ...(cur.relation || relation ? { relation: cur.relation || relation } : {}),
+        ...(Array.isArray(cur.aliases) && cur.aliases.length ? { aliases: cur.aliases } : {}),
+      };
+      const nextRow = {
+        slug,
+        name: derived.name,
+        ...(derived.relation ? { relation: derived.relation } : {}),
+        ...(derived.aliases ? { aliases: derived.aliases } : {}),
+        byEntry,
+        bots: [id],
+        createdAt: cur.createdAt ?? now,
+        updatedAt: now,
+      };
+      index[ownIdx] = nextRow;
+    } else {
+      const uniqueSlugs = new Set(index.map((i) => i.slug).filter(Boolean));
+      if (!uniqueSlugs.has(slug) && uniqueSlugs.size >= STORE_CAPS.peopleCount) {
+        throw new Error(`People store reached its ${STORE_CAPS.peopleCount} people limit.`);
+      }
+      const byEntry = supportingEntryId ? { [supportingEntryId]: entryMeta } : {};
+      index.push({
+        slug,
+        name: personName,
+        ...(relation ? { relation } : {}),
+        ...(aliases.length ? { aliases } : {}),
+        byEntry,
+        bots: [id],
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    writePeopleIndexJson(ws.dir, index);
+  };
+
+  const existingRecords = readJsonlFile(personFile);
+  const norm = normalizeContinuityText(text);
+  const matching = existingRecords.filter((r) => isLiveEntry(r) && normalizeContinuityText(r.text) === norm);
+  const ownedExisting = matching.find((r) => Array.isArray(r.bots) && r.bots.includes(id));
+  if (ownedExisting) {
+    if (confidence > ownedExisting.confidence) {
+      ownedExisting.confidence = confidence;
+      ownedExisting.updatedAt = now;
+      writeJsonlFile(personFile, existingRecords);
+      if (ws?.sqlite?.hasMemoryFts?.()) ws.sqlite.upsertMemoryFtsDoc(toFtsDoc(ownedExisting, { store: "people" }));
+    }
+    ensureIndexUpdated(ownedExisting.id);
+    return { storedIn: "people", slug, entry: ownedExisting, duplicate: true };
+  }
+
+  const otherExisting = matching.find((r) => r.sensitivity !== "sensitive");
+  if (otherExisting && canGrantCoOwnership(ws, id, otherExisting, entry, { actorBy, skipSourceCheck: false })) {
+    if (!Array.isArray(otherExisting.bots)) otherExisting.bots = [];
+    otherExisting.bots.push(id);
+    if (confidence > otherExisting.confidence) otherExisting.confidence = confidence;
+    otherExisting.updatedAt = now;
+    writeJsonlFile(personFile, existingRecords);
+    if (ws?.sqlite?.hasMemoryFts?.()) ws.sqlite.upsertMemoryFtsDoc(toFtsDoc(otherExisting, { store: "people" }));
+    ensureIndexUpdated(otherExisting.id);
+    return { storedIn: "people", slug, entry: otherExisting, duplicate: true, coOwned: true };
+  }
+
+  const liveCount = existingRecords.filter((r) => isLiveEntry(r)).length;
+  if (liveCount >= STORE_CAPS.personEntries) {
+    throw new Error(`Person page "${slug}" reached its ${STORE_CAPS.personEntries} live entry limit.`);
+  }
+  const nextRecords = [...existingRecords, entry];
+  const serialized = nextRecords.map((r) => JSON.stringify(r)).join("\n") + "\n";
+  if (Buffer.byteLength(serialized, "utf8") > STORE_CAPS.personBytes) {
+    throw new Error(`Person page "${slug}" reached its 64 KiB limit.`);
+  }
+
+  ensureIndexUpdated(entry.id);
+  writeJsonlFile(personFile, nextRecords);
+  if (ws?.sqlite?.hasMemoryFts?.()) {
+    ws.sqlite.upsertMemoryFtsDoc(toFtsDoc(entry, { store: "people" }));
+  }
+  return { storedIn: "people", slug, entry, duplicate: false };
 }
 
 /**
@@ -1523,7 +1833,7 @@ function scrubMarkdownFile(
   return removed;
 }
 
-function scrubJsonlFile(filePath, targetNorm, targetId, extraNorms = []) {
+function scrubJsonlFile(filePath, targetNorm, targetId, extraNorms = [], removedIds = null) {
   if (!existsSync(filePath)) return 0;
   const recs = readJsonlFile(filePath);
   if (!recs.length) return 0;
@@ -1540,6 +1850,7 @@ function scrubJsonlFile(filePath, targetNorm, targetId, extraNorms = []) {
       Boolean(textNorm) && targets.some((t) => textNorm === t.norm || (textCore && textCore === t.core));
     if (idMatch || textMatch) {
       removed += 1;
+      if (removedIds && typeof r.id === "string" && r.id) removedIds.add(r.id);
       continue;
     }
     kept.push(r);
@@ -1630,7 +1941,7 @@ function scrubTreeForText(
   rootDir,
   targetNorm,
   targetId,
-  { matchContained = false, pruneEmptySections = false, unlinkIfEmpty = false, extraNorms = [] } = {},
+  { matchContained = false, pruneEmptySections = false, unlinkIfEmpty = false, extraNorms = [], removedIds = null } = {},
 ) {
   if (!existsSync(rootDir)) return 0;
   const targets = buildEraseTargets(targetNorm, extraNorms);
@@ -1649,7 +1960,7 @@ function scrubTreeForText(
         walk(full);
       } else if (ent.isFile()) {
         if (ent.name.endsWith(".jsonl")) {
-          count += scrubJsonlFile(full, targetNorm, targetId, extraNorms);
+          count += scrubJsonlFile(full, targetNorm, targetId, extraNorms, removedIds);
         } else if (ent.name.endsWith(".md") || ent.name.endsWith(".txt")) {
           count += scrubMarkdownFile(full, targetNorm, {
             targetId,
@@ -1786,7 +2097,7 @@ export function eraseTieredEntry(ws, memory, target, { now = Date.now() } = {}) 
   const affectedBots = new Set();
   if (explicitBotId && BOT_ID_RE.test(explicitBotId)) affectedBots.add(explicitBotId);
 
-  // 1. Locate target in S3 bank (by id, or by text match).
+  // 1. Locate target in S3 bank or S4 people (by id, or by text match).
   if (entryId) {
     for (const kind of BANK_KINDS) {
       const recs = readJsonlFile(ownerBankPath(ws.dir, kind));
@@ -1799,9 +2110,35 @@ export function eraseTieredEntry(ws, memory, target, { now = Date.now() } = {}) 
         break;
       }
     }
+    if (!primaryEntry) {
+      for (const rec of readAllPeopleEntries(ws.dir)) {
+        if (rec.id === entryId) {
+          if (rec.text && !origText) origText = rec.text;
+          for (const b of botsAbleToSeeEntry(ws, rec)) affectedBots.add(b);
+          break;
+        }
+      }
+    }
   }
 
-  // 2. If not found in S3 bank, check bots' S2 daily logs by id.
+  // 1b. If not found in S3 bank, check S4 people and S5 groups JSONL files by id.
+  let matchedNamedStore = null;
+  if (!primaryEntry && entryId) {
+    for (const storeName of ["people", "groups"]) {
+      for (const { entry } of readAllNamedEntries(ws.dir, storeName)) {
+        if (entry.id === entryId) {
+          primaryEntry = entry;
+          matchedNamedStore = storeName;
+          if (entry.text) origText = entry.text;
+          for (const b of botsAbleToSeeEntry(ws, entry)) affectedBots.add(b);
+          break;
+        }
+      }
+      if (primaryEntry) break;
+    }
+  }
+
+  // 2. If not found in S3 bank or S4/S5, check bots' S2 daily logs by id.
   let matchedDailyBot = null;
   let matchedDailyEntry = null;
   if (!primaryEntry && entryId) {
@@ -1855,9 +2192,127 @@ export function eraseTieredEntry(ws, memory, target, { now = Date.now() } = {}) 
   }
   if (entryId && ws?.sqlite?.hasMemoryFts?.()) ws.sqlite.deleteMemoryFtsDoc(entryId);
 
-  // If the erased item existed only in daily logs or MEMORY.md (no bank record yet), append a guard-valid
+  // 3b. Erase matching S4 people / S5 groups JSONL entries and sync their index.json cleanly.
+  // Matches the entry id, a source.from reference to it, or punctuation-equivalent text; erased
+  // records stay as tombstones (empty text + textHash) so re-learning stays blocked (spec 4.5).
+  let erasedNamedCount = 0;
+  const erasedPeopleIds = new Set();
+  const namedEraseTargets = targetNorm ? buildEraseTargets(targetNorm) : [];
+  const namedTextMatches = (text) => {
+    if (typeof text !== "string" || !text || namedEraseTargets.length === 0) return false;
+    const norm = normalizeForEraseCompare(text);
+    const core = norm ? stripTrailingPunct(norm) : "";
+    return namedEraseTargets.some((t) => norm === t.norm || (core && core === t.core));
+  };
+  const oDir = ownerScopeDir(ws.dir);
+  for (const storeName of ["people", "groups"]) {
+    const storeDir = join(oDir, storeName);
+    if (!existsSync(storeDir) || !isSafeNonSymlinkPath(ws.dir, storeDir)) continue;
+    let dirents = [];
+    try {
+      dirents = readdirSync(storeDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    const touchedSlugs = new Map();
+    for (const d of dirents) {
+      if (d.isSymbolicLink() || !d.isFile() || !d.name.endsWith(".jsonl") || d.name === "index.jsonl") continue;
+      const full = join(storeDir, d.name);
+      if (!isSafeNonSymlinkPath(ws.dir, full)) continue;
+      const slug = d.name.slice(0, -".jsonl".length);
+      const recs = readJsonlFile(full);
+      let dirty = false;
+      const erasedRecs = [];
+      for (const rec of recs) {
+        if (rec.tombstone?.reason === "erased") continue;
+        const isTarget = Boolean(entryId) && (rec.id === entryId || (Array.isArray(rec.source?.from) && rec.source.from.includes(entryId)));
+        const isSameText =
+          Boolean(targetNorm) &&
+          typeof rec.text === "string" &&
+          rec.text &&
+          (normalizeContinuityText(rec.text) === targetNorm || namedTextMatches(rec.text));
+        if (!isTarget && !isSameText) continue;
+        for (const b of botsAbleToSeeEntry(ws, rec)) affectedBots.add(b);
+        rec.text = "";
+        rec.tombstone = { at: now, by: "owner", reason: "erased" };
+        rec.textHash = textHash;
+        rec.updatedAt = now;
+        dirty = true;
+        erasedRecs.push(rec);
+        erasedNamedCount += 1;
+        if (storeName === "people" && typeof rec.id === "string") erasedPeopleIds.add(rec.id);
+        if (ws?.sqlite?.hasMemoryFts?.()) ws.sqlite.deleteMemoryFtsDoc(rec.id);
+      }
+      if (dirty) {
+        writeJsonlFile(full, recs);
+        touchedSlugs.set(slug, { recs, erasedRecs });
+      }
+    }
+    const indexPath = join(storeDir, "index.json");
+    if (existsSync(indexPath) && isSafeNonSymlinkPath(ws.dir, indexPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(indexPath, "utf8"));
+        if (Array.isArray(parsed)) {
+          let indexChanged = false;
+          const slugCounts = new Map();
+          for (const item of parsed) {
+            const s = String(item?.slug ?? "").trim().toLowerCase();
+            if (s) slugCounts.set(s, (slugCounts.get(s) ?? 0) + 1);
+          }
+          const nextIndex = [];
+          for (const item of parsed) {
+            if (!item || typeof item !== "object") continue;
+            const slug = String(item.slug ?? "").trim().toLowerCase();
+            if (targetNorm && typeof item.summary === "string" && normalizeContinuityText(item.summary) === targetNorm) {
+              delete item.summary;
+              delete item.summaryBy;
+              delete item.summaryBots;
+              indexChanged = true;
+            }
+            if (touchedSlugs.has(slug)) {
+              const { recs, erasedRecs } = touchedSlugs.get(slug);
+              const colliding = (slugCounts.get(slug) ?? 0) > 1;
+              const itemBots = new Set(Array.isArray(item.bots) ? item.bots : []);
+              // Only re-evaluate or prune a colliding row when THAT row actually lost an entry,
+              // so untouched metadata-only sibling rows sharing the slug are preserved intact.
+              const rowLostEntry = colliding
+                ? erasedRecs.some((r) => Array.isArray(r.bots) && r.bots.some((b) => itemBots.has(b)))
+                : erasedRecs.length > 0;
+              if (rowLostEntry) {
+                const live = colliding
+                  ? recs.filter((r) => isLiveEntry(r) && Array.isArray(r.bots) && r.bots.some((b) => itemBots.has(b)))
+                  : recs.filter((r) => isLiveEntry(r));
+                if (live.length === 0) {
+                  for (const b of Array.isArray(item.bots) ? item.bots : []) {
+                    if (BOT_ID_RE.test(b)) affectedBots.add(b);
+                  }
+                  indexChanged = true;
+                  continue;
+                }
+                const liveBots = colliding
+                  ? [...new Set(live.flatMap((r) => (Array.isArray(r.bots) ? r.bots.filter((b) => itemBots.has(b)) : [])))]
+                  : [...new Set(live.flatMap((r) => (Array.isArray(r.bots) ? r.bots : [])))];
+                if (JSON.stringify(item.bots) !== JSON.stringify(liveBots)) {
+                  item.bots = liveBots;
+                  item.updatedAt = now;
+                  indexChanged = true;
+                }
+              }
+            }
+            nextIndex.push(item);
+          }
+          if (indexChanged) {
+            writeFileSync(indexPath + ".tmp", JSON.stringify(nextIndex, null, 2) + "\n", "utf8");
+            renameSync(indexPath + ".tmp", indexPath);
+          }
+        }
+      } catch {}
+    }
+  }
+
+  // If the erased item existed only in daily logs or MEMORY.md (no bank or S4/S5 record yet), append a guard-valid
   // tombstone marker in the bank with `textHash` so upkeep rejects future re-learning of that fact (§4.5).
-  if (erasedBankCount === 0 && origText) {
+  if (erasedBankCount === 0 && erasedNamedCount === 0 && origText) {
     const markerBot =
       [matchedDailyBot, explicitBotId, ws?.state?.bots?.[0]?.id, "pip"].find(
         (b) => typeof b === "string" && BOT_ID_RE.test(b),
@@ -1932,7 +2387,6 @@ export function eraseTieredEntry(ws, memory, target, { now = Date.now() } = {}) 
     pruneEmptySections: true,
     unlinkIfEmpty: true,
   };
-  const oDir = ownerScopeDir(ws.dir);
   const ownerExtraNorms =
     targetNorm || entryId
       ? [
@@ -2042,15 +2496,153 @@ export function eraseTieredEntry(ws, memory, target, { now = Date.now() } = {}) 
     });
     const ownerDerivedScrubbed =
       scrubTreeForText(join(oDir, "derived"), targetNorm, entryId, ownerOpts) +
-      scrubTreeForText(join(oDir, "people"), targetNorm, entryId, ownerOpts) +
-      scrubTreeForText(join(oDir, "groups"), targetNorm, entryId, ownerOpts) +
+      scrubLegacyMarkdownOnly(join(oDir, "people"), targetNorm, entryId, ownerOpts) +
+      scrubLegacyMarkdownOnly(join(oDir, "groups"), targetNorm, entryId, ownerOpts) +
       scrubTreeForText(join(oDir, "domains"), targetNorm, entryId, ownerOpts);
+
+    // Delete EVERY actually-scrubbed S4 person ID (including punctuation-equivalent, source.from, and
+    // extra-derived-norm matches) from physical memory_fts tables!
+    if (ws?.sqlite?.hasMemoryFts?.()) {
+      for (const pid of erasedPeopleIds) ws.sqlite.deleteMemoryFtsDoc(pid);
+    }
+
+    // Prune empty S4 people pages and rebuild people/index.json strictly from surviving live entries,
+    // dropping any relation/aliases that were supported only by erased facts.
+    const pDir = ownerPeopleDir(ws.dir);
+    if (existsSync(pDir) && isSafeNonSymlinkPath(ws.dir, pDir)) {
+      const survivingIdsBySlugBot = new Map(); // slug -> Map<botId, Set<entryId>>
+      const survivingBotsBySlug = new Map();
+      for (const dirent of readdirSync(pDir, { withFileTypes: true })) {
+        if (dirent.isSymbolicLink() || !dirent.isFile() || !dirent.name.endsWith(".jsonl") || dirent.name === "index.jsonl") continue;
+        const slug = dirent.name.slice(0, -6);
+        if (!PERSON_SLUG_RE.test(slug)) continue;
+        const full = join(pDir, dirent.name);
+        if (!isSafeNonSymlinkPath(ws.dir, full)) continue;
+        const recsOnPage = readJsonlFile(full);
+        const live = recsOnPage.filter((r) => isLiveEntry(r));
+        if (live.length === 0) {
+          // Keep a page that still carries erase tombstones: their textHash blocks re-learning (spec 4.5).
+          if (!recsOnPage.some((r) => r?.tombstone?.reason === "erased")) {
+            try {
+              rmSync(full, { force: true });
+            } catch {}
+          }
+        } else {
+          const bSet = new Set();
+          const byBotMap = new Map();
+          for (const r of live) {
+            if (Array.isArray(r.bots)) {
+              for (const b of r.bots) {
+                bSet.add(b);
+                let idSet = byBotMap.get(b);
+                if (!idSet) {
+                  idSet = new Set();
+                  byBotMap.set(b, idSet);
+                }
+                if (typeof r.id === "string" && r.id) idSet.add(r.id);
+              }
+            }
+          }
+          survivingBotsBySlug.set(slug, bSet);
+          survivingIdsBySlugBot.set(slug, byBotMap);
+        }
+      }
+      const idxPath = ownerPeopleIndexPath(ws.dir);
+      if (existsSync(idxPath) && isSafeNonSymlinkPath(ws.dir, idxPath)) {
+        const curIndex = readPeopleIndex(ws.dir);
+        const rebuilt = [];
+        let indexChanged = false;
+        for (const item of curIndex) {
+          if (!item || typeof item !== "object" || typeof item.slug !== "string") {
+            indexChanged = true;
+            continue;
+          }
+          // Only import-written rows carry per-entry metadata (`byEntry`). Relationship-graph rows
+          // (people-graph.mjs) hold owner-entered metadata that may have no facts at all, and the
+          // named-store pass above already synced them, so leave them as they are.
+          if (!item.byEntry || typeof item.byEntry !== "object" || Array.isArray(item.byEntry)) {
+            rebuilt.push(item);
+            continue;
+          }
+          const survivingBots = survivingBotsBySlug.get(item.slug);
+          if (!survivingBots || survivingBots.size === 0) {
+            indexChanged = true;
+            continue;
+          }
+          const keptBots = Array.isArray(item.bots) ? item.bots.filter((b) => survivingBots.has(b)) : null;
+          if (keptBots && keptBots.length === 0) {
+            indexChanged = true;
+            continue;
+          }
+          const nextItem = { ...item };
+          if (keptBots && keptBots.length !== item.bots.length) {
+            nextItem.bots = keptBots;
+            indexChanged = true;
+          }
+
+          // Recompute relation/aliases from surviving byEntry records for this row's surviving bots.
+          if (nextItem.byEntry && typeof nextItem.byEntry === "object" && !Array.isArray(nextItem.byEntry)) {
+            const byBotMap = survivingIdsBySlugBot.get(item.slug);
+            const liveIds = new Set();
+            if (byBotMap) {
+              const rowBots = keptBots ?? [...survivingBots];
+              for (const b of rowBots) {
+                const s = byBotMap.get(b);
+                if (s) for (const eid of s) liveIds.add(eid);
+              }
+            }
+            const nextByEntry = {};
+            let entryPruned = false;
+            for (const [eid, meta] of Object.entries(nextItem.byEntry)) {
+              if (!liveIds.has(eid) || erasedPeopleIds.has(eid)) {
+                entryPruned = true;
+                continue;
+              }
+              nextByEntry[eid] = meta;
+            }
+            if (entryPruned) {
+              indexChanged = true;
+              nextItem.byEntry = nextByEntry;
+              let derivedName = "";
+              let derivedRelation = "";
+              const derivedAliases = [];
+              for (const meta of Object.values(nextByEntry)) {
+                if (!meta || typeof meta !== "object") continue;
+                if (!derivedName && typeof meta.name === "string" && meta.name.trim()) derivedName = meta.name.trim();
+                if (!derivedRelation && typeof meta.relation === "string" && meta.relation.trim()) derivedRelation = meta.relation.trim();
+                if (Array.isArray(meta.aliases)) {
+                  for (const a of meta.aliases) {
+                    if (typeof a === "string" && a.trim() && !derivedAliases.includes(a.trim())) derivedAliases.push(a.trim());
+                  }
+                }
+              }
+              if (derivedName) nextItem.name = derivedName;
+              if (derivedRelation) nextItem.relation = derivedRelation;
+              else delete nextItem.relation;
+              if (derivedAliases.length) nextItem.aliases = derivedAliases.slice(0, 8);
+              else delete nextItem.aliases;
+            }
+          }
+          rebuilt.push(nextItem);
+        }
+        if (indexChanged) {
+          if (rebuilt.length === 0) {
+            try {
+              rmSync(idxPath, { force: true });
+            } catch {}
+          } else {
+            writePeopleIndexJson(ws.dir, rebuilt);
+          }
+        }
+      }
+    }
+
     scrubbedDerived += ownerDerivedScrubbed;
     scrubbedUndo += scrubTreeForText(join(oDir, ".undo"), targetNorm, entryId, {
       matchContained: true,
       extraNorms: ownerExtraNorms,
     });
-    if (ownerDerivedScrubbed > 0) {
+    if (ownerDerivedScrubbed > 0 || erasedPeopleIds.size > 0) {
       for (const bId of allBotIds) affectedBots.add(bId);
     }
   }
@@ -2067,6 +2659,12 @@ export function eraseTieredEntry(ws, memory, target, { now = Date.now() } = {}) 
     }
     try {
       ws?.voiceContext?.schedule?.(botId);
+    } catch {}
+  }
+
+  if (erasedNamedCount > 0) {
+    try {
+      ws?.rebuildPeopleDerived?.([...affectedBots]);
     } catch {}
   }
 
@@ -2151,6 +2749,20 @@ export function searchTieredMemory(ws, botId, { query = "", kind, since, until, 
     if (isDailyEntrySuppressed(entry, suppression)) continue;
     entryMap.set(entry.id, { entry, store: "daily", day: entry.day });
   }
+  for (const storeName of ["people", "groups"]) {
+    const metaLists = readNamedIndexMetaLists(ws.dir, storeName);
+    for (const { entry, slug } of readAllNamedEntries(ws.dir, storeName)) {
+      if (!isLiveEntry(entry)) continue;
+      const meta = resolveNamedMetaForEntry(metaLists, slug, entry);
+      const isChild = storeName === "people" && isChildPersonMeta(meta);
+      if (isChild) {
+        if (!Array.isArray(entry.bots) || !entry.bots.includes(id)) continue;
+      } else if (!canBotSeeEntry(ws, id, entry)) {
+        continue;
+      }
+      entryMap.set(entry.id, { entry, store: storeName, slug });
+    }
+  }
 
   let usedFts = false;
   let candidates = null;
@@ -2192,7 +2804,7 @@ export function searchTieredMemory(ws, botId, { query = "", kind, since, until, 
     return (b.entry.updatedAt ?? b.entry.createdAt ?? 0) - (a.entry.updatedAt ?? a.entry.createdAt ?? 0);
   });
 
-  const results = filtered.slice(0, cap).map(({ entry, store, day }) => ({
+  const results = filtered.slice(0, cap).map(({ entry, store, day, slug }) => ({
     id: entry.id,
     store,
     kind: entry.kind,
@@ -2204,6 +2816,7 @@ export function searchTieredMemory(ws, botId, { query = "", kind, since, until, 
     createdAt: entry.createdAt,
     updatedAt: entry.updatedAt,
     ...(day && { day }),
+    ...(slug && { slug }),
     ...(entry.supersedes?.length && { supersedes: entry.supersedes }),
   }));
 
@@ -2299,7 +2912,7 @@ export function describeSource(ws, source, { viewerBotId = null, caller = "bot" 
       importId: source.importId,
       ...(source.file && { file: source.file }),
       ...(source.line && { line: source.line }),
-      note: `Imported from ${source.provider}.`,
+      note: source.importId === "owner-edit" ? "Edited by you." : `Imported from ${source.provider}.`,
     };
   }
   if (source.type === "derived") {
@@ -2319,6 +2932,66 @@ export function describeSource(ws, source, { viewerBotId = null, caller = "bot" 
     };
   }
   return { ...source, status: "found" };
+}
+
+function isChildPersonMeta(meta) {
+  return Boolean(meta && isChildRelation(meta.relation, meta.isChild === true));
+}
+
+function readNamedIndexMetaLists(wsDir, storeName) {
+  const map = new Map();
+  const indexPath = join(wsDir, "memory", OWNER_SCOPE, storeName, "index.json");
+  if (!existsSync(indexPath) || !isSafeNonSymlinkPath(wsDir, indexPath)) return map;
+  try {
+    const parsed = JSON.parse(readFileSync(indexPath, "utf8"));
+    const list = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.items)
+        ? parsed.items
+        : Array.isArray(parsed?.[storeName])
+          ? parsed[storeName]
+          : [];
+    for (const item of list) {
+      const slug = typeof item?.slug === "string" ? item.slug.trim().toLowerCase() : "";
+      if (!slug) continue;
+      let arr = map.get(slug);
+      if (!arr) {
+        arr = [];
+        map.set(slug, arr);
+      }
+      arr.push(item);
+    }
+  } catch {}
+  return map;
+}
+
+function resolveNamedMetaForEntry(metaLists, slug, entry) {
+  const list = metaLists.get(slug);
+  if (!list || list.length === 0) return null;
+  if (list.length === 1) return list[0];
+  const entryBots = Array.isArray(entry?.bots) ? entry.bots : [];
+  if (entryBots.length > 0) {
+    const matched = list.find((m) => Array.isArray(m.bots) && entryBots.some((b) => m.bots.includes(b)));
+    if (matched) return matched;
+  }
+  return list[0];
+}
+
+function scrubLegacyMarkdownOnly(rootDir, targetNorm, targetId, opts) {
+  if (!existsSync(rootDir)) return 0;
+  let count = 0;
+  let entries = [];
+  try {
+    entries = readdirSync(rootDir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  for (const ent of entries) {
+    if (ent.isSymbolicLink() || !ent.isFile()) continue;
+    if (!ent.name.endsWith(".md") && !ent.name.endsWith(".txt")) continue;
+    count += scrubMarkdownFile(join(rootDir, ent.name), targetNorm, { targetId, ...opts });
+  }
+  return count;
 }
 
 function readAllNamedEntries(wsDir, storeName) {
@@ -2360,21 +3033,25 @@ function readAllNamedEntries(wsDir, storeName) {
  * or forgotten bank/named payloads.
  */
 export function explainTieredMemory(ws, botId, { id: targetId, query = "", limit = 10, caller = "bot" } = {}) {
-  const id = safeBotId(botId);
+  const isOwnerGlobal = caller === "owner" && (!botId || botId === OWNER_SCOPE);
+  const id = isOwnerGlobal ? OWNER_SCOPE : safeBotId(botId);
   const cap = Math.max(1, Math.min(25, Math.floor(Number(limit) || 10)));
   const cleanId = typeof targetId === "string" ? targetId.trim() : "";
   const cleanQuery = String(query ?? "").trim();
-  const sourceOpts = { viewerBotId: id, caller };
+  const sourceOpts = { viewerBotId: isOwnerGlobal ? null : id, caller };
 
   const allBank = readAllBankEntries(ws.dir);
-  const suppression = buildForgottenSuppressionIndex(allBank, id, ws);
+  const suppression = isOwnerGlobal ? null : buildForgottenSuppressionIndex(allBank, id, ws);
   const allById = new Map();
   for (const entry of allBank) {
     allById.set(entry.id, { entry, store: "bank" });
   }
-  for (const entry of readBotDailyEntries(ws.dir, id)) {
-    allById.set(entry.id, { entry, store: "daily", day: entry.day });
+  if (!isOwnerGlobal) {
+    for (const entry of readBotDailyEntries(ws.dir, id)) {
+      allById.set(entry.id, { entry, store: "daily", day: entry.day });
+    }
   }
+  const peopleMetaLists = readNamedIndexMetaLists(ws.dir, "people");
   for (const storeName of ["people", "groups"]) {
     for (const { entry, slug } of readAllNamedEntries(ws.dir, storeName)) {
       if (!allById.has(entry.id)) {
@@ -2385,10 +3062,14 @@ export function explainTieredMemory(ws, botId, { id: targetId, query = "", limit
 
   const visibleForExplain = (item) => {
     if (!item) return false;
-    const { entry, store } = item;
+    const { entry, store, slug } = item;
     if (entry.tombstone?.reason === "erased") return false;
+    if (isOwnerGlobal) return true;
     if (caller !== "owner" && entry.tombstone) return false;
     if (store === "daily") return !isDailyEntrySuppressed(entry, suppression);
+    if (store === "people" && isChildPersonMeta(resolveNamedMetaForEntry(peopleMetaLists, slug, entry))) {
+      return Array.isArray(entry.bots) && entry.bots.includes(id);
+    }
     return canBotSeeEntry(ws, id, entry);
   };
 
@@ -2537,6 +3218,34 @@ export function listMemoryHistory(
       ...(entry.tombstone && { tombstone: entry.tombstone }),
       ...(entry.supersedes?.length && { supersedes: entry.supersedes }),
       ...(entry.supersededBy && { supersededBy: entry.supersededBy }),
+      source: describeSource(ws, entry.source, { caller: "owner" }),
+    });
+  }
+
+  const historyPeopleMeta = readNamedIndexMetaLists(ws.dir, "people");
+  for (const entry of readAllPeopleEntries(ws.dir)) {
+    if (isChildPersonMeta(resolveNamedMetaForEntry(historyPeopleMeta, entry.slug, entry))) {
+      if (!Array.isArray(entry.bots) || !entry.bots.includes(id)) continue;
+    } else if (!canBotSeeEntry(ws, id, entry)) continue;
+    if (entry.tombstone?.reason === "erased") continue;
+    if (entry.tombstone) continue;
+    if (entry.supersededBy && !includeSuperseded) continue;
+    if (kindFilter && entry.kind !== kindFilter) continue;
+    if (cleanQuery && !matchesKeywordFallback(entry.text, cleanQuery)) continue;
+    items.push({
+      id: entry.id,
+      store: "people",
+      kind: entry.kind,
+      text: entry.text,
+      confidence: entry.confidence,
+      sensitivity: entry.sensitivity,
+      by: entry.by,
+      bots: entry.bots,
+      createdAt: entry.createdAt,
+      updatedAt: entry.updatedAt,
+      status: entry.supersededBy ? "superseded" : "live",
+      canUndo: false,
+      ...(entry.subject && { subject: entry.subject }),
       source: describeSource(ws, entry.source, { caller: "owner" }),
     });
   }

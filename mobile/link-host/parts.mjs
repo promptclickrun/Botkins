@@ -115,12 +115,109 @@ function runSummary(run) {
   };
 }
 
+const LOCATION_TOOL_RE = /(?:^|__|_)(?:resolve_location|phone_location)$/;
+const PRECISE_LOCATION_RE =
+  /\b(?:(?:home|street|residential|work)\s+address(?:\s*(?:[:=]|is\b|at\b)\s*\S)|live\s+location(?:\s*(?:[:=]|is\b|at\b|update\b))|live\s+gps|exact\s+coordinates|gps\s+coordinates|current\s+coordinates|geofence\s+coordinates|lives\s+at\s+\d+)\b|\bP\.?\s*O\.?\s*Box\s+\d+\b|\b\d{1,6}\s+(?:[NSEW]\.?\s+)?(?!way\b)(?:[A-Za-z][A-Za-z0-9.'-]*|\d+(?:st|nd|rd|th))(?:\s+[A-Za-z0-9.'-]+){0,3}\s+(?:street|st\.?|avenue|ave\.?|road|rd\.?|boulevard|blvd\.?|drive|dr\.?|lane|ln\.?|court|ct\.?|circle|cir\.?|parkway|pkwy\.?|terrace|ter\.?|trail|trl\.?)\b|\b\d{1,6}\s+(?:[NSEW]\.?\s+)?(?!(?:1st|2nd|3rd|\d+th|st|nd|rd|th|first|second|third|last|best|only|right|wrong|same|other|good|great|bad|new|old|one|two|three|way)\b)[A-Za-z][A-Za-z.'-]{2,}(?:\s+[A-Za-z0-9.'-]+){0,2}\s+(?:way|place|pl\.?)\b|(?:^|[\s(,[{"'])(?:lat(?:itude)?\s*["']?\s*[:=]\s*)-?(?:[1-8]?\d\.\d{2,}|90\.0+)\s*[,;\s]\s*(?:lon(?:gitude)?|lng)\s*["']?\s*[:=]\s*-?(?:1[0-7]\d\.\d{2,}|[1-9]?\d\.\d{2,}|180\.0+)(?![\d.])|(?<![\d.])-?(?:[1-8]?\d\.\d{4,}|90\.0+)\s*,\s*-?(?:1[0-7]\d\.\d{4,}|[1-9]?\d\.\d{4,}|180\.0+)(?![\d.])|\b\d{1,2}°\s*\d{1,2}['′](?:\s*\d{1,2}(?:\.\d+)?["″])?\s*[NS]\s*,?\s*\d{1,3}°\s*\d{1,2}['′](?:\s*\d{1,2}(?:\.\d+)?["″])?\s*[EW]\b/i;
+
+export function isLocationToolName(name) {
+  return typeof name === "string" && LOCATION_TOOL_RE.test(name.trim());
+}
+
+export function stripPreciseLocationLines(text) {
+  if (typeof text !== "string" || !text) return "";
+  const lines = text.split(/\r?\n/);
+  const kept = lines.filter((line) => !PRECISE_LOCATION_RE.test(line));
+  if (kept.length === lines.length) return text;
+  return kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+export function isGeofenceWorkflow(wf) {
+  return Array.isArray(wf?.nodes) && wf.nodes.some((n) => n?.kind === "trigger" && n?.triggerKind === "geofence");
+}
+
+export function isGeofenceRoutineChat(chat) {
+  return Array.isArray(chat?.schedules) && chat.schedules.some((s) => s?.cadence?.kind === "geofence");
+}
+
+export function sanitizeMessageForMember(message) {
+  if (!message || typeof message !== "object") return message;
+  const hasTz = Object.hasOwn(message, "tz");
+  const hasLoc = Object.hasOwn(message, "location");
+  const isGeoTrigger = typeof message.text === "string" && message.text.startsWith("[Geofence trigger:");
+  if (!hasTz && !hasLoc && !isGeoTrigger) return message;
+  const { tz: _tz, location: _loc, ...rest } = message;
+  if (isGeoTrigger) {
+    return { ...rest, text: "[Private owner routine trigger]" };
+  }
+  return rest;
+}
+
+export function redactLocationStepInput(name, rawInput) {
+  if (!isLocationToolName(name)) return rawInput;
+  if (rawInput == null || rawInput === "") return "";
+  let parsed = rawInput;
+  if (typeof rawInput === "string") {
+    try { parsed = JSON.parse(rawInput); } catch { parsed = null; }
+  }
+  const detail = parsed && typeof parsed === "object" && (parsed.detail === "exact" || parsed.detail === "city") ? parsed.detail : undefined;
+  return detail ? JSON.stringify({ detail }) : "{}";
+}
+
+export function redactLocationStepOutput(name, rawOutput, statusHint = "ok") {
+  if (!isLocationToolName(name)) return rawOutput;
+  if (rawOutput == null || rawOutput === "") {
+    return JSON.stringify({ found: false, source: "none", granularity: "none", status: statusHint === "error" ? "error" : "unavailable" });
+  }
+  let parsed = rawOutput;
+  if (typeof rawOutput === "string") {
+    try { parsed = JSON.parse(rawOutput); } catch { parsed = null; }
+  }
+  const validSources = ["stated_in_chat", "message_location", "phone_read", "last_seen", "home_address", "none"];
+  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+    const source = validSources.includes(parsed.source)
+      ? parsed.source
+      : /(?:^|__)phone_location$/.test(String(name)) ? "phone_read" : "none";
+    const loc = parsed.location && typeof parsed.location === "object" ? parsed.location : parsed;
+    const hasExact = Boolean(loc && (loc.address || loc.street || loc.latitude !== undefined || loc.longitude !== undefined || loc.lat !== undefined || loc.lon !== undefined || loc.lng !== undefined));
+    const hasCity = Boolean(loc && (loc.city || loc.region || loc.country));
+    const hasPlace = Boolean(loc && (loc.label || loc.name));
+    const found = typeof parsed.found === "boolean" ? parsed.found : Boolean(hasExact || hasCity || hasPlace);
+    const granularity =
+      typeof parsed.granularity === "string" && ["none", "place", "city", "exact"].includes(parsed.granularity)
+        ? parsed.granularity
+        : !found ? "none" : hasExact ? "exact" : hasCity ? "city" : "place";
+    const status =
+      typeof parsed.status === "string" && ["ok", "unavailable", "error"].includes(parsed.status)
+        ? parsed.status
+        : found ? "ok" : statusHint === "error" ? "error" : "unavailable";
+    return JSON.stringify({ found, source, granularity, status });
+  }
+  return JSON.stringify({
+    found: false,
+    source: /(?:^|__)phone_location$/.test(String(name)) ? "phone_read" : "none",
+    granularity: "none",
+    status: statusHint === "error" ? "error" : "redacted",
+  });
+}
+
 /**
- * A step as a chat shows it, long tool text cut. A step that did not change since the last page is
- * the same object again (`interned`), which is what lets the link keep its JSON instead of writing
- * every step of a long turn again each time the reply grows.
+ * A step as a chat shows it, long tool text cut and location tool steps redacted to
+ * `{ found, source, granularity, status }` only (never coordinates or street addresses).
  */
-const clippedStep = (s) => interned(s, (s) => ({ ...s, ...(s.input?.length > STEP_TEXT && isBackgroundStep(s) && { background: true }), ...(s.input && { input: clip(s.input, STEP_TEXT) }), ...(s.output && { output: clip(s.output, STEP_TEXT) }) }));
+const clippedStep = (s) =>
+  interned(s, (s) => {
+    if (isLocationToolName(s?.name)) {
+      const input = redactLocationStepInput(s.name, s.input);
+      const output = redactLocationStepOutput(s.name, s.output, s.status === "Failed" ? "error" : "ok");
+      return { ...s, ...(input ? { input } : { input: undefined }), ...(output ? { output } : { output: undefined }) };
+    }
+    return {
+      ...s,
+      ...(s.input?.length > STEP_TEXT && isBackgroundStep(s) && { background: true }),
+      ...(s.input && { input: clip(s.input, STEP_TEXT) }),
+      ...(s.output && { output: clip(s.output, STEP_TEXT) }),
+    };
+  });
 
 /** A run as a chat shows it. Long tool text is cut: a phone shows the start of it. */
 function runDetail(run) {
@@ -395,6 +492,11 @@ export function stepDetail(state, chatId, runId, stepId) {
   const all = [...(run.steps ?? []), ...(run.teamwork ?? []).flatMap((ask) => ask.steps ?? [])];
   const step = all.find((s) => s.id === stepId);
   if (!step) return null;
+  if (isLocationToolName(step.name)) {
+    const input = redactLocationStepInput(step.name, step.input);
+    const output = redactLocationStepOutput(step.name, step.output, step.status === "Failed" ? "error" : "ok");
+    return { ...(input && { input }), ...(output && { output }) };
+  }
   return { ...(step.input && { input: clip(step.input, STEP_TEXT) }), ...(step.output && { output: clip(step.output, STEP_TEXT) }) };
 }
 
@@ -402,13 +504,14 @@ export function stepDetail(state, chatId, runId, stepId) {
  * One chat's page of messages, with the finished runs they point to. `before` is the index of the
  * first message already held; the page ends just before it.
  */
-export function chatPart(state, chatId, runs = runsByChat(state, [chatId]).get(chatId) ?? [], { before, limit = CHAT_PAGE } = {}) {
+export function chatPart(state, chatId, runs = runsByChat(state, [chatId]).get(chatId) ?? [], { before, limit = CHAT_PAGE, member = false } = {}) {
   const chat = (state.chats ?? []).find((c) => c.id === chatId);
   if (!chat) return null;
   const all = chat.messages ?? [];
   const end = Number.isInteger(before) ? Math.max(0, Math.min(before, all.length)) : all.length;
   const from = Math.max(0, end - limit);
-  const messages = all.slice(from, end).map((message) => interned(message, ({ context: _context, ...rest }) => rest));
+  const rawMessages = all.slice(from, end).map((message) => interned(message, ({ context: _context, location: _loc, ...rest }) => rest));
+  const messages = member ? rawMessages.map(sanitizeMessageForMember) : rawMessages;
   const ids = new Set(messages.map((m) => m.runId).filter(Boolean));
   // Older group chats kept the task list on the run alone.
   const todos = chat.todos ?? (chat.botIds?.length > 1 ? runs.find((run) => run.todos)?.todos : undefined);

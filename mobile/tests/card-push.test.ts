@@ -212,3 +212,20 @@ test("the relay takes every push to the card, however long the words are", () =>
   }
   mac.done();
 });
+
+test("a turn that never says it ended leaves the card: the card is ended, not updated with stale rows", async () => {
+  const { CARD_HEARTBEAT_MS } = await import("../link-host/cards.mjs");
+  const mac = computer();
+  mac.card();
+  // The computer no longer runs the turn (no stream, no intent) and the run's status never left "Working".
+  mac.look(CARD_HEARTBEAT_MS - 30_000);
+  assert.deepEqual(mac.card(), [], "quiet for a while: nothing new to say");
+  mac.look(30_000);
+  const pushes = mac.card();
+  assert.equal(pushes.length, 1);
+  assert.equal(pushes[0]!.payload.aps.event, "end");
+  assert.equal(mac.record().activities?.all, undefined, "and the card is forgotten");
+  mac.look(60_000);
+  assert.deepEqual(mac.card(), [], "no update after it ended");
+  mac.done();
+});

@@ -844,6 +844,7 @@ export function WorkflowsView({
           runs={runs}
           selectedRunId={activeRun?.id ?? null}
           isOwner={!memberTeam(state) && state.remote?.using?.member !== true}
+          allowGeofence={!memberTeam(state) && state.remote?.using?.member !== true && (!state.remote?.using || !!state.remote.using.capabilities?.includes("geofences-v1"))}
           autoOpenCredentialsNodeId={autoOpenCredsNodeId}
           onAutoOpenCredentialsHandled={() => setAutoOpenCredsNodeId(null)}
           tab={inspectorTab}

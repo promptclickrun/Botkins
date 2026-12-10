@@ -17,6 +17,7 @@ import {
 import { carouselOrderField, chatChipOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY, usageViewsField } from "./link/settings-sync.mjs";
 import { taskFiltersField } from "./link/task-factory.mjs";
 import { backgroundSyncField, defaultBackgroundSync } from "./background-sync.mjs";
+import { DEFAULT_TIMEZONES, timezonesField } from "./time-location.mjs";
 
 export { DEFAULT_TOOL_LOADING, TOOL_LOADING_VALUES, toolLoadingField };
 /** The model meter's choices (Settings › General › Advanced). */
@@ -335,6 +336,8 @@ export const defaultSettings = {
   // Changed only by the app's own window (setMacTool), never by a phone.
   macTools: { imessage: "off", mail: "off" },
   backgroundSync: defaultBackgroundSync(),
+  // Owner home and optional work IANA time zones (desktop/time-location.mjs, Spec §6.2 / §9).
+  timezones: { ...DEFAULT_TIMEZONES },
   // What runs a turn around the model (desktop/harness): "botkins" (the default, built into
   // Botkins), "pi", "provider" (each provider's own tool), "copilot" (one harness for every plan)
   // or "omp".
@@ -723,6 +726,9 @@ export function changeSettings(settings, patch) {
         throw new Error("iMessage and Mail tools can be changed only in Botkins on the computer, under Settings › MCP servers.");
       case "backgroundSync":
         next.backgroundSync = backgroundSyncField(value, settings.backgroundSync);
+        break;
+      case "timezones":
+        next.timezones = timezonesField(value, settings.timezones);
         break;
       case "pricing": {
         // Per-model price overrides, USD per 1M tokens: { overrides: { [model]: { input, output, cacheRead?, cacheWrite? } } } (desktop/pricing).

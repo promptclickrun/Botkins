@@ -45,10 +45,12 @@ const FEED_SENSITIVE_PATTERNS = [
   // Children's details
   /\b((?:my|our|his|her)\s+(?:son|daughter|child|kid|kids|children|toddler|baby|infant)(?:'s)?\s+(?:school|teacher|daycare|grade|iep|504|doctor|pediatrician|birthday|address|allerg\w+|diagnosis|name))\b/i,
   /\b(elementary school|middle school|high school|daycare pickup|custody schedule|child support)\b/i,
-  // Precise location (coordinates or street addresses)
-  /\b-?\d{1,2}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,}\b/,
-  /\b(home address|street address|live location|exact coordinates|gps coordinates)\b/i,
-  /\b\d{2,5}\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2}\s+(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Ct|Court|Way|Pkwy|Parkway)\b/,
+  // Precise location (coordinates, street/home addresses, live location)
+  /(?:^|[\s(,[{"'])(?:lat(?:itude)?\s*["']?\s*[:=]\s*)?-?(?:[1-8]?\d\.\d{3,}|90\.0+)\s*[,;\s]\s*(?:lon(?:gitude)?|lng)\s*["']?\s*[:=]\s*-?(?:1[0-7]\d\.\d{3,}|[1-9]?\d\.\d{3,}|180\.0+)(?![\d.])/i,
+  /(?<![\d.])-?(?:[1-8]?\d\.\d{4,}|90\.0+)\s*,\s*-?(?:1[0-7]\d\.\d{4,}|[1-9]?\d\.\d{4,}|180\.0+)(?![\d.])/,
+  /\b(home\s+address|street\s+address|residential\s+address|work\s+address|live\s+location|live\s+gps|exact\s+coordinates|gps\s+coordinates|current\s+coordinates|geofence\s+coordinates)\b/i,
+  /\b\d{1,6}\s+(?:[NSEW]\.?\s+)?[A-Za-z0-9.'-]+(?:\s+[A-Za-z0-9.'-]+){0,3}\s+(?:St\.?|Street|Ave\.?|Avenue|Rd\.?|Road|Blvd\.?|Boulevard|Dr\.?|Drive|Ln\.?|Lane|Ct\.?|Court|Pl\.?|Place|Way|Cir\.?|Circle|Pkwy\.?|Parkway|Ter\.?|Terrace|Trl\.?|Trail)\b/i,
+  /\bP\.?\s*O\.?\s*Box\s+\d+\b/i,
   // Legal matters
   /\b(attorney|lawyer|lawsuit|litigation|subpoena|court date|deposition|divorce|custody|restraining order|indictment|arrest warrant|probation|legal counsel|settlement agreement|ndas? dispute|criminal charge)\b/i,
   // Credentials & secrets
@@ -407,6 +409,14 @@ export function truncateUtf8Bytes(text, maxBytes) {
 export const OWNER_SCOPE = "@owner";
 export const ENTRY_MAX = 600;
 export const SENSITIVE_CONFIDENCE_MIN = 0.9;
+export const CHILD_RELATION_RE =
+  /\b(child|children|kid|kids|son|daughter|toddler|baby|infant|minor|stepchild|stepson|stepdaughter|grandchild|grandson|granddaughter|nephew|niece)\b/i;
+
+export function isChildRelation(relation, isChildFlag = false) {
+  if (isChildFlag === true) return true;
+  if (typeof relation !== "string" || !relation.trim()) return false;
+  return CHILD_RELATION_RE.test(relation.trim());
+}
 
 /** Control and invisible characters rejected in continuity text (matches Hill Climber's HIDDEN class). */
 export const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
@@ -538,10 +548,19 @@ const SECRET_AND_ID_PATTERNS = [
   { kind: "credential", re: /\b(?:sk_live|sk_test|pk_live|rk_live|sq0csp|sq0atp|EAAG|SG\.[A-Za-z0-9_-]{12,})[-_A-Za-z0-9.]{8,}/ },
 ];
 
+function matchesSecretPatterns(text) {
+  if (typeof text !== "string" || !text) return false;
+  for (const [pattern] of SECRET_PATTERNS) {
+    pattern.lastIndex = 0;
+    if (pattern.test(text)) return true;
+  }
+  return false;
+}
+
 /** Returns a reason string when `text` contains a credential, secret, government ID, full card number or account number. */
 export function findSecretOrId(text) {
   if (typeof text !== "string" || !text) return null;
-  if (scrub(text) !== text) return "credential";
+  if (scrub(text) !== text || matchesSecretPatterns(text)) return "credential";
   for (const { kind, re } of SECRET_AND_ID_PATTERNS) {
     if (re.test(text)) return kind;
   }
@@ -552,6 +571,40 @@ export function findSecretOrId(text) {
     if (digits.length >= 13 && digits.length <= 19 && luhnValid(digits)) return "payment-card";
   }
   return null;
+}
+
+/**
+ * Apply the complete local secret, restricted-ID, hidden-character, and sensitive-category guard
+ * to raw import text before chunking/truncation or outbound model transmission.
+ * Drops any line triggering `findSecretOrId()` or `detectSensitiveKind()`, and fails closed if
+ * any cross-line match remains in the joined result.
+ */
+export function sanitizeOutboundImportText(text) {
+  const stripped = stripHidden(String(text ?? ""), { multiline: true });
+  if (!stripped) return "";
+  // Strip complete or truncated multiline PEM private key blocks BEFORE splitting by newline so
+  // base64 key body lines never survive line-by-line filtering.
+  const withoutPem = stripped
+    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, "")
+    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*$/g, "");
+  const lines = withoutPem.split(/\r?\n/);
+  const safeLines = [];
+  for (const rawLine of lines) {
+    if (!rawLine.trim()) {
+      safeLines.push("");
+      continue;
+    }
+    const scrubbedLine = scrubText(rawLine);
+    if (findSecretOrId(rawLine) || findSecretOrId(scrubbedLine)) continue;
+    if (detectSensitiveKind(rawLine).sensitive || detectSensitiveKind(scrubbedLine).sensitive) continue;
+    safeLines.push(scrubbedLine);
+  }
+  const joined = safeLines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  if (!joined) return "";
+  if (findSecretOrId(joined) || detectSensitiveKind(joined).sensitive) {
+    return "";
+  }
+  return joined;
 }
 
 // ── Sensitive-kind classification (§6.2, fail-closed) ──
@@ -576,8 +629,23 @@ const SENSITIVE_PATTERNS = {
   children:
     /\b((?:my|their|his|her|our)\s+(?:child|children|kid|kids|son|daughter|toddler|infant|baby)'?s?\s+(?:name|age|school|daycare|teacher|doctor|pediatrician|birthday|grade|diagnosis|allergy)|(?:son|daughter)\s+(?:named|is\s+\d+|attends|goes\s+to\s+school))\b/i,
   precise_location:
-    /\b(home\s+address\s+(?:is|:)|\d{1,6}\s+[A-Za-z0-9.'-]+\s+(?:street|st\.?|avenue|ave\.?|road|rd\.?|boulevard|blvd\.?|drive|dr\.?|lane|ln\.?|court|ct\.?|way|place|pl\.?)\b.{0,40}\b(?:apt|unit|suite|#|\d{5})\b|(?<![\d.])-?(?:[1-8]?\d\.\d{4,}|90\.0+),\s*-?(?:1[0-7]\d\.\d{4,}|[1-9]?\d\.\d{4,}|180\.0+)(?![\d.])|live\s+gps|exact\s+coordinates)\b/i,
+    /\b(?:(?:home|street|residential|work)\s+address(?:\s*(?:[:=]|is\b|at\b)\s*\S)|live\s+location(?:\s*(?:[:=]|is\b|at\b|update\b))|live\s+gps|exact\s+coordinates|gps\s+coordinates|current\s+coordinates|geofence\s+coordinates|lives\s+at\s+\d+)\b|\bP\.?\s*O\.?\s*Box\s+\d+\b|\b\d{1,6}\s+(?:[NSEW]\.?\s+)?(?!way\b)(?:[A-Za-z][A-Za-z0-9.'-]*|\d+(?:st|nd|rd|th))(?:\s+[A-Za-z0-9.'-]+){0,3}\s+(?:street|st\.?|avenue|ave\.?|road|rd\.?|boulevard|blvd\.?|drive|dr\.?|lane|ln\.?|court|ct\.?|circle|cir\.?|parkway|pkwy\.?|terrace|ter\.?|trail|trl\.?)\b|\b\d{1,6}\s+(?:[NSEW]\.?\s+)?(?!(?:1st|2nd|3rd|\d+th|st|nd|rd|th|first|second|third|last|best|only|right|wrong|same|other|good|great|bad|new|old|one|two|three|way)\b)[A-Za-z][A-Za-z.'-]{2,}(?:\s+[A-Za-z0-9.'-]+){0,2}\s+(?:way|place|pl\.?)\b|(?:^|[\s(,[{"'])(?:lat(?:itude)?\s*["']?\s*[:=]\s*)-?(?:[1-8]?\d\.\d{2,}|90\.0+)\s*[,;\s]\s*(?:lon(?:gitude)?|lng)\s*["']?\s*[:=]\s*-?(?:1[0-7]\d\.\d{2,}|[1-9]?\d\.\d{2,}|180\.0+)(?![\d.])|(?<![\d.])-?(?:[1-8]?\d\.\d{4,}|90\.0+)\s*,\s*-?(?:1[0-7]\d\.\d{4,}|[1-9]?\d\.\d{4,}|180\.0+)(?![\d.])|\b\d{1,2}°\s*\d{1,2}['′](?:\s*\d{1,2}(?:\.\d+)?["″])?\s*[NS]\s*,?\s*\d{1,3}°\s*\d{1,2}['′](?:\s*\d{1,2}(?:\.\d+)?["″])?\s*[EW]\b/i,
 };
+
+/** Returns true when `text` contains precise location (coordinates, street/home addresses, or live location). */
+export function isPreciseLocationText(text) {
+  if (typeof text !== "string" || !text.trim()) return false;
+  return SENSITIVE_PATTERNS.precise_location.test(text);
+}
+
+/** Drops any line containing precise location from multi-line text before prompt injection or derived views. */
+export function stripPreciseLocationLines(text) {
+  if (typeof text !== "string" || !text) return "";
+  const lines = text.split(/\r?\n/);
+  const kept = lines.filter((line) => !isPreciseLocationText(line));
+  if (kept.length === lines.length) return text;
+  return kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
 
 /**
  * Fail-closed sensitive-kind classifier (§6.2).
@@ -715,9 +783,30 @@ export function validateSource(ws, source, { knownEntryIds, allowToolSource = fa
       return resolveChatSource(ws, source);
     }
     case "import": {
-      if (typeof source.importId !== "string" || !source.importId.trim()) return { ok: false, reason: "invalid-import-id" };
+      if (typeof source.importId !== "string" || !source.importId.trim() || source.importId.length > 128) {
+        return { ok: false, reason: "invalid-import-id" };
+      }
+      if (HIDDEN.test(source.importId)) {
+        return { ok: false, reason: "invalid-import-id" };
+      }
       if (!VALID_IMPORT_PROVIDERS.has(source.provider)) return { ok: false, reason: "invalid-import-provider" };
-      if (source.file !== undefined && (typeof source.file !== "string" || !source.file.trim())) return { ok: false, reason: "invalid-import-file" };
+      if (source.file !== undefined) {
+        if (typeof source.file !== "string" || !source.file.trim() || source.file.length > 260) {
+          return { ok: false, reason: "invalid-import-file" };
+        }
+        if (HIDDEN.test(source.file)) {
+          return { ok: false, reason: "invalid-import-file-hidden" };
+        }
+        if (findSecretOrId(source.file)) {
+          return { ok: false, reason: "invalid-import-file-secret" };
+        }
+        if (findInstructionInjection(source.file, { singleLine: true })) {
+          return { ok: false, reason: "invalid-import-file-injection" };
+        }
+        if (detectSensitiveKind(source.file).sensitive) {
+          return { ok: false, reason: "invalid-import-file-sensitive" };
+        }
+      }
       if (source.line !== undefined && (!Number.isInteger(source.line) || source.line < 1)) return { ok: false, reason: "invalid-import-line" };
       return { ok: true };
     }
@@ -859,6 +948,14 @@ export function continuityGuard(candidate, options = {}) {
       if (!src.ok) return { ok: false, reason: "invalid-source:" + src.reason, detail: "Candidate source is not allowed." };
     }
     const detected = detectSensitiveKind(text, meta);
+    if (detected.categories.includes("precise_location")) {
+      return {
+        ok: false,
+        reason: "precise-location-forbidden",
+        detail: "Precise location (coordinates, street/home addresses, live location) is never stored in the continuity bank or prompt views.",
+        categories: detected.categories,
+      };
+    }
     if (detected.sensitive) {
       if (forbidSensitive) {
         return { ok: false, reason: "sensitive-forbidden", detail: "Sensitive content is not allowed in this file.", categories: detected.categories };
@@ -922,12 +1019,23 @@ export function continuityGuard(candidate, options = {}) {
     domain: candidate.domain,
   });
 
+  if (!textCleared && detected.categories.includes("precise_location")) {
+    return {
+      ok: false,
+      reason: "precise-location-forbidden",
+      detail: "Precise location (coordinates, street/home addresses, live location) is never stored in the continuity bank or prompt views.",
+      categories: detected.categories,
+    };
+  }
+
   if (!textCleared && detected.sensitive) {
     if (forbidSensitive) {
       return { ok: false, reason: "sensitive-forbidden", detail: "Sensitive content is not allowed here.", categories: detected.categories };
     }
-    // Fail closed: sensitive content must carry sensitivity: "sensitive" and confidence >= 0.9.
-    if (candidate.confidence < SENSITIVE_CONFIDENCE_MIN) {
+    // Fail closed: live sensitive content must carry sensitivity: "sensitive" and confidence >= 0.9.
+    // Retired/superseded rows may carry `sensitivity: "sensitive"` at their original confidence
+    // when privacy-tightening retires a previously normal low-confidence row so it stays non-shareable.
+    if (!candidate.supersededBy && !candidate.tombstone && candidate.confidence < SENSITIVE_CONFIDENCE_MIN) {
       return { ok: false, reason: "sensitive-low-confidence", detail: "Sensitive inferences below confidence 0.9 are refused.", categories: detected.categories };
     }
     if (candidate.sensitivity !== "sensitive") {

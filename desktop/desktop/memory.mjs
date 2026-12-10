@@ -9,7 +9,7 @@ import { defineTool } from "./providers/provider.mjs";
 
 import { profileFiles, readProfile, writeProfile } from "./bot-profile-files.mjs";
 import { turnLive } from "./child-work.mjs";
-import { BANK_KINDS, isOwnerOnlyChat, normalizeContinuityText } from "./continuity-guard.mjs";
+import { BANK_KINDS, isOwnerOnlyChat, isPreciseLocationText, normalizeContinuityText } from "./continuity-guard.mjs";
 import {
   appendDailyLogEntry,
   eraseTieredEntry,
@@ -22,6 +22,7 @@ import {
   rebuildMemoryFtsIndex,
   removeBotFromOwnerBank,
   resolveActiveOwnerMessageSource,
+  savePersonEntry,
   saveTieredEntry,
   searchTieredMemory,
   undoForgetBankEntry,
@@ -87,7 +88,7 @@ export class Memory {
     }
   }
   /** Replaces a bot's memory with the given text (the person editing it, or a tool below). */
-  write(botId, text) {
+  write(botId, text, { silent = false } = {}) {
     this.ws.bot(botId);
     if (typeof text !== "string") throw new Error("Memory is text.");
     if (text.length > MEMORY_MAX)
@@ -107,8 +108,10 @@ export class Memory {
     // stay in a session's prompt or in its record: those begin afresh at their next turn.
     const now = new Set(clean.split("\n").map((line) => line.trim()).filter(Boolean));
     if (before.some((line) => !now.has(line))) this.ws.sessionPrompts?.staleWhere((record) => record.botId === botId);
-    this.ws.voiceContext?.schedule(botId);
-    this.ws.notify();
+    if (!silent) {
+      this.ws.voiceContext?.schedule(botId);
+      this.ws.notify();
+    }
   }
   remove(botId) {
     this.ws.voiceContext?.removeBot(botId);
@@ -126,7 +129,11 @@ export class Memory {
     return text ? text.split("\n") : [];
   }
   save(botId, text, replaces) {
-    const entry = "- " + entryText(text);
+    const clean = entryText(text);
+    if (isPreciseLocationText(clean)) {
+      throw new Error("Precise location (coordinates, street/home addresses, or live location) is sensitive and cannot be saved to memory.");
+    }
+    const entry = "- " + clean;
     const lines = this.lines(botId);
     if (lines.some((l) => l.trim() === entry)) return { saved: true, note: "Already remembered." };
     if (typeof replaces === "string" && replaces.trim()) {
@@ -234,7 +241,7 @@ export class Memory {
     };
 
     if (!shouldHotAdd) {
-      if (removedAny) this.write(botId, keptLines.join("\n"));
+      if (removedAny) this.write(botId, keptLines.join("\n"), { silent: Boolean(opts.silent) });
       cleanOtherHotLines();
     } else {
       const alreadyInHot = keptLines.some((l) => l.trim() === bullet);
@@ -246,11 +253,11 @@ export class Memory {
       if (removedAny || !alreadyInHot) {
         const joined = nextLines.join("\n");
         if (joined.length <= MEMORY_MAX) {
-          this.write(botId, joined);
+          this.write(botId, joined, { silent: Boolean(opts.silent) });
         } else {
           // Persist removal of superseded lines even if the replacement bullet exceeds MEMORY_MAX.
           if (removedAny && keptLines.join("\n").length <= MEMORY_MAX) {
-            this.write(botId, keptLines.join("\n"));
+            this.write(botId, keptLines.join("\n"), { silent: Boolean(opts.silent) });
           }
           cleanOtherHotLines();
           // Bank entry is safely persisted even when MEMORY.md is at its budget cap.
@@ -261,6 +268,8 @@ export class Memory {
             confidence: result.entry.confidence,
             storedIn: result.storedIn,
             hot: false,
+            ...(result.duplicate && { duplicate: true }),
+            ...(result.coOwned && { coOwned: true }),
             ...(result.supersededIds.length > 0 && { supersedes: result.supersededIds }),
             note: "Saved in the memory bank; MEMORY.md is at its budget cap.",
           };
@@ -277,6 +286,7 @@ export class Memory {
       storedIn: result.storedIn,
       hot: shouldHotAdd,
       ...(result.duplicate && { duplicate: true }),
+      ...(result.coOwned && { coOwned: true }),
       ...(result.readOnly && { readOnly: true }),
       ...(result.duplicate && {
         note: result.readOnly ? "Already remembered via shared memory (read-only)." : "Already remembered.",
@@ -389,6 +399,17 @@ export class Memory {
     this.ensureMigrated(botId);
     return listMemoryHistory(this.ws, botId, opts);
   }
+  /** Save a reviewed person entry into the S4 people store (`memory/@owner/people/`). */
+  savePerson(botId, input, opts = {}) {
+    this.ws.bot(botId);
+    this.ensureMigrated(botId);
+    const res = savePersonEntry(this.ws, botId, input, opts);
+    if (!opts?.silent) {
+      this.ws.voiceContext?.schedule?.(botId);
+      this.ws.notify?.();
+    }
+    return res;
+  }
   rebuildIndex() {
     return rebuildMemoryFtsIndex(this.ws);
   }
@@ -468,22 +489,23 @@ export class Memory {
     return [
       tool(
         "memory_save",
-        "Remember one durable non-profile fact, standing decision or action rule across all your conversations, as a short sentence (put user bio/communication style in USER.md and bot habits in AGENTS.md). Optionally set kind (world, experience, opinion, rule, reflection) and confidence (0 to 1). To correct something you already remember, give part of the old memory or its entry id in replaces.",
+        "Remember one durable non-profile fact, standing decision or action rule across all your conversations, as a short sentence (put user bio/communication style in USER.md and bot habits in AGENTS.md). Optionally set kind (world, experience, opinion, rule, reflection), domain (shopping, travel, home, vehicles, devices, food, work, health, finance), and confidence (0 to 1). To correct something you already remember, give part of the old memory or its entry id in replaces.",
         {
           text: { type: "string" },
           replaces: { type: "string" },
           kind: { type: "string", enum: [...BANK_KINDS] },
+          domain: { type: "string", enum: ["shopping", "travel", "home", "vehicles", "devices", "food", "work", "health", "finance"] },
           confidence: { type: "number" },
         },
         ["text"],
-        limited(({ text, replaces, kind, confidence }) => {
+        limited(({ text, replaces, kind, domain, confidence }) => {
           const resolved = resolveActiveOwnerMessageSource(this.ws, chat, bot.id, run);
           if (resolved.rejected) {
             throw new Error("Memory can only be saved from an owner message.");
           }
           return this.saveTiered(
             bot.id,
-            { text, replaces, kind, confidence, source: resolved.source, by: "bot" },
+            { text, replaces, kind, domain, confidence, source: resolved.source, by: "bot" },
             { skipSourceCheck: !resolved.matched },
           );
         }),

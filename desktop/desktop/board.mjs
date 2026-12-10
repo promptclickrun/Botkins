@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { defineTool } from "./providers/provider.mjs";
 import { textField } from "./panels.mjs";
 import { turnLive } from "./child-work.mjs";
-import { collectRunFetchedUrls, isOwnerOnlyChat, sanitizeFeedBriefText, sanitizeProvenance } from "./continuity-guard.mjs";
+import { collectRunFetchedUrls, isOwnerOnlyChat, isPreciseLocationText, sanitizeFeedBriefText, sanitizeProvenance } from "./continuity-guard.mjs";
 import { IDEA_DEFAULT_TTL_MS, undoRetiredIdea } from "./feed-upkeep.mjs";
 import { applyBotA2uiMessages } from "./a2ui-host.mjs";
 import {
@@ -54,13 +54,35 @@ function optionalTimestamp(value, name) {
   if (!Number.isFinite(ts) || ts <= 0 || Math.abs(ts) > 8.64e15) throw new Error("Invalid " + name);
   return Math.floor(ts);
 }
+function safeDecodeUri(text) {
+  if (typeof text !== "string" || !text) return "";
+  try {
+    return decodeURIComponent(text.replace(/\+/g, " "));
+  } catch {
+    return text;
+  }
+}
 function links(value) {
   if (value == null) return [];
   if (!Array.isArray(value) || value.length > 5) throw new Error("Use up to five links.");
   return value.map((l) => {
-    const url = new URL(textField(l?.url, 2000, "link"));
+    const rawUrl = textField(l?.url, 2000, "link");
+    const url = new URL(rawUrl);
     if (!["http:", "https:"].includes(url.protocol)) throw new Error("Links must use http or https.");
-    return { url: url.href, title: optionalText(l.title, 200, "link title") || url.hostname };
+    const title = optionalText(l.title, 200, "link title") || url.hostname;
+    const decodedUrl = safeDecodeUri(url.href);
+    const decodedSearch = safeDecodeUri(url.search);
+    const decodedPath = safeDecodeUri(url.pathname + url.hash);
+    if (
+      isPreciseLocationText(title) ||
+      isPreciseLocationText(url.href) ||
+      isPreciseLocationText(decodedUrl) ||
+      isPreciseLocationText(decodedSearch) ||
+      isPreciseLocationText(decodedPath)
+    ) {
+      throw new Error("Precise location (coordinates, street/home addresses, or live location) is not allowed in card links.");
+    }
+    return { url: url.href, title };
   });
 }
 function category(kind, value) {
@@ -216,13 +238,18 @@ export class Board {
     const resolvedCategory = kind === "goal"
       ? category(kind, cat ?? parentGoal?.category)
       : undefined;
+    const cleanTitle = textField(title, 120, "title");
+    const cleanBody = optionalText(body, 4000, "body");
+    if (isPreciseLocationText(cleanTitle) || isPreciseLocationText(cleanBody)) {
+      throw new Error("Precise location (coordinates, street/home addresses, or live location) is not allowed on Feed, Idea, or Goal cards.");
+    }
     const item = {
       id: randomUUID(),
       botId,
       kind,
       spaceId,
-      title: textField(title, 120, "title"),
-      body: optionalText(body, 4000, "body"),
+      title: cleanTitle,
+      body: cleanBody,
       links: links(raw),
       ...(kind === "goal" && { category: resolvedCategory }),
       ...(parentGoal && { parentGoalId: parentGoal.id }),
@@ -273,8 +300,16 @@ export class Board {
   update(botId, id, patch, opts = {}) {
     const item = this.item(id);
     if (item.botId !== botId) throw new Error("You can only change your own items.");
-    if (patch.title !== undefined) item.title = textField(patch.title, 120, "title");
-    if (patch.body !== undefined) item.body = optionalText(patch.body, 4000, "body");
+    if (patch.title !== undefined) {
+      const nextTitle = textField(patch.title, 120, "title");
+      if (isPreciseLocationText(nextTitle)) throw new Error("Precise location (coordinates, street/home addresses, or live location) is not allowed on Feed, Idea, or Goal cards.");
+      item.title = nextTitle;
+    }
+    if (patch.body !== undefined) {
+      const nextBody = optionalText(patch.body, 4000, "body");
+      if (isPreciseLocationText(nextBody)) throw new Error("Precise location (coordinates, street/home addresses, or live location) is not allowed on Feed, Idea, or Goal cards.");
+      item.body = nextBody;
+    }
     if (patch.links !== undefined) item.links = links(patch.links);
     if (patch.category !== undefined) item.category = category(item.kind, patch.category);
     if (patch.parentGoalId !== undefined && item.kind === "goal") {

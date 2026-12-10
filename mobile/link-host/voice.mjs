@@ -17,6 +17,7 @@ import { b64u, random } from "./crypto.mjs";
 import { Failure } from "./tools.mjs";
 import { isSttWav, normalizeWav } from "./wav.mjs";
 import { stripCitationLinks } from "./voice-citations.mjs";
+import { stripPreciseLocationLines } from "./parts.mjs";
 
 /** A recording bound to one speech-to-text destination, which changed before it was sent. */
 export const STT_MOVED = "Speech to text changed in Settings › Voice while you spoke, so the recording wasn't sent. Try again.";
@@ -1636,9 +1637,9 @@ export function liveInstructions({ bot, messages = [], bots = [], notes = {}, lo
   const name = oneLine(bot?.name).slice(0, LIVE_LIMITS.name) || "the bot";
   const note = (value) => (typeof value === "string" ? cut(value.trim(), LIVE_LIMITS.note) : "");
   const userName = typeof notes.userName === "string" ? oneLine(notes.userName).slice(0, LIVE_LIMITS.name) : "";
-  const digest = typeof notes.digest === "string" ? cut(notes.digest.trim(), LIVE_LIMITS.digest) : "";
-  const identity = digest ? "" : note(notes.identity);
-  const user = digest ? "" : note(notes.user);
+  const digest = typeof notes.digest === "string" ? cut(stripPreciseLocationLines(notes.digest.trim()), LIVE_LIMITS.digest) : "";
+  const identity = digest ? "" : note(stripPreciseLocationLines(String(notes.identity ?? "")));
+  const user = digest ? "" : note(stripPreciseLocationLines(String(notes.user ?? "")));
   const about = [oneLine(bot?.role), String(bot?.instructions ?? "").trim().slice(0, LIVE_LIMITS.about)].filter(Boolean).join("\n\n");
   const transcript = liveTranscript(messages, { botName: name, bots, userName });
   const coords = location && Number.isFinite(location.latitude) ? location.latitude + ", " + location.longitude : "";

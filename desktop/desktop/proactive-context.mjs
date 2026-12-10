@@ -3,6 +3,7 @@
 import { canUseProject } from "./access.mjs";
 import { memberCanSpaces } from "./team-turn.mjs";
 import { readProfile } from "./bot-profile-files.mjs";
+import { isPreciseLocationText } from "./continuity-guard.mjs";
 import { digest } from "./proactive-learning.mjs";
 
 /** How long after a conversation's last message the check leaves it alone. */
@@ -16,20 +17,23 @@ export function fact(kind, origin, value, at, source) {
 
 export function personalEvidence(ws, botId, person) {
   const facts = [];
+  const pushFact = (item) => {
+    if (item && item.text && !isPreciseLocationText(item.text)) facts.push(item);
+  };
   if (person === "owner") {
     // Both files are per bot on this computer and have no per-member provenance.
     const memEntries = ws.memory.entries(botId).slice(-24);
     memEntries.forEach((note, idx) => {
-      facts.push(fact("memory", botId, note, undefined, { type: "legacy", file: "MEMORY.md", line: idx + 1, botId }));
+      pushFact(fact("memory", botId, note, undefined, { type: "legacy", file: "MEMORY.md", line: idx + 1, botId }));
     });
     try {
       const userLines = readProfile(ws, botId, "USER.md").split("\n");
       const kept = [];
       userLines.forEach((raw, idx) => {
-        if (raw.trim() && !raw.startsWith("#")) kept.push({ text: raw, line: idx + 1 });
+        if (raw.trim() && !raw.startsWith("#") && !isPreciseLocationText(raw)) kept.push({ text: raw, line: idx + 1 });
       });
       for (const entry of kept.slice(-8)) {
-        facts.push(fact("memory", botId, entry.text, undefined, { type: "legacy", file: "USER.md", line: entry.line, botId }));
+        pushFact(fact("memory", botId, entry.text, undefined, { type: "legacy", file: "USER.md", line: entry.line, botId }));
       }
     } catch {
       // An unreadable optional profile must not prevent checks of other sources.
@@ -40,7 +44,7 @@ export function personalEvidence(ws, botId, person) {
     const goals = ws.state.spaces.find((s) => s.builtin === "goals" && (s.createdBy ?? "owner") === person);
     if (goals) {
       for (const item of ws.state.board.filter((i) => i.spaceId === goals.id && i.botId === botId && i.kind === "goal" && i.status === "open").slice(0, 4)) {
-        facts.push(fact("goal", item.id, item.title + " " + (item.body ?? ""), item.updatedAt, { type: "derived", from: [item.id] }));
+        pushFact(fact("goal", item.id, item.title + " " + (item.body ?? ""), item.updatedAt, { type: "derived", from: [item.id] }));
       }
     }
   }
@@ -76,7 +80,7 @@ export function personalEvidence(ws, botId, person) {
       const source = Number.isFinite(message.time) && message.time > 0
         ? { type: "chat", chatId: chat.id, message: index, messageTime: message.time, botId, ...(id && { runId: id }) }
         : undefined;
-      facts.push(fact("chat", chat.id, text, message.time, source));
+      pushFact(fact("chat", chat.id, text, message.time, source));
     }
     if (++used === 6) break;
   }

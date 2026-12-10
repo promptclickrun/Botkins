@@ -24,6 +24,7 @@ import { DatabaseSync } from "node:sqlite";
 import { LIGHT_STEP_TEXT } from "./link/parts.mjs";
 import { isBackgroundStep } from "./link/activity-steps.mjs";
 import { readWorkspace } from "./workspace-file.mjs";
+import { sanitizeScopePolicyMap } from "./tool-policy.mjs";
 
 export const WORKSPACE_DB_FILENAME = "workspace.db";
 export const SCHEMA_VERSION = 2;
@@ -220,6 +221,20 @@ CREATE TABLE IF NOT EXISTS tool_usage (
 CREATE INDEX IF NOT EXISTS idx_tool_catalog_family ON tool_catalog(family);
 CREATE INDEX IF NOT EXISTS idx_bot_tool_policy_bot ON bot_tool_policy(bot_id);
 CREATE INDEX IF NOT EXISTS idx_tool_usage_bot ON tool_usage(bot_id);
+`;
+
+// Per-routine and per-Space connector scopes extending toolPolicies (Spec §9).
+// Stores IDs, scope levels (off/read/write), and timestamps only — never continuity text.
+const SCOPE_POLICY_SQL = `
+CREATE TABLE IF NOT EXISTS scope_tool_policy (
+  scope_kind TEXT NOT NULL CHECK (scope_kind IN ('routine', 'space')),
+  scope_id TEXT NOT NULL,
+  target TEXT NOT NULL,
+  level TEXT NOT NULL CHECK (level IN ('off', 'read', 'write')),
+  updated_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (scope_kind, scope_id, target)
+);
+CREATE INDEX IF NOT EXISTS idx_scope_tool_policy_owner ON scope_tool_policy(scope_kind, scope_id);
 `;
 
 // Each MCP server's last good tool list (desktop/mcp-tool-catalog.mjs). Apart from `tool_catalog`,
@@ -448,6 +463,7 @@ export function openWorkspaceDb(dbPath) {
     db.exec(MIGRATION_V2_SQL);
   }
   db.exec(MCP_CATALOG_SQL);
+  db.exec(SCOPE_POLICY_SQL);
   addMissingColumns(db, MCP_CATALOG_COLUMNS);
   setPrivateMode(dbPath);
   setPrivateMode(dbPath + "-wal");
@@ -588,6 +604,7 @@ function importStateIntoDb(db, state) {
   const insWorkflow = db.prepare("INSERT INTO workflows (id, sort_order, name, enabled, created_at, data) VALUES (?, ?, ?, ?, ?, ?)");
   const insWorkflowRun = db.prepare("INSERT INTO workflow_runs (id, sort_order, workflow_id, status, created_at, data) VALUES (?, ?, ?, ?, ?, ?)");
   const insToolPolicy = db.prepare("INSERT OR REPLACE INTO bot_tool_policy (bot_id, scope, target, setting) VALUES (?, ?, ?, ?)");
+  const insScopeToolPolicy = db.prepare("INSERT OR REPLACE INTO scope_tool_policy (scope_kind, scope_id, target, level, updated_at) VALUES (?, ?, ?, ?, ?)");
   const insToolUsage = db.prepare("INSERT OR REPLACE INTO tool_usage (bot_id, tool, count, last_used) VALUES (?, ?, ?, ?)");
 
   db.exec("BEGIN IMMEDIATE");
@@ -608,6 +625,7 @@ function importStateIntoDb(db, state) {
       DELETE FROM projects;
       DELETE FROM bots;
       DELETE FROM bot_tool_policy;
+      DELETE FROM scope_tool_policy;
       DELETE FROM tool_usage;
       DELETE FROM kv WHERE key NOT LIKE '\\_\\_%' ESCAPE '\\' OR key = '__messages_fts_v1';
     `);
@@ -806,7 +824,7 @@ function importStateIntoDb(db, state) {
     }
     if (state.toolPolicies && typeof state.toolPolicies === "object") {
       for (const [botId, entry] of Object.entries(state.toolPolicies)) {
-        if (!botId || !entry || typeof entry !== "object") continue;
+        if (!botId || botId === "routines" || botId === "spaces" || !entry || typeof entry !== "object") continue;
         for (const [target, setting] of Object.entries(entry.families ?? {})) {
           if (setting === "always" || setting === "deferred" || setting === "off") {
             insToolPolicy.run(botId, "family", target, setting);
@@ -816,6 +834,18 @@ function importStateIntoDb(db, state) {
           if (setting === "always" || setting === "deferred" || setting === "off") {
             insToolPolicy.run(botId, "tool", target, setting);
           }
+        }
+      }
+      const routineScopes = sanitizeScopePolicyMap(state.toolPolicies.routines);
+      for (const [scopeId, targets] of Object.entries(routineScopes)) {
+        for (const [target, rec] of Object.entries(targets)) {
+          insScopeToolPolicy.run("routine", scopeId, target, rec.scope, rec.updatedAt);
+        }
+      }
+      const spaceScopes = sanitizeScopePolicyMap(state.toolPolicies.spaces);
+      for (const [scopeId, targets] of Object.entries(spaceScopes)) {
+        for (const [target, rec] of Object.entries(targets)) {
+          insScopeToolPolicy.run("space", scopeId, target, rec.scope, rec.updatedAt);
         }
       }
     }
@@ -921,6 +951,7 @@ export function migrateWorkspaceFile(dir, { dryRun = false, now = Date.now } = {
       mem.exec("PRAGMA foreign_keys = ON;");
       mem.exec(SCHEMA_SQL);
       mem.exec(MIGRATION_V2_SQL);
+      mem.exec(SCOPE_POLICY_SQL);
       mem.prepare("INSERT OR IGNORE INTO kv (key, value) VALUES ('__schema_version', ?)").run(String(SCHEMA_VERSION));
       const counts = importStateIntoDb(mem, state);
       const importMs = performance.now() - importStart;
@@ -1169,6 +1200,24 @@ export class SqliteWorkspaceStore {
         "DELETE FROM bot_tool_policy WHERE bot_id = ? AND scope = ? AND target = ?",
       ),
       deleteBotToolPoliciesForBot: db.prepare("DELETE FROM bot_tool_policy WHERE bot_id = ?"),
+
+      selectScopeToolPolicies: db.prepare(
+        "SELECT target, level, updated_at FROM scope_tool_policy WHERE scope_kind = ? AND scope_id = ? ORDER BY target",
+      ),
+      selectAllScopeToolPolicies: db.prepare(
+        "SELECT scope_kind, scope_id, target, level, updated_at FROM scope_tool_policy ORDER BY scope_kind, scope_id, target",
+      ),
+      upsertScopeToolPolicy: db.prepare(
+        `INSERT INTO scope_tool_policy (scope_kind, scope_id, target, level, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(scope_kind, scope_id, target) DO UPDATE SET level = excluded.level, updated_at = excluded.updated_at`,
+      ),
+      deleteScopeToolPolicyRow: db.prepare(
+        "DELETE FROM scope_tool_policy WHERE scope_kind = ? AND scope_id = ? AND target = ?",
+      ),
+      deleteScopeToolPoliciesForOwner: db.prepare(
+        "DELETE FROM scope_tool_policy WHERE scope_kind = ? AND scope_id = ?",
+      ),
 
       incrementToolUsage: db.prepare(
         `INSERT INTO tool_usage (bot_id, tool, count, last_used)
@@ -1685,6 +1734,9 @@ export class SqliteWorkspaceStore {
     }
 
     const policies = this.getAllBotToolPolicies();
+    const scopes = this.getAllScopeToolPolicies();
+    if (Object.keys(scopes.routines).length) policies.routines = scopes.routines;
+    if (Object.keys(scopes.spaces).length) policies.spaces = scopes.spaces;
     if (Object.keys(policies).length) state.toolPolicies = policies;
     const usage = this.getAllToolUsage();
     if (Object.keys(usage).length) state.toolUsage = usage;
@@ -1783,6 +1835,9 @@ export class SqliteWorkspaceStore {
       (run.steps ??= []).push(step);
     }
     const policies = this.getAllBotToolPolicies();
+    const scopes = this.getAllScopeToolPolicies();
+    if (Object.keys(scopes.routines).length) policies.routines = scopes.routines;
+    if (Object.keys(scopes.spaces).length) policies.spaces = scopes.spaces;
     if (Object.keys(policies).length) state.toolPolicies = policies;
     const usage = this.getAllToolUsage();
     if (Object.keys(usage).length) state.toolUsage = usage;
@@ -3188,6 +3243,57 @@ export class SqliteWorkspaceStore {
     if (this.closed || !botId) return;
     this._stmt.deleteBotToolPoliciesForBot.run(String(botId));
     this._stmt.deleteBotToolUsageForBot.run(String(botId));
+  }
+
+  /**
+   * Read per-routine or per-Space connector scopes as `{ [target]: { scope, updatedAt } }`.
+   */
+  getScopeToolPolicy(scopeKind, scopeId) {
+    const out = {};
+    if (this.closed || !scopeId || (scopeKind !== "routine" && scopeKind !== "space")) return out;
+    for (const row of this._stmt.selectScopeToolPolicies.all(scopeKind, String(scopeId))) {
+      out[row.target] = { scope: row.level, updatedAt: Number(row.updated_at) || 0 };
+    }
+    return out;
+  }
+
+  /**
+   * Read all routine and Space connector scopes as `{ routines: {...}, spaces: {...} }`.
+   */
+  getAllScopeToolPolicies() {
+    const out = { routines: {}, spaces: {} };
+    if (this.closed) return out;
+    for (const row of this._stmt.selectAllScopeToolPolicies.all()) {
+      const bucket = row.scope_kind === "routine" ? out.routines : row.scope_kind === "space" ? out.spaces : null;
+      if (!bucket) continue;
+      const entry = (bucket[row.scope_id] ??= {});
+      entry[row.target] = { scope: row.level, updatedAt: Number(row.updated_at) || 0 };
+    }
+    return out;
+  }
+
+  /**
+   * Set or clear one per-routine or per-Space connector scope (`level == null` removes the override).
+   */
+  setScopeToolPolicy(scopeKind, scopeId, target, level, updatedAt = Date.now()) {
+    if (this.closed || !scopeId || !target) return;
+    if (scopeKind !== "routine" && scopeKind !== "space") throw new Error("Invalid scope kind: " + scopeKind);
+    if (level == null || level === "inherit") {
+      this._stmt.deleteScopeToolPolicyRow.run(scopeKind, String(scopeId), String(target));
+    } else {
+      if (level !== "off" && level !== "read" && level !== "write") {
+        throw new Error("Invalid connector scope level: " + level);
+      }
+      this._stmt.upsertScopeToolPolicy.run(scopeKind, String(scopeId), String(target), level, Math.floor(Number(updatedAt) || Date.now()));
+    }
+  }
+
+  /**
+   * Remove all connector scope rows belonging to a deleted routine or Space.
+   */
+  deleteScopeToolPolicies(scopeKind, scopeId) {
+    if (this.closed || !scopeId || (scopeKind !== "routine" && scopeKind !== "space")) return;
+    this._stmt.deleteScopeToolPoliciesForOwner.run(scopeKind, String(scopeId));
   }
 
   /**

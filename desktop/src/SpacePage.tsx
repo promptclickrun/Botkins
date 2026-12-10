@@ -5,7 +5,9 @@ import { Button } from "glisse";
 import {
   ArrowDown,
   ArrowUp,
+  Download,
   Ellipsis,
+  History,
   LayoutGrid,
   LayoutList,
   Lightbulb,
@@ -33,6 +35,7 @@ import { HostChip } from "./RemoteHosts";
 import { Block, PanelCard, usePanelManager } from "./Today";
 import SharePopover, { isOwner } from "./SpaceShare";
 import NotesSheet from "./SpaceNotes";
+import VersionsSheet, { exportPanelSnapshot } from "./SpaceVersions";
 import OpenedPanel from "./SpacePanelOpen";
 import { usePanelDrag, usePanelResize, useSpaceDrag } from "./SpaceArrange";
 import { CadencePicker, ZoneInput, cronFromCadence } from "./Routines";
@@ -48,6 +51,7 @@ import {
   changedLine,
   changedPanels,
   deleteQuestion,
+  hasPanelSqlite,
   initial,
   lastLine,
   moveTargets,
@@ -560,10 +564,28 @@ export function SpacePage({
   const panels = content?.panels ?? [];
   const me = personOf(state);
   const [notesOf, setNotesOf] = useState("");
+  const [versionsOf, setVersionsOf] = useState("");
   const view = space.can === "view";
   // Resizing, moving and putting panels in order are changes to the space: Can manage, on a space the person can change.
   const arrange = !view && teamCan(state, "today", "manage");
   const canNote = !view && teamCan(state, "today", "use");
+  const reloadSpace = () => {
+    void api["spaces.read"](space.id)
+      .then((next) => setContent(next))
+      .catch(fail);
+  };
+  const panelCap = (panel: Pick<SpaceContent["panels"][number], "hostId">) => hasPanelSqlite(state, panel.hostId);
+  const storeFor = (panel: SpaceContent["panels"][number]) => {
+    const dbOn = panelCap(panel) && !!panel.sqlite;
+    return {
+      state: panel.state ?? {},
+      rev: panel.stateRev ?? 0,
+      frameRev: panel.frameRev ?? panel.revision,
+      ...(canNote && { set: (patch: Record<string, unknown>, label?: string) => api["spaces.patchState"](panel.id, patch, label).then((answer) => answer.rev) }),
+      ...(dbOn && { dbQuery: (sql: string, params?: unknown[] | Record<string, unknown>) => api["spaces.dbQuery"](panel.id, sql, params) }),
+      ...(dbOn && canNote && { dbExec: (sql: string, params?: unknown[] | Record<string, unknown>) => api["spaces.dbExec"](panel.id, sql, params) }),
+    };
+  };
   const grid = useRef<HTMLDivElement>(null);
   const shell = useRef<HTMLDivElement>(null);
   const full = useSpaceFullscreen(shell);
@@ -605,6 +627,28 @@ export function SpacePage({
           <MessageSquare size={16} />
           Notes
         </button>
+        {panelCap(panel) && (panel.blocks.some((b) => b.type === "html") || (panel.versionCount ?? 0) > 0) && (
+          <button
+            onClick={() => {
+              close();
+              setVersionsOf(panel.id);
+            }}
+          >
+            <History size={16} />
+            Versions
+          </button>
+        )}
+        {panelCap(panel) && (
+          <button
+            onClick={() => {
+              close();
+              void exportPanelSnapshot(panel, dialogs, fail);
+            }}
+          >
+            <Download size={16} />
+            Share a snapshot
+          </button>
+        )}
       </>
     );
   });
@@ -702,6 +746,7 @@ export function SpacePage({
   );
   const resize = usePanelResize(grid, fail);
   const noted = panels.find((p) => p.id === notesOf);
+  const versioned = panels.find((p) => p.id === versionsOf);
   const hiddenCount = view ? 0 : panels.filter((p) => p.hidden).length;
   const board = space.builtin && space.builtin !== "today" ? ({ feed: "feed", ideas: "idea", goals: "goal" } as const)[space.builtin] : undefined;
 
@@ -752,13 +797,7 @@ export function SpacePage({
   const openedNotes = opened?.notes?.length ?? 0;
   const openedBusy = !!opened?.refreshChatId && opened.refreshChatId in state.streams;
   const openedHtmlOnly = !!opened && opened.blocks.length > 0 && opened.blocks.every((b) => b.type === "html");
-  const openedStore = opened
-    ? {
-        state: opened.state ?? {},
-        rev: opened.stateRev ?? 0,
-        ...(canNote && { set: (patch: Record<string, unknown>, label?: string) => api["spaces.patchState"](opened.id, patch, label).then((answer) => answer.rev) }),
-      }
-    : undefined;
+  const openedStore = opened ? storeFor(opened) : undefined;
   let body: ReactNode = null;
   if (content && !shown.length && !board && !hidden)
     body = addAllowed ? (
@@ -798,7 +837,7 @@ export function SpacePage({
               fail={fail}
               readOnly={view}
               // An app panel keeps what people change in it. A person who may only look reads it.
-              store={{ state: p.state ?? {}, rev: p.stateRev ?? 0, ...(canNote && { set: (patch, label) => api["spaces.patchState"](p.id, patch, label).then((answer) => answer.rev) }) }}
+              store={storeFor(p)}
               manage={view ? undefined : () => manager.manage(p.id)}
               when={(t) => spaceWhen(t)}
               badges={
@@ -809,9 +848,21 @@ export function SpacePage({
                 </>
               }
               tools={
-                <button aria-label={"Open " + p.title} title="Open" onClick={() => openPanel(p.id)}>
-                  <Maximize2 size={16} />
-                </button>
+                <>
+                  {view && panelCap(p) && (p.blocks.some((b) => b.type === "html") || (p.versionCount ?? 0) > 0) && (
+                    <button aria-label={"Versions of " + p.title} title="Versions" onClick={() => setVersionsOf(p.id)}>
+                      <History size={16} />
+                    </button>
+                  )}
+                  {view && panelCap(p) && (
+                    <button aria-label={"Share a snapshot of " + p.title} title="Share a snapshot" onClick={() => void exportPanelSnapshot(p, dialogs, fail)}>
+                      <Download size={16} />
+                    </button>
+                  )}
+                  <button aria-label={"Open " + p.title} title="Open" onClick={() => openPanel(p.id)}>
+                    <Maximize2 size={16} />
+                  </button>
+                </>
               }
               foot={p.last && <small className="space-last">{lastLine(p.last)}</small>}
               side={
@@ -964,6 +1015,26 @@ export function SpacePage({
                   {openedNotes > 0 && <span>{openedNotes}</span>}
                 </button>
               )}
+              {view && panelCap(opened) && (opened.blocks.some((b) => b.type === "html") || (opened.versionCount ?? 0) > 0) && (
+                <button
+                  type="button"
+                  aria-label={"Versions of " + opened.title}
+                  title="Versions"
+                  onClick={() => setVersionsOf(opened.id)}
+                >
+                  <History size={15} aria-hidden="true" />
+                </button>
+              )}
+              {view && panelCap(opened) && (
+                <button
+                  type="button"
+                  aria-label={"Share a snapshot of " + opened.title}
+                  title="Share a snapshot"
+                  onClick={() => void exportPanelSnapshot(opened, dialogs, fail)}
+                >
+                  <Download size={15} aria-hidden="true" />
+                </button>
+              )}
               {!view && (
                 <button
                   type="button"
@@ -997,6 +1068,7 @@ export function SpacePage({
         />
       )}
       {noted && <NotesSheet space={space} panel={noted} me={me} canWrite={canNote} close={() => setNotesOf("")} />}
+      {versioned && <VersionsSheet panel={versioned} canRollback={arrange} onRolledBack={reloadSpace} close={() => setVersionsOf("")} />}
       {manager.node}
       {menu.node}
       {dialogs.node}

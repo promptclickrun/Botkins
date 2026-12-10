@@ -30,7 +30,14 @@ function within<T>(work: Promise<T>, ms: number): Promise<T | null> {
 }
 
 async function here(raw: unknown) {
-  checkArgs(raw, argsOf("phone_location"));
+  const args = checkArgs(raw, argsOf("phone_location"));
+  let detail: "city" | "exact" = "city";
+  if (args.detail !== undefined) {
+    if (args.detail !== "city" && args.detail !== "exact") {
+      throw new DeviceError('detail must be "city" or "exact".');
+    }
+    detail = args.detail;
+  }
   const Location = need(locationModule);
   const access = locationAccessOf(await Location.getForegroundPermissionsAsync());
   requireAccess("location", access);
@@ -38,7 +45,7 @@ async function here(raw: unknown) {
   // A fresh fix needs the app in front ("when in use"); behind, the last one from the past 10 minutes will do.
   const front = AppState.currentState === "active";
   const fix =
-    (front ? await within(Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).catch(() => null), 15_000) : null) ??
+    (front ? await within(Location.getCurrentPositionAsync({ accuracy: detail === "exact" ? Location.Accuracy.High : Location.Accuracy.Balanced }).catch(() => null), 15_000) : null) ??
     (await Location.getLastKnownPositionAsync({ maxAge: front ? 5 * 60_000 : 10 * 60_000 }).catch(() => null));
   if (!fix) throw new DeviceError(front ? "The phone couldn't find where it is just now." : "The phone needs Botkins open to find where it is.");
   const { latitude, longitude, accuracy, altitude } = fix.coords;
@@ -46,18 +53,36 @@ async function here(raw: unknown) {
   let line: string | undefined;
   const places = await within(Location.reverseGeocodeAsync({ latitude, longitude }).catch(() => null), 6_000);
   const place = places?.[0];
+  if (detail === "city") {
+    return compact({
+      detail: "city",
+      city: place?.city ?? undefined,
+      region: place?.region ?? undefined,
+      country: place?.country ?? undefined,
+      countryCode: place?.isoCountryCode ?? undefined,
+      accuracyMeters: accuracy !== null ? Math.round(accuracy) : undefined,
+      approximate: access.approximate,
+      at: isoLocal(fix.timestamp),
+    });
+  }
   if (place) {
     const street = [place.streetNumber, place.street].filter(Boolean).join(" ");
     address = compact({ name: place.name, street: street || undefined, district: place.district, city: place.city, region: place.region, postalCode: place.postalCode, country: place.country, countryCode: place.isoCountryCode });
     line = [street || place.name, place.city, place.region, place.postalCode, place.country].filter(Boolean).join(", ") || undefined;
   }
   return compact({
+    detail: "exact",
     latitude: round(latitude, 6),
     longitude: round(longitude, 6),
     accuracyMeters: accuracy !== null ? Math.round(accuracy) : undefined,
     altitudeMeters: altitude !== null ? Math.round(altitude) : undefined,
     approximate: access.approximate,
     at: isoLocal(fix.timestamp),
+    city: place?.city ?? undefined,
+    region: place?.region ?? undefined,
+    country: place?.country ?? undefined,
+    street: place ? [place.streetNumber, place.street].filter(Boolean).join(" ") || undefined : undefined,
+    postalCode: place?.postalCode ?? undefined,
     address,
     addressLine: line,
   });

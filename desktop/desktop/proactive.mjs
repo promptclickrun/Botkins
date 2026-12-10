@@ -6,6 +6,7 @@
 // turn in that person's chat; the check itself only reads and drafts.
 import { firstLine, inQuietHours } from "./notify.mjs";
 import { dispatch, localZone, SILENT } from "./routines.mjs";
+import { resolveOwnerHostTimeZone } from "./time-location.mjs";
 import { botProactiveField, defaultBotProactive, migrateProactive } from "./proactive-settings.mjs";
 import { memberCanSpaces, memberManagesBot, memberSeesBot, personName } from "./team-turn.mjs";
 import { proactiveChats, proactivePatch, proactiveStart } from "./link/proactive-rules.mjs";
@@ -298,7 +299,7 @@ export class Proactive {
     return this.ws.state.settings.proactive?.enabled === true;
   }
   get zone() {
-    return localZone();
+    return resolveOwnerHostTimeZone(this.ws.state.settings, localZone()).zone;
   }
   /** A bot's own settings (with `people`), or undefined when it has none. */
   config(botId) {
@@ -606,13 +607,104 @@ export class Proactive {
     if (gate.day !== day) Object.assign(gate, { day, pings: 0 });
     return (gate.pings ?? 0) < config.maxPerDay && !inQuietHours(this.ws.state.settings.notifications?.quietHours, new Date(now), this.zone);
   }
+  /** Stores a short-lived host-issued geofence evidence record (owner-only, in-memory, 15 min TTL, no coordinates). */
+  registerGeofenceEvent(geofence, receivedAt = Date.now()) {
+    this._geofenceEvents ??= new Map();
+    const now = Number.isFinite(receivedAt) ? Math.round(receivedAt) : Date.now();
+    for (const [id, entry] of this._geofenceEvents) {
+      if (entry.expiresAt <= now) this._geofenceEvents.delete(id);
+    }
+    const eventId = "geo_" + digest(`${geofence.label}:${geofence.event}:${geofence.at}:${now}:${Math.random()}`);
+    const key = "geofence:" + eventId;
+    const text = (geofence.event === "enter" ? "Person arrived at " : "Person left ") + geofence.label + " (source: phone geofence; place label only).";
+    const entry = {
+      eventId,
+      key,
+      label: geofence.label,
+      event: geofence.event,
+      at: geofence.at,
+      receivedAt: now,
+      expiresAt: now + 15 * 60_000,
+      text,
+    };
+    this._geofenceEvents.set(eventId, entry);
+    if (this._geofenceEvents.size > 32) {
+      const oldest = this._geofenceEvents.keys().next().value;
+      if (oldest !== undefined) this._geofenceEvents.delete(oldest);
+    }
+    return entry;
+  }
+
+  /** Revalidates a short-lived host-issued owner geofence event by eventId. */
+  validGeofenceSignal(eventId, person, now = Date.now()) {
+    if (person !== OWNER || !eventId || !this._geofenceEvents) return null;
+    const entry = this._geofenceEvents.get(eventId);
+    if (!entry || entry.expiresAt <= now) {
+      if (entry) this._geofenceEvents.delete(eventId);
+      return null;
+    }
+    return entry;
+  }
+
+  /**
+   * Routes a validated owner geofence transition (`{ label, event, at, receivedAt }`, never coordinates) as an
+   * owner-only proactive signal honoring the master switch, quiet hours (using host receipt time in owner
+   * home timezone), per-day ping limits, and each bot's PROACTIVE_PREFERENCES.md "Never tell me about" rules.
+   */
+  async onGeofence(geofence) {
+    if (!this.master) return { delivered: false, reason: "master-off", bots: [] };
+    // Always evaluate quiet hours and daily budgets against host receipt time, never client-supplied `at`.
+    const receivedAt = Number.isFinite(geofence?.receivedAt) ? Math.round(geofence.receivedAt) : Date.now();
+    if (inQuietHours(this.ws.state.settings.notifications?.quietHours, new Date(receivedAt), this.zone)) {
+      return { delivered: false, reason: "quiet-hours", bots: [] };
+    }
+    const candidate = {
+      title: `Place ${geofence.event}: ${geofence.label}`,
+      why: `geofence ${geofence.event} ${geofence.label}`,
+    };
+    const registered = this.registerGeofenceEvent(geofence, receivedAt);
+    const woken = [];
+    const skipped = [];
+    for (const bot of this.ws.state.bots) {
+      if (!this.active(bot.id, OWNER)) continue;
+      const items = neverItems(this.preferences(bot.id));
+      const blocked = termMatch(items, candidate);
+      if (blocked) {
+        skipped.push({ botId: bot.id, reason: "never-rule", item: blocked });
+        continue;
+      }
+      const found = this.routine(bot.id, OWNER);
+      if (!found?.chat || !found?.entry) continue;
+      const config = this.config(bot.id);
+      const gate = this.gate(bot.id, OWNER);
+      if (!this.canInterrupt(gate, config, receivedAt)) {
+        skipped.push({ botId: bot.id, reason: "limit-or-quiet" });
+        continue;
+      }
+      if (this.ws.active.has(found.chat.id) || this.ws.closing) {
+        skipped.push({ botId: bot.id, reason: "busy" });
+        continue;
+      }
+      woken.push(bot.id);
+      void dispatch(this.ws, found.chat, found.entry, "geofence", {
+        geofence: { ...geofence, eventId: registered.eventId, receivedAt },
+      });
+    }
+    return {
+      delivered: woken.length > 0,
+      eventId: registered.eventId,
+      ...(woken.length === 0 && skipped.length ? { reason: skipped[0].reason } : {}),
+      bots: woken,
+      skipped,
+    };
+  }
   /** What a person asked to hear of again later, by key: until when it is held back. Old entries are let go. */
   snoozes(person, now) {
     const snoozed = Object.hasOwn(this.state.snoozed, person) ? this.state.snoozed[person] : {};
     for (const [key, until] of Object.entries(snoozed)) if (now - until > 2 * SNOOZE) delete snoozed[key];
     return snoozed;
   }
-  wake(botId, trigger, now = Date.now(), person = OWNER) {
+  wake(botId, trigger, now = Date.now(), person = OWNER, extra = {}) {
     const config = this.config(botId);
     const chat = this.routine(botId, person)?.chat;
     if (!chat || !this.current(chat, person) || this.ws.active.has(chat.id) || this.ws.closing) return null;
@@ -626,6 +718,23 @@ export class Proactive {
     const snoozed = this.snoozes(person, now);
     const fresh = signals(this.ws.state, this.ws.interactions?.snapshot?.() ?? [], config.watch, now, this.scope(person), new Set(Object.keys(snoozed)))
       .filter((s) => !seen.has(s.key) && !(snoozed[s.key] > now)).slice(0, 12);
+    let geofenceEventId = null;
+    if (extra?.geofence && person === OWNER) {
+      const geo = extra.geofence;
+      const registered = geo.eventId && this.validGeofenceSignal(geo.eventId, person, now)
+        ? this.validGeofenceSignal(geo.eventId, person, now)
+        : this.registerGeofenceEvent(geo, now);
+      if (registered && !seen.has(registered.key) && !(snoozed[registered.key] > now)) {
+        geofenceEventId = registered.eventId;
+        fresh.unshift({
+          key: registered.key,
+          kind: "geofence",
+          when: registered.at,
+          text: registered.text,
+          signalMeta: { eventId: registered.eventId, label: registered.label, event: registered.event },
+        });
+      }
+    }
     const sweep = person === OWNER && config.sweepHours > 0 && (trigger === "manual" || trigger === "brief" || now - (gate.lastSweepAt ?? 0) >= config.sweepHours * 3600_000);
     if (trigger !== "manual" && trigger !== "brief" && !fresh.length && !sweep && !config.watch.includes("context")) return null;
     const personal = personalEvidence(this.ws, botId, person).filter((e) => !(snoozed[e.key] > now));
@@ -641,9 +750,9 @@ export class Proactive {
     }
     const review = config.watch.includes("context") && gate.review?.at <= now ? gate.review : null;
     if (trigger !== "manual" && trigger !== "brief" && !fresh.length && !changed && !sweep && !review) return null;
-    const reason = trigger === "brief" ? "brief" : trigger === "manual" ? "check" : fresh.length ? "signals" : review ? "review" : changed ? "context" : "sweep";
+    const reason = geofenceEventId ? "geofence" : trigger === "brief" ? "brief" : trigger === "manual" ? "check" : fresh.length ? "signals" : review ? "review" : changed ? "context" : "sweep";
     const evidence = [...fresh.map((s) => ({ ...fact("signal", s.key, s.text, now, { type: "tool", tool: "signal", evidenceId: "signal-" + digest(s.key), at: now }), key: s.key, ...(s.signalMeta && { signalMeta: s.signalMeta }) })), ...personal];
-    return { person, at: now, reason, signals: fresh.length, sweep, evidence, contextKey, keys: fresh.map((s) => s.key), ...(review && { review }) };
+    return { person, at: now, reason, signals: fresh.length, sweep, evidence, contextKey, keys: fresh.map((s) => s.key), ...(geofenceEventId && { geofenceEventId }), ...(review && { review }) };
   }
   prompt(botId, check) {
     const gate = this.gate(botId, check.person);
@@ -809,6 +918,10 @@ export class Proactive {
     const kept = new Set(Object.keys(snoozed));
     const currentSignals = signals(this.ws.state, this.ws.interactions?.snapshot?.() ?? [], config.watch, now, this.scope(check.person), kept);
     const present = new Set(currentSignals.map((s) => fact("signal", s.key, s.text).id));
+    if (check.person === OWNER && check.geofenceEventId) {
+      const geo = this.validGeofenceSignal(check.geofenceEventId, check.person, now);
+      if (geo) present.add(fact("signal", geo.key, geo.text).id);
+    }
     const previous = check.evidence.length;
     check.evidence = check.evidence.filter((e) => !(snoozed[e.key] > now) && (e.kind === "signal" ? present.has(e.id) : personal.has(e.id)));
     return check.evidence.length === previous;

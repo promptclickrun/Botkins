@@ -315,3 +315,25 @@ test("opened HTML panels fill the phone panel page while keeping their saved sta
   assert.match(blocks, /<HtmlFrame[^>]*state=\{state\}[^>]*fill=\{fill\}[^>]*inset=\{!fill\}/);
   assert.match(htmlFrame, /inset = true/);
 });
+
+test("panel SQLite bridge messages parse safely and shared relay frames expose no db bridge", () => {
+  const page = framePage("<p>app</p>", null, { mode: "light", colors: {} });
+  for (const token of ["db: Object.freeze", 'ask("dbQuery"', 'ask("dbExec"', "api.query = api.db.query", "api.exec = api.db.exec"]) {
+    assert.ok(page.includes(token), "phone bridge includes " + token);
+  }
+  assert.deepEqual(
+    readFrameMessage(JSON.stringify({ botkins: 1, type: "dbQuery", id: 10, sql: "SELECT * FROM items WHERE id = ?", params: [1] })),
+    { type: "dbQuery", id: 10, sql: "SELECT * FROM items WHERE id = ?", params: [1] },
+  );
+  assert.deepEqual(
+    readFrameMessage(JSON.stringify({ botkins: 1, type: "dbExec", id: 11, sql: "INSERT INTO items (name) VALUES (:n)", params: { n: "a" } })),
+    { type: "dbExec", id: 11, sql: "INSERT INTO items (name) VALUES (:n)", params: { n: "a" } },
+  );
+  assert.deepEqual(readFrameMessage(JSON.stringify({ botkins: 1, type: "dbQuery", id: 12, sql: "   " })), { type: "refused", id: 12 });
+  assert.deepEqual(readFrameMessage(JSON.stringify({ botkins: 1, type: "dbExec", id: 13, sql: "SELECT 1\0" })), { type: "refused", id: 13 });
+  assert.deepEqual(readFrameMessage(JSON.stringify({ botkins: 1, type: "dbExec", id: 14, sql: "INSERT INTO t VALUES (1)", params: "bad" })), { type: "refused", id: 14 });
+
+  // Relay shared space frame script must never expose live database bridge methods.
+  const relayFrame = readFileSync(new URL("../relay/src/space-frame.js.txt", import.meta.url), "utf8");
+  assert.doesNotMatch(relayFrame, /\bdbQuery\b|\bdbExec\b|\.db\b|spaces\.db/);
+});

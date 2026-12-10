@@ -992,8 +992,13 @@ export class CopilotProvider extends ModelProvider {
     if (type === "env" || type === "token")
       throw new Error("This computer signs in with a GitHub token from its environment. Remove that token to sign out.");
     try {
-      const result = await this.withAccounts((accounts) => accounts.set({ command: { kind: "logout" } }));
-      if (!result?.ok) throw new Error("GitHub Copilot didn't sign out. Try again.");
+      // SDK 2.0: session.accounts.logout() signs the session's active account out and removes the
+      // credentials the runtime owns. It resolves to whether other accounts remain, so a call that
+      // returns is a sign-out; whether any account is still active is checked below.
+      await this.withAccounts((accounts) => {
+        if (typeof accounts?.logout !== "function") throw new Error("This Copilot runtime can't sign out from Botkins. Update GitHub Copilot and try again.");
+        return accounts.logout();
+      });
     } catch (error) {
       if (!this.signedOutFile || !/Failed to remove token: Keychain error: Couldn't access platform storage/i.test(error.message)) throw error;
     }

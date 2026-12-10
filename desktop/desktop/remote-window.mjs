@@ -5,6 +5,7 @@
 import { DIALOG_CALLS, ownerArgs, updateHost } from "./owner-calls.mjs";
 import { remoteDialogs } from "./remote-dialogs.mjs";
 import { PENDING_GONE, SWITCHED, remoteLive } from "./remote-live.mjs";
+import { parseScopedId } from "./unified-hosts.mjs";
 
 const LIVE = new Set(["beginLiveVoice", "startLiveVoice", "liveVoiceTranscript", "liveVoiceTool", "endLiveVoice"]);
 export const LOCAL_LIVE = "local";
@@ -149,6 +150,29 @@ export function remoteWindow({ remote, host, local }) {
     if (name === "pickSkillUpload" && !using) {
       const file = await local(name, args);
       return file && { ...file, hostId: "local" };
+    }
+    if (name === "pickMemoryImportZip" && !using) {
+      const scoped = parseScopedId(args[0]);
+      if (scoped) {
+        // Unified Mode remote bot: pick the ZIP on this computer and upload chunks directly to that host.
+        return unifiedUsageDialogs(scoped.hostId).pickMemoryImportZip([scoped.rawId]);
+      }
+      const file = await local(name, args);
+      return file && { ...file, hostId: "local" };
+    }
+    if (name === "botMemoryImportParse" && args[1] && typeof args[1] === "object" && "hostId" in args[1]) {
+      const { hostId: picked, ...rest } = args[1];
+      const scoped = parseScopedId(args[0]);
+      if (using) {
+        if (using.id !== picked) throw new Error(PICKED_ELSEWHERE);
+        return remote.call(name, [args[0], rest]);
+      }
+      if (scoped) {
+        if (scoped.hostId !== picked) throw new Error(PICKED_ELSEWHERE);
+        return remote.callHost(scoped.hostId, name, [scoped.rawId, rest]);
+      }
+      if (picked !== "local") throw new Error(PICKED_ELSEWHERE);
+      return local(name, [args[0], rest]);
     }
     return NOT_MINE;
   }

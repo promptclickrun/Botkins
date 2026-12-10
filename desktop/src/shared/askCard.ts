@@ -47,6 +47,16 @@ export type AskRequest = {
   dispatch?: true;
   artifactGrant?: true;
   credentialGrant?: true;
+  recipientGrant?: true;
+  recipient?: string;
+  recipientLabel?: string;
+  channel?: "email" | "imessage";
+  connector?: string;
+  account?: string;
+  otpGrant?: true;
+  otpOrigin?: string;
+  otpSource?: string;
+  otpSender?: string;
 };
 
 // --- Questions ---------------------------------------------------------------------------------
@@ -124,7 +134,7 @@ export const hasContext = (request: AskRequest) => !!(request.context?.length ||
 /** "Glory wants to run a command", or the older words when the computer didn't say what it is. */
 export function approvalHeading(request: AskRequest, bot?: string, danger = false): string {
   const name = bot?.trim() || "Your bot";
-  if (request.action && !request.dispatch && !request.credentialGrant && !request.artifactGrant) return name + " wants to " + request.action;
+  if (request.action && !request.dispatch && !request.credentialGrant && !request.artifactGrant && !request.recipientGrant && !request.otpGrant) return name + " wants to " + request.action;
   return name + (danger ? " wants to do something risky" : " needs approval");
 }
 
@@ -167,4 +177,5 @@ export function rememberCheckLabel(remember: string): string {
 }
 
 /** Whether the card shows the Always allow checkbox in place of a separate button. */
-export const rememberAsCheck = (request: AskRequest) => !!request.remember && !request.dispatch && !request.artifactGrant && !request.credentialGrant;
+export const rememberAsCheck = (request: AskRequest) =>
+  !!request.remember && !request.dispatch && !request.artifactGrant && !request.credentialGrant && !request.recipientGrant && !request.otpGrant;

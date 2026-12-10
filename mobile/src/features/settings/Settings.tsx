@@ -19,6 +19,7 @@ import {
   KeyRound,
   Layers,
   LibraryBig,
+  MapPin,
   MessagesSquare,
   Monitor,
   PanelBottom,
@@ -43,6 +44,8 @@ import type { Preferences } from "@/link/types";
 import { usePart, useProviders, useSettings, useSkills } from "@/state/hooks";
 import { setSettingsHost, unpair } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
+import { useGeofencePrefs } from "@/state/geofencePrefs";
+import { locationSettingSummary } from "@/device/geofencesLogic";
 import { useApp } from "@/state/store";
 import { useProfile } from "@/state/profile";
 import { can } from "@/state/team";
@@ -62,6 +65,7 @@ export const ROW_ROUTES: Record<string, string> = {
   appearance: "/settings/appearance",
   notifications: "/settings/notifications",
   tabs: "/settings/tabs",
+  location: "/settings/location",
   device: "/tools/device",
   watch: "/settings/watch",
   general: "/settings/general",
@@ -78,6 +82,7 @@ export const ROW_ROUTES: Record<string, string> = {
   channels: "/settings/channels",
   github: "/settings/github",
   wiki: "/wiki",
+  people: "/people",
   usage: "/settings/usage",
   advanced: "/settings/advanced",
   experimental: "/settings/experimental",
@@ -173,6 +178,9 @@ export default function Settings() {
   const pendingPairings = (channels ?? []).reduce((n, c) => n + (c.pendingPairings?.length ?? 0), 0);
   const lightTheme = usePrefs((prefs) => prefs.lightTheme);
   const backdrop = usePrefs((prefs) => prefs.backdrop);
+  const geofenceEnabled = useGeofencePrefs((state) => state.enabled);
+  const geofenceBoundHostId = useGeofencePrefs((state) => state.boundHostId);
+  const geofencePlaces = useGeofencePrefs((state) => state.places);
   const member = meta?.you?.kind === "member" && team && "me" in team ? team : undefined;
   const profile = useProfile((state) => state.session);
   const permission = (scope: Parameters<typeof can>[1], action: string) => can({ meta, team }, scope, action);
@@ -199,6 +207,7 @@ export default function Settings() {
         row("appearance", "Appearance", <Row leading={<IconTile icon={SunMoon} color={brand.tide} />} title="Appearance" value={themeById(lightTheme).name + " · " + backdropById(backdrop).name} chevron onPress={go("/settings/appearance")} />, { words: "theme dark light mode color backdrop grid font text size motion animations" }),
         row("notifications", "Notifications", <Row leading={<IconTile icon={Bell} color={brand.tide} />} title="Notifications" chevron onPress={go("/settings/notifications")} />, { words: "alerts push quiet replies requests live activities" }),
         row("tabs", "Tabs", <Row leading={<IconTile icon={PanelBottom} color={brand.tide} />} title="Tabs" chevron onPress={go("/settings/tabs")} />, { words: "tab bar order pin all" }),
+        row("location", "Location", <Row leading={<IconTile icon={MapPin} color={brand.tide} />} title="Location" value={locationSettingSummary({ enabled: geofenceEnabled, boundHostId: geofenceBoundHostId, places: geofencePlaces }, owner ? settings?.timezones?.home : null)} chevron onPress={go("/settings/location")} />, { words: "location timezone time zone home work geofence geofences places arrival departure" }),
         row("device", "Device access", <Row leading={<IconTile icon={Smartphone} color={brand.tide} />} title="Device access" chevron onPress={go("/tools/device")} />, { words: "calendar contacts health location photos music mail" }),
         ...(Platform.OS === "ios" ? [row("watch", "Apple Watch", <Row leading={<IconTile icon={Watch} color={brand.tide} />} title="Apple Watch" chevron onPress={go("/settings/watch")} />, { words: "watch watchos wrist voice primary agent bot session" })] : []),
       ],
@@ -247,7 +256,7 @@ export default function Settings() {
       label: "Safety",
       rows: [
         ...(chatSettings ? [row("approvals", "Approvals", <Row leading={<IconTile icon={ShieldCheck} color={brand.honey} />} title="Approvals" value={owner && settings ? APPROVAL_SHORT[settings.approval] : undefined} chevron onPress={go("/settings/approvals")} />, { words: "approvals ask first allow permissions yolo tools" })] : []),
-        ...(owner && !!settings?.access ? [row("access", "Project access", <Row leading={<IconTile icon={FolderLock} color={brand.honey} />} title="Project access" value={settings.access.allBots ? "Every project" : "By bot"} chevron onPress={go("/settings/access")} />, { words: "access projects folders files permissions" })] : []),
+        ...(owner && !!settings?.access ? [row("access", "Permissions", <Row leading={<IconTile icon={FolderLock} color={brand.honey} />} title="Permissions" chevron onPress={go("/settings/access")} />, { words: "access permissions bots routines spaces recipients codes otp verification approvals projects folders files" })] : []),
         ...(owner ? [row("credentials", "Credential Vault", <Row leading={<IconTile icon={KeyRound} color={brand.honey} />} title="Credential Vault" chevron onPress={go("/credentials")} />, { words: "credentials keys secrets passwords vault 1password bitwarden proton grants audit totp autofill" })] : []),
       ],
     },
@@ -276,6 +285,7 @@ export default function Settings() {
             ]
           : []),
         ...(owner ? [row("wiki", "Wiki", <Row leading={<IconTile icon={LibraryBig} color={brand.clay} />} title="Wiki" chevron onPress={go("/wiki")} />, { words: "pages notes knowledge" })] : []),
+        ...(owner ? [row("people", "People", <Row leading={<IconTile icon={UsersRound} color={brand.clay} />} title="People" chevron onPress={go("/people")} />, { words: "people groups relationships aliases closeness contacts family" })] : []),
       ],
     },
     {

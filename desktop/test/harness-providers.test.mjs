@@ -13,7 +13,7 @@ import { Gateway } from "../desktop/harness/gateway.mjs";
 import { COPILOT_CONNECTIONS, HARNESSES, Harness, PI_PLANS, PLANS, piModel } from "../desktop/harness/index.mjs";
 import { COPILOT_ENDPOINTS, choiceSchema, copilotHeaders, filledSchema, flatParameters, initiator } from "../desktop/harness/copilot.mjs";
 import { CONTINUE, OpenCodeRelay, RELAY_AGENT, completion, relayNames, transcript, usageOf } from "../desktop/harness/opencode.mjs";
-import { CopilotRelay, LENT_FOR_MS, LENT_HEADERS, copilotApi } from "../desktop/providers/copilot/relay.mjs";
+import { CopilotRelay, LENT_FOR_MS, LENT_HEADERS, copilotApi, isModelRequest } from "../desktop/providers/copilot/relay.mjs";
 import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
 import { KEYED_IDS } from "../desktop/providers/keyed/config.mjs";
 
@@ -171,7 +171,7 @@ test("copilotApi prefers Messages, then Responses, then Chat Completions, and el
 // ---- The Copilot relay: a runtime lends a request's headers and never sends it ----
 
 /** A stand-in SDK: a client whose sessions make one model request through the request handler per send. */
-function fakeSdk({ url = "https://api.example.githubcopilot.com/responses", transport = "http", failWith, headers = {} } = {}) {
+function fakeSdk({ url = "https://api.example.githubcopilot.com/responses", transport = "http", failWith, headers = {}, before = [] } = {}) {
   const record = { started: 0, sessions: 0, sent: 0, answers: [], stopped: 0, disconnected: 0 };
   class Handler {
     async sendRequest() {
@@ -214,6 +214,11 @@ function fakeSdk({ url = "https://api.example.githubcopilot.com/responses", tran
             record.sent++;
             setImmediate(async () => {
               if (failWith) return listeners.forEach((fn) => fn({ type: "session.error", data: { message: failWith, statusCode: 401 } }));
+              // Lookups the runtime makes on the session before the model request (its /meta, /models).
+              for (const early of before) {
+                const answer = await handler.sendRequest(new Request(early), { sessionId, url: early, transport: "http", headers: { authorization: ["Bearer gho_lookup"], "copilot-integration-id": ["copilot-sdk"] } });
+                record.answers.push({ status: answer.status, body: await answer.text(), url: early });
+              }
               const ctx = { sessionId, url, transport, headers: { authorization: ["Bearer gho_" + record.sent], "copilot-integration-id": ["copilot-sdk"], "editor-version": ["copilot/1"], "x-initiator": ["user"], "x-agent-task-id": ["task"], "anthropic-beta": ["b"], ...headers } };
               if (transport === "websocket") return record.answers.push(await handler.openWebSocket(ctx));
               const answer = await handler.sendRequest(new Request(url, { method: "POST", body: "{}" }), ctx);
@@ -254,6 +259,24 @@ test("the relay borrows a request's sign-in headers, answers the runtime itself,
   assert.equal(a, b);
   await relay.stop();
   assert.equal(sdk.record.stopped, 1);
+});
+
+test("the relay lends only a model request's headers: the runtime's /meta and /models lookups go on", async () => {
+  // SDK 2.0.11 asks the enterprise host's /meta before the turn. Its address taken as the model API
+  // made GitHub refuse every model: "The requested model is not supported".
+  const sdk = fakeSdk({ url: "https://api.githubcopilot.com/chat/completions", before: ["https://api.enterprise.githubcopilot.com/meta", "https://api.githubcopilot.com/models"] });
+  const lent = await new CopilotRelay(sdk).credentials("gemini-4-neon");
+  await tick(5);
+  assert.equal(lent.url, "https://api.githubcopilot.com/chat/completions");
+  assert.equal(lent.headers.authorization, "Bearer gho_1", "the model request's sign-in, not a lookup's");
+  assert.equal(sdk.record.passed, 2, "the lookups went on to the runtime's own handler");
+  assert.deepEqual(sdk.record.answers.map((a) => a.body), ["passed", "passed", sdk.record.answers[2].body]);
+  assert.match(sdk.record.answers[2].body, /not sent/);
+});
+
+test("isModelRequest knows the model APIs from lookups", () => {
+  for (const url of ["https://api.githubcopilot.com/chat/completions", "https://api.githubcopilot.com/responses", "wss://api.githubcopilot.com/responses", "https://api.githubcopilot.com/v1/messages"]) assert.equal(isModelRequest(url), true, url);
+  for (const url of ["https://api.enterprise.githubcopilot.com/meta", "https://api.githubcopilot.com/models", "not a url", undefined]) assert.equal(isModelRequest(url), false, String(url));
 });
 
 test("a runtime that can't sign the request says why, and its session is not used again", async () => {

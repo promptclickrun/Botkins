@@ -145,7 +145,13 @@ const config: ExpoConfig = {
     // Device access (Tools › Device access): what bots may use on this phone, each switched on by the person.
     ["expo-calendar", { calendarPermission: "Botkins reads and changes your calendar for your bots, when you turn on Calendar under Device access.", remindersPermission: "Botkins reads and changes your reminders for your bots, when you turn on Calendar under Device access." }],
     ["expo-contacts", { contactsPermission: "Botkins looks up and changes your contacts for your bots, when you turn on Contacts under Device access." }],
-    ["expo-location", { locationWhenInUsePermission: "Botkins tells your bots where you are, when you turn on Location under Device access.", locationAlwaysPermission: false, locationAlwaysAndWhenInUsePermission: false, isIosBackgroundLocationEnabled: false, isAndroidBackgroundLocationEnabled: false }],
+    ["expo-location", {
+      locationWhenInUsePermission: "Botkins tells your bots where you are when you turn on Location under Device access or pick coordinates for a place.",
+      locationAlwaysPermission: "Botkins uses low-power region monitoring only if you turn on Places in Settings to detect when you arrive at or leave named places.",
+      locationAlwaysAndWhenInUsePermission: "Botkins uses low-power region monitoring only if you turn on Places in Settings to detect when you arrive at or leave named places.",
+      isIosBackgroundLocationEnabled: true,
+      isAndroidBackgroundLocationEnabled: true,
+    }],
     ["expo-media-library", { photosPermission: "Botkins attaches the photos you choose to a message, and shows your bots the photos they ask for when you turn on Photos under Device access.", savePhotosPermission: "Botkins saves pictures your bots make to your photo library." }],
     "expo-mail-composer",
     ["@kingstinct/react-native-healthkit", { NSHealthShareUsageDescription: "Botkins reads your Health data for your bots, when you turn on Health under Device access.", NSHealthUpdateUsageDescription: "Botkins writes the Health records you ask a bot to log.", background: false }],

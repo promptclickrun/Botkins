@@ -699,7 +699,10 @@ export function mergeUnifiedSpaces(
       const totalChanged = Math.min(99, group.reduce((sum, g) => sum + (g.entry.changed ?? 0), 0));
       const totalRev = group.reduce((sum, g) => sum + (g.entry.rev ?? 0), 0);
       const updatedAt = Math.max(0, ...group.map((g) => g.entry.updatedAt ?? 0));
-      const pinned = group.some((g) => g.entry.pinned);
+      const primaryGroup = group.find((g) => g.source.hostId === primaryId);
+      const pinned = primaryGroup ? Boolean(primaryGroup.entry.pinned) : group.some((g) => g.entry.pinned);
+      const ranks = group.map((g) => g.entry.pinRank).filter((r): r is number => typeof r === "number");
+      const pinRank = typeof primaryGroup?.entry?.pinRank === "number" ? primaryGroup.entry.pinRank : ranks.length ? Math.min(...ranks) : undefined;
       const mergedSummary: SpaceSummary = {
         ...base,
         id: mergedBuiltinSpaceId(item.builtin),
@@ -708,6 +711,7 @@ export function mergeUnifiedSpaces(
         count: totalCount,
         changed: totalChanged,
         pinned,
+        ...(pinned && pinRank !== undefined ? { pinRank } : { pinRank: undefined }),
         here,
         rev: totalRev,
         updatedAt,
@@ -723,7 +727,19 @@ export function mergeUnifiedSpaces(
       result.push(item);
     }
   }
-  return result;
+  return result
+    .map((space, index) => ({ space, index }))
+    .sort((a, b) => {
+      const pinDiff = Number(Boolean(b.space.pinned)) - Number(Boolean(a.space.pinned));
+      if (pinDiff !== 0) return pinDiff;
+      if (a.space.pinned && b.space.pinned) {
+        const ra = typeof a.space.pinRank === "number" ? a.space.pinRank : Infinity;
+        const rb = typeof b.space.pinRank === "number" ? b.space.pinRank : Infinity;
+        if (ra !== rb) return ra - rb;
+      }
+      return a.index - b.index;
+    })
+    .map((entry) => entry.space);
 }
 
 /**
@@ -852,6 +868,18 @@ export function unscopeValueForHost<T>(value: T, targetHostId: string, depth = 0
 }
 
 /** Methods that belong to the selected settings computer when no scoped ID is present. */
+const PEOPLE_GRAPH_HOST_METHODS = new Set([
+  "peopleList",
+  "peopleRead",
+  "peopleSearch",
+  "peopleSave",
+  "peopleMerge",
+  "peopleForgetFact",
+  "peopleDelete",
+  "peopleErase",
+  "peopleExplain",
+]);
+
 const SETTINGS_HOST_METHODS = new Set([
   // The computer's own app: what it runs and its updates. Settings shows the chosen computer's
   // name and version (its `meta`), so "Update" must update that computer and no other.
@@ -863,6 +891,15 @@ const SETTINGS_HOST_METHODS = new Set([
   "telemetryStatus",
   "setTelemetry",
   "setPreferences",
+  "peopleList",
+  "peopleRead",
+  "peopleSearch",
+  "peopleSave",
+  "peopleMerge",
+  "peopleForgetFact",
+  "peopleDelete",
+  "peopleErase",
+  "peopleExplain",
   "setAppearance",
   "setApproval",
   "addBot",
@@ -948,6 +985,17 @@ const SETTINGS_HOST_METHODS = new Set([
   "link.credentials.setGrant",
   "link.credentials.revokeGrant",
   "link.credentials.audit",
+  "link.recipients.grants",
+  "link.recipients.setGrant",
+  "link.recipients.revokeGrant",
+  "link.recipients.audit",
+  "link.otp.list",
+  "link.otp.revoke",
+  "permissionsOverview",
+  "routineToolScopes",
+  "setRoutineToolScope",
+  "spaceToolScopes",
+  "setSpaceToolScope",
   "link.credentials.copy",
 ]);
 
@@ -979,7 +1027,19 @@ const STRING_ARRAY_ID_METHODS = new Set([
 /** Methods that should fan out across hosts when passed mixed IDs (e.g. markChatsRead, reorderBots). */
 export type MobileRouteResult =
   | { kind: "single"; hostId: string; args: unknown[] }
-  | { kind: "fanout"; calls: { hostId: string; args: unknown[] }[] };
+  | { kind: "fanout"; calls: { hostId: string; args: unknown[] }[] }
+  | { kind: "unavailable"; hostId: string; error: string };
+
+const PANEL_ID_ONLY_ROUTED_METHODS = new Set([
+  "spaces.dbQuery",
+  "spaces.dbExec",
+  "spaces.versions",
+  "spaces.rollback",
+  "spaces.exportSnapshot",
+  "spaces.patchState",
+  "spaces.note",
+  "spaces.removeNote",
+]);
 
 const SYNCED_PREFERENCE_KEYS = new Set(["appearance", "sidebar", "chatDisplay", "carouselOrder", "chatChipOrder", "taskFilters", "usageViews"]);
 
@@ -1038,11 +1098,30 @@ export function activeSettingsHostId(input: {
   return input.unified ? (input.settingsHost ?? input.primaryHostId) : input.primaryHostId;
 }
 
+const MEMORY_IMPORT_METHODS = new Set([
+  "botMemoryImportConnectors",
+  "botMemoryImportUploadChunk",
+  "botMemoryImportParse",
+  "botMemoryImportStatus",
+  "botMemoryImportConfirm",
+  "botMemoryImportCancel",
+]);
+
 export function routeMobileCall(
   method: string,
   args: unknown[],
   ctx: { primaryId: string; settingsHostId: string | null; poolIds: string[] },
 ): MobileRouteResult {
+  // Memory import calls: route strictly by args[0] (botId) ONLY.
+  // Never scan or rewrite summary text, filenames, upload chunks, or candidate lists for host prefixes.
+  if (MEMORY_IMPORT_METHODS.has(method)) {
+    const rawBot = typeof args[0] === "string" ? args[0] : "";
+    const parsed = parseScopedId(rawBot);
+    const targetHost = parsed ? parsed.hostId : ctx.primaryId;
+    const nextBotId = parsed ? parsed.rawId : rawBot;
+    return { kind: "single", hostId: targetHost, args: [nextBotId, ...args.slice(1)] };
+  }
+
   // Synced cross-device preferences fan out to all pooled hosts so every computer stays aligned.
   if (method === "setPreferences" && args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) && ctx.poolIds.length > 1) {
     const patch = args[0] as Record<string, unknown>;
@@ -1188,6 +1267,15 @@ export function routeMobileCall(
     return { kind: "single", hostId: target, args: nextArgs };
   }
 
+  // Owner relationships graph methods are pinned strictly to `settingsHostId` BEFORE any
+  // argument host-id inspection/scanning or unscoping, and NEVER fall back to `primaryId`
+  // when a pinned host is absent from `poolIds` (so `peopleErase` fails offline instead of
+  // erasing a same-slug record on primary, and host-shaped free text in `peopleSave` never diverts).
+  if (PEOPLE_GRAPH_HOST_METHODS.has(method)) {
+    const target = ctx.settingsHostId ?? ctx.primaryId;
+    return { kind: "single", hostId: target, args };
+  }
+
   // Explicit hostId on first object argument (e.g. addBot({ ..., hostId }))
   if (args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) && typeof (args[0] as { hostId?: unknown }).hostId === "string") {
     const explicit = (args[0] as { hostId: string }).hostId;
@@ -1216,7 +1304,14 @@ export function routeMobileCall(
     if (calls.length === 1) return { kind: "single", hostId: calls[0]!.hostId, args: calls[0]!.args };
   }
 
-  // Host-level Settings calls that carry provider endpoints or select host-wide model/router defaults:
+  // `link.device.geofence` carries free-form place `label` — never scan `label` for scoped host IDs.
+  // Route strictly to the pinned host (or explicit callHost) without inspecting payload strings.
+  if (method === "link.device.geofence") {
+    const target = ctx.settingsHostId ?? ctx.primaryId;
+    return { kind: "single", hostId: target, args };
+  }
+
+  // Host-level Settings calls that carry provider endpoints or select host-wide model/router/timezone defaults:
   // route directly to the pinned `settingsHostId` BEFORE inspecting args, and NEVER fall back to `primaryId`
   // when a pinned host is absent from `poolIds` (so `link.ts` rejects offline instead of writing host B's
   // endpoint/selection onto host A). Use `primaryId` ONLY when `settingsHostId` is unset (null).
@@ -1225,10 +1320,33 @@ export function routeMobileCall(
     method === "routerStatus" ||
     method === "setRouter" ||
     method === "providerConfigure" ||
+    (method === "setPreferences" && args[0] && typeof args[0] === "object" && "timezones" in (args[0] as Record<string, unknown>)) ||
     (method === "setModel" && args[0] !== "chat" && args[0] !== "bot")
   ) {
     const target = ctx.settingsHostId ?? ctx.primaryId;
     return { kind: "single", hostId: target, args };
+  }
+
+  // Panel DB, version, rollback, snapshot, state, and note calls route strictly by `args[0]`
+  // (panel ID), NEVER scanning SQL, bound params, patches, or notes. Unscope ONLY `args[0]`
+  // and fail closed when the panel's owning host is unavailable in the pool.
+  if (PANEL_ID_ONLY_ROUTED_METHODS.has(method)) {
+    const panelId = args[0];
+    const parsed = typeof panelId === "string" ? parseScopedId(panelId) : null;
+    if (parsed) {
+      if (!ctx.poolIds.includes(parsed.hostId)) {
+        return { kind: "unavailable", hostId: parsed.hostId, error: "Computer is not connected." };
+      }
+      return {
+        kind: "single",
+        hostId: parsed.hostId,
+        args: [parsed.rawId, ...args.slice(1)],
+      };
+    }
+    if (!ctx.primaryId || !ctx.poolIds.includes(ctx.primaryId)) {
+      return { kind: "unavailable", hostId: ctx.primaryId ?? "", error: "Computer is not connected." };
+    }
+    return { kind: "single", hostId: ctx.primaryId, args };
   }
 
   // `testProjectRouting(projectId, message, model?)` -> route solely by projectId, never inspecting free-text `message`.

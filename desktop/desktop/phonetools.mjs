@@ -18,6 +18,30 @@
 import { defineTool } from "./providers/index.mjs";
 import { turnLive } from "./child-work.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
+import { isOwnerOnlyChat } from "./continuity-guard.mjs";
+import { evaluateToolScopeDecision, policyFor } from "./tool-policy.mjs";
+
+/**
+ * Location reads (`phone_location` and step 3 of `resolve_location`) are strictly restricted to
+ * live, interactive, owner-only chats — never member/shared/channel chats, routines, tasks,
+ * proactive checks, panels, helpers, or workflow runs.
+ */
+export function canUsePhoneLocation(ws, chat, run) {
+  if (!chat || !isOwnerOnlyChat(ws, chat)) return false;
+  if (chat.helper || isRoutineChat(chat)) return false;
+  if (
+    run?.panelId ||
+    run?.scheduleId != null ||
+    run?.taskId ||
+    run?.proactive ||
+    run?.recovery?.proactiveCheck ||
+    run?.workflowRunId ||
+    run?.upkeep
+  ) {
+    return false;
+  }
+  return true;
+}
 
 /** A tool name the link may hand over: "phone_…", small letters and underscores, 50 characters at most. */
 const NAME = /^phone_[a-z_]{1,44}$/;
@@ -60,24 +84,77 @@ export class PhoneTools {
     const list = this.listed();
     return { tools: list.length, readOnly: list.filter((tool) => tool.readOnly === true).length };
   }
+  /**
+   * Performs a fresh `phone_location` read on a paired phone during an interactive owner turn.
+   * Enforces interactive owner-only chat check and `phone_location`/`phone` tool policy at dispatch.
+   * Returns parsed location object or null when unavailable/disabled/denied.
+   */
+  async readLocation({ detail = "city", botId, chatId, task, run } = {}) {
+    if (!this.listed().some((t) => t.name === "phone_location")) return null;
+    const chat = chatId ? this.ws.state?.chats?.find((c) => c.id === chatId) : null;
+    if (!canUsePhoneLocation(this.ws, chat, run)) return null;
+    const bot = botId ? this.ws.state?.bots?.find((b) => b.id === botId) : null;
+    const policy = policyFor(this.ws, bot, chat, run, task, "phone_location", { tool: { name: "phone_location", family: "phone" } });
+    if (policy === "denied" || policy === "off") return null;
+    const link = this.source();
+    if (!link?.call) return null;
+    const active = () => !(task?.stopped || this.ws.closing || (chat && run && !turnLive(this.ws, chat, task)));
+    if (!active()) return null;
+    const gone = new AbortController();
+    const watch = setInterval(() => !active() && gone.abort(), WATCH_MS);
+    try {
+      const result = await link.call("phone_location", { detail: detail === "exact" ? "exact" : "city" }, { signal: gone.signal, botId, chatId });
+      if (typeof result === "string") {
+        try {
+          return JSON.parse(result);
+        } catch {
+          return result.trim() ? { label: result.trim() } : null;
+        }
+      }
+      return result && typeof result === "object" ? result : null;
+    } finally {
+      clearInterval(watch);
+    }
+  }
   /** The session tools for one turn. */
   tools(bot, chat, run, task) {
     // Routines and proactive checks never get on-device phone tools, so scheduled jobs never ask
     // the person to open their phone.
     if (run?.scheduleId != null || run?.proactive || run?.recovery?.proactiveCheck || isRoutineChat(chat)) return [];
     const attended = !(chat.helper || run?.panelId || run?.taskId || run?.workflowRunId);
+    const allowLocation = canUsePhoneLocation(this.ws, chat, run);
     return this.listed()
-      .filter((tool) => tool.readOnly === true || attended)
-      .map((tool) =>
-        defineTool(tool.name, {
+      .filter((tool) => (tool.readOnly === true || attended) && (tool.name !== "phone_location" || allowLocation))
+      .map((tool) => {
+        const sourceName = tool.source || tool.name.slice("phone_".length).split("_")[0];
+        const sourceMeta = Object.freeze({
+          kind: "phone",
+          connector: "phone_" + sourceName,
+          operation: tool.name,
+          readOnly: tool.readOnly === true,
+        });
+        const def = defineTool(tool.name, {
           family: "phone",
+          readOnly: tool.readOnly === true,
+          sourceMeta,
           description: tool.description,
           parameters: tool.parameters,
           // Only a tool the link itself marks as looking skips the approval.
           skipPermission: tool.readOnly === true,
           handler: async (args) => {
+            if (tool.name === "phone_location") {
+              if (!canUsePhoneLocation(this.ws, chat, run)) {
+                throw new Error("Phone location reads are only available during interactive owner chats.");
+              }
+              const policy = policyFor(this.ws, bot, chat, run, task, "phone_location", { tool: { name: "phone_location", family: "phone" } });
+              if (policy === "denied" || policy === "off") {
+                throw new Error("Phone location is disabled by tool policy.");
+              }
+            }
             const active = () => !(task?.stopped || this.ws.closing || !run || !turnLive(this.ws, chat, task));
             if (!active()) throw new Error("This turn is no longer active");
+            const check = evaluateToolScopeDecision(this.ws, bot, chat, run, task, tool.name, { tool: def });
+            if (!check.allowed) throw new Error(check.reason || `Tool "${tool.name}" is not allowed in this turn.`);
             const link = this.source();
             if (!link?.call) throw new Error("The phone link isn't running.");
             // A phone can take most of a minute to answer: stopping the turn stops the wait.
@@ -90,7 +167,8 @@ export class PhoneTools {
               clearInterval(watch);
             }
           },
-        }),
-      );
+        });
+        return def;
+      });
   }
 }

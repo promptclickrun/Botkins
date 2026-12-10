@@ -8,6 +8,7 @@ import type { CredentialAuditEntry, CredentialGrant } from "@/link/types";
 import { usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { Badge, brand, Dot, Group, IconTile, Label, Loading, Page, Row, space, T, Tap, useTheme } from "@/ui";
+import { connectorShortLabel, recipientChannelLabel, type RecipientGrant } from "@/features/settings/permissionsShared";
 import { byName, CredentialMark, credentialLine, desktopVault, GateView, KeptNote, loadManagers, ManagerMark, managerBadge, type ToolCredential, useComputerName, useGate, useManagers, useProtonSupport } from "./shared";
 import { LinkWalletSection } from "./LinkWalletSection";
 
@@ -50,16 +51,19 @@ function Body() {
   const mcp = usePart("mcp");
   const [toolKeys, setToolKeys] = useState<ToolCredential[] | undefined>(undefined);
   const [grants, setGrants] = useState<CredentialGrant[] | undefined>(undefined);
+  const [recipientGrants, setRecipientGrants] = useState<RecipientGrant[] | undefined>(undefined);
   const [audit, setAudit] = useState<CredentialAuditEntry[] | undefined>(undefined);
   const [refreshing, setRefreshing] = useState(false);
   const [walletRefreshKey, setWalletRefreshKey] = useState(0);
 
   const loadGrantsAndAudit = async () => {
-    const [g, a] = await Promise.all([
+    const [g, rg, a] = await Promise.all([
       attempt(api["link.credentials.grants"]()),
+      api["link.recipients.grants"]().catch(() => undefined),
       attempt(api["link.credentials.audit"]({ limit: 20 })),
     ]);
     if (g) setGrants(g);
+    if (rg) setRecipientGrants(rg);
     if (a) setAudit(a);
   };
 
@@ -208,6 +212,48 @@ function Body() {
                 />
               );
             })}
+          </Group>
+        </View>
+      )}
+
+      {!!recipientGrants?.length && (
+        <View>
+          <Label>Standing recipient approvals</Label>
+          <Group>
+            {recipientGrants.map((grant) => (
+              <Row
+                key={grant.id}
+                leading={<IconTile icon={ShieldCheck} color={brand.clay} size={36} />}
+                title={`${grant.botName || grant.botId} · ${grant.recipient}`}
+                subtitle={`${recipientChannelLabel(grant.channel)} · ${connectorShortLabel(grant.connector)}${grant.account ? ` · ${grant.account}` : ""}`}
+                trailing={
+                  <Tap
+                    onPress={() =>
+                      Alert.alert(
+                        "Revoke standing approval?",
+                        `${grant.botName || grant.botId} will ask before sending ${recipientChannelLabel(grant.channel)} messages to ${grant.recipient}.`,
+                        [
+                          { text: "Cancel", style: "cancel" },
+                          {
+                            text: "Revoke",
+                            style: "destructive",
+                            onPress: () =>
+                              void attempt(api["link.recipients.revokeGrant"](grant.id), "Approval revoked").then(() => void loadGrantsAndAudit()),
+                          },
+                        ],
+                      )
+                    }
+                    feel="select"
+                    accessibilityLabel={`Revoke ${grant.botName || grant.botId} approval for ${grant.recipient}`}
+                    style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: space.sm, marginRight: -space.sm }}
+                  >
+                    <T variant="subhead" weight="600" color="danger">
+                      Revoke
+                    </T>
+                  </Tap>
+                }
+              />
+            ))}
           </Group>
         </View>
       )}

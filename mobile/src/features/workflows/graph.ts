@@ -7,8 +7,8 @@ export type Graph = { nodes: WorkflowNode[]; edges: WorkflowEdge[] };
 export type StepKind = Exclude<WorkflowNode["kind"], "trigger">;
 export type Branch = "default" | "yes" | "no" | "approved" | "rejected";
 
-export const TRIGGER_KINDS: WorkflowTriggerKind[] = ["manual", "schedule", "task", "chat", "routine", "webhook", "github", "channel"];
-export const EXTERNAL_TRIGGER_KINDS = new Set<WorkflowTriggerKind>(["github", "webhook", "channel"]);
+export const TRIGGER_KINDS: WorkflowTriggerKind[] = ["manual", "schedule", "task", "chat", "routine", "webhook", "github", "channel", "geofence"];
+export const EXTERNAL_TRIGGER_KINDS = new Set<WorkflowTriggerKind>(["github", "webhook", "channel", "geofence"]);
 export const STEP_KINDS: StepKind[] = ["agent", "model", "condition", "approval", "output"];
 
 export function hasExternalTrigger(nodes: WorkflowNode[]): boolean {
@@ -47,6 +47,7 @@ export const TRIGGER_LABEL: Record<WorkflowTriggerKind, string> = {
   webhook: "A webhook call",
   github: "GitHub activity",
   channel: "Channel message",
+  geofence: "Place arrival or exit",
 };
 
 /** The two ways out of a step that branches, in the order they are drawn. */
@@ -82,6 +83,7 @@ export function newTrigger(triggerKind: WorkflowTriggerKind, id: string): Workfl
     : triggerKind === "routine" ? { onlyOnStatus: "any" }
     : triggerKind === "github" ? { repos: [], events: ["issue.opened"], notBot: true, pollMinutes: 5 }
     : triggerKind === "webhook" ? { authMode: "standard", fields: [] }
+    : triggerKind === "geofence" ? { label: "Home", event: "enter" }
     : { inputs: [] };
   return { id, kind: "trigger", triggerKind, label: TRIGGER_LABEL[triggerKind], position: { x: 0, y: 0 }, config };
 }

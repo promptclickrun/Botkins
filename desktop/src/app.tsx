@@ -8,6 +8,7 @@ import { CompletionScroll } from "./completionScroll";
 import { resolveSwitchHold, SWITCH_HOLD_MS } from "./transcriptViewport";
 import { chatDisplayEvent, readChatDisplay, settleChatDisplay } from "./chatDisplay";
 import { syncedWork } from "./shared/workStory";
+import { detectClientTimeZone } from "./shared/timezones";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -736,7 +737,9 @@ function App() {
     const id = await newChat(botId);
     // A Today item goes along as a record: the chat shows a card for it and the bot reads it.
     const mention: DraftMention | undefined = item && { kind: "board", id: item.id, label: item.title };
-    if (send) await api.send(id, text, mention && { mentions: [{ kind: "board", id: mention.id }] });
+    const isOwnerDest = state?.remote?.using?.member !== true;
+    const tz = isOwnerDest ? detectClientTimeZone() : undefined;
+    if (send) await api.send(id, text, { ...(mention && { mentions: [{ kind: "board", id: mention.id }] }), ...(tz && { tz }) });
     else {
       setDrafts((prev) => ({ ...prev, [id]: text }));
       if (mention) setDraftMentions((prev) => ({ ...prev, [id]: [mention] }));
@@ -970,7 +973,9 @@ function App() {
       onDispatch?.();
       try {
         const agent = key !== "home" && chat?.projectChat ? messageAgent(chat) : undefined;
-        await box.send(id, message, () => api.send(id, prompt, legacy ? { ...options, ...(agent && { agent }) } : { ...options, clientMessageId, ...(agent && { agent }) }), legacy);
+        const isOwnerDest = state?.remote?.using?.member !== true && !(chat as { createdBy?: string } | undefined)?.createdBy;
+        const tz = isOwnerDest ? detectClientTimeZone() : undefined;
+        await box.send(id, message, () => api.send(id, prompt, legacy ? { ...options, ...(agent && { agent }), ...(tz && { tz }) } : { ...options, clientMessageId, ...(agent && { agent }), ...(tz && { tz }) }), legacy);
       } catch (error) {
         setDrafts(prev => ({ ...prev, [key]: [savedDraft, prev[key]].filter(Boolean).join("\n") }));
         if (savedMentions?.length) setDraftMentions(prev => ({
@@ -1289,7 +1294,8 @@ function App() {
   const paletteThread = (botId: string, prompt: string) =>
     void (async () => {
       const id = await newChat(botId);
-      await api.send(id, prompt);
+      const tz = state?.remote?.using?.member !== true ? detectClientTimeZone() : undefined;
+      await api.send(id, prompt, tz ? { tz } : undefined);
     })().catch(fail);
   // Main is the bot you are with: its chat, with your other bots beside it. It comes back to the bot
   // it last showed, else the primary one. With no bot to show, or no right to chat, it is the bots page.

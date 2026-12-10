@@ -20,6 +20,7 @@ import { bundleCreateRefusal, roleOfMember } from "./link/team.mjs";
 const FOR_A_PERSON = {
   "spaces.read": 1, "spaces.create": 1, "spaces.rename": 2, "spaces.remove": 1, "spaces.setProject": 2, "spaces.setPanelProject": 2,
   "spaces.newPanel": 1, "spaces.ask": 1, "spaces.movePanel": 2, "spaces.patchState": 3, "spaces.note": 2, "spaces.removeNote": 2,
+  "spaces.dbQuery": 3, "spaces.dbExec": 3, "spaces.versions": 1, "spaces.rollback": 2, "spaces.exportSnapshot": 1,
   changePanel: 2, routine: 2, refreshPanel: 1, boardAct: 3, feedBrief: 0, setFeedBrief: 1,
   goalCreate: 1, goalRead: 2, goalProgressAdd: 2, goalDocSave: 2, goalNoteSave: 3, goalLetterRead: 3, goalLeads: 2, goalLeadRespond: 4,
   // A bot's Proactive agent is changed, and its alerts are acted on, as the person who calls.

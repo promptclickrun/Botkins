@@ -26,6 +26,7 @@ export function workspaceActions(backend, inject) {
         superKey: true,
         ...(backend.screen.pointer && { pointer: true }),
         ...(backend.screen.openVideo && { video: true }),
+        ...(typeof backend.onGeofence === "function" && { geofence: true }),
         version, display: displays.some((d) => d.width > 0 && d.height > 0),
         team: backend.teamCut?.heard(teamRev) ?? null,
         ...(spaceEvents.length && { spaceEvents }),
@@ -63,6 +64,10 @@ export function workspaceActions(backend, inject) {
     adoptMcpSignIn: (...args) => backend.extras.adoptMcpSignIn(...args),
     startMcpSignIn: (...args) => backend.extras.startMcpSignIn(...args),
     finishMcpSignIn: (...args) => backend.extras.finishMcpSignIn(...args),
+    geofence: (payload, meta) => {
+      if (typeof backend.onGeofence !== "function") throw new Error("Unknown workspace action.");
+      return backend.onGeofence(payload, meta);
+    },
     displays: () => backend.screen.displays(),
     permissions: () => backend.screen.permissions(),
     pointer: () => backend.screen.pointer?.() ?? null,

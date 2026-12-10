@@ -1,4 +1,5 @@
 import "react-native-reanimated";
+import "@/device/geofences";
 import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider, usePathname } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -11,6 +12,7 @@ import { boot } from "@/state/link";
 import { loadEnergySwitch } from "@/state/energy";
 import { watchForCrashes } from "@/state/lastCrash";
 import { startTelemetry } from "@/state/telemetry";
+import { sweepAbandonedMemoryImportCache } from "@/features/bots/memoryImportCache";
 import { Failed } from "@/features/crash/Failed";
 import { listenForShortcuts } from "@/features/shortcuts/bridge";
 import { forget, readKept } from "@/state/keep";
@@ -35,6 +37,8 @@ void SplashScreen.preventAutoHideAsync();
 watchForCrashes();
 // Usage and diagnostics (src/state/telemetry.ts): reads its ids and the person's choice, in the background.
 void startTelemetry();
+// Sweep any abandoned temporary ZIP copies from interrupted memory imports.
+sweepAbandonedMemoryImportCache();
 
 /** A screen that throws while it draws shows what went wrong and a way back, where the app used to close. */
 export { Failed as ErrorBoundary };
@@ -224,6 +228,7 @@ export default function RootLayout() {
               <Stack.Screen name="space/new-panel" options={tall} />
               <Stack.Screen name="space/ask" options={half} />
               <Stack.Screen name="space/notes" options={half} />
+              <Stack.Screen name="space/versions" options={half} />
               <Stack.Screen name="routine/[id]" options={tall} />
               <Stack.Screen name="routine/run" />
               {/* A full page, not a sheet: the canvas fills a tablet or a phone on its side. */}
@@ -278,6 +283,9 @@ export default function RootLayout() {
               <Stack.Screen name="settings/host/[id]" />
               <Stack.Screen name="settings/gadget/[id]" />
               <Stack.Screen name="settings/tabs" />
+              <Stack.Screen name="settings/location" />
+              <Stack.Screen name="settings/location-place" />
+              <Stack.Screen name="settings/location-timezone" />
               <Stack.Screen name="settings/appearance" />
               <Stack.Screen name="settings/approvals" />
               <Stack.Screen name="settings/harness" />
@@ -309,6 +317,8 @@ export default function RootLayout() {
               <Stack.Screen name="settings/voice/models/[id]" />
               <Stack.Screen name="settings/notifications" />
               <Stack.Screen name="settings/access" />
+              <Stack.Screen name="settings/permissions/[section]" />
+              <Stack.Screen name="settings/permissions/scope" />
               <Stack.Screen name="settings/window" />
               <Stack.Screen name="settings/bubble" options={half} />
               <Stack.Screen name="settings/team/index" />
@@ -323,6 +333,8 @@ export default function RootLayout() {
               <Stack.Screen name="wiki/page" />
               <Stack.Screen name="wiki/edit" options={tall} />
               <Stack.Screen name="wiki/export" options={tall} />
+              <Stack.Screen name="people/index" />
+              <Stack.Screen name="people/[slug]" />
               <Stack.Screen name="artifacts/index" />
               <Stack.Screen name="artifacts/view" />
               <Stack.Screen

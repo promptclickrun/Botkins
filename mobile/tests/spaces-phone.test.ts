@@ -2,6 +2,10 @@
 // words are the contract's "Words on screen" (docs/spaces.md), final for both apps.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { mergeUnifiedSpaces, routeMobileCall, scopeId } from "../src/state/unified";
+import { spaceView } from "../link-host/team.mjs";
+import type { SpaceSummary } from "../src/link/types";
+import { snapshotConfirmBody } from "../src/features/spaces/logic";
 import {
   applyArrangement,
   asksOf,
@@ -255,4 +259,119 @@ test("spaceRoute encodes space id and optional panel highlight key", () => {
   assert.equal(spaceRoute("s_mf5nguxqz5"), "/space/s_mf5nguxqz5");
   assert.equal(spaceRoute("s_mf5nguxqz5", undefined, "morning-brief"), "/space/s_mf5nguxqz5?panel=morning-brief");
   assert.equal(spaceRoute("s_mf5nguxqz5", "p_1"), "/space/panel?spaceId=s_mf5nguxqz5&id=p_1");
+});
+
+test("unified sidebar pin order sync puts pinned spaces first and matches desktop multi-host pinRank order", () => {
+  // Single-host pin places newly pinned space at the end of pinned, before unpinned spaces.
+  const single = [
+    space({ id: "today", pinned: true }),
+    space({ id: "launch", pinned: false }),
+    space({ id: "money", pinned: false }),
+  ];
+  assert.deepEqual(withPin(single, "money", true), {
+    order: ["today", "money", "launch"],
+    pinned: ["today", "money"],
+  });
+
+  // Multi-host unified pin order synced through team.views[person].spaces.pinOrder -> pinRank.
+  const pinOrder = ["host:srv-b:custom-b", "builtin:today", "host:srv-a:custom-a"];
+  const viewA = spaceView(
+    { views: { owner: { spaces: { order: ["s-today-a", "custom-a"], pinned: ["s-today-a", "custom-a"], pinOrder } } } },
+    [
+      { id: "s-today-a", name: "Today", builtin: "today", createdBy: "owner", rev: 1, updatedAt: 100, items: [] },
+      { id: "custom-a", name: "Alpha", createdBy: "owner", rev: 1, updatedAt: 100, items: [] },
+    ],
+    "owner",
+    { serverId: "srv-a" },
+  );
+  const viewB = spaceView(
+    { views: { owner: { spaces: { order: ["custom-b", "s-today-b"], pinned: ["custom-b", "s-today-b"], pinOrder } } } },
+    [
+      { id: "s-today-b", name: "Today", builtin: "today", createdBy: "owner", rev: 1, updatedAt: 100, items: [] },
+      { id: "custom-b", name: "Beta", createdBy: "owner", rev: 1, updatedAt: 100, items: [] },
+    ],
+    "owner",
+    { serverId: "srv-b" },
+  );
+
+  const merged = mergeUnifiedSpaces(
+    [
+      {
+        pairing: { serverId: "srv-a", name: "Mac" } as never,
+        link: "online",
+        synced: true,
+        parts: { spaces: viewA as unknown as SpaceSummary[] },
+      } as never,
+      {
+        pairing: { serverId: "srv-b", name: "Linux" } as never,
+        link: "online",
+        synced: true,
+        parts: {
+          spaces: (viewB as unknown as SpaceSummary[]).map((s) => ({
+            ...s,
+            id: "srv-b~" + s.id,
+            hostId: "srv-b",
+            hostName: "Linux",
+          })),
+        },
+      } as never,
+    ],
+    "srv-a",
+  );
+  assert.deepEqual(
+    merged.filter((s) => s.pinned).map((s) => s.id),
+    ["srv-b~custom-b", "unified~builtin~today", "custom-a"],
+  );
+});
+
+test("mobile panelState capability-gates dbQuery and dbExec behind panel-sqlite-v1", async () => {
+  // Check pure contract: panel-sqlite-v1 is exported by mock-backend unless BOTKINS_DEV_PANEL_SQLITE=off.
+  const { MockBackend } = await import("../link-host/mock-backend.mjs");
+  const full = new MockBackend();
+  assert.ok(full.capabilities.includes("panel-sqlite-v1"));
+  const prev = process.env.BOTKINS_DEV_PANEL_SQLITE;
+  process.env.BOTKINS_DEV_PANEL_SQLITE = "off";
+  try {
+    const older = new MockBackend();
+    assert.equal(older.capabilities.includes("panel-sqlite-v1"), false);
+  } finally {
+    if (prev === undefined) delete process.env.BOTKINS_DEV_PANEL_SQLITE;
+    else process.env.BOTKINS_DEV_PANEL_SQLITE = prev;
+  }
+});
+
+test("P0 #3 & P1 #6: mobile unified panel DB calls route strictly by panel ID, fail closed offline, and snapshot confirmation discloses SQLite tables", () => {
+  const ctx = { primaryId: "srv-a", settingsHostId: "srv-a", poolIds: ["srv-a", "srv-b"] };
+
+  // Primary panel with hostile SQL/params containing another host's scoped ID stays on primaryId untouched.
+  const spoofedB = scopeId("srv-b", "leak");
+  const spoofedParam = scopeId("srv-b", "secret");
+  const localSql = `SELECT '${spoofedB}' AS x WHERE tag = ?`;
+  const localParams = [spoofedParam];
+  for (const method of ["spaces.dbQuery", "spaces.dbExec"]) {
+    const routed = routeMobileCall(method, ["p_primary", localSql, localParams], ctx);
+    assert.deepEqual(routed, { kind: "single", hostId: "srv-a", args: ["p_primary", localSql, localParams] });
+  }
+
+  // Secondary host panel unscopes ONLY args[0] and preserves SQL & params verbatim.
+  const remotePanelScoped = scopeId("srv-b", "p_remote");
+  const remoteSql = `SELECT '${scopeId("srv-b", "keep")}' AS a, '${scopeId("srv-a", "keep")}' AS b WHERE x = ?`;
+  const remoteParams = [scopeId("srv-b", "keep-param")];
+  assert.deepEqual(routeMobileCall("spaces.dbQuery", [remotePanelScoped, remoteSql, remoteParams], ctx), {
+    kind: "single",
+    hostId: "srv-b",
+    args: ["p_remote", remoteSql, remoteParams],
+  });
+
+  // Unavailable host fails closed (never falls back to primaryId).
+  const offlinePanelScoped = scopeId("srv-offline", "p_remote");
+  for (const method of ["spaces.dbQuery", "spaces.dbExec", "spaces.versions", "spaces.rollback", "spaces.exportSnapshot"]) {
+    const down = routeMobileCall(method, [offlinePanelScoped, "SELECT 1"], ctx);
+    assert.equal(down.kind, "unavailable");
+    if (down.kind === "unavailable") assert.equal(down.hostId, "srv-offline");
+  }
+
+  // Snapshot confirmation copy reflects multi-frame SQLite disclosure identically to desktop.
+  assert.match(snapshotConfirmBody({ title: "Later SQLite", sqlite: true }), /database table rows/i);
+  assert.doesNotMatch(snapshotConfirmBody({ title: "Plain", sqlite: false }), /database table rows/i);
 });

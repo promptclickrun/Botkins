@@ -10,6 +10,7 @@
 export type SectionId =
   | "general"
   | "profile"
+  | "people"
   | "appearance"
   | "sidebar"
   | "chats"
@@ -48,7 +49,7 @@ export type BotView = "profile" | "model" | "tools" | "capabilities" | "memory";
 export type SectionGroup = { title?: string; tile?: string; rule?: boolean; ids: SectionId[] };
 
 export const GROUPS: SectionGroup[] = [
-  { title: "You", tile: "tide", ids: ["profile", "appearance", "notifications"] },
+  { title: "You", tile: "tide", ids: ["profile", "people", "appearance", "notifications"] },
   { title: "Computers", tile: "rose", ids: ["computers", "this", "team"] },
   { title: "Bots", tile: "fern", ids: ["general", "account", "chats", "teamwork", "voice"] },
   { title: "Safety", tile: "honey", ids: ["access", "credentials"] },
@@ -90,11 +91,12 @@ export const TAB_LABELS: Partial<Record<SectionId, string>> = {
 
 /** Each page's name, one line about it, and the other words a search finds it by. */
 export const SECTION_TEXT: Record<SectionId, { label: string; about: string; words?: string }> = {
-  general: { label: "General", about: "Default models for chats, routines, subagents, compaction and upkeep.", words: "default model routines subagents compaction compact on resume upkeep background fast mode thinking" },
+  general: { label: "General", about: "Default models, home and work time zones, and upkeep.", words: "default model routines subagents compaction compact on resume upkeep background fast mode thinking time zone timezone home work location geofence places" },
   this: { label: "This computer", about: "How Botkins runs here, its phones and storage.", words: "background startup run keep running tray tasks parallel limits quick chat shortcut option space alt space" },
   running: { label: "Running", about: "Quick Chat, background, startup, and parallel tasks.", words: "background startup run keep running tray tasks parallel limits quick chat shortcut option space alt space" },
   tools: { label: "Apps & Skills", about: "Skills, MCP servers, and the marketplace.", words: "tools apps skills mcp servers marketplace" },
   profile: { label: "Profile", about: "Your name, photo, and bio.", words: "name picture photo about me account" },
+  people: { label: "People", about: "People and groups your bots know about.", words: "people groups relationships aliases closeness contacts family" },
   appearance: { label: "Appearance", about: "Theme, color, font, and backdrop.", words: "theme dark light mode color backdrop font text size avatar animations motion" },
   sidebar: { label: "Side menu", about: "Sidebar places and order.", words: "places order hide show sidebar" },
   chats: { label: "Chat", about: "Chat display, titles, questions, and learning.", words: "thinking tool calls summary approvals clarification completion bubble questions self improvement learning upkeep" },
@@ -107,7 +109,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   credentials: { label: "Credential Vault", about: "Encrypted API keys and logins.", words: "credentials vault keys secrets passwords proton pass 1password bitwarden" },
   teamwork: { label: "Teamwork", about: "Bot-to-bot handoffs.", words: "handoff delegate together" },
   team: { label: "Team", about: "Members, roles, and requests.", words: "requests invite members groups roles admin" },
-  access: { label: "Permissions", about: "Computer use, simulators and project access.", words: "access permissions files folders shell approve allow computer use simulators projects safety" },
+  access: { label: "Permissions", about: "Bots, routines, Spaces, standing recipients and verification codes.", words: "access permissions bots routines spaces recipients codes otp verification approvals computer use simulators projects safety" },
   computers: { label: "All computers", about: "Every computer, its version, and its updates.", words: "computers and teams remote host pair join link update all version upgrade fleet" },
   node: { label: "Node host", about: "Run remote tasks on this computer.", words: "node host server headless kill switch pause shared folders grants audit" },
   phone: { label: "Phone", about: "Paired phones and devices.", words: "pair devices mobile qr" },

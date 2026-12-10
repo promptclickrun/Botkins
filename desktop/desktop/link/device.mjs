@@ -130,7 +130,7 @@ export const DEVICE_TOOLS = [
     parameters: object({ type: { type: "string", enum: HEALTH_LOGS }, value: number, at: when }, ["type", "value"]),
   },
 
-  { name: "phone_location", source: "location", level: "read", description: "Where the person's phone is now: latitude, longitude, how exact it is, and the street address when it can be found.", parameters: object({}) },
+  { name: "phone_location", source: "location", level: "read", description: "Where the person's phone is now. Use detail='city' (default) for city/region/country, or detail='exact' for coordinates and street address when needed.", parameters: object({ detail: { type: "string", enum: ["city", "exact"], description: "city (default) or exact" } }) },
 
   {
     name: "phone_photos_recent",

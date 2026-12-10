@@ -16,7 +16,9 @@ import { runScript, scriptEnding, sleepsAgent, SCRIPT_LENGTH, SCRIPT_OUTPUT, SCR
 import { CronExpressionParser } from "cron-parser";
 import { nextTime, textField } from "./panels.mjs";
 import { BOARD_KINDS, GOAL_CATEGORIES } from "./board.mjs";
-import { FEED_BRIEF_MAX } from "./continuity-guard.mjs";
+import { FEED_BRIEF_MAX, isOwnerOnlyChat, isPreciseLocationText } from "./continuity-guard.mjs";
+import { geofenceEventMatches, geofenceLabelMatches, MAX_GEOFENCE_LABEL } from "./geofences.mjs";
+import { resolveTimeZone } from "./time-location.mjs";
 import { readFeedTaste } from "./feed-upkeep.mjs";
 import { spaceShare } from "./link/team.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
@@ -34,7 +36,7 @@ import { turnLive } from "./child-work.mjs";
 
 export { ROUTINE_NOTIFY_TARGETS };
 
-export const CADENCES = ["once", "daily", "weekdays", "weekly", "custom"];
+export const CADENCES = ["once", "daily", "weekdays", "weekly", "custom", "geofence"];
 /** The version of routine destinations (`deliver`), for a phone to check before it offers them. */
 export const ROUTINE_DELIVERY = "routine-delivery-v1";
 /**
@@ -175,6 +177,14 @@ export function cadenceField(value) {
       const cron = textField(value.cron, 160, "cron").replace(/\s+/g, " ");
       return { kind, cron };
     }
+    case "geofence": {
+      const rawLabel = typeof value.label === "string" ? value.label : typeof value.place === "string" ? value.place : "";
+      const label = textField(rawLabel, MAX_GEOFENCE_LABEL, "place label");
+      if (isPreciseLocationText(label)) throw new Error("Geofence place label cannot contain coordinates or a street address.");
+      const ev = value.event ?? "both";
+      if (!["enter", "exit", "both"].includes(ev)) throw new Error("Choose enter, exit, or both for geofence event.");
+      return { kind, label, event: ev };
+    }
   }
 }
 
@@ -182,6 +192,9 @@ export function cadenceField(value) {
 export function compileCadence(value, zone, now = Date.now()) {
   const cadence = cadenceField(value);
   const timezone = zoneField(zone);
+  if (cadence.kind === "geofence") {
+    return { cadence, timezone, recurring: true, cron: undefined, nextAt: null };
+  }
   if (cadence.kind === "once") {
     const nextAt = zonedTime(cadence.date, cadence.time, timezone);
     if (nextAt <= now) throw new Error("Choose a time in the future");
@@ -352,6 +365,12 @@ export function describeCadence(c) {
       return "Weekly on " + c.days.map((d) => DAY_LABELS[d]).join(", ") + " at " + clock(c.time);
     case "custom":
       return "Custom · " + c.cron;
+    case "geofence": {
+      const where = c.label === "*" ? "any place" : c.label;
+      if (c.event === "enter") return "When entering " + where;
+      if (c.event === "exit") return "When leaving " + where;
+      return "When entering or leaving " + where;
+    }
     default:
       return "Scheduled";
   }
@@ -415,7 +434,7 @@ export class Routines {
    * A routine's checked fields. A script routine keeps `script` and `followUp`; its instructions
    * (`prompt`, the follow-up's) are needed only when the follow-up is on, and kept when it is off.
    */
-  fields(data, now) {
+  fields(data, now, fallbackZone) {
     const script = scriptField(data.script);
     const followUp = !!script && data.followUp === true;
     const prompt =
@@ -428,7 +447,7 @@ export class Routines {
       name: textField(data.name, 80, "name: use up to 80 characters"),
       prompt,
       ...(script && { script, followUp }),
-      ...compileCadence(data.cadence, data.timezone, now),
+      ...compileCadence(data.cadence, data.timezone || fallbackZone, now),
     };
   }
   /** A model for a routine, checked against the catalog: undefined leaves it, null clears it. */
@@ -516,11 +535,15 @@ export class Routines {
     return chat.id;
   }
   /** Prepare a routine with its private chat before either becomes visible to the scheduler. */
-  buildChat(data, now, createdBy, opts) {
+  buildChat(data, now, createdBy, opts = {}) {
     // A script runs on this computer, so only its owner writes one.
     if (createdBy && data.script != null) throw new Error("Only the computer's owner can add a script to a routine.");
     if (createdBy && data.allowReadyTasks === true) throw new Error("Only the computer's owner can let a routine create Ready tasks.");
-    const fields = this.fields(data, now);
+    if (createdBy && data.cadence?.kind === "geofence") throw new Error("Only the computer's owner can create a geofence routine.");
+    const fallbackZone = createdBy
+      ? localZone()
+      : resolveTimeZone({ messageTz: opts?.messageTz ?? this.ws.ownerClientTz, settings: this.ws.state.settings, hostZone: localZone() }).zone;
+    const fields = this.fields(data, now, fallbackZone);
     const deleteAfterRun = deleteAfterRunField(data.deleteAfterRun, fields.cadence);
     const deliver = deliveryField(data.deliver, this.ws, data.botId, personOf(createdBy));
     const notifyChange = this.notifyChange(data.botId, data, personOf(createdBy), opts);
@@ -556,6 +579,7 @@ export class Routines {
     const notifyChange = this.notifyChange(chat.botId, data, actor, opts);
     const channels = this.channelsChange(data, actor, entry);
     if (actor !== "owner" && data.allowReadyTasks === true) throw new Error("Only the computer's owner can let a routine create Ready tasks.");
+    if (actor !== "owner" && data.cadence?.kind === "geofence") throw new Error("Only the computer's owner can use a geofence trigger on a routine.");
     const targetCadence = data.cadence ?? entry.cadence;
     const deleteAfterRun = deleteAfterRunField(data.deleteAfterRun, targetCadence);
     // A change of destination, of notifying or of the model alone leaves the schedule as it is, so a finished one-time routine can still take it.
@@ -675,9 +699,11 @@ export class Routines {
     const { entry } = id == null ? this.find(chatId) : this.schedule(chatId, id);
     if (typeof enabled !== "boolean") throw new Error("Choose pause or resume");
     if (enabled) {
-      if (entry.nextAt == null || (!entry.recurring && entry.nextAt <= now))
-        throw new Error("This one-time routine has passed. Edit it to choose a new time.");
-      if (entry.enabled === false) entry.nextAt = upcoming(entry, now);
+      if (entry.cadence?.kind !== "geofence") {
+        if (entry.nextAt == null || (!entry.recurring && entry.nextAt <= now))
+          throw new Error("This one-time routine has passed. Edit it to choose a new time.");
+        if (entry.enabled === false) entry.nextAt = upcoming(entry, now);
+      }
     }
     entry.enabled = enabled;
     // Pausing the routine Botkins keeps for a person is that person's own alerts switch: it is kept there, so it stays as they left it.
@@ -692,12 +718,14 @@ export class Routines {
     // Removing the routine a bot keeps for a person turns that person's check off, or it would come back at the next
     // change. Before the chat goes: the scheduler may look while it is being deleted.
     if (entry.proactive) this.ws.proactive.routineRemoved(chat);
+    this.ws.clearRoutineToolScopes?.(chatId, entry?.id);
     await this.ws.agents.deleteChat(chatId);
     rmSync(routineStateDir(this.ws, chatId), { recursive: true, force: true });
   }
   removeSchedule(chatId, id) {
     const { chat } = this.schedule(chatId, id);
     chat.schedules = chat.schedules.filter((s) => s.id !== id);
+    this.ws.clearRoutineToolScopes?.(id);
     this.ws.save();
   }
   /** Starts a run now without moving the schedule. Returns the turn. */
@@ -705,6 +733,25 @@ export class Routines {
     const { chat, entry } = this.find(chatId);
     if (this.ws.active.has(chatId)) throw new Error("This routine is already running");
     return dispatch(this.ws, chat, entry, "manual");
+  }
+  /** Dispatches enabled owner-only routines triggered by a validated geofence transition. */
+  async onGeofence(geofence) {
+    if (!geofence?.label || (geofence.event !== "enter" && geofence.event !== "exit")) return [];
+    const triggered = [];
+    for (const chat of this.ws.state.chats) {
+      if (!isOwnerOnlyChat(this.ws, chat)) continue;
+      for (const entry of chat.schedules ?? []) {
+        if (!entry.routine || entry.enabled === false) continue;
+        if (entry.createdBy && entry.createdBy !== "owner") continue;
+        if (entry.cadence?.kind !== "geofence") continue;
+        if (!geofenceLabelMatches(entry.cadence.label, geofence.label)) continue;
+        if (!geofenceEventMatches(entry.cadence.event, geofence.event)) continue;
+        if (this.ws.active.has(chat.id) || this.ws.closing) continue;
+        triggered.push(chat.id);
+        void dispatch(this.ws, chat, entry, "geofence", { geofence });
+      }
+    }
+    return triggered;
   }
   /** A copy of a routine. It belongs to whoever copies it: `createdBy` is that team member, or nothing for the owner. */
   duplicate(chatId, botId, now = Date.now(), createdBy) {
@@ -984,7 +1031,9 @@ export class Routines {
       days: { type: "array", items: { type: "string", enum: DAY_NAMES }, description: "For weekly" },
       date: { type: "string", description: "YYYY-MM-DD for once" },
       cron: { type: "string", description: "5-field cron for custom" },
-      timezone: { type: "string", description: "IANA zone (default " + localZone() + ")" },
+      place: { type: "string", description: "Named place label for geofence trigger (for example Home, Work, Gym; owner-only)" },
+      geofenceEvent: { type: "string", enum: ["enter", "exit", "both"], description: "Transition for geofence trigger (enter, exit, or both)" },
+      timezone: { type: "string", description: "IANA zone (defaults to current turn time zone, else home time zone, else " + localZone() + ")" },
       deleteAfterRun: { type: "boolean", description: "For once: delete this routine automatically after it finishes." },
       lightContext: { type: "boolean", description: "true runs with a lighter context (skips AGENTS.md, USER.md, IDENTITY.md and MEMORY.md)." },
     };
@@ -1055,7 +1104,11 @@ export class Routines {
     };
     const whenWords = (a) => [a.cadence, a.time, a.days?.join(", "), a.date, a.cron, a.timezone].filter(Boolean).map((word) => shownText(String(word))).join(" ") || "as it is";
     const cadenceOf = (a) =>
-      a.cadence ? { kind: a.cadence, time: a.time, days: a.days, date: a.date, cron: a.cron } : undefined;
+      a.cadence
+        ? a.cadence === "geofence"
+          ? { kind: "geofence", label: a.place, event: a.geofenceEvent ?? "both" }
+          : { kind: a.cadence, time: a.time, days: a.days, date: a.date, cron: a.cron }
+        : undefined;
     const scriptProps = {
       script: {
         type: "string",
@@ -1211,10 +1264,16 @@ export class Routines {
             const hasScript = a.script !== undefined && a.script !== null;
             if (!hasScript && !(typeof a.instructions === "string" && a.instructions.trim())) throw new Error("Give the routine instructions, or a script.");
             if (!hasScript && a.followUp) throw new Error("followUp needs a script.");
+            const ownerTurnTz = isOwnerOnlyChat(ws, chat)
+              ? chat.messages.findLast((m) => m.role === "user" && typeof m.tz === "string" && m.tz.trim())?.tz
+              : undefined;
+            const createFallbackZone = maker
+              ? localZone()
+              : resolveTimeZone({ messageTz: ownerTurnTz, settings: ws.state.settings, hostZone: localZone() }).zone;
             const data = { botId: bot.id, name: a.name, prompt: a.instructions, ...(hasScript && { script: a.script, followUp: a.followUp === true }), cadence, timezone: a.timezone, deliver: here(a.deliver), notify: a.notify, notifyTargets: a.notifyTargets, ...(a.deleteAfterRun !== undefined && { deleteAfterRun: a.deleteAfterRun }), ...(a.lightContext !== undefined && { lightContext: a.lightContext === true }) };
             if (hasScript) {
               // Checked first, so the card shows what will be saved and a bad field asks nothing.
-              const fields = this.fields(data, Date.now());
+              const fields = this.fields(data, Date.now(), createFallbackZone);
               deliveryField(data.deliver, ws, bot.id, actor);
               if (!(await approveScript(fields, { title: "Add the routine " + shownText(fields.name) + " with a script?" }))) return "The person declined.";
             } else {
@@ -1223,7 +1282,7 @@ export class Routines {
               if (invocation && !(await approved(invocation, ["Routine: " + shownText(a.name), "When: " + whenWords(a)]))) return "The person declined.";
             }
             const warnings = [];
-            const chatId = this.create(data, undefined, maker, { resolveNames: true, warnings });
+            const chatId = this.create(data, undefined, maker, { resolveNames: true, warnings, ...(ownerTurnTz && { messageTz: ownerTurnTz }) });
             const found = this.find(chatId);
             return { ...this.view(found.chat, found.entry), ...(warnings.length && { warnings }) };
           },
@@ -1310,18 +1369,23 @@ export class Routines {
 }
 
 /** Sends a schedule entry's prompt as a turn in its chat; the run carries `scheduleId`. A script routine runs its script first. */
-export function dispatch(ws, chat, entry, trigger) {
+export function dispatch(ws, chat, entry, trigger, extra = {}) {
+  if (extra?.geofence && !isOwnerOnlyChat(ws, chat)) return Promise.resolve(null);
   if (entry.routine && entry.proactive) {
     // The gate decides, with no model, whether this tick wakes the bot for the person this routine is kept for (desktop/proactive.mjs).
-    const proactiveCheck = ws.proactive?.wake(chat.botId, trigger, Date.now(), chat.createdBy ?? "owner");
+    const proactiveCheck = ws.proactive?.wake(chat.botId, trigger, Date.now(), chat.createdBy ?? "owner", extra);
     if (!proactiveCheck) return Promise.resolve(null);
     const turn = ws.send(chat.id, "Check for a helpful suggestion.", { trigger, scheduleId: entry.id, title: entry.name, proactive: true, proactiveCheck });
     chat.title = "Routine · " + entry.name;
     return turn;
   }
-  if (entry.routine && entry.script) return runScriptRoutine(ws, chat, entry, trigger);
+  if (entry.routine && entry.script) return runScriptRoutine(ws, chat, entry, trigger, extra);
   const title = chat.title;
-  const turn = ws.send(chat.id, entry.prompt, {
+  const geo = extra?.geofence;
+  const promptText = geo
+    ? `[Geofence trigger: ${geo.event === "enter" ? "entered" : "exited"} "${geo.label}" at ${new Date(geo.at).toISOString()}]\n\n${entry.prompt}`
+    : entry.prompt;
+  const turn = ws.send(chat.id, promptText, {
     trigger,
     scheduleId: entry.id,
     title: entry.routine ? entry.name : "Scheduled · " + entry.prompt.slice(0, 80),
@@ -1358,13 +1422,17 @@ function scriptReply(result) {
  * (a Stop ends it). With a follow-up action the bot then takes the same run's turn with the
  * instructions and the script's output; without one the script's output is the run's reply.
  */
-function runScriptRoutine(ws, chat, entry, trigger) {
+function runScriptRoutine(ws, chat, entry, trigger, extra = {}) {
   if (ws.closing) throw new Error("Botkins is closing");
   if (ws.active.has(chat.id)) throw new Error("Chat unavailable or already working");
   const bot = ws.bot(chat.botId);
   const routines = ws.panels.routines;
   const followUp = followsUp(entry);
   const time = Date.now();
+  const geo = extra?.geofence;
+  const geoLine = geo
+    ? `[Geofence trigger: ${geo.event === "enter" ? "entered" : "exited"} "${geo.label}" at ${new Date(geo.at).toISOString()}]`
+    : "";
   const run = {
     id: randomUUID(),
     chatId: chat.id,
@@ -1379,7 +1447,13 @@ function runScriptRoutine(ws, chat, entry, trigger) {
     steps: [],
     ...(routines.noOutput(chat, entry.id) && { noOutput: true }),
   };
-  const message = { role: "user", text: followUp ? entry.prompt : "Run the routine's script.", runId: run.id, time, automatic: true };
+  const message = {
+    role: "user",
+    text: followUp ? (geoLine ? geoLine + "\n\n" + entry.prompt : entry.prompt) : "Run the routine's script.",
+    runId: run.id,
+    time,
+    automatic: true,
+  };
   const step = { id: "script-" + run.id, name: "Script", label: "Running the routine's script", input: entry.script.slice(0, 12000), status: "Running", started: time };
   run.steps.push(step);
   ws.state.runs.unshift(run);
@@ -1387,7 +1461,14 @@ function runScriptRoutine(ws, chat, entry, trigger) {
   chat.time = time;
   const folder = join(ws.dir, "files", bot.id);
   mkdirSync(folder, { recursive: true });
-  const env = routineScriptEnv(ws, chat, entry);
+  const env = {
+    ...routineScriptEnv(ws, chat, entry),
+    ...(geo && {
+      BOTKINS_GEOFENCE_LABEL: String(geo.label),
+      BOTKINS_GEOFENCE_EVENT: String(geo.event),
+      BOTKINS_GEOFENCE_AT: new Date(geo.at).toISOString(),
+    }),
+  };
   mkdirSync(env.BOTKINS_ROUTINE_STATE, { recursive: true, mode: 0o700 });
   // A login shell's profile can put another `botkins` (an older install) first on PATH. This host's launcher goes first again
   // after the profile, so `botkins … --json` in the script is this version's command, talking to this service.

@@ -1,5 +1,27 @@
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
 export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
+import type {
+  ConnectorCapLevel,
+  ConnectorScopeLevel,
+  OtpHandleMeta,
+  PermissionsOverview,
+  RecipientAuditEntry,
+  RecipientGrant,
+  RoutineScopeSummary,
+  ScopeConnectorItem,
+  SpaceScopeSummary,
+} from "./shared/permissions";
+export type {
+  ConnectorCapLevel,
+  ConnectorScopeLevel,
+  OtpHandleMeta,
+  PermissionsOverview,
+  RecipientAuditEntry,
+  RecipientGrant,
+  RoutineScopeSummary,
+  ScopeConnectorItem,
+  SpaceScopeSummary,
+} from "./shared/permissions";
 import type { AgentCall } from "./shared/agentCalls";
 import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "./shared/projectCoordinator";
 export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "./shared/projectCoordinator";
@@ -340,6 +362,8 @@ export type Message = {
   modelSwitch?: { from: ModelSwitchSide; to: ModelSwitchSide; cause?: "picker" | "command" | "bot-default" | "router" };
   role: "assistant" | "user" | "command";
   text: string;
+  /** Validated IANA time zone of the client device when the owner sent this message ("timezones-v1"). */
+  tz?: string;
   interim?: boolean;
   steeredRunId?: string;
   receipt?: boolean;
@@ -747,7 +771,7 @@ export type Run = {
   calls?: AgentCall[];
 };
 export type WorkflowNodeKind = "trigger" | "agent" | "model" | "condition" | "approval" | "output";
-export type WorkflowTriggerKind = "task" | "schedule" | "manual" | "routine" | "chat" | "webhook" | "github" | "channel";
+export type WorkflowTriggerKind = "task" | "schedule" | "manual" | "routine" | "chat" | "webhook" | "github" | "channel" | "geofence";
 export type WorkflowWebhookAuthMode = "standard" | "none" | "legacy";
 
 export interface WorkflowGithubSignIn {
@@ -1847,7 +1871,8 @@ export type Cadence =
   | { kind: "once"; date: string; time: string }
   | { kind: "daily" | "weekdays"; time: string }
   | { kind: "weekly"; time: string; days: number[] }
-  | { kind: "custom"; cron: string };
+  | { kind: "custom"; cron: string }
+  | { kind: "geofence"; label: string; event: "enter" | "exit" | "both" };
 /** Where a routine's finished reply is sent. Missing still means the historical routine chat. */
 export type RoutineDelivery = {
   to: "none" | "routine" | "chat" | "feed" | "idea" | "goal";
@@ -2145,9 +2170,14 @@ declare global {
       "spaces.patchState": (panelId: string, patch: Record<string, unknown>, label?: string) => Promise<{ rev: number }>;
       "spaces.note": (panelId: string, text: string) => Promise<string>;
       "spaces.removeNote": (panelId: string, noteId: string) => Promise<void>;
+      "spaces.dbQuery": (panelId: string, sql: string, params?: unknown[] | Record<string, unknown>) => Promise<{ rows: Record<string, unknown>[]; columns: string[]; truncated?: boolean }>;
+      "spaces.dbExec": (panelId: string, sql: string, params?: unknown[] | Record<string, unknown>) => Promise<{ changes: number | string; lastInsertRowid: number | string | null }>;
+      "spaces.versions": (panelId: string) => Promise<{ frameId: string | null; liveVersion: number | null; hasSqlite: boolean; versions: { id: string; version: number; createdAt: number; title?: string; revision?: number; hasDbSnapshot: boolean; dbBytes?: number; live: boolean }[] }>;
+      "spaces.rollback": (panelId: string, versionId: string) => Promise<{ version: number; versionId: string; revision: number; frameRev: number; restoredDb: boolean }>;
+      "spaces.exportSnapshot": (panelId: string) => Promise<{ name: string; title: string; html: string; capturedAt: number }>;
       "link.spaces.share": (id: string, input: SpaceShareInput) => Promise<{ link?: string }>;
       "link.spaces.newLink": (id: string) => Promise<{ link: string }>;
-      "link.spaces.arrange": (input: { order: string[]; pinned: string[] }) => Promise<void>;
+      "link.spaces.arrange": (input: { order: string[]; pinned: string[]; pinOrder?: string[] }) => Promise<void>;
       /** With `itemId`, only that panel or card was seen (opened). */
       "link.spaces.seen": (id: string, itemId?: string) => Promise<void>;
       "link.spaces.notify": (id: string, mode: SpaceNotify) => Promise<void>;
@@ -2491,6 +2521,35 @@ declare global {
       revokeCredentialGrant(id: string): Promise<boolean>;
       /** Recent credential use audit entries (who, what, where, when, outcome — never values). */
       credentialAudit(options?: { limit?: number; botId?: string; credentialId?: string }): Promise<CredentialAuditEntry[]>;
+      /** Lists standing per-recipient outbound email/iMessage approvals (owner-device-only). */
+      recipientGrants(filter?: { botId?: string; channel?: "email" | "imessage"; connector?: string }): Promise<RecipientGrant[]>;
+      /** Creates or updates a standing per-recipient approval (owner-device-only). */
+      setRecipientGrant(input: {
+        botId: string;
+        botName?: string;
+        channel: "email" | "imessage";
+        connector: string;
+        recipient: string;
+        account?: string;
+      }): Promise<RecipientGrant>;
+      /** Immediately revokes one standing per-recipient approval by id. */
+      revokeRecipientGrant(id: string): Promise<boolean>;
+      /** Recent recipient approval audit entries (no message content). */
+      recipientAudit(options?: { limit?: number; botId?: string; channel?: string; connector?: string }): Promise<RecipientAuditEntry[]>;
+      /** Lists active in-memory protected OTP handles (safe metadata only — never digits). */
+      otpHandles(): Promise<OtpHandleMeta[]>;
+      /** Immediately wipes and discards one in-memory protected OTP handle. */
+      revokeOtpHandle(id: string): Promise<boolean>;
+      /** Grouped overview counts for the unified Permissions screen. */
+      permissionsOverview(): Promise<PermissionsOverview>;
+      /** Routine connector scopes (all routines, or one routine with bot narrowing caps). */
+      routineToolScopes(routineId?: string): Promise<{ routines: RoutineScopeSummary[] } | RoutineScopeSummary>;
+      /** Sets or clears one routine's connector scope (inherit, off, read, write). */
+      setRoutineToolScope(routineId: string, target: string, level: ConnectorScopeLevel): Promise<RoutineScopeSummary>;
+      /** Space connector scopes (all Spaces, or one Space). */
+      spaceToolScopes(spaceId?: string): Promise<{ spaces: SpaceScopeSummary[] } | SpaceScopeSummary>;
+      /** Sets or clears one Space's connector scope (inherit, off, read, write). */
+      setSpaceToolScope(spaceId: string, target: string, level: ConnectorScopeLevel): Promise<SpaceScopeSummary>;
       /** Stripe Link Agent Wallet connection status, spend limits, and verification status (never tokens). */
       linkWalletStatus(options?: { refresh?: boolean }): Promise<LinkWalletStatus>;
       /** Start Link OAuth device-flow sign-in (returns public URL + user_code only). */
@@ -2639,6 +2698,24 @@ declare global {
       botMemoryUndoForget(botId: string, entryId: string): Promise<MemoryUndoForgetResult>;
       botMemoryErase(botId: string, target: string | { id?: string; text?: string }): Promise<MemoryEraseResult>;
       setBotContinuityShare(botId: string, share: "on" | "off" | "default" | null): Promise<{ botId: string; continuityShare: "on" | "off" | null }>;
+      /** Memory import with owner review ("memory-import-v1"). */
+      pickMemoryImportZip(botId: string): Promise<PickedMemoryImportZip | null>;
+      botMemoryImportConnectors(botId: string): Promise<MemoryImportConnectorsStatus>;
+      botMemoryImportUploadChunk(botId: string, chunk: MemoryImportUploadChunk): Promise<MemoryImportUploadChunkResult>;
+      botMemoryImportParse(botId: string, input: MemoryImportParseInput): Promise<MemoryImportParseResult | MemoryImportPendingResult>;
+      botMemoryImportStatus(botId: string, operationId: string): Promise<MemoryImportStatusResult>;
+      botMemoryImportConfirm(botId: string, importId: string, acceptedIds: string[]): Promise<MemoryImportConfirmResult>;
+      botMemoryImportCancel(botId: string, targetId: string): Promise<{ ok: true }>;
+      /** Owner relationships graph (people/ and groups/, "people-graph-v1"). */
+      peopleList(options?: PeopleListOptions): Promise<PeopleListView>;
+      peopleRead(kind: PeopleEntityKind, slug: string): Promise<PersonPage>;
+      peopleSearch(options?: PeopleSearchOptions): Promise<PeopleSearchView>;
+      peopleSave(input: PeopleSaveInput): Promise<PeopleSaveResult>;
+      peopleMerge(input: { kind?: PeopleEntityKind; sourceSlug: string; targetSlug: string }): Promise<{ ok: true; kind: PeopleEntityKind; mergedFrom: string; targetSlug: string }>;
+      peopleForgetFact(entryId: string): Promise<{ ok: true; forgottenIds: string[]; affectedBots: string[] }>;
+      peopleDelete(kind: PeopleEntityKind, slug: string): Promise<{ ok: true; kind: PeopleEntityKind; slug: string; deletedFacts: number }>;
+      peopleErase(target: string | { id: string } | { kind: PeopleEntityKind; slug: string }): Promise<MemoryEraseResult>;
+      peopleExplain(options?: MemoryExplainOptions): Promise<MemoryExplainView>;
       /** A bot's profile files (desktop/bot-profile-files.mjs). The owner's alone; from another computer, needs "bot-profile-files-v1". */
       botProfile(botId: string): Promise<BotProfileFiles>;
       /** Saves one profile file over the text it had when it was read; refused with a plain sentence when it changed since. */
@@ -2744,7 +2821,7 @@ declare global {
       send(
         id: string,
         text: string,
-        options?: { clientMessageId?: string; attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" | "interrupt"; agent?: MessageAgent },
+        options?: { clientMessageId?: string; attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" | "interrupt"; agent?: MessageAgent; tz?: string; location?: MessageLocation },
       ): Promise<void>;
       stop(id: string): Promise<void>;
       /** Stops one helper or background command of the chat's turn, by its id (a helper's id is the id of the step that started it). "stop-helper-v1". */
@@ -3684,6 +3761,11 @@ export type Panel = {
   /** Unified multi-host metadata: which computer owns this panel. */
   hostId?: string;
   hostName?: string;
+  /** Per-panel SQLite and versioned build metadata (Continuity 13). */
+  sqlite?: boolean;
+  liveVersion?: number;
+  versionCount?: number;
+  frameRev?: number;
 };
 
 export type ModelChoice = {
@@ -4009,7 +4091,27 @@ export type ComputerUseStatus = {
   notes: string[];
 };
 
+/** Owner home and optional work IANA time zones ("timezones-v1"). */
+export type MessageLocation =
+  | string
+  | {
+      label?: string;
+      name?: string;
+      city?: string;
+      region?: string;
+      country?: string;
+      address?: string;
+      street?: string;
+      postalCode?: string;
+      latitude?: number;
+      longitude?: number;
+    };
+
+export type Timezones = { home?: string | null; work?: string | null };
+
 export type Preferences = {
+  /** Owner home and optional work IANA time zones ("timezones-v1", owner-only). */
+  timezones?: Timezones;
   fastMode?: FastMode;
   model: ModelChoice;
   /** The Default routines model: routines without their own use it before their bot's (desktop/workspace.mjs, effectiveModel). */
@@ -4382,6 +4484,18 @@ export type AgentRequest = {
   credentialName?: string;
   credentialSource?: string;
   destination?: string;
+  /** True on an outbound single-recipient standing approval card (email or iMessage). */
+  recipientGrant?: true;
+  recipient?: string;
+  recipientLabel?: string;
+  channel?: "email" | "imessage";
+  connector?: string;
+  account?: string;
+  /** True on a one-tap protected OTP code fill approval card (single-use, never standing). */
+  otpGrant?: true;
+  otpOrigin?: string;
+  otpSource?: string;
+  otpSender?: string;
   artifactGrant?: true;
   rememberScope?: "bot";
   botName?: string;
@@ -5183,7 +5297,7 @@ export type LearningPatch = {
 export type ModelSwitchSide = { model: string; provider?: string; reasoningEffort?: string; label: string };
 
 /** Tiered personal memory types ("continuity-v1", desktop/memory-tier.mjs). */
-export type MemoryKind = "world" | "experience" | "opinion" | "rule" | "reflection" | "episode";
+export type MemoryKind = "world" | "experience" | "opinion" | "rule" | "reflection" | "episode" | "person";
 export type MemorySensitivity = "normal" | "sensitive";
 export type MemoryTombstone = { at: number; by: string; reason: "forget" | "erased"; textDroppedAt?: number };
 export type MemorySourceView = {
@@ -5204,7 +5318,7 @@ export type MemorySourceView = {
 };
 export type MemoryHistoryEntry = {
   id: string;
-  store: "bank" | "daily";
+  store: "bank" | "daily" | "people";
   kind: MemoryKind;
   text: string;
   confidence: number;
@@ -5245,7 +5359,7 @@ export type MemorySearchOptions = {
 };
 export type MemorySearchEntry = {
   id: string;
-  store: "bank" | "daily";
+  store: "bank" | "daily" | "people";
   kind: MemoryKind;
   text: string;
   confidence: number;
@@ -5316,7 +5430,193 @@ export type MemoryUndoForgetResult = {
 };
 export type MemoryEraseResult = {
   ok: true;
-  erasedIds: string[];
-  erasedCount: number;
+  erasedIds?: string[];
+  erasedId?: string;
+  erasedCount?: number;
   restartedChats?: number;
+};
+export type PickedMemoryImportZip = {
+  path?: string;
+  uploadId?: string;
+  name: string;
+  size: number;
+  hostId?: string;
+};
+export type MemoryImportConnectorsStatus = {
+  available: boolean;
+  mail: string[];
+  calendar: string[];
+  blockedByBackgroundSync: string[];
+  modelLabel?: string;
+};
+export type MemoryImportUploadChunk = {
+  uploadId: string;
+  name: string;
+  offset: number;
+  data: string;
+  last?: boolean;
+};
+export type MemoryImportUploadChunkResult = {
+  uploadId: string;
+  name: string;
+  size: number;
+  done: boolean;
+};
+export type MemoryImportParseInput =
+  | { mode: "summary"; text: string; filename?: string; operationId?: string; background?: boolean }
+  | { mode: "zip"; path?: string; uploadId?: string; provider?: "auto" | "chatgpt" | "claude" | "gemini"; hostId?: string; operationId?: string; background?: boolean }
+  | { mode: "connectors"; days?: number; operationId?: string; background?: boolean };
+export type MemoryImportPendingResult = {
+  pending: true;
+  operationId: string;
+  botId: string;
+};
+export type MemoryImportStatusResult = {
+  status: "running" | "ready" | "error" | "cancelled" | "missing";
+  operationId: string;
+  result?: MemoryImportParseResult;
+  error?: string;
+};
+export type MemoryImportCandidateView = {
+  id: string;
+  group: "facts" | "people" | "preferences" | "projects";
+  kind: "world" | "experience" | "opinion" | "rule" | "person";
+  text: string;
+  confidence: number;
+  sensitivity: "normal";
+  source: {
+    type: "import";
+    importId: string;
+    provider: "summary" | "chatgpt" | "claude" | "gemini" | "mail" | "calendar";
+    file?: string;
+    line?: number;
+  };
+  person?: { name: string; slug: string; relation?: string; aliases?: string[] };
+  domain?: string;
+};
+export type MemoryImportStats = {
+  chunksProcessed: number;
+  totalExtracted: number;
+  filteredGuard: number;
+  filteredSensitive: number;
+  filteredErased: number;
+  filteredDuplicate: number;
+  entriesScanned?: number;
+  itemsScanned?: number;
+  bytesRead?: number;
+  connectorsUsed?: string[];
+};
+export type MemoryImportConnectorError = {
+  connector: string;
+  message: string;
+};
+export type MemoryImportParseResult = {
+  importId: string;
+  botId: string;
+  mode: "summary" | "zip" | "connectors";
+  provider: "summary" | "chatgpt" | "claude" | "gemini" | "mail" | "calendar" | "connectors";
+  detectedProvider?: "chatgpt" | "claude" | "gemini" | "unknown";
+  ambiguousProvider?: boolean;
+  filename?: string;
+  uploadId?: string;
+  noConnectorsAvailable?: boolean;
+  emptyReason?: string;
+  connectorErrors?: MemoryImportConnectorError[];
+  stats: MemoryImportStats;
+  candidates: MemoryImportCandidateView[];
+};
+export type MemoryImportConfirmResult = {
+  ok: true;
+  importId: string;
+  savedBank: number;
+  savedPeople: number;
+  duplicates: number;
+  rejected: number;
+  savedIds: string[];
+};
+
+/** Owner relationships graph types ("people-graph-v1", desktop/people-graph.mjs). */
+export type PeopleEntityKind = "person" | "group";
+export type PeopleClosenessTier = "Close" | "Regular" | "Occasional";
+export type PeopleListOptions = { kind?: PeopleEntityKind | "all"; query?: string; botId?: string };
+export type PersonSummary = {
+  kind: PeopleEntityKind;
+  slug: string;
+  name: string;
+  aliases: string[];
+  relation: string;
+  isChild: boolean;
+  summary: string;
+  lastSeen: number;
+  mentionCount: number;
+  closeness: number;
+  closenessTier: PeopleClosenessTier;
+  factCount: number;
+  bots: string[];
+};
+export type PeopleListView = {
+  total: number;
+  peopleCount: number;
+  groupsCount: number;
+  items: PersonSummary[];
+};
+export type PersonFact = {
+  id: string;
+  kind: PeopleEntityKind;
+  text: string;
+  confidence: number;
+  sensitivity: MemorySensitivity;
+  by?: string;
+  bots: string[];
+  createdAt: number;
+  updatedAt: number;
+  observedAt?: number;
+  supersedes?: string[];
+  source: MemorySourceView;
+};
+export type PersonPage = {
+  found: boolean;
+  note: string;
+  kind?: PeopleEntityKind;
+  slug?: string;
+  name?: string;
+  aliases?: string[];
+  relation?: string;
+  isChild?: boolean;
+  summary?: string;
+  lastSeen?: number;
+  mentionCount?: number;
+  closeness?: number;
+  closenessTier?: PeopleClosenessTier;
+  bots?: string[];
+  markdown?: string;
+  facts?: PersonFact[];
+  forgottenFacts?: { id: string; text: string; forgottenAt: number; bots: string[] }[];
+};
+export type PeopleSearchOptions = { query?: string; kind?: PeopleEntityKind | "all"; limit?: number };
+export type PeopleSearchView = {
+  note: string;
+  total: number;
+  results: (PersonSummary & { matchingFacts: { id: string; text: string; confidence: number; sensitivity: MemorySensitivity }[] })[];
+};
+export type PeopleSaveInput = {
+  kind?: PeopleEntityKind;
+  slug?: string;
+  name?: string;
+  aliases?: string[];
+  relation?: string;
+  isChild?: boolean;
+  summary?: string;
+  fact?: string;
+  replaces?: string;
+  confidence?: number;
+  sensitivity?: MemorySensitivity;
+  botId?: string;
+  bots?: string[];
+};
+export type PeopleSaveResult = {
+  ok: true;
+  created: boolean;
+  kind: PeopleEntityKind;
+  slug: string;
 };

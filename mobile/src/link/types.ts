@@ -388,6 +388,8 @@ export type Message = {
   modelSwitch?: { from: ModelSwitchSide; to: ModelSwitchSide; cause?: "picker" | "command" | "bot-default" | "router" };
   role: "assistant" | "user" | "command";
   text: string;
+  /** Validated IANA time zone of the client device when the owner sent this message ("timezones-v1"). */
+  tz?: string;
   mentions?: Mention[];
   plain?: boolean;
   runId?: string;
@@ -763,7 +765,8 @@ export type Cadence =
   | { kind: "once"; date: string; time: string }
   | { kind: "daily" | "weekdays"; time: string }
   | { kind: "weekly"; time: string; days: number[] }
-  | { kind: "custom"; cron: string };
+  | { kind: "custom"; cron: string }
+  | { kind: "geofence"; label: string; event: "enter" | "exit" | "both" };
 export type ChatSchedule = {
   id: number;
   prompt: string;
@@ -1365,6 +1368,18 @@ export type AgentRequest = {
   credentialName?: string;
   credentialSource?: string;
   destination?: string;
+  /** True on an outbound single-recipient standing approval card (email or iMessage). */
+  recipientGrant?: true;
+  recipient?: string;
+  recipientLabel?: string;
+  channel?: "email" | "imessage";
+  connector?: string;
+  account?: string;
+  /** True on a one-tap protected OTP code fill approval card (single-use, never standing). */
+  otpGrant?: true;
+  otpOrigin?: string;
+  otpSource?: string;
+  otpSender?: string;
   artifactGrant?: true;
   rememberScope?: "bot";
   botName?: string;
@@ -1481,9 +1496,44 @@ export type PanelNote = { id: string; by: string; name: string; text: string; at
  * A panel as a device is sent it ("spaces-v1"). A member gets it without its project, without its
  * chats unless they are in them, and without its routine's prompt unless they may change the space.
  */
+export type PanelVersionEntry = {
+  id: string;
+  version: number;
+  createdAt: number;
+  title?: string;
+  revision?: number;
+  hasDbSnapshot: boolean;
+  dbBytes?: number;
+  live: boolean;
+};
+export type PanelVersionsResult = {
+  frameId: string | null;
+  liveVersion: number | null;
+  hasSqlite: boolean;
+  versions: PanelVersionEntry[];
+};
+export type PanelDbQueryResult = {
+  rows: Record<string, unknown>[];
+  columns: string[];
+  truncated?: boolean;
+};
+export type PanelDbExecResult = {
+  changes: number | string;
+  lastInsertRowid: number | string | null;
+};
+export type PanelSnapshotExport = {
+  name: string;
+  title: string;
+  html: string;
+  capturedAt: number;
+};
 export type PanelView = Omit<Panel, "chatId" | "routine"> & {
   chatId?: string;
   routine: (Omit<NonNullable<Panel["routine"]>, "prompt"> & { prompt?: string; setBy?: string; promptBy?: string }) | null;
+  sqlite?: boolean;
+  liveVersion?: number;
+  versionCount?: number;
+  frameRev?: number;
 };
 /** One source host's built-in space rolled into a merged virtual space in unified mode. */
 export type MergedSpaceSource = {
@@ -1531,6 +1581,8 @@ export type SpaceSummary = {
   /** Of those, changed since the person last opened it (99 at most). */
   changed: number;
   pinned: boolean;
+  /** Canonical cross-host pin order rank when synced across unified hosts. */
+  pinRank?: number;
   notify: SpaceNotify;
   /** Other people looking at it now. */
   here: (Person & { panelId?: string })[];
@@ -2029,7 +2081,36 @@ export type ModelHold = {
   reason?: string;
 };
 
+export type MessageLocation =
+  | string
+  | {
+      label?: string;
+      name?: string;
+      city?: string;
+      region?: string;
+      country?: string;
+      address?: string;
+      street?: string;
+      postalCode?: string;
+      latitude?: number;
+      longitude?: number;
+    };
+/** Owner home and optional work IANA time zones ("timezones-v1"). */
+export type Timezones = { home?: string | null; work?: string | null };
+/** Opt-in phone geofence transition event sent to host ("geofences-v1"). Never includes coordinates or radius. */
+export type GeofenceEvent = { label: string; event: "enter" | "exit"; at: number };
+export type GeofenceEventResult = {
+  ok: boolean;
+  deduped: boolean;
+  event: GeofenceEvent;
+  routines: string[];
+  workflows: { workflowId: string; runId: string }[];
+  proactive: { delivered: boolean; reason?: string; bots?: string[] };
+};
+
 export type Preferences = {
+  /** Owner home and optional work IANA time zones ("timezones-v1", owner-only). */
+  timezones?: Timezones;
   fastMode?: FastMode;
   model: ModelChoice;
   /** The Default routines model ("routine-models-v1"): routines without their own use it before their bot's. */
@@ -2647,7 +2728,7 @@ export type ChannelAuditEntry = {
   replyParts?: number;
 };
 
-export type WorkflowTriggerKind = "task" | "schedule" | "manual" | "routine" | "chat" | "webhook" | "github" | "channel";
+export type WorkflowTriggerKind = "task" | "schedule" | "manual" | "routine" | "chat" | "webhook" | "github" | "channel" | "geofence";
 
 export type WorkflowGithubSignIn = {
   status: "idle" | "starting" | "waiting" | "done" | "failed";
@@ -3602,6 +3683,23 @@ export type Calls = {
   botMemoryUndoForget(botId: string, entryId: string): MemoryUndoForgetResult;
   botMemoryErase(botId: string, target: string | { id?: string; text?: string }): MemoryEraseResult;
   setBotContinuityShare(botId: string, share: "on" | "off" | "default" | null): { botId: string; continuityShare: "on" | "off" | null };
+  /** Memory import with owner review ("memory-import-v1"). */
+  botMemoryImportConnectors(botId: string): MemoryImportConnectorsStatus;
+  botMemoryImportUploadChunk(botId: string, chunk: MemoryImportUploadChunk): MemoryImportUploadChunkResult;
+  botMemoryImportParse(botId: string, input: MemoryImportParseInput): MemoryImportParseResult | MemoryImportPendingResult;
+  botMemoryImportStatus(botId: string, operationId: string): MemoryImportStatusResult;
+  botMemoryImportConfirm(botId: string, importId: string, acceptedIds: string[]): MemoryImportConfirmResult;
+  botMemoryImportCancel(botId: string, targetId: string): { ok: true };
+  /** Owner relationships graph (people/ and groups/, "people-graph-v1"). */
+  peopleList(options?: PeopleListOptions): PeopleListView;
+  peopleRead(kind: PeopleEntityKind, slug: string): PersonPage;
+  peopleSearch(options?: PeopleSearchOptions): PeopleSearchView;
+  peopleSave(input: PeopleSaveInput): PeopleSaveResult;
+  peopleMerge(input: { kind?: PeopleEntityKind; sourceSlug: string; targetSlug: string }): { ok: true; kind: PeopleEntityKind; mergedFrom: string; targetSlug: string };
+  peopleForgetFact(entryId: string): { ok: true; forgottenIds: string[]; affectedBots: string[] };
+  peopleDelete(kind: PeopleEntityKind, slug: string): { ok: true; kind: PeopleEntityKind; slug: string; deletedFacts: number };
+  peopleErase(target: string | { id: string } | { kind: PeopleEntityKind; slug: string }): MemoryEraseResult;
+  peopleExplain(options?: MemoryExplainOptions): MemoryExplainView;
   /** A bot's profile files, the owner's alone. Needs "bot-profile-files-v1". */
   botProfile(botId: string): BotProfileFiles;
   /**
@@ -3676,7 +3774,7 @@ export type Calls = {
   startJobTurn(chatId: string): void;
   /** While the chat works, `delivery` picks "steer" (default), "queue", or "interrupt" (stops the active reply and sends right away). */
   recordVoiceLine(chatId: string, id: string, text: string, final: boolean, options?: { role: "assistant"; sessionId: string; afterVoiceId?: string }): void;
-  send(chatId: string, text: string, options?: { clientMessageId?: string; voiceId?: string; notify?: false; quote?: string; mentions?: MentionInput[]; attachments?: { name: string; path: string }[]; delivery?: "steer" | "queue" | "interrupt"; agent?: { botId: string; model?: ModelChoice } }): void;
+  send(chatId: string, text: string, options?: { clientMessageId?: string; voiceId?: string; notify?: false; quote?: string; mentions?: MentionInput[]; attachments?: { name: string; path: string }[]; delivery?: "steer" | "queue" | "interrupt"; agent?: { botId: string; model?: ModelChoice }; tz?: string; location?: MessageLocation }): void;
   mentionables(chatId: string | undefined, botId?: string): Mentionables;
   /** Sets or clears ("people-avatars-v1") the caller's own picture: a 256 × 256 JPEG data URL, or null. Answers what is kept. */
   setMyAvatar(image: string | null): { avatar?: string };
@@ -4043,6 +4141,11 @@ export type Calls = {
   "spaces.patchState"(panelId: string, patch: Record<string, unknown>, label?: string): { rev: number };
   "spaces.note"(panelId: string, text: string): string;
   "spaces.removeNote"(panelId: string, noteId: string): void;
+  "spaces.dbQuery"(panelId: string, sql: string, params?: unknown[] | Record<string, unknown>): PanelDbQueryResult;
+  "spaces.dbExec"(panelId: string, sql: string, params?: unknown[] | Record<string, unknown>): PanelDbExecResult;
+  "spaces.versions"(panelId: string): PanelVersionsResult;
+  "spaces.rollback"(panelId: string, versionId: string): { version: number; versionId: string; revision: number; frameRev: number; restoredDb: boolean };
+  "spaces.exportSnapshot"(panelId: string): PanelSnapshotExport;
   /** Who can open a space. "link" makes a link when there is none. */
   /**
    * Sections on the Chats screen ("chat-sections-v1"): the caller's own way to group their chats.
@@ -4064,7 +4167,7 @@ export type Calls = {
   /** A fresh link; the old one stops working. */
   "link.spaces.newLink"(id: string): { link: string };
   /** The caller's own order and pins. */
-  "link.spaces.arrange"(input: { order: string[]; pinned: string[] }): null;
+  "link.spaces.arrange"(input: { order: string[]; pinned: string[]; pinOrder?: string[] }): null;
   /** With `itemId`, only that panel or card was seen (opened). An older computer takes it as the whole space. */
   "link.spaces.seen"(id: string, itemId?: string): null;
   "link.spaces.notify"(id: string, mode: SpaceNotify): null;
@@ -4156,6 +4259,90 @@ export type Calls = {
   "link.credentials.revokeGrant"(id: string): boolean;
   /** Lists recent credential use audit entries (never values). */
   "link.credentials.audit"(options?: { limit?: number; botId?: string; credentialId?: string }): CredentialAuditEntry[];
+  /** Lists standing per-recipient outbound email/iMessage approvals (owner-device-only). */
+  "link.recipients.grants"(filter?: { botId?: string; channel?: "email" | "imessage"; connector?: string }): Array<{
+    id: string;
+    botId: string;
+    botName: string;
+    channel: "email" | "imessage";
+    connector: string;
+    recipient: string;
+    account?: string;
+    createdAt: number;
+    updatedAt: number;
+    lastUsedAt: number | null;
+    useCount: number;
+  }>;
+  /** Creates or updates a standing per-recipient approval (owner-device-only). */
+  "link.recipients.setGrant"(input: {
+    botId: string;
+    botName?: string;
+    channel: "email" | "imessage";
+    connector: string;
+    recipient: string;
+    account?: string;
+  }): {
+    id: string;
+    botId: string;
+    botName: string;
+    channel: "email" | "imessage";
+    connector: string;
+    recipient: string;
+    account?: string;
+    createdAt: number;
+    updatedAt: number;
+    lastUsedAt: number | null;
+    useCount: number;
+  };
+  /** Immediately revokes one standing per-recipient approval. */
+  "link.recipients.revokeGrant"(id: string): boolean;
+  /** Lists recent recipient approval audit entries (no message content). */
+  "link.recipients.audit"(options?: { limit?: number; botId?: string; channel?: string; connector?: string }): Array<{
+    id: string;
+    at: number;
+    botId: string;
+    botName: string;
+    channel: string;
+    connector: string;
+    recipient: string;
+    account?: string;
+    outcome: string;
+    grantId?: string;
+    reason?: string;
+  }>;
+  /** Lists active in-memory protected OTP handles (safe metadata only — never digits). */
+  "link.otp.list"(): Array<{
+    id: string;
+    handle: string;
+    origin: string;
+    source: string;
+    sender: string;
+    botId: string;
+    botName: string;
+    chatId: string;
+    receivedAt: number;
+    createdAt: number;
+    expiresAt: number;
+    paymentHandle?: string;
+  }>;
+  /** Immediately wipes and discards an active in-memory protected OTP handle. */
+  "link.otp.revoke"(id: string): boolean;
+  /** Grouped overview counts for the unified Permissions screen ("permissions-v1"). */
+  permissionsOverview(): {
+    bots: { count: number; allProjects: boolean };
+    routines: { count: number; scopedCount: number };
+    spaces: { count: number; scopedCount: number };
+    recipients: { count: number };
+    codes: { count: number };
+  };
+  /** Routine connector scopes (all routines or one routine with bot narrowing caps). */
+  routineToolScopes(routineId?: string): Record<string, unknown>;
+  /** Sets or clears one routine's connector scope (inherit, off, read, write). */
+  setRoutineToolScope(routineId: string, target: string, level: "inherit" | "off" | "read" | "write"): Record<string, unknown>;
+  /** Space connector scopes (all Spaces or one Space). */
+  spaceToolScopes(spaceId?: string): Record<string, unknown>;
+  /** Sets or clears one Space's connector scope (inherit, off, read, write). */
+  setSpaceToolScope(spaceId: string, target: string, level: "inherit" | "off" | "read" | "write"): Record<string, unknown>;
   /** Stripe Link Agent Wallet connection status, spend limits, and verification status (never tokens). */
   linkWalletStatus(options?: { refresh?: boolean }): LinkWalletStatus;
   /** Start Link OAuth device-flow sign-in (returns public URL + user_code only). */
@@ -4213,6 +4400,8 @@ export type Calls = {
   "link.device.answer"(id: string, answer: DeviceAnswer): void;
   /** The file an ask sends along (a picture to save), as base64. Only for the phone the ask is addressed to, while it is open. */
   "link.device.file"(id: string): { name: string; data: string };
+  /** Opt-in owner phone geofence transition ("geofences-v1"): carries only place label, enter/exit, and timestamp. */
+  "link.device.geofence"(event: GeofenceEvent): GeofenceEventResult;
   // ---- Voice ("voice-v1")
   "link.voice.set"(patch: VoicePatch): void;
   /** Saves a provider's key on the computer (a string, or a saved credential), or removes it with null. It is never sent back. */
@@ -4531,7 +4720,7 @@ export type LearningPatch = {
 export type ModelSwitchSide = { model: string; provider?: string; reasoningEffort?: string; label: string };
 
 /** Tiered personal memory types ("continuity-v1", desktop/memory-tier.mjs). */
-export type MemoryKind = "world" | "experience" | "opinion" | "rule" | "reflection" | "episode";
+export type MemoryKind = "world" | "experience" | "opinion" | "rule" | "reflection" | "episode" | "person";
 export type MemorySensitivity = "normal" | "sensitive";
 export type MemoryTombstone = { at: number; by: string; reason: "forget" | "erased"; textDroppedAt?: number };
 export type MemorySourceView = {
@@ -4552,7 +4741,7 @@ export type MemorySourceView = {
 };
 export type MemoryHistoryEntry = {
   id: string;
-  store: "bank" | "daily";
+  store: "bank" | "daily" | "people";
   kind: MemoryKind;
   text: string;
   confidence: number;
@@ -4593,7 +4782,7 @@ export type MemorySearchOptions = {
 };
 export type MemorySearchEntry = {
   id: string;
-  store: "bank" | "daily";
+  store: "bank" | "daily" | "people";
   kind: MemoryKind;
   text: string;
   confidence: number;
@@ -4664,7 +4853,186 @@ export type MemoryUndoForgetResult = {
 };
 export type MemoryEraseResult = {
   ok: true;
-  erasedIds: string[];
-  erasedCount: number;
+  erasedIds?: string[];
+  erasedId?: string;
+  erasedCount?: number;
   restartedChats?: number;
+};
+export type MemoryImportConnectorsStatus = {
+  available: boolean;
+  mail: string[];
+  calendar: string[];
+  blockedByBackgroundSync: string[];
+  modelLabel?: string;
+};
+export type MemoryImportUploadChunk = {
+  uploadId: string;
+  name: string;
+  offset: number;
+  data: string;
+  last?: boolean;
+};
+export type MemoryImportUploadChunkResult = {
+  uploadId: string;
+  name: string;
+  size: number;
+  done: boolean;
+};
+export type MemoryImportParseInput =
+  | { mode: "summary"; text: string; filename?: string; operationId?: string; background?: boolean }
+  | { mode: "zip"; uploadId: string; provider?: "auto" | "chatgpt" | "claude" | "gemini"; operationId?: string; background?: boolean }
+  | { mode: "connectors"; days?: number; operationId?: string; background?: boolean };
+export type MemoryImportPendingResult = {
+  pending: true;
+  operationId: string;
+  botId: string;
+};
+export type MemoryImportStatusResult = {
+  status: "running" | "ready" | "error" | "cancelled" | "missing";
+  operationId: string;
+  result?: MemoryImportParseResult;
+  error?: string;
+};
+export type MemoryImportCandidateView = {
+  id: string;
+  group: "facts" | "people" | "preferences" | "projects";
+  kind: "world" | "experience" | "opinion" | "rule" | "person";
+  text: string;
+  confidence: number;
+  sensitivity: "normal";
+  source: {
+    type: "import";
+    importId: string;
+    provider: "summary" | "chatgpt" | "claude" | "gemini" | "mail" | "calendar";
+    file?: string;
+    line?: number;
+  };
+  person?: { name: string; slug: string; relation?: string; aliases?: string[] };
+  domain?: string;
+};
+export type MemoryImportStats = {
+  chunksProcessed: number;
+  totalExtracted: number;
+  filteredGuard: number;
+  filteredSensitive: number;
+  filteredErased: number;
+  filteredDuplicate: number;
+  entriesScanned?: number;
+  itemsScanned?: number;
+  bytesRead?: number;
+  connectorsUsed?: string[];
+};
+export type MemoryImportConnectorError = {
+  connector: string;
+  message: string;
+};
+export type MemoryImportParseResult = {
+  importId: string;
+  botId: string;
+  mode: "summary" | "zip" | "connectors";
+  provider: "summary" | "chatgpt" | "claude" | "gemini" | "mail" | "calendar" | "connectors";
+  detectedProvider?: "chatgpt" | "claude" | "gemini" | "unknown";
+  ambiguousProvider?: boolean;
+  filename?: string;
+  uploadId?: string;
+  noConnectorsAvailable?: boolean;
+  emptyReason?: string;
+  connectorErrors?: MemoryImportConnectorError[];
+  stats: MemoryImportStats;
+  candidates: MemoryImportCandidateView[];
+};
+export type MemoryImportConfirmResult = {
+  ok: true;
+  importId: string;
+  savedBank: number;
+  savedPeople: number;
+  duplicates: number;
+  rejected: number;
+  savedIds: string[];
+};
+
+/** Owner relationships graph types ("people-graph-v1", desktop/people-graph.mjs). */
+export type PeopleEntityKind = "person" | "group";
+export type PeopleClosenessTier = "Close" | "Regular" | "Occasional";
+export type PeopleListOptions = { kind?: PeopleEntityKind | "all"; query?: string; botId?: string };
+export type PersonSummary = {
+  kind: PeopleEntityKind;
+  slug: string;
+  name: string;
+  aliases: string[];
+  relation: string;
+  isChild: boolean;
+  summary: string;
+  lastSeen: number;
+  mentionCount: number;
+  closeness: number;
+  closenessTier: PeopleClosenessTier;
+  factCount: number;
+  bots: string[];
+};
+export type PeopleListView = {
+  total: number;
+  peopleCount: number;
+  groupsCount: number;
+  items: PersonSummary[];
+};
+export type PersonFact = {
+  id: string;
+  kind: PeopleEntityKind;
+  text: string;
+  confidence: number;
+  sensitivity: MemorySensitivity;
+  by?: string;
+  bots: string[];
+  createdAt: number;
+  updatedAt: number;
+  observedAt?: number;
+  supersedes?: string[];
+  source: MemorySourceView;
+};
+export type PersonPage = {
+  found: boolean;
+  note: string;
+  kind?: PeopleEntityKind;
+  slug?: string;
+  name?: string;
+  aliases?: string[];
+  relation?: string;
+  isChild?: boolean;
+  summary?: string;
+  lastSeen?: number;
+  mentionCount?: number;
+  closeness?: number;
+  closenessTier?: PeopleClosenessTier;
+  bots?: string[];
+  markdown?: string;
+  facts?: PersonFact[];
+  forgottenFacts?: { id: string; text: string; forgottenAt: number; bots: string[] }[];
+};
+export type PeopleSearchOptions = { query?: string; kind?: PeopleEntityKind | "all"; limit?: number };
+export type PeopleSearchView = {
+  note: string;
+  total: number;
+  results: (PersonSummary & { matchingFacts: { id: string; text: string; confidence: number; sensitivity: MemorySensitivity }[] })[];
+};
+export type PeopleSaveInput = {
+  kind?: PeopleEntityKind;
+  slug?: string;
+  name?: string;
+  aliases?: string[];
+  relation?: string;
+  isChild?: boolean;
+  summary?: string;
+  fact?: string;
+  replaces?: string;
+  confidence?: number;
+  sensitivity?: MemorySensitivity;
+  botId?: string;
+  bots?: string[];
+};
+export type PeopleSaveResult = {
+  ok: true;
+  created: boolean;
+  kind: PeopleEntityKind;
+  slug: string;
 };

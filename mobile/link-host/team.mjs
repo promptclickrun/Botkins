@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { random } from "./crypto.mjs";
 import { SILENT } from "./silent-reply.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
+import { isGeofenceRoutineChat, isGeofenceWorkflow, sanitizeMessageForMember } from "./parts.mjs";
 import { carouselOrderField, chatChipOrderField, chatDisplayField } from "./settings-sync.mjs";
 import { taskFiltersField } from "./task-factory.mjs";
 import { memberCanAccessTask } from "./task-roles.mjs";
@@ -63,6 +64,11 @@ const POLICY = {
   setBotToolPolicy: "owner",
   hostToolPolicy: "owner",
   setHostToolPolicy: "owner",
+  permissionsOverview: "owner",
+  routineToolScopes: "owner",
+  setRoutineToolScope: "owner",
+  spaceToolScopes: "owner",
+  setSpaceToolScope: "owner",
   botMemory: "owner",
   setBotMemory: "owner",
   botMemoryHistory: "owner",
@@ -72,6 +78,23 @@ const POLICY = {
   botMemoryUndoForget: "owner",
   botMemoryErase: "owner",
   setBotContinuityShare: "owner",
+  // Memory import ("memory-import-v1"): owner's phone or computer only.
+  botMemoryImportConnectors: "owner",
+  botMemoryImportUploadChunk: "owner",
+  botMemoryImportParse: "owner",
+  botMemoryImportStatus: "owner",
+  botMemoryImportConfirm: "owner",
+  botMemoryImportCancel: "owner",
+  // Owner relationships graph ("people-graph-v1"): strictly owner-only; peopleErase is OWNER_DEVICE_ONLY.
+  peopleList: "owner",
+  peopleRead: "owner",
+  peopleSearch: "owner",
+  peopleSave: "owner",
+  peopleMerge: "owner",
+  peopleForgetFact: "owner",
+  peopleDelete: "owner",
+  peopleErase: "owner",
+  peopleExplain: "owner",
   // A bot's profile files ("bot-profile-files-v1"): the owner's alone, as its memory is.
   botProfile: "owner",
   setBotProfile: "owner",
@@ -244,6 +267,11 @@ const POLICY = {
   "spaces.patchState": ["today", "use"],
   "spaces.note": ["today", "use"],
   "spaces.removeNote": ["today", "use"],
+  "spaces.dbQuery": ["today", "view"],
+  "spaces.dbExec": ["today", "use"],
+  "spaces.versions": ["today", "view"],
+  "spaces.rollback": ["today", "manage"],
+  "spaces.exportSnapshot": ["today", "view"],
   // A maker can always take sharing back, so sharing needs only to see spaces; widening is checked in spaceRule.
   "link.spaces.share": ["today", "view"],
   "link.spaces.newLink": ["today", "manage"],
@@ -443,6 +471,7 @@ const POLICY = {
   "link.device.sources": "owner",
   "link.device.answer": "owner",
   "link.device.file": "owner",
+  "link.device.geofence": "owner",
   "link.browser.state": "owner",
   "link.browser.answer": "owner",
   // Gadgets (gadget.mjs) are the owner's: an owner device names one, and a gadget makes its own calls.
@@ -484,6 +513,12 @@ const POLICY = {
   "link.credentials.setGrant": "owner",
   "link.credentials.revokeGrant": "owner",
   "link.credentials.audit": "owner",
+  "link.recipients.grants": "owner",
+  "link.recipients.setGrant": "owner",
+  "link.recipients.revokeGrant": "owner",
+  "link.recipients.audit": "owner",
+  "link.otp.list": "owner",
+  "link.otp.revoke": "owner",
   "link.credentials.protonPassInstallPlan": "owner",
   "link.credentials.protonPassInstall": "owner",
   "link.credentials.protonPassSignInStart": "owner",
@@ -707,7 +742,7 @@ const SELF_METHODS = new Set([
   "setMyAvatar",
   "link.feedback.send",
 ]);
-const BOT_METHODS = new Set(["updateBot", "setBotProactive", "proactiveAct", "proactiveTraces", "proactiveTrace", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "botMemory", "setBotMemory", "botMemoryHistory", "botMemorySearch", "botMemoryExplain", "botMemoryForget", "botMemoryUndoForget", "botMemoryErase", "setBotContinuityShare", "botProfile", "setBotProfile", "botVoiceContext", "rebuildBotVoiceContext", "botLearning", "setBotLearning", "saveTemplate", "exportTemplateText", "link.setLook"]);
+const BOT_METHODS = new Set(["updateBot", "setBotProactive", "proactiveAct", "proactiveTraces", "proactiveTrace", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "botMemory", "setBotMemory", "botMemoryHistory", "botMemorySearch", "botMemoryExplain", "botMemoryForget", "botMemoryUndoForget", "botMemoryErase", "setBotContinuityShare", "botMemoryImportConnectors", "botMemoryImportUploadChunk", "botMemoryImportParse", "botMemoryImportStatus", "botMemoryImportConfirm", "botMemoryImportCancel", "botProfile", "setBotProfile", "botVoiceContext", "rebuildBotVoiceContext", "botLearning", "setBotLearning", "saveTemplate", "exportTemplateText", "link.setLook"]);
 const CHAT_METHODS = new Set(["changeMainFork", "setChatFlags", "renameChat", "regenerateChatTitle", "exportChatText", "deleteChat", "forkChat", "reactToMessage", "chat.a2uiAction", "chat.a2uiFunction", "chat.a2uiPatchData", "warmChat", "setChatProject", "recordVoiceLine", "send", "stop", "stopHelper", "childWorkDetail", "unqueue", "sendNow", "compact", "sideQuestion", "clearApprovals", "mentionables", "link.messages", "link.step", "sidePane", "changeSchedule", "link.voice.live", "link.team.inviteToChat", "link.team.removeFromChat", "link.chats.setSection", "link.chats.setMessagePin", "mcpApps.view", "mcpApps.callTool", "mcpApps.readResource", "images.retry"]);
 /** What only the person who started a chat (or the owner) may do to it; someone invited may not. */
 const CREATOR_METHODS = new Set(["changeMainFork", "renameChat", "regenerateChatTitle", "deleteChat", "setChatProject", "changeSchedule", "setModel", "clearApprovals", "compact", "link.team.inviteToChat"]);
@@ -858,7 +893,7 @@ export function spacesViewOf(team, person) {
   const held = team?.views?.[person]?.spaces;
   const strings = (value) => (Array.isArray(value) ? value.filter((id) => typeof id === "string") : null);
   const map = (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : {});
-  return { order: strings(held?.order) ?? [], pinned: strings(held?.pinned), seen: map(held?.seen), seenItems: map(held?.seenItems), notify: map(held?.notify) };
+  return { order: strings(held?.order) ?? [], pinned: strings(held?.pinned), pinOrder: strings(held?.pinOrder), seen: map(held?.seen), seenItems: map(held?.seenItems), notify: map(held?.notify) };
 }
 
 /**
@@ -905,6 +940,20 @@ export function spaceView(team, records, person, context = {}) {
   // A person who never arranged their list starts with their own four built-in spaces pinned.
   const pinned = view.pinned ?? BUILTINS.flatMap((kind) => open.find(({ space }) => space.builtin === kind && makerOf(space) === person)?.space.id ?? []);
   const place = new Map([...pinned, ...view.order].map((id, index) => [id, index]).reverse());
+  const pinOrder = view.pinOrder;
+  const pinRankOf = (space, mine) => {
+    if (!Array.isArray(pinOrder) || !pinOrder.length) return undefined;
+    if (mine && BUILTINS.includes(space.builtin)) {
+      const idx = pinOrder.indexOf("builtin:" + space.builtin);
+      if (idx >= 0) return idx;
+    }
+    if (context.serverId) {
+      const idx = pinOrder.indexOf("host:" + context.serverId + ":" + space.id);
+      if (idx >= 0) return idx;
+    }
+    const plainIdx = pinOrder.indexOf(space.id);
+    return plainIdx >= 0 ? plainIdx : undefined;
+  };
   const summaries = open.map(({ space, can }) => {
     const share = spaceShare(team, space.id);
     const maker = makerOf(space);
@@ -913,6 +962,8 @@ export function spaceView(team, records, person, context = {}) {
     const picked = share.access === "members" && share.grants.some((grant) => grant.id === person);
     // "Once a day" for a space the person made or was picked for; off for one shared with everyone, and for a member's as the owner sees it.
     const notify = ["off", "daily", "all"].includes(view.notify[space.id]) ? view.notify[space.id] : mine || picked ? "daily" : "off";
+    const isPinned = pinned.includes(space.id);
+    const pinRank = isPinned ? pinRankOf(space, mine) : undefined;
     return {
       id: space.id,
       name: space.name,
@@ -929,7 +980,8 @@ export function spaceView(team, records, person, context = {}) {
       // A person's own tick or note is not news to them (`by`: who made the item's newest change, when a person did).
       // An item the person opened since its change is not news either (`seenItems`).
       changed: Math.min(99, items.filter((item) => (Number(item.updatedAt) || 0) > itemSeenAt(view, space.id, item.id) && item.by !== person).length),
-      pinned: pinned.includes(space.id),
+      pinned: isPinned,
+      ...(pinRank !== undefined && { pinRank }),
       notify,
       here: (context.here?.get?.(space.id) ?? []).filter((one) => one.id !== person).map((one) => ({ id: one.id, name: nameOf(one.id), ...(one.panelId && { panelId: one.panelId }) })),
       rev: Number(space.rev) || 0,
@@ -992,6 +1044,12 @@ function spaceRule(principal, team, role, method, args, lookups) {
     const panel = typeof id === "string" ? lookup("panel", id, lookups) : null;
     return panel && visible(role, panel.botId) ? panel : null;
   };
+  // View-only members never see hidden panels (matches desktop/spaces.mjs `read` & `_panelFor`).
+  const panelVisible = (panel, space) => {
+    if (!panel) return false;
+    const can = canIn(space);
+    return !!can && (can !== "view" || !panel.hidden);
+  };
   const change = (space, gone) => {
     const can = canIn(space);
     return !can ? gone : acts(can) ? "" : LOOK_ONLY;
@@ -1031,6 +1089,14 @@ function spaceRule(principal, team, role, method, args, lookups) {
       if (leaving !== "own" && panel.createdBy !== me) return MAKER_ONLY;
       return change(spaceOf(args[1]?.spaceId), GONE_SPACE);
     }
+    case "spaces.dbQuery":
+    case "spaces.versions":
+    case "spaces.exportSnapshot": {
+      const panel = panelOf(args[0]);
+      return panel && panelVisible(panel, spaceOf(panel.spaceId)) ? "" : GONE_PANEL;
+    }
+    case "spaces.dbExec":
+    case "spaces.rollback":
     case "spaces.patchState":
     case "spaces.note":
     case "spaces.removeNote":
@@ -1038,7 +1104,8 @@ function spaceRule(principal, team, role, method, args, lookups) {
     case "routine":
     case "refreshPanel": {
       const panel = panelOf(args[0]);
-      return panel ? change(spaceOf(panel.spaceId), GONE_PANEL) : GONE_PANEL;
+      if (!panel || !panelVisible(panel, spaceOf(panel.spaceId))) return GONE_PANEL;
+      return change(spaceOf(panel.spaceId), GONE_PANEL);
     }
     case "boardAct": {
       const card = typeof args[0] === "string" ? lookup("card", args[0], lookups) : null;
@@ -1388,6 +1455,9 @@ export const OWNER_DEVICE_ONLY = new Set([
   "link.credentials.unlock", "link.credentials.lock", "link.credentials.vaults", "link.credentials.items", "link.credentials.item",
   "link.credentials.link", "link.credentials.copy", "link.credentials.grants", "link.credentials.setGrant",
   "link.credentials.revokeGrant", "link.credentials.audit", "link.credentials.protonPassInstallPlan",
+  "link.recipients.grants", "link.recipients.setGrant", "link.recipients.revokeGrant", "link.recipients.audit",
+  "link.otp.list", "link.otp.revoke",
+  "permissionsOverview", "routineToolScopes", "setRoutineToolScope", "spaceToolScopes", "setSpaceToolScope",
   "link.credentials.protonPassInstall", "link.credentials.protonPassSignInStart", "link.credentials.protonPassSignInRead",
   "link.credentials.protonPassSignInInput", "link.credentials.protonPassSignInCancel", "link.credentials.protonPassDisconnect",
   "credentials", "removeCredential", "workflowCredentialChoices",
@@ -1400,8 +1470,17 @@ export const OWNER_DEVICE_ONLY = new Set([
   // Usage and diagnostics: the computer's Object and Device IDs, and the switch. A gadget neither reads the ids nor
   // undoes a phone's off.
   "telemetryStatus", "setTelemetry",
-  // Permanent memory erase (personal-continuity-spec.md §4.5): owner's phone or computer only, never a gadget.
+  // Permanent memory erase (personal-continuity-spec.md §4.5) and memory import (§9): owner's phone or computer only, never a gadget.
   "botMemoryErase",
+  "botMemoryImportConnectors",
+  "botMemoryImportUploadChunk",
+  "botMemoryImportParse",
+  "botMemoryImportStatus",
+  "botMemoryImportConfirm",
+  "botMemoryImportCancel",
+  // Opt-in phone geofence transitions (personal-continuity-spec.md §6.2 / §9): owner's phone only, never a gadget.
+  "link.device.geofence",
+  "peopleErase",
 ]);
 
 /** Whether a saved credential's reference ({ "$credential": id }) is anywhere in what was sent. */
@@ -1425,8 +1504,8 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     if (OWNER_DEVICE_ONLY.has(method)) return "Do that from your phone or computer.";
     // A gadget never names a saved credential (an MCP server's header, a provider token, an answer filled from the vault).
     if (namesCredential(args)) return "Do that from your phone or computer.";
-    // It may approve a credential's use once, as it answers any approval; a standing grant is made on a phone or computer.
-    if (method === "respond" && lookup("request", args[0], lookups)?.credentialGrant && ["today", "remember"].includes(args[1]?.action)) return "Approve this once here, or open it on your phone or computer to allow it for longer.";
+    // It may approve a credential or recipient send once, as it answers any approval; a standing grant is made on a phone or computer.
+    if (method === "respond" && (lookup("request", args[0], lookups)?.credentialGrant || lookup("request", args[0], lookups)?.recipientGrant || lookup("request", args[0], lookups)?.otpGrant) && ["today", "remember"].includes(args[1]?.action)) return "Approve this once here, or open it on your phone or computer to allow it for longer.";
   }
   if (principal?.kind === "owner") return "";
   if (principal?.kind !== "member") return "Only a paired owner or team member can do that.";
@@ -1478,6 +1557,34 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     return "Only the owner can remove, turn off, replace or edit a script command.";
   // A routine's script runs on the owner's computer, so only the owner writes or changes one ("routine-scripts-v1").
   if ((method === "createRoutine" && args[0]?.script != null) || (method === "updateRoutine" && args[1]?.script !== undefined)) return "Only the owner can add or change a routine's script.";
+  // Geofence triggers belong strictly to the owner's phone and places ("geofences-v1").
+  if ((method === "createRoutine" && args[0]?.cadence?.kind === "geofence") || (method === "updateRoutine" && args[1]?.cadence?.kind === "geofence")) {
+    return "Only the owner can create or edit a geofence routine.";
+  }
+  if (["updateRoutine", "setRoutineEnabled", "deleteRoutine", "runRoutine", "duplicateRoutine", "routineRuns", "routineRunDetail"].includes(method)) {
+    const routineChat = lookup("chat", args[0], lookups);
+    if (isGeofenceRoutineChat(routineChat)) return "Only the owner can manage a geofence routine.";
+  }
+  if (method === "workflowCreate" && isGeofenceWorkflow(args[0])) {
+    return "Only the owner can create a geofence workflow.";
+  }
+  if (method === "workflowUpdate") {
+    const savedWf = lookup("workflow", args[0], lookups);
+    if (isGeofenceWorkflow(savedWf) || isGeofenceWorkflow(args[1])) {
+      return "Only the owner can edit a geofence workflow.";
+    }
+  }
+  if (["workflowRun", "workflowPause", "workflowResume", "workflowDelete"].includes(method)) {
+    const savedWf = lookup("workflow", args[0], lookups);
+    if (isGeofenceWorkflow(savedWf)) return "Only the owner can run or manage a geofence workflow.";
+  }
+  if (method === "workflowRetryRun" || method === "workflowCancelRun" || method === "workflowRespondApproval") {
+    const wfRun = lookup("workflowRun", args[0], lookups);
+    const wf = wfRun ? lookup("workflow", wfRun.workflowId, lookups) : null;
+    if (wfRun?.triggerKind === "geofence" || isGeofenceWorkflow(wf)) {
+      return "Only the owner can manage a geofence workflow run.";
+    }
+  }
   // Channel destinations reach the owner's Telegram, iMessage, Slack and Discord ("channel-notify-v1"): only the owner chooses them.
   if ((method === "createRoutine" && args[0]?.notifyChannels != null) || (method === "updateRoutine" && args[1]?.notifyChannels !== undefined)) return "Only the owner can send a routine's notifications to a channel.";
   if ((method === "workflowCreate" || method === "workflowUpdate") && addsWorkflowChannels(method === "workflowCreate" ? null : lookup("workflow", args[0], lookups), (method === "workflowCreate" ? args[0] : args[1])?.nodes)) return "Only the owner can send a workflow's notifications to a channel.";
@@ -1813,10 +1920,30 @@ export function filterParts(parts, principal, team, extra = {}) {
   out.runs = (parts.runs ?? []).filter((run) => ownChats.has(run.chatId));
   // Subagents and teammate workers ("child-work-v1") go with their parent chat.
   if (Array.isArray(parts.childWork)) out.childWork = parts.childWork.filter((child) => ownChats.has(child.chatId));
+  const geofenceWorkflowIds = new Set((parts.workflows ?? []).filter(isGeofenceWorkflow).map((w) => w.id));
+  if (Array.isArray(parts.workflows)) {
+    out.workflows = parts.workflows.filter((w) => !isGeofenceWorkflow(w));
+  }
+  if (Array.isArray(parts.workflowRuns)) {
+    out.workflowRuns = parts.workflowRuns.filter(
+      (r) => r?.triggerKind !== "geofence" && !geofenceWorkflowIds.has(r?.workflowId),
+    );
+  }
   for (const name of Object.keys(parts)) {
     const chat = /^chat:(.+)$/.exec(name);
     const run = /^run:(.+)$/.exec(name);
-    if (chat && !ownChats.has(chat[1])) out[name] = null;
+    if (chat) {
+      const chatObj = (parts.chats ?? []).find((c) => c.id === chat[1]);
+      if (!ownChats.has(chat[1]) || isGeofenceRoutineChat(chatObj)) {
+        out[name] = null;
+      } else if (out[name] && Array.isArray(out[name].messages)) {
+        // Owner client time zones (`message.tz`), locations, and geofence trigger prompts never leak to members.
+        out[name] = {
+          ...out[name],
+          messages: out[name].messages.map(sanitizeMessageForMember),
+        };
+      }
+    }
     if (run && !ownChats.has(run[1])) out[name] = null;
     const context = /^context:(.+)$/.exec(name);
     if (context && !ownChats.has(context[1])) out[name] = null;

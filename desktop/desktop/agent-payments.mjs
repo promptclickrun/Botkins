@@ -615,6 +615,41 @@ export class AgentPayments {
   }
 
   /**
+   * Verify an active checkout payment handle (`pay_<uuid>`) for interoperability with protected OTP
+   * handles (`secure-input.mjs`), enforcing the same chat, bot, and pinned origin/tab without
+   * exposing payment credentials or duplicating payment storage.
+   */
+  verifyCheckoutHandle(handle, { chatId, botId, origin } = {}) {
+    const clean = typeof handle === "string" ? handle.trim() : "";
+    const entry = clean ? this.#handles.get(clean) : null;
+    if (!entry || entry.chatId !== chatId || entry.botId !== botId) {
+      throw new Error("Unknown or expired payment handle for this chat.");
+    }
+    if (entry.expiresAt <= this.now()) {
+      this.#handles.delete(clean);
+      throw new Error("Payment handle has expired.");
+    }
+    let pinnedOrigin = entry.tabOrigin || "";
+    if (!pinnedOrigin && entry.merchantUrl) {
+      try {
+        pinnedOrigin = new URL(entry.merchantUrl).origin;
+      } catch {
+        pinnedOrigin = "";
+      }
+    }
+    if (origin && pinnedOrigin && pinnedOrigin !== origin) {
+      throw new Error(`Payment handle is pinned to ${pinnedOrigin}, not ${origin}.`);
+    }
+    return {
+      handle: clean,
+      origin: pinnedOrigin || origin || "",
+      tabId: entry.tabId ?? null,
+      browserDeviceId: entry.browserDeviceId ?? null,
+      status: entry.status ?? "created",
+    };
+  }
+
+  /**
    * Payment tools offered ONLY in an interactive, private owner chat.
    * Withheld in routines, tasks, workflows, helpers, subagents, panel refreshes, and member chats.
    */
