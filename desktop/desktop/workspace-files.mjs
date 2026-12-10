@@ -11,9 +11,12 @@
 //     (folders.mjs): a Mac can hold the first look into Documents until the person answers its
 //     question. A refusal is said in plain words and remembered for 30 seconds, so the system is not
 //     asked again and again;
+//   - a list is one folder level and never reads a file's contents. The folder is read once with its
+//     entries' types and sorted by name; only the page asked for (`offset`, `limit`) is looked at, one
+//     stat for each entry, all at once;
 //   - hidden entries are listed and marked; the ignored mark comes from one `git check-ignore` per
-//     folder with a time limit, run with the settings that keep a repository's own config from
-//     running programs (projects.mjs, SAFE). No git, or no repository, marks nothing;
+//     page with a time limit, run beside the stats with the settings that keep a repository's own
+//     config from running programs (projects.mjs, SAFE). No git, or no repository, marks nothing;
 //   - find reads `git ls-files` inside a repository, else walks, following links but never into a
 //     folder it has been in, bounded by depth, a count of files and a time, and on a Mac never into a
 //     folder the system guards unless it starts inside one.
@@ -26,7 +29,7 @@ import { basename, dirname, join, sep } from "node:path";
 import { absoluteFilePath } from "./artifact-files.mjs";
 import { ENV, SAFE } from "./projects.mjs";
 import { isGroup } from "./groups.mjs";
-import { byFolderThenName, DEFAULT_FIND_RESULTS, foldersOf, MAX_FIND_DEPTH, MAX_FIND_RESULTS, MAX_FIND_SCAN, MAX_LIST_ENTRIES, rankFound, WORKSPACE_FILE_METHODS, WORKSPACE_FILES } from "./link/workspace-paths.mjs";
+import { byFolderThenName, DEFAULT_FIND_RESULTS, firstAfter, foldersOf, MAX_FIND_DEPTH, MAX_FIND_RESULTS, MAX_FIND_SCAN, MAX_LIST_ENTRIES, rankFound, WORKSPACE_FILE_METHODS, WORKSPACE_FILES } from "./link/workspace-paths.mjs";
 
 export { WORKSPACE_FILES, WORKSPACE_FILE_METHODS };
 
@@ -36,6 +39,9 @@ const GIT_MS = 4000;
 const FIND_MS = 8000;
 /** How long a refusal is remembered before the system is asked again. */
 const REFUSED_MS = 30_000;
+/** How long, and for how many folders, a sorted read is kept for the folder's later pages. */
+const SORTED_MS = 60_000;
+const SORTED_KEPT = 4;
 // `git check-ignore` refuses the literal-pathspec setting the other git reads use; it takes the names on
 // its standard input as plain paths anyway, and this module passes git no other paths.
 const { GIT_LITERAL_PATHSPECS: _literal, ...GIT_ENV } = ENV;
@@ -90,6 +96,8 @@ export class WorkspaceFiles {
     this.pending = new Map();
     /** Folders the system refused lately: path → { at, message }. */
     this.refused = new Map();
+    /** The last few folders read, sorted, for their later pages: path → { mtime, at, rows }. */
+    this.sorted = new Map();
   }
 
   /** git in a folder, with the safe settings and a time limit: { code, stdout }, or null when it couldn't run or took too long. */
@@ -148,26 +156,39 @@ export class WorkspaceFiles {
     }
   }
 
-  /** `files.list({ chatId, path? })`: { path, name, parent, repo, entries, omitted }. Without a path, the chat's start. */
-  async list({ chatId, path: raw } = {}) {
-    const { start } = await this.places(chatId);
-    const path = raw === undefined || raw === null || raw === "" ? start : wholePath(raw);
-    if (!(await stat(path).then((s) => s.isDirectory(), () => false))) throw new Error("That folder doesn't exist any more.");
-    const dirents = await this.readFolder(path);
-    const rows = [];
-    for (const dirent of dirents) {
-      const full = join(path, dirent.name);
-      if (dirent.isSymbolicLink()) {
-        // A link is listed as what it leads to; one that leads nowhere is a plain file.
-        const info = await stat(full).catch(() => null);
-        rows.push({ name: dirent.name, full, kind: info?.isDirectory() ? "folder" : "file", link: true, info, broken: !info });
-      } else if (dirent.isDirectory() || dirent.isFile()) rows.push({ name: dirent.name, full, kind: dirent.isDirectory() ? "folder" : "file" });
+  /**
+   * `files.list({ chatId, path?, after?, offset?, limit?, prefetch? })`: { path, name, parent, repo, entries,
+   * omitted }. Without a path, the chat's start. One folder level and never a file's contents: the folder
+   * is read once with its entries' types, sorted by name, and only the page's entries are looked at (one
+   * stat each, all at once, while git marks the ignored ones). `limit` is at most 2,000 (the most without
+   * it). A page starts after the entry `after` ({ kind, name }, the last one shown), so an entry removed
+   * or renamed above it hides nothing; `offset` (skip that many) stays for apps from before `after`.
+   * `omitted` counts the entries after the page. `prefetch` is a read ahead of a click: a folder a Mac
+   * guards with a question is refused unread, so no question shows without a click.
+   */
+  async list({ chatId, path: raw, after, offset = 0, limit = this.maxEntries, prefetch = false } = {}) {
+    // A whole path needs no look at the chat's places: only that the chat is here.
+    const path = raw === undefined || raw === null || raw === "" ? (await this.places(chatId)).start : (await this.placesOf(chatId), wholePath(raw));
+    // Checked on the path and on where it leads (a link to ~/Documents): realpath reads only the links on the way.
+    // A chat's own places (its start, its project's folders) were opened already, as a find's walk from
+    // inside one goes on in it: Botkins' data folder under ~/Library and a project in ~/Documents read ahead.
+    if (prefetch) {
+      const real = await realpath(path).catch(() => path);
+      const { start, places } = await this.places(chatId);
+      const own = [start, ...places.map((place) => place.path)].filter(Boolean);
+      const unasked = (folder) => this.guarded(folder, "/") && !own.some((place) => within(folder, place) && !this.guarded(folder, place));
+      if (unasked(path) || unasked(real)) throw new Error("That folder is read when it is opened.");
     }
-    rows.sort(byFolderThenName);
-    const kept = rows.slice(0, this.maxEntries);
-    const marks = await this.ignored(path, kept);
-    const entries = await Promise.all(kept.map(async (row) => {
-      const info = row.link ? row.info : await stat(row.full).catch(() => null);
+    const size = Number.isInteger(limit) && limit > 0 ? Math.min(limit, this.maxEntries) : this.maxEntries;
+    const folder = await stat(path).catch(() => null);
+    if (!folder?.isDirectory()) throw new Error("That folder doesn't exist any more.");
+    const paging = !!after || (Number.isInteger(offset) && offset > 0);
+    const rows = await this.sortedRows(path, folder.mtimeMs, paging);
+    const from = after ? firstAfter(rows, after) : Number.isInteger(offset) && offset > 0 ? offset : 0;
+    const kept = rows.slice(from, from + size);
+    const [marks, infos] = await Promise.all([this.ignored(path, kept), Promise.all(kept.map((row) => (row.link ? row.info : stat(row.full).catch(() => null))))]);
+    const entries = kept.map((row, index) => {
+      const info = infos[index];
       return {
         name: row.name,
         path: row.full,
@@ -178,9 +199,41 @@ export class WorkspaceFiles {
         ...(marks.ignored.has(row.name) && { ignored: true }),
         ...(row.link && { link: true }),
       };
-    }));
+    });
     const parent = dirname(path) === path ? null : dirname(path);
-    return { path, name: basename(path) || path, parent, repo: marks.repo, entries, omitted: rows.length - kept.length };
+    return { path, name: basename(path) || path, parent, repo: marks.repo, entries, omitted: Math.max(0, rows.length - from - kept.length) };
+  }
+
+  /**
+   * A folder's entries in the list's order: [{ name, full, kind, link?, info?, broken? }]. A link is
+   * looked at (all at once) to say whether it leads to a folder. A later page of the same folder, unchanged
+   * since (its own mtime) and asked within a minute, reuses the last read rather than reading and sorting it again.
+   */
+  async sortedRows(path, mtime, reuse) {
+    const held = this.sorted.get(path);
+    if (reuse && held && held.mtime === mtime && Date.now() - held.at < SORTED_MS) return held.rows;
+    const dirents = await this.readFolder(path);
+    const rows = [];
+    const links = [];
+    for (const dirent of dirents) {
+      const full = join(path, dirent.name);
+      if (dirent.isSymbolicLink()) {
+        const row = { name: dirent.name, full, kind: "file", link: true };
+        rows.push(row);
+        links.push(row);
+      } else if (dirent.isDirectory() || dirent.isFile()) rows.push({ name: dirent.name, full, kind: dirent.isDirectory() ? "folder" : "file" });
+    }
+    // A link is listed as what it leads to; one that leads nowhere is a plain file.
+    await Promise.all(links.map(async (row) => {
+      row.info = await stat(row.full).catch(() => null);
+      row.broken = !row.info;
+      if (row.info?.isDirectory()) row.kind = "folder";
+    }));
+    rows.sort(byFolderThenName);
+    this.sorted.delete(path);
+    this.sorted.set(path, { mtime, at: Date.now(), rows });
+    if (this.sorted.size > SORTED_KEPT) this.sorted.delete(this.sorted.keys().next().value);
+    return rows;
   }
 
   /** Which of a folder's entries its git repository ignores: { repo, ignored: names }. Not inside `.git` itself. */

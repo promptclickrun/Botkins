@@ -34,7 +34,8 @@ import { RoutePanel } from "./TurnRoute";
 // The Files tab: a chat's workspace files, read-only ("workspace-files-v1"), and the code view its previews use.
 import FilesPanel, { filesOffered } from "./FilesPanel";
 import { CodeView } from "./CodeView";
-import { codeLanguage, cutNote } from "./shared/fileTree";
+import { codeLanguage, cutNote, prefetchable } from "./shared/fileTree";
+import { cacheKey, createPrefetcher, FolderCache } from "./shared/folderCache";
 import { modelLabel, useDefaultProvider } from "./ModelPicker";
 import { useModelCatalog } from "./providers";
 import type { Artifact, Bot, Chat, PanePanel, State } from "./types";
@@ -601,6 +602,18 @@ const artifactApi = () => window.botkins;
 const artifactList = (input: Parameters<typeof window.botkins["artifacts.list"]>[0]) => window.botkins["artifacts.list"](input);
 const artifactRead = (id: string, options?: { offset?: number; length?: number }) => window.botkins["artifacts.read"](id, options);
 const artifactThumbnail = (id: string, options?: { size?: number }) => window.botkins["artifacts.thumbnail"](id, options);
+/** The first page of each artifact view opened (the top, or a folder), so going back or in again shows at once. */
+const artifactPages = new FolderCache<{ items: Artifact[]; cursors: Record<string, string | null> }>(100);
+let artifactPagesFor = "";
+/** Empties the pages when the index moved (its file watcher), or the computer in use changed or came back. */
+function freshArtifactPages(state: State) {
+  const using = state.remote?.using;
+  const key = (using ? using.id + ":" + using.state : "here") + ":" + (state.artifacts?.revision ?? 0);
+  if (key !== artifactPagesFor) {
+    artifactPagesFor = key;
+    artifactPages.clear();
+  }
+}
 
 function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; chat: Chat; state: State; openChat?: (id: string, messageIndex?: number) => void; preview?: { item: Artifact; local: boolean } }) {
   const [scope, setScope] = useState<"chat" | "bot">("chat");
@@ -621,28 +634,70 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
   const projectsOffered = canAddToProject(state);
   const request = useRef(0);
   const botIds = chat.botIds?.length ? chat.botIds : [bot.id];
-  const reload = async (reset = true) => {
+  // What the list shows now; a page for another view (a folder opened) shows the loading grid until it comes.
+  const [loading, setLoading] = useState(true);
+  const shown = useRef("");
+  freshArtifactPages(state);
+  const viewKey = (folderId?: string) => cacheKey(botIds.join(","), scope === "chat" ? chat.id : "", kind, folderId ?? "");
+  const query = (botId: string, folderId?: string, cursor?: string | null) => artifactList({
+    botId,
+    ...(scope === "chat" && { chatId: chat.id }),
+    ...(kind !== "all" && { kind }),
+    ...(folderId && { folder: folderId }),
+    ...(cursor && { cursor }),
+  });
+  /** The first page of a view (the top or one folder), all of the chat's bots merged; one request for a key at a time. */
+  const firstPageOf = async (folderId?: string) => {
+    const pages = await Promise.all(botIds.map(async (botId) => ({ botId, page: await query(botId, folderId) })));
+    return { items: pages.flatMap(({ page }) => page.items).sort(folderId ? () => 0 : (a, b) => b.time - a.time || a.id.localeCompare(b.id)), cursors: Object.fromEntries(pages.map(({ botId, page }) => [botId, page.nextCursor])) };
+  };
+  const firstPage = (folderId?: string) => artifactPages.load(viewKey(folderId), () => firstPageOf(folderId));
+  const reload = async (reset = true, again = false) => {
     const sequence = ++request.current;
-    const cursors = reset ? {} : nextCursors;
-    const query = (botId: string) => artifactList({
-      botId,
-      ...(scope === "chat" && { chatId: chat.id }),
-      ...(kind !== "all" && { kind }),
-      ...(folder && { folder: folder.id }),
-      ...(cursors[botId] && { cursor: cursors[botId] ?? undefined }),
-    });
+    const key = viewKey(folder?.id);
     try {
-      const pageBotIds = reset ? botIds : botIds.filter((botId) => !!cursors[botId]);
-      if (!pageBotIds.length) return;
-      const pages = await Promise.all(pageBotIds.map(async (botId) => ({ botId, page: await query(botId) })));
-      if (sequence !== request.current) return;
-      const merged = pages.flatMap(({ page }) => page.items).sort((a, b) => b.time - a.time || a.id.localeCompare(b.id));
-      setItems((old) => reset ? merged : [...old, ...merged]);
-      setNextCursors((old) => ({ ...(reset ? {} : old), ...Object.fromEntries(pages.map(({ botId, page }) => [botId, page.nextCursor])) }));
+      if (reset) {
+        if (again) artifactPages.drop(key);
+        const held = artifactPages.peek(key);
+        if (shown.current !== key) {
+          // Another view: what is kept for it shows at once (then is read again), else the loading grid in its place.
+          shown.current = key;
+          setItems(held?.value.items ?? []);
+          setNextCursors(held?.value.cursors ?? {});
+          setLoading(!held);
+          setError("");
+        }
+        // A page read a moment ago (a prefetch on hover) is fresh enough: no second read.
+        if (held && Date.now() - held.at < 5000) return;
+        if (held) artifactPages.drop(key);
+        const page = await firstPage(folder?.id);
+        if (sequence !== request.current) return;
+        setItems(page.items);
+        setNextCursors(page.cursors);
+      } else {
+        const pageBotIds = botIds.filter((botId) => !!nextCursors[botId]);
+        if (!pageBotIds.length) return;
+        const pages = await Promise.all(pageBotIds.map(async (botId) => ({ botId, page: await query(botId, folder?.id, nextCursors[botId]) })));
+        if (sequence !== request.current) return;
+        const merged = pages.flatMap(({ page }) => page.items);
+        setItems((old) => [...old, ...(folder ? merged : merged.sort((a, b) => b.time - a.time || a.id.localeCompare(b.id)))]);
+        setNextCursors((old) => ({ ...old, ...Object.fromEntries(pages.map(({ botId, page }) => [botId, page.nextCursor])) }));
+      }
       setError("");
     } catch (e) {
       if (sequence === request.current) setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (sequence === request.current) setLoading(false);
     }
+  };
+  const prefetcher = useMemo(() => createPrefetcher(), [bot.id, chat.id, scope, kind]);
+  useEffect(() => () => prefetcher.stop(), [prefetcher]);
+  /** A folder's first page, read a moment after the pointer rests on it. */
+  // Never a folder a Mac guards with a question (Desktop, Documents…, a disk): reading it ahead of a click
+  // would show the question with no click. One read ahead at a time, and none for a folder kept or being read.
+  const prefetch = (item: Artifact) => {
+    if (item.kind !== "folder" || artifactPages.has(viewKey(item.id)) || (item.path && !prefetchable(item.path))) return;
+    prefetcher.hover(item.id, () => void artifactPages.prefetch(viewKey(item.id), () => firstPageOf(item.id)));
   };
   useEffect(() => { setFolder(null); setPick({ item: null, local: false, localIds: new Set() }); setNextCursors({}); }, [bot.id, chat.id, scope, kind]);
   useEffect(() => { void reload(); }, [bot.id, chat.id, scope, kind, folder?.id, state.artifacts?.revision]);
@@ -675,6 +730,7 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
       selected={selected?.id === item.id}
       thumbnail={thumbs[item.id]}
       onSelect={() => item.kind === "folder" ? enterFolder(item) : setSelected(item)}
+      onHover={item.kind === "folder" ? (on) => (on ? prefetch(item) : prefetcher.leave(item.id)) : undefined}
       onOpen={() => open(item)}
       onReveal={elsewhere(item) ? undefined : () => reveal(item)}
       onSave={item.url ? undefined : () => save(item)}
@@ -691,7 +747,7 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
     <section className="artifacts-panel" aria-label="Artifacts">
       <div className="artifacts-head">
         <h3>Artifacts</h3>
-        <button type="button" className="pane-tool" onClick={() => void reload()} aria-label="Refresh artifacts">↻</button>
+        <button type="button" className="pane-tool" onClick={() => { artifactPages.clear(); void reload(true, true); }} aria-label="Refresh artifacts">↻</button>
       </div>
       <div className="artifacts-controls">
         <label>
@@ -710,7 +766,7 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
         </div>
       </div>
       {folder && <button type="button" className="artifact-back" onClick={() => setFolder(null)}>‹ All artifacts <span>{folder.name}</span></button>}
-      {error ? <p className="pane-empty">{error}</p> : !items.length ? <p className="pane-empty">No artifacts yet.</p> : <ul className="artifact-list">{rows}</ul>}
+      {error ? <p className="pane-empty">{error}</p> : loading && !items.length ? <LoadingGrid compact label={folder ? "Opening " + folder.name : "Loading artifacts"} /> : !items.length ? <p className="pane-empty">{folder ? "Nothing in this folder." : "No artifacts yet."}</p> : <ul className="artifact-list">{rows}</ul>}
       {hasMore && <button type="button" className="artifact-more" onClick={() => void reload(false)}>Load more</button>}
       {selected && selected.kind !== "folder" && <ArtifactPreview item={selected} thumbnail={thumbs[selected.id]} local={selectedLocal} />}
       {contextMenu && (
@@ -728,10 +784,10 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
   );
 }
 
-function ArtifactRow({ item, selected, thumbnail, onSelect, onOpen, onReveal, onSave, onChat, onProject, onContextMenu }: { item: Artifact; selected: boolean; thumbnail?: string; onSelect: () => void; onOpen: () => void; onReveal?: () => void; onSave?: () => void; onChat?: () => void; onProject?: () => void; onContextMenu: (event: React.MouseEvent<HTMLLIElement>) => void }) {
+function ArtifactRow({ item, selected, thumbnail, onSelect, onHover, onOpen, onReveal, onSave, onChat, onProject, onContextMenu }: { item: Artifact; selected: boolean; thumbnail?: string; onSelect: () => void; onHover?: (on: boolean) => void; onOpen: () => void; onReveal?: () => void; onSave?: () => void; onChat?: () => void; onProject?: () => void; onContextMenu: (event: React.MouseEvent<HTMLLIElement>) => void }) {
   const Icon = artifactIcon(item);
   return <li className={selected ? "selected" : ""} onDoubleClick={onOpen} onContextMenu={onContextMenu}>
-    <button type="button" className="artifact-row" onClick={onSelect}>
+    <button type="button" className="artifact-row" onClick={onSelect} onPointerEnter={onHover && (() => onHover(true))} onPointerLeave={onHover && (() => onHover(false))} onFocus={onHover && (() => onHover(true))} onBlur={onHover && (() => onHover(false))}>
       {thumbnail ? <img src={thumbnail} alt="" className="artifact-thumb" /> : <Icon size={22} aria-hidden="true" className="artifact-icon" />}
       <span className="artifact-copy">
         <strong>{item.name}</strong>

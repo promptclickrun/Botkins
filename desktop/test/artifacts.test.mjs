@@ -129,6 +129,40 @@ test("folder browsing pages children without adding them to the top level or fol
   assert.throws(() => index.list({ botId: "ivy", folder: id }));
 });
 
+test("a folder's page is folders first then names, says what is left, and looks only at the entries it sends", (t) => {
+  const { index, dir } = fixture(t);
+  const folder = join(dir, "big");
+  mkdirSync(join(folder, "sub"), { recursive: true });
+  for (let i = 0; i < 120; i++) writeFileSync(join(folder, "f" + i + ".txt"), "x");
+  writeFileSync(join(folder, "pic.png"), "png");
+  const { id } = index.record(folder, { botId: "pip", chatId: "a", source: "upload", time: 1 });
+  const first = index.list({ botId: "pip", folder: id });
+  assert.deepEqual(first.items.slice(0, 4).map((i) => i.name), ["sub", "f0.txt", "f1.txt", "f2.txt"], "folders first, then natural order");
+  assert.equal(first.items.length, 50);
+  assert.equal(first.remaining, 72);
+  assert.equal(first.items.at(-1).name, "f48.txt");
+  const names = [...first.items];
+  for (let cursor = first.nextCursor; cursor; ) {
+    const page = index.list({ botId: "pip", folder: id, cursor });
+    names.push(...page.items);
+    cursor = page.nextCursor;
+    if (!cursor) assert.equal(page.remaining, 0);
+  }
+  assert.equal(new Set(names.map((i) => i.id)).size, 122, "every entry once");
+  // The filter applies inside a folder too, and a cursor for one view is refused in another.
+  assert.deepEqual(index.list({ botId: "pip", folder: id, kind: "media" }).items.map((i) => i.name), ["pic.png"]);
+  assert.throws(() => index.list({ botId: "pip", folder: id, kind: "files", cursor: first.nextCursor }), /Invalid artifact cursor/);
+  // An entry removed above the page's end before the next page: nothing after it is skipped.
+  const second = index.list({ botId: "pip", folder: id, cursor: first.nextCursor });
+  rmSync(join(folder, "f0.txt"));
+  rmSync(join(folder, "f10.txt"));
+  const again = index.list({ botId: "pip", folder: id, cursor: first.nextCursor });
+  assert.deepEqual(again.items.map((i) => i.id), second.items.map((i) => i.id), "the next page is the same page");
+  // Removing the folder after it was listed: the next page says it is gone.
+  rmSync(folder, { recursive: true });
+  assert.throws(() => index.list({ botId: "pip", folder: id, cursor: first.nextCursor }));
+});
+
 test("the open IPC opens documents and folders, reveals executables, and rejects missing paths", async (t) => {
   const { dir, put } = fixture(t);
   const calls = [];

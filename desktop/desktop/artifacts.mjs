@@ -2,8 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { writeAtomic } from "./atomic-write.mjs";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { absoluteFilePath, chunk, fileDetails, publicFile, thumbnail } from "./artifact-files.mjs";
+import { absoluteFilePath, chunk, fileDetails, nameKind, publicFile, thumbnail } from "./artifact-files.mjs";
 import { safeName } from "./link/uploads.mjs";
+import { byFolderThenName, firstAfter } from "./link/workspace-paths.mjs";
 
 const pageSize = 50;
 const unavailable = () => new Error("This artifact is unavailable.");
@@ -153,8 +154,12 @@ export class Artifacts {
     if (!path) return null;
     const info = fileDetails(path);
     if (!info) return null;
+    return { info, artifact: this.directArtifact(info, chat, botId) };
+  }
+
+  directArtifact(info, chat, botId) {
     const resolvedBotId = botId ?? chat?.botId ?? this.ws.state.bots[0]?.id ?? "";
-    const artifact = {
+    return {
       id: info.path,
       botId: resolvedBotId,
       ...(chat && { chatId: chat.id, chatTitle: chat.title }),
@@ -162,7 +167,6 @@ export class Artifacts {
       time: Number.isFinite(info.mtime) ? Math.floor(info.mtime) : 0,
       ...publicFile(info),
     };
-    return { info, artifact };
   }
 
   /**
@@ -182,42 +186,20 @@ export class Artifacts {
   list({ botId, chatId, kind, folder, cursor } = {}) {
     if (typeof botId !== "string" || (kind !== undefined && !["files", "media"].includes(kind))) throw new Error("Choose a bot and a valid filter.");
     const allowed = this.rows.filter((r) => r.botId === botId && (!chatId || r.chatId === chatId));
+    if (folder) return this.folderPage({ botId, chatId, kind, folder, cursor, allowed });
     const items = [];
-    if (folder) {
-      const parent = this.entry(folder, allowed);
-      if (parent?.info.kind === "folder") {
-        const id = parent.artifact.id;
-        const rootId = id.startsWith("child:") ? fromKey(id.slice(6))[0] : id;
-        const row = allowed.find((r) => r.id === rootId);
-        for (const dirent of readdirSync(parent.info.path, { withFileTypes: true })) {
-          if (!dirent.isFile() && !dirent.isDirectory()) continue;
-          const item = this.child(row, join(parent.info.path, dirent.name));
-          if (item) items.push(item.artifact);
-        }
-      } else {
-        const directParent = this.direct(folder, chatId ? this.chat(chatId) : undefined, botId);
-        if (directParent?.info.kind !== "folder") throw unavailable();
-        for (const dirent of readdirSync(directParent.info.path, { withFileTypes: true })) {
-          if (!dirent.isFile() && !dirent.isDirectory()) continue;
-          const childPath = join(directParent.info.path, dirent.name);
-          const item = this.direct(childPath, chatId ? this.chat(chatId) : undefined, botId);
-          if (item && item.info.path === childPath) items.push(item.artifact);
-        }
-      }
-    } else {
-      const gone = new Set();
-      for (const row of allowed) {
-        const found = this.root(row);
-        if (found) items.push(found.artifact);
-        else gone.add(row.id);
-      }
-      if (gone.size) {
-        this.rows = this.rows.filter((r) => !gone.has(r.id));
-        this.save();
-      }
+    const gone = new Set();
+    for (const row of allowed) {
+      const found = this.root(row);
+      if (found) items.push(found.artifact);
+      else gone.add(row.id);
+    }
+    if (gone.size) {
+      this.rows = this.rows.filter((r) => !gone.has(r.id));
+      this.save();
     }
     let after;
-    const scope = [botId, chatId || "", kind || "", folder || ""];
+    const scope = [botId, chatId || "", kind || "", ""];
     if (cursor) {
       try {
         const [key, time, id] = fromKey(cursor);
@@ -229,6 +211,66 @@ export class Artifacts {
     const page = sorted.slice(0, pageSize);
     const last = page.at(-1);
     return { items: page, nextCursor: sorted.length > pageSize ? asKey([scope, last.time, last.id]) : null };
+  }
+
+  /**
+   * One page of a folder: folders first, then names in natural order, 50 at a time. The order needs no
+   * look at each entry, so the folder is read once (names and types) and only the page's entries are
+   * looked at (fileDetails: kind, size, the no-link check). `remaining` counts the entries after the page.
+   * The cursor names the last entry of the page ({ kind, name }): the next page starts at the first entry
+   * after it in the order, so an entry removed or renamed above it moves nothing out of sight.
+   */
+  folderPage({ botId, chatId, kind, folder, cursor, allowed }) {
+    const scope = [botId, chatId || "", kind || "", folder];
+    let after = null;
+    if (cursor) {
+      try {
+        const key = fromKey(cursor);
+        const last = Array.isArray(key) && key.length === 3 ? { kind: key[1], name: key[2] } : null;
+        if (!last || JSON.stringify(key[0]) !== JSON.stringify(scope) || (last.kind !== "file" && last.kind !== "folder") || typeof last.name !== "string" || !last.name) throw new Error();
+        after = last;
+      } catch { throw new Error("Invalid artifact cursor."); }
+    }
+    const indexed = this.entry(folder, allowed);
+    let base;
+    let describe;
+    if (indexed?.info.kind === "folder") {
+      const id = indexed.artifact.id;
+      const row = allowed.find((r) => r.id === (id.startsWith("child:") ? fromKey(id.slice(6))[0] : id));
+      // The shared folder itself, checked once for the whole page rather than once for each entry.
+      const root = this.root(row);
+      if (root?.info.kind !== "folder") throw unavailable();
+      base = indexed.info.path;
+      describe = (info) => ({ ...this.describe(row, info), id: "child:" + asKey([row.id, relative(row.path, info.path)]) });
+    } else {
+      const direct = this.direct(folder, chatId ? this.chat(chatId) : undefined, botId);
+      if (direct?.info.kind !== "folder") throw unavailable();
+      base = direct.info.path;
+      const chat = chatId ? this.chat(chatId) : undefined;
+      describe = (info) => this.directArtifact(info, chat, botId);
+    }
+    const names = [];
+    for (const dirent of readdirSync(base, { withFileTypes: true })) {
+      if (!dirent.isFile() && !dirent.isDirectory()) continue;
+      const shown = nameKind(dirent.name, dirent.isDirectory());
+      if (kind && media(shown) !== (kind === "media")) continue;
+      names.push({ name: dirent.name, kind: shown.kind === "folder" ? "folder" : "file" });
+    }
+    names.sort(byFolderThenName);
+    const from = after ? firstAfter(names, after) : 0;
+    const page = names.slice(from, from + pageSize);
+    const items = [];
+    for (const { name } of page) {
+      const path = join(base, name);
+      const info = fileDetails(path);
+      // Gone since the read, or a link in the way: left out, as before.
+      if (!info || info.path !== path) continue;
+      const item = describe(info);
+      if (item) items.push(item);
+    }
+    const remaining = Math.max(0, names.length - from - page.length);
+    const last = page.at(-1);
+    return { items, nextCursor: remaining && last ? asKey([scope, last.kind, last.name]) : null, remaining };
   }
 
   /**

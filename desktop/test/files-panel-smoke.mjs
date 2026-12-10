@@ -34,6 +34,9 @@ writeFileSync(join(proj, "src", "app.js"), ["// The entry point.", 'const greeti
 writeFileSync(join(proj, "src", "util.js"), "export const twice = (n) => n * 2;\n");
 writeFileSync(join(proj, "docs", "guide", "needle-notes.md"), "Notes about the needle.\n");
 writeFileSync(join(proj, "locked", "secret.txt"), "not for you\n");
+// A big folder: its first page (500) shows at once and Show more brings the next.
+mkdirSync(join(proj, "zbig"));
+for (let i = 0; i < 1200; i++) writeFileSync(join(proj, "zbig", "item-" + String(i).padStart(4, "0") + ".txt"), "");
 symlinkSync(".", join(proj, "loop"));
 try {
   execFileSync("git", ["init", "-q"], { cwd: proj });
@@ -94,7 +97,7 @@ try {
   await expect(here_()).toHaveAttribute("title", work);
   await expect(up).toBeEnabled();
   await expect(back).toBeDisabled();
-  for (const name of ["docs", "locked", "loop", "src", "README.md", ".gitignore", ".hidden-config", "ignored.log"]) await row(name).waitFor();
+  for (const name of ["docs", "locked", "loop", "src", "README.md", ".gitignore", ".hidden-config", "ignored.log", "zbig"]) await row(name).waitFor();
   assert.equal(await row("src").getAttribute("aria-expanded"), "false");
   assert.equal(await row("README.md").getAttribute("aria-level"), "1");
   // A hidden file and a git-ignored one are marked (dimmed, and the title says why for the ignored one).
@@ -135,9 +138,53 @@ try {
   await expect(row("src")).toHaveAttribute("aria-expanded", "false");
   await expect(row("app.js")).toHaveCount(0);
 
+  // ---- A big folder lists its first page, says how many are left, and Show more brings the next page.
+  //      Closed and opened again, it shows its rows at once from what was read (then reads again behind them).
+  // Tap to first row, timed in the window itself: the click, then each frame until the row is drawn.
+  const tapToRow = () =>
+    page.evaluate(
+      () =>
+        new Promise((done) => {
+          const name = [...document.querySelectorAll(".files-name")].find((el) => el.textContent === "zbig");
+          const start = performance.now();
+          name.closest("[role=treeitem]").click();
+          const frames = { feedback: null };
+          const look = () => {
+            if (frames.feedback === null && name.closest("[role=treeitem]")?.getAttribute("aria-expanded") === "true") frames.feedback = performance.now() - start;
+            if ([...document.querySelectorAll(".files-name")].some((el) => el.textContent === "item-0000.txt")) return done({ row: Math.round(performance.now() - start), feedback: Math.round(frames.feedback ?? performance.now() - start) });
+            requestAnimationFrame(look);
+          };
+          requestAnimationFrame(look);
+        }),
+    );
+  const firstOpen = await tapToRow();
+  const firstOpenMs = firstOpen.row;
+  // The list draws only the rows in view: scroll to its end to reach Show more.
+  const toEnd = () => files.locator(".files-scroll").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  const toTop = () => files.locator(".files-scroll").evaluate((el) => el.scrollTo(0, 0));
+  await toEnd();
+  await tree.getByRole("button", { name: "Show more (700 left)" }).click();
+  // The next page grows the list below the view: scroll to its new end until the button is drawn.
+  await expect(async () => {
+    await toEnd();
+    await expect(tree.getByRole("button", { name: "Show more (200 left)" })).toHaveCount(1, { timeout: 250 });
+  }).toPass({ timeout: 10000 });
+  assert.ok((await tree.getByRole("treeitem").count()) < 200, "a long folder mounts only the rows near the view");
+  await toTop();
+  await row("zbig").click();
+  await expect(row("item-0000.txt")).toHaveCount(0);
+  const again = await tapToRow();
+  const againMs = again.row;
+  assert.ok(againMs < 100, "opened again, the folder shows from what was read: " + againMs + " ms");
+  console.log("A 1,200-entry folder: first open " + firstOpenMs + " ms to its first row (open state in " + firstOpen.feedback + " ms), opened again " + againMs + " ms.");
+  await shot("2b-big-folder");
+  await row("zbig").click();
+  await expect(row("item-0000.txt")).toHaveCount(0);
+
   // ---- A link that leads back into its own folder opens without trouble.
   await row("loop").click();
-  await expect(row("loop")).toHaveAttribute("aria-expanded", "true");
+  // Read ahead on hover, its children (a second "loop" among them) can already be drawn.
+  await expect(row("loop").first()).toHaveAttribute("aria-expanded", "true");
   // The link shows its folder's files again, one level in.
   await expect(tree.getByRole("treeitem").filter({ has: page.locator(".files-name", { hasText: /^README\.md$/ }) })).toHaveCount(2);
   await row("loop").first().click();
@@ -233,7 +280,7 @@ try {
   await expect(here_()).toHaveText(basename(dirname(work)));
 
   assert.deepEqual(errors, []);
-  console.log("Files tab: opens at the working folder with hidden and git-ignored files marked; folders open on a click; a file opens with line numbers and coloured code; Up and Back to the workspace move the path bar; find-by-name finds a file below, once; arrows, Home, End, Enter and Backspace move and open; a folder the system refuses says so in plain words.");
+  console.log("Files tab: opens at the working folder with hidden and git-ignored files marked; folders open on a click; a file opens with line numbers and coloured code; Up and Back to the workspace move the path bar; find-by-name finds a file below, once; arrows, Home, End, Enter and Backspace move and open; a folder the system refuses says so in plain words; a big folder pages with Show more and shows at once when opened again.");
 } finally {
   try {
     chmodSync(join(proj, "locked"), 0o755);

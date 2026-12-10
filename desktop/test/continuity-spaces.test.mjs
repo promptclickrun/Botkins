@@ -28,6 +28,7 @@ import { mergeUnifiedDesktopSpaces, routeUnifiedCall, scopeId } from "../desktop
 import { authorize, spaceCan, spaceView } from "../desktop/link/team.mjs";
 import { arrangePin, arrangeStep, hasPanelSqlite } from "../src/spaces.ts";
 import { snapshotConfirmBody } from "../src/shared/spacePins.ts";
+import { findChromiumExecutable } from "../desktop/browser/chromium.mjs";
 
 function makeWorkspace(t, suffix = "c13-") {
   const dir = mkdtempSync(join(tmpdir(), suffix));
@@ -464,9 +465,12 @@ test("static snapshot sharing exports strictly inert allowlisted HTML (script-sr
 
   // Real offline headless Chromium check (intercepting ALL network requests & navigations) on BOTH branches.
   const { chromium } = await import("playwright-core");
+  // The installed Chromium or Chrome (Playwright's own download is not on every CI runner).
+  const chromeBin = findChromiumExecutable();
+  if (!chromeBin) return t.skip("Chromium or Google Chrome is not installed");
   const browser = await chromium.launch({
     headless: true,
-    executablePath: existsSync("/usr/bin/chromium") ? "/usr/bin/chromium" : undefined,
+    executablePath: chromeBin,
     args: ["--no-sandbox", "--disable-gpu"],
   });
   t.after(() => browser.close().catch(() => {}));

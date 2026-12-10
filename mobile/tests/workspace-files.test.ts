@@ -105,6 +105,28 @@ test("over the link: the owner's phone browses a chat's files; a member's phone 
     assert.ok((await owner.call<FileListing>("files.list", { chatId: chat.id, path: start })).entries.length > 0);
     assert.ok((await owner.call<FileListing>("files.list", { chatId: chat.id, path: "/" })).entries.length > 0, "the top of the disk");
     await assert.rejects(owner.call("files.list", { chatId: chat.id, path: start + "/../x" }), /can't be shown/, "the link refuses a path that climbs before the computer sees it");
+    // A big folder a page at a time over the link: the pages join up to the whole folder, in order.
+    const whole = await owner.call<FileListing>("files.list", { chatId: chat.id, path: start });
+    const paged: string[] = [];
+    let page: FileListing | undefined;
+    for (let offset = 0; !page || page.omitted > 0; offset += 2) {
+      page = await owner.call<FileListing>("files.list", { chatId: chat.id, path: start, offset, limit: 2 });
+      assert.ok(page.entries.length <= 2);
+      assert.equal(page.omitted, Math.max(0, whole.entries.length - offset - page.entries.length));
+      paged.push(...page.entries.map((entry) => entry.name));
+    }
+    assert.deepEqual(paged, whole.entries.map((entry) => entry.name));
+    // The apps page from the last entry shown: the same pages, joined.
+    const after: string[] = [];
+    let last: FileListing["entries"][number] | undefined;
+    for (page = undefined; !page || page.omitted > 0; ) {
+      page = await owner.call<FileListing>("files.list", { chatId: chat.id, path: start, ...(last && { after: { kind: last.kind, name: last.name } }), limit: 2 });
+      after.push(...page.entries.map((entry) => entry.name));
+      last = page.entries.at(-1);
+    }
+    assert.deepEqual(after, paged);
+    await assert.rejects(owner.call("files.list", { chatId: chat.id, path: start, after: { kind: "file", name: "../x" } }), /can't be shown/, "the link refuses a name with a slash");
+    await assert.rejects(owner.call("files.list", { chatId: chat.id, path: start, limit: 5000 }), /can't be shown/, "the link refuses a page past the cap");
 
     const guest = structuredClone(link.store.data.team.roles.find((item: any) => item.id === "r_guest"));
     guest.bots = "all";

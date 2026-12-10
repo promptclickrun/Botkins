@@ -13,14 +13,35 @@ import { createPortal } from "react-dom";
 import LoadingGrid from "./LoadingGrid";
 import { placeMenu } from "./menuPlacement";
 import { needsUpdate, UpdateHost } from "./UpdateHost";
-import { codeLanguage, crumbs, type FilePlace, findRows, flattenTree, type FolderState, type FoundItem, matchRanges, parentOf, restoreView, savedView, scopedFileId, toggleExpanded, type TreeEntry, treeKeyMove, type TreeRow } from "./shared/fileTree";
+import { codeLanguage, crumbs, type FileListing, type FilePlace, findRows, flattenTree, type FolderState, type FoundItem, freshFirstPage, LIST_PAGE, matchRanges, parentOf, prefetchable, restoreView, savedView, scopedFileId, toggleExpanded, type TreeEntry, treeKeyMove, type TreeRow, withPage } from "./shared/fileTree";
+import { cacheKey, createPrefetcher, FolderCache } from "./shared/folderCache";
 import type { Artifact, Chat, State } from "./types";
 import "./files.css";
+
+/**
+ * Folders already read, for every chat in this window: a folder opened again shows at once and is read
+ * again behind it. Emptied when the computer's files change, on Refresh, and when the computer in use
+ * changes or comes back.
+ */
+const listings = new FolderCache<FileListing>(300);
+let listingsFor = "";
+/** Empties the cache when the files may have changed: the artifact index moved, or another computer, or the same one back. */
+function freshFor(state: State) {
+  const using = state.remote?.using;
+  const key = (using ? using.id + ":" + using.state : "here") + ":" + (state.artifacts?.revision ?? 0);
+  if (key !== listingsFor) {
+    listingsFor = key;
+    listings.clear();
+  }
+}
 
 const ROW = 26;
 const OVERSCAN = 8;
 /** Folders read at once. */
 const AT_ONCE = 4;
+/** A listing read this recently is shown without reading it again. */
+const FRESH_MS = 5000;
+type ReadyFolder = Extract<FolderState, { status: "ready" }>;
 const errorText = (e: unknown) => (e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : String(e));
 const viewKey = (chatId: string) => "botkins.files.view." + chatId;
 const IMAGE = /\.(png|jpe?g|gif|webp|avif|heic|bmp|tiff?|ico)$/i;
@@ -110,33 +131,91 @@ export default function FilesPanel({ state, chat, preview }: { state: State; cha
   const asked = useRef(new Set<string>());
   // A file on another computer, or in a chat of one, has no folder on this one to show.
   const elsewhere = !!state.remote?.using || chat.id.startsWith("rh~");
-
-  // One folder read, at most AT_ONCE at a time; a folder already asked for is not asked again (the computer remembers a refusal too).
-  const load = useCallback((path: string, again = false) => {
-    if (asked.current.has(path) && !again) return;
-    asked.current.add(path);
-    setFolders((old) => ({ ...old, [path]: old[path]?.status === "ready" && again ? old[path]! : { status: "loading" } }));
-    const run = async () => {
-      try {
-        const listing = await api["files.list"]!({ chatId: chat.id, path });
-        setFolders((old) => ({ ...old, [path]: { status: "ready", entries: listing.entries, omitted: listing.omitted } }));
-      } catch (e) {
-        asked.current.delete(path);
-        setFolders((old) => ({ ...old, [path]: { status: "error", error: errorText(e) } }));
-      }
+  freshFor(state);
+  const keyOf = useCallback((path: string) => cacheKey(chat.id, path), [chat.id]);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
     };
+  }, []);
+  const prefetcher = useMemo(() => createPrefetcher(), [chat.id]);
+  useEffect(() => () => prefetcher.stop(), [prefetcher]);
+
+  /** One folder's first page, from the cache when it holds one (a click joins a read ahead on its way). */
+  const firstPage = useCallback((path: string) => listings.load(keyOf(path), () => api["files.list"]!({ chatId: chat.id, path, limit: LIST_PAGE })), [api, chat.id, keyOf]);
+
+  // At most AT_ONCE reads at a time, clicks and reads ahead alike.
+  const enqueue = useCallback((job: () => Promise<void>) => {
     const next = () => {
-      const job = queue.current.waiting.shift();
-      if (!job) return;
+      const run = queue.current.waiting.shift();
+      if (!run) return;
       queue.current.running++;
-      void job().finally(() => {
+      void run().finally(() => {
         queue.current.running--;
         next();
       });
     };
-    queue.current.waiting.push(run);
+    queue.current.waiting.push(job);
     if (queue.current.running < AT_ONCE) next();
-  }, [api, chat.id]);
+  }, []);
+
+  // One folder read, at most AT_ONCE at a time; a folder already asked for is not asked again (the computer remembers a refusal too).
+  // A folder in the cache shows at once, and is read again behind it.
+  const load = useCallback((path: string, again = false) => {
+    if (asked.current.has(path) && !again) return;
+    asked.current.add(path);
+    if (again) listings.drop(keyOf(path));
+    const held = listings.peek(keyOf(path));
+    setFolders((old) => ({ ...old, [path]: held ? freshFirstPage(old[path], held.value) : old[path]?.status === "ready" && again ? old[path]! : { status: "loading" } }));
+    // A listing read a moment ago (a prefetch on hover) is fresh enough: no second read.
+    if (held && Date.now() - held.at < FRESH_MS) return;
+    const run = async () => {
+      try {
+        if (held) listings.drop(keyOf(path));
+        const listing = await firstPage(path);
+        // Read again behind what shows: the fresh first page, with any later pages already shown kept.
+        if (live.current) setFolders((old) => ({ ...old, [path]: freshFirstPage(old[path], listing) }));
+      } catch (e) {
+        asked.current.delete(path);
+        if (live.current) setFolders((old) => (held && old[path]?.status === "ready" ? old : { ...old, [path]: { status: "error", error: errorText(e) } }));
+      }
+    };
+    enqueue(run);
+  }, [enqueue, firstPage, keyOf]);
+
+  /** The next page of a big folder, after the rows already shown. */
+  const more = (path: string) => {
+    const now = folders[path];
+    if (now?.status !== "ready" || now.next === undefined || now.loadingMore) return;
+    const after = now.next;
+    setFolders((old) => (old[path]?.status === "ready" ? { ...old, [path]: { ...(old[path] as ReadyFolder), loadingMore: true } } : old));
+    // From the last entry shown, not a count: a file removed above it since then hides nothing.
+    api["files.list"]!({ chatId: chat.id, path, after, limit: LIST_PAGE }).then(
+      (listing) => live.current && setFolders((old) => ({ ...old, [path]: withPage(old[path], listing, LIST_PAGE, after) })),
+      () => live.current && setFolders((old) => (old[path]?.status === "ready" ? { ...old, [path]: { ...(old[path] as ReadyFolder), loadingMore: false } } : old)),
+    );
+  };
+
+  /**
+   * Reads a folder's first page a moment after the pointer rests on it, so a click finds it read. Never a
+   * folder already asked for, and never one a Mac guards with a question (Desktop, Documents, Downloads…,
+   * a disk): reading it would put the question on screen with no click. The computer refuses those too.
+   */
+  const home = places.find((place) => place.kind === "home")?.path;
+  const hovered = useRef<string>(undefined);
+  const prefetch = (path: string) => {
+    hovered.current = path;
+    if (expanded.has(path) || asked.current.has(path) || listings.has(keyOf(path)) || !prefetchable(path, home)) return;
+    prefetcher.hover(path, () =>
+      enqueue(async () => {
+        // Waited in the queue: read only while the pointer is still on it.
+        if (!live.current || asked.current.has(path) || hovered.current !== path) return;
+        await listings.prefetch(keyOf(path), () => api["files.list"]!({ chatId: chat.id, path, limit: LIST_PAGE, prefetch: true }));
+      }),
+    );
+  };
 
   // Where the chat starts, then the folder the tree was last at and what was open there.
   useEffect(() => {
@@ -329,6 +408,7 @@ export default function FilesPanel({ state, chat, preview }: { state: State; cha
             title="Refresh"
             onClick={() => {
               asked.current = new Set();
+              listings.clear();
               load(top, true);
               for (const path of expanded) load(path, true);
             }}
@@ -418,7 +498,13 @@ export default function FilesPanel({ state, chat, preview }: { state: State; cha
                 const index = first + offset;
                 const style = { top: index * ROW, height: ROW, paddingInlineStart: 6 + row.depth * 14 };
                 if (row.type === "note")
-                  return (
+                  return row.more ? (
+                    <div key={row.key} className="files-row files-note-row" style={{ ...style, paddingInlineStart: 6 + row.depth * 14 + 34 }} role="none">
+                      <button type="button" className="files-more-rows" onClick={() => more(row.more!)}>
+                        {row.text}
+                      </button>
+                    </div>
+                  ) : (
                     <div key={row.key} className={"files-row files-note-row" + (row.tone === "error" ? " error" : "")} style={{ ...style, paddingInlineStart: 6 + row.depth * 14 + 34 }} role="none" title={row.text}>
                       {row.text}
                     </div>
@@ -440,6 +526,11 @@ export default function FilesPanel({ state, chat, preview }: { state: State; cha
                     style={style}
                     title={entry.path + (entry.ignored ? " (ignored by git)" : "") + (entry.link ? " (a link)" : "")}
                     onClick={() => activate(row)}
+                    onPointerEnter={folder ? () => prefetch(entry.path) : undefined}
+                    onPointerLeave={folder ? () => {
+                      if (hovered.current === entry.path) hovered.current = undefined;
+                      prefetcher.leave(entry.path);
+                    } : undefined}
                     onDoubleClick={() => folder && goTo(entry.path)}
                     onContextMenu={(e) => showMenu(e, { path: entry.path, name: row.name, kind: entry.kind })}
                   >

@@ -29,7 +29,7 @@ import { findMainChat, makeMainChat, migrateMainChats, changeMainContext, visibl
 import { Failure } from "./tools.mjs";
 import { chatExport, exportOptions } from "./chat-export.mjs";
 import { setDataAtPointer, validateA2uiPatchDataPayload } from "./a2ui.mjs";
-import { byFolderThenName, rankFound, WORKSPACE_FILES } from "./workspace-paths.mjs";
+import { byFolderThenName, firstAfter, rankFound, WORKSPACE_FILES } from "./workspace-paths.mjs";
 import { PROTON_DOWNLOADS, PROTON_GUIDE } from "./proton-install.mjs";
 import { PINS, VERSION } from "./proton-pins.mjs";
 import { carouselOrderField, chatChipOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY, SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP } from "./settings-sync.mjs";
@@ -6441,7 +6441,7 @@ export class MockBackend {
       const places = [...roots.map(({ path, kind }) => ({ path, name: posix.basename(path), kind })), { path: DEMO_HOME, name: "Home", kind: "home" }];
       return { start: roots[0]?.path ?? DEMO_HOME, places };
     },
-    "files.list"({ chatId, path }) {
+    "files.list"({ chatId, path, after, offset = 0, limit }) {
       const roots = this.demoFileRoots(chatId);
       const at = path ?? roots[0]?.path ?? DEMO_HOME;
       const disk = demoDisk(this.state);
@@ -6456,7 +6456,10 @@ export class MockBackend {
           return { name, path: each, kind: item.kind, size: item.kind === "file" ? item.data.length : null, mtime: DEMO_FILE_TIME, ...(name.startsWith(".") && { hidden: true }), ...(item.ignored && { ignored: true }) };
         })
         .sort(byFolderThenName);
-      return { path: at, name: at === "/" ? "/" : posix.basename(at), parent: at === "/" ? null : posix.dirname(at), repo: !!node.repo, entries, omitted: 0 };
+      // A page, as the computer sends one: `omitted` counts the entries after it.
+      const from = after ? firstAfter(entries, after) : offset;
+      const page = entries.slice(from, from + (limit ?? entries.length));
+      return { path: at, name: at === "/" ? "/" : posix.basename(at), parent: at === "/" ? null : posix.dirname(at), repo: !!node.repo, entries: page, omitted: Math.max(0, entries.length - from - page.length) };
     },
     "files.find"({ chatId, path, query, limit }) {
       const roots = this.demoFileRoots(chatId);

@@ -15,6 +15,15 @@ export function absoluteFilePath(raw) {
   return resolve(raw);
 }
 
+/** What a name says a file is, with no look at the disk: { kind, mime }. */
+export function nameKind(name, folder) {
+  if (folder) return { kind: "folder", mime: "inode/directory" };
+  const extension = extname(name).slice(1).toLowerCase();
+  const mime = sourceText.has(extension) ? "text/plain" : mimeTypes.getType(name) || "application/octet-stream";
+  const group = mime.split("/")[0];
+  return { kind: ["image", "audio", "video"].includes(group) ? group : "file", mime };
+}
+
 export function fileDetails(raw) {
   const absolute = absoluteFilePath(raw);
   if (!absolute) return null;
@@ -22,10 +31,7 @@ export function fileDetails(raw) {
     const stat = lstatSync(absolute, { bigint: true });
     if (!stat.isFile() && !stat.isDirectory()) return null;
     const path = realpathSync(absolute);
-    const extension = extname(path).slice(1).toLowerCase();
-    const mime = stat.isDirectory() ? "inode/directory" : sourceText.has(extension) ? "text/plain" : mimeTypes.getType(path) || "application/octet-stream";
-    const group = mime.split("/")[0];
-    const kind = stat.isDirectory() ? "folder" : ["image", "audio", "video"].includes(group) ? group : "file";
+    const { kind, mime } = nameKind(path, stat.isDirectory());
     return { path, name: basename(path) || path, kind, mime, size: stat.isDirectory() ? null : Number(stat.size),
       identity: stat.dev + ":" + stat.ino, links: Number(stat.nlink), mode: Number(stat.mode), mtime: Number(stat.mtimeMs) };
   } catch { return null; }

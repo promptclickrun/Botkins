@@ -23,12 +23,105 @@ export type TreeEntry = {
 /** A quick place to jump to: the chat's working folder, its project's folders, home, a drive. */
 export type FilePlace = { path: string; name: string; kind: "working" | "project" | "home" | "disk" };
 export type FileListing = { path: string; name: string; parent: string | null; repo: boolean; entries: TreeEntry[]; omitted: number };
-/** What is known of one folder: being read, read (with how many entries were left out), or not readable (the computer's words). */
-export type FolderState = { status: "loading" } | { status: "ready"; entries: TreeEntry[]; omitted: number } | { status: "error"; error: string };
+/** Where a folder's next page starts: after this entry, in the list's order (folders first, then names). */
+export type PageAfter = { kind: "file" | "folder"; name: string };
+/**
+ * What is known of one folder: being read, read (with how many entries were left out, and the entry the
+ * next page starts after when the computer pages: `next`), or not readable (the computer's words).
+ */
+export type FolderState = { status: "loading" } | { status: "ready"; entries: TreeEntry[]; omitted: number; next?: PageAfter; loadingMore?: boolean } | { status: "error"; error: string };
 
 export type TreeRow =
   | { type: "entry"; key: string; name: string; depth: number; expanded: boolean; loading: boolean; entry: TreeEntry }
-  | { type: "note"; key: string; depth: number; tone: "muted" | "error"; text: string };
+  | { type: "note"; key: string; depth: number; tone: "muted" | "error"; text: string; more?: string };
+
+/** The entries one request asks for (the computer's LIST_PAGE, link/workspace-paths.mjs). A computer from before pages answers up to 2,000 and ignores it. */
+export const LIST_PAGE = 500;
+
+const afterOf = (entry: TreeEntry | undefined): PageAfter | undefined => (entry ? { kind: entry.kind, name: entry.name } : undefined);
+
+/**
+ * A folder's first page as read: `next` is the entry the next page starts after, only when the computer
+ * paged (it answered no more than was asked and left some out). Pages go by the last entry shown, never
+ * by a count: an entry removed or renamed above it then moves nothing out of sight.
+ */
+export function readyFolder(listing: Pick<FileListing, "entries" | "omitted">, limit = LIST_PAGE): FolderState {
+  const paged = listing.entries.length > 0 && listing.entries.length <= limit && listing.omitted > 0;
+  return { status: "ready", entries: listing.entries, omitted: listing.omitted, ...(paged && { next: afterOf(listing.entries.at(-1)) }) };
+}
+
+/**
+ * A folder with a later page merged in, in the list's order (one already there is not shown twice).
+ * `after` is the entry the page was asked after. A page that no longer starts where the folder now
+ * pages from (a refresh moved `next` while it was on its way) still merges by order, so no entry it
+ * holds lands out of place, and the folder pages on from its own last entry, never past an unseen one.
+ */
+export function withPage(state: FolderState | undefined, listing: Pick<FileListing, "entries" | "omitted">, limit = LIST_PAGE, after?: PageAfter): FolderState {
+  if (state?.status !== "ready") return readyFolder(listing, limit);
+  const entries = mergeInOrder(state.entries, listing.entries);
+  const stale = after !== undefined && state.next !== undefined && pageOrder(after, state.next) !== 0;
+  const last = afterOf(entries.at(-1));
+  // A page from where the folder still pages: what it left out is what is left. A stale one says nothing
+  // sure of the rest, so the folder keeps paging from its own last entry while anything may be left.
+  const left = stale ? Math.max(1, state.omitted - listing.entries.length) : listing.omitted;
+  const more = left > 0 && last !== undefined;
+  return { status: "ready", entries, omitted: more ? left : 0, ...(more && { next: last }) };
+}
+
+/** Two lists in the list's order merged into one, by path, the second's entry kept when both have it. */
+function mergeInOrder(a: TreeEntry[], b: TreeEntry[]): TreeEntry[] {
+  const byPath = new Map(a.map((entry) => [entry.path, entry]));
+  for (const entry of b) byPath.set(entry.path, entry);
+  return [...byPath.values()].sort(pageOrder);
+}
+
+/**
+ * A folder read again (a background refresh, a cached first page shown again) on top of what is shown.
+ * With only the first page shown, the fresh page replaces it. With later pages already shown, the fresh
+ * first page takes the place of the old rows it covers and the later pages stay, so a refresh never takes
+ * back rows the person paged to. A "Show more" on its way keeps going (loadingMore stays), and the folder
+ * keeps a way to page on while anything is left out.
+ */
+export function freshFirstPage(state: FolderState | undefined, listing: Pick<FileListing, "entries" | "omitted">, limit = LIST_PAGE): FolderState {
+  const fresh = readyFolder(listing, limit);
+  if (state?.status !== "ready" || fresh.status !== "ready") return fresh;
+  const loading = state.loadingMore ? { loadingMore: true } : {};
+  // Nothing past the fresh page was shown: the page is the folder, with a page on its way kept going.
+  if (fresh.next === undefined || !state.entries.some((entry) => pageOrder(entry, fresh.next!) > 0)) {
+    // A page on its way asked after the old last entry: page on from there, so nothing between is skipped.
+    if (state.loadingMore && state.next !== undefined && fresh.next !== undefined) return { ...fresh, ...loading, next: state.next };
+    return { ...fresh, ...loading };
+  }
+  // Where the fresh page ends, in the list's order: the old rows after it are the later pages.
+  const end = fresh.next;
+  const later = state.entries.filter((entry) => pageOrder(entry, end) > 0);
+  const entries = mergeInOrder(listing.entries, later);
+  // The rows past the fresh page still out of sight: at least one while the computer left any out, as the
+  // later rows shown may be gone or new ones may sit among them. Paging on from the last row settles it.
+  const left = listing.omitted > 0 ? Math.max(1, listing.omitted - later.length) : 0;
+  const more = left > 0;
+  return { status: "ready", entries, omitted: more ? left : 0, ...(more && { next: afterOf(entries.at(-1)) }), ...loading };
+}
+
+const pageNames = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+/** The list's order (link/workspace-paths.mjs, byFolderThenName): folders first, then names in natural order, case aside. */
+export const pageOrder = (a: PageAfter, b: PageAfter) => (a.kind === b.kind ? 0 : a.kind === "folder" ? -1 : 1) || pageNames.compare(a.name, b.name) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+
+/** The folders a Mac asks the person about before an app may read them (Files and Folders), under a home folder. */
+const GUARDED = ["Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures"];
+/**
+ * Whether a folder may be read ahead of a click (a hover prefetch). Never one a Mac guards with a
+ * question, or anything inside one, or a disk under /Volumes: reading it would put the system's
+ * question on screen with no click, and on a computer used from afar, on that computer's screen.
+ */
+export function prefetchable(path: string, home?: string): boolean {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  if (path.startsWith("/Volumes/") || path === "/Volumes" || path.startsWith("/System/Volumes")) return false;
+  const top = home ? home.split(/[\\/]/).filter(Boolean) : parts[0] === "Users" ? parts.slice(0, 2) : null;
+  if (!top) return true;
+  const under = top.every((part, index) => parts[index] === part) ? parts.slice(top.length) : null;
+  return !(under && under.length > 0 && GUARDED.includes(under[0]!));
+}
 
 const NOTE = "\u0000";
 
@@ -53,7 +146,14 @@ export function flattenTree({ top, folders, expanded }: { top: string; folders: 
       rows.push({ type: "entry", key: entry.path, name: entry.name, depth, expanded: open, loading: open && (!folders[entry.path] || folders[entry.path]!.status === "loading"), entry });
       if (open) children(entry.path, depth + 1);
     }
-    if (state.omitted > 0) rows.push({ type: "note", key: path + NOTE + "more", depth, tone: "muted", text: state.omitted + " more not shown" });
+    if (state.omitted > 0)
+      rows.push(
+        state.loadingMore
+          ? { type: "note", key: path + NOTE + "more", depth, tone: "muted", text: "Loading more…" }
+          : state.next !== undefined
+            ? { type: "note", key: path + NOTE + "more", depth, tone: "muted", text: "Show more (" + state.omitted.toLocaleString("en-US") + " left)", more: path }
+            : { type: "note", key: path + NOTE + "more", depth, tone: "muted", text: state.omitted + " more not shown" },
+      );
   };
   children(top, 0);
   return rows;
