@@ -4,7 +4,7 @@
 // its system voice is kept on this phone, because a system voice isn't portable.
 import { router, useLocalSearchParams } from "expo-router";
 import { Play, RotateCw, Square } from "lucide-react-native";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import type { Bot, BotVoiceContext, LiveProvider, TtsProvider, VoiceSettings } from "@/link/types";
 import { effectiveLive, effectiveTts, tidyVoice, unpinIfBare, withProvider, withSection, withWorking } from "@/features/voice/botVoice";
@@ -278,38 +278,61 @@ function VoiceDigest({ bot }: { bot: Bot }) {
   const [rebuilding, setRebuilding] = useState(false);
   const [error, setError] = useState("");
   const visible = !member && supported;
+  const mountedRef = useRef(true);
+  const activeBotRef = useRef(bot.id);
+  const requestSeqRef = useRef(0);
+  activeBotRef.current = bot.id;
   useEffect(() => {
-    if (!visible) return;
-    let alive = true;
-    setLoading(true);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      requestSeqRef.current += 1;
+    };
+  }, []);
+  const isCurrent = (seq: number, targetBotId: string) =>
+    mountedRef.current && activeBotRef.current === targetBotId && requestSeqRef.current === seq;
+  useEffect(() => {
+    const seq = ++requestSeqRef.current;
+    const targetBotId = bot.id;
+    setDigest(null);
+    setRebuilding(false);
     setError("");
+    if (!visible) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     api
-      .botVoiceContext(bot.id)
+      .botVoiceContext(targetBotId)
       .then((next) => {
-        if (alive) setDigest(next);
+        if (isCurrent(seq, targetBotId)) setDigest(next);
       })
       .catch((e) => {
-        if (alive) setError(e instanceof Error ? e.message : "Couldn't read the voice digest.");
+        if (isCurrent(seq, targetBotId)) setError(e instanceof Error ? e.message : "Couldn't read the voice digest.");
       })
       .finally(() => {
-        if (alive) setLoading(false);
+        if (isCurrent(seq, targetBotId)) setLoading(false);
       });
     return () => {
-      alive = false;
+      if (requestSeqRef.current === seq) requestSeqRef.current += 1;
     };
   }, [bot.id, visible]);
   if (!visible) return null;
   const rebuild = async () => {
+    const targetBotId = bot.id;
+    const seq = ++requestSeqRef.current;
     setRebuilding(true);
     setError("");
     try {
-      const next = await api.rebuildBotVoiceContext(bot.id);
+      const next = await api.rebuildBotVoiceContext(targetBotId);
+      if (!isCurrent(seq, targetBotId)) return;
       setDigest(next);
       if (next.lastError) setError(next.lastError);
     } catch (e) {
+      if (!isCurrent(seq, targetBotId)) return;
       setError(e instanceof Error ? e.message : "Couldn't rebuild the voice digest.");
     } finally {
-      setRebuilding(false);
+      if (isCurrent(seq, targetBotId)) setRebuilding(false);
     }
   };
   const updated = formatDigestTime(digest?.generatedAt ?? null);

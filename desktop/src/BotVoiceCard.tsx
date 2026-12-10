@@ -61,36 +61,56 @@ function VoiceDigestSection({ botId }: { botId: string }) {
   const [loading, setLoading] = useState(true);
   const [rebuilding, setRebuilding] = useState(false);
   const [error, setError] = useState("");
+  const mountedRef = useRef(true);
+  const activeBotRef = useRef(botId);
+  const requestSeqRef = useRef(0);
+  activeBotRef.current = botId;
   useEffect(() => {
-    let alive = true;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      requestSeqRef.current += 1;
+    };
+  }, []);
+  const isCurrent = (seq: number, targetBotId: string) =>
+    mountedRef.current && activeBotRef.current === targetBotId && requestSeqRef.current === seq;
+  useEffect(() => {
+    const seq = ++requestSeqRef.current;
+    const targetBotId = botId;
+    setDigest(null);
+    setRebuilding(false);
     setLoading(true);
     setError("");
     api
-      .botVoiceContext(botId)
+      .botVoiceContext(targetBotId)
       .then((next) => {
-        if (alive) setDigest(next);
+        if (isCurrent(seq, targetBotId)) setDigest(next);
       })
       .catch((e) => {
-        if (alive) setError(errorText(e));
+        if (isCurrent(seq, targetBotId)) setError(errorText(e));
       })
       .finally(() => {
-        if (alive) setLoading(false);
+        if (isCurrent(seq, targetBotId)) setLoading(false);
       });
     return () => {
-      alive = false;
+      if (requestSeqRef.current === seq) requestSeqRef.current += 1;
     };
   }, [botId]);
   async function rebuild() {
+    const targetBotId = botId;
+    const seq = ++requestSeqRef.current;
     setRebuilding(true);
     setError("");
     try {
-      const next = await api.rebuildBotVoiceContext(botId);
+      const next = await api.rebuildBotVoiceContext(targetBotId);
+      if (!isCurrent(seq, targetBotId)) return;
       setDigest(next);
       if (next.lastError) setError(next.lastError);
     } catch (e) {
+      if (!isCurrent(seq, targetBotId)) return;
       setError(errorText(e));
     } finally {
-      setRebuilding(false);
+      if (isCurrent(seq, targetBotId)) setRebuilding(false);
     }
   }
   const updated = formatDigestTime(digest?.generatedAt ?? null);

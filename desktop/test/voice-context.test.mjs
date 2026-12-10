@@ -488,3 +488,144 @@ test("voice-context: graceful failure when no usable provider/model exists", asy
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("voice-context: clearing all sources marks digest stale and safely unlinks it from disk", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "botkins-vc-clear-"));
+  try {
+    const { ws, calls, profileDir, memDir } = makeWorkspace(dir);
+    const vc = new VoiceContext(ws, { debounceMs: 5_000 });
+    const built = await vc.runPass("bot-1");
+    assert.equal(built.status, "built");
+    const file = voiceDigestPath(ws, "bot-1");
+    assert.equal(existsSync(file), true);
+    assert.equal(vc.isStale("bot-1"), false);
+    assert.equal(vc.view("bot-1").stale, false);
+
+    // Clear every source file.
+    for (const name of ["IDENTITY.md", "USER.md", "PROACTIVE_PREFERENCES.md"]) {
+      writeFileSync(join(profileDir, name), "   \n");
+    }
+    rmSync(join(memDir, "MEMORY.md"), { force: true });
+
+    // Drift checks and view must report stale while the old digest still sits on disk.
+    assert.equal(vc.isStale("bot-1"), true);
+    assert.equal(vc.view("bot-1").stale, true);
+    assert.equal(vc.checkDriftAndSchedule("bot-1"), true);
+
+    // Running the pass removes the stale digest without calling the model.
+    const cleared = await vc.runPass("bot-1");
+    assert.equal(cleared.status, "empty");
+    assert.equal(cleared.bytes, 0);
+    assert.equal(calls.length, 1);
+    assert.equal(existsSync(file), false);
+    assert.equal(readVoiceDigest(ws, "bot-1"), null);
+    assert.equal(vc.isStale("bot-1"), false);
+    assert.equal(vc.view("bot-1").stale, false);
+    assert.equal(vc.checkDriftAndSchedule("bot-1"), false);
+
+    // Symlink safety on unlink: if voice-context.md is a symlink to an outside file, never unlink the target.
+    const outside = join(dir, "outside.txt");
+    writeFileSync(outside, "KEEP ME");
+    symlinkSync(outside, file);
+    const afterSymlink = await vc.runPass("bot-1");
+    assert.equal(afterSymlink.status, "empty");
+    assert.equal(readFileSync(outside, "utf8"), "KEEP ME");
+    assert.equal(lstatSync(file).isSymbolicLink(), true);
+    vc.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("voice-context: marking all sources sensitive unlinks existing digest while transient failures keep it", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "botkins-vc-allsens-"));
+  try {
+    const { ws, calls, profileDir, memDir } = makeWorkspace(dir);
+    const vc = new VoiceContext(ws, { debounceMs: 5_000 });
+    const built = await vc.runPass("bot-1");
+    assert.equal(built.status, "built");
+    const file = voiceDigestPath(ws, "bot-1");
+    assert.equal(existsSync(file), true);
+
+    // Rewrite every source so all remaining lines/sections are marked sensitive.
+    writeFileSync(join(profileDir, "IDENTITY.md"), "---\nsensitive: true\n---\nPrivate identity.\n");
+    writeFileSync(join(profileDir, "USER.md"), "- [sensitive] Private user detail.\n");
+    writeFileSync(join(profileDir, "PROACTIVE_PREFERENCES.md"), "## Private [sensitive]\n- Do not share.\n");
+    writeFileSync(join(memDir, "MEMORY.md"), "- [sensitive] Secret note.\n");
+
+    assert.equal(vc.isStale("bot-1"), true);
+    assert.equal(vc.view("bot-1").stale, true);
+
+    const res = await vc.runPass("bot-1");
+    assert.equal(res.status, "failed");
+    assert.match(res.error, /No non-sensitive context/i);
+    assert.equal(calls.length, 1);
+    assert.equal(existsSync(file), false);
+    assert.equal(readVoiceDigest(ws, "bot-1"), null);
+    assert.equal(vc.isStale("bot-1"), false);
+    assert.equal(vc.view("bot-1").stale, false);
+    vc.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("voice-context: token prefix delimiters block real secrets while preserving ordinary identifiers", async () => {
+  const realTokens = [
+    "sk-ant-api03-abcdefghijkl1234",
+    "sk_live_abcdefghijkl1234",
+    "pk_live_abcdefghijkl1234",
+    "pk-test-abcdefghijkl1234",
+    "rk_live_abcdefghijkl1234",
+    "rk-test-abcdefghijkl1234",
+    "ghp_abcdefghijkl1234",
+    "gho_abcdefghijkl1234",
+    "github_pat_abcdefghijkl1234",
+    "npm_abcdefghijkl1234",
+    "hf_abcdefghijkl1234",
+    "shpat_abcdefghijkl1234",
+    "whsec_abcdefghijkl1234",
+    "glpat-abcdefghijkl1234",
+    "xoxb-abcdefghijkl1234",
+    "ya29.abcdefghijkl1234",
+    "AKIAIOSFODNN7EXAMPLE",
+    "ASIAIOSFODNN7EXAMPLE",
+    "AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe",
+  ];
+  for (const token of realTokens) {
+    assert.equal(findSensitiveMatch(`Token ${token}`), "credentials", `expected real token to match: ${token}`);
+    assert.throws(() => sanitizeAndValidateDigestBody(`## Notes\n- ${token}`), /sensitive/i, `expected fail-closed for: ${token}`);
+  }
+
+  const benignLines = [
+    "Maintains the skill-marketplace catalog.",
+    "Works on skills-catalog-v1.",
+    "Uses npm-run-typecheck before pushing.",
+    "Checks pk-config-loader and hf-cache-warmup during CI.",
+  ];
+  for (const line of benignLines) {
+    assert.equal(findSensitiveMatch(line), null, `benign identifier must not trigger sensitive filter: ${line}`);
+  }
+  const benignDoc = ["## Active Projects", ...benignLines.map((l) => `- ${l}`)].join("\n");
+  assert.equal(filterSensitiveSource(benignDoc), benignDoc);
+  assert.equal(sanitizeAndValidateDigestBody(benignDoc), benignDoc);
+
+  // Full compile + disk round-trip preserves benign identifiers without [redacted].
+  const dir = await mkdtemp(join(tmpdir(), "botkins-vc-benign-"));
+  try {
+    const { ws, profileDir } = makeWorkspace(dir, { run: async () => benignDoc });
+    writeFileSync(join(profileDir, "USER.md"), `# Alex\n${benignLines.join("\n")}\n`);
+    const vc = new VoiceContext(ws);
+    const res = await vc.runPass("bot-1");
+    assert.equal(res.status, "built");
+    for (const line of benignLines) {
+      assert.ok(res.digest.body.includes(line), `compiled digest must keep benign text verbatim: ${line}`);
+    }
+    const reread = readVoiceDigest(ws, "bot-1");
+    assert.equal(reread?.body, benignDoc);
+    assert.ok(!reread.body.includes("[redacted]"));
+    vc.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

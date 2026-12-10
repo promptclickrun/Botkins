@@ -5,7 +5,7 @@
 // or format_version changes. Sensitive content is filtered before compilation and validated fail-closed
 // after compilation. Team members never receive this digest.
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readProfile } from "./bot-profile-files.mjs";
 import { cheapModel, scrub } from "./hill-climber.mjs";
@@ -116,6 +116,32 @@ export function voiceDigestPath(ws, botId) {
 }
 
 /**
+ * Safely unlinks `<data>/memory/<botId>/derived/voice-context.md`, verifying the directory chain
+ * and target file (regular file, non-symlink, nlink === 1) and ignoring ENOENT.
+ */
+function removeDigestSafe(ws, botId) {
+  if (!ws?.dir || typeof botId !== "string" || !BOT_ID.test(botId)) return false;
+  const dir = ensureSafeDirectoryChain(ws.dir, ["memory", botId, "derived"], { create: false });
+  if (!dir) return false;
+  const target = join(dir, "voice-context.md");
+  let stat;
+  try {
+    stat = lstatSync(target);
+  } catch (error) {
+    if (error?.code === "ENOENT") return false;
+    return false;
+  }
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) return false;
+  try {
+    unlinkSync(target);
+    return true;
+  } catch (error) {
+    if (error?.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+/**
  * Atomically writes `voice-context.md` with 0o700 directories, 0o600 file permissions,
  * symlink/hardlink checks, and strict 6 KiB UTF-8 enforcement.
  */
@@ -187,7 +213,13 @@ const SENSITIVE_HEADING_RE = /\b(sensitive|credentials?|passwords?|secrets?|api\
 
 /** Hard secret patterns that should never appear in voice digests (fail closed). */
 const HARD_SECRET_PATTERNS = [
-  { category: "credentials", re: /\b(?:sk|pk|rk|ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[abprs]|AKIA|ASIA|AIza|ya29|npm|hf|shpat|whsec)[-_A-Za-z0-9.]{12,}/ },
+  { category: "credentials", re: /\bsk[-_][A-Za-z0-9_.-]{12,}/ },
+  { category: "credentials", re: /\b(?:pk|rk)[-_](?:live|test)[-_][A-Za-z0-9_.-]{12,}/ },
+  { category: "credentials", re: /\b(?:gh[pousr]|github_pat|npm|hf|shpat|whsec)_[A-Za-z0-9_.-]{12,}/ },
+  { category: "credentials", re: /\b(?:glpat|xox[abprs])-[A-Za-z0-9_.-]{12,}/ },
+  { category: "credentials", re: /\bya29\.[A-Za-z0-9_.-]{12,}/ },
+  { category: "credentials", re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
+  { category: "credentials", re: /\bAIza[0-9A-Za-z_-]{35}\b/ },
   { category: "credentials", re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/ },
   { category: "credentials", re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
   { category: "credentials", re: /\bhttps?:\/\/[^\s/:@]+:[^\s/@]+@/i },
@@ -702,11 +734,11 @@ export class VoiceContext {
     return readVoiceDigest(this.ws, botId);
   }
 
-  /** True when the digest on disk is missing, invalid, wrong format_version, or has drifted source hashes. */
+  /** True when the digest on disk is missing, invalid, wrong format_version, has drifted source hashes, or should be cleared because sources are empty or all sensitive. */
   isStale(botId, existing = undefined) {
     const digest = existing === undefined ? this.read(botId) : existing;
-    const { sourceHashes } = this.collectSources(botId);
-    if (Object.keys(sourceHashes).length === 0) return false;
+    const { sourceHashes, filteredSources } = this.collectSources(botId);
+    if (Object.keys(sourceHashes).length === 0 || filteredSources.length === 0) return Boolean(digest);
     if (!digest) return true;
     if (digest.formatVersion !== VOICE_CONTEXT_FORMAT_VERSION) return true;
     return !hashesEqual(digest.sourceHashes, sourceHashes);
@@ -799,16 +831,18 @@ export class VoiceContext {
     const existing = this.read(botId);
     const { sourceHashes, filteredSources } = this.collectSources(botId);
     if (Object.keys(sourceHashes).length === 0) {
+      removeDigestSafe(this.ws, botId);
       entry.lastError = "";
       return { status: "empty", bytes: 0 };
+    }
+    if (filteredSources.length === 0) {
+      removeDigestSafe(this.ws, botId);
+      entry.lastError = "No non-sensitive context is available to compile for voice.";
+      return { status: "failed", error: entry.lastError };
     }
     if (!force && existing && existing.formatVersion === VOICE_CONTEXT_FORMAT_VERSION && hashesEqual(existing.sourceHashes, sourceHashes)) {
       entry.lastError = "";
       return { status: "skipped", reason: "unchanged", digest: existing };
-    }
-    if (filteredSources.length === 0) {
-      entry.lastError = "No non-sensitive context is available to compile for voice.";
-      return { status: "failed", error: entry.lastError };
     }
     const prompt = buildCompilerPrompt(bot, filteredSources);
     try {
@@ -848,10 +882,13 @@ export class VoiceContext {
     assertBotId(botId);
     this.ws.bot(botId);
     const digest = this.read(botId);
-    const { sourceHashes } = this.collectSources(botId);
+    const { sourceHashes, filteredSources } = this.collectSources(botId);
     const entry = this.jobs.get(botId);
     const sourceKeys = Object.keys(sourceHashes);
-    const stale = sourceKeys.length > 0 && (!digest || digest.formatVersion !== VOICE_CONTEXT_FORMAT_VERSION || !hashesEqual(digest.sourceHashes, sourceHashes));
+    const stale =
+      sourceKeys.length === 0 || filteredSources.length === 0
+        ? Boolean(digest)
+        : !digest || digest.formatVersion !== VOICE_CONTEXT_FORMAT_VERSION || !hashesEqual(digest.sourceHashes, sourceHashes);
     return {
       body: digest?.body ?? "",
       generatedAt: digest?.generatedAt ?? null,
@@ -878,9 +915,7 @@ export class VoiceContext {
     const entry = this.jobs.get(botId);
     if (entry?.timer) clearTimeout(entry.timer);
     this.jobs.delete(botId);
-    if (typeof botId === "string" && BOT_ID.test(botId) && this.ws?.dir) {
-      rmSync(join(this.ws.dir, "memory", botId, "derived", "voice-context.md"), { force: true });
-    }
+    removeDigestSafe(this.ws, botId);
   }
 
   /** Clears all pending timers cleanly on shutdown. */
