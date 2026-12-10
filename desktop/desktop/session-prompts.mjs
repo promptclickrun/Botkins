@@ -32,10 +32,35 @@ export const LIVE_PARTS = {
   wiki: "Wiki",
   notes: "Working notes",
   repairs: "Open repairs",
+  synthesis: "How to work with this person",
   memory: "Your memory",
 };
 
 export const NOTE_HEAD = "[Botkins: context updated since this session began]";
+/** Hard UTF-8 byte cap per live part delta in one context note (spec §5.3). */
+export const CONTEXT_NOTE_PART_MAX_BYTES = 2048;
+
+function capUtf8Lines(prefix, lines, maxBytes) {
+  let out = prefix;
+  for (const line of lines) {
+    const piece = "\n" + line;
+    if (Buffer.byteLength(out + piece, "utf8") <= maxBytes) {
+      out += piece;
+      continue;
+    }
+    const remaining = maxBytes - Buffer.byteLength(out + "\n", "utf8");
+    if (remaining > 16) {
+      let cut = "";
+      for (const ch of line) {
+        if (Buffer.byteLength(cut + ch, "utf8") > remaining - 3) break;
+        cut += ch;
+      }
+      if (cut) out += "\n" + cut + "...";
+    }
+    break;
+  }
+  return out;
+}
 
 const linesOf = (text) =>
   String(text ?? "")
@@ -73,8 +98,18 @@ export function contextNote(told, now) {
     if ((told?.[part] ?? "") === (now?.[part] ?? "")) continue;
     const { added, removed } = lineDelta(told?.[part], now?.[part]);
     if (!added.length && !removed.length) continue;
-    if (added.length) sections.push(label + ", now also:\n" + added.map((line) => "+ " + line).join("\n"));
-    if (removed.length) sections.push(label + ", no longer:\n" + removed.map((line) => "- " + line).join("\n"));
+    const partSections = [];
+    let budget = CONTEXT_NOTE_PART_MAX_BYTES;
+    if (added.length) {
+      const addedBlock = capUtf8Lines(label + ", now also:", added.map((line) => "+ " + line), budget);
+      partSections.push(addedBlock);
+      budget -= Buffer.byteLength(addedBlock, "utf8") + 1;
+    }
+    if (removed.length && budget > 32) {
+      const removedBlock = capUtf8Lines(label + ", no longer:", removed.map((line) => "- " + line), budget);
+      partSections.push(removedBlock);
+    }
+    if (partSections.length) sections.push(partSections.join("\n"));
   }
   return sections.length ? NOTE_HEAD + " These replace what your instructions said above where they differ.\n" + sections.join("\n") : "";
 }

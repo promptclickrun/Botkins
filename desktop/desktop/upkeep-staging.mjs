@@ -18,6 +18,12 @@ import {
 } from "./continuity-guard.mjs";
 import { BUDGET, unattendedWrite } from "./hill-climber.mjs";
 import { activeLearnedSkills, isRetiredLearnedSkill, MAX_ACTIVE_LEARNED_SKILLS, validateSkillMeasure } from "./learned-skills.mjs";
+import {
+  validateAlignmentState,
+  validateDreamMarkdown,
+  validateRepairRecord,
+  validateSynthesisMarkdown,
+} from "./dreaming.mjs";
 import { MEMORY_MAX } from "./memory.mjs";
 
 const STAGING_TTL_MS = 24 * 60 * 60 * 1000;
@@ -701,6 +707,26 @@ function collectAllErasedHashes(ws, hostKey = "") {
       } catch { /* ignore malformed historical lines outside target */ }
     }
   });
+  const memRoot = join(ws.dir, "memory");
+  try {
+    const safeMemRoot = assertNoSymlinks(ws.dir, memRoot);
+    if (existsSync(safeMemRoot)) {
+      for (const entry of readdirSync(safeMemRoot, { withFileTypes: true })) {
+        if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
+        if (entry.name === OWNER_SCOPE || !BOT_ID_RE.test(entry.name)) continue;
+        const buf = readBytesOrNull(join(safeMemRoot, entry.name, "alignment", "state.json"), ws);
+        if (!buf) continue;
+        try {
+          const parsed = JSON.parse(buf.toString("utf8"));
+          for (const rec of parsed?.items ?? []) {
+            if (rec?.tombstone?.reason !== "erased") continue;
+            if (typeof rec.textHash === "string" && rec.textHash) erasedHashes.add(rec.textHash);
+            if (typeof rec.text === "string" && rec.text) erasedHashes.add(continuityTextHash(rec.text, hostKey));
+          }
+        } catch { /* ignore */ }
+      }
+    }
+  } catch { /* ignore */ }
   return erasedHashes;
 }
 
@@ -740,6 +766,15 @@ function collectLiveEntryIds(ws, botId) {
     scanDir(join(ws.dir, "memory", botId, "daily"));
     scanFile(join(ws.dir, "memory", botId, "alignment", "repairs.jsonl"));
     scanFile(join(ws.dir, "memory", botId, "traces.jsonl"));
+    const stateBuf = readBytesOrNull(join(ws.dir, "memory", botId, "alignment", "state.json"), ws);
+    if (stateBuf) {
+      try {
+        const parsed = JSON.parse(stateBuf.toString("utf8"));
+        for (const rec of parsed?.items ?? []) {
+          if (rec?.id && !rec.tombstone) ids.add(rec.id);
+        }
+      } catch { /* ignore */ }
+    }
   }
   const goalsDir = join(ws.dir, "goals");
   try {
@@ -1288,6 +1323,19 @@ const VALID_STATIC_REJECTION_CODES = new Set([
   "workspace-op-wrong-kind",
   "workspace-op-not-open",
   "stale-workspace-op",
+  "dream-invalid-headings",
+  "dream-empty",
+  "synthesis-invalid-headings",
+  "synthesis-volatile-line",
+  "alignment-state-invalid-shape",
+  "alignment-state-invalid-kind",
+  "repair-invalid-record",
+  "repair-disallowed-field",
+  "repair-invalid-label",
+  "repair-invalid-status",
+  "repair-invalid-source",
+  "repair-invalid-timestamp",
+  "repair-invalid-changed",
 ]);
 
 const VALID_PROFILE_FILES = new Set([
@@ -1366,6 +1414,12 @@ export function sanitizeRejectionCode(reason) {
   if (m) {
     const nested = validateLeafRejectionCode(m[2]);
     return nested ? `line-${m[1]}:${nested}` : "rejected";
+  }
+
+  m = /^item-([1-9]\d{0,6}):(.+)$/.exec(raw);
+  if (m) {
+    const nested = validateLeafRejectionCode(m[2]);
+    return nested ? `item-${m[1]}:${nested}` : "rejected";
   }
 
   if (/^invalid-jsonl-line:[1-9]\d{0,6}$/.test(raw)) return raw;
@@ -1929,21 +1983,28 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "", r
         if (meta.storeId === "S9" && !rec.tombstone && rec.status === "open") openRepairs++;
         const mustGuard = !touchedIndices || touchedIndices.has(i);
         if (mustGuard) {
-          const schema = validateEntrySchema(rec);
-          if (!schema.ok) {
-            return { ok: false, status: "rejected", reason: `line-${i + 1}:${schema.reason}` };
-          }
-          if (meta.bankKind && rec.kind !== meta.bankKind) {
-            return { ok: false, status: "rejected", reason: `line-${i + 1}:wrong-bank-kind` };
-          }
-          const guard = continuityGuard(rec, {
-            ws,
-            knownEntryIds: knownIds,
-            allowToolSource: meta.allowToolSource,
-            forbidSensitive: meta.forbidSensitive,
-          });
-          if (!guard.ok) {
-            return { ok: false, status: "rejected", reason: `line-${i + 1}:${guard.reason}` };
+          if (meta.storeId === "S9") {
+            const repairCheck = validateRepairRecord(rec, { ws, knownEntryIds: knownIds });
+            if (!repairCheck.ok) {
+              return { ok: false, status: "rejected", reason: `line-${i + 1}:${repairCheck.reason}` };
+            }
+          } else {
+            const schema = validateEntrySchema(rec);
+            if (!schema.ok) {
+              return { ok: false, status: "rejected", reason: `line-${i + 1}:${schema.reason}` };
+            }
+            if (meta.bankKind && rec.kind !== meta.bankKind) {
+              return { ok: false, status: "rejected", reason: `line-${i + 1}:wrong-bank-kind` };
+            }
+            const guard = continuityGuard(rec, {
+              ws,
+              knownEntryIds: knownIds,
+              allowToolSource: meta.allowToolSource,
+              forbidSensitive: meta.forbidSensitive,
+            });
+            if (!guard.ok) {
+              return { ok: false, status: "rejected", reason: `line-${i + 1}:${guard.reason}` };
+            }
           }
         }
       }
@@ -1973,6 +2034,17 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "", r
               : 0;
         if (count > meta.maxItems) {
           return { ok: false, status: "rejected", reason: "cap-exceeded-items" };
+        }
+      }
+      if (meta.storeId === "S8-state") {
+        const stateCheck = validateAlignmentState(parsed, {
+          ws,
+          knownEntryIds: knownIds,
+          hostKey,
+          erasedHashes: globalErasedHashes,
+        });
+        if (!stateCheck.ok) {
+          return { ok: false, status: "rejected", reason: stateCheck.reason };
         }
       }
     }
@@ -2029,6 +2101,20 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "", r
           if (!guard.ok) {
             return { ok: false, status: "rejected", reason: `line-${i + 1}:${guard.reason}` };
           }
+        }
+      }
+
+      if (meta.storeId === "S7") {
+        const dreamCheck = validateDreamMarkdown(text);
+        if (!dreamCheck.ok) {
+          return { ok: false, status: "rejected", reason: dreamCheck.reason };
+        }
+      }
+
+      if (meta.storeId === "S8") {
+        const synthCheck = validateSynthesisMarkdown(text);
+        if (!synthCheck.ok) {
+          return { ok: false, status: "rejected", reason: synthCheck.reason };
         }
       }
 
@@ -2092,10 +2178,21 @@ export function validateAndRebase(ws, runDir, { addedLinesByBot, hostKey = "", r
   return { ok: true, status: "valid", manifest, preparedTargets, preparedOps, droppedTargets, droppedOps };
 }
 
+function isSynthesisTarget(t) {
+  return t?.storeId === "S8" || /^memory\/[^/]+\/alignment\/SYNTHESIS\.md$/.test(String(t?.path ?? ""));
+}
+
 function staleSessionsForTargets(ws, targets) {
   const releaseBots = new Set();
   const staleBots = new Set();
+  const voiceDigestBots = new Set();
   for (const t of targets) {
+    if (isSynthesisTarget(t) && t.botId) {
+      // SYNTHESIS.md is a LIVE_PART: keep warm sessions alive so the next turn emits a bounded contextNote delta,
+      // and schedule a debounced Continuity 2 voice digest rebuild.
+      voiceDigestBots.add(t.botId);
+      continue;
+    }
     if (!t.promptVisible) continue;
     if (t.isProfile && t.botId) {
       releaseBots.add(t.botId);
@@ -2107,6 +2204,7 @@ function staleSessionsForTargets(ws, targets) {
   }
   for (const botId of releaseBots) ws?.releaseBotSessions?.(botId, { busy: true });
   for (const botId of staleBots) ws?.sessionPrompts?.staleWhere?.((r) => r.botId === botId);
+  for (const botId of voiceDigestBots) ws?.voiceContext?.schedule?.(botId);
 }
 
 // ── Atomic Promote (§7.5) ──
@@ -2216,6 +2314,7 @@ export async function promoteStaged(ws, runDir, { withLock, lockAlreadyHeld = fa
 
     const journalTargets = preparedTargets.map((item) => ({
       scope: item.target.scope,
+      storeId: item.meta.storeId ?? null,
       path: item.target.path,
       op: item.target.op,
       created: item.target.created,
@@ -2719,7 +2818,7 @@ export async function undoPromote(ws, { scope, promoteId, withLock, hostKey = ""
             throw new Error("Undo copy is no longer available for this file.");
           }
           backupBytes = readFileSync(backupPath);
-          // Enforce erase invariant on Markdown replace undo before mutating any file.
+          // Enforce erase invariant on Markdown and alignment state.json replace undo before mutating any file.
           if (t.path.endsWith(".md") && globalErasedHashes.size > 0) {
             const liveLineSet = new Set(
               (liveBuf ? liveBuf.toString("utf8") : "").split("\n").map((l) => l.trim()).filter(Boolean),
@@ -2733,6 +2832,20 @@ export async function undoPromote(ws, { scope, promoteId, withLock, hostKey = ""
               if (globalErasedHashes.has(lineHash) || (strippedHash && globalErasedHashes.has(strippedHash))) {
                 throw new Error("Cannot restore erased content.");
               }
+            }
+          } else if (t.path.endsWith("/alignment/state.json") && globalErasedHashes.size > 0) {
+            try {
+              const parsed = JSON.parse(backupBytes.toString("utf8"));
+              for (const item of parsed?.items ?? []) {
+                if (!item || item.tombstone) continue;
+                const declaredHash = typeof item.textHash === "string" && item.textHash ? item.textHash : null;
+                const computedHash = typeof item.text === "string" && item.text ? continuityTextHash(item.text, hostKey) : null;
+                if ((declaredHash && globalErasedHashes.has(declaredHash)) || (computedHash && globalErasedHashes.has(computedHash))) {
+                  throw new Error("Cannot restore erased content.");
+                }
+              }
+            } catch (err) {
+              if (err?.message === "Cannot restore erased content.") throw err;
             }
           }
         }

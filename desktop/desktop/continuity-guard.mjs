@@ -460,6 +460,7 @@ export const STORE_CAPS = Object.freeze({
   domainDigestBytes: 1_024,
   domainViewBytes: 4 * 1024,
   dreamBytes: 8 * 1024,
+  dreamNights: 30,
   synthesisBytes: 2_048,
   alignmentStateBytes: 32 * 1024,
   repairsOpen: 200,
