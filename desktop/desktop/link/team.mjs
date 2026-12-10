@@ -70,6 +70,9 @@ const POLICY = {
   rebuildBotVoiceContext: "owner",
   botLearning: "owner",
   setBotLearning: "owner",
+  upkeepRuns: "owner",
+  upkeepUndo: "owner",
+  upkeepStop: "owner",
   addSection: ["agents", "manage"],
   renameSection: ["agents", "manage"],
   deleteSection: ["agents", "manage"],
@@ -1440,6 +1443,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
   if (method === "workflowRetryRun" && args[2]?.allowUncertainRetry === true) return "Only the owner can retry an uncertain GitHub action.";
   if (((method === "skills.upload" && args[0]?.replace?.length) || (method === "skillsCatalog.install" && args[1]?.length)) && !hasAction(role.perms, "skills", "manage")) return "Your team role cannot replace skills.";
   if (method === "setModel" && args[0] === "decision") return "Only the owner can choose a decision model.";
+  if (method === "setModel" && args[0] === "upkeep") return "Only the owner can choose an upkeep model.";
   // Botkins Router ("model-router-v1") spends the owner's whole pool: a member may choose it for a chat or a bot they can see, never as a host default.
   // Canonicalize both `{ provider: "botkins-router", model: "router" }` and the provider-less alias `"router"` / `{ model: "router" }`.
   if (

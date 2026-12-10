@@ -2,7 +2,7 @@
 // filter on every part of the report and the export, and how a paired device sends the filter.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { harnessLabel, harnessOf, usageCsv, usageReport } from "../desktop/usage.mjs";
+import { harnessLabel, harnessOf, usageCsv, usageReport, usageTurns } from "../desktop/usage.mjs";
 import { remoteArgs } from "../desktop/link/methods.mjs";
 import { shippedTable } from "../desktop/pricing/index.mjs";
 
@@ -81,4 +81,33 @@ test("a paired device's usage calls keep the days, and a harness only in its own
   assert.deepEqual(remoteArgs("exportUsageText", [7]), [7]);
   assert.deepEqual(remoteArgs("exportUsageText", [7, { harness: "botkins" }]), [7, { harness: "botkins" }]);
   assert.throws(() => remoteArgs("exportUsageText", [7, { harness: "../x" }]), /Choose a harness/);
+});
+
+test("upkeep runs without chatId attribute to run.botId, obey botId filter, and omit Deleted chat rows", () => {
+  const withUpkeep = {
+    ...state,
+    runs: [
+      ...state.runs,
+      {
+        id: "upkeep-1",
+        botId: "pip",
+        upkeep: true,
+        upkeepPass: "nightly-audit",
+        time: now - 500,
+        status: "Completed",
+        title: "Upkeep: nightly-audit",
+        model: { model: "claude-haiku-4.5", provider: "claude", harness: "botkins" },
+        usage: { model: "claude-haiku-4.5", input: 500, output: 50, cost: 0.02 },
+      },
+    ],
+  };
+  const full = usageReport(withUpkeep, { days: 7, now, timeZone: "UTC" });
+  assert.equal(full.byBot.some((b) => b.name === "Deleted bot"), false, "upkeep run resolves to Pip, not Deleted bot");
+  assert.equal(full.topChats.some((c) => c.title === "Deleted chat" || !c.chatId), false, "upkeep run without chatId does not pollute topChats");
+  const pipOnly = usageReport(withUpkeep, { days: 7, now, timeZone: "UTC", botId: "pip" });
+  assert.ok(pipOnly.bySource.some((s) => s.source === "upkeep" && s.turns === 1));
+  const turns = usageTurns(withUpkeep, { botId: "pip" });
+  assert.ok(turns.some((row) => row.runId === "upkeep-1" && row.botId === "pip"));
+  const csv = usageCsv(withUpkeep, { days: 7, now, timeZone: "UTC" });
+  assert.match(csv, /,Pip,,Upkeep: nightly-audit,Completed,upkeep,/);
 });

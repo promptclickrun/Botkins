@@ -280,6 +280,8 @@ export const defaultSettings = {
   teamwork: true,
   // Each bot learns from the owner's corrections and its own failures (desktop/hill-climber.mjs). Each bot has its own switch too.
   selfImprovement: true,
+  // Background continuity upkeep runner (desktop/upkeep.mjs). Each bot has its own switch too.
+  upkeep: true,
   // Off by default: native desktop computer use via bundled cua-driver (desktop/computer-use.mjs).
   // Owner chats only; turns on curated computer_apps / computer_observe / computer_act / computer_desktop tools.
   computerUse: false,
@@ -469,6 +471,7 @@ export function changeSettings(settings, patch) {
       case "showRoutineChats":
       case "teamwork":
       case "selfImprovement":
+      case "upkeep":
       case "computerUse":
       case "nativeBrowserPersist":
       case "deviceSimulators":

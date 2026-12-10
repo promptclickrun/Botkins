@@ -605,6 +605,7 @@ form.botform .botform-face small {
 .learning-stepper button:disabled { opacity: 0.4; }
 .learning-stepper output { min-width: 2ch; text-align: center; font-variant-numeric: tabular-nums; font-weight: 600; }
 .learning-actions { display: flex; gap: 12px; }
+.learning-inline-btn { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
 /* The Credential Vault card: one line per standing grant, with Revoke at its end. */
 .profile-grants {
   list-style: none;

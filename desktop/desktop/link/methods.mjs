@@ -88,6 +88,8 @@ export const ROUTER_METHODS = ["routerStatus", "setRouter"];
 export const PIPELINE_METHODS = ["taskPipelines", "saveTaskPipeline", "deleteTaskPipeline", "setProjectPipeline", "setTaskPipeline", "moveTaskStage", "taskStageGate"];
 export const JOB_METHODS = new Set(["projectJobSetup", "approveJobSetup", "startProjectJob", "projectJobStatus", "bringInJob", "catchUpJob", "removeJobWorktree", "startJobTurn"]);
 export const CLAUDE_ARTIFACT_METHODS = ["claudeArtifacts.status", "claudeArtifacts.setModel", "claudeArtifacts.setBotApproval", "claudeArtifacts.revokeBotApproval"];
+/** Background continuity upkeep inspector calls ("upkeep-v1", desktop/upkeep.mjs). Owner-only. */
+export const UPKEEP_METHODS = ["upkeepRuns", "upkeepUndo", "upkeepStop"];
 /** Live iOS Simulator and Android Emulator host/node calls ("simulators-v1", desktop/simulators.mjs). Owner-only. */
 export const SIMULATOR_METHODS = [
   "simulators.status",
@@ -163,7 +165,7 @@ export const REMOTE_METHODS = new Set([
   "telemetryStatus", "setTelemetry",
   // Bots
   "addBot", "updateBot", "setBotProactive", "proactiveAct", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot",
-  "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "hostToolPolicy", "setHostToolPolicy", "botMemory", "setBotMemory", "botProfile", "setBotProfile", "botVoiceContext", "rebuildBotVoiceContext", "botLearning", "setBotLearning",
+  "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "hostToolPolicy", "setHostToolPolicy", "botMemory", "setBotMemory", "botProfile", "setBotProfile", "botVoiceContext", "rebuildBotVoiceContext", "botLearning", "setBotLearning", ...UPKEEP_METHODS,
   "addSection", "renameSection", "deleteSection", "orderSections",
   "saveTemplate", "renameTemplate", "deleteTemplate", "exportTemplateText", "importTemplateText",
   // Chats
@@ -1003,7 +1005,7 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
       return next;
     }
   }
-  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? routerArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
+  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? upkeepArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? routerArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
 }
 
 /**
@@ -1174,6 +1176,38 @@ function claudeArtifactArgs(method, args) {
     case "claudeArtifacts.revokeBotApproval":
       if (!clean(args[0])) refuse("Choose a bot.");
       return [args[0]];
+    default:
+      return null;
+  }
+}
+
+/** Background continuity upkeep inspector calls ("upkeep-v1"), validated to bounded shapes. */
+function upkeepArgs(method, args) {
+  if (!UPKEEP_METHODS.includes(method)) return null;
+  const optId = (value) => {
+    if (value == null || value === "") return null;
+    if (typeof value !== "string" || value.trim().length > 160 || /[\r\n\0]/.test(value)) refuse("Invalid id.");
+    return value.trim();
+  };
+  switch (method) {
+    case "upkeepRuns": {
+      const botId = optId(args[0]);
+      const rawLimit = args[1];
+      if (rawLimit !== undefined && rawLimit !== null) {
+        if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 200) refuse("Limit must be an integer between 1 and 200.");
+        return [botId, rawLimit];
+      }
+      return botId ? [botId] : [];
+    }
+    case "upkeepUndo": {
+      const promoteId = optId(args[0]);
+      if (!promoteId) refuse("Give the promoteId to undo.");
+      return [promoteId];
+    }
+    case "upkeepStop": {
+      const botId = optId(args[0]);
+      return botId ? [botId] : [];
+    }
     default:
       return null;
   }

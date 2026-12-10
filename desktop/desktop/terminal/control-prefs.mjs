@@ -59,6 +59,7 @@ export const PREFERENCES = {
   showRoutineChats: switches("Show routine-owned chats in the chat list"),
   teamwork: switches("Bots may ask each other for help from a chat"),
   selfImprovement: switches("Bots learn from your corrections and their own failures (each bot's own switch is `botkins bots learning`)"),
+  upkeep: switches("Run background learning and memory upkeep passes when chats go quiet and overnight (each bot's own switch is `botkins bots learning`)"),
   nativeBrowser: switches("Allow interactive owner chats to use the built-in isolated Chromium browser"),
   nativeBrowserDisplay: choice(["auto", "visible", "headless"], "How the built-in Chromium browser displays: auto (visible on Linux X11 Screen, headless elsewhere), visible, or headless"),
   nativeBrowserArgs: { type: "text", max: 2000, about: "Extra Chromium flags for the built-in browser, separated by spaces (used from its next start; flags that weaken its isolation are refused)" },

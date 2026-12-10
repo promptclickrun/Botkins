@@ -256,6 +256,7 @@ export class Agents {
     this.ws.memory?.remove(id);
     this.ws.hillClimber?.removeBot(id);
     this.ws.voiceContext?.removeBot(id);
+    this.ws.upkeep?.removeBot(id);
     if (bot.learnedSkills) rmSync(this.ws.integrations.learnedSkillDirectory(bot), { recursive: true, force: true });
     // What its sessions began with (its memory among it) goes with it (desktop/session-prompts.mjs).
     this.ws.sessionPrompts?.forget((record) => record.botId === id || chatIds.has(record.chatId));

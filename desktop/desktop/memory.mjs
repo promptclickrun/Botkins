@@ -12,7 +12,7 @@ import { turnLive } from "./child-work.mjs";
 
 export const MEMORY_MAX = 24000; // characters kept in the file
 const PROMPT_MAX = 12000; // characters placed in a conversation's instructions
-const ENTRY_MAX = 600;
+export const ENTRY_MAX = 600;
 const PER_TURN = 12;
 
 const entryText = (value) => {

@@ -174,6 +174,8 @@ export default function Settings({
   const subagentModels = !state.remote?.using || !!state.remote.using.capabilities?.includes("subagent-models-v1");
   // Compaction has its own default and compact-on-resume window from "compaction-models-v1".
   const compactionModels = !state.remote?.using || !!state.remote.using.capabilities?.includes("compaction-models-v1");
+  // Background upkeep has its own default model from "upkeep-v1".
+  const upkeepModels = !state.remote?.using || !!state.remote.using.capabilities?.includes("upkeep-v1");
   // A Backup model, and the holds it covers, from "model-failover-v1".
   const failover = !state.remote?.using || !!state.remote.using.capabilities?.includes("model-failover-v1");
   const modelCatalog = useModelCatalog();
@@ -443,6 +445,13 @@ export default function Settings({
                     <ModelPicker scope="compaction" id={null} value={settings.compactionModel} bot={bots[0]} openProviders={() => setSection("account")} />
                   </div>
                   <CompactOnResumeSettings settings={preferences} change={changePreferences} fail={fail} />
+                </Group>
+              )}
+              {upkeepModels && !memberHost && (
+                <Group title="Default upkeep model" footer="Background upkeep passes use this model. With none set, each pass uses the cheap model picked from the bot's own model.">
+                  <div className="set-row stacked set-picker">
+                    <ModelPicker scope="upkeep" id={null} value={settings.upkeepModel} bot={bots[0]} openProviders={() => setSection("account")} />
+                  </div>
                 </Group>
               )}
               {failover && (

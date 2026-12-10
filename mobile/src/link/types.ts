@@ -223,8 +223,8 @@ export type Bot = {
   skillsOff?: string[];
   mcpOff?: string[];
   teamwork?: boolean;
-  /** Self-improvement: only an off is kept; on is the default (the computer's desktop/hill-climber.mjs). */
-  learning?: { on?: false; report?: false; maxChanges?: number; protectedSkills?: string[] };
+  /** Self-improvement and background upkeep: only overrides are kept; on is the default (the computer's desktop/hill-climber.mjs, desktop/upkeep.mjs). */
+  learning?: { on?: false; report?: false; maxChanges?: number; protectedSkills?: string[]; upkeep?: false; upkeepLimit?: number; passes?: Record<string, false> };
   /** Skills this bot's self-improvement wrote for itself: in its sessions only, never in a template or a copy. */
   learnedSkills?: { name: string; description: string; instructions: string; at?: string }[];
   avatar?: BotAvatarSpec;
@@ -1852,6 +1852,8 @@ export type Preferences = {
   router?: RouterSetting;
   /** The Default compaction model ("compaction-models-v1"): compact-on-resume uses it before falling back to the chat's model. */
   compactionModel?: ModelChoice;
+  /** The Default upkeep model ("upkeep-v1"): background upkeep passes use it before falling back to each bot's cheap model. */
+  upkeepModel?: ModelChoice;
   /** The Backup model ("model-failover-v1"): a turn goes on with it when its model reaches a usage limit or its provider signs out. */
   backupModel?: ModelChoice;
   appearance: Appearance;
@@ -1915,6 +1917,8 @@ export type Preferences = {
   teamwork?: boolean;
   /** On (the default): bots learn from the owner's corrections and their own failures. Each bot has its own switch too. Missing on an older computer. */
   selfImprovement?: boolean;
+  /** On (the default): background upkeep passes run on this computer. Each bot has its own switch too. Missing on an older computer. */
+  upkeep?: boolean;
   /** Changes one self-improvement review may make, for bots without their own number (1 to 10). Missing until set or on an older computer. */
   selfImprovementMaxChanges?: number;
   /** Turns between a chat's summaries into a new title, on the Default routines model: 5 to 30, or 0 for off. Missing on an older computer. */
@@ -3321,6 +3325,10 @@ export type Calls = {
   /** What a bot learned, and its switch. Needs "self-improvement-v1". */
   botLearning(botId: string): BotLearning;
   setBotLearning(botId: string, patch: LearningPatch): BotLearning;
+  /** Background upkeep runs, undo, and stop. Needs "upkeep-v1". */
+  upkeepRuns(botId?: string, limit?: number): UpkeepRunsView;
+  upkeepUndo(promoteId: string): UpkeepUndoResult;
+  upkeepStop(botId?: string): UpkeepStopResult;
   saveTemplate(botId: string, name?: string): string;
   deleteTemplate(id: string): void;
   /** A template, or a bot as one, as the text of its file. Needs "files-v1". */
@@ -3396,8 +3404,8 @@ export type Calls = {
   respond(requestId: string, answer: RequestAnswer): void;
   clearApprovals(chatId?: string): void;
   models(): ModelInfo[];
-  /** "routines" is the Default routines model ("routine-models-v1"), "subagents" the Default subagents model ("subagent-models-v1"), "compaction" the Default compaction model ("compaction-models-v1"), "backup" the Backup model and "botBackup" a bot's own ("model-failover-v1"); null clears them. */
-  setModel(scope: "global" | "routines" | "subagents" | "compaction" | "backup" | "botBackup" | "bot" | "chat" | "decision", id: string | null, value: ModelChoice | DecisionModel | null, fastMode?: FastMode | null): void;
+  /** "routines" is the Default routines model ("routine-models-v1"), "subagents" the Default subagents model ("subagent-models-v1"), "compaction" the Default compaction model ("compaction-models-v1"), "upkeep" the Default upkeep model ("upkeep-v1"), "backup" the Backup model and "botBackup" a bot's own ("model-failover-v1"); null clears them. */
+  setModel(scope: "global" | "routines" | "subagents" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat" | "decision", id: string | null, value: ModelChoice | DecisionModel | null, fastMode?: FastMode | null): void;
   /** Models and providers on hold for a quota or a sign-out ("model-failover-v1"), soonest to end first. */
   modelHolds(): ModelHold[];
   /** Ends one hold early, by its key (the owner's); answers the holds left. */
@@ -4027,7 +4035,59 @@ export type BotVoiceContext = {
 export type LearningPattern = { key: string; kind: "correction" | "preference" | "tool_failure" | "error"; count: number; chats: string[]; first: string; last: string; samples: string[]; rule?: boolean; costly?: boolean };
 /** A change a bot made to improve, with its verdict: keep, revert or wait while it is watched; kept or reverted once decided. */
 export type LearningChange = { id: string; at: string; target: string; change: string; undo?: string; scope: "own" | "shared"; verdict: "keep" | "revert" | "wait" | "kept" | "reverted"; reason?: string; note?: string };
-/** A bot's self-improvement, as `botLearning` answers it. */
+/** One registered upkeep pass and its status for a bot. */
+export type UpkeepPassInfo = { id: string; scopes: ("bot" | "owner")[]; cadence: string; enabled: boolean; lastRun: string | null };
+/** A currently running upkeep pass. */
+export type UpkeepActiveRun = { passId: string; botId: string | null; startedAt: string; trigger: string };
+/** One summarized change in a promoted upkeep run. */
+export type UpkeepRunChange = { target: string; op: string; summary: string };
+/** One file target touched by an upkeep run. */
+export type UpkeepRunTarget = { path: string; op: string; created: boolean };
+/** One entry in the background upkeep ledger as returned to the Learning inspector. */
+export type UpkeepRun = {
+  promoteId: string;
+  runId: string;
+  passId: string;
+  botId: string | null;
+  scope: string;
+  at: string;
+  status: string;
+  reason: string | null;
+  summary: string;
+  model: string;
+  cost: number;
+  recovered: boolean;
+  undone: boolean;
+  canUndo: boolean;
+  changes: UpkeepRunChange[];
+  targets: UpkeepRunTarget[];
+};
+/** Full upkeep status and recent runs for a bot or the owner scope (`upkeepRuns`). */
+export type UpkeepRunsView = {
+  scope: string;
+  botId: string | null;
+  enabled: boolean;
+  globalEnabled: boolean;
+  botEnabled: boolean;
+  onBattery: boolean;
+  running: boolean;
+  activePass: UpkeepActiveRun | null;
+  dailySpendUsd: number;
+  dailyCapUsd: number;
+  capReached: boolean;
+  quietRunsToday: number;
+  quietMaxPerDay: number;
+  upkeepModel: ModelChoice | null;
+  passes: UpkeepPassInfo[];
+  runs: UpkeepRun[];
+};
+/** Result of `upkeepUndo(promoteId)`. */
+export type UpkeepUndoResult = { ok: boolean; promoteId?: string; restored?: string[]; revertedOps?: number; reason?: string };
+/** Result of `upkeepStop(botId?)`. */
+export type UpkeepStopResult = { stopped: { passId: string; botId: string | null }[]; id?: string; name?: string };
+/** An open content-free repair thread (the computer's desktop/hill-climber.mjs). */
+export type RepairThread = { id: string; label: string; openedAt: string; status: string };
+/** A bot's self-improvement and background upkeep view, as `botLearning` answers it. */
 export type BotLearning = {
   id: string;
   name: string;
@@ -4045,11 +4105,35 @@ export type BotLearning = {
   recent: LearningChange[];
   lastRetro?: { at: string; mode: "quick" | "full"; reasons: string[]; status: string; changes?: number; error?: string };
   reviewedThrough?: string;
+  /** Background upkeep fields ("upkeep-v1"). */
+  upkeep?: boolean;
+  upkeepHostOn?: boolean;
+  upkeepLimit?: number | null;
+  upkeepLimitFrom?: "bot" | "computer" | "default";
+  passes?: Record<string, false>;
+  upkeepRunning?: boolean;
+  upkeepActivePass?: UpkeepActiveRun | null;
+  upkeepOnBattery?: boolean;
+  upkeepDailyCap?: number;
+  upkeepSpendToday?: number;
+  upkeepBudgetReached?: boolean;
+  upkeepRuns?: UpkeepRun[];
+  upkeepPasses?: UpkeepPassInfo[];
+  openRepairs?: RepairThread[];
 };
 /** A skill a bot's self-improvement wrote for itself, with the verdict of its latest change. */
 export type LearnedSkill = { name: string; description: string; instructions: string; at?: string; verdict?: "watching" | "kept" | "reverted"; changeId?: string };
-/** What setBotLearning changes: only what it names. maxChanges null goes back to the computer's default. */
-export type LearningPatch = { on?: boolean; report?: boolean; maxChanges?: number | null; forgetSkill?: string; reset?: true };
+/** What setBotLearning changes: only what it names. maxChanges or upkeepLimit null goes back to the default. */
+export type LearningPatch = {
+  on?: boolean;
+  report?: boolean;
+  maxChanges?: number | null;
+  upkeep?: boolean;
+  upkeepLimit?: number | null;
+  passes?: Record<string, boolean>;
+  forgetSkill?: string;
+  reset?: true;
+};
 
 /** One side of a model-switch divider: the choice and its label as the model picker names it. */
 export type ModelSwitchSide = { model: string; provider?: string; reasoningEffort?: string; label: string };

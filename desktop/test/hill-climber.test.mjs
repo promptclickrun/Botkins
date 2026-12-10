@@ -525,4 +525,49 @@ test("quick-capture and full-retro prompts define each file's role, read existin
   assert.match(fullInstructions, /Duplicates across files: the same rule or fact stored in more than one of `memory` and the profile files/);
 });
 
+test("Hill Climber retro captures read-time baseHash and commits no ledger, reviewed, skill, or Feed rows when promote is rejected", async (t) => {
+  const dir = join(tempDir(t), "data");
+  let ws;
+  const fake = fakeClient(async (id, _options, live) => {
+    if (!id.startsWith("hill-")) return { data: { content: "ok" } };
+    // Read MEMORY.md first so read-time baseHash is captured
+    await live.tool("memory_read", {});
+    await live.tool("memory_save", { text: "Retro line that should fail promote." });
+    await live.tool("skill_write", {
+      name: "retro-skill",
+      description: "Use when testing rejected promote rollback.",
+      instructions: "Never persist when promote fails.",
+    });
+    await live.tool("hill_log", {
+      target: "memory",
+      change: "Retro line that should fail promote.",
+      why: "test concurrent edit conflict",
+      watch: "retro",
+    });
+    await live.tool("hill_reviewed", {});
+    // Simulate a concurrent owner edit modifying MEMORY.md before promote runs
+    ws.memory.save("pip", "Concurrent owner edit.");
+    return { data: { content: "Done." } };
+  });
+  ws = new Workspace(dir, fake.client, () => {});
+  t.after(() => ws.upkeep.close());
+  ws.memory.save("pip", "Initial memory line.");
+  const hc = ws.hillClimber;
+  let reported = 0;
+  hc.report = () => {
+    reported++;
+  };
+
+  const beforeState = hc.state("pip");
+  const job = await hc.retro("pip", { mode: "full", reasons: ["test"], through: Date.now() });
+  assert.equal(job.changes.length, 0, "no changes recorded when promote is rejected");
+  assert.equal(hc.ledger("pip").length, 0, "no phantom ledger rows written on failed promote");
+  assert.equal(hc.state("pip").reviewed, beforeState.reviewed, "state.reviewed unchanged on failed promote");
+  assert.equal(hc.state("pip").lastRetro.changes, 0);
+  assert.equal(hc.view("pip").learnedSkills.length, 0, "learned skills not saved when promote fails");
+  assert.equal(reported, 0, "Feed report not posted when promote fails");
+  assert.match(ws.memory.read("pip"), /Concurrent owner edit/, "concurrent owner edit preserved");
+  assert.doesNotMatch(ws.memory.read("pip"), /Retro line that should fail promote/);
+});
+
 
