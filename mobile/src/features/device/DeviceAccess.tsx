@@ -5,8 +5,10 @@ import { AppState, Linking, Platform, View } from "react-native";
 import type { Access } from "@/device/access";
 import { levelsOf, SOURCE_NAMES, SOURCES, toolLabel, toolOf } from "@/device/tools";
 import type { DeviceLevel, DeviceSource } from "@/link/types";
+import { BACKGROUND_SYNC } from "@/features/bots/proactive";
 import { setSourceLevel, useDevicePrefs } from "@/state/devicePrefs";
-import { usePart, useSettings } from "@/state/hooks";
+import { useCapability, useMember, usePart, useSettings } from "@/state/hooks";
+import { api, attempt } from "@/state/link";
 import { ago } from "@/state/time";
 import { Group, IconTile, Label, Page, Row, Segmented, space, T, useTheme } from "@/ui";
 import { SOURCE_UI } from "./sources";
@@ -108,6 +110,9 @@ function SourceCard({ source, held, onHeld }: { source: DeviceSource; held: Held
 function MacTools() {
   const settings = useSettings();
   const meta = usePart("meta");
+  const member = useMember();
+  const canBgSync = !member && useCapability(BACKGROUND_SYNC);
+  const [pendingBg, setPendingBg] = useState<Partial<Record<"imessage" | "mail", boolean>>>({});
   if (!meta) return null;
   if (meta.platform !== "darwin")
     return (
@@ -117,12 +122,37 @@ function MacTools() {
     );
   const mac = settings?.macTools;
   if (!mac) return null;
+  const toggleBg = async (source: "imessage" | "mail", on: boolean) => {
+    setPendingBg((prev) => ({ ...prev, [source]: on }));
+    await attempt(api.setBackgroundSync("mac", source, on ? "allow" : "deny"));
+    setPendingBg(({ [source]: _, ...rest }) => rest);
+  };
+  const imsgEnabled = !!mac.imessage && mac.imessage !== "off";
+  const mailEnabled = !!mac.mail && mac.mail !== "off";
   return (
     <View>
       <Label>On your Mac</Label>
       <Group>
         <Row leading={<IconTile icon={MessageCircle} size={32} />} title="iMessage" subtitle={MAC_WORDS[mac.imessage ?? "off"]} subtitleLines={2} />
+        {canBgSync && imsgEnabled && (
+          <Row
+            title="iMessage background sync"
+            subtitle="Off keeps iMessage working in interactive chats only"
+            subtitleLines={2}
+            toggled={pendingBg.imessage ?? (settings?.backgroundSync?.mac?.imessage !== "deny")}
+            onToggle={(on) => void toggleBg("imessage", on)}
+          />
+        )}
         <Row leading={<IconTile icon={Mail} size={32} />} title="Mail" subtitle={MAC_WORDS[mac.mail ?? "off"]} subtitleLines={2} />
+        {canBgSync && mailEnabled && (
+          <Row
+            title="Mail background sync"
+            subtitle="Off keeps Mail working in interactive chats only"
+            subtitleLines={2}
+            toggled={pendingBg.mail ?? (settings?.backgroundSync?.mac?.mail !== "deny")}
+            onToggle={(on) => void toggleBg("mail", on)}
+          />
+        )}
       </Group>
     </View>
   );

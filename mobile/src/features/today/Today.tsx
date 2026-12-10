@@ -257,8 +257,8 @@ export function ItemCard({ item, bot, onSeen, hostLabel }: { item: BoardItem; bo
           ))}
         </View>
       )}
-      {/* A proactive alert: what the bot offers to do, and "Not now". The ratings below teach it what helps. */}
-      {!finished && canChat && <AlertActions botId={item.botId} alert={item.alert} />}
+      {/* A proactive alert: what the bot offers to do, "Not now", and "Why this appeared". The ratings below teach it what helps. */}
+      {!!item.alert?.runId && <AlertActions botId={item.botId} alert={item.alert} showActions={!finished && canChat} />}
       {finished ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
           {canUse && <Button title="Reopen" variant="secondary" size="sm" onPress={() => act("reopen", "Reopened")} />}

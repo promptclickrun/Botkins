@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } fr
 import { AlertCircle, ArrowLeft, Bot, Check, CheckCircle2, ChevronRight, LayoutGrid, Loader2, Search, ShieldAlert } from "lucide-react";
 import { SearchField } from "glisse";
 import { useAsk } from "./Pages";
-import { Group, errorText } from "./SettingsRows";
+import { Group, SwitchRow, errorText } from "./SettingsRows";
+import { canSetBackgroundSync } from "./McpSettings";
 import type { ComposioAccount, ComposioCatalog, ComposioToolkit, McpServer, State } from "./types";
 import MacTools from "./MacTools";
 import { CatalogBrowser, CatalogEntryPage, reloadMcpCatalog, useMcpCatalog } from "./McpCatalog";
@@ -492,7 +493,7 @@ function ComposioApps({ state, place, setPlace }: { state: State; place: Composi
   const back = () => setPlace((now) => (now.kind === "app" ? now.from : now.kind === "category" ? { kind: "composio" } : { kind: "home" }));
   const doSignIn = () => void signIn(state.mcpServers);
 
-  if (place.kind === "app") return <AppPage slug={place.slug} s={s} access={access} back={back} signIn={() => signIn(state.mcpServers)} ask={dialogs} />;
+  if (place.kind === "app") return <AppPage slug={place.slug} state={state} s={s} access={access} back={back} signIn={() => signIn(state.mcpServers)} ask={dialogs} />;
   if (place.kind === "category") return <CategoryPage id={place.id} s={s} back={back} open={open} />;
 
   const failed = !s.catalog && s.catalogStatus === "error";
@@ -736,9 +737,14 @@ function AccountRow({ slug, app, account, removing, ask }: { slug: string; app: 
 }
 
 /** One app: what it is, its accounts, and Connect. */
-function AppPage({ slug, s, access, back, signIn, ask }: { slug: string; s: Store; access: Access; back: () => void; signIn: () => Promise<boolean>; ask: ReturnType<typeof useAsk> }) {
+function AppPage({ slug, state, s, access, back, signIn, ask }: { slug: string; state: State; s: Store; access: Access; back: () => void; signIn: () => Promise<boolean>; ask: ReturnType<typeof useAsk> }) {
   const app = s.catalog?.toolkits.find((kit) => kit.slug === slug);
   const signedIn = access === "ready" || access === "off";
+  const canBgSync = canSetBackgroundSync(state);
+  const normalizedSlug = slug.trim().toLowerCase();
+  const bgAllowed = state.settings.backgroundSync?.composio?.[normalizedSlug] !== "deny";
+  const composioDenied = findServer(state.mcpServers)?.backgroundSync === "deny";
+  const [bgError, setBgError] = useState("");
   const accounts = s.accounts[slug];
   const statusFailed = !!s.statusFailed[slug];
   const connecting = !!s.connecting[slug];
@@ -852,7 +858,24 @@ function AppPage({ slug, s, access, back, signIn, ask }: { slug: string; s: Stor
         </p>
       )}
       {s.error && !signedIn && <p className="set-status error-text" role="alert">{s.error}</p>}
+      {bgError && <p className="set-status error-text" role="alert">{bgError}</p>}
       {body}
+      {canBgSync && (signedIn || app.noAuth) && (
+        <Group
+          title="Background sync"
+          footer={composioDenied ? "Background sync is denied on the Composio MCP server, so all Composio apps stay interactive only." : undefined}
+        >
+          <SwitchRow
+            label={"Allow " + app.name + " in background"}
+            help="Proactive sweeps, unattended routines, and upkeep passes can read this app when enabled. Turn off to keep it interactive only."
+            checked={bgAllowed}
+            onChange={(on) => {
+              setBgError("");
+              void api.setBackgroundSync("composio", normalizedSlug, on ? "allow" : "deny").catch((e) => setBgError(errorText(e)));
+            }}
+          />
+        </Group>
+      )}
       {!app.noAuth && <p className="set-foot app-foot">{"You sign in to " + app.name + " on its own page, through Composio."}</p>}
       {ask.node}
     </div>

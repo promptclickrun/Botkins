@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import type { MacTool, MacToolLevel, MacToolsStatus, State } from "./types";
-import { Group, errorText } from "./SettingsRows";
+import { Group, SwitchRow, errorText } from "./SettingsRows";
 import { Choices } from "./Preferences";
 
 const api = window.botkins;
@@ -105,18 +105,39 @@ export default function MacTools({ state }: { state: State }) {
     }
   }
   const perms = status?.permissions ?? {};
+  const canBgSync =
+    !(state.team && "me" in state.team) &&
+    (!state.remote?.using || (!state.remote.using.member && !!state.remote.using.capabilities?.includes("background-sync-v1")));
+  async function setBgSync(tool: MacTool, allow: boolean) {
+    setError("");
+    try {
+      await api.setBackgroundSync("mac", tool, allow ? "allow" : "deny");
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
   return (
     <Group title="On this Mac">
       {TOOLS.map((tool) => (
-        <div className="set-row" key={tool.id}>
-          <div className="set-label">
-            <span className="set-name">{tool.name}</span>
-            <small>{help(tool, levels[tool.id])}</small>
+        <Fragment key={tool.id}>
+          <div className="set-row">
+            <div className="set-label">
+              <span className="set-name">{tool.name}</span>
+              <small>{help(tool, levels[tool.id])}</small>
+            </div>
+            <div className="set-control">
+              <Choices label={tool.name} value={levels[tool.id]} options={LEVELS} onChange={(level) => void run(() => api.setMacTool(tool.id, level))} />
+            </div>
           </div>
-          <div className="set-control">
-            <Choices label={tool.name} value={levels[tool.id]} options={LEVELS} onChange={(level) => void run(() => api.setMacTool(tool.id, level))} />
-          </div>
-        </div>
+          {canBgSync && levels[tool.id] !== "off" && (
+            <SwitchRow
+              label={tool.name + " background sync"}
+              help={"Allow proactive sweeps, unattended routines, and upkeep passes to read " + tool.what + ". Deny keeps it working in interactive chats."}
+              checked={state.settings.backgroundSync?.mac?.[tool.id] !== "deny"}
+              onChange={(on) => void setBgSync(tool.id, on)}
+            />
+          )}
+        </Fragment>
       ))}
       {levels.imessage !== "off" && status && !status.imsg.found && (
         <div className="set-row stacked" role="status">

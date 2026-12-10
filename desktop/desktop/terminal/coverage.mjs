@@ -46,6 +46,7 @@ export const WORKSPACE = {
   setBotFlags: cmd("bots flags"),
   setBotProactive: cmd("bots proactive"),
   proactiveAct: cmd("bots alert"),
+  ...each("proactiveTraces proactiveTrace", cmd("bots traces")),
   ...each("botMemory setBotMemory", cmd("bots memory")),
   ...each("botProfile setBotProfile", cmd("bots profile")),
   ...each("botLearning setBotLearning", cmd("bots learning")),
@@ -244,6 +245,7 @@ export const WORKSPACE = {
   // ── Tools (MCP servers) and skills ──
   saveMcpServer: cmd("tools add"),
   setMcpServerEnabled: cmd("tools enable"),
+  setBackgroundSync: cmd("tools background-sync"),
   removeMcpServer: cmd("tools remove"),
   testMcpServer: cmd("tools test"),
   importMcpServers: cmd("tools import"),
@@ -650,6 +652,7 @@ export const CHANGES = {
   "tools.edit": (args, value) => value?.name ?? args?.[0],
   "tools.remove": (args, value) => value?.name ?? args?.[0],
   "tools.enable": (args, value) => value?.name ?? args?.[0],
+  "tools.backgroundSync": (args, value) => levelOf(value?.id ?? args?.[0]?.id, value?.setting === "allow" || value?.setting === "deny" ? value.setting : null),
   // A test starts the tool's program: it is in the log, though it changes nothing that is kept.
   "tools.test": (args, value) => value?.name ?? args?.[0],
   "tools.import": (args, value) => some(value?.added),
@@ -977,7 +980,7 @@ export const CHANGES = {
 export const READS = ["interactions.list", "skills.review", "chat.scriptCommand", "skillsCatalog.search", "skillsCatalog.preview", "skillsCatalog.featured", "market.catalog", "market.skillImage", "market.skillPreview", "market.packPreview", "market.templatePreview", "market.recipeList", "market.recipePreview", "mcpCatalog.list", "piPackages.browse", "piPackages.preview", "piPackages.list", "status", "logs.read", "doctor", "events.wait", "pair.status", "devices.list", "bots.list", "bots.get", "providers.list", "providers.services", "providers.login.read", "providers.login.input", "providers.login.cancel", "models", "models.holds", "models.decisions", "chat.open", "chat.list", "chat.send", "chat.read", "chat.stop", "runs.list", "routines.list", "plugins.list", "plugins.marketplaces", "plugins.refresh", "plugins.browse", "plugins.preview", "config.get", "config.describe", "relay.status", "update.status", "update.check", "methods", "telemetry.status", "plugins.get", "tools.list", "tools.get", "tools.import.preview", "tools.signIn.read", "tools.signIn.input", "tools.signIn.cancel", "skills.list", "skills.get", "bots.tools", "bots.toolPolicy.list", "bots.access", "bots.menu", "folders.list", "gadgets.get", "profile.status", "profile.home"];
 // The reads of the rest of the workspace, one line for each area (each area's builder writes only its own line).
 export const MORE_READS = {
-  bots: ["bots.flags", "bots.proactive", "bots.memory", "bots.profile", "bots.learning", "bots.sections", "bots.sections.get", "bots.importable", "bots.import.preview", "bots.export", "bots.importFile.preview", "templates.list", "templates.get", "templates.import.preview", "templates.browse", "templates.market"],
+  bots: ["bots.flags", "bots.proactive", "bots.traces", "bots.trace", "bots.memory", "bots.profile", "bots.learning", "bots.sections", "bots.sections.get", "bots.importable", "bots.import.preview", "bots.export", "bots.importFile.preview", "templates.list", "templates.get", "templates.import.preview", "templates.browse", "templates.market"],
   chats: ["chats.list", "chats.get", "chats.search", "chats.queue", "chats.helpers", "chats.mentions", "chats.aside", "chats.sections", "chats.projectLook", "chats.messages", "chats.export", "workers.list", "workers.show"], // (`chats.aside` asks the chat's model a question that the chat does not keep.)
   routines: ["routines.get", "routines.runs", "routines.runDetail", "routines.review", "routines.when", "routines.schedules", "workflows.list", "workflows.export", "workflows.deliveries", "workflows.pipelines", "github.status", "github.installUrl"],
   projects: ["projects.list", "projects.get", "projects.threadStatus", "projects.route", "projects.artifacts", "projects.changes", "projects.diff", "jobs.list", "jobs.setup", "jobs.status", "todos.list", "todos.get", "tasks.list", "tasks.inbox", "tasks.stats", "tasks.filters", "tasks.filterApply", "tasks.get", "tasks.notes", "notes.list", "notes.get", "artifacts.list", "artifacts.read", "artifacts.resolve"],

@@ -1708,11 +1708,17 @@ export type Project = {
 export type McpAuth =
   | { type: "none" | "header" }
   | { type: "oauth"; signedIn: boolean; needsSignIn?: boolean; signingIn: boolean; expiresAt?: number; canRenew: boolean; scope?: string; issuer?: string; clientId?: string; clientSecret: boolean };
+export type BackgroundSyncSetting = "allow" | "deny";
+export type BackgroundSyncSettings = {
+  mac?: { imessage?: BackgroundSyncSetting; mail?: BackgroundSyncSetting };
+  composio?: Record<string, BackgroundSyncSetting>;
+};
 export type McpServer = {
   id: string;
   name: string;
   type: "stdio" | "http" | "sse";
   enabled: boolean;
+  backgroundSync?: BackgroundSyncSetting;
   command?: string;
   args?: string[];
   /** Names only, never values. */
@@ -1728,6 +1734,7 @@ export type McpServerInput = {
   name: string;
   type: "stdio" | "http" | "sse";
   enabled?: boolean;
+  backgroundSync?: BackgroundSyncSetting;
   command?: string;
   args?: string[];
   /** null keeps the stored value. */
@@ -1914,6 +1921,8 @@ export type Preferences = {
   pricing?: { overrides?: Record<string, { input: number; output: number; cacheRead?: number; cacheWrite?: number }> };
   /** Tools that run in Botkins on a Mac, switched there only: iMessage and Mail. Missing on an older computer or one that isn't a Mac. */
   macTools?: { imessage?: DeviceLevel; mail?: DeviceLevel };
+  /** Per-connector Background Sync ("background-sync-v1"): allow (default when omitted) or deny for Mac sources and Composio toolkits. */
+  backgroundSync?: BackgroundSyncSettings;
   /** Model used by headless Claude Code artifact sub-runs. */
   claudeArtifactModel?: "haiku" | "sonnet" | "opus";
 };
@@ -2182,7 +2191,69 @@ export type ProactiveBot = Partial<ProactiveBotSettings> & {
   };
 };
 export type ProactivePart = { chatMode?: "main" | "new"; enabled: boolean; bots: Record<string, ProactiveBot | undefined> };
-export type ProactiveLog = { at: number; reason: "signals" | "sweep" | "check" | "context" | "review"; score?: number; signals: number; outcome: "alerted" | "silent" | "silenced" | "failed"; runId: string; said?: string; stage?: "term" | "model" | "error"; matched?: string };
+export type ProactiveLog = { at: number; reason: "signals" | "sweep" | "check" | "context" | "review"; score?: number; signals: number; outcome: "alerted" | "silent" | "silenced" | "held" | "failed"; runId: string; said?: string; stage?: "term" | "model" | "error"; matched?: string };
+export type ProactiveTraceSource = { tool: string; evidenceId: string; url?: string };
+export type ProactiveTraceVerification = {
+  status?: string;
+  primarySource?: string;
+  pending?: boolean;
+  rechecked?: boolean;
+  reason?: string;
+};
+export type ProactiveTraceCandidate = {
+  id: string;
+  status: "selected" | "held" | "silenced" | "deduped" | "outranked" | "rejected";
+  method?: string;
+  refs?: string[];
+  score?: number;
+  verification?: ProactiveTraceVerification;
+  filter?: string;
+  reason?: string;
+};
+export type ProactiveTraceFilter = {
+  name: string;
+  result: "pass" | "hold" | "drop" | "defer";
+  count?: number;
+  stage?: string;
+  matched?: string;
+  reason?: string;
+};
+export type ProactiveTrace = {
+  v: 1;
+  id: string;
+  kind: "trace";
+  text: string;
+  confidence: number;
+  sensitivity: string;
+  source: { type: "tool"; url?: string };
+  by: string;
+  bots: string[];
+  createdAt: string;
+  observedAt: string;
+  updatedAt: string;
+  runId: string;
+  person: string;
+  wakeReason: "signals" | "sweep" | "check" | "context" | "review";
+  sources: ProactiveTraceSource[];
+  candidates: ProactiveTraceCandidate[];
+  filters: ProactiveTraceFilter[];
+  outcome: "alerted" | "silent" | "silenced" | "held" | "deferred" | "failed";
+  topic?: string;
+  delivery?: { to?: "chat" | "feed"; chatId?: string; itemId?: string };
+};
+export type ProactiveTraceQuery = {
+  runId?: string;
+  itemId?: string;
+  cardId?: string;
+  chatId?: string;
+  query?: string;
+  topic?: string;
+  date?: string;
+  outcome?: string;
+  since?: string | number;
+  until?: string | number;
+  limit?: number;
+};
 export type ChannelKind = "slack" | "telegram" | "discord" | "imessage";
 export type ChannelDmPolicy = "pairing" | "allowlist" | "open" | "off";
 export type ChannelGroupMode = "mention" | "all";
@@ -3269,6 +3340,12 @@ export type Calls = {
    * what the alert was about back for a day. Only the person the alert was for has it; anyone else is told it is gone.
    */
   proactiveAct(botId: string, runId: string, action: "take" | "later"): { chatId?: string; until?: number };
+  /** Sets per-connector Background Sync ("background-sync-v1", owner only). */
+  setBackgroundSync(kind: "mcp" | "mac" | "composio", target: string, setting: BackgroundSyncSetting): void;
+  /** Queries proactive run traces for a bot ("proactive-traces-v1", owner only). */
+  proactiveTraces(botId: string, query?: ProactiveTraceQuery): ProactiveTrace[];
+  /** Looks up one proactive run trace by runId or trace id ("proactive-traces-v1", owner only). */
+  proactiveTrace(botId: string, runId: string): ProactiveTrace | null;
   botMemory(botId: string): string;
   setBotMemory(botId: string, text: string): void;
   /** A bot's profile files, the owner's alone. Needs "bot-profile-files-v1". */

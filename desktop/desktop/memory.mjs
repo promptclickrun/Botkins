@@ -133,7 +133,7 @@ export class Memory {
     let changes = 0;
     const tool = (name, description, properties, required, handler) =>
       defineTool(name, {
-        family: name.startsWith("profile_") || name === "proactive_rule" ? "profile" : "memory",
+        family: name.startsWith("profile_") || name === "proactive_rule" || name === "proactive_trace" ? "profile" : "memory",
         description,
         parameters: { type: "object", properties, required, additionalProperties: false },
         handler: (args) => {
@@ -180,6 +180,28 @@ export class Memory {
             "Save a standing rule the person just stated about what you tell them on your own. \"Stop telling me about X\" or \"never tell me about X\": rule never, topic X. \"Always tell me about Y\": rule always, topic Y. Give the topic in a few of the person's own words. Never use it for a one-time dismissal (a thumbs-down, \"Not now\", \"not this one\").",
             { rule: { type: "string", enum: ["never", "always"] }, topic: { type: "string" } }, ["rule", "topic"],
             limited(({ rule, topic }) => this.ws.proactive.learn(bot.id, rule, topic)),
+          )]),
+      ...(chat.channel || (chat.createdBy && chat.createdBy !== "owner")
+        ? []
+        : [tool(
+            "proactive_trace",
+            "Look up your recent proactive run traces to answer questions like \"why did you ping me about X?\" or \"did my 7am check run?\". Returns wake reason, sources checked (tool and evidence ID), candidate outcomes, filters applied (hard silence, dedupe, verification), and final result.",
+            {
+              runId: { type: "string", description: "Optional proactive run ID from an alert card." },
+              itemId: { type: "string", description: "Optional Feed item ID from a delivered proactive card." },
+              chatId: { type: "string", description: "Optional chat ID where an alert was delivered." },
+              query: { type: "string", description: "Optional topic, wake reason, or source tool keyword." },
+              date: { type: "string", description: "Optional YYYY-MM-DD date filter (UTC)." },
+              since: { type: "string", description: "Optional ISO 8601 start time or epoch milliseconds." },
+              until: { type: "string", description: "Optional ISO 8601 end time or epoch milliseconds." },
+              outcome: { type: "string", enum: ["alerted", "held", "silenced", "silent", "deferred", "failed"], description: "Optional outcome filter." },
+              limit: { type: "integer", description: "Max traces to return (1 to 50, default 10)." },
+            },
+            [],
+            (args) => {
+              const traces = this.ws.proactiveTraces(bot.id, args);
+              return { count: traces.length, traces };
+            },
           )]),
     ];
   }

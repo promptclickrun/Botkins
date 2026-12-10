@@ -1557,7 +1557,7 @@ export class MockBackend {
     // What this stand-in app supports itself, beyond the link's own list.
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
-    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "bot-profile-files-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
+    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "bot-profile-files-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
     this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "compaction-models-v1", ROUTINE_RUNS, "usage-export-v1", "usage-range-v1", ...(process.env.BOTKINS_DEV_COST === "off" ? [] : ["usage-cost-v2"]));
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
@@ -2122,6 +2122,31 @@ export class MockBackend {
     chat.time = now();
     chat.unread = true;
     this.proactiveAlerts.set(runId, { botId: bot.id, person, chatId: chat.id, label: "Draft who takes what", prompt: "Draft who should take the press kit, the status page and the support macros, and show it to me before anything is sent." });
+    this.proactiveTraceList ??= [];
+    const iso = new Date(now()).toISOString();
+    this.proactiveTraceList.push({
+      v: 1,
+      id: "trc_" + runId,
+      kind: "trace",
+      text: "sweep: alerted (1 sources, 1 candidates, topic: launch checklist)",
+      confidence: 1,
+      sensitivity: "normal",
+      source: { type: "tool" },
+      by: "bot",
+      bots: [bot.id],
+      createdAt: iso,
+      observedAt: iso,
+      updatedAt: iso,
+      runId,
+      person,
+      wakeReason: "sweep",
+      sources: [{ tool: "tasks", evidenceId: "task:launch-checklist" }],
+      candidates: [{ id: "cand-1", status: "selected", refs: ["task:launch-checklist"], verification: { status: "verified", primarySource: "tasks" } }],
+      filters: [{ name: "verification", result: "pass" }, { name: "hard_silence", result: "pass" }],
+      outcome: "alerted",
+      topic: "launch checklist",
+      delivery: { to: "chat", chatId: chat.id },
+    });
   }
   async call(method, args, context = {}) {
     this.callContexts.push({ method, principal: context.principal ? structuredClone(context.principal) : null });
@@ -3096,6 +3121,25 @@ export class MockBackend {
       // Marked once the turn has started: a start that fails leaves the alert to try again.
       mark();
       return { chatId };
+    },
+    proactiveTraces(id, query = {}) {
+      this.bot(id);
+      const list = (this.proactiveTraceList ?? []).filter((t) => Array.isArray(t.bots) && t.bots.includes(id) && t.person === "owner");
+      const itemId = query?.itemId || query?.cardId;
+      const needle = String(query?.query || query?.topic || "").trim().toLowerCase();
+      const filtered = list.filter((t) => {
+        if (query?.runId && t.runId !== query.runId && t.id !== query.runId) return false;
+        if (itemId && t.delivery?.itemId !== itemId) return false;
+        if (query?.chatId && t.delivery?.chatId !== query.chatId) return false;
+        if (query?.outcome && t.outcome !== query.outcome) return false;
+        if (needle && !`${t.topic ?? ""} ${t.text ?? ""}`.toLowerCase().includes(needle)) return false;
+        return true;
+      });
+      return filtered.slice(0, query?.limit ?? 20);
+    },
+    proactiveTrace(id, runId) {
+      this.bot(id);
+      return (this.proactiveTraceList ?? []).find((t) => Array.isArray(t.bots) && t.bots.includes(id) && t.person === "owner" && (t.runId === runId || t.id === runId)) ?? null;
     },
     botMemory(id) {
       return this.memory.get(id) ?? (id === "bot-mira" ? "- Prefers short lists\n- Launch is on the 24th\n- Weekly review happens on Fridays" : "");
@@ -4438,6 +4482,7 @@ export class MockBackend {
         name: text(input.name, 60, "name"),
         type: input.type,
         enabled: input.enabled ?? true,
+        ...(input.backgroundSync === "deny" ? { backgroundSync: "deny" } : input.backgroundSync === "allow" ? { backgroundSync: undefined } : {}),
         ...(input.command && { command: input.command, args: input.args ?? [] }),
         ...(input.url && { url: input.url }),
         ...(input.env && { env: Object.keys(input.env) }),
@@ -4454,6 +4499,32 @@ export class MockBackend {
     },
     setMcpServerEnabled(id, enabled) {
       this.server(id).enabled = !!enabled;
+    },
+    setBackgroundSync(kind, target, setting) {
+      if (setting !== "allow" && setting !== "deny") throw new Error("Choose allow or deny.");
+      if (kind === "mcp") {
+        const srv = this.server(target);
+        if (setting === "deny") srv.backgroundSync = "deny";
+        else delete srv.backgroundSync;
+        return { kind: "mcp", id: srv.id, setting };
+      }
+      this.state.settings.backgroundSync ??= {};
+      if (kind === "mac") {
+        if (target !== "imessage" && target !== "mail") throw new Error("Choose imessage or mail.");
+        this.state.settings.backgroundSync.mac ??= {};
+        if (setting === "deny") this.state.settings.backgroundSync.mac[target] = "deny";
+        else delete this.state.settings.backgroundSync.mac[target];
+        return { kind: "mac", id: target, setting };
+      }
+      if (kind === "composio") {
+        const slug = String(target ?? "").trim().toLowerCase();
+        if (!slug) throw new Error("Choose a Composio toolkit.");
+        this.state.settings.backgroundSync.composio ??= {};
+        if (setting === "deny") this.state.settings.backgroundSync.composio[slug] = "deny";
+        else delete this.state.settings.backgroundSync.composio[slug];
+        return { kind: "composio", id: slug, setting };
+      }
+      throw new Error("Choose mcp, mac, or composio.");
     },
     removeMcpServer(id) {
       this.server(id);

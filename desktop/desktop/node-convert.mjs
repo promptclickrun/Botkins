@@ -18,6 +18,7 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { profileFiles, readProfile } from "./bot-profile-files.mjs";
+import { readTracesRaw, writeTracesRaw } from "./proactive-traces.mjs";
 import { conversations } from "./link/main-chat.mjs";
 import { isGroup, GROUP_MIN, memberSessionId } from "./groups.mjs";
 import { holderSessions } from "./providers/sessions.mjs";
@@ -572,12 +573,14 @@ export function exportBotBundle(ws, botId, sourceHostMeta = {}, priorRoutines = 
   const exportedBot = structuredClone(bot);
   const exportedPanels = panels.map((panel) => structuredClone(panel));
   const exportedRuns = runs.map((run) => structuredClone(run));
+  const traces = readTracesRaw(ws, botId);
 
   const payload = {
     version: CONVERT_SCHEMA_VERSION,
     bot: exportedBot,
     profileFiles: profileMap,
     memory,
+    ...(traces && { traces }),
     chats: exportedChats,
     runs: exportedRuns,
     panels: exportedPanels,
@@ -610,6 +613,7 @@ export function computeBundleManifest(bundle) {
   const pluginEnablement = Array.isArray(bundle.pluginEnablement) ? bundle.pluginEnablement : [];
   const projectRefs = Array.isArray(bundle.projectRefs) ? bundle.projectRefs : [];
   const memory = typeof bundle.memory === "string" ? bundle.memory : "";
+  const traces = typeof bundle.traces === "string" ? bundle.traces.replace(/\r\n/g, "\n").trim() : "";
 
   const normalizedForHash = {
     bot: {
@@ -626,6 +630,7 @@ export function computeBundleManifest(bundle) {
         .sort(([a], [b]) => a.localeCompare(b)),
     ),
     memory: memory.replace(/\r\n/g, "\n").trim(),
+    ...(traces && { traces }),
     chats: chats
       .map((chat) => ({
         title: chat.title ?? "",
@@ -747,11 +752,13 @@ export function readBackImportedBot(ws, importRecord) {
 
   const pluginEnablement = Array.isArray(bot.migratedPluginEnablement) ? bot.migratedPluginEnablement : [];
   const projectRefs = Array.isArray(bot.migratedProjectRefs) ? bot.migratedProjectRefs : [];
+  const traces = readTracesRaw(ws, bot.id);
 
   return computeBundleManifest({
     bot,
     profileFiles: profileMap,
     memory,
+    ...(traces && { traces }),
     chats,
     panels,
     frames,
@@ -900,9 +907,12 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest) 
     }
   }
 
-  // Import memory & profile files.
+  // Import memory, proactive traces, & profile files.
   if (typeof bundle.memory === "string" && bundle.memory.trim()) {
     ws.memory.write(targetBotId, bundle.memory);
+  }
+  if (typeof bundle.traces === "string" && bundle.traces.trim()) {
+    writeTracesRaw(ws, targetBotId, bundle.traces);
   }
   for (const [file, text] of Object.entries(bundle.profileFiles ?? {})) {
     if (typeof text === "string" && text.length > 0) {

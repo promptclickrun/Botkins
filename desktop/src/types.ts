@@ -2507,6 +2507,12 @@ declare global {
        * what the bot offered and answers that chat; "later" holds what it was about back for a day.
        */
       proactiveAct(botId: string, runId: string, action: "take" | "later"): Promise<{ chatId?: string; until?: number }>;
+      /** Sets per-connector Background Sync ("background-sync-v1", owner only). */
+      setBackgroundSync(kind: "mcp" | "mac" | "composio", target: string, setting: BackgroundSyncSetting): Promise<void>;
+      /** Queries proactive run traces for a bot ("proactive-traces-v1", owner only). */
+      proactiveTraces(botId: string, query?: ProactiveTraceQuery): Promise<ProactiveTrace[]>;
+      /** Looks up one proactive run trace by runId or trace id ("proactive-traces-v1", owner only). */
+      proactiveTrace(botId: string, runId: string): Promise<ProactiveTrace | null>;
       // Marketplace plugins (`plugins-v1`, docs/plugins.md). Dotted names match the link contract.
       "plugins.marketplaces"(): Promise<PluginMarketplace[]>;
       "plugins.addMarketplace"(source: string): Promise<PluginMarketplace>;
@@ -2975,12 +2981,20 @@ declare global {
   }
 }
 
+/** Whether background passes (proactive sweeps, unattended routines, upkeep) may read a connector. Unset defaults to "allow". */
+export type BackgroundSyncSetting = "allow" | "deny";
+export type BackgroundSyncSettings = {
+  mac?: Partial<Record<MacTool, BackgroundSyncSetting>>;
+  composio?: Record<string, BackgroundSyncSetting>;
+};
+
 /** An MCP server as the page sees it: `env` and `headers` list names only, never values. */
 export type McpServer = {
   id: string;
   name: string;
   type: "stdio" | "http" | "sse";
   enabled: boolean;
+  backgroundSync?: BackgroundSyncSetting;
   command?: string;
   args?: string[];
   env?: string[];
@@ -3237,6 +3251,7 @@ export type McpServerInput = {
   name: string;
   type: "stdio" | "http" | "sse";
   enabled?: boolean;
+  backgroundSync?: BackgroundSyncSetting;
   command?: string;
   args?: string[];
   env?: Record<string, string | null>;
@@ -3942,6 +3957,8 @@ export type Preferences = {
   deviceSimulatorAgentControl?: boolean;
   /** iMessage and Mail as bot tools, on a Mac. Only the app's own window changes it (setMacTool); a phone can read it to say "set up on your Mac". */
   macTools?: MacToolLevels;
+  /** Per-connector Background Sync ("background-sync-v1"): allow (default when omitted) or deny for Mac sources and Composio toolkits. */
+  backgroundSync?: BackgroundSyncSettings;
   /**
    * The side menu: every place once in the person's order (src/places.ts has the list), the places
    * kept off the menu (`hidden`: they are tiles on the All page), and whether the menu is collapsed
@@ -4096,7 +4113,69 @@ export type ProactivePart = { chatMode?: "main" | "new"; enabled: boolean; bots:
 export type BotProfileFileName = "AGENTS.md" | "USER.md" | "IDENTITY.md" | "TOOLS.md" | "PROACTIVE_PREFERENCES.md";
 /** A bot's profile files as `botProfile` answers them: each with what it is for, its text, and a sentence when it can't be read. */
 export type BotProfileFiles = { maxBytes: number; files: { file: BotProfileFileName; purpose: string; text: string; error?: string }[] };
-export type ProactiveLog = { at: number; reason: "signals" | "sweep" | "check" | "context" | "review"; score?: number; signals: number; outcome: "alerted" | "silent" | "silenced" | "failed"; runId: string; said?: string; stage?: "term" | "model" | "error"; matched?: string };
+export type ProactiveLog = { at: number; reason: "signals" | "sweep" | "check" | "context" | "review"; score?: number; signals: number; outcome: "alerted" | "silent" | "silenced" | "held" | "failed"; runId: string; said?: string; stage?: "term" | "model" | "error"; matched?: string };
+export type ProactiveTraceSource = { tool: string; evidenceId: string; url?: string };
+export type ProactiveTraceVerification = {
+  status?: string;
+  primarySource?: string;
+  pending?: boolean;
+  rechecked?: boolean;
+  reason?: string;
+};
+export type ProactiveTraceCandidate = {
+  id: string;
+  status: "selected" | "held" | "silenced" | "deduped" | "outranked" | "rejected";
+  method?: string;
+  refs?: string[];
+  score?: number;
+  verification?: ProactiveTraceVerification;
+  filter?: string;
+  reason?: string;
+};
+export type ProactiveTraceFilter = {
+  name: string;
+  result: "pass" | "hold" | "drop" | "defer";
+  count?: number;
+  stage?: string;
+  matched?: string;
+  reason?: string;
+};
+export type ProactiveTrace = {
+  v: 1;
+  id: string;
+  kind: "trace";
+  text: string;
+  confidence: number;
+  sensitivity: string;
+  source: { type: "tool"; url?: string };
+  by: string;
+  bots: string[];
+  createdAt: string;
+  observedAt: string;
+  updatedAt: string;
+  runId: string;
+  person: string;
+  wakeReason: "signals" | "sweep" | "check" | "context" | "review";
+  sources: ProactiveTraceSource[];
+  candidates: ProactiveTraceCandidate[];
+  filters: ProactiveTraceFilter[];
+  outcome: "alerted" | "silent" | "silenced" | "held" | "deferred" | "failed";
+  topic?: string;
+  delivery?: { to?: "chat" | "feed"; chatId?: string; itemId?: string };
+};
+export type ProactiveTraceQuery = {
+  runId?: string;
+  itemId?: string;
+  cardId?: string;
+  chatId?: string;
+  query?: string;
+  topic?: string;
+  date?: string;
+  outcome?: string;
+  since?: string | number;
+  until?: string | number;
+  limit?: number;
+};
 export type Step = {
   background?: boolean;
   agentId?: string;

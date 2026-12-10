@@ -4,6 +4,8 @@
 import { OWNER, proactiveEligible } from "./proactive-rules.mjs";
 
 export const PROACTIVE_TEAM = "proactive-team-v1";
+export const PROACTIVE_TRACES = "proactive-traces-v1";
+export const BACKGROUND_SYNC = "background-sync-v1";
 
 /** The setup steps, in order. Each has a title and one short line. */
 export const WIZARD_STEPS = ["people", "notify", "matters", "often"];
@@ -42,6 +44,26 @@ export const ALERT = {
   later: "Not now",
   taken: "Taking care of it",
   held: "Not now. Back in a day if it still matters.",
+  why: "Why this appeared",
+  whyHide: "Hide details",
+  whyEmpty: "No trace recorded for this card.",
+};
+
+export const TRACE_REASON = {
+  signals: "Something changed",
+  sweep: "Look around",
+  check: "Check now",
+  context: "Personal context changed",
+  review: "Planned follow-up",
+};
+
+export const TRACE_OUTCOME = {
+  alerted: "Alert sent",
+  silent: "Nothing to say",
+  silenced: "Blocked by never list",
+  held: "Held for primary-source verification",
+  deferred: "Deferred",
+  failed: "Run failed",
 };
 
 const USUAL = { every: 30, sweepHours: 3, maxPerDay: 6, watch: ["runs", "tasks", "requests", "context"] };

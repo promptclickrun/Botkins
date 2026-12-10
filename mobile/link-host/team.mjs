@@ -54,6 +54,9 @@ const POLICY = {
   setBotProactive: ["agents", "view"],
   // What a person does with an alert they were sent ("Take care of it", "Not now"): the app has it only for the person it was for.
   proactiveAct: ["agents", "view"],
+  // Proactive run traces ("proactive-traces-v1"): owner-only, as proactive preferences and memory are.
+  proactiveTraces: "owner",
+  proactiveTrace: "owner",
   setBotAccess: "owner",
   setBotIntegrations: "owner",
   botTools: "owner",
@@ -269,6 +272,7 @@ const POLICY = {
   removeSkillFolder: ["skills", "manage"],
   saveMcpServer: ["mcp", "create"],
   setMcpServerEnabled: ["mcp", "manage"],
+  setBackgroundSync: "owner",
   removeMcpServer: ["mcp", "delete"],
   testMcpServer: ["mcp", "use"],
   signInMcpServer: "owner",
@@ -669,7 +673,7 @@ const SELF_METHODS = new Set([
   "setMyAvatar",
   "link.feedback.send",
 ]);
-const BOT_METHODS = new Set(["updateBot", "setBotProactive", "proactiveAct", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "botMemory", "setBotMemory", "botProfile", "setBotProfile", "botLearning", "setBotLearning", "saveTemplate", "exportTemplateText", "link.setLook"]);
+const BOT_METHODS = new Set(["updateBot", "setBotProactive", "proactiveAct", "proactiveTraces", "proactiveTrace", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "botMemory", "setBotMemory", "botProfile", "setBotProfile", "botLearning", "setBotLearning", "saveTemplate", "exportTemplateText", "link.setLook"]);
 const CHAT_METHODS = new Set(["changeMainFork", "setChatFlags", "renameChat", "regenerateChatTitle", "exportChatText", "deleteChat", "forkChat", "reactToMessage", "chat.a2uiAction", "chat.a2uiFunction", "chat.a2uiPatchData", "warmChat", "setChatProject", "recordVoiceLine", "send", "stop", "stopHelper", "childWorkDetail", "unqueue", "sendNow", "compact", "sideQuestion", "clearApprovals", "mentionables", "link.messages", "link.step", "sidePane", "changeSchedule", "link.voice.live", "link.team.inviteToChat", "link.team.removeFromChat", "link.chats.setSection", "link.chats.setMessagePin", "mcpApps.view", "mcpApps.callTool", "mcpApps.readResource"]);
 /** What only the person who started a chat (or the owner) may do to it; someone invited may not. */
 const CREATOR_METHODS = new Set(["changeMainFork", "renameChat", "regenerateChatTitle", "deleteChat", "setChatProject", "changeSchedule", "setModel", "clearApprovals", "compact", "link.team.inviteToChat"]);
@@ -1452,6 +1456,9 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     const patch = args[0];
     if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some((field) => !MEMBER_PREFERENCE_FIELDS.includes(field))) return "Your team role can change display preferences only.";
   }
+  if (method === "saveMcpServer" && args[0]?.backgroundSync !== undefined) {
+    return "Only the owner can change Background Sync.";
+  }
   const bot = botIdOf(method, args);
   const botIds = Array.isArray(bot) ? bot : bot == null ? [] : [bot];
   if (botIds.length) {
@@ -1770,7 +1777,7 @@ export function filterParts(parts, principal, team, extra = {}) {
     out.board = can("today") ? (parts.board ?? []).filter((item) => !item.botId || botIds.has(item.botId)) : [];
   }
   out.skills = can("skills") ? scrub(parts.skills ?? emptySkills) : emptySkills;
-  out.mcp = can("mcp") ? scrub(parts.mcp ?? []) : [];
+  out.mcp = can("mcp") ? scrub(parts.mcp ?? []).map((server) => (server && typeof server === "object" ? (({ backgroundSync: _bg, ...rest }) => rest)(server) : server)) : [];
   out.plugins = can("plugins") ? scrub(parts.plugins ?? []) : [];
   out.settings = can("settings") ? Object.fromEntries(Object.entries(parts.settings ?? {}).filter(([name]) => MEMBER_PREFERENCE_FIELDS.includes(name))) : {};
   if ((can("agents") || can("settings")) && (typeof view.showRoutineChats === "boolean" || Object.hasOwn(parts.settings ?? {}, "showRoutineChats"))) {

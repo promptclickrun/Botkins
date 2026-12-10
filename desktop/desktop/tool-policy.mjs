@@ -87,6 +87,7 @@ export const DEFAULT_ALWAYS_TOOLS = new Set([
   "memory_save",
   "memory_forget",
   "proactive_rule",
+  "proactive_trace",
   "wiki_search",
   "wiki_read",
   "note_list",
@@ -117,6 +118,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["profile_read", "profile"],
   ["profile_write", "profile"],
   ["proactive_rule", "profile"],
+  ["proactive_trace", "profile"],
   // wiki
   ["wiki_search", "wiki"],
   ["wiki_read", "wiki"],
@@ -263,6 +265,7 @@ const UNATTENDED_DENIED_TOOLS = new Set([
   "memory_forget",
   "profile_write",
   "proactive_rule",
+  "proactive_trace",
   "wiki_write",
   "wiki_edit",
   "wiki_organize",

@@ -22,6 +22,7 @@ export const SKILL_STEPS = {
 };
 const SOURCES = { goal: "open goals", memory: "saved memory", chat: "past conversations", signal: "Botkins activity", live: "a connected source" };
 const METHOD_LABELS = { prepare: "Preparation", connect: "Connections", discover: "Discovery", unblock: "Unblocking work", alert: "Alerts" };
+export const VERIFICATION_STATUSES = Object.freeze(["verified", "gentle_check", "secondary_only", "unverified", "failed"]);
 export const digest = (value) => createHash("sha256").update(value).digest("hex").slice(0, 20);
 const normalized = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const probability = (p) => Math.min(.98, Math.max(.02, p));
@@ -142,47 +143,223 @@ export function offerFrom(offer) {
   return label && prompt && !label.includes("\n") ? { label, prompt } : null;
 }
 
-/** Select at most one grounded suggestion. The model supplies the ideas, never the score,
- * votes or source types. Unknown evidence, weak candidates and repeats cannot reach delivery. */
-export function selectSuggestion(proposals, evidence, learning, recent = []) {
+/**
+ * Normalizes optional primary-source verification metadata attached to a proactive candidate.
+ * Returns null when a proposal omits verification metadata (preserving existing non-factual candidates).
+ */
+export function normalizeVerification(proposal) {
+  if (!proposal || typeof proposal !== "object") return null;
+  const raw = proposal.verification;
+  const hasTopLevel =
+    proposal.verified !== undefined ||
+    proposal.primarySourceVerified !== undefined ||
+    proposal.pending !== undefined ||
+    proposal.rechecked !== undefined ||
+    proposal.sourceKind !== undefined;
+  if (raw == null && !hasTopLevel) return null;
+  const obj = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  let status = typeof obj.status === "string" ? obj.status.trim().toLowerCase() : "";
+  if (!VERIFICATION_STATUSES.includes(status)) {
+    const sourceKind = String(obj.sourceKind ?? proposal.sourceKind ?? "").trim().toLowerCase();
+    if (sourceKind === "secondary" || sourceKind === "notification" || sourceKind === "secondary_only") {
+      status = "secondary_only";
+    } else if (obj.verified === false || proposal.verified === false || obj.primarySourceVerified === false || proposal.primarySourceVerified === false) {
+      status = "unverified";
+    } else if (obj.verified === true || proposal.verified === true || obj.primarySourceVerified === true || proposal.primarySourceVerified === true) {
+      status = "verified";
+    } else if (typeof raw === "boolean") {
+      status = raw ? "verified" : "unverified";
+    } else if (obj.pending === true || proposal.pending === true) {
+      status = obj.rechecked === true || proposal.rechecked === true ? "verified" : "unverified";
+    } else {
+      status = "unverified";
+    }
+  }
+  const pending = obj.pending === true || proposal.pending === true;
+  const rechecked = obj.rechecked === true || proposal.rechecked === true;
+  const primarySource = shortText(obj.primarySource ?? obj.primary_source ?? proposal.primarySource, 80);
+  const reason = shortText(obj.reason, 160);
+  return {
+    status,
+    ...(primarySource && { primarySource }),
+    ...(pending && { pending: true }),
+    ...(rechecked && { rechecked: true }),
+    ...(reason && { reason }),
+  };
+}
+
+/** Returns a short failure reason when a candidate fails the primary-source verification gate, or "". */
+export function verificationFailure(verification) {
+  if (!verification) return "";
+  if (verification.status === "secondary_only") {
+    return verification.reason || "Grounded only in a notification or secondary mention, not the primary source.";
+  }
+  if (verification.status === "unverified") {
+    return verification.reason || "Factual claim was not verified against its primary source.";
+  }
+  if (verification.status === "failed") {
+    return verification.reason || "Primary-source verification failed.";
+  }
+  if (verification.pending === true && verification.rechecked !== true && verification.status !== "gentle_check") {
+    return verification.reason || "Pending record was not rechecked against fresh signals.";
+  }
+  return "";
+}
+
+/**
+ * Evaluates all proposals with full per-candidate trace metadata (opaque IDs only, never evidence text)
+ * and enforces the primary-source verification gate alongside dedupe and recipe filtering.
+ */
+export function evaluateSuggestions(proposals, evidence, learning, recent = []) {
   const byId = new Map(evidence.map((e) => [e.id, e]));
   const history = learning?.history ?? [];
   const catalog = new Map(skillCatalog(history).map((r) => [r.key, r]));
   let winner = null;
-  for (const proposal of proposals) {
-    if (typeof proposal?.method !== "string" || !Object.hasOwn(METHODS, proposal.method)) continue;
+  let winnerIndex = -1;
+  const candidates = [];
+  const counts = { verificationHeld: 0, deduped: 0, retired: 0, weak: 0, invalid: 0 };
+  let firstHoldReason = "";
+
+  const list = Array.isArray(proposals) ? proposals : [];
+  for (let i = 0; i < list.length; i++) {
+    const proposal = list[i];
+    const refsRaw = Array.isArray(proposal?.refs) ? proposal.refs.filter((id) => typeof id === "string") : [];
+    const candidateId = "cand_" + digest(String(i) + "\n" + String(proposal?.method ?? "") + "\n" + refsRaw.join(","));
+    const verification = normalizeVerification(proposal);
+    const traceEntry = {
+      id: candidateId,
+      ...(typeof proposal?.method === "string" && Object.hasOwn(METHODS, proposal.method) && { method: proposal.method }),
+      refs: refsRaw.slice(0, 4),
+      status: "rejected",
+      ...(verification && {
+        verification: {
+          status: verification.status,
+          ...(verification.primarySource && { primarySource: verification.primarySource }),
+          ...(verification.pending && { pending: true }),
+          ...(verification.rechecked && { rechecked: true }),
+        },
+      }),
+    };
+    candidates.push(traceEntry);
+
+    if (typeof proposal?.method !== "string" || !Object.hasOwn(METHODS, proposal.method)) {
+      counts.invalid++;
+      traceEntry.filter = "invalid";
+      continue;
+    }
     const { method, refs, steps = [] } = proposal;
-    if (!Array.isArray(steps) || steps.length > 3 || steps.some((s) => typeof s !== "string" || !Object.hasOwn(SKILL_STEPS, s)) || new Set(steps).size !== steps.length) continue;
-    if (!Array.isArray(refs) || !refs.length || refs.length > 4 || refs.some((id) => !byId.has(id))) continue;
+    if (!Array.isArray(steps) || steps.length > 3 || steps.some((s) => typeof s !== "string" || !Object.hasOwn(SKILL_STEPS, s)) || new Set(steps).size !== steps.length) {
+      counts.invalid++;
+      traceEntry.filter = "invalid";
+      continue;
+    }
+    if (!Array.isArray(refs) || !refs.length || refs.length > 4 || refs.some((id) => !byId.has(id))) {
+      counts.invalid++;
+      traceEntry.filter = "invalid";
+      continue;
+    }
     const facts = [...new Set(refs)].map((id) => byId.get(id));
-    if (method === "connect" && facts.length < 2) continue;
+    if (method === "connect" && facts.length < 2) {
+      counts.invalid++;
+      traceEntry.filter = "invalid";
+      continue;
+    }
     const sources = [...new Set(facts.map((e) => e.kind))].sort();
+    traceEntry.sources = sources;
     const recipe = catalog.get(recipeKey(method, sources, steps));
-    if (recipe?.status === "retired") continue;
+    if (recipe?.status === "retired") {
+      counts.retired++;
+      traceEntry.filter = "retired_recipe";
+      continue;
+    }
     const title = shortText(proposal.title, 120);
     const why = shortText(proposal.why, 600);
     const next = shortText(proposal.next, 300);
-    if (!title || !why || !next || title.includes("\n")) continue;
+    if (!title || !why || !next || title.includes("\n")) {
+      counts.invalid++;
+      traceEntry.filter = "invalid";
+      continue;
+    }
+    const verifyError = verificationFailure(verification);
+    if (verifyError) {
+      counts.verificationHeld++;
+      if (!firstHoldReason) firstHoldReason = verifyError;
+      traceEntry.status = "held";
+      traceEntry.filter = "verification";
+      traceEntry.reason = verifyError;
+      continue;
+    }
     const key = digest(facts.map((e) => e.key).sort().join("\n"));
     const wording = digest(normalized(title + " " + why + " " + next));
-    if (recent.some((row) => row.key === key || row.wording === wording)) continue;
+    if (recent.some((row) => row.key === key || row.wording === wording)) {
+      counts.deduped++;
+      traceEntry.status = "deduped";
+      traceEntry.filter = "dedupe";
+      continue;
+    }
     const features = [method, ...steps];
     if (sources.some((s) => ["memory", "chat", "goal"].includes(s))) features.push("personal");
     for (const e of facts) if (e.kind === "memory" || e.kind === "goal") features.push(e.id);
     if (sources.length > 1) features.push("combined");
     if (sources.includes("signal") || (sources.includes("live") && proposal.timeSensitive === true)) features.push("timely");
     const priority = probability(score(features, learning?.weights ?? {}) + (recipe?.status === "preferred" ? .04 : 0));
+    traceEntry.score = Math.round(priority * 100);
     // One current source can justify a timely alert. A general idea needs a personal anchor.
-    if (priority < .55 || (winner && priority <= winner.priority)) continue;
+    if (priority < .55) {
+      counts.weak++;
+      traceEntry.filter = "weak_priority";
+      continue;
+    }
+    if (winner && priority <= winner.priority) {
+      traceEntry.status = "outranked";
+      traceEntry.filter = "ranking";
+      continue;
+    }
+    if (winnerIndex >= 0) {
+      candidates[winnerIndex].status = "outranked";
+      candidates[winnerIndex].filter = "ranking";
+    }
     const offer = offerFrom(proposal.offer);
+    winnerIndex = i;
+    traceEntry.status = "selected";
     winner = {
+      candidateId,
       priority, text: [title, why, next].join("\n\n"), refs, offer,
+      ...(verification && { verification }),
       // What the hard silence reads (desktop/proactive-preferences.mjs): the words the person would see.
       candidate: { title, why, next, ...(offer && { offer: { label: offer.label } }) },
       example: { method, sources, steps, features, key, wording, score: Math.round(priority * 100) },
     };
   }
-  return winner;
+
+  const filters = [];
+  if (list.length > 0) {
+    filters.push({
+      name: "verification",
+      result: counts.verificationHeld > 0 ? "hold" : "pass",
+      ...(counts.verificationHeld > 0 && { count: counts.verificationHeld, reason: firstHoldReason }),
+    });
+    filters.push({
+      name: "dedupe",
+      result: counts.deduped > 0 ? "drop" : "pass",
+      ...(counts.deduped > 0 && { count: counts.deduped }),
+    });
+    if (counts.retired > 0) filters.push({ name: "retired_recipe", result: "drop", count: counts.retired });
+    if (counts.weak > 0) filters.push({ name: "weak_priority", result: "drop", count: counts.weak });
+    if (counts.invalid > 0) filters.push({ name: "invalid", result: "drop", count: counts.invalid });
+  }
+
+  const held = !winner && counts.verificationHeld > 0
+    ? { count: counts.verificationHeld, reason: firstHoldReason }
+    : null;
+
+  return { winner, candidates, filters, held };
+}
+
+/** Select at most one grounded suggestion. The model supplies the ideas, never the score,
+ * votes or source types. Unknown evidence, weak candidates, unverified facts and repeats cannot reach delivery. */
+export function selectSuggestion(proposals, evidence, learning, recent = []) {
+  return evaluateSuggestions(proposals, evidence, learning, recent).winner;
 }
 
 export function rememberSuggestion(gate, runId, example) {

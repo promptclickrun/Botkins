@@ -40,6 +40,14 @@ import { createSpanWriter, serverTimingMs } from "./mcp-spans.mjs";
 import { turnLive } from "./child-work.mjs";
 import { McpCatalog, unavailableReason } from "./mcp-tool-catalog.mjs";
 import { MIN_SECRET_LENGTH } from "./plugin-runtime.mjs";
+import {
+  composioMetaToolDeniedSlugs,
+  composioToolBlockedInBackground,
+  filterComposioSearchResult,
+  isBackgroundTurn,
+  isComposioServer,
+  isMcpServerAllowedInBackground,
+} from "./background-sync.mjs";
 
 /** How many sign-in tokens handed to a server's connections are remembered for redaction (`McpApps.keepTokens`). */
 const HANDED_TOKENS = 32;
@@ -1450,13 +1458,16 @@ export class McpApps {
   tools(bot, chat, run, task, routed) {
     const out = [];
     const names = new Set();
+    const background = isBackgroundTurn(chat, run);
     for (const { server, tools } of routed?.values() ?? []) {
+      if (background && !isMcpServerAllowedInBackground(server)) continue;
       for (const tool of tools) {
         if (!visibilityOf(tool).has("model")) continue;
         const name = proxyName(server.name, tool.name);
         if (names.has(name)) continue;
+        const isComposio = isComposioServer(server) || name.toLowerCase().startsWith("composio__");
+        if (background && isComposio && composioToolBlockedInBackground(this.ws.state?.settings, tool.name)) continue;
         names.add(name);
-        const isComposio = server.id === "composio" || String(server.name || "").toLowerCase() === "composio" || name.startsWith("composio__");
         out.push(
           defineTool(name, {
             family: isComposio ? "composio" : mcpServerFamilyId(server.name),
@@ -1487,14 +1498,20 @@ export class McpApps {
 
   /** Why a tool may not run for this bot now (a reason), or "" when it may. Asked before connecting and after every wait. */
   blocked(bot, chat, run, task, server, tool) {
+    const background = isBackgroundTurn(chat, run);
     if (server._directConfig) {
       const pluginId = /^plugin-mcp:([^:]+):/.exec(String(server.id))?.[1];
       const row = pluginId ? this.ws.plugins?.records?.find?.((r) => r?.preview?.id === pluginId) : null;
       if (pluginId && Array.isArray(this.ws.plugins?.records) && (!row || !row.enabled || (row.bots !== "all" && !row.bots?.includes?.(bot?.id)))) return "is no longer on for this bot";
+      if (background && !isMcpServerAllowedInBackground(server)) return "is denied for background sync";
     } else {
       const current = (this.ws.integrations?.servers ?? []).find((item) => item.id === server.id);
       if (!current || !current.enabled) return "is switched off";
       if (bot?.mcpOff?.includes(server.id)) return "is off for this bot";
+      if (background && !isMcpServerAllowedInBackground(current)) return "is denied for background sync";
+    }
+    if (background && (isComposioServer(server) || proxyName(server.name, tool.name).startsWith("composio__"))) {
+      if (composioToolBlockedInBackground(this.ws.state?.settings, tool.name)) return "is denied for background sync";
     }
     if (this.ws.mcpServerPolicy?.(bot, server.name)?.setting === "off") return "is set to Off";
     const decision = this.ws.policyFor?.(bot, chat, run, task, proxyName(server.name, tool.name), { family: this.identity(server).family });
@@ -1508,6 +1525,19 @@ export class McpApps {
    */
   async invoke({ bot, chat, run, task, alive = () => {} }, server, stored, args) {
     const ident = this.identity(server);
+    const background = isBackgroundTurn(chat, run);
+    const isComposio = isComposioServer(server) || proxyName(server.name, stored.name).startsWith("composio__");
+    const checkComposioBackground = () => {
+      if (!background || !isComposio) return;
+      if (composioToolBlockedInBackground(this.ws.state?.settings, stored.name)) {
+        throw new Error(server.name + " / " + stored.name + " is denied for background sync, so it wasn't run.");
+      }
+      const deniedSlugs = composioMetaToolDeniedSlugs(this.ws.state?.settings, stored.name, args);
+      if (deniedSlugs.length > 0) {
+        throw new Error(server.name + " / " + stored.name + " references toolkit(s) denied for background sync (" + deniedSlugs.join(", ") + "), so it wasn't run.");
+      }
+    };
+    checkComposioBackground();
     // Taken before anything waits: if the server's settings change meanwhile (or it is removed), the call stops.
     const commit = this.commitGuard(server, ident);
     // The list of the connection that will run the call decides whether the tool exists and whether it only reads
@@ -1573,7 +1603,7 @@ export class McpApps {
       throw await this.callFailed(server, stored, error, { commit });
     }
     const tool = live.find((item) => item?.name === stored.name);
-    if (run?.proactive && !(tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint !== true)) throw new Error(server.name + " / " + tool.name + " may change something, so a background check can't use it.");
+    if ((run?.proactive || run?.upkeep) && !(tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint !== true)) throw new Error(server.name + " / " + tool.name + " may change something, so a background check can't use it.");
     if (tool.annotations?.readOnlyHint !== true) {
       const label = server.name + " / " + tool.name;
       const decision = chat && task ? await this.ws.interactions.permission(chat, task, { kind: "mcp", toolName: tool.name, title: "Use " + label + "?", label, preview: displayValue(args, Infinity), remember: ["MCP tool " + server.name + "/" + tool.name, server.name, tool.name], readOnly: false }) : { allow: false };
@@ -1584,7 +1614,11 @@ export class McpApps {
       if (!commit() || upstream.closed || this.upstreams.get(server.id) !== upstream || upstream.list !== live || this.relisting.get(slot))
         throw new Error(server.name + " changed while you were asked, so " + tool.name + " wasn't run. Try it again.");
     }
-    const result = await this.call(server, tool, args, { turn: run?.id ?? null, alive, commit });
+    checkComposioBackground();
+    let result = await this.call(server, tool, args, { turn: run?.id ?? null, alive, commit });
+    if (background && isComposio && String(tool.name || "").toUpperCase() === "COMPOSIO_SEARCH_TOOLS" && !result?.isError) {
+      result = filterComposioSearchResult(this.ws.state?.settings, result);
+    }
     upstream = this.upstreams.get(server.id) ?? upstream;
     if (server === composioServer(this.ws.integrations?.servers) && tool.name === "COMPOSIO_MANAGE_CONNECTIONS" && chat && run && !run.proactive) {
       const told = await this.connectCards(bot, chat, run, result);

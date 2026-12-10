@@ -264,6 +264,17 @@ export function botsApi({ workspace, handlers, bot }) {
       return { id: found.id, name: found.name, file: saved.file, characters: saved.text.length };
     },
 
+    // ── A bot's proactive run traces (desktop/proactive-traces.mjs) ──
+    async "bots.traces"([ref, query]) {
+      const found = bot(ref);
+      return { id: found.id, name: found.name, traces: await handlers.proactiveTraces(found.id, query ?? {}) };
+    },
+    async "bots.trace"([ref, runId]) {
+      const found = bot(ref);
+      if (typeof runId !== "string" || !runId.trim()) throw new ControlError("Give the proactive run id.", "BAD_ARGUMENT");
+      return handlers.proactiveTrace(found.id, runId.trim());
+    },
+
     // ── A bot's self-improvement (desktop/hill-climber.mjs) ──
     /** What a bot learned: its switch, the patterns waiting, its changes being watched with their verdicts, and the latest decided. */
     async "bots.learning"([ref]) {

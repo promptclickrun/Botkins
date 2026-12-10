@@ -6,7 +6,7 @@
 import type { ProactiveBot, ProactiveBotSettings, ProactiveLog, ProactivePart, ProactivePerson, ProactiveWatch } from "@/link/types";
 import type { ProactiveViewer } from "../../../link-host/proactive-words.mjs";
 
-export { ALERT, personLine, PREFERENCES_HELP, PREFERENCES_TITLE, proactiveStanding, WIZARD, WIZARD_STEPS, wizardPatch, wizardPeople, wizardReady, wizardStart } from "../../../link-host/proactive-words.mjs";
+export { ALERT, BACKGROUND_SYNC, personLine, PREFERENCES_HELP, PREFERENCES_TITLE, PROACTIVE_TRACES, proactiveStanding, TRACE_OUTCOME, TRACE_REASON, WIZARD, WIZARD_STEPS, wizardPatch, wizardPeople, wizardReady, wizardStart } from "../../../link-host/proactive-words.mjs";
 export type { ProactiveViewer, WizardDraft, WizardPerson, WizardStep } from "../../../link-host/proactive-words.mjs";
 
 export const PROACTIVE_CAPABILITY = "proactive-agent-v2";
@@ -21,7 +21,7 @@ export const WATCHES: { id: ProactiveWatch; title: string; subtitle: string }[] 
   { id: "tasks", title: "Tasks waiting on you", subtitle: "In Review or Blocked over four hours" },
   { id: "requests", title: "Unanswered requests", subtitle: "Open for more than 15 minutes" },
 ];
-export const OUTCOME = { alerted: "Told you", silent: "Nothing to say", silenced: "Kept quiet: on your never list", failed: "Failed" } as const;
+export const OUTCOME = { alerted: "Told you", silent: "Nothing to say", silenced: "Kept quiet: on your never list", held: "Held for primary-source check", failed: "Failed" } as const;
 export const REASON = { review: "Planned follow-up", context: "Personal context changed", signals: "Something changed", sweep: "Look around", check: "Check now" } as const;
 
 export const USUAL: ProactiveBotSettings = { enabled: false, setUp: false, every: 30, sweepHours: 3, maxPerDay: 6, deliver: "chat", watch: ["runs", "tasks", "requests", "context"], instructions: "", people: {} };
