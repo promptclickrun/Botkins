@@ -135,6 +135,8 @@ export const DIALOG_CALLS = {
   importMcpServerFile: "importMcpServers",
   // A skill file picked here is uploaded as bytes ("skill-upload-v1"); a folder is chosen on the other computer.
   pickSkillUpload: "skills.upload",
+  // A memory export ZIP picked here is streamed in chunks to the other computer ("memory-import-v1").
+  pickMemoryImportZip: "botMemoryImportUploadChunk",
 };
 
 /**

@@ -118,6 +118,15 @@ export const CONTINUITY_MEMORY_METHODS = [
   "botMemoryErase",
   "setBotContinuityShare",
 ];
+/** Memory import with owner review ("memory-import-v1", desktop/memory-import.mjs). Owner-only (never gadgets). */
+export const MEMORY_IMPORT_METHODS = [
+  "botMemoryImportConnectors",
+  "botMemoryImportUploadChunk",
+  "botMemoryImportParse",
+  "botMemoryImportStatus",
+  "botMemoryImportConfirm",
+  "botMemoryImportCancel",
+];
 /** Live iOS Simulator and Android Emulator host/node calls ("simulators-v1", desktop/simulators.mjs). Owner-only. */
 export const SIMULATOR_METHODS = [
   "simulators.status",
@@ -205,7 +214,7 @@ export const REMOTE_METHODS = new Set([
   "telemetryStatus", "setTelemetry",
   // Bots
   "addBot", "updateBot", "setBotProactive", "proactiveAct", "proactiveTraces", "proactiveTrace", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot",
-  "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "hostToolPolicy", "setHostToolPolicy", "botMemory", "setBotMemory", ...CONTINUITY_MEMORY_METHODS, "botProfile", "setBotProfile", "botVoiceContext", "rebuildBotVoiceContext", "botLearning", "setBotLearning", ...UPKEEP_METHODS,
+  "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "hostToolPolicy", "setHostToolPolicy", "botMemory", "setBotMemory", ...CONTINUITY_MEMORY_METHODS, ...MEMORY_IMPORT_METHODS, "botProfile", "setBotProfile", "botVoiceContext", "rebuildBotVoiceContext", "botLearning", "setBotLearning", ...UPKEEP_METHODS,
   "addSection", "renameSection", "deleteSection", "orderSections",
   "saveTemplate", "renameTemplate", "deleteTemplate", "exportTemplateText", "importTemplateText",
   // Chats
@@ -1144,7 +1153,7 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
     if (!botId || !runId) throw new Error("Choose a bot and proactive run.");
     return [botId, runId];
   }
-  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? imageArgs(method, args) ?? upkeepArgs(method, args) ?? goalArgs(method, args) ?? continuityMemoryArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? routerArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
+  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? imageArgs(method, args) ?? upkeepArgs(method, args) ?? goalArgs(method, args) ?? continuityMemoryArgs(method, args) ?? memoryImportArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? routerArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
 }
 
 /**
@@ -1558,7 +1567,7 @@ function goalArgs(method, args) {
 /** Tiered personal continuity memory calls ("continuity-v1"), validated to bounded shapes. */
 function continuityMemoryArgs(method, args) {
   if (!CONTINUITY_MEMORY_METHODS.includes(method)) return null;
-  const KINDS = new Set(["world", "experience", "opinion", "rule", "reflection", "episode"]);
+  const KINDS = new Set(["world", "experience", "opinion", "rule", "reflection", "episode", "person"]);
   const reqId = (value, label = "id") => {
     if (typeof value !== "string" || !value.trim() || value.trim().length > 160 || /[\r\n\0]/.test(value)) refuse(`Invalid ${label}.`);
     return value.trim();
@@ -1646,6 +1655,90 @@ function continuityMemoryArgs(method, args) {
       if (share === null || share === undefined || share === "" || share === "default") return [botId, null];
       if (share !== "on" && share !== "off") refuse("Continuity sharing must be on, off, or default.");
       return [botId, share];
+    }
+    default:
+      return null;
+  }
+}
+
+/** Memory import calls ("memory-import-v1"), strictly validated and never accepting remote host file paths. */
+function memoryImportArgs(method, args) {
+  if (!MEMORY_IMPORT_METHODS.includes(method)) return null;
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const IMPORT_ID = /^imp_[A-Za-z0-9_-]{8,64}$/;
+  const ZIP_PROVIDERS = new Set(["auto", "chatgpt", "claude", "gemini"]);
+  const MAX_SUMMARY = 256 * 1024;
+  const MAX_B64_CHUNK = Math.ceil((4 * 1024 * 1024) / 3) * 4 + 4;
+  const reqId = (value, label = "id") => {
+    if (typeof value !== "string" || !value.trim() || value.trim().length > 160 || /[\r\n\0]/.test(value)) refuse(`Invalid ${label}.`);
+    return value.trim();
+  };
+  const botId = reqId(args[0], "botId");
+  switch (method) {
+    case "botMemoryImportConnectors":
+      return [botId];
+    case "botMemoryImportUploadChunk": {
+      const raw = args[1];
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) refuse("Invalid upload chunk.");
+      const uploadId = typeof raw.uploadId === "string" ? raw.uploadId.trim() : "";
+      if (!UUID.test(uploadId)) refuse("Upload id must be a UUID.");
+      const name = typeof raw.name === "string" && raw.name.trim() && raw.name.length <= 160 && !/[\r\n\0]/.test(raw.name) ? raw.name.trim() : refuse("Invalid archive filename.");
+      if (!Number.isInteger(raw.offset) || raw.offset < 0 || raw.offset > 100 * 1024 * 1024) refuse("Invalid upload offset.");
+      if (typeof raw.data !== "string" || raw.data.length > MAX_B64_CHUNK || !/^[A-Za-z0-9+/=_-]*$/.test(raw.data)) refuse("Invalid upload chunk data.");
+      return [botId, { uploadId, name, offset: raw.offset, data: raw.data, last: raw.last === true }];
+    }
+    case "botMemoryImportParse": {
+      const raw = args[1];
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) refuse("Give an import source to parse.");
+      const operationId =
+        raw.operationId === undefined
+          ? undefined
+          : typeof raw.operationId === "string" && UUID.test(raw.operationId.trim())
+            ? raw.operationId.trim()
+            : refuse("Invalid operation id.");
+      const background = raw.background === true ? true : undefined;
+      const mode = typeof raw.mode === "string" ? raw.mode.trim().toLowerCase() : "";
+      if (mode === "summary") {
+        if (typeof raw.text !== "string" || !raw.text.trim() || raw.text.length > MAX_SUMMARY || raw.text.includes("\0")) {
+          refuse("Paste a summary up to 256 KiB.");
+        }
+        const filename = typeof raw.filename === "string" && raw.filename.trim() && raw.filename.length <= 160 && !/[\r\n\0]/.test(raw.filename) ? raw.filename.trim() : undefined;
+        return [botId, { mode: "summary", text: raw.text, ...(filename && { filename }), ...(operationId && { operationId }), ...(background && { background: true }) }];
+      }
+      if (mode === "zip") {
+        // Never accept arbitrary host filesystem paths over the Link; only staged uploadIds are allowed.
+        const uploadId = typeof raw.uploadId === "string" ? raw.uploadId.trim() : "";
+        if (!UUID.test(uploadId)) refuse("Upload a ZIP archive first.");
+        const provider = typeof raw.provider === "string" && ZIP_PROVIDERS.has(raw.provider.trim().toLowerCase()) ? raw.provider.trim().toLowerCase() : "auto";
+        return [botId, { mode: "zip", uploadId, provider, ...(operationId && { operationId }), ...(background && { background: true }) }];
+      }
+      if (mode === "connectors") {
+        const days = raw.days === undefined ? 30 : Number.isInteger(raw.days) && raw.days >= 1 && raw.days <= 30 ? raw.days : refuse("Connector scan window must be 1 to 30 days.");
+        return [botId, { mode: "connectors", days, ...(operationId && { operationId }), ...(background && { background: true }) }];
+      }
+      refuse("Choose summary, zip, or connectors import mode.");
+      return null;
+    }
+    case "botMemoryImportStatus": {
+      const operationId = typeof args[1] === "string" ? args[1].trim() : "";
+      if (!UUID.test(operationId)) refuse("Invalid operation id.");
+      return [botId, operationId];
+    }
+    case "botMemoryImportConfirm": {
+      const importId = typeof args[1] === "string" ? args[1].trim() : "";
+      if (!IMPORT_ID.test(importId)) refuse("Invalid import session id.");
+      if (!Array.isArray(args[2]) || args[2].length > 200) refuse("Give up to 200 candidate ids to keep.");
+      const acceptedIds = [];
+      for (const item of args[2]) {
+        if (typeof item !== "string" || !item.trim() || item.length > 64 || /[\r\n\0]/.test(item)) refuse("Invalid candidate id.");
+        acceptedIds.push(item.trim());
+      }
+      return [botId, importId, acceptedIds];
+    }
+    case "botMemoryImportCancel": {
+      const targetId = typeof args[1] === "string" ? args[1].trim() : "";
+      if (!IMPORT_ID.test(targetId) && !UUID.test(targetId)) refuse("Invalid import or upload id.");
+      return [botId, targetId];
     }
     default:
       return null;

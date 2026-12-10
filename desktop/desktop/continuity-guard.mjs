@@ -540,10 +540,19 @@ const SECRET_AND_ID_PATTERNS = [
   { kind: "credential", re: /\b(?:sk_live|sk_test|pk_live|rk_live|sq0csp|sq0atp|EAAG|SG\.[A-Za-z0-9_-]{12,})[-_A-Za-z0-9.]{8,}/ },
 ];
 
+function matchesSecretPatterns(text) {
+  if (typeof text !== "string" || !text) return false;
+  for (const [pattern] of SECRET_PATTERNS) {
+    pattern.lastIndex = 0;
+    if (pattern.test(text)) return true;
+  }
+  return false;
+}
+
 /** Returns a reason string when `text` contains a credential, secret, government ID, full card number or account number. */
 export function findSecretOrId(text) {
   if (typeof text !== "string" || !text) return null;
-  if (scrub(text) !== text) return "credential";
+  if (scrub(text) !== text || matchesSecretPatterns(text)) return "credential";
   for (const { kind, re } of SECRET_AND_ID_PATTERNS) {
     if (re.test(text)) return kind;
   }
@@ -554,6 +563,40 @@ export function findSecretOrId(text) {
     if (digits.length >= 13 && digits.length <= 19 && luhnValid(digits)) return "payment-card";
   }
   return null;
+}
+
+/**
+ * Apply the complete local secret, restricted-ID, hidden-character, and sensitive-category guard
+ * to raw import text before chunking/truncation or outbound model transmission.
+ * Drops any line triggering `findSecretOrId()` or `detectSensitiveKind()`, and fails closed if
+ * any cross-line match remains in the joined result.
+ */
+export function sanitizeOutboundImportText(text) {
+  const stripped = stripHidden(String(text ?? ""), { multiline: true });
+  if (!stripped) return "";
+  // Strip complete or truncated multiline PEM private key blocks BEFORE splitting by newline so
+  // base64 key body lines never survive line-by-line filtering.
+  const withoutPem = stripped
+    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, "")
+    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*$/g, "");
+  const lines = withoutPem.split(/\r?\n/);
+  const safeLines = [];
+  for (const rawLine of lines) {
+    if (!rawLine.trim()) {
+      safeLines.push("");
+      continue;
+    }
+    const scrubbedLine = scrubText(rawLine);
+    if (findSecretOrId(rawLine) || findSecretOrId(scrubbedLine)) continue;
+    if (detectSensitiveKind(rawLine).sensitive || detectSensitiveKind(scrubbedLine).sensitive) continue;
+    safeLines.push(scrubbedLine);
+  }
+  const joined = safeLines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  if (!joined) return "";
+  if (findSecretOrId(joined) || detectSensitiveKind(joined).sensitive) {
+    return "";
+  }
+  return joined;
 }
 
 // ── Sensitive-kind classification (§6.2, fail-closed) ──
@@ -732,9 +775,30 @@ export function validateSource(ws, source, { knownEntryIds, allowToolSource = fa
       return resolveChatSource(ws, source);
     }
     case "import": {
-      if (typeof source.importId !== "string" || !source.importId.trim()) return { ok: false, reason: "invalid-import-id" };
+      if (typeof source.importId !== "string" || !source.importId.trim() || source.importId.length > 128) {
+        return { ok: false, reason: "invalid-import-id" };
+      }
+      if (HIDDEN.test(source.importId)) {
+        return { ok: false, reason: "invalid-import-id" };
+      }
       if (!VALID_IMPORT_PROVIDERS.has(source.provider)) return { ok: false, reason: "invalid-import-provider" };
-      if (source.file !== undefined && (typeof source.file !== "string" || !source.file.trim())) return { ok: false, reason: "invalid-import-file" };
+      if (source.file !== undefined) {
+        if (typeof source.file !== "string" || !source.file.trim() || source.file.length > 260) {
+          return { ok: false, reason: "invalid-import-file" };
+        }
+        if (HIDDEN.test(source.file)) {
+          return { ok: false, reason: "invalid-import-file-hidden" };
+        }
+        if (findSecretOrId(source.file)) {
+          return { ok: false, reason: "invalid-import-file-secret" };
+        }
+        if (findInstructionInjection(source.file, { singleLine: true })) {
+          return { ok: false, reason: "invalid-import-file-injection" };
+        }
+        if (detectSensitiveKind(source.file).sensitive) {
+          return { ok: false, reason: "invalid-import-file-sensitive" };
+        }
+      }
       if (source.line !== undefined && (!Number.isInteger(source.line) || source.line < 1)) return { ok: false, reason: "invalid-import-line" };
       return { ok: true };
     }

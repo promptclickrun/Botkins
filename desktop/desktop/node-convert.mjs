@@ -829,6 +829,11 @@ function collectOwnerNamedSlice(ws, botId, storeName) {
       if (!Array.isArray(entry.bots)) {
         return sanitizeIndexEntryWithoutBots(entry, botId);
       }
+      // If a legacy index row is shared across multiple bots, never leak another bot's
+      // private name/relation/aliases when exporting a single bot's slice.
+      if (entry.bots.length > 1) {
+        return sanitizeIndexEntryWithoutBots(entry, botId);
+      }
       const copy = structuredClone(entry);
       copy.bots = [botId];
       return copy;

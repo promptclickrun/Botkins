@@ -12,6 +12,7 @@ import { boot } from "@/state/link";
 import { loadEnergySwitch } from "@/state/energy";
 import { watchForCrashes } from "@/state/lastCrash";
 import { startTelemetry } from "@/state/telemetry";
+import { sweepAbandonedMemoryImportCache } from "@/features/bots/memoryImportCache";
 import { Failed } from "@/features/crash/Failed";
 import { listenForShortcuts } from "@/features/shortcuts/bridge";
 import { forget, readKept } from "@/state/keep";
@@ -36,6 +37,8 @@ void SplashScreen.preventAutoHideAsync();
 watchForCrashes();
 // Usage and diagnostics (src/state/telemetry.ts): reads its ids and the person's choice, in the background.
 void startTelemetry();
+// Sweep any abandoned temporary ZIP copies from interrupted memory imports.
+sweepAbandonedMemoryImportCache();
 
 /** A screen that throws while it draws shows what went wrong and a way back, where the app used to close. */
 export { Failed as ErrorBoundary };

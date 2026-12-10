@@ -291,6 +291,49 @@ export function botsApi({ workspace, handlers, bot }) {
       const res = await handlers.setBotContinuityShare(found.id, normalized);
       return { id: found.id, name: found.name, continuityShare: res?.continuityShare ?? normalized };
     },
+    /** Checks which read-only mail and calendar connectors are enabled and allowed for memory import. */
+    async "bots.memory.import.connectors"([ref]) {
+      const found = bot(ref);
+      const res = await handlers.botMemoryImportConnectors(found.id);
+      return { id: found.id, name: found.name, ...res };
+    },
+    /**
+     * Read-only preview of a pasted summary or local export ZIP over the control socket.
+     * Connector scans and review confirmation require an authenticated owner at the desktop or phone app
+     * because the local control socket is shared with bot shells (`BOTKINS_SOCKET`).
+     */
+    async "bots.memory.import.parse"([ref, input]) {
+      const found = bot(ref);
+      if (!input || typeof input !== "object" || Array.isArray(input)) {
+        throw new ControlError("Give an import source to parse.", "BAD_ARGUMENT");
+      }
+      const mode = String(input.mode ?? "").trim().toLowerCase();
+      if (mode === "connectors") {
+        throw new ControlError(
+          "The 30-day mail and calendar scan requires direct owner consent in the Botkins desktop or phone app.",
+          "OWNER_APP_REQUIRED",
+        );
+      }
+      if (mode !== "summary" && mode !== "zip") {
+        throw new ControlError("Choose summary or zip preview mode.", "BAD_ARGUMENT");
+      }
+      const res = await handlers.botMemoryImportParse(found.id, input);
+      return { id: found.id, name: found.name, ...res };
+    },
+    /** Polls status/result of an operation-bound memory import preview. */
+    async "bots.memory.import.status"([ref, operationId]) {
+      const found = bot(ref);
+      const cleanOp = text(operationId, 160, "the operation id");
+      const res = await handlers.botMemoryImportStatus(found.id, cleanOp);
+      return { id: found.id, name: found.name, ...res };
+    },
+    /** Cancels an active memory import preview or staged upload and cleans up artifacts. */
+    async "bots.memory.import.cancel"([ref, targetId]) {
+      const found = bot(ref);
+      const cleanId = text(targetId, 160, "the import or upload id");
+      const res = await handlers.botMemoryImportCancel(found.id, cleanId);
+      return { id: found.id, name: found.name, targetId: cleanId, ...res };
+    },
 
     // ── A bot's profile files (desktop/bot-profile-files.mjs) ──
     /** A bot's profile files: each one's name, what it is for and its text. */

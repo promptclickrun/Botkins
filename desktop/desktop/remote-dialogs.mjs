@@ -6,11 +6,14 @@
 // Each call is bound to the computer in use when it starts (remotehosts.mjs `bind`). If the window moves
 // to another computer, or the session reconnects, while the dialog is open, the call stops: the chosen
 // file is not read, and nothing is sent to either computer.
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { lstat, open, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { pickedSkill } from "./link/skill-import.mjs";
 
 const MAX_IMPORT = 2 * 1024 * 1024;
+const MAX_MEMORY_ZIP = 100 * 1024 * 1024;
+const MEMORY_ZIP_CHUNK = 2 * 1024 * 1024;
 export const SWITCHED = "You switched computers, so nothing was sent. Try again.";
 
 /** Reads a chosen file as text, refusing one too big to send. */
@@ -94,6 +97,44 @@ export function remoteDialogs({ bind, dialogs, documents, pdf = null }) {
     pickSkillUpload: async (bound) => {
       const path = await chooseFile(bound, { title: "Upload skill", filters: [{ name: "Skills", extensions: ["md", "zip"] }] });
       return path ? { ...pickedSkill(path), hostId: bound.hostId } : null;
+    },
+    // A memory export ZIP (up to 100 MiB) is chosen here and streamed in 2 MiB chunks to the bound computer.
+    pickMemoryImportZip: async (bound, [botId]) => {
+      if (typeof botId !== "string" || !botId.trim()) throw new Error("Choose a bot first.");
+      const path = await chooseFile(bound, { title: "Choose an AI data export ZIP", filters: [{ name: "ZIP archive", extensions: ["zip"] }] });
+      if (!path) return null;
+      const info = await lstat(path);
+      if (info.isSymbolicLink() || !info.isFile()) throw new Error("Choose a regular .zip file.");
+      if (info.size <= 0) throw new Error("That ZIP file is empty.");
+      if (info.size > MAX_MEMORY_ZIP) throw new Error("That ZIP file is too big to import (100 MiB at most).");
+      const name = safe(basename(path)) || "export.zip";
+      const uploadId = randomUUID();
+      const handle = await open(path, "r");
+      let offset = 0;
+      try {
+        const buf = Buffer.allocUnsafe(Math.min(MEMORY_ZIP_CHUNK, info.size));
+        while (offset < info.size) {
+          if (!bound.still()) {
+            await bound.call("botMemoryImportCancel", [botId, uploadId]).catch(() => {});
+            throw new Error(SWITCHED);
+          }
+          const toRead = Math.min(buf.length, info.size - offset);
+          const { bytesRead } = await handle.read(buf, 0, toRead, offset);
+          if (bytesRead <= 0) break;
+          const last = offset + bytesRead >= info.size;
+          await bound.call("botMemoryImportUploadChunk", [
+            botId,
+            { uploadId, name, offset, data: buf.subarray(0, bytesRead).toString("base64"), last },
+          ]);
+          offset += bytesRead;
+        }
+      } catch (err) {
+        await bound.call("botMemoryImportCancel", [botId, uploadId]).catch(() => {});
+        throw err;
+      } finally {
+        await handle.close().catch(() => {});
+      }
+      return { uploadId, name, size: info.size, hostId: bound.hostId };
     },
   };
   return Object.fromEntries(Object.entries(calls).map(([name, run]) => [name, (args) => run(bind(), args ?? [])]));

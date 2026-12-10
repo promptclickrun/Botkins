@@ -47,8 +47,10 @@ export const WORKSPACE = {
   setBotProactive: cmd("bots proactive"),
   proactiveAct: cmd("bots alert"),
   ...each("proactiveTraces proactiveTrace", cmd("bots traces")),
-  ...each("botMemory setBotMemory botMemoryHistory botMemorySearch botMemoryExplain botMemoryForget botMemoryUndoForget setBotContinuityShare", cmd("bots memory")),
+  ...each("botMemory setBotMemory botMemoryHistory botMemorySearch botMemoryExplain botMemoryForget botMemoryUndoForget setBotContinuityShare botMemoryImportConnectors botMemoryImportParse botMemoryImportStatus botMemoryImportCancel", cmd("bots memory")),
+  botMemoryImportUploadChunk: no("phone's own"), // chunked 100 MiB ZIP transfer over the phone/remote Link (the command takes --import-zip <path> directly)
   botMemoryErase: no("person"), // permanent owner-device erase with explicit confirmation in the desktop/mobile app UI
+  botMemoryImportConfirm: no("person"), // owner-reviewed memory import confirmation requires verified owner in the desktop/mobile app (never the shared bot control socket)
   ...each("botProfile setBotProfile", cmd("bots profile")),
   ...each("botVoiceContext rebuildBotVoiceContext", cmd("bots voice-context")),
   ...each("botLearning setBotLearning", cmd("bots learning")),
@@ -524,7 +526,7 @@ export const WORKSPACE = {
   "simulators.input": cmd("simulators input"),
   "simulators.open": cmd("simulators open"),
   // ── What needs a window ──
-  ...each("chooseFiles savePastedFile clipboardFiles chooseProjectFolder pickPluginFolder pickSkillUpload addSkillFolder", no("window")), // a file or folder dialog, and pasted data or copied files from the window's clipboard (a path is given to the command instead)
+  ...each("chooseFiles savePastedFile clipboardFiles chooseProjectFolder pickPluginFolder pickSkillUpload pickMemoryImportZip addSkillFolder", no("window")), // a file or folder dialog, and pasted data or copied files from the window's clipboard (a path is given to the command instead)
   ...each("revealProject revealSkill revealWiki revealWikiExport openChatPath openLink openAppRelease", no("window")), // opens a folder, a file or a link on the computer's screen
   ...each("copyText copyReply", no("window")), // the clipboard
   ...each("exportTemplate importTemplate exportUsage saveUsageExport exportWiki", no("window")), // a save or open dialog; the text forms have commands
@@ -724,6 +726,8 @@ export const CHANGES = {
   "bots.memory.forget": (args, value) => (value?.name && args?.[1] ? value.name + " " + args[1] : (value?.name ?? args?.[0] ?? null)),
   "bots.memory.undoForget": (args, value) => (value?.name && args?.[1] ? value.name + " " + args[1] : (value?.name ?? args?.[0] ?? null)),
   "bots.memory.share": (args, value) => value?.name ?? args?.[0],
+  // Only the bot name and import id; never log imported text.
+  "bots.memory.import.cancel": (args, value) => (value?.name && args?.[1] ? value.name + " " + args[1] : (value?.name ?? args?.[0] ?? null)),
   // A profile file saved: the bot and the file's name, never its text.
   "bots.profile.set": (args, value) => (value?.name && value?.file ? value.name + " " + value.file : (args?.[0] ?? null)),
   "bots.voiceContext.rebuild": (args, value) => value?.name ?? args?.[0],
@@ -1049,7 +1053,7 @@ export const CHANGES = {
 export const READS = ["interactions.list", "skills.review", "chat.scriptCommand", "skillsCatalog.search", "skillsCatalog.preview", "skillsCatalog.featured", "market.catalog", "market.skillImage", "market.skillPreview", "market.packPreview", "market.templatePreview", "market.recipeList", "market.recipePreview", "mcpCatalog.list", "piPackages.browse", "piPackages.preview", "piPackages.list", "status", "logs.read", "doctor", "events.wait", "pair.status", "devices.list", "bots.list", "bots.get", "providers.list", "providers.services", "providers.login.read", "providers.login.input", "providers.login.cancel", "models", "models.holds", "models.decisions", "chat.open", "chat.list", "chat.send", "chat.read", "chat.stop", "runs.list", "routines.list", "plugins.list", "plugins.marketplaces", "plugins.refresh", "plugins.browse", "plugins.preview", "config.get", "config.describe", "relay.status", "update.status", "update.check", "methods", "telemetry.status", "plugins.get", "tools.list", "tools.get", "tools.import.preview", "tools.signIn.read", "tools.signIn.input", "tools.signIn.cancel", "skills.list", "skills.get", "bots.tools", "bots.toolPolicy.list", "bots.access", "bots.menu", "folders.list", "gadgets.get", "profile.status", "profile.home"];
 // The reads of the rest of the workspace, one line for each area (each area's builder writes only its own line).
 export const MORE_READS = {
-  bots: ["bots.flags", "bots.proactive", "bots.traces", "bots.trace", "bots.memory", "bots.memory.history", "bots.memory.search", "bots.memory.explain", "bots.profile", "bots.voiceContext", "bots.learning", "bots.upkeep", "bots.sections", "bots.sections.get", "bots.importable", "bots.import.preview", "bots.export", "bots.importFile.preview", "templates.list", "templates.get", "templates.import.preview", "templates.browse", "templates.market"],
+  bots: ["bots.flags", "bots.proactive", "bots.traces", "bots.trace", "bots.memory", "bots.memory.history", "bots.memory.search", "bots.memory.explain", "bots.memory.import.connectors", "bots.memory.import.parse", "bots.memory.import.status", "bots.profile", "bots.voiceContext", "bots.learning", "bots.upkeep", "bots.sections", "bots.sections.get", "bots.importable", "bots.import.preview", "bots.export", "bots.importFile.preview", "templates.list", "templates.get", "templates.import.preview", "templates.browse", "templates.market"],
   chats: ["chats.list", "chats.get", "chats.search", "chats.queue", "chats.helpers", "chats.mentions", "chats.aside", "chats.sections", "chats.projectLook", "chats.messages", "chats.export", "workers.list", "workers.show"], // (`chats.aside` asks the chat's model a question that the chat does not keep.)
   routines: ["routines.get", "routines.runs", "routines.runDetail", "routines.review", "routines.when", "routines.schedules", "workflows.list", "workflows.export", "workflows.deliveries", "workflows.pipelines", "github.status", "github.installUrl"],
   projects: ["projects.list", "projects.get", "projects.threadStatus", "projects.route", "projects.artifacts", "projects.changes", "projects.diff", "jobs.list", "jobs.setup", "jobs.status", "todos.list", "todos.get", "tasks.list", "tasks.inbox", "tasks.stats", "tasks.filters", "tasks.filterApply", "tasks.get", "tasks.notes", "notes.list", "notes.get", "artifacts.list", "artifacts.read", "artifacts.resolve"],

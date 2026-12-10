@@ -1647,7 +1647,7 @@ export class MockBackend {
     // What this stand-in app supports itself, beyond the link's own list.
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
-    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "upkeep-v1", "continuity-v1", ...(process.env.BOTKINS_DEV_TIMEZONES === "off" ? [] : ["timezones-v1"]), "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "goal-workspaces-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
+    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "upkeep-v1", "continuity-v1", ...(process.env.BOTKINS_DEV_MEMORY_IMPORT === "off" ? [] : ["memory-import-v1"]), ...(process.env.BOTKINS_DEV_TIMEZONES === "off" ? [] : ["timezones-v1"]), "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "goal-workspaces-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
     if (process.env.BOTKINS_DEV_GEOFENCES !== "off") {
       this.geofenceEvents = [];
       this.onGeofence = (payload, meta) => {
@@ -3466,6 +3466,152 @@ export class MockBackend {
       else delete b.continuityShare;
       this.push("bots");
       return { botId: id, continuityShare: val };
+    },
+    // Memory import ("memory-import-v1"): demo host review flow with no persistence before confirm.
+    botMemoryImportConnectors(id) {
+      this.bot(id);
+      return { available: false, mail: [], calendar: [], blockedByBackgroundSync: [], modelLabel: "demo/gpt-5-mini" };
+    },
+    botMemoryImportUploadChunk(id, chunk) {
+      this.bot(id);
+      this.importUploads ??= new Map();
+      const prev = this.importUploads.get(chunk.uploadId) ?? { botId: id, name: chunk.name, size: 0, done: false };
+      const bytes = Buffer.from(chunk.data || "", "base64");
+      prev.size += bytes.length;
+      if (prev.size > 100 * 1024 * 1024) {
+        this.importUploads.delete(chunk.uploadId);
+        throw new Error("ZIP archive exceeds the 100 MiB limit.");
+      }
+      prev.done = chunk.last === true;
+      this.importUploads.set(chunk.uploadId, prev);
+      return { uploadId: chunk.uploadId, name: prev.name, size: prev.size, done: prev.done };
+    },
+    botMemoryImportParse(id, input) {
+      this.bot(id);
+      this.importSessions ??= new Map();
+      const importId = "imp_" + randomUUID().replace(/-/g, "").slice(0, 16);
+      const mode = input?.mode ?? "summary";
+      if (mode === "connectors") {
+        const empty = {
+          importId,
+          botId: id,
+          mode: "connectors",
+          provider: "connectors",
+          noConnectorsAvailable: true,
+          emptyReason: "No mail or calendar connectors are enabled for this bot.",
+          stats: { chunksProcessed: 0, totalExtracted: 0, filteredGuard: 0, filteredSensitive: 0, filteredErased: 0, filteredDuplicate: 0 },
+          candidates: [],
+        };
+        this.importSessions.set(importId, { ...empty });
+        return empty;
+      }
+      const provider = mode === "zip" ? (input?.provider && input.provider !== "auto" ? input.provider : "chatgpt") : "summary";
+      const file = mode === "zip" ? "conversations.json" : (input?.filename || "summary.md");
+      const candidates = [
+        {
+          id: "cand_1",
+          group: "facts",
+          kind: "world",
+          text: "Works as an independent product designer based in Portland.",
+          confidence: 0.6,
+          sensitivity: "normal",
+          source: { type: "import", importId, provider, file, line: 1 },
+        },
+        {
+          id: "cand_2",
+          group: "people",
+          kind: "person",
+          text: "Maya Lin is the design partner on the client portal.",
+          confidence: 0.6,
+          sensitivity: "normal",
+          person: { name: "Maya Lin", slug: "maya-lin", relation: "design partner" },
+          source: { type: "import", importId, provider, file, line: 4 },
+        },
+        {
+          id: "cand_3",
+          group: "preferences",
+          kind: "opinion",
+          text: "Prefers concise bullet points over long paragraphs.",
+          confidence: 0.6,
+          sensitivity: "normal",
+          source: { type: "import", importId, provider, file, line: 7 },
+        },
+        {
+          id: "cand_4",
+          group: "projects",
+          kind: "world",
+          text: "Building a personal continuity layer for local AI agents.",
+          confidence: 0.6,
+          sensitivity: "normal",
+          domain: "work",
+          source: { type: "import", importId, provider, file, line: 10 },
+        },
+      ];
+      const session = {
+        importId,
+        botId: id,
+        mode,
+        provider,
+        ...(mode === "zip" && { detectedProvider: provider, ambiguousProvider: false, uploadId: input?.uploadId }),
+        filename: file,
+        stats: { chunksProcessed: 1, totalExtracted: candidates.length, filteredGuard: 0, filteredSensitive: 0, filteredErased: 0, filteredDuplicate: 0 },
+        candidates,
+      };
+      this.importSessions.set(importId, session);
+      this.importOpStates ??= new Map();
+      if (input?.operationId) {
+        this.importOpStates.set(input.operationId, { botId: id, operationId: input.operationId, status: "ready", result: session });
+      }
+      if (input?.background) {
+        const opId = input.operationId || randomUUID();
+        this.importOpStates.set(opId, { botId: id, operationId: opId, status: "ready", result: session });
+        return { pending: true, operationId: opId, botId: id };
+      }
+      return session;
+    },
+    botMemoryImportStatus(id, operationId) {
+      this.bot(id);
+      const st = this.importOpStates?.get(operationId);
+      if (!st || st.botId !== id) return { status: "missing", operationId };
+      return { status: st.status, operationId, ...(st.result ? { result: st.result } : {}) };
+    },
+    botMemoryImportConfirm(id, importId, acceptedIds) {
+      this.bot(id);
+      const session = this.importSessions?.get(importId);
+      if (!session || session.botId !== id) throw new Error("That import review session has expired.");
+      const wanted = new Set(acceptedIds ?? []);
+      const kept = session.candidates.filter((c) => wanted.has(c.id));
+      let savedBank = 0;
+      let savedPeople = 0;
+      const savedIds = [];
+      const cur = (this.memory?.get(id) ?? "").trim();
+      const lines = cur ? cur.split("\n") : [];
+      for (const cand of kept) {
+        if (cand.group === "people") savedPeople += 1;
+        else {
+          savedBank += 1;
+          lines.push("- " + cand.text);
+        }
+        savedIds.push((cand.group === "people" ? "ppl_" : "mem_") + randomUUID().replace(/-/g, "").slice(0, 12));
+      }
+      if (savedBank > 0) {
+        this.memory ??= new Map();
+        this.memory.set(id, lines.join("\n"));
+      }
+      if (session.uploadId) this.importUploads?.delete(session.uploadId);
+      this.importSessions.delete(importId);
+      return { ok: true, importId, savedBank, savedPeople, duplicates: 0, rejected: 0, savedIds };
+    },
+    botMemoryImportCancel(id, targetId) {
+      this.bot(id);
+      const session = this.importSessions?.get(targetId);
+      if (session && session.botId === id) {
+        if (session.uploadId) this.importUploads?.delete(session.uploadId);
+        this.importSessions.delete(targetId);
+      }
+      const upload = this.importUploads?.get(targetId);
+      if (upload && upload.botId === id) this.importUploads.delete(targetId);
+      return { ok: true };
     },
     // A bot's profile files ("bot-profile-files-v1"; the desktop's desktop/bot-profile-files.mjs). A save names the text it
     // replaces, and is refused in the computer's words when the file changed since.

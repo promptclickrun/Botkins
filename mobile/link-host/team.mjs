@@ -78,6 +78,13 @@ const POLICY = {
   botMemoryUndoForget: "owner",
   botMemoryErase: "owner",
   setBotContinuityShare: "owner",
+  // Memory import ("memory-import-v1"): owner's phone or computer only.
+  botMemoryImportConnectors: "owner",
+  botMemoryImportUploadChunk: "owner",
+  botMemoryImportParse: "owner",
+  botMemoryImportStatus: "owner",
+  botMemoryImportConfirm: "owner",
+  botMemoryImportCancel: "owner",
   // A bot's profile files ("bot-profile-files-v1"): the owner's alone, as its memory is.
   botProfile: "owner",
   setBotProfile: "owner",
@@ -725,7 +732,7 @@ const SELF_METHODS = new Set([
   "setMyAvatar",
   "link.feedback.send",
 ]);
-const BOT_METHODS = new Set(["updateBot", "setBotProactive", "proactiveAct", "proactiveTraces", "proactiveTrace", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "botMemory", "setBotMemory", "botMemoryHistory", "botMemorySearch", "botMemoryExplain", "botMemoryForget", "botMemoryUndoForget", "botMemoryErase", "setBotContinuityShare", "botProfile", "setBotProfile", "botVoiceContext", "rebuildBotVoiceContext", "botLearning", "setBotLearning", "saveTemplate", "exportTemplateText", "link.setLook"]);
+const BOT_METHODS = new Set(["updateBot", "setBotProactive", "proactiveAct", "proactiveTraces", "proactiveTrace", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "botMemory", "setBotMemory", "botMemoryHistory", "botMemorySearch", "botMemoryExplain", "botMemoryForget", "botMemoryUndoForget", "botMemoryErase", "setBotContinuityShare", "botMemoryImportConnectors", "botMemoryImportUploadChunk", "botMemoryImportParse", "botMemoryImportStatus", "botMemoryImportConfirm", "botMemoryImportCancel", "botProfile", "setBotProfile", "botVoiceContext", "rebuildBotVoiceContext", "botLearning", "setBotLearning", "saveTemplate", "exportTemplateText", "link.setLook"]);
 const CHAT_METHODS = new Set(["changeMainFork", "setChatFlags", "renameChat", "regenerateChatTitle", "exportChatText", "deleteChat", "forkChat", "reactToMessage", "chat.a2uiAction", "chat.a2uiFunction", "chat.a2uiPatchData", "warmChat", "setChatProject", "recordVoiceLine", "send", "stop", "stopHelper", "childWorkDetail", "unqueue", "sendNow", "compact", "sideQuestion", "clearApprovals", "mentionables", "link.messages", "link.step", "sidePane", "changeSchedule", "link.voice.live", "link.team.inviteToChat", "link.team.removeFromChat", "link.chats.setSection", "link.chats.setMessagePin", "mcpApps.view", "mcpApps.callTool", "mcpApps.readResource", "images.retry"]);
 /** What only the person who started a chat (or the owner) may do to it; someone invited may not. */
 const CREATOR_METHODS = new Set(["changeMainFork", "renameChat", "regenerateChatTitle", "deleteChat", "setChatProject", "changeSchedule", "setModel", "clearApprovals", "compact", "link.team.inviteToChat"]);
@@ -1453,8 +1460,14 @@ export const OWNER_DEVICE_ONLY = new Set([
   // Usage and diagnostics: the computer's Object and Device IDs, and the switch. A gadget neither reads the ids nor
   // undoes a phone's off.
   "telemetryStatus", "setTelemetry",
-  // Permanent memory erase (personal-continuity-spec.md §4.5): owner's phone or computer only, never a gadget.
+  // Permanent memory erase (personal-continuity-spec.md §4.5) and memory import (§9): owner's phone or computer only, never a gadget.
   "botMemoryErase",
+  "botMemoryImportConnectors",
+  "botMemoryImportUploadChunk",
+  "botMemoryImportParse",
+  "botMemoryImportStatus",
+  "botMemoryImportConfirm",
+  "botMemoryImportCancel",
   // Opt-in phone geofence transitions (personal-continuity-spec.md §6.2 / §9): owner's phone only, never a gadget.
   "link.device.geofence",
 ]);
