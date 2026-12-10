@@ -2376,6 +2376,21 @@ test("Continuity transfer handles symlinked ancestor directories above ws.dir (m
       updatedAt: 1700004001000,
     },
   ]);
+  writeJsonlFile(ownerBankPath(srcWs.dir, "rule"), [
+    {
+      v: 1,
+      id: "mem_ancestor_bank",
+      kind: "rule",
+      text: "Always verify passport expiration under symlinked ancestor paths.",
+      confidence: 0.95,
+      sensitivity: "normal",
+      source: { type: "legacy", file: "MEMORY.md", line: 1, botId },
+      by: "migration",
+      bots: [botId],
+      createdAt: 1700004001500,
+      updatedAt: 1700004001500,
+    },
+  ]);
   const peopleDir = join(srcWs.dir, "memory", "@owner", "people");
   mkdirSync(peopleDir, { recursive: true, mode: 0o700 });
   writeFileSync(
@@ -2399,6 +2414,13 @@ test("Continuity transfer handles symlinked ancestor directories above ws.dir (m
     },
   ]);
 
+  const preExport = exportBotBundle(srcWs, botId);
+  assert.equal(
+    (preExport.payload.continuity?.owner?.bank ?? []).some((e) => e.id === "mem_ancestor_bank"),
+    true,
+    "owner bank slice exported cleanly under symlinked ancestor",
+  );
+
   const keepIds = srcWs.state.bots.filter((b) => b.id !== botId).map((b) => b.id);
   const peers = makeDirectPeers(tgtWs);
   const res = await runConversion(
@@ -2420,22 +2442,51 @@ test("Continuity transfer handles symlinked ancestor directories above ws.dir (m
     true,
     "named record imported cleanly under symlinked ancestor",
   );
+  const explainedBank = explainTieredMemory(tgtWs, movedBot.id, { id: "mem_ancestor_bank", caller: "owner" });
+  assert.equal(explainedBank.count, 1, "owner explain finds imported bank record under symlinked ancestor");
 
-  // Symlink inside the workspace root itself must still be rejected.
+  // Symlinks inside the workspace root itself (daily or owner bank) must still be rejected.
   const secretFile = join(outer, "outside-secret.jsonl");
-  writeFileSync(secretFile, '{"id":"leak"}\n');
+  writeFileSync(
+    secretFile,
+    JSON.stringify({
+      v: 1,
+      id: "mem_outside_leak",
+      kind: "opinion",
+      text: "Leaked outside bank file.",
+      confidence: 0.9,
+      sensitivity: "normal",
+      source: { type: "legacy", file: "MEMORY.md", line: 1, botId: movedBot.id },
+      by: "migration",
+      bots: [movedBot.id],
+      createdAt: 1700004003000,
+      updatedAt: 1700004003000,
+    }) + "\n",
+  );
   symlinkSync(secretFile, join(tgtWs.dir, "memory", movedBot.id, "daily", "2026-04-02.jsonl"));
+  symlinkSync(secretFile, ownerBankPath(tgtWs.dir, "opinion"));
   const exportAfter = exportBotBundle(tgtWs, movedBot.id);
   const exportedFiles = Object.keys(exportAfter.payload.continuity?.files ?? {});
   assert.equal(
     exportedFiles.some((p) => p.includes("2026-04-02.jsonl")),
     false,
-    "in-root symlink pointing outside ws.dir must still be skipped",
+    "in-root daily symlink pointing outside ws.dir must still be skipped",
   );
   assert.equal(
     exportedFiles.some((p) => p.includes("2026-04-01.jsonl")),
     true,
     "legitimate daily file under symlinked ancestor is still exported",
+  );
+  const exportedBank = exportAfter.payload.continuity?.owner?.bank ?? [];
+  assert.equal(
+    exportedBank.some((e) => e.id === "mem_outside_leak"),
+    false,
+    "in-root owner bank symlink pointing outside ws.dir must still be skipped",
+  );
+  assert.equal(
+    exportedBank.some((e) => e.id === "mem_ancestor_bank"),
+    true,
+    "legitimate owner bank file under symlinked ancestor is still exported",
   );
 });
 

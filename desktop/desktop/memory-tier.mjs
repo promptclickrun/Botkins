@@ -361,10 +361,18 @@ const CORROBORATION_NEGATION_RE =
 
 function isSafeNonSymlinkPath(wsDir, targetPath, { allowMissing = false } = {}) {
   try {
-    const rootReal = realpathSync(wsDir);
+    const rootAbs = resolve(wsDir);
+    if (lstatSync(rootAbs).isSymbolicLink()) return false;
+    const rootReal = realpathSync(rootAbs);
+    const rootRealNorm = rootReal.replace(/\\/g, "/");
     const resolved = resolve(targetPath);
-    const rel = relative(rootReal, resolved);
-    if (!rel || rel === "." || rel.startsWith("..") || rel.startsWith("/") || rel.includes("\0")) return false;
+    const isOutside = (r) =>
+      !r || r === "." || r === ".." || r.startsWith("../") || r.startsWith("/") || /^[A-Za-z]:/.test(r) || r.includes("\0");
+    let rel = relative(rootAbs, resolved).replace(/\\/g, "/");
+    if (isOutside(rel)) {
+      rel = relative(rootReal, resolved).replace(/\\/g, "/");
+      if (isOutside(rel)) return false;
+    }
     const parts = rel.split("/").filter(Boolean);
     let cur = rootReal;
     for (const part of parts) {
@@ -376,8 +384,8 @@ function isSafeNonSymlinkPath(wsDir, targetPath, { allowMissing = false } = {}) 
         return false;
       }
     }
-    const targetReal = realpathSync(cur);
-    return targetReal.startsWith(rootReal + "/");
+    const targetReal = realpathSync(cur).replace(/\\/g, "/");
+    return targetReal.startsWith(rootRealNorm + "/");
   } catch {
     return false;
   }
@@ -2322,8 +2330,8 @@ function readAllNamedEntries(wsDir, storeName) {
     if (lstatSync(ownerDir).isSymbolicLink()) return [];
     const st = lstatSync(storeDir);
     if (st.isSymbolicLink() || !st.isDirectory()) return [];
-    const rootReal = realpathSync(wsDir);
-    const storeReal = realpathSync(storeDir);
+    const rootReal = realpathSync(wsDir).replace(/\\/g, "/");
+    const storeReal = realpathSync(storeDir).replace(/\\/g, "/");
     if (!storeReal.startsWith(rootReal + "/")) return [];
     const out = [];
     for (const dirent of readdirSync(storeDir, { withFileTypes: true })) {
@@ -2332,7 +2340,7 @@ function readAllNamedEntries(wsDir, storeName) {
       const full = join(storeDir, dirent.name);
       const fst = lstatSync(full);
       if (fst.isSymbolicLink() || !fst.isFile()) continue;
-      if (!realpathSync(full).startsWith(storeReal + "/")) continue;
+      if (!realpathSync(full).replace(/\\/g, "/").startsWith(storeReal + "/")) continue;
       const slug = dirent.name.slice(0, -".jsonl".length);
       for (const entry of readJsonlFile(full)) {
         if (!entry || typeof entry !== "object" || typeof entry.id !== "string") continue;
