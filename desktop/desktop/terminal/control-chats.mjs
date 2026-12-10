@@ -14,6 +14,8 @@ import { isSilentMessage } from "../link/silent-reply.mjs";
 import { withoutProactiveAlerts } from "../link/team.mjs";
 import { toolKind } from "../tool-kind.mjs";
 import { exportChatFor } from "../chat-transcripts.mjs";
+import { parseScopedId, rescopeResult, scopeId } from "../unified-hosts.mjs";
+import { isRemoteChatWorking, remoteChatCount } from "./control-remote.mjs";
 
 const MODES = ["default", "plan", "yolo"];
 const FLAGS = ["pinned", "archived", "unread"];
@@ -43,9 +45,16 @@ function pick(list, ref, { what, see, name = (entry) => entry.name }) {
  * @param workspace  The app's workspace.
  * @param handlers   `runtime.handlers`.
  * @param bot        (ref) → a bot, by id or by a name only one bot has (desktop/terminal/control.mjs).
+ * @param remote     Remote host view helper (desktop/terminal/control-remote.mjs).
  */
-export function chatsApi({ workspace, handlers, bot }) {
+export function chatsApi({ workspace, handlers, bot, remote }) {
   const state = () => workspace.state;
+  const isUnified = () => remote?.isUnified?.() === true;
+  const focusedHost = () => remote?.focusedHost?.() ?? null;
+  const localHostName = () => remote?.localHostName?.() ?? "This computer";
+  const remoteEntries = () => remote?.remoteEntries?.() ?? [];
+  const callRemote = (hostId, method, args) => remote.remote().callHost(hostId, method, args);
+
   const chat = (ref) => {
     const wanted = typeof ref === "string" ? ref.trim() : "";
     // A chat that is only a scratch space (a temporary chat) is found by its id and not by its title.
@@ -90,9 +99,18 @@ export function chatsApi({ workspace, handlers, bot }) {
   const section = (ref) => pick(sections().list, ref, { what: "section", see: "botkins chats sections" });
   /** The newest turn of a chat whose message the chat still holds (runs are kept newest first). */
   const latestTurn = (found) => state().runs.find((entry) => entry.chatId === found.id && found.messages.some((message) => message.role === "user" && message.runId === entry.id));
+  const latestRemoteTurn = (snapshot, entry, host, scoped) => {
+    const run = (snapshot.runs ?? []).find((item) => item?.chatId === entry.id && (!entry.main || item.forkId === entry.activeFork));
+    if (!run) return null;
+    return {
+      id: scoped ? scopeId(host.id, run.id) : run.id,
+      status: run.status ?? null,
+      ...(run.time && { time: new Date(run.time).toISOString() }),
+    };
+  };
   const queued = (id) => workspace.snapshot().queued?.[id] ?? [];
-  /** A chat as the command line shows it. `of` is the owner's sections, when the call has them. */
-  const view = (entry, of) => {
+  /** A local chat as the command line shows it. `of` is the owner's sections, when the call has them. */
+  const view = (entry, of, { hostMeta = false } = {}) => {
     const members = Array.isArray(entry.botIds) && entry.botIds.length >= 2 ? entry.botIds : null;
     const botOf = (id) => state().bots.find((candidate) => candidate.id === id)?.name ?? null;
     const sectionId = of?.of?.[entry.id] ?? null;
@@ -114,28 +132,196 @@ export function chatsApi({ workspace, handlers, bot }) {
       mode: entry.mode ?? "default",
       ...(of && { sectionId, section: of.list.find((candidate) => candidate.id === sectionId)?.name ?? null }),
       time: entry.time ? new Date(entry.time).toISOString() : null,
+      ...(hostMeta && { hostId: "local", hostName: localHostName() }),
     };
   };
+  /** A remote chat as the command line shows it (in unified mode with scoped ids, or in focused mode with raw ids). */
+  const remoteView = (entry, host, snapshot, scoped) => {
+    const members = Array.isArray(entry.botIds) && entry.botIds.length >= 2 ? entry.botIds : null;
+    const idOf = (raw) => (scoped ? scopeId(host.id, raw) : raw);
+    const botOf = (id) => (snapshot.bots ?? []).find((candidate) => candidate.id === id)?.name ?? null;
+    const remoteSections = Array.isArray(snapshot.chatSections) ? snapshot.chatSections : null;
+    const sectionId = entry.sectionId ?? null;
+    return {
+      id: idOf(entry.id),
+      title: entry.title,
+      ...(entry.main && { main: true, activeFork: entry.activeFork, forks: entry.forks }),
+      botId: idOf(entry.botId),
+      bot: botOf(entry.botId),
+      ...(members && { group: true, bots: members.map(botOf) }),
+      messages: remoteChatCount(entry),
+      working: isRemoteChatWorking(snapshot, entry.id),
+      pinned: entry.pinned === true,
+      archived: entry.archived === true,
+      unread: entry.unread === true,
+      projectId: entry.projectId ? idOf(entry.projectId) : null,
+      ...(entry.projectId && entry.folder && { folder: entry.folder }),
+      project: (snapshot.projects ?? []).find((candidate) => candidate.id === entry.projectId)?.name ?? null,
+      mode: entry.mode ?? "default",
+      ...(remoteSections && {
+        sectionId: sectionId ? idOf(sectionId) : null,
+        section: remoteSections.find((candidate) => candidate.id === sectionId)?.name ?? null,
+      }),
+      time: entry.time ? new Date(entry.time).toISOString() : null,
+      hostId: host.id,
+      hostName: host.name,
+    };
+  };
+
+  /**
+   * Resolves a chat reference across local, unified remote, or focused remote hosts.
+   * Returns `{ kind: "local", chat }` or `{ kind: "remote", host, snapshot, chat, rawId, id, scoped }`.
+   */
+  const resolveChat = async (ref, signal) => {
+    const wanted = typeof ref === "string" ? ref.trim() : "";
+    const parsed = parseScopedId(wanted);
+    // This computer's own chat by its exact id stays local while focused (a local routine's own chat).
+    if (focusedHost() && !parsed) {
+      const localById = state().chats.find((entry) => entry.id === wanted);
+      if (localById) return { kind: "local", chat: localById };
+    }
+    if (focusedHost()) {
+      if (parsed && parsed.hostId !== focusedHost().id) remote.refuseInactiveScopedId(wanted, "chat");
+      const { host, snapshot } = await remote.ensureFocusedReady(signal);
+      const lookupRef = parsed ? parsed.rawId : ref;
+      const lookupWanted = typeof lookupRef === "string" ? lookupRef.trim() : "";
+      const list = snapshot.chats ?? [];
+      const byId = list.find((entry) => entry.id === lookupWanted);
+      const found = byId ?? pick(list.filter((entry) => !entry.temporary), lookupRef, { what: "chat", see: "botkins chats list", name: (entry) => entry.title });
+      return { kind: "remote", host, snapshot, chat: found, rawId: found.id, id: found.id, scoped: false };
+    }
+    if (isUnified()) {
+      if (parsed) {
+        const entry = remote.hostEntryFor(parsed.hostId);
+        if (!entry) {
+          const known = remote.remote()?.list().find((h) => h.id === parsed.hostId);
+          if (known && known.included === false) {
+            throw new ControlError(known.name + " is excluded from unified view. Include it with `botkins hosts include " + JSON.stringify(known.name) + " on`.", "UNAVAILABLE");
+          }
+          throw new ControlError("There is no chat called " + brief(wanted) + ". See `botkins chats list`.", "NOT_FOUND");
+        }
+        remote.assertHostReachable(entry.host);
+        const found = (entry.snapshot.chats ?? []).find((item) => item.id === parsed.rawId);
+        if (!found) throw new ControlError("There is no chat called " + brief(wanted) + ". See `botkins chats list`.", "NOT_FOUND");
+        return { kind: "remote", host: entry.host, snapshot: entry.snapshot, chat: found, rawId: found.id, id: scopeId(entry.host.id, found.id), scoped: true };
+      }
+      const localById = state().chats.find((entry) => entry.id === wanted);
+      if (localById) return { kind: "local", chat: localById };
+      const candidates = [
+        ...state().chats
+          .filter((entry) => !entry.temporary)
+          .map((entry) => ({ id: entry.id, title: entry.title, _target: { kind: "local", chat: entry } })),
+        ...remoteEntries().flatMap(({ host, snapshot }) =>
+          (snapshot.chats ?? [])
+            .filter((entry) => !entry.temporary)
+            .map((entry) => ({
+              id: scopeId(host.id, entry.id),
+              title: entry.title,
+              _target: { kind: "remote", host, snapshot, chat: entry, rawId: entry.id, id: scopeId(host.id, entry.id), scoped: true },
+            })),
+        ),
+      ];
+      const chosen = pick(candidates, ref, { what: "chat", see: "botkins chats list", name: (entry) => entry.title });
+      return chosen._target;
+    }
+    remote?.refuseInactiveScopedId?.(ref, "chat");
+    return { kind: "local", chat: chat(ref) };
+  };
+
+  /** Re-reads a remote chat's view after a mutation (or overlays known changes when sync has not pushed yet). */
+  const refreshRemoteView = (resolved, patch = {}) => {
+    const latest = remote.hostEntryFor(resolved.host.id);
+    const snap = latest?.snapshot ?? resolved.snapshot;
+    const found = (snap.chats ?? []).find((item) => item.id === resolved.rawId) ?? resolved.chat;
+    return remoteView({ ...found, ...patch }, latest?.host ?? resolved.host, snap, resolved.scoped);
+  };
+
+  const refuseRemoteOnly = (what, hostName) => {
+    throw new ControlError(what + " on " + hostName + " isn't supported from this terminal yet.", "UNSUPPORTED");
+  };
+
+  const refuseFocused = (what) => {
+    const focused = focusedHost();
+    if (focused) refuseRemoteOnly(what, focused.name);
+  };
+
   /** A waiting message of a chat, by its id or by its place in the line (1 is the first). */
-  const waiting = (found, ref) => {
-    const list = queued(found.id);
+  const waitingIn = (list, chatId, ref) => {
     const wanted = String(ref ?? "").trim();
     const item = list.find((entry) => entry.id === wanted) ?? (/^[1-9]\d{0,2}$/.test(wanted) ? list[Number(wanted) - 1] : undefined);
-    if (!item) throw new ControlError("This chat has no waiting message " + brief(wanted) + ". See `botkins chats queue " + found.id + "`.", "NOT_FOUND");
+    if (!item) throw new ControlError("This chat has no waiting message " + brief(wanted) + ". See `botkins chats queue " + chatId + "`.", "NOT_FOUND");
     return item;
   };
+  const waiting = (found, ref) => waitingIn(queued(found.id), found.id, ref);
 
   return {
     // ── The chats ──
     /** Every chat that is not a scratch space, newest first, with its sections. `{ bot }` keeps one bot's chats. */
-    "chats.list": ([options = {}] = []) => {
-      const only = options?.bot ? bot(options.bot).id : null;
+    "chats.list": async ([options = {}] = [], { signal } = {}) => {
+      if (focusedHost()) {
+        const { host, snapshot } = await remote.ensureFocusedReady(signal);
+        let onlyBot = null;
+        if (options?.bot) {
+          const parsed = parseScopedId(String(options.bot).trim());
+          if (parsed && parsed.hostId !== host.id) remote.refuseInactiveScopedId(options.bot, "bot");
+          const found = remote.findRemoteBot(options.bot, [{ host, snapshot }]);
+          if (!found) throw new ControlError("There is no bot called " + options.bot + ". See `botkins bots list`.", "NOT_FOUND");
+          onlyBot = found.bot.id;
+        }
+        return (snapshot.chats ?? [])
+          .filter((entry) => !entry.temporary && (!onlyBot || entry.botId === onlyBot || entry.botIds?.includes(onlyBot)))
+          .map((entry) => remoteView(entry, host, snapshot, false))
+          .sort((a, b) => Date.parse(b.time || 0) - Date.parse(a.time || 0));
+      }
+      if (!isUnified()) {
+        if (options?.bot) remote?.refuseInactiveScopedId?.(options.bot, "bot");
+        const only = options?.bot ? bot(options.bot).id : null;
+        const of = held();
+        return state().chats.filter((entry) => !entry.temporary && (!only || entry.botId === only || entry.botIds?.includes(only))).map((entry) => view(entry, of));
+      }
+      let onlyLocal = null;
+      let onlyRemote = null;
+      if (options?.bot) {
+        const parsed = parseScopedId(String(options.bot).trim());
+        if (parsed) {
+          const found = remote.findRemoteBot(options.bot);
+          if (!found) throw new ControlError("There is no bot called " + options.bot + ". See `botkins bots list`.", "NOT_FOUND");
+          onlyRemote = { hostId: found.host.id, botId: found.bot.id };
+        } else {
+          try {
+            onlyLocal = bot(options.bot).id;
+          } catch (error) {
+            if (error?.code !== "NOT_FOUND") throw error;
+            const found = remote.findRemoteBot(options.bot);
+            if (!found) throw error;
+            onlyRemote = { hostId: found.host.id, botId: found.bot.id };
+          }
+        }
+      }
       const of = held();
-      return state().chats.filter((entry) => !entry.temporary && (!only || entry.botId === only || entry.botIds?.includes(only))).map((entry) => view(entry, of));
+      const rows = onlyRemote
+        ? []
+        : state().chats
+            .filter((entry) => !entry.temporary && (!onlyLocal || entry.botId === onlyLocal || entry.botIds?.includes(onlyLocal)))
+            .map((entry) => view(entry, of, { hostMeta: true }));
+      if (!onlyLocal) {
+        for (const { host, snapshot } of remoteEntries()) {
+          if (onlyRemote && onlyRemote.hostId !== host.id) continue;
+          for (const entry of snapshot.chats ?? []) {
+            if (entry.temporary) continue;
+            if (onlyRemote && entry.botId !== onlyRemote.botId && !entry.botIds?.includes(onlyRemote.botId)) continue;
+            rows.push(remoteView(entry, host, snapshot, true));
+          }
+        }
+      }
+      return rows.sort((a, b) => Date.parse(b.time || 0) - Date.parse(a.time || 0));
     },
     /** Messages of every chat that hold the words, best first (desktop/session-search.mjs), as the owner sees them. */
     "chats.search": ([query, options = {}] = []) => {
+      refuseFocused("Searching chat messages");
       const o = options && typeof options === "object" && !Array.isArray(options) ? options : {};
+      if (o.chat && parseScopedId(String(o.chat).trim())) refuseRemoteOnly("Searching chat messages", "another computer");
+      if (o.bot && parseScopedId(String(o.bot).trim())) refuseRemoteOnly("Searching chat messages", "another computer");
       try {
         return workspace.sessionSearch.search(text(query, 500, "some words to search for"), {
           ...(o.bot && { bot: bot(o.bot) }),
@@ -151,20 +337,38 @@ export function chatsApi({ workspace, handlers, bot }) {
       }
     },
     /** One chat, with the turn that `chats.retry` would send again. */
-    "chats.get": ([ref]) => {
-      const found = chat(ref);
+    "chats.get": async ([ref], { signal } = {}) => {
+      const resolved = await resolveChat(ref, signal);
+      if (resolved.kind === "remote") {
+        const latest = latestRemoteTurn(resolved.snapshot, resolved.chat, resolved.host, resolved.scoped);
+        return { ...remoteView(resolved.chat, resolved.host, resolved.snapshot, resolved.scoped), ...(latest && { latestTurn: latest }) };
+      }
+      const found = resolved.chat;
       const latest = latestTurn(found);
-      return { ...view(found, held()), ...(latest && { latestTurn: { id: latest.id, status: latest.status ?? null, ...(latest.time && { time: new Date(latest.time).toISOString() }) } }) };
+      return { ...view(found, held(), { hostMeta: isUnified() }), ...(latest && { latestTurn: { id: latest.id, status: latest.status ?? null, ...(latest.time && { time: new Date(latest.time).toISOString() }) } }) };
     },
     /**
      * A chat's latest messages, oldest first: { chatId, title, working, count, messages: [{ index, role, text, time, tools? }] }. `options`:
      * { last?: 1 to 100 (10), role?: "user" | "assistant" }. What a routine's script reads to see whether the person answered.
      */
-    "chats.messages"([ref, options = {}]) {
-      const found = chat(ref);
+    async "chats.messages"([ref, options = {}], { signal } = {}) {
       const last = Math.max(1, Math.min(100, Math.floor(Number(options?.last)) || 10));
       const role = options?.role;
       if (role !== undefined && role !== "user" && role !== "assistant") throw new ControlError("A role is user or assistant.", "BAD_ARGUMENT");
+      const resolved = await resolveChat(ref, signal);
+      if (resolved.kind === "remote") {
+        const { count, messages } = await remote.fetchRemoteMessages(resolved.host.id, resolved.rawId, { last, role });
+        return {
+          chatId: resolved.id,
+          hostId: resolved.host.id,
+          hostName: resolved.host.name,
+          title: resolved.chat.title,
+          working: isRemoteChatWorking(resolved.snapshot, resolved.rawId),
+          count,
+          messages,
+        };
+      }
+      const found = resolved.chat;
       const shown = workspace.inChat(found.id, "owner") ? found : withoutProactiveAlerts(found);
       const runById = new Map((state().runs ?? []).filter((run) => run?.chatId === found.id).map((run) => [run.id, run]));
       const toolsOf = (runId) => {
@@ -208,48 +412,121 @@ export function chatsApi({ workspace, handlers, bot }) {
         .map(({ interim, ...message }) => message);
       return { chatId: found.id, title: found.title, working: workspace.active.has(found.id), count: found.messages.length, messages };
     },
-    async "chats.rename"([ref, title]) {
-      const found = chat(ref);
-      await handlers.renameChat(found.id, text(title, 120, "the chat a title (up to 120 characters)"));
-      return view(chat(found.id));
+    async "chats.rename"([ref, title], { signal } = {}) {
+      const resolved = await resolveChat(ref, signal);
+      const clean = text(title, 120, "the chat a title (up to 120 characters)");
+      if (resolved.kind === "remote") {
+        await callRemote(resolved.host.id, "renameChat", [resolved.rawId, clean]);
+        return refreshRemoteView(resolved, { title: clean });
+      }
+      await handlers.renameChat(resolved.chat.id, clean);
+      return view(chat(resolved.chat.id));
     },
-    async "chats.regenerateTitle"([ref]) {
-      const found = chat(ref);
-      await handlers.regenerateChatTitle(found.id);
-      return view(chat(found.id));
+    async "chats.regenerateTitle"([ref], { signal } = {}) {
+      const resolved = await resolveChat(ref, signal);
+      if (resolved.kind === "remote") {
+        const title = await callRemote(resolved.host.id, "regenerateChatTitle", [resolved.rawId]);
+        return refreshRemoteView(resolved, typeof title === "string" && title ? { title } : {});
+      }
+      await handlers.regenerateChatTitle(resolved.chat.id);
+      return view(chat(resolved.chat.id));
     },
     /**
      * A chat's transcript ("chat-export-v1"): `{ name, format, text, transcript }`. `options`: { format?: "md" | "txt" | "csv",
      * fork?: a Main chat's fork by id or name, includeTools?: boolean, timeZone?: an IANA name }. The command line is the owner.
      */
-    "chats.export"([ref, options = {}]) {
-      const found = chat(ref);
+    async "chats.export"([ref, options = {}], { signal } = {}) {
+      const resolved = await resolveChat(ref, signal);
+      if (resolved.kind === "remote") {
+        try {
+          const file = await callRemote(resolved.host.id, "exportChatText", [resolved.rawId, options]);
+          const format = options?.format ?? "md";
+          const botName = (resolved.snapshot.bots ?? []).find((b) => b.id === resolved.chat.botId)?.name ?? "";
+          const transcript = {
+            id: resolved.id,
+            title: resolved.chat.title,
+            bot: botName,
+            hostId: resolved.host.id,
+            hostName: resolved.host.name,
+            count: remoteChatCount(resolved.chat),
+            format,
+            text: file.text,
+          };
+          return { name: file.name, format, text: file.text, transcript };
+        } catch (error) {
+          if (error instanceof ControlError) throw error;
+          const message = String(error?.message ?? error);
+          const unavailable = /not connected|can't be reached|offline|no longer knows|doesn't support/i.test(message);
+          throw new ControlError(message, unavailable ? "UNAVAILABLE" : "BAD_ARGUMENT");
+        }
+      }
       try {
-        const file = exportChatFor(workspace, found.id, options, "owner");
+        const file = exportChatFor(workspace, resolved.chat.id, options, "owner");
         return { name: file.name, format: file.format, text: file.text, transcript: file.transcript };
       } catch (error) {
         throw new ControlError(error.message, "BAD_ARGUMENT");
       }
     },
     /** Removes the chat with its messages and its runs. It cannot be undone, and a chat that works is refused. */
-    async "chats.delete"([ref]) {
-      const found = chat(ref);
-      await handlers.deleteChat(found.id);
-      return { removed: found.id, id: found.id, title: found.title };
+    async "chats.delete"([ref], { signal } = {}) {
+      const resolved = await resolveChat(ref, signal);
+      if (resolved.kind === "remote") {
+        await callRemote(resolved.host.id, "deleteChat", [resolved.rawId]);
+        return { removed: resolved.id, id: resolved.id, title: resolved.chat.title };
+      }
+      await handlers.deleteChat(resolved.chat.id);
+      return { removed: resolved.chat.id, id: resolved.chat.id, title: resolved.chat.title };
     },
-    async "chats.react"([ref, index, emoji]) {
-      const found = chat(ref);
-      await handlers.reactToMessage(found.id, index, found.messages[index]?.time ?? null, emoji);
-      return { id: found.id, index, emoji };
+    async "chats.react"([ref, index, emoji], { signal } = {}) {
+      const resolved = await resolveChat(ref, signal);
+      if (resolved.kind === "remote") {
+        let messageTime = null;
+        const loaded = resolved.chat.loaded;
+        const loadedMessages = Array.isArray(resolved.chat.messages) ? resolved.chat.messages : [];
+        if (loaded && Number.isInteger(index) && index >= loaded.from && index < loaded.from + loadedMessages.length) {
+          messageTime = loadedMessages[index - loaded.from]?.time ?? null;
+        } else if (Number.isInteger(index) && index >= 0) {
+          const page = await callRemote(resolved.host.id, "link.messages", [resolved.rawId, index + 1, 1]);
+          if (page && page.from === index && Array.isArray(page.messages) && page.messages.length > 0) {
+            messageTime = page.messages[0]?.time ?? null;
+          }
+        }
+        await callRemote(resolved.host.id, "reactToMessage", [resolved.rawId, index, messageTime, emoji]);
+        return { id: resolved.id, index, emoji };
+      }
+      await handlers.reactToMessage(resolved.chat.id, index, resolved.chat.messages[index]?.time ?? null, emoji);
+      return { id: resolved.chat.id, index, emoji };
     },
-    async "chats.card"([ref, target, action]) {
-      const found = chat(ref);
-      const res = await handlers["chat.cardAction"](found.id, target, action);
-      return { id: found.id, ...res };
+    async "chats.card"([ref, target, action], { signal } = {}) {
+      const resolved = await resolveChat(ref, signal);
+      if (resolved.kind === "remote") {
+        const rawRes = await callRemote(resolved.host.id, "chat.cardAction", [resolved.rawId, target, action]);
+        const res = resolved.scoped ? rescopeResult("chat.cardAction", resolved.host.id, rawRes) : rawRes;
+        return { id: resolved.id, ...res };
+      }
+      const res = await handlers["chat.cardAction"](resolved.chat.id, target, action);
+      return { id: resolved.chat.id, ...res };
     },
     /** A new chat of the same bot with the conversation up to a message (`at`: its place in the chat, 0 is the first; the last without it). */
-    async "chats.fork"([ref, at]) {
-      const found = chat(ref);
+    async "chats.fork"([ref, at], { signal } = {}) {
+      const resolved = await resolveChat(ref, signal);
+      if (resolved.kind === "remote") {
+        const total = remoteChatCount(resolved.chat);
+        if (!total) throw new ControlError("This chat has no message to fork from.", "BAD_ARGUMENT");
+        const index = at === undefined || at === null ? total - 1 : at;
+        if (!Number.isInteger(index) || index < 0 || index >= total) throw new ControlError("Choose a message from 0 to " + (total - 1) + ".", "BAD_ARGUMENT");
+        const rawNewId = await callRemote(resolved.host.id, "forkChat", [resolved.rawId, index]);
+        const newId = resolved.scoped ? scopeId(resolved.host.id, rawNewId) : rawNewId;
+        const latest = remote.hostEntryFor(resolved.host.id);
+        const snap = latest?.snapshot ?? resolved.snapshot;
+        const created = (snap.chats ?? []).find((item) => item.id === rawNewId);
+        return {
+          ...(created ? remoteView(created, latest?.host ?? resolved.host, snap, resolved.scoped) : { id: newId, title: resolved.chat.title, botId: resolved.scoped ? scopeId(resolved.host.id, resolved.chat.botId) : resolved.chat.botId, hostId: resolved.host.id, hostName: resolved.host.name }),
+          from: resolved.id,
+          at: index,
+        };
+      }
+      const found = resolved.chat;
       if (!found.messages.length) throw new ControlError("This chat has no message to fork from.", "BAD_ARGUMENT");
       const index = at === undefined || at === null ? found.messages.length - 1 : at;
       if (!Number.isInteger(index) || index < 0 || index >= found.messages.length) throw new ControlError("Choose a message from 0 to " + (found.messages.length - 1) + ".", "BAD_ARGUMENT");
@@ -257,43 +534,137 @@ export function chatsApi({ workspace, handlers, bot }) {
       return { ...view(chat(id)), from: found.id, at: index };
     },
     /** Starts a turn of the chat's model that summarizes the conversation (the runtime's own /compact). It answers when the turn has started. */
-    async "chats.reset"([ref]) {
-      const found = chat(ref);
-      await handlers.changeMainFork(found.id, "reset");
-      return view(found);
+    async "chats.reset"([ref], { signal } = {}) {
+      const resolved = await resolveChat(ref, signal);
+      if (resolved.kind === "remote") {
+        await callRemote(resolved.host.id, "changeMainFork", [resolved.rawId, "reset"]);
+        return refreshRemoteView(resolved);
+      }
+      await handlers.changeMainFork(resolved.chat.id, "reset");
+      return view(resolved.chat);
     },
-    async "chats.switchFork"([ref, fork]) {
-      const found = chat(ref);
-      await handlers.changeMainFork(found.id, "switch", fork);
-      return view(found);
+    async "chats.switchFork"([ref, fork], { signal } = {}) {
+      const resolved = await resolveChat(ref, signal);
+      if (resolved.kind === "remote") {
+        await callRemote(resolved.host.id, "changeMainFork", [resolved.rawId, "switch", fork]);
+        return refreshRemoteView(resolved);
+      }
+      await handlers.changeMainFork(resolved.chat.id, "switch", fork);
+      return view(resolved.chat);
     },
-    "chats.compact"([ref]) {
-      const found = chat(ref);
-      handlers.compact(found.id);
-      return { ...view(found), started: true };
+    async "chats.compact"([ref], { signal } = {}) {
+      const resolved = await resolveChat(ref, signal);
+      if (resolved.kind === "remote") {
+        await callRemote(resolved.host.id, "compact", [resolved.rawId]);
+        return { ...refreshRemoteView(resolved), started: true };
+      }
+      handlers.compact(resolved.chat.id);
+      return { ...view(resolved.chat), started: true };
     },
     /** `patch` holds the flags to set: pinned, archived, unread, each true or false. */
-    async "chats.flags"([ref, patch]) {
-      const found = chat(ref);
+    async "chats.flags"([ref, patch], { signal } = {}) {
+      const resolved = await resolveChat(ref, signal);
       if (!patch || typeof patch !== "object" || Array.isArray(patch) || !Object.keys(patch).length) throw new ControlError("Give a flag to set: " + FLAGS.join(", ") + ".", "BAD_ARGUMENT");
       for (const [key, value] of Object.entries(patch)) if (!FLAGS.includes(key) || typeof value !== "boolean") throw new ControlError("A chat's flags are " + FLAGS.join(", ") + ", each true or false.", "BAD_ARGUMENT");
-      await handlers.setChatFlags(found.id, patch);
-      return view(chat(found.id));
+      if (resolved.kind === "remote") {
+        await callRemote(resolved.host.id, "setChatFlags", [resolved.rawId, patch]);
+        return refreshRemoteView(resolved, patch);
+      }
+      await handlers.setChatFlags(resolved.chat.id, patch);
+      return view(chat(resolved.chat.id));
     },
     /** Marks one or more chats as read in one save: explicit chat refs, `--bot`, or `--all`. */
-    async "chats.read"([refs, options = {}]) {
+    async "chats.read"([refs, options = {}], { signal } = {}) {
       const list = Array.isArray(refs) ? refs : [];
       const { bot: botRef, all } = options && typeof options === "object" && !Array.isArray(options) ? options : {};
       const modes = Number(list.length > 0) + Number(botRef !== undefined) + Number(all === true);
       if (modes !== 1) throw new ControlError("Give one or more chats, --bot <bot>, or --all.", "BAD_ARGUMENT");
-      let ids;
       if (list.length) {
-        ids = [...new Set(list.map((ref) => chat(ref).id))];
-      } else if (botRef !== undefined) {
-        const who = bot(botRef);
-        ids = state().chats.filter((entry) => !entry.archived && !entry.panelId && !isRoutineChat(entry) && entry.unread && entry.botId === who.id).map((entry) => entry.id);
+        const localIds = [];
+        const byHost = new Map();
+        const outIds = [];
+        for (const ref of list) {
+          const resolved = await resolveChat(ref, signal);
+          if (resolved.kind === "remote") {
+            const set = byHost.get(resolved.host.id) ?? new Set();
+            set.add(resolved.rawId);
+            byHost.set(resolved.host.id, set);
+            outIds.push(resolved.id);
+          } else {
+            localIds.push(resolved.chat.id);
+            outIds.push(resolved.chat.id);
+          }
+        }
+        const uniqueLocal = [...new Set(localIds)];
+        if (uniqueLocal.length) await handlers.markChatsRead(uniqueLocal);
+        for (const [hostId, rawIds] of byHost) await callRemote(hostId, "markChatsRead", [[...rawIds]]);
+        const ids = [...new Set(outIds)];
+        return { ids, count: ids.length };
+      }
+      if (focusedHost()) {
+        const { host, snapshot } = await remote.ensureFocusedReady(signal);
+        let onlyBot = null;
+        if (botRef !== undefined) {
+          const parsed = parseScopedId(String(botRef).trim());
+          if (parsed && parsed.hostId !== host.id) remote.refuseInactiveScopedId(botRef, "bot");
+          const found = remote.findRemoteBot(botRef, [{ host, snapshot }]);
+          if (!found) throw new ControlError("There is no bot called " + botRef + ". See `botkins bots list`.", "NOT_FOUND");
+          onlyBot = found.bot.id;
+        }
+        const ids = (snapshot.chats ?? [])
+          .filter((entry) => !entry.archived && !entry.panelId && !isRoutineChat(entry) && entry.unread && (!onlyBot || entry.botId === onlyBot))
+          .map((entry) => entry.id);
+        if (ids.length) await callRemote(host.id, "markChatsRead", [ids]);
+        return { ids, count: ids.length };
+      }
+      let ids;
+      if (botRef !== undefined) {
+        if (isUnified()) {
+          const parsed = parseScopedId(String(botRef).trim());
+          const markRemoteBot = async (found) => {
+            const entry = remote.hostEntryFor(found.host.id);
+            const rawIds = (entry?.snapshot.chats ?? [])
+              .filter((item) => !item.archived && !item.panelId && !isRoutineChat(item) && item.unread && item.botId === found.bot.id)
+              .map((item) => item.id);
+            if (rawIds.length) await callRemote(found.host.id, "markChatsRead", [rawIds]);
+            const scopedIds = rawIds.map((raw) => scopeId(found.host.id, raw));
+            return { ids: scopedIds, count: scopedIds.length };
+          };
+          if (parsed) {
+            const found = remote.findRemoteBot(botRef);
+            if (!found) throw new ControlError("There is no bot called " + botRef + ". See `botkins bots list`.", "NOT_FOUND");
+            return markRemoteBot(found);
+          }
+          try {
+            const who = bot(botRef);
+            ids = state().chats.filter((entry) => !entry.archived && !entry.panelId && !isRoutineChat(entry) && entry.unread && entry.botId === who.id).map((entry) => entry.id);
+          } catch (error) {
+            if (error?.code !== "NOT_FOUND") throw error;
+            const found = remote.findRemoteBot(botRef);
+            if (!found) throw error;
+            return markRemoteBot(found);
+          }
+        } else {
+          remote?.refuseInactiveScopedId?.(botRef, "bot");
+          const who = bot(botRef);
+          ids = state().chats.filter((entry) => !entry.archived && !entry.panelId && !isRoutineChat(entry) && entry.unread && entry.botId === who.id).map((entry) => entry.id);
+        }
       } else {
         ids = state().chats.filter((entry) => !entry.archived && !isRoutineChat(entry) && entry.unread).map((entry) => entry.id);
+        if (isUnified()) {
+          if (ids.length) await handlers.markChatsRead(ids);
+          const allIds = [...ids];
+          for (const { host, snapshot } of remoteEntries()) {
+            const rawIds = (snapshot.chats ?? [])
+              .filter((entry) => !entry.archived && !isRoutineChat(entry) && entry.unread)
+              .map((entry) => entry.id);
+            if (rawIds.length) {
+              await callRemote(host.id, "markChatsRead", [rawIds]);
+              allIds.push(...rawIds.map((raw) => scopeId(host.id, raw)));
+            }
+          }
+          return { ids: allIds, count: allIds.length };
+        }
       }
       if (ids.length) await handlers.markChatsRead(ids);
       return { ids, count: ids.length };
@@ -302,8 +673,10 @@ export function chatsApi({ workspace, handlers, bot }) {
      * What `chats.project` would do, and nothing of it done: the chat, the project it would be in (with its folder) and the mode
      * that is asked for. The command shows this before it asks for the yes that yolo needs.
      */
-    "chats.projectLook"([ref, options]) {
-      const found = chat(ref);
+    async "chats.projectLook"([ref, options], { signal } = {}) {
+      const resolved = await resolveChat(ref, signal);
+      if (resolved.kind === "remote") refuseRemoteOnly("Changing a chat's project", resolved.host.name);
+      const found = resolved.chat;
       const aim = aimOf(found, options);
       const project = aim.project;
       return { id: found.id, title: found.title, projectId: project?.id ?? null, project: project?.name ?? null, folder: options.folder ?? (found.projectId === project?.id && found.folder || project?.folder) ?? null, mode: aim.mode };
@@ -314,8 +687,10 @@ export function chatsApi({ workspace, handlers, bot }) {
      * Yolo gives each request of the bot in the chat a yes with no question (but for one that leaves the sandbox), so it
      * needs `agreed: true`: the mark of a caller that showed this to the person, or that is the person (`--yes` of the command).
      */
-    async "chats.project"([ref, options]) {
-      const found = chat(ref);
+    async "chats.project"([ref, options], { signal } = {}) {
+      const resolved = await resolveChat(ref, signal);
+      if (resolved.kind === "remote") refuseRemoteOnly("Changing a chat's project", resolved.host.name);
+      const found = resolved.chat;
       const aim = aimOf(found, options);
       if (aim.mode === "yolo" && options.agreed !== true) throw new ControlError("Yolo mode gives each request of the bot in this chat a yes with no question, but for one that leaves the sandbox. Give agreed: true. `botkins chats project <chat> --mode yolo --yes` does so after it shows what the mode gives.", "BAD_ARGUMENT");
       await handlers.setChatProject(found.id, aim.project?.id ?? null, aim.mode, options.folder);
@@ -323,126 +698,236 @@ export function chatsApi({ workspace, handlers, bot }) {
     },
     /** A group chat of 2 to 6 bots, each named once. */
     async "chats.group"([bots, title]) {
+      refuseFocused("Starting a group chat");
       if (!Array.isArray(bots) || !bots.length) throw new ControlError("Give the bots of the group chat.", "BAD_ARGUMENT");
+      if (bots.some((ref) => parseScopedId(String(ref ?? "").trim()))) refuseRemoteOnly("Starting a group chat", "another computer");
       const id = await handlers.createGroupChat(bots.map((ref) => bot(ref).id), title === undefined || title === null ? undefined : text(title, 120, "the chat a title (up to 120 characters)"));
       return view(chat(id));
     },
     /** Sends the message of a stopped or failed turn again, which starts a turn of the model. `ref` is the turn's id (`runs.list`), or a chat, for its latest turn. */
-    "chats.retry"([ref]) {
+    async "chats.retry"([ref], { signal } = {}) {
       const wanted = typeof ref === "string" ? ref.trim() : "";
-      const run = state().runs.find((entry) => entry.id === wanted) ?? (() => {
-        const own = latestTurn(chat(ref));
+      const parsed = parseScopedId(wanted);
+      if (focusedHost()) {
+        const { host, snapshot } = await remote.ensureFocusedReady(signal);
+        const lookupId = parsed && parsed.hostId === host.id ? parsed.rawId : wanted;
+        const runById = (snapshot.runs ?? []).find((entry) => entry.id === lookupId);
+        if (runById) {
+          const chatEntry = (snapshot.chats ?? []).find((c) => c.id === runById.chatId);
+          if (!chatEntry) throw new ControlError("This chat is no longer available.", "NOT_FOUND");
+          if (isRemoteChatWorking(snapshot, chatEntry.id)) throw new ControlError("This chat is working. Wait for it to finish, or stop it, before you send a turn again.", "BAD_ARGUMENT");
+          await callRemote(host.id, "retry", [runById.id]);
+          return { ...remoteView(chatEntry, host, snapshot, false), runId: runById.id, started: true };
+        }
+        const resolved = await resolveChat(ref, signal);
+        const own = (resolved.snapshot.runs ?? []).find((entry) => entry.chatId === resolved.rawId && (!resolved.chat.main || entry.forkId === resolved.chat.activeFork));
         if (!own) throw new ControlError("This chat has no turn to send again.", "NOT_FOUND");
-        return own;
-      })();
-      const found = chat(run.chatId);
-      if (workspace.active.has(found.id)) throw new ControlError("This chat is working. Wait for it to finish, or stop it, before you send a turn again.", "BAD_ARGUMENT");
-      handlers.retry(run.id);
-      return { ...view(found), runId: run.id, started: true };
+        if (isRemoteChatWorking(resolved.snapshot, resolved.rawId)) throw new ControlError("This chat is working. Wait for it to finish, or stop it, before you send a turn again.", "BAD_ARGUMENT");
+        await callRemote(resolved.host.id, "retry", [own.id]);
+        return { ...remoteView(resolved.chat, resolved.host, resolved.snapshot, false), runId: own.id, started: true };
+      }
+      if (isUnified() && parsed) {
+        const entry = remote.hostEntryFor(parsed.hostId);
+        if (entry) {
+          const runById = (entry.snapshot.runs ?? []).find((item) => item.id === parsed.rawId);
+          if (runById) {
+            const chatEntry = (entry.snapshot.chats ?? []).find((c) => c.id === runById.chatId);
+            if (!chatEntry) throw new ControlError("This chat is no longer available.", "NOT_FOUND");
+            if (isRemoteChatWorking(entry.snapshot, chatEntry.id)) throw new ControlError("This chat is working. Wait for it to finish, or stop it, before you send a turn again.", "BAD_ARGUMENT");
+            await callRemote(entry.host.id, "retry", [runById.id]);
+            return { ...remoteView(chatEntry, entry.host, entry.snapshot, true), runId: scopeId(entry.host.id, runById.id), started: true };
+          }
+        }
+      }
+      const localRun = state().runs.find((entry) => entry.id === wanted);
+      if (localRun) {
+        const found = chat(localRun.chatId);
+        if (workspace.active.has(found.id)) throw new ControlError("This chat is working. Wait for it to finish, or stop it, before you send a turn again.", "BAD_ARGUMENT");
+        handlers.retry(localRun.id);
+        return { ...view(found), runId: localRun.id, started: true };
+      }
+      const resolved = await resolveChat(ref, signal);
+      if (resolved.kind === "remote") {
+        const own = (resolved.snapshot.runs ?? []).find((entry) => entry.chatId === resolved.rawId && (!resolved.chat.main || entry.forkId === resolved.chat.activeFork));
+        if (!own) throw new ControlError("This chat has no turn to send again.", "NOT_FOUND");
+        if (isRemoteChatWorking(resolved.snapshot, resolved.rawId)) throw new ControlError("This chat is working. Wait for it to finish, or stop it, before you send a turn again.", "BAD_ARGUMENT");
+        await callRemote(resolved.host.id, "retry", [own.id]);
+        return { ...remoteView(resolved.chat, resolved.host, resolved.snapshot, resolved.scoped), runId: resolved.scoped ? scopeId(resolved.host.id, own.id) : own.id, started: true };
+      }
+      const own = latestTurn(resolved.chat);
+      if (!own) throw new ControlError("This chat has no turn to send again.", "NOT_FOUND");
+      if (workspace.active.has(resolved.chat.id)) throw new ControlError("This chat is working. Wait for it to finish, or stop it, before you send a turn again.", "BAD_ARGUMENT");
+      handlers.retry(own.id);
+      return { ...view(resolved.chat), runId: own.id, started: true };
     },
     /** The messages that wait for the chat to be free, in order: { position, id, text }. */
-    "chats.queue": ([ref]) => queued(chat(ref).id).map((entry, index) => ({ position: index + 1, id: entry.id, text: String(entry.text ?? "").slice(0, 500), attachments: entry.attachments?.length ?? 0 })),
+    "chats.queue": async ([ref], { signal } = {}) => {
+      const resolved = await resolveChat(ref, signal);
+      const list = resolved.kind === "remote" ? (resolved.snapshot.queued?.[resolved.rawId] ?? []) : queued(resolved.chat.id);
+      return list.map((entry, index) => ({ position: index + 1, id: entry.id, text: String(entry.text ?? "").slice(0, 500), attachments: entry.attachments?.length ?? 0 }));
+    },
     /** Takes a waiting message out of the line. `item` is its id or its position. */
-    async "chats.unqueue"([ref, item]) {
-      const found = chat(ref);
+    async "chats.unqueue"([ref, item], { signal } = {}) {
+      const resolved = await resolveChat(ref, signal);
+      if (resolved.kind === "remote") {
+        const list = resolved.snapshot.queued?.[resolved.rawId] ?? [];
+        const message = waitingIn(list, resolved.id, item);
+        await callRemote(resolved.host.id, "unqueue", [resolved.rawId, message.id]);
+        return { id: resolved.id, title: resolved.chat.title, item: message.id, removed: true };
+      }
+      const found = resolved.chat;
       const message = waiting(found, item);
       await handlers.unqueue(found.id, message.id);
       return { id: found.id, title: found.title, item: message.id, removed: true };
     },
     /** The helpers and background commands of the chat's turn that work now: { id, kind, name, stoppable }. Empty when the chat is not working. */
-    "chats.helpers"([ref]) {
-      const found = chat(ref);
+    async "chats.helpers"([ref], { signal } = {}) {
+      const resolved = await resolveChat(ref, signal);
+      const briefLabel = (value) => String(value ?? "").replace(/\s+/g, " ").slice(0, 120);
+      if (resolved.kind === "remote") {
+        const run = (resolved.snapshot.runs ?? []).find((entry) => entry.chatId === resolved.rawId && entry.status === "Working");
+        return [
+          ...(run?.agents ?? []).filter((agent) => agent.status === "Running").map((agent) => ({ id: agent.id, kind: "helper", name: briefLabel(agent.name), stoppable: agent.stoppable === true })),
+          ...(run?.steps ?? []).filter((step) => step.background && step.status === "Running").map((step) => ({ id: step.id, kind: "command", name: briefLabel(step.label), stoppable: step.stoppable === true })),
+        ];
+      }
+      const found = resolved.chat;
       const run = workspace.active.get(found.id)?.run;
-      const brief = (text) => String(text ?? "").replace(/\s+/g, " ").slice(0, 120);
       return [
-        ...(run?.agents ?? []).filter((agent) => agent.status === "Running").map((agent) => ({ id: agent.id, kind: "helper", name: brief(agent.name), stoppable: agent.stoppable === true })),
-        ...(run?.steps ?? []).filter((step) => step.background && step.status === "Running").map((step) => ({ id: step.id, kind: "command", name: brief(step.label), stoppable: step.stoppable === true })),
+        ...(run?.agents ?? []).filter((agent) => agent.status === "Running").map((agent) => ({ id: agent.id, kind: "helper", name: briefLabel(agent.name), stoppable: agent.stoppable === true })),
+        ...(run?.steps ?? []).filter((step) => step.background && step.status === "Running").map((step) => ({ id: step.id, kind: "command", name: briefLabel(step.label), stoppable: step.stoppable === true })),
       ];
     },
     /** Stops a chat's active turn (if any), leaving the service and other chats running. */
-    async "chats.stop"([ref]) {
-      const found = chat(ref);
+    async "chats.stop"([ref], { signal } = {}) {
+      const resolved = await resolveChat(ref, signal);
+      if (resolved.kind === "remote") {
+        const working = isRemoteChatWorking(resolved.snapshot, resolved.rawId);
+        if (working) await callRemote(resolved.host.id, "stop", [resolved.rawId]);
+        return { id: resolved.id, title: resolved.chat.title, stopped: working };
+      }
+      const found = resolved.chat;
       const working = workspace.active.has(found.id);
       if (working) await handlers.stop(found.id);
       return { id: found.id, title: found.title, stopped: working };
     },
     /** Stops one helper or background command of the chat's turn (`chats.helpers` names them) and leaves the turn working. */
-    async "chats.stopHelper"([ref, id]) {
-      const found = chat(ref);
-      const item = text(id, 1024, "the id of a helper or command (`botkins chats stop-helper " + found.id + "` lists them)");
-      await handlers.stopHelper(found.id, item);
-      return { id: found.id, title: found.title, item, stopped: true };
+    async "chats.stopHelper"([ref, id], { signal } = {}) {
+      const resolved = await resolveChat(ref, signal);
+      const chatId = resolved.kind === "remote" ? resolved.id : resolved.chat.id;
+      const item = text(id, 1024, "the id of a helper or command (`botkins chats stop-helper " + chatId + "` lists them)");
+      if (resolved.kind === "remote") {
+        await callRemote(resolved.host.id, "stopHelper", [resolved.rawId, item]);
+        return { id: resolved.id, title: resolved.chat.title, item, stopped: true };
+      }
+      await handlers.stopHelper(resolved.chat.id, item);
+      return { id: resolved.chat.id, title: resolved.chat.title, item, stopped: true };
     },
     /** Every subagent and teammate worker that runs now or ended lately ("child-work-v1"), newest first. `chat` keeps one chat's. */
-    "workers.list"([ref] = []) {
-      const list = workspace.snapshot().childWork ?? [];
-      return ref === undefined || ref === null ? list : list.filter((child) => child.chatId === chat(ref).id);
+    async "workers.list"([ref] = [], { signal } = {}) {
+      refuseFocused("Listing workers");
+      if (ref !== undefined && ref !== null) {
+        const resolved = await resolveChat(ref, signal);
+        if (resolved.kind === "remote") refuseRemoteOnly("Listing workers", resolved.host.name);
+        const list = workspace.snapshot().childWork ?? [];
+        return list.filter((child) => child.chatId === resolved.chat.id);
+      }
+      return workspace.snapshot().childWork ?? [];
     },
     /** One worker in full: its task, its steps and its result. */
     "workers.show"([id]) {
+      refuseFocused("Inspecting workers");
       const found = worker(id);
       return handlers.childWorkDetail(found.chatId, found.id);
     },
     /** Stops one worker that runs. The chat it came from goes on. */
     async "workers.stop"([id]) {
+      refuseFocused("Stopping workers");
       const found = worker(id);
       if (found.status !== "running" && found.status !== "waiting") throw new ControlError("That worker has already ended.", "BAD_ARGUMENT");
       await handlers.stopHelper(found.chatId, found.id);
       return { id: found.id, label: found.label, chatId: found.chatId, stopped: true };
     },
     /** Moves a waiting message to the front and sends it now: into the turn that works, when the model takes it, or as the next turn. */
-    async "chats.sendNow"([ref, item]) {
-      const found = chat(ref);
+    async "chats.sendNow"([ref, item], { signal } = {}) {
+      const resolved = await resolveChat(ref, signal);
+      if (resolved.kind === "remote") {
+        const list = resolved.snapshot.queued?.[resolved.rawId] ?? [];
+        const message = waitingIn(list, resolved.id, item);
+        await callRemote(resolved.host.id, "sendNow", [resolved.rawId, message.id]);
+        return { id: resolved.id, title: resolved.chat.title, item: message.id, sent: true };
+      }
+      const found = resolved.chat;
       const message = waiting(found, item);
       await handlers.sendNow(found.id, message.id);
       return { id: found.id, title: found.title, item: message.id, sent: true };
     },
     /** What "@" and "#" offer in a chat's message box: its projects, wiki pages, files and bots. For a chat not yet made, give a bot instead. */
-    "chats.mentions"([ref, botRef]) {
+    async "chats.mentions"([ref, botRef], { signal } = {}) {
+      refuseFocused("Listing chat mentions");
       if ((ref === undefined || ref === null) === (botRef === undefined || botRef === null)) throw new ControlError("Give a chat, or a bot, not both.", "BAD_ARGUMENT");
-      return ref === undefined || ref === null ? handlers.mentionables(null, bot(botRef).id) : handlers.mentionables(chat(ref).id, undefined);
+      if (ref === undefined || ref === null) {
+        if (parseScopedId(String(botRef).trim())) refuseRemoteOnly("Listing chat mentions", "another computer");
+        return handlers.mentionables(null, bot(botRef).id);
+      }
+      const resolved = await resolveChat(ref, signal);
+      if (resolved.kind === "remote") refuseRemoteOnly("Listing chat mentions", resolved.host.name);
+      return handlers.mentionables(resolved.chat.id, undefined);
     },
     /** A side question: the chat's model answers it from the conversation, and the answer is not added to the chat. It starts a turn of the model. */
-    async "chats.aside"([ref, question]) {
-      const found = chat(ref);
-      const answer = await handlers.sideQuestion(found.id, text(question, 32000, "a question"));
-      return { id: found.id, title: found.title, answer };
+    async "chats.aside"([ref, question], { signal } = {}) {
+      const resolved = await resolveChat(ref, signal);
+      const q = text(question, 32000, "a question");
+      if (resolved.kind === "remote") {
+        const answer = await callRemote(resolved.host.id, "sideQuestion", [resolved.rawId, q]);
+        return { id: resolved.id, title: resolved.chat.title, answer };
+      }
+      const answer = await handlers.sideQuestion(resolved.chat.id, q);
+      return { id: resolved.chat.id, title: resolved.chat.title, answer };
     },
 
     // ── The sections of the Chats page ──
     /** The owner's sections in their order, each with how many chats are in it. */
     "chats.sections": () => {
+      refuseFocused("Managing chat sections");
       const { list, of } = sections();
       const inside = new Set(state().chats.filter((entry) => !entry.temporary).map((entry) => entry.id));
       const chats = Object.entries(of).filter(([id]) => inside.has(id));
       return { sections: list.map((entry) => ({ id: entry.id, name: entry.name, chats: chats.filter(([, sectionId]) => sectionId === entry.id).length })), without: inside.size - chats.length };
     },
     async "chats.sections.add"([name]) {
+      refuseFocused("Managing chat sections");
       const given = text(name, 200, "the section a name");
       const id = await handlers[SECTIONS + "addSection"](given);
       return { id, name: sections().list.find((entry) => entry.id === id)?.name ?? given };
     },
     async "chats.sections.rename"([ref, name]) {
+      refuseFocused("Managing chat sections");
       const found = section(ref);
       await handlers[SECTIONS + "renameSection"](found.id, text(name, 200, "the section a name"));
       return { id: found.id, name: sections().list.find((entry) => entry.id === found.id)?.name };
     },
     /** The section goes. Its chats stay, in no section. */
     async "chats.sections.delete"([ref]) {
+      refuseFocused("Managing chat sections");
       const found = section(ref);
       await handlers[SECTIONS + "deleteSection"](found.id);
       return { removed: found.id, id: found.id, name: found.name };
     },
     /** The order of the sections, by name or id. Sections not named keep their place after the named ones. */
     async "chats.sections.order"([refs]) {
+      refuseFocused("Managing chat sections");
       if (!Array.isArray(refs) || !refs.length) throw new ControlError("Give the sections in the order you want.", "BAD_ARGUMENT");
       const ids = refs.map((ref) => section(ref).id);
       await handlers[SECTIONS + "orderSections"](ids);
       return sections().list.map((entry) => ({ id: entry.id, name: entry.name }));
     },
     /** Puts a chat in a section, or in none (`null`). */
-    async "chats.sections.set"([ref, to]) {
-      const found = chat(ref);
+    async "chats.sections.set"([ref, to], { signal } = {}) {
+      refuseFocused("Managing chat sections");
+      const resolved = await resolveChat(ref, signal);
+      if (resolved.kind === "remote") refuseRemoteOnly("Setting a chat section", resolved.host.name);
+      const found = resolved.chat;
       const target = to === undefined || to === null ? null : section(to);
       await handlers[SECTIONS + "setSection"](found.id, target?.id ?? null);
       return { id: found.id, title: found.title, sectionId: target?.id ?? null, section: target?.name ?? null };

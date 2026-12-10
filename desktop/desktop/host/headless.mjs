@@ -25,7 +25,6 @@ export const DESKTOP_ONLY = [
   "Dictation and live voice in the app's own window (a phone's voice still works)",
   "Exporting the wiki as a PDF",
   "Picture thumbnails of files",
-  "Using another computer's Botkins from this one",
 ];
 
 /**

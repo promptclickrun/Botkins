@@ -153,7 +153,7 @@ async function turn(context, chatId, message, { live, typed = false }) {
     printed = text;
   };
   for (;;) {
-    const view = await client.call("chat.read", chatId, { after: sent.after + 1, wait: seen !== undefined, seen });
+    const view = await client.call("chat.read", chatId, { after: sent.after + 1, wait: seen !== undefined, seen, ...(sent.clientMessageId && { clientMessageId: sent.clientMessageId }) });
     seen = view.seen;
     if (view.working && view.stream) show(view.stream);
     if (view.request && !answered.has(view.request.id)) {
@@ -177,7 +177,7 @@ async function turn(context, chatId, message, { live, typed = false }) {
       continue;
     }
     if (!view.working) {
-      const replies = view.messages.filter((entry) => entry.role === "assistant" && entry.text);
+      const replies = view.messages.filter((entry) => (entry.role === "assistant" || entry.role === "command") && entry.text);
       const reply = replies.map((entry) => entry.text).join("\n\n");
       const status = view.run?.status ?? "Completed";
       if (live) {
@@ -349,6 +349,9 @@ export const workspace = {
           if (!Object.keys(fields).length) {
             if (!context.stdin.isTTY || context.json) throw usage("Say what to change: --name, --role, --instructions, --instructions-file, --model or a voice option.");
             const bot = await context.client.call("bots.get", context.args[0]);
+            if (bot.hostId && bot.hostId !== "local") {
+              throw new CliError("Editing bots on " + shownText(bot.hostName || bot.hostId) + " isn't supported from this terminal yet.");
+            }
             const before = { name: bot.name, role: bot.role, instructions: bot.instructions, model: bot.model ? modelOf(bot) : "" };
             let after;
             try {

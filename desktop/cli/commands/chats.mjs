@@ -36,6 +36,7 @@ const yoloText = (look) =>
 const chatText = (chat) =>
   [
     safe(chat.title) + "   " + chat.id,
+    chat.hostName ? "Host: " + safe(chat.hostName) : null,
     "With: " + (chat.group ? chat.bots.map((name) => safe(name ?? "a bot that is gone")).join(", ") + " (a group chat)" : safe(chat.bot ?? "a bot that is gone")),
     "Messages: " + chat.messages + (state(chat) ? "   (" + state(chat) + ")" : ""),
     chat.project ? "Project: " + safe(chat.project) + " (" + chat.mode + ")" : chat.mode !== "default" ? "Mode: " + chat.mode : null,
@@ -189,9 +190,13 @@ export const chatsCommands = {
         usage: "botkins chats list [--bot <bot>]",
         options: { bot: { type: "string", value: "bot", about: "Only this bot's chats" } },
         async run(context) {
-          context.print(await context.client.call("chats.list", { ...(context.options.bot !== undefined && { bot: context.options.bot }) }), (list) =>
-            list.length ? table(["TITLE", "WITH", "STATE", "SECTION", "ID"], list.map((chat) => [safe(chat.title), chat.group ? chat.bots.map((name) => safe(name ?? "?")).join(", ") : safe(chat.bot ?? "?"), state(chat), safe(chat.section ?? ""), chat.id])) : "There are no chats.",
-          );
+          context.print(await context.client.call("chats.list", { ...(context.options.bot !== undefined && { bot: context.options.bot }) }), (list) => {
+            if (!list.length) return "There are no chats.";
+            const withHost = list.some((chat) => chat.hostName);
+            return withHost
+              ? table(["TITLE", "HOST", "WITH", "STATE", "SECTION", "ID"], list.map((chat) => [safe(chat.title), safe(chat.hostName ?? ""), chat.group ? chat.bots.map((name) => safe(name ?? "?")).join(", ") : safe(chat.bot ?? "?"), state(chat), safe(chat.section ?? ""), chat.id]))
+              : table(["TITLE", "WITH", "STATE", "SECTION", "ID"], list.map((chat) => [safe(chat.title), chat.group ? chat.bots.map((name) => safe(name ?? "?")).join(", ") : safe(chat.bot ?? "?"), state(chat), safe(chat.section ?? ""), chat.id]));
+          });
         },
       },
       search: {
@@ -303,8 +308,9 @@ export const chatsCommands = {
             ...(o["include-tools"] === true && { includeTools: true }),
           });
           const path = o.output;
+          const transcript = file.transcript ?? { title: file.name, count: 0, format: file.format, text: file.text };
           if (path === undefined) {
-            if (context.json) return void context.print(file.transcript);
+            if (context.json) return void context.print(transcript);
             return void context.stdout.write(file.text);
           }
           if (existsSync(path) && !(await confirm(context, "Replace " + path + "?"))) return EXIT.failed;
@@ -313,8 +319,8 @@ export const chatsCommands = {
           } catch (error) {
             throw new CliError("The file " + path + " cannot be written: " + error.message);
           }
-          const done = { name: file.name, format: file.format, saved: path, bytes: Buffer.byteLength(file.text), messages: file.transcript.count };
-          context.print(context.json ? { ...done, transcript: file.transcript } : done, (saved) => "Saved " + saved.messages + " message" + (saved.messages === 1 ? "" : "s") + " of " + JSON.stringify(safe(file.transcript.title)) + " to " + safe(path) + ".");
+          const done = { name: file.name, format: file.format, saved: path, bytes: Buffer.byteLength(file.text), messages: transcript.count };
+          context.print(context.json ? { ...done, transcript } : done, (saved) => "Saved " + saved.messages + " message" + (saved.messages === 1 ? "" : "s") + " of " + JSON.stringify(safe(transcript.title)) + " to " + safe(path) + ".");
         },
       },
       rename: {
