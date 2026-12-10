@@ -692,12 +692,14 @@ export class Routines {
     // Removing the routine a bot keeps for a person turns that person's check off, or it would come back at the next
     // change. Before the chat goes: the scheduler may look while it is being deleted.
     if (entry.proactive) this.ws.proactive.routineRemoved(chat);
+    this.ws.clearRoutineToolScopes?.(chatId, entry?.id);
     await this.ws.agents.deleteChat(chatId);
     rmSync(routineStateDir(this.ws, chatId), { recursive: true, force: true });
   }
   removeSchedule(chatId, id) {
     const { chat } = this.schedule(chatId, id);
     chat.schedules = chat.schedules.filter((s) => s.id !== id);
+    this.ws.clearRoutineToolScopes?.(id);
     this.ws.save();
   }
   /** Starts a run now without moving the schedule. Returns the turn. */

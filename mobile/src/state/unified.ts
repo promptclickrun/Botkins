@@ -948,6 +948,17 @@ const SETTINGS_HOST_METHODS = new Set([
   "link.credentials.setGrant",
   "link.credentials.revokeGrant",
   "link.credentials.audit",
+  "link.recipients.grants",
+  "link.recipients.setGrant",
+  "link.recipients.revokeGrant",
+  "link.recipients.audit",
+  "link.otp.list",
+  "link.otp.revoke",
+  "permissionsOverview",
+  "routineToolScopes",
+  "setRoutineToolScope",
+  "spaceToolScopes",
+  "setSpaceToolScope",
   "link.credentials.copy",
 ]);
 

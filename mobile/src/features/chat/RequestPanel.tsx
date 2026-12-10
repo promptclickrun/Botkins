@@ -103,7 +103,16 @@ const BADGE_TONE = { positive: "success", warning: "warning", negative: "danger"
 function Permission({ request, danger, room }: { request: AgentRequest; danger: boolean; room: number }) {
   const { colors } = useTheme();
   const { busy, respond } = useRespond(request);
-  const words = wordsFor("permission", request.dispatch, request.artifactGrant, request.botName, request.credentialGrant);
+  const words = wordsFor(
+    "permission",
+    request.dispatch,
+    request.artifactGrant,
+    request.botName,
+    request.credentialGrant,
+    request.recipientGrant,
+    request.recipientLabel || request.recipient,
+    request.otpGrant,
+  );
   // A plain approval's "Always allow" is a checkbox above the buttons; the others keep their own buttons.
   const check = rememberAsCheck(request);
   const [remember, setRemember] = useState(false);
@@ -177,7 +186,24 @@ function Permission({ request, danger, room }: { request: AgentRequest; danger: 
           <T variant="footnote" color="muted">Destination is pinned; the value never enters the chat.</T>
         </View>
       )}
-      {!!request.preview && !request.credentialGrant && <Code danger={danger}>{shownText(request.preview, { lines: true })}</Code>}
+      {request.otpGrant && (
+        <View style={{ gap: 4 }}>
+          {!!request.otpOrigin && <T variant="footnote" color="muted">{"Pinned site: " + shownText(request.otpOrigin)}</T>}
+          {!!request.otpSource && <T variant="footnote" color="muted">{"Source: " + shownText(request.otpSource)}</T>}
+          {!!request.otpSender && <T variant="footnote" color="muted">{"Sender: " + shownText(request.otpSender)}</T>}
+          <T variant="footnote" color="muted">One-time code stays hidden from the bot and is wiped immediately after this single fill.</T>
+        </View>
+      )}
+      {request.recipientGrant && (
+        <View style={{ gap: 4 }}>
+          <T variant="footnote" color="muted">{"Channel: " + (request.channel === "imessage" ? "iMessage" : "Email")}</T>
+          {!!(request.recipientLabel || request.recipient) && (
+            <T variant="footnote" color="muted">{"Recipient: " + shownText(request.recipientLabel || request.recipient || "")}</T>
+          )}
+          {!!request.connector && <T variant="footnote" color="muted">{"Connector: " + shownText(request.connector)}</T>}
+        </View>
+      )}
+      {!!request.preview && !request.credentialGrant && !request.otpGrant && <Code danger={danger}>{shownText(request.preview, { lines: true })}</Code>}
       {rows.map(([name, value]) => (
         <View key={name} style={{ flexDirection: "row", gap: space.md }}>
           <T variant="footnote" color="muted" style={{ width: 92 }}>
@@ -213,9 +239,10 @@ function Permission({ request, danger, room }: { request: AgentRequest; danger: 
         </View>
       ) : (
         !!request.remember &&
-        !request.dispatch && (
+        !request.dispatch &&
+        !request.otpGrant && (
           <T variant="footnote" color="muted">
-            {rememberNote(request.remember, request.artifactGrant, request.botName)}
+            {rememberNote(request.remember, request.artifactGrant, request.botName, request.recipientGrant)}
           </T>
         )
       )}

@@ -1365,6 +1365,18 @@ export type AgentRequest = {
   credentialName?: string;
   credentialSource?: string;
   destination?: string;
+  /** True on an outbound single-recipient standing approval card (email or iMessage). */
+  recipientGrant?: true;
+  recipient?: string;
+  recipientLabel?: string;
+  channel?: "email" | "imessage";
+  connector?: string;
+  account?: string;
+  /** True on a one-tap protected OTP code fill approval card (single-use, never standing). */
+  otpGrant?: true;
+  otpOrigin?: string;
+  otpSource?: string;
+  otpSender?: string;
   artifactGrant?: true;
   rememberScope?: "bot";
   botName?: string;
@@ -4156,6 +4168,90 @@ export type Calls = {
   "link.credentials.revokeGrant"(id: string): boolean;
   /** Lists recent credential use audit entries (never values). */
   "link.credentials.audit"(options?: { limit?: number; botId?: string; credentialId?: string }): CredentialAuditEntry[];
+  /** Lists standing per-recipient outbound email/iMessage approvals (owner-device-only). */
+  "link.recipients.grants"(filter?: { botId?: string; channel?: "email" | "imessage"; connector?: string }): Array<{
+    id: string;
+    botId: string;
+    botName: string;
+    channel: "email" | "imessage";
+    connector: string;
+    recipient: string;
+    account?: string;
+    createdAt: number;
+    updatedAt: number;
+    lastUsedAt: number | null;
+    useCount: number;
+  }>;
+  /** Creates or updates a standing per-recipient approval (owner-device-only). */
+  "link.recipients.setGrant"(input: {
+    botId: string;
+    botName?: string;
+    channel: "email" | "imessage";
+    connector: string;
+    recipient: string;
+    account?: string;
+  }): {
+    id: string;
+    botId: string;
+    botName: string;
+    channel: "email" | "imessage";
+    connector: string;
+    recipient: string;
+    account?: string;
+    createdAt: number;
+    updatedAt: number;
+    lastUsedAt: number | null;
+    useCount: number;
+  };
+  /** Immediately revokes one standing per-recipient approval. */
+  "link.recipients.revokeGrant"(id: string): boolean;
+  /** Lists recent recipient approval audit entries (no message content). */
+  "link.recipients.audit"(options?: { limit?: number; botId?: string; channel?: string; connector?: string }): Array<{
+    id: string;
+    at: number;
+    botId: string;
+    botName: string;
+    channel: string;
+    connector: string;
+    recipient: string;
+    account?: string;
+    outcome: string;
+    grantId?: string;
+    reason?: string;
+  }>;
+  /** Lists active in-memory protected OTP handles (safe metadata only — never digits). */
+  "link.otp.list"(): Array<{
+    id: string;
+    handle: string;
+    origin: string;
+    source: string;
+    sender: string;
+    botId: string;
+    botName: string;
+    chatId: string;
+    receivedAt: number;
+    createdAt: number;
+    expiresAt: number;
+    paymentHandle?: string;
+  }>;
+  /** Immediately wipes and discards an active in-memory protected OTP handle. */
+  "link.otp.revoke"(id: string): boolean;
+  /** Grouped overview counts for the unified Permissions screen ("permissions-v1"). */
+  permissionsOverview(): {
+    bots: { count: number; allProjects: boolean };
+    routines: { count: number; scopedCount: number };
+    spaces: { count: number; scopedCount: number };
+    recipients: { count: number };
+    codes: { count: number };
+  };
+  /** Routine connector scopes (all routines or one routine with bot narrowing caps). */
+  routineToolScopes(routineId?: string): Record<string, unknown>;
+  /** Sets or clears one routine's connector scope (inherit, off, read, write). */
+  setRoutineToolScope(routineId: string, target: string, level: "inherit" | "off" | "read" | "write"): Record<string, unknown>;
+  /** Space connector scopes (all Spaces or one Space). */
+  spaceToolScopes(spaceId?: string): Record<string, unknown>;
+  /** Sets or clears one Space's connector scope (inherit, off, read, write). */
+  setSpaceToolScope(spaceId: string, target: string, level: "inherit" | "off" | "read" | "write"): Record<string, unknown>;
   /** Stripe Link Agent Wallet connection status, spend limits, and verification status (never tokens). */
   linkWalletStatus(options?: { refresh?: boolean }): LinkWalletStatus;
   /** Start Link OAuth device-flow sign-in (returns public URL + user_code only). */

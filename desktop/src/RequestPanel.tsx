@@ -344,7 +344,54 @@ function PlainRequestPanel({
               Destination is pinned. Standing approval never fills on a different origin or cross-origin frame, and the secret value never enters the chat.
             </small>
           )}
-          {req.preview && !req.credentialGrant && <pre>{shown(req.preview)}</pre>}
+          {req.otpGrant && (
+            <dl className="scred-grant-meta">
+              {req.otpOrigin && (
+                <div>
+                  <dt>Pinned site</dt>
+                  <dd className="scred-mono">{shown(req.otpOrigin)}</dd>
+                </div>
+              )}
+              {req.otpSource && (
+                <div>
+                  <dt>Source</dt>
+                  <dd>{shown(req.otpSource)}</dd>
+                </div>
+              )}
+              {req.otpSender && (
+                <div>
+                  <dt>Sender</dt>
+                  <dd>{shown(req.otpSender)}</dd>
+                </div>
+              )}
+            </dl>
+          )}
+          {req.otpGrant && (
+            <small className="scred-pin-note">
+              One-time code stays hidden from the bot and is wiped immediately after this single fill.
+            </small>
+          )}
+          {req.recipientGrant && (
+            <dl className="scred-grant-meta">
+              <div>
+                <dt>Channel</dt>
+                <dd>{shown(req.channel === "imessage" ? "iMessage" : "Email")}</dd>
+              </div>
+              {(req.recipientLabel || req.recipient) && (
+                <div>
+                  <dt>Recipient</dt>
+                  <dd className="scred-mono">{shown(req.recipientLabel || req.recipient || "")}</dd>
+                </div>
+              )}
+              {req.connector && (
+                <div>
+                  <dt>Connector</dt>
+                  <dd className="scred-mono">{shown(req.connector)}</dd>
+                </div>
+              )}
+            </dl>
+          )}
+          {req.preview && !req.credentialGrant && !req.otpGrant && <pre>{shown(req.preview)}</pre>}
           {secure && <p className="secure-destination">{req.detail}</p>}
           {req.detail && !secure && (
             <details
@@ -355,11 +402,13 @@ function PlainRequestPanel({
               <pre>{shown(req.detail)}</pre>
             </details>
           )}
-          {req.remember && !req.dispatch && (
+          {req.remember && !req.dispatch && !req.otpGrant && (
             <small>
-              {req.artifactGrant
-                ? `Always allow lets ${req.botName || "this bot"} do this again, routines included. Manage it in Settings › General › Claude artifacts.`
-                : `Remembering this approval allows ${req.remember} for this conversation.`}
+              {req.recipientGrant
+                ? `Always allow lets ${req.botName || "this bot"} send to ${req.recipientLabel || req.recipient} without asking again. Manage it in Settings › Permissions.`
+                : req.artifactGrant
+                  ? `Always allow lets ${req.botName || "this bot"} do this again, routines included. Manage it in Settings › General › Claude artifacts.`
+                  : `Remembering this approval allows ${req.remember} for this conversation.`}
             </small>
           )}
           {req.kind === "question" && (
@@ -530,20 +579,22 @@ function PlainRequestPanel({
                   Allow for today
                 </button>
               )}
-              {(req.dispatch || req.remember) && (
+              {(req.dispatch || (req.remember && !req.otpGrant)) && (
                 <button
                   type="button"
                   disabled={busy}
-                  title={req.dispatch || req.artifactGrant ? undefined : "Remember for " + req.remember}
+                  title={req.dispatch || req.artifactGrant || req.recipientGrant ? undefined : "Remember for " + req.remember}
                   onClick={() => reply({ action: "remember" })}
                 >
                   {req.credentialGrant
                     ? "Always allow for this site"
-                    : req.dispatch
-                      ? "Always allow"
-                      : req.artifactGrant
-                        ? `Always allow${req.botName ? " for " + req.botName : ""}`
-                        : "Allow for this chat"}
+                    : req.recipientGrant
+                      ? `Always allow for ${req.recipientLabel || req.recipient}`
+                      : req.dispatch
+                        ? "Always allow"
+                        : req.artifactGrant
+                          ? `Always allow${req.botName ? " for " + req.botName : ""}`
+                          : "Allow for this chat"}
                 </button>
               )}
               <button
@@ -552,7 +603,7 @@ function PlainRequestPanel({
                 disabled={busy}
                 onClick={() => reply({ action: "approve" })}
               >
-                {req.dispatch ? "Allow this time" : req.artifactGrant ? "Allow for this chat" : "Allow once"}
+                {req.otpGrant ? "Fill code" : req.dispatch ? "Allow this time" : req.artifactGrant ? "Allow for this chat" : "Allow once"}
               </button>
             </>
           ) : (

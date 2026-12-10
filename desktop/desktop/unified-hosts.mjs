@@ -1220,6 +1220,17 @@ const HOST_SCOPED_CALLS = new Set([
   "revokeCredentialGrant",
   "credentialAudit",
   "setCredentialGrant",
+  "recipientGrants",
+  "setRecipientGrant",
+  "revokeRecipientGrant",
+  "recipientAudit",
+  "otpHandles",
+  "revokeOtpHandle",
+  "permissionsOverview",
+  "routineToolScopes",
+  "setRoutineToolScope",
+  "spaceToolScopes",
+  "setSpaceToolScope",
 ]);
 
 /**

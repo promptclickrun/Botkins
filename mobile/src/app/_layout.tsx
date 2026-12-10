@@ -309,6 +309,8 @@ export default function RootLayout() {
               <Stack.Screen name="settings/voice/models/[id]" />
               <Stack.Screen name="settings/notifications" />
               <Stack.Screen name="settings/access" />
+              <Stack.Screen name="settings/permissions/[section]" />
+              <Stack.Screen name="settings/permissions/scope" />
               <Stack.Screen name="settings/window" />
               <Stack.Screen name="settings/bubble" options={half} />
               <Stack.Screen name="settings/team/index" />

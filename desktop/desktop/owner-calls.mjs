@@ -38,6 +38,13 @@ const BY_LINK = {
   setCredentialGrant: ["link.credentials.setGrant", "credentials-v1"],
   revokeCredentialGrant: ["link.credentials.revokeGrant", "credentials-v1"],
   credentialAudit: ["link.credentials.audit", "credentials-v1"],
+  // Settings › Permissions ("permissions-v1"): per-recipient standing grants and active OTP handles (owner-device-only).
+  recipientGrants: ["link.recipients.grants", "permissions-v1"],
+  setRecipientGrant: ["link.recipients.setGrant", "permissions-v1"],
+  revokeRecipientGrant: ["link.recipients.revokeGrant", "permissions-v1"],
+  recipientAudit: ["link.recipients.audit", "permissions-v1"],
+  otpHandles: ["link.otp.list", "permissions-v1"],
+  revokeOtpHandle: ["link.otp.revoke", "permissions-v1"],
   protonPassInstallPlan: ["link.credentials.protonPassInstallPlan", "credentials-v1"],
   protonPassInstall: ["link.credentials.protonPassInstall", "credentials-v1"],
   protonPassSignInStart: ["link.credentials.protonPassSignInStart", "credentials-v1"],

@@ -107,7 +107,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   credentials: { label: "Credential Vault", about: "Encrypted API keys and logins.", words: "credentials vault keys secrets passwords proton pass 1password bitwarden" },
   teamwork: { label: "Teamwork", about: "Bot-to-bot handoffs.", words: "handoff delegate together" },
   team: { label: "Team", about: "Members, roles, and requests.", words: "requests invite members groups roles admin" },
-  access: { label: "Permissions", about: "Computer use, simulators and project access.", words: "access permissions files folders shell approve allow computer use simulators projects safety" },
+  access: { label: "Permissions", about: "Bots, routines, Spaces, standing recipients and verification codes.", words: "access permissions bots routines spaces recipients codes otp verification approvals computer use simulators projects safety" },
   computers: { label: "All computers", about: "Every computer, its version, and its updates.", words: "computers and teams remote host pair join link update all version upgrade fleet" },
   node: { label: "Node host", about: "Run remote tasks on this computer.", words: "node host server headless kill switch pause shared folders grants audit" },
   phone: { label: "Phone", about: "Paired phones and devices.", words: "pair devices mobile qr" },

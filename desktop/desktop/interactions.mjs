@@ -6,6 +6,17 @@ import { createHash, randomUUID } from "node:crypto";
 import { secureAnswer } from "./secure-input.mjs";
 import { checkQuestionAnswer, questionView, restoredQuestion } from "./ask.mjs";
 import { approvalFields, riskOf } from "./approval-fields.mjs";
+import { evaluateRecipientSendApproval } from "./recipient-grants.mjs";
+
+const MAC_RECIPIENT_SEND_TOOLS = new Set([
+  "mail_send",
+  "imessage_send",
+  "imessage_send_rich",
+  "imessage_poll",
+  "imessage_tapback",
+  "imessage_edit",
+  "imessage_unsend",
+]);
 
 export { displayValue } from "./display.mjs";
 
@@ -117,7 +128,7 @@ export class Interactions {
     // that opens the phone never do, so none of them can approve one.
     if (view.review && ["approve", "today", "remember"].includes(answer.action) && answer.reviewed !== true)
       throw new Error("This approval holds a script that has to be read first. Open the request in the app, where all of it is shown, and answer it there.");
-    if (answer.action === "remember" && !view.remember && !view.dispatch)
+    if (answer.action === "remember" && (!view.remember || view.otpGrant) && !view.dispatch)
       throw new Error("This approval cannot be remembered.");
     if (view.kind === "question") answer = checkQuestionAnswer(view, answer);
     if (view.kind === "secure") answer = secureAnswer(view, answer);
@@ -170,6 +181,42 @@ export class Interactions {
   async permission(chat, task, request) {
     // A turn that has ended approves nothing, even when a teammate it started is still winding down.
     if (task.stopped || task.ended || this.ws.closing) return { allow: false };
+    // Route outbound Mail / iMessage tool approvals through per-recipient standing grants so
+    // harnesses that enforce `skipPermission: false` auto-approve granted recipients and offer
+    // "Always allow for <recipient>" without prompting twice.
+    if (this.ws.recipientGrants && MAC_RECIPIENT_SEND_TOOLS.has(request?.toolName)) {
+      const toolArgs = request.toolArgs && typeof request.toolArgs === "object" ? request.toolArgs : {};
+      const isMail = request.toolName === "mail_send";
+      const bot = this.ws.state?.bots?.find((b) => b.id === chat.botId) ?? { id: chat.botId };
+      let resolvedChat = null;
+      if (!isMail && toolArgs.chat_id != null && !toolArgs.to && this.ws.mac?.chats) {
+        try {
+          const list = await this.ws.mac.chats({ limit: 50 });
+          resolvedChat = (list?.chats ?? []).find((c) => String(c?.id ?? c?.chat_id ?? "") === String(toolArgs.chat_id)) ?? null;
+        } catch {
+          resolvedChat = null;
+        }
+      }
+      const decision = await evaluateRecipientSendApproval({
+        ws: this.ws,
+        bot,
+        chat,
+        run: task.run ?? null,
+        task,
+        channel: isMail ? "email" : "imessage",
+        connector: isMail ? "mac_mail" : "mac_imessage",
+        args: toolArgs,
+        title: request.title || (isMail ? "Send email via Mail?" : "Send iMessage?"),
+        label: request.label || (isMail ? "Mail / mail_send" : "iMessage / " + request.toolName),
+        preview: request.preview,
+        resolvedChat,
+      });
+      if (decision.allow) {
+        task._recipientApproved ??= new Set();
+        task._recipientApproved.add(JSON.stringify([request.toolName, toolArgs]));
+      }
+      return decision;
+    }
     // "Always allow" remembers the kind of request and what identifies its scope.
     const key = request.remember
       ? createHash("sha256")

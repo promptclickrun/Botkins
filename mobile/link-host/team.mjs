@@ -63,6 +63,11 @@ const POLICY = {
   setBotToolPolicy: "owner",
   hostToolPolicy: "owner",
   setHostToolPolicy: "owner",
+  permissionsOverview: "owner",
+  routineToolScopes: "owner",
+  setRoutineToolScope: "owner",
+  spaceToolScopes: "owner",
+  setSpaceToolScope: "owner",
   botMemory: "owner",
   setBotMemory: "owner",
   botMemoryHistory: "owner",
@@ -484,6 +489,12 @@ const POLICY = {
   "link.credentials.setGrant": "owner",
   "link.credentials.revokeGrant": "owner",
   "link.credentials.audit": "owner",
+  "link.recipients.grants": "owner",
+  "link.recipients.setGrant": "owner",
+  "link.recipients.revokeGrant": "owner",
+  "link.recipients.audit": "owner",
+  "link.otp.list": "owner",
+  "link.otp.revoke": "owner",
   "link.credentials.protonPassInstallPlan": "owner",
   "link.credentials.protonPassInstall": "owner",
   "link.credentials.protonPassSignInStart": "owner",
@@ -1388,6 +1399,9 @@ export const OWNER_DEVICE_ONLY = new Set([
   "link.credentials.unlock", "link.credentials.lock", "link.credentials.vaults", "link.credentials.items", "link.credentials.item",
   "link.credentials.link", "link.credentials.copy", "link.credentials.grants", "link.credentials.setGrant",
   "link.credentials.revokeGrant", "link.credentials.audit", "link.credentials.protonPassInstallPlan",
+  "link.recipients.grants", "link.recipients.setGrant", "link.recipients.revokeGrant", "link.recipients.audit",
+  "link.otp.list", "link.otp.revoke",
+  "permissionsOverview", "routineToolScopes", "setRoutineToolScope", "spaceToolScopes", "setSpaceToolScope",
   "link.credentials.protonPassInstall", "link.credentials.protonPassSignInStart", "link.credentials.protonPassSignInRead",
   "link.credentials.protonPassSignInInput", "link.credentials.protonPassSignInCancel", "link.credentials.protonPassDisconnect",
   "credentials", "removeCredential", "workflowCredentialChoices",
@@ -1425,8 +1439,8 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     if (OWNER_DEVICE_ONLY.has(method)) return "Do that from your phone or computer.";
     // A gadget never names a saved credential (an MCP server's header, a provider token, an answer filled from the vault).
     if (namesCredential(args)) return "Do that from your phone or computer.";
-    // It may approve a credential's use once, as it answers any approval; a standing grant is made on a phone or computer.
-    if (method === "respond" && lookup("request", args[0], lookups)?.credentialGrant && ["today", "remember"].includes(args[1]?.action)) return "Approve this once here, or open it on your phone or computer to allow it for longer.";
+    // It may approve a credential or recipient send once, as it answers any approval; a standing grant is made on a phone or computer.
+    if (method === "respond" && (lookup("request", args[0], lookups)?.credentialGrant || lookup("request", args[0], lookups)?.recipientGrant || lookup("request", args[0], lookups)?.otpGrant) && ["today", "remember"].includes(args[1]?.action)) return "Approve this once here, or open it on your phone or computer to allow it for longer.";
   }
   if (principal?.kind === "owner") return "";
   if (principal?.kind !== "member") return "Only a paired owner or team member can do that.";

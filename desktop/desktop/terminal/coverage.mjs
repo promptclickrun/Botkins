@@ -359,10 +359,20 @@ export const WORKSPACE = {
   // service's memory, so every later caller of the socket could list the person's logins. And a
   // field that is linked under a name that the caller chose is a secret that the person's own
   // picker then hands over. (`passwordManagers` and `lockPasswordManager` have commands.)
-  ...each("unlockPasswordManager passwordManagerVaults passwordManagerItems passwordManagerItem linkPasswordManagerField copyPasswordManagerField setCredentialGrant", no("person")),
+  ...each("unlockPasswordManager passwordManagerVaults passwordManagerItems passwordManagerItem linkPasswordManagerField copyPasswordManagerField setCredentialGrant setRecipientGrant", no("person")),
   credentialGrants: cmd("credentials grants"),
   revokeCredentialGrant: cmd("credentials revoke"),
   credentialAudit: cmd("credentials audit"),
+  recipientGrants: cmd("permissions recipients"),
+  revokeRecipientGrant: cmd("permissions recipient-revoke"),
+  recipientAudit: cmd("permissions recipient-audit"),
+  otpHandles: cmd("permissions codes"),
+  revokeOtpHandle: cmd("permissions code-revoke"),
+  permissionsOverview: cmd("permissions show"),
+  routineToolScopes: cmd("permissions routines"),
+  setRoutineToolScope: cmd("permissions routine-set"),
+  spaceToolScopes: cmd("permissions spaces"),
+  setSpaceToolScope: cmd("permissions space-set"),
   // ── Link Agent Wallet / payments (control-payments.mjs) ──
   linkWalletStatus: cmd("payments status"),
   ...each("linkWalletConnectStart linkWalletConnectPoll linkWalletConnectCancel", cmd("payments connect")),
@@ -577,6 +587,7 @@ export const LINK = {
   "link.team.setAdminMode": no("phone's own"),
   // A phone's way to the computer's saved credentials and password managers. The owner at the terminal has the commands of the app's own calls for what a command covers; the rest needs a person at the app.
   ...each("link.credentials.audit link.credentials.check link.credentials.copy link.credentials.grants link.credentials.item link.credentials.items link.credentials.link link.credentials.lock link.credentials.managers link.credentials.remove link.credentials.revokeGrant link.credentials.save link.credentials.setGrant link.credentials.unlock link.credentials.vaults", no("phone's own")),
+  ...each("link.recipients.grants link.recipients.setGrant link.recipients.revokeGrant link.recipients.audit link.otp.list link.otp.revoke", no("phone's own")),
   ...each("link.credentials.protonPassInstallPlan link.credentials.protonPassInstall", cmd("password-managers install")),
   ...each("link.credentials.protonPassSignInStart link.credentials.protonPassSignInRead link.credentials.protonPassSignInInput link.credentials.protonPassSignInCancel", cmd("password-managers sign-in")),
   "link.credentials.protonPassDisconnect": cmd("password-managers disconnect"),
@@ -1021,6 +1032,11 @@ export const CHANGES = {
   "simulators.shutdown": (args, value) => value?.deviceId ?? args?.[0]?.deviceId ?? null,
   "simulators.input": (args) => (args?.[0]?.deviceId ? `${args[0].deviceId} (${args?.[0]?.action?.kind ?? "input"})` : null),
   "simulators.open": (args) => args?.[0]?.chatId ?? null,
+  // Permissions scopes, standing recipient approvals, and OTP handle discards: log ids/targets only, never secrets or digits.
+  "permissions.routine.set": (args) => (args?.[0] && args?.[1] ? `${args[0]} ${args[1]} (${args[2] ?? "inherit"})` : args?.[0] ?? null),
+  "permissions.space.set": (args) => (args?.[0] && args?.[1] ? `${args[0]} ${args[1]} (${args[2] ?? "inherit"})` : args?.[0] ?? null),
+  "permissions.recipients.revoke": (args) => args?.[0] ?? null,
+  "permissions.codes.revoke": (args) => args?.[0] ?? null,
 };
 /** The service's own calls that only read, wait or talk in a chat: no line. Every call is in this list, in CHANGES or in LOGS_ITSELF. */
 export const READS = ["interactions.list", "skills.review", "chat.scriptCommand", "skillsCatalog.search", "skillsCatalog.preview", "skillsCatalog.featured", "market.catalog", "market.skillImage", "market.skillPreview", "market.packPreview", "market.templatePreview", "market.recipeList", "market.recipePreview", "mcpCatalog.list", "piPackages.browse", "piPackages.preview", "piPackages.list", "status", "logs.read", "doctor", "events.wait", "pair.status", "devices.list", "bots.list", "bots.get", "providers.list", "providers.services", "providers.login.read", "providers.login.input", "providers.login.cancel", "models", "models.holds", "models.decisions", "chat.open", "chat.list", "chat.send", "chat.read", "chat.stop", "runs.list", "routines.list", "plugins.list", "plugins.marketplaces", "plugins.refresh", "plugins.browse", "plugins.preview", "config.get", "config.describe", "relay.status", "update.status", "update.check", "methods", "telemetry.status", "plugins.get", "tools.list", "tools.get", "tools.import.preview", "tools.signIn.read", "tools.signIn.input", "tools.signIn.cancel", "skills.list", "skills.get", "bots.tools", "bots.toolPolicy.list", "bots.access", "bots.menu", "folders.list", "gadgets.get", "profile.status", "profile.home"];
@@ -1032,7 +1048,7 @@ export const MORE_READS = {
   projects: ["projects.list", "projects.get", "projects.threadStatus", "projects.route", "projects.artifacts", "projects.changes", "projects.diff", "jobs.list", "jobs.setup", "jobs.status", "todos.list", "todos.get", "tasks.list", "tasks.inbox", "tasks.stats", "tasks.filters", "tasks.filterApply", "tasks.get", "tasks.notes", "notes.list", "notes.get", "artifacts.list", "artifacts.read", "artifacts.resolve"],
   wiki: ["wiki.tree", "wiki.find", "wiki.page", "wiki.search", "wiki.history", "wiki.version", "wiki.exportPlan"],
   prefs: ["preferences.get", "preferences.harnesses", "usage.report", "usage.export", "usage.turns", "usage.chat", "usage.job", "usage.prices", "cache.info", "workspace.stats", "macTools.status"],
-  credentials: ["credentials.list", "credentials.grants", "credentials.audit", "credentials.vault", "credentials.managers", "protonPass.installPlan", "protonPass.signInRead", "providers.usage", "providers.installPlan", "providers.install.read", "providers.install.input", "providers.install.cancel"],
+  credentials: ["credentials.list", "credentials.grants", "credentials.audit", "credentials.vault", "credentials.managers", "protonPass.installPlan", "protonPass.signInRead", "providers.usage", "providers.installPlan", "providers.install.read", "providers.install.input", "providers.install.cancel", "permissions.overview", "permissions.routines", "permissions.spaces", "permissions.recipients.list", "permissions.recipients.audit", "permissions.codes.list"],
   voice: ["voice.get", "voice.options", "voice.models.list"], // (Image generation: `images.test` sends one test prompt to the chosen provider and keeps nothing.)
   images: ["images.get", "images.test"], // (`voice.options` can make the service ask a provider for its lists, with the saved key, at the address that the app saved: the call cannot choose it.)
   // (Spaces and panels)

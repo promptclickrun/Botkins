@@ -1,5 +1,27 @@
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
 export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
+import type {
+  ConnectorCapLevel,
+  ConnectorScopeLevel,
+  OtpHandleMeta,
+  PermissionsOverview,
+  RecipientAuditEntry,
+  RecipientGrant,
+  RoutineScopeSummary,
+  ScopeConnectorItem,
+  SpaceScopeSummary,
+} from "./shared/permissions";
+export type {
+  ConnectorCapLevel,
+  ConnectorScopeLevel,
+  OtpHandleMeta,
+  PermissionsOverview,
+  RecipientAuditEntry,
+  RecipientGrant,
+  RoutineScopeSummary,
+  ScopeConnectorItem,
+  SpaceScopeSummary,
+} from "./shared/permissions";
 import type { AgentCall } from "./shared/agentCalls";
 import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "./shared/projectCoordinator";
 export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "./shared/projectCoordinator";
@@ -2491,6 +2513,35 @@ declare global {
       revokeCredentialGrant(id: string): Promise<boolean>;
       /** Recent credential use audit entries (who, what, where, when, outcome — never values). */
       credentialAudit(options?: { limit?: number; botId?: string; credentialId?: string }): Promise<CredentialAuditEntry[]>;
+      /** Lists standing per-recipient outbound email/iMessage approvals (owner-device-only). */
+      recipientGrants(filter?: { botId?: string; channel?: "email" | "imessage"; connector?: string }): Promise<RecipientGrant[]>;
+      /** Creates or updates a standing per-recipient approval (owner-device-only). */
+      setRecipientGrant(input: {
+        botId: string;
+        botName?: string;
+        channel: "email" | "imessage";
+        connector: string;
+        recipient: string;
+        account?: string;
+      }): Promise<RecipientGrant>;
+      /** Immediately revokes one standing per-recipient approval by id. */
+      revokeRecipientGrant(id: string): Promise<boolean>;
+      /** Recent recipient approval audit entries (no message content). */
+      recipientAudit(options?: { limit?: number; botId?: string; channel?: string; connector?: string }): Promise<RecipientAuditEntry[]>;
+      /** Lists active in-memory protected OTP handles (safe metadata only — never digits). */
+      otpHandles(): Promise<OtpHandleMeta[]>;
+      /** Immediately wipes and discards one in-memory protected OTP handle. */
+      revokeOtpHandle(id: string): Promise<boolean>;
+      /** Grouped overview counts for the unified Permissions screen. */
+      permissionsOverview(): Promise<PermissionsOverview>;
+      /** Routine connector scopes (all routines, or one routine with bot narrowing caps). */
+      routineToolScopes(routineId?: string): Promise<{ routines: RoutineScopeSummary[] } | RoutineScopeSummary>;
+      /** Sets or clears one routine's connector scope (inherit, off, read, write). */
+      setRoutineToolScope(routineId: string, target: string, level: ConnectorScopeLevel): Promise<RoutineScopeSummary>;
+      /** Space connector scopes (all Spaces, or one Space). */
+      spaceToolScopes(spaceId?: string): Promise<{ spaces: SpaceScopeSummary[] } | SpaceScopeSummary>;
+      /** Sets or clears one Space's connector scope (inherit, off, read, write). */
+      setSpaceToolScope(spaceId: string, target: string, level: ConnectorScopeLevel): Promise<SpaceScopeSummary>;
       /** Stripe Link Agent Wallet connection status, spend limits, and verification status (never tokens). */
       linkWalletStatus(options?: { refresh?: boolean }): Promise<LinkWalletStatus>;
       /** Start Link OAuth device-flow sign-in (returns public URL + user_code only). */
@@ -4382,6 +4433,18 @@ export type AgentRequest = {
   credentialName?: string;
   credentialSource?: string;
   destination?: string;
+  /** True on an outbound single-recipient standing approval card (email or iMessage). */
+  recipientGrant?: true;
+  recipient?: string;
+  recipientLabel?: string;
+  channel?: "email" | "imessage";
+  connector?: string;
+  account?: string;
+  /** True on a one-tap protected OTP code fill approval card (single-use, never standing). */
+  otpGrant?: true;
+  otpOrigin?: string;
+  otpSource?: string;
+  otpSender?: string;
   artifactGrant?: true;
   rememberScope?: "bot";
   botName?: string;
