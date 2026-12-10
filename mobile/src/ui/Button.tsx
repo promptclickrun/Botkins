@@ -1,6 +1,6 @@
 import { LinearGradient } from "expo-linear-gradient";
 import type { LucideIcon } from "lucide-react-native";
-import { ActivityIndicator, type StyleProp, StyleSheet, View, type ViewStyle } from "react-native";
+import { type AccessibilityState, ActivityIndicator, type StyleProp, StyleSheet, View, type ViewStyle } from "react-native";
 import { usePrefs } from "@/state/prefs";
 import { Glass, hasGlass } from "./Glass";
 import { Tap } from "./Tap";
@@ -133,10 +133,13 @@ export type IconButtonProps = {
   color?: string;
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
+  /** A toggle's pressed state (`selected`), said by a screen reader. */
+  accessibilityState?: AccessibilityState;
+  testID?: string;
 };
 
 /** A round button that is only an icon. `label` is what a screen reader says. */
-export function IconButton({ icon: Icon, onPress, label, variant = "plain", size: given, color, disabled, style }: IconButtonProps) {
+export function IconButton({ icon: Icon, onPress, label, variant = "plain", size: given, color, disabled, style, accessibilityState, testID }: IconButtonProps) {
   const { colors, control } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const size = given ?? control.icon;
@@ -147,7 +150,7 @@ export function IconButton({ icon: Icon, onPress, label, variant = "plain", size
 
   if (useGlass) {
     return (
-      <Tap onPress={onPress} disabled={disabled} accessibilityLabel={label} sink={0.9} hitSlop={slopFor(size)} style={style}>
+      <Tap onPress={onPress} disabled={disabled} accessibilityLabel={label} accessibilityState={accessibilityState} testID={testID} sink={0.9} hitSlop={slopFor(size)} style={style}>
         <Glass
           interactive
           glassEffectStyle={variant === "glass" ? "clear" : "regular"}
@@ -160,7 +163,7 @@ export function IconButton({ icon: Icon, onPress, label, variant = "plain", size
   }
 
   return (
-    <Tap onPress={onPress} disabled={disabled} accessibilityLabel={label} sink={0.9} hitSlop={slopFor(size)} style={[{ width: size, height: size, borderRadius: size / 2, backgroundColor: bg, alignItems: "center", justifyContent: "center" }, style]}>
+    <Tap onPress={onPress} disabled={disabled} accessibilityLabel={label} accessibilityState={accessibilityState} testID={testID} sink={0.9} hitSlop={slopFor(size)} style={[{ width: size, height: size, borderRadius: size / 2, backgroundColor: bg, alignItems: "center", justifyContent: "center" }, style]}>
       {icon}
     </Tap>
   );

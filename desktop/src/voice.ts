@@ -11,14 +11,29 @@ import { ResponseQueue } from "./shared/realtimeResponses";
 import { workingLevel, workingSound } from "./workingSound";
 import { encodeWav, STT_RATE } from "../desktop/link/wav.mjs";
 import { stripCitationLinks } from "./shared/voiceCitations";
+import { problemLine, problemWords, type VoiceCaption, type VoiceProblem, voiceProblem } from "./shared/voicePhase";
 
 const api = window.botkins;
 
 /** A main-process error as a sentence (drops Electron's "Error invoking remote method …" prefix). */
-export function voiceError(e: unknown) {
+/** Electron's and the browser's own words taken off a failure, leaving the sentence the computer wrote. */
+function cleanError(e: unknown) {
   return String(e instanceof Error ? e.message : e)
     .replace(/^Error invoking remote method '[^']+': /, "")
     .replace(/^(Error: )+/, "");
+}
+
+/** Where the person unblocks the microphone: System Settings on a Mac, the system's privacy settings elsewhere. */
+const WHERE = { micSettings: typeof navigator !== "undefined" && /Mac/.test(navigator.platform) ? "System Settings › Privacy & Security › Microphone" : "your system's privacy settings" };
+
+/**
+ * A voice failure as the one line the person reads (shared/voicePhase.ts): one of the five plain messages
+ * for the microphone and transcription, or the computer's own sentence for a setup step. No IPC prefix
+ * or DOMException name reaches the screen. Live, dictation and the strip all use it.
+ */
+export function voiceError(e: unknown, fallback: VoiceProblem = "start-failed") {
+  const name = typeof e === "object" && e && "name" in e ? String((e as { name: unknown }).name) : "";
+  return problemLine({ name, message: cleanError(e) }, WHERE, fallback);
 }
 
 /** A tiny store a component can watch with useSyncExternalStore. */
@@ -560,21 +575,13 @@ export class Recorder {
   }
 }
 
-/** The microphone, with the browser's echo and noise handling. A refusal is said plainly. */
+/** The microphone, with the browser's echo and noise handling. A failure is one of the plain voice problems (`voiceError`). */
 async function microphone() {
-  if (!navigator.mediaDevices?.getUserMedia) throw new Error("This computer has no microphone Botkins can use.");
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error(problemWords("no-mic", WHERE));
   try {
     return await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
   } catch (e) {
-    const name = (e as DOMException)?.name;
-    if (name === "NotAllowedError" || name === "SecurityError")
-      throw new Error(
-        /Mac/.test(navigator.platform)
-          ? "Botkins can't use the microphone. Allow it in System Settings › Privacy & Security › Microphone."
-          : "Botkins can't use the microphone. Allow it in your system's privacy settings.",
-      );
-    if (name === "NotFoundError") throw new Error("No microphone was found.");
-    throw new Error("The microphone couldn't be opened.");
+    throw new Error(problemWords(voiceProblem(e, "mic-unavailable"), WHERE));
   }
 }
 
@@ -595,8 +602,10 @@ const speaksOpenAi = usesOpenAiRealtimeClientEvents;
 
 export type LiveState = {
   chatId: string;
+  botName?: string;
   provider: string;
-  status: "connecting" | "live" | "ended" | "error";
+  /** `starting` until the provider answers; the voice phase is `desktopLivePhase` (shared/voicePhase.ts). */
+  status: "starting" | "live" | "ended" | "error";
   /** Who is speaking now. */
   speaking: "you" | "bot" | null;
   /** The bot is working on a request (ask_bot). */
@@ -608,6 +617,8 @@ export type LiveState = {
   level: number;
   error: string;
   inputMode: InputMode;
+  /** The newest line each side said, for the live caption (line 2). */
+  captions: VoiceCaption[];
 };
 const live = store<LiveState | null>(null);
 let call: LiveCall | null = null;
@@ -620,12 +631,12 @@ export function useLive() {
   return useSyncExternalStore(live.subscribe, live.get);
 }
 /** Starts a live voice for a chat, ending one that was already on. `working` is the bot's own working sound level, if it set one. */
-export function startLive(chatId: string, provider: string, working?: WorkingLevel, azureOrigin?: string, selection?: number) {
+export function startLive(chatId: string, provider: string, working?: WorkingLevel, azureOrigin?: string, selection?: number, botName?: string) {
   call?.end();
   // The voice does the talking now: nothing else is read aloud over it.
   stopReading();
   void workingSound.stop();
-  call = new LiveCall(chatId, provider, working);
+  call = new LiveCall(chatId, provider, working, botName);
   if (azureOrigin) call.azureOrigin = azureOrigin;
   call.selection = selection;
   void call.start();
@@ -766,9 +777,10 @@ class LiveCall {
   /** The bot's own working sound level; the shared one is read when it has none. */
   private readonly working?: WorkingLevel;
 
-  constructor(chatId: string, provider: string, working?: WorkingLevel) {
+  constructor(chatId: string, provider: string, working?: WorkingLevel, botName?: string) {
     this.working = working;
-    this.state = { chatId, provider, status: "connecting", speaking: null, working: false, muted: false, speaker: true, level: 0, error: "", inputMode: this.inputMode };
+    const trimmed = botName?.trim();
+    this.state = { chatId, ...(trimmed && { botName: trimmed }), provider, status: "starting", speaking: null, working: false, muted: false, speaker: true, level: 0, error: "", inputMode: this.inputMode, captions: [] };
     this.gate = new MicGate(this.inputMode, Date.now, provider === "elevenlabs" ? "silence" : "drop");
     // The working sound plays while the microphone is live: it is kept from the provider like the
     // voice's own sound, so its voice detection never takes a chime or a tick for the person.
@@ -797,9 +809,25 @@ class LiveCall {
   }
   /** Codex records both speakers in the host. Other providers report their words from here. */
   heard(role: "user" | "assistant", text: string, final: boolean, options?: { item?: string; replace?: boolean; started?: boolean }) {
+    this.caption(role, text, final, !!options?.replace || !!options?.started);
     if (this.state.provider !== "codex" && this.session && !this.ended) {
       void api.liveVoiceTranscript(this.session.id, text, final, { role, ...options }).catch(e => this.update({ error: voiceError(e) }));
     }
+  }
+  /** Each side's words so far in its current turn; a new turn starts a new line. */
+  private captionTurn: Record<"user" | "assistant", string | null> = { user: null, assistant: null };
+  /**
+   * The live caption: the newest words of each side. A partial adds to its turn's line, and `whole` (a
+   * final or a replacement) is the whole line. An empty final ends the turn and keeps what was said.
+   */
+  caption(role: "user" | "assistant", text: string, final: boolean, whole = false) {
+    if (this.ended || call !== this) return;
+    const so = this.captionTurn[role];
+    const next = whole || final ? text || so || "" : (so ?? "") + text;
+    this.captionTurn[role] = final ? null : next;
+    const shown = this.state.captions.find((caption) => caption.role === role)?.text ?? "";
+    if (!next.trim() || next === shown) return;
+    this.update({ captions: [...this.state.captions.filter((caption) => caption.role !== role), { role, text: next }] });
   }
   fail(e: unknown) {
     if (this.ended) return;
@@ -908,6 +936,9 @@ class LiveCall {
       if (event.sessionId !== this.session?.id) return;
       if (event.type === "say") {
         if (!codex) this.later(event.text, (message) => channel.readyState === "open" && channel.send(JSON.stringify(message)));
+      } else if (event.type === "transcript") {
+        // Codex's words are written in the main process; the page shows them as the live caption.
+        if (codex) this.caption(event.role, event.text, event.final, "started" in event && event.started === true);
       } else if (event.type === "ended") {
         // A Codex session ends in the main process; a call on another computer ends here when the window moves away
         // from it (desktop/remote-live.mjs). Either way the microphone and the connection close now.
@@ -1264,6 +1295,8 @@ class LiveCall {
   }
   interrupt() {
     if (this.ended) return;
+    // The strip shows listening at once; the provider stops the voice after.
+    if (this.state.speaking === "bot") this.update({ speaking: null });
     void workingSound.stop();
     if (speaksOpenAi(this.state.provider)) {
       this.sendOpenAiControl({ type: "response.cancel" });

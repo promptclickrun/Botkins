@@ -32,7 +32,7 @@ A standing rule from the owner: "We shouldn't be enforcing time outs if it's con
 
 ## Code shared with the phone
 
-`src/shared/` holds platform-neutral TypeScript that the phone app also builds (it re-exports it and adds the folder to Metro's `watchFolders`; see `mobile/AGENTS.md`, "Code shared with the computer"). Keep it pure: no React, Electron, DOM or native APIs, and no imports from outside `src/shared/`. Its tests run in both `test/` and `../mobile/tests/`. Today it holds `messageExport.ts`, the copy formats (Markdown, iMessage, plain text, PDF HTML), and `workflowGithub.ts`, the GitHub workflow pickers, access alerts, delivery groups and uncertain-retry labels.
+`src/shared/` holds platform-neutral TypeScript that the phone app also builds (it re-exports it and adds the folder to Metro's `watchFolders`; see `mobile/AGENTS.md`, "Code shared with the computer"). Keep it pure: no React, Electron, DOM or native APIs, and no imports from outside `src/shared/`. Its tests run in both `test/` and `../mobile/tests/`. Today it holds `messageExport.ts`, the copy formats (Markdown, iMessage, plain text, PDF HTML), `workflowGithub.ts`, the GitHub workflow pickers, access alerts, delivery groups and uncertain-retry labels, and `voicePhase.ts`, the voice phases, their two lines and the five plain failure messages that Live voice and dictation show on both apps (`test/voice-phase.test.mjs`).
 
 ## Design and style
 

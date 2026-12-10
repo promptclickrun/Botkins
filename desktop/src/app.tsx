@@ -1054,6 +1054,7 @@ function App() {
         botName={isGroupChat ? "The group" : (agent ?? target).name}
         botLook={(agent ?? target).look}
         botVoice={(agent ?? target).voice}
+        asking={key !== "home" && state!.requests.some((request) => request.chatId === key && !request.detached)}
         noVoice={!!projectChat}
         agent={projectChat ? (
           <AgentPicker

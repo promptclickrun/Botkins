@@ -78,6 +78,8 @@ type Props = {
   refs?: RailRef[];
   setRefs?: (list: RailRef[]) => void;
   /** The bot this composer talks to, for the voice dock. */
+  /** The bot asks the person something in this chat (line 2 of the voice strip says so). */
+  asking?: boolean;
   botName?: string;
   /** That bot's look, for the voice dock. */
   botLook?: BotLook;
@@ -120,6 +122,7 @@ export default function Composer({
   refs = NO_REFS,
   setRefs = () => {},
   botName,
+  asking,
   botLook,
   botVoice,
   startChat,
@@ -245,7 +248,7 @@ export default function Composer({
   }, [listId, mentionAt, mentioning]);
   const quote = reply?.quote || "";
   // Dictation and Live Voice (src/ComposerVoice.tsx).
-  const voice = useComposerVoice({ selection, chatId, bot: members?.length || textOnly || noVoice ? undefined : { id: botId, look: botLook }, botName, botVoice, draft, change, input, startChat });
+  const voice = useComposerVoice({ selection, chatId, bot: members?.length || textOnly || noVoice ? undefined : { id: botId, look: botLook }, botName, botVoice, draft, change, input, startChat, asking });
   // Enter guides an active reply. Queue explicitly saves a separate turn.
   const hasContent = !!draft.trim() || mentions.length > 0 || refs.length > 0;
   const ready = hasContent || files.length > 0;

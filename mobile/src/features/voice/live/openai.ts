@@ -105,11 +105,11 @@ export class OpenAIRealtime {
       case "response.output_audio.delta":
       case "response.audio.delta":
         this.hooks.audio?.(str(event.delta), itemId);
-        this.hooks.status("talking");
+        this.hooks.status("speaking");
         return;
       case "output_audio_buffer.started":
         this.hooks.playing?.(true);
-        this.hooks.status("talking");
+        this.hooks.status("speaking");
         return;
       case "output_audio_buffer.stopped":
       case "output_audio_buffer.cleared":
@@ -184,7 +184,7 @@ export class OpenAISocketTransport extends LiveBase {
   private socket: SocketLike | null = null;
   private subscriptions: { remove(): void }[] = [];
   private protocol: OpenAIRealtime;
-  private talking = new OutputLevel((on) => this.setStatus(on ? "talking" : "listening"));
+  private talking = new OutputLevel((on) => this.setStatus(on ? "speaking" : "listening"));
   /** The bot's item being played: when its sound started arriving, and how much has arrived. */
   private playing: { itemId: string; startedAt: number; samples: number } | null = null;
   /** A response is under way, so there is one to cancel. */
@@ -207,7 +207,7 @@ export class OpenAISocketTransport extends LiveBase {
     this.clock = now;
     this.protocol = new OpenAIRealtime({
       send: (event) => this.send(event),
-      status: (status) => (status === "talking" ? undefined : this.setStatus(status)),
+      status: (status) => (status === "speaking" ? undefined : this.setStatus(status)),
       inputItem: id => this.emit("inputItem", id),
       line: (id, who, text, options) => this.line(id, who, text, options),
       tool: (name, args) => this.tool(name, args),

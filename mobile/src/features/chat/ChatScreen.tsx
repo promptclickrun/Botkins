@@ -1490,7 +1490,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                 working && <View style={{ paddingHorizontal: space.md }}><Button title="Stop request" variant="secondary" onPress={() => void attempt(api.stop(chatId))} /></View>
               ) : canChat ? (
                 <View hitSlop={{ bottom: 12 }} style={{ paddingHorizontal: space.md, gap: space.sm }}>
-                  <TalkBar chatId={chatId} />
+                  <TalkBar chatId={chatId} botId={chat?.botId} />
                   <VoiceDock chatId={chatId} hero={!!bar} />
                   {!docked && !!typingLabel && <TypingRow label={typingLabel} />}
                   {!docked && <Composer
