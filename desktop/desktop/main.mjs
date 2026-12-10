@@ -602,10 +602,10 @@ function openWindow() {
   win.on("show", syncTray);
   win.on("focus", () => {
     if (!holdDictateManager || !workspace?.state.settings.holdDictate?.enabled) return;
-    void holdDictateManager
-      .apply(workspace.state.settings.holdDictate, { quickChat: workspace.state.settings.quickChat })
-      .then(() => broadcastHoldDictateStatus())
-      .catch(() => {});
+    try {
+      holdDictateManager.apply(workspace.state.settings.holdDictate, { quickChat: workspace.state.settings.quickChat });
+    } catch {}
+    broadcastHoldDictateStatus();
   });
   win.webContents.on("render-process-gone", (_event, details) => {
     remote?.stopScreen();
@@ -1568,7 +1568,7 @@ else
       systemPreferences,
       openExternal: (url) => shell.openExternal(url),
       getQuickChatConfig: () => workspace.state.settings.quickChat,
-      onKeyDown: (info) => sendHoldDictateEvent({ type: "start", key: info?.key }),
+      onKeyDown: (info) => sendHoldDictateEvent({ type: "start", key: info?.key, selection: remote.selection }),
       onKeyUp: (info) => sendHoldDictateEvent({ type: "stop", key: info?.key }),
       onStatusChange: () => broadcastHoldDictateStatus(),
       onError: (message) => {

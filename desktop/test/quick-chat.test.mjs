@@ -178,3 +178,37 @@ test("quickChat setting is allowlisted in preferences and stays computer-local (
   assert.equal(Object.hasOwn(LOCAL_ONLY, "onQuickChatFocus"), true);
   assert.equal(Object.hasOwn(LOCAL_ONLY, "onQuickChatStatus"), true);
 });
+
+const { formatShortcutForDisplay, keyEventToAccelerator } = await import("../src/quickChatShortcut.ts");
+
+test("keyEventToAccelerator maps Control and Meta per platform without colliding Cmd+Space on macOS", () => {
+  const base = { key: " ", code: "Space", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+
+  // macOS: Ctrl+Space stays Control+Space (NOT CommandOrControl+Space / Cmd+Space).
+  assert.equal(keyEventToAccelerator({ ...base, ctrlKey: true }, true), "Control+Space");
+  assert.equal(normalizeAccelerator(keyEventToAccelerator({ ...base, ctrlKey: true }, true)), "Control+Space");
+  // macOS: Cmd+Space maps to CommandOrControl+Space.
+  assert.equal(keyEventToAccelerator({ ...base, metaKey: true }, true), "CommandOrControl+Space");
+  assert.equal(keyEventToAccelerator({ ...base, altKey: true }, true), "Alt+Space");
+  // macOS: Cmd+Ctrl+K preserves both modifiers cleanly.
+  assert.equal(
+    keyEventToAccelerator({ ...base, key: "k", code: "KeyK", metaKey: true, ctrlKey: true }, true),
+    "CommandOrControl+Control+K",
+  );
+
+  // Windows/Linux: Ctrl+Space maps to CommandOrControl+Space, Meta+Space maps to Super+Space.
+  assert.equal(keyEventToAccelerator({ ...base, ctrlKey: true }, false), "CommandOrControl+Space");
+  assert.equal(keyEventToAccelerator({ ...base, metaKey: true }, false), "Super+Space");
+  assert.equal(normalizeAccelerator(keyEventToAccelerator({ ...base, metaKey: true }, false)), "Super+Space");
+  assert.equal(
+    keyEventToAccelerator({ ...base, key: "k", code: "KeyK", ctrlKey: true, metaKey: true }, false),
+    "CommandOrControl+Super+K",
+  );
+
+  // Display formatting matches platform conventions.
+  assert.equal(formatShortcutForDisplay("Control+Space", true, false), "Ctrl+Space");
+  assert.equal(formatShortcutForDisplay("CommandOrControl+Space", true, false), "Cmd+Space");
+  assert.equal(formatShortcutForDisplay("Super+Space", false, true), "Win+Space");
+  assert.equal(formatShortcutForDisplay("Super+Space", false, false), "Super+Space");
+});
+

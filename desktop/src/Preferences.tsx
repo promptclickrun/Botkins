@@ -6,6 +6,7 @@ import type { Preferences as Values, Appearance, BackdropId, HarnessStatus, Quic
 import { BackdropPreview } from "./Backdrop";
 import { GlassSegmented, tabWidthCss } from "./GlisseUI";
 import { ProviderInstall } from "./ProviderSetup";
+import { formatShortcutForDisplay, keyEventToAccelerator } from "./quickChatShortcut";
 import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
 import { modeOf, previewContrast } from "./appearance";
 import { AGENT_BUBBLE_SWATCHES, BACKDROPS, backdropOf, inkOn, type Mode, TEXT_SIZES, THEMES, type ThemeColors, fontShown, fontsHere, themeFor, themeOf } from "./themes";
@@ -311,48 +312,10 @@ const QUICK_CHAT_PRESETS = [
   "CommandOrControl+Shift+B",
 ];
 
-function formatShortcutForDisplay(accelerator: string, mac: boolean): string {
-  const parts = accelerator.split("+").filter(Boolean);
-  return parts
-    .map((part) => {
-      const low = part.toLowerCase();
-      if (low === "alt" || low === "option") return mac ? "Option" : "Alt";
-      if (low === "commandorcontrol" || low === "cmdorctrl") return mac ? "Cmd" : "Ctrl";
-      if (low === "command" || low === "cmd") return "Cmd";
-      if (low === "control" || low === "ctrl") return "Ctrl";
-      if (low === "shift") return "Shift";
-      if (low === "space") return "Space";
-      return part.length === 1 ? part.toUpperCase() : part;
-    })
-    .join("+");
-}
-
-function keyEventToAccelerator(event: globalThis.KeyboardEvent): string | null {
-  const ignored = new Set(["Meta", "Control", "Alt", "Shift", "CapsLock", "Dead", "Process"]);
-  if (ignored.has(event.key)) return null;
-  const mods: string[] = [];
-  if (event.metaKey || event.ctrlKey) mods.push(event.metaKey && event.ctrlKey ? "Control" : "CommandOrControl");
-  if (event.metaKey && event.ctrlKey) mods.unshift("Command");
-  if (event.altKey) mods.push("Alt");
-  if (event.shiftKey) mods.push("Shift");
-  if (!mods.length) return null;
-
-  let key = "";
-  if (event.code === "Space" || event.key === " ") key = "Space";
-  else if (/^Key[A-Z]$/.test(event.code)) key = event.code.slice(3);
-  else if (/^Digit[0-9]$/.test(event.code)) key = event.code.slice(5);
-  else if (/^F([1-9]|1[0-2])$/.test(event.key)) key = event.key;
-  else if (event.key === "Enter") key = "Return";
-  else if (event.key === "Tab") key = "Tab";
-  else if (event.key === "Backspace") key = "Backspace";
-  else if (event.key.length === 1 && /^[a-zA-Z0-9]$/.test(event.key)) key = event.key.toUpperCase();
-  if (!key) return null;
-  return [...mods, key].join("+");
-}
-
 /** Settings › This computer › Running: Quick Chat global shortcut (computer-local). */
 export function QuickChatSettings({ settings, change }: Props) {
   const mac = /Mac/.test(navigator.platform);
+  const win = /Win/.test(navigator.platform);
   const current = settings.quickChat ?? { enabled: true, shortcut: "Alt+Space" };
   const [status, setStatus] = useState<QuickChatStatus | null>(null);
   const [recording, setRecording] = useState(false);
@@ -392,14 +355,14 @@ export function QuickChatSettings({ settings, change }: Props) {
         setRecording(false);
         return;
       }
-      const accel = keyEventToAccelerator(event);
+      const accel = keyEventToAccelerator(event, mac);
       if (!accel) return;
       setRecording(false);
       void saveQuickChat({ enabled: true, shortcut: accel });
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [recording, current.enabled, current.shortcut]);
+  }, [recording, mac, current.enabled, current.shortcut]);
 
   const presets = QUICK_CHAT_PRESETS.includes(current.shortcut)
     ? QUICK_CHAT_PRESETS
@@ -441,7 +404,7 @@ export function QuickChatSettings({ settings, change }: Props) {
               >
                 {presets.map((accel) => (
                   <option key={accel} value={accel}>
-                    {formatShortcutForDisplay(accel, mac)}
+                    {formatShortcutForDisplay(accel, mac, win)}
                   </option>
                 ))}
               </select>

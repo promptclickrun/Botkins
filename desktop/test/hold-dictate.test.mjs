@@ -227,3 +227,264 @@ test("holdDictate setting defaults off in preferences and stays computer-local",
   assert.equal(Object.hasOwn(LOCAL_ONLY, "onHoldDictateEvent"), true);
   assert.equal(Object.hasOwn(LOCAL_ONLY, "onHoldDictateStatus"), true);
 });
+
+const { createDictationCaptureController } = await import("../src/dictationCapture.ts");
+
+function makeDeferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function makeCaptureHarness(overrides = {}) {
+  const calls = {
+    beginDictation: [],
+    endDictation: [],
+    transcribe: [],
+    holdDictatePhase: [],
+    holdDictateComplete: [],
+    recorderStart: 0,
+    recorderStop: 0,
+    recorderCancel: 0,
+    toSttWav: 0,
+  };
+  let ui = { starting: false, recording: false, busy: false, note: "", errorText: "" };
+  const deps = {
+    async voiceSettings() {
+      return {
+        stt: { provider: "openai", language: "en" },
+        providers: { local: { available: false, models: [] } },
+      };
+    },
+    async snapshot() {
+      return { remote: { selection: 7 } };
+    },
+    async beginDictation(options) {
+      calls.beginDictation.push(options);
+      return { handle: `handle-${calls.beginDictation.length}` };
+    },
+    async endDictation(handle) {
+      calls.endDictation.push(handle);
+    },
+    async transcribe(bytes, format, language, opts) {
+      calls.transcribe.push({ bytes, format, language, opts });
+      return { text: "hello world" };
+    },
+    async holdDictatePhase(phase) {
+      calls.holdDictatePhase.push(phase);
+    },
+    async holdDictateComplete(payload) {
+      calls.holdDictateComplete.push(payload);
+      return { ok: true };
+    },
+    createRecorder() {
+      return {
+        async start() {
+          calls.recorderStart += 1;
+        },
+        async stop() {
+          calls.recorderStop += 1;
+          return { bytes: new Uint8Array([1, 2, 3]), format: "webm" };
+        },
+        cancel() {
+          calls.recorderCancel += 1;
+        },
+      };
+    },
+    async toSttWav(bytes) {
+      calls.toSttWav += 1;
+      return bytes;
+    },
+    formatError(error, fallback) {
+      return error instanceof Error ? error.message : String(fallback ?? error);
+    },
+    onState(patch) {
+      ui = { ...ui, ...patch };
+    },
+    ...overrides,
+  };
+  return {
+    controller: createDictationCaptureController(deps),
+    calls,
+    getUi: () => ui,
+  };
+}
+
+test("dictation capture passes selection from start event and falls back to snapshot selection", async () => {
+  const withEventSel = makeCaptureHarness();
+  await withEventSel.controller.start(42);
+  assert.deepEqual(withEventSel.calls.beginDictation, [{ provider: "openai", selection: 42 }]);
+  await withEventSel.controller.stop();
+  assert.equal(withEventSel.calls.transcribe.length, 1);
+  assert.equal(withEventSel.calls.transcribe[0].opts.handle, "handle-1");
+  assert.deepEqual(withEventSel.calls.holdDictateComplete, [{ text: "hello world" }]);
+
+  const fallbackSel = makeCaptureHarness({
+    async snapshot() {
+      return { remote: { selection: 9 } };
+    },
+  });
+  await fallbackSel.controller.start();
+  assert.deepEqual(fallbackSel.calls.beginDictation, [{ provider: "openai", selection: 9 }]);
+  await fallbackSel.controller.stop();
+  assert.deepEqual(fallbackSel.calls.holdDictateComplete, [{ text: "hello world" }]);
+});
+
+test("short hold released while recorder is starting still stops and transcribes cleanly", async () => {
+  const startGate = makeDeferred();
+  const harness = makeCaptureHarness({
+    createRecorder() {
+      return {
+        async start() {
+          harness.calls.recorderStart += 1;
+          await startGate.promise;
+        },
+        async stop() {
+          harness.calls.recorderStop += 1;
+          return { bytes: new Uint8Array([9, 8]), format: "webm" };
+        },
+        cancel() {
+          harness.calls.recorderCancel += 1;
+        },
+      };
+    },
+  });
+
+  const startPromise = harness.controller.start(3);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(harness.calls.recorderStart, 1);
+  assert.equal(harness.calls.recorderStop, 0);
+
+  // Release the hold key before rec.start() resolves.
+  await harness.controller.stop();
+  assert.equal(harness.calls.recorderStop, 0);
+
+  // Now rec.start() resolves; the pending stop must immediately stop and transcribe.
+  startGate.resolve();
+  await startPromise;
+
+  assert.equal(harness.calls.recorderStop, 1);
+  assert.equal(harness.calls.transcribe.length, 1);
+  assert.deepEqual(harness.calls.holdDictateComplete, [{ text: "hello world" }]);
+  assert.equal(harness.getUi().recording, false);
+  assert.equal(harness.getUi().busy, false);
+});
+
+test("dictation capture releases beginDictation handle on rec.start, stop, toSttWav, transcribe, and mid-start cancel", async () => {
+  // 1. rec.start() throws after beginDictation succeeded.
+  const recStartFail = makeCaptureHarness({
+    createRecorder() {
+      return {
+        async start() {
+          throw new Error("Permission denied");
+        },
+        async stop() {
+          return { bytes: new Uint8Array(), format: "webm" };
+        },
+        cancel() {},
+      };
+    },
+  });
+  await recStartFail.controller.start(1);
+  assert.deepEqual(recStartFail.calls.endDictation, ["handle-1"]);
+  assert.equal(recStartFail.calls.holdDictateComplete.length, 1);
+  assert.ok(recStartFail.calls.holdDictateComplete[0].error);
+
+  // 2. recorder.stop() throws.
+  const stopFail = makeCaptureHarness({
+    createRecorder() {
+      return {
+        async start() {},
+        async stop() {
+          throw new Error("Recorder stopped unexpectedly");
+        },
+        cancel() {},
+      };
+    },
+  });
+  await stopFail.controller.start(1);
+  await stopFail.controller.stop();
+  assert.deepEqual(stopFail.calls.endDictation, ["handle-1"]);
+  assert.ok(stopFail.calls.holdDictateComplete[0].error);
+
+  // 3. toSttWav() throws on local STT.
+  const wavFail = makeCaptureHarness({
+    async voiceSettings() {
+      return {
+        stt: { provider: "local", language: "en" },
+        providers: { local: { available: true, models: [{ kind: "stt", installed: true }] } },
+      };
+    },
+    async toSttWav() {
+      throw new Error("WAV conversion failed");
+    },
+  });
+  await wavFail.controller.start(1);
+  await wavFail.controller.stop();
+  assert.deepEqual(wavFail.calls.endDictation, ["handle-1"]);
+  assert.ok(wavFail.calls.holdDictateComplete[0].error);
+
+  // 4. api.transcribe() throws.
+  const transcribeFail = makeCaptureHarness({
+    async transcribe() {
+      throw new Error("STT backend unavailable");
+    },
+  });
+  await transcribeFail.controller.start(1);
+  await transcribeFail.controller.stop();
+  assert.deepEqual(transcribeFail.calls.endDictation, ["handle-1"]);
+  assert.ok(transcribeFail.calls.holdDictateComplete[0].error);
+
+  // 5. cancel() during rec.start() cancels the recorder and releases the handle.
+  const cancelGate = makeDeferred();
+  const midCancel = makeCaptureHarness({
+    createRecorder() {
+      return {
+        async start() {
+          midCancel.calls.recorderStart += 1;
+          await cancelGate.promise;
+        },
+        async stop() {
+          midCancel.calls.recorderStop += 1;
+          return { bytes: new Uint8Array(), format: "webm" };
+        },
+        cancel() {
+          midCancel.calls.recorderCancel += 1;
+        },
+      };
+    },
+  });
+  const pendingStart = midCancel.controller.start(5);
+  await new Promise((r) => setTimeout(r, 10));
+  midCancel.controller.cancel();
+  cancelGate.resolve();
+  await pendingStart;
+  assert.equal(midCancel.calls.recorderCancel, 1);
+  assert.deepEqual(midCancel.calls.endDictation, ["handle-1"]);
+  assert.equal(midCancel.calls.recorderStop, 0);
+});
+
+test("holdDictateManager.apply returns synchronously rather than a Promise", () => {
+  const perms = makeFakeMacPerms({ accessibility: true, microphone: "granted" });
+  let readyHandler = null;
+  const mgr = createHoldDictateManager({
+    platform: "darwin",
+    systemPreferences: perms,
+    spawnMonitor: (_choice, handlers) => {
+      readyHandler = handlers.onReady;
+      return { stop() {} };
+    },
+    insertText: async () => ({ ok: true, inserted: true, chars: 0 }),
+  });
+  const res = mgr.apply({ enabled: true, key: "right-option" });
+  assert.equal(typeof res.then, "undefined");
+  assert.equal(res.ok, true);
+  readyHandler();
+  assert.equal(mgr.status().armed, true);
+  mgr.dispose();
+});
+

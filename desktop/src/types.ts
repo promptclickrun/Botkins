@@ -3022,6 +3022,7 @@ export type HoldDictateStatus = {
 export type HoldDictateEvent = {
   type: "start" | "stop" | "cancel";
   key?: string;
+  selection?: number;
   error?: string;
 };
 

@@ -8,6 +8,7 @@ import { View } from "react-native";
 import type { LiveProvider, SttProvider, TtsProvider, VoicePatch, VoiceSettings as LinkVoiceSettings } from "@/link/types";
 import { setChatPrefs, useChatPrefs } from "@/state/chatPrefs";
 import { useBots, useCapability, useOnline } from "@/state/hooks";
+import { showToast } from "@/state/store";
 import { Badge, BotAvatar, Button, Divider, Group, IconTile, Label, Loading, Page, Row, Segmented, Slider, space, T, useTheme } from "@/ui";
 import { LANGUAGES, LIVE_PROVIDERS, missing, OTHER_LIVE_VOICE, OTHER_MODEL, OTHER_VOICE, providerName, STT_PROVIDERS, TTS_PROVIDERS } from "./choices";
 import {
@@ -28,6 +29,7 @@ import { Choice, LocalModelChoice, Note, type Option, ProviderMark, providerOpti
 import { botVoiceSummary, keysSummary, LIVE_INPUTS, liveInputLine, type LiveInput, UNBUILT } from "./settings/summary";
 import { UPDATE_COMPUTER, useBotVoiceSupported, useLiveVoicePreviewSupported, useVoiceSettings, useVoiceSupported } from "./state";
 import { canPreviewLiveProvider, type PhoneVoice, phoneLanguage, phoneVoices, previewLiveVoice, previewLocalModel, speakText, stopSpeech, useSpeakingNow } from "./tts";
+import { planEnginePreview } from "./preview";
 import { VibeShortlist } from "./VibeShortlist";
 
 const SAMPLE = "Hi, I'm your Botkin. This is how I sound.";
@@ -124,22 +126,38 @@ export default function VoiceSettings() {
       stopSpeech();
       return;
     }
-    if (engine.id === "device") {
-      speakText(id, engine.sampleLine, { provider: "device", voice: phone.voice, speed });
+    const plan = planEnginePreview({
+      engine,
+      ready: voice ? engineReadiness(engine.id, voice).ready : true,
+      activeTtsProvider: voice?.tts.provider,
+      phoneVoice: phone.voice,
+      speed,
+      localInstalledTtsId: localInstalled.find((model) => model.kind === "tts")?.id,
+      livePreviewSupported,
+      canPreviewLive: canPreviewLiveProvider,
+    });
+    if (plan.kind === "device") {
+      speakText(id, plan.text, { provider: "device", voice: plan.voice, speed: plan.speed });
       return;
     }
-    if (engine.id === "local") {
-      const modelId = localInstalled.find((model) => model.kind === "tts")?.id ?? engine.localPreviewModelId ?? "phonon-31m-en";
-      previewLocalModel(id, modelId);
+    if (plan.kind === "local") {
+      previewLocalModel(id, plan.modelId);
       return;
     }
-    if (voice && !engineReadiness(engine.id, voice).ready) {
-      if (engine.keyProvider) openSheet(engine.keyProvider);
+    if (plan.kind === "setup") {
+      if (plan.keyProvider) openSheet(plan.keyProvider);
       return;
     }
-    speakText(id, engine.sampleLine, {
-      provider: engine.tts,
-      ...(engine.defaultPreviewVoice ? { voice: engine.defaultPreviewVoice } : {}),
+    if (plan.kind === "live") {
+      previewLiveVoice(id, { provider: plan.provider, voice: plan.voice, text: plan.text });
+      return;
+    }
+    if (plan.kind === "notice") {
+      showToast(plan.message);
+      return;
+    }
+    speakText(id, plan.text, {
+      ...(plan.voice ? { voice: plan.voice } : {}),
     });
   };
 

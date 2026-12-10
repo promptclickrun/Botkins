@@ -15,7 +15,8 @@ import { setBotDeviceVoice, usePhoneVoice } from "@/features/voice/prefs";
 import { Choice, Note, type Option, speedLabel, useSpeed, useWorkingSoundSupported } from "@/features/voice/settings/shared";
 import { builtFor } from "@/features/voice/settings/LiveVoice";
 import { useBotVoiceSupported, useLiveVoicePreviewSupported, useVoiceSettings } from "@/features/voice/state";
-import { canPreviewLiveProvider, type PhoneVoice, phoneLanguage, phoneVoices, previewLiveVoice, speakText, stopSpeech, useSpeakingNow } from "@/features/voice/tts";
+import { canPreviewLiveProvider, type PhoneVoice, phoneLanguage, phoneVoices, previewLiveVoice, previewLocalModel, speakText, stopSpeech, useSpeakingNow } from "@/features/voice/tts";
+import { planBotVibePreview } from "@/features/voice/preview";
 import { VibeShortlist } from "@/features/voice/VibeShortlist";
 import type { VoiceOptionLike, VoiceVibeSuggestion } from "@/features/voice/engines";
 import { useBot, useCapability, useOnline } from "@/state/hooks";
@@ -117,6 +118,7 @@ function Reading({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
       ? listed("Default", (phoneModelVoiceIds ?? []).map((id) => ({ id, name: id })))
       : listed(none, options?.voices ?? []);
   const loadingVoices = onPhone ? voices === undefined : phonePick ? phoneModelVoiceIds === undefined : options === undefined;
+  const previewSupported = useLiveVoicePreviewSupported();
   const speakingId = useSpeakingNow((state) => state.id);
   const playing = speakingId === "bot-voice-sample";
   const vibePool: VoiceOptionLike[] = useMemo(() => {
@@ -131,13 +133,30 @@ function Reading({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
       stopSpeech();
       return;
     }
-    speakText(
-      id,
-      item.sampleLine,
-      onPhone
-        ? { provider: "device", voice: item.id, speed }
-        : { provider, voice: item.id, speed: hasSpeed ? speed : undefined },
-    );
+    const plan = planBotVibePreview({
+      item,
+      botId: bot.id,
+      provider,
+      onPhone,
+      phonePick,
+      speed,
+      hasSpeed,
+      livePreviewSupported: previewSupported,
+      canPreviewLive: canPreviewLiveProvider,
+    });
+    if (plan.kind === "device") {
+      speakText(id, plan.text, { provider: "device", voice: plan.voice, speed: plan.speed });
+      return;
+    }
+    if (plan.kind === "local") {
+      previewLocalModel(id, plan.modelId, plan.voice);
+      return;
+    }
+    if (plan.kind === "live") {
+      previewLiveVoice(id, { provider: plan.provider, voice: plan.voice, botId: plan.botId, text: plan.text });
+      return;
+    }
+    speakText(id, plan.text, { botId: plan.botId, voice: plan.voice, speed: plan.speed });
   };
   const previewingVibeId = speakingId?.startsWith(`bot-vibe:${bot.id}:`) ? speakingId.slice(`bot-vibe:${bot.id}:`.length) : null;
   return (
