@@ -56,7 +56,7 @@ export type CardWorld = {
   chats?: { id: string; botId: string; botIds?: string[]; temporary?: boolean; panelId?: string; title: string; model?: { provider?: string; model?: string } }[];
   runs?: { id: string; chatId: string; status: string; time: number; finished?: number; detail?: string; ending?: string; scheduleId?: number | null; trigger?: string; panelId?: string; taskId?: string; todos?: { title?: string; status?: string }[]; steps?: { name: string; label?: string; status: string; started?: number }[] }[];
   /** The Task Board's tasks: a task's title names a row whose chat has none. */
-  tasks?: { id: string; title?: string; chatId?: string }[];
+  tasks?: { id: string; title?: string; chatId?: string; threadChatId?: string }[];
   requests?: { id: string; chatId: string; kind: string; dispatch?: true; title: string; label?: string; preview?: string; choices?: string[]; freeform?: boolean; remember?: string }[];
   streams?: Record<string, unknown>;
   thinking?: Record<string, string | undefined>;

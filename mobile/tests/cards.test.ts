@@ -410,9 +410,9 @@ test("a row's title falls back from the chat's title to the task's, to the Botki
   const state: any = busyWorld(3, ["patch"]);
   for (const chat of state.chats) chat.title = "New chat";
   state.runs[0].taskId = "t1";
-  state.tasks = [{ id: "t1", title: "iOS Live Activity titles" }, { id: "t2", title: "Fix the relay", chatId: "c1" }];
+  state.tasks = [{ id: "t1", title: "iOS Live Activity titles" }, { id: "t2", title: "Fix the relay", chatId: "c1" }, { id: "t3", title: "Ship 0.18", threadChatId: "c2" }];
   const card = botCard(state, null, { now: NOW })!;
-  assert.deepEqual(card.detail!.c.map((row) => row.t), ["iOS Live Activity titles", "Fix the relay", "Patch"]);
+  assert.deepEqual(card.detail!.c.map((row) => row.t), ["iOS Live Activity titles", "Fix the relay", "Ship 0.18"], "by taskId, by the task's chat, by its pipeline thread");
   assert.ok(!card.detail!.c.some((row) => /^chat$/i.test(row.t)));
 });
 

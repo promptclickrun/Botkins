@@ -261,7 +261,10 @@ export function rowTitle(chat, botName, taskTitle) {
 export function taskTitleOf(state, chat, run) {
   const tasks = Array.isArray(state?.tasks) ? state.tasks : [];
   if (!tasks.length || !chat) return "";
-  const task = (run?.taskId ? tasks.find((item) => item?.id === run.taskId) : undefined) ?? tasks.find((item) => item?.chatId && item.chatId === chat.id);
+  // A task names its chat as `chatId`, or as `threadChatId` once a pipeline gives it a thread of its own.
+  const task =
+    (run?.taskId ? tasks.find((item) => item?.id === run.taskId) : undefined) ??
+    tasks.find((item) => (item?.chatId && item.chatId === chat.id) || (item?.threadChatId && item.threadChatId === chat.id));
   return typeof task?.title === "string" ? task.title : "";
 }
 

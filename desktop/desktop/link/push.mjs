@@ -32,7 +32,7 @@
 //
 // Nothing here throws into the caller. A failed send is logged and forgotten: a notification that
 // is late is worse than one that is missing.
-import { ALL_CARD, askDetail, botCard, CARD_AAD, cardMarks, cardOver, CARD_STATUS_GAP_MS } from "./cards.mjs";
+import { ALL_CARD, askDetail, botCard, CARD_AAD, cardMarks, cardOver, CARD_STATUS_GAP_MS, defaultLook } from "./cards.mjs";
 import { b64u, hkdf, random, seal } from "./crypto.mjs";
 import { proactiveSees } from "./proactive-rules.mjs";
 import { resolveRoutineTargets } from "./notify-targets.mjs";
@@ -745,7 +745,7 @@ export class Push {
       this.stay(device.id + ":" + run.chatId, false);
       if (!record.prefs.activities || !record.start || record.activities?.[run.chatId] || this.present(device.id)) continue;
       this.started.add(device.id + ":" + run.chatId);
-      const look = bot?.look ?? this.store.data.looks?.[bot?.id] ?? {};
+      const look = bot?.look ?? this.store.data.looks?.[bot?.id] ?? (bot?.id ? defaultLook(bot.id) : {});
       sends.push({
         token: record.start,
         env: record.env,
@@ -907,7 +907,8 @@ export class Push {
     const card = botCard(state, bot.id, { previews: record.prefs.previews, now: this.now(), visible: (chat) => this.maySeeChat(device, chat) });
     if (!card) return;
     this.started.add(key);
-    const look = bot.look ?? this.store.data.looks?.[bot.id] ?? {};
+    // A Botkin with no saved look starts its card with the character the apps give it, not a blank face.
+    const look = bot.look ?? this.store.data.looks?.[bot.id] ?? defaultLook(bot.id);
     const sealed = card.detail ? this.seal(device.id, card.detail, CARD_AAD) : null;
     sends.push({
       token: record.start,

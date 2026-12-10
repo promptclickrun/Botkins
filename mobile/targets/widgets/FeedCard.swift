@@ -30,12 +30,11 @@ extension CardModel {
   func botName(_ chat: CardChat) -> String? { named(words(chat)?.b) ?? named(chat.bot.flatMap { bots[$0]?.name }) }
 
   /// A row's title, as the chat list names the chat: the sealed one (the chat's, else its task's,
-  /// else its Botkin's name), else the chat's in the snapshot, else its Botkin's name, else
-  /// "Botkins". Never "Chat" or "New chat" (link-host/cards.mjs, rowTitle).
+  /// else its Botkin's name), else its Botkin's name, else "Botkins". Never "Chat" or "New chat"
+  /// (link-host/cards.mjs, rowTitle). A chat's title is only ever read from the sealed part: with
+  /// previews off nothing is sealed, and the Lock Screen must not show it from the snapshot either.
   func title(_ chat: CardChat) -> String {
-    if let t = named(words(chat)?.t) { return t }
-    let snapshotTitle = chat.bot.flatMap { bot in snapshotChats[bot]?.first { $0.id == chat.id }?.title }
-    return named(snapshotTitle) ?? botName(chat) ?? "Botkins"
+    named(words(chat)?.t) ?? botName(chat) ?? "Botkins"
   }
 
   /// What a row is doing now: the sealed words ("Waiting for approval", the plan step, the tool's
@@ -125,31 +124,40 @@ struct FeedStatus: View {
   }
 }
 
-/// One chat: its Botkin, its title, what it is doing (or how it ended), and the time or a word.
-/// `compact` (the expanded island, which is shorter) keeps it to one line.
+/// One chat: its Botkin, its title, its Botkin's name and what it is doing (or how it ended), and
+/// the time or a word. The title is one line of its own, so a long one never pushes the Botkin's
+/// name out. The name and the status share the second line: the status is cut first, so the name
+/// always shows (it is at most BOT_NAME_MAX characters). `compact` (the expanded island) is the
+/// same two lines, smaller, in a row tall enough for both.
 struct FeedRow: View {
   let model: CardModel
   let chat: CardChat
   var compact = false
 
   var body: some View {
+    let title = model.title(chat)
+    let name = model.botName(chat).flatMap { $0 == title ? nil : $0 }
     HStack(spacing: compact ? 8 : 10) {
       FeedFace(model: model, chat: chat, size: compact ? 20 : 28)
-      VStack(alignment: .leading, spacing: 1) {
-        // The chat's title, then its Botkin and what it is doing. White, not the tint a Link gives its words.
-        HStack(spacing: 5) {
-          Text(model.title(chat)).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.white).lineLimit(1).layoutPriority(1)
-          if let name = model.botName(chat), name != model.title(chat) {
-            Text(name).font(.system(size: 12)).foregroundStyle(Tone.muted).lineLimit(1)
+      VStack(alignment: .leading, spacing: 0) {
+        // White, not the tint a Link gives its words.
+        Text(title).font(.system(size: compact ? 13 : 14, weight: .semibold)).foregroundStyle(Color.white).lineLimit(1)
+        HStack(spacing: 0) {
+          if let name {
+            Text(name).lineLimit(1).layoutPriority(2)
+            Text(" · ").layoutPriority(2)
           }
+          Text(model.feedLine(chat)).lineLimit(1).layoutPriority(1)
         }
-        // The expanded island has room for one line: the status goes after the title there.
-        Text(model.feedLine(chat)).font(.system(size: compact ? 11 : 12)).foregroundStyle(chat.phase == "needs-you" ? Tone.amber : Tone.muted).lineLimit(1)
+        .font(.system(size: compact ? 11 : 12))
+        .foregroundStyle(chat.phase == "needs-you" ? Tone.amber : Tone.muted)
       }
-      Spacer(minLength: 6)
-      FeedStatus(model: model, chat: chat)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .layoutPriority(1)
+      FeedStatus(model: model, chat: chat).fixedSize()
     }
-    .frame(height: compact ? 30 : 34)
+    // Two lines (about 17 and 14 points, or 16 and 13 in the island) fit; three rows stay within the Lock Screen's 160 points.
+    .frame(height: compact ? 32 : 34)
   }
 }
 

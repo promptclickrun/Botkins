@@ -141,19 +141,16 @@ struct CardModel {
   let models: [String: String]
   /// The computer's Botkins as the widgets' snapshot has them: names and looks, for the card for all Botkins.
   let bots: [String: Snapshot.Bot]
-  /// The snapshot's chats by Botkin: the title the chat list shows, for a card with no sealed part.
-  let snapshotChats: [String: [Snapshot.Chat]]
   let stale: Bool
 
   /// From what a card would hold, for previews.
-  init(about: BotkinActivityAttributes, state: BotkinActivityAttributes.ContentState, detail: CardDetail?, host: String? = nil, models: [String: String] = [:], bots: [String: Snapshot.Bot] = [:], snapshotChats: [String: [Snapshot.Chat]] = [:], stale: Bool = false) {
+  init(about: BotkinActivityAttributes, state: BotkinActivityAttributes.ContentState, detail: CardDetail?, host: String? = nil, models: [String: String] = [:], bots: [String: Snapshot.Bot] = [:], stale: Bool = false) {
     self.about = about
     self.state = state
     self.detail = detail
     self.host = host
     self.models = models
     self.bots = bots
-    self.snapshotChats = snapshotChats
     self.stale = stale
   }
 
@@ -167,7 +164,6 @@ struct CardModel {
     let computer = opened?.host.flatMap { snapshot?.computers[$0] } ?? snapshot?.current?.computer
     models = computer?.models ?? [:]
     bots = Dictionary((computer?.bots ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    snapshotChats = computer?.chats ?? [:]
     stale = context.isStale
   }
 
