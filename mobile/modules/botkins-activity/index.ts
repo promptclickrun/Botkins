@@ -38,6 +38,8 @@ type Native = {
    * and notes which computer's key opened it. Missing in a build from before several computers.
    */
   setPushKeys?(keys: { host: string; key: string }[]): Promise<void>;
+  /** True when the shared keychain group holds a push key for `host` (or the legacy single key). */
+  hasPushKey?(host: string | null): Promise<boolean>;
   /**
    * Starts a Botkin's card (the app must be in front) and resolves with its id. `state` is the
    * card's state as JSON (link-host/cards.d.mts, CardState); `detail` is the part only the phone may

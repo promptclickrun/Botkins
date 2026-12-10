@@ -50,8 +50,9 @@ public struct BotkinActivityAttributes: ActivityAttributes {
       public var provider: String?
       /// approve, risky, question or open: what the card's buttons are.
       public var ask: String?
-      // On the card for all Botkins: the chat's Botkin, and its look when the computer has one saved.
+      // On the card for all Botkins: the chat's Botkin, its display name, and its look when saved.
       public var bot: String?
+      public var name: String?
       public var head: String?
       public var palette: String?
       public var eyes: String?

@@ -410,28 +410,36 @@ export const sealedLength = (detail) => Math.ceil((bytes(JSON.stringify(detail))
  *
  * The model is the chat's, else the Botkin's, else the computer's default (`state.settings.model`).
  * `reply(chat, run)` finds a turn's reply. The computer has the chat's messages; the phone passes
- * its own way. On the card for all Botkins each row names its Botkin (`bot`) and carries its look
- * from `look(botId)` when there is one; the Botkin's name is sealed (`b`).
+ * its own way. On the card for all Botkins each row names its Botkin (`bot`, plain `name` clipped
+ * to BOT_NAME_MAX) and carries its look from `look(botId)` when there is one; chat titles and
+ * work details travel only sealed.
  */
 export function botCard(state, botId, { previews = true, now = Date.now(), linger = CARD_LINGER_MS, heartbeat = CARD_HEARTBEAT_MS, visible, reply = defaultReply, look = () => undefined } = {}) {
   const rows = cardRows(state, botId, { now, linger, heartbeat, visible });
   if (!rows.length) return null;
   const all = botId == null;
   const botOf = (row) => (state.bots ?? []).find((item) => item.id === (all ? row.chat.botId : botId));
+  const nameLimits = all ? [BOT_NAME_MAX, ...SHORTER.map((pass) => pass.b)] : [BOT_NAME_MAX];
   // The rows on show, fewer when even the shortest words of all of them don't fit Apple's 4 KB.
   for (let count = Math.min(CARD_CHATS, rows.length); ; count--) {
-    const card = drawCard(state, rows, rows.slice(0, count), { all, botId, botOf, previews, now, linger, reply, look });
-    if (card || count === 1) return card ?? drawCard(state, rows, rows.slice(0, 1), { all, botId, botOf, previews: false, now, linger, reply, look });
+    const shown = rows.slice(0, count);
+    let card = null;
+    for (const nameMax of nameLimits) {
+      card = drawCard(state, rows, shown, { all, botId, botOf, previews, now, linger, reply, look, nameMax });
+      if (card) break;
+    }
+    if (card || count === 1) return card ?? drawCard(state, rows, rows.slice(0, 1), { all, botId, botOf, previews: false, now, linger, reply, look, nameMax: BOT_NAME_MAX });
   }
 }
 
 /** One card's state and sealed part with `shown` as its rows, or null when they don't fit the push. */
-function drawCard(state, rows, shown, { all, botOf, previews, now, linger, reply, look }) {
+function drawCard(state, rows, shown, { all, botOf, previews, now, linger, reply, look, nameMax = BOT_NAME_MAX }) {
   const single = shown.length === 1;
   const chats = shown.map((row) => {
     const phase = rowPhase(row, state);
     const model = row.chat.model ?? botOf(row)?.model ?? state.settings?.model;
     const ask = askOf(row.request);
+    const botName = all ? named(botOf(row)?.name) : "";
     // Every row carries its Botkin's look as a key (a character, a palette, eyes); the widget draws
     // it from the pictures it has. A Botkin with no saved look has the one the apps give it.
     const face = all ? (look(row.chat.botId)?.head ? look(row.chat.botId) : defaultLook(row.chat.botId)) : undefined;
@@ -444,6 +452,7 @@ function drawCard(state, rows, shown, { all, botOf, previews, now, linger, reply
       ...(typeof model?.provider === "string" && model.provider && { provider: model.provider }),
       ...(ask && { ask }),
       ...(all && { bot: row.chat.botId }),
+      ...(botName && { name: clip(botName, nameMax) }),
       ...(face?.head && { head: face.head, palette: face.palette ?? "original", eyes: face.eyes ?? "oval", ...(face.colors?.length === 4 && { colors: face.colors }) }),
     };
   });

@@ -3,7 +3,10 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askDetail, askOf, botCard, CARD_ENVELOPE, CARD_HEARTBEAT_MS, CARD_LINGER_MS, CARD_PAYLOAD_MAX, cardMarks, cardOver, cardRows, clipText, DANGER, defaultLook, graphemes, latestThought, ROW_STATUS_MAX, ROW_TITLE_MAX, rowTitle, SEALED_MAX, sealedLength, stepKind, stepWords } from "../link-host/cards.mjs";
+import { askDetail, askOf, BOT_NAME_MAX, botCard, CARD_ENVELOPE, CARD_HEARTBEAT_MS, CARD_LINGER_MS, CARD_PAYLOAD_MAX, cardMarks, cardOver, cardRows, clipText, DANGER, defaultLook, graphemes, latestThought, ROW_STATUS_MAX, ROW_TITLE_MAX, rowTitle, SEALED_MAX, sealedLength, stepKind, stepWords } from "../link-host/cards.mjs";
+import { buildPushKeyEntries, collectPushPairings } from "../src/state/pushKeys";
+import { newKeyPair, b64u } from "../src/link/crypto";
+import { pushKeyOf } from "../src/link/client";
 import { originalHeadIds } from "../link-host/botkin-heads.mjs";
 import { looksDangerous } from "../src/features/chat/request/logic";
 
@@ -212,16 +215,16 @@ test("the sealed part stays small however long the words are", () => {
 
 const looks = (botId: string) => (botId === "patch" ? { head: "tinker", palette: "fig", eyes: "oval", colors: [] } : { head: "luna", palette: "custom", eyes: "wink", colors: ["#111111", "#222222", "#333333", "#444444"] });
 
-test("one card for all Botkins: every Botkin's chats in one order, each row with its Botkin's look, the name only sealed", () => {
+test("one card for all Botkins: every Botkin's chats in one order, each row with its Botkin's look and plain name, chat titles only sealed", () => {
   const state = world();
   const card = botCard(state, null, { now: NOW, look: looks })!;
   // Working chats by newest start across Botkins, then the ended one; the group chat and the routine never count.
   assert.deepEqual(
-    card.state.chats.map((chat) => [chat.id, chat.bot, chat.head, chat.palette]),
+    card.state.chats.map((chat) => [chat.id, chat.bot, chat.name, chat.head, chat.palette]),
     [
-      ["pr", "patch", "tinker", "fig"],
-      ["login", "patch", "tinker", "fig"],
-      ["week", "mira", "luna", "custom"],
+      ["pr", "patch", "Patch", "tinker", "fig"],
+      ["login", "patch", "Patch", "tinker", "fig"],
+      ["week", "mira", "Mira", "luna", "custom"],
     ],
   );
   assert.equal(card.state.more, 1, "the ended changelog chat is counted, not shown");
@@ -235,7 +238,16 @@ test("one card for all Botkins: every Botkin's chats in one order, each row with
     ["Patch", "Patch", "Mira"],
   );
   const plain = JSON.stringify(card.state);
-  for (const name of ["Patch", "Mira"]) assert.ok(!plain.includes(name), "a Botkin's name is sealed: " + name);
+  for (const title of ["Fix login", "Review PR", "Plan week"]) assert.ok(!plain.includes(title), "chat titles stay sealed: " + title);
+  // Even with previews off (no sealed part), rows carry their Botkin's clipped name and never chat titles.
+  const longBot = "👨‍👩‍👧‍👦".repeat(BOT_NAME_MAX + 5);
+  state.bots[0] = { ...state.bots[0]!, name: longBot };
+  const unsealed = botCard(state, null, { now: NOW, previews: false, look: looks })!;
+  assert.equal(unsealed.detail, null);
+  assert.equal(unsealed.state.chats[0].name, "👨‍👩‍👧‍👦".repeat(BOT_NAME_MAX - 1) + "…");
+  assert.equal(unsealed.state.chats[2].name, "Mira");
+  for (const title of ["Fix login", "Review PR", "Plan week"]) assert.ok(!JSON.stringify(unsealed.state).includes(title));
+  state.bots[0] = { ...state.bots[0]!, name: "Patch" };
   // A request anywhere leads the card.
   state.requests.push({ id: "ask", chatId: "week", botId: "mira", kind: "question", title: "Which day?", choices: ["Tue", "Wed"] });
   const asking = botCard(state, null, { now: NOW, look: looks })!;
@@ -667,6 +679,8 @@ test("what the computer sends decodes as the widget extension's Swift types", as
   const { readFileSync } = await import("node:fs");
   const { activityState } = await import("../link-host/push.mjs");
   const attributes = readFileSync(new URL("../targets/widgets/BotkinActivityAttributes.swift", import.meta.url), "utf8");
+  const moduleAttributes = readFileSync(new URL("../modules/botkins-activity/ios/BotkinActivityAttributes.swift", import.meta.url), "utf8");
+  assert.equal(attributes, moduleAttributes, "both copies of BotkinActivityAttributes.swift match byte for byte");
   const sealed = readFileSync(new URL("../targets/widgets/Sealed.swift", import.meta.url), "utf8");
   const plain = { ContentState: swiftFields(attributes, "ContentState"), Chat: swiftFields(attributes, "Chat") };
   const words = { CardDetail: swiftFields(sealed, "CardDetail"), Chat: swiftFields(sealed, "Chat"), Step: swiftFields(sealed, "Step"), Ask: swiftFields(sealed, "Ask") };
@@ -797,4 +811,43 @@ test("an answer from a card or a notification is one call to the computer", () =
   assert.deepEqual(answerCall({ ...base, action: "retry" }, (chat) => (chat === "login" ? "r-9" : undefined)), { method: "retry", runId: "r-9" });
   assert.equal(answerCall({ ...base, action: "retry" }), undefined);
   assert.equal(answerCall({ ...base, action: "launch" as any }), undefined, "a kind this build doesn't know");
+});
+
+test("push key collection merges local, pooled, and profile pairings with active pairing winning per host", () => {
+  const mkPairing = (serverId: string, deviceId: string) => {
+    const server = newKeyPair();
+    const phone = newKeyPair();
+    return {
+      serverId,
+      serverKey: b64u(server.publicKey),
+      deviceId,
+      secretKey: b64u(phone.secretKey),
+      hosts: ["http://127.0.0.1:47610"],
+      name: serverId,
+    };
+  };
+  const localA = mkPairing("host-a", "dev-local-a");
+  const profileA = mkPairing("host-a", "dev-profile-a");
+  const localB = mkPairing("host-b", "dev-local-b");
+  const profileC = mkPairing("host-c", "dev-profile-c");
+  const collected = collectPushPairings({
+    active: profileA,
+    pooled: [localB],
+    local: [localA, localB],
+    profile: [profileA, profileC],
+  });
+  assert.deepEqual(
+    collected.map((item) => [item.serverId, item.deviceId]),
+    [
+      ["host-a", "dev-profile-a"],
+      ["host-b", "dev-local-b"],
+      ["host-c", "dev-profile-c"],
+    ],
+  );
+  const entries = buildPushKeyEntries(collected);
+  assert.equal(entries.length, 3);
+  const expectedA = Buffer.from(pushKeyOf(profileA)).toString("base64");
+  const expectedC = Buffer.from(pushKeyOf(profileC)).toString("base64");
+  assert.equal(entries.find((e) => e.host === "host-a")?.key, expectedA);
+  assert.equal(entries.find((e) => e.host === "host-c")?.key, expectedC);
 });

@@ -56,7 +56,7 @@ function snapshotNow(): WidgetSnapshot | undefined {
   const state = useApp.getState();
   const pairing = state.pairing;
   if (!pairing || !state.synced) return undefined;
-  const keepIds = state.pairings.map((item) => item.serverId);
+  const keepIds = [...new Set([...state.pairings.map((item) => item.serverId), pairing.serverId])];
   const now = Date.now();
   if (isUnifiedActive()) {
     let next = saved;
@@ -78,9 +78,9 @@ function snapshotNow(): WidgetSnapshot | undefined {
         look: lookOf,
         now,
       });
-      next = withComputer(next, entry.pairing.serverId, part, keepIds, now);
+      next = withComputer(next, entry.pairing.serverId, part, keepIds, now, pairing.serverId);
     }
-    return next;
+    return next ? { ...next, inUse: pairing.serverId } : next;
   }
   const bots = state.parts.bots ?? [];
   // A panel's widget ("spaces-v1"): the panels of the person's spaces, as the phone last read them.

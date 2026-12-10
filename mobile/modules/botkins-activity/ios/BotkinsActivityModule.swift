@@ -66,6 +66,7 @@ private func live(_ activity: Activity<BotkinActivityAttributes>) -> Bool {
 
 public final class BotkinsActivityModule: Module {
   private let lock = NSLock()
+  private let keychainLock = NSLock()
   private var followed = Set<String>()
   private var tasks: [Task<Void, Never>] = []
   private var observer: NSObjectProtocol?
@@ -202,6 +203,10 @@ public final class BotkinsActivityModule: Module {
 
     AsyncFunction("setPushKeys") { (keys: [[String: String]]) in
       try self.savePushKeys(keys)
+    }
+
+    AsyncFunction("hasPushKey") { (host: String?) -> Bool in
+      pushKey(host) != nil
     }
 
     // ── Answers given away from the app ────────────────────────────────────────────────────────
@@ -348,33 +353,66 @@ public final class BotkinsActivityModule: Module {
     lock.unlock()
   }
 
-  /// One key for each paired computer, each in an entry named "key:<the computer's id>". Every key
-  /// kept before goes first (the single "key" of a build before several computers too), so a
-  /// computer that was unpaired leaves nothing behind. An empty list removes them all.
+  /// One key for each paired computer, each in an entry named "key:<the computer's id>".
+  /// Upserts current keys before pruning removed hosts (and the legacy single "key" entry) so a
+  /// transient keychain error or concurrent read by the widget extension never leaves the group
+  /// empty. An empty list removes them all.
   private func savePushKeys(_ keys: [[String: String]]) throws {
-    var all: [String: Any] = [
+    keychainLock.lock()
+    defer { keychainLock.unlock() }
+    var base: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: keyService,
     ]
-    let group = Bundle.main.object(forInfoDictionaryKey: "BotkinsKeychainGroup") as? String
-    if let group, !group.isEmpty { all[kSecAttrAccessGroup as String] = group }
-    SecItemDelete(all as CFDictionary)
+    if let group = Bundle.main.object(forInfoDictionaryKey: "BotkinsKeychainGroup") as? String, !group.isEmpty {
+      base[kSecAttrAccessGroup as String] = group
+    }
+    var keepAccounts = Set<String>()
     for entry in keys {
       guard let host = entry["host"], !host.isEmpty, let base64 = entry["key"], let key = Data(base64Encoded: base64), key.count == 32 else { continue }
-      var item = all
-      item[kSecAttrAccount as String] = keyAccount + ":" + host
-      item[kSecValueData as String] = key
-      // A notification can arrive while the phone is locked.
-      item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-      let status = SecItemAdd(item as CFDictionary, nil)
-      if status != errSecSuccess {
-        throw Exception(name: "E_KEYCHAIN", description: "A notification key could not be saved (\(status)).")
+      let account = keyAccount + ":" + host
+      var query = base
+      query[kSecAttrAccount as String] = account
+      // A notification or Live Activity can open while the phone is locked.
+      let update: [String: Any] = [
+        kSecValueData as String: key,
+        kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+      ]
+      let updateStatus = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+      if updateStatus == errSecItemNotFound {
+        var addItem = query
+        addItem[kSecValueData as String] = key
+        addItem[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let addStatus = SecItemAdd(addItem as CFDictionary, nil)
+        if addStatus != errSecSuccess {
+          throw Exception(name: "E_KEYCHAIN", description: "A notification key could not be saved (\(addStatus)).")
+        }
+      } else if updateStatus != errSecSuccess {
+        throw Exception(name: "E_KEYCHAIN", description: "A notification key could not be updated (\(updateStatus)).")
+      }
+      keepAccounts.insert(account)
+    }
+    // Prune stale accounts only after all current keys are persisted (or when clearing all keys).
+    guard keys.isEmpty || !keepAccounts.isEmpty else { return }
+    var listQuery = base
+    listQuery[kSecReturnAttributes as String] = true
+    listQuery[kSecMatchLimit as String] = kSecMatchLimitAll
+    var found: CFTypeRef?
+    let listStatus = SecItemCopyMatching(listQuery as CFDictionary, &found)
+    if listStatus == errSecSuccess, let rows = found as? [[String: Any]] {
+      for row in rows {
+        guard let account = row[kSecAttrAccount as String] as? String, !keepAccounts.contains(account) else { continue }
+        var deleteQuery = base
+        deleteQuery[kSecAttrAccount as String] = account
+        SecItemDelete(deleteQuery as CFDictionary)
       }
     }
   }
 
   /// The key lives in a keychain group the notification extension shares (BotkinsKeychainGroup in Info.plist).
   private func savePushKey(_ base64: String?) throws {
+    keychainLock.lock()
+    defer { keychainLock.unlock() }
     var query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: keyService,
@@ -383,14 +421,26 @@ public final class BotkinsActivityModule: Module {
     if let group = Bundle.main.object(forInfoDictionaryKey: "BotkinsKeychainGroup") as? String, !group.isEmpty {
       query[kSecAttrAccessGroup as String] = group
     }
-    SecItemDelete(query as CFDictionary)
-    guard let base64, let key = Data(base64Encoded: base64), key.count == 32 else { return }
-    query[kSecValueData as String] = key
+    guard let base64, let key = Data(base64Encoded: base64), key.count == 32 else {
+      SecItemDelete(query as CFDictionary)
+      return
+    }
     // A notification can arrive while the phone is locked.
-    query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-    let status = SecItemAdd(query as CFDictionary, nil)
-    if status != errSecSuccess {
-      throw Exception(name: "E_KEYCHAIN", description: "The notification key could not be saved (\(status)).")
+    let update: [String: Any] = [
+      kSecValueData as String: key,
+      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+    ]
+    let updateStatus = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+    if updateStatus == errSecItemNotFound {
+      var addItem = query
+      addItem[kSecValueData as String] = key
+      addItem[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+      let addStatus = SecItemAdd(addItem as CFDictionary, nil)
+      if addStatus != errSecSuccess {
+        throw Exception(name: "E_KEYCHAIN", description: "The notification key could not be saved (\(addStatus)).")
+      }
+    } else if updateStatus != errSecSuccess {
+      throw Exception(name: "E_KEYCHAIN", description: "The notification key could not be updated (\(updateStatus)).")
     }
   }
 

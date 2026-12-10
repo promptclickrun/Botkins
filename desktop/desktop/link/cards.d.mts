@@ -21,9 +21,9 @@ export type CardAsk = "approve" | "risky" | "question" | "open";
 export type CardLook = { head: string; palette?: string; eyes?: string; colors?: string[] };
 /**
  * One chat on a card, as Apple sees it. On the card for all Botkins it also names its Botkin
- * (`bot`) and, when the computer has it, the Botkin's look.
+ * (`bot`, display `name` clipped to BOT_NAME_MAX) and, when the computer has it, the Botkin's look.
  */
-export type CardChat = { id: string; phase: CardPhase; steps: number; startedAt: number; finishedAt?: number; provider?: string; ask?: CardAsk; bot?: string; head?: string; palette?: string; eyes?: string; colors?: string[] };
+export type CardChat = { id: string; phase: CardPhase; steps: number; startedAt: number; finishedAt?: number; provider?: string; ask?: CardAsk; bot?: string; name?: string; head?: string; palette?: string; eyes?: string; colors?: string[] };
 /** A card's state as Apple sees it (docs/live-cards.md, section 4). `sealed` is added when it is sent. */
 export type CardState = {
   v: 1;

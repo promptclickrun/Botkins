@@ -10,6 +10,7 @@ import { deviceName, activateProfilePairing, bindProfileHost, connectProfileHost
 import { forget, keep, readKept } from "@/state/keep";
 import { startupProfilePairing } from "@/state/computers";
 import { usePrefs } from "@/state/prefs";
+import { notifyProfilePairingsChanged, registerProfilePairingsSource } from "@/state/pushKeys";
 import { useApp } from "@/state/store";
 import { profileHostsOf, profilePrompt, type ProfilePrompt } from "@/features/profile/profileLogic";
 
@@ -41,6 +42,10 @@ type ProfileState = {
 
 const empty: ProfileState = { loaded: false, session: null, attempt: null, home: null, pairings: {}, boundLocal: [], excluded: [], pendingRemovals: [], prompt: null, busy: false, error: null };
 export const useProfile = create<ProfileState>(() => empty);
+registerProfilePairingsSource(() => Object.values(useProfile.getState().pairings));
+useProfile.subscribe((state, before) => {
+  if (state.pairings !== before.pairings) notifyProfilePairingsChanged();
+});
 
 /** The profile's hosts, the same empty list while there is no profile (see `profileHostsOf`). */
 export function useProfileHosts(): ProfileHost[] {
