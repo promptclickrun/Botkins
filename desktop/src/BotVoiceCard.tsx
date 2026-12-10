@@ -11,6 +11,7 @@ import type { Bot, BotVoice, BotVoiceContext, DeskVoiceSettings, LiveProvider, T
 import { errorText } from "./SettingsRows";
 import { useOptions } from "./VoiceSettings";
 import { canPreviewLiveProvider, previewLiveVoice, readAloud, stopReading, systemVoices, useReading } from "./voice";
+import VibeShortlist from "./VibeShortlist";
 import "./voice.css";
 
 const api = window.botkins;
@@ -261,6 +262,36 @@ export default function BotVoiceCard({ bot, showVoiceContext = false }: { bot: B
           </label>
         )}
         {onComputer ? <small className="muted">Voice and speed are saved on this computer.</small> : tts.provider === "gemini" ? <small className="muted">Gemini reads at its own speed.</small> : null}
+        <VibeShortlist
+          compact
+          title="Suggest a voice by vibe"
+          provider={tts.provider}
+          activeVoice={onComputer ? (local?.voice ?? "") : (own?.tts?.voice ?? tts.voice ?? "")}
+          availableVoices={onComputer ? systems : ttsOptions.options.voices}
+          settings={shared}
+          onPick={(suggestion) => {
+            if (suggestion.provider === "device") {
+              save(withProvider(own, "tts", shared.tts.provider === "device" ? undefined : "device"));
+              setBotDeviceVoice(bot.id, { voice: suggestion.id });
+              setLocal(botDeviceVoices()[bot.id]);
+              return;
+            }
+            const nextProvider =
+              suggestion.provider === tts.provider || !lackOf("tts", suggestion.provider)
+                ? (suggestion.provider as TtsProvider)
+                : tts.provider;
+            save(
+              unpinIfBare(
+                withSection(own, "tts", {
+                  provider: nextProvider === shared.tts.provider ? own?.tts?.provider : nextProvider,
+                  voice: suggestion.id,
+                }),
+                "tts",
+                shared.tts.provider,
+              ),
+            );
+          }}
+        />
         <div className="bot-voice-actions">
           <button type="button" className="secondary" aria-label={playing ? "Stop the sample" : "Play a sample"} onClick={() => void readAloud(SAMPLE_KEY, SAMPLE, bot.id)}>
             {playing ? <Square size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}

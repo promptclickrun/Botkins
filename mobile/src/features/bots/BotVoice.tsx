@@ -4,7 +4,7 @@
 // its system voice is kept on this phone, because a system voice isn't portable.
 import { router, useLocalSearchParams } from "expo-router";
 import { Play, RotateCw, Square } from "lucide-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { View } from "react-native";
 import type { Bot, BotVoiceContext, LiveProvider, TtsProvider, VoiceSettings } from "@/link/types";
 import { effectiveLive, effectiveTts, tidyVoice, unpinIfBare, withProvider, withSection, withWorking } from "@/features/voice/botVoice";
@@ -15,7 +15,10 @@ import { setBotDeviceVoice, usePhoneVoice } from "@/features/voice/prefs";
 import { Choice, Note, type Option, speedLabel, useSpeed, useWorkingSoundSupported } from "@/features/voice/settings/shared";
 import { builtFor } from "@/features/voice/settings/LiveVoice";
 import { useBotVoiceSupported, useLiveVoicePreviewSupported, useVoiceSettings } from "@/features/voice/state";
-import { canPreviewLiveProvider, type PhoneVoice, phoneLanguage, phoneVoices, previewLiveVoice, speakText, stopSpeech, useSpeakingNow } from "@/features/voice/tts";
+import { canPreviewLiveProvider, type PhoneVoice, phoneLanguage, phoneVoices, previewLiveVoice, previewLocalModel, speakText, stopSpeech, useSpeakingNow } from "@/features/voice/tts";
+import { planBotVibePreview } from "@/features/voice/preview";
+import { VibeShortlist } from "@/features/voice/VibeShortlist";
+import type { VoiceOptionLike, VoiceVibeSuggestion } from "@/features/voice/engines";
 import { useBot, useCapability, useMember, useOnline } from "@/state/hooks";
 import { phoneModelVoices } from "@/features/voice/phone/engine";
 import { useBotLocalPicks, useHost } from "@/features/voice/phone/hooks";
@@ -116,7 +119,47 @@ function Reading({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
       ? listed("Default", (phoneModelVoiceIds ?? []).map((id) => ({ id, name: id })))
       : listed(none, options?.voices ?? []);
   const loadingVoices = onPhone ? voices === undefined : phonePick ? phoneModelVoiceIds === undefined : options === undefined;
-  const playing = useSpeakingNow((state) => state.id === "bot-voice-sample");
+  const previewSupported = useLiveVoicePreviewSupported();
+  const speakingId = useSpeakingNow((state) => state.id);
+  const playing = speakingId === "bot-voice-sample";
+  const vibePool: VoiceOptionLike[] = useMemo(() => {
+    if (onPhone) return (voices ?? []).map((item) => ({ id: item.id, name: item.name, language: item.language }));
+    if (phonePick) return (phoneModelVoiceIds ?? []).map((id) => ({ id, name: id }));
+    return (options?.voices ?? []).map((item) => ({ id: item.id, name: item.name, language: item.language }));
+  }, [onPhone, phonePick, voices, phoneModelVoiceIds, options]);
+  const selectedVoiceId = onPhone ? (local?.voice ?? "") : phonePick ? (localRow.voice ?? "") : (own?.voice ?? "");
+  const previewVibe = (item: VoiceVibeSuggestion) => {
+    const id = `bot-vibe:${bot.id}:${item.id}`;
+    if (speakingId === id) {
+      stopSpeech();
+      return;
+    }
+    const plan = planBotVibePreview({
+      item,
+      botId: bot.id,
+      provider,
+      onPhone,
+      phonePick,
+      speed,
+      hasSpeed,
+      livePreviewSupported: previewSupported,
+      canPreviewLive: canPreviewLiveProvider,
+    });
+    if (plan.kind === "device") {
+      speakText(id, plan.text, { provider: "device", voice: plan.voice, speed: plan.speed });
+      return;
+    }
+    if (plan.kind === "local") {
+      previewLocalModel(id, plan.modelId, plan.voice);
+      return;
+    }
+    if (plan.kind === "live") {
+      previewLiveVoice(id, { provider: plan.provider, voice: plan.voice, botId: plan.botId, text: plan.text });
+      return;
+    }
+    speakText(id, plan.text, { botId: plan.botId, voice: plan.voice, speed: plan.speed });
+  };
+  const previewingVibeId = speakingId?.startsWith(`bot-vibe:${bot.id}:`) ? speakingId.slice(`bot-vibe:${bot.id}:`.length) : null;
   return (
     <View>
       <Label>Reading aloud</Label>
@@ -133,7 +176,7 @@ function Reading({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
             }}
           />
         ) : !onPhone && !!options?.models.length && <Choice title="Model" value={own?.model ?? ""} options={listed(none, options.models.filter((item) => item.id))} onChange={(model) => saveVoice(bot, unpinIfBare(withSection(bot.voice, "tts", { ...(model ? { provider: own?.provider ?? provider } : {}), model: model || undefined }), "tts", voice.tts.provider))} />}
-        {loadingVoices ? <Row title="Voice" value="Loading…" disabled /> : voiceOptions.length > 1 && <Choice title="Voice" value={onPhone ? (local?.voice ?? "") : phonePick ? (localRow.voice ?? "") : (own?.voice ?? "")} options={voiceOptions} onChange={(next) => (phonePick ? localRow.setVoice(next || undefined) : onPhone ? setBotDeviceVoice(bot.id, { voice: next || undefined }) : saveVoice(bot, unpinIfBare(withSection(bot.voice, "tts", { ...(next ? { provider: own?.provider ?? provider } : {}), voice: next || undefined }), "tts", voice.tts.provider)))} />}
+        {loadingVoices ? <Row title="Voice" value="Loading…" disabled /> : voiceOptions.length > 1 && <Choice title="Voice" value={selectedVoiceId} options={voiceOptions} onChange={(next) => (phonePick ? localRow.setVoice(next || undefined) : onPhone ? setBotDeviceVoice(bot.id, { voice: next || undefined }) : saveVoice(bot, unpinIfBare(withSection(bot.voice, "tts", { ...(next ? { provider: own?.provider ?? provider } : {}), voice: next || undefined }), "tts", voice.tts.provider)))} />}
         {hasSpeed && (
           <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.sm }}>
             <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
@@ -149,6 +192,22 @@ function Reading({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
       {onPhone ? <Note>Voice and speed are saved on this phone.</Note> : !hasSpeed ? <Note>Gemini reads at its own speed.</Note> : null}
       <View style={{ alignItems: "flex-start", marginTop: space.md }}>
         <Button title={playing ? "Stop" : "Play sample"} icon={playing ? Square : Play} variant="secondary" size="sm" onPress={playing ? stopSpeech : () => speakText("bot-voice-sample", SAMPLE, { botId: bot.id })} />
+      </View>
+      <View style={{ marginTop: space.md }}>
+        <VibeShortlist
+          provider={provider}
+          voices={vibePool}
+          selectedVoice={selectedVoiceId}
+          previewingId={previewingVibeId}
+          onPreview={previewVibe}
+          onSelect={(next) =>
+            phonePick
+              ? localRow.setVoice(next || undefined)
+              : onPhone
+                ? setBotDeviceVoice(bot.id, { voice: next || undefined })
+                : saveVoice(bot, unpinIfBare(withSection(bot.voice, "tts", { ...(next ? { provider: own?.provider ?? provider } : {}), voice: next || undefined }), "tts", voice.tts.provider))
+          }
+        />
       </View>
     </View>
   );

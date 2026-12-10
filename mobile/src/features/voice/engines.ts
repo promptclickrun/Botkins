@@ -1,0 +1,27 @@
+export {
+  buildEnginePatch,
+  CURATED_ENGINE_BY_ID,
+  describeCustomMix,
+  engineReadiness,
+  providerDisplayName,
+  resolveVoiceEngine,
+  suggestVoicesByVibe,
+  VIBE_PRESETS,
+  VIBE_VOICE_CATALOG,
+  VOICE_ENGINES,
+} from "../../../../desktop/src/shared/voiceEngines";
+export type {
+  CuratedVoiceEngine,
+  CuratedVoiceEngineId,
+  EngineReadiness,
+  LiveProvider,
+  LocalVoiceModelSummary,
+  ResolvedVoiceEngineId,
+  SttProvider,
+  TtsProvider,
+  VoiceConfigLike,
+  VoiceEnginePatch,
+  VoiceOptionLike,
+  VoiceVibeEntry,
+  VoiceVibeSuggestion,
+} from "../../../../desktop/src/shared/voiceEngines";

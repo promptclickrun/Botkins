@@ -14,6 +14,7 @@ const MOVING = {
   "ChatSide.tsx": 1, // the chat's details panel, beside the chat
   "LiveVoice.tsx": 1, // live voice
   "BotStudio.tsx": 1, // the look editor's preview
+  "QuickChat.tsx": 1, // the active bot in Quick Chat while streaming
 };
 
 test("only the agent you're with asks for motion", () => {
