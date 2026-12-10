@@ -90,3 +90,15 @@ test("every picker for a bot, chat, routine or task reads its own computer's mod
   assert.match(source("../src/features/bots/BotPage.tsx"), /useModelsFor\(bot\.hostId\)/);
   assert.match(source("../src/features/chat/ContextSheet.tsx"), /useModelsFor\(chat\?\.hostId\)/);
 });
+
+test("a bot's own backup model is saved on the bot's computer, like its model", async () => {
+  const { routeMobileCall } = await import("../src/state/unified");
+  const ctx = { primaryId: "host-a", settingsHostId: "host-a", poolIds: ["host-a", "host-b"] };
+  const value = { provider: "copilot", model: "gpt-6-sol" };
+  for (const scope of ["bot", "botBackup", "chat"]) {
+    const route = routeMobileCall("setModel", [scope, "rh~host-b~b1", value], ctx) as { hostId?: string };
+    assert.equal(route.hostId, "host-b", scope);
+  }
+  // A host-wide backup model is still the Settings computer's.
+  assert.equal((routeMobileCall("setModel", ["backup", null, value], ctx) as { hostId?: string }).hostId, "host-a");
+});

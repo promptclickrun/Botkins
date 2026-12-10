@@ -1306,7 +1306,7 @@ export function routeMobileCall(
     method === "setRouter" ||
     method === "providerConfigure" ||
     (method === "setPreferences" && args[0] && typeof args[0] === "object" && "timezones" in (args[0] as Record<string, unknown>)) ||
-    (method === "setModel" && args[0] !== "chat" && args[0] !== "bot")
+    (method === "setModel" && args[0] !== "chat" && args[0] !== "bot" && args[0] !== "botBackup")
   ) {
     const target = ctx.settingsHostId ?? ctx.primaryId;
     return { kind: "single", hostId: target, args };

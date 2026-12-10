@@ -1506,10 +1506,11 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
     return { kind: "remote", hostId: targetHost, name, args: [unscopeId(projectId), message, ...(model !== undefined ? [model] : [])] };
   }
 
-  // `setModel(scope, id, ...)` -> when scope is "bot" or "chat", route by `id`; host-wide defaults route to settingsHost.
+  // `setModel(scope, id, ...)` -> when scope is "bot", "botBackup" (a bot's own backup model) or "chat", route by
+  // `id`; host-wide defaults route to settingsHost.
   if (name === "setModel") {
     const [scope, id] = args;
-    if ((scope === "bot" || scope === "chat") && hasText(id)) {
+    if ((scope === "bot" || scope === "botBackup" || scope === "chat") && hasText(id)) {
       const targetHost = hostOfId(id);
       if (targetHost === LOCAL_HOST_ID) return { kind: "local", args };
       return { kind: "remote", hostId: targetHost, name, args: unscopeValueForHost(args, targetHost) };

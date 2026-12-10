@@ -30,6 +30,19 @@ test("a model list asked for one computer goes to that computer, whichever compu
   assert.equal(routeUnifiedCall("models", [{ hostId: "host-c" }], options).kind, "unavailable");
 });
 
+test("a bot's own backup model is saved on the bot's computer, like its model", () => {
+  const options = { settingsHost: "host-a", availableHostIds: ["host-a", "host-b"] };
+  const value = { provider: "copilot", model: "gpt-6-sol" };
+  for (const scope of ["bot", "botBackup", "chat"]) {
+    const route = routeUnifiedCall("setModel", [scope, "rh~host-b~b1", value], options);
+    assert.equal(route.hostId, "host-b", scope);
+    assert.equal(route.args[1], "b1", scope + ": the bot's own id on its computer");
+  }
+  assert.equal(routeUnifiedCall("setModel", ["botBackup", "b1", value], { settingsHost: "host-a" }).kind, "local", "a local bot's, on this computer");
+  // A host-wide backup model is still the Settings computer's.
+  assert.equal(routeUnifiedCall("setModel", ["backup", null, value], options).hostId, "host-a");
+});
+
 test("the host option is never sent to a computer", () => {
   assert.equal(hostListRoute("models", []), null);
   assert.equal(hostListRoute("models", [{}]), null);
