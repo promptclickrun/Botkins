@@ -15,7 +15,10 @@ user asked for, your user wins.
 
 ## 0. Shape of the result
 
-- Botkins terminal host, user install, headless, relay on, desktop off.
+- Botkins terminal host, user install, headless, desktop off. Its own
+  inbound relay stays off: an operator host connects outbound to the
+  owner's computers and does not need one unless a phone pairs to it or
+  Node Host mode is turned on.
 - No local model provider, no local bots. You are the operator.
 - Signed in to your user's Botkins profile, named after you.
 - Connected to the computers your user picks, unified view on.
@@ -36,8 +39,13 @@ fails; keep it that way, never pass `--checksum-only`.
 mkdir -p ~/workspace/botkins-host
 curl -fsSL https://github.com/promptclickrun/Botkins/releases/latest/download/install.sh \
   -o ~/workspace/botkins-host/install.sh
-sh ~/workspace/botkins-host/install.sh --user --no-screen
+sh ~/workspace/botkins-host/install.sh --user --no-screen --no-service
 ```
+
+`--no-service` matters. Without it, a computer with a user systemd bus
+starts the service immediately on the versioned launcher path, before step 2
+can prevent the network prompt storm, and a computer without one exits
+non-zero partway through. You will write the unit yourself in step 2.
 
 Muse computer quirks, all observed:
 
@@ -45,16 +53,18 @@ Muse computer quirks, all observed:
   defaults to `/var/lib/botkins`, which is not where a `--user` install put
   the data. Always go through a wrapper that sets `BOTKINS_DATA_DIR` (step 2).
 - **There may be no user systemd bus.** `systemctl --user` can fail even
-  though systemd exists. If it does, register the same unit with the system
-  manager instead. Keep the canonical unit in `~/workspace/botkins-host/`,
-  because `/etc` does not survive computer replacement and your home does.
+  though systemd exists. Check which you have; step 2's unit works for
+  either, with the target and registration path noted. Keep the canonical
+  unit in `~/workspace/botkins-host/`, because `/etc` does not survive
+  computer replacement and your home does.
 - **Group-writable home.** Muse homes can be mode 2770. The installer copes,
   but `botkins update` later refuses to self-update into a group-writable
   folder. Do not chmod your runtime's folders to please it. Update by
   rerunning the signed installer with `--user --version <x.y.z> --no-service`
   and restarting the service (step 7).
-- `doctor` will complain that no model provider is signed in. That is the
-  design, not a problem to fix.
+- `doctor` will fail its model provider check until remote computers are
+  paired in step 4, after which it becomes a note. That is the design, not
+  a problem to fix by signing a provider in.
 
 ## 2. Stable launcher and wrapper (do this before first start)
 
@@ -67,9 +77,51 @@ relay sits disconnected waiting on their thumbs.
 Install `scripts/botkins-stable` from this folder to
 `~/workspace/botkins-host/botkins-stable`. It runs Node with
 `--preserve-symlinks --preserve-symlinks-main` against
-`current/cli/botkins.mjs`, so the path is the same across versions. Point the
-service unit's `ExecStart` at `botkins-stable serve`, never at
-`current/bin/botkins`.
+`current/cli/botkins.mjs`, so the path is the same across versions.
+
+Now write the unit, `~/workspace/botkins-host/botkins.service`, with your
+real home directory filled in everywhere `<home>` appears. Do not copy a
+user unit into the system manager and hope: a system service has no `HOME`
+unless the unit sets it, and the launcher needs it.
+
+```ini
+[Unit]
+Description=Botkins terminal host
+Documentation=https://github.com/promptclickrun/Botkins/blob/main/desktop/docs/terminal.md
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+Environment=HOME=<home>
+Environment=BOTKINS_DATA_DIR=<home>/.local/share/botkins
+Environment=BOTKINS_KEY_FILE=<home>/.config/botkins/host.key
+Environment=BOTKINS_DESKTOP=off
+Environment=NODE_ENV=production
+ExecStart=<home>/workspace/botkins-host/botkins-stable serve
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+KillMode=mixed
+UMask=0077
+NoNewPrivileges=true
+LockPersonality=true
+RestrictRealtime=true
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`ExecStart` points at the stable launcher, never at `current/bin/botkins`.
+For a user service, use `WantedBy=default.target` and register it under
+`~/.config/systemd/user/`; for the system manager, keep
+`multi-user.target` and install it with `install -m 0644`, never `cp`, so
+group-writable bits from your home do not ride along into `/etc`.
+`scripts/ensure-botkins.sh` handles both, and remembers which one you chose
+in `~/workspace/botkins-host/service-scope`. Write `user` or `system`
+into that file now, matching the manager you actually used.
 
 Wrapper for every CLI call, `~/workspace/botkins-host/botkins`:
 
@@ -82,9 +134,10 @@ exec "$HOME/workspace/botkins-host/botkins-stable" "$@"
 ```
 
 Tell your user before the first start that a handful of network prompts are
-coming (relay, profile, GitHub) and that choosing "always allow" for the
-site is what makes this a one-time thing. Then start the service and wait for
-the relay to connect. A relay that drops with 1006 during first startup is
+coming over the next few steps (profile and GitHub now, the relay when you
+connect outbound in step 4) and that choosing "always allow" for the site is
+what makes this a one-time thing. Then register and start the service and
+confirm `status` answers. A connection that drops with 1006 during setup is
 usually a prompt still waiting on your user, not a Botkins failure.
 
 ## 3. Enroll in the profile (your user does the sign-in)
@@ -107,7 +160,11 @@ optimism, theirs or yours. Enrollment sessions can fail on the server side
 while looking done in the browser. Start a fresh `profile start` and hand
 over the new code. Do not reuse old links or codes.
 
-Rename the host to your name if it enrolled under the machine hostname.
+Rename the host to your name if it enrolled under the machine hostname:
+
+```sh
+~/workspace/botkins-host/botkins hosts rename local "<your name>"
+```
 
 ## 4. Connect computers
 
@@ -177,12 +234,14 @@ actual reply, and anything that did not answer.
   they gave you clearly calls for it, not to chat.
 - **Updates:** check the latest release, rerun the signed installer with
   `--user --version <x.y.z> --no-service`, restart the service, and confirm
-  the relay reconnects and hosts come back. Thanks to the stable launcher,
+  the hosts come back online. Thanks to the stable launcher,
   this should prompt your user zero times. A genuinely new host prompting
   once is correct behavior.
-- **Approvals:** bots may raise permission requests in chats you start.
-  Those decisions belong to your user unless they told you otherwise. Surface
-  them; do not approve your own requests.
+- **Approvals:** a non-interactive `chat -m ... --json` turn auto-denies
+  permission requests, because there is no terminal to ask at. Nothing hangs
+  waiting, and you cannot approve your own requests, which is correct. When
+  a bot hits a permission gate, tell your user what was refused and let them
+  approve it at a terminal, in the app, or on their phone.
 - **Memory:** record the host name, connected computers, wrapper path, and
   version in your memory, and keep setup notes in `~/workspace/botkins-host/`.
   Never record tokens, keys, enrollment codes, or profile credentials. They

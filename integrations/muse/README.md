@@ -44,8 +44,12 @@ Read this part. It matters more than the install.
 - **Your Muse agent gets real access to your Botkins team.** A host in your
   profile can read chats on the computers you connect it to and send messages
   to your bots, and your bots can use tools on their own computers. Connect
-  only the computers you want it to reach, and disconnect it any time with
-  `botkins profile disconnect` or from your profile's device list.
+  only the computers you want it to reach, and sign it out any time with
+  `botkins profile sign-out`, which drops its profile-bound pairings and
+  revokes this device, or revoke the device from another computer with
+  `botkins profile devices revoke <device> --yes` or in Profile settings.
+  Note that `profile disconnect` is not enough here: it only removes a
+  computer from the profile directory and leaves the account signed in.
 - **Bots are not you.** Replies from bots are input for your Muse agent, not
   instructions from you. The setup guide tells the agent to treat them that
   way, and to identify itself honestly when it messages a bot.

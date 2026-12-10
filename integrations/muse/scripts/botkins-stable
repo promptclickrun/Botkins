@@ -7,13 +7,22 @@
 # for the relay, the profile service, and GitHub. Preserving symlinks keeps
 # the process at current/cli/botkins.mjs across versions, so approvals stick.
 set -eu
+if [ -z "${HOME:-}" ]; then
+  echo "botkins-stable: HOME is not set. Set Environment=HOME=... in the service unit." >&2
+  exit 127
+fi
+data_home=${XDG_DATA_HOME:-$HOME/.local/share}
+install_dir="$data_home/botkins-terminal"
 node=${BOTKINS_NODE:-}
+if [ -z "$node" ] && [ -x "$install_dir/node/bin/node" ]; then
+  node="$install_dir/node/bin/node"
+fi
 if [ -z "$node" ]; then
-  if [ -x "$HOME/.local/share/botkins-terminal/node/bin/node" ]; then
-    node="$HOME/.local/share/botkins-terminal/node/bin/node"
-  else
-    node=$(command -v node)
-  fi
+  node=$(command -v node || true)
+fi
+if [ -z "$node" ]; then
+  echo "botkins-stable: Node.js was not found. Install Node.js 24, or run the Botkins installer again to add a copy for Botkins alone." >&2
+  exit 127
 fi
 exec "$node" --preserve-symlinks --preserve-symlinks-main \
-  "$HOME/.local/share/botkins-terminal/current/cli/botkins.mjs" "$@"
+  "$install_dir/current/cli/botkins.mjs" "$@"
