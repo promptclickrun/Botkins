@@ -163,7 +163,7 @@ export const REMOTE_METHODS = new Set([
   "telemetryStatus", "setTelemetry",
   // Bots
   "addBot", "updateBot", "setBotProactive", "proactiveAct", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot",
-  "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "hostToolPolicy", "setHostToolPolicy", "botMemory", "setBotMemory", "botProfile", "setBotProfile", "botLearning", "setBotLearning",
+  "importableAgents", "importAgents", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "hostToolPolicy", "setHostToolPolicy", "botMemory", "setBotMemory", "botProfile", "setBotProfile", "botVoiceContext", "rebuildBotVoiceContext", "botLearning", "setBotLearning",
   "addSection", "renameSection", "deleteSection", "orderSections",
   "saveTemplate", "renameTemplate", "deleteTemplate", "exportTemplateText", "importTemplateText",
   // Chats
@@ -663,6 +663,10 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
   // may turn it off, and back on only what a phone turned off (desktop/telemetry.mjs). Never "here".
   if (method === "setTelemetry") return [args[0] === true, { by: "phone" }];
   if (method === "telemetryStatus") return [];
+  if (method === "botVoiceContext" || method === "rebuildBotVoiceContext") {
+    if (args.length !== 1 || !clean(args[0])) throw new Error("Choose a bot.");
+    return [args[0]];
+  }
   if (method === "markChatsRead") {
     if (args.length !== 1 || !Array.isArray(args[0]) || args[0].length > MAX_MARK_CHATS_READ || !args[0].every((id) => clean(id))) {
       throw new Error("Choose valid chats to mark as read.");

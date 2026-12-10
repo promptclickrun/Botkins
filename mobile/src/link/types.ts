@@ -3278,6 +3278,10 @@ export type Calls = {
    * refuses with a sentence that says to reload. Needs "bot-profile-files-v1".
    */
   setBotProfile(botId: string, file: BotProfileFileName, previous: string, text: string): { file: BotProfileFileName; text: string };
+  /** A bot's compiled voice context digest, the owner's alone. Needs "bot-voice-context-v1". */
+  botVoiceContext(botId: string): BotVoiceContext;
+  /** Rebuilds a bot's compiled voice context digest now. Owner-only; needs "bot-voice-context-v1". */
+  rebuildBotVoiceContext(botId: string): BotVoiceContext & { rebuilt?: boolean };
   /** What a bot learned, and its switch. Needs "self-improvement-v1". */
   botLearning(botId: string): BotLearning;
   setBotLearning(botId: string, patch: LearningPatch): BotLearning;
@@ -3966,6 +3970,18 @@ export type WikiVersion = { id: string; time: number; by: string };
 export type BotProfileFileName = "AGENTS.md" | "USER.md" | "IDENTITY.md" | "TOOLS.md" | "PROACTIVE_PREFERENCES.md";
 /** A bot's profile files as `botProfile` answers them: each with what it is for, its text, and a sentence when it can't be read. */
 export type BotProfileFiles = { maxBytes: number; files: { file: BotProfileFileName; purpose: string; text: string; error?: string }[] };
+/** A bot's compiled voice context digest (desktop/voice-context.mjs). */
+export type BotVoiceContext = {
+  body: string;
+  generatedAt: string | null;
+  formatVersion: number | null;
+  bytes: number;
+  maxBytes: number;
+  stale: boolean;
+  building: boolean;
+  sourceKeys: string[];
+  lastError: string | null;
+};
 
 /** A pattern of friction a bot noted and has not reviewed yet (the computer's desktop/hill-climber.mjs). */
 export type LearningPattern = { key: string; kind: "correction" | "preference" | "tool_failure" | "error"; count: number; chats: string[]; first: string; last: string; samples: string[]; rule?: boolean; costly?: boolean };

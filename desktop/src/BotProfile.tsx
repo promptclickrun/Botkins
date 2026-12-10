@@ -518,7 +518,12 @@ export default function BotProfile({
                   )}
                 </>
               )}
-              {detail === "voice" && <BotVoiceCard bot={bot} />}
+              {detail === "voice" && (
+                <BotVoiceCard
+                  bot={bot}
+                  showVoiceContext={!memberTeam(state) && !state.remote?.using?.member && (!state.remote?.using || state.remote.using.capabilities.includes("bot-voice-context-v1"))}
+                />
+              )}
               {(detail === "look" || detail === "instructions") && (
             <section className="profile-card profile-edit">
               <div className="sectionhead">

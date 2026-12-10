@@ -3,10 +3,10 @@
 // computer keeps the choices with the bot; keys stay shared. When the bot reads with "This phone"
 // its system voice is kept on this phone, because a system voice isn't portable.
 import { router, useLocalSearchParams } from "expo-router";
-import { Play, Square } from "lucide-react-native";
+import { Play, RotateCw, Square } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
-import type { Bot, LiveProvider, TtsProvider, VoiceSettings } from "@/link/types";
+import type { Bot, BotVoiceContext, LiveProvider, TtsProvider, VoiceSettings } from "@/link/types";
 import { effectiveLive, effectiveTts, tidyVoice, unpinIfBare, withProvider, withSection, withWorking } from "@/features/voice/botVoice";
 import { DEFAULT_WORKING_LEVEL, WORKING_LEVEL_NAMES, WORKING_LEVELS, type WorkingLevel } from "@/features/voice/workingSound";
 import { LIVE_PROVIDERS, missing, providerName, TTS_PROVIDERS } from "@/features/voice/choices";
@@ -16,7 +16,7 @@ import { Choice, Note, type Option, speedLabel, useSpeed, useWorkingSoundSupport
 import { builtFor } from "@/features/voice/settings/LiveVoice";
 import { useBotVoiceSupported, useLiveVoicePreviewSupported, useVoiceSettings } from "@/features/voice/state";
 import { canPreviewLiveProvider, type PhoneVoice, phoneLanguage, phoneVoices, previewLiveVoice, speakText, stopSpeech, useSpeakingNow } from "@/features/voice/tts";
-import { useBot, useCapability, useOnline } from "@/state/hooks";
+import { useBot, useCapability, useMember, useOnline } from "@/state/hooks";
 import { phoneModelVoices } from "@/features/voice/phone/engine";
 import { useBotLocalPicks, useHost } from "@/features/voice/phone/hooks";
 import { LOCAL_MODELS } from "@/features/voice/settings/LocalModels";
@@ -56,6 +56,7 @@ export default function BotVoice() {
       <PhoneRun bot={bot} voice={voice} />
       <Live bot={bot} voice={voice} />
       <Working bot={bot} voice={voice} />
+      <VoiceDigest bot={bot} />
     </Sheet>
   );
 }
@@ -249,6 +250,108 @@ function Working({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
         <Choice title="While it works" value={bot.voice?.working ?? ""} options={options} onChange={(next) => saveVoice(bot, withWorking(bot.voice, (next || undefined) as WorkingLevel | undefined))} />
       </Group>
       <Note>This bot's choice wins over Settings › Voice.</Note>
+    </View>
+  );
+}
+
+const VOICE_CONTEXT_CAPABILITY = "bot-voice-context-v1";
+
+function formatDigestSize(bytes: number, maxBytes: number): string {
+  const maxKb = Math.round(maxBytes / 1024);
+  if (bytes < 1024) return `${bytes} B of ${maxKb} KB`;
+  return `${(bytes / 1024).toFixed(1)} KB of ${maxKb} KB`;
+}
+
+function formatDigestTime(iso: string | null): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** Owner-only read-only view of the compiled voice context digest with manual Rebuild. */
+function VoiceDigest({ bot }: { bot: Bot }) {
+  const member = useMember();
+  const supported = useCapability(VOICE_CONTEXT_CAPABILITY);
+  const [digest, setDigest] = useState<BotVoiceContext | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [rebuilding, setRebuilding] = useState(false);
+  const [error, setError] = useState("");
+  const visible = !member && supported;
+  useEffect(() => {
+    if (!visible) return;
+    let alive = true;
+    setLoading(true);
+    setError("");
+    api
+      .botVoiceContext(bot.id)
+      .then((next) => {
+        if (alive) setDigest(next);
+      })
+      .catch((e) => {
+        if (alive) setError(e instanceof Error ? e.message : "Couldn't read the voice digest.");
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [bot.id, visible]);
+  if (!visible) return null;
+  const rebuild = async () => {
+    setRebuilding(true);
+    setError("");
+    try {
+      const next = await api.rebuildBotVoiceContext(bot.id);
+      setDigest(next);
+      if (next.lastError) setError(next.lastError);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't rebuild the voice digest.");
+    } finally {
+      setRebuilding(false);
+    }
+  };
+  const updated = formatDigestTime(digest?.generatedAt ?? null);
+  const metaParts = digest?.body
+    ? [updated ? `Updated ${updated}` : null, formatDigestSize(digest.bytes, digest.maxBytes), digest.stale ? "Update scheduled" : null].filter(Boolean)
+    : [];
+  const shownError = error || digest?.lastError || "";
+  return (
+    <View>
+      <Label>What your bot knows in voice</Label>
+      <Group>
+        <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.sm }}>
+          {loading ? (
+            <T variant="caption" color="muted">Reading voice digest…</T>
+          ) : digest?.body ? (
+            <>
+              {metaParts.length > 0 && (
+                <T variant="caption" color="muted">{metaParts.join(" · ")}</T>
+              )}
+              <T variant="body" selectable>{digest.body}</T>
+            </>
+          ) : (
+            <T variant="caption" color="muted">
+              Not built yet. Live voice uses IDENTITY.md and USER.md until the first digest is built.
+            </T>
+          )}
+          {!!shownError && (
+            <T variant="caption" color="danger">{shownError}</T>
+          )}
+        </View>
+      </Group>
+      <Note>Compiled automatically from your bot&apos;s identity, user profile, preferences, and memory when those files change.</Note>
+      <View style={{ alignItems: "flex-start", marginTop: space.md }}>
+        <Button
+          title={rebuilding ? "Rebuilding…" : "Rebuild"}
+          icon={RotateCw}
+          variant="secondary"
+          size="sm"
+          disabled={loading || rebuilding}
+          onPress={() => void rebuild()}
+        />
+      </View>
     </View>
   );
 }

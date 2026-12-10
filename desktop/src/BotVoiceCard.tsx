@@ -4,10 +4,10 @@
 // system voice is kept in this window's own settings, because a system voice isn't portable.
 // The phone has the same card (mobile/src/features/bots/BotVoice.tsx), in the same words.
 import { useEffect, useRef, useState } from "react";
-import { Play, Square } from "lucide-react";
+import { Play, RotateCw, Square } from "lucide-react";
 import { botDeviceVoices, botVoiceSummary, effectiveLive, effectiveTts, LIVE_NAMES, providerLack, setBotDeviceVoice, tidyVoice, TTS_NAMES, unpinIfBare, withProvider, withSection, withWorking } from "./botVoice";
 import { DEFAULT_WORKING_LEVEL, WORKING_LEVEL_NAMES, WORKING_LEVELS, type WorkingLevel } from "./shared/workingSound";
-import type { Bot, BotVoice, DeskVoiceSettings, LiveProvider, TtsProvider } from "./types";
+import type { Bot, BotVoice, BotVoiceContext, DeskVoiceSettings, LiveProvider, TtsProvider } from "./types";
 import { errorText } from "./SettingsRows";
 import { useOptions } from "./VoiceSettings";
 import { canPreviewLiveProvider, previewLiveVoice, readAloud, stopReading, systemVoices, useReading } from "./voice";
@@ -40,8 +40,95 @@ function Pick({ label, value, empty, items, change, disabledIds = [] }: { label:
   );
 }
 
+/** Formats a byte count cleanly for the voice digest metadata line. */
+function formatDigestSize(bytes: number, maxBytes: number): string {
+  const maxKb = Math.round(maxBytes / 1024);
+  if (bytes < 1024) return `${bytes} B of ${maxKb} KB`;
+  return `${(bytes / 1024).toFixed(1)} KB of ${maxKb} KB`;
+}
+
+/** Formats an ISO timestamp for the voice digest metadata line. */
+function formatDigestTime(iso: string | null): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** Read-only compiled voice digest section with manual rebuild trigger (owner-only). */
+function VoiceDigestSection({ botId }: { botId: string }) {
+  const [digest, setDigest] = useState<BotVoiceContext | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [rebuilding, setRebuilding] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setError("");
+    api
+      .botVoiceContext(botId)
+      .then((next) => {
+        if (alive) setDigest(next);
+      })
+      .catch((e) => {
+        if (alive) setError(errorText(e));
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [botId]);
+  async function rebuild() {
+    setRebuilding(true);
+    setError("");
+    try {
+      const next = await api.rebuildBotVoiceContext(botId);
+      setDigest(next);
+      if (next.lastError) setError(next.lastError);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setRebuilding(false);
+    }
+  }
+  const updated = formatDigestTime(digest?.generatedAt ?? null);
+  const metaParts = digest?.body
+    ? [updated ? `Updated ${updated}` : null, formatDigestSize(digest.bytes, digest.maxBytes), digest.stale ? "Update scheduled" : null].filter(Boolean)
+    : [];
+  const shownError = error || digest?.lastError || "";
+  return (
+    <fieldset className="bot-voice-digest-section">
+      <legend>What your bot knows in voice</legend>
+      <small className="muted">
+        Compiled brief sent to live voice calls from this bot&apos;s identity, user profile, preferences, and memory. Rebuilds automatically when those files change.
+      </small>
+      {loading ? (
+        <small className="muted">Reading voice digest…</small>
+      ) : digest?.body ? (
+        <>
+          {metaParts.length > 0 && <small className="muted bot-voice-digest-meta">{metaParts.join(" · ")}</small>}
+          <pre className="bot-voice-digest" aria-label="What your bot knows in voice">
+            {digest.body}
+          </pre>
+        </>
+      ) : (
+        <small className="muted">Not built yet. Live voice uses IDENTITY.md and USER.md until the first digest is built.</small>
+      )}
+      <div className="bot-voice-actions">
+        <button type="button" className="secondary" disabled={loading || rebuilding} onClick={() => void rebuild()}>
+          <RotateCw size={13} aria-hidden="true" />
+          {rebuilding ? "Rebuilding…" : "Rebuild"}
+        </button>
+      </div>
+      {shownError && <p className="field-error" role="alert">{shownError}</p>}
+    </fieldset>
+  );
+}
+
 /** The bot page's Voice card. */
-export default function BotVoiceCard({ bot }: { bot: Bot }) {
+export default function BotVoiceCard({ bot, showVoiceContext = false }: { bot: Bot; showVoiceContext?: boolean }) {
   const [shared, setShared] = useState<DeskVoiceSettings>();
   const [error, setError] = useState("");
   const [systems, setSystems] = useState<Item[]>([]);
@@ -218,6 +305,7 @@ export default function BotVoiceCard({ bot }: { bot: Bot }) {
         />
         <small className="muted">Plays in voice mode while this bot works on a reply. Its choice wins over Settings › Voice.</small>
       </fieldset>
+      {showVoiceContext && <VoiceDigestSection botId={bot.id} />}
       {error && <p className="field-error" role="alert">{error}</p>}
     </section>
   );

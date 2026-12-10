@@ -477,3 +477,22 @@
   display: flex;
   gap: 8px;
 }
+.bot-voice-digest {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: calc(12px * var(--text-scale));
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 280px;
+  overflow-y: auto;
+  user-select: text;
+}
+.bot-voice-digest-meta {
+  display: block;
+}
