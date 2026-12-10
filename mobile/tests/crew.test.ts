@@ -1,5 +1,5 @@
-// The crew of a turn on the phone (src/features/chat/crew.ts): the crew card's place in the chat
-// (turn.ts), which chapters of the Activity sheet start open, the command sheet's "why" and links,
+// The crew of a turn on the phone (src/features/chat/crew.ts): that it is no row in the chat and is
+// said in the turn's line once finished (turn.ts), which chapters of the Activity sheet start open, the command sheet's "why" and links,
 // and the demo computer's stopHelper ("stop-helper-v1").
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -20,74 +20,46 @@ const reply: Message = { role: "assistant", text: "Done.", runId: "r1", time: at
 
 function input(more: Partial<Omit<TimelineInput, "prefs">> & { prefs?: Partial<TimelineInput["prefs"]> }): TimelineInput {
   const { prefs, ...rest } = more;
-  return { messages: [], from: 0, runs: {}, timeline: true, group: false, prefs: { steps: "show", thinking: "show", foldFinishedSteps: false, ...prefs }, ...rest };
+  return { messages: [], from: 0, runs: {}, timeline: true, group: false, prefs: { work: "lines", ...prefs }, ...rest };
 }
-const kinds = (items: Item[]) => items.map((item) => (item.kind === "work" ? "work:" + item.steps.map((s) => s.id).join(",") : item.kind === "message" ? item.message.role : item.kind === "fold" ? (item.live ? "status" : "fold") : item.kind));
+const kinds = (items: Item[]) => items.map((item) => (item.kind === "message" ? item.message.role : item.kind));
 
 // A turn: a step, then a helper (its starting step has the helper's id), then another step.
 const steps = [step("a", 1), step("h1", 3, { name: "task", status: "Running", finished: undefined }), step("h1-s", 4, { agentId: "h1" }), step("b", 6)];
 
-test("while a turn runs, its crew card sits where the first helper started, before the status row", () => {
+test("while a turn runs, its helpers are no row in the chat: the rail's Agents segment holds them (direction C)", () => {
   const live = run({ steps, agents: [helper("h1", 3, { intent: "Reading" })] });
-  for (const island of [false, true]) {
-    const items = chatTimeline(input({ messages: [ask], running: live, prefs: island ? { island: true } : {} }));
-    const shape = kinds(items);
-    const crew = shape.indexOf("crew");
-    assert.ok(crew > 0, shape.join(" "));
-    assert.equal(shape.at(-1), "status", "the status line (or island) stays last");
-    // After the helper's own starting step, before what came next (the live row, with step b).
-    if (!island) assert.deepEqual(shape, ["user", "work:a,h1", "crew", "live", "status"]);
-    else assert.deepEqual(shape, ["user", "crew", "status"]);
-    const card = items[crew] as Extract<Item, { kind: "crew" }>;
-    assert.deepEqual({ line: card.line, marks: card.marks, live: card.live }, { line: "1 helper · 1 working", marks: ["Running"], live: true });
+  for (const work of ["off", "lines", "full"] as const) {
+    const items = chatTimeline(input({ messages: [ask], running: live, live: { stream: "On it" }, prefs: { work } }));
+    assert.deepEqual(kinds(items), ["user", "live"], work);
   }
 });
 
-test("once the turn ended, finished crew folds into the fold, receipt or activity line while a still-running command keeps its crew card", () => {
+test("once the turn ended, finished crew is said in the turn's line; a still-running command stays reachable through the turn's activity", () => {
   const done = run({ status: "Completed", finished: at(20), steps: steps.map((s) => ({ ...s, status: "Done", finished: s.started + 1000 })), agents: [helper("h1", 3, { status: "Done", finished: at(9), result: "Found two places." })] });
-  const cases: [string, Partial<TimelineInput["prefs"]>, "activity" | "fold"][] = [
-    ["every step", {}, "activity"],
-    ["folded", { foldFinishedSteps: true }, "fold"],
-    ["island", { island: true }, "fold"],
-  ];
-  for (const [name, prefs, kind] of cases) {
-    const items = chatTimeline(input({ messages: [ask, reply], runs: { r1: done }, prefs }));
-    const shape = kinds(items);
-    assert.equal(shape.includes("crew"), false, name + ": finished crew folds into the turn line");
-    const row = items.find((item) => item.kind === kind);
-    assert.ok(row, name + ": " + shape.join(" "));
-    const text = row.kind === "activity" ? row.label ?? "" : row.kind === "fold" ? row.line : "";
-    assert.match(text, /1 helper finished/, name + ": " + text);
+  for (const work of ["lines", "full"] as const) {
+    const items = chatTimeline(input({ messages: [ask, reply], runs: { r1: done }, prefs: { work } }));
+    assert.deepEqual(kinds(items), ["user", "assistant", "fold"], work);
+    const fold = items.at(-1);
+    assert.ok(fold?.kind === "fold");
+    assert.match(fold.line, /1 helper finished/);
+    assert.equal(fold.extra, "1 helper finished");
   }
-  // A still-running background command stays reachable as a crew card even after the turn ended.
+  // With Off there is no line: the work is the message menu's and the rail's.
+  assert.deepEqual(kinds(chatTimeline(input({ messages: [ask, reply], runs: { r1: done }, prefs: { work: "off" } }))), ["user", "assistant"]);
+  // A background command still running after its turn ended: no card in the chat; the line opens the
+  // activity, whose Crew section lists it with Stop (RunActivity.tsx).
   const dev = step("dev", 2, { background: true, status: "Running", finished: undefined });
   const withBg = run({ status: "Completed", finished: at(20), steps: [...steps.map((s) => ({ ...s, status: "Done", finished: s.started + 1000 })), dev] });
-  const bgItems = chatTimeline(input({ messages: [ask, reply], runs: { r1: withBg }, prefs: { foldFinishedSteps: true } }));
-  const bgShape = kinds(bgItems);
-  const bgCrew = bgShape.indexOf("crew");
-  assert.equal(bgShape[bgCrew - 1], "fold");
-  assert.equal((bgItems[bgCrew] as Extract<Item, { kind: "crew" }>).line, "1 command · 1 working");
+  const bgItems = chatTimeline(input({ messages: [ask, reply], runs: { r1: withBg } }));
+  assert.deepEqual(kinds(bgItems), ["user", "assistant", "fold"]);
+  const bgFold = bgItems.at(-1);
+  assert.ok(bgFold?.kind === "fold" && !/command/.test(bgFold.extra), "a command still running is not 'finished'");
 });
 
-test("a turn without helpers or background commands has no crew card", () => {
+test("a turn without helpers or background commands has no crew row either", () => {
   const items = chatTimeline(input({ messages: [ask], running: run({ steps: [step("a", 1)] }) }));
-  assert.ok(!items.some((item) => item.kind === "crew"));
-});
-
-test("the folded card is the same row while helpers take steps, and a new one when a state changes", () => {
-  const first = run({ steps, agents: [helper("h1", 3)] });
-  const held = reuseItems(undefined, chatTimeline(input({ messages: [ask], running: first })));
-  const card = held.items.find((item) => item.kind === "crew");
-  // The helper takes another step: the line and the marks are the same.
-  const more = run({ steps: [...steps, step("h1-t", 7, { agentId: "h1", status: "Running", finished: undefined })], agents: [helper("h1", 3, { intent: "Something else" })] });
-  const next = reuseItems(held.byKey, chatTimeline(input({ messages: [ask], running: more })));
-  assert.equal(next.items.find((item) => item.kind === "crew"), card, "kept as the same object, so it isn't drawn again");
-  // It finishes: the line and its mark change.
-  const ended = run({ steps, agents: [helper("h1", 3, { status: "Done", finished: at(8) })] });
-  const after = reuseItems(next.byKey, chatTimeline(input({ messages: [ask], running: ended })));
-  const changed = after.items.find((item) => item.kind === "crew");
-  assert.notEqual(changed, card);
-  assert.deepEqual(changed?.kind === "crew" && changed.marks, ["Done"]);
+  assert.ok(!items.some((item) => (item.kind as string) === "crew"));
 });
 
 test("a background command is crew, and the rail shows it while it runs", () => {
@@ -165,11 +137,13 @@ test("the demo computer's crew turn, and stopping a helper and a command there",
   const demo = () => backend.state.runs.find((one: Run) => one.id === "run-crew") as Run;
   const crew = crewOf(demo());
   assert.ok(crew);
-  assert.equal(crewLine(crew), "2 helpers · 1 command · 2 working");
+  assert.equal(crewLine(crew), "3 helpers · 1 command · 3 working");
   assert.deepEqual(crew.members.map((member) => [member.kind, member.name, member.stoppable]), [
     ["helper", "Code searcher", true],
     ["helper", "Docs reader", false],
     ["command", "npm run dev", true],
+    // Started by the Code searcher (the Agents list draws it under its parent).
+    ["helper", "Proration check", false],
   ]);
   assert.ok(demo().steps?.some((s) => s.agentId === "task-searcher"), "the helper's own steps say whose they are");
   assert.ok(outputLinks(demo().steps?.find((s) => s.background)?.progress).includes("http://localhost:3000/"));
@@ -182,6 +156,7 @@ test("the demo computer's crew turn, and stopping a helper and a command there",
   assert.equal(searcher?.stoppable, undefined);
   assert.ok(searcher?.finished);
   assert.ok(!demo().steps?.some((s) => (s.agentId === "task-searcher" || s.id === "task-searcher") && s.status === "Running"), "its steps under way end with it");
+  assert.equal(demo().agents?.find((agent) => agent.id === "task-searcher-sub")?.status, "Stopped", "and so does the helper it started");
 
   await backend.call("stopHelper", ["chat-crew", "crew-dev"]);
   const dev = demo().steps?.find((s) => s.id === "crew-dev");

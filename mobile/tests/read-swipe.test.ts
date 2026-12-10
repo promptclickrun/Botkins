@@ -1,19 +1,19 @@
 // Leading-edge (swipe right) read/unread toggle tests for Threads (ChatBoard):
 // 1. Permission rules and exact flag values (canChat, view-only, routine, archived, no-access).
 // 2. Swipe travel damping, trigger threshold, and gesture constants vs DRAG constants.
-// 3. Mounted ChatBoard row behavior: swipe trigger, short-swipe snap-back, cancelled swipe,
+// 3. The mounted Threads screen: swipe trigger, short-swipe snap-back, cancelled swipe,
 //    iOS left-edge guard, hold-vs-swipe coexistence, disabled rows, and accessibilityActions.
+//    The swipe is one pan for the whole list (ChatBoard.tsx): a row says which chat the finger
+//    came down on, and only that row wears the sliding style and the mark behind it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, createElement as el, useRef } from "react";
-import { create } from "zustand";
+import { act } from "react";
 import { DRAG } from "../src/features/home/drag";
 import { readToggleForChat, shouldTriggerSwipe, SWIPE_READ, swipeOffset } from "../src/features/chat/readSwipe";
-import * as readSwipeMod from "../src/features/chat/readSwipe";
-import * as sectionsMod from "../src/features/chat/sections";
-import type { ChatSummary } from "../src/link/types";
-import { applyParts, useApp } from "../src/state/store";
-import { mount, phoneModule } from "./render-phone";
+import { applyParts } from "../src/state/store";
+import { makeChat, threadsScreen } from "./threads-screen";
+
+const useAppSettings = (settings: Record<string, unknown>) => applyParts({ settings });
 
 test("readToggleForChat enforces permission, routine, and archived rules", () => {
   // Full chat access toggles both ways.
@@ -92,235 +92,72 @@ test("swipeOffset and shouldTriggerSwipe enforce leading-only damped travel and 
   assert.ok(SWIPE_READ.EDGE_GUARD > 0, "left screen edge stays free for iOS back-swipe");
 });
 
-type PanConfig = {
-  enabled?: boolean;
-  manualActivation?: boolean;
-  activeOffsetX?: number | [number, number];
-  failOffsetX?: number | [number, number];
-  failOffsetY?: number | [number, number];
-  onTouchesDown?: (event: { handlerTag: number; allTouches: { absoluteX: number; absoluteY: number }[] }) => void;
-  onTouchesMove?: (event: { handlerTag: number; allTouches: { absoluteX: number; absoluteY: number }[] }) => void;
-  onActivate?: (event: { absoluteY: number }) => void;
-  onUpdate?: (event: { translationX: number; absoluteY: number }) => void;
-  onDeactivate?: (event: { translationX: number; canceled: boolean }) => void;
-  onFinalize?: () => void;
-};
+const WORK = [{ id: "s1", name: "Work" }];
 
-function setupBoard({
-  chats,
-  archived = [],
-  canView = true,
-  canChat = true,
-  sections = [{ id: "s1", name: "Work" }],
-}: {
-  chats: ChatSummary[];
-  archived?: ChatSummary[];
-  canView?: boolean;
-  canChat?: boolean;
-  sections?: { id: string; name: string }[];
-}) {
-  const useChatSplit = create(() => ({ active: false, id: null as string | null, taps: 0, pushed: null as string | null }));
-  const flagCalls: { id: string; flags: Record<string, unknown> }[] = [];
-  const failedTags: number[] = [];
-  const activatedTags: number[] = [];
-  const panConfigs: PanConfig[] = [];
-  let hapticsSelected = 0;
-
-  applyParts({
-    bots: [{ id: "b1", name: "Glory", role: "Coder" }],
-    chats,
-    chatSections: sections,
-    meta: { capabilities: ["chat-sections-v1"], you: { kind: "owner" } },
-    live: { active: [], streams: {}, thinking: {}, requests: [], queued: {} },
-    settings: {},
-  });
-
-  const reanimated = {
-    __esModule: true,
-    default: { View: "AnimatedView", ScrollView: "AnimatedScrollView" },
-    useSharedValue: (v: unknown) => useRef({ value: v }).current,
-    useAnimatedStyle: (fn: () => unknown) => fn(),
-    useFrameCallback: () => ({ setActive() {} }),
-    withSpring: (v: unknown) => v,
-    withTiming: (v: unknown) => v,
-    scrollTo: () => {},
-  };
-
-  const ui = {
-    Badge: "Badge",
-    BotAvatar: "BotAvatar",
-    Dot: "Dot",
-    HoldMenu: (p: Record<string, unknown>) => el("HoldMenu", p, p.children as never),
-    T: (p: Record<string, unknown>) => el("T", p, p.children as never),
-    Tap: (p: Record<string, unknown>) => el("Tap", p, p.children as never),
-    haptic: {
-      tap() {},
-      select() { hapticsSelected++; },
-    },
-    radius: { md: 12, lg: 16, pill: 999 },
-    space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 28, huge: 40 },
-    useTextPrompt: () => ({ ask() {}, node: null }),
-    useTheme: () => ({
-      colors: {
-        canvas: "#fff", surface: "#f5f5f5", sunken: "#eee", raised: "#fff",
-        ink: "#000", ink2: "#222", muted: "#666", faint: "#999", line: "#ddd",
-        accent: "#923F26", onAccent: "#fff", shadow: "#000",
-      },
-      dark: false,
-    }),
-  };
-
-  const iconProxy = new Proxy({}, { get: (_, k) => String(k) });
-  const ChatBoardMod = phoneModule("../src/features/chat/ChatBoard", {
-    "@react-native-menu/menu": { MenuView: (p: { children?: unknown }) => el("MenuView", null, p.children as never) },
-    "expo-router": { router: { push() {} } },
-    "lucide-react-native": iconProxy,
-    "react-native": { Alert: { alert() {} }, View: "View" },
-    "react-native-gesture-handler": {
-      GestureDetector: (p: { gesture?: unknown; children?: unknown }) => el("GestureDetector", { gesture: p.gesture }, p.children as never),
-      GestureStateManager: {
-        fail: (tag: number) => { failedTags.push(tag); },
-        activate: (tag: number) => { activatedTags.push(tag); },
-      },
-      useCompetingGestures: (...gestures: unknown[]) => ({ kind: "competing", gestures }),
-      usePanGesture: (config: PanConfig) => {
-        panConfigs.push(config);
-        return { kind: "pan", config };
-      },
-    },
-    "react-native-reanimated": reanimated,
-    "react-native-worklets": {
-      scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => { fn(...args); },
-    },
-    "@/features/home/drag": { DRAG },
-    "@/state/hooks": {
-      activityLabel: () => "",
-      useCan: (_scope: string, action: string) => (action === "view" ? canView : canChat),
-      useCapability: () => false,
-      useChatActivity: () => "idle",
-      usePart: (k: string) => useApp((s) => s.parts[k as keyof typeof s.parts]),
-    },
-    "@/state/link": {
-      api: {
-        setChatFlags: async (id: string, flags: Record<string, unknown>) => {
-          flagCalls.push({ id, flags });
-        },
-      },
-      attempt: async (p: Promise<unknown>) => p,
-    },
-    "@/state/store": { useApp },
-    "@/state/time": { ago: () => "1m" },
-    "./split": { openFromList: () => {}, useChatSplit },
-    "./workers": { ThreadWorkers: "ThreadWorkers", useChildWork: () => undefined },
-    "@/ui": ui,
-    "./bits": { GroupFace: "GroupFace", plainPreview: (text: string) => text },
-    "./people": { myPlace: () => "manages", myself: () => ({ kind: "owner" }) },
-    "./readSwipe": readSwipeMod,
-    "./sectionMenus": { moveToSection: () => ({ id: "s", title: "Move" }), runSectionAction: () => {}, runSectionChoice: () => false, sectionActions: () => [] },
-    "./sections": sectionsMod,
-    "./titleActions": { regenerateTitle: () => {}, regenerateTitleAction: { id: "regen", title: "Regen" } },
-    "./exportActions": { canExport: () => false, exportA11yActions: () => [], exportChat: async () => {}, exportFormatOf: () => null, exportMenuAction: () => ({ id: "export", title: "Export" }) },
-  });
-
-  const botsMap = new Map([["b1", { id: "b1", name: "Glory", role: "Coder" }]]);
-  const scroll = { ref: { current: null }, offset: { value: 0 }, height: { value: 800 }, content: { value: 800 }, top: { value: 0 } };
-  const element = el(ChatBoardMod.ChatBoard, {
-    chats,
-    archived,
-    sections,
-    bots: botsMap,
-    searching: false,
-    scroll,
-    onDragging: () => {},
-    flat: true,
-  });
-
-  return {
-    element,
-    flagCalls,
-    failedTags,
-    activatedTags,
-    panConfigs,
-    getHapticsSelected: () => hapticsSelected,
-  };
+/** A finger comes down at a point (the UI thread hears first, both pans), then the row under it tells the list. */
+async function fingerDown(ctx: ReturnType<typeof threadsScreen>, view: Awaited<ReturnType<ReturnType<typeof threadsScreen>["show"]>>, tag: number, title: string | null, x = 80) {
+  const { drag, swipe } = ctx.pans();
+  drag.onTouchesDown?.({ handlerTag: tag + 1000, allTouches: [{ absoluteX: x, absoluteY: 120 }] });
+  swipe.onTouchesDown?.({ handlerTag: tag, allTouches: [{ absoluteX: x, absoluteY: 120 }] });
+  if (title) await view.touch(title);
 }
 
-function makeChat(overrides: Partial<ChatSummary> & { id: string }): ChatSummary {
-  return {
-    botId: "b1",
-    title: "Chat " + overrides.id,
-    time: 1_700_000_000_000,
-    count: 3,
-    ...overrides,
-  };
+/** The whole of a swipe on a chat's row: down, activate, travel, let go. */
+async function swipeRow(ctx: ReturnType<typeof threadsScreen>, view: Awaited<ReturnType<ReturnType<typeof threadsScreen>["show"]>>, tag: number, title: string, travel: number, canceled = false) {
+  await fingerDown(ctx, view, tag, title);
+  const { swipe } = ctx.pans();
+  await act(async () => {
+    swipe.onActivate?.({ absoluteX: 96, absoluteY: 120 });
+    swipe.onUpdate?.({ translationX: travel, absoluteX: 80 + travel, absoluteY: 120 });
+    swipe.onDeactivate?.({ translationX: travel, canceled });
+    swipe.onFinalize?.();
+  });
 }
 
-test("ChatBoard leading swipe triggers read/unread toggle, snaps back on short/cancelled swipe, and wires a11y action", async (t) => {
+test("Threads leading swipe triggers read/unread toggle, snaps back on short/cancelled swipe, and wires a11y action", async (t) => {
   const unreadChat = makeChat({ id: "c-unread", title: "Unread Thread", unread: true, time: 1_700_000_002_000 });
   const readChat = makeChat({ id: "c-read", title: "Read Thread", unread: false, time: 1_700_000_001_000 });
-  const ctx = setupBoard({ chats: [unreadChat, readChat] });
+  const ctx = threadsScreen({ chats: [unreadChat, readChat], sections: WORK });
+  const view = await ctx.show();
+  t.after(view.unmount);
 
-  const screen = await mount(ctx.element);
-  t.after(screen.unmount);
+  // The list has one drag pan and one swipe pan, whatever the number of rows.
+  assert.equal(ctx.panConfigs.length, 2);
+  const { swipe } = ctx.pans();
+  // It takes the touch itself, once JS has said the finger is on a chat it can mark: started by
+  // distance alone it could start on the chips above the list before it was told to give up there.
+  assert.equal(swipe.manualActivation, true);
+  assert.equal(swipe.activeOffsetX, undefined);
 
-  // Each row registers [dragPan, swipePan] via useCompetingGestures.
-  const swipePans = ctx.panConfigs.filter((c) => !c.manualActivation);
-  assert.equal(swipePans.length, 2);
-
-  const [unreadSwipe, readSwipe] = swipePans;
-  assert.equal(unreadSwipe!.enabled, true);
-  assert.equal(unreadSwipe!.activeOffsetX, SWIPE_READ.ACTIVATE_X);
-  assert.equal(unreadSwipe!.failOffsetX, SWIPE_READ.FAIL_LEFT_X);
-  assert.deepEqual(unreadSwipe!.failOffsetY, [-SWIPE_READ.FAIL_Y, SWIPE_READ.FAIL_Y]);
+  // No row has the mark behind it, or the sliding style, until a finger comes down on it.
+  const marks = () => view.root().findAll((one) => one.type === ("Text" as never) && (one.props.children === "Read" || one.props.children === "Unread"));
+  assert.equal(marks().length, 0);
 
   // Short swipe below TRIGGER_X does not fire setChatFlags or haptics.
-  await act(async () => {
-    unreadSwipe!.onTouchesDown?.({ handlerTag: 10, allTouches: [{ absoluteX: 80, absoluteY: 120 }] });
-    unreadSwipe!.onActivate?.({ absoluteY: 120 });
-    unreadSwipe!.onUpdate?.({ translationX: SWIPE_READ.TRIGGER_X - 10, absoluteY: 120 });
-    unreadSwipe!.onDeactivate?.({ translationX: SWIPE_READ.TRIGGER_X - 10, canceled: false });
-    unreadSwipe!.onFinalize?.();
-  });
+  await swipeRow(ctx, view, 10, "Unread Thread", SWIPE_READ.TRIGGER_X - 10);
   assert.equal(ctx.flagCalls.length, 0);
-  assert.equal(ctx.getHapticsSelected(), 0);
+  assert.equal(ctx.counts.haptics, 0);
+  // The touched row, and only it, has the mark: it says what letting go would do.
+  assert.deepEqual(marks().map((one) => one.props.children), ["Read"]);
 
   // Cancelled swipe past TRIGGER_X does not fire setChatFlags.
-  await act(async () => {
-    unreadSwipe!.onTouchesDown?.({ handlerTag: 11, allTouches: [{ absoluteX: 80, absoluteY: 120 }] });
-    unreadSwipe!.onActivate?.({ absoluteY: 120 });
-    unreadSwipe!.onUpdate?.({ translationX: SWIPE_READ.TRIGGER_X + 10, absoluteY: 120 });
-    unreadSwipe!.onDeactivate?.({ translationX: SWIPE_READ.TRIGGER_X + 10, canceled: true });
-    unreadSwipe!.onFinalize?.();
-  });
+  await swipeRow(ctx, view, 11, "Unread Thread", SWIPE_READ.TRIGGER_X + 10, true);
   assert.equal(ctx.flagCalls.length, 0);
-  assert.equal(ctx.getHapticsSelected(), 1);
+  assert.equal(ctx.counts.haptics, 1);
 
   // Full swipe past TRIGGER_X on unread chat marks it read.
-  await act(async () => {
-    unreadSwipe!.onTouchesDown?.({ handlerTag: 12, allTouches: [{ absoluteX: 80, absoluteY: 120 }] });
-    unreadSwipe!.onActivate?.({ absoluteY: 120 });
-    unreadSwipe!.onUpdate?.({ translationX: SWIPE_READ.TRIGGER_X + 12, absoluteY: 120 });
-    unreadSwipe!.onDeactivate?.({ translationX: SWIPE_READ.TRIGGER_X + 12, canceled: false });
-    unreadSwipe!.onFinalize?.();
-  });
+  await swipeRow(ctx, view, 12, "Unread Thread", SWIPE_READ.TRIGGER_X + 12);
   assert.deepEqual(ctx.flagCalls, [{ id: "c-unread", flags: { unread: false } }]);
-  assert.equal(ctx.getHapticsSelected(), 2);
+  assert.equal(ctx.counts.haptics, 2);
 
-  // Full swipe past TRIGGER_X on read chat marks it unread.
-  await act(async () => {
-    readSwipe!.onTouchesDown?.({ handlerTag: 13, allTouches: [{ absoluteX: 80, absoluteY: 200 }] });
-    readSwipe!.onActivate?.({ absoluteY: 200 });
-    readSwipe!.onUpdate?.({ translationX: SWIPE_READ.TRIGGER_X + 4, absoluteY: 200 });
-    readSwipe!.onDeactivate?.({ translationX: SWIPE_READ.TRIGGER_X + 4, canceled: false });
-    readSwipe!.onFinalize?.();
-  });
+  // Full swipe past TRIGGER_X on read chat marks it unread; the mark moved to that row.
+  await swipeRow(ctx, view, 13, "Read Thread", SWIPE_READ.TRIGGER_X + 4);
   assert.deepEqual(ctx.flagCalls[1], { id: "c-read", flags: { unread: true } });
+  assert.deepEqual(marks().map((one) => one.props.children), ["Unread"]);
 
-  // Matching accessibilityActions ("Mark as read" / "Mark as unread") exist on Tap and invoke setChatFlags.
-  const taps = screen.root.root.findAllByType("Tap" as never);
-  const unreadTap = taps.find((n) => String(n.props.accessibilityLabel).startsWith("Unread Thread"));
-  const readTap = taps.find((n) => String(n.props.accessibilityLabel).startsWith("Read Thread"));
-  assert.ok(unreadTap && readTap);
+  // Matching accessibilityActions ("Mark as read" / "Mark as unread") exist on the row and invoke setChatFlags.
+  const unreadTap = view.row("Unread Thread");
+  const readTap = view.row("Read Thread");
   assert.deepEqual(
     (unreadTap.props.accessibilityActions as { name: string; label: string }[]).find((a) => a.name === "unread"),
     { name: "unread", label: "Mark as read" },
@@ -340,95 +177,134 @@ test("ChatBoard leading swipe triggers read/unread toggle, snaps back on short/c
   ]);
 });
 
-test("ChatBoard swipe yields to iOS left-edge back-swipe and hold-then-move drag, but stays alive once active", async (t) => {
+test("Threads swipe yields to iOS left-edge back-swipe and hold-then-move drag, but stays alive once active", async (t) => {
   const origNow = Date.now;
   let now = 10_000;
   Date.now = () => now;
   t.after(() => { Date.now = origNow; });
 
-  const chat = makeChat({ id: "c1", unread: true });
-  const ctx = setupBoard({ chats: [chat] });
-  const screen = await mount(ctx.element);
-  t.after(screen.unmount);
+  const chat = makeChat({ id: "c1", title: "One", unread: true });
+  const ctx = threadsScreen({ chats: [chat], sections: WORK });
+  const view = await ctx.show();
+  t.after(view.unmount);
+  const { swipe } = ctx.pans();
 
-  const swipePan = ctx.panConfigs.find((c) => !c.manualActivation)!;
-
-  // Touch inside the left edge guard fails swipePan immediately for iOS interactive pop.
-  swipePan.onTouchesDown?.({ handlerTag: 101, allTouches: [{ absoluteX: SWIPE_READ.EDGE_GUARD - 4, absoluteY: 120 }] });
+  // Touch inside the left edge guard fails the swipe immediately for iOS interactive pop.
+  await fingerDown(ctx, view, 101, "One", SWIPE_READ.EDGE_GUARD - 4);
   assert.deepEqual(ctx.failedTags, [101]);
 
-  // Holding for DRAG.HOLD_MS before swipe activates fails swipePan so dragPan owns the movement.
+  // Holding for DRAG.HOLD_MS before the swipe activates fails it so the drag owns the movement.
   now = 20_000;
-  swipePan.onTouchesDown?.({ handlerTag: 102, allTouches: [{ absoluteX: 80, absoluteY: 120 }] });
+  await fingerDown(ctx, view, 102, "One");
   now = 20_000 + DRAG.HOLD_MS;
-  swipePan.onTouchesMove?.({ handlerTag: 102, allTouches: [{ absoluteX: 89, absoluteY: 120 }] });
+  swipe.onTouchesMove?.({ handlerTag: 102, allTouches: [{ absoluteX: 89, absoluteY: 120 }] });
   assert.deepEqual(ctx.failedTags, [101, 102]);
 
-  // Once swipePan activates before DRAG.HOLD_MS, holding/dragging past DRAG.HOLD_MS does NOT fail it.
+  // Once the swipe activates before DRAG.HOLD_MS, holding/dragging past DRAG.HOLD_MS does NOT fail it.
   now = 30_000;
-  swipePan.onTouchesDown?.({ handlerTag: 103, allTouches: [{ absoluteX: 80, absoluteY: 120 }] });
+  await fingerDown(ctx, view, 103, "One");
   now = 30_050;
-  swipePan.onActivate?.({ absoluteY: 120 });
+  swipe.onActivate?.({ absoluteX: 96, absoluteY: 120 });
   now = 30_000 + DRAG.HOLD_MS + 250;
-  swipePan.onTouchesMove?.({ handlerTag: 103, allTouches: [{ absoluteX: 170, absoluteY: 120 }] });
+  swipe.onTouchesMove?.({ handlerTag: 103, allTouches: [{ absoluteX: 170, absoluteY: 120 }] });
   assert.deepEqual(ctx.failedTags, [101, 102], "active swipe must not fail after DRAG.HOLD_MS");
+  swipe.onFinalize?.();
+
+  // A finger that did not come down on a chat (the title, the search field, a chip) swipes nothing:
+  // the pan is never started there, however far and fast it goes sideways (the chips keep their
+  // own scrolling), and an activation that slips through does nothing.
+  now = 40_000;
+  await fingerDown(ctx, view, 104, null);
+  now = 40_030;
+  swipe.onTouchesMove?.({ handlerTag: 104, allTouches: [{ absoluteX: 80 + SWIPE_READ.ACTIVATE_X + 60, absoluteY: 120 }] });
+  assert.deepEqual(ctx.activatedTags, [], "never started");
+  assert.deepEqual(ctx.failedTags, [101, 102]);
+
+  // On a chat it starts once the finger has gone far enough sideways; up, down or left gives up.
+  now = 41_000;
+  await fingerDown(ctx, view, 106, "One");
+  swipe.onTouchesMove?.({ handlerTag: 106, allTouches: [{ absoluteX: 80 + SWIPE_READ.ACTIVATE_X - 2, absoluteY: 120 }] });
+  assert.deepEqual(ctx.activatedTags, [], "not yet");
+  swipe.onTouchesMove?.({ handlerTag: 106, allTouches: [{ absoluteX: 80 + SWIPE_READ.ACTIVATE_X, absoluteY: 121 }] });
+  assert.deepEqual(ctx.activatedTags, [106]);
+  now = 42_000;
+  await fingerDown(ctx, view, 107, "One");
+  swipe.onTouchesMove?.({ handlerTag: 107, allTouches: [{ absoluteX: 84, absoluteY: 120 + SWIPE_READ.FAIL_Y + 1 }] });
+  now = 43_000;
+  await fingerDown(ctx, view, 108, "One");
+  swipe.onTouchesMove?.({ handlerTag: 108, allTouches: [{ absoluteX: 80 + SWIPE_READ.FAIL_LEFT_X - 1, absoluteY: 120 }] });
+  assert.deepEqual(ctx.failedTags, [101, 102, 107, 108], "the page's scroll and a leftward move keep the touch");
+
+  // The row under the finger is said from JS a moment after the touch begins. While the JS thread
+  // is busy nothing is decided; the swipe starts as soon as it is known, a little late, not lost.
+  now = 44_000;
+  const { drag } = ctx.pans();
+  drag.onTouchesDown?.({ handlerTag: 1109, allTouches: [{ absoluteX: 80, absoluteY: 120 }] });
+  swipe.onTouchesDown?.({ handlerTag: 109, allTouches: [{ absoluteX: 80, absoluteY: 120 }] });
+  swipe.onTouchesMove?.({ handlerTag: 109, allTouches: [{ absoluteX: 80 + SWIPE_READ.ACTIVATE_X + 4, absoluteY: 120 }] });
+  assert.ok(!ctx.activatedTags.includes(109) && !ctx.failedTags.includes(109), "nothing decided while JS has not answered");
+  await view.touch("One");
+  swipe.onTouchesMove?.({ handlerTag: 109, allTouches: [{ absoluteX: 80 + SWIPE_READ.ACTIVATE_X + 9, absoluteY: 120 }] });
+  assert.ok(ctx.activatedTags.includes(109), "started once the row was known");
+  await fingerDown(ctx, view, 105, null);
+  await act(async () => {
+    swipe.onActivate?.({ absoluteX: 96, absoluteY: 120 });
+    swipe.onUpdate?.({ translationX: SWIPE_READ.TRIGGER_X + 20, absoluteX: 200, absoluteY: 120 });
+    swipe.onDeactivate?.({ translationX: SWIPE_READ.TRIGGER_X + 20, canceled: false });
+    swipe.onFinalize?.();
+  });
+  assert.equal(ctx.flagCalls.length, 0);
+  assert.equal(ctx.counts.haptics, 0);
 });
 
-test("ChatBoard disables swipe and a11y unread action for routine, archived, and view-only read chats", async (t) => {
+test("Threads disables swipe and a11y unread action for routine, archived, and view-only read chats", async (t) => {
+  const origNow = Date.now;
+  let now = 10_000;
+  Date.now = () => now;
+  t.after(() => { Date.now = origNow; });
   const viewUnread = makeChat({ id: "c-view-unread", title: "View Unread", unread: true, time: 1_700_000_004_000 });
   const viewRead = makeChat({ id: "c-view-read", title: "View Read", unread: false, time: 1_700_000_003_000 });
   const routine = makeChat({
     id: "c-routine",
     title: "Morning Routine",
     unread: true,
-    schedules: [{ id: "r1", routine: true, when: "daily 8am" }],
+    schedules: [{ id: "r1", routine: true, when: "daily 8am" }] as never,
     time: 1_700_000_002_000,
   });
   const archived = makeChat({ id: "c-archived", title: "Old Chat", unread: true, archived: true, time: 1_700_000_001_000 });
 
-  const ctx = setupBoard({
-    chats: [viewUnread, viewRead, routine],
-    archived: [archived],
-    canView: true,
-    canChat: false,
-  });
-  const screen = await mount(ctx.element);
-  t.after(screen.unmount);
+  const ctx = threadsScreen({ chats: [viewUnread, viewRead, routine, archived], sections: WORK, canView: true, canChat: false });
+  const view = await ctx.show();
+  t.after(view.unmount);
+  // Routine chats are hidden until asked for, and archived ones sit under their row: show both.
+  await act(async () => void useAppSettings({ showRoutineChats: true }));
+  await act(async () => void view.root().findAll((one) => one.type === ("Tap" as never) && String(one.props.accessibilityLabel).startsWith("Archived, "))[0]!.props.onPress());
+  assert.deepEqual(view.titles(), ["View Unread", "View Read", "Morning Routine", "Old Chat"]);
+  const { swipe } = ctx.pans();
 
-  // Only the unread non-routine, non-archived chat gets swipeEnabled = true.
-  const swipePans = ctx.panConfigs.filter((c) => !c.manualActivation);
-  assert.deepEqual(
-    swipePans.map((p) => p.enabled),
-    [true, false, false, false],
-  );
+  // Only the unread non-routine, non-archived chat can be swiped: on the others the pan is never started.
+  let tag = 200;
+  const swipes = async (title: string) => {
+    now += 1000;
+    const mine = ++tag;
+    await fingerDown(ctx, view, mine, title);
+    now += 30;
+    swipe.onTouchesMove?.({ handlerTag: mine, allTouches: [{ absoluteX: 80 + SWIPE_READ.ACTIVATE_X, absoluteY: 120 }] });
+    return ctx.activatedTags.includes(mine);
+  };
+  assert.deepEqual([await swipes("View Unread"), await swipes("View Read"), await swipes("Morning Routine"), await swipes("Old Chat")], [true, false, false, false]);
 
   // Only the view-only unread chat exposes the "unread" accessibilityAction ("Mark as read").
-  const taps = screen.root.root.findAllByType("Tap" as never);
-  const byTitle = (prefix: string) => taps.find((n) => String(n.props.accessibilityLabel).startsWith(prefix))!;
-  assert.deepEqual(
-    (byTitle("View Unread").props.accessibilityActions as { name: string; label: string }[]).find((a) => a.name === "unread"),
-    { name: "unread", label: "Mark as read" },
-  );
-  assert.equal(
-    (byTitle("View Read").props.accessibilityActions as { name: string; label: string }[] | undefined)?.find((a) => a.name === "unread"),
-    undefined,
-  );
-  assert.equal(
-    (byTitle("Morning Routine").props.accessibilityActions as { name: string; label: string }[] | undefined)?.find((a) => a.name === "unread"),
-    undefined,
-  );
-  assert.equal(
-    (byTitle("Old Chat").props.accessibilityActions as { name: string; label: string }[] | undefined)?.find((a) => a.name === "unread"),
-    undefined,
-  );
+  const action = (title: string) => (view.row(title).props.accessibilityActions as { name: string; label: string }[] | undefined)?.find((a) => a.name === "unread");
+  assert.deepEqual(action("View Unread"), { name: "unread", label: "Mark as read" });
+  assert.equal(action("View Read"), undefined);
+  assert.equal(action("Morning Routine"), undefined);
+  assert.equal(action("Old Chat"), undefined);
 
   // Swiping the view-only unread chat sends unread: false.
-  await act(async () => {
-    swipePans[0]!.onTouchesDown?.({ handlerTag: 201, allTouches: [{ absoluteX: 80, absoluteY: 120 }] });
-    swipePans[0]!.onActivate?.({ absoluteY: 120 });
-    swipePans[0]!.onUpdate?.({ translationX: SWIPE_READ.TRIGGER_X + 5, absoluteY: 120 });
-    swipePans[0]!.onDeactivate?.({ translationX: SWIPE_READ.TRIGGER_X + 5, canceled: false });
-    swipePans[0]!.onFinalize?.();
-  });
+  await swipeRow(ctx, view, 301, "View Unread", SWIPE_READ.TRIGGER_X + 5);
   assert.deepEqual(ctx.flagCalls, [{ id: "c-view-unread", flags: { unread: false } }]);
+  // A swipe that reaches a row without the action does nothing.
+  await swipeRow(ctx, view, 302, "View Read", SWIPE_READ.TRIGGER_X + 5);
+  assert.equal(ctx.flagCalls.length, 1);
 });

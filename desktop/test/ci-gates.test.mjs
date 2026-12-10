@@ -135,7 +135,8 @@ test("carousel indicator dots stay readable (>= 3:1) on their pill track across 
   assert.ok(activeHoverBg, ".chat-carousel-dot.active:hover must declare background to beat global button:hover");
 
   const failures = [];
-  for (const palette of (await contrast.palettes()).filter((p) => p.platform === "desktop")) {
+  // The veiled backdrop palettes hold only the chat's text colours: the dots sit on their own opaque pill, which no veil changes.
+  for (const palette of (await contrast.palettes()).filter((p) => p.platform === "desktop" && !p.theme.startsWith("veiled-"))) {
     const lookup = (name) => palette.vars[name];
     const track = parseColor(pillBg, lookup);
     assert.ok(track && track.a === 1, `${palette.theme} ${palette.mode}: pill track must be opaque`);

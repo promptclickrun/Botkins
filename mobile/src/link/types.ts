@@ -3,6 +3,7 @@
 import type { AgentCall } from "../../../desktop/src/shared/agentCalls";
 import type { RouteStep, RouterModelEdit, RouterRun, RouterSetting, RouterStatus, RouterTrace, TurnMode } from "../../../desktop/src/shared/modelRouter";
 import type { ChildWorkDetailView, ChildWorkRow, ChildWorkStepView } from "../../../desktop/src/shared/childWork";
+import type { PullRequestCheck, PullRequestMore } from "../../../desktop/src/shared/pullRequest";
 import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "../../../desktop/src/shared/projectCoordinator";
 export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "../../../desktop/src/shared/projectCoordinator";
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../desktop/src/shared/taskPipelines";
@@ -11,6 +12,7 @@ import type { ProtonCalls, ProtonStatusFields } from "./proton-pass";
 type LinkProtonCall<K extends keyof ProtonCalls> = (...args: Parameters<ProtonCalls[K]>) => Awaited<ReturnType<ProtonCalls[K]>>;
 import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "../../../desktop/src/shared/askCard";
 import type { RoutineRunDetail, RoutineRunList } from "../../../desktop/src/shared/routineRuns";
+import type { ImageGen, ImageSettings, ImageSettingsPatch, ImageTestResult } from "../../../desktop/src/shared/imageGen";
 
 export type SkillUpload = { filename: string; data: string; replace?: string[] };
 export type SkillImportResult = { added: string[]; conflicts: string[] };
@@ -602,9 +604,10 @@ export type Catalog = { choices: Capability[]; servers: { name: string; status: 
 /** `uploadId` comes back from a host that keeps files by the phone's own id (a retry returns the same file). */
 export type UploadedFile = { id: string; uploadId?: string; name: string; path: string; size: number };
 /** A pull request of the repository a chat's project works in. */
-export type PullRequestDetail = PullRequest & {
+/** "pr-panel-v2" adds the optional fields of `PullRequestMore` and a check's `url`, times and workflow (desktop/src/shared/pullRequest.ts). */
+export type PullRequestDetail = PullRequest & PullRequestMore & {
   body: string; createdAt: string; summary: string; review: string;
-  checks: { name: string; result: string }[];
+  checks: PullRequestCheck[];
   files: { path: string; additions: number; deletions: number }[];
 };
 export type PullAnswer<T> = ({ available: true } & T) | { available: false; reason: string };
@@ -1095,6 +1098,8 @@ export type Run = RunSummary & {
   connects?: ConnectCard[];
   /** Tools with an MCP App view that ran in this turn. */
   mcpApps?: McpAppCard[];
+  /** Pictures a bot made in this turn ("image-gen-v1"; docs/link-contract.md, "Image generation"), in the order they started. */
+  images?: ImageGen[];
   /** Private Claude artifacts published or updated in this turn. */
   claudeArtifacts?: { id: string; title: string; url: string; size?: number; action?: "publish" | "update"; time: number; private?: boolean }[];
   options?: { label: string; prompt: string; description?: string }[];
@@ -2074,8 +2079,11 @@ export type Preferences = {
   sidebar?: { order: string[]; hidden?: string[]; collapsed: boolean; picked?: boolean };
   /** Synced chat display choices across desktop and mobile ("sync-settings-v1"). */
   chatDisplay?: {
+    /** The old pair, which an older device reads; Work in chat (`work`, "work-in-chat-v1") replaced it. */
     steps?: "open" | "folded" | "failed";
     thinking?: "open" | "folded" | "hidden";
+    /** Settings › Chat › Work in chat ("work-in-chat-v1"). Absent when only the old pair was ever saved. */
+    work?: "off" | "lines" | "full";
     updates?: boolean;
     foldFinishedSteps?: boolean;
     completionPosition?: "latest" | "beginning";
@@ -2223,6 +2231,21 @@ export type Artifact = {
 export type ArtifactPage = { items: Artifact[]; nextCursor: string | null };
 /** A piece of a file, as base64. `nextOffset` is where the next piece starts; null at the end. A folder has no data. */
 export type ArtifactChunk = { artifact: Artifact; data: string; encoding: "base64"; offset: number; nextOffset: number | null };
+
+/**
+ * A chat's workspace files, read-only ("workspace-files-v1"; docs/link-contract.md, "A chat's workspace
+ * files"): a browser that opens at the chat's working folder and can go up to the top of the disk.
+ * Every path is whole. A file is read with `artifacts.read` by its path.
+ */
+export type FilePlace = { path: string; name: string; kind: "working" | "project" | "home" | "disk" };
+export type FilePlaces = { start: string; places: FilePlace[] };
+/** An entry of a folder. Hidden: its name starts with a dot. Ignored: the folder's git repository ignores it. */
+export type FileEntry = { name: string; path: string; kind: "file" | "folder"; size: number | null; mtime: number; hidden?: true; ignored?: true; link?: true };
+/** A folder's entries, folders first, at most 2,000; `omitted` counts the rest. `parent` is null at the top of a disk. */
+export type FileListing = { path: string; name: string; parent: string | null; repo: boolean; entries: FileEntry[]; omitted: number };
+export type FileMatch = { name: string; path: string; kind: "file" | "folder" };
+/** Best first. `more`: more matched than were sent. `partial`: the search stopped early. */
+export type FileFind = { path: string; query: string; items: FileMatch[]; more: boolean; partial: boolean };
 /** `cacheHitRate`: read from cache ÷ (uncached input + read + written), null when no run counts it. Both cache fields are absent from an older computer. */
 /** How the turns of a usage row went. Absent from an older computer. */
 export type UsagePerformance = { medianMs: number | null; firstTokenMs: number | null; firstTokenSamples?: number; toolsPerTurn: number | null; finished: number; failed: number; stopped: number; interrupted: number };
@@ -2259,6 +2282,7 @@ export type UsageExportRequest = { days: number; harness?: string; range?: { fro
 /**
  * `capabilities` names what this computer's link can do beyond the basics: "credentials-v1",
  * "pr-panel-v1" (owner-only pull request details and per-file patches),
+ * "pr-panel-v2" (the same details with mergeability, labels, reviewers, totals, check links and a timeline),
  * "screen-v1", "prs-v1", "uploads-v1", "relay-v1" (the computer keeps a relay open, so a phone away
  * from its network can reach it), "push-v1" (notifications and Live Activities), "device-v1" (tools
  * that run on a phone), "voice-v1" (speech through the computer's providers, and live voice),
@@ -2296,6 +2320,7 @@ export type UsageExportRequest = { days: number; harness?: string; range?: { fro
  * "project-clone-v1" (clone from GitHub on the computer),
  * "project-jobs-v1" (a project's jobs: a prompt per bot, each in its own chat and git worktree; `ChatSummary.job` and eight calls),
  * "project-artifacts-v1" (artifacts attached to a project: `Project.artifacts` and three calls).
+ * "workspace-files-v1" (a read-only file browser beside a chat, the owner's: it starts at the chat's working folder and reaches the top of the disk; `files.places`, `files.list`, `files.find`; contents through `artifacts.read`).
  * "project-chat-v1" (a project's own chat: `projectChat`, `ChatSummary.projectChat` and `lastAgent`, and `send`'s `agent`: the agent, and its model, per message).
  * "project-coordinator-v1" (a project's Coordinator and Brief: `Project.coordinator` and `brief`, `ChatSummary.thread`, `Message.projectCard`, and five calls).
  * "model-router-v1" (Botkins Router: a virtual model `{ provider: "botkins-router", model: "router", reasoningEffort: lite|balanced|ultra }` for chats, bots and defaults; `Settings.router`, `Message.router`, `routerStatus` and `setRouter`),
@@ -3671,6 +3696,12 @@ export type Calls = {
   "claudeArtifacts.setModel"(model: "haiku" | "sonnet" | "opus"): { available: boolean; installed: boolean; signedIn: boolean; subscription: boolean; version?: string; account?: string; plan?: string; reason?: string; model: "haiku" | "sonnet" | "opus"; models: ("haiku" | "sonnet" | "opus")[]; grants: { botId: string; botName: string; grantedAt: number }[] };
   "claudeArtifacts.setBotApproval"(botId: string, allowed: boolean): { available: boolean; installed: boolean; signedIn: boolean; subscription: boolean; version?: string; account?: string; plan?: string; reason?: string; model: "haiku" | "sonnet" | "opus"; models: ("haiku" | "sonnet" | "opus")[]; grants: { botId: string; botName: string; grantedAt: number }[] };
   "claudeArtifacts.revokeBotApproval"(botId: string): { available: boolean; installed: boolean; signedIn: boolean; subscription: boolean; version?: string; account?: string; plan?: string; reason?: string; model: "haiku" | "sonnet" | "opus"; models: ("haiku" | "sonnet" | "opus")[]; grants: { botId: string; botName: string; grantedAt: number }[] };
+  /** Image generation ("image-gen-v1"): its settings, a provider's key (in, never out), a test picture, and Try again on a chat's item. */
+  "images.settings"(refresh?: boolean): ImageSettings;
+  "images.set"(patch: ImageSettingsPatch): ImageSettings;
+  "images.setKey"(provider: "openai" | "gemini" | "fal" | "compatible", key: string | null): ImageSettings;
+  "images.test"(): ImageTestResult;
+  "images.retry"(chatId: string, runId: string, id: string): { ok: true };
   /** Live iOS Simulator and Android Emulator host/node management ("simulators-v1", owner-only). */
   "simulators.status"(options?: { chatId?: string; force?: boolean }): SimulatorStatus;
   "simulators.install"(options?: { chatId?: string }): SimulatorStatus;
@@ -3902,6 +3933,12 @@ export type Calls = {
   "artifacts.thumbnail"(id: string, options?: { size?: number }): { data: string; mime: string } | null;
   /** The artifacts behind paths written in a chat's messages, in the order asked (20 at most). Null: not available. */
   "artifacts.resolve"(query: { chatId: string; paths: string[] }): { items: (Artifact | null)[] };
+  /** Where a chat's file browser starts, and its quick places ("workspace-files-v1", the owner's). */
+  "files.places"(chatId: string): FilePlaces;
+  /** One folder by its whole path; the chat's start without one. */
+  "files.list"(query: { chatId: string; path?: string }): FileListing;
+  /** Files and folders found by name (1 to 200 characters) under a folder (the chat's start without one), best first; `limit` 1 to 200, 50 unless said. */
+  "files.find"(query: { chatId: string; path?: string; query: string; limit?: number }): FileFind;
   /** Clears the workspace cache. Chats, bots, panels and routines stay. Needs "maintenance-v1". */
   clearCache(): void;
   /** Stops the built-in Chromium browser if running and deletes its persistent profile data. */

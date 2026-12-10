@@ -154,6 +154,8 @@ const config: ExpoConfig = {
     ["expo-audio", { microphonePermission: "Botkins uses the microphone when you dictate a message or talk with a bot.", enableBackgroundRecording: true, enableBackgroundPlayback: true }],
     ["expo-speech-recognition", { microphonePermission: "Botkins uses the microphone when you dictate a message or talk with a bot.", speechRecognitionPermission: "Botkins turns what you say into the text of a message." }],
     ["@config-plugins/react-native-webrtc", { cameraPermission: "Botkins uses the camera to scan the pairing code and to take a photo for a message.", microphonePermission: "Botkins uses the microphone when you dictate a message or talk with a bot." }],
+    // The chat cache's database (src/state/chatCacheDb.ts). Plain SQLite: no FTS, SQLCipher or extensions.
+    "expo-sqlite",
     // The Watch app, Live Activities/widgets, and notification extensions (targets/).
     "@bacons/apple-targets",
     "./plugins/withShortcuts.js",

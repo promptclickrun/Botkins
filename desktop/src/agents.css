@@ -36,6 +36,9 @@
 .botkin-head {
   /* The kit's pivot in its 256-unit artboard is (128,172). */
   transform-origin: 50% 67.1875%;
+}
+/* Only an avatar that moves gets its own layer; a list's still avatars are painted with their row. */
+.bot-avatar[data-moving] .botkin-head {
   will-change: transform;
 }
 .botkin-face ellipse {

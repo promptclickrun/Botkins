@@ -14,6 +14,8 @@
 //   BOTKINS_DEV_AGENTS=off                act as an older computer, without "agent-templates-v1" (docs/agent-templates.md)
 //   BOTKINS_DEV_BOT_VOICE=off             act as an older computer, without "bot-voice-v1" (a voice of its own for each bot)
 //   BOTKINS_DEV_AUTO_APPROVE=1            approve team join requests after a short wait
+//   BOTKINS_DEV_CHATS=1200                add that many chats, as a busy person has (mock-bulk.mjs)
+//   BOTKINS_DEV_LONG_CHAT=2000            add one chat of that many messages, with long replies, tables and code
 //   BOTKINS_DEV_VOICE=mac                 speech for trying a gadget, with no key: macOS `say` reads replies, and
 //                                         BOTKINS_DEV_STT="<command>" hears (it gets a WAV file's path and prints the
 //                                         words; without it every recording is kept in <dir> and heard as BOTKINS_DEV_HEARD)
@@ -34,12 +36,15 @@ import { createInterface } from "node:readline";
 import { introduce, serialLines } from "./gadget-setup.mjs";
 import { LinkHost, qrText } from "./index.mjs";
 import { REMOTE_METHODS } from "./methods.mjs";
-import { MockBackend } from "./mock-backend.mjs";
+import { MockBackend, seed } from "./mock-backend.mjs";
+import { addBulk } from "./mock-bulk.mjs";
 import { jpegSize } from "./screen.mjs";
 
 const dir = process.env.BOTKINS_DEV_DIR ?? join(tmpdir(), "botkins-dev-host");
 mkdirSync(dir, { recursive: true });
-const backend = new MockBackend();
+// BOTKINS_DEV_CHATS and BOTKINS_DEV_LONG_CHAT make the demo as large as a busy person's computer (mock-bulk.mjs).
+const bulk = { chats: Number(process.env.BOTKINS_DEV_CHATS) || 0, longChat: Number(process.env.BOTKINS_DEV_LONG_CHAT) || 0 };
+const backend = new MockBackend(bulk.chats || bulk.longChat ? { state: addBulk(seed(), bulk) } : undefined);
 
 // Speech for trying a gadget without a provider's key: this Mac reads replies with `say`, and a
 // command of the person's own hears. It stands where the desktop app's local speech models stand.

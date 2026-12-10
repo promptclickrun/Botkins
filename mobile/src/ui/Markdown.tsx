@@ -5,18 +5,23 @@
 //
 // Fast while a reply streams: marked tokens for blank-line-separated top-level blocks are retained,
 // while marked lexes only the active tail until its Markdown shape is definitely closed.
+//
+// Cheap to mount again: a chat's list unmounts a row that scrolls away and mounts it when it comes
+// back. A finished message's parse is kept by its identity (`cacheKey`, markdownCache.ts), a code
+// block is drawn plain and colored after the row is drawn, only as far as it shows (highlight.ts),
+// and a table told its width is drawn once.
 import * as Clipboard from "expo-clipboard";
 import { Check, ChevronDown, Copy, Info, Lightbulb, type LucideIcon, MessageSquareWarning, OctagonAlert, TriangleAlert } from "lucide-react-native";
 import { Marked, type Token, type Tokens } from "marked";
-import { Fragment, memo, type ReactNode, useContext, useMemo, useRef, useState } from "react";
+import { Fragment, memo, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, type TextStyle, View } from "react-native";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { haptic } from "./haptics";
-import { codePalette, type CodeRun, highlightCode } from "./highlight";
+import { codePalette, type CodeRun, heldHighlight, highlightLater } from "./highlight";
 import { pullRequestUrl } from "../../link-host/pr-url.mjs";
 import { LinkHold, type LinkHoldApi, linkPress, MessageLink, openLink as defaultOpenLink } from "./LinkHold";
 import { type InlineTags, InlineTagsContext, withTags } from "./inlineTags";
-import { parseStreamingMarkdown, type MarkdownStreamCache } from "./markdownCache";
+import { parsedOnce, parseStreamingMarkdown, type MarkdownStreamCache } from "./markdownCache";
 import { codePreview, type CodePreview, FOLD_LINES } from "./codePreview";
 import { CELL_PAD, tableWidths } from "./tables";
 import { Tap } from "./Tap";
@@ -44,7 +49,7 @@ const lexer = new Marked({ gfm: true, breaks: true }).use({
 });
 const lex = (text: string) => lexer.lexer(text) as Token[];
 
-type Footnote = { id: string; text: string };
+type Footnote = { id: string; text: string; /** The note's own blocks, parsed with a finished message so they are kept with it. */ tokens?: Token[] };
 
 /** Takes footnote definitions ("[^id]: text", with indented lines that continue it) out of the text. Code fences are left alone. */
 function splitFootnotes(text: string): { body: string; notes: Footnote[] } {
@@ -86,6 +91,21 @@ function numberNotes(body: string, notes: Footnote[]): Map<string, number> {
   return numbers;
 }
 
+/** A whole text as its blocks, its footnotes and their numbers. */
+function parseWhole(text: string) {
+  const { body, notes } = splitFootnotes(text);
+  for (const note of notes) note.tokens = lex(note.text);
+  return { tokens: lex(body), notes, numbers: numberNotes(body, notes) };
+}
+
+// A callout's body is parsed apart from its marker ("[!NOTE]"): once for each quote, not at every draw.
+const calloutBodies = new WeakMap<Token, Token[]>();
+function calloutTokens(quote: Tokens.Blockquote): Token[] {
+  let inner = calloutBodies.get(quote);
+  if (!inner) calloutBodies.set(quote, (inner = lex(quote.text.replace(CALLOUT, ""))));
+  return inner;
+}
+
 /** Whether a code token's fence is closed: while a reply streams, an open block is shown plainly until it ends. */
 function fenceClosed(raw: string): boolean {
   const open = /^ {0,3}(`{3,}|~{3,})/.exec(raw)?.[1];
@@ -109,7 +129,7 @@ function fenceClosed(raw: string): boolean {
 export type PathLinks = { has: (path: string) => boolean; find: (text: string) => { start: number; end: number; path: string }[]; open: (path: string) => void };
 
 /** `scale` is the type scale at the person's text size and in their font. */
-type Ctx = { colors: Colors; scale: TypeScale; base: TextStyle; customInk?: string; highlight: boolean; wrap: boolean; foldCode: boolean; notes: Map<string, number>; onLink: (url: string) => void; hold: LinkHoldApi | null; paths?: PathLinks; /** A chat's "@Name" tags. */ tags: InlineTags | null };
+type Ctx = { colors: Colors; scale: TypeScale; base: TextStyle; customInk?: string; highlight: boolean; wrap: boolean; foldCode: boolean; notes: Map<string, number>; onLink: (url: string) => void; hold: LinkHoldApi | null; paths?: PathLinks; /** A chat's "@Name" tags. */ tags: InlineTags | null; /** How wide a top-level block is, when the caller knows: a table then needs no layout pass to fit. */ width?: number };
 
 /** Text with the paths in it that open something drawn as links. Without any, the text as it is. */
 function withPaths(text: string, paths: PathLinks | undefined, color: string, k: string): ReactNode {
@@ -223,23 +243,6 @@ function inline(tokens: Token[] | undefined, ctx: Ctx, key = "i"): ReactNode[] {
   });
 }
 
-/** Splits colored runs at a line count, for a folded block. */
-function firstLines(runs: CodeRun[], lines: number): CodeRun[] {
-  const out: CodeRun[] = [];
-  let left = lines;
-  for (const run of runs) {
-    const parts = run.text.split("\n");
-    if (parts.length - 1 < left) {
-      out.push(run);
-      left -= parts.length - 1;
-      continue;
-    }
-    out.push({ text: parts.slice(0, left).join("\n"), scope: run.scope });
-    break;
-  }
-  return out;
-}
-
 /** The colored runs of some code, line by line. */
 function runsByLine(runs: CodeRun[] | null, text: string): CodeRun[][] {
   if (!runs) return text.split("\n").map((line) => [{ text: line }]);
@@ -273,16 +276,31 @@ const CodeBlock = memo(function CodeBlock({ code, lang, closed, highlight, wrap,
   }, [code]);
   const canFold = foldCode && lineCount > FOLD_LINES + 5;
   const folded = canFold && !open;
-  const runs = useMemo(() => (highlight && closed ? highlightCode(text, lang) : null), [text, lang, highlight, closed]);
+  // Only what shows is drawn and colored: the first lines of a folded block, all of an open one.
+  const preview = canFold ? text.slice(0, previewEnd) : text;
+  const shownText = folded ? preview : text;
+  const wants = highlight && closed;
+  // What was colored before is there on the first frame. Anything else is drawn plain now and
+  // colored in a turn of its own once the row is drawn (highlight.ts), so scrolling never waits for it.
+  const held = wants ? heldHighlight(shownText, lang) : null;
+  const [, colored] = useState(0);
+  const pending = wants && held === undefined;
+  useEffect(() => {
+    if (!pending) return;
+    return highlightLater(shownText, lang, () => colored((count) => count + 1));
+  }, [pending, shownText, lang]);
+  // A block just opened keeps the colors of the lines it showed, with the rest plain until it is colored whole.
+  const lead = pending && !folded && canFold ? heldHighlight(preview, lang) : undefined;
+  const runs = useMemo<CodeRun[] | null>(() => held ?? (lead ? [...lead, { text: text.slice(preview.length) }] : null), [held, lead, text, preview]);
   const paint = useMemo(() => codePalette(colors), [colors]);
-  const shown = folded ? (runs ? firstLines(runs, FOLD_LINES) : text.slice(0, previewEnd)) : (runs ?? text);
+  const shown = runs ?? shownText;
   // Lines that are a path the chat links open it; the rest of the block is drawn as always.
-  const links = useMemo(() => (paths && closed ? text.split("\n").map((line) => linkedLine(line, paths)) : null), [paths, closed, text]);
-  const lines = useMemo(() => (links?.some(Boolean) ? runsByLine(runs, text) : null), [links, runs, text]);
+  const links = useMemo(() => (paths && closed ? shownText.split("\n").map((line) => linkedLine(line, paths)) : null), [paths, closed, shownText]);
+  const lines = useMemo(() => (links?.some(Boolean) ? runsByLine(runs, shownText) : null), [links, runs, shownText]);
   const body = (
     <Text selectable style={[scale.mono, { color: colors.ink }]}>
       {lines && links
-        ? (folded ? lines.slice(0, FOLD_LINES) : lines).map((line, index) => {
+        ? lines.map((line, index) => {
             const path = links[index];
             return (
               <Fragment key={index}>
@@ -317,6 +335,8 @@ const CodeBlock = memo(function CodeBlock({ code, lang, closed, highlight, wrap,
         <Tap
           accessibilityLabel={copied ? "Copied" : "Copy code"}
           feel="none"
+          sink={1}
+          hitSlop={4}
           onPress={() => {
             void Clipboard.setStringAsync(text);
             haptic.success();
@@ -373,7 +393,10 @@ const cellChars = (cell: Tokens.TableCell | undefined) => {
 
 function TableBlock({ table, ctx, k }: { table: Tokens.Table; ctx: Ctx; k: string }) {
   const { colors, scale, base } = ctx;
-  const [room, setRoom] = useState(0);
+  // The width the caller gave is used until the table's own layout says otherwise, so a table in a
+  // chat is drawn once. Without one it waits, hidden, for its layout (a card, a nested block).
+  const [measured, setMeasured] = useState(0);
+  const room = measured || (ctx.width ? Math.floor(ctx.width - 2 * StyleSheet.hairlineWidth) : 0);
   const cellText: TextStyle = { ...base, fontSize: scale.footnote.fontSize, lineHeight: scale.footnote.lineHeight };
   const columns = table.header.map((head, c) => {
     const cells = [cellChars(head), ...table.rows.map((row) => cellChars(row[c]))];
@@ -400,7 +423,10 @@ function TableBlock({ table, ctx, k }: { table: Tokens.Table; ctx: Ctx; k: strin
   );
   return (
     <View
-      onLayout={(event) => setRoom(Math.floor(event.nativeEvent.layout.width - 2 * StyleSheet.hairlineWidth))}
+      onLayout={(event) => {
+        const width = Math.floor(event.nativeEvent.layout.width - 2 * StyleSheet.hairlineWidth);
+        if (Math.abs(width - room) >= 1) setMeasured(width);
+      }}
       style={{ alignSelf: "stretch", borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, backgroundColor: colors.surface, overflow: "hidden", opacity: room ? 1 : 0 }}
     >
       {scroll ? (
@@ -459,7 +485,7 @@ function block(token: Token, ctx: Ctx, k: string): ReactNode {
       const quote = token as Tokens.Blockquote;
       const kind = CALLOUT.exec(quote.text)?.[1]?.toUpperCase() as CalloutKind | undefined;
       const tone = ctx.customInk ? ctx.customInk : kind ? calloutColor(colors, kind) : colors.lineStrong;
-      const inner = kind ? lex(quote.text.replace(CALLOUT, "")) : quote.tokens;
+      const inner = kind ? calloutTokens(quote) : quote.tokens;
       const Icon = kind ? CALLOUT_ICON[kind] : undefined;
       return (
         <View key={k} style={{ borderLeftWidth: 3, borderLeftColor: tone, paddingLeft: space.md, gap: 6, ...(ctx.customInk ? { opacity: 0.9 } : null) }}>
@@ -469,7 +495,7 @@ function block(token: Token, ctx: Ctx, k: string): ReactNode {
               <Text style={[scale.label, { color: tone }]}>{kind.charAt(0) + kind.slice(1).toLowerCase()}</Text>
             </View>
           )}
-          {blocks(inner, { ...ctx, base: { ...base, color: ctx.customInk ?? (kind ? colors.ink : colors.ink2) } }, k)}
+          {blocks(inner, { ...ctx, width: undefined, base: { ...base, color: ctx.customInk ?? (kind ? colors.ink : colors.ink2) } }, k)}
         </View>
       );
     }
@@ -490,7 +516,7 @@ function block(token: Token, ctx: Ctx, k: string): ReactNode {
               ) : (
                 <Text style={[base, { color: ctx.customInk ?? colors.muted, opacity: ctx.customInk ? 0.78 : 1, minWidth: list.ordered ? 22 : 12, textAlign: list.ordered ? "right" : "center" }]}>{list.ordered ? start + i + "." : "•"}</Text>
               )}
-              <View style={{ flex: 1, minWidth: 0, gap: 6 }}>{blocks(item.tokens, ctx, k + "-" + i)}</View>
+              <View style={{ flex: 1, minWidth: 0, gap: 6 }}>{blocks(item.tokens, { ...ctx, width: undefined }, k + "-" + i)}</View>
             </View>
           ))}
         </View>
@@ -518,14 +544,14 @@ const Block = memo(function Block({ token, ctx, index }: { token: Token; ctx: Ct
 });
 
 const Footnotes = memo(function Footnotes({ notes, ctx }: { notes: Footnote[]; ctx: Ctx }) {
-  const small: Ctx = { ...ctx, base: { ...ctx.base, ...ctx.scale.footnote, color: ctx.customInk ?? ctx.colors.muted } };
+  const small: Ctx = { ...ctx, width: undefined, base: { ...ctx.base, ...ctx.scale.footnote, color: ctx.customInk ?? ctx.colors.muted } };
   const ordered = [...notes].sort((a, b) => (ctx.notes.get(a.id) ?? 0) - (ctx.notes.get(b.id) ?? 0));
   return (
     <View style={{ gap: 6, paddingTop: space.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ctx.customInk ?? ctx.colors.line, ...(ctx.customInk ? { opacity: 0.85 } : null) }} accessibilityLabel="Footnotes">
       {ordered.map((note) => (
         <View key={note.id} style={{ flexDirection: "row", gap: 6 }}>
           <Text style={[small.base, { minWidth: 20 }]}>{(ctx.notes.get(note.id) ?? "?") + "."}</Text>
-          <View style={{ flex: 1, minWidth: 0, gap: 4 }}>{blocks(lex(note.text), small, "n" + note.id)}</View>
+          <View style={{ flex: 1, minWidth: 0, gap: 4 }}>{blocks(note.tokens ?? lex(note.text), small, "n" + note.id)}</View>
         </View>
       ))}
     </View>
@@ -608,40 +634,54 @@ export type MarkdownProps = {
   paths?: PathLinks;
   /** The text is still arriving. Only blocks followed by a blank-line separator are cached. */
   streaming?: boolean;
+  /**
+   * The identity of a finished message (its chat and its place in it). Its parse is then kept
+   * while the text stays the same, so a list that mounts the message again doesn't parse it again.
+   */
+  cacheKey?: string;
+  /** How wide the text is, when the caller knows: a table at the top level is then drawn once. */
+  width?: number;
 };
 
 /** Renders Markdown. Safe to re-render while a reply streams in. */
-export const Markdown = memo(function Markdown({ text, color, italic = false, size = "body", plain, inline: inlineOnly, highlight, wrapCode, foldCode = true, paths, streaming = false }: MarkdownProps) {
+export const Markdown = memo(function Markdown(props: MarkdownProps) {
+  // A chat hands its rows both code settings (it reads them once for the whole list); anything else reads the chat settings here.
+  if (props.highlight !== undefined && props.wrapCode !== undefined) return <MarkdownBody {...props} highlight={props.highlight} wrapCode={props.wrapCode} />;
+  return <MarkdownWithPrefs {...props} />;
+});
+
+function MarkdownWithPrefs(props: MarkdownProps) {
+  const prefHighlight = useChatPrefs((prefs) => prefs.highlight);
+  const prefWrap = useChatPrefs((prefs) => prefs.wrapCode);
+  return <MarkdownBody {...props} highlight={props.highlight ?? prefHighlight} wrapCode={props.wrapCode ?? prefWrap} />;
+}
+
+function MarkdownBody({ text, color, italic = false, size = "body", plain, inline: inlineOnly, highlight: doHighlight, wrapCode: wrap, foldCode = true, paths, streaming = false, cacheKey, width }: MarkdownProps & { highlight: boolean; wrapCode: boolean }) {
   const { colors, type: scale } = useTheme();
   const openLink = useContext(MessageLink);
   const hold = useContext(LinkHold);
   const tags = useContext(InlineTagsContext);
-  const prefHighlight = useChatPrefs((prefs) => prefs.highlight);
-  const prefWrap = useChatPrefs((prefs) => prefs.wrapCode);
-  const doHighlight = highlight ?? prefHighlight;
-  const wrap = wrapCode ?? prefWrap;
   const base = useMemo<TextStyle>(() => ({ ...(size === "small" ? scale.subhead : scale.callout), color: color ?? colors.ink, ...(italic && { fontStyle: "italic" }) }), [size, color, italic, colors, scale]);
   const streamCache = useRef<MarkdownStreamCache | undefined>(undefined);
 
   const parsed = useMemo(() => {
     if (plain || inlineOnly) return null;
-    const { body, notes } = splitFootnotes(text);
     if (!streaming) {
       streamCache.current = undefined;
-      const tokens = lex(body);
-      return { tokens, notes, numbers: numberNotes(body, notes) };
+      return parsedOnce(cacheKey, text, parseWhole);
     }
+    const { body, notes } = splitFootnotes(text);
     const result = parseStreamingMarkdown(body, lex, streamCache.current, notes.length > 0);
     streamCache.current = result.cache;
     return { tokens: result.tokens, notes, numbers: numberNotes(body, notes) };
-  }, [text, plain, inlineOnly, streaming]);
+  }, [text, plain, inlineOnly, streaming, cacheKey]);
   // The numbering changes only when a new footnote appears, so blocks keep their memo while text streams.
   const noteKey = parsed ? [...parsed.numbers.keys()].join("\u0000") : "";
   const customInk = color && color !== colors.ink ? color : undefined;
   const ctx = useMemo<Ctx>(() => {
     const notes = new Map<string, number>(noteKey ? noteKey.split("\u0000").map((id, index) => [id, index + 1]) : []);
-    return { colors, scale, base, customInk, highlight: doHighlight, wrap, foldCode, notes, onLink: openLink, hold, paths, tags };
-  }, [colors, scale, base, customInk, doHighlight, wrap, foldCode, noteKey, hold, paths, openLink, tags]);
+    return { colors, scale, base, customInk, highlight: doHighlight, wrap, foldCode, notes, onLink: openLink, hold, paths, tags, width };
+  }, [colors, scale, base, customInk, doHighlight, wrap, foldCode, noteKey, hold, paths, openLink, tags, width]);
 
   if (inlineOnly || (plain && openLink !== defaultOpenLink)) return <InlineOnly text={text} base={base} paths={paths} plain={!inlineOnly && plain} />;
   if (!parsed)
@@ -656,4 +696,4 @@ export const Markdown = memo(function Markdown({ text, color, italic = false, si
       {parsed.notes.length > 0 && <Footnotes notes={parsed.notes} ctx={ctx} />}
     </View>
   );
-});
+}

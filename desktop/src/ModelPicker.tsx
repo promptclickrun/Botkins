@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown } from "lucide-react";
-import { Button, SearchField } from "glisse";
+import { Check, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, LayoutGrid, Search } from "lucide-react";
+import { Button } from "glisse";
 import type { Bot, Chat, FastMode, ModelChoice, ModelInfo, Preferences, ProviderStatus } from "./types";
 import ProviderIcon from "./ProviderIcon";
 import { effortLabel, findModel, modelFacts, modelName, plainError, PROVIDER_NAMES, useModelCatalog, useProviders, useProviderUsage } from "./providers";
@@ -8,6 +8,7 @@ import { pickerLine, useNow } from "./ProviderLimits";
 import { moreAccessibilityLabel, moreLabel, PAGE_SIZE, pageGroups, pageMatches } from "./modelPages";
 import { areAllProvidersFolded, isProviderFolded, modelMatchesQuery, readFoldedProviders, toggleAllProvidersFold, toggleProviderFold, writeFoldedProviders } from "./modelFold";
 import { storageKey } from "./storage";
+import { railFilter, railProviders, railStep } from "./modelRail";
 import { isRoutineChat } from "../desktop/link/routine-chat.mjs";
 import { FastSwitch, ThinkingSlider } from "./ThinkingSlider";
 import { fastFlip } from "./thinking";
@@ -180,6 +181,7 @@ export default function ModelPicker({
   done,
   onChange,
   openProviders,
+  rail = false,
 }: {
   /** "message": the model for one message in a project chat, held like a routine's and given by `onChange`. */
   scope: "global" | "routines" | "subagents" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat" | "routine" | "message";
@@ -196,6 +198,8 @@ export default function ModelPicker({
   onChange?: (choice: ModelChoice | undefined) => void;
   /** Opens Settings › Model providers. Without it the picker names the providers but offers no link. */
   openProviders?: () => void;
+  /** A rail of provider marks beside the list, to show one provider's models (the chat's model dialog). */
+  rail?: boolean;
 }) {
   const held = scope === "routine" || scope === "message";
   const catalog = useModelCatalog();
@@ -248,12 +252,23 @@ export default function ModelPicker({
   const selected = !draft ? INHERIT : info ? keyFor(info) : SAVED;
 
   const groups = useMemo(() => groupModels(models, query), [models, query]);
-  const providerGroups = useMemo(() => byProvider(groups), [groups]);
+  const allGroups = useMemo(() => byProvider(groups), [groups]);
   const searching = !!query.trim();
+  // The rail (T3 Code's provider sidebar) opens on the chosen model's provider.
+  const railList = useMemo(() => railProviders(models, (id) => PROVIDER_NAMES[id] ?? id), [models]);
+  const showRail = rail && railList.length > 1;
+  const [railPick, setRailPick] = useState<string | undefined>(() => {
+    const start = value ?? inherited;
+    return start?.model ? (start.provider ?? fallback) : undefined;
+  });
+  const railed = railFilter(allGroups, showRail ? railPick : undefined, searching);
+  const providerGroups = railed.groups;
+  // One provider on its own, or a search, shows every model with no folding.
+  const unfolded = searching || railed.only;
   const folded = useSyncExternalStore(subscribeFolded, getFoldedSnapshot);
   const providerIds = useMemo(() => providerGroups.map((p) => p.provider), [providerGroups]);
   const allFolded = areAllProvidersFolded(folded, providerIds);
-  const canFoldAll = providerGroups.length > 1 && !searching;
+  const canFoldAll = providerGroups.length > 1 && !unfolded;
   // Only a page of each provider's models is drawn (a provider can list hundreds); the chosen one
   // is always among them. A search pages its matches across every provider.
   const chosenInfo = draft ? info : undefined;
@@ -263,13 +278,20 @@ export default function ModelPicker({
       ? pageMatches<Row, Group, ProviderGroups>(providerGroups, searchPages, isChosen)
       : { groups: pageGroups<Row, Group, ProviderGroups>(providerGroups, pages, isChosen), rest: 0 };
   }, [providerGroups, searching, searchPages, pages, chosenInfo]);
+  const railButtons = useRef<(HTMLButtonElement | null)[]>([]);
+  const railAt = showRail ? Math.max(0, railPick === undefined ? 0 : railList.findIndex((p) => p.provider === railPick) + 1) : 0;
+  function pickRail(provider: string | undefined) {
+    setRailPick(provider);
+    setCursor(undefined);
+    if (list.current) list.current.scrollTop = 0;
+  }
   const searchable = models.length > 8;
   // The rows in the order arrow keys move through them: the choices, and the "Show more" rows.
   const order = [
     ...(scope !== "global" ? [INHERIT] : []),
     ...(draft && !info ? [SAVED] : []),
     ...paged.groups.flatMap((p) =>
-      isProviderFolded(folded, p.group.provider, searching)
+      isProviderFolded(folded, p.group.provider, unfolded)
         ? []
         : [
             ...p.sections.flatMap((g) => g.models.filter(({ m }) => m.available).map(({ m }) => keyFor(m))),
@@ -409,48 +431,17 @@ export default function ModelPicker({
         <span className="mp-label" id={uid + "-label"}>
           Model
         </span>
-        {(searchable || canFoldAll) && (
+        {canFoldAll && (
           <div className="mp-head-actions">
-            {searchable && (
-              <SearchField
-                className="mp-search-field lg-search-compact"
-                aria-label="Search models"
-                aria-controls={uid + "-list"}
-                placeholder="Search models"
-                value={query}
-                onValueChange={(next) => {
-                  setQuery(next);
-                  setSearchPages(1);
-                  setCursor(undefined);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "ArrowDown" || e.key === "Enter") {
-                    e.preventDefault();
-                    if (!visible && order.length && !isMore(order[0])) pick(order[0]);
-                    list.current?.focus();
-                  }
-                  if (e.key === "Escape" && query) {
-                    // Clears the search instead of closing the dialog.
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setQuery("");
-                    setSearchPages(1);
-                    setCursor(undefined);
-                  }
-                }}
-              />
-            )}
-            {canFoldAll && (
-              <button
-                type="button"
-                className="mp-fold-all"
-                aria-label={allFolded ? "Open every provider" : "Fold every provider"}
-                title={allFolded ? "Open every provider" : "Fold every provider"}
-                onClick={() => setFoldedProviders(toggleAllProvidersFold(folded, providerIds))}
-              >
-                {allFolded ? <ChevronsUpDown size={15} aria-hidden="true" /> : <ChevronsDownUp size={15} aria-hidden="true" />}
-              </button>
-            )}
+            <button
+              type="button"
+              className="mp-fold-all"
+              aria-label={allFolded ? "Open every provider" : "Fold every provider"}
+              title={allFolded ? "Open every provider" : "Fold every provider"}
+              onClick={() => setFoldedProviders(toggleAllProvidersFold(folded, providerIds))}
+            >
+              {allFolded ? <ChevronsUpDown size={15} aria-hidden="true" /> : <ChevronsDownUp size={15} aria-hidden="true" />}
+            </button>
           </div>
         )}
       </div>
@@ -460,6 +451,90 @@ export default function ModelPicker({
           {openProviders && <small>{setup("Set up providers")}</small>}
         </div>
       ) : (
+        <div className={"mp-panel" + (showRail ? " has-rail" : "")}>
+          {showRail && (
+            // T3 Code's provider rail: one mark per provider, and All. Arrow keys move along it.
+            <div
+              className="mp-rail"
+              role="toolbar"
+              aria-label="Providers"
+              aria-orientation="vertical"
+              onKeyDown={(e) => {
+                if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+                if (e.key === "ArrowRight") {
+                  e.preventDefault();
+                  list.current?.focus();
+                  return;
+                }
+                const at = railButtons.current.indexOf(e.target as HTMLButtonElement);
+                const next = railStep(at < 0 ? railAt : at, railList.length + 1, e.key);
+                if (next < 0) return;
+                e.preventDefault();
+                railButtons.current[next]?.focus();
+              }}
+            >
+              {[undefined, ...railList.map((p) => p.provider)].map((provider, i) => {
+                const entry = railList[i - 1];
+                const label = entry ? entry.name || "Other models" : "All providers";
+                const on = provider === undefined ? !railed.only : railed.only && railPick === provider;
+                return (
+                  <button
+                    key={provider === undefined ? "*" : "p:" + provider}
+                    ref={(el) => {
+                      railButtons.current[i] = el;
+                    }}
+                    type="button"
+                    className="mp-rail-button"
+                    aria-pressed={on}
+                    aria-label={label}
+                    title={label}
+                    tabIndex={i === railAt ? 0 : -1}
+                    onClick={() => pickRail(provider)}
+                  >
+                    {entry ? <ProviderIcon provider={entry.provider} name={entry.name} size={20} /> : <LayoutGrid size={18} strokeWidth={2.2} aria-hidden="true" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <div className="mp-column">
+          {searchable && (
+            // T3 Code's search line: a magnifier and a bare field over a hairline.
+            <label className="mp-find">
+              <span className="mp-find-line">
+                <Search size={16} aria-hidden="true" />
+                <input
+                  type="text"
+                  aria-label="Search models"
+                  aria-controls={uid + "-list"}
+                  placeholder="Search models"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    setSearchPages(1);
+                    setCursor(undefined);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowDown" || e.key === "Enter") {
+                      e.preventDefault();
+                      if (!visible && order.length && !isMore(order[0])) pick(order[0]);
+                      list.current?.focus();
+                    }
+                    if (e.key === "Escape" && query) {
+                      // Clears the search instead of closing the dialog.
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setQuery("");
+                      setSearchPages(1);
+                      setCursor(undefined);
+                    }
+                  }}
+                />
+              </span>
+            </label>
+          )}
         <div
           ref={list}
           id={uid + "-list"}
@@ -481,11 +556,12 @@ export default function ModelPicker({
               className={"mp-option mp-inherit" + (active === INHERIT ? " active" : "")}
               onClick={() => ready && pick(INHERIT)}
             >
-              <span className="mp-check" aria-hidden="true">
-                {selected === INHERIT && <Check size={14} />}
-              </span>
+              <span className="mp-lead" aria-hidden="true" />
               <span className="mp-text">
-                <span className="mp-name">{inheritText}</span>
+                <span className="mp-name">
+                  <span className="mp-name-text">{inheritText}</span>
+                  {selected === INHERIT && <Check size={14} className="mp-check" aria-hidden="true" />}
+                </span>
                 <small id={uid + "-inherit-desc"}>
                   {inherited
                     ? <ModelBadge choice={inherited} models={models} size={12} />
@@ -511,12 +587,11 @@ export default function ModelPicker({
               aria-describedby={uid + "-saved-desc"}
               className={"mp-option unavailable" + (active === SAVED ? " active" : "")}
             >
-              <span className="mp-check" aria-hidden="true">
-                <Check size={14} />
-              </span>
+              <span className="mp-lead" aria-hidden="true" />
               <span className="mp-text">
                 <span className="mp-name">
                   <ModelBadge choice={draft} models={models} size={13} effort={false} />
+                  <Check size={14} className="mp-check" aria-hidden="true" />
                 </span>
                 <small id={uid + "-saved-desc"}>
                   {catalog.loading
@@ -537,7 +612,7 @@ export default function ModelPicker({
           )}
           {paged.groups.map((entry) => {
             const provider = entry.group.provider;
-            const shut = isProviderFolded(folded, provider, searching);
+            const shut = isProviderFolded(folded, provider, unfolded);
             const count = entry.group.sections.reduce((sum, s) => sum + s.models.length, 0);
             const holds = !!chosenInfo && entry.group.sections.some((s) => s.models.some((r) => r.m === chosenInfo));
             const left = pickerLine(usage?.find((u) => u.provider === provider), now);
@@ -558,11 +633,11 @@ export default function ModelPicker({
               >
                 <button
                   type="button"
-                  className={"mp-group-head" + (shut ? " folded" : "") + (searching ? " static" : "")}
-                  aria-expanded={searching ? undefined : !shut}
+                  className={"mp-group-head" + (shut ? " folded" : "") + (unfolded ? " static" : "")}
+                  aria-expanded={unfolded ? undefined : !shut}
                   aria-label={headLabel}
-                  tabIndex={searching ? -1 : 0}
-                  onClick={() => !searching && setFoldedProviders(toggleProviderFold(folded, provider))}
+                  tabIndex={unfolded ? -1 : 0}
+                  onClick={() => !unfolded && setFoldedProviders(toggleProviderFold(folded, provider))}
                 >
                   <ProviderIcon provider={provider} name={entry.group.name} size={14} />
                   <span className="mp-group-name">{entry.group.name}</span>
@@ -574,7 +649,7 @@ export default function ModelPicker({
                       {left.text}
                     </span>
                   )}
-                  {!searching && (
+                  {!unfolded && (
                     <span className="mp-group-chevron" aria-hidden="true">
                       {shut ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
                     </span>
@@ -617,12 +692,14 @@ export default function ModelPicker({
                             className={"mp-option" + (m.available ? "" : " unavailable") + (current ? " active" : "")}
                             onClick={() => ready && pick(key)}
                           >
-                            <span className="mp-check" aria-hidden="true">
-                              {on && <Check size={14} />}
+                            {/* T3 Code's row: the provider's mark, the name, a check when chosen. */}
+                            <span className="mp-lead" aria-hidden="true">
+                              <ProviderIcon provider={provider} name={entry.group.name} size={16} />
                             </span>
                             <span className="mp-text">
                               <span className="mp-name">
-                                {m.name}
+                                <span className="mp-name-text">{m.name}</span>
+                                {on && <Check size={14} className="mp-check" aria-hidden="true" />}
                                 {m.recommended && (
                                   <span className="mp-tag" id={uid + "-r" + index}>
                                     Recommended
@@ -661,6 +738,8 @@ export default function ModelPicker({
               No models match “{query.trim()}”.
             </div>
           )}
+        </div>
+          </div>
         </div>
       )}
       {!empty && (waiting.length > 0 || missing.length > 0) && (
@@ -774,7 +853,7 @@ function MoreRow({ id, rest, providerName, active, onClick }: { id: string; rest
       className={"mp-option mp-more" + (active ? " active" : "")}
       onClick={onClick}
     >
-      <span className="mp-check" aria-hidden="true">
+      <span className="mp-lead" aria-hidden="true">
         <ChevronDown size={14} />
       </span>
       <span className="mp-text">

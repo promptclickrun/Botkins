@@ -1,0 +1,366 @@
+// The open chat's list. It runs oldest to newest and rests at its end; only the rows near the
+// screen are mounted, each in a place the list reuses for rows of the same type; it follows its end
+// while the reader is there and holds what shows when they are not; earlier pages come in above
+// without moving it; and it stays hidden until it has landed, so a chat never opens mid-scroll.
+// feedModel.ts has the rules as plain functions, useFeedItems.ts the rows, FeedTouch.tsx the gestures.
+//
+// The architecture is T3 Code's thread feed (apps/mobile/src/features/threads/ThreadFeed.tsx, MIT;
+// see THIRD-PARTY-NOTICES.txt): the same list library and the same settings for it. Two things T3
+// Code patches in that library are not in the version here, so this file never asks the list for
+// its state while it scrolls (the distance from the end comes from the scroll event itself) and
+// keeps the room for the bar as the content's own padding, not as an inset.
+import { LegendList, type LegendListRef, type LegendListRenderItemProps } from "@legendapp/list/react-native";
+import { type ComponentRef, memo, type ReactNode, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, type NativeScrollEvent, type NativeSyntheticEvent, Platform, View } from "react-native";
+import { ScrollViewMarker } from "react-native-screens/experimental";
+import { space, T, Tap, useTheme } from "@/ui";
+import { useScrollGate } from "@/ui/useScrollGate";
+import { FeedWidth } from "./feedLook";
+import { continuesPerson, createFeedLanding, FEED, FEED_FOLLOW, FEED_FOLLOW_THRESHOLD, feedFixedSize, feedItemType, type FeedRow, foldShift, fromEnd, holdsCard, keptCardRows, wantsEarlierPage } from "./feedModel";
+import { FeedTouch } from "./FeedTouch";
+import { type ChatPosition, type createChatViewport, FOLLOW_LATEST_SLOP, latestMessageKeys, shouldResumeLatest } from "./scroll";
+
+/** Extra clearance above the bottom dock so the latest message rests clear of the progressive frost feather. */
+export const FADE_EDGE = 14;
+const HOLD_BOTH = { data: true, size: true } as const;
+const VIEWABILITY = { viewAreaCoveragePercentThreshold: 0 } as const;
+const NO_EDGES = { top: "hidden", bottom: "hidden", left: "hidden", right: "hidden" } as const;
+const ROW = { paddingBottom: FEED.GAP } as const;
+const keyOf = (row: FeedRow) => row.key;
+const NONE_TOUCHED: ReadonlySet<string> = new Set();
+
+/** A fold that opened or closed: where its line was and is, and where its end is, in the window. */
+export type FeedFoldHold = (place: { was: number; top: number; bottom: number }) => void;
+
+export type ChatFeedHandle = {
+  /** Go to the newest message and follow it from there. */
+  toEnd: (animated?: boolean) => void;
+  /** Go to a row: `place` 0 puts its top at the top of the list (less `offset`), 0.5 its middle in the middle. False when the row isn't in the list. */
+  toRow: (key: string, place: number, options?: { offset?: number; animated?: boolean }) => boolean;
+  holdFold: FeedFoldHold;
+  /** How far the list is from its end, and where its frame is in the window. */
+  where: () => { fromEnd: number; top: number; height: number };
+};
+
+export type ChatFeedProps = {
+  ref?: Ref<ChatFeedHandle>;
+  rows: readonly FeedRow[];
+  /** Draws a row. It must be the same function from one render to the next unless what rows are handed changed: then every mounted row is asked again. */
+  renderRow: (row: FeedRow, continues: boolean) => ReactNode;
+  /** This phone's own person: a message right after another by someone else shows no name again. */
+  me: string;
+  viewport: ReturnType<typeof createChatViewport>;
+  /** What floats over the list's ends: the bar and banners at the top, the message box at the bottom (`dock` at rest, `bottom` with the status line). */
+  room: { top: number; dock: number; bottom: number };
+  position: ChatPosition;
+  onPosition: (position: ChatPosition) => void;
+  /** Messages before the ones held: there are some, they are on their way, ask for them. */
+  earlier: boolean;
+  loadingEarlier: boolean;
+  onEarlier: () => void;
+  /** The chat was opened on one message: the list lands there, and going there loads its own pages. */
+  jumping: boolean;
+  /** The tallest one line of a turn's activity row can be (its type's line height at the phone's text size). */
+  activityLine: number;
+};
+
+/**
+ * The list draws a row again only when its item changed; the row inside draws again only when what
+ * it is handed did. A row that holds a card says when a finger lands on it: from then on the list
+ * keeps it mounted (`keptCardRows`), so what the person entered there is not lost by scrolling away.
+ */
+const FeedCell = memo(function FeedCell({ row, continues, renderRow, onTouch }: { row: FeedRow; continues: boolean; renderRow: ChatFeedProps["renderRow"]; onTouch: (key: string) => void }) {
+  return (
+    <View style={ROW} onTouchStart={holdsCard(row) ? () => onTouch(row.key) : undefined}>
+      {renderRow(row, continues)}
+    </View>
+  );
+});
+
+export function ChatFeed({ ref, rows, renderRow, me, viewport, room, position, onPosition, earlier, loadingEarlier, onEarlier, jumping, activityLine }: ChatFeedProps) {
+  const list = useRef<LegendListRef>(null);
+  const box = useRef<ComponentRef<typeof View>>(null);
+  const [shown, setShown] = useState(false);
+  const [width, setWidth] = useState(0);
+  // A fold is being opened or closed while the list was following its end: it stops following until that settled.
+  const [holding, setHolding] = useState(false);
+  // Where the list is, from its own scroll events: nothing here draws, so nothing is asked of the list while it scrolls.
+  const [now] = useState(() => ({ offset: 0, viewport: 0, content: 0, at: 0, speed: 0, top: 0, height: 0, shown: false, unmeasured: [] as string[] }));
+  // The first show (feedModel.ts). Made with the mounted list, so its time limit runs for as long as the list is there.
+  const landing = useRef<ReturnType<typeof createFeedLanding> | null>(null);
+  const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    const made = createFeedLanding(() => {
+      now.shown = true;
+      setShown(true);
+    });
+    landing.current = made;
+    return () => {
+      made.dispose();
+      landing.current = null;
+      clearTimeout(settle.current);
+    };
+  }, [now]);
+  const held = useRef({ rows, room, position, onPosition, earlier, loadingEarlier, onEarlier, jumping });
+  useEffect(() => {
+    held.current = { rows, room, position, onPosition, earlier, loadingEarlier, onEarlier, jumping };
+  });
+  const { latest } = viewport;
+  // The chat cache and the boot cache don't write while this list scrolls (scrollGate.ts).
+  const scrollGate = useScrollGate();
+
+  const far = () => fromEnd(now);
+  const read = ({ contentOffset, contentSize, layoutMeasurement }: NativeScrollEvent) => {
+    const at = Date.now();
+    const elapsed = at - now.at;
+    // Points a second toward the top: a fast scroll asks for the page before sooner.
+    now.speed = elapsed > 0 && elapsed < 400 && contentSize.height === now.content ? Math.max(0, ((now.offset - contentOffset.y) / elapsed) * 1000) : 0;
+    Object.assign(now, { at, offset: contentOffset.y, content: contentSize.height, viewport: layoutMeasurement.height });
+    return far();
+  };
+  const askEarlier = useCallback(() => {
+    const props = held.current;
+    if (wantsEarlierPage({ offset: now.offset, viewport: now.viewport, content: now.content, speed: now.speed, hasEarlier: props.earlier, loading: props.loadingEarlier, settling: !now.shown, jumping: props.jumping })) props.onEarlier();
+  }, [now]);
+  const finishDrag = (distance: number, coasting = false) => {
+    if (!shouldResumeLatest({ position: held.current.position, offset: distance, coasting })) return;
+    held.current.onPosition("latest");
+    // The list follows from its end itself: it is taken the last few points there.
+    void list.current?.scrollToEnd({ animated: distance > FEED.LANDED_WITHIN });
+  };
+
+  // The newest message and what is under it: once the reader has scrolled all of it behind the
+  // message box, the way back shows (scroll.ts). Their heights are the list's own measurements.
+  const last = rows.at(-1);
+  const newest = useMemo(() => latestMessageKeys(rows, last?.kind === "pending" ? last.message.clientMessageId : undefined), [rows, last]);
+  const newestKey = newest.join("\n");
+  // The list says a row's height only when it differs from what it had guessed (`onItemSizeChanged`):
+  // a new row exactly as tall as the guess, such as one more one-line message, is never announced.
+  // So the newest rows not measured yet are read from the list's own measurements, here and then as
+  // the list draws and scrolls, until each is known. (Only while one is missing: the list is not
+  // asked for its state on every scroll event.)
+  const measureNewest = useCallback(() => {
+    if (!now.unmeasured.length) return;
+    const sizes = list.current?.getState().sizes;
+    if (!sizes) return;
+    now.unmeasured = now.unmeasured.filter((key) => {
+      const size = sizes.get(key);
+      if (size === undefined) return true;
+      latest.measure(key, Math.max(0, size - FEED.GAP));
+      return false;
+    });
+  }, [now, latest]);
+  useLayoutEffect(() => {
+    const keys = newestKey ? newestKey.split("\n") : [];
+    latest.track(keys, FADE_EDGE + Math.max(0, keys.length - 1) * FEED.GAP);
+    now.unmeasured = keys;
+    measureNewest();
+  }, [latest, newestKey, now, measureNewest]);
+
+  // Earlier messages: asked for once the list has landed, as the reader nears the top, and again a
+  // moment after a page arrived if they are still near it.
+  useEffect(() => {
+    if (!shown) return;
+    const timer = setTimeout(askEarlier, 160);
+    return () => clearTimeout(timer);
+  }, [shown, earlier, loadingEarlier, rows.length, askEarlier]);
+  // The message box grew or shrank under a list that follows its end: the end stays in view.
+  useEffect(() => {
+    if (now.shown && held.current.position === "latest") void list.current?.scrollToEnd({ animated: false });
+  }, [room.dock, now]);
+
+  const holdFold = useCallback<FeedFoldHold>(({ was, top, bottom }) => {
+    const props = held.current;
+    const shift = foldShift({ was, top, bottom, box: { top: now.top + props.room.top, height: now.height - props.room.top - props.room.bottom } });
+    const following = props.position === "latest";
+    if (Math.abs(shift) < 1 && !following) return;
+    // A list following its end would take the fold's line with it as the row grows. It stops for a
+    // moment, the line is put where it was tapped, and then the list follows again if that left it
+    // at its end, or the reader's place is theirs.
+    if (following) setHolding(true);
+    void list.current?.scrollToOffset({ offset: Math.max(0, now.offset - shift), animated: false });
+    if (!following) return;
+    clearTimeout(settle.current);
+    settle.current = setTimeout(() => {
+      setHolding(false);
+      const state = list.current?.getState();
+      if (!state) return;
+      if (Math.max(0, state.contentLength - state.scrollLength - state.scroll) <= FOLLOW_LATEST_SLOP) void list.current?.scrollToEnd({ animated: false });
+      else held.current.onPosition("history");
+    }, 240);
+  }, [now]);
+
+  useImperativeHandle(ref, () => ({
+    toEnd: (animated = false) => void list.current?.scrollToEnd({ animated }),
+    toRow(key, place, options) {
+      const index = held.current.rows.findIndex((row) => row.key === key);
+      if (index < 0) return false;
+      landing.current?.elsewhere();
+      void list.current?.scrollToIndex({ index, viewPosition: place, viewOffset: options?.offset ?? 0, animated: options?.animated ?? false });
+      return true;
+    },
+    holdFold,
+    where: () => ({ fromEnd: far(), top: now.top, height: now.height }),
+  }));
+
+  // Rows with a card that stay mounted out of view: the newest few, and any the person touched
+  // (feedModel.ts). The list is keyed by its chat, so this starts empty for each chat.
+  const [touched, setTouched] = useState(NONE_TOUCHED);
+  const touch = useCallback((key: string) => setTouched((held) => (held.has(key) ? held : new Set(held).add(key))), []);
+  const keptKey = useMemo(() => keptCardRows(rows, touched).join("\n"), [rows, touched]);
+  const always = useMemo(() => (keptKey ? { keys: keptKey.split("\n") } : undefined), [keptKey]);
+
+  const extra = useMemo(() => ({ renderRow, activityLine }), [renderRow, activityLine]);
+  const renderItem = useCallback(
+    // Reading the row's place has the list ask again when the place changes (an earlier page arrived): who came before it may have, too.
+    ({ item, index, data, extraData }: LegendListRenderItemProps<FeedRow>) => <FeedCell row={item} continues={continuesPerson(index > 0 ? data[index - 1] : undefined, item, me)} renderRow={(extraData as typeof extra).renderRow} onTouch={touch} />,
+    [me, touch],
+  );
+  const fixed = useCallback((row: FeedRow) => feedFixedSize(row, activityLine), [activityLine]);
+  const padding = useMemo(() => ({
+    paddingHorizontal: space.xl,
+    // The room for the bar and the message box is the content's own padding. A row's own space
+    // under it (FEED.GAP) is part of the clearance over the message box.
+    paddingTop: space.lg + room.top,
+    paddingBottom: Math.max(0, FADE_EDGE + room.dock - FEED.GAP),
+  }), [room.top, room.dock]);
+
+  return (
+    <View
+      ref={box}
+      collapsable={false}
+      style={{ flex: 1 }}
+      onLayout={(event) => {
+        const inner = Math.max(0, Math.floor(event.nativeEvent.layout.width - 2 * space.xl));
+        if (inner !== width) setWidth(inner);
+        box.current?.measureInWindow((_x, top, _width, height) => Object.assign(now, { top, height }));
+      }}
+    >
+      <FeedWidth.Provider value={width}>
+        <FeedTouch>
+          <EdgeFree>
+            <LegendList<FeedRow>
+              ref={list}
+              data={rows}
+              extraData={extra}
+              renderItem={renderItem}
+              keyExtractor={keyOf}
+              getItemType={feedItemType}
+              getFixedItemSize={fixed}
+              estimatedItemSize={FEED.ESTIMATED_ROW}
+              drawDistance={FEED.DRAW_DISTANCE}
+              alwaysRender={always}
+              alignItemsAtEnd
+              initialScrollAtEnd
+              // A reply shown from its beginning stays there until the next turn; a fold being held stays where it was tapped.
+              maintainScrollAtEnd={position === "completion" || holding ? false : FEED_FOLLOW}
+              maintainScrollAtEndThreshold={FEED_FOLLOW_THRESHOLD}
+              // Earlier pages and rows that grow above the reader don't move what is on screen.
+              maintainVisibleContentPosition={HOLD_BOTH}
+              viewabilityConfig={VIEWABILITY}
+              onViewableItemsChanged={(info) => {
+                measureNewest();
+                viewport.onViewableItemsChanged(info);
+              }}
+              onItemSizeChanged={({ itemKey, size }) => latest.measure(itemKey, Math.max(0, size - FEED.GAP))}
+              onReady={() => {
+                const state = list.current?.getState();
+                if (state) Object.assign(now, { offset: state.scroll, content: state.contentLength, viewport: state.scrollLength });
+                landing.current?.ready(state ? far() : undefined);
+                if (held.current.jumping) landing.current?.elsewhere();
+              }}
+              onScroll={(event: NativeSyntheticEvent<NativeScrollEvent>) => {
+                measureNewest();
+                const distance = read(event.nativeEvent);
+                viewport.scrolled(distance);
+                landing.current?.moved(distance);
+                askEarlier();
+                scrollGate.renew();
+              }}
+              scrollEventThrottle={16}
+              onScrollBeginDrag={({ nativeEvent }) => {
+                scrollGate.onScrollBeginDrag();
+                latest.beginDrag(read(nativeEvent));
+                viewport.timeline.beginDrag();
+                held.current.onPosition("history");
+              }}
+              onScrollEndDrag={({ nativeEvent }) => {
+                scrollGate.onScrollEndDrag();
+                const distance = read(nativeEvent);
+                const target = nativeEvent.targetContentOffset;
+                const coasts = target ? Math.abs(target.y - nativeEvent.contentOffset.y) > 0.5 : !!nativeEvent.velocity?.y;
+                latest.endDrag(distance, coasts);
+                viewport.timeline.endDrag(coasts);
+                finishDrag(distance, coasts);
+              }}
+              onMomentumScrollBegin={() => {
+                scrollGate.onMomentumScrollBegin();
+                viewport.timeline.beginMomentum();
+              }}
+              onMomentumScrollEnd={({ nativeEvent }) => {
+                scrollGate.onMomentumScrollEnd();
+                const distance = read(nativeEvent);
+                latest.scrolled(distance);
+                latest.endMomentum();
+                viewport.timeline.endMomentum();
+                finishDrag(distance);
+              }}
+              // Hidden until it has landed at its end (feedModel.ts): a chat never opens mid-scroll.
+              style={{ flex: 1, opacity: shown ? 1 : 0 }}
+              // Nobody can see it yet: it takes no touch and VoiceOver finds nothing in it.
+              pointerEvents={shown ? "auto" : "none"}
+              accessibilityElementsHidden={!shown}
+              importantForAccessibility={shown ? "auto" : "no-hide-descendants"}
+              contentContainerStyle={padding}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="interactive"
+              contentInsetAdjustmentBehavior="never"
+              showsVerticalScrollIndicator={false}
+              ListHeaderComponent={earlier || loadingEarlier ? <EarlierMessages loading={loadingEarlier} onPress={onEarlier} /> : null}
+            />
+          </EdgeFree>
+        </FeedTouch>
+      </FeedWidth.Provider>
+    </View>
+  );
+}
+
+/**
+ * The top of a chat with messages before the ones held. They load by themselves as the reader
+ * nears them; this says so while they do, and is the way to ask again when that didn't happen
+ * (the computer was out of reach). One height either way, so the rows under it never move.
+ */
+function EarlierMessages({ loading, onPress }: { loading: boolean; onPress: () => void }) {
+  const { colors } = useTheme();
+  return (
+    <View style={{ height: 44, marginBottom: space.sm, alignItems: "center", justifyContent: "center" }}>
+      {loading ? (
+        <ActivityIndicator color={colors.muted} accessibilityLabel="Loading earlier messages" />
+      ) : (
+        <Tap onPress={onPress} feel="select" sink={1} hitSlop={{ top: 6, bottom: 6, left: 12, right: 12 }} accessibilityLabel="Load earlier messages" style={{ height: 32, paddingHorizontal: space.md, borderRadius: 16, justifyContent: "center", backgroundColor: colors.sunken }}>
+          <T variant="footnote" weight="600" color="muted">
+            Earlier messages
+          </T>
+        </Tap>
+      )}
+    </View>
+  );
+}
+
+/**
+ * Turns iOS 26's scroll edge effect off for the list inside. The list rests under two things the
+ * screen draws itself: a see-through bar with its own soft edge at the top, and the message box on
+ * glass at the bottom (`Frost` in ChatScreen.tsx). The system's effect knows neither: it would add
+ * its own blur at the bar on top of the screen's, and none at the message box, which is no bar of
+ * the system's. (It was first turned off because the list was inverted and the blur covered the
+ * whole chat; the list no longer is, and the reason above is what remains.) The marker holds
+ * exactly one child, and it must be the list itself.
+ */
+function EdgeFree({ children }: { children: ReactNode & {} }) {
+  if (Platform.OS !== "ios") return children;
+  return (
+    <ScrollViewMarker style={{ flex: 1 }} scrollEdgeEffects={NO_EDGES}>
+      {children}
+    </ScrollViewMarker>
+  );
+}

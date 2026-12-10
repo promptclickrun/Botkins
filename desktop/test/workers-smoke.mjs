@@ -2,7 +2,10 @@
 // in an isolated data folder. Seeded runs hold one subagent and one teammate that work, one on
 // another computer, and two that ended. Threads shows a chat's workers under it, with the finished
 // ones folded; a worker opens as a read-only thread with a way back; Activity's Workers view is a
-// table by bot; and the composer dock opens a worker list without taking top transcript space.
+// table by bot; and the rail over the message box (ContextRail.tsx, drawn by WorkerLedger) shows
+// "running/total" while a chat has working agents, stays clear of the message box in light and
+// dark, and its Agents segment opens the side pane's Agents tab: the rows (one nested under its
+// parent), a hover card, a row's history (task first, answer last) and Stop, which asks first.
 // Set WORKERS_SHOTS to a folder for pictures.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -37,7 +40,7 @@ seedApp(join(dir, "app"));
         { id: "sub-changelog", childWork: true, name: "Changelog draft", status: "Running", stoppable: true, started: now - 252_000, model: "anthropic/claude-sonnet-5", prompt: "Draft the changelog from git log since the last tag." },
         { id: "ask-scout", childWork: true, name: "Scout", status: "Running", stoppable: true, started: now - 160_000, model: "openai/gpt-5.2", prompt: "Review the release diff for missing tests." },
         { id: "ask-remote", childWork: true, name: "Ledger", status: "Running", stoppable: true, started: now - 70_000, prompt: "Check the billing totals on the Mac." },
-        { id: "sub-bump", childWork: true, name: "Version bump", status: "Done", started: now - 290_000, finished: now - 270_000, model: "anthropic/claude-haiku-5", result: "Bumped to 0.17.47." },
+        { id: "sub-bump", childWork: true, name: "Version bump", status: "Done", started: now - 290_000, finished: now - 270_000, model: "anthropic/claude-haiku-5", prompt: "Bump the version to 0.17.47 in package.json.", result: "Bumped to 0.17.47." },
       ],
       steps: [
         { id: "s1", agentId: "sub-changelog", name: "bash", label: "git log v0.17.46..HEAD --oneline", status: "Done", started: now - 240_000, finished: now - 238_000 },
@@ -62,6 +65,13 @@ seedApp(join(dir, "app"));
         { id: "sub-ci", childWork: true, name: "Read CI logs", status: "Failed", started: now - 700_000, finished: now - 640_000, detail: "The CI log page refused the request (403)." },
       ],
       steps: [{ id: "b1", agentId: "sub-bisect", name: "bash", label: "node --test relay-phone", status: "Running", started: now - 10_000 }],
+    },
+    // An agent that a worker of the earlier turn started: a row whose parent is in another run is
+    // drawn under it in the Agents tab (a parent in its own run rolls the child into its row).
+    {
+      id: "run-release-2", chatId: "release", title: "Release checklist", time: now - 100_000, finished: now - 60_000, status: "Completed",
+      agents: [{ id: "sub-proof", childWork: true, name: "Changelog proofread", status: "Running", stoppable: true, started: now - 40_000, parentAgentId: "sub-changelog", model: "anthropic/claude-haiku-5", prompt: "Proofread the changelog draft." }],
+      steps: [],
     },
     ...(data.runs ?? []),
   ];
@@ -91,95 +101,128 @@ try {
   await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Threads", exact: true }).click();
   await page.locator(".chatrow strong", { hasText: "Release checklist" }).first().click();
 
-  // Composer dock: icon appears above the composer when active workers exist; no top ledger bar.
-  const dock = page.locator(".cw-composer-anchor.has-worker-dock .cw-dock");
-  const trigger = dock.locator(".cw-dock-trigger");
-  await trigger.waitFor();
-  assert.equal(await page.locator(".cw-strip").count(), 0, "stale .cw-strip is gone");
-  assert.equal(await page.locator(".cw-ledger").count(), 0, "no permanently open top ledger");
-  const dockOnComposer = await page.evaluate(() => {
-    const trig = document.querySelector(".cw-dock-trigger")?.getBoundingClientRect();
-    const comp = document.querySelector(".composer-glass")?.getBoundingClientRect();
-    const msgs = document.querySelector(".messages-wrap")?.getBoundingClientRect();
-    if (!trig || !comp || !msgs) return false;
-    return (
-      trig.height > 0 &&
-      Math.abs(trig.bottom - comp.top) <= 4 &&
-      trig.top > msgs.top + msgs.height / 2 &&
-      trig.right <= comp.right + 4
-    );
+  // The rail over the message box: one capsule with a segment for what is attached to the chat.
+  // This chat has working agents, so it shows, with the Agents segment reading running of total.
+  const rail = page.getByRole("toolbar", { name: "Attached to this chat" });
+  const agentsSegment = rail.getByRole("button", { name: /^Agents, 4 of 5 working/ });
+  await agentsSegment.waitFor();
+  assert.equal((await agentsSegment.textContent()).trim(), "4/5", "the Agents segment reads running of total");
+  assert.equal(await page.locator(".cw-dock, .cw-dock-trigger, .cw-strip, .cw-ledger").count(), 0, "the Workers notch and the old ledger bars are gone");
+  // Stays clear of the message box and inside the chat column, wherever the window is.
+  const railFits = () => page.evaluate(() => {
+    const capsule = document.querySelector(".cw-rail-capsule")?.getBoundingClientRect();
+    const composer = document.querySelector(".composer-glass")?.getBoundingClientRect();
+    const column = document.querySelector(".chat-main")?.getBoundingClientRect();
+    const messages = document.querySelector(".messages-wrap")?.getBoundingClientRect();
+    if (!capsule || !composer || !column || !messages) return { ok: false, why: "something is missing", capsule, composer, column };
+    const ok = capsule.height > 0 && capsule.width > 0 && capsule.bottom <= composer.top + 1 && capsule.top > messages.top + messages.height / 2 &&
+      capsule.left >= column.left - 1 && capsule.right <= column.right + 1 && capsule.right <= innerWidth && capsule.left >= 0;
+    return { ok, capsule: [capsule.left, capsule.top, capsule.right, capsule.bottom], composer: [composer.left, composer.top, composer.right, composer.bottom], column: [column.left, column.right] };
   });
-  assert.ok(dockOnComposer, "worker dock trigger sits on the composer's top edge, not above the transcript");
+  const fits = async (what) => {
+    const found = await railFits();
+    assert.ok(found.ok, "the rail stays clear of the message box and inside the chat column " + what + ": " + JSON.stringify(found));
+  };
+  await fits("in light");
+  await shot("1-rail-light");
+  await setTheme("dark");
+  await fits("in dark");
+  await shot("1b-rail-dark");
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 760));
+  await page.waitForTimeout(250);
+  await fits("in dark at 760px");
+  await setTheme("light");
+  await fits("in light at 760px");
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 820));
+  await page.waitForTimeout(250);
+
   // The threads column may start folded: show it.
   const unfold = page.getByRole("button", { name: "Show threads", exact: true }).first();
   if (await unfold.isVisible().catch(() => false)) await unfold.click();
   const kids = page.locator(".cw-thread-kids").first();
   await kids.waitFor();
   assert.equal(await page.locator(".cw-kid", { hasText: "Version bump" }).count(), 0, "a finished worker is folded");
-  await shot("1-composer-dock-closed");
 
-  // Click opens the worker list popover with models; Escape closes and returns focus to trigger.
-  await trigger.click();
-  const ledger = dock.locator(".cw-ledger");
-  await ledger.waitFor();
-  assert.equal(await trigger.getAttribute("aria-expanded"), "true");
-  await ledger.locator(".cw-ledger-row", { hasText: "Changelog draft" }).locator(".cw-ledger-model", { hasText: "claude-sonnet-5" }).waitFor();
-  await ledger.locator(".cw-ledger-row", { hasText: "Scout" }).locator(".cw-ledger-model", { hasText: "gpt-5.2" }).waitFor();
-  await ledger.locator(".cw-ledger-row", { hasText: "Ledger" }).locator(".cw-ledger-model", { hasText: "Runs on Mac Studio" }).waitFor();
-  const ledgerAboveComposer = await page.evaluate(() => {
-    const pop = document.querySelector(".cw-dock .cw-ledger")?.getBoundingClientRect();
-    const comp = document.querySelector(".composer-glass")?.getBoundingClientRect();
-    if (!pop || !comp) return false;
-    return pop.height > 0 && pop.bottom <= comp.top + 4 && pop.top >= 0;
+  // The Agents segment opens the side pane's Agents tab: every worker of the chat, one nested under its parent.
+  await agentsSegment.click();
+  const pane = page.getByRole("complementary", { name: "Side pane" });
+  await pane.getByRole("tab", { name: "Agents", exact: true }).waitFor();
+  assert.equal(await pane.getByRole("tab", { name: "Agents", exact: true }).getAttribute("aria-selected"), "true", "the Agents tab is in front");
+  const list = pane.getByRole("region", { name: "Agents" });
+  await list.waitFor();
+  const agentRow = (name) => list.getByRole("button", { name: new RegExp("^" + name + ",") });
+  for (const name of ["Changelog draft", "Scout", "Ledger", "Version bump", "Changelog proofread"]) await agentRow(name).waitFor();
+  assert.equal(await list.getByRole("button", { name: /^[^,]+, (Running|Working|Done|Failed|Stopped)/ }).count() >= 5, true, "each worker is a row with its status in its name");
+  const nesting = await page.evaluate(() => {
+    const items = [...document.querySelectorAll(".cw-agents-list li.cw-agent")];
+    const at = (label) => items.findIndex((li) => li.querySelector(".cw-agent-title")?.textContent === label);
+    const parent = items[at("Changelog draft")];
+    const child = items[at("Changelog proofread")];
+    const left = (li) => li?.querySelector(".cw-agent-open")?.getBoundingClientRect().left ?? 0;
+    return { parentAt: at("Changelog draft"), childAt: at("Changelog proofread"), childNested: !!child?.classList.contains("nested"), parentNested: !!parent?.classList.contains("nested"), parentStartedOne: !!parent?.querySelector('[title="Started 1 worker"]'), parentLeft: left(parent), childLeft: left(child) };
   });
-  assert.ok(ledgerAboveComposer, "worker list opens above the composer inside the viewport");
-  await shot("1b-composer-dock-open");
+  assert.equal(nesting.childAt, nesting.parentAt + 1, "the nested row follows its parent: " + JSON.stringify(nesting));
+  assert.ok(nesting.childNested && !nesting.parentNested && nesting.parentStartedOne, "the child is nested under a parent that says it started 1 worker: " + JSON.stringify(nesting));
+  assert.ok(nesting.childLeft > nesting.parentLeft, "the nested row is indented: " + JSON.stringify(nesting));
+  await fits("with the Agents tab open");
+  await shot("1c-agents-tab");
 
-  // Narrow width and dark mode checks while the dock list is open.
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 760));
-  await page.waitForTimeout(250);
-  const fitsNarrow = await page.evaluate(() => {
-    const pop = document.querySelector(".cw-dock .cw-ledger")?.getBoundingClientRect();
-    if (!pop) return false;
-    return pop.left >= 0 && pop.right <= window.innerWidth + 1 && pop.height > 0;
-  });
-  assert.ok(fitsNarrow, "worker list stays inside narrow window bounds");
-  await shot("1c-composer-dock-narrow");
+  // A row's hover card: kind, model, where it runs and the start of its task.
+  await agentRow("Changelog draft").hover();
+  const card = page.getByRole("tooltip");
+  await card.waitFor();
+  await card.getByText("Draft the changelog from git log since the last tag.").waitFor();
+  await card.getByText("claude-sonnet-5").waitFor();
+  await page.mouse.move(5, 5);
+  await card.waitFor({ state: "detached" });
+  await agentRow("Ledger").hover();
+  await card.locator("dd", { hasText: /^Mac Studio$/ }).waitFor();
+  await page.mouse.move(5, 5);
+  await card.waitFor({ state: "detached" });
 
-  await setTheme("dark");
-  await shot("1d-composer-dock-dark-narrow");
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 820));
-  await page.waitForTimeout(200);
-  await shot("1e-composer-dock-dark");
-  await setTheme("light");
+  // A finished row opens that agent's history: its task first, its answer last. Tools is the other tab.
+  await agentRow("Version bump").click();
+  const history = pane.getByRole("region", { name: "Version bump" });
+  await history.waitFor();
+  assert.equal(await history.getByRole("tab", { name: "History" }).getAttribute("aria-selected"), "true", "History is the tab in front");
+  const entries = history.locator("ol.cw-history > li");
+  await entries.first().getByText("Bump the version to 0.17.47 in package.json.").waitFor();
+  assert.match(await entries.first().textContent(), /asked/, "the task comes first");
+  assert.match(await entries.last().textContent(), /Version bump answered.*Bumped to 0\.17\.47\./, "the answer comes last");
+  await shot("1d-agent-history");
+  await history.getByRole("tab", { name: /^Tools/ }).click();
+  await history.getByText("Edit package.json").waitFor();
+  await history.getByRole("tab", { name: "History" }).click();
+  await history.getByRole("button", { name: "All agents" }).click();
+  await list.waitFor();
 
-  // Escape closes the list and restores focus to the trigger.
-  await page.keyboard.press("Escape");
-  await ledger.waitFor({ state: "detached" });
-  assert.equal(await trigger.getAttribute("aria-expanded"), "false");
-  assert.ok(await trigger.evaluate((el) => document.activeElement === el), "Escape restores focus to dock trigger");
+  // Stop asks before it stops: Cancel leaves the agent running; the yes sends the call. The seeded agent
+  // is not a live one, so the computer answers that it can't stop it, which shows as an alert.
+  const dialog = page.getByRole("dialog", { name: "Stop Changelog draft?" });
+  const stopRow = async () => {
+    await agentRow("Changelog draft").hover();
+    await list.getByRole("button", { name: "Stop Changelog draft", exact: true }).click();
+    await dialog.waitFor();
+  };
+  await stopRow();
+  await dialog.getByText("It stops where it is").waitFor();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(await list.getByRole("alert").count(), 0, "Cancel stops nothing");
+  assert.match(await agentRow("Changelog draft").getAttribute("aria-label"), /Running|Working/, "the agent still runs after Cancel");
+  await stopRow();
+  await dialog.getByRole("button", { name: "Stop worker" }).click();
+  await dialog.waitFor({ state: "detached" });
+  await list.getByRole("alert").filter({ hasText: "Couldn't stop it" }).waitFor();
+  // The same question from inside the agent's own view.
+  await agentRow("Scout").click();
+  const scout = pane.getByRole("region", { name: "Scout" });
+  await scout.getByRole("button", { name: "Stop worker" }).click();
+  await page.getByRole("dialog", { name: "Stop Scout?" }).getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("dialog", { name: "Stop Scout?" }).waitFor({ state: "detached" });
+  await scout.getByRole("button", { name: "All agents" }).click();
 
-  // Clickaway closes the list.
-  await trigger.click();
-  await ledger.waitFor();
-  await page.locator(".messages-wrap").click({ position: { x: 40, y: 40 } });
-  await ledger.waitFor({ state: "detached" });
-  assert.equal(await trigger.getAttribute("aria-expanded"), "false");
-
-  // Clicking a worker in the dock list closes the list and opens the side-pane inspector.
-  await trigger.click();
-  await ledger.waitFor();
-  await ledger.locator(".cw-ledger-row", { hasText: "Changelog draft" }).click();
-  await ledger.waitFor({ state: "detached" });
-  const inspector = page.locator(".cw-thread.compact");
-  await inspector.waitFor();
-  await inspector.locator("h2", { hasText: "Changelog draft" }).waitFor();
-  await inspector.locator(".cw-model-chip", { hasText: "claude-sonnet-5" }).waitFor();
-  await inspector.locator(".cw-ev", { hasText: "Draft the changelog" }).waitFor();
-  await inspector.locator(".cw-step-title", { hasText: "Read CHANGELOG.md" }).waitFor();
-  await shot("1f-composer-dock-inspector");
-
-  // Re-open the threads column if opening the side-pane inspector folded it.
+  // Back to the Threads rows: re-open the column if opening the side pane folded it.
   if (await unfold.isVisible().catch(() => false)) await unfold.click();
   await kids.waitFor();
 
@@ -217,7 +260,8 @@ try {
   if (await unfold.isVisible().catch(() => false)) await unfold.click();
   await page.locator(".chatrow strong", { hasText: "Grocery list" }).first().click();
   await page.locator(".composer-glass").waitFor();
-  assert.equal(await page.locator(".cw-dock-trigger").count(), 0, "no worker dock on a chat with no active workers");
+  assert.equal(await page.getByRole("toolbar", { name: "Attached to this chat" }).count(), 0, "no rail on a chat with nothing attached");
+  assert.equal(await page.getByRole("button", { name: /^Agents,/ }).count(), 0, "no Agents segment on a chat with no active workers");
 
   // Activity: the Workers view is a table by bot.
   await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Work", exact: true }).click().catch(() => {});
@@ -233,7 +277,7 @@ try {
   await page.locator(".cw-row.failed").waitFor();
   await shot("5-activity-last-day");
   assert.deepEqual(errors, []);
-  console.log("workers smoke: ok");
+  console.log("Workers: the rail over the message box reads 4/5 and stays clear of it in light, dark and at 760px; its Agents segment opens the Agents tab with a nested row, a hover card, a row's history (task first, answer last) and Stop that asks first; Threads rows, the worker thread and Activity's table hold; no rail on a chat with nothing attached.");
 } finally {
   await app.close().catch(() => {});
   rmSync(dir, { recursive: true, force: true });

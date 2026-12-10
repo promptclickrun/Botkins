@@ -10,38 +10,33 @@
 // steers by their time, and while it watches a turn it notes how long the text was when each step,
 // steer or thought first showed (`RunMarks`), so the text can be cut where they came.
 //
-// Steps and Thinking and updates independently select the live canvas rows. A turn’s rail keeps
-// its calls. Fold finished steps determines whether the work collapses once the turn ends.
+// Work in chat (Settings › Chat; workStory.ts, shared with the desktop app) decides how a turn's
+// work shows. A finished turn folds to one quiet line under its reply (none with Off), and opened
+// it reads as story lines. While a turn runs, its step and clock are the rail's live segment
+// (LiveSegment.tsx): the chat shows only the newest thought as it streams, then the reply. No step,
+// helper or crew is a row of its own in the chat; the turn's activity has every one.
 import { isSilentMessage } from "../../../link-host/silent-reply.mjs";
 import { a2uiPromptKind } from "../../../link-host/a2ui-prompt.mjs";
 import type { Message, PanePanel, Reasoning, Run, Step, Subagent } from "@/link/types";
 import type { RouteStep } from "@/features/models/modelRouter";
 import { isBridgeWrapperTool, isLookupStep, isStepCoveredByRail, stepHeadline } from "./activityModel";
 import { crewOf, finishedCrewLine } from "./activityStory";
+import { workLine, type WorkInChat } from "../../../../desktop/src/shared/workStory";
 import { isAnswerReceipt } from "./agentRailModel";
 import { callDividers, type CallDivider } from "./agentCalls";
 import { filterRunForWorkerLedger } from "./childWork";
-import { crewFace } from "./crew";
-import { type FoldEntry, foldLine, foldParts, liveLine, type StepsChoice, stepCount } from "./fold";
+import { type FoldEntry } from "./fold";
 import { collectReplyMediaAndSurfaces, interimCanvasPayload } from "./interimMedia";
-import { islandStatus, receiptLine } from "./islandModel";
+import { imageRows, type ImageItem } from "./imageRow"; // Image generation mount
 import { keptLine, openLine } from "./keep";
 
 export const TIMELINE_V1 = "turn-timeline-v1";
 
 export type TurnPrefs = {
-  steps: StepsChoice;
-  thinking: "show" | "folded" | "hide";
+  /** Settings › Chat › Work in chat. Off: no line under a reply and no thinking while a turn runs. */
+  work: WorkInChat;
+  /** Interim messages while a bot works (Updates). Left out, they show. */
   updates?: boolean;
-  foldFinishedSteps: boolean;
-  /**
-   * The island (islandModel.ts): what Open draws. The chat screen sets it when Steps or Thinking is Open
-   * (`islandOn`). Then the turn under way keeps what is Open out of the chat (the island under it
-   * holds it), its status line is the island, and a finished turn always folds, with its updates
-   * left in the chat where they landed and only steps and thoughts in the fold. Left out, Open
-   * draws every step in the chat as it did before.
-   */
-  island?: boolean;
 };
 
 /** How a turn ended without finishing: a short label in the desktop app's words, and its detail. */
@@ -65,53 +60,53 @@ export type Item =
       /** Finished folded turn attached inline onto its final assistant reply footer. */
       fold?: Extract<Item, { kind: "fold" }>;
     }
-  | { kind: "activity"; key: string; runId: string; /** Optional label when finished helpers/commands fold into it. */ label?: string }
-  /** What the bot did between two things it said or the person said: steps, and its thinking while the turn runs. */
-  /** `run` is for its id only: a row kept by `reuseItems` can hold the run as it was a moment ago. */
-  | { kind: "work"; key: string; run: Run; steps: Step[]; thinking: string; /** The newest thought can still grow after a steer placed it in this row. */ reasoningIds?: string[]; live: boolean; /** A finished part's line ("Ran 2 commands"). */ label: string }
   /** Text the bot wrote before it moved on: an interim message, or a piece this phone noted from an older computer. */
   | { kind: "text"; key: string; text: string; /** The turn ended right after it. */ unfinished?: boolean; /** True only on the newest interim update of a currently running turn. */ active?: boolean }
-  /** The bot's thinking in a finished turn, where it began (Every step). */
-  | { kind: "thought"; key: string; text: string }
   /** The computer's screen, where a bot showed it (a side pane tab of kind "screen"). */
   | { kind: "screen"; key: string; panel: PanePanel }
-  | { kind: "ended"; key: string; run: Run; ending: Ending; /** The newest turn, and nothing under way: Try again is offered. */ retry: boolean }
+  /** Image generation mount: a picture a bot made, where it made it (imageRow.ts, ImageGenRow.tsx). */
+  | ImageItem
+  | { kind: "ended"; key: string; run: Run; ending: Ending; /** The newest turn, and nothing under way: Try again is offered. */ retry: boolean; /** The turn's line above it already says how it ended. */ lined?: true }
   /** The computer gave the bot more turns in this run by itself: "↻ Kept going: 3 plan steps were open" (keep.ts). */
   | { kind: "kept"; key: string; run: Run; line: string }
   /** One handoff between models in a turn: a thin divider where it started. */
   | { kind: "handoff"; key: string; step: RouteStep }
-  /**
-   * The helpers and background commands a turn started (activityStory.ts `crewOf`), as one card. It
-   * holds only what its folded row draws, so a helper's next step doesn't draw the row again; the
-   * open card reads the run itself. While the turn runs it sits where the first of them started;
-   * once it ended, right under the turn's fold or receipt.
-   */
-  | { kind: "crew"; key: string; runId: string; line: string; marks: string[]; live: boolean; /** When the first of them started. */ at: number }
   /** An agent call as a divider, the same as a model handoff's: "Alfie called Glory", "Glory responded" (agentCalls.ts). */
   | { kind: "call"; key: string; text: string; live: boolean }
   /** A turn that ended with plan steps open and nothing went on: "Stopped with 2 open steps", with Continue on the newest turn. */
   | { kind: "open"; key: string; run: Run; line: string; /** The newest turn, and nothing under way: Continue is offered. */ again: boolean }
-  | { kind: "live"; key: "live"; run?: Run; steps: Step[]; thinking: string; text: string; /** IDs of reasoning bodies in this active segment, after its last structural boundary. */ reasoningIds?: string[]; /** The body offset already represented by legacy text rows. */ liveFrom?: number; /** A group/fallback body is raw; a single-turn body starts after its cut and trims its leading separator. */ bodyMode?: "raw" | "segment"; /** Room under the text for the reply's row, so it stays put when it becomes the reply. */ reserve?: true }
   /**
-   * A folded turn's work in one line (fold.ts), under its reply. While a turn runs (`live`, in every
-   * Steps mode), its status line: the bot's face, its typing dots and `count`. The key stays when it ends.
+   * The newest part of the turn under way: the newest thought as it streams (`thinking`, none with
+   * Work in chat Off), then the text being written. Its step and clock are the rail's (LiveSegment.tsx).
+   */
+  | { kind: "live"; key: "live"; run?: Run; thinking: string; text: string; /** IDs of reasoning bodies in this active segment, after its last structural boundary. */ reasoningIds?: string[]; /** The body offset already represented by legacy text rows. */ liveFrom?: number; /** A group/fallback body is raw; a single-turn body starts after its cut and trims its leading separator. */ bodyMode?: "raw" | "segment"; /** Room under the text for the turn's line, so the reply stays put when the line appears under it. */ reserve?: true }
+  /**
+   * A finished turn's work as one quiet line under its reply (workStory.ts `workLine`); opened, its
+   * story lines (FoldRow.tsx). Not made with Work in chat Off.
    */
   | {
       kind: "fold";
       key: string;
       run: Run;
       entries: FoldEntry[];
-      live: boolean;
-      /** The whole line, as VoiceOver reads it. */
+      /** Always false: a turn under way is the rail's live segment. Kept so a row's shape reads the same. */
+      live: false;
+      /** The whole line as shown: "Worked 2m 14s · 8 steps · 1 failed". */
       line: string;
-      /** Finished: "Worked for 11s" (or empty). While live the bot's intent or "Working…" is drawn instead. */
-      lead?: string;
-      /** "7 steps", "1 step failed", or empty: the pill. The same while live and finished. */
+      /** What VoiceOver says for it. */
+      spoken: string;
+      /** "Worked 2m 14s", "Stopped after 3m 10s", or empty. */
+      lead: string;
+      /** "8 steps", or empty. */
       count: string;
-      /** Drawn as the island while live and as its receipt once finished (TurnPrefs.island). */
-      island?: true;
-      /** How the turn ended when it didn't finish (endingOf): the island's receipt says so, never "Finished". */
+      /** "1 failed", or empty: drawn in the danger colour. */
+      failed: string;
+      /** Said after it: "2 helpers finished", or empty. */
+      extra: string;
+      /** How the turn ended when it didn't finish (endingOf): the line says so, never "Worked". */
       ending?: Ending["kind"];
+      /** Work in chat Full: the line starts open. */
+      open?: true;
     };
 
 /** What the phone noted about a turn it watched: the text's length when each thing first showed, and the last text it saw. */
@@ -138,10 +133,16 @@ export type TimelineInput = {
   ownership?: MessageOwnership;
   /** Keeps an active leaf row in the structural list while its body is still empty. */
   livePlaceholder?: boolean;
-  /** Worker ids already shown in the chat's Workers notch, so inline CrewCard omits them. */
+  /** Worker ids already shown in the rail's Agents sheet: their steps are not the turn's own. */
   ledgerWorkerIds?: ReadonlySet<string>;
   /** The bots, by id and name, for the agent-call dividers' words. */
   bots?: ReadonlyArray<{ id: string; name: string }>;
+  /**
+   * Set by feedTimeline.ts when `messages` is one stretch of the chat built by itself: what the
+   * whole chat would have told this stretch. `tail` is the stretch that ends the chat (it has the
+   * newest message and the turn under way); `before` is the message just ahead of the stretch.
+   */
+  scope?: { tail: boolean; lastAsked: string | undefined; working: boolean; before?: Message };
 };
 
 export type MessageOwnership = {
@@ -231,13 +232,9 @@ export function resolveLiveBody(item: Extract<Item, { kind: "live" }>, body: Liv
 /** A reserved leaf has no separator or height until it can draw a step, thought or reply. */
 export function liveRowVisible(item: Extract<Item, { kind: "live" }>, body: LiveBody, run: MaybeRun, prefs: TurnPrefs): boolean {
   if (!item.run) return true;
-  const shownSteps = prefs.steps === "show" ? (prefs.island ? [] : item.steps) : prefs.steps === "failed" ? item.steps.filter((step) => step.status === "Failed") : [];
-  if (shownSteps.length) return true;
   if (body && (item.bodyMode === "raw" ? !!body.stream : /\S/.test(body.stream.slice(item.liveFrom ?? 0)))) return true;
-  if (prefs.thinking === "hide") return false;
-  // Folded thinking belongs to the activity rail, not an extra canvas row. Open is the only mode
-  // that keeps the live reasoning lead mounted here, and with the island it is in the island.
-  if (prefs.thinking !== "show" || prefs.island) return false;
+  // With Work in chat Off the conversation shows nothing until the reply: the rail says what is happening.
+  if (prefs.work === "off") return false;
   if (item.reasoningIds && run?.id === item.run.id) {
     const ids = item.reasoningIds;
     const last = run.reasoning?.at(-1);
@@ -347,8 +344,6 @@ export function stepLabel(step: Step): string {
   return step.label || step.name;
 }
 
-const stepsLine = (n: number) => (n === 1 ? "1 step" : n + " steps");
-const failedLine = (n: number) => (n === 1 ? "1 step failed" : n + " steps failed");
 
 // ── What the phone notes while it watches a turn (for a computer without the capability) ────────
 
@@ -399,6 +394,7 @@ type Entry =
   | { at: number; order: 1; kind: "message"; index: number }
   | { at: number; order: 2; kind: "step"; step: Step; key: string }
   | { at: number; order: 3; kind: "screen"; panel: PanePanel }
+  | { at: number; order: 3; kind: "image"; item: ImageItem } // Image generation mount
   | { at: number; order: 4; kind: "crew"; item: Item }
   | { at: number; order: -1; kind: "handoff"; step: RouteStep }
   | { at: number; order: -1; kind: "call"; divider: CallDivider };
@@ -415,23 +411,26 @@ const handoffItem = (run: Run, step: RouteStep): Item => ({ kind: "handoff", key
 const callEntries = (run: Run, bots: TimelineInput["bots"]): Entry[] => callDividers(run, bots ?? []).map((divider) => ({ at: divider.at, order: -1, kind: "call", divider }));
 const callItem = (run: Run, divider: CallDivider): Item => ({ kind: "call", key: "cd" + run.id + ":" + divider.id, text: divider.text, live: divider.live });
 
-/** A turn's crew card, or nothing when it started no helper or background command. */
-export function crewItem(run: Run, live: boolean): (Item & { kind: "crew" }) | undefined {
-  const crew = crewOf(run);
-  if (!crew) return undefined;
-  return { kind: "crew", key: "c:" + run.id, runId: run.id, ...crewFace(crew), live, at: crew.at };
+/** The turn the person can try again: the run of their last message that started one. */
+export function lastAskedRun(messages: readonly Message[]): string | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === "user" && messages[i].runId) return messages[i].runId;
+  return undefined;
 }
 
-/** The chat's list, oldest first. ChatScreen reverses it for its inverted list. */
+/** A message that starts its run: the person's own, not a steer or an answer given while it ran. */
+export const startsRun = (message: Message): boolean => message.role === "user" && !!message.runId && personOf(message) === undefined;
+
+/** The chat's list, oldest first. feedTimeline.ts builds it a stretch at a time and keeps what didn't change. */
 export function chatTimeline(input: TimelineInput): Item[] {
   const { messages, from, runs, timeline, group, prefs } = input;
   const streaming = typeof input.live?.stream === "string";
   const current = underWay(input.running);
-  const working = streaming || !!current;
+  const scope = input.scope;
+  const working = scope ? scope.working : streaming || !!current;
+  const ends = scope ? scope.tail : true;
   const runOf = (id: string | undefined): Run | undefined => (!id ? undefined : current?.id === id ? current : (runs[id] ?? (input.running?.id === id ? input.running : undefined)));
   // The turn the person can try again: the run of their last message that started one.
-  let lastAsked: string | undefined;
-  for (let i = messages.length - 1; i >= 0 && !lastAsked; i--) if (messages[i].role === "user" && messages[i].runId) lastAsked = messages[i].runId;
+  const lastAsked = scope ? scope.lastAsked : lastAskedRun(messages);
 
   // Which messages belong to which run: the person's message that started it, what came in during it, its replies.
   const ownership = input.ownership ?? indexMessageOwnership(messages);
@@ -445,8 +444,8 @@ export function chatTimeline(input: TimelineInput): Item[] {
     const raw = messages[index];
     const legacyVoice = isVoiceTranscriptInterim(raw);
     const message = legacyVoice ? { ...raw, interim: undefined, runId: undefined } : raw;
-    const receipt = isAnswerReceipt(message, index > 0 ? messages[index - 1] : undefined) || undefined;
-    return { kind: "message", key: "m" + (from + index), message, index: from + index, run: legacyVoice ? undefined : runOf(message.runId), end: false, latest: index === messages.length - 1, ...(receipt && { receipt }), ...more };
+    const receipt = isAnswerReceipt(message, index > 0 ? messages[index - 1] : scope?.before) || undefined;
+    return { kind: "message", key: "m" + (from + index), message, index: from + index, run: legacyVoice ? undefined : runOf(message.runId), end: false, latest: ends && index === messages.length - 1, ...(receipt && { receipt }), ...more };
   };
   const surfacedInterimItem = (
     index: number,
@@ -476,28 +475,19 @@ export function chatTimeline(input: TimelineInput): Item[] {
       index: from + index,
       run: runOf(raw.runId),
       end: false,
-      latest: index === messages.length - 1,
+      latest: ends && index === messages.length - 1,
     };
   };
-  // With the island, Open's steps and thoughts are in the island, never in the chat, and a finished turn is its receipt.
-  const island = !!prefs.island;
-  const foldFinished = prefs.foldFinishedSteps || island;
-  const openThinking = prefs.thinking === "show" && !island;
-  const showThinking = prefs.thinking !== "hide";
-  const openUpdates = prefs.updates !== undefined ? prefs.updates : prefs.thinking === "show";
-  const showUpdates = prefs.updates ?? showThinking;
-  // A failover's note step says what its line in the chat already says: the chat draws the line only. Activity keeps both.
-  const canvasSteps = (all: Step[]) => {
-    const steps = all.filter((step) => !step.id.startsWith(FAILOVER_NOTE));
-    return prefs.steps === "show" ? (island ? [] : steps) : prefs.steps === "failed" ? steps.filter((step) => step.status === "Failed") : [];
+  const showUpdates = prefs.updates ?? true;
+  // While a turn runs the conversation shows its newest thought (not with Off) and its text; once it ended, one line (not with Off).
+  const liveThinking = prefs.work !== "off";
+  const folds = prefs.work !== "off";
+  /** The newest part of the turn under way. With a run, nothing to draw means no row: the rail's live segment says what it is doing. */
+  const live = (run: Run | undefined, thinking: string, text: string, liveFrom = 0, reasoningIds?: string[], bodyMode: "raw" | "segment" = "segment"): Item[] => {
+    if (run && !text && !thinking && !input.livePlaceholder) return [];
+    return [{ kind: "live", key: "live", run, thinking, reasoningIds, text, liveFrom, bodyMode, ...(folds && { reserve: true as const }) }];
   };
-  /** The newest part of the turn under way. With a run, nothing to draw means no row: the status line under it is the bot's face. */
-  const live = (run: Run | undefined, steps: Step[], thinking: string, text: string, liveFrom = 0, reasoningIds?: string[], bodyMode: "raw" | "segment" = "segment"): Item[] => {
-    const visible = canvasSteps(steps);
-    if (run && !text && !thinking && !visible.length && !input.livePlaceholder) return [];
-    return [{ kind: "live", key: "live", run, steps: visible, thinking, reasoningIds, text, liveFrom, bodyMode, ...(foldFinished && { reserve: true as const }) }];
-  };
-  /** Under a turn under way, in every mode: its status line, which becomes the fold line where the turn folds. */
+  /** The turn's own steps: not a helper's in the Agents sheet, not one a rail card draws, not quiet bookkeeping. */
   const visibleRunSteps = (run: Run) =>
     (run.steps ?? []).filter(
       (step) =>
@@ -507,11 +497,6 @@ export function chatTimeline(input: TimelineInput): Item[] {
         !(isLookupStep(step) && step.status !== "Failed"),
     );
   const inlineRunOf = (run: Run) => filterRunForWorkerLedger(run, input.ledgerWorkerIds);
-  /** Under a turn under way, in every mode: its status line, which becomes the fold line where the turn folds. */
-  const statusLine = (run: Run): Item => {
-    const count = visibleRunSteps(run).length;
-    return { kind: "fold", key: "f:" + run.id, run, entries: [], live: true, line: liveLine(count), count: stepCount(count), ...(island && { island: true as const }) };
-  };
 
   const block = (runId: string) => {
     done.add(runId);
@@ -533,15 +518,14 @@ export function chatTimeline(input: TimelineInput): Item[] {
     const inside = mine.filter((i) => i !== start && !replies.includes(i));
     const ending = run && !isLive && run.id !== current?.id ? endingOf(run) : null;
     const newest = !!run && run.id === lastAsked && !working;
-    const note = (): Item[] => [
-      ...(run && ending ? [{ kind: "ended" as const, key: "e" + run.id, run, ending, retry: newest }] : []),
+    const note = (lined = false): Item[] => [
+      ...(run && ending ? [{ kind: "ended" as const, key: "e" + run.id, run, ending, retry: newest, ...(lined && { lined: true as const }) }] : []),
       ...(run && !isLive && openLine(run) ? [{ kind: "open" as const, key: "o" + run.id, run, line: openLine(run) as string, again: newest }] : []),
     ];
     const kept = (): Item[] => (run && keptLine(run) ? [{ kind: "kept", key: "k" + run.id, run, line: keptLine(run) as string }] : []);
 
-    // A turn that folds is drawn in order while it runs, and folded once it ended. This is
-    // independent from the live Steps filter: Failed only still expands to every completed call.
-    if (run && foldFinished && !isLive) return foldTurn(run, replies, inside, early, kept, note);
+    // A finished turn folds: what the person said and the reply stay, the work is one line under it.
+    if (run && !isLive) return foldTurn(run, replies, inside, early, kept, note);
 
     if (!run) {
       const seen = collectReplyMediaAndSurfaces(replies.map((i) => messages[i]));
@@ -551,7 +535,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
         if (isProtocol(i)) continue;
         if (!message.interim) items.push(messageItem(i, { end: i === replies.at(-1) }));
         else {
-          const showInline = Boolean(openUpdates && clean(message.text));
+          const showInline = Boolean(showUpdates && clean(message.text));
           if (showInline) items.push({ kind: "text", key: "i" + (from + i), text: clean(message.text) });
           const surfaced = surfacedInterimItem(i, seen.mediaPaths, seen.surfaceIds, !showInline);
           if (surfaced) items.push(surfaced);
@@ -560,60 +544,33 @@ export function chatTimeline(input: TimelineInput): Item[] {
       return;
     }
 
+    // The turn under way: what the person and the bot said in it, in order, and its newest part.
+    // Its steps and thoughts are read for where the text is cut (an older computer), not drawn.
     const entries: Entry[] = [];
     for (const i of (group ? mine.filter((i) => i !== start) : inside).filter((i) => !isProtocol(i))) entries.push({ at: timeOf(messages[i].time), order: 1, kind: "message", index: i });
     for (const step of visibleRunSteps(run)) entries.push({ at: step.started, order: 2, kind: "step", step, key: stepKey(step) });
-    // Thinking shows where it began (Settings › Chat › Thinking says how, or not at all).
-    // Folded thoughts stay with the live working rail; once a turn is landed they are only
-    // reintroduced by an expanded finished fold. Open puts them directly in the canvas.
-    if (openThinking) for (const thought of run.reasoning ?? []) entries.push({ at: thought.started, order: 0, kind: "thought", thought, key: thoughtKey(thought) });
+    for (const thought of run.reasoning ?? []) entries.push({ at: thought.started, order: 0, kind: "thought", thought, key: thoughtKey(thought) });
     for (const panel of screens) {
-      if (placed.has(panel.id) || panel.createdAt < run.time || panel.createdAt > timeOf(isLive ? undefined : run.finished)) continue;
+      if (placed.has(panel.id) || panel.createdAt < run.time) continue;
       placed.add(panel.id);
       entries.push({ at: panel.createdAt, order: 3, kind: "screen", panel });
     }
-    // While the turn runs, its crew card sits where the first helper or command started.
-    // Workers already listed in the chat's top Workers ledger are omitted here.
-    const inlineRun = inlineRunOf(run);
-    const crew = crewItem(inlineRun, isLive);
-    if (crew && isLive) entries.push({ at: crew.at, order: 4, kind: "crew", item: crew });
+    for (const item of imageRows(run)) entries.push({ at: item.at, order: 3, kind: "image", item }); // Image generation mount
     entries.push(...handoffEntries(run), ...callEntries(run, input.bots));
     entries.sort((a, b) => a.at - b.at || a.order - b.order);
 
     // The text this phone noted for the turn, cut where things came (an older computer only).
     const noted = !timeline && !group ? input.marks?.[run.id] : undefined;
-    const text = isLive ? (input.live?.stream ?? "") : (noted?.text ?? "");
-    const reply = replies.map((i) => messages[i].text).join("\n\n");
-    // Once the turn ended, its updates go with its thinking: in the chat only where the thinking is.
-    const inlineUpdates = openUpdates && (isLive || openThinking);
+    const text = input.live?.stream ?? "";
     let offset = 0;
+    // The newest thought after the last thing drawn: the live row streams it.
+    let thought: Reasoning | undefined;
 
-    let steps: Step[] = [];
-    let thoughts: Reasoning[] = [];
-    let parts = 0;
-
-    const flush = () => {
-      if (!steps.length && !thoughts.length) return;
-      const thinking = thoughts.map((thought) => thought.text.trim()).filter(Boolean).join("\n\n");
-
-      const growing = run.reasoning?.at(-1);
-      const reasoningIds = isLive && growing && thoughts.includes(growing) ? thoughts.map((thought) => thought.id) : undefined;
-      pushWork(steps, thinking, "w" + run.id + ":" + (steps[0]?.id ?? thoughts[0]?.id), false, reasoningIds);
-      steps = [];
-      thoughts = [];
-    };
-    const pushWork = (list: Step[], thinking: string, key: string, whole = false, reasoningIds?: string[]) => {
-      const shown = canvasSteps(list);
-      if (!shown.length && !thinking) return;
-      const label = isLive ? "" : prefs.steps === "failed" ? failedLine(shown.length) : (whole && run.summary) || workSummary(shown) || stepsLine(shown.length);
-      items.push({ kind: "work", key, run, steps: shown, thinking, ...(reasoningIds && { reasoningIds }), live: isLive, label });
-    };
-    const pushText = (piece: string, unfinished = false) => {
+    const pushText = (piece: string) => {
       const said = clean(piece);
-      if (!inlineUpdates || !said || covered(reply, said)) return;
-      flush();
-      parts++;
-      items.push({ kind: "text", key: "t" + run.id + ":" + offset, text: said, ...(unfinished && { unfinished: true }) });
+      if (!showUpdates || !said) return;
+      thought = undefined;
+      items.push({ kind: "text", key: "t" + run.id + ":" + offset, text: said });
     };
     const textUpTo = (key: string) => {
       const mark = noted?.marks[key];
@@ -628,77 +585,45 @@ export function chatTimeline(input: TimelineInput): Item[] {
     for (const entry of entries) {
       if (entry.kind === "step" || entry.kind === "thought") {
         textUpTo(entry.key);
-        if (entry.kind === "step") steps.push(entry.step);
-        else if (isLive) {
-          // Thoughts render before the steps in their row. Seal earlier calls first.
-          if (steps.length) flush();
-          thoughts.push(entry.thought);
-        }
-        else if (entry.thought.text.trim()) {
-          // A finished turn's thinking is a row of its own where it began.
-          flush();
-          parts++;
-          items.push({ kind: "thought", key: entry.key, text: entry.thought.text.trim() });
-        }
+        if (entry.kind === "thought") thought = entry.thought;
         continue;
       }
       if (entry.kind === "message") {
         const message = messages[entry.index];
-        // An interim text is drawn as the bot's update (Thinking and updates says how), not as a reply.
+        // An interim text is drawn as the bot's update (Updates says whether), not as a reply.
         if (message.interim) {
-          const showInline = Boolean(inlineUpdates && clean(message.text));
+          const showInline = Boolean(showUpdates && clean(message.text));
           const surfaced = surfacedInterimItem(entry.index, seenInterim.mediaPaths, seenInterim.surfaceIds, !showInline);
           if (!showInline && !surfaced) continue;
-          flush();
-          parts++;
+          thought = undefined;
           if (showInline) items.push({ kind: "text", key: "i" + (from + entry.index), text: clean(message.text) });
           if (surfaced) items.push(surfaced);
           continue;
         }
         textUpTo(personKey(message));
       }
-      flush();
-      parts++;
+      thought = undefined;
       if (entry.kind === "message") items.push(messageItem(entry.index, { end: group && entry.index === replies.at(-1) }));
-      else if (entry.kind === "crew") items.push(entry.item);
       else if (entry.kind === "handoff") items.push(handoffItem(run, entry.step));
       else if (entry.kind === "call") items.push(callItem(run, entry.divider));
-      else items.push({ kind: "screen", key: "s" + entry.panel.id, panel: entry.panel });
+      else if (entry.kind === "image") items.push(entry.item); // Image generation mount
+      else if (entry.kind === "screen") items.push({ kind: "screen", key: "s" + entry.panel.id, panel: entry.panel });
     }
 
-    const rest = text.slice(offset);
-    if (isLive) {
-      // Mark only the newest interim update of this active turn so the canvas renders it upright
-      // with the in-progress indicator while older interim updates settle into italic + subtle dot.
-      for (let idx = items.length - 1; idx >= blockStart; idx--) {
-        if (items[idx].kind === "text") {
-          items[idx] = { ...items[idx] as Extract<Item, { kind: "text" }>, active: true };
-          break;
-        }
+    // Mark only the newest interim update of this active turn so the canvas renders it upright
+    // with the in-progress indicator while older interim updates settle into italic + subtle dot.
+    for (let idx = items.length - 1; idx >= blockStart; idx--) {
+      if (items[idx].kind === "text") {
+        items[idx] = { ...items[idx] as Extract<Item, { kind: "text" }>, active: true };
+        break;
       }
-      // The newest part goes with the text being written, at the bottom.
-      const thinking = openThinking ? thoughts.map((thought) => thought.text.trim()).filter(Boolean).join("\n\n") || (!run.reasoning?.length ? (input.live?.thinking ?? "") : "") : "";
-      items.push(...kept(), ...live(run, steps, thinking, group ? rest : rest.replace(/^\s+/, ""), offset, run.reasoning?.length ? thoughts.map((thought) => thought.id) : undefined, group ? "raw" : "segment"));
-      items.push(statusLine(run));
-      return;
     }
-    // A finished turn: its last part's work line, what it wrote before it ended, its reply, how it ended.
-    if (steps.length) pushWork(steps, "", "w" + run.id + ":" + steps[0].id, parts === 0);
-    steps = [];
-    thoughts = [];
-    if (noted && !replies.length) pushText(rest, true);
-    // "Kept going" sits just before the reply the computer kept going for, so it reads as what happened next.
-    items.push(...kept());
-    if (!group) replies.forEach((i, n) => items.push(messageItem(i, { end: n === replies.length - 1 })));
-    const crewRaw = crewOf(inlineRun);
-    const crewDone = crewRaw && crewRaw.running === 0 ? finishedCrewLine(crewRaw) : "";
-    if (visibleRunSteps(run).length || inlineRun.agents?.length || run.todos?.length || run.summary || crewRaw ||
-        (showThinking && run.reasoning?.length) || (showUpdates && inside.some((i) => messages[i].interim))) {
-      items.push({ kind: "activity", key: "activity:" + run.id, runId: run.id, ...(crewDone && { label: ["Turn activity", crewDone].join(" · ") }) });
-    }
-    // Keep a crew card in the feed only while a helper or background command is still running.
-    if (crew && crewRaw && crewRaw.running > 0) items.push(crew);
-    items.push(...note());
+    const rest = text.slice(offset);
+    // The newest part goes with the text being written, at the bottom: the newest thought, as it grows
+    // (an older computer sends it as live text before it lists any thought).
+    const thinking = !liveThinking ? "" : thought ? thought.text.trim() : !run.reasoning?.length ? (input.live?.thinking ?? "") : "";
+    const ids = liveThinking && thought ? [thought.id] : run.reasoning?.length ? [] : undefined;
+    items.push(...kept(), ...live(run, thinking, group ? rest : rest.replace(/^\s+/, ""), offset, ids, group ? "raw" : "segment"));
   };
 
   /**
@@ -706,20 +631,21 @@ export function chatTimeline(input: TimelineInput): Item[] {
    * person said and the reply stay in the chat, everything else goes into the fold, in the order it
    * happened. A group chat keeps its members' replies in turn.
    */
-  const foldTurn = (run: Run, replies: number[], inside: number[], early: number[], kept: () => Item[], note: () => Item[]) => {
+  const foldTurn = (run: Run, replies: number[], inside: number[], early: number[], kept: () => Item[], note: (lined?: boolean) => Item[]) => {
     const own = visibleRunSteps(run);
-    // The island's receipt says how a turn ended when it didn't finish (stopped, failed…), never "Worked".
-    const ending = island && run.id !== current?.id ? endingOf(run) : null;
+    // The line says how a turn ended when it didn't finish (stopped, failed…), never "Worked".
+    const ending = run.id !== current?.id ? endingOf(run) : null;
     const entries: Entry[] = [];
     for (const i of inside.filter((i) => !isProtocol(i))) entries.push({ at: timeOf(messages[i].time), order: 1, kind: "message", index: i });
     for (const step of own) entries.push({ at: step.started, order: 2, kind: "step", step, key: stepKey(step) });
-    if (showThinking) for (const thought of run.reasoning ?? []) entries.push({ at: thought.started, order: 0, kind: "thought", thought, key: thoughtKey(thought) });
+    for (const thought of run.reasoning ?? []) entries.push({ at: thought.started, order: 0, kind: "thought", thought, key: thoughtKey(thought) });
     if (!group)
       for (const panel of screens) {
         if (placed.has(panel.id) || panel.createdAt < run.time || panel.createdAt > timeOf(run.finished)) continue;
         placed.add(panel.id);
         entries.push({ at: panel.createdAt, order: 3, kind: "screen", panel });
       }
+    for (const item of imageRows(run)) entries.push({ at: item.at, order: 3, kind: "image", item }); // Image generation mount
     entries.push(...handoffEntries(run), ...callEntries(run, input.bots));
     entries.sort((a, b) => a.at - b.at || a.order - b.order);
 
@@ -733,7 +659,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
     const groupCalls: { at: number; item: Item }[] = [];
     const seenFold = collectReplyMediaAndSurfaces(replies.map((i) => messages[i]));
     let offset = 0;
-    // The bot's updates fold with its thinking, in the order they came: into the fold, or the island's receipt.
+    // The bot's updates fold with its thinking, in the order they came.
     const update = (entry: Extract<FoldEntry, { kind: "text" }>) => fold.push(entry);
     const textUpTo = (key: string) => {
       const mark = noted?.marks[key];
@@ -751,6 +677,11 @@ export function chatTimeline(input: TimelineInput): Item[] {
         const said = entry.thought.text.trim();
         if (said) fold.push({ kind: "thought", key: entry.key, text: said });
       } else if (entry.kind === "screen") shown.push({ kind: "screen", key: "s" + entry.panel.id, panel: entry.panel });
+      // Image generation mount: a picture stays in the chat when the work folds, as a screen card does.
+      else if (entry.kind === "image") {
+        if (group) groupCalls.push({ at: entry.at, item: entry.item });
+        else shown.push(entry.item);
+      }
       // A handoff stays in the chat when the work folds: it is part of how the reply came to be.
       else if (entry.kind === "handoff") {
         if (!group) shown.push(handoffItem(run, entry.step));
@@ -777,8 +708,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
         // A Botkins line stays in the chat and is no person's line in the fold.
         if (message.role === "command") continue;
         // An earlier turn's reply is drawn where it came, and is no person's line in the fold.
-        // The island's list holds steps and thoughts only: the person's own words are in the chat.
-        if (early.includes(entry.index) || island) continue;
+        if (early.includes(entry.index)) continue;
         const title = message.answer?.title;
         fold.push({ kind: "person", key: "p" + (from + entry.index), text: (title ? title + ": " : "") + answerText(message) });
       }
@@ -802,25 +732,31 @@ export function chatTimeline(input: TimelineInput): Item[] {
     }
     if (group) items.push(...kept());
     const inlineRun = inlineRunOf(run);
-    const crewRaw = crewOf(inlineRun);
-    const crewDone = crewRaw && crewRaw.running === 0 ? finishedCrewLine(crewRaw) : "";
-    const crew = crewRaw && crewRaw.running > 0 ? crewItem(inlineRun, false) : undefined;
-    const extraDone = crewDone;
-    const counted = own.length;
-    if (fold.some((entry) => entry.kind !== "person") || inlineRun.agents?.length || run.todos?.length || run.summary || crewRaw) {
+    // Helpers and background commands are the rail's Agents; a finished crew is said in the line.
+    const crew = crewOf(inlineRun);
+    const extra = crew && crew.running === 0 ? finishedCrewLine(crew) : "";
+    const lined = folds && (fold.some((entry) => entry.kind !== "person") || !!inlineRun.agents?.length || !!run.todos?.length || !!run.summary || !!crew);
+    if (lined) {
       const took = run.finished ? run.finished - run.time : run.usage?.durationMs;
-      const onlyThinking = fold.length > 0 && fold.every((entry) => entry.kind === "thought") && !extraDone;
-      const facts = { took, steps: counted, onlyThinking };
-      const parts = foldParts(facts);
-      const outcome = island && ending ? islandStatus({ live: false, waiting: false, ending: ending.kind }).label : undefined;
-      const baseLine = island ? receiptLine({ ...facts, outcome }) : foldLine(facts);
-      const line = [baseLine === "Show work" && extraDone ? "" : baseLine, extraDone].filter(Boolean).join(" · ") || baseLine;
-      const lead = parts.lead === "Show work" && extraDone ? "" : parts.lead;
-      const count = [parts.count, extraDone].filter(Boolean).join(" · ");
-      items.push({ kind: "fold", key: "f:" + run.id, run: inlineRun, entries: fold, live: false, line, lead, count, ...(island && { island: true as const }), ...(island && ending && { ending: ending.kind }) });
+      const onlyThinking = fold.length > 0 && fold.every((entry) => entry.kind === "thought") && !extra;
+      const said = workLine({ took, steps: own.length, failed: own.filter((step) => step.status === "Failed").length, ending: ending?.kind, onlyThinking, extra });
+      items.push({
+        kind: "fold",
+        key: "f:" + run.id,
+        run: inlineRun,
+        entries: fold,
+        live: false,
+        line: said.text,
+        spoken: said.spoken,
+        lead: said.lead,
+        count: said.count,
+        failed: said.failed,
+        extra,
+        ...(ending && { ending: ending.kind }),
+        ...(prefs.work === "full" && { open: true as const }),
+      });
     }
-    if (crew) items.push(crew);
-    items.push(...note());
+    items.push(...note(lined && !!ending));
   };
 
   const startByRun = new Map<string, number>();
@@ -872,7 +808,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
     if (!owner || !run) {
       if (!isA2uiProtocolPrompt(messages[i]) && !isSilentMessage(messages[i])) {
         if (messages[i].interim && !isVoiceTranscriptInterim(messages[i])) {
-          const showInline = Boolean(openUpdates && clean(messages[i].text));
+          const showInline = Boolean(showUpdates && clean(messages[i].text));
           if (showInline) items.push({ kind: "text", key: "i" + (from + i), text: clean(messages[i].text) });
           const surfaced = surfacedInterimItem(i, seenStandalone.mediaPaths, seenStandalone.surfaceIds, !showInline);
           if (surfaced) items.push(surfaced);
@@ -892,8 +828,9 @@ export function chatTimeline(input: TimelineInput): Item[] {
     }
   }
   // The turn under way: always after any standalone messages (such as live voice) that happened while it ran.
+  if (!ends) return items;
   if (current && !done.has(current.id)) block(current.id);
-  else if (streaming && !current) items.push(...live(undefined, [], openThinking ? (input.live?.thinking ?? "") : "", input.live?.stream ?? "", 0, undefined, "raw"));
+  else if (streaming && !current) items.push(...live(undefined, liveThinking ? (input.live?.thinking ?? "") : "", input.live?.stream ?? "", 0, undefined, "raw"));
 
   // A screen shown outside any turn sits by its time.
   for (const panel of screens) {
@@ -909,10 +846,6 @@ function itemTime(item: Item): number {
   switch (item.kind) {
     case "message":
       return item.message.time ?? Number.NaN;
-    case "work":
-      return item.steps[0]?.started ?? Number.NaN;
-    case "thought":
-      return Number.NaN;
     case "screen":
       return item.panel.createdAt;
     case "ended":
@@ -920,7 +853,7 @@ function itemTime(item: Item): number {
     case "live":
       return Number.POSITIVE_INFINITY;
     case "fold":
-      return item.live ? Number.POSITIVE_INFINITY : (item.run.finished ?? Number.NaN);
+      return item.run.finished ?? Number.NaN;
     default:
       return Number.NaN;
   }
@@ -984,9 +917,13 @@ export function reuseItems(held: Map<string, Item> | undefined, next: Item[]): {
     const same = !!before && keys.length === Object.keys(before).length && keys.every((key) => {
       const now = (item as Record<string, unknown>)[key];
       const was = (before as Record<string, unknown>)[key];
-      // A work row draws its own steps and reads only its run's id (LiveTurn.tsx). The run under way
-      // is a new object with every step, so by the object each of its rows would be drawn again.
-      if (key === "run" && item.kind === "work") return (now as Run | undefined)?.id === (was as Run | undefined)?.id;
+      // A person's message reads only this much of its run (Messages.tsx): whose turn it is, whether it is still
+      // working, and whether a routine or a panel sent it. So it is kept while its turn takes steps.
+      if (key === "run" && item.kind === "message" && item.message.role === "user") {
+        const run = now as Run | undefined;
+        const held = was as Run | undefined;
+        return run === held || (!!run && !!held && run.id === held.id && run.status === held.status && run.scheduleId === held.scheduleId && run.panelId === held.panelId);
+      }
       if (key === "fold" && item.kind === "message") {
         return sameFold(now as Extract<Item, { kind: "fold" }> | undefined, was as Extract<Item, { kind: "fold" }> | undefined);
       }

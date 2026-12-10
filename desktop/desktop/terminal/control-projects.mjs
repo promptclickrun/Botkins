@@ -848,5 +848,19 @@ export function projectsApi({ workspace, handlers, bot }) {
     "artifacts.read": ([id, range]) => handlers["artifacts.read"](text(id, 4096, "an artifact's id or path"), range && typeof range === "object" ? { offset: range.offset, length: range.length } : undefined),
     /** The artifacts of a chat's bots that these paths name, in the order given (null for a path that is none). */
     "artifacts.resolve": ([chat, paths]) => handlers["artifacts.resolve"]({ chatId: text(chat, 200, "a chat's id"), paths }),
+
+    // ── A chat's workspace files, read-only (desktop/workspace-files.mjs): `botkins files` ──
+    /** Where a chat's file browser starts, and its quick places: { start, places: [{ path, name, kind }] }. */
+    "files.places": ([chat]) => handlers["files.places"](text(chat, 200, "a chat's id")),
+    /** One folder, by its whole path; the chat's start without one. `options`: { chat, path? }. */
+    "files.list"([options = {}]) {
+      if (!options || typeof options !== "object" || Array.isArray(options)) throw new ControlError("Give the chat, and a folder if you like.", "BAD_ARGUMENT");
+      return handlers["files.list"]({ chatId: text(options.chat, 200, "a chat's id"), ...(options.path !== undefined && options.path !== "" && { path: text(options.path, 4096, "a folder's full path") }) });
+    },
+    /** Files and folders found by name under a folder (the chat's start without one). `options`: { chat, path?, query, limit? }. */
+    "files.find"([options = {}]) {
+      if (!options || typeof options !== "object" || Array.isArray(options)) throw new ControlError("Give the chat and what to find.", "BAD_ARGUMENT");
+      return handlers["files.find"]({ chatId: text(options.chat, 200, "a chat's id"), ...(options.path !== undefined && options.path !== "" && { path: text(options.path, 4096, "a folder's full path") }), query: text(options.query, 200, "what to find"), ...(options.limit !== undefined && { limit: options.limit }) });
+    },
   };
 }

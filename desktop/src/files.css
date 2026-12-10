@@ -1,0 +1,480 @@
+/* The side pane's Files tab (FilesPanel.tsx) and the code view of a preview (CodeView.tsx). Compact
+   rows of one height, a 16px icon column and an indent per level; colors from the theme's tokens, so
+   light and dark both read. */
+.pane-body.files {
+  overflow: hidden;
+}
+.files-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.files-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px 8px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.files-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.files-tools-gap {
+  flex: 1;
+}
+.files-places {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.78rem;
+}
+.files-places:hover,
+.files-places[aria-expanded="true"] {
+  color: var(--ink);
+  background: var(--hover);
+}
+/* The path bar: each folder from the top of the disk, the last one in view. */
+.files-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin: 0;
+  padding: 0 2px;
+  list-style: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: nowrap;
+}
+.files-crumbs::-webkit-scrollbar {
+  display: none;
+}
+.files-crumbs li {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.files-crumb-gap {
+  color: var(--muted);
+  opacity: 0.7;
+}
+.files-crumb {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  max-width: 180px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.76rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.files-crumb:hover,
+.files-crumb:focus-visible {
+  color: var(--ink);
+  background: var(--hover);
+}
+.files-crumb[aria-current="location"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.files-menu button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.files-find {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  color: var(--muted);
+}
+.files-find:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.files-find input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.8rem;
+  outline: none;
+  padding: 0;
+}
+.files-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  outline: none;
+  padding-block: 4px;
+}
+.files-scroll:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.files-panel.previewing .files-scroll {
+  flex: 0 0 38%;
+  border-bottom: 1px solid var(--line);
+}
+.files-rows {
+  position: relative;
+}
+.files-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline-end: 4px;
+  font-size: 0.8rem;
+  line-height: 1;
+  color: var(--ink);
+  cursor: default;
+  user-select: none;
+  border-radius: 5px;
+  margin-inline: 4px;
+}
+.files-row:hover {
+  background: var(--hover);
+}
+.files-row.focused {
+  background: var(--active, var(--hover));
+}
+.files-row.opened .files-name {
+  font-weight: 600;
+}
+/* Hidden entries, and those git ignores, are dimmed; a link's name is in italics. */
+.files-row.dim {
+  color: var(--muted);
+}
+.files-row.dim .files-icon,
+.files-row.dim .files-name {
+  opacity: 0.62;
+}
+.files-name.link {
+  font-style: italic;
+}
+.files-chevron {
+  flex: none;
+  width: 14px;
+  display: inline-flex;
+  justify-content: center;
+  color: var(--muted);
+  transition: transform 0.12s ease;
+}
+.files-chevron.open {
+  transform: rotate(90deg);
+}
+.files-icon {
+  flex: none;
+  width: 16px;
+  color: var(--muted);
+}
+.files-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.3;
+}
+.files-name mark {
+  background: none;
+  color: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-underline-offset: 2px;
+}
+.files-loading {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line);
+  border-top-color: var(--muted);
+  animation: files-spin 0.8s linear infinite;
+}
+@keyframes files-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .files-loading {
+    animation: none;
+  }
+  .files-chevron {
+    transition: none;
+  }
+}
+/* The row's menu button shows on the row under the pointer, the row in focus, and always where there is no pointer to hover with. */
+.files-more {
+  flex: none;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  opacity: 0;
+}
+.files-row:hover .files-more,
+.files-row.focused .files-more,
+.files-row:focus-within .files-more,
+.files-more:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .files-row .files-more {
+    opacity: 1;
+  }
+}
+.files-more:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.files-note-row {
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-style: italic;
+}
+.files-note-row.error {
+  color: var(--danger);
+  font-style: normal;
+}
+.files-results {
+  padding: 4px;
+}
+.files-result {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.8rem;
+  text-align: start;
+}
+.files-result:hover,
+.files-result:focus-visible,
+.files-result[aria-selected="true"] {
+  background: var(--hover);
+}
+.files-result .files-name {
+  flex: 0 1 auto;
+}
+.files-folder {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: start;
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+.files-note {
+  margin: 6px 10px;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.files-note.error {
+  color: var(--danger);
+}
+.files-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 28px 18px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+.files-empty .secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.files-preview {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.files-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 6px 4px 12px;
+}
+.files-preview-head strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.82rem;
+}
+.files-preview-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 10px 10px;
+}
+/* In the Files tab a preview has the room below the tree, not the Artifacts list's small box. */
+.files-preview-body .artifact-preview,
+.files-preview-body .artifact-source {
+  max-height: none;
+  margin-top: 0;
+}
+.files-preview-body .artifact-preview-image {
+  max-height: 60vh;
+}
+
+/* A file's text as code (CodeView.tsx): a gutter of line numbers that copying leaves out. */
+.code-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+.code-tools button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+}
+.code-tools button[aria-pressed="true"] {
+  background: var(--active, var(--hover));
+}
+.code-view {
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--sunken);
+  padding: 8px 0;
+  font: 12px/1.55 var(--font-mono), ui-monospace, monospace;
+  color: var(--ink);
+  tab-size: 4;
+  --hl-keyword: var(--accent);
+  --hl-string: var(--success);
+  --hl-number: var(--warning);
+  --hl-comment: var(--muted);
+  --hl-title: var(--info);
+  --hl-type: color-mix(in srgb, var(--info) 55%, var(--success));
+  --hl-tag: var(--danger);
+}
+.code-view:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.code-line {
+  display: flex;
+  min-height: 1.55em;
+  width: max-content;
+  min-width: 100%;
+}
+.code-view.wrap .code-line {
+  width: auto;
+}
+.code-number {
+  flex: none;
+  position: sticky;
+  left: 0;
+  width: calc(var(--code-gutter, 2ch) + 2ch);
+  padding-inline: 0 1ch;
+  text-align: right;
+  color: var(--muted);
+  opacity: 0.7;
+  background: var(--sunken);
+  user-select: none;
+}
+.code-text {
+  white-space: pre;
+  padding-inline-end: 12px;
+}
+.code-view.wrap .code-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.code-view :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-doctag) {
+  color: var(--hl-keyword);
+}
+.code-view :is(.hljs-string, .hljs-regexp, .hljs-addition, .hljs-template-variable, .hljs-selector-attr, .hljs-selector-pseudo) {
+  color: var(--hl-string);
+}
+.code-view :is(.hljs-number, .hljs-attr, .hljs-attribute, .hljs-variable, .hljs-symbol, .hljs-bullet, .hljs-link) {
+  color: var(--hl-number);
+}
+.code-view :is(.hljs-comment, .hljs-quote, .hljs-meta) {
+  color: var(--hl-comment);
+  font-style: italic;
+}
+.code-view :is(.hljs-title, .hljs-section, .hljs-selector-id, .hljs-selector-class) {
+  color: var(--hl-title);
+}
+.code-view :is(.hljs-type, .hljs-built_in) {
+  color: var(--hl-type);
+}
+.code-view :is(.hljs-tag, .hljs-name, .hljs-deletion) {
+  color: var(--hl-tag);
+}
+/* A text file's preview in the side pane (SidePane.tsx, TextPreview): the code view brings its own block. */
+.artifact-preview.artifact-code {
+  padding: 0;
+  background: none;
+  font-size: inherit;
+  max-height: 420px;
+  display: flex;
+  flex-direction: column;
+}
+.artifact-preview.artifact-code .code-view {
+  flex: 1;
+  min-height: 0;
+}
+.files-preview-body .artifact-preview.artifact-code {
+  max-height: none;
+  height: 100%;
+}

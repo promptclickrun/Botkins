@@ -1,4 +1,6 @@
-/* Subagents and teammate workers ("child-work-v1"): src/ChildWork.tsx. Nothing here animates. */
+/* Subagents and teammate workers ("child-work-v1"): src/ChildWork.tsx and the rail over the message box
+   (src/ContextRail.tsx). Only the rail moves: a segment fades in and out, and its icon breathes while
+   work runs on screen; with reduced motion nothing does. */
 
 .cw-glyph {
   display: inline-flex;
@@ -68,197 +70,304 @@
 .cw-more { color: var(--muted); font-weight: 600; }
 .cw-more::before { display: none; }
 
-/* The worker control sits against the composer's top edge, not in the transcript. */
+/* The rail over the message box (ContextRail.tsx), where the Workers notch was: one glass capsule,
+   centred above the composer with a gap, a segment for each thing attached to the chat and a
+   hairline between segments. After T3 Code's floating working control (see THIRD-PARTY-NOTICES.txt). */
 .cw-composer-anchor { position: relative; }
-.cw-composer-anchor.has-worker-dock { padding-top: 30px; }
-/* Keep the worker list above transcript controls, below drawers and dialogs. */
-.composewrap:has(.cw-dock-trigger[aria-expanded="true"]) { z-index: 6; }
-.cw-dock { position: absolute; inset: 0 0 auto; height: 30px; z-index: 4; pointer-events: none; }
-/* The Workers notch: on the top-left edge, clear of Send/Stop. Width is set inline (124 idle,
-   142 with a count) so running and waiting match. It holds still: no pulse, no spinner. */
-.cw-dock-trigger {
+.cw-composer-anchor:has(> .cw-rail) { padding-top: 40px; }
+.cw-rail {
   position: absolute;
-  left: 22px;
-  bottom: -1px;
+  inset: 0 0 auto;
+  height: 32px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 4;
+}
+.cw-rail-capsule {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
-  pointer-events: auto;
-  width: 124px;
-  height: 36px;
-  padding: 4px 0 0;
-  color: var(--ink-2);
-  background: transparent;
-  border: 0;
-  animation: none;
-  transition: none;
-}
-.cw-dock-shape { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.cw-dock-shape path { fill: var(--lg-glass); stroke: var(--lg-edge); stroke-width: 1; }
-.cw-dock-trigger > :not(.cw-dock-shape) { position: relative; flex: none; }
-.cw-dock-label { font-size: 13px; font-weight: 600; line-height: 18px; }
-.cw-dock-count {
-  display: inline-grid;
-  place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 7px;
-  font-size: 11.5px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  background: var(--info-soft);
-  color: var(--info);
-}
-.cw-dock-trigger.idle { color: var(--muted); }
-.cw-dock-trigger.waiting { color: var(--warning); }
-.cw-dock-trigger.waiting .cw-dock-shape path { fill: color-mix(in srgb, var(--warning-soft) 92%, transparent); stroke: color-mix(in srgb, var(--warning) 45%, transparent); }
-.cw-dock-trigger.waiting .cw-dock-count { background: var(--warning); color: var(--warning-soft); }
-.cw-dock-trigger:hover, .cw-dock-trigger:focus-visible, .cw-dock-trigger[aria-expanded="true"] { color: var(--ink); background: transparent; }
-.cw-dock-trigger.waiting:hover, .cw-dock-trigger.waiting:focus-visible, .cw-dock-trigger.waiting[aria-expanded="true"] { color: var(--warning); }
-.cw-dock-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 16px 16px 4px 4px; }
-.cw-ledger {
-  position: absolute;
-  left: 0;
-  bottom: calc(100% + 8px);
-  width: min(468px, 100%);
-  pointer-events: auto;
-  max-height: min(380px, 45vh);
-  display: flex;
-  flex-direction: column;
+  height: 32px;
+  max-width: 100%;
   overflow: hidden;
+  pointer-events: auto;
+  border-radius: 999px;
   background: var(--glass-fill-solid);
   border: 1px solid var(--glass-edge);
-  border-radius: 16px;
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   box-shadow: var(--glass-highlight), var(--glass-shadow);
+  /* The capsule's width follows a segment in or out. */
+  interpolate-size: allow-keywords;
+  transition: width 240ms cubic-bezier(0.33, 1, 0.68, 1);
 }
-.cw-ledger-top {
-  display: flex;
+.cw-rail-seg {
+  position: relative;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 18px;
-  border-bottom: 1px solid var(--line);
-}
-.cw-ledger-title {
-  font-size: calc(13px * var(--text-scale));
-  font-weight: 700;
-  color: var(--ink);
-  flex: none;
-}
-.cw-ledger-stats {
-  flex: 1;
-  min-width: 0;
-  font-size: calc(12px * var(--text-scale));
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.cw-ledger-toggle {
+  gap: 6px;
+  height: 100%;
+  min-width: 36px;
+  padding: 0 12px;
   border: 0;
+  border-radius: 0;
   background: transparent;
-  color: var(--muted);
+  color: var(--ink-2);
   font-size: calc(12px * var(--text-scale));
   font-weight: 600;
-  padding: 3px 7px;
-  border-radius: var(--radius-sm);
-  flex: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  justify-content: center;
+  animation: cw-rail-in 180ms ease-out both;
 }
-.cw-ledger-toggle:hover,
-.cw-ledger-toggle:focus-visible {
-  color: var(--ink);
-  background: var(--accent-soft);
+/* The hairline between segments. */
+.cw-rail-seg + .cw-rail-seg::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  height: 16px;
+  width: 1px;
+  transform: translateY(-50%);
+  background: var(--line-strong, var(--line));
 }
-.cw-ledger-list {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow-y: auto;
+.cw-rail-seg:hover,
+.cw-rail-seg:focus-visible { background: var(--accent-soft); color: var(--ink); }
+.cw-rail-seg:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 999px; }
+.cw-rail-seg.selected { background: var(--accent-soft); color: var(--ink); }
+.cw-rail-seg.tone-active .cw-rail-text { color: var(--info); }
+.cw-rail-seg.tone-active .cw-rail-icon { color: var(--info); }
+.cw-rail-seg.tone-attention { color: var(--warning); background: color-mix(in srgb, var(--warning-soft) 80%, transparent); }
+.cw-rail-seg.leaving { animation: cw-rail-out 120ms ease-in both; pointer-events: none; }
+.cw-rail-icon { display: inline-flex; flex: none; }
+/* The people icon breathes while work runs, only on screen (visibleAnimation.ts pauses it). */
+.cw-rail-icon.busy {
+  animation: cw-rail-pulse 1.6s ease-in-out infinite;
+  animation-play-state: var(--visible-animation-state, paused);
 }
-.cw-ledger-row {
-  width: 100%;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  background: transparent;
-  color: var(--ink);
-  padding: 8px 18px;
-  display: grid;
-  grid-template-columns: 8px 20px minmax(0, 1fr) auto 14px;
-  align-items: center;
-  gap: 8px;
-  text-align: left;
-  border-radius: 0;
+/* The turn under way (LiveSegment.tsx), first in the rail: a small dot, what the bot is doing in
+   ink-2 (shimmering while it is on it, Shimmer.tsx) and its clock in the quieter colour. Its words
+   are cut short rather than widening the rail past the composer. */
+.cw-rail-seg.live { gap: 7px; padding: 0 13px; font-weight: 500; }
+.cw-rail-seg.live .cw-rail-text { color: var(--ink-2); max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.cw-rail-seg.live.tone-attention .cw-rail-text { color: var(--warning); }
+.cw-rail-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--info); }
+.cw-rail-seg.live.tone-attention .cw-rail-dot { background: var(--warning); }
+.cw-rail-dot.busy {
+  animation: cw-rail-pulse 1.6s ease-in-out infinite;
+  animation-play-state: var(--visible-animation-state, paused);
 }
-.cw-ledger-row:last-child { border-bottom: 0; }
-.cw-ledger-row:hover,
-.cw-ledger-row:focus-visible,
-.cw-ledger-row.selected { background: var(--accent-soft); }
-.cw-ledger-main {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
+.cw-rail-clock { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+@keyframes cw-rail-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes cw-rail-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes cw-rail-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) {
+  .cw-rail-capsule { transition: none; }
+  .cw-rail-seg, .cw-rail-seg.leaving, .cw-rail-icon.busy { animation: none; }
+  .cw-rail-dot.busy { animation: none; }
 }
-.cw-ledger-l1 {
+
+/* The Agents panel in the side pane (ChildWork.tsx AgentsList): rows after T3 Code's Agents panel. */
+.cw-agents { display: flex; flex-direction: column; min-height: 0; padding: 6px; }
+.cw-agents-head {
   display: flex;
   align-items: baseline;
-  gap: 7px;
+  gap: 8px;
+  padding: 4px 8px 8px;
+}
+.cw-agents-title { font-size: calc(13px * var(--text-scale)); font-weight: 600; color: var(--ink); }
+.cw-agents-stats {
+  flex: 1;
   min-width: 0;
-}
-.cw-ledger-name {
-  font-size: calc(13.5px * var(--text-scale));
-  font-weight: 600;
-  color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 0 1 auto;
-  max-width: 56%;
-}
-.cw-ledger-model {
-  font-family: var(--font-mono);
   font-size: calc(11px * var(--text-scale));
   color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1 1 0;
-  min-width: 0;
-}
-.cw-ledger-l2 {
-  font-size: calc(12px * var(--text-scale));
-  color: var(--muted);
+  font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.cw-ledger-row.failed .cw-ledger-l2 { color: var(--danger); }
-.cw-ledger-row.waiting .cw-ledger-l2 { color: var(--warning); }
-.cw-ledger-right {
-  text-align: right;
+.cw-agents-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.cw-agents-empty {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  gap: 1px;
+  align-items: center;
+  gap: 6px;
+  padding: 36px 16px;
+  color: var(--muted);
+  text-align: center;
+}
+.cw-agents-empty p { margin: 4px 0 0; color: var(--ink-2); font-weight: 600; font-size: calc(13px * var(--text-scale)); }
+.cw-agents-empty span { font-size: calc(12px * var(--text-scale)); max-width: 260px; }
+
+.cw-agent {
+  --indent: 0;
+  --step: 20px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-sm);
+  padding-left: calc(8px + var(--indent) * var(--step));
+}
+.cw-agent:hover,
+.cw-agent:focus-within { background: var(--accent-soft); }
+/* The rail: an elbow into each nested row, and a parent's line running on past deeper rows. */
+.cw-agent-elbow {
+  position: absolute;
+  left: calc(20px + (var(--indent) - 1) * var(--step));
+  top: 0;
+  width: 8px;
+  height: 100%;
+  border-left: 1px solid var(--line-strong, var(--line));
+  pointer-events: none;
+}
+.cw-agent-elbow::after {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 0;
+  width: 8px;
+  height: 50%;
+  border-left: 1px solid var(--line-strong, var(--line));
+  border-bottom: 1px solid var(--line-strong, var(--line));
+  border-bottom-left-radius: 4px;
+}
+.cw-agent-elbow.last { height: 50%; border-left-color: transparent; }
+.cw-agent-through {
+  position: absolute;
+  left: calc(20px + (var(--level) - 1) * var(--step));
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--line-strong, var(--line));
+  pointer-events: none;
+}
+.cw-agent-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 6px 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+}
+.cw-agent-open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.cw-agent-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--sunken);
+  color: var(--ink-2);
+}
+.cw-agent-mark.bare { border: 0; background: none; }
+.cw-agent-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.cw-agent-l1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cw-agent-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: calc(14px * var(--text-scale));
+  font-weight: 500;
+}
+.cw-agent-kids {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  color: var(--muted);
+  font-size: calc(11px * var(--text-scale));
+  font-variant-numeric: tabular-nums;
+}
+.cw-agent-status {
+  margin-left: auto;
+  flex: none;
+  font-size: calc(11px * var(--text-scale));
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
   white-space: nowrap;
 }
-.cw-ledger-steps {
-  font-size: calc(11.5px * var(--text-scale));
-  font-weight: 500;
-  color: var(--ink-2);
-  font-variant-numeric: tabular-nums;
-}
-.cw-ledger-steps.waiting { color: var(--warning); font-weight: 600; }
-.cw-ledger-time {
+.cw-agent-status.tone-active { color: var(--info); }
+.cw-agent-status.tone-attention { color: var(--warning); font-weight: 600; }
+.cw-agent-status.tone-danger { color: var(--danger); }
+.cw-agent-elapsed { color: var(--muted); }
+.cw-agent-l2 {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
   font-size: calc(11px * var(--text-scale));
   color: var(--muted);
-  font-variant-numeric: tabular-nums;
 }
-.cw-ledger-chev { color: var(--muted); flex: none; }
+.cw-agent-model { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-agent-preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-agent-preview.bad { color: var(--danger); }
+.cw-agent-ended { margin-left: auto; flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Stop shows on hover and on keyboard focus (and always on a touch screen), over the row's right end. */
+.cw-agent-stop {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--canvas, var(--surface));
+  color: var(--danger);
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 600;
+  opacity: 0;
+  pointer-events: none;
+}
+.cw-agent:hover .cw-agent-stop,
+.cw-agent:focus-within .cw-agent-stop,
+.cw-agent-stop:focus-visible { opacity: 1; pointer-events: auto; }
+@media (hover: none) {
+  .cw-agent .cw-agent-stop { opacity: 1; pointer-events: auto; position: static; transform: none; margin-right: 4px; }
+}
+/* While Stop shows, the words under it step aside. */
+.cw-agent.stoppable:hover .cw-agent-status,
+.cw-agent.stoppable:focus-within .cw-agent-status,
+.cw-agent.stoppable:hover .cw-agent-ended,
+.cw-agent.stoppable:focus-within .cw-agent-ended { visibility: hidden; }
+.cw-agent-card {
+  position: fixed;
+  z-index: 60;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--glass-fill-solid);
+  border: 1px solid var(--glass-edge);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
+  font-size: calc(12px * var(--text-scale));
+  color: var(--ink);
+  pointer-events: none;
+}
+.cw-agent-card-title { display: block; font-size: calc(13px * var(--text-scale)); margin-bottom: 6px; }
+.cw-agent-card dl { margin: 0; display: grid; gap: 2px; }
+.cw-agent-card dl div { display: flex; gap: 8px; }
+.cw-agent-card dt { flex: none; width: 58px; color: var(--muted); }
+.cw-agent-card dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.cw-agent-card-text { margin: 8px 0 0; color: var(--ink-2); overflow-wrap: anywhere; }
+.cw-agent-card-text span { display: block; color: var(--muted); font-size: calc(11px * var(--text-scale)); }
+
+/* A worker's history: long ones stay smooth, rows off screen skip layout and paint. */
+.cw-history > li { content-visibility: auto; contain-intrinsic-size: auto 52px; }
+.cw-ev.said { flex-direction: column; align-items: stretch; gap: 4px; background: var(--surface); }
+.cw-ev.ended.stopped { background: var(--sunken); color: var(--muted); }
+.cw-ev.live { background: none; border: 0; color: var(--muted); padding: 4px 2px; gap: 8px; }
+.cw-back { margin: 2px 0 6px; }
 
 /* A worker's detail view: full thread or compact side-pane inspector. */
 .cw-thread {

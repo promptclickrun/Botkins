@@ -5,7 +5,11 @@ import {
   type TimelineVisibilityTimers,
 } from "./scrollTimelineModel";
 
-/** Distance from the bottom of the inverted list within which ending a scroll resumes following latest content. */
+// Where the reader is in the open chat. Every offset here is the distance from the list's end, 0 at
+// the newest message and larger toward older ones (`fromEnd` in feedModel.ts): the list runs oldest
+// to newest and rests at its end (ChatFeed.tsx).
+
+/** Distance from the list's end within which ending a scroll resumes following latest content. */
 export const FOLLOW_LATEST_SLOP = 48;
 
 export type ChatPosition = "latest" | "completion" | "history";
@@ -26,9 +30,8 @@ export function shouldResumeLatest({ position, offset, coasting = false }: {
 }
 
 /**
- * Bottom padding reserved for the inverted list at rest. Excludes the scroll-up-only
- * status line so mounting or unmounting it never shifts the list's `paddingTop` or
- * triggers `maintainVisibleContentPosition` jumps near the bottom.
+ * Bottom padding reserved for the list at rest. Excludes the scroll-up-only status line so
+ * mounting or unmounting it never changes the list's padding or moves what is near the end.
  */
 export function restingDockHeight({ composerDock, slotDock, hasSlot, pad }: {
   composerDock: number;
@@ -40,11 +43,16 @@ export function restingDockHeight({ composerDock, slotDock, hasSlot, pad }: {
   return pad + (hasSlot && slotDock > 0 ? slotDock + pad : 0) + composerDock;
 }
 
-/** Rows from the bottom of the inverted list through the newest displayed message. */
+/** The rows from the newest displayed message through the list's end, newest first. `rows` are oldest first. */
 export function latestMessageKeys(rows: readonly { key: string; kind: string }[], pendingId?: string): string[] {
   if (pendingId) return ["pending:" + pendingId];
-  const index = rows.findIndex(row => row.kind === "message" || row.kind === "live" || row.kind === "text");
-  return rows.slice(0, index + 1).map(row => row.key);
+  const keys: string[] = [];
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const row = rows[index];
+    keys.push(row.key);
+    if (row.kind === "message" || row.kind === "live" || row.kind === "text") return keys;
+  }
+  return [];
 }
 
 function createLatestMessageScroll() {
@@ -142,14 +150,25 @@ const DEFAULT_HIGHLIGHT_MS = 1800;
 export function createChatViewport(options: ChatViewportOptions = {}) {
   const latest = createLatestMessageScroll();
   const rows = createStore<ReadonlySet<string>>(() => new Set());
-  const onViewableItemsChanged = ({ viewableItems }: { viewableItems: { key: string }[] }) => {
+  // The first and last rows on screen by their place in the list (-1 before any is known): the scroll timeline reads it.
+  const span = createStore<{ first: number; last: number }>(() => ({ first: -1, last: -1 }));
+  const onViewableItemsChanged = ({ viewableItems }: { viewableItems: { key: string; index?: number }[] }) => {
+    let first = -1;
+    let last = -1;
+    for (const { index } of viewableItems) {
+      if (typeof index !== "number") continue;
+      if (first < 0 || index < first) first = index;
+      if (index > last) last = index;
+    }
+    const held = span.getState();
+    if (held.first !== first || held.last !== last) span.setState({ first, last }, true);
     const previous = rows.getState();
     if (previous.size === viewableItems.length && viewableItems.every(({ key }) => previous.has(key))) return;
     rows.setState(new Set(viewableItems.map(({ key }) => key)), true);
   };
   // The live island as the newest row (islandModel.ts): whether enough of it is above the message box.
   // The list runs on under the message box, so the list's own viewability counts a row hidden there
-  // as seen. Worked out from the scroll offset the list already reports and the island's height, so
+  // as seen. Worked out from the distance from the end the list already reports and the island's height, so
   // nothing is measured while scrolling. `undefined`: the island isn't the newest row; ask `rows`.
   const island = createStore<boolean | undefined>(() => undefined);
   let offset = 0;
@@ -234,7 +253,7 @@ export function createChatViewport(options: ChatViewportOptions = {}) {
   };
 
   return {
-    rows, latest,
+    rows, span, latest,
     onViewableItemsChanged,
     island,
     timeline,
@@ -267,5 +286,5 @@ export const ISLAND_LEAD = 16;
 /** At least this much of the island shows above the message box for it to count as in view. */
 export const ISLAND_SEEN = 32;
 
-/** The newest row of an inverted list, `height` tall, scrolled `offset` away from the latest: is enough of it above the message box? */
+/** The list's newest row, `height` tall, scrolled `offset` away from the latest: is enough of it above the message box? */
 export const islandAboveDock = ({ offset, height }: { offset: number; height: number }): boolean => height <= 0 || ISLAND_LEAD + height - offset > ISLAND_SEEN;

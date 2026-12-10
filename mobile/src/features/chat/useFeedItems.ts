@@ -1,0 +1,77 @@
+// The open chat's rows for its list (ChatFeed.tsx): the chat in the order things happened
+// (turn.ts), built a stretch at a time (feedTimeline.ts) so a new step or message costs what
+// changed, and each row that didn't change is the same object, which is what keeps the list from
+// drawing it again. The words of a reply being written never pass through here: only the live row
+// reads them (LiveTurn.tsx).
+import { useMemo, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
+import type { Message, Run } from "@/link/types";
+import { useChatPrefs } from "@/state/chatPrefs";
+import { useBots, useCapability } from "@/state/hooks";
+import { type ChatView, useApp } from "@/state/store";
+import { useTurnMarks } from "@/state/turnMarks";
+import { createFeedTimeline } from "./feedTimeline";
+import { type FeedRow, feedRows } from "./feedModel";
+import { indexMessageOwnership, type Item, liveRowVisible, TIMELINE_V1, type TurnPrefs, underWay } from "./turn";
+import { useChatWorkers } from "./workers";
+
+export type FeedItems = {
+  /** The chat's rows, oldest first. */
+  items: readonly Item[];
+  /** The same, and then the messages sent from this phone that the computer hasn't listed yet. */
+  rows: readonly FeedRow[];
+  prefs: TurnPrefs;
+  /** A live turn's row is in the list. */
+  live: boolean;
+};
+
+export function useFeedItems({ chatId, view, runPart, streaming, group, pending }: { chatId: string; view: ChatView; /** The chat's run part: the turn under way, or its newest turn when that ended without a reply. */ runPart?: Run | null; streaming: boolean; group: boolean; pending: readonly (Message & { clientMessageId: string })[] }): FeedItems {
+  const timeline = useCapability(TIMELINE_V1);
+  const panesOn = useCapability("side-pane-v1");
+  const markPositions = useTurnMarks(useShallow((all) => Object.fromEntries(
+    Object.entries(all).filter(([id]) => id === runPart?.id || Object.hasOwn(view.runs, id)).map(([id, held]) => [id, held.marks]),
+  )));
+  // One read of the chat's display choices for the whole list.
+  const { work, updates } = useChatPrefs(useShallow((all) => ({ work: all.work, updates: all.updates })));
+  const streamOpen = useApp((state) => streaming && typeof state.texts[chatId]?.stream === "string");
+  const ownership = useMemo(() => indexMessageOwnership(view.messages), [view.messages]);
+  const prefs = useMemo<TurnPrefs>(() => ({ work, updates }), [work, updates]);
+  const chatWorkers = useChatWorkers(chatId);
+  const ledgerWorkerIds = useMemo(() => new Set(chatWorkers.map((worker) => worker.id)), [chatWorkers]);
+  // The names in the agent-call dividers ("Alfie called Glory").
+  const bots = useBots();
+  const [feed] = useState(createFeedTimeline);
+  const { messages, from, runs } = view;
+  const panels = view.pane?.panels;
+  // A new step, steer or page seals the current text into history using the latest snapshot.
+  // Body-only changes reach the live row directly and leave this list untouched.
+  const structural = useMemo(() => {
+    const state = useApp.getState();
+    const body = state.texts[chatId];
+    const marks = Object.fromEntries(Object.entries(markPositions).map(([id, positions]) => [id, { marks: positions, text: useTurnMarks.getState()[id]?.text ?? "" }]));
+    return feed.build({
+      messages, from, runs,
+      running: state.running[chatId] ?? runPart,
+      live: { stream: streamOpen ? body?.stream : undefined, thinking: body?.thinking },
+      marks, timeline, group, prefs, ownership,
+      screens: panesOn ? panels?.filter((panel) => panel.kind === "screen") : undefined,
+      // Whole-reply mode can receive reasoning before it receives any reply text.
+      livePlaceholder: streamOpen || (!!underWay(runPart) && prefs.work !== "off"),
+      ledgerWorkerIds,
+      bots,
+    });
+  }, [feed, chatId, messages, from, runs, panels, runPart, markPositions, timeline, group, panesOn, prefs, ownership, streamOpen, ledgerWorkerIds, bots]);
+  // The live row is near the end: found from there, not by reading the chat.
+  const liveItem = useMemo(() => {
+    for (let index = structural.length - 1; index >= 0 && index >= structural.length - 6; index--) {
+      const item = structural[index];
+      if (item.kind === "live") return item;
+    }
+    return undefined;
+  }, [structural]);
+  // A live row with nothing to draw yet has no place in the list.
+  const showLive = useApp((state) => !liveItem || liveRowVisible(liveItem, state.texts[chatId], state.running[chatId], prefs));
+  const items = useMemo(() => (showLive || !liveItem ? structural : structural.filter((item) => item !== liveItem)), [structural, liveItem, showLive]);
+  const rows = useMemo(() => feedRows(items, pending), [items, pending]);
+  return { items, rows, prefs, live: !!liveItem && showLive };
+}

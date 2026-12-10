@@ -13,17 +13,7 @@ import { BotAvatar, space, useTheme } from "@/ui";
  */
 export const workWidth: ViewStyle = { maxWidth: 600, marginRight: space.huge + space.lg };
 
-/** Markdown symbols out of a one-line preview: "**Done.** See `x`" → "Done. See x". */
-export function plainPreview(text: string): string {
-  return text
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, "")
-    .replace(/[*_~`]+/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
+export { plainPreview } from "./preview";
 
 /** A step's state stays readable throughout a long command without continuously animating each row. */
 export function StepMark({ status, size = 16 }: { status: Step["status"]; size?: number }) {
@@ -61,13 +51,13 @@ export function StepMark({ status, size = 16 }: { status: Step["status"]; size?:
 }
 
 /** Two bots, the second just behind the first: a group chat's face. Bare figures, no tiles. */
-export function GroupFace({ bots, size, state = "idle", animated }: { bots: (Bot | undefined)[]; size: number; state?: AvatarState; /** Only a chat's header passes it. */ animated?: boolean }) {
+export function GroupFace({ bots, size, state = "idle", animated, still }: { bots: (Bot | undefined)[]; size: number; state?: AvatarState; /** Only a chat's header passes it. */ animated?: boolean; /** The Threads list: nothing moves, the typing dots too. */ still?: boolean }) {
   const small = Math.round(size * 0.7);
   const [first, second] = bots;
   return (
     <View style={{ width: size, height: size }}>
-      <BotAvatar bot={second} size={small} animated={animated} style={{ position: "absolute", right: 0, top: 0 }} />
-      <BotAvatar bot={first} size={small} state={state} animated={animated} style={{ position: "absolute", left: 0, bottom: 0 }} />
+      <BotAvatar bot={second} size={small} animated={animated} still={still} style={{ position: "absolute", right: 0, top: 0 }} />
+      <BotAvatar bot={first} size={small} state={state} animated={animated} still={still} style={{ position: "absolute", left: 0, bottom: 0 }} />
     </View>
   );
 }

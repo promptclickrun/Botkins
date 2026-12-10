@@ -1,7 +1,7 @@
-// How chats look and behave on this phone: steps, thinking, updates, rich cards, Markdown, code,
+// How chats look and behave on this phone: a turn's work, updates, rich cards, Markdown, code,
 // typing and reading aloud. These choices stay on this phone when it connects to another computer.
 import { type CompletionPosition, completionPositionOf } from "@/features/chat/completion";
-import { settleSteps, settleThinking, type StepsChoice, type ThinkingChoice } from "@/features/chat/fold";
+import { settleWork, type WorkInChat } from "@/features/chat/fold";
 import { type BotTap, botTapOf } from "@/features/chat/habits";
 import { keep, readKept } from "@/state/keep";
 import { isTablet } from "@/ui/shape";
@@ -12,18 +12,15 @@ import { useApp } from "./store";
 const KEY = "botkins.chatPrefs.v1";
 
 export type ChatPrefs = {
-  /** Which tool calls appear in the conversation. The activity rail always has the full list. */
-  steps: StepsChoice;
-  /** The person chose `steps`. Until then it is Folded (settleSteps in src/features/chat/fold.ts). */
-  stepsPicked?: boolean;
-  /** A bot's chain of thought (reasoning). */
-  thinking: ThinkingChoice;
-  /** The person chose `thinking`. Until then it is Folded (settleThinking in fold.ts). */
-  thinkingPicked?: boolean;
+  /**
+   * Work in chat: how a turn's steps and thinking show in the conversation. Off: no line under a
+   * reply; Lines (the default): one quiet line a tap opens; Full: that line open. The activity has
+   * every step either way. It replaced Steps, Thinking and Fold finished steps (settleWork in
+   * src/features/chat/fold.ts reads what an older phone saved).
+   */
+  work: WorkInChat;
   /** Interim messages and status updates while a bot works. */
   updates: boolean;
-  /** Collapse finished activity into a single expandable line. */
-  foldFinishedSteps: boolean;
   /** Cards, charts, tables and suggested replies a bot attaches. Off keeps only a card's title. */
   richCards: boolean;
   /** Off shows replies as plain text. */
@@ -74,11 +71,9 @@ function tabletAtStart(): boolean {
 }
 
 export const chatPrefDefaults: ChatPrefs = {
-  // Folded, one quiet line per turn, for both; Open (the live island) is a choice (settleSteps and settleThinking say how a saved choice is read).
-  steps: "folded",
-  thinking: "folded",
+  // One quiet line per turn (settleWork says how an older saved choice is read).
+  work: "lines",
   updates: true,
-  foldFinishedSteps: true,
   richCards: true,
   markdown: true,
   highlight: true,
@@ -107,15 +102,13 @@ export function loadChatPrefs(): Promise<void> {
     try {
       const saved = await readKept(KEY);
       if (saved) {
-        const read = JSON.parse(saved) as Partial<ChatPrefs>;
-        const steps = settleSteps(read);
+        const read = JSON.parse(saved) as Partial<ChatPrefs> & Record<string, unknown>;
+        // The old pair (and Fold finished steps) became Work in chat: read once, then saved no more.
+        const { steps: _steps, stepsPicked: _stepsPicked, thinking: _thinking, thinkingPicked: _thinkingPicked, foldFinishedSteps: _fold, ...rest } = read;
         useChatPrefs.setState({
-          ...chatPrefDefaults, ...read,
-          steps,
-          thinking: settleThinking(read),
+          ...chatPrefDefaults, ...rest,
+          work: settleWork(read),
           updates: typeof read.updates === "boolean" ? read.updates : chatPrefDefaults.updates,
-          // Open once kept every finished step in the chat; it is the island now, which always folds.
-          foldFinishedSteps: typeof read.foldFinishedSteps === "boolean" ? read.foldFinishedSteps : true,
           completionPosition: completionPositionOf(read.completionPosition),
           botTap: botTapOf(read.botTap),
           busyDelivery: read.busyDelivery === "queue" || read.busyDelivery === "interrupt" ? read.busyDelivery : "steer",
@@ -141,7 +134,7 @@ export function onChatPrefsPatch(listener: ChatPrefsPatchListener) {
 }
 
 export function setChatPrefs(given: Partial<ChatPrefs>) {
-  const patch = { ...given, ...("readAloud" in given && { readAloudPicked: true }), ...("steps" in given && { stepsPicked: true }), ...("thinking" in given && { thinkingPicked: true }) };
+  const patch = { ...given, ...("readAloud" in given && { readAloudPicked: true }) };
   useChatPrefs.setState(patch);
   // Saved after the stored choices were read, so a change made early never writes the defaults over them.
   void loadChatPrefs().then(() => {

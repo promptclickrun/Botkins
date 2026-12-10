@@ -184,13 +184,6 @@
   color: var(--danger);
   background: var(--danger-soft);
 }
-.send.live-voice {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-.send.live-voice:hover {
-  filter: brightness(1.08);
-}
 /* Recording for dictation: a strip above the message box. */
 .voice-strip {
   display: flex;

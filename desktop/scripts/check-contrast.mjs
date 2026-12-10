@@ -5,6 +5,10 @@
 // `color-mix()` and see-through colors are worked out the way the browser draws them
 // (scripts/gates/color.mjs).
 //
+// The colourful backdrops (src/shared/backdropVeil.ts) are checked too: on dark Mesh and Botkins
+// the chat's text sits on the brightest backdrop colour under its 22% veil, so ink, muted, danger,
+// success and info are measured there ("<platform>:veiled-<theme>:dark").
+//
 // The pairs are the explicit list below. A pair that fails today is in
 // scripts/gates/baselines/contrast.json; a failure not in that file fails the check. When a
 // listed failure reads now, the check says so: run with --update to take it out.
@@ -107,6 +111,16 @@ export async function palettes() {
     process.emitWarning = (warning, ...rest) => (String(rest[0]?.code ?? rest[1] ?? "").includes("MODULE_TYPELESS") ? undefined : emit.call(process, warning, ...rest));
     const { THEMES } = await import(pathToFileURL(mobileThemes).href).finally(() => (process.emitWarning = emit));
     for (const theme of THEMES) for (const mode of ["light", "dark"]) out.push({ platform: "mobile", theme: theme.id, mode, vars: asVars(theme[mode]) });
+  }
+  // Text on a veiled colourful backdrop: the brightest backdrop colour under the veil is the
+  // "canvas", and the chat's colours are the ones the apps draw there (veiledColors).
+  const { MESH_BRIGHTEST, VEIL, VEILED_COLORS } = await import(pathToFileURL(join(root, "src/shared/backdropVeil.ts")).href);
+  const veiled = toHex(over(parseColor(VEIL), parseColor(MESH_BRIGHTEST)));
+  for (const palette of out.filter((p) => p.mode === "dark" && !p.theme.startsWith("veiled-"))) {
+    const ink = palette.vars["--ink"];
+    if (!ink) continue;
+    const colors = { "--canvas": veiled, "--ink": ink, "--muted": VEILED_COLORS.muted, "--danger": VEILED_COLORS.danger, "--success": VEILED_COLORS.success, "--info": ink };
+    out.push({ platform: palette.platform, theme: "veiled-" + palette.theme, mode: "dark", vars: colors });
   }
   return out;
 }

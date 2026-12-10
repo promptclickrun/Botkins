@@ -1,7 +1,7 @@
 import { Fragment, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { focusRequestOnArrowUp } from "./shared/composerStack";
-import { ArrowUp, Square, BrainCircuit, ChevronDown, Plus, X, File, Folder, Quote } from "lucide-react";
-import { Button, Glass } from "glisse";
+import { ArrowUp, Square, BrainCircuit, ChevronDown, CornerUpRight, ListPlus, LoaderCircle, Paperclip, X, File, Folder, Quote } from "lucide-react";
+import { Glass } from "glisse";
 import {
   MAX_MENTIONS,
   MentionChips,
@@ -32,7 +32,10 @@ import {
   stripSlashRange,
 } from "./slashCommand";
 import { useComposerVoice } from "./ComposerVoice";
+import { OPEN_DIALOG, noFilesWhy, planPaste, takesLoosePaste, PASTE_MAX_FILES } from "./pasteAttach";
 import ProviderIcon, { hasProviderMark } from "./ProviderIcon";
+import { clicksGuarded, settleStopPhase, stopDisabled, stopPhaseTimer, type StopPhase } from "./composerStop";
+import "./composer.css";
 
 /** A reply's quoted text, set by a message's Reply action in ChatView. */
 export const QuoteContext = createContext<{ quote: string; setQuote: (q: string | ((current: string) => string)) => void } | null>(null);
@@ -249,34 +252,126 @@ export default function Composer({
   const quote = reply?.quote || "";
   // Dictation and Live Voice (src/ComposerVoice.tsx).
   const voice = useComposerVoice({ selection, chatId, bot: members?.length || textOnly || noVoice ? undefined : { id: botId, look: botLook }, botName, botVoice, draft, change, input, startChat, asking });
+  // Stop between the press and the reply ending (composerStop.ts). A Stop belongs to one chat.
+  const [stopPhase, setStopPhase] = useState<StopPhase>(null);
+  const [stopChat, setStopChat] = useState(chatId);
+  if (stopChat !== chatId) {
+    setStopChat(chatId);
+    setStopPhase(null);
+  } else {
+    const settled = settleStopPhase(stopPhase, busy && !side);
+    if (settled !== stopPhase) setStopPhase(settled);
+  }
+  useEffect(() => {
+    const timer = stopPhaseTimer(stopPhase);
+    if (!timer) return;
+    const t = setTimeout(() => setStopPhase(timer.next), timer.ms);
+    return () => clearTimeout(t);
+  }, [stopPhase]);
   // Enter guides an active reply. Queue explicitly saves a separate turn.
   const hasContent = !!draft.trim() || mentions.length > 0 || refs.length > 0;
   const ready = hasContent || files.length > 0;
+  const noFiles = noFilesWhy({ textOnly, group: !!members?.length });
   function addFiles(list: Attachment[]) {
-    if (members?.length || textOnly) {
-      setAttachError(textOnly ? "The project chat takes text only. Send files in a thread." : "Group chats take text only.");
+    if (noFiles) {
+      setAttachError(noFiles);
       return;
     }
     setAttachError("");
     setFiles((prev) => {
       const next = [...prev];
       for (const f of list) if (!next.some((p) => p.path === f.path)) next.push(f);
-      if (next.length > 10) setAttachError("Attach up to 10 files at a time.");
-      return next.slice(0, 10);
+      if (next.length > PASTE_MAX_FILES) setAttachError("Attach up to " + PASTE_MAX_FILES + " files at a time.");
+      return next.slice(0, PASTE_MAX_FILES);
     });
   }
-  function fromFiles(list: FileList | null | undefined) {
-    const found: Attachment[] = [];
-    let skipped = 0;
-    for (const file of Array.from(list ?? [])) {
-      const path = window.botkins.pathForFile(file);
-      if (path) found.push({ name: file.name, path });
-      else skipped++;
+  // Files for the loose-paste listener, which is set once.
+  const filesNow = useRef(files);
+  useEffect(() => {
+    filesNow.current = files;
+  });
+  /**
+   * A paste or a drop. A file with a path on this computer attaches as it is; data with no file behind
+   * it (a screenshot, "Copy image", an image dragged out of a web page) is kept by the main process
+   * first (desktop/pasted-files.mjs). Text is left to the browser. Returns whether this took it.
+   * What is planned is in pasteAttach.ts, tested by test/paste-attach.test.mjs.
+   */
+  function takeData(data: DataTransfer | null | undefined, drop = false): boolean {
+    if (!data) return false;
+    const list = Array.from(data.files ?? []);
+    const plan = planPaste(
+      {
+        files: list.map((file) => ({ name: file.name, type: file.type, size: file.size, path: window.botkins.pathForFile(file) })),
+        // A dropped page's address is not text to paste.
+        text: drop ? "" : data.getData("text/plain"),
+        listsFiles: Array.from(data.types ?? []).includes("Files"),
+      },
+      PASTE_MAX_FILES - filesNow.current.length,
+    );
+    if (!plan.handle) return false;
+    if (noFiles) {
+      setAttachError(noFiles);
+      return true;
     }
-    if (found.length) addFiles(found);
-    if (skipped) setAttachError("Only files saved on this computer can be attached.");
-    return found.length + skipped > 0;
+    // The bytes are read now, while the browser still holds the clipboard.
+    const reads = plan.steps.map((step) => (step.kind === "data" ? list[step.index].arrayBuffer() : null));
+    void (async () => {
+      const found: Attachment[] = [];
+      let problem = plan.message;
+      const say = (e: unknown) => String(e instanceof Error ? e.message : e).replace(/^Error invoking remote method '[^']*': (Error: )?/, "");
+      if (plan.fromClipboard) {
+        try {
+          found.push(...(await window.botkins.clipboardFiles()).slice(0, Math.max(0, PASTE_MAX_FILES - filesNow.current.length)));
+        } catch (e) {
+          problem = say(e);
+        }
+        if (!found.length && !problem) problem = "Only files saved on this computer can be attached.";
+      }
+      for (let i = 0; i < plan.steps.length; i++) {
+        const step = plan.steps[i];
+        if (step.kind === "path") {
+          found.push({ name: step.name, path: step.path });
+          continue;
+        }
+        try {
+          const file = list[step.index];
+          found.push(await window.botkins.savePastedFile({ name: file.name, type: file.type, bytes: new Uint8Array((await reads[i])!) }));
+        } catch (e) {
+          problem = problem || say(e);
+        }
+      }
+      if (found.length) addFiles(found);
+      if (problem) setAttachError(problem);
+    })();
+    return true;
   }
+  // A paste that lands outside the message box while this chat is in front (and no field or dialog
+  // wants it) attaches too, and puts the cursor in the box. Set once; it calls the latest handler.
+  const loosePaste = useRef<(e: ClipboardEvent) => void>(() => {});
+  useEffect(() => {
+    loosePaste.current = (e) => {
+      const box = input.current;
+      const data = e.clipboardData;
+      if (!box || !data) return;
+      const dialogOpen = Array.from(document.querySelectorAll(OPEN_DIALOG)).some((d) => d.getClientRects().length > 0);
+      const ok = takesLoosePaste({
+        target: e.target as Element | null,
+        active: document.activeElement,
+        dialogOpen,
+        boxShown: box.getClientRects().length > 0,
+        carriesFiles: data.files.length > 0 || Array.from(data.types).includes("Files"),
+        defaultPrevented: e.defaultPrevented,
+      });
+      if (!ok || !takeData(data)) return;
+      e.preventDefault();
+      box.focus();
+    };
+  });
+  useEffect(() => {
+    const listener = (e: ClipboardEvent) => loosePaste.current(e);
+    document.addEventListener("paste", listener);
+    return () => document.removeEventListener("paste", listener);
+  }, []);
   async function submit(override?: "steer" | "queue" | "interrupt") {
     stopTyping();
     setAttachError("");
@@ -426,12 +521,12 @@ export default function Composer({
         if (!e.dataTransfer.files.length) return;
         e.preventDefault();
         setDragging(false);
-        fromFiles(e.dataTransfer.files);
+        takeData(e.dataTransfer, true);
         input.current?.focus();
       }}
     >
       {voice.strip}
-      {(quote || files.length > 0 || mentions.length > 0 || refs.length > 0 || attachError) && (
+      {(quote || mentions.length > 0 || refs.length > 0 || attachError) && (
         <div className="composer-extras">
           {quote && (
             <div className="reply-quote">
@@ -442,27 +537,10 @@ export default function Composer({
               </button>
             </div>
           )}
-          {(files.length > 0 || mentions.length > 0 || refs.length > 0) && (
+          {(mentions.length > 0 || refs.length > 0) && (
             <div className="composer-chips">
-          <RefChips list={refs} remove={(ref) => setRefs(refs.filter((x) => refKey(x) !== refKey(ref)))} openLink={(url) => void window.botkins.openLink(url)} />
-          <MentionChips list={mentions} remove={(m) => setMentions(mentions.filter((x) => x !== m))} />
-          {files.length > 0 && (
-            <ul className="attach-chips" aria-label="Attachments">
-              {files.map((f) => (
-                <li key={f.path} title={f.path}>
-                  {f.kind === "directory" ? <Folder size={13} /> : <File size={13} />}
-                  <span>{f.name}</span>
-                  <button
-                    type="button"
-                    aria-label={"Remove " + f.name}
-                    onClick={() => setFiles((prev) => prev.filter((p) => p.path !== f.path))}
-                  >
-                    <X size={12} />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+              <RefChips list={refs} remove={(ref) => setRefs(refs.filter((x) => refKey(x) !== refKey(ref)))} openLink={(url) => void window.botkins.openLink(url)} />
+              <MentionChips list={mentions} remove={(m) => setMentions(mentions.filter((x) => x !== m))} />
             </div>
           )}
           {attachError && (
@@ -483,6 +561,26 @@ export default function Composer({
           if (!sending) void submit();
         }}
       >
+        <div className="composer-body">
+        {files.length > 0 && (
+          // T3 Code's attachment tiles: a square per file with its remove button in the corner.
+          <ul className="composer-tiles" aria-label="Attachments">
+            {files.map((f) => (
+              <li key={f.path} className="composer-tile" title={f.path}>
+                {f.kind === "directory" ? <Folder size={18} aria-hidden="true" /> : <File size={18} aria-hidden="true" />}
+                <span className="composer-tile-name">{f.name}</span>
+                <button
+                  type="button"
+                  className="composer-tile-remove"
+                  aria-label={"Remove " + f.name}
+                  onClick={() => setFiles((prev) => prev.filter((p) => p.path !== f.path))}
+                >
+                  <X size={14} strokeWidth={2.4} aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         <div className={"composer-editor" + (hasInlineTags ? " has-inline-tags" : "")}>
           {hasInlineTags && (
             <div className="composer-highlights" ref={backdrop} aria-hidden="true">
@@ -520,7 +618,7 @@ export default function Composer({
             if (backdrop.current) backdrop.current.scrollTop = e.currentTarget.scrollTop;
           }}
           onPaste={(e) => {
-            if (e.clipboardData.files.length && fromFiles(e.clipboardData.files)) e.preventDefault();
+            if (takeData(e.clipboardData)) e.preventDefault();
           }}
           onFocus={(e) => {
             cancelBlur();
@@ -629,78 +727,105 @@ export default function Composer({
           }}
         />
         </div>
-        {/* Under the field, one row: + and the model at the left; dictate and the main button
-            (talk, send or stop) at the right. */}
+        </div>
+        {/* Under the field, one row (T3 Code's footer): attach and the model at the left; dictate
+            and the main button (talk, send or stop) at the right. */}
         <div className="composer-bar">
           {!members?.length && !textOnly && (
-          <button
-            type="button"
-            className="composer-model composer-attach"
-            aria-label="Attach files"
-            title="Attach files"
-            onClick={() =>
-              void window.botkins
-                .chooseFiles()
-                .then(addFiles)
-                .catch((e) => setAttachError(String(e.message || e)))
-            }
-          >
-            <Plus size={19} />
-          </button>
+            <button
+              type="button"
+              className="composer-icon-button composer-attach"
+              aria-label="Attach files"
+              title="Attach files"
+              onClick={() =>
+                void window.botkins
+                  .chooseFiles()
+                  .then(addFiles)
+                  .catch((e) => setAttachError(String(e.message || e)))
+              }
+            >
+              <Paperclip size={16} strokeWidth={2.2} aria-hidden="true" />
+            </button>
           )}
           {agent}
           {pickModel && (
             <button
               type="button"
-              className="composer-model composer-model-pick"
+              className="composer-control composer-model-pick"
               aria-label={model ? "Chat model and thinking: " + model : "Chat model and thinking"}
               title={"Model and thinking · " + model}
               onClick={pickModel}
             >
               {/* The mark of the model's provider, as on the phone; a provider without one keeps the brain. */}
-              {hasProviderMark(modelProvider) ? <ProviderIcon provider={modelProvider} size={16} /> : <BrainCircuit size={16} />}
+              {hasProviderMark(modelProvider) ? <ProviderIcon provider={modelProvider} size={16} /> : <BrainCircuit size={16} aria-hidden="true" />}
               {model && <span className="composer-model-name">{model}</span>}
-              <ChevronDown size={13} aria-hidden="true" className="composer-model-more" />
+              <ChevronDown size={14} aria-hidden="true" className="composer-model-more" />
             </button>
           )}
           <span className="composer-bar-gap" />
-          {voice.mic}
-          {busy && !side && (
-            <Button
-              variant="glass"
-              icon={<Square size={15} />}
-              className={hasContent ? "send-glass stop-quiet" : "send-glass"}
-              aria-label="Stop reply"
-              onClick={stop}
-            />
-          )}
-          {busy && !side && ready && busyDelivery !== "steer" && (
-            <Button variant="glass" className="lg-compact" aria-label="Steer reply" title="Guide the current reply" disabled={sending} onClick={() => void submit("steer")}>
-              Steer
-            </Button>
-          )}
-          {busy && !side && ready && busyDelivery !== "queue" && (
-            <Button variant="glass" className="lg-compact" aria-label="Queue message" title="Send after this reply" disabled={sending} onClick={() => void submit("queue")}>
-              Queue
-            </Button>
-          )}
-          {busy && !side && ready && busyDelivery !== "interrupt" && (
-            <Button variant="glass" className="lg-compact" aria-label="Interrupt and send" title="Stop this reply and send right away" disabled={sending} onClick={() => void submit("interrupt")}>
-              Interrupt
-            </Button>
-          )}
-          {!busy && !side && !ready && voice.live}
-          {(side || (busy ? hasContent : ready)) && (
-            <Button
-              type="submit"
-              variant="filled"
-              icon={<ArrowUp size={18} />}
-              className="send-glass"
-              aria-label={busy && !side ? (busyDelivery === "queue" ? "Queue message" : busyDelivery === "interrupt" ? "Interrupt and send" : "Guide reply") : "Send message"}
-              title={busy && !side ? (busyDelivery === "queue" ? "Send after this reply" : busyDelivery === "interrupt" ? "Stop this reply and send right away" : "Guide the current reply when supported, or send after it finishes") : undefined}
-              disabled={sending || (!files.length && !mentions.length && !refs.length && (!draft.trim() || draft.trim() === "/"))}
-            />
-          )}
+          {/* Just after a Stop lands, the button in its place ignores clicks (composerStop.ts). */}
+          <div
+            className="composer-actions"
+            onClickCapture={(e) => {
+              if (!clicksGuarded(stopPhase)) return;
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+          >
+            {voice.mic}
+            {busy && !side && (
+              <button
+                type="button"
+                className={"composer-stop" + (hasContent ? " quiet" : "")}
+                aria-label={stopDisabled(stopPhase) ? "Stopping" : "Stop reply"}
+                title={stopDisabled(stopPhase) ? "Stopping…" : "Stop reply"}
+                disabled={stopDisabled(stopPhase)}
+                onClick={() => {
+                  if (stopDisabled(stopPhase)) return;
+                  setStopPhase("pending");
+                  stop();
+                }}
+              >
+                <Square size={12} fill="currentColor" strokeWidth={0} aria-hidden="true" />
+              </button>
+            )}
+            {busy && !side && ready && busyDelivery !== "steer" && (
+              <button type="button" className="composer-control composer-delivery" aria-label="Steer reply" title="Guide the current reply" disabled={sending} onClick={() => void submit("steer")}>
+                Steer
+              </button>
+            )}
+            {busy && !side && ready && busyDelivery !== "queue" && (
+              <button type="button" className="composer-control composer-delivery" aria-label="Queue message" title="Send after this reply" disabled={sending} onClick={() => void submit("queue")}>
+                Queue
+              </button>
+            )}
+            {busy && !side && ready && busyDelivery !== "interrupt" && (
+              <button type="button" className="composer-control composer-delivery" aria-label="Interrupt and send" title="Stop this reply and send right away" disabled={sending} onClick={() => void submit("interrupt")}>
+                Interrupt
+              </button>
+            )}
+            {!busy && !side && !ready && voice.live}
+            {(side || (busy ? hasContent : ready)) && (
+              <button
+                type="submit"
+                className="composer-send"
+                aria-label={busy && !side ? (busyDelivery === "queue" ? "Queue message" : busyDelivery === "interrupt" ? "Interrupt and send" : "Guide reply") : "Send message"}
+                title={busy && !side ? (busyDelivery === "queue" ? "Send after this reply" : busyDelivery === "interrupt" ? "Stop this reply and send right away" : "Guide the current reply when supported, or send after it finishes") : undefined}
+                aria-busy={sending || undefined}
+                disabled={sending || (!files.length && !mentions.length && !refs.length && (!draft.trim() || draft.trim() === "/"))}
+              >
+                {sending ? (
+                  <LoaderCircle size={16} className="composer-spin" aria-hidden="true" />
+                ) : busy && !side && busyDelivery === "queue" ? (
+                  <ListPlus size={16} strokeWidth={2.2} aria-hidden="true" />
+                ) : busy && !side && busyDelivery === "steer" ? (
+                  <CornerUpRight size={16} strokeWidth={2.2} aria-hidden="true" />
+                ) : (
+                  <ArrowUp size={16} strokeWidth={2.4} aria-hidden="true" />
+                )}
+              </button>
+            )}
+          </div>
         </div>
       </form>
       </Glass>

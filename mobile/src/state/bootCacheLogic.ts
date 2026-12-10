@@ -404,9 +404,10 @@ export function staleBackgroundChats(input: {
 
   const isStale = (chat: ChatSummary, priority: boolean): boolean => {
     const view = input.heldChats[chat.id];
-    if (!view) return chat.count > 0 && (priority || !!chat.unread);
     const mark = input.marks.get(chat.id);
+    // A chat let go from memory keeps its mark (the chat cache holds it on the device): only a change brings it.
     if (mark) return mark.count !== chat.count || mark.time !== chat.time || mark.activeFork !== chat.activeFork;
+    if (!view) return chat.count > 0 && (priority || !!chat.unread);
     // Hydrated from disk (no live mark yet): compare message count, active fork, and latest message timestamp.
     if (view.total !== chat.count || view.activeFork !== chat.activeFork) return true;
     const lastCached = view.messages.at(-1)?.time ?? 0;

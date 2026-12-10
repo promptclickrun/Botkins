@@ -15,6 +15,8 @@ export type SyncedChatDisplay = {
   timestamps: boolean;
   usageLine: boolean;
   usageLineShows: "tokens" | "cost";
+  /** Settings › Chat › Work in chat ("work-in-chat-v1"); absent when only the old pair was ever saved. */
+  work?: "off" | "lines" | "full";
 };
 
 export const CHAT_STEPS: readonly SyncedChatDisplay["steps"][];
@@ -23,6 +25,9 @@ export const CHAT_COMPLETION_POSITIONS: readonly SyncedChatDisplay["completionPo
 export const CHAT_BOT_TAPS: readonly SyncedChatDisplay["botTap"][];
 export const CHAT_BUSY_DELIVERIES: readonly SyncedChatDisplay["busyDelivery"][];
 export const CHAT_USAGE_LINES: readonly SyncedChatDisplay["usageLineShows"][];
+export const CHAT_WORK: readonly NonNullable<SyncedChatDisplay["work"]>[];
+export const WORK_IN_CHAT_CAP: "work-in-chat-v1";
+export const WORK_PAIRS: Readonly<Record<NonNullable<SyncedChatDisplay["work"]>, { readonly steps: "open" | "folded"; readonly thinking: "open" | "folded" | "hidden" }>>;
 export const DEFAULT_CHAT_DISPLAY: Readonly<SyncedChatDisplay>;
 
 export function chatDisplayField(value?: Record<string, unknown> | null, current?: Partial<SyncedChatDisplay>): SyncedChatDisplay;

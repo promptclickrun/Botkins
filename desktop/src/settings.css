@@ -1866,11 +1866,16 @@ p.phone-note {
   height: 1px;
   background: var(--line);
 }
-.set-picker .mp-list {
+.set-picker .mp-list,
+.set-picker .mp-panel {
   background: var(--canvas);
   border-radius: 12px;
 }
-:root:not([data-backdrop="clean"]) .set-picker .mp-list {
+.set-picker .mp-panel .mp-list {
+  background: transparent;
+  border-radius: 0;
+}
+:root:not([data-backdrop="clean"]) .set-picker .mp-panel {
   background: color-mix(in srgb, var(--canvas) 55%, transparent);
 }
 /* The page's gap spaces a section's toolbar and tab bars from its groups. */

@@ -15,7 +15,7 @@ test("the side list has Safety and Advanced, and no Bots section", () => {
   assert.ok(!all.includes("bots"), "bots are set up on their own page");
   assert.deepEqual(GROUPS.find((g) => g.title === "Safety").ids, ["access", "credentials"]);
   assert.ok(all.includes("advanced"));
-  assert.deepEqual(CHILDREN.advanced, ["harness", "node"]);
+  assert.deepEqual(CHILDREN.advanced, ["harness", "images", "node"], "Advanced holds the harness, image generation and the node host");
   assert.ok(!CHILDREN.this.includes("node"), "the node host moved to Advanced");
   assert.equal(SECTION_TEXT.access.label, "Permissions");
   assert.ok(!Object.values(SECTION_TEXT).some((s) => /\bRules\b/.test(s.label)), "Safety, never Rules");

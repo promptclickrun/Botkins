@@ -34,7 +34,7 @@ for (const fold of [false, true]) {
       runs: { r1: askRun("answered") },
       timeline: true,
       group: false,
-      prefs: { steps: "show" as const, thinking: "show" as const, foldFinishedSteps: fold },
+      prefs: { work: fold ? ("lines" as const) : ("full" as const) },
       bots,
     };
     const items = chatTimeline(input);
@@ -57,7 +57,7 @@ test("a live ask has its 'called' divider only, and it is marked live", () => {
     running: askRun("working"),
     timeline: true,
     group: false,
-    prefs: { steps: "show", thinking: "show", foldFinishedSteps: true },
+    prefs: { work: "lines" },
     bots,
   });
   const dividers = items.filter((i): i is Extract<Item, { kind: "call" }> => i.kind === "call");
@@ -85,7 +85,7 @@ test("a group @mention: the divider calls the member, its reply, then 'responded
       runs: { g1: run },
       timeline: true,
       group: true,
-      prefs: { steps: "show", thinking: "show", foldFinishedSteps: fold },
+      prefs: { work: fold ? "lines" : "full" },
       bots,
     });
     const order = items.filter((i) => i.kind === "call" || (i.kind === "message" && i.message.role === "assistant")).map((i) => (i.kind === "call" ? i.text : "reply"));
@@ -93,9 +93,9 @@ test("a group @mention: the divider calls the member, its reply, then 'responded
   }
 });
 
-test("the chat history draws no agent rail: ChatScreen, Island and FoldRow no longer import AgentMessageRail", () => {
+test("the chat history draws no agent rail: ChatScreen, FoldRow and Messages don't import AgentMessageRail", () => {
   const dir = join(__dirname, "../src/features/chat");
-  for (const file of ["ChatScreen.tsx", "Island.tsx", "FoldRow.tsx", "Messages.tsx"]) {
+  for (const file of ["ChatScreen.tsx", "FoldRow.tsx", "Messages.tsx"]) {
     const source = readFileSync(join(dir, file), "utf8");
     assert.equal(/AgentMessageRail|IncomingAgentRail/.test(source), false, file);
   }

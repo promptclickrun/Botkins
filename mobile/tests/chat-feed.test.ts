@@ -1,0 +1,318 @@
+// The open chat's list (src/features/chat/ChatFeed.tsx) with the rows the screen gives it
+// (useFeedItems.ts), mounted in Node with a stand-in for the list library (feed-list.ts): a long
+// chat mounts a bounded number of rows; a new step, a new message and a text flush draw only what
+// changed; the list is hidden until it has landed; following, holding, jumping and paging ask the
+// list for the right thing.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { act, createContext, createElement as el, Profiler, type ReactNode, useRef } from "react";
+import type { Message, Run } from "../src/link/types";
+import * as feedModel from "../src/features/chat/feedModel";
+import { createChatViewport, type ChatPosition } from "../src/features/chat/scroll";
+import * as storeModule from "../src/state/store";
+import { standInList } from "./feed-list";
+import { mount, phoneModule } from "./render-phone";
+
+const { mergeChat, useApp } = storeModule;
+const T0 = 1_700_000_000_000;
+const native = { ActivityIndicator: "ActivityIndicator", Platform: { OS: "ios" }, StyleSheet: {}, Text: "Text", View: "View" };
+const prefs = phoneModule("../src/state/chatPrefs", { "react-native": native, "@/state/keep": { readKept: async () => null } });
+const BOTS: never[] = [];
+const NO_WORKERS: never[] = [];
+const feedItems = phoneModule("../src/features/chat/useFeedItems", {
+  "@/state/store": storeModule,
+  "@/state/chatPrefs": prefs,
+  "@/state/hooks": { useCapability: () => true, useBots: () => BOTS },
+  "@/state/turnMarks": { useTurnMarks: Object.assign(() => ({}), { getState: () => ({}) }) },
+  "./workers": { useChatWorkers: () => NO_WORKERS },
+});
+const theme = { colors: new Proxy({}, { get: (_target, key) => String(key) }) as Record<string, string>, type: { footnote: {}, subhead: { lineHeight: 20 } } };
+
+function feedWith(list: ReturnType<typeof standInList>) {
+  return phoneModule("../src/features/chat/ChatFeed", {
+    "react-native": native,
+    "@legendapp/list/react-native": { LegendList: list.LegendList },
+    "react-native-screens/experimental": { ScrollViewMarker: "ScrollViewMarker" },
+    "@/ui": { T: "T", Tap: "Tap", space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20 }, useTheme: () => theme },
+    "./FeedTouch": { FeedTouch: ({ children }: { children: ReactNode }) => children },
+  });
+}
+
+const openLink = () => {};
+const { Markdown } = phoneModule("../src/ui/Markdown", {
+  "expo-clipboard": {}, "lucide-react-native": {}, "react-native": native,
+  "@/state/chatPrefs": prefs, "./haptics": {}, "./Tap": {}, "./theme": { useTheme: () => ({ colors: { ink: "ink" }, type: { callout: {}, footnote: {}, small: {} } }) },
+  "./LinkHold": { LinkHold: createContext(null), MessageLink: createContext(openLink), openLink },
+  "./inlineTags": { InlineTagsContext: createContext(null), withTags: (text: string, _tags: unknown, _color: unknown, key: string, render: (text: string, key: string) => unknown) => render(text, key) },
+});
+const { LiveTurn } = phoneModule("../src/features/chat/LiveTurn", {
+  "@/state/store": storeModule, "react-native": native, "@/ui": { Markdown, T: "T", space: { sm: 8 }, useTheme: () => ({ colors: { surface: "#ffffff", ink: "#111111", line: "#e5e5e5" } }) }, "@/state/chatPrefs": prefs,
+  "@/state/prefs": { usePrefs: (select: (p: { agentMessages: string; agentBubbleColor: string }) => unknown) => select({ agentMessages: "canvas", agentBubbleColor: "theme" }) },
+  "@/state/hooks": { useChatActivity: () => "talking", activityLabel: () => "Replying" }, "./Aside": { Aside: "Aside" }, "./LiveThought": { LiveThought: "LiveThought" },
+});
+
+/** A chat of `turns` turns as it comes off the link: a person's message and a reply each, with a run. */
+function longChat(turns: number) {
+  const messages: Message[] = [];
+  const runs: Run[] = [];
+  for (let n = 0; n < turns; n++) {
+    const time = T0 + n * 60_000;
+    messages.push({ role: "user", text: "ask " + n, runId: "r" + n, time } as Message, { role: "assistant", text: "reply " + n, runId: "r" + n, time: time + 5000 } as Message);
+    runs.push({ id: "r" + n, chatId: "c", title: "t", time, finished: time + 5000, status: "Completed", steps: [{ id: "s" + n, name: "bash", label: "Ran", status: "Done", started: time + 1000 }] } as unknown as Run);
+  }
+  return { id: "c", from: 0, total: messages.length, messages, runs };
+}
+
+async function open(turns: number, more: { target?: boolean } = {}) {
+  const list = standInList(12);
+  const { ChatFeed } = feedWith(list);
+  const chat = longChat(turns);
+  useApp.setState({ chats: { c: mergeChat(undefined, chat as never) }, running: {}, texts: {}, parts: { live: { active: [], streams: {}, thinking: {}, requests: [], queued: {}, intents: {}, speakers: {} } } as never });
+  const drawn = new Map<string, number>();
+  const made = { rows: 0, screen: 0, live: 0 };
+  const viewport = createChatViewport();
+  const positions: ChatPosition[] = [];
+  const asked = { earlier: 0 };
+  const feed: { current: Record<string, (...args: never[]) => unknown> | null } = { current: null };
+  function Row({ row }: { row: feedModel.FeedRow }) {
+    drawn.set(row.key, (drawn.get(row.key) ?? 0) + 1);
+    return el("Row", { testID: row.key });
+  }
+  const renderRow = (row: feedModel.FeedRow) => {
+    made.rows++;
+    if (row.kind === "live") return el(Profiler, { id: "live", onRender: () => { made.live++; } }, el(LiveTurn, { chatId: "c", bots: new Map(), group: false, item: row }));
+    return el(Row, { row });
+  };
+  function Screen({ position = "latest" as ChatPosition }) {
+    made.screen++;
+    const view = useApp((state) => state.chats.c)!;
+    const runPart = useApp((state) => state.running.c);
+    const streaming = useApp((state) => Object.hasOwn(state.parts.live?.streams ?? {}, "c"));
+    const stable = useRef(renderRow).current;
+    const items = feedItems.useFeedItems({ chatId: "c", view, runPart, streaming, group: false, pending: [] });
+    return el(ChatFeed, {
+      ref: feed, chatId: "c", rows: items.rows, renderRow: stable, me: "owner", viewport, room: { top: 60, dock: 80, bottom: 80 }, position,
+      onPosition: (next: ChatPosition) => void positions.push(next), earlier: view.from > 0, loadingEarlier: !!view.loadingEarlier, onEarlier: () => void asked.earlier++, jumping: !!more.target, activityLine: 20,
+    });
+  }
+  const screen = await mount(el(Screen));
+  return { list, chat, screen, drawn, made, viewport, positions, asked, feed, Screen };
+}
+
+const page = (view: { from: number; messages: Message[]; runs: Record<string, Run> }, messages: Message[], runs: Run[] = []) => {
+  const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+  const tail = view.messages.slice(-60);
+  const ids = [...new Set(tail.map((message) => message.runId).filter((id): id is string => !!id && !!view.runs[id]))];
+  return { id: "c", from: view.from + view.messages.length - tail.length, total: view.from + view.messages.length + messages.length, messages: [...copy(tail), ...messages], runs: [...copy(ids.map((id) => view.runs[id])), ...runs] } as never;
+};
+
+test("a chat of 2,000 messages mounts a bounded number of rows, each through the list's own renderer, key and type", async (t) => {
+  const { list, screen, drawn, made } = await open(1000);
+  t.after(screen.unmount);
+  const props = list.now.props;
+  assert.ok(props.data.length >= 2000, "the list holds every row: " + props.data.length);
+  assert.ok(drawn.size > 0 && drawn.size <= 12, "rows mounted: " + drawn.size);
+  assert.equal(made.rows, drawn.size, "the renderer ran once for each mounted row");
+  assert.equal(screen.root.root.findAllByType("Row" as never).length, drawn.size);
+  assert.ok([...list.now.types.values()].every((type) => type === "message:user" || type === "message:reply"), [...new Set(list.now.types.values())].join(", "));
+  // The list is told what the feed is: oldest to newest, resting at its end, following it, holding what shows.
+  assert.equal(props.inverted, undefined);
+  assert.equal(props.data.at(-1).message.text, "reply 999");
+  assert.equal(props.alignItemsAtEnd, true);
+  assert.equal(props.initialScrollAtEnd, true);
+  assert.deepEqual(props.maintainScrollAtEnd, feedModel.FEED_FOLLOW);
+  assert.equal(props.maintainScrollAtEndThreshold, 0);
+  assert.deepEqual(props.maintainVisibleContentPosition, { data: true, size: true });
+  assert.equal(props.drawDistance, 500);
+  assert.equal(typeof props.estimatedItemSize, "number");
+  assert.equal(props.recycleItems, undefined, "a row keeps its own state: its place is not handed to another row's component");
+  assert.equal(props.getFixedItemSize(props.data.at(-1), props.data.length - 1, "message:reply"), undefined, "a reply's height is not known");
+  // A turn's line under its reply opens in place, so no row's height is promised (feedFixedSize).
+  assert.equal(props.getFixedItemSize({ kind: "fold", key: "f:r1", run: { id: "r1" }, entries: [], live: false, line: "Worked 3s", spoken: "Worked 3 seconds", lead: "Worked 3s", count: "", failed: "", extra: "" }, 3, "fold"), undefined);
+  assert.equal(props.contentInsetAdjustmentBehavior, "never");
+  assert.equal(props.contentContainerStyle.paddingTop, 16 + 60, "the first row rests clear of the bar");
+  assert.equal(props.contentContainerStyle.paddingBottom, 14 + 80 - 20, "the last row rests clear of the message box");
+});
+
+test("the list is hidden until it has landed at its end, and never stays hidden", async (t) => {
+  const { list, screen } = await open(40);
+  t.after(screen.unmount);
+  const hidden = () => screen.root.root.findByProps({ testID: "list" }).props.style.opacity === 0;
+  assert.equal(hidden(), true, "nothing shows before the list is in place");
+  // Ready, but rows measuring in leave it short of the end.
+  Object.assign(list.now, { scroll: 2000, content: 3000, viewport: 700 });
+  await act(async () => list.now.props.onReady());
+  assert.equal(hidden(), true);
+  await act(async () => list.scrollTo(2300));
+  assert.equal(hidden(), false, "at the end: shown");
+
+  // A list that never reports: shown at the time limit.
+  const slow = await open(40);
+  t.after(slow.screen.unmount);
+  const stillHidden = () => slow.screen.root.root.findByProps({ testID: "list" }).props.style.opacity === 0;
+  assert.equal(stillHidden(), true);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, feedModel.FEED.LAND_LIMIT_MS + 60)); });
+  assert.equal(stillHidden(), false);
+});
+
+test("a new step, a new message and a reply's words draw only what changed", async (t) => {
+  const { list, screen, drawn, made } = await open(1000);
+  t.after(screen.unmount);
+  const view = () => useApp.getState().chats.c!;
+  const first = list.now.props.data as feedModel.FeedRow[];
+  const reset = () => { drawn.clear(); made.rows = made.screen = made.live = 0; list.calls.renders = 0; };
+
+  // The person's message arrives in the chat's page.
+  reset();
+  const asked = T0 + 900_000_000;
+  await act(async () => useApp.setState({ chats: { c: mergeChat(view(), page(view(), [{ role: "user", text: "one more", runId: "live", time: asked } as Message])) } }));
+  const second = list.now.props.data as feedModel.FeedRow[];
+  assert.equal(second.length, first.length + 1);
+  for (let i = 0; i < first.length - 1; i++) assert.equal(second[i], first[i], "row " + i + " is the same object");
+  assert.deepEqual([...drawn.keys()].sort(), ["m1999", "m2000"], "only the new message and the one that was the newest were drawn");
+
+  // The turn starts and takes twenty steps: the rows of history are not looked at again.
+  let running = { id: "live", chatId: "c", title: "t", time: asked, status: "Working", steps: [] } as unknown as Run;
+  await act(async () => useApp.setState({ running: { c: running }, parts: { live: { ...useApp.getState().parts.live!, streams: { c: true } } } as never, texts: { c: { stream: "", thinking: "" } } }));
+  const started = list.now.props.data as feedModel.FeedRow[];
+  for (let i = 0; i < second.length - 1; i++) assert.equal(started[i], second[i], "the turn starting changed only its own message's row");
+  reset();
+  for (let n = 0; n < 20; n++) {
+    running = { ...running, steps: [...(running.steps ?? []), { id: "ls" + n, name: "bash", label: "Ran", status: "Done", started: asked + 1000 * (n + 1) }] } as Run;
+    await act(async () => useApp.setState({ running: { c: running } }));
+  }
+  const during = list.now.props.data as feedModel.FeedRow[];
+  for (let i = 0; i < second.length; i++) assert.equal(during[i], started[i], "row " + i + " is the same object after twenty steps");
+  assert.deepEqual([...drawn.keys()].filter((key) => key.startsWith("m")), [], "no message row was drawn again in twenty steps");
+
+  // The reply's words arrive: only the live turn draws.
+  await act(async () => useApp.setState({ texts: { c: { stream: "Here", thinking: "" } } }));
+  assert.ok(during.some((row) => row.kind === "live") || (list.now.props.data as feedModel.FeedRow[]).some((row) => row.kind === "live"), "the live turn is a row");
+  reset();
+  for (let n = 0; n < 30; n++) await act(async () => useApp.setState({ texts: { c: { stream: "Here " + "word ".repeat(n + 1), thinking: "" } } }));
+  assert.equal(made.live, 30, "the live turn drew each flush");
+  assert.equal(made.screen, 0, "the screen did not render");
+  assert.equal(list.calls.renders, 0, "the list did not render");
+  assert.equal(made.rows, 0, "no row was made again");
+  assert.equal(drawn.size, 0, "no other row drew");
+});
+
+test("a card the person touched stays mounted when they scroll away, with what they entered; the newest cards always do", async (t) => {
+  const list = standInList(12);
+  const { ChatFeed } = feedWith(list);
+  // 200 turns; every tenth reply carries an A2UI surface.
+  const chat = longChat(200);
+  chat.messages.forEach((message, at) => {
+    if (message.role === "assistant" && ((at - 1) / 2) % 10 === 0) (message as { a2uiSurfaces?: unknown[] }).a2uiSurfaces = [{ surfaceId: "s" + at, components: [], dataModel: {} }];
+  });
+  useApp.setState({ chats: { c: mergeChat(undefined, chat as never) }, running: {}, texts: {}, parts: { live: { active: [], streams: {}, thinking: {}, requests: [], queued: {}, intents: {}, speakers: {} } } as never });
+  const mounts = new Map<string, number>();
+  function Card({ row }: { row: feedModel.FeedRow }) {
+    // What the person typed lives in the mounted row, as an A2UI surface's does.
+    const typed = useRef({ text: "" });
+    const first = useRef(true);
+    if (first.current) {
+      first.current = false;
+      mounts.set(row.key, (mounts.get(row.key) ?? 0) + 1);
+    }
+    return el("Card", { testID: row.key, typed: typed.current });
+  }
+  const renderRow = (row: feedModel.FeedRow) => el(Card, { row });
+  function Screen() {
+    const view = useApp((state) => state.chats.c)!;
+    const stable = useRef(renderRow).current;
+    const items = feedItems.useFeedItems({ chatId: "c", view, runPart: undefined, streaming: false, group: false, pending: [] });
+    return el(ChatFeed, { chatId: "c", rows: items.rows, renderRow: stable, me: "owner", viewport: createChatViewport(), room: { top: 60, dock: 80, bottom: 80 }, position: "latest", onPosition: () => {}, earlier: false, loadingEarlier: false, onEarlier: () => {}, jumping: false, activityLine: 20 });
+  }
+  const screen = await mount(el(Screen));
+  t.after(screen.unmount);
+  const rows = list.now.props.data as feedModel.FeedRow[];
+  const cards = rows.filter(feedModel.holdsCard).map((row) => row.key);
+  assert.equal(cards.length, 20);
+  assert.deepEqual(list.now.props.alwaysRender.keys, cards.slice(-6), "the newest six cards are kept mounted");
+  const mounted = () => screen.root.root.findAllByType("Card" as never).map((node) => node.props.testID as string);
+  const old = cards[2]!;
+  assert.ok(!mounted().includes(old), "a card far back is not mounted");
+
+  // The reader goes back to it, touches it and types.
+  await act(async () => list.now.show(rows.findIndex((row) => row.key === old) - 3));
+  const card = screen.root.root.findAllByType("Card" as never).find((node) => node.props.testID === old)!;
+  card.props.typed.text = "half an answer";
+  let cell = card.parent;
+  while (cell && typeof cell.props.onTouchStart !== "function") cell = cell.parent;
+  assert.ok(cell, "the card's row hears a finger land");
+  await act(async () => cell!.props.onTouchStart());
+  assert.ok(list.now.props.alwaysRender.keys.includes(old), "it is kept from now on");
+
+  // Back at the end, then back to the card: the same mounted row, with what was typed.
+  await act(async () => list.now.show(null));
+  assert.ok(mounted().includes(old), "still mounted out of view");
+  await act(async () => list.now.show(rows.findIndex((row) => row.key === old) - 3));
+  const again = screen.root.root.findAllByType("Card" as never).find((node) => node.props.testID === old)!;
+  assert.equal(again.props.typed.text, "half an answer");
+  assert.equal(mounts.get(old), 1, "never mounted a second time");
+  // A row of text the person touched is not kept.
+  const plain = rows.find((row) => !feedModel.holdsCard(row) && mounted().includes(row.key))!;
+  let plainCell = screen.root.root.findAllByType("Card" as never).find((node) => node.props.testID === plain.key)!.parent;
+  while (plainCell && plainCell.type !== "View") plainCell = plainCell.parent;
+  assert.equal(plainCell!.props.onTouchStart, undefined);
+});
+
+test("following, holding, going back to the latest, jumping and paging ask the list for the right thing", async (t) => {
+  const { list, screen, viewport, positions, asked, feed, Screen } = await open(200);
+  t.after(screen.unmount);
+  const props = () => list.now.props;
+  Object.assign(list.now, { scroll: 19_300, content: 20_000, viewport: 700 });
+  await act(async () => props().onReady());
+  await act(async () => list.scrollTo(19_300));
+
+  // A drag into history: the reader's place is theirs, and the newest message going out of view shows the way back.
+  list.sizes.set("m399", 120);
+  await act(async () => props().onItemSizeChanged({ itemKey: "m399", size: 120, previous: 0, index: 399, itemData: props().data.at(-1) }));
+  await act(async () => props().onScrollBeginDrag({ nativeEvent: { contentOffset: { y: 19_300 }, contentSize: { height: 20_000 }, layoutMeasurement: { height: 700 } } }));
+  assert.deepEqual(positions, ["history"]);
+  await act(async () => list.scrollTo(18_000));
+  assert.deepEqual(viewport.latest.controls.getState(), { away: true, tucked: true }, "the newest message is behind the message box: the button shows and the carousel tucks");
+  await act(async () => screen.root.update(el(Screen, { position: "history" })));
+  assert.deepEqual(props().maintainScrollAtEnd, feedModel.FEED_FOLLOW, "the list keeps its own hold: it follows only from its end");
+
+  // Letting go near the end resumes following; far from it does not.
+  await act(async () => props().onScrollEndDrag({ nativeEvent: { contentOffset: { y: 18_000 }, targetContentOffset: { y: 18_000 }, contentSize: { height: 20_000 }, layoutMeasurement: { height: 700 } } }));
+  assert.deepEqual(positions, ["history"]);
+  await act(async () => list.scrollTo(19_270));
+  await act(async () => props().onMomentumScrollEnd({ nativeEvent: { contentOffset: { y: 19_270 }, contentSize: { height: 20_000 }, layoutMeasurement: { height: 700 } } }));
+  assert.deepEqual(positions, ["history", "latest"], "within the slop of the end: following again");
+  assert.equal(list.calls.toEnd.length, 1, "and the list is taken the last few points to its end");
+
+  // Scroll to latest, and a send: the list goes to its end.
+  await act(async () => feed.current!.toEnd(true as never));
+  assert.deepEqual(list.calls.toEnd.at(-1), { animated: true });
+
+  // A reply shown from its beginning: its top under the bar, and the list no longer follows.
+  await act(async () => screen.root.update(el(Screen, { position: "completion" })));
+  assert.equal(props().maintainScrollAtEnd, false);
+  assert.equal(feed.current!.toRow("m399" as never, 0 as never, { offset: 60, animated: false } as never), true);
+  assert.deepEqual(list.calls.toIndex.at(-1), { index: 399, viewPosition: 0, viewOffset: 60, animated: false });
+  // A pinned or searched message: to the middle. One that isn't loaded: nothing moves.
+  assert.equal(feed.current!.toRow("m120" as never, 0.5 as never, { animated: true } as never), true);
+  assert.deepEqual(list.calls.toIndex.at(-1), { index: 120, viewPosition: 0.5, viewOffset: 0, animated: true });
+  assert.equal(feed.current!.toRow("m9999" as never, 0.5 as never), false);
+
+  // Earlier messages: asked for a distance before the top, once while they load.
+  assert.equal(asked.earlier, 0, "all of this chat is loaded: nothing is asked");
+  const more = await open(200);
+  t.after(more.screen.unmount);
+  await act(async () => useApp.setState({ chats: { c: { ...useApp.getState().chats.c!, from: 600 } } }));
+  Object.assign(more.list.now, { scroll: 19_300, content: 20_000, viewport: 700 });
+  await act(async () => more.list.now.props.onReady());
+  await act(async () => more.list.scrollTo(19_300));
+  assert.equal(more.asked.earlier, 0, "at the end of a long page: not yet");
+  await act(async () => more.list.scrollTo(5000));
+  assert.equal(more.asked.earlier, 0);
+  await act(async () => more.list.scrollTo(800));
+  assert.equal(more.asked.earlier, 1, "a viewport and a quarter from the top");
+  await act(async () => useApp.setState({ chats: { c: { ...useApp.getState().chats.c!, loadingEarlier: true } } }));
+  await act(async () => more.list.scrollTo(400));
+  assert.equal(more.asked.earlier, 1, "not again while the page is on its way");
+  assert.equal(more.screen.root.root.findAllByType("ActivityIndicator" as never).length, 1, "and the top of the list says it is loading");
+});

@@ -2,7 +2,7 @@
 // strikethrough, footnotes, callouts and highlighted code with a Copy button.
 // Raw HTML in the text is never rendered. Links open in the browser. The page loads nothing
 // remote, so an image shows as a link to it.
-import { Fragment, createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import Markdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
@@ -12,6 +12,7 @@ import { ChatFileContext, FileLink, pathMarkup, useChatFiles, type ChatFiles } f
 import { ChatMedia, ChatMediaGallery } from "./ChatMedia";
 import { mentionMarkup } from "./mentionTags";
 import { MentionContext, MentionTag, type MentionDirectory } from "./PersonBadge";
+import { RecentCache } from "./recentCache";
 
 const api = window.botkins;
 
@@ -46,40 +47,47 @@ function remarkCallouts() {
 /** The text inside a rendered element, for Copy. */
 const textOf = (node?: Node): string => (node ? (node.value ?? (node.children ?? []).map(textOf).join("")) : "");
 
+/** A code block's header: its language and a Copy button that says "Copied" for a moment. */
+function CodeBar({ language, copy }: { language: string; copy: () => string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  return (
+    <div className="md-code-bar">
+      <span>{language || "text"}</span>
+      <button
+        type="button"
+        aria-label={copied ? "Copied" : "Copy code"}
+        onClick={() =>
+          void api
+            .copyText(copy())
+            .then(() => {
+              setCopied(true);
+              window.clearTimeout(timer.current);
+              timer.current = window.setTimeout(() => setCopied(false), 1600);
+            })
+            .catch(() => {})
+        }
+      >
+        {copied ? <Check size={13} /> : <Copy size={13} />}
+        {copied ? "Copied" : "Copy"}
+      </button>
+    </div>
+  );
+}
+
 function CodeBlock({ node, children }: { node?: Node; children?: ReactNode }) {
   const code = node?.children?.find((c) => c.type === "element" && c.tagName === "code");
   const classes = ([] as unknown[]).concat(code?.properties?.className ?? []).map(String);
   const language = classes.find((c) => c.startsWith("language-"))?.slice(9) ?? "";
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<number>(undefined);
   const { found } = useContext(ChatFileContext);
   const codeText = textOf(code ?? node).replace(/\n$/, "");
   const start = node?.position?.start.offset ?? -1;
   const end = node?.position?.end.offset ?? -1;
   const blockPaths = new Map(found.flatMap((span, index) => span.start >= start && span.end <= end ? [[span.path, index] as const] : []));
-  useEffect(() => () => window.clearTimeout(timer.current), []);
   return (
     <div className="md-code">
-      <div className="md-code-bar">
-        <span>{language || "text"}</span>
-        <button
-          type="button"
-          aria-label={copied ? "Copied" : "Copy code"}
-          onClick={() =>
-            void api
-              .copyText(textOf(code ?? node).replace(/\n$/, ""))
-              .then(() => {
-                setCopied(true);
-                window.clearTimeout(timer.current);
-                timer.current = window.setTimeout(() => setCopied(false), 1600);
-              })
-              .catch(() => {})
-          }
-        >
-          {copied ? <Check size={13} /> : <Copy size={13} />}
-          {copied ? "Copied" : "Copy"}
-        </button>
-      </div>
+      <CodeBar language={language} copy={() => codeText} />
       <pre>{blockPaths.size ? <code>{codeText.split("\n").map((line, index) => {
         const trimmed = line.trim();
         const quoted = /^(['"`]).+\1$/.test(trimmed);
@@ -93,6 +101,23 @@ function CodeBlock({ node, children }: { node?: Node; children?: ReactNode }) {
     </div>
   );
 }
+
+/**
+ * A code block that is still arriving, in the same box as a finished one. Its text is shown plain
+ * until the fence closes, so a long block is not parsed and colored again on every tick; it is
+ * colored once, when it is whole.
+ */
+export const OpenCodeBlock = memo(function OpenCodeBlock({ language, code }: { language: string; code: string }) {
+  const text = code.replace(/\n$/, "");
+  return (
+    <div className="md-code md-code-open">
+      <CodeBar language={language} copy={() => text} />
+      <pre>
+        <code className={language ? "language-" + language : undefined}>{text}</code>
+      </pre>
+    </div>
+  );
+});
 
 /** The web address in a link or image target, if it is one. */
 const web = (href: unknown) => (typeof href === "string" && /^https?:\/\//i.test(href) ? href : undefined);
@@ -203,12 +228,24 @@ export const markdownRules = { remarkPlugins, rehypePlugins, callouts: CALLOUTS 
 /** Draws a link that is neither a web address nor a place in the same text, such as a wiki page's path. */
 export type LinkRenderer = (href: string, children: ReactNode) => ReactNode;
 
+/** Parsed Markdown by its text, for a few minutes: returning to a chat draws its replies without parsing them again. */
+// The weight is the text's length, but what is kept is the tree made from it, many times larger:
+// two million characters of text is the most kept, a few tens of megabytes of elements at worst.
+const parsedMarkdown = new RecentCache<ReactElement>({ entries: 400, weight: 2_000_000, ttlMs: 5 * 60_000, sweep: true });
+
 /**
  * The Markdown of `text` as the page's elements, with no box around them: the rows of a box that
  * other blocks share (a reply that is still arriving, see src/StreamingText.tsx) sit side by side.
  * Unchanged text is not parsed again when what is around it updates.
  */
-export const RichBody = memo(function RichBody({ text, link, files, mentions }: { text: string; link?: LinkRenderer; files?: ChatFiles; mentions?: MentionDirectory }) {
+export const RichBody = memo(function RichBody({ text, link, files, mentions, fresh }: {
+  text: string;
+  link?: LinkRenderer;
+  files?: ChatFiles;
+  mentions?: MentionDirectory;
+  /** Text that will change again soon (the open end of a streaming reply): parsed, never cached. */
+  fresh?: boolean;
+}) {
   const found = useChatFiles(text, files);
   // "@Name" becomes a tag after the file links are found: those go by where each word stands in the text.
   const tags = !!mentions?.names.length && text.includes("@");
@@ -223,11 +260,17 @@ export const RichBody = memo(function RichBody({ text, link, files, mentions }: 
       return <InLink.Provider value>{link(href, props.children)}</InLink.Provider>;
     },
   } : undefined, [link]);
-  const body = (
-    <ChatFileContext.Provider value={{ files, found }}>
-      <Markdown components={own ?? components} remarkPlugins={plugins} rehypePlugins={rehypePlugins}>{text}</Markdown>
-    </ChatFileContext.Provider>
-  );
+  // The parsed text: from the cache when this text was drawn a little while ago with the same file
+  // links and mentions (a chat the person comes back to), else parsed now. Markdown is a plain function.
+  const tree = useMemo(() => {
+    const parse = () => Markdown({ children: text, components: own ?? components, remarkPlugins: plugins, rehypePlugins });
+    if (own || fresh) return parse();
+    const key = text + "\u0000" + (found.length ? JSON.stringify(found) : "") + "\u0000" + (tags ? JSON.stringify(mentions!.names) : "");
+    let parsed = parsedMarkdown.get(key);
+    if (!parsed) parsedMarkdown.set(key, (parsed = parse()), key.length);
+    return parsed;
+  }, [text, found, tags, mentions, plugins, own, fresh]);
+  const body = <ChatFileContext.Provider value={{ files, found }}>{tree}</ChatFileContext.Provider>;
   return tags ? <MentionContext.Provider value={mentions!}>{body}</MentionContext.Provider> : body;
 });
 

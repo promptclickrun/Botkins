@@ -120,8 +120,9 @@ function stream(response, sequence, decision) {
  * decide sees EVERY inference request: { model, messages, tools: [{ name, parameters, description }], body }.
  * `body` is the complete incoming Chat Completions payload; names and tool call IDs are unchanged.
  * Return { name, arguments: {...} } or { text }. ctx.requests spans all turns; result.requests only this turn.
+ * options.next: ({ dataDir, bridge, env }) => the Botkins harness's Next engine, to run "botkins" on it.
  */
-export async function withRuntime(harness, callback, { additionalHarnesses = [] } = {}) {
+export async function withRuntime(harness, callback, { additionalHarnesses = [], next = null } = {}) {
   assert.ok(["copilot", "pi", "omp", "botkins"].includes(harness), "Unknown parity harness: " + harness);
   assert.ok(!inUse, "Use separate test processes for concurrent parity fixtures");
   const saved = { ...process.env };
@@ -192,7 +193,9 @@ export async function withRuntime(harness, callback, { additionalHarnesses = [] 
       baseDirectory: env.COPILOT_HOME, userHome: home, workingDirectory: home, keepWarmMs: 30 * 60 * 1000,
       github: () => ({ useLoggedInUser: false }),
       sdk: { CopilotClient, RuntimeConnection: { forSpawnedStdio: opts => RuntimeConnection.forSpawnedStdio({ ...opts, env }) } },
-    }) : id === "botkins" ? new BotkinsHarnessProvider({ dataDir: join(dataDir, id), env }) : new (id === "omp" ? OmpProvider : PiProvider)({
+    }) : id === "botkins" ? new BotkinsHarnessProvider({ dataDir: join(dataDir, id), env,
+      // `next({ dataDir, bridge, env })` gives the Next engine: every session then runs on it.
+      ...(next && { engine: () => "next", next: next({ dataDir: join(dataDir, id), bridge, env }) }) }) : new (id === "omp" ? OmpProvider : PiProvider)({
       dataDir: join(dataDir, id), bridge, env, binary: resolvedBinaries.get(id),
     }));
     providers = new Providers([owner, ...runners]);

@@ -1,20 +1,19 @@
 // Instant press feedback & LoadingGrid tests:
 // 1. Profiler benchmark with 300 chats: pressing a filter chip commits the chip's selected state
-//    in an urgent render without rendering the full chat list; the deferred list commits in a
-//    subsequent render.
+//    in an urgent render without drawing a row of the list; the list's own commit follows, and
+//    draws a screenful at most (it is a windowed list: tests/threads-list.test.ts).
 // 2. LoadingGrid delay test: hidden below 120ms, visible after 120ms, accessible region "Loading"
 //    with inner animation hidden from accessibility.
 // 3. Tab isolation: background store updates do not re-render a hidden tab's body.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, createElement as el, Profiler, useRef } from "react";
+import { act, createElement as el, Profiler } from "react";
 import { create } from "zustand";
-import type { ChatSummary } from "../src/link/types";
 import { applyParts, useApp } from "../src/state/store";
-import * as sectionsMod from "../src/features/chat/sections";
-import * as unreadMod from "../src/features/chat/unread";
 import * as workOverview from "../src/features/work/overview";
+import { LIST_WINDOW } from "./legend-list-stub";
 import { mount, phoneModule } from "./render-phone";
+import { IDLE_LIVE, manyChats, threadsScreen, TWELVE_BOTS, TWO_SECTIONS } from "./threads-screen";
 
 test("LoadingGrid stays hidden below 120ms and renders after 120ms with accessible Loading region", async (t) => {
   const scheduled = new Map<number, { fn: () => void; ms: number }>();
@@ -100,232 +99,19 @@ test("LoadingGrid stays hidden below 120ms and renders after 120ms with accessib
   assert.ok(animatedCancelled >= 1, "Reanimated animation cancelled on unmount");
 });
 
-test("ChatList chip press with 300 chats commits chip selection before deferred list render", async (t) => {
-  const useChatSplit = create(() => ({ active: false, id: null as string | null, taps: 0, pushed: null as string | null }));
-  const now = Date.now();
-  const bots = Array.from({ length: 12 }, (_, i) => ({ id: "b" + i, name: "Bot " + i, role: "Helper" }));
-  const sections = [{ id: "s1", name: "Work" }, { id: "s2", name: "Personal" }];
-  const chats = Array.from({ length: 300 }, (_, i) => ({
-    id: "c" + i,
-    botId: "b" + (i % 12),
-    title: "Conversation " + i,
-    time: now - i * 60_000,
-    count: 5,
-    unread: i % 5 === 0,
-    sectionId: i % 3 === 0 ? "s1" : i % 3 === 1 ? "s2" : undefined,
-    last: { role: "assistant", text: "Message preview text for chat " + i },
-  }));
-
-  applyParts({
-    bots,
-    chats,
-    chatSections: sections,
-    meta: { capabilities: ["chat-sections-v1"], you: { kind: "owner" } },
-    live: { active: ["c0", "c1"], streams: {}, thinking: {}, requests: [], queued: {} },
-    settings: {},
-  });
-
-  const reanimated = {
-    __esModule: true,
-    default: { View: "AnimatedView", ScrollView: "AnimatedScrollView" },
-    FadeIn: { duration: () => ({}), delay: () => ({ duration: () => ({ reduceMotion: () => ({}) }) }) },
-    ReduceMotion: { Never: "never", System: "system" },
-    useAnimatedRef: () => useRef({ current: null }),
-    useAnimatedScrollHandler: () => () => {},
-    useSharedValue: (v: unknown) => useRef({ value: v }).current,
-    useAnimatedStyle: () => ({}),
-    useFrameCallback: () => ({ setActive() {} }),
-    withSpring: (v: unknown) => v,
-    withTiming: (v: unknown) => v,
-    scrollTo: () => {},
-  };
-
-  let chipRenderPicked: string | null = null;
-  let boardRenders = 0;
-  let boardRowCount = 0;
-  let loadingRenders = 0;
-
-  const ui = {
-    BackdropLayer: "BackdropLayer",
-    Badge: "Badge",
-    BotAvatar: "BotAvatar",
-    Chip: (p: Record<string, unknown>) => el("Chip", p),
-    Dot: "Dot",
-    EmptyState: "EmptyState",
-    Glass: "Glass",
-    Group: "Group",
-    HoldMenu: (p: { children?: unknown }) => el("HoldMenu", null, p.children as never),
-    IconButton: "IconButton",
-    IconTile: "IconTile",
-    LinkBanner: "LinkBanner",
-    Loading: "Loading",
-    LOADING_GRID_DELAY_MS: 120,
-    Skeleton: (p: Record<string, unknown>) => {
-      assert.equal(p.delay, 0, "mount the placeholder rows immediately so their reveal does not wait for the JS list work");
-      loadingRenders++;
-      return el("Skeleton", p);
-    },
-    Mascot: "Mascot",
-    Row: "Row",
-    T: "T",
-    Tap: (p: Record<string, unknown>) => el("Tap", p),
-    foldGap: () => 0,
-    haptic: { tap() {}, select() {} },
-    listWidth: () => 320,
-    radius: { md: 12, lg: 16, pill: 999 },
-    space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 28, huge: 40 },
-    tint: () => "transparent",
-    useFrozenWhenHidden: <T,>(v: T) => v,
-    useShape: () => ({ wide: false, pose: "flat", left: 0, right: 0, tabRoom: 64 }),
-    useTabReady: () => true,
-    useTextPrompt: () => ({ ask() {}, node: null }),
-    useTheme: () => ({
-      colors: {
-        canvas: "#fff", surface: "#f5f5f5", sunken: "#eee", raised: "#fff",
-        ink: "#000", ink2: "#222", muted: "#666", faint: "#999", line: "#ddd",
-        accent: "#000", onAccent: "#fff", shadow: "#000",
-      },
-      dark: false,
-      type: { callout: {} },
-      control: { field: 40 },
-    }),
-  };
-
-  const iconProxy = new Proxy({}, { get: (_, k) => String(k) });
-  const rn = {
-    Alert: { alert() {} },
-    Platform: { OS: "ios", isPad: false },
-    ScrollView: "ScrollView",
-    StyleSheet: { hairlineWidth: 0.5 },
-    TextInput: "TextInput",
-    View: "View",
-    useWindowDimensions: () => ({ width: 390, height: 844 }),
-  };
-  const gesture = {
-    GestureDetector: (p: { children?: unknown }) => el("GestureDetector", null, p.children as never),
-    GestureStateManager: {},
-    useCompetingGestures: (...gestures: unknown[]) => ({ gestures }),
-    usePanGesture: () => ({}),
-  };
-
-  const ChatBoardMod = phoneModule("../src/features/chat/ChatBoard", {
-    "@react-native-menu/menu": { MenuView: (p: { children?: unknown }) => el("MenuView", null, p.children as never) },
-    "expo-router": { router: { push() {} } },
-    "lucide-react-native": iconProxy,
-    "react-native": rn,
-    "react-native-gesture-handler": gesture,
-    "react-native-reanimated": reanimated,
-    "react-native-worklets": { scheduleOnRN: () => {} },
-    "@/features/home/drag": { DRAG: { HOLD_MS: 350, SWIPE_SLOP: 8, START_PT: 6, SETTLE_MS: 180, LIFT_SCALE: 1.02, HOLD_ORDER_MS: 2000, EDGE: 60, SCROLL_MAX: 10 } },
-    "@/state/hooks": {
-      activityLabel: () => "",
-      useCan: () => true,
-      useCapability: () => false,
-      useChatActivity: () => "idle",
-      usePart: (k: string) => useApp((s) => s.parts[k as keyof typeof s.parts]),
-    },
-    "@/state/link": { api: {}, attempt: async () => {} },
-    "@/state/store": { useApp },
-    "@/state/time": { ago: () => "1m" },
-    "./split": { openFromList: () => {}, useChatSplit },
-    "./workers": { ThreadWorkers: "ThreadWorkers", useChildWork: () => undefined },
-    "@/ui": ui,
-    "./bits": { GroupFace: "GroupFace", plainPreview: (text: string) => text },
-    "./people": { myPlace: () => "manages", myself: () => ({ kind: "owner" }) },
-    "./sectionMenus": { moveToSection: () => ({ id: "s", title: "Move" }), runSectionAction: () => {}, runSectionChoice: () => false, sectionActions: () => [] },
-    "./sections": sectionsMod,
-    "./titleActions": { regenerateTitle: () => {}, regenerateTitleAction: { id: "regen", title: "Regen" } },
-    "./exportActions": { canExport: () => false, exportA11yActions: () => [], exportChat: async () => {}, exportFormatOf: () => null, exportMenuAction: () => ({ id: "export", title: "Export" }) },
-  });
-
-  const origBoard = ChatBoardMod.ChatBoard;
-  const ChatChipsStub = ({ chips, picked, onPick }: { chips: { value: string; label: string }[]; picked: string; onPick: (v: string) => void }) => {
-    chipRenderPicked = picked;
-    return el(
-      "ChatChips",
-      { picked },
-      chips.map((c) => el("Chip", { key: c.value, label: c.label, selected: picked === c.value, onPress: () => onPick(c.value) })),
-    );
-  };
-
-  const ChatListMod = phoneModule("../src/features/chat/ChatList", {
-    "@react-native-menu/menu": { MenuView: (p: { children?: unknown }) => el("MenuView", null, p.children as never) },
-    "expo-router": { router: { push() {} }, useIsFocused: () => true, useScrollToTop: () => {} },
-    "lucide-react-native": iconProxy,
-    "react-native": rn,
-    "react-native-reanimated": reanimated,
-    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 44, bottom: 34, left: 0, right: 0 }) },
-    "@/state/hooks": {
-      activityLabel: () => "",
-      isConversation: () => true,
-      useBots: () => useApp((s) => s.parts.bots ?? []),
-      useCan: () => true,
-      useCapability: () => true,
-      useChatActivity: () => "idle",
-      useChats: () => useApp((s) => s.parts.chats ?? []),
-      useOnline: () => true,
-      usePart: (k: string) => useApp((s) => s.parts[k as keyof typeof s.parts]),
-      useReady: () => useApp((s) => s.synced || s.hydrated),
-      useSettings: () => ({}),
-    },
-    "@/state/link": { api: {}, attempt: async () => {} },
-    "@/state/prefs": { usePrefs: (sel: (p: { backdrop: string; chatChipOrder: string[]; threadsMenuMode: "auto-close" | "sticky" }) => unknown) => sel({ backdrop: "clean", chatChipOrder: [], threadsMenuMode: "auto-close" }) },
-    "@/state/store": { useApp },
-    "@/ui": ui,
-    "./bits": { GroupFace: "GroupFace" },
-    "./ChatBoard": {
-      ChatBoard: (p: { chats: unknown[] }) => {
-        boardRenders++;
-        boardRowCount = p.chats.length;
-        return el(origBoard, p as never);
-      },
-    },
-    "./ChatScreen": { ChatPane: "ChatPane" },
-    "./IPadThreadsDrawer": { IPadThreadsSplit: "IPadThreadsSplit" },
-    "./useMessagePins": { useMessagePins: () => ({ forChat: (chat: ChatSummary) => chat.messagePins }) },
-    "./navigate": { openChat: () => {} },
-    "./open": { markChatsPageRead: async () => {} },
-    "./split": { openFromList: () => {}, setChatListShown: () => {}, useChatSplit },
-    "./sectionMenus": { newSection: () => {}, sectionActions: () => [], runSectionAction: () => {} },
-    "./ChatChips": { ChatChips: ChatChipsStub },
-    "./sections": sectionsMod,
-    "./unread": unreadMod,
-  });
-
-  type Commit = {
-    phase: string;
-    actualDuration: number;
-    picked: string | null;
-    boardRenders: number;
-    boardRowCount: number;
-    loadingRenders: number;
-    staleResultsHidden: boolean;
-  };
+test("ChatList chip press with 300 chats commits chip selection before the list's rows", async (t) => {
+  const ctx = threadsScreen({ chats: manyChats(300), bots: TWELVE_BOTS, sections: TWO_SECTIONS, live: { ...IDLE_LIVE, active: ["c0", "c1"], streams: {}, intents: {} } });
+  type Commit = { phase: string; actualDuration: number; picked: string | null; rowDraws: number };
   const commits: Commit[] = [];
-  let currentScreen: Awaited<ReturnType<typeof mount>> | undefined;
-  const onRender = (_id: string, phase: string, actualDuration: number) => {
-    const hidden = currentScreen?.root.root.findAll(
-      (node) =>
-        node.type === ("View" as never) && node.props.pointerEvents === "none" && node.props.accessibilityElementsHidden === true,
-    ).length > 0;
-    commits.push({
-      phase,
-      actualDuration,
-      picked: chipRenderPicked,
-      boardRenders,
-      boardRowCount,
-      loadingRenders,
-      staleResultsHidden: hidden,
-    });
-  };
+  const view = await ctx.show((screen) =>
+    el(Profiler, { id: "ChatList", onRender: (_id: string, phase: string, actualDuration: number) => void commits.push({ phase, actualDuration, picked: ctx.pickedChip(), rowDraws: ctx.rowRenders.length }) }, screen),
+  );
+  t.after(view.unmount);
 
-  currentScreen = await mount(el(Profiler, { id: "ChatList", onRender }, el(ChatListMod.default)));
-  const screen = currentScreen;
-  t.after(screen.unmount);
-
-  // Switch across the expensive filters and assert each press splits into an urgent chip commit
-  // (0 board renders!) followed by a deferred list commit. Custom sections exercise the same
-  // filter path as the reported Group Chats delay.
+  // Switch across the filters and assert each press splits into an urgent chip commit (no row
+  // drawn) followed by the list's commit. Custom sections take the same path as the built-in chips.
+  // The list is windowed, so the second commit draws a screenful at most and nothing stands in for
+  // it meanwhile (the placeholder rows and the hidden stale list went with the batch-mounted list).
   const firstCommitTimes: number[] = [];
   const scenarios = [
     { label: "Unread", expectedValue: "unread" },
@@ -336,24 +122,18 @@ test("ChatList chip press with 300 chats commits chip selection before deferred 
   for (let i = 0; i < 8; i++) {
     const { label, expectedValue } = scenarios[i % scenarios.length]!;
     commits.length = 0;
-    boardRenders = 0;
-    boardRowCount = 0;
-    loadingRenders = 0;
-    const chip = screen.root.root.findAll((node) => node.type === ("Chip" as never) && node.props.label === label)[0];
-    assert.ok(chip, "chip " + label + " exists");
-    await act(async () => {
-      chip.props.onPress();
-    });
+    ctx.rowRenders.length = 0;
+    const before = ctx.list.props!.data;
+    await view.pressChip(label);
     assert.ok(commits.length >= 2, `expected urgent + deferred commits for ${label}, got ${commits.length}`);
     const urgent = commits[0]!;
-    const deferred = commits[1]!;
     assert.equal(urgent.picked, expectedValue, "chip selected state updates in the urgent first commit");
-    assert.equal(urgent.boardRenders, 0, "urgent first commit must NOT render ChatBoard");
-    assert.ok(urgent.loadingRenders >= 1, "urgent first commit renders the placeholder rows while the new filter settles");
-    assert.equal(urgent.staleResultsHidden, true, "urgent first commit hides and disables stale results instead of tearing them down");
-    assert.ok(deferred.boardRenders >= 1, "deferred commit renders ChatBoard for the new filter");
+    assert.equal(urgent.rowDraws, 0, "urgent first commit must NOT draw a row of the list");
+    assert.notEqual(ctx.list.props!.data, before, "a later commit gives the list the new filter's chats");
+    assert.ok(ctx.rowRenders.length <= LIST_WINDOW, `the list's commit draws a screenful at most, got ${ctx.rowRenders.length}`);
     if (i > 0) firstCommitTimes.push(urgent.actualDuration);
   }
+  assert.equal(view.root().findAllByType("Skeleton" as never).length, 0);
   const avg = firstCommitTimes.reduce((a, b) => a + b, 0) / firstCommitTimes.length;
   t.diagnostic(`AFTER 300-chat chip press urgent commit avg=${avg.toFixed(2)}ms (${firstCommitTimes.map((v) => v.toFixed(2)).join(", ")})`);
 });

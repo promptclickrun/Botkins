@@ -57,7 +57,7 @@ function screenFixture() {
   const primary = { id: "primary", label: "Studio", width: 1920, height: 1080, primary: true };
   const other = { ...primary, id: "other", primary: false };
   const info = { canView: true, canControl: true, video: true, displays: [other, primary] };
-  const state = create(() => ({ pairing: { serverId: "my-computer" }, chats: {}, parts: { meta, host }, route: "direct", link: "online", active: true, owner: "unknown", video: "live" }));
+  const state = create(() => ({ pairing: { serverId: "my-computer" }, chats: {}, fromDevice: {} as Record<string, number | undefined>, parts: { meta, host }, route: "direct", link: "online", active: true, owner: "unknown", video: "live" }));
   const videoAsks = [], jpegAsks = [], routes = [];
   const ui = { radius: {}, space: {}, T: "T", Button: "Button", Tap: "Tap", HoldMenu: "Menu", useTheme: () => ({ colors: {} }) };
   const native = { StyleSheet: { create: styles => styles }, View: "View", ActivityIndicator: "Spinner", useWindowDimensions: () => ({ width: 390, height: 844 }) };
@@ -159,6 +159,25 @@ test("the demo agent's screen card opens the same controller and plays in the ch
   assert.equal(action("Control computer"), undefined);
   await act(async () => action("Open computer settings").props.onPress());
   assert.equal(routes.at(-1), "/settings/desktop");
+});
+
+test("a screen card in a chat shown from the device waits for the computer instead of saying the screen is gone", async t => {
+  const { live, state, native, ui } = screenFixture();
+  // The chat came from the device's cache: its messages, never its side pane.
+  state.setState({ chats: { c: {} }, fromDevice: { c: 1 }, owner: "open" });
+  const { ScreenCard } = phoneModule("../src/features/pane/ScreenCard", {
+    "react-native": native, "lucide-react-native": { Monitor: "Monitor", Play: "Play", Pause: "Pause" }, "@/ui": ui,
+    "@/state/store": { useApp: state }, "@/features/pane/watching": { useScreenKey: () => "my-computer" },
+    "@/state/link": {}, "./LiveScreen": live,
+  });
+  const panel = { id: "screen-1", kind: "screen", title: "Screen", botId: "bot", createdAt: 1, updatedAt: 1 };
+  const screen = await mount(el(ScreenCard, { chatId: "c", panel, inView: true, onOpen: () => {} }));
+  t.after(screen.unmount);
+  const says = words => JSON.stringify(screen.root.toJSON()).includes(words);
+  assert.equal(says("The screen is no longer shown"), false, "not known yet");
+  // The computer's page arrives without a screen tab: now it is gone.
+  await act(async () => state.setState({ fromDevice: {} }));
+  assert.equal(says("The screen is no longer shown"), true);
 });
 
 test("an agent closing its screen panel leaves the active full-screen controller in front", async t => {

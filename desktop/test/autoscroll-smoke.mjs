@@ -1,8 +1,9 @@
 // Non-live smoke for following the reply after a send. A long chat is seeded and the window gets
 // snapshots as a turn would send them (the echo, steps, the streaming reply, the end), so no model
 // runs. Sending pins the view to the end, even from higher up; while pinned the view follows the
-// reply, tool steps and the island; scrolling up unpins it and new content no longer moves it;
-// scrolling back to the end or sending again pins it again; the island folding at the end does not unpin it.
+// reply and its tool steps (the turn's live segment is in the rail); scrolling up unpins it and new
+// content no longer moves it; scrolling back to the end or sending again pins it again; the turn's
+// quiet line appearing under the reply at the end does not unpin it.
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -111,7 +112,7 @@ try {
   const first = await turn("Plant list please");
   await expect.poll(atEnd, long).toBe(true);
   await expect(button()).toBeHidden(long);
-  // While pinned, the reply, its steps and the island keep the view at the end.
+  // While pinned, the reply and its steps keep the view at the end.
   await grow(first, 6);
   await expect.poll(atEnd, long).toBe(true);
   await expect(button()).toBeHidden();
@@ -129,11 +130,11 @@ try {
   await grow(first, 3);
   await expect.poll(atEnd, long).toBe(true);
 
-  // ---- The turn ends: the island folds to its receipt and the reply lands, and the view stays pinned.
+  // ---- The turn ends: the reply lands with its quiet line under it, and the view stays pinned.
   first.run.status = "Completed";
   first.run.finished = Date.now();
   await publish({ chatId, run: first.run, reply: first.text });
-  await expect(page.locator(".island-chip[data-state=done]").last()).toBeVisible(long);
+  await expect(page.locator(".work-story-line").last()).toBeVisible(long);
   await expect.poll(atEnd, long).toBe(true);
   await expect(button()).toBeHidden();
 

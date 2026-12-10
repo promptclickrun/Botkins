@@ -1,16 +1,15 @@
-import { useChatWorkers, WorkerLedger } from "./workers";
+import { WorkerLedger } from "./workers";
 import { ComposerSlot } from "./ComposerSlot";
 import { randomUUID } from "expo-crypto";
 import { MenuView } from "@react-native-menu/menu";
 import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
 import { ChevronRight, Ellipsis, PanelLeft, Repeat, X } from "lucide-react-native";
 import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ActivityIndicator, Alert, FlatList, Platform, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { Alert, Platform, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { useKeyboardState, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { FadeIn, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from "react-native-reanimated";
 import { useStore } from "zustand";
-import { ScrollViewMarker } from "react-native-screens/experimental";
 import { useShallow } from "zustand/react/shallow";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Bot, ChatContext, ChatSummary, Message, MessagePin, Preferences, Project, QueuedMessage, Run } from "@/link/types";
@@ -23,11 +22,12 @@ import { AgentChip } from "@/features/projects/AgentChip";
 import { agentFor, coordinatorModel, holdMessageModel, messageAgent, projectAgents, projectChatStatus, useAgentPicks } from "@/features/projects/projectChat";
 import { type ChatView, chatContext, pendingSends, showToast, useApp } from "@/state/store";
 import { usePrefs } from "@/state/prefs";
-import { useTurnMarks } from "@/state/turnMarks";
 import { frostOf, frostUnder, rowFaceSize, rowTop, STRIP, TUCK } from "@/features/home/strip";
 import { contextPercent, contextTone } from "./contextMath";
 import { chatDockRoom, dockGap } from "@/ui/shape";
 import { AvatarMotion, BackdropLayer, BotAvatar, Button, Chip, EmptyState, Frost, Glass, IconButton, LinkBanner, Loading, radius, space, T, Tap, tint, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
+import { VeiledChat } from "@/ui/theme";
+import { backdropVeil } from "../../../../desktop/src/shared/backdropVeil";
 import { speakText, stopSpeech } from "@/features/voice/tts";
 import { endTalk, TalkBar, useTalk } from "../voice/api";
 import { useLiveCall } from "../voice/liveCall";
@@ -35,11 +35,17 @@ import { GreetingPortrait, VoiceAvatarTransition } from "../voice/VoiceAvatarTra
 import { VoiceDock } from "../voice/VoiceDock";
 import { completions } from "./completion";
 import { useChatScreenState } from "./useChatScreenState";
-import { type ChatPosition, createChatViewport, latestMessageKeys, restingDockHeight, shouldResumeLatest } from "./scroll";
+import { type ChatPosition, createChatViewport, restingDockHeight } from "./scroll";
+import "./PullRequestCard"; // Loaded for what it registers: the rail's pull request segment.
+import { ChatFeed, type ChatFeedHandle } from "./ChatFeed";
+import { type FeedLook, FeedLookContext, useFeedLook } from "./feedLook";
+import { FEED, type FeedRow } from "./feedModel";
+import { useFeedItems } from "./useFeedItems";
 import { ScrollToLatest } from "./ScrollToLatest";
 import { ScrollTimeline } from "./ScrollTimeline";
 import type { MobileTimelineAnchor } from "./scrollTimelineModel";
-import { GroupFace, workWidth } from "./bits";
+import { GroupFace } from "./bits";
+import { ImageGenRow } from "./ImageGenRow"; // Image generation mount
 import { arrived, type DraftMention, MAX_MENTIONS, queuedActionLabel, waitingCopies, withBoardQuote } from "./compose";
 import { archivesWhenLeft } from "./habits";
 import { formatTypingLabel, myPlace, myself, OWNER } from "./people";
@@ -47,7 +53,6 @@ import { messagePinKey } from "./messagePins";
 import { useMessagePins } from "./useMessagePins";
 import { keptUnread } from "./unread";
 import { ChatPeopleLook } from "./ChatPeopleLook";
-import { continuingKeys } from "./chatSides";
 import { openChat as openChatRoute } from "./navigate";
 import { regenerateTitle, regenerateTitleAction, useCanRegenerateTitle } from "./titleActions";
 import { ChatFindBar } from "./ChatFindBar";
@@ -61,18 +66,15 @@ import { sessionTodos, todoLabel } from "../../../link-host/session-todos";
 import { openTodoSheet } from "./todoSheetOpen";
 import { latestTurn } from "./helpers";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
-import { CrewCard } from "./CrewCard";
-import { LiveTurn, TurnText, WorkPart } from "./LiveTurn";
-import { CAPSULE, StatusCapsule } from "./StatusCapsule";
-import { EndedNote, KeptNote, OpenNote, type MessageActions, MessageRow, UserBubble, WorkLine } from "./Messages";
+import { LiveTurn, TurnText } from "./LiveTurn";
+// The turn under way is the rail's first segment (it registers itself).
+import "./LiveSegment";
+import { EndedNote, KeptNote, OpenNote, type MessageActions, MessageRow, UserBubble } from "./Messages";
 import { ChatDivider, HandoffDivider } from "./TurnRoute";
 import { buildMessageReminderInput, formatReminderConfirmation } from "./messageReminder";
 import { MessageDates } from "./MessageDates";
 import { type FoldHold, FoldRow } from "./FoldRow";
-import { Island } from "./Island";
-import { capsuleShown, islandOn } from "./islandModel";
-import { Aside } from "./Aside";
-import { chatTimeline, createTimelineRunSelector, indexMessageOwnership, inlineFinishedFolds, isA2uiProtocolPrompt, liveRowVisible, type Item, reuseItems, TIMELINE_V1, underWay } from "./turn";
+import { createTimelineRunSelector, isA2uiProtocolPrompt, underWay } from "./turn";
 import { ProjectPill, projectActions, runProjectChoice, type Side, SideAnswer } from "./ChatProject";
 import { quoteOf, sideQuestionOf } from "./side";
 import { useWatchedReasoning } from "./useWatchedReasoning";
@@ -84,6 +86,7 @@ import { ScreenCard } from "../pane/ScreenCard";
 import { RequestPanel } from "./RequestPanel";
 import { readAloudText } from "./readAloudText";
 import { helloLine, starterPrompts } from "./starterPrompts";
+import { useFilesMenu } from "@/features/files/menu"; // Files mount
 
 const EMPTY_CHAT: ChatView = { from: 0, total: 0, messages: [], runs: {} };
 
@@ -183,6 +186,7 @@ function ChatMenu({ chat, bot, bots, started, projects, settings, onDelete, pane
   const rename = () => prompt.ask({ title: "Rename chat", value: chat.title, onSubmit: (title) => void attempt(api.renameChat(chat.id, title)) });
   const used = context ? contextPercent(context) : undefined;
   const diff = useChangeCounts(project?.folder ? project.id : undefined, chat.folder);
+  const files = useFilesMenu(chat.id); // Files mount
   const actions = [
     // The project's uncommitted changes lead, as their counts: a green +added and a red −removed (a menu row takes one color per image, so each count is its own).
     ...(project?.folder ? [changesAction(diff, colors)] : []),
@@ -193,6 +197,7 @@ function ChatMenu({ chat, bot, bots, started, projects, settings, onDelete, pane
     // Before the first message the chat can still change its project and mode.
     ...(started || !mine ? [] : projectActions({ chat, projects, settings, bots }, multiple)),
     ...(panes > 0 ? [{ id: "pane", title: "Side pane", image: "sidebar.right" }] : []),
+    ...files.actions, // Files mount
     ...(simulatorOpen ? [{ id: "simulator", title: "Device simulator", image: "iphone" }] : []),
     ...(started ? [{ id: "find", title: "Find in chat", image: "magnifyingglass" }] : []),
     { id: "pin", title: chat.pinned ? "Unpin" : "Pin", image: chat.pinned ? "pin.slash" : "pin" },
@@ -214,6 +219,7 @@ function ChatMenu({ chat, bot, bots, started, projects, settings, onDelete, pane
         if (runProjectChoice(chat, action, savesMode)) return;
         if (action === "context") return void router.push({ pathname: "/chat/context", params: { id: chat.id } });
         if (action === "pane") return void onPane?.();
+        if (files.run(action)) return; // Files mount
         if (action === "simulator") return void simulatorOpen?.();
         if (action === "find") return void openChatFind(chat.id);
         if (action === "people") return void router.push({ pathname: "/chat/people", params: { id: chat.id } });
@@ -401,9 +407,9 @@ function Hello({ chat, bot, bots, projects, settings, onPick }: { chat: ChatSumm
 
 /** How long the list must stay unchanged after a reply finishes before it is shown from its beginning. */
 const SETTLE_MS = 350;
-const HOLD_POSITION = { minIndexForVisible: 0 };
-const FOLLOW_LATEST = { minIndexForVisible: 0, autoscrollToTopThreshold: 80 };
-const VIEWABILITY = { viewAreaCoveragePercentThreshold: 0 };
+/** The room the to-do chip over the message box takes. */
+const TODO_ROW = 32;
+const NO_MATCHES: string[] = [];
 
 type RowProps = {
   chatId: string;
@@ -439,7 +445,8 @@ function RowHighlightBackdrop({ seq }: { seq: number }) {
         {
           position: "absolute",
           top: -6,
-          bottom: -6,
+          // The row's own space under it (FEED.GAP) is not part of what is lit.
+          bottom: FEED.GAP - 6,
           left: -8,
           right: -8,
           borderRadius: radius.lg,
@@ -451,8 +458,13 @@ function RowHighlightBackdrop({ seq }: { seq: number }) {
   );
 }
 
+/**
+ * One row of the list. It is drawn again only when its item is another object or what it is handed
+ * changed (ChatFeed.tsx), and it follows two things of its own, each a plain value: whether it is
+ * on screen (for the rows that move or stream) and whether it was just jumped to.
+ */
 const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, sendText, draftText, messageActions, openPanel, openChat, holdFold, viewport, active, replyRef, continues }: RowProps & {
-  item: Item;
+  item: FeedRow;
   continues?: boolean;
   holdFold: FoldHold;
   viewport: ReturnType<typeof createChatViewport>;
@@ -461,42 +473,38 @@ const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, 
 }) {
   const inView = useStore(viewport.rows, (rows) => active && rows.has(item.key));
   const highlightSeq = useStore(viewport.highlight, (h) => (h?.key === item.key ? h.seq : 0));
+  const { timestamps } = useFeedLook();
   const isUserBubble =
     item.kind === "message" &&
     item.message.role === "user" &&
     !isAgentMessage(item.message) &&
     !item.receipt &&
     !isAnswerReceipt(item.message);
-  const row = item.kind === "message" ? (
+  const row = item.kind === "pending" ? (
+    // Sent from this phone and not in the chat's page yet.
+    <UserBubble id={item.message.clientMessageId} message={item.message} index={-1} timestamps={timestamps} media={NO_MEDIA} />
+  ) : item.kind === "message" ? (
     <MessageRow replyRef={replyRef} item={item} chatId={chatId} group={group} bots={bots} onSend={sendText} onDraft={draftText} onOpenChat={openChat} actions={messageActions} holdFold={holdFold} continues={continues} highlightSeq={isUserBubble ? highlightSeq : 0} />
-  ) : item.kind === "work" ? (
-    <WorkPart chatId={chatId} bot={bot} item={item} />
   ) : item.kind === "text" ? (
     <TurnText chatId={chatId} item={item} />
   ) : item.kind === "screen" ? (
     <ScreenCard chatId={chatId} panel={item.panel} inView={inView} onOpen={() => openPanel(item.panel.id)} />
-  ) : item.kind === "crew" ? (
-    <CrewCard chatId={chatId} item={item} rows={viewport.rows} />
+  ) : item.kind === "image" ? (
+    // Image generation mount: one row per picture a bot made, keyed by its id (ImageGenRow.tsx).
+    <ImageGenRow item={item} />
   ) : item.kind === "call" ? (
     <ChatDivider text={item.text} live={item.live} />
-  ) : item.kind === "activity" ? (
-    <WorkLine chatId={chatId} runId={item.runId} label={item.label ?? "Turn activity"} />
   ) : item.kind === "ended" ? (
-    <EndedNote run={item.run} ending={item.ending} retry={item.retry} />
+    <EndedNote run={item.run} ending={item.ending} retry={item.retry} lined={item.lined} />
   ) : item.kind === "handoff" ? (
     <HandoffDivider step={item.step} />
   ) : item.kind === "kept" ? (
     <KeptNote line={item.line} />
   ) : item.kind === "open" ? (
     <OpenNote line={item.line} again={item.again} onSend={sendText} />
-  ) : item.kind === "fold" && item.island ? (
-    <Island chatId={chatId} bot={group ? bots.get(item.run.speakers?.at(-1) ?? "") : bot} bots={bots} group={group} item={item} inView={inView} hold={holdFold} onHeight={item.live ? viewport.islandHeight : undefined} />
-  ) : item.kind === "fold" && item.live ? null : item.kind === "fold" ? (
-    <FoldRow chatId={chatId} bot={group ? bots.get(item.run.speakers?.at(-1) ?? "") : bot} bots={bots} group={group} item={item} hold={holdFold} />
-  ) : item.kind === "thought" ? (
-    <View style={workWidth}>
-      <Aside kind="thinking" text={item.text} bot={bot} />
-    </View>
+  ) : item.kind === "fold" ? (
+    // Work display: a finished turn with no reply, its quiet line on its own row (FoldRow.tsx).
+    <FoldRow chatId={chatId} item={item} hold={holdFold} />
   ) : (
     <LiveTurn chatId={chatId} bot={bot} group={group} bots={bots} item={item} />
   );
@@ -507,19 +515,23 @@ const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, 
     </>
   );
 });
+const NO_MEDIA: never[] = [];
 
 /** Keep text and legacy turn marks at the list that orders them with messages and steps. */
-function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bot, bots, at, pin, finishJump, list, position, setPosition, resumeLatest, followLatest, sendText, draftText, messageActions, openPanel, openChat, emptyView, room, viewport }: RowProps & {
+function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bot, bots, chatBotId, projectChat, at, pin, finishJump, feed, position, setPosition, resumeLatest, followLatest, sendText, draftText, messageActions, openPanel, openChat, emptyView, room, viewport }: RowProps & {
   /** Which rows are on screen: the screen reads it too, to show the capsule only while the island is away. */
   viewport: ReturnType<typeof createChatViewport>;
   view: ChatView;
   pending: (Message & { clientMessageId: string })[];
   runPart?: Run | null;
   streaming: boolean;
+  /** The chat's own bot and whether it is a project's chat: its rows read them from the list (feedLook.ts). */
+  chatBotId?: string;
+  projectChat: boolean;
   at?: string;
   pin?: MessagePin;
   finishJump: () => void;
-  list: RefObject<FlatList<Item> | null>;
+  feed: RefObject<ChatFeedHandle | null>;
   position: ChatPosition;
   setPosition: (position: ChatPosition) => void;
   /** Re-engage following latest content after the person finishes scrolling back to the bottom, without forcing a scroll jump. */
@@ -533,112 +545,48 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
    */
   room: { top: number; dock: number; bottom: number };
 }) {
-  const { colors } = useTheme();
+  const { type } = useTheme();
+  const { fontScale } = useWindowDimensions();
   // The newest message is out of view: the button that goes back to it shows.
   const { latest } = viewport;
   const awayNow = useStore(latest.controls, state => state.away);
   const tuckedNow = useStore(latest.controls, state => state.tucked);
-  // Where a message being scrolled to sits once it is there: 0.5 is the middle; 1 its top at the top (the list is inverted).
-  const viewPosition = useRef(0.5);
-  // How far from the list's edge it sits: a reply shown from its beginning clears the bar and banners over the list (room.top).
-  const viewOffset = useRef(0);
   const edges = useRef(room);
   useEffect(() => {
     edges.current = room;
   });
-  // Where the list is scrolled to, and where it sits in the window: a fold that opens or closes keeps its line in place (holdFold).
-  const scrolled = useRef(0);
   const latestReply = useRef<ComponentRef<typeof View>>(null);
-  const listBox = useRef<ComponentRef<typeof View>>(null);
-  const frame = useRef({ top: 0, height: 0 });
-  const measureList = () => listBox.current?.measureInWindow((_x, top, _w, height) => (frame.current = { top, height }));
-  // The list is inverted: a larger offset shows older rows, so content moves down by as much.
-  const holdFold = useCallback<FoldHold>(({ was, top, bottom }) => {
-    const { top: over, bottom: under } = edges.current;
-    const box = { top: frame.current.top + over, height: frame.current.height - over - under };
-    if (box.height <= 0 || !Number.isFinite(was + top + bottom)) return;
-    // Keep the line where it was tapped, as long as the fold's end stays in view; never push the line out of the top.
-    let shift = was - top;
-    shift = Math.min(shift, box.top + box.height - bottom);
-    shift = Math.max(shift, box.top - top);
-    if (Math.abs(shift) < 1) return;
-    list.current?.scrollToOffset({ offset: Math.max(0, scrolled.current + shift), animated: false });
-  }, [list]);
+  // A fold that opens or closes keeps its line where it was tapped (ChatFeed.tsx).
+  const holdFold = useCallback<FoldHold>((place) => feed.current?.holdFold(place), [feed]);
 
-  // The chat in the order things happened (turn.ts): steps, thinking and text in place, a steer or
-  // an answer where it came, and how a turn ended when it didn't finish. Newest first for the inverted list.
-  const timeline = useCapability(TIMELINE_V1);
-  const panesOn = useCapability("side-pane-v1");
-  const markPositions = useTurnMarks(useShallow((all) => Object.fromEntries(
-    Object.entries(all).filter(([id]) => id === runPart?.id || Object.hasOwn(view.runs, id)).map(([id, held]) => [id, held.marks]),
-  )));
-  const timestamps = useChatPrefs(prefs => prefs.timestamps);
-  const stepsPref = useChatPrefs((prefs) => prefs.steps);
-  const thinkingPref = useChatPrefs((prefs) => prefs.thinking);
-  const updatesPref = useChatPrefs((prefs) => prefs.updates);
-  const foldFinishedSteps = useChatPrefs((prefs) => prefs.foldFinishedSteps);
-  const streamOpen = useApp((state) => streaming && typeof state.texts[chatId]?.stream === "string");
-  const ownership = useMemo(() => indexMessageOwnership(view.messages), [view.messages]);
-  const prefs = useMemo(() => {
-    const choices = { steps: stepsPref, thinking: thinkingPref, updates: updatesPref, foldFinishedSteps };
-    return { ...choices, island: islandOn({ ...choices, group }) };
-  }, [stepsPref, thinkingPref, updatesPref, foldFinishedSteps, group]);
-  // A new step, steer, or page seals the current text into history using the latest snapshot.
-  // Body-only changes reach the active row directly and leave this list untouched.
-  const chatWorkers = useChatWorkers(chatId);
-  const ledgerWorkerIds = useMemo(() => new Set(chatWorkers.map((w) => w.id)), [chatWorkers]);
-  // The names in the agent-call dividers ("Alfie called Glory").
-  const timelineBots = useBots();
-  const structural = useMemo(() => {
-    const state = useApp.getState();
-    const body = state.texts[chatId];
-    const marks = Object.fromEntries(Object.entries(markPositions).map(([id, positions]) => [id, { marks: positions, text: useTurnMarks.getState()[id]?.text ?? "" }]));
-    return chatTimeline({
-      messages: view.messages,
-      from: view.from,
-      runs: view.runs,
-      running: state.running[chatId] ?? runPart,
-      live: { stream: streamOpen ? body?.stream : undefined, thinking: body?.thinking },
-      marks, timeline, group, prefs, ownership,
-      screens: panesOn ? view.pane?.panels?.filter((panel) => panel.kind === "screen") : undefined,
-      // Whole-reply mode can receive reasoning before it receives any reply text.
-      livePlaceholder: streamOpen || (!!underWay(runPart) && prefs.thinking === "show" && !prefs.island),
-      ledgerWorkerIds,
-      bots: timelineBots,
-    });
-  }, [chatId, view, runPart, markPositions, timeline, group, panesOn, prefs, ownership, streamOpen, ledgerWorkerIds, timelineBots]);
-  // A person's message right after another of theirs shows no name or badge again (chatSides.ts).
+  // The chat in the order things happened (turn.ts), oldest first: steps, thinking and text in
+  // place, a steer or an answer where it came, and how a turn ended when it didn't finish. Built a
+  // stretch at a time, so a row that didn't change is the same object and isn't drawn again (useFeedItems.ts).
+  const rowsOf = useFeedItems({ chatId, view, runPart, streaming, group, pending });
+  const data = rowsOf.items;
+  // Work display: the newest thought streams in the chat unless Work in chat is Off.
+  const liveThinking = rowsOf.prefs.work !== "off";
+  // What every row needs from the chat's settings and the chat itself, read once here (feedLook.ts).
+  const chatLook = useChatPrefs(useShallow((prefs) => ({ rich: prefs.richCards, markdown: prefs.markdown, timestamps: prefs.timestamps, highlight: prefs.highlight, wrapCode: prefs.wrapCode, usageLine: prefs.usageLine })));
+  const agentMessages = usePrefs((prefs) => prefs.agentMessages);
+  const agentBubbleColor = usePrefs((prefs) => prefs.agentBubbleColor);
   const me = myself(usePart("meta"));
-  const continuing = useMemo(() => continuingKeys(structural, me), [structural, me]);
-  const liveItem = useMemo(() => structural.find((item) => item.kind === "live"), [structural]);
-  const showLive = useApp((state) => !liveItem || liveRowVisible(liveItem, state.texts[chatId], state.running[chatId], prefs));
-  const previous = useMemo(() => ({ byKey: new Map<string, Item>() }), [chatId]);
-  const data = useMemo(() => {
-    const visible = showLive ? structural : structural.filter((item) => item !== liveItem);
-    const items = inlineFinishedFolds(visible);
-    const kept = reuseItems(previous.byKey, items);
-    previous.byKey = kept.byKey;
-    return kept.items.reverse();
-  }, [previous, structural, liveItem, showLive]);
+  const look = useMemo<FeedLook>(() => ({ ...chatLook, agentMessages, agentBubbleColor, me, chatBotId, projectChat }), [chatLook, agentMessages, agentBubbleColor, me, chatBotId, projectChat]);
+  const { timestamps } = chatLook;
+
   // Going to one message: earlier pages are loaded until it is there, then the list scrolls to it.
   const target = pin?.index ?? (at !== undefined && /^\d{1,7}$/.test(at) ? Number(at) : undefined);
   const still = useReducedMotion();
-  const scrollTries = useRef(0);
-  const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pageAttempt = useRef({ from: -1, tries: 0 });
-  useEffect(() => () => clearTimeout(retry.current), []);
   useEffect(() => {
     viewport.clearHighlight();
-    if (target !== undefined) {
-      clearTimeout(retry.current);
-      pageAttempt.current = { from: -1, tries: 0 };
-    }
+    if (target !== undefined) pageAttempt.current = { from: -1, tries: 0 };
   }, [chatId, target, pin?.fork, viewport]);
   const from = view.from;
   const loadingEarlier = !!view.loadingEarlier;
-  const targetRow = target === undefined ? -1 : data.findIndex(item => item.kind === "message" && item.index === target
-    && (pin?.time === undefined || item.message.time === pin.time));
-  const targetKey = data[targetRow]?.key;
+  // Looked for only while there is somewhere to go: a chat at rest doesn't read its rows for it.
+  const targetKey = useMemo(() => (target === undefined ? undefined : data.find(item => item.kind === "message" && item.index === target
+    && (pin?.time === undefined || item.message.time === pin.time))?.key), [target, pin?.time, data]);
   useEffect(() => {
     if (target === undefined || loadingEarlier || (pin && pin.fork !== view.activeFork)) return;
     if (from > target) {
@@ -650,25 +598,21 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
         return;
       }
     }
-    if (targetRow < 0) {
+    if (!targetKey) {
       if (pin) showToast("Couldn't find this pinned message");
       finishJump();
       return;
     }
-    // Let the newly loaded rows lay out before asking the inverted list to center one.
+    // Let the newly loaded rows reach the list before asking it to center one.
     const timer = setTimeout(() => {
-      scrollTries.current = 0;
-      clearTimeout(retry.current);
       latest.jumpToMessage();
       setPosition("history");
-      viewPosition.current = 0.5;
-      viewOffset.current = 0;
-      if (pin && targetKey) viewport.flashHighlight(targetKey);
-      list.current?.scrollToIndex({ index: targetRow, viewPosition: 0.5, animated: !still });
+      if (pin) viewport.flashHighlight(targetKey);
+      feed.current?.toRow(targetKey, 0.5, { animated: !still });
       finishJump();
     }, 300);
     return () => clearTimeout(timer);
-  }, [target, pin, from, loadingEarlier, targetRow, targetKey, view.activeFork, chatId, list, latest, viewport, setPosition, still, finishJump]);
+  }, [target, pin, from, loadingEarlier, targetKey, view.activeFork, chatId, feed, latest, viewport, setPosition, still, finishJump]);
 
   // "Show beginning of completed response": once a reply this phone saw under way has finished and
   // is drawn, the list scrolls once so the reply's top is at the top of the view (completion.ts has
@@ -676,11 +620,11 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
   const completionPosition = useChatPrefs((prefs) => prefs.completionPosition);
   const onShow = useOnShow();
   const turnLive = streaming || !!underWay(runPart);
-  const inFront = useWatchedReasoning(chatId, onShow && turnLive && thinkingPref === "show");
+  const inFront = useWatchedReasoning(chatId, onShow && turnLive && liveThinking);
   useLayoutEffect(() => {
-    if (position === "latest") clearTimeout(retry.current);
     if (turnLive && position === "completion") followLatest();
   }, [turnLive, position, followLatest]);
+  const liveRow = rowsOf.live;
   useEffect(() => {
     const step = completions.check(chatId, {
       mode: completionPosition,
@@ -691,7 +635,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
       visible: onShow && inFront,
       // Read while the reply streams (completion.ts keeps it with the run): a reply that lands all at once moves the list too.
       following: position !== "history",
-      drawn: !turnLive && !data.some((item) => item.kind === "live"),
+      drawn: !turnLive && !liveRow,
     });
     if (step.kind !== "jump") return;
     if (position === "history" || pending.length) {
@@ -700,54 +644,33 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
     }
     let cancelled = false;
     const timer = setTimeout(() => {
-      const index = data.findIndex((item) => item.kind === "message" && item.index === step.index);
-      if (index < 0) return;
+      const key = "m" + step.index;
       const land = (replyTop?: number) => {
         if (cancelled) return;
         completions.done(chatId, step.runId);
-        clearTimeout(retry.current);
         // At the latest position, a short reply and the activity beneath it can fit together.
         // Scrolling to that reply alone would put its activity under the composer.
-        if (replyTop !== undefined && frame.current.height > 0 &&
-            replyTop - scrolled.current >= frame.current.top + edges.current.top) {
+        const where = feed.current?.where();
+        if (replyTop !== undefined && where && where.height > 0 && replyTop - where.fromEnd >= where.top + edges.current.top) {
           followLatest();
           return;
         }
+        // Its top at the top of what shows, clear of the bar and banners over the list (room.top).
+        if (!feed.current?.toRow(key, 0, { offset: edges.current.top, animated: !still })) return;
         latest.jumpToMessage();
         setPosition("completion");
-        scrollTries.current = 0;
-        viewPosition.current = 1;
-        viewOffset.current = -edges.current.top;
-        list.current?.scrollToIndex({ index, viewPosition: 1, viewOffset: viewOffset.current, animated: !still });
       };
       if (step.index === view.from + view.messages.length - 1 && latestReply.current) {
         latestReply.current.measureInWindow((_x, top, _width, height) => land(height > 0 ? top : undefined));
       } else land();
     }, SETTLE_MS);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [view, runPart, data, completionPosition, onShow, inFront, position, turnLive, pending.length, chatId, still, list, latest, setPosition, followLatest]);
+  }, [view, runPart, liveRow, completionPosition, onShow, inFront, position, turnLive, pending.length, chatId, still, feed, latest, setPosition, followLatest]);
 
-  // The status line above the composer only appears while scrolled up into history, so the list's
-  // own bottom inset always tracks the resting dock (`room.dock`) and never shifts as it toggles.
-  const hasStatusRow = !pending.length && data[0]?.kind === "fold" && data[0].live;
-  const listBottom = room.dock;
-  const lastPending = pending.at(-1)?.clientMessageId;
-  const newest = useMemo(() => latestMessageKeys(data, lastPending), [data, lastPending]);
-  useLayoutEffect(() => {
-    // The list runs underneath the composer. Count only the padding above it and
-    // the gaps between the newest message and any activity rows below it.
-    latest.track(newest, FADE_EDGE + Math.max(0, newest.length - 1) * space.xl);
-  }, [latest, newest]);
-  // The live island as the newest row: the screen shows the capsule once it is scrolled under the message box.
-  const islandNewest = hasStatusRow && data[0]?.kind === "fold" && !!data[0].island;
-  useEffect(() => viewport.trackIsland(islandNewest), [viewport, islandNewest]);
-  const finishDrag = (offset: number, coasting = false) => {
-    if (shouldResumeLatest({ position, offset, coasting })) resumeLatest();
-  };
-  // Find in chat (find.ts): the rows that hold the words, newest first, and the one shown.
+  // Find in chat (find.ts): the rows that hold the words, newest first, and the one shown. Nothing is read while the bar is closed.
   const findQuery = useChatFind((state) => (state.chatId === chatId ? state.query : ""));
   const findAt = useChatFind((state) => state.at);
-  const found = useMemo(() => findMatches(data, findQuery), [data, findQuery]);
+  const found = useMemo(() => (findQuery.trim() ? findMatches(data, findQuery).reverse() : NO_MATCHES), [data, findQuery]);
   useEffect(() => {
     const now = useChatFind.getState();
     if (now.chatId !== chatId) return;
@@ -762,121 +685,55 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
     const next = followMatch(shownMatch.current, foundKey);
     shownMatch.current = next.shown;
     if (!next.move || !foundKey) return;
-    const idx = data.findIndex((item) => item.key === foundKey);
-    if (idx < 0) return;
-    clearTimeout(retry.current);
+    if (!feed.current?.toRow(foundKey, 0.5, { animated: !still })) return;
     latest.jumpToMessage();
     setPosition("history");
-    viewPosition.current = 0.5;
-    viewOffset.current = 0;
     viewport.flashHighlight(foundKey);
-    list.current?.scrollToIndex({ index: idx, viewPosition: 0.5, animated: !still });
-  }, [foundKey, data, latest, setPosition, viewport, list, still]);
+  }, [foundKey, feed, latest, setPosition, viewport, still]);
   // Leaving the chat closes its find bar.
   useEffect(() => () => {
     if (useChatFind.getState().chatId === chatId) closeChatFind();
   }, [chatId]);
   const jumpToTimelineAnchor = useCallback((anchor: MobileTimelineAnchor) => {
-    const idx = data.findIndex((item) => item.key === anchor.itemKey);
-    if (idx < 0) return;
-    scrollTries.current = 0;
-    clearTimeout(retry.current);
+    // A little above the middle, so the turn's reply shows under its message.
+    if (!feed.current?.toRow(anchor.itemKey, 0.4, { animated: !still })) return;
     latest.jumpToMessage();
     setPosition("history");
-    viewPosition.current = 0.6;
-    viewOffset.current = 0;
     viewport.flashHighlight(anchor.itemKey);
-    list.current?.scrollToIndex({ index: idx, viewPosition: 0.6, animated: !still });
-  }, [data, latest, viewport, setPosition, still, list]);
-  // This zero-height sibling reports the row's lower edge. Moving the marker
-  // to a new message leaves the previous message and its open folds mounted.
-  const rowEnd = (key: string) => <View onLayout={event => latest.measure(key, event.nativeEvent.layout.y)} />;
+  }, [feed, latest, viewport, setPosition, still]);
+  const onPosition = useCallback((next: ChatPosition) => (next === "latest" ? resumeLatest() : setPosition(next)), [resumeLatest, setPosition]);
+  const onEarlier = useCallback(() => void loadEarlier(chatId), [chatId]);
+  // What a row is handed stays the same from one render to the next (see "Row props" in AGENTS.md):
+  // this function is the same until one of them changes, and only then are the mounted rows asked again.
+  const live = onShow && inFront;
+  const renderRow = useCallback((item: FeedRow, continues: boolean) => (
+    <TimelineRow item={item} chatId={chatId} group={group} bot={bot} bots={bots} sendText={sendText}
+      draftText={draftText} messageActions={messageActions} openPanel={openPanel} openChat={openChat} holdFold={holdFold} viewport={viewport} continues={continues}
+      replyRef={item.kind === "message" && item.latest && item.message.role === "assistant" ? latestReply : undefined}
+      active={live && (item.kind === "screen" || item.kind === "live" || (item.kind === "fold" && !!item.live))} />
+  ), [chatId, group, bot, bots, sendText, draftText, messageActions, openPanel, openChat, holdFold, viewport, live]);
   if (emptyView) return emptyView;
   const transcript = (
-    <View ref={listBox} collapsable={false} onLayout={measureList} style={{ flex: 1 }} {...selectionEnds}>
-      <EdgeFree>
-        <FlatList
-          ref={list}
-          inverted
-          viewabilityConfig={VIEWABILITY}
-          onViewableItemsChanged={viewport.onViewableItemsChanged}
-          // How far the newest message is out of view. While a reply is written and the person has
-          // scrolled up to read, the list stays where they are (maintainVisibleContentPosition
-          // below), and the button offers the way back.
-          onScroll={(event) => {
-            scrolled.current = event.nativeEvent.contentOffset.y;
-            viewport.scrolled(event.nativeEvent.contentOffset.y);
-          }}
-          scrollEventThrottle={64}
-          onScrollBeginDrag={({ nativeEvent }) => {
-            latest.beginDrag(nativeEvent.contentOffset.y);
-            viewport.timeline.beginDrag();
-            clearTimeout(retry.current);
-            setPosition("history");
-          }}
-          onScrollEndDrag={({ nativeEvent }) => {
-            const y = nativeEvent.contentOffset.y;
-            const target = nativeEvent.targetContentOffset;
-            const coasts = target ? Math.abs(target.y - y) > 0.5 : !!nativeEvent.velocity?.y;
-            latest.endDrag(y, coasts);
-            viewport.timeline.endDrag(coasts);
-            finishDrag(y, coasts);
-          }}
-          onMomentumScrollBegin={() => {
-            viewport.timeline.beginMomentum();
-          }}
-          onMomentumScrollEnd={({ nativeEvent }) => {
-            latest.scrolled(nativeEvent.contentOffset.y);
-            latest.endMomentum();
-            viewport.timeline.endMomentum();
-            finishDrag(nativeEvent.contentOffset.y);
-          }}
-          data={data}
-          keyExtractor={(item) => item.key}
-          renderItem={({ item, index }) => (
-            <View>
-              <TimelineRow item={item} chatId={chatId} group={group} bot={bot} bots={bots} sendText={sendText}
-                draftText={draftText} messageActions={messageActions} openPanel={openPanel} openChat={openChat} holdFold={holdFold} viewport={viewport} continues={continuing.has(item.key)}
-                replyRef={item.kind === "message" && item.latest && item.message.role === "assistant" ? latestReply : undefined}
-                active={onShow && inFront && (item.kind === "screen" || item.kind === "live" || (item.kind === "fold" && !!item.live))} />
-              {!lastPending && index < newest.length && rowEnd(item.key)}
-            </View>
-          )}
-          style={{ flex: 1 }}
-          // Inverted: the content's top is the screen's bottom, under the message box.
-          // The newest row rests clear of the fade over the message box, so nothing of it is dimmed or hidden.
-          contentContainerStyle={{ paddingHorizontal: space.xl, paddingTop: FADE_EDGE + listBottom, paddingBottom: space.lg + room.top }}
-          ItemSeparatorComponent={Gap}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="interactive"
-          // The room for the bar and the message box is the content's own padding (room): the system
-          // adding the bar's height again would land at the wrong end of the inverted list.
-          contentInsetAdjustmentBehavior="never"
-          showsVerticalScrollIndicator={false}
-          maintainVisibleContentPosition={position === "latest" ? FOLLOW_LATEST : HOLD_POSITION}
-          onEndReached={() => view.from > 0 && void loadEarlier(chatId)}
-          // A message not drawn yet: go near it by the rows' average height, then to it.
-          onScrollToIndexFailed={(info) => {
-            list.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
-            clearTimeout(retry.current);
-            if (scrollTries.current++ < 4) retry.current = setTimeout(() => list.current?.scrollToIndex({ index: info.index, viewPosition: viewPosition.current, viewOffset: viewOffset.current, animated: !still }), 160);
-          }}
-          onEndReachedThreshold={0.6}
-          ListHeaderComponent={pending.length ? (
-            <View style={{ gap: space.xl, marginTop: data.length ? space.xl : 0 }}>
-              {pending.map(message => (
-                <View key={message.clientMessageId}>
-                  <UserBubble id={message.clientMessageId} message={message} index={-1} timestamps={timestamps} media={[]} />
-                  {message.clientMessageId === lastPending && rowEnd("pending:" + message.clientMessageId)}
-                </View>
-              ))}
-            </View>
-          ) : undefined}
-          ListFooterComponent={view.loadingEarlier ? <ActivityIndicator color={colors.muted} style={{ paddingVertical: space.lg }} /> : undefined}
-          initialNumToRender={12}
-          windowSize={11}
+    <View style={{ flex: 1 }} {...selectionEnds}>
+      <FeedLookContext.Provider value={look}>
+        <ChatFeed
+          key={chatId}
+          ref={feed}
+          rows={rowsOf.rows}
+          renderRow={renderRow}
+          me={me}
+          viewport={viewport}
+          room={room}
+          position={position}
+          onPosition={onPosition}
+          earlier={from > 0}
+          loadingEarlier={loadingEarlier}
+          onEarlier={onEarlier}
+          jumping={target !== undefined}
+          // A turn's activity line is one line of this type: while it fits its row, the row's height is known.
+          activityLine={(type.subhead.lineHeight ?? 0) * fontScale}
         />
-      </EdgeFree>
+      </FeedLookContext.Provider>
       <ScrollTimeline
         chatId={chatId}
         data={data}
@@ -901,7 +758,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
  * it draws its own bar, and `onLeave` takes the place of going back.
  */
 function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, listShown, bar, onOpen }: ChatScreenProps) {
-  const { colors } = useTheme();
+  const { colors, dark } = useTheme();
   // `board` pins a Today card to the composer, for the first message (discussBoardItem in open.ts).
   // `at` lands on one message (its place in the whole chat, from 0): Open chat on an artifact.
   const params = useLocalSearchParams<{ id: string; draft?: string; board?: string; at?: string; pin?: string }>();
@@ -953,18 +810,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const queued = useApp((state) => state.parts.live?.queued[chatId]);
   const steerable = useApp((state) => !!state.parts.live?.steerable?.[chatId]);
   const working = streaming || !!turnRun;
-  // The status line above the message box shows only while scrolled up into history (matching the
-  // carousel tuck), so it never appears over the newest message or live island when sending.
   const [viewport] = useState(createChatViewport);
   useEffect(() => () => viewport.dispose(), [viewport]);
   const group = !!chat?.botIds && chat.botIds.length > 1;
-  const island = useChatPrefs((prefs) => islandOn({ steps: prefs.steps, thinking: prefs.thinking, group }));
-  const scrolledUp = useStore(viewport.latest.controls, (state) => state.away && state.tucked);
-  // Worked out against the message box while the island is the newest row; else by the list's viewability.
-  const islandAbove = useStore(viewport.island);
-  const islandRow = useStore(viewport.rows, (rows) => !!turnRun && rows.has("f:" + turnRun.id));
-  const islandInView = islandAbove ?? islandRow;
-  const showCapsule = capsuleShown({ working, island: island && !!turnRun, islandInView, away: scrolledUp });
   const canChat = useCan("agents", "chat");
 
   // Unfolding on a chat that came from the Chats list: it goes back beside the list, still chosen.
@@ -1021,7 +869,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const [side, setSide] = useState<Side | null>(null);
   const projects = usePart("projects");
   const input = useRef<ComponentRef<typeof TextInput>>(null);
-  const list = useRef<FlatList<Item>>(null);
+  const feed = useRef<ChatFeedHandle>(null);
   // An automatic completion jump lasts one turn. An intentional scroll into history lasts until
   // the person returns to the latest content or sends a message.
   const [position, setPosition] = useState<ChatPosition>("latest");
@@ -1031,7 +879,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   }, [viewport]);
   const followLatest = useCallback((animated = false) => {
     resumeLatest();
-    list.current?.scrollToOffset({ offset: 0, animated });
+    feed.current?.toEnd(animated);
   }, [resumeLatest]);
   // Opening a chat wakes its bot up and marks it read.
   useEffect(() => {
@@ -1321,6 +1169,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const spacer = useAnimatedStyle(() => ({ height: Math.max(Math.abs(keyboard.height.value), bottomInset) }));
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
+  // Work display: on a colourful backdrop in dark mode, an even veil behind the chat and lighter quiet colours on it (backdropVeil.ts).
+  const veil = backdropVeil(backdrop, dark);
   const [paneBar, setPaneBar] = useState(0);
   const [banners, setBanners] = useState(0);
   const [dock, setDock] = useState(0);
@@ -1396,7 +1246,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // second page, and the chat keeps to the first, clear of the fold.
   const project = projects?.find((item) => item.id === chat.projectId);
   const book = shape.pose === "book" && shape.fold && project?.folder && (!paneId || !!onList) ? shape.fold : null;
-  const todoRoom = canChat && hasTodos ? CAPSULE + space.sm : 0;
+  const todoRoom = canChat && hasTodos ? TODO_ROW + space.sm : 0;
   const slotCounts = { requests: canChat ? requests.length : 0, side: !!side, queued: canChat ? (queued?.length ?? 0) : 0, workers: 0 };
   const hasSlot = slotCounts.requests > 0 || slotCounts.side || slotCounts.queued > 0;
   const listDock = restingDockHeight({ composerDock, slotDock, hasSlot, pad: space.xs });
@@ -1411,7 +1261,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     <WorkerLedger
       chatId={chatId}
       bots={allBots}
-      activeRunId={turnRun?.id}
+      // The turn the rail is about: the one under way, else the chat's latest (its agents stay in
+      // the rail until the next message, since the rail is the way to what they did).
+      activeRunId={turnRun?.id ?? view?.messages.at(-1)?.runId}
       maxHeight={ledgerMaxHeight}
       bottomOffset={workerDockBottom}
       keyboardHeight={workerDockKeyboard}
@@ -1419,8 +1271,11 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   );
   const chatColumn = (
     <MessageLink.Provider value={showPulls ? openMessageLink : openLink}>
+    <VeiledChat.Provider value={!!veil}>
     <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
+      {/* Work display: the veil, under the chat only: no shape, the backdrop's colours still read. */}
+      {!!veil && <View pointerEvents="none" testID="chat-veil" style={[StyleSheet.absoluteFill, { backgroundColor: veil }]} />}
       {!paneId && header}
       {!paneId && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.line }} />}
       {/* The chat fills this; banners and the message box sit cleanly over it. */}
@@ -1432,8 +1287,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         ) : (
           <ChatPeopleLook chat={chat} bots={bots}>
             <ChatTimelineList
-              chatId={chatId} view={view ?? EMPTY_CHAT} pending={pending} runPart={runPart} streaming={streaming} group={group} bot={bot} bots={bots}
-              at={at} pin={destinationPin} finishJump={finishJump} list={list} position={position} setPosition={setPosition} resumeLatest={resumeLatest} followLatest={followLatest} sendText={sendText} draftText={draftText} messageActions={messageActions} openPanel={pane.show} openChat={openChat}
+              chatId={chatId} view={view ?? EMPTY_CHAT} pending={pending} runPart={runPart} streaming={streaming} group={group} bot={bot} bots={bots} chatBotId={chat.botId} projectChat={projectChat}
+              at={at} pin={destinationPin} finishJump={finishJump} feed={feed} position={position} setPosition={setPosition} resumeLatest={resumeLatest} followLatest={followLatest} sendText={sendText} draftText={draftText} messageActions={messageActions} openPanel={pane.show} openChat={openChat}
               room={room} viewport={viewport}
               emptyView={empty && (
                 <View style={{ flex: 1, paddingTop: room.top, paddingBottom: room.dock }}>
@@ -1454,7 +1309,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
           </View>
         </View>
         {/* Dynamic progressive glass frost scoped to the floating bottom chrome (composer + optional status line). */}
-        <Frost edge="bottom" {...frostUnder(!canChat || !chat.hostDispatch || working || showCapsule ? frostDock : 0)} duration={180} />
+        <Frost edge="bottom" {...frostUnder(!canChat || !chat.hostDispatch || working ? frostDock : 0)} duration={180} />
         {canChat && hasTodos && (
           <View pointerEvents="box-none" style={{ position: "absolute", left: space.sm, right: space.sm, bottom: dock + space.sm, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm }}>
             <Chip label={todoLabel(todos)} onPress={() => openTodoSheet({ chatId, send: sendText })} />
@@ -1484,7 +1339,6 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
             </View>
           )}
           <View onLayout={(event) => setFrostDock(Math.round(event.nativeEvent.layout.height))} style={{ gap: space.xs }}>
-            {canChat && showCapsule && <StatusCapsule chatId={chatId} bot={bot} group={group} bots={bots} run={turnRun} />}
             <View onLayout={(event) => setComposerDock(Math.round(event.nativeEvent.layout.height))} style={{ paddingBottom: dockGap(!!paneId, space.sm) }}>
               {canChat && chat.hostDispatch ? (
                 working && <View style={{ paddingHorizontal: space.md }}><Button title="Stop request" variant="secondary" onPress={() => void attempt(api.stop(chatId))} /></View>
@@ -1532,6 +1386,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       </View>
       <Animated.View style={spacer} />
     </View>
+    </VeiledChat.Provider>
     </MessageLink.Provider>
   );
   const column = bar && bot ? <VoiceAvatarTransition key={bot.id} bot={bot} chatId={chatId}>{chatColumn}</VoiceAvatarTransition> : chatColumn;
@@ -1548,34 +1403,11 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   );
 }
 
-function Gap() {
-  return <View style={{ height: space.xl }} />;
-}
-
-const NO_EDGES = { top: "hidden", bottom: "hidden", left: "hidden", right: "hidden" } as const;
-
-/**
- * Turns iOS 26's scroll edge effect off for the list inside. Behind the see-through bar the system
- * blurs the chat's content where it passes under the bar, but the list is inverted (flipped), so
- * the blur covered all of the chat below the bar instead. Progressive glass blur is drawn by the
- * screen (Frost). The marker holds exactly one child, and it must be the list itself.
- */
-function EdgeFree({ children }: { children: ReactNode & {} }) {
-  if (Platform.OS !== "ios") return children;
-  return (
-    <ScrollViewMarker style={{ flex: 1 }} scrollEdgeEffects={NO_EDGES}>
-      {children}
-    </ScrollViewMarker>
-  );
-}
-
 const ThreadsToggleButton = memo(function ThreadsToggleButton({ onList, listShown }: { onList: () => void; listShown?: boolean }) {
   const splitShown = useChatSplit((state) => state.listShown);
   const shown = listShown ?? splitShown;
   return <IconButton icon={PanelLeft} label={shown ? "Hide threads" : "Show threads"} onPress={onList} />;
 });
-/** Extra clearance above the bottom dock so the latest message rests clear of the progressive frost feather. */
-const FADE_EDGE = 14;
 
 type ChatScreenProps = {
   pane?: string;

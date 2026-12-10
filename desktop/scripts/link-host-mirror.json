@@ -108,13 +108,16 @@
     "voice-history.mjs",
     "voice.mjs",
     "wav.d.mts",
-    "wav.mjs"
+    "wav.mjs",
+    "workspace-paths.mjs"
   ],
   "excluded": {
     "screen.mjs": "Desktop keeps its own Screen.pollDelay/noteInput (static-display backoff and input responsiveness).",
     "dev-host.mjs": "Phone dev host only.",
     "mock-backend.mjs": "Dev mock.",
+    "mock-bulk.mjs": "Dev mock.",
     "mock-catalog.mjs": "Dev mock.",
+    "mock-images.mjs": "Dev mock.",
     "mock-prs.mjs": "Dev mock.",
     "mock-signin.mjs": "Dev mock.",
     "mock-update.mjs": "Dev mock.",

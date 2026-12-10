@@ -12,6 +12,7 @@ import {
   chipOrderMoved,
   chipOrderWith,
   hasChatSections,
+  isChatsPageUnread,
   isVisibleInChatList,
   movedSection,
   shownChip,
@@ -23,12 +24,14 @@ import { useSectionForm } from "./ChatSectionEditor";
 import { isRoutineChat } from "../desktop/link/routine-chat.mjs";
 import {
   memo,
+  useCallback,
   useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -73,13 +76,18 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Button, Input, SearchField } from "glisse";
-import { BotAvatar, activityLabel, botActivity, chatActivity } from "./Avatar";
+import { BotAvatar, activityLabel, botActivity, chatActivity, type AvatarState } from "./Avatar";
+import { defaultRangeExtractor, useVirtualizer, type Range, type VirtualItem } from "@tanstack/react-virtual";
+import { cardRuns, estimateSize, flattenChatList, previewOf, previewOfMessage, sameSetOr, shortTimeFrom, startOfDay, withKept, type ListGroup } from "./chatListItems";
+import { useStableFunctions } from "./stable";
+import "./chatlist.css";
 import Skeleton from "./Skeleton";
 import type { Bot, Chat, ChatSection, Section, State } from "./types";
 import { memberTeam, teamCan } from "./teamAccess";
 import { CHAT_EXPORT_FORMATS, canExportChat, exportChat } from "./chatExport";
 import { skipReason, skippedLine, splitBulkSelection, toggleSelected, type SkipReason } from "./chatSelection";
 import { botUnreadChats, unreadBotIds } from "./unread";
+import { benchCount } from "./benchCount";
 import "./agents.css";
 import "./groups.css";
 import "./home.css";
@@ -102,20 +110,6 @@ export function shortTime(time: number) {
   return dateLabel(time);
 }
 
-/** A message as one quiet preview line: its first lines of prose, without markdown marks. Tables and code are left out. */
-const previewOf = (text: string) =>
-  text
-    .slice(0, 600)
-    .replace(/```[\s\S]*?(```|$)/g, " ")
-    .split("\n")
-    .filter((line) => !/^\s*\|/.test(line))
-    .join(" ")
-    .replace(/(^|\s)[-+*]\s+(\[[ xX]\]\s+)?/g, " ")
-    .replace(/[`*#>]+/g, "")
-    .replace(/-{3,}/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 200);
 
 /** Actions the list pages ask the shell to perform. */
 /** How Threads opens a worker, and which one is open. */
@@ -1268,104 +1262,155 @@ function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskF
   ];
 }
 
-export const ChatRow = memo(function ChatRow({
-  state,
-  chat,
-  open,
-  actions,
-  drag,
-  look = "list",
-  selected,
-  pick,
-  picked,
-}: {
-  state: State;
-  chat: Chat;
+/** The ⋯ menu of a chat row: everything a chatting person can do with it, else Mark read. */
+function rowMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskFn, openSection: OpenSection): MenuItem[] {
+  return teamCan(state, "agents", "chat")
+    ? chatMenuItems(state, chat, actions, ask, openSection)
+    : [{ label: "Mark read", icon: MailOpen, run: () => run(actions, api().setChatFlags(chat.id, { unread: false })) }];
+}
+
+/**
+ * What every row of a chat list reads besides its own chat. One object until one of these changes,
+ * so a row draws again only when its chat, its activity or one of these did.
+ */
+export type RowContext = {
+  bots: Bot[];
+  projects: State["projects"];
+  team: State["team"];
+  /** Chats of several computers in one list: each row says which. */
+  unified: boolean;
+  canChat: boolean;
+  /** May mark chats read (a member who may not chat). */
+  canRead: boolean;
+  /** The start of today, for the row's time. */
+  today: number;
   open: (id: string) => void;
-  /** With actions, the row gets its ⋯ and right-click menu. */
-  actions?: PageActions;
-  /** On the Chats page with sections, the row can be dragged into one. */
-  drag?: ReturnType<ReturnType<typeof useChatDrag>["row"]>;
-  /** "card": a row of a grouped card (the Chats page, the chat list column, the bot page). "list": the plain row other pages use. */
-  look?: "list" | "card";
-  /** The chat open beside the list, drawn selected. */
-  selected?: boolean;
+  /** Opens the chat's menu from its ⋯ or a right-click; missing for a row with no menu. */
+  menu?: (e: ReactMouseEvent<HTMLElement> | ReactPointerEvent<HTMLElement>, chat: Chat) => void;
   /** Shift+Click: toggles the row in the list's bulk selection instead of opening it. */
   pick?: (id: string) => void;
-  /** The row is in the bulk selection; with a reason when a bulk action will skip it. */
-  picked?: { skip?: SkipReason };
-}) {
-  const b = state.bots.find((b) => b.id === chat.botId);
-  const members = (chat.botIds ?? []).map((id) => state.bots.find((x) => x.id === id)).filter((x): x is Bot => !!x);
-  const project = chat.projectId ? state.projects?.find((p) => p.id === chat.projectId) : undefined;
-  const createdBy =
-    chat.createdBy && state.team && "members" in state.team
-      ? state.team.members.find((member) => member.id === chat.createdBy)?.name
-      : chat.messages.find((message) => message.author?.memberId === chat.createdBy)?.author?.name;
-  const menu = useMenu();
-  const dialogs = useAsk();
-  const sectionForm = useSectionForm(state, sectionFail(actions), confirmSectionDelete(dialogs.ask));
-  if (!b) return null;
+  dragStart?: (e: DragEvent<HTMLElement>, chat: Chat) => void;
+  dragEnd?: (e: DragEvent<HTMLElement>, chat: Chat) => void;
+};
+
+/** The RowContext of a list, made again only when what it holds changes. The functions must be stable. */
+function useRowContext(state: State, fns: Pick<RowContext, "open" | "menu" | "pick" | "dragStart" | "dragEnd">): RowContext {
+  const unified = !!state.remote?.unified;
   const canChat = teamCan(state, "agents", "chat");
+  const canRead = teamCan(state, "agents");
+  const today = startOfDay();
+  const { open, menu, pick, dragStart, dragEnd } = fns;
+  return useMemo(
+    () => ({ bots: state.bots, projects: state.projects, team: state.team, unified, canChat, canRead, today, open, menu, pick, dragStart, dragEnd }),
+    [state.bots, state.projects, state.team, unified, canChat, canRead, today, open, menu, pick, dragStart, dragEnd],
+  );
+}
+
+/** A row's avatar state, and its group members' (comma-joined, so equal states compare equal). */
+function rowActivity(state: State, chat: Chat, card: boolean) {
+  // The members the row draws: the group's bots that still exist, as ThreadRow finds them.
+  const ids = (chat.botIds ?? []).filter((id) => state.bots.some((b) => b.id === id));
+  if (ids.length > 1) return { activity: "idle" as AvatarState, members: ids.slice(0, card ? 2 : 3).map((id) => botActivity(state, id)).join(",") };
+  return { activity: chatActivity(state, chat.id), members: undefined };
+}
+
+/**
+ * One chat as a row: its avatar (or its group's faces), title and time, the last line, the unread
+ * dot, and its ⋯. Draws again only when its props change: the chat object (the window keeps an
+ * unchanged chat as the same object), its activity, or the list's RowContext.
+ */
+const ThreadRow = memo(function ThreadRow({
+  chat,
+  ctx,
+  activity,
+  memberActivity,
+  look,
+  selected,
+  picked,
+  draggable,
+}: {
+  chat: Chat;
+  ctx: RowContext;
+  activity: AvatarState;
+  /** A group chat's members' states, comma-joined, in the order drawn. */
+  memberActivity?: string;
+  /** "card": a row of a grouped card (the Chats page, the chat list column, the bot page). "list": the plain row other pages use. */
+  look: "list" | "card";
+  /** The chat open beside the list, drawn selected. */
+  selected?: boolean;
+  /** The row is in the bulk selection: "yes", or why a bulk action will skip it. */
+  picked?: "yes" | SkipReason;
+  /** On the Chats page with sections, the row can be dragged into one. */
+  draggable?: boolean;
+}) {
+  benchCount("chatRow");
+  const { bots, today } = ctx;
+  const b = bots.find((x) => x.id === chat.botId);
+  const members = useMemo(() => (chat.botIds ?? []).map((id) => bots.find((x) => x.id === id)).filter((x): x is Bot => !!x), [chat.botIds, bots]);
+  const team = ctx.team;
+  const createdBy = useMemo(
+    () =>
+      !chat.createdBy
+        ? undefined
+        : team && "members" in team
+          ? team.members.find((member) => member.id === chat.createdBy)?.name
+          : chat.messages.find((message) => message.author?.memberId === chat.createdBy)?.author?.name,
+    [chat.createdBy, chat.messages, team],
+  );
+  const time = useMemo(() => shortTimeFrom(chat.time, today), [chat.time, today]);
+  if (!b) return null;
+  const project = chat.projectId ? ctx.projects?.find((p) => p.id === chat.projectId) : undefined;
   const unread = !!chat.unread && !isRoutineChat(chat);
-  const canMarkRead = !canChat && unread && teamCan(state, "agents");
-  const controls = canChat || canMarkRead ? actions : undefined;
-  const items = (): MenuItem[] =>
-    canChat
-      ? chatMenuItems(state, chat, controls!, dialogs.ask, sectionForm.open)
-      : [
-          {
-            label: "Mark read",
-            icon: MailOpen,
-            run: () => run(controls!, api().setChatFlags(chat.id, { unread: false })),
-          },
-        ];
+  const controls = !!ctx.menu && (ctx.canChat || (unread && ctx.canRead));
   const lastMessage = chat.messages.at(-1);
-  const last = lastMessage?.text;
+  const preview = lastMessage?.text ? previewOfMessage(lastMessage) : "";
   const card = look === "card";
+  const names = members.length > 1 ? members.map((m) => m.name).join(", ") : b.name;
   // On a card the quiet line says who spoke last, as the phone does: "You: …" or "Gordie: …".
   const speaker =
     lastMessage?.role === "user"
       ? lastMessage.author?.name ?? "You"
-      : (lastMessage?.botId && state.bots.find((x) => x.id === lastMessage.botId)?.name) ||
-        (members.length > 1 ? members.map((m) => m.name).join(", ") : b.name);
+      : (lastMessage?.botId && bots.find((x) => x.id === lastMessage.botId)?.name) || names;
+  const memberStates = memberActivity?.split(",") as AvatarState[] | undefined;
   const avatar =
     members.length > 1 ? (
       // Group chat: the members' avatars (desktop/groups.mjs).
       <span className={"group-avatars " + (card ? "stack" : "side")} aria-hidden="true">
-        {(card ? members.slice(0, 2) : members.slice(0, 3)).map((m) => (
-          <BotAvatar key={m.id} bot={m} state={botActivity(state, m.id)} size={card ? 28 : members.length > 2 ? 24 : 28} />
+        {(card ? members.slice(0, 2) : members.slice(0, 3)).map((m, i) => (
+          <BotAvatar key={m.id} bot={m} state={memberStates?.[i] ?? "idle"} size={card ? 28 : members.length > 2 ? 24 : 28} />
         ))}
       </span>
     ) : (
-      <BotAvatar bot={b} state={chatActivity(state, chat.id)} size={40} />
+      <BotAvatar bot={b} state={activity} size={40} />
     );
+  const skip = picked && picked !== "yes" ? picked : undefined;
+  const pick = ctx.pick;
   const row = (
     <button
-      className={"row chatrow" + (unread ? " unread" : "") + (picked ? " picked" : "") + (picked?.skip ? " pick-skipped" : "")}
+      className={"row chatrow" + (unread ? " unread" : "") + (picked ? " picked" : "") + (skip ? " pick-skipped" : "")}
       aria-current={selected ? "true" : undefined}
       // Shift would otherwise select the text between this row and the last click.
       onMouseDown={pick ? (e) => e.shiftKey && e.preventDefault() : undefined}
-      title={picked?.skip ? (picked.skip === "pinned" ? "Pinned: skipped by bulk actions" : "Running: skipped by bulk actions") : undefined}
+      title={skip ? (skip === "pinned" ? "Pinned: skipped by bulk actions" : "Running: skipped by bulk actions") : undefined}
       onClick={(e) => {
         if (pick && e.shiftKey) {
           e.preventDefault();
           pick(chat.id);
-        } else open(chat.id);
+        } else ctx.open(chat.id);
       }}
     >
       {avatar}
       <span className="rowtext">
         <span className="rowtop">
           <strong>
-            {chat.pinned && canChat && controls && <Pin size={12} className="row-pin" aria-label="Pinned" />}
+            {chat.pinned && ctx.canChat && controls && <Pin size={12} className="row-pin" aria-label="Pinned" />}
             {chat.title}
           </strong>
-          <time>{shortTime(chat.time)}</time>
+          <time>{time}</time>
         </span>
         <span className="rowline">
           <small>
-            {state.remote?.unified && chat.hostName && (
+            {ctx.unified && chat.hostName && (
               <>
                 <HostChip name={chat.hostName} local={chat.hostId === "local"} />{" "}
               </>
@@ -1373,13 +1418,12 @@ export const ChatRow = memo(function ChatRow({
             {card ? (
               <>
                 {createdBy && lastMessage?.role !== "user" && <>{createdBy} · </>}
-                {last ? speaker + ": " + previewOf(last) : (members.length > 1 ? members.map((m) => m.name).join(", ") : b.name) + " · No messages yet"}
+                {lastMessage?.text ? speaker + ": " + preview : names + " · No messages yet"}
               </>
             ) : (
               <>
                 {createdBy && <>{createdBy} · </>}
-                {members.length > 1 ? members.map((m) => m.name).join(", ") : b.name} ·{" "}
-                {last ? previewOf(last) : "Start a conversation"}
+                {names} · {lastMessage?.text ? preview : "Start a conversation"}
               </>
             )}
           </small>
@@ -1394,24 +1438,67 @@ export const ChatRow = memo(function ChatRow({
       {!controls && <ChevronRight size={16} className={card ? "row-chevron" : undefined} />}
     </button>
   );
-  const wrap = "rowwrap" + (card ? " group-row chat-item" : "") + (selected ? " selected" : "");
+  const wrap = "rowwrap" + (card ? " group-row chat-item" : "") + (selected ? " selected" : "") + (picked ? " picked" : "") + (skip ? " pick-skipped" : "");
   if (!controls) return card ? <div className={wrap}>{row}</div> : row;
+  const menu = ctx.menu!;
   return (
-    <div {...drag} className={wrap} onContextMenu={(e) => menu.show(e, chat.title, items())}>
+    <div
+      className={wrap}
+      draggable={draggable || undefined}
+      onDragStart={draggable && ctx.dragStart ? (e) => ctx.dragStart!(e, chat) : undefined}
+      onDragEnd={draggable && ctx.dragEnd ? (e) => ctx.dragEnd!(e, chat) : undefined}
+      onContextMenu={(e) => menu(e, chat)}
+    >
       {row}
       <button
         className={"menu-button" + (card ? " icon-btn" : "")}
         aria-label="Chat options"
         aria-haspopup="menu"
-        onPointerDown={(e) => menu.show(e, chat.title, items())}
-        onClick={(e) => menu.show(e, chat.title, items())}
+        onPointerDown={(e) => menu(e, chat)}
+        onClick={(e) => menu(e, chat)}
       >
         <Ellipsis size={16} />
       </button>
+    </div>
+  );
+});
+
+/**
+ * A chat as a row, for the short lists outside Threads (a project's chats, a bot's page). It has
+ * its own menu; the Threads list (ChatList) shares one menu among its rows.
+ */
+export const ChatRow = memo(function ChatRow({
+  state,
+  chat,
+  open,
+  actions,
+  look = "list",
+  selected,
+}: {
+  state: State;
+  chat: Chat;
+  open: (id: string) => void;
+  /** With actions, the row gets its ⋯ and right-click menu. */
+  actions?: PageActions;
+  look?: "list" | "card";
+  selected?: boolean;
+}) {
+  const menu = useMenu();
+  const dialogs = useAsk();
+  const sectionForm = useSectionForm(state, sectionFail(actions), confirmSectionDelete(dialogs.ask));
+  const fns = useStableFunctions({
+    open,
+    menu: actions ? (e: ReactMouseEvent<HTMLElement> | ReactPointerEvent<HTMLElement>, c: Chat) => menu.show(e, c.title, rowMenuItems(state, c, actions, dialogs.ask, sectionForm.open)) : undefined,
+  });
+  const ctx = useRowContext(state, fns);
+  const { activity, members } = rowActivity(state, chat, look === "card");
+  return (
+    <>
+      <ThreadRow chat={chat} ctx={ctx} activity={activity} memberActivity={members} look={look} selected={selected} />
       {menu.node}
       {dialogs.node}
       {sectionForm.node}
-    </div>
+    </>
   );
 });
 
@@ -1641,18 +1728,33 @@ export function HomePage({
 
 /** The sections folded in the chat lists, kept while the app is open (not saved). */
 const foldedChatSections = new Set<string>();
+const NO_SECTIONS: ChatSection[] = [];
 
-/** The chips over a chat list, in the person's order, and the one shown: the picked one while it exists, else the leftmost. */
+/**
+ * The chips over a chat list, in the person's order, and the one shown: the picked one while it
+ * exists, else the leftmost. The counts are worked out again only when the chats or the working
+ * ones change; `active` is the same set until its members change.
+ */
 function useChatChips(state: State, picked: ChatFilter | null, selectedChatId?: string) {
   const showRoutineChats = !!state.settings.showRoutineChats;
-  const sections = hasChatSections(state) ? state.chatSections ?? [] : undefined;
-  const active = useMemo(() => activeChatIds(state), [state.streams, state.runs]);
-  const unread = chatsPageUnreadChats(state.chats).length;
-  const archived = state.chats.filter((c) => c.archived && isVisibleInChatList(c, { showRoutineChats, selectedChatId })).length;
-  const running = state.chats.filter((c) => !c.archived && active.has(c.id)).length;
+  const sections = hasChatSections(state) ? state.chatSections ?? NO_SECTIONS : undefined;
+  const now = useMemo(() => activeChatIds(state), [state.streams, state.runs]);
+  const kept = useRef<ReadonlySet<string>>(undefined);
+  const active = (kept.current = sameSetOr(kept.current, now));
+  const chats = state.chats;
+  const { unread, archived, running } = useMemo(() => {
+    let unread = 0, archived = 0, running = 0;
+    for (const c of chats) {
+      if (isChatsPageUnread(c)) unread++;
+      if (c.archived) {
+        if (isVisibleInChatList(c, { showRoutineChats, selectedChatId })) archived++;
+      } else if (active.has(c.id)) running++;
+    }
+    return { unread, archived, running };
+  }, [chats, active, showRoutineChats, selectedChatId]);
   const order = state.settings.chatChipOrder;
   const chips = useMemo(() => chatChips(sections, { unread, running, archived }, order), [sections, unread, running, archived, order]);
-  return { chips, shown: shownChip(chips, picked), active };
+  return { chips, shown: shownChip(chips, picked), active, unread };
 }
 
 /** Saves the chip order; the leftmost chip is the view Threads opens on. */
@@ -1680,7 +1782,7 @@ function ChatFilterChips({
   setFilter: (f: ChatFilter) => void;
 }) {
   const showRoutineChats = !!state.settings.showRoutineChats;
-  const hasRoutines = state.chats.some((c) => isRoutineChat(c));
+  const hasRoutines = useMemo(() => state.chats.some((c) => isRoutineChat(c)), [state.chats]);
   const saved = state.settings.chatChipOrder;
   const menu = useMenu();
   const [dragged, setDragged] = useState<ChatFilter | null>(null);
@@ -1767,10 +1869,28 @@ function ChatFilterChips({
   );
 }
 
+/** The nearest ancestor of `el` that scrolls up and down: the page's content, or the list column's own scroll. */
+function scrollParent(el: HTMLElement | null): HTMLElement | null {
+  for (let node = el?.parentElement; node; node = node.parentElement) {
+    const overflow = getComputedStyle(node).overflowY;
+    if (overflow === "auto" || overflow === "scroll") return node;
+  }
+  return (document.scrollingElement as HTMLElement | null) ?? null;
+}
+
+/** A run of drawn items next to each other, in one group: the rows of one card piece. */
+
+
 /**
  * The chats, grouped: Pinned, the person's sections (they fold, have a ⋯ menu and take dropped
  * chats), then Today, Yesterday and Earlier, or the archived ones. Each group is an uppercase label
  * over a card of rows. The Chats page and the chat list beside an open chat both draw this.
+ *
+ * Only the items near the view are in the page: the groups are one flat list of items
+ * (src/chatListItems.ts) that a virtualizer places. Each group on screen is still one element with
+ * its label and a card around its drawn rows, so a chat is dropped on a group and a screen reader
+ * hears the group's name. The row being dragged, the row with focus and the row whose menu is open
+ * stay in the page while they are scrolled away.
  */
 const ChatList = memo(function ChatList({
   state,
@@ -1780,6 +1900,7 @@ const ChatList = memo(function ChatList({
   active,
   selectedChatId,
   workers,
+  look,
 }: {
   state: State;
   actions: PageActions;
@@ -1789,10 +1910,13 @@ const ChatList = memo(function ChatList({
   active: ReadonlySet<string>;
   selectedChatId?: string;
   workers?: WorkerLinks;
+  /** "page": Threads, in the page's scroll. "column": beside an open chat, in the column's scroll. */
+  look: "page" | "column";
 }) {
   const [folded, setFolded] = useState(() => new Set(foldedChatSections));
   // Subagents and teammates under their chat ("child-work-v1"), looked up once for the list.
-  const byChat = useMemo(() => (workers && showsWorkers(state) ? workersByChat(state.childWork, state.chats) : undefined), [workers, state]);
+  const showWorkers = !!workers && showsWorkers(state);
+  const byChat = useMemo(() => (showWorkers ? workersByChat(state.childWork, state.chats) : undefined), [showWorkers, state.childWork, state.chats]);
   const menu = useMenu();
   const dialogs = useAsk();
   const sectionForm = useSectionForm(state, sectionFail(actions), confirmSectionDelete(dialogs.ask));
@@ -1800,7 +1924,7 @@ const ChatList = memo(function ChatList({
   const showRoutineChats = !!state.settings.showRoutineChats;
   const chats = state.chats;
   // Sections are there only when the computer in use keeps them ("chat-sections-v1").
-  const sections = hasChatSections(state) ? state.chatSections ?? [] : undefined;
+  const sections = hasChatSections(state) ? state.chatSections ?? NO_SECTIONS : undefined;
   const botNames = useMemo(() => new Map(state.bots.map((b) => [b.id, b.name])), [state.bots]);
   const groups = useMemo(
     () => chatGroups({ chats, sections, active, query, filter, showRoutineChats, selectedChatId, botName: (c) => botNames.get(c.botId) }),
@@ -1809,11 +1933,14 @@ const ChatList = memo(function ChatList({
   const matched = groups.some((group) => group.chats.length);
   // A chat is dragged into a section only where its menu could move it there.
   const movable = !!sections && filter !== "archived" && teamCan(state, "agents", "chat");
+  const flat = useMemo(
+    () => flattenChatList<ChildWorkRow>(groups, { folded, query, workers: byChat && workers ? (id) => byChat.get(id) : undefined, loose: movable && !!sections?.length }),
+    [groups, folded, query, byChat, !!workers, movable, sections],
+  );
   // Shift+Click picks chats for a bulk Archive or Delete (src/chatSelection.ts).
   const canPick = teamCan(state, "agents", "chat");
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
   const busy = (id: string) => state.streams[id] !== undefined || state.runs.some((r) => r.chatId === id && r.status === "Working");
-  const pick = useMemo(() => (canPick ? (id: string) => setPicked((p) => toggleSelected(p, id)) : undefined), [canPick]);
   useEffect(() => {
     if (!picked.size) return;
     const esc = (e: KeyboardEvent) => {
@@ -1853,71 +1980,174 @@ const ChatList = memo(function ChatList({
     else foldedChatSections.add(id);
     setFolded(new Set(foldedChatSections));
   }
-  const rows = (list: Chat[]) => (
-    <div className="group chat-rows">
-      {list.map((c) => (
-        <ChatRow
-          key={c.id}
-          state={state}
-          chat={c}
-          open={actions.open}
-          actions={actions}
-          drag={movable ? drag.row(c) : undefined}
-          look="card"
-          selected={c.id === selectedChatId}
-          pick={pick}
-          picked={picked.has(c.id) ? { skip: skipReason(c, busy) } : undefined}
-        />
-      )).flatMap((row, i) => {
-        const kids = byChat?.get(list[i].id);
-        return kids && workers ? [row, <ThreadWorkers key={list[i].id + ":workers"} rows={kids} bots={state.bots} selected={workers.selected} open={workers.open} />] : [row];
-      })}
+  // The rows whose menu was opened last stays in the page while its menu is open.
+  const [menuKey, setMenuKey] = useState<string>();
+  const [focusKey, setFocusKey] = useState<string>();
+  // One menu for every row, made from the newest state when it opens; the rows hold stable functions.
+  const fns = useStableFunctions({
+    open: actions.open,
+    menu: (e: ReactMouseEvent<HTMLElement> | ReactPointerEvent<HTMLElement>, chat: Chat) => {
+      setMenuKey(chat.id);
+      menu.show(e, chat.title, rowMenuItems(state, chat, actions, dialogs.ask, sectionForm.open));
+    },
+    pick: canPick ? (id: string) => setPicked((p) => toggleSelected(p, id)) : undefined,
+    dragStart: (e: DragEvent<HTMLElement>, chat: Chat) => drag.row(chat).onDragStart(e),
+    dragEnd: (_e: DragEvent<HTMLElement>, chat: Chat) => drag.row(chat).onDragEnd(),
+  });
+  const ctx = useRowContext(state, fns);
+
+  // ---- The window onto the list.
+  const listRef = useRef<HTMLDivElement>(null);
+  const [scroller, setScroller] = useState<HTMLElement | null>(null);
+  const [margin, setMargin] = useState(0);
+  useLayoutEffect(() => setScroller(scrollParent(listRef.current)), []);
+  // Where the list starts in its scroller's content: what is above it (the page's head, the chips).
+  const measureMargin = () => {
+    const list = listRef.current;
+    if (!list || !scroller) return;
+    const at = list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    setMargin((was) => (Math.abs(was - at) > 0.5 ? at : was));
+  };
+  useLayoutEffect(measureMargin);
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list || !scroller) return;
+    const watch = new ResizeObserver(() => measureMargin());
+    if (list.parentElement) watch.observe(list.parentElement);
+    watch.observe(scroller);
+    return () => watch.disconnect();
+  }, [scroller]);
+  const items = flat.items;
+  const draggingIndex = drag.dragging ? flat.byKey.get(drag.dragging.id) : undefined;
+  // A row's menu holds its row only while it is open.
+  const keep = [draggingIndex, focusKey ? flat.byKey.get(focusKey) : undefined, menuKey && menu.node ? flat.byKey.get(menuKey) : undefined];
+  const keepKey = keep.join(",");
+  const rangeExtractor = useCallback((range: Range) => withKept(defaultRangeExtractor(range), keep, items.length), [keepKey, items.length]);
+  const virtualizer = useVirtualizer({
+    count: items.length,
+    getScrollElement: () => scroller,
+    estimateSize: (i) => estimateSize(items[i], look),
+    getItemKey: (i) => items[i]?.key ?? i,
+    overscan: 6,
+    scrollMargin: margin,
+    initialRect: { width: 800, height: 1000 },
+    rangeExtractor,
+  });
+  // The chat that opens beside the list is scrolled into view, once each time another one opens.
+  const selectedIndex = selectedChatId ? flat.byKey.get(selectedChatId) : undefined;
+  const scrolledTo = useRef<string>(undefined);
+  useEffect(() => {
+    if (!scroller || !selectedChatId || selectedIndex === undefined || scrolledTo.current === selectedChatId) return;
+    scrolledTo.current = selectedChatId;
+    virtualizer.scrollToIndex(selectedIndex, { align: "auto" });
+  }, [scroller, selectedChatId, selectedIndex]);
+
+  const drawn = virtualizer.getVirtualItems();
+  const at = (v: VirtualItem) => v.start - margin;
+  const span = (index: number) => {
+    const m = virtualizer.measurementsCache[index];
+    return m ? { start: m.start - margin, end: m.end - margin } : { start: 0, end: 0 };
+  };
+  // The drawn items by group, and each group's runs of rows next to each other (one card piece each).
+  const drawnBy = new Map<string, VirtualItem[]>();
+  for (const v of drawn) {
+    const item = items[v.index];
+    if (!item) continue;
+    const list = drawnBy.get(item.group) ?? [];
+    list.push(v);
+    drawnBy.set(item.group, list);
+  }
+  const slot = (v: VirtualItem, top: number, node: ReactNode, className = "chatlist-slot") => (
+    <div key={items[v.index].key} className={className} data-index={v.index} data-key={items[v.index].key} ref={virtualizer.measureElement} style={{ transform: `translateY(${top}px)` }}>
+      {node}
     </div>
   );
-  const plain = (group: ChatGroup) => (
-    <div className="chatgroup page-section" key={group.key} role="group" aria-label={group.label}>
-      <h3 className="group-label chatgroup-label">{group.label}</h3>
-      {rows(group.chats)}
-    </div>
-  );
-  const sectionGroup = (group: Extract<ChatGroup, { kind: "section" }>) => {
+  const row = (chat: Chat) => {
+    const { activity, members } = rowActivity(state, chat, true);
+    const mark = picked.has(chat.id) ? skipReason(chat, busy) ?? "yes" : undefined;
+    return <ThreadRow chat={chat} ctx={ctx} activity={activity} memberActivity={members} look="card" selected={chat.id === selectedChatId} picked={mark} draggable={movable} />;
+  };
+  const head = (g: ListGroup) => {
+    const group = g.group;
+    if (group.kind !== "section") return <h3 className="group-label chatgroup-label">{group.label}</h3>;
     const { section } = group;
-    // While searching, a folded section opens, so its matches show.
-    const open = !!query || !folded.has(section.id);
     const sectionMenu = (e: ReactMouseEvent<HTMLElement>) => menu.show(e, section.name, chatSectionMenuItems(state, section, actions, dialogs.ask, sectionForm.open));
     return (
-      <div
-        {...(movable ? drag.place(section.id) : {})}
-        className="chatgroup chatsection page-section"
-        key={group.key}
-        role="group"
-        aria-label={section.name}
-        onContextMenu={movable ? sectionMenu : undefined}
-      >
-        <div className="chatsection-head group-label">
-          <button className="botgroup-toggle" aria-expanded={open} onClick={() => fold(section.id)}>
-            <span>{section.name}</span>
-            <small>· {group.chats.length}</small>
-            <ChevronDown size={14} className="botgroup-chevron" />
+      <div className="chatsection-head group-label">
+        <button className="botgroup-toggle" aria-expanded={g.open} onClick={() => fold(section.id)}>
+          <span>{section.name}</span>
+          <small>· {group.chats.length}</small>
+          <ChevronDown size={14} className="botgroup-chevron" />
+        </button>
+        <span className="spacer" />
+        {movable && (
+          <button
+            className="menu-button icon-btn"
+            aria-label={"Options for section " + section.name}
+            aria-haspopup="menu"
+            onPointerDown={sectionMenu}
+            onClick={sectionMenu}
+          >
+            <Ellipsis size={16} />
           </button>
-          <span className="spacer" />
-          {movable && (
-            <button
-              className="menu-button icon-btn"
-              aria-label={"Options for section " + section.name}
-              aria-haspopup="menu"
-              onPointerDown={sectionMenu}
-              onClick={sectionMenu}
-            >
-              <Ellipsis size={16} />
-            </button>
-          )}
-        </div>
-        {open && (group.chats.length ? rows(group.chats) : <p className="group-foot chatsection-none">No chats here yet.</p>)}
+        )}
       </div>
     );
   };
-  const days = groups.filter((group) => group.kind === "day");
+  const groupNode = (g: ListGroup, parent: number) => {
+    const shown = drawnBy.get(g.key);
+    if (!shown?.length) return null;
+    const { start } = span(g.start);
+    const { end } = span(g.end);
+    const group = g.group;
+    // The stretches of drawn rows, each with one card drawn behind it (chatListItems.ts).
+    const runs = cardRuns(shown, items);
+    const section = group.kind === "section" ? group.section : undefined;
+    const sectionMenu = section && movable ? (e: ReactMouseEvent<HTMLElement>) => menu.show(e, section.name, chatSectionMenuItems(state, section, actions, dialogs.ask, sectionForm.open)) : undefined;
+    return (
+      <div
+        {...(section && movable ? drag.place(section.id) : {})}
+        key={g.key}
+        className={"chatgroup page-section" + (section ? " chatsection" : "")}
+        role="group"
+        aria-label={group.label}
+        onContextMenu={sectionMenu}
+        style={{ transform: `translateY(${start - parent}px)`, height: end - start }}
+      >
+        {/* A card is only a ground behind its rows: the rows are the group's own children, each keyed
+            by its chat, so no row ever moves to another parent. (Were rows inside their card, a row
+            kept mounted while out of view, or one that just took the focus, would change parent as
+            the list scrolls or as it is pressed, be mounted again, and lose its focus, its drag or
+            the press under way.) */}
+        {runs.map((r, n) => {
+          const first = items[r.from], last = items[r.to];
+          const top = at(r.items[0]);
+          const bottom = span(r.to).end;
+          return (
+            <div
+              key={"card:" + n}
+              aria-hidden="true"
+              className={"group chat-rows" + (first.kind === "row" && first.top ? "" : " cut-top") + (last.kind !== "head" && last.kind !== "empty" && last.bottom ? "" : " cut-bottom")}
+              style={{ transform: `translateY(${top - start}px)`, height: bottom - top }}
+            />
+          );
+        })}
+        {shown.map((v) => {
+          const item = items[v.index];
+          if (item.kind === "head") return slot(v, at(v) - start, head(g), "chatlist-slot chatlist-headslot" + (item.first ? " first" : ""));
+          if (item.kind === "empty") return slot(v, at(v) - start, <p className="group-foot chatsection-none">No chats here yet.</p>);
+          // A row at its card's edge is rounded as the card is, so its hover and selection stay inside the card's corners.
+          const edges = (item.kind === "row" && item.top ? " card-top" : "") + (item.bottom ? " card-bottom" : "");
+          if (item.kind === "row") return slot(v, at(v) - start, row(item.chat), "chatlist-slot chatlist-rowslot" + edges);
+          return slot(v, at(v) - start, <ThreadWorkers rows={item.rows as ChildWorkRow[]} bots={state.bots} selected={workers?.selected} open={workers!.open} />, "chatlist-slot chatlist-rowslot" + edges);
+        })}
+      </div>
+    );
+  };
+  const placed = flat.groups.filter((g) => !g.loose);
+  const loose = flat.groups.filter((g) => g.loose);
+  const looseStart = loose.length ? span(loose[0].start).start : 0;
+  const looseEnd = loose.length ? span(loose.at(-1)!.end).end : 0;
   const skipped = skippedLine(bulk.skipped);
   return (
     <>
@@ -1941,22 +2171,33 @@ const ChatList = memo(function ChatList({
           </button>
         </div>
       )}
-      {groups.map((group) => (group.kind === "pinned" ? plain(group) : group.kind === "section" ? sectionGroup(group) : null))}
-      {movable && sections!.length > 0 ? (
-        // The chats in no section are one place to drop a chat on, which takes it out of its section.
-        days.length > 0 ? (
-          <div {...drag.place(null)} className="chatgroups-loose">
-            {days.map(plain)}
+      <div
+        ref={listRef}
+        className={"chatlist-virtual " + look}
+        style={{ height: virtualizer.getTotalSize() }}
+        onFocus={(e) => {
+          const key = (e.target as HTMLElement).closest<HTMLElement>(".chatlist-slot")?.dataset.key;
+          if (key && key !== focusKey) setFocusKey(key);
+        }}
+        onBlur={(e) => {
+          // The focus went elsewhere in the window: its row is no longer held. (When the whole window
+          // loses the focus there is no next element, and the row is kept for the way back.)
+          const next = e.relatedTarget as Node | null;
+          if (next && !e.currentTarget.contains(next)) setFocusKey(undefined);
+        }}
+      >
+        {placed.map((g) => groupNode(g, 0))}
+        {loose.length > 0 && loose.some((g) => drawnBy.has(g.key)) && (
+          // The chats in no section are one place to drop a chat on, which takes it out of its section.
+          <div {...drag.place(null)} className="chatgroups-loose" style={{ transform: `translateY(${looseStart}px)`, height: looseEnd - looseStart }}>
+            {loose.map((g) => groupNode(g, looseStart))}
           </div>
-        ) : (
-          drag.dragging?.sectionId && (
-            <div className="bot-drop-zones">
-              <div {...drag.place(null)}>None</div>
-            </div>
-          )
-        )
-      ) : (
-        days.map(plain)
+        )}
+      </div>
+      {movable && !!sections?.length && !loose.length && drag.dragging?.sectionId && (
+        <div className="bot-drop-zones">
+          <div {...drag.place(null)}>None</div>
+        </div>
       )}
       {!chats.length && teamCan(state, "agents", "chat") && (
         <div className="chats-empty">
@@ -2006,13 +2247,12 @@ export function ChatsPage({
 }) {
   // Null until the person picks a chip: Threads opens on the leftmost one.
   const [picked, setFilter] = useState<ChatFilter | null>(null);
-  const { chips, shown: filter, active } = useChatChips(state, picked);
+  const { chips, shown: filter, active, unread } = useChatChips(state, picked);
   const deferredFilter = useDeferredValue(filter);
   const deferredQuery = useDeferredValue(query);
   const pending = deferredFilter !== filter || deferredQuery !== query;
   const dialogs = useAsk();
   const sectionForm = useSectionForm(state, sectionFail(actions), confirmSectionDelete(dialogs.ask));
-  const unread = chatsPageUnreadChats(state.chats).length;
   const canChat = teamCan(state, "agents", "chat");
   return (
     <div className="page chats-page">
@@ -2056,7 +2296,7 @@ export function ChatsPage({
       {pending ? (
         <Skeleton rows={8} label="Loading" />
       ) : (
-        <ChatList state={state} actions={actions} query={deferredQuery} filter={deferredFilter} active={active} workers={workers} />
+        <ChatList state={state} actions={actions} query={deferredQuery} filter={deferredFilter} active={active} workers={workers} look="page" />
       )}
       {dialogs.node}
       {sectionForm.node}
@@ -2087,13 +2327,12 @@ export function ChatListColumn({
 }) {
   const [query, setQuery] = useState("");
   const [picked, setFilter] = useState<ChatFilter | null>(null);
-  const { chips, shown: filter, active } = useChatChips(state, picked, selectedChatId);
+  const { chips, shown: filter, active, unread } = useChatChips(state, picked, selectedChatId);
   const deferredFilter = useDeferredValue(filter);
   const deferredQuery = useDeferredValue(query);
   const pending = deferredFilter !== filter || deferredQuery !== query;
   const dialogs = useAsk();
   const sectionForm = useSectionForm(state, sectionFail(actions), confirmSectionDelete(dialogs.ask));
-  const unread = chatsPageUnreadChats(state.chats).length;
   const canChat = teamCan(state, "agents", "chat");
   return (
     <section className="chatlist-column" aria-label="Threads">
@@ -2131,7 +2370,7 @@ export function ChatListColumn({
         {pending ? (
           <Skeleton rows={8} label="Loading" />
         ) : (
-          <ChatList state={state} actions={actions} query={deferredQuery} filter={deferredFilter} active={active} selectedChatId={selectedChatId} workers={workers} />
+          <ChatList state={state} actions={actions} query={deferredQuery} filter={deferredFilter} active={active} selectedChatId={selectedChatId} workers={workers} look="column" />
         )}
       </div>
       {dialogs.node}

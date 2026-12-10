@@ -1,9 +1,11 @@
 // A hold on a message opens its drawer (src/features/chat/MessageSheet.tsx); a hold that began on a
 // link in it opens the same drawer with that link's choices first (Open link, Copy link, Share link).
 //
-// The hold is a native long-press gesture around the whole message (`MessageHold`). A link inside
-// only says which link the finger is on (`begin`), and the drawer reads it when the hold is
-// recognized. A press held as long as a hold is not a tap (`isTap`): a finger lifted after the
+// The hold is a native long-press gesture. In a chat's list it is the list's one hold, and the
+// message only says, as a touch begins on it, what a hold would do there (`TouchTargets`,
+// src/features/chat/FeedTouch.tsx): mounting a message makes no gesture. Anywhere else the message
+// brings its own. A link inside only says which link the finger is on (`begin`), and the drawer
+// reads it when the hold is recognized. A press held as long as a hold is not a tap (`isTap`): a finger lifted after the
 // drawer opened must not also open the link.
 import * as Clipboard from "expo-clipboard";
 import { type Href, router } from "expo-router";
@@ -17,6 +19,7 @@ import { parseSpaceDeepLink, resolveAccessibleSpace } from "../../link-host/a2ui
 import { haptic } from "./haptics";
 import { isWebLink, linkText, linkTitle } from "./linkMenu";
 import { HOLD_MS, InHoldMenu } from "./Tap";
+import { TouchTargets, type TouchTargetsApi } from "./touchTargets";
 
 /** What a link in a message calls. `null` outside a MessageHold: a link then only opens on a tap. */
 export type LinkHoldApi = { begin: (url: string) => void; end: () => void; isTap: () => boolean };
@@ -70,6 +73,13 @@ export const useMessageLink = () => useContext(MessageLink);
  * The view is never flattened away, so the gesture keeps its place.
  */
 export function MessageHold({ onHold, children }: { onHold: (link?: string) => void; children: ReactNode }) {
+  // A list's own hold, or none around: which it is never changes for a mounted message.
+  const targets = useContext(TouchTargets);
+  return targets ? <HoldTarget targets={targets} onHold={onHold}>{children}</HoldTarget> : <HoldGesture onHold={onHold}>{children}</HoldGesture>;
+}
+
+/** The link the finger is on, for the drawer; and whether a press was short enough to be a tap. */
+function useLinkHold() {
   const url = useRef<string | undefined>(undefined);
   const startedAt = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -89,6 +99,23 @@ export function MessageHold({ onHold, children }: { onHold: (link?: string) => v
     }),
     [],
   );
+  return { api, url };
+}
+
+/** In a chat's list: a plain view that tells the list what a hold on it does. */
+function HoldTarget({ targets, onHold, children }: { targets: TouchTargetsApi; onHold: (link?: string) => void; children: ReactNode }) {
+  const { api, url } = useLinkHold();
+  return (
+    <View collapsable={false} onTouchStart={(event) => targets.claim(event, { hold: () => onHold(url.current) })}>
+      <InHoldMenu.Provider value>
+        <LinkHold.Provider value={api}>{children}</LinkHold.Provider>
+      </InHoldMenu.Provider>
+    </View>
+  );
+}
+
+function HoldGesture({ onHold, children }: { onHold: (link?: string) => void; children: ReactNode }) {
+  const { api, url } = useLinkHold();
   const hold = useLongPressGesture({
     runOnJS: true,
     minDuration: HOLD_MS,

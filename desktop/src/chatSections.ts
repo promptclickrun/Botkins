@@ -41,9 +41,27 @@ export function hasChatSections(state: Pick<State, "chatSections" | "remote">) {
   return Array.isArray(state.chatSections) || !!state.remote?.using?.capabilities?.includes("chat-sections-v1");
 }
 
+// What people and bots said in a chat, lowercased once per list of messages. The window keeps a
+// chat's messages as the same array until one changes (src/hotState.ts), so a search lowercases a
+// transcript once, not on every keystroke.
+const spoken = new WeakMap<object, string>();
+/** A chat's user and assistant messages, lowercased, one per line. Text that is not a message's own never joins two messages. */
+export function spokenText(messages: Chat["messages"] | undefined): string {
+  if (!messages) return "";
+  let text = spoken.get(messages);
+  if (text === undefined) {
+    text = messages
+      .filter((message) => (message.role === "user" || message.role === "assistant") && typeof message.text === "string")
+      .map((message) => message.text.toLowerCase())
+      .join("\u0000");
+    spoken.set(messages, text);
+  }
+  return text;
+}
+
 /** Whether a person's or a bot's message in the chat holds the search, so the Chats page finds a chat by what was said in it. */
 function saysIt(chat: Chat, q: string) {
-  return (chat.messages ?? []).some((message) => (message.role === "user" || message.role === "assistant") && typeof message.text === "string" && message.text.toLowerCase().includes(q));
+  return spokenText(chat.messages).includes(q);
 }
 
 /** The chats with a turn under way: one with a reply being written, or a run still working. */

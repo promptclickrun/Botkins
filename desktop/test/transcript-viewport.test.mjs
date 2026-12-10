@@ -312,7 +312,7 @@ test("staged first-frame paint renders newest 20 rows and selection-safe windowi
     requestedWindowSize: 120,
     selectionActive: false,
   });
-  assert.deepEqual(frame1, { start: 480, end: 500, cap: 240, hasOlder: true });
+  assert.deepEqual(frame1, { start: 480, end: 500, cap: 240, hasOlder: true, hasNewer: false });
 
   // After backfill: minimum window is 120 rows, capped at 240 rows when no selection is active.
   const steadyMin = computeTranscriptWindow({
@@ -321,7 +321,7 @@ test("staged first-frame paint renders newest 20 rows and selection-safe windowi
     requestedWindowSize: 50,
     selectionActive: false,
   });
-  assert.deepEqual(steadyMin, { start: 380, end: 500, cap: 240, hasOlder: true });
+  assert.deepEqual(steadyMin, { start: 380, end: 500, cap: 240, hasOlder: true, hasNewer: false });
 
   const steadyMax = computeTranscriptWindow({
     totalRows: 500,
@@ -329,7 +329,7 @@ test("staged first-frame paint renders newest 20 rows and selection-safe windowi
     requestedWindowSize: 400,
     selectionActive: false,
   });
-  assert.deepEqual(steadyMax, { start: 260, end: 500, cap: 240, hasOlder: true });
+  assert.deepEqual(steadyMax, { start: 260, end: 500, cap: 240, hasOlder: true, hasNewer: false });
 
   // Active text selection widens the cap up to 480 rows and keeps the selected range mounted.
   const withSelection = computeTranscriptWindow({

@@ -57,6 +57,13 @@ export type AppState = {
   parts: Partial<PhoneParts>;
   texts: Record<string, ChatText | undefined>;
   chats: Record<string, ChatView | undefined>;
+  /**
+   * Chats whose page in `chats` came from the device (the chat cache, src/state/chatCache.ts, or the
+   * boot cache) and that the computer has not sent in this session yet: the chat's id and when the
+   * device's copy was saved. The entry goes as soon as the computer's page arrives. A screen can say
+   * "from this phone" or hold an action that needs the live chat while it is here.
+   */
+  fromDevice: Record<string, number | undefined>;
   /** The turn a chat is working on right now. */
   running: Record<string, Run | null | undefined>;
   /**
@@ -88,6 +95,7 @@ export const useApp = create<AppState>(() => ({
   parts: {},
   texts: {},
   chats: {},
+  fromDevice: {},
   running: {},
   contexts: {},
   toast: null,
@@ -100,6 +108,18 @@ const resets = new Set<() => void>();
 export const onComputerChange = (reset: () => void) => void resets.add(reset);
 export function forgetComputer() {
   for (const reset of resets) reset();
+}
+
+// Who hears of chats the computer took away: deleted, or no longer the person's to see.
+const goneListeners = new Set<(ids: string[]) => void>();
+/**
+ * Calls `listener` with the ids of chats the computer took away (a chat missing from a new live list,
+ * or its page sent as null): deleted, or one the person was removed from. Not called for a chat the
+ * phone let go of itself. Returns a function that stops it.
+ */
+export function onChatsGone(listener: (ids: string[]) => void) {
+  goneListeners.add(listener);
+  return () => void goneListeners.delete(listener);
 }
 
 export const pendingSends = new PendingSends<Message & { clientMessageId: string }>();
@@ -224,6 +244,7 @@ function normalizeLive(live: Live | QuietLive, previous?: QuietLive): QuietLive 
  * `synced` stays as it was.
  */
 export function applyParts(incoming: Record<string, unknown>, { live = true }: { live?: boolean } = {}) {
+  const gone: string[] = [];
   useApp.setState((state) => {
     let parts = state.parts;
     // The first live sync (it always carries `meta`) is the whole state: a part only the boot cache had goes.
@@ -243,8 +264,10 @@ export function applyParts(incoming: Record<string, unknown>, { live = true }: {
       else delete texts[id];
     };
     let chats = state.chats;
+    let fromDevice = state.fromDevice;
     let running = state.running;
     let contexts = state.contexts;
+    gone.length = 0;
     for (const [name, value] of Object.entries(incoming)) {
       if (name === "live") {
         const live = value as Live | QuietLive;
@@ -263,6 +286,12 @@ export function applyParts(incoming: Record<string, unknown>, { live = true }: {
         const id = name.slice(5);
         const merged = value ? mergeChat(chats[id], value as ChatDetail) : undefined;
         if (merged !== chats[id] || !(id in chats)) chats = { ...chats, [id]: merged };
+        // The computer's page: the device's copy is no longer what is shown.
+        if (fromDevice[id] !== undefined) {
+          if (fromDevice === state.fromDevice) fromDevice = { ...fromDevice };
+          delete fromDevice[id];
+        }
+        if (!value) gone.push(id);
       } else if (name.startsWith("run:")) {
         const id = name.slice(4);
         const nextRun = (value as Run | null) ?? null;
@@ -299,12 +328,18 @@ export function applyParts(incoming: Record<string, unknown>, { live = true }: {
         if (chats[id] === undefined || listed.has(id) || Object.hasOwn(incoming, "chat:" + id)) continue;
         if (chats === state.chats) chats = { ...chats };
         delete chats[id];
+        gone.push(id);
+        if (fromDevice[id] !== undefined) {
+          if (fromDevice === state.fromDevice) fromDevice = { ...fromDevice };
+          delete fromDevice[id];
+        }
       }
     }
     const synced = state.synced || live;
-    if (synced === state.synced && parts === state.parts && texts === state.texts && chats === state.chats && running === state.running && contexts === state.contexts) return state;
-    return { parts, texts, chats, running, contexts, synced };
+    if (synced === state.synced && parts === state.parts && texts === state.texts && chats === state.chats && fromDevice === state.fromDevice && running === state.running && contexts === state.contexts) return state;
+    return { parts, texts, chats, fromDevice, running, contexts, synced };
   });
+  if (gone.length) for (const listener of goneListeners) listener([...gone]);
 }
 
 let toastId = 0;

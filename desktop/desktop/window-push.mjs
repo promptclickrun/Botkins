@@ -10,7 +10,9 @@
 //                  only this one is right.
 //   "changed-hot"  only the live parts (HOT_FIELDS, and the steps of the turns that run, only the ones
 //                  that changed), numbered with `seq` and `base`, the whole state it applies to.
-//                  Reply and thinking text carry a UTF-16 cursor and suffix, or replace from zero. The
+//                  Reply and thinking text carry a UTF-16 cursor and suffix, or replace from zero, and
+//                  so does a running turn's thinking (`reasoning`): the window draws again for it
+//                  only where that chat is open (src/hotState.ts, liveChats). The
 //                  window drops one whose `base` is not the whole state it holds (src/hotState.ts), so
 //                  an old live part never lands on a newer state; both kinds come over one channel, in
 //                  the order sent.
@@ -33,6 +35,44 @@ const streaming = (state) => Object.keys(state.streams ?? {}).length > 0;
 function restOf(run) {
   const { steps: _steps, ...rest } = run;
   return rest;
+}
+
+/** A running turn's fields but its steps and its thinking (`reasoning`), which grows like a reply. */
+function bareOf(run) {
+  const { steps: _steps, reasoning: _reasoning, ...rest } = run;
+  return rest;
+}
+
+/** What is remembered of a thinking block: its text, and its other fields as text. */
+function rememberThought(entry) {
+  const { text: body, ...meta } = entry ?? {};
+  return { body, meta: text(meta) };
+}
+
+/**
+ * How a running turn's thinking changed since `before`, as small patches the window applies
+ * (src/hotState.ts, mergeRun): `{ at, from, add }` when a block's text grew, `{ at, entry }` for a
+ * new or otherwise changed block. Null when nothing changed; false when blocks went away or moved,
+ * and the run's fields are sent whole.
+ */
+export function thoughtPatches(before, after) {
+  if (!before && !after) return null;
+  if (!before || !after || after.length < before.length) return false;
+  const patches = [];
+  for (let at = 0; at < after.length; at++) {
+    const entry = after[at];
+    const was = before[at];
+    if (!was) {
+      patches.push({ at, entry });
+      continue;
+    }
+    const now = rememberThought(entry);
+    if (now.meta !== was.meta || typeof now.body !== "string" || typeof was.body !== "string") patches.push({ at, entry });
+    else if (now.body === was.body) continue;
+    else if (now.body.startsWith(was.body)) patches.push({ at, from: was.body.length, add: now.body.slice(was.body.length) });
+    else patches.push({ at, entry });
+  }
+  return patches.length ? patches : null;
 }
 
 /** A short text that changes when the shape of the state does: what exists, and where each chat ends. */
@@ -86,7 +126,8 @@ function sameStep(before, step) {
 
 function remembered(run) {
   return {
-    rest: text(restOf(run)),
+    rest: text(bareOf(run)),
+    thoughts: run.reasoning ? run.reasoning.map(rememberThought) : null,
     order: run.steps ? run.steps.map((step) => step.id).join("\0") : null,
     steps: new Map((run.steps ?? []).map(step => [step.id, rememberStep(step)])),
   };
@@ -178,12 +219,14 @@ export function createWindowPush({ snapshot, send, sendHot, delay = 35, every = 
       const before = known.runs.get(run.id);
       if (!before) return false;
       const patch = { id: run.id };
-      const rest = restOf(run);
-      const restText = text(rest);
-      if (restText !== before.rest) {
-        patch.rest = rest;
+      // The thinking that grows goes as appends, as reply text does; the rest of the run whole when it changed.
+      const restText = text(bareOf(run));
+      const thoughts = restText === before.rest ? thoughtPatches(before.thoughts, run.reasoning) : false;
+      if (thoughts === false) {
+        patch.rest = restOf(run);
         before.rest = restText;
-      }
+      } else if (thoughts) patch.reasoning = thoughts;
+      if (thoughts !== null) before.thoughts = run.reasoning ? run.reasoning.map(rememberThought) : null;
       const order = run.steps ? run.steps.map((step) => step.id).join("\0") : null;
       if (order !== before.order) {
         patch.order = run.steps ? run.steps.map((step) => step.id) : null;
@@ -199,7 +242,7 @@ export function createWindowPush({ snapshot, send, sendHot, delay = 35, every = 
       }
       if (patch.order !== undefined) before.steps = new Map((run.steps ?? []).map((step) => [step.id, before.steps.get(step.id)]));
       if (changed.length) patch.steps = changed;
-      if (patch.rest || patch.order !== undefined || patch.steps) runs.push(patch);
+      if (patch.rest || patch.reasoning || patch.order !== undefined || patch.steps) runs.push(patch);
     }
     if (!Object.keys(fields).length && !appends.length && !runs.length) return null;
     seq += 1;

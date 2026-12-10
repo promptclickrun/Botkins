@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { act, createElement as el } from "react";
 import { create } from "zustand";
 import { applyParts, useApp } from "../src/state/store";
-import * as model from "../src/features/chat/islandModel";
 import { mount, phoneModule } from "./render-phone";
 
 const theme = { colors: {}, control: { row: 44 }, type: { footnote: { lineHeight: 16 } }, dark: true };
@@ -57,184 +56,111 @@ test("one run changing draws one Activity row and hidden working rows stop pulsi
   assert.equal(screen.root.root.findAllByType("Pulse").filter((node) => node.props.text === "102 steps").length, 3);
 });
 
-/** Island.tsx with its native pieces and heavy neighbours stubbed. */
-function islandModule(over: Record<string, unknown> = {}) {
-  const motion = { duration() { return this; }, easing() { return this; }, reduceMotion() { return this; } };
-  return phoneModule("../src/features/chat/Island", {
-    "react-native": { View: "View", ScrollView: "ScrollView", StyleSheet: { hairlineWidth: 0.5 } },
-    "react-native-reanimated": { __esModule: true, default: { View: "AnimatedView" }, Easing: { bezier: () => (t: number) => t }, FadeIn: motion, ReduceMotion: {} },
-    "lucide-react-native": { ArrowUpRight: "Arrow", ChevronsDownUp: "Collapse", Clock: "Clock", Hand: "Hand", X: "X" }, "expo-router": {},
-    "@/state/chatPrefs": { useChatPrefs: (select) => select({ steps: "show", thinking: "show" }) },
-    "@/state/hooks": { useCan: () => true }, "@/state/link": {},
-    "@/ui": ui, "@/ui/Shimmer": { Shimmer: "Shimmer" }, "./WorkRows": { stepIcon: () => "Icon" },
-    "./workers": { useChatWorkers: () => [] }, "./IslandChip": { IslandChip: "Chip" }, "./RunActivity": { StepDetailBody: "StepDetail" },
-    "./request/focus": { focusRequest: () => {} }, "./costMeter": { usd: (v) => "$" + v },
-    ...over,
+/** FoldRow.tsx (a finished turn's quiet line and its story) with its native pieces stubbed. */
+function storyModule(pushed: unknown[] = []) {
+  const motion = { duration() { return this; }, reduceMotion() { return this; } };
+  return phoneModule("../src/features/chat/FoldRow", {
+    "expo-router": { router: { push: (to: unknown) => pushed.push(to) } },
+    "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
+    "react-native": { View: "View", StyleSheet: { hairlineWidth: 0.5 } },
+    "react-native-reanimated": { __esModule: true, default: { View: "AnimatedView" }, FadeIn: motion, ReduceMotion: { System: "system" } },
+    "@/ui": { ...ui, space: { md: 12 }, useTheme: () => ({ colors: { muted: "muted", danger: "danger", line: "line", ink2: "ink2" } }) },
+    "./bits": { workWidth: {} },
+    "./WorkRows": { mostIcon: () => "StepIcon" },
   });
 }
-
-test("ten island clock ticks redraw only the clock, never the turn's card or its steps", async (t) => {
-  const useTime = create(() => 10_000);
-  let headings = 0;
-  let recent = 0;
-  let clocks = 0;
-  const { Island } = islandModule({
-    "./useElapsedClock": { useElapsedClock: (on) => useTime((now) => on ? now : 0) },
-    "./islandModel": {
-      ...model,
-      islandClock: (...args) => { clocks++; return model.islandClock(...args); },
-      thinkingHeading: (run) => { headings++; return model.thinkingHeading(run); },
-      recentSteps: (...args) => { recent++; return model.recentSteps(...args); },
-    },
-  });
-  const steps = Array.from({ length: 3 }, (_, i) => ({ id: "s" + i, name: "read", label: "Read " + i, started: i, finished: i + 1, status: "Done" }));
-  const run = { id: "r", time: 1000, status: "Working", steps, reasoning: [{ id: "a", started: 4, text: "**Reading** Some reasoning" }] };
-  const item = { kind: "fold", live: true, run };
-  const screen = await mount(el(Island, { chatId: "c", group: false, item, inView: true }));
-  t.after(screen.unmount);
-  assert.equal(screen.root.root.findAllByType("Chip" as never).length, 0, "Open: it starts as the card");
-  const mountRecent = recent;
-  headings = recent = clocks = 0;
-  for (let i = 1; i <= 10; i++) await act(async () => useTime.setState(10_000 + i * 1000, true));
-  t.diagnostic(JSON.stringify({ clocks, headings, recent, mountRecent }));
-  assert.deepEqual({ clocks, headings, recent, mountRecent }, { clocks: 10, headings: 0, recent: 0, mountRecent: 1 });
+const step = (id: string, seconds: number, more: Record<string, unknown> = {}) => ({ id, name: "bash", label: "Ran " + id, status: "Done", started: seconds * 1000, finished: seconds * 1000 + 1000, ...more });
+const fold = (more: Record<string, unknown> = {}) => ({
+  kind: "fold", key: "f:r", live: false, line: "Worked 2m 14s · 3 steps", spoken: "Worked 2 minutes 14 seconds, 3 steps", lead: "Worked 2m 14s", count: "3 steps", failed: "", extra: "",
+  run: { id: "r", time: 0, finished: 134_000, status: "Completed" },
+  entries: [
+    { kind: "thought", key: "r:1", text: "Coupons apply in cart.total() and again on renewal." },
+    { kind: "step", key: "s:a", step: step("a", 1, { name: "view", input: JSON.stringify({ path: "src/cart.ts" }) }) },
+    { kind: "step", key: "s:b", step: step("b", 2, { name: "grep", input: JSON.stringify({ pattern: "coupon" }) }) },
+    { kind: "thought", key: "r:2", text: "Renewal should reuse the cart's discounted total." },
+    { kind: "step", key: "s:c", step: step("c", 3, { status: "Failed", input: JSON.stringify({ command: "npm test" }), output: "✕ renewal applies coupon once\nexpected 90.00, received 81.00" }) },
+  ],
+  ...more,
 });
 
-test("a mounted live chip stops both motion loops offscreen and restarts them on return", async (t) => {
-  const loops = new Set<string>();
-  const start = (name: string) => () => { loops.add(name); return () => loops.delete(name); };
-  const value = { setValue() {}, interpolate: () => 0 };
-  const pieces = {
-    "react-native": {
-      View: "View",
-      Animated: {
-        View: "NativeAnimated",
-        timing: () => ({}),
-        loop: () => ({
-          start() { loops.add("spinner"); },
-          stop() { loops.delete("spinner"); },
-        }),
-      },
-      Easing: { linear: (t: number) => t },
-      StyleSheet: {},
-      useAnimatedValue: () => value,
-    },
-    "react-native-svg": { __esModule: true, default: "Svg", Line: "Line", Defs: "Defs", LinearGradient: "Gradient", Stop: "Stop", Rect: "Rect" },
-  };
-  const motion = { useMotion: (on: boolean) => on, useLoopLedger() {} };
-  const shimmer = phoneModule("../src/ui/Shimmer", { ...pieces, "./useMotion": motion, "./shimmerSteps": { startShimmerSteps: start("shimmer") }, "@react-native-masked-view/masked-view": "Mask" });
-  const chip = phoneModule("../src/features/chat/IslandChip", {
-    ...pieces, "@/ui": ui, "@/ui/useMotion": motion, "@/ui/Shimmer": shimmer, "@/ui/BotAvatar": { useReducedMotion: () => false },
-    "lucide-react-native": { Check: "Check" },
-    "react-native-reanimated": { __esModule: true, default: { View: "AnimatedView" }, Easing: { bezier: () => undefined }, ReduceMotion: {}, useSharedValue: (value) => ({ value }), useAnimatedStyle: () => ({}), withTiming: (v) => v },
-  });
-  const { Island } = islandModule({ "./IslandChip": chip, "./useElapsedClock": { useElapsedClock: () => 0 }, "@/state/chatPrefs": { useChatPrefs: (select) => select({ steps: "folded", thinking: "folded" }) } });
-  const item = { kind: "fold", live: true, run: { id: "live-chip", time: 0, status: "Working" } };
-  const row = (inView: boolean) => el(Island, { chatId: "c", group: false, item, inView });
-  const screen = await mount(row(true));
-  t.after(screen.unmount);
-  const mountedChip = screen.root.root.findByType(chip.IslandChip);
-  const label = screen.root.root.findByType(shimmer.Shimmer);
-  const layout = { nativeEvent: { layout: { width: 100 } } };
-  await act(async () => { for (const view of label.findAllByType("View" as never)) view.props.onLayout?.(layout); });
-  assert.deepEqual([...loops].sort(), ["shimmer", "spinner"]);
-  await act(async () => screen.root.update(row(false)));
-  assert.equal(loops.size, 0);
-  assert.equal(screen.root.root.findByType(chip.IslandChip), mountedChip);
-  await act(async () => screen.root.update(row(true)));
-  assert.deepEqual([...loops].sort(), ["shimmer", "spinner"]);
-});
-
-test("a collapsed receipt is the done chip and formats nothing when it scrolls into view", async (t) => {
-  let formatted = 0;
-  const { Island } = islandModule({
-    "@/state/chatPrefs": { useChatPrefs: (select) => select({ steps: "folded", thinking: "folded" }) },
-    "./useElapsedClock": {},
-    "./islandModel": { ...model, thoughtParts: (text) => { formatted++; return model.thoughtParts(text); } },
-  });
-  const entries = Array.from({ length: 100 }, (_, i) => ({ kind: "thought", key: String(i), text: "**Thinking** About " + i }));
-  const screen = await mount(el(Island, { chatId: "c", group: false, inView: true, item: { kind: "fold", run: { id: "r", time: 0, finished: 48_000 }, line: "Worked 48s", entries } }));
-  t.after(screen.unmount);
-  const chip = screen.root.root.findByType("Chip" as never);
-  assert.deepEqual([chip.props.state, chip.props.label], ["done", "Worked 48s"]);
-  assert.equal(formatted, 0);
-});
-
-test("an opened receipt is the finished card: the newest 3 steps, each opening its detail only when tapped", async (t) => {
-  const { Island } = islandModule({ "./useElapsedClock": { useElapsedClock: () => 0 } });
-  const steps = Array.from({ length: 5 }, (_, i) => ({ id: "s" + i, name: "read", label: "Read " + i, started: i * 1000, finished: i * 1000 + 500, status: "Done" }));
-  const screen = await mount(el(Island, { chatId: "c", group: false, inView: true, item: { kind: "fold", run: { id: "r", time: 0, finished: 6_000, status: "Completed", steps }, line: "Worked 6s · 5 steps", entries: [] } }));
-  t.after(screen.unmount);
-  const texts = () => screen.root.root.findAllByType("T" as never).map((node) => [node.props.children].flat().join(""));
-  // A finished turn is the one-row chip, whatever Steps and Thinking say; a tap opens the card.
-  assert.ok(!texts().includes("Finished in 6s"));
-  await act(async () => screen.root.root.findByType("Chip" as never).props.onPress());
-  assert.ok(texts().includes("Finished in 6s"));
-  assert.ok(texts().includes("5/5"));
-  const rows = screen.root.root.findAllByType("Tap" as never).filter((node) => /^Read \d/.test(node.props.accessibilityLabel ?? ""));
-  assert.deepEqual(rows.map((row) => row.props.accessibilityLabel), ["Read 4, done", "Read 3, done", "Read 2, done"]);
-  assert.equal(screen.root.root.findAllByType("StepDetail" as never).length, 0, "no step detail until one is opened");
-  for (const [i, row] of rows.entries()) {
-    await act(async () => row.props.onPress());
-    assert.equal(screen.root.root.findByType("StepDetail" as never).props.step.id, "s" + (4 - i));
-  }
-  // The inspector covers the card, not the space under its row, and its X closes it.
-  const inspector = screen.root.root.findByProps({ accessibilityViewIsModal: true });
-  assert.deepEqual([inspector.props.style.top, inspector.props.style.bottom], [0, 0]);
-  await act(async () => screen.root.root.findByProps({ accessibilityLabel: "Close step details" }).props.onPress());
-  assert.equal(screen.root.root.findAllByType("StepDetail" as never).length, 0);
-});
-
-test("a stopped or failed receipt is never a green Finished: its chip and card say how it ended, outcome first", async (t) => {
-  const { Island } = islandModule({ "./useElapsedClock": { useElapsedClock: () => 0 }, "@/state/chatPrefs": { useChatPrefs: (select) => select({ steps: "folded", thinking: "folded" }) } });
-  const steps = [{ id: "s0", name: "read", label: "Read 0", started: 0, finished: 500, status: "Done" }];
-  for (const [ending, state, line] of [["stopped", "stopped", "Stopped after 42s · 1 step"], ["timed-out", "stopped", "Timed out after 42s · 1 step"], ["failed", "failed", "Failed after 42s · 1 step"]]) {
-    const item = { kind: "fold", run: { id: "r-" + ending, time: 0, finished: 42_000, status: "Stopped", steps }, line, entries: [], ending };
-    const screen = await mount(el(Island, { chatId: "c", group: false, inView: true, item }));
-    const chip = screen.root.root.findByType("Chip" as never);
-    assert.equal(chip.props.state, state, ending);
-    assert.ok(chip.props.spoken.startsWith(line.split(" after")[0]), "the outcome is heard first: " + chip.props.spoken);
-    await act(async () => chip.props.onPress());
-    const texts = screen.root.root.findAllByType("T" as never).map((node) => [node.props.children].flat().join(""));
-    assert.ok(!texts.includes("Finished") && !texts.some((text) => text.startsWith("Finished in")), ending + ": " + texts.join("|"));
-    assert.ok(texts.includes(line.split(" after")[0]), "the badge says how it ended");
-    await screen.unmount();
-  }
-});
-
-test("an early ending without steps appears only once in the Now row", async (t) => {
-  const { IslandReceiptExpanded } = islandModule({ "./useElapsedClock": { useElapsedClock: () => 0 } });
-  for (const [ending, line] of [["stopped", "Stopped after 42s"], ["failed", "Failed after 42s"]]) {
-    const run = { id: ending, time: 0, finished: 42_000, ending };
-    const screen = await mount(el(IslandReceiptExpanded, { chatId: "c", run, line, onClose() {} }));
-    t.after(screen.unmount);
-    const row = screen.root.root.findByProps({ accessibilityLabel: line });
-    assert.deepEqual(row.findAllByType("T" as never).map((node) => node.props.children), [line]);
-  }
-});
-
-test("a turn whose only activity was an update keeps its receipt, and Log opens the activity view that shows the update", async (t) => {
+test("a finished turn is one quiet line: one element a screen reader hears whole; a tap opens its story on a hairline; Log opens the activity", async (t) => {
   const pushed: unknown[] = [];
-  const { Island } = islandModule({ "./useElapsedClock": { useElapsedClock: () => 0 }, "expo-router": { router: { push: (to) => pushed.push(to) } } });
-  const item = { kind: "fold", run: { id: "r", time: 0, finished: 30_000, status: "Completed" }, line: "Worked 30s", entries: [{ kind: "text", key: "i1", text: "Halfway there" }] };
-  const screen = await mount(el(Island, { chatId: "c", group: false, inView: true, item }));
+  const { FoldRow, useOpenFolds } = storyModule(pushed);
+  useOpenFolds.setState({}, true);
+  const screen = await mount(el(FoldRow, { chatId: "c", item: fold() }));
   t.after(screen.unmount);
-  await act(async () => screen.root.root.findByType("Chip" as never).props.onPress());
+  const line = () => screen.root.root.findAllByType("Tap" as never).find((node) => node.props.accessibilityState?.expanded !== undefined && node.props.accessibilityRole === "button")!;
+  assert.equal(line().props.accessibilityLabel, "Worked 2 minutes 14 seconds, 3 steps");
+  assert.deepEqual(line().props.accessibilityState, { expanded: false });
+  assert.equal(line().props.accessibilityHint, "Shows the steps");
+  assert.ok(line().props.style.minHeight >= 44, "a whole touch target");
+  assert.equal(screen.root.root.findAllByType("AnimatedView" as never).length, 0, "folded: no list");
+  await act(async () => line().props.onPress());
+  assert.deepEqual(line().props.accessibilityState, { expanded: true });
+  // Two thoughts, the stretch between them and the failed step: four lines for three steps.
+  const list = screen.root.root.findByType("AnimatedView" as never);
+  const rows = list.findAll((node) => node.type === ("Tap" as never));
+  assert.equal(rows.length, 4);
+  assert.deepEqual(rows.map((row) => row.props.accessibilityLabel), [
+    "Thought: Coupons apply in cart.total() and again on renewal.",
+    "Read a file, searched files, 2 seconds",
+    "Thought: Renewal should reuse the cart's discounted total.",
+    "Failed: npm test, 1 second. ✕ renewal applies coupon once. expected 90.00, received 81.00",
+  ]);
+  assert.ok(rows.every((row) => row.props.style.minHeight >= 44), "every row is a whole touch target");
+  assert.equal(list.props.style.borderLeftColor, "line", "the list sits on a hairline");
+  // A stretch's line opens the activity at its steps; the failed one at itself.
+  await act(async () => rows[1].props.onPress());
+  await act(async () => rows[3].props.onPress());
   const log = screen.root.root.findAllByType("Tap" as never).find((node) => node.props.accessibilityLabel === "Log");
-  assert.ok(log, "the finished card has Log");
+  assert.ok(log, "Log at the right of the opened line");
   await act(async () => log.props.onPress());
-  assert.deepEqual(pushed, [{ pathname: "/chat/activity", params: { chatId: "c", runId: "r" } }]);
+  assert.deepEqual(pushed, [
+    { pathname: "/chat/activity", params: { chatId: "c", runId: "r", stepId: "a" } },
+    { pathname: "/chat/activity", params: { chatId: "c", runId: "r", stepId: "c" } },
+    { pathname: "/chat/activity", params: { chatId: "c", runId: "r" } },
+  ]);
+  // The failed step's excerpt, in the danger colour.
+  const excerpt = list.findAll((node) => node.type === ("T" as never) && node.props.color === "danger" && node.props.numberOfLines === 2);
+  assert.equal(excerpt.length, 1);
 });
 
-test("a finished turn is the one-row chip with Steps and Thinking Open, and a tap opens it", async (t) => {
-  const { Island } = islandModule({ "./useElapsedClock": { useElapsedClock: () => 0 }, "@/state/chatPrefs": { useChatPrefs: (select) => select({ steps: "show", thinking: "show" }) } });
-  const steps = [{ id: "s0", name: "read", label: "Read 0", started: 0, finished: 500, status: "Done" }];
-  const screen = await mount(el(Island, { chatId: "c9", group: false, inView: true, item: { kind: "fold", run: { id: "r9", time: 0, finished: 6_000, status: "Completed", steps }, line: "Worked 6s · 1 step", entries: [] } }));
+test("Work in chat Full opens a turn's line by default; the person's choice for that turn wins", async (t) => {
+  const { FoldRow, useOpenFolds } = storyModule();
+  useOpenFolds.setState({}, true);
+  const screen = await mount(el(FoldRow, { chatId: "c2", item: fold({ open: true }) }));
   t.after(screen.unmount);
-  assert.equal(screen.root.root.findAllByType("Chip" as never).length, 1, "the finished turn is one row");
-  assert.equal(screen.root.root.findAllByType("StepDetail" as never).length, 0);
-  await act(async () => screen.root.root.findByType("Chip" as never).props.onPress());
-  assert.equal(screen.root.root.findAllByType("Chip" as never).length, 0, "a tap opens the card");
+  assert.equal(screen.root.root.findAllByType("AnimatedView" as never).length, 1, "open by default");
+  const line = screen.root.root.findAllByType("Tap" as never).find((node) => node.props.accessibilityState?.expanded === true)!;
+  await act(async () => line.props.onPress());
+  assert.equal(screen.root.root.findAllByType("AnimatedView" as never).length, 0, "closed by the person");
+  assert.deepEqual(useOpenFolds.getState(), { "c2:r": false });
+});
+
+test("a failed step and a turn that ended badly are called out in the danger colour", async (t) => {
+  const { FoldRow, useOpenFolds } = storyModule();
+  useOpenFolds.setState({}, true);
+  const failed = await mount(el(FoldRow, { chatId: "c3", item: fold({ line: "Worked 1m 2s · 6 steps · 1 failed", failed: "1 failed", spoken: "Worked 1 minute 2 seconds, 6 steps, 1 failed" }) }));
+  t.after(failed.unmount);
+  const words = failed.root.root.findAll((node) => node.type === ("T" as never) && node.props.color === "danger");
+  assert.ok(words.some((node) => String(node.props.children).includes("1 failed")), "· 1 failed in the danger colour");
+  const stopped = await mount(el(FoldRow, { chatId: "c4", item: fold({ line: "Stopped after 3m 10s · 14 steps", lead: "Stopped after 3m 10s", count: "14 steps", ending: "stopped", spoken: "Stopped after 3 minutes 10 seconds, 14 steps" }) }));
+  t.after(stopped.unmount);
+  assert.equal(stopped.root.root.findAllByType("TriangleAlert" as never).length, 1, "a warning mark leads it");
+  const line = stopped.root.root.findAllByType("Tap" as never).find((node) => node.props.accessibilityRole === "button" && node.props.accessibilityState)!;
+  assert.equal(line.props.accessibilityLabel, "Stopped after 3 minutes 10 seconds, 14 steps");
+});
+
+test("a turn whose only activity was an update keeps its line, which opens to the update", async (t) => {
+  const { FoldRow, useOpenFolds } = storyModule();
+  useOpenFolds.setState({}, true);
+  const item = fold({ line: "Worked 30s", lead: "Worked 30s", count: "", spoken: "Worked 30 seconds", entries: [{ kind: "text", key: "i1", text: "Halfway there" }] });
+  const screen = await mount(el(FoldRow, { chatId: "c5", item }));
+  t.after(screen.unmount);
+  const line = screen.root.root.findAllByType("Tap" as never).find((node) => node.props.accessibilityState?.expanded === false)!;
+  await act(async () => line.props.onPress());
+  const rows = screen.root.root.findByType("AnimatedView" as never).findAll((node) => node.type === ("Tap" as never));
+  assert.deepEqual(rows.map((row) => row.props.accessibilityLabel), ["Said: Halfway there"]);
 });
 
 test("a covered conversation releases its reasoning and the focused sheet can read its own", async (t) => {

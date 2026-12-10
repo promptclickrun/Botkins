@@ -1340,36 +1340,6 @@ article:focus-within .msg-actions {
 .attach-error {
   color: var(--danger);
 }
-/* In a chat the composer is a glass card over the end of the messages: they show through, blurred. */
-.composewrap .composer {
-  border-radius: 16px;
-  border: 1px solid var(--glass-edge);
-  background: var(--glass-fill-card);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-highlight), var(--glass-shadow);
-}
-.composewrap .composer:focus-within {
-  border-color: var(--line-strong);
-}
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .composewrap .composer {
-    background: var(--glass-fill-solid);
-  }
-}
-.composewrap .composer-shell.dragging .composer,
-.composer-shell.dragging .composer {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent-soft) 40%, var(--surface));
-}
-.composer .composer-attach {
-  align-self: flex-end;
-}
-.send.stop-quiet {
-  background: var(--sunken);
-  color: var(--ink);
-}
-
 /* Queue */
 .queued {
   display: flex;

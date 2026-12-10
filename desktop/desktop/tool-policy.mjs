@@ -47,6 +47,7 @@ export const TOOL_FAMILIES = [
   { id: "board", label: "Board", description: "Post and update Feed, Ideas, and Goals on Today." },
   { id: "apps", label: "Mini apps", description: "Launch and update standalone interactive app windows." },
   { id: "claudeArtifacts", label: "Claude artifacts", description: "Publish and update shareable Claude artifacts.", aliases: ["claude_artifacts"] },
+  { id: "images", label: "Image generation", description: "Make and change pictures with the image provider chosen in settings.", aliases: ["image_generation", "generate_image"] },
   { id: "routines", label: "Routines", description: "Create, update, pause, and delete scheduled routines." },
   { id: "workflows", label: "Workflows", description: "Build and run event-based workflow graphs." },
   { id: "phone", label: "Phone", description: "Calendar, contacts, health, location, photos, music, and mail on a paired phone." },
@@ -205,6 +206,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["update_app", "apps"],
   // claudeArtifacts
   ["claude_artifact", "claudeArtifacts"],
+  ["generate_image", "images"],
   // routines
   ["routine_list", "routines"],
   ["routine_notify_targets", "routines"],

@@ -1,5 +1,5 @@
-// The visible working island and chat header avatar with the phone's actual timer and animation
-// effects. Native layout and native animation execution are supplied by the fixture.
+// The rail's live segment (the turn under way: its dot, shimmering words and clock) and the chat
+// header avatar with the phone's actual timer and animation effects. Native layout and native animation execution are supplied by the fixture.
 import { createElement as el, Fragment, useState } from "react";
 import { phoneModule } from "./render-phone";
 
@@ -27,22 +27,22 @@ const { Shimmer } = phoneModule("../src/ui/Shimmer", {
   "@react-native-masked-view/masked-view": "Mask", "./useMotion": { useMotion: (on = true) => on, useLoopLedger() {} },
 });
 const elapsed = phoneModule("../src/features/chat/useElapsedClock", { "expo-router": router, "@/state/useAppActive": foreground });
-const motion = { duration() { return this; }, easing() { return this; }, reduceMotion() { return this; } };
-const { Island } = phoneModule("../src/features/chat/Island", {
-  "./AgentMessageRail": { AgentMessageRail: "AgentMessageRail" },
-  "./Aside": { UpdateBody: "UpdateBody" },
-  "./workers": { useChatWorkers: () => [] },
-  "react-native": native, "react-native-svg": svg, "expo-router": router,
-  "lucide-react-native": { ArrowUpRight: "Arrow", ChevronsDownUp: "Collapse", Clock: "Clock", Hand: "Hand", X: "X" },
-  "react-native-reanimated": { __esModule: true, default: { View: "View" }, Easing: { bezier: () => (t) => t }, FadeIn: motion, ReduceMotion: {} },
-  "@/state/hooks": { useCan: () => true }, "@/state/link": {},
-  "./IslandChip": { IslandChip: "Chip" }, "./RunActivity": { StepDetailBody: "StepDetail" }, "./request/focus": { focusRequest() {} },
-  "@/state/chatPrefs": { useChatPrefs: (select) => select({ steps: "show", thinking: "show" }) },
-  "@/ui": { BotAvatar, useTheme: () => ({ colors: {}, type: { footnote: { lineHeight: 16 } } }), T: "T", Tap: "Tap", tint: () => "", haptic: {} },
-  "@/ui/Shimmer": { Shimmer }, "./WorkRows": {}, "./useElapsedClock": elapsed,
+const { useLiveSegment } = phoneModule("../src/features/chat/LiveSegment", {
+  "expo-router": { router: { push() {} } },
+  "@/ui": { BreathDot: "Dot", T: "T", useTheme: () => ({ colors: { info: "info", warning: "warning" } }) },
+  "@/ui/Shimmer": { Shimmer },
+  "@/state/chatPrefs": { useChatPrefs: (select) => select({ work: "lines" }) },
+  "@/state/hooks": { useChat: () => undefined, useChatActivity: () => "talking" },
+  "./ContextRail": { registerRailSegment() {} },
+  "./useElapsedClock": elapsed,
 });
 
-export function WorkingChat({ chatId, item, inView = true }) {
-  return el(Fragment, null, el(BotAvatar, { state: "talking", animated: true, size: 30 }),
-    el(Island, { chatId, item, group: false, inView }));
+/** What the rail over the message box draws for the turn under way: its live segment (LiveSegment.tsx), as the rail mounts it. */
+function LiveRail({ chatId }) {
+  const segment = useLiveSegment(chatId);
+  return segment ? el("RailSegment", { accessibilityLabel: segment.spoken }, segment.content) : null;
+}
+
+export function WorkingChat({ chatId }) {
+  return el(Fragment, null, el(BotAvatar, { state: "talking", animated: true, size: 30 }), el(LiveRail, { chatId }));
 }

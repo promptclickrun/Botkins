@@ -274,51 +274,11 @@ button.lg-button.lg-compact[data-icon="only"] {
   font-size: calc(13.5px * var(--text-scale));
 }
 
-/* Glisse Glass floating dock & pill surfaces */
-.composer-glass.lg-glass {
-  border-radius: var(--radius-lg);
-  --lg-blur: 14px;
-  box-shadow:
-    inset 0 0 0 0.5px var(--lg-edge),
-    0 6px 24px color-mix(in srgb, var(--shadow-color) 14%, transparent);
-}
-
-.composer-glass.lg-glass[hidden] {
-  display: none;
-}
-
-.composer-glass .composer {
-  background: transparent;
-  border-color: transparent;
-}
-
-.composer-glass .composer:focus-within {
-  border-color: transparent;
-}
-
-.composer-glass:focus-within {
-  box-shadow:
-    inset 0 0 0 1px var(--line-strong),
-    0 8px 28px color-mix(in srgb, var(--shadow-color) 18%, transparent);
-}
-
 button.lg-button.lg-compact {
   height: 32px;
   padding: 0 12px;
   font-size: calc(13px * var(--text-scale));
   font-weight: 500;
-}
-
-button.lg-button.send-glass {
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border-radius: 50%;
-  flex: none;
-}
-
-button.lg-button.send-glass.stop-quiet {
-  opacity: 0.82;
 }
 
 .lg-input.lg-search-compact {

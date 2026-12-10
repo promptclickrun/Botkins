@@ -43,6 +43,10 @@ import { findNearby } from "./nearby";
 import { type BackgroundReason, createBackgroundController } from "./backgroundRelay";
 import { forgetBootCache, readBootCache, writeBootCache } from "./bootCache";
 import { BOOT_RECENT_CHATS, type BootCache, buildBootCache, CACHED_KEYS, type CachedChat, type ChatSummaryMark, homeChatIdOf, hydrationOf, staleBackgroundChats, topologyKey } from "./bootCacheLogic";
+import { createChatCache } from "./chatCache";
+import { cacheScopeOf, KEEP_RECENT } from "./chatCacheLogic";
+import { nativeChatSql } from "./chatCacheNative";
+import { clearListScrolling, isListScrolling, whenScrollIdle } from "./scrollGate";
 
 // One pairing, as versions before several computers saved it. It is read once and moved to the list.
 const LEGACY_KEY = "botkins.pairing.v1";
@@ -194,7 +198,10 @@ const background = createBackgroundController({
   initialState: AppState.currentState ?? "active",
   onBackground: () => {
     partsBatcher.flush();
+    // Nothing scrolls in the background, and the app may not come back: write now.
+    clearListScrolling();
     saveBootCacheNow();
+    void chatCache.flush({ force: true });
   },
   onSleep: () => {
     for (const c of allClients()) c.rest();
@@ -245,7 +252,7 @@ function follow(pairing: Pairing) {
     runSummaryDeltas: true,
     chatSummaryDeltas: true,
     chatPageDeltas: true,
-    hasChatPage: (chatId) => !!useApp.getState().chats[chatId],
+    hasChatPage: holdsComputersPage,
     textStreaming: (route) => textMode(useChatPrefs.getState().textStreaming && AppState.currentState === "active" && followedReplies().length > 0,
       route, useApp.getState().parts.meta?.capabilities),
     onParts: (incoming) => {
@@ -255,6 +262,8 @@ function follow(pairing: Pairing) {
     onState: (link) => {
       useApp.setState({ link, unified: false, unifiedHosts: [] });
       if (link === "online") nearbyPace.reset();
+      // This phone was removed: nothing the computer showed it stays readable on it.
+      if (link === "revoked") void chatCache.forgetServer(pairing.serverId);
     },
     onUnreachable: () => void lookNearby(pairing.serverId),
     onRoute: (route) => useApp.setState({ route }),
@@ -319,7 +328,7 @@ function followUnified() {
       runSummaryDeltas: true,
       chatSummaryDeltas: true,
       chatPageDeltas: true,
-      hasChatPage: (chatId) => !!useApp.getState().chats[idForHost(pairing.serverId, chatId, primaryId)],
+      hasChatPage: (chatId) => holdsComputersPage(idForHost(pairing.serverId, chatId, primaryId)),
       textStreaming: (route) =>
         textMode(
           useChatPrefs.getState().textStreaming &&
@@ -367,6 +376,7 @@ function followUnified() {
         if (pool.get(pairing.serverId) !== entry || entry.link === link) return;
         entry.link = link;
         if (link === "online") nearbyPace.reset();
+        if (link === "revoked") void chatCache.forgetServer(pairing.serverId);
         refreshUnifiedStatus();
         pushMergedUnifiedParts();
       },
@@ -430,7 +440,7 @@ async function lookNearby(serverId: string) {
   }
 }
 
-const EMPTY = { route: null, synced: false, hydrated: false, parts: {}, texts: {}, chats: {}, running: {}, contexts: {}, models: undefined, providers: undefined, skills: undefined } as const;
+const EMPTY = { route: null, synced: false, hydrated: false, parts: {}, texts: {}, chats: {}, fromDevice: {}, running: {}, contexts: {}, models: undefined, providers: undefined, skills: undefined } as const;
 
 // ---- The boot cache (bootCache.ts): the last session's bots, chats and Home chat, drawn on the
 // first frame while the link connects, then replaced in place by the computer's live state.
@@ -468,7 +478,7 @@ function hydrateFromCache(): Partial<ReturnType<typeof useApp.getState>> {
   if (!patch) return {};
   seed = lastCache = cache;
   if (cache.activeChat) prime(cache.activeChat.chatId, patch.chats[cache.activeChat.chatId]);
-  return patch;
+  return { ...patch, fromDevice: Object.fromEntries(Object.keys(patch.chats).map((id) => [id, cache.savedAt])) };
 }
 
 // The primed chat is followed beside the watched ones (publishWatch) but is not "on screen": a
@@ -507,6 +517,9 @@ function prime(chatId: string, cached: unknown) {
 export function primeChat(chatId: string, { ttlMs = 5_000, withReply = true }: { ttlMs?: number; withReply?: boolean } = {}) {
   if (!chatId) return;
   noteRecentChat(chatId);
+  // Read the chat back from the device first: it is drawn before the computer answers, and while the
+  // read is under way the link asks the computer only for what changed since (`hasChatPage`).
+  openFromDevice(chatId);
   if (watched.shown().includes(chatId)) return;
   clearTimeout(primeTimer);
   primed = { kind: "open", chatId, withReply };
@@ -589,6 +602,19 @@ function saveBootCacheNow() {
     if ((await writeBootCache(cache)) === false && savedFrom === from) savedFrom = null;
   });
 }
+/** Saves the boot cache, but not while a list is being scrolled: then once the last one stops. */
+let waitingForIdle = false;
+function saveBootCacheWhenIdle() {
+  if (!isListScrolling()) return saveBootCacheNow();
+  clearTimeout(saveTimer);
+  saveTimer = undefined;
+  if (waitingForIdle) return;
+  waitingForIdle = true;
+  void whenScrollIdle().then(() => {
+    waitingForIdle = false;
+    saveBootCacheNow();
+  });
+}
 /** Persists the current live state immediately and resolves once the write has finished. */
 export function flushBootCache(): Promise<void> {
   saveBootCacheNow();
@@ -598,9 +624,13 @@ let savingStarted = false;
 function startBootCacheSaves() {
   if (savingStarted) return;
   savingStarted = true;
+  chatCache.start();
   useApp.subscribe((state, prev) => {
     if (primed?.kind === "boot" && state.chats !== prev.chats && state.chats[primed.chatId] !== primed.cached) unprime();
+    // The chat cache let go of chats it holds on the device: not a deletion, and not a new page.
+    if (releasingChats) return;
     if (!state.synced || (state.parts === prev.parts && state.chats === prev.chats)) return;
+    if (state.parts.chats !== prev.parts.chats) pruneDeviceSoon();
     let evicted = false;
     if (state.chats !== prev.chats) {
       // Made only when a page changed, and then once: with a thousand chats this list is long.
@@ -622,15 +652,103 @@ function startBootCacheSaves() {
         }
       }
     }
-    // Persist immediately when a deleted/revoked chat was evicted; otherwise debounce bursts ~4 s.
-    if (evicted) saveBootCacheNow();
-    else saveTimer ??= setTimeout(saveBootCacheNow, SAVE_DELAY_MS);
+    // Persist soon when a deleted/revoked chat was evicted; otherwise debounce bursts. Never mid-scroll.
+    if (evicted) saveBootCacheWhenIdle();
+    else saveTimer ??= setTimeout(saveBootCacheWhenIdle, SAVE_DELAY_MS);
   });
 }
 /** Deletes a computer's caches once any write in flight has finished. */
 function forgetCached(serverId: string) {
   savedFrom = null;
   saving = saving.then(() => forgetBootCache(serverId));
+  void chatCache.forgetServer(serverId);
+}
+
+// ---- The chat cache (chatCache.ts): every chat the person opened, kept on the device as rows, so it
+// is shown at once when opened again and is let go from memory once left for a while.
+
+/** True while the chat cache lets go of chats it holds on the device (not a deletion). */
+let releasingChats = false;
+/** The chats that stay in memory: on screen, about to be, the Home chat and the few opened last. */
+function keptChats(): string[] {
+  const state = useApp.getState();
+  const home = homeChatIdOf(state.parts, usePrefs.getState().homeBot);
+  return [
+    ...watched.shown(),
+    ...replies.shown(),
+    ...reasoningWatchers.shown(),
+    ...(watched.keptPage() ? [watched.keptPage()!] : []),
+    ...(primed ? [primed.chatId] : []),
+    ...bgWatch,
+    ...(lastForegroundChat ? [lastForegroundChat.id] : []),
+    ...(home ? [home] : []),
+    ...recentChatIds.slice(0, KEEP_RECENT),
+  ];
+}
+const chatCache = createChatCache({
+  native: nativeChatSql,
+  keep: keptChats,
+  hostOf: (chatId) => (pool.size > 0 ? hostOfId(chatId, currentOf(kept)?.serverId ?? null) ?? "" : useApp.getState().pairing?.serverId ?? ""),
+  // The computer's own id for a chat (unified view scopes the ids of every computer but the first).
+  rawOf: (chatId) => parseScopedId(chatId)?.rawId ?? chatId,
+  // Every computer the phone is paired with. Unknown (nothing is purged) while the keychain can't be
+  // read or before the kept computers are loaded: an empty list would otherwise look like "none paired".
+  paired: () => (savedStorageLocked || !kept.list.length ? null : kept.list.map((pairing) => pairing.serverId)),
+  liveHost: (host) => (pool.size > 0 ? !!pool.get(host)?.synced : useApp.getState().synced),
+  release: (apply) => {
+    releasingChats = true;
+    try {
+      apply();
+    } finally {
+      releasingChats = false;
+    }
+  },
+});
+/** The scope of the chat cache for the computers in use: none for a profile pairing, as for the boot cache. */
+const chatCacheScope = () => {
+  const topology = currentTopology();
+  return topology ? cacheScopeOf(topology) : null;
+};
+/** A chat is being opened: it is the last to be let go, and is read back from the device when the store doesn't hold it. */
+function openFromDevice(chatId: string) {
+  chatCache.opened(chatId);
+  if (useApp.getState().chats[chatId] || !chatCache.available()) return;
+  void chatCache.restore(chatId);
+}
+/**
+ * Whether the store holds the computer's own page of a chat, which is what lets the computer send
+ * only what changed. The device's copy doesn't count: it has no side pane and may be cut to the
+ * device's cap, and a computer told the phone holds the page sends nothing when nothing changed. So
+ * for a chat shown from the device the computer sends its whole newest page, as for one not held.
+ */
+function holdsComputersPage(chatId: string) {
+  const state = useApp.getState();
+  return !!state.chats[chatId] && state.fromDevice[chatId] === undefined;
+}
+let pruneTimer: ReturnType<typeof setTimeout> | undefined;
+/** A live list of chats changed: chats the device holds that it no longer has are removed (soon, once). */
+function pruneDeviceSoon() {
+  if (!chatCache.available()) return;
+  clearTimeout(pruneTimer);
+  pruneTimer = setTimeout(() => {
+    pruneTimer = undefined;
+    const state = useApp.getState();
+    if (!state.synced || !Array.isArray(state.parts.chats)) return;
+    // Only a computer whose own list is live says what is gone; one still showing its boot cache doesn't.
+    const liveHosts = pool.size > 0
+      ? new Set([...pool.values()].filter((entry) => entry.synced).map((entry) => entry.pairing.serverId))
+      : new Set(client && state.pairing ? [state.pairing.serverId] : []);
+    chatCache.prune(new Set(state.parts.chats.map((chat) => chat.id)), liveHosts);
+  }, 1_000);
+  if (typeof pruneTimer === "object" && pruneTimer && "unref" in pruneTimer) (pruneTimer as { unref?: () => void }).unref?.();
+}
+/** Writes every chat page that changed, now, whatever scrolls (the app is going away). */
+export function flushChatCache(): Promise<void> {
+  return chatCache.flush({ force: true });
+}
+/** Resolves once every write and removal of the chat cache asked so far has finished. */
+export function chatCacheIdle(): Promise<void> {
+  return chatCache.idle();
 }
 
 /**
@@ -650,6 +768,7 @@ function startOver() {
   client?.stop();
   client = null;
   forgetComputer();
+  chatCache.setScope(chatCacheScope());
   clearTimeout(saveTimer);
   saveTimer = undefined;
   useApp.setState({ pairing, pairings: kept.list, unified: false, unifiedHosts: [], link: "connecting", ...EMPTY, ...(pairing && hydrateFromCache()) });
@@ -684,6 +803,7 @@ async function restoreSavedStorage() {
     // that flow once storage is available; the next launch can read the complete index.
     if (kept.list.length || useApp.getState().pairings.length) return;
     kept = startupComputers(saved.kept, usePrefs.getState().primaryHost);
+    chatCache.setScope(chatCacheScope());
     useApp.setState({ pairing: currentOf(kept), pairings: kept.list, link: "connecting", ...(currentOf(kept) && !useApp.getState().synced && hydrateFromCache()) });
     if (currentOf(kept)) followActive();
   } catch {
@@ -745,6 +865,7 @@ async function startApp() {
       }
     });
   }
+  if (!savedStorageLocked) chatCache.setScope(chatCacheScope());
   // The boot cache is drawn in the same update as `booted`, so the first frame after the splash
   // already shows the bots, the tab bar and the Home chat.
   const cached = !savedStorageLocked && pairing && !held.synced ? hydrateFromCache() : {};
@@ -931,7 +1052,9 @@ export function activateProfilePairing(pairing: Pairing) {
   client?.stop();
   activeProfilePairing = pairing;
   unprime();
-  useApp.setState({ pairing, link: "connecting", route: null, synced: false, hydrated: false, parts: {}, texts: {}, chats: {}, running: {}, contexts: {}, models: undefined, providers: undefined, skills: undefined });
+  // A profile pairing keeps nothing on the device, as the boot cache keeps nothing of it.
+  chatCache.setScope(null);
+  useApp.setState({ pairing, link: "connecting", route: null, synced: false, hydrated: false, parts: {}, texts: {}, chats: {}, fromDevice: {}, running: {}, contexts: {}, models: undefined, providers: undefined, skills: undefined });
   follow(pairing);
 }
 
@@ -1621,6 +1744,8 @@ export function onChatOnScreen(listener: () => void) {
  */
 export function watchChat(id: string, showsReply = false) {
   noteRecentChat(id);
+  // Opened another way than primeChat (a link, a notification, a screen coming back): read it back too.
+  openFromDevice(id);
   let stop!: () => void;
   let stopReply: (() => void) | undefined;
   batchWatch(() => {
@@ -1646,6 +1771,7 @@ export function watchChat(id: string, showsReply = false) {
         lastForegroundChat = null;
       }
     });
+    if (!watched.shown().includes(id)) chatCache.left(id);
     for (const tell of watchers) tell();
   };
 }
@@ -1662,6 +1788,20 @@ export async function loadEarlier(chatId: string) {
     useApp.setState((state) => (state.chats[chatId] ? { chats: { ...state.chats, [chatId]: { ...state.chats[chatId]!, loadingEarlier } } } : {}));
   setLoading(true);
   try {
+    // Pages the person loaded before are kept on the device: read them from there, at once.
+    const kept = await chatCache.readEarlier(chatId, view.from, 60);
+    if (kept) {
+      let joined = false;
+      useApp.setState((state) => {
+        const held = state.chats[chatId];
+        if (!held || held.from !== view.from || held.activeFork !== view.activeFork || held.layout !== view.layout) return {};
+        joined = true;
+        const runs = { ...held.runs };
+        for (const run of kept.runs) runs[run.id] ??= run;
+        return { chats: { ...state.chats, [chatId]: { ...held, from: kept.from, messages: [...kept.messages, ...held.messages], runs, loadingEarlier: false } } };
+      });
+      if (joined) return;
+    }
     const page = (await api["link.messages"](chatId, view.from, 60)) as ChatDetail | null;
     useApp.setState((state) => {
       const held = state.chats[chatId];
@@ -1745,6 +1885,11 @@ export async function syncForPush(ms: number) {
         : [];
     if (stale.length) {
       lastBgPrefetchAt = now;
+      // A chat let go from memory comes back from the device first, so the computer sends only what changed.
+      await Promise.race([
+        Promise.all(stale.filter((id) => !state.chats[id] && chatCache.has(id)).map((id) => chatCache.restore(id))),
+        new Promise((resolve) => setTimeout(resolve, 300)),
+      ]);
       bgWatch = stale;
       publishWatch();
       try {
@@ -1759,7 +1904,7 @@ export async function syncForPush(ms: number) {
       const writeBudget = Math.max(500, deadline - Date.now());
       let writeTimer: ReturnType<typeof setTimeout> | undefined;
       try {
-        await Promise.race([flushBootCache(), new Promise<void>((resolve) => { writeTimer = setTimeout(resolve, writeBudget); })]);
+        await Promise.race([Promise.all([flushBootCache(), chatCache.flush({ force: true })]), new Promise<void>((resolve) => { writeTimer = setTimeout(resolve, writeBudget); })]);
       } finally {
         clearTimeout(writeTimer);
       }

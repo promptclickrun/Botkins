@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { defineCapability } from './index.mjs';
 import { Pricer, parseRateTable, shippedTable } from '../../../pricing/index.mjs';
@@ -14,6 +14,13 @@ import { Pricer, parseRateTable, shippedTable } from '../../../pricing/index.mjs
 // cache's prefix is kept. Nothing earlier is ever changed or taken away. With the meter off no new
 // line is added; the ones already sent stay, for the same reason.
 //
+// The lines are kept in a file beside the session's own (`<session file>.meter.json`, METER_FILE),
+// not only with the session object: the pool lets an idle session go after fifteen minutes and
+// Botkins restarts, and the chat's next request would otherwise send every earlier result without
+// its line, so the model's cache of the conversation would be lost from the first tool round on.
+// A one-off session has no file and keeps none. The Next engine keeps its lines the same way, in
+// harness/next-context.mjs.
+//
 // The turn's message carries `meter` = { on, chatApi, chatPriced, overrides? } from the workspace
 // (Workspace.meterFor): whether Settings › General › Model meter is on for this model, the chat's API
 // price before this turn, and the person's price overrides (settings.pricing.overrides).
@@ -24,6 +31,39 @@ const usd = v => (v < 0.01 ? '$' + v.toFixed(3) : v < 100 ? '$' + v.toFixed(2) :
 const time = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? s + 's' : Math.floor(s / 60) + 'm' + String(s % 60).padStart(2, '0') + 's'; };
 /** Most lines a session remembers. One whose tool result has left the context (compaction) is forgotten first. */
 const KEEP = 2000;
+
+/** What a session's meter lines file is named after its own file (pool.mjs deleteSession removes both). */
+export const METER_FILE = '.meter.json';
+/** How long a new line waits to be written (one comes with every tool round). */
+const WRITE_MS = 10_000;
+
+/** The file a session's lines are kept in, or null for a session with no file (a one-off). */
+const linesFile = session => {
+  const file = session?.agentSession?.sessionManager?.getSessionFile?.();
+  return typeof file === 'string' && file ? file + METER_FILE : null;
+};
+/** A session's lines as its file holds them (toolCallId → line); empty with no file or a damaged one. */
+export function readLines(file) {
+  const lines = new Map();
+  if (!file || !existsSync(file)) return lines;
+  try {
+    for (const pair of JSON.parse(readFileSync(file, 'utf8'))) if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string') lines.set(pair[0], pair[1]);
+  } catch {}
+  return lines;
+}
+function writeLines(file, lines) {
+  if (!file) return;
+  // Whole or not at all (a temporary file, then a rename), and not flushed to the disk: the lines
+  // are a hint that saves a cache, and a lost file costs one request's.
+  const temp = file + '.' + process.pid + '.tmp';
+  try {
+    writeFileSync(temp, JSON.stringify([...lines]), { mode: 0o600 });
+    renameSync(temp, file);
+  } catch {
+    // Not kept this time (the folder is gone, the disk is full): the lines in memory still serve this session.
+    try { rmSync(temp, { force: true }); } catch {}
+  }
+}
 
 /** Whether the meter is on for a model: `setting` is "auto" | "on" | "off"; auto is on for a model marked frontier or with an xhigh or max thinking level. */
 export function meterOn(setting, model) {
@@ -133,14 +173,29 @@ export function meterHooks(pi, session) {
     const limit = spec?.contextLimit || session.agentSession?.model?.contextWindow;
     if (limit) m.context = { current: u.contextTokens ?? (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0) + (u.output || 0), limit };
   });
+  let timer = null;
+  const write = () => {
+    clearTimeout(timer);
+    timer = null;
+    if (session.meterLines) writeLines(linesFile(session), session.meterLines);
+  };
   pi.on('context', event => {
     const turn = session.turn;
     const spec = turn?.meterSpec;
-    const lines = (session.meterLines ??= new Map());
+    // A session opened again for its chat (after an idle release, a restart) takes up the lines it sent before.
+    const lines = (session.meterLines ??= readLines(linesFile(session)));
     const line = spec?.on && turn.meter ? meterLine({ turn: turn.meter, chat: { apiCost: spec.chatApi ?? 0, priced: spec.chatPriced !== false } }) : null;
+    const newest = event.messages.at(-1);
+    const fresh = line && newest?.role === 'toolResult' && newest.toolCallId && !lines.has(newest.toolCallId);
     const messages = withMeter(event.messages, lines, line);
+    if (fresh && !timer) {
+      timer = setTimeout(write, WRITE_MS);
+      timer.unref?.();
+    }
     if (messages) return { messages };
   });
+  // The session is let go (idle, closed, the app stopping): what waits is written now.
+  pi.on('session_shutdown', () => { if (timer) write(); });
 }
 
 export default defineCapability({ id: 'meter', extension(pi, ctx) { meterHooks(pi, ctx.session); } });

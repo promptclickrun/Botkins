@@ -1,5 +1,7 @@
 // Pure scroll timeline model for mobile chats (no React Native imports, tested by tests/scroll-timeline.test.ts).
-// Mirrors desktop/src/scrollTimelineModel.ts while handling the inverted FlatList ordering.
+// Mirrors desktop/src/scrollTimelineModel.ts. The open chat's list runs oldest to newest (ChatFeed.tsx):
+// `extractTimelineAnchors` and `resolveActiveAnchorIndex` read it that way. The two "Mobile" readers
+// of a newest-first list are kept for the lists that still are one.
 import { isSilentMessage } from "../../../link-host/silent-reply.mjs";
 import type { Message } from "@/link/types";
 import { isAgentMessage, isAnswerReceipt } from "./agentRailModel";
@@ -8,9 +10,9 @@ import { isA2uiProtocolPrompt, isVoiceTranscriptInterim, type Item } from "./tur
 export type TimelineAnchorKind = "user" | "assistant" | "workflow" | "alert" | "agent" | "command";
 
 export type MobileTimelineAnchor = {
-  /** Exact FlatList item key for scrolling and highlight pulse. */
+  /** The row's key in the list, for scrolling and the highlight pulse. */
   itemKey: string;
-  /** Index inside the inverted FlatList `data` array (0 = newest at bottom). */
+  /** The row's place in the list's `data` as it was read: oldest first for the open chat, newest first for an inverted list. */
   listIndex: number;
   /** Index of the message in the whole chat. */
   messageIndex: number;
@@ -186,13 +188,23 @@ export function formatAnchorLabel(message: Message): string {
  * Each anchor keeps its `itemKey` and inverted `listIndex` so tapping or scrubbing jumps directly.
  */
 export function extractMobileTimelineAnchors(invertedData: readonly Item[]): MobileTimelineAnchor[] {
+  return anchorsIn(invertedData, true);
+}
+
+/** The same anchors from a list that runs oldest to newest (the open chat's): `listIndex` is the row's place in it. */
+export function extractTimelineAnchors(items: readonly Item[]): MobileTimelineAnchor[] {
+  return anchorsIn(items, false);
+}
+
+function anchorsIn(data: readonly Item[], inverted: boolean): MobileTimelineAnchor[] {
   const anchors: MobileTimelineAnchor[] = [];
   const anchoredRuns = new Set<string>();
   let expectingReply = false;
   let previousMessage: Message | undefined;
 
-  for (let listIndex = invertedData.length - 1; listIndex >= 0; listIndex--) {
-    const item = invertedData[listIndex];
+  for (let step = 0; step < data.length; step++) {
+    const listIndex = inverted ? data.length - 1 - step : step;
+    const item = data[listIndex];
     if (item.kind !== "message") continue;
     const m = item.message;
     const prev = previousMessage;
@@ -428,6 +440,28 @@ export function resolveMobileActiveAnchorIndex(
     } else {
       break;
     }
+  }
+  return owning >= 0 ? owning : 0;
+}
+
+/**
+ * Which anchor owns what is on screen in a list that runs oldest to newest. `span` is the first and
+ * last rows on screen by their place in the list (-1 while unknown). The row a third of the way
+ * down what shows is taken, and the latest anchor at or above it owns it.
+ */
+export function resolveActiveAnchorIndex(anchors: readonly MobileTimelineAnchor[], span: { first: number; last: number }, atLatest: boolean): number {
+  if (anchors.length <= 1) return 0;
+  if (atLatest || span.first < 0 || span.last < span.first) return anchors.length - 1;
+  const row = Math.round(span.first + (span.last - span.first) * 0.3);
+  let low = 0;
+  let high = anchors.length - 1;
+  let owning = -1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (anchors[mid].listIndex <= row) {
+      owning = mid;
+      low = mid + 1;
+    } else high = mid - 1;
   }
   return owning >= 0 ? owning : 0;
 }

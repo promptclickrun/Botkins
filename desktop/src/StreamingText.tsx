@@ -1,11 +1,13 @@
 // A reply that is still arriving. Its finished Markdown blocks render once and are kept; only the
-// open last block is parsed again on each tick (src/markdownBlocks.ts says where the blocks end).
+// open last block is parsed again on each tick (src/markdownBlocks.ts says where the blocks end, and
+// its splitter looks only at the text that arrived since the last tick). A code fence that is still
+// open is shown as plain text in its box until it closes, then parsed and colored once.
 // While streaming (`!done`), trailing incomplete words are held back before secret redaction so
 // partial tokens cannot flash unredacted, and bursts > 96 chars are paced via rAF at >= 140 ch/s
 // (90 ms catchup) on whitespace/grapheme-safe boundaries.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { RichBody } from "./RichText";
-import { streamBlocks } from "./markdownBlocks";
+import { OpenCodeBlock, RichBody } from "./RichText";
+import { createBlockSplitter, streamParts } from "./markdownBlocks";
 import type { ChatFiles } from "./ChatFileLink";
 import {
   nextPacedLength,
@@ -113,11 +115,20 @@ export const StreamingText = memo(function StreamingText({
     onRevealRef.current?.();
   }, [visibleText]);
 
-  const blocks = useMemo(() => streamBlocks(visibleText), [visibleText]);
+  const splitter = useRef<ReturnType<typeof createBlockSplitter>>(null);
+  splitter.current ??= createBlockSplitter();
+  const { blocks, openFence } = useMemo(() => streamParts(visibleText, splitter.current!), [visibleText]);
+  const last = blocks.length - 1;
   // The blocks sit side by side in one box, so the page's spacing between a box's rows holds.
   return (
     <div className="md">
-      {blocks.map((block, index) => (block ? <RichBody key={index} text={block} files={files} /> : null))}
+      {blocks.map((block, index) =>
+        index === last && openFence && !done ? (
+          <OpenCodeBlock key={index} language={openFence.language} code={openFence.code} />
+        ) : block ? (
+          <RichBody key={index} text={block} files={files} fresh={index === last && !done} />
+        ) : null,
+      )}
     </div>
   );
 });

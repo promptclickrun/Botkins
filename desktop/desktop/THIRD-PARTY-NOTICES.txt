@@ -6,8 +6,45 @@ The DejaVu Serif font includes the Bitstream Vera license.
 The font licenses follow the software notices.
 
 The provider icons include artwork from T3 Code. Each provider owns its marks.
+The pull request view is adapted from T3 Code's pull request code. Each file below uses the
+T3 Code license below:
+- ../src/shared/pullRequest.ts: states, checks, reviews, words and the bounded word diff, from
+  apps/web/src/components/pullRequest/pullRequestPresentation.tsx, pullRequestIcons.tsx,
+  apps/mobile/src/features/pull-requests/pullRequestStatus.ts and the word diff limits of
+  apps/mobile/src/features/review/nativeReviewDiffAdapter.ts.
+- ../src/PullRequestPanel.tsx: the header and tabs, from apps/web/src/components/pullRequest/
+  PullRequestDetailLayout.tsx and PullRequestDetailPanel.tsx.
+- ../src/ChatPullRequests.tsx: a chat's pull request rows and the link preview, from
+  apps/web/src/components/pullRequest/PullRequestListRow.tsx, ThreadPullRequestsPanel.tsx and
+  PullRequestLinkPreview.tsx.
 The usage pricing rules in pricing/index.mjs are adapted from T3 Code's usage pricing
 (apps/server/src/usage/usagePricing.ts). Both use the T3 Code license below.
+The window's message box and model picker adapt the design of T3 Code's web composer
+(apps/web/src/components): src/composer.css and src/Composer.tsx from chat/ComposerSurface.tsx,
+chat/ChatComposer.tsx, ComposerPromptEditorTiptap.tsx, chat/ComposerPrimaryActions.tsx,
+chat/ComposerAttachmentStrip.tsx, chat/ComposerControl.tsx and ui/button.tsx; src/composerStop.ts
+from chat/ComposerPrimaryActions.tsx; src/ModelPicker.tsx, src/modelRail.ts and the picker's
+rules in src/models.css from chat/ProviderModelPicker.tsx, chat/ModelPickerContent.tsx,
+chat/ModelListRow.tsx and chat/ModelPickerSidebar.tsx. They use the T3 Code license below.
+The Agents panel and the rail over the message box adapt the design and code of T3 Code's
+subagent views: ../src/ChildWork.tsx (the Agents panel's rows, nesting rail, hover card and
+elapsed time) and the panel's rules in ../src/childwork.css, from apps/web/src/components/chat/
+ThreadSubagentsPanel.tsx, threadSubagentsPanel.logic.ts, SubagentTooltipContent.tsx and
+AgentElapsed.tsx; ../src/ContextRail.tsx and ../src/shared/contextRail.ts (the rail and its
+segments), from apps/mobile/src/features/threads/floating-working-control.tsx and the subagent
+pill segment of packages/client-runtime/src/state/threadSubagents.ts; and the tree in
+../src/shared/childWork.ts.
+They use the T3 Code license below.
+
+A chat's file explorer (the side pane's Files tab) is adapted from T3 Code's file browser, under the
+same license:
+- ../src/FilesPanel.tsx from apps/web/src/components/files/FileBrowserPanel.tsx (the compact lazy tree,
+  its density and its menu) and apps/web/src/components/files/useDirectoryEntries.ts (folders read
+  when opened, four at a time).
+- ../src/shared/fileTree.ts from apps/mobile/src/features/files/fileTree.ts (the tree's rows and their
+  flattening) and apps/web/src/components/files/ProjectFilePicker.logic.ts (the matched letters).
+- link/workspace-paths.mjs (the find's ranking) from
+  apps/web/src/components/files/ProjectFilePicker.logic.ts.
 
 The Botkins harness's Next engine (providers/botkins/next) runs OpenCode (github.com/anomalyco/opencode),
 downloaded at its pinned release into the data folder on first use. OpenCode uses the MIT License:

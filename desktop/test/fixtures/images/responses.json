@@ -1,0 +1,47 @@
+{
+  "//": "Provider answers recorded from each provider's documentation (read 2026-12-09; the URLs are in each adapter's header). `PICTURE` is replaced by a small PNG in base64 at test time; no answer here came from a live service.",
+  "openai": {
+    "ok": { "created": 1765238400, "background": "opaque", "data": [{ "b64_json": "PICTURE" }], "model": "gpt-image-2.6-flare", "output_format": "png", "size": "1536x1024" },
+    "two": { "created": 1765238400, "data": [{ "b64_json": "PICTURE" }, { "b64_json": "PICTURE" }] },
+    "refused": { "error": { "type": "image_generation_user_error", "code": "moderation_blocked", "message": "Your request was rejected by the safety system.", "moderation_details": { "moderation_stage": "input", "categories": ["harassment"] } } },
+    "badKey": { "error": { "message": "Incorrect API key provided: sk-proj-abcdefghijklmnopqrstuvwxyz1234. You can find your API key at https://platform.openai.com/account/api-keys.", "type": "invalid_request_error", "code": "invalid_api_key" } },
+    "busy": { "error": { "message": "Rate limit reached for gpt-image-2.6-flare.", "type": "requests", "code": "rate_limit_exceeded" } },
+    "url": { "created": 1765238400, "data": [{ "url": "https://images.example.test/out.png" }] }
+  },
+  "azure": {
+    "ok": { "created": 1698116662, "data": [{ "b64_json": "PICTURE" }] },
+    "refused": { "created": 1698435368, "error": { "code": "contentFilter", "message": "Your task failed as a result of our safety system." } },
+    "filtered": { "created": 1698435368, "error": { "code": "contentFilter", "message": "Generated image was filtered as a result of our safety system." } }
+  },
+  "gemini": {
+    "ok": { "id": "v1_abc", "status": "completed", "model": "gemini-nano-banana-3", "steps": [{ "type": "model_output", "content": [{ "type": "image", "mime_type": "image/png", "data": "PICTURE" }] }] },
+    "textOnly": { "id": "v1_def", "status": "completed", "steps": [{ "type": "model_output", "content": [{ "type": "text", "text": "I can't create that image because it would violate the safety policy." }] }] },
+    "failed": { "id": "v1_ghi", "status": "failed", "steps": [], "errors": [{ "code": "internal", "message": "The model is overloaded." }] },
+    "badKey": { "error": { "code": 400, "message": "API key not valid. Please pass a valid API key.", "status": "INVALID_ARGUMENT" } }
+  },
+  "fal": {
+    "submitted": { "request_id": "764cabcf-b745-4b3e-ae38-1200304cf45b", "response_url": "https://queue.fal.run/fal-ai/flux/requests/764cabcf-b745-4b3e-ae38-1200304cf45b", "status_url": "https://queue.fal.run/fal-ai/flux/requests/764cabcf-b745-4b3e-ae38-1200304cf45b/status", "cancel_url": "https://queue.fal.run/fal-ai/flux/requests/764cabcf-b745-4b3e-ae38-1200304cf45b/cancel", "queue_position": 2 },
+    "inQueue": { "status": "IN_QUEUE", "request_id": "764cabcf-b745-4b3e-ae38-1200304cf45b", "queue_position": 2, "response_url": "https://queue.fal.run/fal-ai/flux/requests/764cabcf-b745-4b3e-ae38-1200304cf45b" },
+    "inProgress": { "status": "IN_PROGRESS", "request_id": "764cabcf-b745-4b3e-ae38-1200304cf45b", "response_url": "https://queue.fal.run/fal-ai/flux/requests/764cabcf-b745-4b3e-ae38-1200304cf45b", "logs": [] },
+    "completed": { "status": "COMPLETED", "request_id": "764cabcf-b745-4b3e-ae38-1200304cf45b", "response_url": "https://queue.fal.run/fal-ai/flux/requests/764cabcf-b745-4b3e-ae38-1200304cf45b", "logs": [], "metrics": { "inference_time": 3.42 } },
+    "completedError": { "status": "COMPLETED", "request_id": "764cabcf-b745-4b3e-ae38-1200304cf45b", "error": "Request timed out", "error_type": "request_timeout" },
+    "result": { "images": [{ "url": "https://v3.fal.media/files/rabbit/abc123.png", "width": 1024, "height": 1024, "content_type": "image/png" }], "timings": { "inference": 3.1 }, "seed": 42, "has_nsfw_concepts": [false], "prompt": "a fox" },
+    "flagged": { "images": [{ "url": "https://v3.fal.media/files/rabbit/abc123.png", "width": 1024, "height": 1024, "content_type": "image/jpeg" }], "has_nsfw_concepts": [true], "prompt": "a fox" },
+    "refused": { "detail": [{ "loc": ["body", "prompt"], "msg": "The content could not be processed because it contained material flagged by a content checker.", "type": "content_policy_violation", "url": "https://docs.fal.ai/errors#content_policy_violation" }] },
+    "badKey": { "detail": "Authentication is required to access this application." }
+  },
+  "a1111": {
+    "ok": { "images": ["PICTURE"], "parameters": {}, "info": "{}" },
+    "progress": { "progress": 0.45, "eta_relative": 3.1, "state": { "job": "", "sampling_step": 9, "sampling_steps": 20 }, "current_image": null, "textinfo": null }
+  },
+  "comfyui": {
+    "queued": { "prompt_id": "f3e1c0de-1111-2222-3333-444455556666", "number": 0, "node_errors": {} },
+    "badCheckpoint": { "error": { "type": "prompt_outputs_failed_validation", "message": "Prompt outputs failed validation", "details": "" }, "node_errors": { "4": { "errors": [{ "type": "value_not_in_list", "message": "Value not in list", "details": "ckpt_name: 'missing.safetensors' not in ['v1-5-pruned-emaonly.safetensors']" }], "class_type": "CheckpointLoaderSimple" } } },
+    "history": { "f3e1c0de-1111-2222-3333-444455556666": { "prompt": [], "outputs": { "9": { "images": [{ "filename": "Botkins_00001_.png", "subfolder": "", "type": "output" }] } }, "status": { "status_str": "success", "completed": true, "messages": [] } } }
+  },
+  "codex": {
+    "completed": { "type": "imageGeneration", "id": "call_1", "status": "completed", "revisedPrompt": "A red fox", "failure": null, "result": "PICTURE", "generationId": null },
+    "limit": { "type": "imageGeneration", "id": "call_1", "status": "failed", "revisedPrompt": "A red fox", "failure": { "type": "usageLimitExceeded", "limitId": "images", "resetsAt": 1765300000 }, "result": "", "generationId": null },
+    "refusedSaid": "I couldn't make that picture: image generation failed: Your request was rejected by the safety system."
+  }
+}

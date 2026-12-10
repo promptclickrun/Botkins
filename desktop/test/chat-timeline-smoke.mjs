@@ -1,6 +1,7 @@
-// Renderer smoke for the ordered turn timeline. It uses only synthetic workspace data: no
-// provider call is made. The folded transcript must retain the person's steer, and the side pane's
-// Activity tab (Details) must expose work hidden by the Thinking and updates preference.
+// Renderer smoke for the ordered turn timeline (direction C of the work display, 2026-12-09). It uses
+// only synthetic workspace data: no provider call is made. A finished turn is one quiet line under
+// its reply that opens to story lines; the transcript keeps the person's steer; the turn under way is
+// the rail's live segment; and the side pane's Activity tab (Log) has all of the work.
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -91,20 +92,22 @@ try {
   await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), chatId);
   // A thread is headed by its own name, with its bot's under it.
   await expect(page.locator(".chathead-title")).toContainText(bot.name);
-  // Use the same viewer-local preference record and change event as Settings.
-  const display = (steps, thinking, foldFinishedSteps) => page.evaluate((choices) => {
+  // Use the same viewer-local preference record and change event as Settings (Work in chat).
+  const display = (work) => page.evaluate((choices) => {
     localStorage.setItem("botkins.chatDisplay", JSON.stringify(choices));
     window.dispatchEvent(new Event("botkins.chatDisplay"));
-  }, { steps, stepsPicked: true, thinking, thinkingPicked: true, foldFinishedSteps });
+  }, { work });
   const current = await page.evaluate(() => window.botkins.snapshot());
   // The window keeps the newest whole state it was sent (src/hotState.ts): the test's states stay newer
   // than any the app sends while the test clicks around.
   let seq = 1e9;
   const publish = () => app.evaluate(({ BrowserWindow }, snapshot) => BrowserWindow.getAllWindows()[0].webContents.send("changed", snapshot), { ...current, seq: ++seq });
-  await display("folded", "hidden", true);
-  // A one-bot turn's work is the activity island: folded, a finished turn is the done chip.
-  const doneChip = page.locator(".island-chip[data-state=done]");
-  await expect(doneChip).toContainText("Worked");
+  await display("lines");
+  // A finished turn is one quiet line under its reply: no chip, no card.
+  const doneLine = page.locator(".work-story-line").first();
+  await expect(doneLine).toContainText("Worked");
+  await expect(doneLine).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".island-chip, .island-card, .timeline-fold-line")).toHaveCount(0);
   await expect(page.locator("article.user").filter({ hasText: "Continue with the second file" })).toBeVisible();
   await expect(page.locator("article.assistant")).toContainText("All done.");
   const order = await page.locator(".chat-column > *").evaluateAll((nodes) => nodes.map((node) => node.textContent ?? ""));
@@ -120,12 +123,12 @@ try {
   await page.mouse.move(0, 0);
   await expect(footerActions).toHaveCSS("opacity", "0");
   const rest = await footer.evaluate((row) => {
-    const label = row.querySelector(".island-chip-txt");
+    const label = row.querySelector(".work-story-words");
     const main = row.querySelector(".msg-footer-main").getBoundingClientRect();
     return { clipped: label.scrollWidth > label.clientWidth, main: main.width, row: row.getBoundingClientRect().width, height: row.getBoundingClientRect().height };
   });
-  assert.equal(rest.clipped, false, "the receipt is not truncated in a 720px window");
-  assert.equal(rest.main, rest.row, "the receipt group fills the footer row");
+  assert.equal(rest.clipped, false, "the turn's line is not truncated in a 720px window");
+  assert.equal(rest.main, rest.row, "the line's group fills the footer row");
   assert.ok(rest.height <= 32, "the footer stays one row: " + rest.height);
   const rightEdge = () => footer.evaluate((row) => Math.abs(row.getBoundingClientRect().right - row.querySelector(":scope > .msg-actions").getBoundingClientRect().right));
   await reply.hover({ position: { x: 10, y: 6 } });
@@ -139,7 +142,7 @@ try {
   await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), plainChatId);
   const plain = page.locator("article.assistant").filter({ hasText: "Hello there." });
   const plainFooter = plain.locator(".msg-footer");
-  await expect(plainFooter.locator(".island-slot, .timeline-fold-line")).toHaveCount(0);
+  await expect(plainFooter.locator(".work-story-line")).toHaveCount(0);
   const plainActions = plainFooter.locator("> .msg-actions");
   await page.mouse.move(0, 0);
   await expect(plainActions).toHaveCSS("opacity", "0");
@@ -169,11 +172,14 @@ try {
     await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "light", backdrop: "clean" } }));
   }
   await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win.setSize(1200, 800); win.setMinimumSize(760, 560); });
-  // The chip opens to the finished card, and its Log opens the side pane's Activity tab.
-  await doneChip.click();
-  await expect(page.locator(".island-card .island-badge")).toHaveText("Finished");
-  await page.locator(".island-card").getByRole("button", { name: /^Log/ }).click();
-  // Log is the side pane's Activity tab: the whole story, the thinking and updates the chat hides included.
+  // The line opens in place to its story: the thought, then one line for the stretch of work, on a hairline.
+  await doneLine.click();
+  await expect(doneLine).toHaveAttribute("aria-expanded", "true");
+  const list = page.locator(".work-story-list").first();
+  await expect(list).toContainText("Read the workspace before writing.");
+  await expect(list.locator(".work-story-row.work")).not.toHaveCount(0);
+  // Log opens the side pane's Activity tab: the whole story, the thinking and updates included.
+  await page.locator(".work-story-log").first().click();
   const activity = page.locator(".activity-inspector");
   await expect(page.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
   await expect(activity).toContainText("I checked the first file.");
@@ -185,10 +191,11 @@ try {
   const story = await activity.locator(".insp-list").innerText();
   assert.ok(inOrder(story, ["Read the workspace before writing", "I checked the first file.", "Read file", "Inspect result"]), "the story is in the order it happened: " + story);
   assert.doesNotMatch(story, /Build in background/, "a background command belongs to Crew, not Activity");
-  // Once finished, the crew summary is folded into the island's receipt rather than a separate crew card.
+  // Once finished, the crew is said in the turn's line: no crew card.
   await expect(page.getByRole("region", { name: "Crew" })).toHaveCount(0);
-  await expect(page.locator(".island-card .island-now")).toContainText(/\d+ (helper|command)s? finished/);
-  await page.locator(".island-card").getByRole("button", { name: "Collapse" }).click();
+  await expect(doneLine).toContainText(/\d+ (helper|command)s? finished/);
+  await doneLine.click();
+  await expect(page.locator(".work-story-list")).toHaveCount(0);
   const taskRail = page.getByRole("button", { name: /^Todos / });
   await expect(taskRail).toHaveCount(1);
   await expect(taskRail).toHaveText("Todos 1/2");
@@ -197,23 +204,25 @@ try {
   await taskRail.click();
   const activeRun = current.runs.find((run) => run.id === runId);
   activeRun.status = "Working";
+  // A turn under way has its stream open, as the computer sends it (the rail's Agents follows the turn's workers then).
+  current.streams = { ...current.streams, [chatId]: "" };
   await publish();
-  // While the turn runs, the crew card sits in the feed and a row opens the Crew tab on that helper.
-  const crewCard = page.getByRole("region", { name: "Crew" });
-  await expect(crewCard.locator(".crew-card-head")).toHaveAttribute("aria-expanded", "false");
-  await expect(crewCard).toContainText(/1 (helper|command)/);
-  await crewCard.locator(".crew-card-head").click();
-  await crewCard.getByRole("button", { name: /^File reader/ }).click();
-  await expect(page.getByRole("tab", { name: "Crew" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator(".crew-member")).toContainText("Reads the second file");
+  // While the turn runs there is no crew card and no line in the chat: its step and clock are the
+  // rail's live segment, first in the rail, and a click opens Activity on the turn.
+  await expect(page.getByRole("region", { name: "Crew" })).toHaveCount(0);
+  await expect(page.locator(".turn-status-line, .island-chip")).toHaveCount(0);
+  const liveSegment = page.locator(".cw-rail-seg.live");
+  await expect(liveSegment).toBeVisible();
+  await expect(liveSegment.locator(".cw-rail-clock")).toHaveText(/^\d+:\d\d/);
+  assert.equal(await page.locator(".cw-rail-seg").first().getAttribute("data-key"), "live", "the live segment leads the rail");
+  assert.match(await liveSegment.getAttribute("aria-label") ?? "", /\d+ (second|minute|hour)s?/, "it says how long, for a screen reader");
+  await liveSegment.click();
+  // Helpers stay reachable through the rail's Agents segment, background commands through the side pane's Crew tab.
+  await page.getByRole("tab", { name: "Crew" }).click();
   await expect(page.getByRole("tabpanel", { name: "Crew" })).toContainText("Build in background");
-  await crewCard.locator(".crew-card-head").click();
-  // While the live island is in view the quiet status line above the message box hides; the card's Log
-  // opens Activity on the turn, and the story follows new steps.
-  await expect(page.locator(".island-chip[data-state=run]")).toBeVisible();
-  await expect(page.locator(".turn-status-line")).toHaveCount(0);
-  await page.locator(".island-chip").click();
-  await page.locator(".island-card").getByRole("button", { name: /^Log/ }).click();
+  await page.locator('.cw-rail-seg[data-key="agents"]').click();
+  await expect(page.locator(".side-pane")).toContainText("File reader");
+  await liveSegment.click();
   await expect(page.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
   await expect(activity.locator(".insp-row").last()).toContainText("Inspect result");
   activeRun.steps.push({ id: "live", name: "bash", label: "Check result", status: "Running", started: now + 31 });
@@ -221,6 +230,7 @@ try {
   await expect(activity.locator(".insp-row").last()).toContainText("Check result");
   const activeChat = current.chats.find((chat) => chat.id === chatId);
   activeRun.status = "Completed";
+  delete current.streams[chatId];
   activeChat.todos = activeRun.todos;
   const nextTurn = () => {
     const id = randomUUID();
@@ -267,83 +277,53 @@ try {
   }
   run.status = "Working";
   delete run.finished;
-  // A fresh turn: the island keeps the person's chip or card choice per turn, and this one was opened above.
+  // A fresh turn under way, with Work in chat Lines: no step rows and no thought rows in the chat,
+  // only the newest thought as it streams, and the bot's updates where they came.
   run.id = randomUUID();
   for (const message of chat.messages) if (message.runId === runId) message.runId = run.id;
-  await display("folded", "folded", true);
+  await display("lines");
   await publish();
   const column = page.locator(".chat-column");
-  const chip = column.locator(".island-chip");
-  // Folded: the island starts as the chip, labeled from the run. Updates are their own switch:
-  // they stay in the chat whatever Steps and Thinking are set to.
-  await expect(chip).toHaveAttribute("data-state", "run");
-  await expect(column).not.toContainText(titles[0]);
-  await expect(column).not.toContainText(firstThought);
-  await expect(column).toContainText(interim);
-  await expect(column.locator(".work-step-label")).toHaveCount(0);
   const closeRail = async () => {
     const close = page.getByRole("button", { name: "Close side pane" });
     if (await close.isVisible()) await close.click();
   };
-  // Open starts the island as the card on a new turn: the Now row, a segment per step and the
-  // newest three finished steps. A helper's own step ("Helper search") is the crew's: 5 steps.
-  const folded = run.id;
-  run.id = randomUUID();
-  for (const message of chat.messages) if (message.runId === folded) message.runId = run.id;
-  await display("open", "open", false);
-  await publish();
-  const card = column.locator(".island-card");
-  await expect(card).toHaveCount(1);
-  await expect(card.locator(".island-badge")).toHaveText("Running");
-  await expect(card.locator(".island-prog span")).toHaveCount(5);
-  await expect(card.locator(".island-step")).toHaveCount(3);
-  await expect(card.locator(".island-cnt")).toHaveText("5/5");
+  await expect(column.locator(".live-thought")).toContainText(secondThought);
+  await expect(column).not.toContainText(titles[0]);
+  await expect(column).not.toContainText(firstThought);
   await expect(column).toContainText(interim);
-  await expect(column.locator(".work-step-label")).toHaveCount(0);
-  // A step opens its inspector over the list.
-  await card.locator(".island-step").first().click();
-  await expect(card.locator(".island-insp")).toContainText("Share");
-  await card.getByRole("button", { name: "Close" }).click();
-  await expect(card.locator(".island-insp")).toHaveCount(0);
-  // Collapse is the chip, for this turn only: the choice is not saved to settings.
-  await card.getByRole("button", { name: "Collapse" }).click();
-  await expect(chip).toHaveAttribute("data-state", "run");
+  await expect(column.locator(".work-step-label, .island-card, .island-chip")).toHaveCount(0);
+  // Off: nothing of the work in the chat while it runs; the rail still says what is happening.
+  await display("off");
+  await expect(column.locator(".live-thought")).toHaveCount(0);
+  await expect(page.locator(".cw-rail-seg.live")).toBeVisible();
+  // Full: the turn ends and its line starts open: the thoughts, a line for each stretch of work, and
+  // the failed step as a line of its own. A helper's own step ("Helper search") is the crew's: 5 steps.
+  await display("full");
   run.status = "Completed";
   run.finished = now + 40;
   chat.messages.push({ ...final, runId: run.id });
   await publish();
   await expect(column).toContainText("All done.");
-  // The finished island is the done chip under the answer.
-  await expect(column.locator(".island-chip[data-state=done]")).toContainText("5 steps");
-  assert.ok(inOrder(await column.innerText(), ["All done.", "Worked"]), "the receipt is under the answer");
-  await expect(column.locator(".timeline-fold-line")).toHaveCount(0);
-  // Failed only: no step rows in the chat; the island holds the turn.
-  await display("failed", "hidden", false);
-  await expect(column.locator(".work-step-label")).toHaveCount(0);
-  await expect(column.locator(".interim-update")).toHaveCount(0);
-  await expect(column).not.toContainText(firstThought);
+  await expect(page.locator(".cw-rail-seg.live")).toHaveCount(0);
+  const line = column.locator(".work-story-line").last();
+  await expect(line).toContainText("5 steps");
+  await expect(line.locator(".work-story-failed")).toHaveText(/1 failed/);
+  await expect(line).toHaveAttribute("aria-expanded", "true");
+  assert.ok(inOrder(await column.innerText(), ["All done.", "Worked"]), "the line is under the answer");
+  const fullList = column.locator(".work-story-list").last();
+  await expect(fullList.locator(".work-story-row.thought")).toHaveCount(2);
+  await expect(fullList.locator(".work-story-row.failed")).toContainText("Failed check");
+  assert.ok((await fullList.locator(".work-story-row").count()) <= 6, "the list follows the thoughts, not the steps");
+  // A stretch's line opens the side pane's Activity at its steps.
+  await fullList.locator(".work-story-row.work:not(.failed) .work-story-work").first().click();
+  await expect(page.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
+  await closeRail();
+  // Off: no line under the reply; the message's menu still opens the turn's activity.
+  await display("off");
+  await expect(column.locator(".work-story")).toHaveCount(0);
   await expect(column).toContainText("All done.");
-  chat.messages = [];
-  run.status = "Working";
-  delete run.finished;
-  run.id = randomUUID();
-  await display("open", "open", false);
-  await publish();
-  await expect(column.locator(".island-slot")).toHaveCount(1);
-  await expect(column.locator(".island-card")).toHaveCount(1);
-  // With Steps and Thinking Open, the turn ends and its card folds to the done chip, as on the phone.
-  run.status = "Completed";
-  run.finished = now + 50;
-  chat.messages.push({ ...final, runId: run.id });
-  await publish();
-  await expect(column.locator(".island-chip[data-state=done]")).toContainText("Worked");
-  await expect(column.locator(".island-card")).toHaveCount(0);
-  // A click on the receipt opens the finished card, and it stays open as the chat draws again.
-  await column.locator(".island-chip[data-state=done]").click();
-  await expect(column.locator(".island-card .island-badge")).toHaveText("Finished");
-  await publish();
-  await expect(column.locator(".island-card .island-badge")).toHaveText("Finished");
-  await display("folded", "folded", true);
+  await display("lines");
   // A group turn has one run but several speakers. Each final reply must stay in the message
   // order around the shared activity, and the run's current speaker owns the live/status avatar.
   await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), groupChatId);
@@ -356,22 +336,22 @@ try {
   assert.ok(speakers.includes("Pip") && speakers.includes("Scout"), "group replies retain speaker identity");
   const groupOrder = await page.locator(".chat-column > *").evaluateAll((nodes) => nodes.map((node) => node.textContent ?? ""));
   assert.ok(groupOrder.findIndex((text) => text.includes("Pip found an answer")) < groupOrder.findIndex((text) => text.includes("Scout found an answer")), "group replies retain order");
-  await page.locator(".timeline-fold-line").click();
-  await expect(page.locator(".chapter-summary")).toContainText("Pip is checking");
+  await page.locator(".work-story-line").click();
+  await expect(page.locator(".work-story-list")).toContainText("Pip is checking");
   const groupRun = current.runs.find((item) => item.id === groupRunId);
   groupRun.status = "Working";
   delete groupRun.finished;
   await publish();
-  // A group turn has no island: its quiet status line opens Activity.
-  const statusLine = page.locator(".turn-status-line");
-  await statusLine.click();
+  // A group turn under way is the rail's live segment too, and it opens Activity.
+  await page.locator(".cw-rail-seg.live").click();
   await expect(page.locator(".activity-inspector")).toContainText("Pip is checking");
   await page.getByRole("button", { name: "Close side pane" }).click();
   groupRun.status = "Completed";
   groupRun.finished = groupNow + 50;
   await publish();
-  await expect(page.getByRole("region", { name: "Turn activity" }).locator(".timeline-fold-line")).toHaveAttribute("aria-expanded", "false");
-  console.log("Timeline renderer smoke: single and group turns retain order, speaker identity, and folded activity.");
+  // The line keeps the person's own choice for the turn while the window is open: it was opened above.
+  await expect(page.getByRole("region", { name: "Turn activity" }).locator(".work-story-line")).toHaveAttribute("aria-expanded", "true");
+  console.log("Timeline renderer smoke: single and group turns retain order, speaker identity, and a quiet line for their work; the turn under way is the rail's.");
 } finally {
   if (app) await app.close().catch(() => {});
   rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

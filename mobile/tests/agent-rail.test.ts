@@ -27,7 +27,6 @@ import { finishedCrewLine, crewOf } from "../src/features/chat/activityStory";
 import { formatFeedWork, isStepCoveredByRail } from "../src/features/chat/activityModel";
 import { baseParts } from "../link-host/parts.mjs";
 import { continuingKeys } from "../src/features/chat/chatSides";
-import { inlineFoldLabel } from "../src/features/chat/fold";
 import { islandLines } from "../src/features/chat/islandModel";
 import { chatTimeline } from "../src/features/chat/turn";
 import type { Bot, Message, Run } from "../src/link/types";
@@ -180,15 +179,15 @@ test("mobile chatTimeline mixed run: hides correlated rail calls, keeps uncovere
     runs: { r1: run },
     timeline: true,
     group: false,
-    prefs: { steps: "show", thinking: "show", foldFinishedSteps: false },
+    prefs: { work: "full" },
   });
 
   // Agent calls are dividers in the chat now (the Workers notch holds their runs), never a rail card.
   assert.equal(items.some((item) => (item.kind as string) === "agent-rail"), false, "no agent rail in the chat history");
   assert.ok(items.some((item) => item.kind === "call"), "each agent call draws its dividers");
-  const workItems = items.filter((item) => item.kind === "work");
+  const folds = items.filter((item) => item.kind === "fold");
   assert.deepEqual(
-    workItems.flatMap((w) => w.steps).map((s) => s.id),
+    folds.flatMap((fold) => fold.entries).flatMap((entry) => (entry.kind === "step" ? [entry.step.id] : [])),
     ["s1", "s4", "s5"],
     "delegated calls appear once via rail card while uncovered & failed task_create steps remain visible",
   );
@@ -249,11 +248,11 @@ test("mobile legacy rail entries without toolCallId preserve unprovable or ambig
     runs: { "r-legacy": legacyRun },
     timeline: true,
     group: false,
-    prefs: { steps: "show", thinking: "show", foldFinishedSteps: false },
+    prefs: { work: "full" },
   });
-  // Call dividers sit between the steps where each call was sent, so the steps can fall into more than one row.
-  const workItems = items.filter((item) => item.kind === "work");
-  assert.deepEqual(workItems.flatMap((w) => w.steps).map((s) => s.id), ["s-self", "s-unprovable", "s-ask-dup-1", "s-ask-dup-2"]);
+  // The steps a turn's line opens to: the ones no rail card covers.
+  const folds = items.filter((item) => item.kind === "fold");
+  assert.deepEqual(folds.flatMap((fold) => fold.entries).flatMap((entry) => (entry.kind === "step" ? [entry.step.id] : [])), ["s-self", "s-unprovable", "s-ask-dup-1", "s-ask-dup-2"]);
 
   const phoneWork = formatFeedWork(legacyRun);
   const linkParts = baseParts({ runs: [legacyRun] }, {});
@@ -542,7 +541,7 @@ test("chatTimeline draws agent calls as dividers, folded or not, and never as a 
     steps: [{ id: "s1", name: "read_file", label: "Read config", status: "Done", started: T0 + 100, finished: T0 + 400 }],
     teamwork: [{ id: "a1", botId: "glory", fromBotId: "alfie", message: "Audit", status: "answered", reply: "All clear", started: T0 + 500, finished: T0 + 1000 }],
   };
-  const foldedPrefs = { thinking: "show" as const, steps: "open" as const, foldFinishedSteps: true, island: true };
+  const foldedPrefs = { work: "full" as const };
   const foldedItems = chatTimeline({
     messages: [
       { role: "user", text: "Check fleet", runId: "r-folded", time: T0 },

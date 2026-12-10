@@ -3,7 +3,9 @@
 // 2. Appearance (mode, lightTheme, darkTheme, backdrop, font, textSize + textSizePicked, agentMessages, agentBubbleColor).
 //    Animations stays per device: the phone's switch never moves the computer's, nor the reverse.
 // 3. Menu layout / All-page arrangement (`bar`, `allOrder` <-> host `settings.sidebar`)
-// 4. Chat display (`steps`, `thinking`, `updates`, `foldFinishedSteps`, `completionPosition`, `botTap`, `richCards`, `markdown`, `highlight`, `wrapCode`, `timestamps`)
+// 4. Chat display (`work`, `updates`, `completionPosition`, `botTap`, `richCards`, `markdown`, `highlight`, `wrapCode`, `timestamps`).
+//    Work in chat goes to a computer with "work-in-chat-v1" as `work`, and to an older one as the old
+//    pair (`steps`, `thinking`); either comes back as `work` (syncedWork in desktop/src/shared/workStory.ts).
 // 5. Agent carousel order (single-host and unified cross-host canonical `<serverId>::<rawBotId>` refs)
 // 6. Threads chip order (`prefs.chatChipOrder` <-> host `settings.chatChipOrder`; the leftmost chip is the default view)
 //
@@ -30,7 +32,9 @@ import {
   mobileTextSizeToDesktop,
   sidebarToMobileMenu,
   SYNC_SETTINGS_CAP,
+  WORK_IN_CHAT_CAP,
 } from "../../link-host/settings-sync.mjs";
+import { pairOfWork, syncedWork } from "../../../desktop/src/shared/workStory";
 import { barOf } from "@/state/tabs";
 import { placeOrder } from "@/features/all/places";
 
@@ -106,10 +110,12 @@ export function pushMobilePrefsPatch(patch: Partial<Prefs>, before: Prefs) {
 export function pushMobileChatPrefsPatch(patch: Partial<ChatPrefs>) {
   if (applyingRemote || !canSyncToHost() || !hostSupportsSync()) return;
   const display: NonNullable<Preferences["chatDisplay"]> = {};
-  if (patch.steps !== undefined) display.steps = patch.steps === "show" ? "open" : patch.steps;
-  if (patch.thinking !== undefined) display.thinking = patch.thinking === "show" ? "open" : patch.thinking === "hide" ? "hidden" : patch.thinking;
+  // A computer from before Work in chat refuses the field: it gets the old pair, which it shows its own way.
+  if (patch.work !== undefined) {
+    if (hostHasCapability(WORK_IN_CHAT_CAP)) display.work = patch.work;
+    else Object.assign(display, pairOfWork(patch.work));
+  }
   if (patch.updates !== undefined) display.updates = patch.updates;
-  if (patch.foldFinishedSteps !== undefined) display.foldFinishedSteps = patch.foldFinishedSteps;
   if (patch.completionPosition !== undefined) display.completionPosition = patch.completionPosition;
   if (patch.botTap !== undefined) display.botTap = patch.botTap;
   if (patch.busyDelivery !== undefined) display.busyDelivery = patch.busyDelivery;
@@ -293,16 +299,10 @@ export function applyHostSettingsSync(state: ReturnType<typeof useApp.getState>)
       lastChatDisplayJson = json;
       const cur = useChatPrefs.getState();
       const diff: Partial<ChatPrefs> = {};
-      if (clean.steps !== undefined) {
-        const mapped = clean.steps === "open" ? "show" : clean.steps;
-        if (cur.steps !== mapped) diff.steps = mapped;
-      }
-      if (clean.thinking !== undefined) {
-        const mapped = clean.thinking === "open" ? "show" : clean.thinking === "hidden" ? "hide" : clean.thinking;
-        if (cur.thinking !== mapped) diff.thinking = mapped;
-      }
+      // Its own `work`, or an older device's pair (this phone's own choice echoed back is kept).
+      const work = syncedWork(clean, cur.work);
+      if (work) diff.work = work;
       if (typeof clean.updates === "boolean" && cur.updates !== clean.updates) diff.updates = clean.updates;
-      if (typeof clean.foldFinishedSteps === "boolean" && cur.foldFinishedSteps !== clean.foldFinishedSteps) diff.foldFinishedSteps = clean.foldFinishedSteps;
       if (clean.completionPosition !== undefined && cur.completionPosition !== clean.completionPosition) diff.completionPosition = clean.completionPosition;
       if (clean.botTap !== undefined && cur.botTap !== clean.botTap) diff.botTap = clean.botTap;
       if (clean.busyDelivery !== undefined && cur.busyDelivery !== clean.busyDelivery) diff.busyDelivery = clean.busyDelivery;

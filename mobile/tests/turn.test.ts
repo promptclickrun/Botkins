@@ -20,40 +20,33 @@ const T0 = 1_700_000_000_000;
 const at = (seconds: number) => T0 + seconds * 1000;
 const step = (id: string, seconds: number, more: Partial<Step> = {}): Step => ({ id, name: "bash", label: "Ran " + id, status: "Done", started: at(seconds), finished: at(seconds + 1), ...more });
 const run = (more: Partial<Run> = {}): Run => ({ id: "r1", chatId: "c1", title: "Do the thing", time: at(0), status: "Working", ...more });
-const SHOW = { steps: "show", thinking: "show", foldFinishedSteps: false } as const;
+// Work in chat Full: a finished turn's line starts open. The rows a turn becomes are the same with Lines.
+const SHOW = { work: "full" } as const;
 
 function input(more: Partial<Omit<TimelineInput, "prefs">> & { prefs?: Partial<TimelineInput["prefs"]> }): TimelineInput {
   const { prefs, ...rest } = more;
   return { messages: [], from: 0, runs: {}, timeline: false, group: false, prefs: { ...SHOW, ...prefs }, ...rest };
 }
-/** A short picture of the list, oldest first: "user:Do the thing", "work:a,b", "text:…", "live:…". */
+/** A short picture of the list, oldest first: "user:Do the thing", "text:…", "live:…", "fold" (a finished turn's line). */
 function shape(items: Item[]): string[] {
   return items.map((item) => {
     switch (item.kind) {
       case "message":
         return (item.message.interim ? "interim" : item.message.role) + ":" + item.message.text;
-      case "work":
-        return (item.live ? "steps:" : "work:") + item.steps.map((s) => s.id).join(",");
       case "text":
         return (item.unfinished ? "unfinished:" : "text:") + item.text;
-      case "thought":
-        return "thought:" + item.text;
       case "screen":
         return "screen:" + item.panel.id;
-      case "activity":
-        return "activity";
       case "ended":
         return "ended:" + item.ending.label + (item.retry ? " (try again)" : "");
       case "live":
-        return "live:" + item.steps.map((s) => s.id).join(",") + "|" + item.text;
+        return "live:" + item.text + (item.thinking ? "+thinking" : "");
       case "fold":
         return "fold";
       case "kept":
         return "kept:" + item.line;
       case "open":
         return "open:" + item.line + (item.again ? " (continue)" : "");
-      case "crew":
-        return "crew:" + item.line;
       case "handoff":
         return "handoff:" + item.step.id;
     }
@@ -61,6 +54,12 @@ function shape(items: Item[]): string[] {
 }
 
 const ask: Message = { role: "user", text: "Do the thing", runId: "r1", time: at(0) };
+/** What a finished turn's line holds, in order: "step:a", "you:…", "text:…", "thought:…". */
+function inside(items: Item[], runId = "r1"): string[] {
+  const fold = items.find((item) => item.kind === "fold" && item.run.id === runId);
+  assert.ok(fold?.kind === "fold", "a line for " + runId);
+  return fold.entries.map((entry) => (entry.kind === "step" ? "step:" + entry.step.id : entry.kind === "person" ? "you:" + entry.text : entry.kind + ":" + entry.text));
+}
 
 test("saved silent replies leave no chat row and preserve later message indices", () => {
   const messages: Message[] = [
@@ -121,24 +120,28 @@ test("a steer from a computer without the capability lands between the steps aro
   // The phone saw the turn from its start: "Checking." came before b, "Now staging." after the steer.
   const marks: RunMarks = { marks: { "s:a": 0, "s:b": 9, [markKeys(live, [ask, steer]).at(-1)!]: 9, "s:c": 22 }, text: "Checking. Now staging. Almost" };
   const shown = chatTimeline(input({ messages: [ask, steer], running: live, live: { stream: "Checking. Now staging. Almost" }, marks: { r1: marks } }));
-  assert.deepEqual(shape(shown), ["user:Do the thing", "steps:a", "text:Checking.", "steps:b", "user:Use staging", "text:Now staging.", "live:c|Almost", "fold"]);
+  // Its steps are the rail's; the text is cut where they and the steer came.
+  assert.deepEqual(shape(shown), ["user:Do the thing", "text:Checking.", "user:Use staging", "text:Now staging.", "live:Almost"]);
   const leaf = shown.find((item) => item.kind === "live");
   assert.ok(leaf?.kind === "live" && leaf.liveFrom === 22, "the active leaf retains the legacy body's cut offset");
 
-  // After the turn: the steps fold into work lines in place, and the reply comes last.
+  // After the turn: the steps and the steer's place are in the line, in order, and the reply comes before it.
   const done = run({ status: "Completed", finished: at(9), steps: steps.map((s) => ({ ...s, status: "Done", finished: s.started + 500 })) });
   const reply: Message = { role: "assistant", text: "All done on staging.", runId: "r1" };
   const after = chatTimeline(input({ messages: [ask, steer, reply], runs: { r1: done } }));
-  assert.deepEqual(shape(after), ["user:Do the thing", "work:a,b", "user:Use staging", "work:c", "assistant:All done on staging.", "activity"]);
+  assert.deepEqual(shape(after), ["user:Do the thing", "user:Use staging", "assistant:All done on staging.", "fold"]);
+  assert.deepEqual(inside(after), ["step:a", "step:b", "you:Use staging", "step:c"]);
   const last = after.at(-2);
-  assert.ok(last?.kind === "message" && last.end, "the reply ends its turn and has no work line of its own");
+  assert.ok(last?.kind === "message" && last.end, "the reply ends its turn");
 });
 
 test("without marks the live text stays at the end, as before, and the steer still sits among the steps by time", () => {
   const steer: Message = { role: "user", text: "Also check prod", steeredRunId: "r1", time: at(4) };
   const live = run({ steps: [step("a", 1), step("b", 6, { status: "Running" })] });
   const shown = chatTimeline(input({ messages: [ask, steer], running: live, live: { stream: "Looking now" } }));
-  assert.deepEqual(shape(shown), ["user:Do the thing", "steps:a", "user:Also check prod", "live:b|Looking now", "fold"]);
+  assert.deepEqual(shape(shown), ["user:Do the thing", "user:Also check prod", "live:Looking now"]);
+  const done = run({ status: "Completed", finished: at(9), steps: [step("a", 1), step("b", 6)] });
+  assert.deepEqual(inside(chatTimeline(input({ messages: [ask, steer, { role: "assistant", text: "Done.", runId: "r1" }], runs: { r1: done } }))), ["step:a", "you:Also check prod", "step:b"]);
 });
 
 test("a computer with turn-timeline-v1 sends interim text and answers as messages: they are drawn where they happened, interim text as the bot's updates", () => {
@@ -149,21 +152,21 @@ test("a computer with turn-timeline-v1 sends interim text and answers as message
   const thinking = [{ id: "t1", text: "Read the logs first.", started: at(0.5) }];
   const live = run({ steps, reasoning: thinking });
   const shown = chatTimeline(input({ timeline: true, messages: [ask, interim, question, second], running: live, live: { stream: "Deploying" } }));
-  assert.deepEqual(shape(shown), ["user:Do the thing", "steps:", "text:Let me look at the logs.", "steps:a,b", "user:Staging", "text:Staging it is.", "live:c|Deploying", "fold"]);
-  const thought = shown[1];
-  assert.ok(thought.kind === "work" && thought.thinking === "Read the logs first.", "thinking sits where it began");
+  assert.deepEqual(shape(shown), ["user:Do the thing", "text:Let me look at the logs.", "user:Staging", "text:Staging it is.", "live:Deploying"]);
 
   const reply: Message = { role: "assistant", text: "Deployed.", runId: "r1", time: at(10) };
   const done = run({ status: "Completed", finished: at(11), steps: steps.map((s) => ({ ...s, status: "Done" })), reasoning: thinking });
   const after = chatTimeline(input({ timeline: true, messages: [ask, interim, question, second, reply], runs: { r1: done } }));
-  // Finished, Every step keeps the thinking where it began too (Thinking and updates says how).
-  assert.deepEqual(shape(after), ["user:Do the thing", "thought:Read the logs first.", "text:Let me look at the logs.", "work:a,b", "user:Staging", "text:Staging it is.", "work:c", "assistant:Deployed.", "activity"]);
+  // Finished, the thinking, the updates, the steps and the answer are in the line, where each happened.
+  assert.deepEqual(shape(after), ["user:Do the thing", "user:Staging", "assistant:Deployed.", "fold"]);
+  assert.deepEqual(inside(after), ["thought:Read the logs first.", "text:Let me look at the logs.", "step:a", "step:b", "you:Which environment?: Staging", "text:Staging it is.", "step:c"]);
 });
 
 test("helper-attributed calls stay ordered in the turn and remain drillable in helper activity", () => {
   const steps = [step("task-1", 1, { name: "task" }), step("h1", 2, { agentId: "task-1" }), step("a", 3)];
-  const shown = chatTimeline(input({ timeline: true, messages: [ask], running: run({ steps }), live: { stream: "" } }));
-  assert.deepEqual(shape(shown), ["user:Do the thing", "live:task-1,h1,a|", "fold"]);
+  const done = run({ status: "Completed", finished: at(5), steps });
+  const items = chatTimeline(input({ timeline: true, messages: [ask, { role: "assistant", text: "Done.", runId: "r1", time: at(4) }], runs: { r1: done } }));
+  assert.deepEqual(inside(items), ["step:task-1", "step:h1", "step:a"]);
 });
 
 test("a turn that ended without a reply says how, keeps its work, and only the latest offers Try again", () => {
@@ -178,17 +181,19 @@ test("a turn that ended without a reply says how, keeps its work, and only the l
 
   // The computer still sends the failed run as the chat's run part: the phone must not take it for a turn under way.
   const shown = chatTimeline(input({ messages: [ask], runs: { r1: stalled }, running: stalled }));
-  assert.deepEqual(shape(shown), ["user:Do the thing", "work:a,b", "activity", "ended:Timed out (try again)"]);
+  assert.deepEqual(shape(shown), ["user:Do the thing", "fold", "ended:Timed out (try again)"]);
+  assert.equal(shown.find((item) => item.kind === "fold")?.line, "Timed out after 11m 40s · 2 steps");
+  assert.deepEqual(inside(shown), ["step:a", "step:b"]);
 
-  // What the phone saw written before it stopped is kept (an older computer drops it).
+  // What the phone saw written before it stopped is kept (an older computer drops it), in the line.
   const remembered = chatTimeline(input({ messages: [ask], runs: { r1: stalled }, running: stalled, marks: { r1: { marks: { "s:a": 0, "s:b": 0 }, text: "I found three files and" } } }));
-  assert.deepEqual(shape(remembered), ["user:Do the thing", "work:a,b", "unfinished:I found three files and", "activity", "ended:Timed out (try again)"]);
+  assert.deepEqual(inside(remembered), ["step:a", "step:b", "text:I found three files and"]);
 
   // An earlier failed turn keeps its line but not the button; the newer turn has its reply.
   const next: Message = { role: "user", text: "Again", runId: "r2", time: at(800) };
   const reply: Message = { role: "assistant", text: "Done this time.", runId: "r2" };
   const both = chatTimeline(input({ messages: [ask, next, reply], runs: { r1: stalled, r2: run({ id: "r2", time: at(800), status: "Completed" }) } }));
-  assert.deepEqual(shape(both), ["user:Do the thing", "work:a,b", "activity", "ended:Timed out", "user:Again", "assistant:Done this time."]);
+  assert.deepEqual(shape(both), ["user:Do the thing", "fold", "ended:Timed out", "user:Again", "assistant:Done this time."]);
   // Nothing to try again while a turn is under way.
   const busy = chatTimeline(input({ messages: [ask], runs: { r1: stalled }, live: { stream: "" } }));
   assert.ok(busy.some((item) => item.kind === "ended" && !item.retry));
@@ -198,40 +203,39 @@ test("a reply that already holds the text the phone remembered is not shown twic
   const done = run({ status: "Completed", steps: [step("a", 1)] });
   const reply: Message = { role: "assistant", text: "Checking.\n\nAll good.", runId: "r1" };
   const shown = chatTimeline(input({ messages: [ask, reply], runs: { r1: done }, marks: { r1: { marks: { "s:a": 9 }, text: "Checking.\n\nAll good." } } }));
-  assert.deepEqual(shape(shown), ["user:Do the thing", "work:a", "assistant:Checking.\n\nAll good.", "activity"]);
+  assert.deepEqual(shape(shown), ["user:Do the thing", "assistant:Checking.\n\nAll good.", "fold"]);
+  assert.deepEqual(inside(shown), ["step:a"], "the remembered text is the reply's, not also in the line");
 });
 
-test("Settings › Chat still decides what shows", () => {
+test("Settings › Chat › Work in chat still decides what shows", () => {
   const steer: Message = { role: "user", text: "Stop at two", steeredRunId: "r1", time: at(5) };
   const steps = [step("a", 1), step("b", 3, { status: "Failed" }), step("c", 7)];
   const done = run({ status: "Completed", steps, summary: "Ran 3 commands" });
   const reply: Message = { role: "assistant", text: "Done.", runId: "r1" };
   const base = { messages: [ask, steer, reply], runs: { r1: done } };
-  assert.deepEqual(shape(chatTimeline(input({ ...base, prefs: { steps: "folded", thinking: "folded" } }))), ["user:Do the thing", "user:Stop at two", "assistant:Done.", "activity"]);
-  // With finished folding off, Failed only keeps the failed call on the canvas; the activity rail
-  // still has the complete run.
-  const failed = chatTimeline(input({ ...base, prefs: { steps: "failed", thinking: "folded" } }));
-  assert.deepEqual(shape(failed), ["user:Do the thing", "work:b", "user:Stop at two", "assistant:Done.", "activity"]);
-  const line = failed[1];
-  assert.ok(line.kind === "work" && line.label === "1 step failed" && line.steps.length === 1 && line.steps[0].id === "b");
-  // Every step: an unsplit turn keeps the computer's own summary; a split one says what each part did.
-  const whole = chatTimeline(input({ messages: [ask, reply], runs: { r1: done } }));
-  assert.ok(whole[1].kind === "work" && whole[1].label === "Ran 3 commands");
-  const split = chatTimeline(input(base));
-  assert.ok(split[1].kind === "work" && split[1].label === "Ran 2 commands");
+  for (const work of ["lines", "full"] as const) {
+    const items = chatTimeline(input({ ...base, prefs: { work } }));
+    assert.deepEqual(shape(items), ["user:Do the thing", "user:Stop at two", "assistant:Done.", "fold"], work);
+    const fold = items.at(-1);
+    assert.ok(fold?.kind === "fold");
+    assert.equal(fold.line, "3 steps · 1 failed", "the failure is said in the line");
+    assert.equal(!!fold.open, work === "full", "Full starts it open");
+  }
+  // Off: the reply alone. The activity still has the complete run (the message menu, the rail).
+  assert.deepEqual(shape(chatTimeline(input({ ...base, prefs: { work: "off" } }))), ["user:Do the thing", "user:Stop at two", "assistant:Done."]);
 });
 
-test("a group chat keeps its calls and replies in order, followed by the rail", () => {
+test("a group chat keeps its calls and replies in order, followed by the line", () => {
   const first: Message = { role: "assistant", text: "Mira here.", runId: "r1", botId: "mira", time: at(3) };
   const second: Message = { role: "assistant", text: "Otto here.", runId: "r1", botId: "otto", time: at(6) };
   const done = run({ status: "Completed", steps: [step("a", 1)] });
   const shown = chatTimeline(input({ group: true, messages: [ask, first, second], runs: { r1: done } }));
-  assert.deepEqual(shape(shown), ["user:Do the thing", "work:a", "assistant:Mira here.", "assistant:Otto here.", "activity"]);
+  assert.deepEqual(shape(shown), ["user:Do the thing", "assistant:Mira here.", "assistant:Otto here.", "fold"]);
   assert.equal(shown.at(-2)?.kind, "message");
-  assert.equal(shown.at(-1)?.kind, "activity");
+  assert.deepEqual(inside(shown), ["step:a"]);
 });
 
-test("one-bot and group turns keep their canvas filters independent of their activity and completion", () => {
+test("one-bot and group turns: nothing of the work is a row while it runs or after, and the line holds all of it", () => {
   const steps = Array.from({ length: 6 }, (_, i) => step(String(i + 1), i + 1, {
     status: i === 4 ? "Failed" : "Done", ...(i === 1 && { agentId: "helper" }),
   }));
@@ -240,36 +244,23 @@ test("one-bot and group turns keep their canvas filters independent of their act
   const note: Message = { role: "assistant", runId: active.id, time: at(3.5), text: "Halfway done.", interim: true };
   const reply: Message = { role: "assistant", runId: active.id, time: at(7), text: "Finished." };
   const finished = { ...active, status: "Completed" as const, finished: at(8) };
-  function visible(items: Item[]) {
-    return items.flatMap((item) => {
-      if (item.kind === "work" || item.kind === "live") return [...(item.thinking ? [item.thinking] : []), ...item.steps.map((s) => s.id)];
-      return item.kind === "text" || item.kind === "thought" ? [item.text] : [];
-    });
-  }
   for (const group of [false, true]) {
-    for (const stepMode of ["show", "folded", "failed"] as const) {
-      for (const thinking of ["show", "folded", "hide"] as const) {
-        const prefs = { steps: stepMode, thinking, foldFinishedSteps: false };
-        const expected = [
-          ...(stepMode === "show" ? ["1", "2", "3"] : []),
-          ...(thinking === "show" ? [reasoning[0].text, note.text] : []),
-          ...(stepMode === "show" ? ["4", "5", "6"] : stepMode === "failed" ? ["5"] : []),
-        ];
-        const base = { timeline: true, group, prefs };
-        const live = chatTimeline(input({ ...base, messages: [ask, note], running: active }));
-        assert.deepEqual(visible(live), expected);
-        const complete = { ...base, messages: [ask, note, reply], runs: { [finished.id]: finished } };
-        const kept = chatTimeline(input(complete));
-        assert.deepEqual(visible(kept), expected);
-        assert.equal(kept.filter((item) => item.kind === "activity" && item.runId === finished.id).length, 1);
-        const collapsed = chatTimeline(input({ ...complete, prefs: { ...prefs, foldFinishedSteps: true } }));
-        assert.deepEqual(visible(collapsed), []);
-        const fold = collapsed.find((item) => item.kind === "fold");
-        assert.equal(fold?.line, "Worked for 8s · 6 steps");
-        assert.equal(fold?.entries.filter((entry) => entry.kind === "step").length, 6);
-        assert.equal(fold?.entries.some((entry) => entry.kind === "thought"), thinking !== "hide");
-        assert.equal(fold?.entries.some((entry) => entry.kind === "text"), thinking !== "hide");
+    for (const work of ["off", "lines", "full"] as const) {
+      const base = { timeline: true, group, prefs: { work } };
+      const live = chatTimeline(input({ ...base, messages: [ask, note], running: active }));
+      assert.deepEqual(live.filter((item) => item.kind === "text").map((item) => item.kind === "text" && item.text), [note.text], "the update while it runs");
+      const complete = chatTimeline(input({ ...base, messages: [ask, note, reply], runs: { [finished.id]: finished } }));
+      assert.equal(complete.some((item) => item.kind === "text" || item.kind === "live"), false);
+      const fold = complete.find((item) => item.kind === "fold");
+      if (work === "off") {
+        assert.equal(fold, undefined);
+        continue;
       }
+      assert.ok(fold?.kind === "fold");
+      assert.equal(fold.line, "Worked 8s · 6 steps · 1 failed");
+      assert.equal(fold.entries.filter((entry) => entry.kind === "step").length, 6);
+      assert.equal(fold.entries.some((entry) => entry.kind === "thought"), true);
+      assert.equal(fold.entries.some((entry) => entry.kind === "text"), true);
     }
   }
 });
@@ -277,9 +268,10 @@ test("one-bot and group turns keep their canvas filters independent of their act
 test("the screen a bot showed sits in the chat at the time it showed it", () => {
   const screen = (id: string, seconds: number): PanePanel => ({ id, kind: "screen", title: "Screen", botId: "b", createdAt: at(seconds), updatedAt: at(seconds) });
   const old: Message = { role: "user", text: "Earlier", time: at(-100) };
+  const steer: Message = { role: "user", text: "Look here", steeredRunId: "r1", time: at(4) };
   const live = run({ steps: [step("a", 1), step("b", 5, { status: "Running" })] });
-  const shown = chatTimeline(input({ timeline: true, messages: [old, ask], running: live, live: { stream: "" }, screens: [screen("s1", 3), screen("s0", -50)] }));
-  assert.deepEqual(shape(shown), ["user:Earlier", "screen:s0", "user:Do the thing", "steps:a", "screen:s1", "live:b|", "fold"]);
+  const shown = chatTimeline(input({ timeline: true, messages: [old, ask, steer], running: live, live: { stream: "" }, screens: [screen("s1", 3), screen("s0", -50)] }));
+  assert.deepEqual(shape(shown), ["user:Earlier", "screen:s0", "user:Do the thing", "screen:s1", "user:Look here"]);
 });
 
 test("the phone notes how long the text was when each thing first showed", () => {
@@ -418,7 +410,9 @@ for (const timeline of [true, false]) {
       assert.equal(items.some((item) => item.kind === "live"), false, "no turn under way");
       const note = items.find((item) => item.kind === "ended");
       assert.ok(note?.kind === "ended" && note.ending.label === "Timed out" && note.retry);
-      assert.ok(items.some((item) => item.kind === "work"), "what it did is still there");
+      const fold = items.find((item) => item.kind === "fold");
+      assert.ok(fold?.kind === "fold" && fold.entries.some((entry) => entry.kind === "step"), "what it did is still there, in its line");
+      assert.match(fold.line, /^Timed out/);
       // With the capability the computer kept what the bot had written; an older one drops it.
       assert.equal(view.messages.some((m) => m.interim && m.runId === ended.id), timeline);
 
@@ -461,14 +455,16 @@ for (const timeline of [true, false]) {
       const view = mergeChat(undefined, detail());
       const items = chatTimeline({ messages: view.messages, from: view.from, runs: view.runs, running: running(), live: {}, timeline, group: false, prefs: SHOW });
       const kinds = shape(items);
-      const steer = kinds.indexOf("user:Skip the docs");
-      assert.ok(steer > 1 && kinds.slice(1, steer).some((k) => k.startsWith("work:")), "work before the steer: " + kinds.join(" | "));
-      assert.ok(kinds.slice(steer + 1).some((k) => k.startsWith("work:")), "work after it");
-      // The reply, then its activity line with the finished helpers folded in.
-      assert.ok(kinds.at(-2)?.startsWith("assistant:") && kinds.at(-1) === "activity", kinds.join(" | "));
-      const activityItem = items.at(-1);
-      assert.equal(activityItem?.kind, "activity");
-      assert.match(activityItem.kind === "activity" ? (activityItem.label ?? "") : "", /2 helpers finished/);
+      // The reply, then its line with the finished helpers said in it.
+      assert.ok(kinds.at(-2)?.startsWith("assistant:") && kinds.at(-1) === "fold", kinds.join(" | "));
+      const fold = items.at(-1);
+      assert.ok(fold?.kind === "fold");
+      assert.match(fold.line, /2 helpers finished/);
+      // Inside the line, work before the steer and after it.
+      const story = inside(items, finished.id);
+      const steer = story.indexOf("you:Skip the docs");
+      assert.ok(steer > 0 && story.slice(0, steer).some((k) => k.startsWith("step:")), "work before the steer: " + story.join(" | "));
+      assert.ok(story.slice(steer + 1).some((k) => k.startsWith("step:")), "work after it");
     } finally {
       await d.close();
     }
@@ -512,7 +508,7 @@ test("a row that didn't change is the same object the next time, so it isn't dra
   assert.equal(third.items[1], second.items[1], "and is kept when it didn't change again");
 });
 
-test("a long turn's earlier work rows are kept when the run arrives again with one more step", async () => {
+test("a long turn's rows are kept when the run arrives again with one more step", async () => {
   const { reuseItems } = await import("../src/features/chat/turn");
   // The computer sends the whole run with every step: new objects, the same earlier steps.
   const fresh = (count: number) =>
@@ -526,11 +522,9 @@ test("a long turn's earlier work rows are kept when the run arrives again with o
     );
   const first = reuseItems(undefined, fresh(4));
   const second = reuseItems(first.byKey, fresh(5));
-  const work = (items: Item[]) => items.filter((item) => item.kind === "work");
-  assert.ok(work(first.items).length >= 1, "there is work before the interim text");
-  // The steps before the interim text did not change: that row is the same object, though its run is a new one.
-  assert.equal(work(second.items)[0], work(first.items)[0]);
-  assert.equal(second.items.find((item) => item.kind === "text"), first.items.find((item) => item.kind === "text"));
+  // A step is no row: the update and the person's message are the same objects, so nothing is drawn again.
+  assert.equal(second.items.length, first.items.length);
+  second.items.forEach((item, i) => assert.equal(item, first.items[i], item.key));
 });
 
 test("the structural timeline leaves the active body at its real offset for both host descriptors", () => {
@@ -548,7 +542,7 @@ test("the structural timeline leaves the active body at its real offset for both
     const live = structural.find((item) => item.kind === "live");
     assert.ok(live?.kind === "live", "the active leaf is present");
     assert.equal(live.liveFrom, 0, "a descriptor with no earlier body cut starts at zero");
-    assert.deepEqual(shape(structural), ["user:Earlier", "assistant:Already done.", "user:Do the thing", "live:a|Hello", "fold"]);
+    assert.deepEqual(shape(structural), ["user:Earlier", "assistant:Already done.", "user:Do the thing", "live:Hello"]);
   }
 });
 
@@ -574,22 +568,24 @@ test("a chat keeps its structural run for ordinary appends and publishes changed
 
 test("a live slot contributes a row only when its segment has something visible", () => {
   const current = run({ steps: [] });
-  const item: Extract<Item, { kind: "live" }> = { kind: "live", key: "live", run: current, steps: [], text: "", thinking: "", liveFrom: 6, reasoningIds: [], bodyMode: "segment" };
+  const item: Extract<Item, { kind: "live" }> = { kind: "live", key: "live", run: current, text: "", thinking: "", liveFrom: 6, reasoningIds: [], bodyMode: "segment" };
   assert.equal(liveRowVisible(item, { stream: "before  ", thinking: "Already above the steer" }, current, SHOW), false);
   assert.equal(liveRowVisible(item, { stream: "before  after", thinking: "" }, current, SHOW), true);
   const raw = { ...item, bodyMode: "raw" as const, reasoningIds: undefined, liveFrom: 0 };
-  assert.equal(liveRowVisible(raw, { stream: "", thinking: "Thinking" }, current, { ...SHOW, thinking: "hide" }), false);
+  assert.equal(liveRowVisible(raw, { stream: "", thinking: "Thinking" }, current, { work: "off" }), false, "Off: no thinking in the chat");
   assert.equal(liveRowVisible(raw, { stream: "", thinking: "Thinking" }, current, SHOW), true);
+  assert.equal(liveRowVisible(raw, { stream: "", thinking: "Thinking" }, current, { work: "lines" }), true);
 });
 
-test("the newest thought stays attached to its work row if a steer arrives while it grows", () => {
+test("a steer that arrives while a thought grows ends that thought's place in the live row", () => {
   const current = run({ reasoning: [{ id: "thought", text: "Looking", started: at(1) }] });
   const steer: Message = { role: "user", text: "Check this too", steeredRunId: current.id, time: at(2) };
   const items = chatTimeline(input({ timeline: true, messages: [ask, steer], running: current, live: { stream: "Reply" } }));
-  const work = items.find((item) => item.kind === "work");
   const tail = items.find((item) => item.kind === "live");
-  assert.deepEqual(work?.reasoningIds, ["thought"]);
-  assert.deepEqual(tail?.reasoningIds, []);
+  assert.deepEqual(tail?.reasoningIds, [], "the thought came before the steer: the live row has none of its own");
+  // Before the steer, the live row streams the growing thought.
+  const before = chatTimeline(input({ timeline: true, messages: [ask], running: current, live: { stream: "" } })).find((item) => item.kind === "live");
+  assert.deepEqual(before?.reasoningIds, ["thought"]);
 });
 
 test("the active leaf records only reasoning after its last structural boundary", () => {
@@ -630,33 +626,28 @@ test("the worked example in docs/turn-timeline.md reads as the doc says, from ei
     { id: "s4", name: "bash", label: "systemctl restart api", status: "Done", started: 9300, finished: 13800 },
   ];
   const r1: Run = { id: "r1", chatId: "c1", title: "Check the deploy", time: 0, status: "Completed", finished: 14800, steps };
-  const labels = (items: Item[]) => items.map((item) => (item.kind === "work" ? "work:" + item.label : item.kind === "message" || item.kind === "text" ? ("message" in item ? item.message.text : item.text) : item.kind));
-  assert.deepEqual(labels(chatTimeline(input({ timeline: true, messages, runs: { r1 } }))), [
-    "Check the deploy and fix what's broken",
-    "I'll look at the last deploy first.",
-    "work:Ran a command, started a helper, read a web page",
-    "Only staging, please",
-    "Staging only, then. One question first.",
-    "work:Asked you a question",
-    "Yes",
-    "work:Ran a command",
-    "Restarted. Staging is healthy again.",
-    "activity",
+  const items = chatTimeline(input({ timeline: true, messages, runs: { r1 } }));
+  assert.deepEqual(shape(items), ["user:Check the deploy and fix what's broken", "user:Only staging, please", "user:Yes", "assistant:Restarted. Staging is healthy again.", "fold"]);
+  assert.deepEqual(inside(items), [
+    "text:I'll look at the last deploy first.",
+    "step:s1",
+    "step:h1",
+    "step:s2",
+    "you:Only staging, please",
+    "text:Staging only, then. One question first.",
+    "step:s3",
+    "you:Restart the staging server?: Yes",
+    "step:s4",
   ]);
   // An older computer: no interim messages, no answer, no time on the reply, no agentId.
   const older = [messages[0], messages[2], { role: "assistant", text: "Restarted. Staging is healthy again.", runId: "r1" } as Message];
   const plain = { ...r1, steps: steps.map(({ agentId: _agentId, ...rest }) => rest) };
-  assert.deepEqual(labels(chatTimeline(input({ messages: older, runs: { r1: plain } }))), [
-    "Check the deploy and fix what's broken",
-    "work:Ran a command, started a helper, read a web page",
-    "Only staging, please",
-    "work:Asked you a question, ran a command",
-    "Restarted. Staging is healthy again.",
-    "activity",
-  ]);
+  const olderItems = chatTimeline(input({ messages: older, runs: { r1: plain } }));
+  assert.deepEqual(shape(olderItems), ["user:Check the deploy and fix what's broken", "user:Only staging, please", "assistant:Restarted. Staging is healthy again.", "fold"]);
+  assert.deepEqual(inside(olderItems), ["step:s1", "step:h1", "step:s2", "you:Only staging, please", "step:s3", "step:s4"]);
 });
 
-test("live voice transcripts stay separate from the running turn's work block while it runs and after it finishes", () => {
+test("live voice transcripts stay separate from the running turn's work while it runs and after it finishes", () => {
   const working = run({ steps: [step("a", 1)] });
   const messages: Message[] = [
     { role: "user", text: "Refactor the parser", runId: "r1", time: at(0) },
@@ -664,44 +655,34 @@ test("live voice transcripts stay separate from the running turn's work block wh
     { role: "user", text: "How is it going?", voiceId: "call:u1", time: at(2) },
     { role: "assistant", text: "Still working on parser.ts.", voiceId: "call:a1", time: at(2.5) },
   ];
-  // Open steps mode: voice lines are standalone chat messages, and the live work block stays at the bottom.
-  const openLive = chatTimeline(input({ timeline: true, messages, running: working, live: { stream: "Halfway there" } }));
-  assert.deepEqual(shape(openLive), [
-    "user:Refactor the parser",
-    "user:How is it going?",
-    "assistant:Still working on parser.ts.",
-    "text:Reading parser.ts",
-    "live:a|Halfway there",
-    "fold",
-  ]);
-  // Island / fold mode: voice lines remain standalone chat messages above the live island/fold.
-  const islandPrefs = { ...SHOW, foldFinishedSteps: true, island: true };
-  const islandLive = chatTimeline(input({ timeline: true, messages, running: working, live: { stream: "Halfway there" }, prefs: islandPrefs }));
-  assert.deepEqual(shape(islandLive), [
-    "user:Refactor the parser",
-    "user:How is it going?",
-    "assistant:Still working on parser.ts.",
-    "text:Reading parser.ts",
-    "live:|Halfway there",
-    "fold",
-  ]);
-  // Once finished, the final reply and work fold stay after the mid-turn voice lines, and the fold excludes voice lines.
+  // Voice lines are standalone chat messages, and the turn's newest part stays at the bottom.
+  for (const work of ["lines", "full"] as const) {
+    const live = chatTimeline(input({ timeline: true, messages, running: working, live: { stream: "Halfway there" }, prefs: { work } }));
+    assert.deepEqual(shape(live), [
+      "user:Refactor the parser",
+      "user:How is it going?",
+      "assistant:Still working on parser.ts.",
+      "text:Reading parser.ts",
+      "live:Halfway there",
+    ], work);
+  }
+  // Once finished, the final reply and its line stay after the mid-turn voice lines, and the line excludes voice lines.
   const finished = run({ status: "Completed", finished: at(5), steps: [step("a", 1, "Done")] });
   const completed = [...messages, { role: "assistant" as const, text: "Refactor done.", runId: "r1", time: at(5) }];
-  const islandDone = chatTimeline(input({ timeline: true, messages: completed, runs: { r1: finished }, prefs: islandPrefs }));
-  assert.deepEqual(shape(islandDone), [
+  const done = chatTimeline(input({ timeline: true, messages: completed, runs: { r1: finished } }));
+  assert.deepEqual(shape(done), [
     "user:Refactor the parser",
     "user:How is it going?",
     "assistant:Still working on parser.ts.",
     "assistant:Refactor done.",
     "fold",
   ]);
-  const foldRow = islandDone.find((item) => item.kind === "fold");
+  const foldRow = done.find((item) => item.kind === "fold");
   assert.ok(foldRow?.kind === "fold");
-  assert.ok(!foldRow.entries.some((entry) => entry.kind === "text" && entry.text.includes("Still working")), "voice lines never fold into the work block");
+  assert.ok(!foldRow.entries.some((entry) => entry.kind === "text" && entry.text.includes("Still working")), "voice lines never fold into the work");
 });
 
-test("ask_bot voice acknowledgements (including legacy interim-tagged lines) stay outside the running work block", () => {
+test("ask_bot voice acknowledgements (including legacy interim-tagged lines) stay outside the turn's work", () => {
   const working = run({ steps: [step("a", 1)] });
   const messages: Message[] = [
     { role: "user", text: "Check my list", voiceId: "call:u1", runId: "r1", time: at(0) },
@@ -715,8 +696,6 @@ test("ask_bot voice acknowledgements (including legacy interim-tagged lines) sta
     "assistant:Checking now.",
     "user:Thanks",
     "assistant:Anytime.",
-    "live:a|",
-    "fold",
   ]);
   // A stopped run without a reply stays between mid-turn and post-turn voice messages.
   const stopped = run({ status: "Stopped", detail: "Stopped.", finished: at(2), steps: [step("a", 1, "Done")] });
@@ -727,11 +706,11 @@ test("ask_bot voice acknowledgements (including legacy interim-tagged lines) sta
     "assistant:Checking now.",
     "user:Thanks",
     "assistant:Anytime.",
-    "work:a",
-    "activity",
+    "fold",
     "ended:Stopped (try again)",
     "user:What happened?",
   ]);
+  assert.deepEqual(inside(done), ["step:a"]);
 });
 
 test("the demo computer: 'show me the screen' opens a screen tab, and 'long question' asks with three long choices", async () => {
@@ -818,7 +797,7 @@ test("interim MEDIA lines and A2UI surfaces land on the chat canvas when folded,
     timeline: true,
     group: false,
     screens: [],
-    prefs: { steps: "folded", thinking: "folded", updates: true, foldFinishedSteps: true },
+    prefs: { work: "lines", updates: true },
   });
   const surfacedFolded = folded.find((item) => item.kind === "message" && item.key === "im1");
   assert.ok(surfacedFolded && surfacedFolded.kind === "message", "folded interim MEDIA/A2UI surfaces as canvas message");
@@ -826,7 +805,7 @@ test("interim MEDIA lines and A2UI surfaces land on the chat canvas when folded,
   assert.equal(surfacedFolded.message.text, "MEDIA: /tmp/mockup.png");
   assert.deepEqual(surfacedFolded.message.a2uiSurfaces, [surfaceA]);
 
-  // 2. Unfolded turn with updates visible: UpdateBody already renders MEDIA inline, so only A2UI surfaces separately.
+  // 2. Work in chat Full (the line starts open): the line's story keeps the words, so MEDIA and A2UI surface onto the canvas the same.
   const unfoldedOpen = chatTimeline({
     messages,
     from: 0,
@@ -836,12 +815,11 @@ test("interim MEDIA lines and A2UI surfaces land on the chat canvas when folded,
     timeline: true,
     group: false,
     screens: [],
-    prefs: { steps: "show", thinking: "show", updates: true, foldFinishedSteps: false },
+    prefs: { work: "full", updates: true },
   });
   const surfacedInline = unfoldedOpen.find((item) => item.kind === "message" && item.key === "im1");
-  assert.ok(surfacedInline && surfacedInline.kind === "message", "A2UI still surfaces when updates are shown inline");
-  assert.equal(surfacedInline.message.text, "");
-  assert.equal(surfacedInline.message.textFromCards, true);
+  assert.ok(surfacedInline && surfacedInline.kind === "message", "A2UI still surfaces with the line open");
+  assert.equal(surfacedInline.message.text, "MEDIA: /tmp/mockup.png");
   assert.deepEqual(surfacedInline.message.a2uiSurfaces, [surfaceA]);
 
   // 3. Unfolded turn with updates hidden: both unique MEDIA and A2UI surface onto the canvas.
@@ -854,7 +832,7 @@ test("interim MEDIA lines and A2UI surfaces land on the chat canvas when folded,
     timeline: true,
     group: false,
     screens: [],
-    prefs: { steps: "show", thinking: "hide", updates: false, foldFinishedSteps: false },
+    prefs: { work: "lines", updates: false },
   });
   const surfacedHidden = unfoldedHidden.find((item) => item.kind === "message" && item.key === "im1");
   assert.ok(surfacedHidden && surfacedHidden.kind === "message", "hidden interim MEDIA/A2UI surfaces onto canvas");
@@ -871,7 +849,7 @@ test("interim MEDIA lines and A2UI surfaces land on the chat canvas when folded,
     timeline: true,
     group: true,
     screens: [],
-    prefs: { steps: "folded", thinking: "folded", updates: true, foldFinishedSteps: true },
+    prefs: { work: "lines", updates: true },
   });
   const surfacedGroup = foldedGroup.find((item) => item.kind === "message" && item.key === "im1");
   assert.ok(surfacedGroup && surfacedGroup.kind === "message", "group folded interim MEDIA/A2UI surfaces onto canvas");
@@ -899,9 +877,9 @@ test("promoted A2UI card renders on the main chat canvas (never inside a fold) a
   ];
 
   for (const prefs of [
-    { steps: "folded" as const, thinking: "folded" as const, updates: true, foldFinishedSteps: true },
-    { steps: "show" as const, thinking: "show" as const, updates: true, foldFinishedSteps: false },
-    { steps: "show" as const, thinking: "show" as const, updates: true, foldFinishedSteps: true, island: true },
+    { work: "off" as const, updates: true },
+    { work: "lines" as const, updates: true },
+    { work: "full" as const, updates: true },
   ]) {
     const items = chatTimeline({
       messages,
@@ -930,10 +908,10 @@ test("a turn's handoffs are dividers where they started, live and once folded; a
   ];
   const messages: Message[] = [{ role: "user", text: "Fix it", runId: "r1", time: at(0) }];
   const live = shape(chatTimeline(input({ messages, running: run({ route, steps: [step("a", 3)] }) })));
-  assert.deepEqual(live.filter((s) => s.startsWith("handoff") || s.startsWith("steps") || s.startsWith("work")).slice(0, 3), ["handoff:decision-1", "steps:a", "handoff:escalate-2"]);
+  assert.deepEqual(live.filter((s) => s.startsWith("handoff")), ["handoff:decision-1", "handoff:escalate-2"]);
   assert.ok(!live.includes("handoff:failover-3"));
   const done = run({ status: "Completed", finished: at(9), route: route.map((s) => ({ ...s, status: "done" as const, finished: s.finished ?? at(8) })), steps: [step("a", 3)] });
-  const folded = shape(chatTimeline(input({ messages: [...messages, { role: "assistant", text: "Fixed", runId: "r1", time: at(9) }], runs: { r1: done }, prefs: { foldFinishedSteps: true } })));
+  const folded = shape(chatTimeline(input({ messages: [...messages, { role: "assistant", text: "Fixed", runId: "r1", time: at(9) }], runs: { r1: done } })));
   assert.deepEqual(folded.filter((s) => s.startsWith("handoff") || s.startsWith("assistant")), ["handoff:decision-1", "handoff:escalate-2", "assistant:Fixed"]);
 });
 
@@ -945,12 +923,12 @@ test("a failover line shows where it came while the turn runs and after, and a h
   const route: Run["route"] = [{ id: "draft-1", kind: "draft", model: "small", started: at(2), status: "running" }];
   // A step that started at the same moment as its handoff.
   const live = shape(chatTimeline(input({ messages, running: run({ route, steps: [step("a", 2)] }) })));
-  // The handoff goes before the step it started at the same moment; the failover line shows while the turn runs.
-  assert.deepEqual(live.slice(0, 4), ["user:Fix it", "handoff:draft-1", "steps:a", "command:A reached its usage limit, so B is answering instead."]);
+  // The handoff divider and the failover line show while the turn runs, in order.
+  assert.deepEqual(live.slice(0, 3), ["user:Fix it", "handoff:draft-1", "command:A reached its usage limit, so B is answering instead."]);
   const done = run({ status: "Completed", finished: at(9), route: [{ ...route[0], status: "done", finished: at(3) }], steps: [step("a", 2)] });
   const after = [...messages, { role: "assistant" as const, text: "Fixed", runId: "r1", time: at(8) }];
-  for (const foldFinishedSteps of [false, true]) {
-    const items = shape(chatTimeline(input({ messages: after, runs: { r1: done }, prefs: { foldFinishedSteps } })));
+  for (const work of ["lines", "off"] as const) {
+    const items = shape(chatTimeline(input({ messages: after, runs: { r1: done }, prefs: { work } })));
     const at_ = (k: string) => items.findIndex((s) => s.startsWith(k));
     assert.ok(at_("command:") >= 0 && at_("command:") < at_("assistant:Fixed"), "the failover line comes before the reply: " + items.join(" | "));
     assert.equal(items.filter((s) => s.startsWith("command:")).length, 1);
@@ -960,19 +938,19 @@ test("a failover line shows where it came while the turn runs and after, and a h
   assert.ok(onlyLine.includes("command:Summarized."));
 });
 
-test("with steps open, a failover shows once in the chat: its line, not also its note step", () => {
+test("a failover shows once: its line in the chat, and its note step nowhere in the turn's line", () => {
   const line = "A reached its usage limit, so B is answering instead.";
   const messages: Message[] = [
     { role: "user", text: "Fix it", runId: "r1", time: at(0) },
     { role: "command", plain: true, text: line, runId: "r1", time: at(4) },
   ];
   const note = step("botkins-note-failover-x", 4, { name: "Botkins", label: line });
-  const items = chatTimeline(input({ messages, running: run({ steps: [step("a", 2), note] }) }));
-  const shown = shape(items);
-  assert.equal(shown.filter((s) => s.startsWith("command:")).length, 1);
-  const drawnSteps = items.flatMap((item) => (item.kind === "work" || item.kind === "live" ? item.steps.map((s) => s.id) : []));
-  assert.ok(drawnSteps.includes("a"));
-  assert.ok(!drawnSteps.includes(note.id), "the note step isn't drawn beside its line: " + shown.join(" | "));
+  const live = shape(chatTimeline(input({ messages, running: run({ steps: [step("a", 2), note] }) })));
+  assert.equal(live.filter((s) => s.startsWith("command:")).length, 1);
+  const done = run({ status: "Completed", finished: at(9), steps: [step("a", 2), note] });
+  const items = chatTimeline(input({ messages: [...messages, { role: "assistant", text: "Fixed", runId: "r1", time: at(8) }], runs: { r1: done } }));
+  assert.equal(shape(items).filter((s) => s.startsWith("command:")).length, 1);
+  assert.ok(inside(items).includes("step:a"));
 });
 
 test("model-switch dividers: their own rows, in order, never inside a turn's fold", () => {
@@ -987,8 +965,8 @@ test("model-switch dividers: their own rows, in order, never inside a turn's fol
     { role: "user", text: "second", runId: "r2", time: at(20) },
     { role: "assistant", text: "two", runId: "r2", time: at(24) },
   ];
-  for (const foldFinishedSteps of [false, true]) {
-    const items = chatTimeline(input({ messages, runs: { r1, r2 }, timeline: true, prefs: { foldFinishedSteps } }));
+  for (const work of ["off", "lines", "full"] as const) {
+    const items = chatTimeline(input({ messages, runs: { r1, r2 }, timeline: true, prefs: { work } }));
     const rows = items.filter((item) => item.kind === "message").map((item) => (item.kind === "message" ? item.message.text : ""));
     assert.deepEqual(rows.filter((t) => t.includes("→")), ["A → B", "B → C"], "both dividers, in order");
     assert.ok(rows.indexOf("one") < rows.indexOf("A → B") && rows.indexOf("B → C") < rows.indexOf("second"), rows.join(" | "));

@@ -1,5 +1,5 @@
-// The reply footer (variant 1D): the receipt or folded line and its rail sit in one left group that
-// takes the whole row, and the message actions float in at its right end on hover or focus.
+// The reply footer (variant 1D): the turn's quiet line (WorkStory.tsx) and its rail sit in one left
+// group that takes the whole row, and the message actions float in at its right end on hover or focus.
 import assert from "node:assert/strict";
 import { readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -17,7 +17,7 @@ const outFile = join(new URL(".", import.meta.url).pathname, `.msg-footer-bundle
 const srcDir = new URL("../src/", import.meta.url).pathname;
 
 await build({
-  stdin: { contents: `export { MessageFooter, TimelineFold } from "./ChatActivity";`, resolveDir: srcDir, loader: "ts" },
+  stdin: { contents: `export { MessageFooter } from "./ChatActivity"; export { WorkStory } from "./WorkStory";`, resolveDir: srcDir, loader: "ts" },
   outfile: outFile,
   bundle: true,
   format: "esm",
@@ -46,24 +46,36 @@ try {
 } finally {
   try { unlinkSync(outFile); } catch {}
 }
-const { MessageFooter, TimelineFold } = mod;
+const { MessageFooter, WorkStory } = mod;
 
 const actions = React.createElement("div", { className: "msg-actions", role: "toolbar" }, React.createElement("button", null, "Copy"));
-const fold = (props) => renderToStaticMarkup(React.createElement(TimelineFold, { line: "Worked 42s", count: "9 steps", ...props }));
+const run = { id: "r1", chatId: "c1", time: 0, finished: 42_000, status: "Completed", steps: [{ id: "s1", name: "bash", label: "npm test", status: "Done", started: 1000, finished: 2000 }] };
+const line = (props) => renderToStaticMarkup(React.createElement(WorkStory, { chatId: "c1", run, updates: [], persons: [], open() {}, ...props }));
 
-test("the inline fold puts its line and rail in the left group and the actions after it", () => {
-  const html = fold({ inline: true, inlineActions: actions, todoRail: React.createElement("span", { className: "rail" }, "Todos 1/2") });
-  const row = html.match(/<div class="turn-rails msg-footer"><div class="msg-footer-main">(.*?)<\/div><div class="msg-actions"/);
+test("the turn's line puts itself and its rail in the left group and the reply's actions after it", () => {
+  const html = line({ actions, aside: React.createElement("span", { className: "rail" }, "Todos 1/2") });
+  const row = html.match(/<div class="msg-footer work-story-head"><div class="msg-footer-main">(.*?)<\/div><div class="msg-actions"/);
   assert.ok(row, "msg-footer holds msg-footer-main, then msg-actions as its own child: " + html);
-  assert.match(row[1], /class="timeline-fold-line"/);
+  assert.match(row[1], /class="work-story-line"/);
+  assert.match(row[1], /Worked 42s · 1 step/);
+  assert.match(row[1], /aria-label="Worked 42 seconds, 1 step"/, "one element says the whole line");
+  assert.match(row[1], /aria-expanded="false"/);
   assert.match(row[1], /class="rail"/);
   assert.doesNotMatch(row[1], /msg-actions/, "the actions are not in the left group");
+  assert.doesNotMatch(html, /work-story-list/, "folded: no list");
 });
 
-test("a receipt sits in the left group and the actions are the row's own right child", () => {
-  const receipt = React.createElement("div", { className: "island-slot done inline" }, "Worked 42s · 9 steps");
-  const html = renderToStaticMarkup(React.createElement(MessageFooter, { actions }, receipt));
-  assert.equal(html, '<div class="msg-footer"><div class="msg-footer-main"><div class="island-slot done inline">Worked 42s · 9 steps</div></div><div class="msg-actions" role="toolbar"><button>Copy</button></div></div>');
+test("Work in chat Full opens the line: the list on its hairline, and Log", () => {
+  const html = line({ byDefault: true });
+  assert.match(html, /aria-expanded="true"/);
+  assert.match(html, /<ol class="work-story-list">/);
+  assert.match(html, /aria-label="Log"/);
+});
+
+test("a line sits in the left group of a plain footer, and the actions are the row's own right child", () => {
+  const inner = React.createElement("div", { className: "work-story-line" }, "Worked 42s · 9 steps");
+  const html = renderToStaticMarkup(React.createElement(MessageFooter, { actions }, inner));
+  assert.equal(html, '<div class="msg-footer"><div class="msg-footer-main"><div class="work-story-line">Worked 42s · 9 steps</div></div><div class="msg-actions" role="toolbar"><button>Copy</button></div></div>');
 });
 
 test("a reply with no receipt keeps the same row: an empty left group, then the actions", () => {
@@ -71,10 +83,8 @@ test("a reply with no receipt keeps the same row: an empty left group, then the 
   assert.equal(html, '<div class="msg-footer"><div class="msg-footer-main"></div><div class="msg-actions" role="toolbar"><button>Copy</button></div></div>');
 });
 
-test("a fold that is not inline keeps its plain rail row and no footer", () => {
-  const html = fold({ inlineActions: actions });
-  assert.match(html, /<div class="turn-rails"><button/);
-  assert.doesNotMatch(html, /msg-footer|msg-actions/);
+test("a turn's line with no reply has no actions beside it", () => {
+  assert.doesNotMatch(line({}), /msg-actions/);
 });
 
 const rules = (file) => parseCss(readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"));
@@ -90,7 +100,7 @@ test("the footer row reserves nothing for the actions: they sit absolutely at it
   const acts = decls(canvas, ".msg-footer > .msg-actions");
   assert.equal(acts.position, "absolute");
   assert.equal(acts.right, "0");
-  assert.equal(decls(rules("island.css"), ".island-slot.inline").flex, "1");
+  assert.equal(decls(rules("chat.css"), ".work-story-line").display, "inline-flex");
 });
 
 test("hover and focus-within both mask the row's end, and Reduce Motion drops the fade", () => {

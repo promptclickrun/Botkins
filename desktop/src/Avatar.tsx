@@ -219,6 +219,7 @@ export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "id
     <span
       className="bot-avatar"
       data-state={state}
+      data-moving={moving || undefined}
       style={{ "--avatar-size": `${size}px` } as CSSProperties}
       role={label ? "img" : undefined}
       aria-label={label}

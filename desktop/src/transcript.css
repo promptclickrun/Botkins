@@ -1,0 +1,17 @@
+/* The transcript of the open chat, for long chats and replies that stream in (src/ChatView.tsx).
+
+   A settled message's text (all but the newest rows) is drawn only while it is near the screen:
+   the browser skips the layout and paint of the rest and keeps the size each one last had, so a
+   long chat costs about what the screen shows. Only the text is skipped, never the article around
+   it, so its name, actions (which sit just outside the box) and footer are never clipped. */
+.chat-column > article[data-settled] > :is(.assistant-bubble, .md) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 320px;
+  /* Room for focus rings and shadows of what is inside. */
+  overflow-clip-margin: 6px;
+}
+
+/* A live line's shimmer pauses off screen (ChatActivity.tsx observes it); elsewhere it runs. */
+.shimmer-text {
+  animation-play-state: var(--visible-animation-state, running);
+}

@@ -469,10 +469,14 @@
 }
 /* The model list and thinking sit on a card here, so their wells take the sunken color. */
 .bot-profile .mp-list,
+.bot-profile .mp-panel,
 .bot-profile .mp-group-head,
 .bot-profile .model-picker .thinking-control,
 .bot-profile .mp-empty {
   background: var(--sunken);
+}
+.bot-profile .mp-panel .mp-list {
+  background: transparent;
 }
 .bot-profile .mp-group-head:hover:not(.static) {
   background: color-mix(in srgb, var(--hover) 70%, var(--sunken));

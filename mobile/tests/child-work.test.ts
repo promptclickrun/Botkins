@@ -147,7 +147,7 @@ test("filterRunForWorkerLedger removes duplicate ledger workers while keeping ba
   assert.deepEqual(filtered.teamwork?.map((a) => a.id), ["node-1"], "node call stays while ledger-covered teammate ask is stripped");
   assert.equal(filtered.taskHandoffs?.length, 1, "task handoff stays");
 
-  const prefs: TurnPrefs = { steps: "show", thinking: "show", foldFinishedSteps: true };
+  const prefs: TurnPrefs = { work: "full" };
   const items = chatTimeline({
     messages: [{ role: "user", text: "Go", time: T0, runId: "r1" }],
     from: 0,
@@ -158,9 +158,8 @@ test("filterRunForWorkerLedger removes duplicate ledger workers while keeping ba
     prefs,
     ledgerWorkerIds: new Set(["sub-1", "tm-1"]),
   });
-  const crew = items.find((i) => i.kind === "crew");
-  assert.ok(crew && crew.kind === "crew", "background command still renders a crew card");
-  assert.equal(crew.line, "1 command · 1 working", "crew card only shows the non-ledger background command");
+  // No crew card in the chat: helpers and background commands are the rail's Agents and its sheet.
+  assert.equal(items.some((i) => (i.kind as string) === "crew"), false, "no crew card in the chat");
   // Agent calls are dividers in the chat, never a rail card: the node call and the task handoff each draw one.
   assert.equal(items.some((i) => (i.kind as string) === "agent-rail"), false, "no inline agent rail");
   assert.ok(items.filter((i) => i.kind === "call").length >= 2, "node call and task handoff each draw a call divider");
@@ -191,12 +190,22 @@ test("filterRunForWorkerLedger removes duplicate ledger workers while keeping ba
     prefs,
     ledgerWorkerIds: new Set(["sub-1", "tm-1"]),
   });
-  assert.equal(deduped.some((i) => i.kind === "crew"), false, "no duplicate inline CrewCard");
+  assert.equal(deduped.some((i) => (i.kind as string) === "crew"), false, "no inline crew card");
   assert.equal(deduped.some((i) => (i.kind as string) === "agent-rail"), false, "no inline agent rail");
-  // The ask's "called" divider splits the turn: the bot's own step before it is a row of its own.
-  const shownSteps = deduped.flatMap((i) => (i.kind === "live" || i.kind === "work" ? i.steps : []));
-  assert.equal(shownSteps.some((s) => s.id === "own-1"), true, "bot's own non-worker activity stays intact");
-  assert.equal(shownSteps.some((s) => s.id === "sub-step-1"), false, "ledger-covered subagent steps do not duplicate inline");
+  // Once it ended, the bot's own step is in its line's story; a ledger worker's step is the Agents sheet's.
+  const ended = chatTimeline({
+    messages: [{ role: "user", text: "Go", time: T0, runId: "r2" }, { role: "assistant", text: "Done.", time: T0 + 100, runId: "r2" }],
+    from: 0,
+    runs: { r2: { ...onlyWorkers, status: "Completed" as const, finished: T0 + 100 } },
+    timeline: true,
+    group: false,
+    prefs,
+    ledgerWorkerIds: new Set(["sub-1", "tm-1"]),
+  });
+  const fold = ended.find((i) => i.kind === "fold");
+  const foldSteps = fold?.kind === "fold" ? fold.entries.flatMap((entry) => (entry.kind === "step" ? [entry.step.id] : [])) : [];
+  assert.equal(foldSteps.includes("own-1"), true, "bot's own non-worker activity stays intact");
+  assert.equal(foldSteps.includes("sub-step-1"), false, "ledger-covered subagent steps do not duplicate inline");
 });
 
 test("filterRunForWorkerLedger strips ask_teammate rail steps for ledger workers without resurrecting raw duplicate steps in ActivityPanel, island, or mobile fold", () => {
@@ -246,7 +255,7 @@ test("filterRunForWorkerLedger strips ask_teammate rail steps for ledger workers
   assert.deepEqual(islandStepIds, ["own-1", "call-tm-failed"]);
 
   // Finished mobile fold must not include raw ask_teammate steps or duplicate ledger teammate dispatches.
-  const prefs: TurnPrefs = { steps: "show", thinking: "show", foldFinishedSteps: true };
+  const prefs: TurnPrefs = { work: "full" };
   const items = chatTimeline({
     messages: [
       { role: "user", text: "Check", time: T0, runId: "r-tm" },

@@ -7,7 +7,9 @@ import type { RouteStep, RouterModelEdit, RouterRun, RouterSetting, RouterStatus
 export type { RouterSetting, RouterStatus, RouterTrace } from "./shared/modelRouter";
 import type { ChildWorkDetailView, ChildWorkRow, ChildWorkStepView } from "./shared/childWork";
 import type { RoutineRunDetail, RoutineRunList } from "./shared/routineRuns";
+import type { FileListing, FilePlace } from "./shared/fileTree";
 import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "./shared/askCard";
+import type { ImageGen, ImageSettings, ImageSettingsPatch, ImageTestResult } from "./shared/imageGen";
 import type { Calls, ScreenFrame, ScreenInfo, ScreenInput } from "../desktop/remote/client/types";
 import type { CallToolResult, ReadResourceResult } from "@modelcontextprotocol/client";
 import type { SpaceContent, SpaceNotify, SpaceShareInput, SpaceStart, SpaceSummary } from "./spaces";
@@ -695,6 +697,8 @@ export type Run = {
   mcpApps?: McpAppCard[];
   /** Private Claude artifacts published or updated in this turn. */
   claudeArtifacts?: ClaudeArtifactCard[];
+  /** Pictures a bot made in this turn ("image-gen-v1", desktop/images), in the order they started. */
+  images?: ImageGen[];
   chatId: string;
   title: string;
   time: number;
@@ -2122,6 +2126,10 @@ declare global {
       openLink(url: string): Promise<void>;
       "artifacts.list": (input: { botId: string; chatId?: string; kind?: "files" | "media"; folder?: string; cursor?: string }) => Promise<{ items: Artifact[]; nextCursor: string | null }>;
       "artifacts.read": (idOrPath: string, options?: { offset?: number; length?: number }) => Promise<{ artifact: Artifact; data: string; encoding: "base64"; offset: number; nextOffset: number | null }>;
+      // A chat's workspace files, read-only ("workspace-files-v1", desktop/workspace-files.mjs; src/FilesPanel.tsx). Optional: an older preload has none.
+      "files.places"?: (chatId: string) => Promise<{ start: string; places: FilePlace[] }>;
+      "files.list"?: (query: { chatId: string; path?: string }) => Promise<FileListing>;
+      "files.find"?: (query: { chatId: string; path?: string; query: string; limit?: number }) => Promise<{ path: string; query: string; items: { name: string; path: string; kind: "file" | "folder" }[]; more: boolean; partial: boolean }>;
       // Spaces ("spaces-v1", src/spaces.ts). The app's calls, then the link's.
       "spaces.read": (id: string) => Promise<SpaceContent>;
       "spaces.create": (input: { name: string }) => Promise<string>;
@@ -2381,6 +2389,10 @@ declare global {
       goalLeadRespond?(botId: string, leadId: string, decision: "convert" | "dismiss", opts?: { title?: string; category?: string; body?: string; parentGoalId?: string }): Promise<{ lead: GoalLeadEntry; goal?: BoardItem }>;
       // Chat canvas
       chooseFiles(): Promise<Attachment[]>;
+      /** Keeps data pasted or dropped with no file behind it (a screenshot, "Copy image") and answers the file to attach. */
+      savePastedFile(input: { name: string; type: string; bytes: Uint8Array }): Promise<Attachment>;
+      /** The files copied in Finder or Explorer, read from the system clipboard in the main process. */
+      clipboardFiles(): Promise<Attachment[]>;
       /** Resolves a dropped or pasted File to its path. Synchronous, in the preload. */
       pathForFile(file: File): string;
       reactToMessage(chatId: string, index: number, time: number | null, emoji: string): Promise<NonNullable<Message["reactions"]>>;
@@ -3016,6 +3028,12 @@ declare global {
       "claudeArtifacts.setModel"(model: "haiku" | "sonnet" | "opus"): Promise<ClaudeArtifactsStatus>;
       "claudeArtifacts.setBotApproval"(botId: string, allowed: boolean): Promise<ClaudeArtifactsStatus>;
       "claudeArtifacts.revokeBotApproval"(botId: string): Promise<ClaudeArtifactsStatus>;
+      // Image generation ("image-gen-v1", desktop/images): its settings, a provider's key (in, never out), a test picture, and Try again.
+      "images.settings"(refresh?: boolean): Promise<ImageSettings>;
+      "images.set"(patch: ImageSettingsPatch): Promise<ImageSettings>;
+      "images.setKey"(provider: "openai" | "gemini" | "fal" | "compatible", key: string | null): Promise<ImageSettings>;
+      "images.test"(): Promise<ImageTestResult>;
+      "images.retry"(chatId: string, runId: string, id: string): Promise<{ ok: true }>;
       /** A notification click asks to open a chat. */
       onOpenChat(fn: (chatId: string) => void): () => void;
       onOpenSettings(fn: (tab: string) => void): () => void;
@@ -4005,6 +4023,8 @@ export type Preferences = {
   botTap?: import("./chatDisplay").ChatDisplay["botTap"];
   /** Default action when sending a message while a reply is running: steer (default), queue, or interrupt. */
   busyDelivery?: import("./chatDisplay").ChatDisplay["busyDelivery"];
+  /** Settings › Chat › Work in chat (chatDisplay.ts): how a turn's work shows in the conversation. */
+  work?: import("./shared/workStory").WorkInChat;
   steps?: "folded" | "open" | "failed";
   thinking?: "open" | "folded" | "hidden";
   /** Collapse finished work to one expandable elapsed-time/count line on this computer. */

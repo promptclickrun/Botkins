@@ -1249,6 +1249,58 @@ export const projectsCommands = {
       },
     },
   },
+
+  // A chat's workspace files, read-only ("workspace-files-v1", desktop/workspace-files.mjs): what the side pane's Files tab shows.
+  files: {
+    summary: "Browse files from a chat's workspace, read-only",
+    details: "It starts at the folder the chat works in and can go anywhere on this computer that Botkins may read. Nothing is changed. A file's contents are read with `botkins artifacts read <its full path>`.",
+    commands: {
+      places: {
+        summary: "Show where a chat's file browser starts, and its quick places",
+        usage: "botkins files places <chat>",
+        arguments: [{ name: "chat", required: true }],
+        async run(context) {
+          const found = await context.client.call("files.places", one(context, "Give the chat's id (see `botkins chats list`)."));
+          context.print(found, (answer) => ["Starts at " + safe(answer.start), table(["NAME", "KIND", "PATH"], answer.places.map((place) => [safe(place.name), place.kind, safe(place.path)]))].join("\n"));
+        },
+      },
+      ls: {
+        summary: "List one folder",
+        usage: "botkins files ls <chat> [<folder>]",
+        arguments: [{ name: "chat", required: true }, { name: "folder" }],
+        details: "The folder is its full path; without it, the folder the chat works in. Folders come first. Hidden entries and ignored ones (in a git repository) are marked. A folder shows at most 2,000 entries and says how many more it holds. A folder the computer doesn't let Botkins read is refused in words.",
+        async run(context) {
+          const [chat, path, ...rest] = context.args;
+          if (!chat || rest.length) throw usage("Give the chat's id, and a folder's full path if you like.");
+          const found = await context.client.call("files.list", { chat, ...(path !== undefined && { path }) });
+          context.print(found, (answer) => [
+            safe(answer.path) + (answer.parent ? "" : " (the top of the disk)"),
+            answer.entries.length ? table(["NAME", "SIZE", "CHANGED", ""], answer.entries.map((entry) => [safe(entry.name) + (entry.kind === "folder" ? "/" : ""), entry.kind === "file" ? size(entry.size) : "", entry.mtime ? ago(entry.mtime) : "", [entry.hidden && "hidden", entry.ignored && "ignored", entry.link && "link"].filter(Boolean).join(", ")])) : "Empty folder.",
+            ...(answer.omitted ? [answer.omitted + " more not shown."] : []),
+          ].join("\n"));
+        },
+      },
+      find: {
+        summary: "Find files and folders by name under a folder",
+        usage: "botkins files find <chat> <text>… [--in <folder>] [--limit <n>]",
+        arguments: [{ name: "chat", required: true }, { name: "text", required: true, many: true }],
+        options: { in: { type: "string", value: "folder", about: "Look under this folder (its full path); the folder the chat works in without it" }, limit: { type: "string", value: "n", about: "How many results (1 to 200, default 50)" } },
+        details: "A name that holds the text comes first, then one that has its letters in order. In a git repository, ignored files are not looked at. Elsewhere it walks the folders, skipping hidden ones and node_modules, at most 12 deep and 50,000 files, and says when it stopped early.",
+        async run(context) {
+          const [chat, ...words] = context.args;
+          if (!chat || !words.length) throw usage("Give the chat's id, then what to find.");
+          const limit = context.options.limit === undefined ? undefined : Number(context.options.limit);
+          if (limit !== undefined && !(Number.isInteger(limit) && limit >= 1 && limit <= 200)) throw usage("Give --limit as a number from 1 to 200.");
+          const found = await context.client.call("files.find", { chat, ...(context.options.in !== undefined && { path: context.options.in }), query: words.join(" "), ...(limit !== undefined && { limit }) });
+          context.print(found, (answer) => [
+            answer.items.length ? table(["PATH"], answer.items.map((item) => [safe(item.path) + (item.kind === "folder" ? "/" : "")])) : "Nothing found under " + safe(answer.path) + ".",
+            ...(answer.more ? ["More matched: give --limit, or more of the name."] : []),
+            ...(answer.partial ? ["The search stopped early: there is a lot under " + safe(answer.path) + ". Look under a folder lower down."] : []),
+          ].join("\n"));
+        },
+      },
+    },
+  },
 };
 
 /** The text of `projects changes`. */

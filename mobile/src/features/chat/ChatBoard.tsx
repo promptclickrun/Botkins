@@ -1,36 +1,55 @@
-// The Chats list, with the person's sections and dragging: hold a chat, then move, and it lifts and
-// follows the finger; the group it is over is shaded, and the page scrolls near the top or bottom
-// edge. Dropped on a section it goes there; on a day's group it leaves its section; on Pinned it is
-// pinned. Hold still and the chat's menu opens, as before. The hold-then-move rule and its numbers
-// are Home's (src/features/home/BotBoard.tsx, DRAG in drag.ts); where a drop lands is in sections.ts.
-import { workersByChat } from "./childWork";
-import { ThreadWorkers, useChildWork } from "./workers";
-import { MenuView } from "@react-native-menu/menu";
-import { router } from "expo-router";
-import { ChevronDown, ChevronRight, Ellipsis, Mail, MailOpen } from "lucide-react-native";
-import { createContext, memo, type ReactNode, startTransition, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Alert, type LayoutChangeEvent, View } from "react-native";
+// The Threads list: one recycling list (`@legendapp/list`) of typed items (threadItems.ts), with
+// everything above the rows as its header, so the whole screen scrolls as one list and only the rows
+// near the screen are mounted.
+//
+// The gestures belong to the list, not to a row. One pair of pans wraps it: a quick swipe right marks
+// a chat read or unread (readSwipe.ts), and hold-then-move lifts a chat (Home's rule and numbers,
+// DRAG in src/features/home/drag.ts). A row only says which chat a finger came down on (`onTouch`);
+// that row alone then wears the list's sliding style. Hold still and the chat's menu opens, as before.
+//
+// A lifted chat is a copy of its row in a layer over the list, following the finger. Pinned and each
+// section show in a tray at the top of the screen, and only their frames are tested against the
+// finger (`targetAt`): no row is measured, and none needs to be mounted. Near the tray or the bottom
+// edge the page still scrolls under the chat. Letting go on a place pins or files the chat
+// (`chatDropPlan`); anywhere else puts it back.
+//
+// The list's props (a flat typed array with stable keys, recycled rows, `itemsAreEqual`, a draw
+// distance of 1000 and nothing volatile in `extraData`) follow T3 Code's thread list
+// (apps/mobile/src/features/home/HomeScreen.tsx, MIT; see THIRD-PARTY-NOTICES.txt).
+import type { LegendListRef } from "@legendapp/list/react-native";
+import { AnimatedLegendList } from "@legendapp/list/reanimated";
+import { useScrollGate } from "@/ui/useScrollGate";
+import type { MenuAction } from "@react-native-menu/menu";
+import { useScrollToTop } from "expo-router";
+import { Folder, type LucideIcon, Pin } from "lucide-react-native";
+import { memo, type ReactElement, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Alert, StyleSheet, Text, View } from "react-native";
 import { GestureDetector, GestureStateManager, useCompetingGestures, usePanGesture } from "react-native-gesture-handler";
-import Animated, { type FrameCallback, scrollTo, type SharedValue, useAnimatedStyle, useFrameCallback, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
+import Animated, { type FrameCallback, scrollTo, type SharedValue, useAnimatedRef, useAnimatedStyle, useFrameCallback, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
-import type { BoardScroll } from "@/features/home/BotBoard";
 import { DRAG } from "@/features/home/drag";
-import type { Bot, ChatSummary, Section } from "@/link/types";
-import { activityLabel, useCan, useCapability, useChatActivity, usePart } from "@/state/hooks";
+import type { Bot, ChatSummary, MessagePin, Section } from "@/link/types";
+import { useCan, useCapability, useChatActivity, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { useApp } from "@/state/store";
-import { ago } from "@/state/time";
-import { openFromList, useChatSplit } from "./split";
-import { Badge, BotAvatar, Dot, haptic, HoldMenu, radius, space, T, Tap, type TextPromptOptions, useTextPrompt, useTheme } from "@/ui";
-import { GroupFace, plainPreview } from "./bits";
+import { parseScopedId } from "@/state/unified";
+import { Glass, haptic, radius, space, type TextPromptOptions, useTextPrompt, useTheme } from "@/ui";
+import { canExport, exportA11yActions, exportChat, exportFormatOf, exportMenuAction } from "./exportActions";
 import { myPlace, myself } from "./people";
 import { readToggleForChat, shouldTriggerSwipe, SWIPE_READ, swipeOffset } from "./readSwipe";
-import { moveToSection, runSectionAction, runSectionChoice, sectionActions } from "./sectionMenus";
-import { arrangeChats, arrangeChatsFlat, chatDropPlan, type ChatGroup, groupAt, type ListItem, listItems, sectionOfChat } from "./sections";
-import { orderThreads } from "./threadsOrder";
+import { moveToSection, runSectionChoice } from "./sectionMenus";
+import { chatDropPlan, type DropTarget, dropTargets, sectionOfChat, targetAt, type TargetRect } from "./sections";
+import { openFromList } from "./split";
+import { createRowTouches, type RowA11yAction, type RowNode, type ThreadBoard, ThreadBoardContext, type ThreadLook, ThreadLookContext } from "./threadBoard";
+import { type ChatItem, type ThreadItem, threadItemKey, threadItemsEqual, threadItemType } from "./threadItems";
+import { ChatRowBody, makeThreadLook, renderThreadRow, THREAD_ROW } from "./ThreadRows";
 import { regenerateTitle, regenerateTitleAction } from "./titleActions";
-import { canExport, exportA11yActions, exportChat, exportFormatOf, exportMenuAction } from "./exportActions";
+
+/** How far past the screen the list keeps rows mounted. */
+const DRAW_DISTANCE = 1000;
+/** The corners of a grouped surface: the tray of places, and a lifted row. */
+const GROUP_RADIUS = 24;
+const SWIPE_SPRING = { damping: 24, stiffness: 340 };
 
 function remove(chat: ChatSummary) {
   Alert.alert("Delete this chat?", chat.title, [
@@ -51,504 +70,75 @@ function rename(chat: ChatSummary, ask: (options: TextPromptOptions) => void) {
   });
 }
 
-/** How many items to render on the first frame so a filter switch stays snappy; the rest follow in a transition. */
-const INITIAL_BATCH = 24;
-
-/** One chat: its bot's face, its title, its last line, and when. `sections` is undefined on a computer without them. */
-const ChatRow = memo(function ChatRow({
-  chat,
-  bots,
-  sections,
-  movable,
-  canView,
-  canChat,
-  canRegenerateTitle,
-  canExportChats,
-  unified,
-  me,
-  onDrop,
-  onAsk,
-}: {
-  chat: ChatSummary;
-  bots: Map<string, Bot>;
+/** What a chat's menu and its VoiceOver actions are worked out from, besides the chat. */
+type Rules = {
   sections: Section[] | undefined;
-  movable: boolean;
   canView: boolean;
   canChat: boolean;
   canRegenerateTitle: boolean;
   /** The computer lays transcripts out ("chat-export-v1"). */
   canExportChats: boolean;
-  unified: boolean;
-  me: ReturnType<typeof myself>;
-  onDrop: (chatId: string, group: string) => void;
-  onAsk: (options: TextPromptOptions) => void;
-}) {
-  const state = useChatActivity(chat.id);
-  const bot = bots.get(chat.botId);
-  const hostName = unified ? chat.hostName || bot?.hostName : undefined;
-  const live = activityLabel(state);
-  const group = chat.botIds && chat.botIds.length > 1;
-  const speaker = chat.last?.role === "user" ? "You" : group && chat.last?.botId ? bots.get(chat.last.botId)?.name : undefined;
-  const preview = chat.last ? (speaker ? speaker + ": " : "") + plainPreview(chat.last.text) : "No messages yet";
-  const title = chat.title || bot?.name || "Chat";
-  // With the chat open beside the list (two panes), its row is marked.
-  const picked = useChatSplit((split) => split.active && split.id === chat.id);
-  const { colors } = useTheme();
-  // Renaming and deleting a chat are its starter's (and the owner's); someone invited to it has their own marks only.
-  const mine = myPlace(chat, me) === "manages";
-  const canRegenerate =
-    canRegenerateTitle && canChat && mine && chat.count > 0 && !chat.panelId && !chat.schedules?.some((entry) => entry.routine);
+  me: string;
+};
+
+// Renaming and deleting a chat are its starter's (and the owner's); someone invited to it has their own marks only.
+const isMine = (chat: ChatSummary, rules: Rules) => myPlace(chat, rules.me) === "manages";
+const canRegenerate = (chat: ChatSummary, rules: Rules) =>
+  rules.canRegenerateTitle && rules.canChat && isMine(chat, rules) && chat.count > 0 && !chat.panelId && !chat.schedules?.some((entry) => entry.routine);
+
+/** The menu a held chat opens. Built when a finger comes down on the row, not for every row drawn. */
+function chatMenu({ chat }: ChatItem, rules: Rules): MenuAction[] {
+  const readToggle = readToggleForChat(chat, rules);
+  const reading = readToggle ? [{ id: "unread", title: readToggle.actionLabel, image: readToggle.menuImage }] : [];
   // Anyone who sees a chat may export it; the computer checks it again ("chat-export-v1").
-  const exportable = canExport(chat, canExportChats, canView);
-  const routine = isRoutineChat(chat);
-  const unread = !!chat.unread && !routine;
-  const readToggle = useMemo(() => readToggleForChat(chat, { canView, canChat }), [chat, canView, canChat]);
-  const toggleRead = useCallback(() => {
-    if (!readToggle) return;
-    void attempt(api.setChatFlags(chat.id, { unread: canChat ? !chat.unread : false }));
-  }, [readToggle, chat.id, chat.unread, canChat]);
+  const exporting = canExport(chat, rules.canExportChats, rules.canView) ? [exportMenuAction()] : [];
+  if (!rules.canChat) return [...reading, ...exporting];
+  const mine = isMine(chat, rules);
+  const starters = mine && !chat.main ? [{ id: "rename", title: "Rename…", image: "pencil" }, ...(canRegenerate(chat, rules) ? [regenerateTitleAction] : [])] : [];
+  const ends = mine ? [{ id: "delete", title: "Delete", image: "trash", attributes: { destructive: true } }] : [];
+  const filing = rules.sections ? [moveToSection(chat, rules.sections)] : [];
+  if (chat.archived) return [{ id: "restore", title: "Restore", image: "tray.and.arrow.up" }, ...starters, ...exporting, ...ends];
+  return [
+    { id: "pin", title: chat.pinned ? "Unpin" : "Pin", image: chat.pinned ? "pin.slash" : "pin" },
+    ...filing,
+    ...reading,
+    ...starters,
+    ...exporting,
+    ...(chat.main && !mine ? [] : [{ id: "archive", title: "Archive", image: "archivebox" }]),
+    ...ends,
+  ];
+}
 
-  const menu = useMemo(() => {
-    const exporting = exportable ? [exportMenuAction()] : [];
-    if (!canChat) {
-      return [...(readToggle ? [{ id: "unread", title: readToggle.actionLabel, image: readToggle.menuImage }] : []), ...exporting];
+/** What VoiceOver offers on a chat: read or unread, each section to move it to, a new title, and export. */
+function chatA11yActions(item: ChatItem, rules: Rules): RowA11yAction[] | undefined {
+  const { chat } = item;
+  const list: RowA11yAction[] = [];
+  if (item.nextUnread !== null) list.push({ name: "unread", label: item.nextUnread ? "Mark as unread" : "Mark as read" });
+  if (item.movable) {
+    const own = sectionOfChat(chat, rules.sections)?.id;
+    for (const section of rules.sections ?? []) {
+      if (section.id !== own) list.push({ name: "section:" + section.id, label: "Move to " + section.name });
     }
-    const starters = mine && !chat.main ? [{ id: "rename", title: "Rename…", image: "pencil" }, ...(canRegenerate ? [regenerateTitleAction] : [])] : [];
-    const ends = mine ? [{ id: "delete", title: "Delete", image: "trash", attributes: { destructive: true } }] : [];
-    const filing = sections ? [moveToSection(chat, sections)] : [];
-    return chat.archived
-      ? [{ id: "restore", title: "Restore", image: "tray.and.arrow.up" }, ...starters, ...exporting, ...ends]
-      : [
-          { id: "pin", title: chat.pinned ? "Unpin" : "Pin", image: chat.pinned ? "pin.slash" : "pin" },
-          ...filing,
-          ...(readToggle ? [{ id: "unread", title: readToggle.actionLabel, image: readToggle.menuImage }] : []),
-          ...starters,
-          ...exporting,
-          ...(chat.main && !mine ? [] : [{ id: "archive", title: "Archive", image: "archivebox" }]),
-          ...ends,
-        ];
-  }, [canChat, chat, mine, canRegenerate, sections, readToggle, exportable]);
+    if (own) list.push({ name: "none", label: "Move out of its section" });
+  }
+  if (canRegenerate(chat, rules)) list.push({ name: regenerateTitleAction.id, label: regenerateTitleAction.title });
+  if (canExport(chat, rules.canExportChats, rules.canView)) list.push(...exportA11yActions());
+  return list.length ? list : undefined;
+}
 
-  const a11yActions = useMemo(() => {
-    const list: { name: string; label: string }[] = [];
-    if (readToggle) list.push({ name: "unread", label: readToggle.actionLabel });
-    if (movable && !chat.archived) {
-      const own = sectionOfChat(chat, sections)?.id;
-      for (const section of sections ?? []) {
-        if (section.id !== own) list.push({ name: "section:" + section.id, label: "Move to " + section.name });
-      }
-      if (own) list.push({ name: "none", label: "Move out of its section" });
-    }
-    if (canRegenerate) list.push({ name: regenerateTitleAction.id, label: regenerateTitleAction.title });
-    if (exportable) list.push(...exportA11yActions());
-    return list.length ? list : undefined;
-  }, [readToggle, movable, chat, sections, canRegenerate, exportable]);
-
-  const onMenuAction = useCallback(
-    ({ nativeEvent }: { nativeEvent: { event: string } }) => {
-      const action = nativeEvent.event;
-      const format = exportFormatOf(action);
-      if (format) return void exportChat(chat.id, format);
-      if (runSectionChoice(chat, action)) return;
-      if (action === "pin") void attempt(api.setChatFlags(chat.id, { pinned: !chat.pinned }));
-      else if (action === "unread") toggleRead();
-      else if (action === "archive") void attempt(api.setChatFlags(chat.id, { archived: true }), "Archived");
-      else if (action === "restore") void attempt(api.setChatFlags(chat.id, { archived: false }), "Restored");
-      else if (action === "rename") rename(chat, onAsk);
-      else if (action === regenerateTitleAction.id) regenerateTitle(chat.id);
-      else if (action === "delete") remove(chat);
-    },
-    [chat, toggleRead, onAsk],
-  );
-
-  const onPress = useCallback(() => openFromList(chat.id), [chat.id]);
-
-  const onA11yAction = useCallback(
-    (event: { nativeEvent: { actionName: string } }) => {
-      const action = event.nativeEvent.actionName;
-      const format = exportable ? exportFormatOf(action) : null;
-      if (format) void exportChat(chat.id, format);
-      else if (action === "unread") toggleRead();
-      else if (canRegenerate && action === regenerateTitleAction.id) regenerateTitle(chat.id);
-      else onDrop(chat.id, action);
-    },
-    [toggleRead, canRegenerate, exportable, chat.id, onDrop],
-  );
-
-  const groupBots = useMemo(
-    () => (group ? chat.botIds!.slice(0, 2).map((id) => bots.get(id)) : undefined),
-    [group, chat.botIds, bots],
-  );
-
-  return (
-    <HoldMenu actions={menu} onPressAction={onMenuAction}>
-      <Tap
-        onPress={onPress}
-        sink={1}
-        feel="select"
-        hitSlop={0}
-        accessibilityLabel={title + ", " + (live || preview) + (chat.unread ? ", unread" : "")}
-        accessibilityHint="Long press for more"
-        accessibilityActions={a11yActions}
-        onAccessibilityAction={a11yActions ? onA11yAction : undefined}
-      >
-        <View style={[{ minHeight: 72, paddingVertical: space.md, flexDirection: "row", alignItems: "center", gap: space.md }, picked && { backgroundColor: colors.sunken, borderRadius: radius.lg, marginHorizontal: -space.sm, paddingHorizontal: space.sm }]} accessibilityState={picked ? { selected: true } : undefined}>
-          {groupBots ? <GroupFace bots={groupBots} size={48} state={state} /> : <BotAvatar bot={bot} size={48} state={state} animated={false} />}
-          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-              <T variant="callout" weight={unread ? "700" : "600"} numberOfLines={1} style={{ flex: 1, minWidth: 0 }}>
-                {title}
-              </T>
-              <T variant="footnote" color={unread ? "accentText" : "faint"} weight={unread ? "600" : "400"}>
-                {chat.time ? ago(chat.time) : ""}
-              </T>
-            </View>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-              {live ? (
-                <T variant="subhead" weight="600" color={state === "waiting" || state === "needs-input" ? "warning" : "accentText"} numberOfLines={1} style={{ flex: 1 }}>
-                  {live}
-                </T>
-              ) : (
-                <T variant="subhead" color={unread ? "ink2" : "muted"} numberOfLines={1} style={{ flex: 1 }}>
-                  {preview}
-                </T>
-              )}
-              {unread && <Dot size={9} />}
-            </View>
-            {!!hostName && (
-              <View style={{ flexDirection: "row", alignItems: "center", marginTop: 2 }}>
-                <Badge label={hostName} tone="neutral" />
-              </View>
-            )}
-          </View>
-        </View>
-      </Tap>
-    </HoldMenu>
-  );
-});
-
-/** A group's heading. A section's folds it with a tap and has the section's menu; the others are plain. */
-const GroupHead = memo(function GroupHead({ group, sections, open, onToggle, note }: { group: ChatGroup; sections: Section[]; open: boolean; onToggle: () => void; note?: string }) {
-  const { colors } = useTheme();
-  const section = group.section;
-  if (!section)
-    return (
-      <View style={{ minHeight: 36, justifyContent: "flex-end", paddingBottom: space.xs }}>
-        <T variant="label" color="muted" style={{ textTransform: "uppercase" }} accessibilityRole="header">
-          {group.title}
-        </T>
-      </View>
-    );
-  const count = group.chats.length;
-  const Fold = open ? ChevronDown : ChevronRight;
-  return (
-    <View>
-      <View style={{ flexDirection: "row", alignItems: "center" }}>
-        <Tap
-          onPress={onToggle}
-          feel="select"
-          accessibilityLabel={section.name + ", " + count + (count === 1 ? " chat" : " chats")}
-          accessibilityState={{ expanded: open }}
-          style={{ flex: 1, minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.sm }}
-        >
-          <T variant="label" color="muted" numberOfLines={1} style={{ textTransform: "uppercase", flexShrink: 1 }} accessibilityRole="header">
-            {section.name}
-          </T>
-          <T variant="label" color="faint">
-            {String(count)}
-          </T>
-          <Fold size={14} color={colors.faint} strokeWidth={2.4} />
-        </Tap>
-        <MenuView title={section.name} actions={sectionActions(section, sections)} onPressAction={({ nativeEvent }) => runSectionAction(section, nativeEvent.event, sections)}>
-          <View accessible accessibilityRole="button" accessibilityLabel={"Options for section " + section.name} style={{ width: 44, height: 44, marginRight: -space.md, alignItems: "center", justifyContent: "center" }}>
-            <Ellipsis size={18} color={colors.muted} strokeWidth={2.2} />
-          </View>
-        </MenuView>
-      </View>
-      {!!note && (
-        <T variant="footnote" color="faint" style={{ paddingBottom: space.sm }}>
-          {note}
-        </T>
-      )}
-    </View>
-  );
-});
-
-/** The list as the UI thread sees it: the items, and each one's top and height in the list. */
-type Model = { items: ListItem[]; ys: number[]; hs: number[] };
-const indexOf = (items: readonly ListItem[], key: string) => {
-  "worklet";
-  for (let i = 0; i < items.length; i++) if (items[i].key === key) return i;
-  return -1;
-};
-
-type Board = {
-  model: SharedValue<Model>;
-  /** The dragged item's key, "" when nothing is dragged. */
-  active: SharedValue<string>;
-  /** The group the dragged chat is over. */
-  zone: SharedValue<string>;
-  /** The dragged chat's top in the list, as the finger and the page have moved it. */
-  top: SharedValue<number>;
-  lifted: SharedValue<number>;
-  begin: (key: string, fingerY: number) => void;
-  move: (fingerY: number) => void;
-  end: (key: string) => void;
-  measure: (key: string, event: LayoutChangeEvent) => void;
-};
-const BoardContext = createContext<Board | null>(null);
-
-/** One item of the list: it shades with its group while a chat is over it, and, when it is the dragged chat, lifts and follows the finger. */
-const Cell = memo(function Cell({ item, children }: { item: ListItem; children: ReactNode }) {
-  const theme = useTheme();
-  const { colors } = theme;
-  const board = use(BoardContext)!;
-  const key = item.key;
-  const group = item.group;
-  const style = useAnimatedStyle(() => {
-    const active = board.active.value;
-    if (active && active === key) {
-      const m = board.model.value;
-      const lifted = board.lifted.value;
-      return {
-        transform: [{ translateY: board.top.value - (m.ys[indexOf(m.items, key)] ?? 0) }, { scale: 1 + (DRAG.LIFT_SCALE - 1) * lifted }],
-        zIndex: 10,
-        borderRadius: radius.md * lifted,
-        backgroundColor: colors.raised,
-        shadowOpacity: lifted * (theme.dark ? 0.3 : 0.14),
-      };
-    }
-    return {
-      transform: [{ translateY: 0 }, { scale: 1 }],
-      zIndex: 0,
-      borderRadius: 0,
-      backgroundColor: active && board.zone.value === group ? colors.surface : "transparent",
-      shadowOpacity: 0,
-    };
-  });
-  const onLayout = useCallback((event: LayoutChangeEvent) => board.measure(key, event), [board, key]);
-  return (
-    <Animated.View onLayout={onLayout} style={[{ paddingHorizontal: space.xl, shadowColor: colors.shadow, shadowRadius: 18, shadowOffset: { width: 0, height: 8 } }, item.kind === "head" && { paddingTop: space.md }, style]}>
-      {children}
-    </Animated.View>
-  );
-});
-
-const SWIPE_SPRING = { damping: 24, stiffness: 340 };
-
-/**
- * A chat row's gestures: hold-then-move drag (sections/pinning, see BotBoard.tsx) competing with
- * a quick leading-edge swipe right to toggle read/unread. Quick horizontal movement before
- * DRAG.HOLD_MS already fails the drag, letting the swipe claim it without fighting vertical scroll,
- * iOS edge back-swipe, or the native HoldMenu.
- */
-const DragHandle = memo(function DragHandle({
-  itemKey,
-  chatId,
-  children,
-  disabled,
-  nextUnread,
-  onToggleRead,
-}: {
-  itemKey: string;
-  chatId: string;
-  children: ReactNode;
-  disabled?: boolean;
-  nextUnread: boolean | null;
-  onToggleRead: (chatId: string, unread: boolean) => void;
-}) {
-  const board = use(BoardContext)!;
-  const { colors } = useTheme();
-  const [revealed, setRevealed] = useState(false);
-  const down = useSharedValue({ t: 0, x: 0, y: 0 });
-  const swipeDown = useSharedValue({ t: 0, x: 0, y: 0 });
-  const swiping = useSharedValue(false);
-  const translateX = useSharedValue(0);
-  const armed = useSharedValue(false);
-  const pop = useSharedValue(1);
-  const showReveal = useCallback(() => setRevealed(true), []);
-
-  const toggleState = useRef({ chatId, nextUnread, onToggleRead });
-  toggleState.current = { chatId, nextUnread, onToggleRead };
-  const fireToggle = useCallback(() => {
-    const { chatId: id, nextUnread: next, onToggleRead: toggle } = toggleState.current;
-    if (next !== null) toggle(id, next);
-  }, []);
-
-  const dragEnabled = !disabled;
-  const swipeEnabled = nextUnread !== null;
-
-  const dragPan = usePanGesture({
-    enabled: dragEnabled,
-    manualActivation: true,
-    onTouchesDown: (event) => {
-      "worklet";
-      const touch = event.allTouches[0];
-      if (touch) down.value = { t: Date.now(), x: touch.absoluteX, y: touch.absoluteY };
-    },
-    onTouchesMove: (event) => {
-      "worklet";
-      const touch = event.allTouches[0];
-      if (!touch || board.active.value === itemKey) return;
-      // Another chat is already being dragged: this finger does nothing.
-      if (board.active.value) return GestureStateManager.fail(event.handlerTag);
-      const moved = Math.hypot(touch.absoluteX - down.value.x, touch.absoluteY - down.value.y);
-      const rested = Date.now() - down.value.t >= DRAG.HOLD_MS;
-      if (!rested && moved > DRAG.SWIPE_SLOP) GestureStateManager.fail(event.handlerTag);
-      else if (rested && moved >= DRAG.START_PT) GestureStateManager.activate(event.handlerTag);
-    },
-    onActivate: (event) => {
-      "worklet";
-      board.begin(itemKey, event.absoluteY);
-    },
-    onUpdate: (event) => {
-      "worklet";
-      board.move(event.absoluteY);
-    },
-    onFinalize: () => {
-      "worklet";
-      board.end(itemKey);
-    },
-  });
-
-  const swipePan = usePanGesture({
-    enabled: swipeEnabled,
-    activeOffsetX: SWIPE_READ.ACTIVATE_X,
-    failOffsetX: SWIPE_READ.FAIL_LEFT_X,
-    failOffsetY: [-SWIPE_READ.FAIL_Y, SWIPE_READ.FAIL_Y],
-    onTouchesDown: (event) => {
-      "worklet";
-      swiping.value = false;
-      const touch = event.allTouches[0];
-      if (!touch) return;
-      swipeDown.value = { t: Date.now(), x: touch.absoluteX, y: touch.absoluteY };
-      // Yield to any active drag and leave the left screen edge free for iOS back-swipe.
-      if (board.active.value || touch.absoluteX < SWIPE_READ.EDGE_GUARD) {
-        GestureStateManager.fail(event.handlerTag);
-      }
-    },
-    onTouchesMove: (event) => {
-      "worklet";
-      if (swiping.value) return;
-      if (board.active.value) {
-        GestureStateManager.fail(event.handlerTag);
-        return;
-      }
-      // Once the finger has held for DRAG.HOLD_MS, hold-then-move drag owns any movement.
-      if (dragEnabled && Date.now() - swipeDown.value.t >= DRAG.HOLD_MS) {
-        GestureStateManager.fail(event.handlerTag);
-      }
-    },
-    onActivate: () => {
-      "worklet";
-      swiping.value = true;
-      scheduleOnRN(showReveal);
-    },
-    onUpdate: (event) => {
-      "worklet";
-      translateX.value = swipeOffset(event.translationX);
-      const nowArmed = shouldTriggerSwipe(event.translationX);
-      if (nowArmed !== armed.value) {
-        armed.value = nowArmed;
-        pop.value = withSpring(nowArmed ? 1.08 : 1, { damping: 16, stiffness: 320 });
-        if (nowArmed) scheduleOnRN(haptic.select);
-      }
-    },
-    onDeactivate: (event) => {
-      "worklet";
-      const trigger = !event.canceled && shouldTriggerSwipe(event.translationX);
-      if (trigger) {
-        if (!armed.value) scheduleOnRN(haptic.select);
-        scheduleOnRN(fireToggle);
-      }
-      if (armed.value) {
-        armed.value = false;
-        pop.value = withSpring(1, { damping: 18, stiffness: 300 });
-      }
-      translateX.value = withSpring(0, SWIPE_SPRING);
-    },
-    onFinalize: () => {
-      "worklet";
-      swiping.value = false;
-      if (armed.value) {
-        armed.value = false;
-        pop.value = withSpring(1, { damping: 18, stiffness: 300 });
-      }
-      if (translateX.value > 0) {
-        translateX.value = withSpring(0, SWIPE_SPRING);
-      }
-    },
-  });
-
-  const gesture = useCompetingGestures(dragPan, swipePan);
-
-  const rowStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: translateX.value }],
-  }));
-
-  const revealStyle = useAnimatedStyle(() => {
-    const tx = translateX.value;
-    if (tx <= 1) return { width: 0, opacity: 0 };
-    const width = Math.max(0, tx - SWIPE_READ.GAP);
-    const progress = Math.min(1, tx / SWIPE_READ.TRIGGER_X);
-    return { width, opacity: armed.value ? 1 : Math.min(0.85, progress * 0.95) };
-  });
-
-  const iconStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: pop.value }],
-  }));
-
-  if (!dragEnabled && !swipeEnabled) return <View>{children}</View>;
-  return (
-    <GestureDetector gesture={gesture}>
-      <View collapsable={false} style={{ position: "relative" }}>
-        {revealed && nextUnread !== null && (
-          <Animated.View
-            pointerEvents="none"
-            importantForAccessibility="no-hide-descendants"
-            accessibilityElementsHidden
-            style={[
-              {
-                position: "absolute",
-                left: 0,
-                top: space.xs,
-                bottom: space.xs,
-                borderRadius: radius.lg,
-                backgroundColor: colors.accent,
-                overflow: "hidden",
-                alignItems: "center",
-                justifyContent: "center",
-              },
-              revealStyle,
-            ]}
-          >
-            <Animated.View style={[{ width: SWIPE_READ.TRIGGER_X - SWIPE_READ.GAP, alignItems: "center", justifyContent: "center", gap: 3 }, iconStyle]}>
-              {nextUnread ? (
-                <Mail size={18} color={colors.onAccent} strokeWidth={2.2} />
-              ) : (
-                <MailOpen size={18} color={colors.onAccent} strokeWidth={2.2} />
-              )}
-              <T variant="caption" color="onAccent" numberOfLines={1}>
-                {nextUnread ? "Unread" : "Read"}
-              </T>
-            </Animated.View>
-          </Animated.View>
-        )}
-        <Animated.View style={rowStyle}>{children}</Animated.View>
-      </View>
-    </GestureDetector>
-  );
-});
+function toggleRead(chat: ChatSummary, rules: Rules) {
+  if (!readToggleForChat(chat, rules)) return;
+  void attempt(api.setChatFlags(chat.id, { unread: rules.canChat ? !chat.unread : false }));
+}
 
 type Plan = NonNullable<ReturnType<typeof chatDropPlan>>;
-const NO_FOLDS: string[] = [];
 
 /**
  * A drop's change, shown at once until the computer's own state arrives: while its calls are out,
  * then until the chats change once more after they finish (or DRAG.HOLD_ORDER_MS). A failed call
  * shows its toast and the computer's state comes back. (Home holds a dropped bot's order the same way.)
  */
-function useDropHold(chats: ChatSummary[], sections: Section[] | undefined) {
+export function useDropHold(chats: ChatSummary[], sections: Section[] | undefined) {
   const [pending, setPending] = useState<{ id: string; plan: Plan; done?: ChatSummary[] } | null>(null);
   const live = useApp((state) => state.parts.chats);
   const stale = !!pending?.done && pending.done !== live;
@@ -586,288 +176,560 @@ function useDropHold(chats: ChatSummary[], sections: Section[] | undefined) {
   return { shown, drop };
 }
 
-export type ChatBoardProps = {
-  /** The chats to list, already cut to a search. */
-  chats: ChatSummary[];
-  /** Archived chats, when they are shown: a group of their own at the end, which nothing is dragged in or out of. */
-  archived: ChatSummary[];
-  /** The person's sections; undefined on a computer without them (the list is then as it always was). */
-  sections: Section[] | undefined;
-  bots: Map<string, Bot>;
-  searching: boolean;
-  scroll: BoardScroll;
-  /** A drag started or ended: the screen stops the page's own scrolling while one is under way. */
-  onDragging: (on: boolean) => void;
-  /** One list ("Recent") with pinned chats left out (the screen draws them as a row), as the Chats screen does since the redesign. */
-  flat?: boolean;
-  /** The chats with a turn under way: first in each group, newest made first (threadsOrder.ts). */
-  active?: ReadonlySet<string>;
-  /** Changing this key (e.g. switching filter chip or search query) resets progressive batching back to the first screenful. */
-  batchKey?: string;
+/** The chat being dragged: its item, where its row was in the layer over the list, and the places it can go. */
+type Drag = { item: ChatItem; frame: { x: number; y: number; w: number; h: number }; targets: DropTarget[] };
+
+function createDragStore() {
+  let drag: Drag | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    get: () => drag,
+    set(next: Drag | null) {
+      if (drag === next) return;
+      drag = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+type DragStore = ReturnType<typeof createDragStore>;
+const noDrag = () => null;
+
+/** One place in the tray. It fills with the action color while the chat is over it. */
+function Place({ target, index, zone, look, hold }: { target: DropTarget; index: number; zone: SharedValue<number>; look: ThreadLook; hold: (index: number, node: RowNode | null) => void }) {
+  const over = useAnimatedStyle(() => ({ opacity: zone.value === index ? 1 : 0 }));
+  const Icon: LucideIcon = target.key === "pinned" ? Pin : Folder;
+  const { colors } = look;
+  const content = (color: string) => (
+    <>
+      <Icon size={16} color={color} strokeWidth={2.2} />
+      <Text maxFontSizeMultiplier={1.35} numberOfLines={1} style={[look.text.rowTitle, { flex: 0, flexShrink: 1, color }]}>
+        {target.title}
+      </Text>
+    </>
+  );
+  const pill = { minHeight: 44, maxWidth: "100%", paddingHorizontal: 14, borderRadius: radius.pill, flexDirection: "row", alignItems: "center", gap: 6 } as const;
+  return (
+    <View ref={(node) => hold(index, node)} collapsable={false} style={[pill, { backgroundColor: colors.surface, overflow: "hidden" }]}>
+      {content(colors.ink)}
+      {/* The same words again in the color that reads on the action color: Ink's action color is the ink itself. */}
+      <Animated.View style={[StyleSheet.absoluteFill, pill, { minHeight: undefined, backgroundColor: colors.accent }, over]}>{content(colors.onAccent)}</Animated.View>
+    </View>
+  );
+}
+
+/** The dragged chat's row, drawn again over the list. It knows what its chat is doing, as the row does. */
+function FloatingRow({ item, look }: { item: ChatItem; look: ThreadLook }) {
+  const state = useChatActivity(item.chat.id);
+  return (
+    <View style={{ paddingLeft: look.padLeft, paddingRight: look.padRight }}>
+      <View style={{ minHeight: look.rowMin, paddingVertical: THREAD_ROW.padY, flexDirection: "row", alignItems: "center", gap: THREAD_ROW.gap }}>
+        <ChatRowBody item={item} state={state} look={look} />
+      </View>
+    </View>
+  );
+}
+
+/**
+ * The layer over the list while a chat is dragged: the tray of places, and the chat's row following
+ * the finger. Mounted only for the drag; nothing in it takes a touch.
+ */
+const DragLayer = memo(function DragLayer({
+  store,
+  look,
+  top,
+  dark,
+  zone,
+  tray,
+  float,
+  onRects,
+}: {
+  store: DragStore;
+  look: ThreadLook;
+  /** Room for the status bar above the tray. */
+  top: number;
+  dark: boolean;
+  zone: SharedValue<number>;
+  tray: ReturnType<typeof useAnimatedStyle>;
+  float: ReturnType<typeof useAnimatedStyle>;
+  /** The places' frames on the screen, once they are laid out. */
+  onRects: (rects: TargetRect[]) => void;
+}) {
+  const drag = useSyncExternalStore(store.subscribe, store.get, noDrag);
+  const nodes = useRef<(RowNode | null)[]>([]);
+  if (!drag) return null;
+  const { colors } = look;
+  const count = drag.targets.length;
+  const measure = () => {
+    const rects: TargetRect[] = [];
+    let left = count;
+    for (let index = 0; index < count; index++) {
+      const node = nodes.current[index];
+      if (!node) return;
+      node.measureInWindow((x, y, w, h) => {
+        rects[index] = { x, y, w, h };
+        if (--left === 0) onRects(rects);
+      });
+    }
+  };
+  return (
+    <>
+      <Animated.View onLayout={measure} style={[{ position: "absolute", top: top + space.sm, left: look.padLeft - space.sm, right: look.padRight - space.sm }, tray]}>
+        <Glass tintColor={colors.raised} style={{ borderRadius: GROUP_RADIUS, padding: space.sm, flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
+          {drag.targets.map((target, index) => (
+            <Place key={target.key} target={target} index={index} zone={zone} look={look} hold={(at, node) => (nodes.current[at] = node)} />
+          ))}
+        </Glass>
+      </Animated.View>
+      <Animated.View
+        style={[
+          { position: "absolute", left: drag.frame.x, top: drag.frame.y, width: drag.frame.w, borderRadius: GROUP_RADIUS, backgroundColor: colors.raised, shadowColor: colors.shadow, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: dark ? 2 : 8 },
+          float,
+        ]}
+      >
+        <FloatingRow item={drag.item} look={look} />
+      </Animated.View>
+    </>
+  );
+});
+
+/** The page's margins and the room its bars take, from the screen's frame (ChatList.tsx). */
+export type ChatBoardFrame = {
+  /** Padding above the header and below the last row. */
+  top: number;
+  bottom: number;
+  /** The rows' own margins: the page's, plus the side rail's. */
+  left: number;
+  right: number;
+  /** The screen's top and bottom edges a finger can reach the content between (under the status bar, over the tab bar). */
+  edgeTop: number;
+  edgeBottom: number;
 };
 
-export const ChatBoard = memo(function ChatBoard({ chats, archived, sections, bots, searching, scroll, onDragging, flat, batchKey, active: working }: ChatBoardProps) {
+export type ChatBoardProps = {
+  /** The list, top to bottom (threadItems.ts). */
+  items: ThreadItem[];
+  /** Everything above the rows: the title and its actions, the link banner, search and the chips. It scrolls with them. */
+  header: ReactElement;
+  /** The person's sections; undefined on a computer without them (a chat then has nowhere to be dragged). */
+  sections: Section[] | undefined;
+  bots: readonly Bot[];
+  frame: ChatBoardFrame;
+  /** A chat was dropped on a place, or VoiceOver moved it: `group` is "pinned", "section:<id>" or "none". */
+  onDrop: (chatId: string, group: string) => void;
+  onToggleArchived: () => void;
+  onOpenPin: (chat: ChatSummary, pin: MessagePin) => void;
+  onUnpinMessage: (chat: ChatSummary, pin: MessagePin) => void;
+};
+
+export const ChatBoard = memo(function ChatBoard({ items, header, sections, bots, frame, onDrop, onToggleArchived, onOpenPin, onUnpinMessage }: ChatBoardProps) {
+  const theme = useTheme();
   const canView = useCan("agents", "view");
   const canChat = useCan("agents", "chat");
   const canRegenerateTitle = useCapability("chat-title-regeneration-v1");
   const canExportChats = useCapability("chat-export-v1");
-  const unified = useApp((s) => s.unified);
   const me = myself(usePart("meta"));
-  // Subagents and teammates under their chat ("child-work-v1"), looked up once for the list.
-  const childWork = useChildWork();
-  const workers = useMemo(() => (childWork ? workersByChat(childWork, [...chats, ...archived]) : undefined), [childWork, chats, archived]);
-  const allBots = useMemo(() => [...bots.values()], [bots]);
   const prompt = useTextPrompt();
-  const [dragging, setDragging] = useState<string | null>(null);
-  // Sections fold while the app is open, as on Home.
-  const [folded, setFolded] = useState<string[]>([]);
-  const hold = useDropHold(chats, sections);
-  const groups = useMemo(() => {
-    const list = flat ? arrangeChatsFlat(hold.shown, sections, { dragging: !!dragging && !!sections, active: working }) : arrangeChats(hold.shown, sections, Date.now(), { searching, dragging: !!dragging && !!sections, active: working });
-    // Archived chats go by when they last finished, never first for working: they are put away.
-    const old = orderThreads(archived);
-    return old.length ? [...list, { key: "archived", title: "Archived", chats: old }] : list;
-  }, [hold.shown, archived, sections, searching, dragging, flat, working]);
-  // A folded section opens while a search is on, so its matches show.
-  const closed = searching ? NO_FOLDS : folded;
-  const items = useMemo(() => listItems(groups, closed), [groups, closed]);
-  // Render the first screenful immediately so switching filters/tabs stays fast, then fill in the
-  // rest in small progressive transitions. Reset back to INITIAL_BATCH whenever the active filter
-  // or search view changes so returning to "All" doesn't dump 100+ rows in one JS frame.
-  const [limit, setLimit] = useState(() => Math.min(items.length, INITIAL_BATCH));
-  const prevBatchKey = useRef(batchKey);
-  if (prevBatchKey.current !== batchKey) {
-    prevBatchKey.current = batchKey;
-    const reset = Math.min(items.length, INITIAL_BATCH);
-    if (limit !== reset) setLimit(reset);
-  }
-  useEffect(() => {
-    if (dragging) {
-      setLimit(items.length);
-      return;
-    }
-    if (items.length <= INITIAL_BATCH) {
-      setLimit(items.length);
-      return;
-    }
-    if (limit >= items.length) return;
-    let cancelled = false;
-    const step = () => {
-      if (cancelled) return;
-      startTransition(() => setLimit((now) => Math.min(items.length, Math.max(INITIAL_BATCH, now + 24))));
-    };
-    const handle =
-      typeof requestAnimationFrame === "function"
-        ? requestAnimationFrame(step)
-        : (setTimeout(step, 0) as unknown as number);
-    return () => {
-      cancelled = true;
-      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(handle);
-      else clearTimeout(handle);
-    };
-  }, [items.length, limit, dragging, batchKey]);
-  const visibleItems = useMemo(
-    () => (dragging || items.length <= limit ? items : items.slice(0, limit)),
-    [items, limit, dragging],
-  );
-  const byId = useMemo(() => new Map([...hold.shown, ...archived].map((chat) => [chat.id, chat])), [hold.shown, archived]);
-  const byKey = useMemo(() => new Map(groups.map((group) => [group.key, group])), [groups]);
-  // A chat is filed only on a computer that keeps sections; without them a drag would have nowhere to go.
-  const movable = canChat && !!sections;
+  const [dragging, setDragging] = useState(false);
+  const [touches] = useState(createRowTouches);
+  const [drags] = useState(createDragStore);
 
-  const model = useSharedValue<Model>({ items: [], ys: [], hs: [] });
-  const active = useSharedValue("");
-  const zone = useSharedValue("");
-  const top = useSharedValue(0);
-  const lifted = useSharedValue(0);
-  const start = useSharedValue({ top: 0, finger: 0, offset: 0 });
-  const finger = useSharedValue(0);
+  const listRef = useRef<LegendListRef>(null);
+  useScrollToTop(listRef as RefObject<{ scrollToOffset(options: { offset: number; animated?: boolean }): void } | null>);
+  const scrollRef = useAnimatedRef<Animated.ScrollView>();
+  const scrollGate = useScrollGate();
+  const layer = useRef<RowNode>(null);
+  /** The row a finger last came down on. The gestures run on the UI thread and ask here which chat they move. */
+  const touched = useRef<{ item: ChatItem; node: RowNode | null } | null>(null);
+  /** Goes up with every drag, so a late measurement of an earlier one is dropped. */
+  const dragRun = useRef(0);
+
+  // What the finger may do with the row it is on (1: drag it, 2: swipe it). A row says so as the
+  // finger lands; a finger coming down clears it first, so a touch that is not on a chat does nothing.
+  const allowed = useSharedValue(0);
+  const down = useSharedValue({ t: 0, x: 0, y: 0 });
+  const swipeDown = useSharedValue({ t: 0, x: 0, y: 0 });
+  const swiping = useSharedValue(false);
+  const swipeX = useSharedValue(0);
+  const armed = useSharedValue(false);
+  const pop = useSharedValue(1);
+
+  const dragOn = useSharedValue(false);
   const dropping = useSharedValue(false);
+  const startX = useSharedValue(0);
+  const startY = useSharedValue(0);
+  const fingerY = useSharedValue(0);
+  const moveX = useSharedValue(0);
+  const moveY = useSharedValue(0);
+  const lifted = useSharedValue(0);
+  /** The place the chat is over, as its number in the tray, or -1. */
+  const zone = useSharedValue(-1);
+  const targets = useSharedValue<TargetRect[]>([]);
+  const trayBottom = useSharedValue(0);
+  /** The page scrolled under the lifted chat, so its row is no longer where the copy came from. */
+  const drifted = useSharedValue(false);
 
-  // Each item's place in the list, measured as it lays out, handed to the UI thread with the items.
-  // Syncing the shared value is batched once per commit (not per-row onLayout) to avoid O(N²) work.
-  const frames = useRef(new Map<string, { y: number; h: number }>());
-  const itemsRef = useRef(visibleItems);
-  itemsRef.current = visibleItems;
-  const syncPending = useRef(false);
-  const sync = useCallback((list: ListItem[]) => {
-    model.value = { items: list, ys: list.map((item) => frames.current.get(item.key)?.y ?? 0), hs: list.map((item) => frames.current.get(item.key)?.h ?? 0) };
-  }, [model]);
-  useLayoutEffect(() => sync(visibleItems), [sync, visibleItems]);
-  const measure = useCallback((key: string, event: LayoutChangeEvent) => {
-    const { y, height } = event.nativeEvent.layout;
-    const prev = frames.current.get(key);
-    if (prev && prev.y === y && prev.h === height) return;
-    frames.current.set(key, { y, h: height });
-    if (!syncPending.current) {
-      syncPending.current = true;
-      queueMicrotask(() => {
-        syncPending.current = false;
-        sync(itemsRef.current);
-      });
-    }
-  }, [sync]);
+  const scrollY = useSharedValue(0);
+  const scrollMax = useSharedValue(0);
+  const edges = useSharedValue({ top: 0, bottom: 0 });
+  const viewHeight = useRef(0);
+  const contentHeight = useRef(0);
+  const sharedValues = useMemo(() => ({ scrollOffset: scrollY }), [scrollY]);
+  useEffect(() => {
+    edges.value = { top: frame.edgeTop, bottom: frame.edgeBottom };
+  }, [edges, frame.edgeTop, frame.edgeBottom]);
 
-  // The gesture may keep the worklets of an earlier render; these read the latest props when they run.
-  const handlers = useRef({ onDragging, drop: hold.drop });
+  // The gestures keep the worklets of an earlier render; these read the latest props when they run.
+  const latest = useRef({ onDrop, sections, ask: prompt.ask });
   useLayoutEffect(() => {
-    handlers.current = { onDragging, drop: hold.drop };
+    latest.current = { onDrop, sections, ask: prompt.ask };
   });
-  const stableDrop = useCallback((chatId: string, groupKey: string) => {
-    handlers.current.drop(chatId, groupKey);
-  }, []);
-  const askRef = useRef(prompt.ask);
-  askRef.current = prompt.ask;
-  const stableAsk = useCallback((options: TextPromptOptions) => {
-    askRef.current(options);
-  }, []);
-  const stableToggleRead = useCallback((chatId: string, unread: boolean) => {
-    void attempt(api.setChatFlags(chatId, { unread }));
-  }, []);
-  const started = (key: string) => {
-    haptic.tap();
-    setDragging(key);
-    handlers.current.onDragging(true);
-    autoScroll.setActive(true);
-  };
-  const dropped = (key: string, at: string) => {
-    autoScroll.setActive(false);
-    if (at) {
-      haptic.select();
-      handlers.current.drop(key.slice("chat:".length), at);
-    }
-    setDragging(null);
-    handlers.current.onDragging(false);
-  };
-  // Once the list is drawn again, the dragged row goes back to being a row.
-  useLayoutEffect(() => {
-    if (dragging) return;
-    active.value = "";
-    zone.value = "";
-    dropping.value = false;
-    lifted.value = 0;
-  }, [dragging, active, zone, dropping, lifted]);
 
-  /** Where the dragged chat is, and so which group it is over. Runs on the UI thread. */
-  const track = () => {
-    "worklet";
-    const m = model.value;
-    const dragged = indexOf(m.items, active.value);
-    if (dragged < 0 || dropping.value) return;
-    top.value = start.value.top + (finger.value - start.value.finger) + (scroll.offset.value - start.value.offset);
-    const over = groupAt(m.items, m.ys, m.hs, top.value + (m.hs[dragged] ?? 0) / 2);
-    if (over && zone.value !== over) {
-      if (zone.value) scheduleOnRN(haptic.select);
-      zone.value = over;
-    }
+  const fireToggle = () => {
+    const item = touched.current?.item;
+    if (!item || item.nextUnread === null) return;
+    // The chat as it is now, not as it was when the finger landed: its mark may have changed since.
+    const chat = useApp.getState().parts.chats?.find((one) => one.id === item.chat.id) ?? item.chat;
+    void attempt(api.setChatFlags(chat.id, { unread: canChat ? !chat.unread : false }));
   };
-  const begin = (key: string, fingerY: number) => {
-    "worklet";
-    const m = model.value;
-    const dragged = indexOf(m.items, key);
-    const item = m.items[dragged];
-    if (!item || item.kind !== "row" || active.value) return;
-    start.value = { top: m.ys[dragged] ?? 0, finger: fingerY, offset: scroll.offset.value };
-    finger.value = fingerY;
-    top.value = m.ys[dragged] ?? 0;
-    dropping.value = false;
-    active.value = key;
-    zone.value = item.group;
-    lifted.value = withTiming(1, { duration: DRAG.SETTLE_MS });
-    scheduleOnRN(started, key);
-  };
-  const move = (fingerY: number) => {
-    "worklet";
-    finger.value = fingerY;
-    track();
-  };
-  const end = (key: string) => {
-    "worklet";
-    if (active.value !== key || dropping.value) return;
-    dropping.value = true;
-    const m = model.value;
-    const at = zone.value;
-    // The row settles back in its own place; the list then draws it where it now belongs.
-    lifted.value = withTiming(0, { duration: DRAG.SETTLE_MS });
-    top.value = withTiming(m.ys[indexOf(m.items, key)] ?? 0, { duration: DRAG.SETTLE_MS }, () => {
-      "worklet";
-      scheduleOnRN(dropped, key, at);
+
+  const started = () => {
+    const now = touched.current;
+    const run = ++dragRun.current;
+    if (!now || !layer.current || !now.node) return;
+    haptic.tap();
+    setDragging(true);
+    autoScroll.setActive(true);
+    const { item, node } = now;
+    const host = parseScopedId(item.chat.id)?.hostId;
+    // A chat is filed in its own computer's sections (the menu's "Move to section" lists the same ones).
+    const places = dropTargets(latest.current.sections?.filter((section) => parseScopedId(section.id)?.hostId === host));
+    layer.current.measureInWindow((layerX, layerY) => {
+      node.measureInWindow((x, y, w, h) => {
+        if (run !== dragRun.current) return;
+        drags.set({ item, frame: { x: x - layerX, y: y - layerY, w, h }, targets: places });
+        touches.lift(item.key);
+      });
     });
   };
+  const dropped = (at: number) => {
+    dragRun.current++;
+    autoScroll.setActive(false);
+    const drag = drags.get();
+    const place = drag?.targets[at];
+    if (drag && place) {
+      haptic.select();
+      latest.current.onDrop(drag.item.chat.id, place.key);
+    }
+    drags.set(null);
+    touches.lift("");
+    setDragging(false);
+    targets.value = [];
+    trayBottom.value = 0;
+    zone.value = -1;
+    moveX.value = 0;
+    moveY.value = 0;
+    lifted.value = 0;
+    dropping.value = false;
+    dragOn.value = false;
+  };
+  const onRects = (rects: TargetRect[]) => {
+    targets.value = rects;
+    trayBottom.value = rects.reduce((low, rect) => Math.max(low, rect.y + rect.h), 0) + space.sm;
+  };
 
-  // Near the top or bottom edge the page scrolls under the dragged chat, faster nearer the edge.
+  const dragPan = usePanGesture({
+    manualActivation: true,
+    onTouchesDown: (event) => {
+      "worklet";
+      const touch = event.allTouches[0];
+      // A second finger changes nothing about what the first one is doing.
+      if (!touch || event.allTouches.length > 1 || dragOn.value) return;
+      allowed.value = 0;
+      down.value = { t: Date.now(), x: touch.absoluteX, y: touch.absoluteY };
+    },
+    onTouchesMove: (event) => {
+      "worklet";
+      const touch = event.allTouches[0];
+      if (!touch || dragOn.value) return;
+      const moved = Math.hypot(touch.absoluteX - down.value.x, touch.absoluteY - down.value.y);
+      const rested = Date.now() - down.value.t >= DRAG.HOLD_MS;
+      if (!rested && moved > DRAG.SWIPE_SLOP) GestureStateManager.fail(event.handlerTag);
+      else if (rested && moved >= DRAG.START_PT) {
+        // Only a chat that can be filed lifts; anything else (the header, a face, an archived chat) scrolls the page.
+        // What is under the finger is said from JS a moment after the touch begins (`onTouch` below):
+        // until it is, nothing is decided, so a busy JS thread makes the lift a little late, never lost.
+        if (allowed.value & 1) GestureStateManager.activate(event.handlerTag);
+      }
+    },
+    onActivate: (event) => {
+      "worklet";
+      if (dragOn.value) return;
+      dragOn.value = true;
+      dropping.value = false;
+      startX.value = event.absoluteX;
+      startY.value = event.absoluteY;
+      fingerY.value = event.absoluteY;
+      moveX.value = 0;
+      moveY.value = 0;
+      zone.value = -1;
+      drifted.value = false;
+      lifted.value = withTiming(1, { duration: DRAG.SETTLE_MS });
+      scheduleOnRN(started);
+    },
+    onUpdate: (event) => {
+      "worklet";
+      if (!dragOn.value || dropping.value) return;
+      fingerY.value = event.absoluteY;
+      moveX.value = event.absoluteX - startX.value;
+      moveY.value = event.absoluteY - startY.value;
+      const over = targetAt(targets.value, event.absoluteX, event.absoluteY);
+      if (over !== zone.value) {
+        if (over >= 0) scheduleOnRN(haptic.select);
+        zone.value = over;
+      }
+    },
+    onFinalize: () => {
+      "worklet";
+      if (!dragOn.value || dropping.value) return;
+      dropping.value = true;
+      const at = zone.value;
+      // Over a place the chat goes there, so its copy fades where it is; anywhere else it settles back
+      // in its row (or fades, when the page has scrolled and its row is elsewhere).
+      if (at < 0 && !drifted.value) {
+        moveX.value = withTiming(0, { duration: DRAG.SETTLE_MS });
+        moveY.value = withTiming(0, { duration: DRAG.SETTLE_MS });
+      }
+      lifted.value = withTiming(0, { duration: DRAG.SETTLE_MS }, () => {
+        "worklet";
+        scheduleOnRN(dropped, at);
+      });
+    },
+  });
+
+  // It takes the touch itself, and only once JS has said the finger is on a chat that can be marked.
+  // (Were it to start by distance alone, a quick flick on the chips above the list could start it
+  // before it was told to give up there, and the chips would not scroll.)
+  const swipePan = usePanGesture({
+    manualActivation: true,
+    onTouchesDown: (event) => {
+      "worklet";
+      const touch = event.allTouches[0];
+      if (!touch || event.allTouches.length > 1) return;
+      swiping.value = false;
+      swipeDown.value = { t: Date.now(), x: touch.absoluteX, y: touch.absoluteY };
+      // An earlier row still springing back is put back at once: the sliding style is about to move to this row.
+      if (swipeX.value !== 0) swipeX.value = 0;
+      // Yield to any active drag and leave the left screen edge free for iOS back-swipe.
+      if (dragOn.value || touch.absoluteX < SWIPE_READ.EDGE_GUARD) GestureStateManager.fail(event.handlerTag);
+    },
+    onTouchesMove: (event) => {
+      "worklet";
+      if (swiping.value) return;
+      if (dragOn.value) {
+        GestureStateManager.fail(event.handlerTag);
+        return;
+      }
+      // Once the finger has held for DRAG.HOLD_MS, hold-then-move drag owns any movement.
+      if (allowed.value & 1 && Date.now() - swipeDown.value.t >= DRAG.HOLD_MS) {
+        GestureStateManager.fail(event.handlerTag);
+        return;
+      }
+      const touch = event.allTouches[0];
+      if (!touch) return;
+      const dx = touch.absoluteX - swipeDown.value.x;
+      const dy = touch.absoluteY - swipeDown.value.y;
+      // The page scrolls, or the finger goes left: not a swipe on a row.
+      if (Math.abs(dy) > SWIPE_READ.FAIL_Y || dx < SWIPE_READ.FAIL_LEFT_X) {
+        GestureStateManager.fail(event.handlerTag);
+        return;
+      }
+      // A finger that is not on a chat it can mark (the header, a chip, a face, an archived chat)
+      // swipes nothing: the gesture is never started there, and whatever is under it scrolls.
+      if (dx >= SWIPE_READ.ACTIVATE_X && allowed.value & 2) GestureStateManager.activate(event.handlerTag);
+    },
+    onActivate: () => {
+      "worklet";
+      swiping.value = (allowed.value & 2) !== 0;
+    },
+    onUpdate: (event) => {
+      "worklet";
+      if (!swiping.value) return;
+      swipeX.value = swipeOffset(event.translationX);
+      const nowArmed = shouldTriggerSwipe(event.translationX);
+      if (nowArmed !== armed.value) {
+        armed.value = nowArmed;
+        pop.value = withSpring(nowArmed ? 1.08 : 1, { damping: 16, stiffness: 320 });
+        if (nowArmed) scheduleOnRN(haptic.select);
+      }
+    },
+    onDeactivate: (event) => {
+      "worklet";
+      if (!swiping.value) return;
+      const trigger = !event.canceled && shouldTriggerSwipe(event.translationX);
+      if (trigger) {
+        if (!armed.value) scheduleOnRN(haptic.select);
+        scheduleOnRN(fireToggle);
+      }
+      if (armed.value) {
+        armed.value = false;
+        pop.value = withSpring(1, { damping: 18, stiffness: 300 });
+      }
+      swipeX.value = withSpring(0, SWIPE_SPRING);
+    },
+    onFinalize: () => {
+      "worklet";
+      swiping.value = false;
+      if (armed.value) {
+        armed.value = false;
+        pop.value = withSpring(1, { damping: 18, stiffness: 300 });
+      }
+      if (swipeX.value > 0) swipeX.value = withSpring(0, SWIPE_SPRING);
+    },
+  });
+
+  const gesture = useCompetingGestures(dragPan, swipePan);
+
+  // Near the tray or the bottom edge the page scrolls under the dragged chat, faster nearer the edge.
   const autoScroll: FrameCallback = useFrameCallback(() => {
     "worklet";
-    if (!active.value || dropping.value) return;
-    const { top: high, bottom: low } = scroll.edges.value;
-    const y = finger.value;
+    if (!dragOn.value || dropping.value) return;
+    const y = fingerY.value;
+    // Over the tray the person is choosing a place, not asking for more of the list.
+    if (y < trayBottom.value) return;
+    const high = Math.max(edges.value.top, trayBottom.value);
+    const low = edges.value.bottom;
     let speed = 0;
     if (y < high + DRAG.EDGE) speed = -DRAG.SCROLL_MAX * Math.min(1, (high + DRAG.EDGE - y) / DRAG.EDGE);
     else if (y > low - DRAG.EDGE) speed = DRAG.SCROLL_MAX * Math.min(1, (y - (low - DRAG.EDGE)) / DRAG.EDGE);
     if (!speed) return;
-    const next = Math.max(0, Math.min(scroll.max.value, scroll.offset.value + speed));
-    if (next === scroll.offset.value) return;
-    scroll.offset.value = next;
-    scrollTo(scroll.ref, 0, next, false);
-    track();
+    const next = Math.max(0, Math.min(scrollMax.value, scrollY.value + speed));
+    if (next === scrollY.value) return;
+    scrollY.value = next;
+    drifted.value = true;
+    scrollTo(scrollRef, 0, next, false);
   }, false);
   useEffect(() => () => autoScroll.setActive(false), [autoScroll]);
 
-  const board = useMemo<Board>(
-    () => ({ model, active, zone, top, lifted, begin, move, end, measure }),
-    // begin/move/end close over shared values (stable) and started/dropped (which read handlers ref).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [model, active, zone, top, lifted, measure],
-  );
+  // The list's own animated styles: three for the row under the finger, two for the drag's layer.
+  const slide = useAnimatedStyle(() => ({ transform: [{ translateX: swipeX.value }] }));
+  const reveal = useAnimatedStyle(() => {
+    const tx = swipeX.value;
+    if (tx <= 1) return { width: 0, opacity: 0 };
+    return { width: Math.max(0, tx - SWIPE_READ.GAP), opacity: armed.value ? 1 : Math.min(0.85, (Math.min(1, tx / SWIPE_READ.TRIGGER_X)) * 0.95) };
+  });
+  const revealIcon = useAnimatedStyle(() => ({ transform: [{ scale: pop.value }] }));
+  const { dark } = theme;
+  const float = useAnimatedStyle(() => ({
+    transform: [{ translateX: moveX.value }, { translateY: moveY.value }, { scale: 1 + (DRAG.LIFT_SCALE - 1) * lifted.value }],
+    shadowOpacity: lifted.value * (dark ? 0.3 : 0.14),
+    // Dropped on a place, it fades there; put back, it stays whole until its row shows again.
+    opacity: dropping.value && (zone.value >= 0 || drifted.value) ? lifted.value : 1,
+  }));
+  const tray = useAnimatedStyle(() => ({ opacity: lifted.value }));
+
+  const look = useMemo(() => makeThreadLook(theme, { left: frame.left, right: frame.right }), [theme, frame.left, frame.right]);
+
+  const board = useMemo<ThreadBoard>(() => {
+    const rules: Rules = { sections, canView, canChat, canRegenerateTitle, canExportChats, me };
+    return {
+      touches,
+      onTouch: (item, node) => {
+        touched.current = { item, node };
+        touches.touch(item.key);
+        allowed.value = (item.movable ? 1 : 0) | (item.nextUnread !== null ? 2 : 0);
+      },
+      open: openFromList,
+      menuOf: (item) => chatMenu(item, rules),
+      onMenu: ({ chat }, action) => {
+        const format = exportFormatOf(action);
+        if (format) return void exportChat(chat.id, format);
+        if (runSectionChoice(chat, action)) return;
+        if (action === "pin") void attempt(api.setChatFlags(chat.id, { pinned: !chat.pinned }));
+        else if (action === "unread") toggleRead(chat, rules);
+        else if (action === "archive") void attempt(api.setChatFlags(chat.id, { archived: true }), "Archived");
+        else if (action === "restore") void attempt(api.setChatFlags(chat.id, { archived: false }), "Restored");
+        else if (action === "rename") rename(chat, (options) => latest.current.ask(options));
+        else if (action === regenerateTitleAction.id) regenerateTitle(chat.id);
+        else if (action === "delete") remove(chat);
+      },
+      a11yActionsOf: (item) => chatA11yActions(item, rules),
+      onA11yAction: ({ chat }, action) => {
+        const format = canExport(chat, canExportChats, canView) ? exportFormatOf(action) : null;
+        if (format) void exportChat(chat.id, format);
+        else if (action === "unread") toggleRead(chat, rules);
+        else if (action === regenerateTitleAction.id && canRegenerate(chat, rules)) regenerateTitle(chat.id);
+        else latest.current.onDrop(chat.id, action);
+      },
+      canUnpin: canChat,
+      unpin: (chat) => void attempt(api.setChatFlags(chat.id, { pinned: false })),
+      openPin: onOpenPin,
+      unpinMessage: onUnpinMessage,
+      toggleArchived: onToggleArchived,
+      botList: bots,
+      slide,
+      reveal,
+      revealIcon,
+    };
+  }, [sections, canView, canChat, canRegenerateTitle, canExportChats, me, touches, allowed, bots, onOpenPin, onUnpinMessage, onToggleArchived, slide, reveal, revealIcon]);
+
+  const measureScroll = () => {
+    scrollMax.value = Math.max(0, contentHeight.current - viewHeight.current);
+  };
 
   return (
-    <BoardContext value={board}>
-      <View style={{ marginHorizontal: -space.xl }}>
-        {visibleItems.map((item) => {
-          const group = byKey.get(item.group);
-          if (item.kind === "head") {
-            if (!group) return null;
-            const open = !group.section || !closed.includes(group.section.id);
-            const note = group.section && open && !group.chats.length && !dragging ? "No chats here yet." : undefined;
-            return (
-              <Cell key={item.key} item={item}>
-                <GroupHead group={group} sections={sections ?? []} open={open} onToggle={() => group.section && setFolded((now) => (now.includes(group.section!.id) ? now.filter((id) => id !== group.section!.id) : [...now, group.section!.id]))} note={note} />
-              </Cell>
-            );
-          }
-          const chat = byId.get(item.chatId);
-          if (!chat) return null;
-          const readToggle = readToggleForChat(chat, { canView, canChat });
-          return (
-            <Cell key={item.key} item={item}>
-              <DragHandle
-                itemKey={item.key}
-                chatId={chat.id}
-                disabled={!movable || !!chat.archived}
-                nextUnread={readToggle?.nextUnread ?? null}
-                onToggleRead={stableToggleRead}
-              >
-                <ChatRow
-                  chat={chat}
-                  bots={bots}
-                  sections={sections}
-                  movable={movable}
-                  canView={canView}
-                  canChat={canChat}
-                  canRegenerateTitle={canRegenerateTitle}
-                  canExportChats={canExportChats}
-                  unified={unified}
-                  me={me}
-                  onDrop={stableDrop}
-                  onAsk={stableAsk}
-                />
-              </DragHandle>
-              {!!workers?.get(chat.id) && <ThreadWorkers rows={workers.get(chat.id)!} bots={allBots} />}
-            </Cell>
-          );
-        })}
-      </View>
-      {prompt.node}
-    </BoardContext>
+    <ThreadLookContext value={look}>
+      <ThreadBoardContext value={board}>
+        <View style={{ flex: 1 }}>
+          <GestureDetector gesture={gesture}>
+            <View collapsable={false} style={{ flex: 1 }}>
+              <AnimatedLegendList<ThreadItem>
+                ref={listRef}
+                refScrollView={scrollRef}
+                sharedValues={sharedValues}
+                data={items}
+                renderItem={renderThreadRow}
+                keyExtractor={threadItemKey}
+                getItemType={threadItemType}
+                itemsAreEqual={threadItemsEqual}
+                estimatedItemSize={THREAD_ROW.estimate}
+                drawDistance={DRAW_DISTANCE}
+                recycleItems
+                ListHeaderComponent={header}
+                style={{ flex: 1, backgroundColor: "transparent" }}
+                contentContainerStyle={{ paddingTop: frame.top, paddingBottom: frame.bottom }}
+                contentInsetAdjustmentBehavior="never"
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="interactive"
+                showsVerticalScrollIndicator={false}
+                scrollEnabled={!dragging}
+                scrollEventThrottle={16}
+                // The chat cache and the boot cache don't write while this list scrolls (scrollGate.ts).
+                // Four plain events a scroll; nothing here listens to the scroll itself.
+                onScrollBeginDrag={scrollGate.onScrollBeginDrag}
+                onScrollEndDrag={scrollGate.onScrollEndDrag}
+                onMomentumScrollBegin={scrollGate.onMomentumScrollBegin}
+                onMomentumScrollEnd={scrollGate.onMomentumScrollEnd}
+                onLayout={(event) => {
+                  viewHeight.current = event.nativeEvent.layout.height;
+                  measureScroll();
+                }}
+                onContentSizeChange={(_, height) => {
+                  contentHeight.current = height;
+                  measureScroll();
+                }}
+              />
+            </View>
+          </GestureDetector>
+          <View ref={layer} collapsable={false} pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <DragLayer store={drags} look={look} top={frame.edgeTop} dark={dark} zone={zone} tray={tray} float={float} onRects={onRects} />
+          </View>
+          {prompt.node}
+        </View>
+      </ThreadBoardContext>
+    </ThreadLookContext>
   );
 });

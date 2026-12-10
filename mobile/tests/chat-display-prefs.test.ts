@@ -29,41 +29,51 @@ test("chat display and typing preferences use their defaults and preserve choice
   const defaults = (await restart()).useChatPrefs.getState();
   assert.equal(defaults.composerStyle, "compressed");
   assert.equal(defaults.keepKeyboardOpenAfterSend, false);
-  assert.equal(defaults.foldFinishedSteps, true);
-  assert.equal(defaults.steps, "folded", "Folded, one quiet line per turn, is the default for Steps");
-  assert.equal(defaults.thinking, "folded", "and for Thinking");
+  assert.equal(defaults.work, "lines", "Work in chat: one quiet line per turn is the default");
+  assert.equal("steps" in defaults || "thinking" in defaults || "foldFinishedSteps" in defaults, false, "the old pair is gone");
 
-  // A pick is kept across restarts, and marks itself picked.
+  // A pick is kept across restarts.
   const fresh = await restart();
-  fresh.setChatPrefs({ steps: "folded", thinking: "folded", composerStyle: "full", keepKeyboardOpenAfterSend: true });
+  fresh.setChatPrefs({ work: "off", composerStyle: "full", keepKeyboardOpenAfterSend: true });
   await Promise.resolve();
   const picked = (await restart()).useChatPrefs.getState();
   assert.equal(picked.composerStyle, "full");
   assert.equal(picked.keepKeyboardOpenAfterSend, true);
-  assert.deepEqual([picked.steps, picked.stepsPicked, picked.thinking, picked.thinkingPicked], ["folded", true, "folded", true]);
+  assert.equal(picked.work, "off");
 
-  // Saved without a pick: unpicked Steps and Thinking were defaults, and become Folded.
+  // An older phone's pair, read once into Work in chat (settleSteps and settleThinking, then workFromPair):
+  // Saved without a pick, Steps and Thinking were defaults: Lines.
   stored = JSON.stringify({ steps: "show", thinking: "show", updates: true, foldFinishedSteps: true });
   const before = (await restart()).useChatPrefs.getState();
   assert.equal(before.composerStyle, "compressed");
   assert.equal(before.keepKeyboardOpenAfterSend, false, "older installations get the new default");
-  assert.deepEqual([before.steps, before.thinking], ["folded", "folded"]);
-  // Hidden thinking was never a default, so it was the person's choice and stays.
+  assert.equal(before.work, "lines");
+  // Picked Open steps: Full.
   stored = JSON.stringify({ steps: "show", stepsPicked: true, thinking: "hide" });
-  const prefs = await restart();
-  assert.equal(prefs.useChatPrefs.getState().thinking, "hide");
-  assert.equal(prefs.useChatPrefs.getState().foldFinishedSteps, true, "Open folds into the island's receipt now");
-  prefs.setChatPrefs({ foldFinishedSteps: false });
-  prefs.setChatPrefs({ steps: "show" });
-  await Promise.resolve();
-  assert.equal((await restart()).useChatPrefs.getState().foldFinishedSteps, false);
-
+  assert.equal((await restart()).useChatPrefs.getState().work, "full");
+  // Picked Open thinking: Full.
+  stored = JSON.stringify({ thinking: "show", thinkingPicked: true });
+  assert.equal((await restart()).useChatPrefs.getState().work, "full");
+  // Folded steps with Hidden thinking: Lines (Off is a new choice; nothing old means it).
+  stored = JSON.stringify({ steps: "folded", stepsPicked: true, thinking: "hide", thinkingPicked: true });
+  assert.equal((await restart()).useChatPrefs.getState().work, "lines");
+  // Failed only: Lines (a failure always shows in the line).
+  stored = JSON.stringify({ steps: "failed", stepsPicked: true, thinking: "folded" });
+  assert.equal((await restart()).useChatPrefs.getState().work, "lines");
   stored = JSON.stringify({ steps: "hide", stepsPicked: true, thinking: "unexpected" });
-  const oldHidden = (await restart()).useChatPrefs.getState();
-  assert.deepEqual([oldHidden.steps, oldHidden.thinking, oldHidden.foldFinishedSteps], ["folded", "folded", true]);
-  stored = JSON.stringify({ steps: "show", foldFinishedSteps: "no" });
-  assert.equal((await restart()).useChatPrefs.getState().foldFinishedSteps, true);
-  // A picked Folded thinking stays Folded.
-  stored = JSON.stringify({ thinking: "folded", thinkingPicked: true });
-  assert.equal((await restart()).useChatPrefs.getState().thinking, "folded");
+  assert.equal((await restart()).useChatPrefs.getState().work, "lines");
+  // Once read, the record is saved as Work in chat, without the pair.
+  stored = JSON.stringify({ steps: "show", stepsPicked: true });
+  const migrated = await restart();
+  migrated.setChatPrefs({ timestamps: true });
+  await Promise.resolve();
+  await Promise.resolve();
+  const saved = JSON.parse(stored) as Record<string, unknown>;
+  assert.equal(saved.work, "full");
+  assert.equal("steps" in saved || "stepsPicked" in saved, false);
+  // A saved Work in chat wins over a pair left beside it.
+  stored = JSON.stringify({ work: "off", steps: "show", stepsPicked: true });
+  assert.equal((await restart()).useChatPrefs.getState().work, "off");
+  stored = JSON.stringify({ work: "nonsense" });
+  assert.equal((await restart()).useChatPrefs.getState().work, "lines");
 });

@@ -1,12 +1,14 @@
-// Focused behavioral tests for the mobile composer-anchored Workers dock
-// (src/features/chat/workers.tsx, Composer.tsx dock slot, and ChatScreen.tsx placement):
-// 1. The notch: hidden with no workers; idle (muted "Workers", no count) with only finished ones;
-//    a static info-blue count while running; amber "needs you" when one waits, at the running
-//    width. Active + completed workers show together inside the opened modal, while ThreadWorkers
-//    keeps both reachable from Threads (including when composer is hidden).
-// 2. Reserves real in-bounds layout space (34–44px) above the composer pill's top-left edge (never
-//    negative `top`), keeps bottom hitSlop at 0 so the composer is never overlapped, keeps a
-//    >=36pt-tall touch target, and ticks the elapsed clock only while open.
+// Focused behavioral tests for the rail over the message box, where the Workers notch was
+// (src/features/chat/workers.tsx WorkerLedger, drawn by ContextRail.tsx; Composer.tsx dock slot,
+// and ChatScreen.tsx placement):
+// 1. The Agents segment: hidden with no workers; "N done" (at rest) with only this turn's finished
+//    ones; "running/total" in info blue while they run; amber when one waits on the person. The side
+//    pane's segment shows beside it when the pane holds something, and opens the pane's sheet.
+//    Active + completed workers show together, as a tree, inside the opened sheet, while
+//    ThreadWorkers keeps both reachable from Threads (including when composer is hidden).
+// 2. Reserves real in-bounds layout space above the composer pill (never negative `top`), keeps
+//    bottom hitSlop at 0 so the composer is never overlapped, keeps a 44pt touch target, and ticks
+//    the elapsed clock only while open.
 // 3. Conditionally mounts Modal with portrait/landscape supportedOrientations, dismisses the
 //    software keyboard on open, clamps bottom padding and list height to available viewport height
 //    without double-counting offsets or clipping rows, and closes cleanly via trigger, backdrop,
@@ -45,23 +47,76 @@ function flattenStyle(style: unknown): Record<string, unknown> {
   return typeof style === "object" ? (style as Record<string, unknown>) : {};
 }
 
+// Reanimated's chainable layout animation builder, as a stand-in.
+const builder: Record<string, unknown> = new Proxy({}, { get: () => () => builder });
+const COLORS = {
+  ink: "#000",
+  ink2: "#222",
+  muted: "#666",
+  faint: "#999",
+  surface: "#f5f5f3",
+  sunken: "#ededea",
+  line: "#e7e7e4",
+  warning: "#7a5200",
+  warningSoft: "#f5ecd6",
+  info: "#27536f",
+  infoSoft: "#e0eaf0",
+  danger: "#9b231c",
+  accentSoft: "#eeeeee",
+  scrim: "rgba(0,0,0,0.28)",
+};
+
 function loadWorkers(initial: {
   workers?: ChildWorkRow[];
   chats?: Record<string, { id: string; main?: boolean; activeFork?: string }>;
+  panes?: Record<string, { active?: string; panels: { id: string; kind: string; title?: string }[] }>;
   windowHeight?: number;
   insets?: { top: number; bottom: number; left: number; right: number };
 } = {}) {
   const store = create(() => ({
     workers: initial.workers ?? [],
     chats: initial.chats ?? { c1: { id: "c1" } },
+    panes: initial.panes ?? {},
   }));
   const pushed: unknown[] = [];
   const clocks: boolean[] = [];
+  const paneCalls: unknown[][] = [];
   let keyboardDismisses = 0;
+  const ui = {
+    Glass: (p: Record<string, unknown>) => el("Glass", p, p.children as never),
+    T: (p: Record<string, unknown>) => el("T", p, p.children as never),
+    Tap: (p: Record<string, unknown>) => el("Tap", p, p.children as never),
+    useOnShow: () => true, useMotion: (on = true) => on,
+    useTheme: () => ({ colors: COLORS, dark: false }),
+  };
+  const nativeValue = class { setValue() {} };
+  const rail = phoneModule("../src/features/chat/ContextRail", {
+    "expo-router": { router: { push: (target: unknown) => pushed.push(target) } },
+    "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
+    "react-native": {
+      Animated: { Value: nativeValue, loop: () => ({ start() {}, stop() {} }), sequence: () => ({}), timing: () => ({}), View: (p: Record<string, unknown>) => el("BreathView", p, p.children as never) },
+      StyleSheet: { hairlineWidth: 0.5, absoluteFill: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0 } },
+      View: (p: Record<string, unknown>) => el("View", p, p.children as never),
+    },
+    "react-native-reanimated": {
+      __esModule: true,
+      default: { View: (p: Record<string, unknown>) => el("AnimatedView", p, p.children as never) },
+      FadeIn: builder,
+      FadeOut: builder,
+      LinearTransition: builder,
+      ReduceMotion: { System: "system" },
+      useReducedMotion: () => false,
+    },
+    "@/state/hooks": { usePart: (key: string) => (key === "meta" ? { capabilities: ["side-pane-v1"] } : undefined) },
+    "@/state/link": { api: { sidePane: async (...args: unknown[]) => { paneCalls.push(args); } } },
+    "@/state/store": { useApp: <R,>(pick: (state: { chats: Record<string, { pane?: unknown }> }) => R) => store((s) => pick({ chats: Object.fromEntries(Object.entries(s.panes).map(([id, pane]) => [id, { pane }])) })) },
+    "@/ui": ui,
+  });
 
   const mod = phoneModule("../src/features/chat/workers", {
+    "./ContextRail": rail,
     "expo-router": { router: { push: (target: unknown) => pushed.push(target) } },
-    "lucide-react-native": { ChevronDown: "ChevronDown", ChevronRight: "ChevronRight" },
+    "lucide-react-native": { ChevronDown: "ChevronDown", ChevronRight: "ChevronRight", GitFork: "GitFork" },
     "react-native": {
       Keyboard: { dismiss: () => { keyboardDismisses++; } },
       Modal: (p: Record<string, unknown>) => el("Modal", p, p.visible ? (p.children as never) : null),
@@ -94,25 +149,8 @@ function loadWorkers(initial: {
       space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24, huge: 32 },
       T: (p: Record<string, unknown>) => el("T", p, p.children as never),
       Tap: (p: Record<string, unknown>) => el("Tap", p, p.children as never),
-      useOnShow: () => true,
-      useTheme: () => ({
-        colors: {
-          ink: "#000",
-          ink2: "#222",
-          muted: "#666",
-          faint: "#999",
-          surface: "#f5f5f3",
-          sunken: "#ededea",
-          line: "#e7e7e4",
-          warning: "#7a5200",
-          warningSoft: "#f5ecd6",
-          info: "#27536f",
-          infoSoft: "#e0eaf0",
-          danger: "#9b231c",
-          scrim: "rgba(0,0,0,0.28)",
-        },
-        dark: false,
-      }),
+      useOnShow: () => true, useMotion: (on = true) => on,
+      useTheme: () => ({ colors: COLORS, dark: false }),
     },
     "./useElapsedClock": {
       useElapsedClock: (on: boolean) => {
@@ -122,7 +160,7 @@ function loadWorkers(initial: {
     },
   });
 
-  return { mod, store, pushed, clocks, getKeyboardDismisses: () => keyboardDismisses };
+  return { mod, store, pushed, clocks, paneCalls, getKeyboardDismisses: () => keyboardDismisses };
 }
 
 const byId = (screen: Awaited<ReturnType<typeof mount>>, id: string) =>
@@ -130,11 +168,11 @@ const byId = (screen: Awaited<ReturnType<typeof mount>>, id: string) =>
 const textOf = (node: { children: unknown[] }): string =>
   node.children.map((c) => (typeof c === "string" ? c : textOf(c as { children: unknown[] }))).join("");
 
-test("WorkerLedger notch is hidden with no workers and idle (muted, no count) with only finished ones", async (t) => {
+test("WorkerLedger rail is hidden with no workers, and shows this turn's finished ones at rest as 'N done'", async (t) => {
   const none = loadWorkers();
   const empty = await mount(el(none.mod.WorkerLedger, { chatId: "c1", bots: [] }));
   t.after(empty.unmount);
-  assert.equal(empty.root.toJSON(), null, "a chat that never had workers shows no notch");
+  assert.equal(empty.root.toJSON(), null, "a chat with nothing attached shows no rail and takes no room");
 
   const { mod } = loadWorkers({
     workers: [
@@ -146,23 +184,22 @@ test("WorkerLedger notch is hidden with no workers and idle (muted, no count) wi
 
   const screenHidden = await mount(el(mod.WorkerLedger, { chatId: "c1", bots: [] }));
   t.after(screenHidden.unmount);
-  assert.equal(screenHidden.root.toJSON(), null, "finished workers from earlier turns hide the notch when no turn is active");
+  assert.equal(screenHidden.root.toJSON(), null, "finished workers from earlier turns hide the rail when no turn is active");
 
   const screen = await mount(el(mod.WorkerLedger, { chatId: "c1", bots: [], activeRunId: "r1" }));
   t.after(screen.unmount);
 
   const [trigger] = byId(screen, "worker-dock-trigger");
-  assert.ok(trigger, "the idle notch shows while the same active turn has finished workers");
-  assert.equal(trigger.props.accessibilityLabel, "Workers");
+  assert.ok(trigger, "the Agents segment shows while the same active turn has finished workers");
+  assert.equal(trigger.props.accessibilityLabel, "Agents, 3 finished");
+  assert.equal(trigger.props.accessibilityHint, "Opens this chat's agents");
   assert.equal(trigger.props.accessibilityRole, "button");
-  assert.equal(flattenStyle(trigger.props.style).minWidth, 112);
-  assert.equal(byId(screen, "worker-dock-count").length, 0, "idle has no count");
-  assert.equal(byId(screen, "worker-dock-wait-fill").length, 0);
   const label = trigger.find((n) => n.type === ("T" as never));
-  assert.equal(textOf(label as never), "Workers");
-  assert.equal(label.props.color, "#666", "idle label is muted");
-  assert.equal(label.props.weight, "600");
-  assert.equal(trigger.find((n) => n.type === ("PipIcon" as never)).props.color, "#666");
+  assert.equal(textOf(label as never), "3 done");
+  assert.equal(label.props.color, "#222", "at rest: no info blue, no amber");
+  assert.deepEqual(label.props.style.fontVariant, ["tabular-nums"]);
+  assert.equal(trigger.findAll((n) => n.type === ("Users" as never)).length, 1, "the people icon");
+  assert.equal(byId(screen, "rail-hairline").length, 0, "one segment has no hairline");
   assert.deepEqual(mod.activeWorkersOf([
     row({ id: "r", status: "running" }),
     row({ id: "w", status: "waiting" }),
@@ -170,6 +207,39 @@ test("WorkerLedger notch is hidden with no workers and idle (muted, no count) wi
     row({ id: "f", status: "failed" }),
     row({ id: "s", status: "stopped" }),
   ]).map((x: ChildWorkRow) => x.id), ["r", "w"]);
+});
+
+test("the side pane's segment: first in the rail, its icon from the newest tab, a count past one, and a tap opens the pane's sheet", async (t) => {
+  const { mod, store, pushed, paneCalls } = loadWorkers({
+    workers: [row({ id: "w-run", status: "running" })],
+    panes: { c1: { panels: [{ id: "p1", kind: "rich_ui", title: "Plan" }, { id: "p2", kind: "screen", title: "Screen" }] } },
+  });
+  const screen = await mount(el(mod.WorkerLedger, { chatId: "c1", bots: [] }));
+  t.after(screen.unmount);
+  const capsule = byId(screen, "rail-capsule")[0];
+  const order = capsule.findAll((n) => n.type === ("Tap" as never)).map((n) => n.props.testID);
+  assert.deepEqual(order, ["rail-pane", "worker-dock-trigger"], "what is attached comes before the agents");
+  assert.equal(byId(screen, "rail-hairline").length, 1, "a hairline between the two segments");
+  const [pane] = byId(screen, "rail-pane");
+  assert.equal(pane.props.accessibilityLabel, "Side pane, 2 tabs");
+  assert.equal(pane.findAll((n) => n.type === ("Monitor" as never)).length, 1, "the newest tab is the screen");
+  assert.equal(textOf(pane.find((n) => n.type === ("T" as never)) as never), "2");
+  await act(async () => {
+    (pane.props.onPress as () => void)();
+  });
+  assert.deepEqual(paneCalls, [["c1", "opened"]]);
+  assert.deepEqual(pushed, [{ pathname: "/chat/pane", params: { chatId: "c1", panel: "p2" } }]);
+
+  // With only the pane, the rail still shows; with nothing, it goes.
+  await act(async () => {
+    store.setState({ workers: [], panes: { c1: { panels: [{ id: "p1", kind: "rich_ui", title: "Plan" }] } } });
+  });
+  assert.equal(byId(screen, "worker-dock-trigger").length, 0);
+  assert.equal(byId(screen, "rail-pane")[0].props.accessibilityLabel, "Side pane, Plan");
+  await act(async () => {
+    store.setState({ panes: {} });
+  });
+  assert.equal(screen.root.toJSON(), null);
 });
 
 test("WorkerLedger reserves in-bounds layout space, avoids Send hitSlop overlap, preserves completed workers while active, and mounts Modal conditionally", async (t) => {
@@ -184,31 +254,30 @@ test("WorkerLedger reserves in-bounds layout space, avoids Send hitSlop overlap,
   const screen = await mount(el(mod.WorkerLedger, { chatId: "c1", bots: [], activeRunId: "r1", bottomOffset: 98, keyboardHeight: 0 }));
   t.after(screen.unmount);
 
-  // Trigger lives inside a real in-bounds layout slot (34–44px tall) rather than negative `top`.
+  // The rail lives inside a real in-bounds layout band (a little taller than the capsule) rather than negative `top`.
   const slot = screen.root.root.find((n) => typeof n.type === "string" && n.props.testID === "worker-dock-slot");
   const slotStyle = flattenStyle(slot.props.style);
-  assert.ok(Number(slotStyle.height) >= 34 && Number(slotStyle.height) <= 44, `slot height must reserve 34–44px, got ${String(slotStyle.height)}`);
+  const capsuleStyle = flattenStyle(byId(screen, "rail-capsule")[0].props.style);
+  assert.ok(Number(slotStyle.height) >= Number(capsuleStyle.height) + 4 && Number(slotStyle.height) <= 52, `the band holds the capsule and a gap above the message box, got ${String(slotStyle.height)}`);
   assert.equal(slot.props.pointerEvents, "box-none");
-  assert.equal(slotStyle.justifyContent, "flex-start");
-  assert.equal(slotStyle.paddingLeft, 22, "notch sits 22pt in from the composer's top-left edge");
-  assert.equal(slotStyle.paddingRight, undefined, "nothing sits above Send/Stop");
+  assert.equal(slotStyle.justifyContent, "center", "the capsule sits centred over the message box");
+  assert.equal(slotStyle.alignItems, "flex-start", "with its gap below, over the message box");
 
   const trigger = slot.find((n) => typeof n.type === "string" && n.props.testID === "worker-dock-trigger");
   const triggerStyle = flattenStyle(trigger.props.style);
-  assert.notEqual(triggerStyle.position, "absolute", "trigger stays in normal flow within ancestor bounds");
-  assert.equal(triggerStyle.top, undefined, "trigger never uses negative top outside parent bounds");
+  assert.notEqual(triggerStyle.position, "absolute", "the segment stays in normal flow within ancestor bounds");
+  assert.equal(triggerStyle.top, undefined, "never a negative top outside parent bounds");
   const hitSlop = trigger.props.hitSlop as { top: number; bottom: number; left: number; right: number };
   assert.equal(hitSlop.bottom, 0, "bottom hitSlop must be 0 so it never overlaps the composer's + below");
-  assert.ok(Number(triggerStyle.height) >= 36, "touch target is at least 36pt tall");
-  assert.equal(triggerStyle.minWidth, 128, "waiting uses the same width as running");
+  assert.ok(Number(capsuleStyle.height) + hitSlop.top >= 44, "touch target is at least 44pt tall");
+  assert.ok(Number(triggerStyle.minWidth) >= 44, "and 44pt wide");
   assert.equal(trigger.props.accessibilityRole, "button");
   assert.deepEqual(trigger.props.accessibilityState, { expanded: false });
-  assert.equal(trigger.props.accessibilityLabel, "Workers, 1 needs you", "waiting wins over running");
-  assert.equal(byId(screen, "worker-dock-wait-fill").length, 1, "amber fill while one needs you");
-  const [count] = byId(screen, "worker-dock-count");
-  assert.equal(flattenStyle(count.props.style).backgroundColor, "#7a5200", "filled warning count");
-  assert.equal(textOf(count as never), "1");
-  assert.equal(count.find((n) => n.type === ("T" as never)).props.color, "#f5ecd6");
+  assert.equal(trigger.props.accessibilityLabel, "Agents, 2 of 3 working, 1 needs you", "waiting is called out over running");
+  assert.equal(triggerStyle.backgroundColor, "#f5ecd6", "amber fill while one needs you");
+  const count = trigger.find((n) => n.type === ("T" as never));
+  assert.equal(textOf(count as never), "2/3", "running of this turn's workers");
+  assert.equal(count.props.color, "#7a5200");
 
   // Modal is conditionally unmounted when closed (no invisible native Modal host when closed).
   assert.equal(screen.root.root.findAll((n) => n.type === ("Modal" as never)).length, 0, "Modal stays unmounted while closed");
@@ -235,9 +304,17 @@ test("WorkerLedger reserves in-bounds layout space, avoids Send hitSlop overlap,
   const runRow = screen.root.root.find((n) => typeof n.type === "string" && n.props.testID === "worker-dock-row-w-run");
   const doneRow = screen.root.root.find((n) => typeof n.type === "string" && n.props.testID === "worker-dock-row-w-done");
   assert.equal(waitRow.props.accessibilityRole, "button");
-  assert.match(String(waitRow.props.accessibilityLabel), /Gordiehausen.*Needs you/);
-  assert.match(String(runRow.props.accessibilityLabel), /Diff Audit.*4 steps/);
+  assert.match(String(waitRow.props.accessibilityLabel), /Gordiehausen.*Needs you.*Needs approval/);
+  assert.match(String(runRow.props.accessibilityLabel), /Diff Audit.*Running.*Running tests/);
   assert.match(String(doneRow.props.accessibilityLabel), /Relay Smoke.*Done/);
+  assert.equal(runRow.props.accessibilityHint, "Opens its history");
+  assert.ok(Number(flattenStyle(runRow.props.style).minHeight) >= 44, "every row is at least 44pt");
+  assert.equal(flattenStyle(runRow.props.style).paddingVertical, 14);
+  const order = screen.root.root.findAll((n) => typeof n.type === "string" && String(n.props.testID).startsWith("worker-dock-row-")).map((n) => n.props.testID);
+  assert.deepEqual(order, ["worker-dock-row-w-wait", "worker-dock-row-w-run", "worker-dock-row-w-done"], "working first, newest first, then finished");
+  const dot = runRow.find((n) => n.type === ("Dot" as never));
+  assert.deepEqual({ tone: dot.props.tone, size: dot.props.size }, { tone: "info", size: 8 });
+  assert.equal(waitRow.findAll((n) => n.type === ("Badge" as never) && n.props.label === "Needs you").length, 1, "Needs you stays on a waiting row");
 
   // Backdrop dismisses and unmounts modal without extra Keyboard.dismiss calls.
   const backdrop = screen.root.root.find((n) => typeof n.type === "string" && n.props.testID === "worker-dock-backdrop");
@@ -280,25 +357,21 @@ test("WorkerLedger reserves in-bounds layout space, avoids Send hitSlop overlap,
   assert.equal(screen.root.root.findAll((n) => n.type === ("Modal" as never)).length, 0);
   assert.deepEqual(pushed, [{ pathname: "/chat/worker", params: { chatId: "c1", id: "w-done" } }]);
 
-  // Running only: a static info-blue count, the same width; idle when all finish; hidden with none.
+  // Running only: running of total in info blue, no amber; at rest when all finish; hidden with none.
   await act(async () => {
     store.setState({ workers: [row({ id: "w-run", status: "running" }), row({ id: "w-run2", status: "running" })] });
   });
   const running = byId(screen, "worker-dock-trigger")[0];
-  assert.equal(running.props.accessibilityLabel, "Workers, 2 running");
-  assert.equal(flattenStyle(running.props.style).minWidth, 128);
-  assert.equal(byId(screen, "worker-dock-wait-fill").length, 0);
-  const [runCount] = byId(screen, "worker-dock-count");
-  assert.equal(flattenStyle(runCount.props.style).backgroundColor, "#e0eaf0");
-  assert.equal(runCount.find((n) => n.type === ("T" as never)).props.color, "#27536f");
-  assert.equal(textOf(runCount as never), "2");
-  assert.equal(JSON.stringify(screen.root.toJSON()).match(/Animated|BreathDot|TurningRing|Shimmer/), null, "the notch never animates");
+  assert.equal(running.props.accessibilityLabel, "Agents, 2 of 2 working");
+  assert.equal(flattenStyle(running.props.style).backgroundColor, "transparent");
+  const runCount = running.find((n) => n.type === ("T" as never));
+  assert.equal(runCount.props.color, "#27536f");
+  assert.equal(textOf(runCount as never), "2/2");
 
   await act(async () => {
     store.setState({ workers: [row({ id: "w-run", status: "done", finished: T0 + 40_000 })] });
   });
-  assert.equal(byId(screen, "worker-dock-trigger")[0].props.accessibilityLabel, "Workers");
-  assert.equal(byId(screen, "worker-dock-count").length, 0);
+  assert.equal(byId(screen, "worker-dock-trigger")[0].props.accessibilityLabel, "Agents, 1 finished");
 
   await act(async () => {
     store.setState({ workers: [] });
@@ -410,6 +483,9 @@ test("ThreadWorkers preserves active and completed worker access under Threads a
   ]);
 });
 
+// Reanimated's chainable layout animation builder, as a stand-in.
+const fadeIn: Record<string, unknown> = new Proxy({}, { get: () => () => fadeIn });
+
 test("Composer places dock in-bounds above composer-surface and ChatScreen avoids floating trigger when composer is hidden and double keyboard offsets", async (t) => {
   const iconProxy = new Proxy({}, { get: (_, key) => String(key) });
   const ComposerMod = phoneModule("../src/features/chat/Composer", {
@@ -418,7 +494,9 @@ test("Composer places dock in-bounds above composer-surface and ChatScreen avoid
     "lucide-react-native": iconProxy,
     "react-native": {
       Alert: { alert() {} },
+      Image: "Image",
       Linking: { openURL() {} },
+      Platform: { OS: "ios", isPad: false },
       ScrollView: "ScrollView",
       StyleSheet: { absoluteFill: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0 } },
       Text: "Text",
@@ -431,6 +509,8 @@ test("Composer places dock in-bounds above composer-surface and ChatScreen avoid
     "react-native-reanimated": {
       __esModule: true,
       default: { View: "AnimatedView" },
+      FadeIn: fadeIn,
+      ReduceMotion: { System: "system" },
       useAnimatedStyle: (fn: () => unknown) => fn(),
       useDerivedValue: (fn: () => unknown) => ({ value: fn() }),
       useReducedMotion: () => false,
@@ -455,8 +535,11 @@ test("Composer places dock in-bounds above composer-surface and ChatScreen avoid
     "@/state/store": { showToast: () => {} },
     "@/ui/LinkHold": { MessageLink: { _currentValue: () => {}, Provider: "Provider", Consumer: "Consumer", $$typeof: Symbol.for("react.context") } },
     "@/ui": {
+      brand: { cream: "#FFF8EA" },
       Chip: "Chip",
       Glass: "Glass",
+      HoldMenu: (p: Record<string, unknown>) => el("HoldMenu", p, p.children as never),
+      tint: (hex: string) => hex,
       ProviderIcon: "ProviderIcon",
       T: "T",
       Tap: (p: Record<string, unknown>) => el("Tap", p, p.children as never),
@@ -506,6 +589,8 @@ test("Composer places dock in-bounds above composer-surface and ChatScreen avoid
     },
     "./rail": { addRef: (list: unknown[], ref: unknown) => [...list, ref], MAX_RAIL_REFS: 12, refKey: () => "", refLabel: () => "" },
     "./native": { documentPickerModule: () => null, imagePickerModule: () => null, NEEDS_UPDATE: "" },
+    // The paste package (expo-paste-input) and the clipboard need native code: stand-ins that pass the field through.
+    "./pasteInput": { PasteWrap: (p: { children?: unknown }) => p.children, useClipboardImage: () => false, clipboardAttachment: async () => ({ error: "" }) },
     "./Suggestions": {
       botOptions: () => [],
       findTrigger: () => null,

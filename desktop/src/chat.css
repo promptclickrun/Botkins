@@ -150,140 +150,151 @@
   word-break: break-word;
 }
 
-/* ---- Single quiet turn status line above the composer -------------------------------------- */
-.turn-status-line {
-  width: 100%;
-  display: flex;
+/* ---- A turn's work (direction C, 2026-12-09) ---------------------------------------------------
+   Anything that floats or moves is glass (the rail's live segment, LiveSegment.tsx); finished work
+   in the conversation is plain text: one quiet line under the reply (WorkStory.tsx), a short list on
+   a hairline when it is opened. No chip, card or background. */
+.work-story { margin-top: 2px; }
+.work-story-head .msg-footer-main { display: flex; align-items: center; gap: 8px; }
+.work-story-line {
+  display: inline-flex;
   align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: calc(13px * var(--text-scale));
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  text-align: left;
+}
+.work-story-line:hover { color: var(--ink-2); }
+.work-story-line:focus-visible,
+.work-story-log:focus-visible,
+.work-story-work:focus-visible,
+.work-story-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.work-story-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-story-failed { color: var(--danger); }
+.work-story.ended .work-story-line { color: var(--danger); }
+.work-story-ended { flex: none; color: var(--danger); }
+/* Log follows the line: the far right of the row is where the reply's actions come in on hover. */
+.work-story-log {
+  min-height: 30px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: calc(12px * var(--text-scale));
+  cursor: pointer;
+}
+.work-story-log:hover { color: var(--ink-2); }
+.work-story-list {
+  list-style: none;
+  margin: 4px 0 2px 5px;
+  padding: 0 0 0 12px;
+  border-left: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+}
+.work-story-row {
+  display: flex;
+  align-items: flex-start;
   gap: 8px;
-  padding: 6px 6px 4px;
+  min-height: 28px;
+  font-size: calc(13px * var(--text-scale));
+  line-height: 19px;
+  color: var(--muted);
+}
+.work-story-row.note { padding: 4px 0; }
+.work-story-row.work { flex-direction: column; gap: 0; }
+.work-story-icon { flex: none; display: inline-flex; margin-top: 3px; color: var(--muted); }
+.work-story-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-story-text.whole { white-space: pre-wrap; overflow: visible; }
+.work-story-more {
+  flex: none;
+  padding: 0;
   border: 0;
   background: transparent;
   color: var(--ink-2);
   font: inherit;
-  font-size: calc(13px * var(--text-scale));
-  line-height: 18px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.work-story-work {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   text-align: left;
   cursor: pointer;
 }
-.turn-status-line:hover {
-  color: var(--ink);
-}
-.turn-status-line:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  border-radius: 6px;
-}
-.turn-status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent);
-  flex: none;
-  animation: turn-status-pulse 1.8s ease-in-out infinite;
-}
-.turn-status-line.waiting .turn-status-dot {
-  background: var(--warning);
-  animation: none;
-}
-.turn-status-label {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-}
-.turn-status-meta {
-  flex: none;
-  color: var(--muted);
+.work-story-work .work-story-icon { margin-top: 0; }
+.work-story-work:hover .work-story-text { color: var(--ink-2); }
+.work-story-time { flex: none; font-size: calc(12px * var(--text-scale)); font-variant-numeric: tabular-nums; }
+.work-story-chevron { flex: none; opacity: 0.7; }
+.work-story-row.failed,
+.work-story-row.failed .work-story-icon { color: var(--danger); }
+.work-story-error {
+  margin: 0 0 4px 22px;
+  font-family: var(--font-mono, ui-monospace, "SF Mono", Menlo, monospace);
   font-size: calc(12px * var(--text-scale));
-  font-variant-numeric: tabular-nums;
+  line-height: 17px;
+  color: var(--danger);
+  white-space: pre-wrap;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
-@keyframes turn-status-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
+/* While a turn runs, its newest thought: muted, its last four lines, the top faded with a mask (not
+   a colour, so it reads on any backdrop). Nothing moves but the text. */
+.live-thought {
+  max-height: 80px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 22px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 22px);
 }
-@media (prefers-reduced-motion: reduce) {
-  .turn-status-dot {
-    animation: none;
-  }
+.live-thought p {
+  margin: 0;
+  font-size: calc(14px * var(--text-scale));
+  line-height: 20px;
+  color: var(--muted);
+  white-space: pre-wrap;
 }
 
-/* ---- Message box: the field, then one row of buttons ---------------------------------------- */
-.composer:has(> .composer-bar) {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 4px;
-  min-height: 0;
-  padding: 10px 10px 8px 14px;
-  border-radius: 24px;
+/* ---- The colourful backdrops (src/shared/backdropVeil.ts) -----------------------------------------
+   In dark mode on Mesh and Botkins, one even 22% black veil behind the chat, and lighter quiet and
+   status colours on it, so text reads at 4.5:1 (scripts/check-contrast.mjs measures these values;
+   test/work-story.test.mjs keeps them the same as the shared file's). */
+:root[data-mode="dark"]:is([data-backdrop="mesh"], [data-backdrop="botkins"]) .chat-main {
+  isolation: isolate;
+  --muted: rgba(255, 255, 255, 0.82);
+  --danger: #ffdad4;
+  --success: #c2f0cf;
+  --info: var(--ink);
 }
-.composewrap .composer:has(> .composer-bar),
-.composer-glass.lg-glass:has(.composer-bar) {
-  border-radius: 24px;
-}
-.composer:has(> .composer-bar) > .composer-editor {
-  flex: none;
-  align-self: stretch;
-  min-height: 30px;
-}
-.composer:has(> .composer-bar) > .composer-editor > .composer-highlights,
-.composer:has(> .composer-bar) > .composer-editor > textarea {
-  flex: none;
-  align-self: stretch;
-  padding: 4px 2px;
-  font-size: calc(15px * var(--text-scale));
-  line-height: 22px;
-  min-height: 30px;
-}
-.composer-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: -6px;
-  min-width: 0;
-}
-.composer-bar-gap {
-  flex: 1 1 auto;
-}
-.composer-bar .composer-model {
-  width: 32px;
-  height: 32px;
-  border-radius: 16px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.composer-bar .composer-attach {
-  align-self: center;
-  background: var(--sunken);
-  color: var(--ink-2);
-}
-.composer-bar .composer-model.composer-model-pick {
-  width: auto;
-  max-width: 260px;
-  min-width: 0;
-  flex: 0 1 auto;
-  gap: 6px;
-  padding: 0 10px;
-  font-size: calc(13px * var(--text-scale));
-  font-weight: 500;
-  color: var(--muted);
-}
-.composer-model-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.composer-model-more {
-  flex: none;
-}
-.composer-bar .send,
-.composer-bar button.lg-button.send-glass {
-  width: 34px;
-  height: 34px;
+:root[data-mode="dark"]:is([data-backdrop="mesh"], [data-backdrop="botkins"]) .chat-main::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: rgba(0, 0, 0, 0.22);
+  pointer-events: none;
 }
 
 /* ---- Details in the side pane: grouped cards ------------------------------------------------ */

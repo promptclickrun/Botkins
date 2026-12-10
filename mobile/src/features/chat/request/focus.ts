@@ -1,4 +1,4 @@
-// "Go to request" from the island's card (Island.tsx): the request a person asked to see. The docked
+// "Go to request": the request a person asked to see. The docked
 // card for it (RequestPanel.tsx) unfolds and takes the screen reader's focus, then clears the ask.
 import { create } from "zustand";
 

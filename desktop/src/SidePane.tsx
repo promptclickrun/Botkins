@@ -4,7 +4,7 @@
 // so a phone sees the same ones; what the person does with them goes back through sidePane().
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { AppWindow, ArrowLeft, ArrowRight, ExternalLink, GitFork, File, FileAudio, FileImage, FileText, FileVideo, Folder, Globe, Info, ListTree, Maximize2, Monitor, MonitorUp, Pin, RotateCw, Smartphone, Table2, TriangleAlert, Users, X } from "lucide-react";
+import { AppWindow, ArrowLeft, ArrowRight, ExternalLink, GitFork, File, FileAudio, FileImage, FileText, FileVideo, Folder, FolderTree, Globe, Info, ListTree, Maximize2, Monitor, MonitorUp, Pin, RotateCw, Smartphone, Table2, TriangleAlert, Users, WrapText, X } from "lucide-react";
 import { BotAvatar, type AvatarState } from "./Avatar";
 import { PullRequestPanel } from "./PullRequestPanel";
 import ChatSide, { type CardComputer, type ChatDetails } from "./ChatSide";
@@ -24,12 +24,17 @@ import { AddToProjectDialog, canAddToProject } from "./ProjectExtras";
 import { placeMenu } from "./menuPlacement";
 import { ActivityPanel, CrewPanel, canStopHelpers, type InspectTarget } from "./ActivityInspector";
 import { showsWorkers, WorkerInspectorPanel } from "./ChildWork";
+import { useMarkPaneShown, usePublishRailChat } from "./ContextRail";
 import { filterRunForWorkerLedger, workersOf, type ChildWorkRow } from "./shared/childWork";
 import type { ChatFiles } from "./ChatFileLink";
 import { crewOf, storySteps, type StoryUpdate } from "./activityStory";
 import { hasDispatches } from "./agentRailModel";
 import { isVoiceTranscriptInterim } from "./chatTimeline";
 import { RoutePanel } from "./TurnRoute";
+// The Files tab: a chat's workspace files, read-only ("workspace-files-v1"), and the code view its previews use.
+import FilesPanel, { filesOffered } from "./FilesPanel";
+import { CodeView } from "./CodeView";
+import { codeLanguage, cutNote } from "./shared/fileTree";
 import { modelLabel, useDefaultProvider } from "./ModelPicker";
 import { useModelCatalog } from "./providers";
 import type { Artifact, Bot, Chat, PanePanel, State } from "./types";
@@ -80,6 +85,12 @@ export function usePaneAsk(state: State, chat: Chat, react: (close: boolean) => 
   const seq = chat.pane?.ask?.seq ?? 0;
   const latest = useRef(react);
   latest.current = react;
+  // The rail over the message box reads the chat and opens the pane through this (ContextRail.tsx).
+  usePublishRailChat(state, chat, (panelId) => {
+    if (panelId) paneAction(chat.id, "select", panelId);
+    paneAction(chat.id, "opened");
+    latest.current(false);
+  });
   useEffect(() => {
     watchOffScreen();
     onScreen = chat.id;
@@ -119,6 +130,8 @@ const KIND_ICONS = { rich_ui: AppWindow, table: Table2, web: Globe, screen: Moni
 const KIND_NAMES = { rich_ui: "View", table: "Table", web: "Website", screen: "Screen", device: "Simulator" } as const;
 const DETAILS = "details";
 const ARTIFACTS = "artifacts";
+// A chat's workspace files (FilesPanel.tsx): a tab of the pane's own, there when the computer has them.
+const FILES = "files";
 // The turn's work (ActivityInspector.tsx): local tabs, like Artifacts, for the chat's latest turn or the one clicked in the chat.
 const ACTIVITY = "activity";
 const CREW = "crew";
@@ -197,6 +210,7 @@ export default function SidePane({
   const [picked, setPicked] = useState<string | null>();
   const askSeq = chat.pane?.ask?.seq ?? 0;
   useEffect(() => setPicked(undefined), [active, askSeq]);
+  useMarkPaneShown(chat.id);
   useEffect(() => { if (pull) setPicked("pull"); }, [pull]);
   // Which turn each of Activity and Crew shows, and what was clicked to open it.
   const [targets, setTargets] = useState<{ activity?: InspectTarget; crew?: InspectTarget; route?: InspectTarget }>(() => (inspect ? { [inspect.tab]: inspect } : {}));
@@ -244,10 +258,11 @@ export default function SidePane({
     setMade(undefined);
     setPicked(ARTIFACTS);
   }, [preview?.item.id, preview?.local]);
+  const showFiles = filesOffered(state);
   // A tab that is gone shows Details instead, or in a group chat the newest panel.
   const shownPanel = panels.find((p) => p.id === wanted) ?? (group ? panels.filter(p => p.kind !== "screen").at(-1) : undefined);
   const front =
-    wanted === "pull" && pull ? "pull" : wanted === ARTIFACTS ? ARTIFACTS : wanted === COMPUTER && computerTab ? COMPUTER : wanted === WORKER && workerRow ? WORKER : wanted === ACTIVITY && hasActivity ? ACTIVITY : wanted === CREW && crew ? CREW : wanted === ROUTE && routeRun ? ROUTE : shownPanel?.id ?? (group ? ARTIFACTS : DETAILS);
+    wanted === "pull" && pull ? "pull" : wanted === ARTIFACTS ? ARTIFACTS : wanted === FILES && showFiles ? FILES : wanted === COMPUTER && computerTab ? COMPUTER : wanted === WORKER && workerRow ? WORKER : wanted === ACTIVITY && hasActivity ? ACTIVITY : wanted === CREW && crew ? CREW : wanted === ROUTE && routeRun ? ROUTE : shownPanel?.id ?? (group ? ARTIFACTS : DETAILS);
   const inspecting = front === ACTIVITY || front === CREW || front === ROUTE || front === WORKER;
   const tabs: { id: string; panel?: PanePanel }[] = [
     ...(group ? [] : [{ id: DETAILS }]),
@@ -256,6 +271,7 @@ export default function SidePane({
     ...(crew ? [{ id: CREW }] : []),
     ...(routeRun ? [{ id: ROUTE }] : []),
     { id: ARTIFACTS },
+    ...(showFiles ? [{ id: FILES }] : []),
     ...(computerTab ? [{ id: COMPUTER }] : []),
     ...(pull ? [{ id: "pull" }] : []),
     ...panels.map((panel) => ({ id: panel.id, panel })),
@@ -264,7 +280,7 @@ export default function SidePane({
   const botOf = (id: string) => state.bots.find((b) => b.id === id);
 
   const select = (id: string) => {
-    if (id === ARTIFACTS || id === "pull" || id === ACTIVITY || id === CREW || id === ROUTE || id === WORKER || id === COMPUTER) { setPicked(id); return; }
+    if (id === ARTIFACTS || id === FILES || id === "pull" || id === ACTIVITY || id === CREW || id === ROUTE || id === WORKER || id === COMPUTER) { setPicked(id); return; }
     const panelId = id === DETAILS ? null : id;
     setPicked(panelId);
     paneAction(chat.id, "select", panelId);
@@ -380,8 +396,8 @@ export default function SidePane({
               {tabs.map(({ id, panel }) => {
                 const selected = id === front;
                 const who = panel ? botOf(panel.botId) : undefined;
-                const Icon = panel ? KIND_ICONS[panel.kind] : id === ARTIFACTS ? File : id === COMPUTER ? Monitor : id === WORKER ? Users : id === ACTIVITY ? ListTree : id === CREW ? Users : id === ROUTE ? GitFork : Info;
-                const title = panel ? panel.title : id === "pull" ? "Pull request" : id === ARTIFACTS ? "Artifacts" : id === COMPUTER ? "Computer" : id === WORKER ? (workerRow?.label ?? "Worker") : id === ACTIVITY ? "Activity" : id === CREW ? "Crew" : id === ROUTE ? "Route" : "Details";
+                const Icon = panel ? KIND_ICONS[panel.kind] : id === ARTIFACTS ? File : id === FILES ? FolderTree : id === COMPUTER ? Monitor : id === WORKER ? Users : id === ACTIVITY ? ListTree : id === CREW ? Users : id === ROUTE ? GitFork : Info;
+                const title = panel ? panel.title : id === "pull" ? "Pull request" : id === ARTIFACTS ? "Artifacts" : id === FILES ? "Files" : id === COMPUTER ? "Computer" : id === WORKER ? "Agents" : id === ACTIVITY ? "Activity" : id === CREW ? "Crew" : id === ROUTE ? "Route" : "Details";
                 const name = title + (panel ? ", " + KIND_NAMES[panel.kind].toLowerCase() + " from " + (who?.name ?? "a removed bot") : "") + (panel?.pinned ? ", pinned" : "") + (panel?.unseen && !selected ? ", new" : "");
                 return (
                   <div key={id} className={"pane-tab" + (selected ? " selected" : "") + (panel?.pinned ? " pinned" : "")}>
@@ -484,7 +500,7 @@ export default function SidePane({
         {front === "pull" && pull && <Body chatId={chat.id} id="pull" tabs><PullRequestPanel key={pull.url} url={pull.url} /></Body>}
         {front === WORKER && workerRow && (
           <Body chatId={chat.id} id={WORKER} tabs={showTabs} className="inspect">
-            <WorkerInspectorPanel state={state} row={workerRow} />
+            <WorkerInspectorPanel state={state} rows={chatWorkers} selectedId={selectedWorkerId} select={setSelectedWorkerId} />
           </Body>
         )}
         {front === ACTIVITY && filteredActivityRun && (
@@ -532,6 +548,11 @@ export default function SidePane({
           </Body>
         )}
         {front === ARTIFACTS && <Body chatId={chat.id} id={ARTIFACTS} tabs={showTabs}><ArtifactsPanel bot={bot} chat={chat} state={state} openChat={openChat} preview={made ? { item: made, local: false } : preview} /></Body>}
+        {front === FILES && (
+          <Body chatId={chat.id} id={FILES} tabs={showTabs} className="files">
+            <FilesPanel state={state} chat={chat} preview={(item) => <ArtifactPreview key={item.id} item={item} local={false} />} />
+          </Body>
+        )}
         {front === COMPUTER && (
           <Body chatId={chat.id} id={COMPUTER} tabs={showTabs} className="computer">
             <ComputerPanel state={state} full={openComputer} watching={!!watching} />
@@ -827,7 +848,7 @@ function PagePreview({ item, local }: { item: Artifact; local: boolean }) {
       ) : shown === "page" && read.frame ? (
         <HtmlFrame key={read.frame} frame={read.frame} height={420} title={item.name} />
       ) : (
-        <pre className="artifact-preview artifact-text artifact-source">{read.text}</pre>
+        <div className="artifact-preview artifact-source"><CodeView text={read.text} language="xml" wrap={false} label={item.name + " source"} /></div>
       )}
     </div>
   );
@@ -838,8 +859,31 @@ function ArtifactPreview({ item, thumbnail, local }: { item: Artifact; thumbnail
   return <FilePreview item={item} thumbnail={thumbnail} local={local} />;
 }
 
+/** How much of a text file a preview reads: one piece. More is cut, and the preview says so. */
+const TEXT_PREVIEW = 512 * 1024;
+/** Whether a file is shown as text: a text type, or a name a code language is known for. */
+const isTextFile = (item: Artifact) => item.mime.startsWith("text/") || item.mime === "application/json" || item.mime === "application/xml" || !!codeLanguage(item.name);
+
+/** A text file's start, as code (numbered, colored by its language) with a wrap switch, and a note when it is cut. */
+function TextPreview({ item, text, shown }: { item: Artifact; text: string; shown: number }) {
+  const language = codeLanguage(item.name);
+  const [wrap, setWrap] = useState(!language);
+  const note = cutNote(shown, item.size);
+  return (
+    <div className="artifact-preview artifact-code">
+      <div className="code-tools">
+        <span>{note ?? ""}</span>
+        <button type="button" aria-pressed={wrap} onClick={() => setWrap((on) => !on)} title="Wrap long lines">
+          <WrapText size={13} aria-hidden="true" /> Wrap
+        </button>
+      </div>
+      <CodeView text={text} language={language} wrap={wrap} label={item.name} />
+    </div>
+  );
+}
+
 function FilePreview({ item, thumbnail, local }: { item: Artifact; thumbnail?: string; local: boolean }) {
-  const [text, setText] = useState<string>();
+  const [text, setText] = useState<{ text: string; shown: number }>();
   const [mediaData, setMediaData] = useState<string>();
   const [previewThumbnail, setPreviewThumbnail] = useState<string | undefined>(thumbnail);
   const [imageData, setImageData] = useState<string>();
@@ -853,7 +897,7 @@ function FilePreview({ item, thumbnail, local }: { item: Artifact; thumbnail?: s
     setPreviewThumbnail(thumbnail);
     setImageData(undefined);
     setPreviewError(false);
-    const textLike = item.mime.startsWith("text/") || item.mime === "application/json" || item.mime === "application/xml";
+    const textLike = isTextFile(item);
     if (item.kind === "image" || item.mime === "application/pdf") {
       const fallbackImage = () => {
         if (item.kind !== "image") {
@@ -889,21 +933,23 @@ function FilePreview({ item, thumbnail, local }: { item: Artifact; thumbnail?: s
         setMediaData(url);
       }, () => { if (!disposed) setPreviewError(true); });
     } else if (textLike) {
-      void readPreviewBytes(item, local, 64 * 1024).then((bytes) => {
-        if (!disposed) setText(new TextDecoder().decode(bytes));
-      }, () => { if (!disposed) setText("Preview unavailable."); });
+      void readPreviewBytes(item, local, TEXT_PREVIEW).then((bytes) => {
+        if (!disposed) setText({ text: new TextDecoder().decode(bytes), shown: bytes.byteLength });
+      }, () => { if (!disposed) setText({ text: "Preview unavailable.", shown: 0 }); });
     }
     return () => {
       disposed = true;
       if (mediaUrl) void window.botkins.closeArtifactMedia(mediaUrl).catch(() => {});
       if (imageUrl) URL.revokeObjectURL(imageUrl);
     };
-  }, [item.id, item.path, item.mime, item.kind, local, thumbnail]);
+  }, [item.id, item.path, item.mime, item.kind, item.name, local, thumbnail]);
   if (item.kind === "image" || item.mime === "application/pdf") return <div className="artifact-preview">{imageData ? <img src={imageData} alt={item.name} className="artifact-preview-image" /> : previewThumbnail ? <img src={previewThumbnail} alt={item.name} className="artifact-preview-image" /> : <p>{previewError ? "Preview unavailable." : "Loading preview…"}</p>}</div>;
   if (item.kind === "video") return <div className="artifact-preview">{mediaData ? <video controls preload="metadata" src={mediaData} className="artifact-preview-media" /> : <p>{previewError ? "Preview unavailable." : "Loading video preview…"}</p>}</div>;
   if (item.kind === "audio") return <div className="artifact-preview">{mediaData ? <audio controls preload="metadata" src={mediaData} /> : <p>{previewError ? "Preview unavailable." : "Loading audio preview…"}</p>}</div>;
-  if (!item.mime.startsWith("text/") && item.mime !== "application/json" && item.mime !== "application/xml") return <div className="artifact-preview"><p>Preview opens in the default app.</p></div>;
-  return <pre className="artifact-preview artifact-text">{text ?? "Loading preview…"}</pre>;
+  if (!isTextFile(item)) return <div className="artifact-preview"><p>Preview opens in the default app.</p></div>;
+  if (!text) return <pre className="artifact-preview artifact-text">Loading preview…</pre>;
+  if (!text.shown) return <pre className="artifact-preview artifact-text">{text.text}</pre>;
+  return <TextPreview item={item} text={text.text} shown={text.shown} />;
 }
 
 function Body({ chatId, id, tabs, away, kind, className, children }: { chatId: string; id: string; tabs: boolean; away?: boolean; kind?: PanePanel["kind"]; className?: string; children: ReactNode }) {
