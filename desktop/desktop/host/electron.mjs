@@ -241,7 +241,10 @@ export function electronHost({ window, showWindow, viewing, fillSecurePage, star
       },
       refresh: () => syncTray(),
     },
-    power: { onResume: (fn) => powerMonitor.on("resume", fn) },
+    power: {
+      onResume: (fn) => powerMonitor.on("resume", fn),
+      onBattery: () => powerMonitor.isOnBatteryPower?.() ?? Boolean(powerMonitor.onBatteryPower),
+    },
     window: {
       focused() {
         const win = live();

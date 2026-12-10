@@ -58,15 +58,16 @@ export function outcomeOf(run) {
   if (run.status === "Needs you" && run.detail) return "failed";
   return "finished";
 }
-/** What started a turn: a routine, a task, a workflow, a panel, or a person in a chat. */
+/** What started a turn: a routine, a task, a workflow, a panel, background upkeep, or a person in a chat. */
 export function sourceOf(run) {
+  if (run.upkeep) return "upkeep";
   if (run.scheduleId != null || run.trigger === "scheduled") return "routine";
   if (run.taskId || run.taskReviewId) return "task";
   if (run.workflowRunId) return "workflow";
   if (run.panelId) return "panel";
   return "chat";
 }
-export const SOURCE_LABELS = { chat: "Chats", routine: "Routines", task: "Tasks", workflow: "Workflows", panel: "Panels" };
+export const SOURCE_LABELS = { chat: "Chats", routine: "Routines", task: "Tasks", workflow: "Workflows", panel: "Panels", upkeep: "Upkeep" };
 const median = (list) => {
   if (!list.length) return null;
   const sorted = list.toSorted((a, b) => a - b);

@@ -214,6 +214,15 @@ export default function Chat() {
               disabled={!canManage || !online}
               onToggle={(selfImprovement) => void attempt(api.setPreferences({ selfImprovement }))}
             />
+            {settings.upkeep !== undefined && (
+              <Row
+                title="Background upkeep"
+                subtitle={canManage && online ? "Quiet-moment and scheduled upkeep passes" : canManage ? "Change it when your computer is back" : "The computer's owner changes it"}
+                toggled={settings.upkeep !== false}
+                disabled={!canManage || !online || settings.selfImprovement === false}
+                onToggle={(upkeep) => void attempt(api.setPreferences({ upkeep }))}
+              />
+            )}
           </Group>
           {settings.selfImprovementMaxChanges !== undefined && (
             <Group>

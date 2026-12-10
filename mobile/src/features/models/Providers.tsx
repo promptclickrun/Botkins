@@ -46,6 +46,9 @@ export default function Providers() {
   // The Default compaction model & compact-on-resume window ("compaction-models-v1").
   const compactionModels = !!usePart("meta")?.capabilities?.includes("compaction-models-v1");
   const compaction = describeChoice(settings?.compactionModel, models, defaultProviderOf(providers));
+  // The Default upkeep model ("upkeep-v1").
+  const upkeepModels = !!usePart("meta")?.capabilities?.includes("upkeep-v1");
+  const upkeep = describeChoice(settings?.upkeepModel, models, defaultProviderOf(providers));
   const compactMinutes = settings?.compactOnResumeMinutes ?? 60;
   const compactOptions = (COMPACT_RESUME_CHOICES.includes(compactMinutes)
     ? COMPACT_RESUME_CHOICES
@@ -117,6 +120,16 @@ export default function Providers() {
             onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "compaction" } }) : undefined}
           />
         )}
+        {upkeepModels && !member && (
+          <Row
+            leading={<ProviderIcon provider={upkeep.provider} name={upkeep.providerLabel} size={36} tile />}
+            title="Default upkeep model"
+            subtitle={models ? (settings?.upkeepModel ? upkeep.label : "Not set") : undefined}
+            subtitleLines={2}
+            chevron={canManage}
+            onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "upkeep" } }) : undefined}
+          />
+        )}
         <DecisionModelRows canManage={canManage} />
         {canManageSettings && <RouterEntryRow onPress={() => router.push("/models/router" as Href)} />}
         {settings?.autoCompactPercent !== undefined && (
@@ -182,12 +195,13 @@ export default function Providers() {
         )}
         {failover && <Row title="On hold" chevron onPress={() => router.push("/models/holds" as Href)} />}
       </Group>
-      {(routineModels || subagentModels || compactionModels || failover) && (
+      {(routineModels || subagentModels || compactionModels || upkeepModels || failover) && (
         <T variant="footnote" color="muted" style={{ marginTop: -space.md, paddingHorizontal: space.lg }}>
           {[
             routineModels && "Routines use their own default unless they choose a model. With none set, they use the bot's model, then the default model.",
             subagentModels && "Subagents use their default unless the bot that starts one names a model. With none set, they use their parent chat's model.",
             compactionModels && "Compact on resume summarizes large idle chats on the compaction model before your next turn. With none set, it uses the chat's model.",
+            upkeepModels && !member && "Background upkeep passes use their default model, or each bot's cheap model when none is set.",
             failover && "When a model reaches its usage limit or its provider signs out, the turn goes on with the Backup model, if it can do what the turn needs.",
           ].filter(Boolean).join(" ")}
         </T>

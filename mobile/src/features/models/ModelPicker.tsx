@@ -21,8 +21,8 @@ import { moreAccessibilityLabel, moreLabel, pageGroups, pageMatches } from "./pa
 import { defaultProviderOf, describeChoice } from "./shared";
 
 type Section = ModelGroup["sections"][number];
-type Scope = "global" | "routines" | "subagents" | "compaction" | "backup" | "botBackup" | "bot" | "chat" | "routine" | "message";
-const SCOPES = ["routines", "subagents", "compaction", "backup", "botBackup", "bot", "chat", "routine", "message"] as const;
+type Scope = "global" | "routines" | "subagents" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat" | "routine" | "message";
+const SCOPES = ["routines", "subagents", "compaction", "upkeep", "backup", "botBackup", "bot", "chat", "routine", "message"] as const;
 const same = (a: ModelChoice | null | undefined, b: ModelChoice | null | undefined) =>
   (a ?? null) === (b ?? null) || (!!a && !!b && a.model === b.model && (a.provider ?? "") === (b.provider ?? "") && (a.reasoningEffort ?? "") === (b.reasoningEffort ?? ""));
 
@@ -164,13 +164,13 @@ function Picker() {
   const speed = speedEdit === undefined ? savedSpeed : speedEdit;
   const effectiveSpeed = speed ?? (scope === "global" ? "off" : inheritedSpeed);
   const catalog = useModels();
-  // Botkins Router ("model-router-v1") is a model choice for chats, bots and the defaults, never a backup or compaction model.
-  const models = useMemo(() => (["backup", "botBackup", "compaction"].includes(scope) ? catalog?.filter((m) => m.provider !== "botkins-router") : catalog), [catalog, scope]);
+  // Botkins Router ("model-router-v1") is a model choice for chats, bots and the defaults, never a backup, compaction or upkeep model.
+  const models = useMemo(() => (["backup", "botBackup", "compaction", "upkeep"].includes(scope) ? catalog?.filter((m) => m.provider !== "botkins-router") : catalog), [catalog, scope]);
   const providers = useProviders();
   const defaultProvider = defaultProviderOf(providers);
 
   const saved =
-    (scope === "global" ? settings?.model : scope === "routines" ? settings?.routineModel : scope === "subagents" ? settings?.subagentModel : scope === "compaction" ? settings?.compactionModel : scope === "backup" ? settings?.backupModel : scope === "botBackup" ? bot?.backupModel : scope === "bot" ? bot?.model : scope === "routine" || scope === "message" ? held?.value : chat?.model) ?? null;
+    (scope === "global" ? settings?.model : scope === "routines" ? settings?.routineModel : scope === "subagents" ? settings?.subagentModel : scope === "compaction" ? settings?.compactionModel : scope === "upkeep" ? settings?.upkeepModel : scope === "backup" ? settings?.backupModel : scope === "botBackup" ? bot?.backupModel : scope === "bot" ? bot?.model : scope === "routine" || scope === "message" ? held?.value : chat?.model) ?? null;
   const routineChat = !!chat?.schedules?.some((entry) => entry.routine);
   const inherited =
     scope === "chat"
@@ -185,7 +185,7 @@ function Picker() {
             ? settings?.backupModel
             : undefined;
   // What "no model of its own" is called here.
-  const inheritTitle = scope === "message" ? "Use the agent's default" : scope === "routines" ? "Use the global default" : scope === "subagents" ? "Use the parent chat's model" : scope === "compaction" ? "Use the chat's model" : scope === "backup" ? "No backup model" : scope === "botBackup" ? "Use the Backup model" : scope === "routine" || routineChat ? "Use the routines default" : "Use default";
+  const inheritTitle = scope === "message" ? "Use the agent's default" : scope === "routines" ? "Use the global default" : scope === "subagents" ? "Use the parent chat's model" : scope === "compaction" ? "Use the chat's model" : scope === "upkeep" ? "Use the bot's cheap model" : scope === "backup" ? "No backup model" : scope === "botBackup" ? "Use the Backup model" : scope === "routine" || routineChat ? "Use the routines default" : "Use default";
   const [choice, setChoice] = useState<ModelChoice | null>(saved);
   const [query, setQuery] = useState("");
   // How many pages of models each provider shows, and a search's matches: one each when the
@@ -243,7 +243,7 @@ function Picker() {
       return;
     }
     setBusy(true);
-    const id = scope === "global" || scope === "routines" || scope === "subagents" || scope === "compaction" || scope === "backup" ? null : (params.id ?? null);
+    const id = scope === "global" || scope === "routines" || scope === "subagents" || scope === "compaction" || scope === "upkeep" || scope === "backup" ? null : (params.id ?? null);
     const request = speedAllowed && speedEdit !== undefined ? api.setModel(scope, id, choice, speedEdit) : api.setModel(scope, id, choice);
     const done = await attempt(request.then(() => true));
     setBusy(false);
@@ -360,7 +360,7 @@ function Picker() {
                 <Choice
                   leading={<ProviderIcon provider={fallback.provider} name={fallback.providerLabel} size={32} tile />}
                   title={inheritTitle}
-                  subtitle={scope === "subagents" ? "Whichever model the chat that starts it runs on" : scope === "compaction" ? "Whichever model the chat runs on" : scope === "backup" ? "A turn whose model can't answer ends and says why" : scope === "botBackup" && !settings?.backupModel ? "None set in Models" : fallback.label}
+                  subtitle={scope === "subagents" ? "Whichever model the chat that starts it runs on" : scope === "compaction" ? "Whichever model the chat runs on" : scope === "upkeep" ? "The cheap model chosen from each bot's model" : scope === "backup" ? "A turn whose model can't answer ends and says why" : scope === "botBackup" && !settings?.backupModel ? "None set in Models" : fallback.label}
                   selected={choice === null}
                   onPress={() => setChoice(null)}
                 />

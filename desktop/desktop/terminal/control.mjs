@@ -621,6 +621,12 @@ export function controlApi(service) {
       else if (ref !== undefined) await workspace.setModel("compaction", null, { ...(await selection(ref)), ...(effort && { reasoningEffort: String(effort) }) });
       return state().settings.compactionModel ?? null;
     },
+    /** The Default upkeep model: `ref` sets it (with a thinking level, `effort`), null clears it, nothing reads it. */
+    "models.upkeep": async ([ref, effort]) => {
+      if (ref === null || ref === "") await workspace.setModel("upkeep", null, null);
+      else if (ref !== undefined) await workspace.setModel("upkeep", null, { ...(await selection(ref)), ...(effort && { reasoningEffort: String(effort) }) });
+      return state().settings.upkeepModel ?? null;
+    },
     /** The Backup model, or a bot's own with `bot`: `ref` sets it, null clears it, nothing reads it. */
     "models.backup": async ([ref, effort, botRef]) => {
       const owner = botRef ? bot(botRef) : null;

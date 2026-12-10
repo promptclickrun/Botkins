@@ -88,14 +88,14 @@ export const TAB_LABELS: Partial<Record<SectionId, string>> = {
 
 /** Each page's name, one line about it, and the other words a search finds it by. */
 export const SECTION_TEXT: Record<SectionId, { label: string; about: string; words?: string }> = {
-  general: { label: "General", about: "Default models for chats, routines, subagents and compaction.", words: "default model routines subagents compaction compact on resume fast mode thinking" },
+  general: { label: "General", about: "Default models for chats, routines, subagents, compaction and upkeep.", words: "default model routines subagents compaction compact on resume upkeep background fast mode thinking" },
   this: { label: "This computer", about: "How Botkins runs here, its phones and storage.", words: "background startup run keep running tray tasks parallel limits quick chat shortcut option space alt space" },
   running: { label: "Running", about: "Quick Chat, background, startup, and parallel tasks.", words: "background startup run keep running tray tasks parallel limits quick chat shortcut option space alt space" },
   tools: { label: "Apps & Skills", about: "Skills, MCP servers, and the marketplace.", words: "tools apps skills mcp servers marketplace" },
   profile: { label: "Profile", about: "Your name, photo, and bio.", words: "name picture photo about me account" },
   appearance: { label: "Appearance", about: "Theme, color, font, and backdrop.", words: "theme dark light mode color backdrop font text size avatar animations motion" },
   sidebar: { label: "Side menu", about: "Sidebar places and order.", words: "places order hide show sidebar" },
-  chats: { label: "Chat", about: "Chat display, titles, and questions.", words: "thinking tool calls summary approvals clarification completion bubble questions" },
+  chats: { label: "Chat", about: "Chat display, titles, questions, and learning.", words: "thinking tool calls summary approvals clarification completion bubble questions self improvement learning upkeep" },
   notifications: { label: "Notifications", about: "Alerts and quiet hours.", words: "replies routines questions reminders quiet hours test" },
   channels: { label: "Channels", about: "Slack, Telegram, Discord, and iMessage.", words: "channel hooks slack telegram discord imessage pairing allowlist publish" },
   github: { label: "GitHub", about: "Botkins Agent installations and repos.", words: "github app botkins-agent mention repo install webhook pull request issue" },

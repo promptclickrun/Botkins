@@ -19,15 +19,18 @@
 // Only the host owner's words teach a bot. Text a bot wrote (a teammate's ask, a routine's or task's
 // prompt, a panel refresh, a proactive check, a reaction) and a member's words are never lessons.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
+import { randomBytes, randomUUID } from "node:crypto";
 import { writeAtomic } from "./atomic-write.mjs";
 import { fileURLToPath } from "node:url";
 import { defineTool } from "./providers/provider.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
 import { isGroup } from "./groups.mjs";
-import { profileFiles, readProfile, writeProfile } from "./bot-profile-files.mjs";
+import { maxBytes as PROFILE_MAX_BYTES, profileFiles, readProfile, writeProfile } from "./bot-profile-files.mjs";
+import { ENTRY_MAX, MEMORY_MAX } from "./memory.mjs";
 import { turnLive } from "./child-work.mjs";
+import { isOwnerOnlyChat } from "./continuity-guard.mjs";
+import { promoteStaged, stageChangeSet } from "./upkeep-staging.mjs";
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -60,7 +63,7 @@ const validCount = (value) => Number.isInteger(value) && value >= MAX_CHANGES_RA
 export const PROTECTED_SKILLS = ["hill-climb-retro", "hill-climb-curate"];
 /** A learned skill's size: SKILL.md only, about 80 lines. */
 export const SKILL_LIMITS = { description: 600, lines: 80, bytes: 8 * 1024 };
-const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+export const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 /**
  * A learned skill as the retro wrote it, checked: a portable name, a description that says when to use it, and plain
  * instructions within the limits, with no front matter of their own (so no allowed-tools, command or other header).
@@ -83,8 +86,23 @@ export function learnedSkillText({ name, description, instructions }) {
 /** The link names this when the computer has per-bot self-improvement (`botLearning`, `setBotLearning`). */
 export const SELF_IMPROVEMENT = "self-improvement-v1";
 const GATE_DELAY_MS = 2_000;
-const RETRO_TIMEOUT_MS = 15 * 60_000;
+export const RETRO_TIMEOUT_MS = 15 * 60_000;
 const OWN_TARGETS = new Set(["memory", "AGENTS.md", "USER.md", "TOOLS.md", "PROACTIVE_PREFERENCES.md"]);
+const REPAIRS_MAX_OPEN = 200;
+const REPAIRS_MAX_BYTES = 64 * 1024;
+const ULID_ALPHA = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+function ulid(now = Date.now()) {
+  let t = Math.max(0, Math.floor(now));
+  let timePart = "";
+  for (let i = 0; i < 10; i++) {
+    timePart = ULID_ALPHA[t % 32] + timePart;
+    t = Math.floor(t / 32);
+  }
+  const bytes = randomBytes(16);
+  let randPart = "";
+  for (let i = 0; i < 16; i++) randPart += ULID_ALPHA[bytes[i] & 31];
+  return timePart + randPart;
+}
 
 // ── Text: folding, classifying and scrubbing ──
 
@@ -99,7 +117,7 @@ export const fold = (value) =>
   String(value ?? "").normalize("NFKC").replace(INVISIBLE, "").replace(QUOTES, "'").replace(DQUOTES, '"').replace(DASHES, "-").replace(SPACES, " ").trim().toLowerCase();
 
 // Tuned for precision over recall: a missed lesson costs little, a retro on every message is noise.
-const CORRECTION = new RegExp(
+export const CORRECTION = new RegExp(
   [
     String.raw`^(no|nope|nah|wrong|incorrect|ugh|not quite|stop)\s*[,.!:;-]`,
     String.raw`^(no|nope|nah),? (that|it|this|i|you|not)\b`,
@@ -117,11 +135,25 @@ const CORRECTION = new RegExp(
     String.raw`\bstop (doing|using|saying|adding|giving|asking)\b`,
   ].join("|"),
 );
-const PREFERENCE = /\b(from now on|going forward|in the future|next time|always (use|do|say|ask|check|give)|never (use|do|say|ask|give)|remember (that|to)|i (prefer|want you to|like it when)|i('d| would) rather)\b/;
+export const PREFERENCE = /\b(from now on|going forward|in the future|next time|always (use|do|say|ask|check|give)|never (use|do|say|ask|give)|remember (that|to)|i (prefer|want you to|like it when)|i('d| would) rather)\b/;
 // A rule stated outright: worth a quick capture at once.
-const RULE = /\b(from now on|going forward|always|never|stop doing|don'?t ever|do not ever)\b/;
+export const RULE = /\b(from now on|going forward|always|never|stop doing|don'?t ever|do not ever)\b/;
 // One expensive miss. Kept narrow on purpose: a false alarm costs a model turn.
-const COSTLY = /\b(wrong (person|recipient|address|account|email|number|channel|calendar)|(sent|emailed|messaged|texted) (it |that |this )?to the wrong|(lost|deleted|overwrote|wiped|erased) (my|all|the) (work|files?|changes|data|notes|emails?|draft)|wasted (an|another|the|my|\d+) (hour|hours|day|afternoon|morning)|double[- ]?(charged|booked|paid))\b/;
+export const COSTLY = /\b(wrong (person|recipient|address|account|email|number|channel|calendar)|(sent|emailed|messaged|texted) (it |that |this )?to the wrong|(lost|deleted|overwrote|wiped|erased) (my|all|the) (work|files?|changes|data|notes|emails?|draft)|wasted (an|another|the|my|\d+) (hour|hours|day|afternoon|morning)|double[- ]?(charged|booked|paid))\b/;
+
+const COSTLY_LABEL_PATTERNS = [
+  ["wrong recipient", /\b(wrong (person|recipient|address|account|email|number|channel|calendar)|(sent|emailed|messaged|texted) (it |that |this )?to the wrong)\b/],
+  ["lost work", /\b(lost|deleted|overwrote|wiped|erased) (my|all|the) (work|files?|changes|data|notes|emails?|draft)\b/],
+  ["wasted time", /\bwasted (an|another|the|my|\d+) (hour|hours|day|afternoon|morning)\b/],
+  ["double charge", /\bdouble[- ]?(charged|booked|paid)\b/],
+];
+/** Fixed content-free repair label for a folded costly-miss message, or null. */
+export function repairLabel(foldedText) {
+  for (const [label, re] of COSTLY_LABEL_PATTERNS) {
+    if (re.test(foldedText)) return label;
+  }
+  return null;
+}
 
 /** "correction", "preference" or null for the owner's message. */
 export function classify(text) {
@@ -188,6 +220,7 @@ export function errorClass(error) {
 export function botWritten(chat, run, message, proactiveCheck) {
   if (!chat || !run) return "none";
   if (run.hillClimber) return "own";
+  if (run.upkeep) return "own";
   if (chat.temporary) return "temporary";
   if (chat.helper || chat.subagent || chat.hostDispatch) return "helper";
   if (run.panelId != null || chat.panelId) return "panel";
@@ -412,6 +445,59 @@ export class HillClimber {
     if (validBot(botId)) rmSync(join(this.root, botId), { recursive: true, force: true });
   }
 
+  // ── 1b. Content-free repair threads (§7.6) ──
+  repairsFile(botId) {
+    if (!validBot(botId)) throw new Error("Invalid bot id.");
+    return join(this.ws.dir, "memory", botId, "alignment", "repairs.jsonl");
+  }
+  /** Active open repair records for a bot (never holds chat text). */
+  openRepairs(botId) {
+    if (!validBot(botId)) return [];
+    const byId = new Map();
+    for (const row of readLines(this.repairsFile(botId))) {
+      if (!row || typeof row.id !== "string") continue;
+      if (row.tombstone) byId.delete(row.id);
+      else byId.set(row.id, row);
+    }
+    return [...byId.values()].filter((r) => r.status === "open");
+  }
+  /** Single `Open repairs` line for the next owner turn's note, or "" when none are open. */
+  openRepairsNote(botId) {
+    const open = this.openRepairs(botId);
+    if (!open.length) return "";
+    const labels = [...new Set(open.map((r) => r.label).filter(Boolean))];
+    return labels.length ? "\nOpen repairs: " + labels.join(", ") + "\n" : "";
+  }
+  /** Opens a content-free repair thread in `memory/<botId>/alignment/repairs.jsonl` (no model call). */
+  openRepair(botId, { label, chat, message, now = Date.now() }) {
+    if (!validBot(botId) || !label || !chat?.id) return null;
+    const open = this.openRepairs(botId);
+    if (open.length >= REPAIRS_MAX_OPEN) return null;
+    // Avoid duplicating an identical open repair in the same chat within 60 minutes.
+    if (open.some((r) => r.label === label && r.source?.some((s) => s.chatId === chat.id) && now - Date.parse(r.openedAt) < HOUR)) {
+      return null;
+    }
+    const file = this.repairsFile(botId);
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    if (existsSync(file) && statSync(file).size >= REPAIRS_MAX_BYTES) return null;
+    const messages = Array.isArray(chat.messages) ? chat.messages : [];
+    let msgIndex = messages.indexOf(message);
+    if (msgIndex < 0) msgIndex = Math.max(0, messages.length - 1);
+    const record = {
+      v: 1,
+      id: "rep_" + ulid(now),
+      kind: "repair",
+      label,
+      source: [{ type: "chat", chatId: chat.id, message: msgIndex, messageTime: message?.time ?? now, botId }],
+      openedAt: new Date(now).toISOString(),
+      status: "open",
+    };
+    const line = JSON.stringify(record) + "\n";
+    if (existsSync(file) && statSync(file).size + Buffer.byteLength(line) > REPAIRS_MAX_BYTES) return null;
+    appendFileSync(file, line, { mode: 0o600 });
+    return record;
+  }
+
   // ── 1. Recorder ──
   /** Records one finished turn. Returns the bot whose gate should look, or null. Pure local writes. */
   record({ chat, run, proactiveCheck }, now = Date.now()) {
@@ -424,6 +510,8 @@ export class HillClimber {
     if (why === "own" || why === "temporary" || why === "helper") return null;
     const base = { t: now, bot: botId, chat: chat.id, run: run.id };
     const out = [];
+    let repairKind = null;
+    let repairCostlyLabel = null;
     if (why === null) {
       const state = this.state(botId);
       const day = dayOf(now);
@@ -440,6 +528,8 @@ export class HillClimber {
         if (kind && RULE.test(folded)) signal.rule = true;
         if (costly) signal.costly = true;
         out.push(signal);
+        repairKind = signal.kind;
+        if (costly) repairCostlyLabel = repairLabel(folded);
       }
     }
     for (const step of run.steps ?? []) {
@@ -448,6 +538,19 @@ export class HillClimber {
     }
     if (run.status === "Needs you" && run.detail) out.push({ ...base, kind: "error", error: scrub(clip(String(run.detail), 400)) });
     for (const signal of out) this.append(botId, { ...signal, key: patternKey(signal) });
+    // §7.6: open a content-free repair thread immediately (no model call, even when upkeep budget is hit).
+    if (why === null && isOwnerOnlyChat(this.ws, chat)) {
+      if (repairCostlyLabel) {
+        this.openRepair(botId, { label: repairCostlyLabel, chat, message, now });
+      } else if (repairKind === "correction") {
+        const recentCorrections = this.signals(botId).filter(
+          (r) => r.kind === "correction" && r.chat === chat.id && now - r.t <= HOUR && r.t <= now,
+        );
+        if (recentCorrections.length >= 2) {
+          this.openRepair(botId, { label: "repeated correction", chat, message, now });
+        }
+      }
+    }
     return out.length || why === null ? botId : null;
   }
 
@@ -599,38 +702,102 @@ export class HillClimber {
     if (rule && today(state.quick).length < COOLDOWN.quickPerDay) return { mode: "quick", reasons: ["stated rule"], signal: rule, through: now };
     return null;
   }
-  /** Runs one retro and keeps its outcome. Never throws. */
+  /** Runs one retro and keeps its outcome. Never throws. Shares the per-bot lock with Upkeep. */
   async retro(botId, plan, now = Date.now()) {
     if (this.running.has(botId) || this.ws.closing) return null;
-    const state = this.state(botId);
-    if (plan.mode === "quick") {
-      state.quick = [...(state.quick ?? []).filter((t) => now - t < DAY), now];
-      state.captured = [...(state.captured ?? []), plan.signal.t + ":" + plan.signal.run].slice(-200);
-    } else state.retros = [...(state.retros ?? []).filter((t) => now - t < DAY), now];
-    state.lastRetro = { at: new Date(now).toISOString(), mode: plan.mode, reasons: plan.reasons, status: "running" };
-    this.saveState(botId, state);
-    const runId = "r" + now.toString(36) + randomUUID().slice(0, 4);
-    const job = { runId, plan, limit: this.maxChanges(botId).value, changes: [], verdicts: [], writes: [], counted: new Set(), skills: new Map(), proposals: 0 };
-    this.running.set(botId, job);
-    let status = "done";
-    let error;
-    try {
-      await this.runRetro(botId, { ...plan, runId, job });
-    } catch (e) {
-      status = "failed";
-      error = clip(String(e?.message ?? e), 300);
-    } finally {
-      this.running.delete(botId);
+    const execute = async () => {
+      if (this.running.has(botId) || this.ws.closing) return null;
+      const state = this.state(botId);
+      if (plan.mode === "quick") {
+        state.quick = [...(state.quick ?? []).filter((t) => now - t < DAY), now];
+        state.captured = [...(state.captured ?? []), plan.signal.t + ":" + plan.signal.run].slice(-200);
+      } else state.retros = [...(state.retros ?? []).filter((t) => now - t < DAY), now];
+      state.lastRetro = { at: new Date(now).toISOString(), mode: plan.mode, reasons: plan.reasons, status: "running" };
+      this.saveState(botId, state);
+      const runId = "r" + now.toString(36) + randomUUID().slice(0, 4);
+      const job = {
+        runId,
+        plan,
+        limit: this.maxChanges(botId).value,
+        changes: [],
+        verdicts: [],
+        writes: [],
+        counted: new Set(),
+        skills: new Map(),
+        staged: new Map(),
+        proposals: 0,
+        model: null,
+        cost: 0,
+      };
+      this.running.set(botId, job);
+      let status = "done";
+      let error;
+      try {
+        await this.runRetro(botId, { ...plan, runId, job });
+        if (job.staged.size > 0) {
+          const targets = [...job.staged.entries()].map(([path, item]) => ({
+            path,
+            op: "replace",
+            content: item.content,
+            summary: item.summary,
+          }));
+          const summary = (
+            job.changes.length
+              ? job.changes.map((c) => c.change).join("; ")
+              : `Hill Climber ${plan.mode} retro (${targets.length} file${targets.length === 1 ? "" : "s"})`
+          ).slice(0, 140);
+          const changeSet = {
+            passId: "hill-climber",
+            scopes: ["bot"],
+            botId,
+            runId: "hill-climber-" + job.runId,
+            model: job.model ?? null,
+            cost: job.cost ?? 0,
+            summary,
+            targets,
+          };
+          const addedLinesByBot = () => this.ledger(botId, Infinity).map((c) => c.change);
+          let promoted;
+          if (this.ws.upkeep) {
+            promoted = await this.ws.upkeep.stageAndPromote(changeSet, { lockAlreadyHeld: true, addedLinesByBot, now });
+          } else {
+            const { runDir } = stageChangeSet(this.ws, changeSet, { now });
+            promoted = await promoteStaged(this.ws, runDir, { lockAlreadyHeld: true, addedLinesByBot, now });
+          }
+          if (!promoted.ok) {
+            throw new Error("Upkeep promote rejected: " + (promoted.reason ?? promoted.status));
+          }
+          job.promoteId = promoted.promoteId;
+        }
+      } catch (e) {
+        status = "failed";
+        error = clip(String(e?.message ?? e), 300);
+      } finally {
+        job.staged.clear();
+        this.running.delete(botId);
+      }
+      try {
+        this.report(botId, job);
+      } catch (e) {
+        console.error("Hill Climber report:", e.message);
+      }
+      const after = this.state(botId);
+      after.lastRetro = {
+        ...after.lastRetro,
+        status,
+        finishedAt: new Date().toISOString(),
+        changes: job.changes.length,
+        verdicts: job.verdicts.length,
+        ...(job.promoteId && { promoteId: job.promoteId }),
+        ...(error && { error }),
+      };
+      this.saveState(botId, after);
+      return job;
+    };
+    if (this.ws.upkeep?.withLock) {
+      return this.ws.upkeep.withLock(["bot:" + botId], execute);
     }
-    try {
-      this.report(botId, job);
-    } catch (e) {
-      console.error("Hill Climber report:", e.message);
-    }
-    const after = this.state(botId);
-    after.lastRetro = { ...after.lastRetro, status, finishedAt: new Date().toISOString(), changes: job.changes.length, verdicts: job.verdicts.length, ...(error && { error }) };
-    this.saveState(botId, after);
-    return job;
+    return execute();
   }
   /** One Feed item for a retro that applied or reverted something. Nothing otherwise. */
   report(botId, job) {
@@ -659,6 +826,7 @@ export class HillClimber {
     try {
       model = cheapModel(choice, await ws.models());
     } catch {}
+    if (plan?.job) plan.job.model = model ? `${model.provider ?? ""}/${model.id ?? ""}`.replace(/^\/|\/$/g, "") : null;
     const { provider, hosted } = await ws.runnerFor(model);
     const folder = join(this.root, ".session");
     mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -830,14 +998,21 @@ export class HillClimber {
       if (PROTECTED_SKILLS.includes(name) || (bot.learning?.protectedSkills ?? []).includes(name)) return name + " is protected: it is never changed with nobody watching. Propose it with hill_propose.";
       return integrations.learnedSkillRefusal(bot, name);
     };
+    const memRelPath = `memory/${botId}/MEMORY.md`;
+    const profRelPath = (file) => `files/${botId}/${file}`;
+    const readStagedMemory = () => (job.staged?.has(memRelPath) ? job.staged.get(memRelPath).content : memory.read(botId));
+    const readStagedProfile = (file) => {
+      const rel = profRelPath(file);
+      return job.staged?.has(rel) ? job.staged.get(rel).content : readProfile(this.ws, botId, file);
+    };
     const ownFiles = () => ({
-      memory: memory.read(botId),
-      ...Object.fromEntries(REVIEW_FILES.map((file) => [file, readProfile(this.ws, botId, file)])),
+      memory: readStagedMemory(),
+      ...Object.fromEntries(REVIEW_FILES.map((file) => [file, readStagedProfile(file)])),
     });
     return [
       ...list,
-      tool("memory_read", "Read your whole memory.", {}, [], () => ({ memory: memory.read(botId) })),
-      tool("profile_read", "Read one of your profile files: " + profileFiles.join(", ") + ".", { file: { type: "string", enum: profileFiles } }, ["file"], ({ file }) => ({ text: readProfile(this.ws, botId, file) })),
+      tool("memory_read", "Read your whole memory.", {}, [], () => ({ memory: readStagedMemory() })),
+      tool("profile_read", "Read one of your profile files: " + profileFiles.join(", ") + ".", { file: { type: "string", enum: profileFiles } }, ["file"], ({ file }) => ({ text: readStagedProfile(file) })),
       tool(
         "memory_save",
         "Remember one durable non-profile fact or standing decision the person stated (not user bio or communication style, which goes in USER.md, and not bot working habits, which go in AGENTS.md). Check memory_read and profile_read first to avoid duplicates. Log it with hill_log (target memory).",
@@ -849,14 +1024,40 @@ export class HillClimber {
           if (norm && entryLines(files.memory).includes(norm)) return { saved: true, note: "Already remembered." };
           const dup = crossFileDuplicate("memory", [text], files);
           if (dup) throw new Error("That line is already stored in " + dup.file + ". Do not duplicate entries across memory and your profile files.");
+          const raw = typeof text === "string" ? text.trim().replace(/\s*\n+\s*/g, " ") : "";
+          if (!raw) throw new Error("Give the fact to remember as a short sentence.");
+          if (raw.length > ENTRY_MAX) throw new Error("Keep each memory under " + ENTRY_MAX + " characters. Save long material as a file instead.");
+          const clean = raw.replace(/^[-*]\s+/, "");
+          const entry = "- " + clean;
+          const prevLines = files.memory.replace(/\n+$/, "") ? files.memory.replace(/\n+$/, "").split("\n") : [];
+          if (prevLines.some((l) => l.trim() === entry)) return { saved: true, note: "Already remembered." };
+          const next = [...prevLines, entry].join("\n").replace(/\r\n/g, "\n").trim();
+          if (next.length > MEMORY_MAX)
+            throw new Error("Memory holds up to " + MEMORY_MAX.toLocaleString("en-US") + " characters. Remove what is no longer needed first.");
           if (!waiting("memory")) spend("memory");
+          if (job.staged) {
+            job.staged.set(memRelPath, { content: next + "\n", summary: ("Memory: " + clean).slice(0, 140) });
+            return { saved: true };
+          }
           return memory.save(botId, text);
         },
       ),
       tool("memory_forget", "Take back a memory that one of your logged changes added (a revert).", { text: str }, ["text"], ({ text }) => {
         if (typeof text !== "string" || text.trim().length < 4 || !added().some((c) => c.toLowerCase().includes(text.trim().toLowerCase())))
           throw new Error("With nobody watching, only memories a logged change added can be forgotten. Propose others with hill_propose.");
+        const needle = text.trim().toLowerCase();
+        const raw = readStagedMemory().replace(/\n+$/, "");
+        const lines = raw ? raw.split("\n") : [];
+        const kept = lines.filter((l) => !(/^\s*[-*]\s+/.test(l) && l.toLowerCase().includes(needle)));
+        if (kept.length === lines.length) throw new Error("No memory matches that. Use memory_read to see what is saved.");
+        if (lines.length - kept.length > 5)
+          throw new Error("That matches " + (lines.length - kept.length) + " memories. Give more of the one to forget.");
         job.writes.push("memory");
+        if (job.staged) {
+          const clean = kept.join("\n").replace(/\r\n/g, "\n").trim();
+          job.staged.set(memRelPath, { content: clean ? clean + "\n" : "", summary: ("Forgot memory matching: " + text.trim()).slice(0, 140) });
+          return { forgotten: lines.length - kept.length };
+        }
         return memory.forget(botId, text);
       }),
       tool(
@@ -865,10 +1066,19 @@ export class HillClimber {
         { file: { type: "string", enum: REVIEW_FILES }, previous: str, text: str },
         ["file", "previous", "text"],
         ({ file, previous, text }) => {
+          if (!REVIEW_FILES.includes(file)) throw new Error("Choose one of " + REVIEW_FILES.join(", ") + ".");
+          if (typeof text !== "string") throw new Error("Give the file text.");
+          if (Buffer.byteLength(text) > PROFILE_MAX_BYTES) throw new Error("Keep " + file + " under " + PROFILE_MAX_BYTES / 1024 + " KB.");
           const files = ownFiles();
-          const refused = unattendedWrite(file, files[file], text, added(), files);
+          const current = files[file];
+          if (typeof previous !== "string" || previous !== current) throw new Error("The file changed since you read it. Read it again before saving.");
+          const refused = unattendedWrite(file, current, text, added(), files);
           if (refused) throw new Error(refused);
           if (!waiting(file)) spend(file);
+          if (job.staged) {
+            job.staged.set(profRelPath(file), { content: text, summary: ("Updated " + file).slice(0, 140) });
+            return { saved: file, bytes: Buffer.byteLength(text) };
+          }
           return writeProfile(this.ws, botId, { file, previous, text });
         },
       ),
@@ -1013,12 +1223,18 @@ export class HillClimber {
     const now = Date.now();
     let turns30 = 0;
     for (const [day, n] of Object.entries(state.turns ?? {})) if (day >= dayOf(now - 30 * DAY)) turns30 += n;
+    const upkeepView = this.ws.upkeep?.view?.(botId, { limit: 25 }) ?? null;
     return {
       id: bot.id,
       name: bot.name,
       on: bot.learning?.on !== false,
       report: bot.learning?.report !== false,
       hostOn: this.hostOn,
+      upkeep: bot.learning?.upkeep !== false,
+      upkeepHostOn: this.ws.state.settings?.upkeep !== false,
+      upkeepLimit: typeof bot.learning?.upkeepLimit === "number" ? bot.learning.upkeepLimit : null,
+      upkeepLimitFrom: typeof bot.learning?.upkeepLimit === "number" ? "bot" : "default",
+      passes: { ...(bot.learning?.passes ?? {}) },
       maxChanges: this.maxChanges(botId).value,
       maxChangesFrom: this.maxChanges(botId).source,
       learnedSkills: (bot.learnedSkills ?? []).map(({ name, description, instructions, at }) => {
@@ -1029,30 +1245,73 @@ export class HillClimber {
       turns30,
       pending: this.pending(botId).slice(0, 20),
       open: scored.map(({ id, at, target, change, undo, verdict, reason, scope }) => ({ id, at, target, change, ...(undo && { undo }), verdict, reason, scope })),
+      openRepairs: this.openRepairs(botId).map(({ id, label, openedAt, status }) => ({ id, label, openedAt, status })),
       recent: this.ledger(botId, 10).filter((c) => c.verdict).reverse(),
+      ...(upkeepView && {
+        upkeepRunning: upkeepView.running,
+        upkeepActivePass: upkeepView.activePass,
+        upkeepOnBattery: upkeepView.onBattery,
+        upkeepDailyCap: upkeepView.dailyCapUsd,
+        upkeepSpendToday: upkeepView.dailySpendUsd,
+        upkeepBudgetReached: upkeepView.capReached,
+        upkeepRuns: upkeepView.runs,
+        upkeepPasses: upkeepView.passes,
+      }),
       ...(state.lastRetro && { lastRetro: state.lastRetro }),
       ...(state.reviewed && { reviewedThrough: new Date(state.reviewed).toISOString() }),
     };
   }
   /**
-   * { on?, report?, maxChanges?, forgetSkill?, reset? }: changes only what it names. `maxChanges` is a whole number
-   * from 1 to 10, or null for the computer's default. `forgetSkill` removes one learned skill. `reset` forgets every
-   * signal, change and count (learned skills stay until forgotten).
+   * { on?, report?, maxChanges?, upkeep?, upkeepLimit?, passes?, forgetSkill?, reset? }: changes only what it names.
+   * `maxChanges` is a whole number from 1 to 10, or null for the computer's default. `upkeepLimit` is a non-negative
+   * USD number (at most 1000) or null for the default ($0.25/day). `passes` maps pass id to boolean.
    */
   set(botId, patch) {
     const bot = this.ws.bot(botId);
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new Error("Give what to change.");
-    for (const key of Object.keys(patch)) if (!["on", "report", "maxChanges", "forgetSkill", "reset"].includes(key)) throw new Error("Unknown self-improvement setting: " + key);
-    for (const key of ["on", "report"]) if (patch[key] !== undefined && typeof patch[key] !== "boolean") throw new Error("Choose on or off.");
+    for (const key of Object.keys(patch)) {
+      if (!["on", "report", "maxChanges", "upkeep", "upkeepLimit", "passes", "forgetSkill", "reset"].includes(key)) {
+        throw new Error("Unknown self-improvement setting: " + key);
+      }
+    }
+    for (const key of ["on", "report", "upkeep"]) {
+      if (patch[key] !== undefined && typeof patch[key] !== "boolean") throw new Error("Choose on or off.");
+    }
     if (patch.maxChanges !== undefined && patch.maxChanges !== null) maxChangesField(patch.maxChanges);
+    if (patch.upkeepLimit !== undefined && patch.upkeepLimit !== null) {
+      if (typeof patch.upkeepLimit !== "number" || !Number.isFinite(patch.upkeepLimit) || patch.upkeepLimit < 0 || patch.upkeepLimit > 1000) {
+        throw new Error("Daily upkeep limit must be a non-negative dollar amount (up to 1000) or default.");
+      }
+    }
+    if (patch.passes !== undefined) {
+      if (!patch.passes || typeof patch.passes !== "object" || Array.isArray(patch.passes)) {
+        throw new Error("Pass switches must be an object of pass id to on/off.");
+      }
+      for (const [passId, val] of Object.entries(patch.passes)) {
+        if (!/^[\w-]{1,64}$/.test(passId) || typeof val !== "boolean") {
+          throw new Error("Give a valid pass id and on or off.");
+        }
+      }
+    }
     if (patch.forgetSkill !== undefined) this.forgetSkill(botId, patch.forgetSkill);
     if (patch.reset === true) this.removeBot(botId);
     const next = { ...bot.learning };
-    for (const key of ["on", "report"]) if (patch[key] !== undefined) next[key] = patch[key];
+    for (const key of ["on", "report", "upkeep"]) if (patch[key] !== undefined) next[key] = patch[key];
     if (patch.maxChanges === null) delete next.maxChanges;
     else if (patch.maxChanges !== undefined) next.maxChanges = patch.maxChanges;
+    if (patch.upkeepLimit === null) delete next.upkeepLimit;
+    else if (patch.upkeepLimit !== undefined) next.upkeepLimit = Number(patch.upkeepLimit.toFixed(4));
+    if (patch.passes !== undefined) {
+      const nextPasses = { ...(next.passes ?? {}) };
+      for (const [passId, val] of Object.entries(patch.passes)) {
+        if (val === false) nextPasses[passId] = false;
+        else delete nextPasses[passId];
+      }
+      if (Object.keys(nextPasses).length) next.passes = nextPasses;
+      else delete next.passes;
+    }
     // On is the default: only an off is kept.
-    for (const key of ["on", "report"]) if (next[key] !== false) delete next[key];
+    for (const key of ["on", "report", "upkeep"]) if (next[key] !== false) delete next[key];
     if (Object.keys(next).length) bot.learning = next;
     else delete bot.learning;
     this.ws.save();

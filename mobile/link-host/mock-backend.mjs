@@ -543,6 +543,7 @@ export function seed() {
       // Bots learn from the owner's corrections and their own failures (the desktop's desktop/hill-climber.mjs).
       selfImprovement: true,
       selfImprovementMaxChanges: 3,
+      upkeep: true,
       // Turns between a chat's summaries into a new title: 5 to 30, or 0 for off (the desktop's desktop/summaries.mjs).
       autoSummarize: 10,
       proactive: { enabled: true },
@@ -1559,7 +1560,7 @@ export class MockBackend {
     // What this stand-in app supports itself, beyond the link's own list.
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
-    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
+    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "upkeep-v1", "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
     this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "compaction-models-v1", ROUTINE_RUNS, "usage-export-v1", "usage-range-v1", ...(process.env.BOTKINS_DEV_COST === "off" ? [] : ["usage-cost-v2"]));
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
@@ -2822,6 +2823,7 @@ export class MockBackend {
       if ("modelMeter" in rest && !["auto", "on", "off"].includes(rest.modelMeter)) throw new Error("Choose auto, on or off for the model meter.");
       if ("pricing" in rest && (!rest.pricing || typeof rest.pricing !== "object" || Object.values(rest.pricing.overrides ?? {}).some((p) => !Number.isFinite(p?.input) || !Number.isFinite(p?.output)))) throw new Error("Invalid price overrides");
       if ("selfImprovementMaxChanges" in rest && !(Number.isInteger(rest.selfImprovementMaxChanges) && rest.selfImprovementMaxChanges >= 1 && rest.selfImprovementMaxChanges <= 10)) throw new Error("Changes per review is a whole number from 1 to 10.");
+      if ("upkeep" in rest && typeof rest.upkeep !== "boolean") throw new Error("Choose on or off for background upkeep.");
       if ("autoSummarize" in rest && !(rest.autoSummarize === 0 || (Number.isInteger(rest.autoSummarize) && rest.autoSummarize >= 5 && rest.autoSummarize <= 30))) throw new Error("Choose off, or every 5 to 30 turns.");
       if ("showThinking" in rest && typeof rest.showThinking !== "boolean") throw new Error("Choose whether to show thinking");
       if ("foldThinking" in rest && typeof rest.foldThinking !== "boolean") throw new Error("Choose a thinking display preference");
@@ -3153,9 +3155,44 @@ export class MockBackend {
       const bot = this.bot(id);
       const fresh = !this.learningReset?.has(id);
       const day = (n) => new Date(Date.now() - n * 86_400_000).toISOString();
+      this.upkeepRunsByBot ??= new Map();
+      const runs = this.upkeepRunsByBot.get(id) ?? (fresh ? [{
+        promoteId: "demo-promote-1",
+        runId: "demo-run-1",
+        passId: "hill-climber",
+        botId: id,
+        scope: id,
+        at: day(1),
+        status: "promoted",
+        reason: null,
+        cost: 0.0042,
+        model: "cheap-model",
+        summary: "Updated AGENTS.md (1 change)",
+        recovered: false,
+        undone: false,
+        canUndo: true,
+        changes: [{ target: "AGENTS.md", op: "replace", summary: "Give times in Central" }],
+        targets: [{ path: "AGENTS.md", op: "replace", created: false }],
+      }] : []);
+      this.upkeepRunsByBot.set(id, runs);
+      const dailyCap = typeof bot.learning?.upkeepLimit === "number" ? bot.learning.upkeepLimit : 0.25;
       return {
         id, name: bot.name, on: bot.learning?.on !== false, report: bot.learning?.report !== false, hostOn: this.state.settings.selfImprovement !== false, running: false, turns30: fresh ? 42 : 0,
         maxChanges: bot.learning?.maxChanges ?? this.state.settings.selfImprovementMaxChanges ?? 3, maxChangesFrom: bot.learning?.maxChanges ? "bot" : "computer",
+        upkeep: bot.learning?.upkeep !== false,
+        upkeepHostOn: this.state.settings.upkeep !== false,
+        upkeepLimit: typeof bot.learning?.upkeepLimit === "number" ? bot.learning.upkeepLimit : null,
+        upkeepLimitFrom: typeof bot.learning?.upkeepLimit === "number" ? "bot" : "default",
+        passes: { ...(bot.learning?.passes ?? {}) },
+        upkeepRunning: false,
+        upkeepActivePass: null,
+        upkeepOnBattery: false,
+        upkeepDailyCap: dailyCap,
+        upkeepSpendToday: 0.0042,
+        upkeepBudgetReached: dailyCap <= 0 || 0.0042 >= dailyCap,
+        upkeepPasses: [],
+        upkeepRuns: runs,
+        openRepairs: [],
         learnedSkills: (bot.learnedSkills ?? (fresh && id === "bot-mira" ? [{ name: "meeting-times", description: "Use when giving a meeting time.", instructions: "1. Read the calendar's zone.\n2. Convert to Central.\n3. Name the zone.\n\nCheck: the reply says Central." }] : [])).map((s) => ({ ...s, verdict: "watching" })),
         pending: fresh ? [{ key: "said:correction:central-time", kind: "correction", count: 3, chats: ["a", "b"], first: day(9), last: day(1), samples: ["No, I told you to use Central time."], rule: false }] : [],
         open: fresh ? [{ id: "c1", at: day(5), target: "AGENTS.md", change: "Give times in Central", undo: "remove the line 'Give times in Central'", scope: "own", verdict: "wait", reason: "18/30 turns since the change" }] : [],
@@ -3166,15 +3203,64 @@ export class MockBackend {
     setBotLearning(id, patch) {
       const bot = this.bot(id);
       const next = { ...bot.learning };
-      for (const key of ["on", "report"]) if (typeof patch?.[key] === "boolean") next[key] = patch[key];
+      for (const key of ["on", "report", "upkeep"]) if (typeof patch?.[key] === "boolean") next[key] = patch[key];
       if (patch?.maxChanges !== undefined && patch.maxChanges !== null && !(Number.isInteger(patch.maxChanges) && patch.maxChanges >= 1 && patch.maxChanges <= 10)) throw new Error("Changes per review is a whole number from 1 to 10.");
       if (patch?.maxChanges === null) delete next.maxChanges;
       else if (patch?.maxChanges !== undefined) next.maxChanges = patch.maxChanges;
+      if (patch?.upkeepLimit === null) delete next.upkeepLimit;
+      else if (typeof patch?.upkeepLimit === "number" && Number.isFinite(patch.upkeepLimit) && patch.upkeepLimit >= 0 && patch.upkeepLimit <= 1000) next.upkeepLimit = Number(patch.upkeepLimit.toFixed(4));
+      if (patch?.passes && typeof patch.passes === "object") {
+        const passes = { ...(next.passes ?? {}) };
+        for (const [k, v] of Object.entries(patch.passes)) {
+          if (v === false) passes[k] = false;
+          else if (v === true) delete passes[k];
+        }
+        if (Object.keys(passes).length) next.passes = passes;
+        else delete next.passes;
+      }
       if (patch?.forgetSkill) bot.learnedSkills = (bot.learnedSkills ?? []).filter((s) => s.name !== patch.forgetSkill);
-      for (const key of ["on", "report"]) if (next[key] !== false) delete next[key];
+      for (const key of ["on", "report", "upkeep"]) if (next[key] !== false) delete next[key];
       bot.learning = Object.keys(next).length ? next : undefined;
       if (patch?.reset === true) (this.learningReset ??= new Set()).add(id);
       return this.handlers.botLearning.call(this, id);
+    },
+    upkeepRuns(botId, limit) {
+      const n = typeof limit === "number" && limit > 0 ? limit : 50;
+      const runs = botId ? (this.upkeepRunsByBot?.get(botId) ?? []) : [...(this.upkeepRunsByBot?.values() ?? [])].flat();
+      const cap = botId && typeof this.bot(botId).learning?.upkeepLimit === "number" ? this.bot(botId).learning.upkeepLimit : 0.25;
+      return {
+        scope: botId || "owner",
+        botId: botId ?? null,
+        enabled: this.state.settings.upkeep !== false && (!botId || this.bot(botId).learning?.upkeep !== false),
+        globalEnabled: this.state.settings.upkeep !== false,
+        botEnabled: botId ? this.bot(botId).learning?.upkeep !== false : this.state.settings.upkeep !== false,
+        onBattery: false,
+        running: false,
+        activePass: null,
+        dailySpendUsd: 0.0042,
+        dailyCapUsd: cap,
+        capReached: cap <= 0 || 0.0042 >= cap,
+        quietRunsToday: 0,
+        quietMaxPerDay: 6,
+        upkeepModel: this.state.settings.upkeepModel ?? null,
+        passes: [],
+        runs: runs.slice(0, n),
+      };
+    },
+    upkeepUndo(promoteId) {
+      for (const runs of (this.upkeepRunsByBot?.values() ?? [])) {
+        const row = runs.find((r) => r.promoteId === promoteId);
+        if (row) {
+          if (row.undone) return { ok: false, reason: "Already undone.", promoteId };
+          row.undone = true;
+          row.canUndo = false;
+          return { ok: true, promoteId, restored: row.targets?.map((t) => t.path) ?? [], revertedOps: 0 };
+        }
+      }
+      return { ok: false, reason: "Promote entry not found.", promoteId };
+    },
+    upkeepStop() {
+      return { stopped: [] };
     },
     addSection(name) {
       const section = { id: "sec-" + randomUUID().slice(0, 6), name: text(name, 40, "name") };
@@ -3830,6 +3916,9 @@ export class MockBackend {
       } else if (scope === "compaction") {
         if (value) this.state.settings.compactionModel = value;
         else delete this.state.settings.compactionModel;
+      } else if (scope === "upkeep") {
+        if (value) this.state.settings.upkeepModel = value;
+        else delete this.state.settings.upkeepModel;
       } else if (scope === "decision") {
         if (value) this.state.settings.decisionModel = { provider: value.provider, model: value.model };
         else delete this.state.settings.decisionModel;

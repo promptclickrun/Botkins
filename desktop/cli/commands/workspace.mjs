@@ -576,7 +576,7 @@ export const workspace = {
   },
   models: {
     summary: "List the models the signed-in providers offer",
-    usage: "botkins models [--default <provider/model>] [--routines <provider/model|none>] [--subagents <provider/model|none>] [--compaction <provider/model|none>] [--backup <provider/model|none> [--bot <bot>]] [--decision <provider/model|none> [--sensitivity <conservative|balanced>]] [--effort <level>] [--speed <off|fast|ultrafast|inherit> [--bot <bot> | --chat <id>]] [--chat <id> --model <provider/model|inherit>] | botkins models holds [--clear <hold> [--yes]] | botkins models decisions | botkins models router [--on | --off] [--add <provider/model>]... [--remove <provider/model>]... [--role <provider/model>=<role>[,<role>...]]... [--tier <provider/model>=<role>]... [--prefer-plan <yes|no>]",
+    usage: "botkins models [--default <provider/model>] [--routines <provider/model|none>] [--subagents <provider/model|none>] [--compaction <provider/model|none>] [--upkeep <provider/model|none>] [--backup <provider/model|none> [--bot <bot>]] [--decision <provider/model|none> [--sensitivity <conservative|balanced>]] [--effort <level>] [--speed <off|fast|ultrafast|inherit> [--bot <bot> | --chat <id>]] [--chat <id> --model <provider/model|inherit>] | botkins models holds [--clear <hold> [--yes]] | botkins models decisions | botkins models router [--on | --off] [--add <provider/model>]... [--remove <provider/model>]... [--role <provider/model>=<role>[,<role>...]]... [--tier <provider/model>=<role>]... [--prefer-plan <yes|no>]",
     options: {
       model: { type: "string", value: "provider/model|inherit", about: "Set the model of the chat named by --chat" },
       speed: { type: "string", value: "mode", about: "Set fast mode. Fast and Ultrafast use your plan allowance much faster" },
@@ -586,8 +586,9 @@ export const workspace = {
       routines: { type: "string", value: "provider/model", about: "Make this the Default routines model: routines use it unless they have their own. \"none\" clears it" },
       subagents: { type: "string", value: "provider/model", about: "Make this the Default subagents model: a subagent uses it unless the bot that starts it names a model. \"none\" clears it" },
       compaction: { type: "string", value: "provider/model", about: "Make this the Default compaction model: compact-on-resume uses it to summarize idle chats. \"none\" clears it" },
+      upkeep: { type: "string", value: "provider/model", about: "Make this the Default upkeep model: background learning and memory upkeep passes use it. \"none\" clears it" },
       backup: { type: "string", value: "provider/model", about: "Make this the Backup model: a turn goes on with it when its own model reaches a usage limit or its provider signs out. With --bot, that bot's own backup. \"none\" clears it" },
-      effort: { type: "string", value: "level", about: "With --routines, --subagents, --compaction or --backup: the thinking level, such as low or high" },
+      effort: { type: "string", value: "level", about: "With --routines, --subagents, --compaction, --upkeep or --backup: the thinking level, such as low or high" },
       decision: { type: "string", value: "provider/model", about: "Make this the Decision model: a project with a coordinator routes messages that name no bot with it (off unless set). \"none\" clears it. See `botkins models decisions`" },
       sensitivity: { type: "string", value: "level", about: "With --decision: how sure it must be to skip the coordinator, conservative (85%) or balanced (75%)" },
       on: { type: "boolean", about: "With router: turn Botkins Router on (it needs a pool model; pair it with a Decision model)" },
@@ -646,18 +647,18 @@ export const workspace = {
           holds.length ? table(["HOLD", "KIND", "UNTIL", "REASON"], holds.map((hold) => [hold.key, hold.kind === "quota" ? "usage limit" : "signed out" + (hold.stretched ? " (again)" : ""), new Date(hold.until).toLocaleString(), (hold.reason ?? "").slice(0, 60)])) : "Nothing is on hold.");
       }
       if (o.model !== undefined) {
-        if (!o.chat || o.bot || o.speed || o.default || o.routines || o.subagents || o.compaction || o.backup !== undefined || (o.model === "inherit" && o.effort)) throw usage("Choose --chat and --model, with an optional --effort for a model.");
+        if (!o.chat || o.bot || o.speed || o.default || o.routines || o.subagents || o.compaction || o.upkeep || o.backup !== undefined || (o.model === "inherit" && o.effort)) throw usage("Choose --chat and --model, with an optional --effort for a model.");
         return void context.print(await context.client.call("models.chat", o.chat, o.model, o.effort), m => "Chat model: " + (m.provider === "botkins-router" ? "Botkins Router (" + (m.reasoningEffort ?? "balanced") + ")" : (m.provider ? m.provider + "/" : "") + m.model) + ".");
       }
       if (o.speed !== undefined) {
-        if (o.default || o.routines || o.subagents || o.compaction || o.backup !== undefined || o.effort || (o.bot && o.chat)) throw usage("Set speed separately, for one scope at a time.");
+        if (o.default || o.routines || o.subagents || o.compaction || o.upkeep || o.backup !== undefined || o.effort || (o.bot && o.chat)) throw usage("Set speed separately, for one scope at a time.");
         if (!["inherit", "off", "fast", "ultrafast"].includes(o.speed) || (o.speed === "inherit" && !o.bot && !o.chat))
           throw usage("Choose off, fast, ultrafast, or inherit for a bot or chat.");
         const scope = o.bot ? "bot" : o.chat ? "chat" : "global";
         return void context.print(await context.client.call("models.speed", scope, o.bot ?? o.chat ?? null, o.speed), () => "Saved " + scope + " fast mode (" + o.speed + ").");
       }
       if (o.backup !== undefined) {
-        if (o.chat || o.default || o.routines || o.subagents || o.compaction) throw usage("Set the Backup model on its own, with an optional --bot and --effort.");
+        if (o.chat || o.default || o.routines || o.subagents || o.compaction || o.upkeep) throw usage("Set the Backup model on its own, with an optional --bot and --effort.");
         const cleared = o.backup === "none";
         if (cleared && o.effort !== undefined) throw usage("--effort goes with a model, not with none.");
         return void context.print(await context.client.call("models.backup", cleared ? null : o.backup, o.effort, o.bot), (model) =>
@@ -665,8 +666,15 @@ export const workspace = {
         );
       }
       if (o.bot || o.chat) throw usage("--bot and --chat go with --speed or --backup.");
-      if ([o.routines, o.subagents, o.compaction].filter((v) => v !== undefined).length > 1) throw usage("Set the routines, subagents, and compaction defaults one at a time.");
-      if (o.effort !== undefined && o.routines === undefined && o.subagents === undefined && o.compaction === undefined && o.default !== "router" && o.default !== "botkins-router/router") throw usage("--effort goes with --routines, --subagents or --compaction <provider/model> (or --default router for a Botkins Router level).");
+      if ([o.routines, o.subagents, o.compaction, o.upkeep].filter((v) => v !== undefined).length > 1) throw usage("Set the routines, subagents, compaction, and upkeep defaults one at a time.");
+      if (o.effort !== undefined && o.routines === undefined && o.subagents === undefined && o.compaction === undefined && o.upkeep === undefined && o.default !== "router" && o.default !== "botkins-router/router") throw usage("--effort goes with --routines, --subagents, --compaction or --upkeep <provider/model> (or --default router for a Botkins Router level).");
+      if (o.upkeep !== undefined) {
+        const cleared = o.upkeep === "none";
+        if (cleared && o.effort !== undefined) throw usage("--effort goes with a model, not with none.");
+        return void context.print(await context.client.call("models.upkeep", cleared ? null : o.upkeep, o.effort), (model) =>
+          model ? "The Default upkeep model is " + (model.provider ? model.provider + "/" : "") + model.model + (model.reasoningEffort ? " · " + model.reasoningEffort : "") + "." : "Upkeep has no default model of its own: each pass uses a cheap model for its bot.",
+        );
+      }
       if (o.compaction !== undefined) {
         const cleared = o.compaction === "none";
         if (cleared && o.effort !== undefined) throw usage("--effort goes with a model, not with none.");

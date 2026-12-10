@@ -218,6 +218,8 @@ import { taskLimits } from "./task-limits.mjs";
 import { Proactive } from "./proactive.mjs";
 import { HillClimber } from "./hill-climber.mjs";
 import { VoiceContext } from "./voice-context.mjs";
+import { Upkeep } from "./upkeep.mjs";
+import { isOwnerOnlyChat } from "./continuity-guard.mjs";
 import { Reminders } from "./reminders.mjs";
 import { sweepOld } from "./disk-health.mjs";
 import { sweepRouterSandboxes } from "./router-sandbox.mjs";
@@ -459,6 +461,7 @@ export class Workspace {
     this.notify = notify;
     // "turn" fires with {chat, run} when a reply finishes; "request" fires with an approval or question view.
     this.events = new EventEmitter();
+    this.events.setMaxListeners(32);
     this.secureInputs = new SecureInputs(this, options?.secureUse, options);
     this.linkWallet = options?.linkWallet ?? new LinkWallet({
       dir,
@@ -678,6 +681,8 @@ export class Workspace {
     this.hillClimber = new HillClimber(this);
     // Each bot's compiled voice context digest (desktop/voice-context.mjs).
     this.voiceContext = new VoiceContext(this, options?.voiceContext);
+    // Per-host background upkeep runner: quiet-moment trigger, staging, atomic promote and undo (desktop/upkeep.mjs).
+    this.upkeep = new Upkeep(this, { isOnBattery: options?.onBattery });
     // The shared wiki of goals, projects and people (desktop/wiki.mjs)
     this.wiki = new Wiki(this);
     // Working notes that bots leave each other on a task or in a project (desktop/notes.mjs)
@@ -871,6 +876,7 @@ export class Workspace {
     for (const entry of this.emotes.values()) clearTimeout(entry.timer);
     this.emotes.clear();
     this.voiceContext?.close();
+    this.upkeep?.close();
     this.flushSave();
     // MCP connections close and no list starts after this. The drain is kept as `mcpClosed`: a caller that
     // removes the folder afterwards awaits it, so no program it started still writes there.
@@ -1283,7 +1289,7 @@ export class Workspace {
    * A routine's own model is its chat's.
    */
   async setModel(scope, id, value, fastMode) {
-    const defaults = { routines: "routineModel", subagents: "subagentModel", compaction: "compactionModel", backup: "backupModel" };
+    const defaults = { routines: "routineModel", subagents: "subagentModel", compaction: "compactionModel", backup: "backupModel", upkeep: "upkeepModel" };
     // The Decision model ("decision-routing-v1"): a classifier from a keyed provider, never a chat model, so it is
     // checked against the decision models that provider lists (decisionModels), not the chat catalog. null clears it.
     if (scope === "decision") {
@@ -2481,6 +2487,8 @@ export class Workspace {
         wiki: this.wiki.context(),
         // How working notes work, where there is a project or a task to note on (desktop/notes.mjs). No note is in it.
         notes: this.notes.context(chat, bot),
+        // Content-free open repair pointers for owner-only chats (desktop/hill-climber.mjs).
+        repairs: lightContext || !isOwnerOnlyChat(this, chat) ? "" : this.hillClimber.openRepairsNote(bot.id),
         // The bot's memory goes to a session as its `context`, after the instructions.
         memory: lightContext ? "" : this.memory.context(bot),
       },
@@ -2497,7 +2505,7 @@ export class Workspace {
   /** The instructions a session is given, from instructionParts (without the memory, which is the session's `context`). */
   composeInstructions({ fixed, live }) {
     // (A record from before working notes has no `notes` part: its session is told of it as a change.)
-    return fixed.head + (live.asking ?? "") + (fixed.deferredTools ?? "") + live.project + live.space + fixed.group + live.team + live.subagents + (live.router ?? "") + live.wiki + (live.notes ?? "") + (fixed.sessions ?? "") + fixed.extra + (fixed.channel ?? "") + fixed.profile + fixed.own;
+    return fixed.head + (live.asking ?? "") + (fixed.deferredTools ?? "") + live.project + live.space + fixed.group + live.team + live.subagents + (live.router ?? "") + live.wiki + (live.notes ?? "") + (live.repairs ?? "") + (fixed.sessions ?? "") + fixed.extra + (fixed.channel ?? "") + fixed.profile + fixed.own;
   }
   /** What a bot is told at the start of a conversation, as it is now. */
   instructionsFor(chat, bot) {
