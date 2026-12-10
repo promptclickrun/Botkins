@@ -170,7 +170,15 @@ export class WorkspaceFiles {
     // A whole path needs no look at the chat's places: only that the chat is here.
     const path = raw === undefined || raw === null || raw === "" ? (await this.places(chatId)).start : (await this.placesOf(chatId), wholePath(raw));
     // Checked on the path and on where it leads (a link to ~/Documents): realpath reads only the links on the way.
-    if (prefetch && (this.guarded(path, "/") || this.guarded(await realpath(path).catch(() => path), "/"))) throw new Error("That folder is read when it is opened.");
+    // A chat's own places (its start, its project's folders) were opened already, as a find's walk from
+    // inside one goes on in it: Botkins' data folder under ~/Library and a project in ~/Documents read ahead.
+    if (prefetch) {
+      const real = await realpath(path).catch(() => path);
+      const { start, places } = await this.places(chatId);
+      const own = [start, ...places.map((place) => place.path)].filter(Boolean);
+      const unasked = (folder) => this.guarded(folder, "/") && !own.some((place) => within(folder, place) && !this.guarded(folder, place));
+      if (unasked(path) || unasked(real)) throw new Error("That folder is read when it is opened.");
+    }
     const size = Number.isInteger(limit) && limit > 0 ? Math.min(limit, this.maxEntries) : this.maxEntries;
     const folder = await stat(path).catch(() => null);
     if (!folder?.isDirectory()) throw new Error("That folder doesn't exist any more.");

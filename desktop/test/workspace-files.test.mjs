@@ -184,6 +184,19 @@ test("a read ahead of a click is refused unread for a folder a Mac guards, and a
   assert.equal((await files.list({ chatId: "c", path: join(home, "Documents") })).entries.length, 1, "a click reads it as before");
 });
 
+test("a chat's own places read ahead inside a guarded folder (Botkins' data in ~/Library, a project in ~/Documents)", async () => {
+  const home = realpathSync(temp("home-own"));
+  const data = join(home, "Library", "Application Support", "Botkins", "chats", "c1");
+  write(join(data, "notes", "a.md"));
+  write(join(home, "Documents", "proj", "src", "x.js"));
+  write(join(home, "Documents", "private", "y.txt"));
+  const files = new WorkspaceFiles({ home, platform: "darwin", places: () => ({ start: data, places: [{ path: join(home, "Documents", "proj"), kind: "project" }] }) });
+  assert.equal((await files.list({ chatId: "c", path: join(data, "notes"), prefetch: true })).entries.length, 1, "the chat's start folder, under ~/Library");
+  assert.equal((await files.list({ chatId: "c", path: join(home, "Documents", "proj", "src"), prefetch: true })).entries.length, 1, "a project folder, under ~/Documents");
+  await assert.rejects(files.list({ chatId: "c", path: join(home, "Documents", "private"), prefetch: true }), /read when it is opened/, "beside them, still asked first");
+  await assert.rejects(files.list({ chatId: "c", path: join(home, "Library"), prefetch: true }), /read when it is opened/, "above them, still asked first");
+});
+
 test("a list never reads a file's contents, and stats each entry of the page once", async () => {
   const dir = temp("reads");
   for (let i = 0; i < 30; i++) write(join(dir, "f" + i + ".bin"), "x".repeat(100));

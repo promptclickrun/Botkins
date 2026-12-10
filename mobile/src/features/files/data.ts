@@ -156,7 +156,7 @@ export function useFileTree(chatId: string, enabled: boolean) {
       setFolders((old) => (old[path]?.status === "ready" ? { ...old, [path]: { ...(old[path] as ReadyFolder), loadingMore: true } } : old));
       // From the last entry shown, not a count: a file removed above it since then hides nothing.
       api["files.list"]({ chatId, path, after, limit: LIST_PAGE }).then(
-        (listing) => live.current && setFolders((old) => ({ ...old, [path]: withPage(old[path], listing) })),
+        (listing) => live.current && setFolders((old) => ({ ...old, [path]: withPage(old[path], listing, LIST_PAGE, after) })),
         () => live.current && setFolders((old) => (old[path]?.status === "ready" ? { ...old, [path]: { ...(old[path] as ReadyFolder), loadingMore: false } } : old)),
       );
     },

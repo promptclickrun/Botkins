@@ -193,7 +193,7 @@ export default function FilesPanel({ state, chat, preview }: { state: State; cha
     setFolders((old) => (old[path]?.status === "ready" ? { ...old, [path]: { ...(old[path] as ReadyFolder), loadingMore: true } } : old));
     // From the last entry shown, not a count: a file removed above it since then hides nothing.
     api["files.list"]!({ chatId: chat.id, path, after, limit: LIST_PAGE }).then(
-      (listing) => live.current && setFolders((old) => ({ ...old, [path]: withPage(old[path], listing) })),
+      (listing) => live.current && setFolders((old) => ({ ...old, [path]: withPage(old[path], listing, LIST_PAGE, after) })),
       () => live.current && setFolders((old) => (old[path]?.status === "ready" ? { ...old, [path]: { ...(old[path] as ReadyFolder), loadingMore: false } } : old)),
     );
   };

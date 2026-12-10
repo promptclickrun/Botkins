@@ -117,6 +117,47 @@ test("a refresh of the first page keeps the later pages already shown, and a Sho
   assert.deepEqual([one.entries.map((e) => e.name), one.next], [["a", "x"], { kind: "file", name: "x" }]);
 });
 
+test("a refresh while a Show more is on its way loses no entry and keeps the page going", () => {
+  const TOP = "/w";
+  const file = (name) => ({ name, path: TOP + "/" + name, kind: "file", size: 1, mtime: 1 });
+  // a, b, c shown; Show more asks after "c".
+  const first = readyFolder({ entries: [file("a"), file("b"), file("c")], omitted: 3 }, 3);
+  const asked = first.next;
+  const waiting = { ...first, loadingMore: true };
+  // "a0" added; the refresh answers a, a0, b (c moved to page 2).
+  const fresh = freshFirstPage(waiting, { entries: [file("a"), file("a0"), file("b")], omitted: 4 }, 3);
+  assert.equal(fresh.loadingMore, true, "the Show more on its way keeps going");
+  // The page asked after "c" lands: d, e, f.
+  const landed = withPage(fresh, { entries: [file("d"), file("e"), file("f")], omitted: 0 }, 3, asked);
+  const names = landed.entries.map((e) => e.name);
+  assert.deepEqual(names.slice(0, 3), ["a", "a0", "b"]);
+  assert.ok(!names.includes("c") ? landed.next !== undefined : true, "c is never out of reach: shown, or a Show more is left");
+  assert.deepEqual(names, [...names].sort(), "rows stay in the list's order");
+  // Paging on reaches c.
+  if (!names.includes("c")) {
+    const after = landed.next;
+    const rest = withPage(landed, { entries: [file("c"), file("d"), file("e"), file("f")], omitted: 0 }, 3, after);
+    assert.ok(rest.entries.some((e) => e.name === "c"));
+  }
+});
+
+test("a refresh after the last page keeps a way to the entries added since", () => {
+  const TOP = "/w";
+  const file = (name) => ({ name, path: TOP + "/" + name, kind: "file", size: 1, mtime: 1 });
+  // All of a..d shown over two pages; nothing left.
+  const all = withPage(readyFolder({ entries: [file("a"), file("b")], omitted: 2 }, 2), { entries: [file("c"), file("d")], omitted: 0 }, 2);
+  assert.equal(all.next, undefined);
+  // "e" added at the end: the refresh answers a, b and leaves 3 out.
+  const fresh = freshFirstPage(all, { entries: [file("a"), file("b")], omitted: 3 }, 2);
+  assert.deepEqual(fresh.entries.map((e) => e.name), ["a", "b", "c", "d"]);
+  assert.ok(fresh.omitted > 0 && fresh.next !== undefined, "a Show more is offered");
+  const rows = flattenTree({ top: TOP, folders: { [TOP]: fresh }, expanded: new Set() });
+  assert.ok(rows.at(-1).more, "the last row is a Show more, not \"N more not shown\"");
+  // Later pages' rows deleted: the computer still leaves some out, so paging stays.
+  const gone = freshFirstPage(all, { entries: [file("a"), file("b")], omitted: 1 }, 2);
+  assert.ok(gone.omitted > 0 && gone.next !== undefined);
+});
+
 test("a read ahead joins a click, says nothing when refused, and a click then reads for itself", async () => {
   const cache = new FolderCache(10);
   let reads = 0;

@@ -50,30 +50,57 @@ export function readyFolder(listing: Pick<FileListing, "entries" | "omitted">, l
   return { status: "ready", entries: listing.entries, omitted: listing.omitted, ...(paged && { next: afterOf(listing.entries.at(-1)) }) };
 }
 
-/** A folder with its next page added after the entries already shown (one already there is not shown twice). */
-export function withPage(state: FolderState | undefined, listing: Pick<FileListing, "entries" | "omitted">, limit = LIST_PAGE): FolderState {
+/**
+ * A folder with a later page merged in, in the list's order (one already there is not shown twice).
+ * `after` is the entry the page was asked after. A page that no longer starts where the folder now
+ * pages from (a refresh moved `next` while it was on its way) still merges by order, so no entry it
+ * holds lands out of place, and the folder pages on from its own last entry, never past an unseen one.
+ */
+export function withPage(state: FolderState | undefined, listing: Pick<FileListing, "entries" | "omitted">, limit = LIST_PAGE, after?: PageAfter): FolderState {
   if (state?.status !== "ready") return readyFolder(listing, limit);
-  const have = new Set(state.entries.map((entry) => entry.path));
-  const entries = [...state.entries, ...listing.entries.filter((entry) => !have.has(entry.path))];
-  const more = listing.omitted > 0 && listing.entries.length > 0;
-  return { status: "ready", entries, omitted: listing.omitted, ...(more && { next: afterOf(listing.entries.at(-1)) }) };
+  const entries = mergeInOrder(state.entries, listing.entries);
+  const stale = after !== undefined && state.next !== undefined && pageOrder(after, state.next) !== 0;
+  const last = afterOf(entries.at(-1));
+  // A page from where the folder still pages: what it left out is what is left. A stale one says nothing
+  // sure of the rest, so the folder keeps paging from its own last entry while anything may be left.
+  const left = stale ? Math.max(1, state.omitted - listing.entries.length) : listing.omitted;
+  const more = left > 0 && last !== undefined;
+  return { status: "ready", entries, omitted: more ? left : 0, ...(more && { next: last }) };
+}
+
+/** Two lists in the list's order merged into one, by path, the second's entry kept when both have it. */
+function mergeInOrder(a: TreeEntry[], b: TreeEntry[]): TreeEntry[] {
+  const byPath = new Map(a.map((entry) => [entry.path, entry]));
+  for (const entry of b) byPath.set(entry.path, entry);
+  return [...byPath.values()].sort(pageOrder);
 }
 
 /**
  * A folder read again (a background refresh, a cached first page shown again) on top of what is shown.
  * With only the first page shown, the fresh page replaces it. With later pages already shown, the fresh
- * first page takes the place of the old one and the later pages stay, so a refresh never takes back rows
- * the person paged to, and a "Show more" on its way keeps going.
+ * first page takes the place of the old rows it covers and the later pages stay, so a refresh never takes
+ * back rows the person paged to. A "Show more" on its way keeps going (loadingMore stays), and the folder
+ * keeps a way to page on while anything is left out.
  */
 export function freshFirstPage(state: FolderState | undefined, listing: Pick<FileListing, "entries" | "omitted">, limit = LIST_PAGE): FolderState {
   const fresh = readyFolder(listing, limit);
-  if (state?.status !== "ready" || fresh.status !== "ready" || fresh.next === undefined || state.entries.length <= listing.entries.length) return fresh;
+  if (state?.status !== "ready" || fresh.status !== "ready") return fresh;
+  const loading = state.loadingMore ? { loadingMore: true } : {};
+  // Nothing past the fresh page was shown: the page is the folder, with a page on its way kept going.
+  if (fresh.next === undefined || !state.entries.some((entry) => pageOrder(entry, fresh.next!) > 0)) {
+    // A page on its way asked after the old last entry: page on from there, so nothing between is skipped.
+    if (state.loadingMore && state.next !== undefined && fresh.next !== undefined) return { ...fresh, ...loading, next: state.next };
+    return { ...fresh, ...loading };
+  }
   // Where the fresh page ends, in the list's order: the old rows after it are the later pages.
   const end = fresh.next;
-  const after = state.entries.filter((entry) => pageOrder(entry, end) > 0);
-  const have = new Set(listing.entries.map((entry) => entry.path));
-  const entries = [...listing.entries, ...after.filter((entry) => !have.has(entry.path))];
-  return { ...state, entries, omitted: Math.max(0, listing.omitted - after.length) };
+  const later = state.entries.filter((entry) => pageOrder(entry, end) > 0);
+  const entries = mergeInOrder(listing.entries, later);
+  // The rows past the fresh page still out of sight: at least one while the computer left any out, as the
+  // later rows shown may be gone or new ones may sit among them. Paging on from the last row settles it.
+  const left = listing.omitted > 0 ? Math.max(1, listing.omitted - later.length) : 0;
+  const more = left > 0;
+  return { status: "ready", entries, omitted: more ? left : 0, ...(more && { next: afterOf(entries.at(-1)) }), ...loading };
 }
 
 const pageNames = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
