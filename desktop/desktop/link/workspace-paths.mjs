@@ -35,6 +35,17 @@ export const cleanAbsolute = (value) =>
 const names = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 /** Folders first, then names in natural order ("a2" before "a10"), case aside. */
 export const byFolderThenName = (a, b) => (a.kind === b.kind ? 0 : a.kind === "folder" ? -1 : 1) || names.compare(a.name, b.name) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+/** Where a page that starts after `after` ({ kind, name }) begins in rows sorted by byFolderThenName: the first row past it, whether or not `after` is still there. */
+export function firstAfter(rows, after) {
+  let low = 0;
+  let high = rows.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (byFolderThenName(rows[mid], after) <= 0) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
 
 const lastName = (path) => path.slice(path.lastIndexOf("/") + 1);
 
@@ -107,8 +118,9 @@ export function foldersOf(paths) {
 /**
  * The arguments of one of the calls, cut to their shape, or null for another call. A chat id (it says
  * which computer, and where the browser starts), a whole path (left out: the chat's start), a query of
- * 1 to 200 characters and a limit of 1 to 200. A list may name a page: `offset` (entries to skip) and
- * `limit` (1 to 2,000).
+ * 1 to 200 characters and a limit of 1 to 200. A list may name a page: `after` (the last entry shown,
+ * { kind, name }), `offset` (entries to skip, for apps from before `after`) and `limit` (1 to 2,000), and
+ * say it is a read ahead of a click (`prefetch`).
  */
 export function workspaceFileArgs(method, args) {
   if (!WORKSPACE_FILE_METHODS.includes(method)) return null;
@@ -123,8 +135,20 @@ export function workspaceFileArgs(method, args) {
   if (method === "files.list") {
     if (path !== undefined && !cleanAbsolute(path)) throw new Error("That folder can't be shown.");
     const count = (value, min, max) => value === undefined || (Number.isInteger(value) && value >= min && value <= max);
-    if (!count(input.offset, 0, 10_000_000) || !count(input.limit, 1, MAX_LIST_ENTRIES)) throw new Error("That folder can't be shown.");
-    return [{ chatId: input.chatId, ...(path !== undefined && { path }), ...(input.offset !== undefined && { offset: input.offset }), ...(input.limit !== undefined && { limit: input.limit }) }];
+    if (!count(input.offset, 0, 10_000_000) || !count(input.limit, 1, MAX_LIST_ENTRIES) || (input.prefetch !== undefined && typeof input.prefetch !== "boolean")) throw new Error("That folder can't be shown.");
+    const after = input.after;
+    if (after !== undefined && !(after && typeof after === "object" && (after.kind === "file" || after.kind === "folder") && typeof after.name === "string" && after.name.length > 0 && after.name.length <= 1024 && !/[\0/\\]/.test(after.name)))
+      throw new Error("That folder can't be shown.");
+    return [
+      {
+        chatId: input.chatId,
+        ...(path !== undefined && { path }),
+        ...(after !== undefined && { after: { kind: after.kind, name: after.name } }),
+        ...(input.offset !== undefined && { offset: input.offset }),
+        ...(input.limit !== undefined && { limit: input.limit }),
+        ...(input.prefetch === true && { prefetch: true }),
+      },
+    ];
   }
   if (typeof input.query !== "string" || !input.query.trim()) throw new Error("Type something to find.");
   if ((path !== undefined && !cleanAbsolute(path)) || input.query.length > MAX_FIND_QUERY || input.query.includes("\0") || (input.limit !== undefined && !(Number.isInteger(input.limit) && input.limit >= 1 && input.limit <= MAX_FIND_RESULTS)))

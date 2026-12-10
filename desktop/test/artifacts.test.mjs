@@ -140,6 +140,7 @@ test("a folder's page is folders first then names, says what is left, and looks 
   assert.deepEqual(first.items.slice(0, 4).map((i) => i.name), ["sub", "f0.txt", "f1.txt", "f2.txt"], "folders first, then natural order");
   assert.equal(first.items.length, 50);
   assert.equal(first.remaining, 72);
+  assert.equal(first.items.at(-1).name, "f48.txt");
   const names = [...first.items];
   for (let cursor = first.nextCursor; cursor; ) {
     const page = index.list({ botId: "pip", folder: id, cursor });
@@ -151,6 +152,12 @@ test("a folder's page is folders first then names, says what is left, and looks 
   // The filter applies inside a folder too, and a cursor for one view is refused in another.
   assert.deepEqual(index.list({ botId: "pip", folder: id, kind: "media" }).items.map((i) => i.name), ["pic.png"]);
   assert.throws(() => index.list({ botId: "pip", folder: id, kind: "files", cursor: first.nextCursor }), /Invalid artifact cursor/);
+  // An entry removed above the page's end before the next page: nothing after it is skipped.
+  const second = index.list({ botId: "pip", folder: id, cursor: first.nextCursor });
+  rmSync(join(folder, "f0.txt"));
+  rmSync(join(folder, "f10.txt"));
+  const again = index.list({ botId: "pip", folder: id, cursor: first.nextCursor });
+  assert.deepEqual(again.items.map((i) => i.id), second.items.map((i) => i.id), "the next page is the same page");
   // Removing the folder after it was listed: the next page says it is gone.
   rmSync(folder, { recursive: true });
   assert.throws(() => index.list({ botId: "pip", folder: id, cursor: first.nextCursor }));

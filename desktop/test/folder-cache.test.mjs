@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { cacheKey, createPrefetcher, FolderCache } from "../src/shared/folderCache.ts";
-import { flattenTree, readyFolder, withPage } from "../src/shared/fileTree.ts";
+import { flattenTree, freshFirstPage, prefetchable, readyFolder, withPage } from "../src/shared/fileTree.ts";
 
 const later = () => {
   let settle;
@@ -86,19 +86,58 @@ test("a prefetch waits for the pointer to rest, is cancelled by leaving, and doe
 test("a paged folder shows Show more with what is left, and the next page joins without repeats", () => {
   const TOP = "/w";
   const file = (name) => ({ name, path: TOP + "/" + name, kind: "file", size: 1, mtime: 1 });
-  const first = readyFolder({ entries: [file("a"), file("b")], omitted: 3 }, 0, 2);
-  assert.equal(first.next, 2);
+  const first = readyFolder({ entries: [file("a"), file("b")], omitted: 3 }, 2);
+  assert.deepEqual(first.next, { kind: "file", name: "b" }, "the next page starts after the last entry shown");
   const rows = flattenTree({ top: TOP, folders: { [TOP]: first }, expanded: new Set() });
   assert.deepEqual(rows.at(-1), { type: "note", key: TOP + "\u0000more", depth: 0, tone: "muted", text: "Show more (3 left)", more: TOP });
   // A computer from before pages sent more than asked: no Show more, the old words.
-  const old = readyFolder({ entries: Array.from({ length: 4 }, (_, i) => file("o" + i)), omitted: 7 }, 0, 2);
+  const old = readyFolder({ entries: Array.from({ length: 4 }, (_, i) => file("o" + i)), omitted: 7 }, 2);
   assert.equal(old.next, undefined);
   assert.equal(flattenTree({ top: TOP, folders: { [TOP]: old }, expanded: new Set() }).at(-1).text, "7 more not shown");
   const loading = flattenTree({ top: TOP, folders: { [TOP]: { ...first, loadingMore: true } }, expanded: new Set() });
   assert.equal(loading.at(-1).text, "Loading more…");
-  const joined = withPage(first, { entries: [file("b"), file("c"), file("d")], omitted: 1 }, 2);
+  const joined = withPage(first, { entries: [file("b"), file("c"), file("d")], omitted: 1 });
   assert.deepEqual(joined.entries.map((e) => e.name), ["a", "b", "c", "d"]);
-  assert.deepEqual([joined.omitted, joined.next], [1, 5]);
-  const done = withPage(joined, { entries: [file("e")], omitted: 0 }, 5);
+  assert.deepEqual([joined.omitted, joined.next], [1, { kind: "file", name: "d" }]);
+  const done = withPage(joined, { entries: [file("e")], omitted: 0 });
   assert.deepEqual([done.entries.length, done.omitted, done.next], [5, 0, undefined]);
+});
+
+test("a refresh of the first page keeps the later pages already shown, and a Show more on its way", () => {
+  const TOP = "/w";
+  const file = (name) => ({ name, path: TOP + "/" + name, kind: "file", size: 1, mtime: 1 });
+  const shown = { ...withPage(readyFolder({ entries: [file("a"), file("b")], omitted: 3 }, 2), { entries: [file("c"), file("d")], omitted: 1 }, 2), loadingMore: true };
+  // Read again behind it: "b" was removed, "b2" added. Page 1 is now a, b2 (and c moved up into it).
+  const fresh = freshFirstPage(shown, { entries: [file("a"), file("b2")], omitted: 3 }, 2);
+  assert.deepEqual(fresh.entries.map((e) => e.name), ["a", "b2", "c", "d"], "page 2 stays; nothing paged to is taken back");
+  assert.equal(fresh.loadingMore, true, "a Show more on its way keeps going");
+  assert.deepEqual(fresh.next, { kind: "file", name: "d" }, "the next page still starts after the last row shown");
+  // With only the first page shown, the fresh one replaces it.
+  const one = freshFirstPage(readyFolder({ entries: [file("a"), file("b")], omitted: 3 }, 2), { entries: [file("a"), file("x")], omitted: 2 }, 2);
+  assert.deepEqual([one.entries.map((e) => e.name), one.next], [["a", "x"], { kind: "file", name: "x" }]);
+});
+
+test("a read ahead joins a click, says nothing when refused, and a click then reads for itself", async () => {
+  const cache = new FolderCache(10);
+  let reads = 0;
+  await cache.prefetch("k", () => (reads++, Promise.reject(new Error("That folder is read when it is opened."))));
+  assert.equal(cache.peek("k"), undefined, "a refused read ahead keeps nothing");
+  assert.equal(await cache.load("k", () => (reads++, Promise.resolve("clicked"))), "clicked");
+  assert.equal(reads, 2);
+  const slow = later();
+  const ahead = cache.prefetch("j", () => (reads++, slow.promise));
+  const click = cache.load("j", () => (reads++, Promise.resolve("never")));
+  slow.resolve("ahead");
+  assert.equal(await click, "ahead", "a click while the read ahead is on its way joins it");
+  await ahead;
+  assert.equal(reads, 3);
+  assert.equal(await cache.prefetch("j", () => (reads++, Promise.resolve("again"))), undefined);
+  assert.equal(reads, 3, "nothing is read ahead for a folder already kept");
+});
+
+test("nothing a Mac guards with a question is read ahead of a click", () => {
+  for (const path of ["/Users/ana/Desktop", "/Users/ana/Documents/taxes", "/Users/ana/Downloads", "/Users/ana/Library", "/Volumes/Backup", "/Volumes"])
+    assert.equal(prefetchable(path), false, path);
+  assert.equal(prefetchable("/home/ana/Documents", "/home/ana"), false, "the home folder the computer named");
+  for (const path of ["/Users/ana", "/Users/ana/Code/app", "/Users/ana/.config", "/srv/work/Documents", "/home/ana/Code"]) assert.equal(prefetchable(path), true, path);
 });

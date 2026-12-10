@@ -34,7 +34,7 @@ import { RoutePanel } from "./TurnRoute";
 // The Files tab: a chat's workspace files, read-only ("workspace-files-v1"), and the code view its previews use.
 import FilesPanel, { filesOffered } from "./FilesPanel";
 import { CodeView } from "./CodeView";
-import { codeLanguage, cutNote } from "./shared/fileTree";
+import { codeLanguage, cutNote, prefetchable } from "./shared/fileTree";
 import { cacheKey, createPrefetcher, FolderCache } from "./shared/folderCache";
 import { modelLabel, useDefaultProvider } from "./ModelPicker";
 import { useModelCatalog } from "./providers";
@@ -647,10 +647,11 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
     ...(cursor && { cursor }),
   });
   /** The first page of a view (the top or one folder), all of the chat's bots merged; one request for a key at a time. */
-  const firstPage = (folderId?: string) => artifactPages.load(viewKey(folderId), async () => {
+  const firstPageOf = async (folderId?: string) => {
     const pages = await Promise.all(botIds.map(async (botId) => ({ botId, page: await query(botId, folderId) })));
     return { items: pages.flatMap(({ page }) => page.items).sort(folderId ? () => 0 : (a, b) => b.time - a.time || a.id.localeCompare(b.id)), cursors: Object.fromEntries(pages.map(({ botId, page }) => [botId, page.nextCursor])) };
-  });
+  };
+  const firstPage = (folderId?: string) => artifactPages.load(viewKey(folderId), () => firstPageOf(folderId));
   const reload = async (reset = true, again = false) => {
     const sequence = ++request.current;
     const key = viewKey(folder?.id);
@@ -692,9 +693,11 @@ function ArtifactsPanel({ bot, chat, state, openChat, preview }: { bot: Bot; cha
   const prefetcher = useMemo(() => createPrefetcher(), [bot.id, chat.id, scope, kind]);
   useEffect(() => () => prefetcher.stop(), [prefetcher]);
   /** A folder's first page, read a moment after the pointer rests on it. */
+  // Never a folder a Mac guards with a question (Desktop, Documents…, a disk): reading it ahead of a click
+  // would show the question with no click. One read ahead at a time, and none for a folder kept or being read.
   const prefetch = (item: Artifact) => {
-    if (item.kind !== "folder" || artifactPages.peek(viewKey(item.id))) return;
-    prefetcher.hover(item.id, () => void firstPage(item.id).catch(() => {}));
+    if (item.kind !== "folder" || artifactPages.has(viewKey(item.id)) || (item.path && !prefetchable(item.path))) return;
+    prefetcher.hover(item.id, () => void artifactPages.prefetch(viewKey(item.id), () => firstPageOf(item.id)));
   };
   useEffect(() => { setFolder(null); setPick({ item: null, local: false, localIds: new Set() }); setNextCursors({}); }, [bot.id, chat.id, scope, kind]);
   useEffect(() => { void reload(); }, [bot.id, chat.id, scope, kind, folder?.id, state.artifacts?.revision]);

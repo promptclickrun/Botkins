@@ -8,7 +8,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, parse } from "node:path";
 import { chatPlaces, WorkspaceFiles, WORKSPACE_FILES } from "../desktop/workspace-files.mjs";
@@ -141,6 +141,45 @@ test("a list is one level a page at a time: offset and limit page in the same or
   write(join(dir, "f0a.txt"));
   const after = await files.list({ chatId: "c", path: dir, offset: 1, limit: 3 });
   assert.deepEqual(after.entries.map((e) => e.name), ["f0.txt", "f0a.txt", "f1.txt"]);
+});
+
+test("a page after the last entry shown loses nothing when an entry above it goes, and offset still pages", async () => {
+  const dir = temp("after");
+  for (let i = 0; i < 12; i++) write(join(dir, "f" + String(i).padStart(2, "0") + ".txt"));
+  const files = new WorkspaceFiles({ places: () => ({ start: dir, places: [] }) });
+  const first = await files.list({ chatId: "c", path: dir, limit: 5 });
+  const last = first.entries.at(-1);
+  assert.equal(last.name, "f04.txt");
+  // Removed and renamed above the last row shown, before Show more.
+  rmSync(join(dir, "f01.txt"));
+  renameSync(join(dir, "f02.txt"), join(dir, "f02-renamed.txt"));
+  const next = await files.list({ chatId: "c", path: dir, after: { kind: last.kind, name: last.name }, limit: 5 });
+  assert.deepEqual(next.entries.map((e) => e.name), ["f05.txt", "f06.txt", "f07.txt", "f08.txt", "f09.txt"], "f05 is not skipped");
+  assert.equal(next.omitted, 2);
+  // The last entry shown is itself gone: the page starts where it would be.
+  rmSync(join(dir, "f09.txt"));
+  const gone = await files.list({ chatId: "c", path: dir, after: { kind: "file", name: "f09.txt" }, limit: 5 });
+  assert.deepEqual(gone.entries.map((e) => e.name), ["f10.txt", "f11.txt"]);
+  // Folders come first: after the last folder, the first file.
+  write(join(dir, "sub", "x"));
+  assert.equal((await files.list({ chatId: "c", path: dir, after: { kind: "folder", name: "sub" }, limit: 1 })).entries[0].name, "f00.txt");
+  // An app from before `after` still pages by offset.
+  assert.deepEqual((await files.list({ chatId: "c", path: dir, offset: 1, limit: 2 })).entries.map((e) => e.name), ["f00.txt", "f02-renamed.txt"]);
+});
+
+test("a read ahead of a click is refused unread for a folder a Mac guards, and a click still reads it", async () => {
+  const home = temp("home");
+  write(join(home, "Documents", "taxes.pdf"));
+  write(join(home, "Code", "app.js"));
+  const files = new WorkspaceFiles({ home, platform: "darwin", places: () => ({ start: home, places: [] }) });
+  let reads = 0;
+  const real = files.readFolder.bind(files);
+  files.readFolder = (path) => (reads++, real(path));
+  await assert.rejects(files.list({ chatId: "c", path: join(home, "Documents"), prefetch: true }), /read when it is opened/);
+  await assert.rejects(files.list({ chatId: "c", path: join(home, "Documents", "deeper"), prefetch: true }), /read when it is opened/);
+  assert.equal(reads, 0, "nothing was read, so the system asks nothing");
+  assert.equal((await files.list({ chatId: "c", path: join(home, "Code"), prefetch: true })).entries.length, 1, "an ordinary folder is read ahead");
+  assert.equal((await files.list({ chatId: "c", path: join(home, "Documents") })).entries.length, 1, "a click reads it as before");
 });
 
 test("a list never reads a file's contents, and stats each entry of the page once", async () => {
@@ -316,7 +355,9 @@ test("the link lets the three calls through for the owner alone, cut to their sh
   assert.deepEqual(remoteArgs("files.list", [{ chatId: "c1", path: "/" }]), [{ chatId: "c1", path: "/" }]);
   // A page: a whole offset and a limit of 1 to 2,000.
   assert.deepEqual(remoteArgs("files.list", [{ chatId: "c1", path: "/", offset: 500, limit: 500 }]), [{ chatId: "c1", path: "/", offset: 500, limit: 500 }]);
-  for (const bad of [{ offset: -1 }, { offset: 1.5 }, { offset: "5" }, { limit: 0 }, { limit: 2001 }, { limit: null }])
+  // A page after the last entry shown, and a read ahead of a click.
+  assert.deepEqual(remoteArgs("files.list", [{ chatId: "c1", path: "/", after: { kind: "file", name: "a.txt", x: 1 }, limit: 500, prefetch: true }]), [{ chatId: "c1", path: "/", after: { kind: "file", name: "a.txt" }, limit: 500, prefetch: true }]);
+  for (const bad of [{ offset: -1 }, { offset: 1.5 }, { offset: "5" }, { limit: 0 }, { limit: 2001 }, { limit: null }, { prefetch: "yes" }, { after: { kind: "link", name: "a" } }, { after: { kind: "file", name: "" } }, { after: { kind: "file", name: "../a" } }, { after: "a" }])
     assert.throws(() => remoteArgs("files.list", [{ chatId: "c1", path: "/", ...bad }]), /can't be shown/, JSON.stringify(bad));
   for (const bad of [{ chatId: "c1", path: "app" }, { chatId: "c1", path: "/a/../b" }, { chatId: "c1", path: "~/x" }, { chatId: "c1", path: "\\\\server\\x" }, { chatId: "c1", path: "/a\nb" }, { chatId: "c1", path: "/" + "x".repeat(4100) }, { path: "/a" }, "x"])
     assert.throws(() => remoteArgs("files.list", [bad]), /can't be shown|Choose a chat/, JSON.stringify(bad).slice(0, 40));

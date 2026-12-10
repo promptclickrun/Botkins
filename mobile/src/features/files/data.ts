@@ -11,7 +11,7 @@ import { usePart } from "@/state/hooks";
 import { api } from "@/state/link";
 import { onComputerChange, useApp } from "@/state/store";
 import { cacheKey, FolderCache } from "./folderCache";
-import { type FindRow, findRows, flattenTree, type FolderState, LIST_PAGE, readyFolder, restoreView, savedView, toggleExpanded, withPage } from "./tree";
+import { type FindRow, findRows, flattenTree, type FolderState, freshFirstPage, LIST_PAGE, restoreView, savedView, toggleExpanded, withPage } from "./tree";
 
 const AT_ONCE = 4;
 /** A listing read this recently is shown without reading it again. */
@@ -66,7 +66,7 @@ export function useFileTree(chatId: string, enabled: boolean) {
       const key = cacheKey(chatId, path);
       if (again) listings.drop(key);
       const held = listings.peek(key);
-      setFolders((old) => ({ ...old, [path]: held ? readyFolder(held.value) : again && old[path]?.status === "ready" ? old[path]! : { status: "loading" } }));
+      setFolders((old) => ({ ...old, [path]: held ? freshFirstPage(old[path], held.value) : again && old[path]?.status === "ready" ? old[path]! : { status: "loading" } }));
       if (held && Date.now() - held.at < FRESH_MS) return;
       const next = () => {
         const job = queue.current.waiting.shift();
@@ -81,7 +81,8 @@ export function useFileTree(chatId: string, enabled: boolean) {
         try {
           if (held) listings.drop(key);
           const listing = await listings.load(key, () => api["files.list"]({ chatId, path, limit: LIST_PAGE }));
-          if (live.current) setFolders((old) => ({ ...old, [path]: readyFolder(listing) }));
+          // Read again behind what shows: the fresh first page, with any later pages already shown kept.
+          if (live.current) setFolders((old) => ({ ...old, [path]: freshFirstPage(old[path], listing) }));
         } catch (error) {
           asked.current.delete(path);
           if (live.current) setFolders((old) => (held && old[path]?.status === "ready" ? old : { ...old, [path]: { status: "error", error: errorText(error, "That folder can't be read.") } }));
@@ -151,10 +152,11 @@ export function useFileTree(chatId: string, enabled: boolean) {
     more: (path: string) => {
       const now = folders[path];
       if (now?.status !== "ready" || now.next === undefined || now.loadingMore) return;
-      const at = now.next;
+      const after = now.next;
       setFolders((old) => (old[path]?.status === "ready" ? { ...old, [path]: { ...(old[path] as ReadyFolder), loadingMore: true } } : old));
-      api["files.list"]({ chatId, path, offset: at, limit: LIST_PAGE }).then(
-        (listing) => live.current && setFolders((old) => ({ ...old, [path]: withPage(old[path], listing, at) })),
+      // From the last entry shown, not a count: a file removed above it since then hides nothing.
+      api["files.list"]({ chatId, path, after, limit: LIST_PAGE }).then(
+        (listing) => live.current && setFolders((old) => ({ ...old, [path]: withPage(old[path], listing) })),
         () => live.current && setFolders((old) => (old[path]?.status === "ready" ? { ...old, [path]: { ...(old[path] as ReadyFolder), loadingMore: false } } : old)),
       );
     },

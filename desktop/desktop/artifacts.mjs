@@ -4,7 +4,7 @@ import { writeAtomic } from "./atomic-write.mjs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { absoluteFilePath, chunk, fileDetails, nameKind, publicFile, thumbnail } from "./artifact-files.mjs";
 import { safeName } from "./link/uploads.mjs";
-import { byFolderThenName } from "./link/workspace-paths.mjs";
+import { byFolderThenName, firstAfter } from "./link/workspace-paths.mjs";
 
 const pageSize = 50;
 const unavailable = () => new Error("This artifact is unavailable.");
@@ -217,15 +217,18 @@ export class Artifacts {
    * One page of a folder: folders first, then names in natural order, 50 at a time. The order needs no
    * look at each entry, so the folder is read once (names and types) and only the page's entries are
    * looked at (fileDetails: kind, size, the no-link check). `remaining` counts the entries after the page.
+   * The cursor names the last entry of the page ({ kind, name }): the next page starts at the first entry
+   * after it in the order, so an entry removed or renamed above it moves nothing out of sight.
    */
   folderPage({ botId, chatId, kind, folder, cursor, allowed }) {
     const scope = [botId, chatId || "", kind || "", folder];
-    let offset = 0;
+    let after = null;
     if (cursor) {
       try {
         const key = fromKey(cursor);
-        if (!Array.isArray(key) || key.length !== 2 || JSON.stringify(key[0]) !== JSON.stringify(scope) || !Number.isSafeInteger(key[1]) || key[1] < 0) throw new Error();
-        offset = key[1];
+        const last = Array.isArray(key) && key.length === 3 ? { kind: key[1], name: key[2] } : null;
+        if (!last || JSON.stringify(key[0]) !== JSON.stringify(scope) || (last.kind !== "file" && last.kind !== "folder") || typeof last.name !== "string" || !last.name) throw new Error();
+        after = last;
       } catch { throw new Error("Invalid artifact cursor."); }
     }
     const indexed = this.entry(folder, allowed);
@@ -254,8 +257,10 @@ export class Artifacts {
       names.push({ name: dirent.name, kind: shown.kind === "folder" ? "folder" : "file" });
     }
     names.sort(byFolderThenName);
+    const from = after ? firstAfter(names, after) : 0;
+    const page = names.slice(from, from + pageSize);
     const items = [];
-    for (const { name } of names.slice(offset, offset + pageSize)) {
+    for (const { name } of page) {
       const path = join(base, name);
       const info = fileDetails(path);
       // Gone since the read, or a link in the way: left out, as before.
@@ -263,9 +268,9 @@ export class Artifacts {
       const item = describe(info);
       if (item) items.push(item);
     }
-    const next = offset + pageSize;
-    const remaining = Math.max(0, names.length - next);
-    return { items, nextCursor: remaining ? asKey([scope, next]) : null, remaining };
+    const remaining = Math.max(0, names.length - from - page.length);
+    const last = page.at(-1);
+    return { items, nextCursor: remaining && last ? asKey([scope, last.kind, last.name]) : null, remaining };
   }
 
   /**

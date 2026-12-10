@@ -23,11 +23,13 @@ export type TreeEntry = {
 /** A quick place to jump to: the chat's working folder, its project's folders, home, a drive. */
 export type FilePlace = { path: string; name: string; kind: "working" | "project" | "home" | "disk" };
 export type FileListing = { path: string; name: string; parent: string | null; repo: boolean; entries: TreeEntry[]; omitted: number };
+/** Where a folder's next page starts: after this entry, in the list's order (folders first, then names). */
+export type PageAfter = { kind: "file" | "folder"; name: string };
 /**
- * What is known of one folder: being read, read (with how many entries were left out, and where the next
- * page starts when the computer pages: `next`), or not readable (the computer's words).
+ * What is known of one folder: being read, read (with how many entries were left out, and the entry the
+ * next page starts after when the computer pages: `next`), or not readable (the computer's words).
  */
-export type FolderState = { status: "loading" } | { status: "ready"; entries: TreeEntry[]; omitted: number; next?: number; loadingMore?: boolean } | { status: "error"; error: string };
+export type FolderState = { status: "loading" } | { status: "ready"; entries: TreeEntry[]; omitted: number; next?: PageAfter; loadingMore?: boolean } | { status: "error"; error: string };
 
 export type TreeRow =
   | { type: "entry"; key: string; name: string; depth: number; expanded: boolean; loading: boolean; entry: TreeEntry }
@@ -36,22 +38,62 @@ export type TreeRow =
 /** The entries one request asks for (the computer's LIST_PAGE, link/workspace-paths.mjs). A computer from before pages answers up to 2,000 and ignores it. */
 export const LIST_PAGE = 500;
 
+const afterOf = (entry: TreeEntry | undefined): PageAfter | undefined => (entry ? { kind: entry.kind, name: entry.name } : undefined);
+
 /**
- * A folder's first page as read: `next` is where the next page starts, only when the computer paged
- * (it answered no more than was asked and left some out).
+ * A folder's first page as read: `next` is the entry the next page starts after, only when the computer
+ * paged (it answered no more than was asked and left some out). Pages go by the last entry shown, never
+ * by a count: an entry removed or renamed above it then moves nothing out of sight.
  */
-export function readyFolder(listing: Pick<FileListing, "entries" | "omitted">, offset = 0, limit = LIST_PAGE): FolderState {
-  const paged = listing.entries.length <= limit && listing.omitted > 0;
-  return { status: "ready", entries: listing.entries, omitted: listing.omitted, ...(paged && { next: offset + listing.entries.length }) };
+export function readyFolder(listing: Pick<FileListing, "entries" | "omitted">, limit = LIST_PAGE): FolderState {
+  const paged = listing.entries.length > 0 && listing.entries.length <= limit && listing.omitted > 0;
+  return { status: "ready", entries: listing.entries, omitted: listing.omitted, ...(paged && { next: afterOf(listing.entries.at(-1)) }) };
 }
 
 /** A folder with its next page added after the entries already shown (one already there is not shown twice). */
-export function withPage(state: FolderState | undefined, listing: Pick<FileListing, "entries" | "omitted">, offset: number, limit = LIST_PAGE): FolderState {
-  if (state?.status !== "ready") return readyFolder(listing, offset, limit);
+export function withPage(state: FolderState | undefined, listing: Pick<FileListing, "entries" | "omitted">, limit = LIST_PAGE): FolderState {
+  if (state?.status !== "ready") return readyFolder(listing, limit);
   const have = new Set(state.entries.map((entry) => entry.path));
   const entries = [...state.entries, ...listing.entries.filter((entry) => !have.has(entry.path))];
   const more = listing.omitted > 0 && listing.entries.length > 0;
-  return { status: "ready", entries, omitted: listing.omitted, ...(more && { next: offset + listing.entries.length }) };
+  return { status: "ready", entries, omitted: listing.omitted, ...(more && { next: afterOf(listing.entries.at(-1)) }) };
+}
+
+/**
+ * A folder read again (a background refresh, a cached first page shown again) on top of what is shown.
+ * With only the first page shown, the fresh page replaces it. With later pages already shown, the fresh
+ * first page takes the place of the old one and the later pages stay, so a refresh never takes back rows
+ * the person paged to, and a "Show more" on its way keeps going.
+ */
+export function freshFirstPage(state: FolderState | undefined, listing: Pick<FileListing, "entries" | "omitted">, limit = LIST_PAGE): FolderState {
+  const fresh = readyFolder(listing, limit);
+  if (state?.status !== "ready" || fresh.status !== "ready" || fresh.next === undefined || state.entries.length <= listing.entries.length) return fresh;
+  // Where the fresh page ends, in the list's order: the old rows after it are the later pages.
+  const end = fresh.next;
+  const after = state.entries.filter((entry) => pageOrder(entry, end) > 0);
+  const have = new Set(listing.entries.map((entry) => entry.path));
+  const entries = [...listing.entries, ...after.filter((entry) => !have.has(entry.path))];
+  return { ...state, entries, omitted: Math.max(0, listing.omitted - after.length) };
+}
+
+const pageNames = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+/** The list's order (link/workspace-paths.mjs, byFolderThenName): folders first, then names in natural order, case aside. */
+export const pageOrder = (a: PageAfter, b: PageAfter) => (a.kind === b.kind ? 0 : a.kind === "folder" ? -1 : 1) || pageNames.compare(a.name, b.name) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+
+/** The folders a Mac asks the person about before an app may read them (Files and Folders), under a home folder. */
+const GUARDED = ["Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures"];
+/**
+ * Whether a folder may be read ahead of a click (a hover prefetch). Never one a Mac guards with a
+ * question, or anything inside one, or a disk under /Volumes: reading it would put the system's
+ * question on screen with no click, and on a computer used from afar, on that computer's screen.
+ */
+export function prefetchable(path: string, home?: string): boolean {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  if (path.startsWith("/Volumes/") || path === "/Volumes" || path.startsWith("/System/Volumes")) return false;
+  const top = home ? home.split(/[\\/]/).filter(Boolean) : parts[0] === "Users" ? parts.slice(0, 2) : null;
+  if (!top) return true;
+  const under = top.every((part, index) => parts[index] === part) ? parts.slice(top.length) : null;
+  return !(under && under.length > 0 && GUARDED.includes(under[0]!));
 }
 
 const NOTE = "\u0000";

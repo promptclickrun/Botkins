@@ -29,7 +29,7 @@ import { basename, dirname, join, sep } from "node:path";
 import { absoluteFilePath } from "./artifact-files.mjs";
 import { ENV, SAFE } from "./projects.mjs";
 import { isGroup } from "./groups.mjs";
-import { byFolderThenName, DEFAULT_FIND_RESULTS, foldersOf, MAX_FIND_DEPTH, MAX_FIND_RESULTS, MAX_FIND_SCAN, MAX_LIST_ENTRIES, rankFound, WORKSPACE_FILE_METHODS, WORKSPACE_FILES } from "./link/workspace-paths.mjs";
+import { byFolderThenName, DEFAULT_FIND_RESULTS, firstAfter, foldersOf, MAX_FIND_DEPTH, MAX_FIND_RESULTS, MAX_FIND_SCAN, MAX_LIST_ENTRIES, rankFound, WORKSPACE_FILE_METHODS, WORKSPACE_FILES } from "./link/workspace-paths.mjs";
 
 export { WORKSPACE_FILES, WORKSPACE_FILE_METHODS };
 
@@ -157,20 +157,25 @@ export class WorkspaceFiles {
   }
 
   /**
-   * `files.list({ chatId, path?, offset?, limit? })`: { path, name, parent, repo, entries, omitted }. Without a
-   * path, the chat's start. One folder level and never a file's contents: the folder is read once with
-   * its entries' types, sorted by name, and only the page's entries are looked at (one stat each, all
-   * at once, while git marks the ignored ones). `limit` is at most 2,000 (the most without it);
-   * `offset` skips that many; `omitted` counts the entries after the page.
+   * `files.list({ chatId, path?, after?, offset?, limit?, prefetch? })`: { path, name, parent, repo, entries,
+   * omitted }. Without a path, the chat's start. One folder level and never a file's contents: the folder
+   * is read once with its entries' types, sorted by name, and only the page's entries are looked at (one
+   * stat each, all at once, while git marks the ignored ones). `limit` is at most 2,000 (the most without
+   * it). A page starts after the entry `after` ({ kind, name }, the last one shown), so an entry removed
+   * or renamed above it hides nothing; `offset` (skip that many) stays for apps from before `after`.
+   * `omitted` counts the entries after the page. `prefetch` is a read ahead of a click: a folder a Mac
+   * guards with a question is refused unread, so no question shows without a click.
    */
-  async list({ chatId, path: raw, offset = 0, limit = this.maxEntries } = {}) {
+  async list({ chatId, path: raw, after, offset = 0, limit = this.maxEntries, prefetch = false } = {}) {
     // A whole path needs no look at the chat's places: only that the chat is here.
     const path = raw === undefined || raw === null || raw === "" ? (await this.places(chatId)).start : (await this.placesOf(chatId), wholePath(raw));
-    const from = Number.isInteger(offset) && offset > 0 ? offset : 0;
+    if (prefetch && this.guarded(path, "/")) throw new Error("That folder is read when it is opened.");
     const size = Number.isInteger(limit) && limit > 0 ? Math.min(limit, this.maxEntries) : this.maxEntries;
     const folder = await stat(path).catch(() => null);
     if (!folder?.isDirectory()) throw new Error("That folder doesn't exist any more.");
-    const rows = await this.sortedRows(path, folder.mtimeMs, from > 0);
+    const paging = !!after || (Number.isInteger(offset) && offset > 0);
+    const rows = await this.sortedRows(path, folder.mtimeMs, paging);
+    const from = after ? firstAfter(rows, after) : Number.isInteger(offset) && offset > 0 ? offset : 0;
     const kept = rows.slice(from, from + size);
     const [marks, infos] = await Promise.all([this.ignored(path, kept), Promise.all(kept.map((row) => (row.link ? row.info : stat(row.full).catch(() => null))))]);
     const entries = kept.map((row, index) => {

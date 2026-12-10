@@ -13,7 +13,7 @@ import { createPortal } from "react-dom";
 import LoadingGrid from "./LoadingGrid";
 import { placeMenu } from "./menuPlacement";
 import { needsUpdate, UpdateHost } from "./UpdateHost";
-import { codeLanguage, crumbs, type FileListing, type FilePlace, findRows, flattenTree, type FolderState, type FoundItem, LIST_PAGE, matchRanges, parentOf, readyFolder, restoreView, savedView, scopedFileId, toggleExpanded, type TreeEntry, treeKeyMove, type TreeRow, withPage } from "./shared/fileTree";
+import { codeLanguage, crumbs, type FileListing, type FilePlace, findRows, flattenTree, type FolderState, type FoundItem, freshFirstPage, LIST_PAGE, matchRanges, parentOf, prefetchable, restoreView, savedView, scopedFileId, toggleExpanded, type TreeEntry, treeKeyMove, type TreeRow, withPage } from "./shared/fileTree";
 import { cacheKey, createPrefetcher, FolderCache } from "./shared/folderCache";
 import type { Artifact, Chat, State } from "./types";
 import "./files.css";
@@ -143,8 +143,23 @@ export default function FilesPanel({ state, chat, preview }: { state: State; cha
   const prefetcher = useMemo(() => createPrefetcher(), [chat.id]);
   useEffect(() => () => prefetcher.stop(), [prefetcher]);
 
-  /** One folder's first page, from the cache when it holds one (each request the same, so a prefetch and a click share it). */
+  /** One folder's first page, from the cache when it holds one (a click joins a read ahead on its way). */
   const firstPage = useCallback((path: string) => listings.load(keyOf(path), () => api["files.list"]!({ chatId: chat.id, path, limit: LIST_PAGE })), [api, chat.id, keyOf]);
+
+  // At most AT_ONCE reads at a time, clicks and reads ahead alike.
+  const enqueue = useCallback((job: () => Promise<void>) => {
+    const next = () => {
+      const run = queue.current.waiting.shift();
+      if (!run) return;
+      queue.current.running++;
+      void run().finally(() => {
+        queue.current.running--;
+        next();
+      });
+    };
+    queue.current.waiting.push(job);
+    if (queue.current.running < AT_ONCE) next();
+  }, []);
 
   // One folder read, at most AT_ONCE at a time; a folder already asked for is not asked again (the computer remembers a refusal too).
   // A folder in the cache shows at once, and is read again behind it.
@@ -153,48 +168,50 @@ export default function FilesPanel({ state, chat, preview }: { state: State; cha
     asked.current.add(path);
     if (again) listings.drop(keyOf(path));
     const held = listings.peek(keyOf(path));
-    setFolders((old) => ({ ...old, [path]: held ? readyFolder(held.value) : old[path]?.status === "ready" && again ? old[path]! : { status: "loading" } }));
+    setFolders((old) => ({ ...old, [path]: held ? freshFirstPage(old[path], held.value) : old[path]?.status === "ready" && again ? old[path]! : { status: "loading" } }));
     // A listing read a moment ago (a prefetch on hover) is fresh enough: no second read.
     if (held && Date.now() - held.at < FRESH_MS) return;
     const run = async () => {
       try {
         if (held) listings.drop(keyOf(path));
         const listing = await firstPage(path);
-        if (live.current) setFolders((old) => ({ ...old, [path]: readyFolder(listing) }));
+        // Read again behind what shows: the fresh first page, with any later pages already shown kept.
+        if (live.current) setFolders((old) => ({ ...old, [path]: freshFirstPage(old[path], listing) }));
       } catch (e) {
         asked.current.delete(path);
         if (live.current) setFolders((old) => (held && old[path]?.status === "ready" ? old : { ...old, [path]: { status: "error", error: errorText(e) } }));
       }
     };
-    const next = () => {
-      const job = queue.current.waiting.shift();
-      if (!job) return;
-      queue.current.running++;
-      void job().finally(() => {
-        queue.current.running--;
-        next();
-      });
-    };
-    queue.current.waiting.push(run);
-    if (queue.current.running < AT_ONCE) next();
-  }, [firstPage, keyOf]);
+    enqueue(run);
+  }, [enqueue, firstPage, keyOf]);
 
   /** The next page of a big folder, after the rows already shown. */
   const more = (path: string) => {
     const now = folders[path];
     if (now?.status !== "ready" || now.next === undefined || now.loadingMore) return;
-    const at = now.next;
+    const after = now.next;
     setFolders((old) => (old[path]?.status === "ready" ? { ...old, [path]: { ...(old[path] as ReadyFolder), loadingMore: true } } : old));
-    api["files.list"]!({ chatId: chat.id, path, offset: at, limit: LIST_PAGE }).then(
-      (listing) => live.current && setFolders((old) => ({ ...old, [path]: withPage(old[path], listing, at) })),
+    // From the last entry shown, not a count: a file removed above it since then hides nothing.
+    api["files.list"]!({ chatId: chat.id, path, after, limit: LIST_PAGE }).then(
+      (listing) => live.current && setFolders((old) => ({ ...old, [path]: withPage(old[path], listing) })),
       () => live.current && setFolders((old) => (old[path]?.status === "ready" ? { ...old, [path]: { ...(old[path] as ReadyFolder), loadingMore: false } } : old)),
     );
   };
 
-  /** Reads a folder's first page a moment after the pointer rests on it, so a click finds it read. */
+  /**
+   * Reads a folder's first page a moment after the pointer rests on it, so a click finds it read. Never a
+   * folder already asked for, and never one a Mac guards with a question (Desktop, Documents, Downloads…,
+   * a disk): reading it would put the question on screen with no click. The computer refuses those too.
+   */
+  const home = places.find((place) => place.kind === "home")?.path;
   const prefetch = (path: string) => {
-    if (expanded.has(path) || listings.peek(keyOf(path))) return;
-    prefetcher.hover(path, () => void firstPage(path).catch(() => {}));
+    if (expanded.has(path) || asked.current.has(path) || listings.has(keyOf(path)) || !prefetchable(path, home)) return;
+    prefetcher.hover(path, () =>
+      enqueue(async () => {
+        if (!live.current || asked.current.has(path)) return;
+        await listings.prefetch(keyOf(path), () => api["files.list"]!({ chatId: chat.id, path, limit: LIST_PAGE, prefetch: true }));
+      }),
+    );
   };
 
   // Where the chat starts, then the folder the tree was last at and what was open there.

@@ -116,6 +116,16 @@ test("over the link: the owner's phone browses a chat's files; a member's phone 
       paged.push(...page.entries.map((entry) => entry.name));
     }
     assert.deepEqual(paged, whole.entries.map((entry) => entry.name));
+    // The apps page from the last entry shown: the same pages, joined.
+    const after: string[] = [];
+    let last: FileListing["entries"][number] | undefined;
+    for (page = undefined; !page || page.omitted > 0; ) {
+      page = await owner.call<FileListing>("files.list", { chatId: chat.id, path: start, ...(last && { after: { kind: last.kind, name: last.name } }), limit: 2 });
+      after.push(...page.entries.map((entry) => entry.name));
+      last = page.entries.at(-1);
+    }
+    assert.deepEqual(after, paged);
+    await assert.rejects(owner.call("files.list", { chatId: chat.id, path: start, after: { kind: "file", name: "../x" } }), /can't be shown/, "the link refuses a name with a slash");
     await assert.rejects(owner.call("files.list", { chatId: chat.id, path: start, limit: 5000 }), /can't be shown/, "the link refuses a page past the cap");
 
     const guest = structuredClone(link.store.data.team.roles.find((item: any) => item.id === "r_guest"));

@@ -9,14 +9,16 @@ export type CacheEntry<T> = { value: T; at: number };
 
 /**
  * Listings by key (see `cacheKey`), the most recently used kept, at most `max`. `load` asks once for a
- * key while an answer is on its way. An answer to a request made before a `clear` or a `drop` of its
- * key is handed to its caller but not kept, so a listing from before a refresh never outlives it.
+ * key while an answer is on its way. Each request carries the cache's generation when it was asked; a
+ * `clear` or a `drop` of its key moves on, so an answer to an older request is handed to its caller but
+ * not kept, and a listing from before a refresh never outlives it.
  */
 export class FolderCache<T> {
   private entries = new Map<string, CacheEntry<T>>();
-  private flying = new Map<string, { stamp: string; promise: Promise<T> }>();
-  private epoch = 0;
-  private drops = new Map<string, number>();
+  private flying = new Map<string, { generation: number; promise: Promise<T> }>();
+  /** Reads ahead of a click (a hover): a click joins one, and reads for itself if it failed. */
+  private ahead = new Map<string, Promise<T>>();
+  private generation = 0;
   private readonly max: number;
   private readonly now: () => number;
 
@@ -42,48 +44,74 @@ export class FolderCache<T> {
 
   /** Asks for a key (once while an answer is on its way) and keeps the answer. */
   load(key: string, fetch: () => Promise<T>): Promise<T> {
-    const stamp = this.stamp(key);
     const flying = this.flying.get(key);
-    if (flying && flying.stamp === stamp) return flying.promise;
-    const settle = () => {
-      if (this.flying.get(key)?.promise === promise) this.flying.delete(key);
-    };
-    const promise: Promise<T> = fetch().then(
+    if (flying) return flying.promise;
+    const generation = this.generation;
+    // A read ahead on its way is joined; a refusal or failure of it (a folder read only on a click) reads again.
+    const ahead = this.ahead.get(key);
+    this.ahead.delete(key);
+    const promise: Promise<T> = (ahead ? ahead.catch(() => fetch()) : fetch()).then(
       (value) => {
-        settle();
-        if (stamp === this.stamp(key)) this.set(key, value);
+        // Kept only while this is still the request on its way for the key: a clear or a drop took it out.
+        if (this.flying.get(key)?.promise === promise) {
+          this.flying.delete(key);
+          if (generation === this.generation) this.set(key, value);
+        }
         return value;
       },
       (error: unknown) => {
-        settle();
+        if (this.flying.get(key)?.promise === promise) this.flying.delete(key);
         throw error;
       },
     );
-    this.flying.set(key, { stamp, promise });
+    this.flying.set(key, { generation, promise });
     return promise;
+  }
+
+  /**
+   * Reads a key ahead of a click, unless it is kept or already being read. Its answer is kept as `load`'s
+   * is; a failure keeps nothing and says nothing (a click then reads for itself). Resolves when the read
+   * ends, at once when none started; it never rejects.
+   */
+  prefetch(key: string, fetch: () => Promise<T>): Promise<void> {
+    if (this.entries.has(key) || this.flying.has(key) || this.ahead.has(key)) return Promise.resolve();
+    const generation = this.generation;
+    const promise = fetch();
+    this.ahead.set(key, promise);
+    return promise.then(
+      (value) => {
+        if (this.ahead.get(key) !== promise) return;
+        this.ahead.delete(key);
+        if (generation === this.generation) this.set(key, value);
+      },
+      () => {
+        if (this.ahead.get(key) === promise) this.ahead.delete(key);
+      },
+    );
+  }
+
+  /** Whether a key is kept or being read, ahead of a click or for one. */
+  has(key: string) {
+    return this.entries.has(key) || this.flying.has(key) || this.ahead.has(key);
   }
 
   /** Forgets one key and any answer on its way for it. */
   drop(key: string) {
     this.entries.delete(key);
     this.flying.delete(key);
-    this.drops.set(key, (this.drops.get(key) ?? 0) + 1);
+    this.ahead.delete(key);
   }
 
   /** Forgets everything: the computer's files changed, the person refreshed, or the link came back. */
   clear() {
     this.entries.clear();
     this.flying.clear();
-    this.drops.clear();
-    this.epoch++;
+    this.ahead.clear();
+    this.generation++;
   }
 
   get size() {
     return this.entries.size;
-  }
-
-  private stamp(key: string) {
-    return this.epoch + ":" + (this.drops.get(key) ?? 0);
   }
 }
 

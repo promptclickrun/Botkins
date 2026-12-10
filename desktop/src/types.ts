@@ -2130,7 +2130,7 @@ declare global {
       "artifacts.read": (idOrPath: string, options?: { offset?: number; length?: number }) => Promise<{ artifact: Artifact; data: string; encoding: "base64"; offset: number; nextOffset: number | null }>;
       // A chat's workspace files, read-only ("workspace-files-v1", desktop/workspace-files.mjs; src/FilesPanel.tsx). Optional: an older preload has none.
       "files.places"?: (chatId: string) => Promise<{ start: string; places: FilePlace[] }>;
-      "files.list"?: (query: { chatId: string; path?: string; offset?: number; limit?: number }) => Promise<FileListing>;
+      "files.list"?: (query: { chatId: string; path?: string; after?: { kind: "file" | "folder"; name: string }; offset?: number; limit?: number; prefetch?: boolean }) => Promise<FileListing>;
       "files.find"?: (query: { chatId: string; path?: string; query: string; limit?: number }) => Promise<{ path: string; query: string; items: { name: string; path: string; kind: "file" | "folder" }[]; more: boolean; partial: boolean }>;
       // Spaces ("spaces-v1", src/spaces.ts). The app's calls, then the link's.
       "spaces.read": (id: string) => Promise<SpaceContent>;
