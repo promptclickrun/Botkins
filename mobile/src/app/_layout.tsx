@@ -1,4 +1,5 @@
 import "react-native-reanimated";
+import "@/device/geofences";
 import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider, usePathname } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -279,6 +280,9 @@ export default function RootLayout() {
               <Stack.Screen name="settings/host/[id]" />
               <Stack.Screen name="settings/gadget/[id]" />
               <Stack.Screen name="settings/tabs" />
+              <Stack.Screen name="settings/location" />
+              <Stack.Screen name="settings/location-place" />
+              <Stack.Screen name="settings/location-timezone" />
               <Stack.Screen name="settings/appearance" />
               <Stack.Screen name="settings/approvals" />
               <Stack.Screen name="settings/harness" />

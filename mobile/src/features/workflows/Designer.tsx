@@ -11,7 +11,7 @@ import { Alert, Modal, Platform, ScrollView, Switch, useWindowDimensions, View }
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { openChat } from "@/features/chat/navigate";
 import type { Workflow, WorkflowNode, WorkflowTriggerKind } from "@/link/types";
-import { useBots, useCan, useMember, useWorkflowRuns, useWorkflows } from "@/state/hooks";
+import { useBots, useCan, useCapability, useMember, useWorkflowRuns, useWorkflows } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { BackdropLayer, Button, EmptyState, Group, haptic, IconButton, Label, Loading, radius, Row, Segmented, Sheet, space, switchColors, T, Tap, tint, useShape, useTheme, useTextPrompt } from "@/ui";
@@ -561,6 +561,7 @@ function AddSheet({
 }) {
   const kindColor = useKindColor();
   const { colors } = useTheme();
+  const canGeofence = isOwner && useCapability("geofences-v1");
   const trigger = !!adding && "trigger" in adding;
   const where = adding && !("trigger" in adding) && adding.branch !== "default" ? ` on ${BRANCH_LABEL[adding.branch]}` : "";
   return (
@@ -568,7 +569,7 @@ function AddSheet({
       <Sheet title={trigger ? "Add a trigger" : `Add a step${where}`} onClose={onClose}>
         <Group>
           {trigger
-            ? TRIGGER_KINDS.map((k) => {
+            ? TRIGGER_KINDS.filter((k) => k !== "geofence" || canGeofence).map((k) => {
                 const Icon = TRIGGER_ICON[k];
                 return <Row key={k} title={TRIGGER_LABEL[k]} leading={<Icon size={20} color={colors.accent} />} chevron onPress={() => onTrigger(k)} />;
               })

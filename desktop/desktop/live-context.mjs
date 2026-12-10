@@ -1,4 +1,5 @@
 import { readProfile } from "./bot-profile-files.mjs";
+import { stripPreciseLocationLines } from "./continuity-guard.mjs";
 import { readVoiceDigest } from "./voice-context.mjs";
 
 const NAME_LIMIT = 80;
@@ -30,9 +31,9 @@ export function liveContextFor(workspace, { chatId, botId, memberId } = {}) {
       return "";
     }
   };
-  const identity = profile("IDENTITY.md").slice(0, NOTE_LIMIT);
+  const identity = stripPreciseLocationLines(profile("IDENTITY.md")).slice(0, NOTE_LIMIT);
   if (memberId) return identity ? { identity } : {};
-  const userSource = profile("USER.md");
+  const userSource = stripPreciseLocationLines(profile("USER.md"));
   // The desktop currently has no separate account-name setting. A future chosen name may use
   // settings.userName; otherwise only an explicit `Name: …` line in the person's USER.md counts.
   const fromFile = /^\s*Name\s*:\s*(.{1,80}?)\s*$/im.exec(userSource)?.[1]?.trim();
@@ -44,7 +45,7 @@ export function liveContextFor(workspace, { chatId, botId, memberId } = {}) {
   if (digest?.body) {
     return {
       ...(userName && { userName: userName.trim().slice(0, NAME_LIMIT) }),
-      digest: digest.body,
+      digest: stripPreciseLocationLines(digest.body),
     };
   }
   const user = userSource.slice(0, NOTE_LIMIT);

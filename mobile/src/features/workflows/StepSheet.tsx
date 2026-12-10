@@ -4,7 +4,7 @@ import { CheckCircle2, Copy, ExternalLink, KeyRound, Plus, RefreshCw, Trash2, Tr
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Linking, Modal, View } from "react-native";
 import type { WorkflowGithubCatalog, WorkflowGithubDelivery, WorkflowGithubStatus, WorkflowNode, WorkflowRun, WorkflowTriggerKind } from "@/link/types";
-import { useBots, useChats, useModels, usePart, useRoutines } from "@/state/hooks";
+import { useBots, useCapability, useChats, useModels, usePart, useRoutines } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
 import { Button, Field, Group, IconButton, Label, radius, Row, Segmented, Sheet, space, T, useTheme } from "@/ui";
@@ -175,11 +175,35 @@ function TriggerEditor({
   const cfg = node.config ?? {};
   const bots = useBots();
   const routines = useRoutines();
+  const owner = usePart("meta")?.you?.kind !== "member";
+  const hasGeofences = useCapability("geofences-v1");
   const kind = node.triggerKind ?? "manual";
+  const triggerKinds = TRIGGER_KINDS.filter((k) => k !== "geofence" || kind === "geofence" || (owner && hasGeofences));
   const botOptions = [{ value: "", label: "Any bot" }, ...bots.map((b) => ({ value: b.id, label: b.name }))];
   return (
     <View style={{ gap: space.lg }}>
-      <Choice label="Starts when" options={TRIGGER_KINDS.map((k) => ({ value: k, label: TRIGGER_LABEL[k] }))} value={kind} onChange={setKind} />
+      <Choice label="Starts when" options={triggerKinds.map((k) => ({ value: k, label: TRIGGER_LABEL[k] }))} value={kind} onChange={setKind} />
+      {kind === "geofence" && (
+        <>
+          <Field
+            label="Place name"
+            hint="Matches a place configured in Settings > Location on your phone (or * for any place)."
+            value={cfg.label ?? ""}
+            onChangeText={(label) => setConfig({ label })}
+            placeholder="Home"
+          />
+          <Choice
+            label="When"
+            options={[
+              { value: "enter", label: "Arriving (enter)" },
+              { value: "exit", label: "Leaving (exit)" },
+              { value: "both", label: "Arriving or leaving" },
+            ]}
+            value={cfg.event ?? "enter"}
+            onChange={(event: string) => setConfig({ event })}
+          />
+        </>
+      )}
       {kind === "manual" && <T variant="footnote" color="muted">Runs when someone taps Run now, here or on the computer, even while paused.</T>}
       {kind === "schedule" && (
         <>

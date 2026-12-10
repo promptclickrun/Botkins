@@ -1,6 +1,7 @@
 import { backgroundShell } from "./link/activity-steps.mjs";
 import { displayValue } from "./display.mjs";
 import { commandShown } from "./link/activityModel.mjs";
+import { isLocationToolName, redactLocationStepInput, redactLocationStepOutput } from "./time-location.mjs";
 
 function toolLabel(name, args) {
   if (!args || typeof args !== "object") return name;
@@ -171,8 +172,8 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
           name: inner.name,
           via: "tool_call",
           ...(backgroundShell(inner.name, undefined, inner.args) && { background: true }),
-          label: clean(toolLabel(inner.name, inner.args)),
-          input: clean(displayValue(inner.args, 12000)),
+          label: clean(toolLabel(inner.name, isLocationToolName(inner.name) ? {} : inner.args)),
+          input: isLocationToolName(inner.name) ? redactLocationStepInput(inner.name, inner.args) : clean(displayValue(inner.args, 12000)),
           status: "Running",
           started: now,
           lastActivity: now,
@@ -199,7 +200,11 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
         step.status = ok ? "Done" : data.stopped ? "Stopped" : "Failed";
         step.finished = now;
         const itemOut = item ? (item.error ?? item.result) : rawOut;
-        if (itemOut != null && !step.output) step.output = clean(displayValue(itemOut, 12000));
+        if (isLocationToolName(step.name)) {
+          step.output = redactLocationStepOutput(step.name, itemOut, ok ? "ok" : "error");
+        } else if (itemOut != null && !step.output) {
+          step.output = clean(displayValue(itemOut, 12000));
+        }
         if (ok && !isLookupToolName(step.name)) {
           run.usedTools ??= [];
           if (!run.usedTools.includes(step.name)) run.usedTools.push(step.name);
@@ -218,11 +223,13 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
       if (step.status !== "Running") return;
       const name = data.mcpToolName || data.toolName || step.name;
       const args = data.arguments && typeof data.arguments === "object" && Object.keys(data.arguments).length ? data.arguments : null;
-      const input = args ? clean(displayValue(args, 12000)) : step.input;
+      const input = args
+        ? (isLocationToolName(name) ? redactLocationStepInput(name, args) : clean(displayValue(args, 12000)))
+        : step.input;
       const source = data.mcpServerName ?? step.source;
       const via = data.via ?? step.via;
       if (name === step.name && source === step.source && input === step.input && via === step.via) return;
-      Object.assign(step, { name, source, ...(via && { via }), input, label: args ? clean(toolLabel(name, args)) : step.label, lastActivity: Date.now() });
+      Object.assign(step, { name, source, ...(via && { via }), input, label: args ? clean(toolLabel(name, isLocationToolName(name) ? {} : args)) : step.label, lastActivity: Date.now() });
       resolvePendingRailEntries(run, step);
       notify();
       return;
@@ -237,8 +244,8 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
       source: data.mcpServerName,
       ...(data.via && { via: data.via }),
       ...(backgroundShell(name, data.mcpServerName, data.arguments) && { background: true }),
-      label: clean(toolLabel(name, data.arguments)),
-      input: clean(displayValue(data.arguments, 12000)),
+      label: clean(toolLabel(name, isLocationToolName(name) ? {} : data.arguments)),
+      input: isLocationToolName(name) ? redactLocationStepInput(name, data.arguments) : clean(displayValue(data.arguments, 12000)),
       status: "Running",
       started: now,
       lastActivity: now,
@@ -259,7 +266,9 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
     step.output = clean(((step.output || "") + data.text).slice(-12000));
     step.lastActivity = Date.now();
   } else if (type === "tool.execution_partial_result") {
-    step.output = clean(displayValue(data.partialOutput, 12000));
+    if (!isLocationToolName(step.name)) {
+      step.output = clean(displayValue(data.partialOutput, 12000));
+    }
     step.lastActivity = Date.now();
   } else if (type === "tool.execution_complete") {
     // The person stopped it (Workspace.stopHelper): the harness's report of that is not another ending.
@@ -272,7 +281,11 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
       data.error?.message ??
       data.result?.content ??
       data.result?.detailedContent;
-    if (output && !step.output) step.output = clean(displayValue(output, 12000));
+    if (isLocationToolName(step.name)) {
+      step.output = redactLocationStepOutput(step.name, output, data.success ? "ok" : "error");
+    } else if (output && !step.output) {
+      step.output = clean(displayValue(output, 12000));
+    }
     if (data.success && !isLookupToolName(step.name)) {
       run.usedTools ??= [];
       if (!run.usedTools.includes(step.name)) run.usedTools.push(step.name);

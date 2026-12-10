@@ -32,6 +32,7 @@ const TRIGGER_LABELS: Record<WorkflowTriggerKind, string> = {
   webhook: "Webhook",
   github: "GitHub",
   channel: "Channel",
+  geofence: "Place",
 };
 
 function workflowTriggerText(wf: Workflow): string {

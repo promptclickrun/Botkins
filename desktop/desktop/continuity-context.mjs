@@ -6,6 +6,7 @@ import { PROMPT_PROFILE_FILES, profileContext, readProfile } from "./bot-profile
 import { NEVER, PREFERENCES_FILE, TOOLS_FILE, sectionText } from "./proactive-preferences.mjs";
 import { PROMPT_MAX } from "./memory.mjs";
 import { trimSynthesisBody } from "./dreaming.mjs";
+import { stripPreciseLocationLines } from "./continuity-guard.mjs";
 
 export const PERSONAL_CONTEXT_CAP_BYTES = 48 * 1024; // 49,152 B UTF-8
 export const NEW_PARTS_CAP_NORMAL = 8 * 1024; // 8,192 B UTF-8
@@ -245,7 +246,7 @@ function loadFixedProfileEntries(ws, botId, skip = []) {
   for (const file of PROMPT_PROFILE_FILES) {
     if (skip.includes(file)) continue;
     try {
-      const text = readProfile(ws, botId, file).trim();
+      const text = stripPreciseLocationLines(readProfile(ws, botId, file).trim());
       if (!text) continue;
       const truncated = text.length > PROFILE_PROMPT_CHARS;
       const shown = truncated
@@ -280,7 +281,7 @@ function peopleIndexPath(ws, bot) {
 function loadRawNewParts(ws, bot) {
   const safeReadProfile = (file) => {
     try {
-      return readProfile(ws, bot.id, file).trim();
+      return stripPreciseLocationLines(readProfile(ws, bot.id, file).trim());
     } catch {
       return "";
     }
@@ -288,11 +289,12 @@ function loadRawNewParts(ws, bot) {
   const tools = safeReadProfile(TOOLS_FILE);
   const preferencesRaw = safeReadProfile(PREFERENCES_FILE);
   const preferences = reorderPreferencesBody(preferencesRaw);
-  const people = readOptionalMemoryFile(peopleIndexPath(ws, bot));
-  const domains = readOptionalMemoryFile(path.join(ws.dir, "memory", bot.id, "derived", "domains.md"));
-  const synthesis =
+  const people = stripPreciseLocationLines(readOptionalMemoryFile(peopleIndexPath(ws, bot)));
+  const domains = stripPreciseLocationLines(readOptionalMemoryFile(path.join(ws.dir, "memory", bot.id, "derived", "domains.md")));
+  const synthesis = stripPreciseLocationLines(
     readOptionalMemoryFile(path.join(ws.dir, "memory", bot.id, "alignment", "SYNTHESIS.md")) ||
-    readOptionalMemoryFile(path.join(ws.dir, "memory", bot.id, "SYNTHESIS.md"));
+    readOptionalMemoryFile(path.join(ws.dir, "memory", bot.id, "SYNTHESIS.md")),
+  );
   return { tools, preferences, preferencesRaw, people, domains, synthesis };
 }
 
@@ -329,7 +331,7 @@ export function buildPersonalContext(
   }
 
   const partsSetting = continuityParts ?? ws.state?.settings?.continuityParts ?? "on";
-  const rawMemory = ws.memory?.read ? ws.memory.read(bot.id).trim() : "";
+  const rawMemory = ws.memory?.read ? stripPreciseLocationLines(ws.memory.read(bot.id).trim()) : "";
   const profileEntries = loadFixedProfileEntries(ws, bot.id);
 
   let bodies = { tools: "", preferences: "", people: "", domains: "", synthesis: "" };
@@ -514,17 +516,19 @@ export function readOwnerProactiveContext(ws, botId) {
   if (partsOff) return { preferences: "", synthesis: "", people: "", partsOff: true };
   let preferences = "";
   try {
-    preferences = truncateUtf8(readProfile(ws, botId, PREFERENCES_FILE).trim(), PROACTIVE_PREFERENCES_MAX_BYTES);
+    preferences = truncateUtf8(stripPreciseLocationLines(readProfile(ws, botId, PREFERENCES_FILE).trim()), PROACTIVE_PREFERENCES_MAX_BYTES);
   } catch {
     preferences = "";
   }
   const synthesis = trimSynthesisBody(
-    readOptionalMemoryFile(path.join(ws.dir, "memory", botId, "alignment", "SYNTHESIS.md")) ||
-      readOptionalMemoryFile(path.join(ws.dir, "memory", botId, "SYNTHESIS.md")),
+    stripPreciseLocationLines(
+      readOptionalMemoryFile(path.join(ws.dir, "memory", botId, "alignment", "SYNTHESIS.md")) ||
+        readOptionalMemoryFile(path.join(ws.dir, "memory", botId, "SYNTHESIS.md")),
+    ),
     { maxBodyBytes: PART_BODY_CAPS.synthesis },
   );
   const bot = ws.state?.bots?.find((b) => b.id === botId) ?? { id: botId };
-  const people = truncateUtf8(readOptionalMemoryFile(peopleIndexPath(ws, bot)), PART_BODY_CAPS.people);
+  const people = truncateUtf8(stripPreciseLocationLines(readOptionalMemoryFile(peopleIndexPath(ws, bot))), PART_BODY_CAPS.people);
   return { preferences, synthesis, people, partsOff: false, hasNever: Boolean(sectionText(preferences, NEVER)) };
 }
 

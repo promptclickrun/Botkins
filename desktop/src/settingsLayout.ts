@@ -90,7 +90,7 @@ export const TAB_LABELS: Partial<Record<SectionId, string>> = {
 
 /** Each page's name, one line about it, and the other words a search finds it by. */
 export const SECTION_TEXT: Record<SectionId, { label: string; about: string; words?: string }> = {
-  general: { label: "General", about: "Default models for chats, routines, subagents, compaction and upkeep.", words: "default model routines subagents compaction compact on resume upkeep background fast mode thinking" },
+  general: { label: "General", about: "Default models, home and work time zones, and upkeep.", words: "default model routines subagents compaction compact on resume upkeep background fast mode thinking time zone timezone home work location geofence places" },
   this: { label: "This computer", about: "How Botkins runs here, its phones and storage.", words: "background startup run keep running tray tasks parallel limits quick chat shortcut option space alt space" },
   running: { label: "Running", about: "Quick Chat, background, startup, and parallel tasks.", words: "background startup run keep running tray tasks parallel limits quick chat shortcut option space alt space" },
   tools: { label: "Apps & Skills", about: "Skills, MCP servers, and the marketplace.", words: "tools apps skills mcp servers marketplace" },

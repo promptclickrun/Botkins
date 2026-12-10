@@ -1325,6 +1325,7 @@ interface Props {
   runs: WorkflowRun[];
   selectedRunId: string | null;
   isOwner?: boolean;
+  allowGeofence?: boolean;
   autoOpenCredentialsNodeId?: string | null;
   onAutoOpenCredentialsHandled?: () => void;
   tab: "step" | "runs";
@@ -1463,6 +1464,7 @@ export function WorkflowInspector({
   runs,
   selectedRunId,
   isOwner = true,
+  allowGeofence = false,
   autoOpenCredentialsNodeId,
   onAutoOpenCredentialsHandled,
   tab,
@@ -1655,6 +1657,9 @@ export function WorkflowInspector({
                       <option value="webhook">Webhook</option>
                       <option value="github">GitHub issues, PRs, reviews &amp; @mentions</option>
                       <option value="channel">External channel (Slack, Telegram, Discord, iMessage)</option>
+                      {(allowGeofence || node.triggerKind === "geofence") && (
+                        <option value="geofence">Place arrival or exit (phone geofence)</option>
+                      )}
                     </select>
                   </div>
 
@@ -1997,6 +2002,31 @@ export function WorkflowInspector({
                       onTabRuns={() => onTab("runs")}
                       onReplayLast={onReplayLastGithubEvent}
                     />
+                  )}
+
+                  {node.triggerKind === "geofence" && (
+                    <div className="wf-two-col">
+                      <div className="wf-field-group">
+                        <label className="wf-label">Place name</label>
+                        <input
+                          type="text"
+                          value={node.config.label || ""}
+                          placeholder="Home, Work, Gym, or *"
+                          onChange={(e) => setConfig({ label: e.target.value })}
+                        />
+                      </div>
+                      <div className="wf-field-group">
+                        <label className="wf-label">Transition</label>
+                        <select
+                          value={node.config.event || "enter"}
+                          onChange={(e) => setConfig({ event: e.target.value })}
+                        >
+                          <option value="enter">When arriving (enter)</option>
+                          <option value="exit">When leaving (exit)</option>
+                          <option value="both">Arriving or leaving</option>
+                        </select>
+                      </div>
+                    </div>
                   )}
 
                   {node.triggerKind === "channel" && (

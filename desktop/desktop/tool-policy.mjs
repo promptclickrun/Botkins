@@ -241,6 +241,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["profile_write", "profile"],
   ["proactive_rule", "profile"],
   ["proactive_trace", "profile"],
+  ["resolve_location", "profile"],
   // wiki
   ["wiki_search", "wiki"],
   ["wiki_read", "wiki"],
@@ -484,6 +485,8 @@ const OWNER_ONLY_TOOLS = new Set([
   "node_screen_capture",
   "node_screen_input",
   "node_notify",
+  "phone_location",
+  "resolve_location",
 ]);
 
 const MCP_SERVER_FAMILY_RE = /^mcp:([a-z0-9][a-z0-9_-]{0,63})$/i;
@@ -828,6 +831,16 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
 
   // Reaction turns and proactive checks cannot use script commands
   if ((run?.reaction || run?.recovery?.proactiveCheck) && family === "scriptCommands") return true;
+
+  // Owner location resolution and phone location reads are strictly owner-only (never accessible in member/shared/channel chats).
+  if ((toolName === "resolve_location" || toolName === "phone_location") && !isOwnerOnlyChat(context, chat)) return true;
+  // Fresh phone location reads never run in unattended, routine, proactive, task, panel, helper, or workflow turns.
+  if (
+    toolName === "phone_location" &&
+    (isRoutine || run?.proactive || run?.recovery?.proactiveCheck || run?.panelId || run?.taskId || run?.workflowRunId || chat?.helper || isRoutineChat(chat))
+  ) {
+    return true;
+  }
 
   // Agent payments are strictly restricted to interactive, private owner chats.
   // Deny in reaction/proactive/proactiveCheck turns, all channel chats (including standard profile),

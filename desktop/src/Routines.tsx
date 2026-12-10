@@ -107,7 +107,7 @@ export function cadenceFromCron(cron: string): Cadence {
 /** Panel routines need cron; this is the same compile the desktop uses. */
 export function cronFromCadence(c: Cadence) {
   if (c.kind === "custom") return c.cron.trim();
-  if (c.kind === "once") throw new Error("Panel routines repeat. Choose Daily, Weekdays, Weekly or Custom.");
+  if (c.kind === "once" || c.kind === "geofence") throw new Error("Panel routines repeat on a schedule. Choose Daily, Weekdays, Weekly or Custom.");
   const [h, m] = c.time.split(":").map(Number);
   return m + " " + h + " * * " + (c.kind === "weekly" ? c.days.join(",") : c.kind === "daily" ? "*" : "1-5");
 }
@@ -124,24 +124,28 @@ const KINDS: [Cadence["kind"], string][] = [
   ["weekdays", "Weekdays"],
   ["weekly", "Weekly"],
   ["custom", "Custom"],
+  ["geofence", "Place"],
 ];
 
-/** Once, Daily, Weekdays, Weekly or Custom. Switching keeps the time. */
+/** Once, Daily, Weekdays, Weekly, Custom, or Place (owner geofence). Switching keeps the time. */
 export function CadencePicker({
   value,
   onChange,
   allowOnce = true,
+  allowGeofence = false,
 }: {
   value: Cadence;
   onChange: (c: Cadence) => void;
   allowOnce?: boolean;
+  allowGeofence?: boolean;
 }) {
   const time = "time" in value ? value.time : "09:00";
   const pick = (kind: Cadence["kind"]) => {
     if (kind === value.kind) return;
     if (kind === "once") onChange({ kind, date: tomorrow(), time });
     else if (kind === "weekly") onChange({ kind, time, days: [new Date().getDay()] });
-    else if (kind === "custom") onChange({ kind, cron: value.kind === "once" ? "0 9 * * *" : cronFromCadence(value) });
+    else if (kind === "custom") onChange({ kind, cron: value.kind === "once" || value.kind === "geofence" ? "0 9 * * *" : cronFromCadence(value) });
+    else if (kind === "geofence") onChange({ kind, label: "Home", event: "enter" });
     else onChange({ kind, time });
   };
   return (
@@ -150,7 +154,7 @@ export function CadencePicker({
       <GlassSegmented
         aria-label="Repeats"
         value={value.kind}
-        items={KINDS.filter(([k]) => allowOnce || k !== "once").map(([k, label]) => ({ value: k, label }))}
+        items={KINDS.filter(([k]) => (allowOnce || k !== "once") && (allowGeofence || value.kind === "geofence" || k !== "geofence")).map(([k, label]) => ({ value: k, label }))}
         onValueChange={(next) => pick(next as Cadence["kind"])}
       />
       {value.kind === "weekly" && (
@@ -178,7 +182,30 @@ export function CadencePicker({
             <input type="date" required value={value.date} onChange={(e) => onChange({ ...value, date: e.target.value })} />
           </label>
         )}
-        {value.kind !== "custom" ? (
+        {value.kind === "geofence" ? (
+          <>
+            <label>
+              Place name
+              <input
+                required
+                value={value.label}
+                placeholder="Home"
+                onChange={(e) => onChange({ ...value, label: e.target.value })}
+              />
+            </label>
+            <label>
+              Transition
+              <select
+                value={value.event}
+                onChange={(e) => onChange({ ...value, event: e.target.value as "enter" | "exit" | "both" })}
+              >
+                <option value="enter">When arriving</option>
+                <option value="exit">When leaving</option>
+                <option value="both">Arriving or leaving</option>
+              </select>
+            </label>
+          </>
+        ) : value.kind !== "custom" ? (
           <label>
             Time
             <input type="time" required value={value.time} onChange={(e) => onChange({ ...value, time: e.target.value })} />
@@ -1165,7 +1192,11 @@ function RoutineEditor({
       <section className="page-section" aria-label="Schedule">
         <h2 className="group-label">Schedule</h2>
         <div className="group padded routine-form">
-          <CadencePicker value={cadence} onChange={setCadence} />
+          <CadencePicker
+            value={cadence}
+            onChange={setCadence}
+            allowGeofence={state.remote?.using?.member !== true && (!state.remote?.using || !!state.remote.using.capabilities?.includes("geofences-v1"))}
+          />
           <ZoneInput value={zone} onChange={setZone} />
           <p className={"routine-preview" + (preview.error ? " danger" : "")} role="status">
             <CalendarClock size={15} />

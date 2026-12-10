@@ -18,6 +18,7 @@ import {
   BOT_ID_RE,
   continuityGuard,
   detectSensitiveKind,
+  isPreciseLocationText,
   ENTRY_MAX,
   scrubText,
   truncateUtf8Bytes,
@@ -265,6 +266,9 @@ export function readGoalMd(dataDir, goalId) {
 
 export function writeGoalMd(dataDir, goalId, rawText, { secrets = [] } = {}) {
   const cleaned = scrubText(String(rawText ?? ""), { multiline: true, secrets });
+  if (isPreciseLocationText(cleaned)) {
+    throw new Error("Precise location (coordinates, street/home addresses, or live location) is not allowed in GOAL.md.");
+  }
   const bytes = Buffer.byteLength(cleaned, "utf8");
   if (bytes > GOAL_MD_MAX_BYTES) {
     throw new Error(`GOAL.md exceeds ${GOAL_MD_MAX_BYTES} bytes (${bytes} bytes).`);
@@ -738,6 +742,9 @@ export function writeGoalNote(dataDir, goalId, relPath, rawText, { secrets = [] 
   const dir = goalNotesDir(dataDir, goalId);
   const full = assertNoSymlinksInData(dataDir, join(dir, cleanRel));
   const cleaned = scrubText(String(rawText ?? ""), { multiline: true, secrets });
+  if (isPreciseLocationText(cleaned)) {
+    throw new Error("Precise location (coordinates, street/home addresses, or live location) is not allowed in goal notes.");
+  }
   const finalText = cleaned ? cleaned + "\n" : "";
   const nextBytes = Buffer.byteLength(finalText, "utf8");
 

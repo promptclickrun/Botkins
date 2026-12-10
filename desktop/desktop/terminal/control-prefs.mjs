@@ -16,6 +16,7 @@ import { HARNESSES } from "../harness/index.mjs";
 import { AUTO_SUMMARIZE_MAX, AUTO_SUMMARIZE_MIN } from "../summaries.mjs";
 import { MAC_LEVELS, MAC_TOOLS } from "../mactools.mjs";
 import { defaultProactive } from "../proactive-settings.mjs";
+import { normalizeTimeZone, timezonesField } from "../time-location.mjs";
 import { TASK_LIMITS, taskLimits } from "../task-limits.mjs";
 import { BILLING_KINDS, USAGE_GROUPS, usageCsv } from "../usage.mjs";
 import { defaultWorkspacePrune, MAX_KEEP_DAYS, MIN_KEEP_DAYS, PRUNE_MODES, workspacePruneField } from "../workspace-prune.mjs";
@@ -123,6 +124,8 @@ export const PREFERENCES = {
   modelMeter: choice(MODEL_METER_VALUES, "The Botkins harness's model meter, a line about context, tokens and API price after each tool round: auto (on for frontier models, the default), on or off"),
   harnessEngine: choice(HARNESS_ENGINE_VALUES, "The engine that runs the Botkins harness: standard (the default) or next. A chat's next turn uses the new one"),
   toolLoading: choice(TOOL_LOADING_VALUES, "How tools load on a turn: auto (the default: on demand behind tool_search on the Botkins harness, all up front on other harnesses), always (all allowed tools up front on every harness) or deferred (on-demand tools behind tool_search on every harness)"),
+  "timezones.home": { type: "timezone", about: "Owner home IANA time zone (for example America/Chicago, or clear)" },
+  "timezones.work": { type: "timezone", about: "Optional owner work IANA time zone (for example America/New_York, or clear)" },
 };
 /** What each choice of the preference `harness` is, in a sentence. */
 export const HARNESS_ABOUT = {
@@ -172,6 +175,7 @@ function wholeSettings(settings = {}) {
     usageViews: usageViewsField(settings.usageViews),
     chatChipOrder: chatChipOrderField(settings.chatChipOrder),
     proactive: { ...defaultProactive, ...settings.proactive },
+    timezones: timezonesField(settings.timezones),
     workspacePrune: workspacePruneField(settings.workspacePrune),
     toolLoading: toolLoadingField(settings.toolLoading),
     modelMeter: MODEL_METER_VALUES.includes(settings.modelMeter) ? settings.modelMeter : "auto",
@@ -285,6 +289,14 @@ function parsePreference(key, spec, value) {
       const n = typeof value === "number" ? value : typeof value === "string" && /^\d{1,4}$/.test(value.trim()) ? Number(value.trim()) : NaN;
       if (!spec.values.includes(n)) throw refuse("one of " + spec.values.join(", "));
       return n;
+    }
+    case "timezone": {
+      if (value === null) return null;
+      const word = typeof value === "string" ? value.trim() : "";
+      if (!word || /^(none|clear|null|unset|default)$/i.test(word)) return null;
+      const normalized = normalizeTimeZone(word);
+      if (!normalized) throw refuse("an IANA time zone such as America/Chicago, or clear");
+      return normalized;
     }
     default:
       throw refuse("a different value");
