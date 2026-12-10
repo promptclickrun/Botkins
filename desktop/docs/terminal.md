@@ -874,6 +874,8 @@ botkins hosts rename "Studio Mac" "Office Mac"
 - **`botkins hosts focus <host|local>`** switches back to operating a single computer (either `local` or a paired host) and turns unified view off. When focused on a paired host, `botkins bots list`, `botkins chat`, `botkins chats`, `botkins status`, and `botkins hosts list` operate against that host.
 - **`botkins hosts rename <host|local> <name>`** renames this host or one of your paired computers. The computer keeps the name itself, so every phone and computer paired with it, and your Botkins profile, show it. A team you joined, or a computer on an older release, is renamed on this host only.
 
+To give a Muse agent its own headless operator host connected to your profile, see [Botkins for Muse](../../integrations/muse/README.md).
+
 ## Device simulators (iOS & Android)
 
 When `deviceSimulators` is enabled in Settings › Access (or via `botkins preferences set deviceSimulators true`), Botkins can list, boot, shut down, view, and interactively control local iOS Simulators (`xcrun simctl` on macOS) and Android Emulators (`adb` / `emulator`), as well as forward simulator operations over the encrypted peer channel to paired Node Hosts (for example running an iOS Simulator on a paired Mac node from a Linux host). All frames travel over Botkins' existing Link WebSocket with zero additional cloud/TURN infrastructure, pause immediately when hidden, and cap each JPEG frame at 512 KiB.
