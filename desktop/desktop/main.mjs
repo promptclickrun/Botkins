@@ -1479,6 +1479,7 @@ else
       if (name === "link.spaces.arrange" && args[0] && typeof args[0] === "object") {
         const input = args[0];
         const mergedById = new Map(allSpaces.filter((s) => s.merged).map((s) => [s.id, s]));
+        const localServerId = link?.status?.()?.serverId ?? null;
         const perHost = new Map();
         const ensure = (hid) => {
           let b = perHost.get(hid);
@@ -1506,10 +1507,27 @@ else
         };
         pushList(input.order, "order");
         pushList(input.pinned, "pinned");
+        // Build canonical cross-host pinOrder so desktop and phone sync the exact pinned order across all hosts.
+        const pinOrder = [];
+        for (const id of Array.isArray(input.pinned) ? input.pinned : []) {
+          const m = mergedById.get(id);
+          const key = m?.builtin
+            ? "builtin:" + m.builtin
+            : typeof id === "string" && id
+              ? (() => {
+                  const hid = hostOfId(id);
+                  const raw = unscopeId(id);
+                  const sid = hid === LOCAL_HOST_ID ? localServerId : hid;
+                  return sid ? "host:" + sid + ":" + raw : raw;
+                })()
+              : null;
+          if (key && !pinOrder.includes(key)) pinOrder.push(key);
+        }
         await Promise.all(
           [...perHost.entries()].map(([hid, plan]) => {
-            if (hid === LOCAL_HOST_ID) return Promise.resolve(localFn(...asPerson("link.spaces.arrange", [plan]))).catch(() => {});
-            return remote.callHost(hid, "link.spaces.arrange", [plan]).catch(() => {});
+            const withCanonical = { ...plan, pinOrder };
+            if (hid === LOCAL_HOST_ID) return Promise.resolve(localFn(...asPerson("link.spaces.arrange", [withCanonical]))).catch(() => {});
+            return remote.callHost(hid, "link.spaces.arrange", [withCanonical]).catch(() => {});
           }),
         );
         return null;
@@ -1689,7 +1707,11 @@ else
           ) {
             return handleUnifiedMergedSpaceCall(name, args, fn);
           }
-          const route = routeUnifiedCall(name, args, { settingsHost });
+          const availableHostIds = [...remote.pool.entries()].filter(([, slot]) => slot.state === "online").map(([hostId]) => hostId);
+          const route = routeUnifiedCall(name, args, { settingsHost, availableHostIds });
+          if (route.kind === "unavailable") {
+            throw new Error(route.error || "Computer is not connected.");
+          }
           if (route.kind === "remote") {
             const result = await remote.callHost(route.hostId, route.name, route.args);
             return rescopeResult(name, route.hostId, result);

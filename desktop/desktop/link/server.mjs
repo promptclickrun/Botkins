@@ -605,6 +605,7 @@ export class LinkHost extends EventEmitter {
       relay: () => ({ on: !!this.relaySettings(), base: this.relayUrl(), publicKey: this.store.relayKey().publicKey }),
       changed: () => this.changed(),
       app: () => this.backend.spaces,
+      serverId: () => this.store.data.serverId,
       demoLinks: demoSpaceLinks === true,
     });
     // A space shared by link: its sealed copy on the relay, kept fresh and taken back (space-links.mjs).
@@ -2801,7 +2802,8 @@ export class LinkHost extends EventEmitter {
         const panel = id ? panelOfFrame(state.panels, id) : undefined;
         if (panel) {
           const shown = filterParts({ panels: [panel], bots: state.bots ?? [] }, principal, this.store.data.team).panels.length > 0;
-          const opens = !Array.isArray(state.spaces) || !!spaceCan(this.store.data.team, state.spaces.find((space) => space.id === panel.spaceId), principal.memberId);
+          const can = Array.isArray(state.spaces) ? spaceCan(this.store.data.team, state.spaces.find((space) => space.id === panel.spaceId), principal.memberId) : "own";
+          const opens = !!can && (can !== "view" || !panel.hidden);
           if (!shown || !opens) throw new Failure("This view no longer exists.");
         } else {
           const from = await this.frameChat(args[0]).catch(() => ({ chatId: null }));

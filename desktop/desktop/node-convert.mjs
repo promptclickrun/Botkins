@@ -6,6 +6,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   appendFileSync,
+  chmodSync,
   closeSync,
   constants,
   copyFileSync,
@@ -14,6 +15,7 @@ import {
   fstatSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -26,6 +28,7 @@ import {
   writeSync,
 } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { profileFiles, readProfile } from "./bot-profile-files.mjs";
 import { readRetainedTracesRaw, readTracesRaw, sanitizeTracesRaw, writeTracesRaw } from "./proactive-traces.mjs";
 import { conversations } from "./link/main-chat.mjs";
@@ -131,6 +134,177 @@ function isSafeGoalTextRelPath(relPath) {
 function isSafeGoalAttachmentRelPath(relPath) {
   if (!isSafeRelPath(relPath) || relPath.endsWith(".tmp")) return false;
   return relPath.startsWith("files/") && relPath.length > "files/".length;
+}
+
+const SAFE_FRAME_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SAFE_FRAME_VERSION_FILE_RE = /^versions\/(v[1-9]\d*)\/(index\.html|data\.json|version\.json|db\.sqlite)$/;
+const FRAME_DB_MAX_BYTES = 16 * 1024 * 1024;
+const FRAME_TEXT_BLOB_MAX_BYTES = 512 * 1024;
+const FRAME_TOTAL_BLOB_MAX_BYTES = 256 * 1024 * 1024;
+
+function isSafeFrameBlobRelPath(relPath) {
+  if (typeof relPath !== "string" || !relPath) return false;
+  return relPath === "db.sqlite" || SAFE_FRAME_VERSION_FILE_RE.test(relPath);
+}
+
+function frameBlobKeyOf(frameId, relPath) {
+  return `frame:${frameId}:${relPath}`;
+}
+
+function frameBlobMaxBytes(relPath) {
+  return relPath === "db.sqlite" || relPath.endsWith("/db.sqlite")
+    ? FRAME_DB_MAX_BYTES
+    : FRAME_TEXT_BLOB_MAX_BYTES;
+}
+
+function resolveFrameBlobSourcePath(wsDir, frameId, relPath) {
+  if (!SAFE_FRAME_ID_RE.test(frameId) || !isSafeFrameBlobRelPath(relPath)) {
+    throw new Error(`Unsafe panel frame blob path: ${relPath}`);
+  }
+  const framesRoot = join(wsDir, "frames");
+  if (relPath === "db.sqlite") return join(framesRoot, `${frameId}.db`);
+  const match = SAFE_FRAME_VERSION_FILE_RE.exec(relPath);
+  return join(framesRoot, `${frameId}.versions`, match[1], match[2]);
+}
+
+function isFrameSqliteBlobPath(relPath) {
+  return relPath === "db.sqlite" || relPath.endsWith("/db.sqlite");
+}
+
+function validateImportedSqliteFile(filePath) {
+  if (!existsSync(filePath)) throw new Error("Imported panel database is missing.");
+  const size = statSync(filePath).size;
+  if (size <= 0 || size > FRAME_DB_MAX_BYTES) {
+    throw new Error("Imported panel database exceeds the 16 MiB size limit or is empty.");
+  }
+  let db;
+  try {
+    db = new DatabaseSync(filePath, { readOnly: true, allowExtension: false, timeout: 2000 });
+    const row = db.prepare("PRAGMA quick_check(1);").get();
+    const result = row ? Object.values(row)[0] : null;
+    if (result !== "ok") {
+      throw new Error("Imported panel database failed integrity check.");
+    }
+  } catch (error) {
+    if (error instanceof Error && /integrity check|size limit/i.test(error.message)) throw error;
+    throw new Error("Imported panel database is corrupt or unreadable.");
+  } finally {
+    try {
+      db?.close();
+    } catch {}
+  }
+}
+
+function collectFrameForBundle(ws, entry, includeV2Blobs = true, snapshotOptions = null) {
+  const framesRoot = join(ws.dir, "frames");
+  const htmlPath = join(framesRoot, entry.id + ".html");
+  if (!existsSync(htmlPath)) return null;
+  const dataPath = join(framesRoot, entry.id + ".json");
+  const html = readFileSync(htmlPath, "utf8");
+  const data = existsSync(dataPath) ? JSON.parse(readFileSync(dataPath, "utf8")) : undefined;
+  if (!includeV2Blobs) {
+    return { id: entry.id, owner: entry.owner, html, ...(data !== undefined && { data }) };
+  }
+
+  const snapDir = snapshotOptions?.frameBlobSnapshotDir ?? null;
+  const snapSources = snapshotOptions?.frameBlobSources ?? null;
+  const captureBlob = (relPath, srcPath) => {
+    assertNoSymlinksInData(ws.dir, srcPath);
+    let readPath = srcPath;
+    if (snapDir && snapSources) {
+      const key = frameBlobKeyOf(entry.id, relPath);
+      const copyPath = join(snapDir, `${sha256(key).slice(0, 32)}.blob`);
+      copyFileSync(srcPath, copyPath);
+      try { chmodSync(copyPath, 0o600); } catch {}
+      snapSources.set(key, copyPath);
+      readPath = copyPath;
+    }
+    const info = sha256FileInfo(readPath);
+    if (info.bytes > frameBlobMaxBytes(relPath)) {
+      throw new Error(`Panel frame asset ${relPath} exceeds size limit.`);
+    }
+    return info;
+  };
+
+  // Recover any interrupted panel rollback before snapshotting/exporting frame assets.
+  ws.frames?.recoverPendingRollback?.(entry.id);
+  const blobs = [];
+  let totalBytes = 0;
+
+  const dbPath = join(framesRoot, entry.id + ".db");
+  const hasDbFile = existsSync(dbPath) && !lstatSync(dbPath).isSymbolicLink();
+  if (hasDbFile) {
+    assertNoSymlinksInData(ws.dir, dbPath);
+    const hasWal = existsSync(dbPath + "-wal");
+    const isOpen = ws.frames?.sqlite?.handles?.has(entry.id) === true;
+    const key = frameBlobKeyOf(entry.id, "db.sqlite");
+    if (hasWal || isOpen) {
+      // Capture a consistent standalone SQLite snapshot (`VACUUM INTO`), which recovers any
+      // unopened post-restart WAL frames and produces deterministic bytes for both streaming
+      // and pre-deletion source fingerprint checks.
+      let tempSnap = null;
+      const snapTarget =
+        snapDir && snapSources
+          ? join(snapDir, `${sha256(key).slice(0, 32)}.blob`)
+          : (tempSnap = join(framesRoot, `.export-snap-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}.sqlite`));
+      try {
+        if (ws.frames?.sqlite?.snapshotTo) {
+          ws.frames.sqlite.snapshotTo(entry.id, snapTarget);
+        } else {
+          copyFileSync(dbPath, snapTarget);
+        }
+        if (snapDir && snapSources) snapSources.set(key, snapTarget);
+        const info = sha256FileInfo(snapTarget);
+        if (info.bytes > FRAME_DB_MAX_BYTES) {
+          throw new Error(`Panel database for frame ${entry.id} exceeds 16 MiB cap.`);
+        }
+        totalBytes += info.bytes;
+        blobs.push({ relPath: "db.sqlite", sha256: info.sha256, bytes: info.bytes });
+      } finally {
+        if (tempSnap) rmSync(tempSnap, { force: true });
+      }
+    } else {
+      const info = captureBlob("db.sqlite", dbPath);
+      totalBytes += info.bytes;
+      blobs.push({ relPath: "db.sqlite", sha256: info.sha256, bytes: info.bytes });
+    }
+  }
+
+  let liveVersion = null;
+  const versionsRoot = join(framesRoot, `${entry.id}.versions`);
+  if (existsSync(versionsRoot) && !lstatSync(versionsRoot).isSymbolicLink()) {
+    const livePath = join(versionsRoot, "live");
+    if (existsSync(livePath) && !lstatSync(livePath).isSymbolicLink()) {
+      const raw = readFileSync(livePath, "utf8").trim();
+      if (/^v[1-9]\d*$/.test(raw)) liveVersion = raw;
+    }
+    for (const dirEntry of readdirSync(versionsRoot, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (!/^v[1-9]\d*$/.test(dirEntry.name) || dirEntry.isSymbolicLink() || !dirEntry.isDirectory()) continue;
+      const vDir = join(versionsRoot, dirEntry.name);
+      for (const fileName of ["index.html", "data.json", "version.json", "db.sqlite"]) {
+        const full = join(vDir, fileName);
+        if (!existsSync(full) || lstatSync(full).isSymbolicLink()) continue;
+        const relPath = `versions/${dirEntry.name}/${fileName}`;
+        const info = captureBlob(relPath, full);
+        totalBytes += info.bytes;
+        if (totalBytes > FRAME_TOTAL_BLOB_MAX_BYTES) {
+          throw new Error(`Panel frame assets exceed ${FRAME_TOTAL_BLOB_MAX_BYTES} byte limit.`);
+        }
+        blobs.push({ relPath, sha256: info.sha256, bytes: info.bytes });
+      }
+    }
+  }
+  blobs.sort((a, b) => a.relPath.localeCompare(b.relPath));
+
+  return {
+    id: entry.id,
+    owner: entry.owner,
+    html,
+    ...(data !== undefined && { data }),
+    ...(entry.sqlite || hasDbFile ? { sqlite: true } : {}),
+    ...(liveVersion ? { liveVersion } : {}),
+    ...(blobs.length > 0 ? { blobs } : {}),
+  };
 }
 
 function botGoalsOf(ws, botId) {
@@ -249,7 +423,10 @@ function readBotGoalsForBundle(ws, botId) {
 
 export function bundleHasContinuityData(bundle) {
   if (!bundle || typeof bundle !== "object") return false;
-  return continuityHasData(bundle.continuity ?? {}, bundle.goals ?? []);
+  if (continuityHasData(bundle.continuity ?? {}, bundle.goals ?? [])) return true;
+  return Object.values(bundle.frames ?? {}).some(
+    (f) => f && (f.sqlite || f.liveVersion || (Array.isArray(f.blobs) && f.blobs.length > 0)),
+  );
 }
 
 function stagingDirForTransfer(wsDir, transferId) {
@@ -839,7 +1016,17 @@ function continuityHasData(continuity, goals) {
 }
 
 export function botHasContinuityData(ws, botId) {
-  return continuityHasData(collectBotContinuity(ws, botId), readBotGoalsForBundle(ws, botId));
+  if (continuityHasData(collectBotContinuity(ws, botId), readBotGoalsForBundle(ws, botId))) return true;
+  const panels = (ws.state.panels ?? []).filter((p) => p.botId === botId);
+  const frameEntries = (ws.state.frames ?? []).filter(
+    (entry) => entry.botId === botId || panels.some((panel) => entry.owner === "panel:" + panel.id),
+  );
+  return frameEntries.some(
+    (entry) =>
+      entry.sqlite === true ||
+      existsSync(join(ws.dir, "frames", `${entry.id}.db`)) ||
+      existsSync(join(ws.dir, "frames", `${entry.id}.versions`)),
+  );
 }
 
 export function targetSupportsContinuity(host) {
@@ -1331,7 +1518,7 @@ export function exportBotBundle(
   botId,
   sourceHostMeta = {},
   priorRoutines = null,
-  { schemaVersion = CONVERT_SCHEMA_VERSION } = {},
+  { schemaVersion = CONVERT_SCHEMA_VERSION, frameBlobSnapshotDir = null, frameBlobSources = null } = {},
 ) {
   const bot = ws.state.bots.find((item) => item.id === botId);
   if (!bot) throw new Error("Bot not found: " + botId);
@@ -1339,7 +1526,7 @@ export function exportBotBundle(
   const version = schemaVersion >= 2 ? CONVERT_SCHEMA_VERSION : 1;
   const continuity = collectBotContinuity(ws, botId);
   const goals = readBotGoalsForBundle(ws, botId);
-  if (version < 2 && continuityHasData(continuity, goals)) {
+  if (version < 2 && (continuityHasData(continuity, goals) || botHasContinuityData(ws, botId))) {
     throw new Error("Update the destination host to move this bot.");
   }
 
@@ -1360,7 +1547,7 @@ export function exportBotBundle(
   const feedTaste = readFeedTaste(ws, botId);
   const profileMap = readBotProfileMap(ws, botId);
 
-  // Collect HTML frames owned by this bot's panels and chats.
+  // Collect HTML frames (plus Bundle v2 per-panel SQLite DB and versioned build blob descriptors).
   const frames = {};
   const frameEntries = (ws.state.frames ?? []).filter(
     (entry) =>
@@ -1368,15 +1555,13 @@ export function exportBotBundle(
       panels.some((panel) => entry.owner === "panel:" + panel.id) ||
       chats.some((chat) => entry.owner === "chat:" + chat.id),
   );
+  const snapshotOptions =
+    frameBlobSnapshotDir && frameBlobSources
+      ? { frameBlobSnapshotDir, frameBlobSources }
+      : null;
   for (const entry of frameEntries) {
-    try {
-      const htmlPath = join(ws.dir, "frames", entry.id + ".html");
-      const dataPath = join(ws.dir, "frames", entry.id + ".json");
-      if (!existsSync(htmlPath)) continue;
-      const html = readFileSync(htmlPath, "utf8");
-      const data = existsSync(dataPath) ? JSON.parse(readFileSync(dataPath, "utf8")) : undefined;
-      frames[entry.id] = { id: entry.id, owner: entry.owner, html, ...(data !== undefined && { data }) };
-    } catch {}
+    const collected = collectFrameForBundle(ws, entry, version >= 2, snapshotOptions);
+    if (collected) frames[entry.id] = collected;
   }
 
   // Sanitize chats: capture original routine enabled flags, force enabled=false during transfer.
@@ -1691,6 +1876,22 @@ export function computeBundleManifest(bundle) {
       return canonicalJson(a).localeCompare(canonicalJson(b));
     });
   const goalAttachmentCount = normalizedGoals.reduce((sum, g) => sum + g.attachments.length, 0);
+  const normalizedFrames = Object.values(frames)
+    .filter((f) => f && (f.sqlite || f.liveVersion || (Array.isArray(f.blobs) && f.blobs.length > 0)))
+    .map((f) => ({
+      htmlSha256: typeof f.html === "string" ? sha256(f.html) : "",
+      sqlite: !!f.sqlite,
+      liveVersion: typeof f.liveVersion === "string" ? f.liveVersion : "",
+      blobs: (Array.isArray(f.blobs) ? f.blobs : [])
+        .map((b) => ({
+          relPath: String(b?.relPath ?? ""),
+          sha256: String(b?.sha256 ?? ""),
+          bytes: Number(b?.bytes ?? 0),
+        }))
+        .sort((a, b) => a.relPath.localeCompare(b.relPath)),
+    }))
+    .sort((a, b) => canonicalJson(a).localeCompare(canonicalJson(b)));
+  const frameBlobCount = normalizedFrames.reduce((sum, f) => sum + f.blobs.length, 0);
   const hasContinuityContent =
     Object.keys(continuityFiles).length > 0 ||
     continuityBank.length > 0 ||
@@ -1699,7 +1900,8 @@ export function computeBundleManifest(bundle) {
     groupsIndexCount > 0 ||
     groupsPageCount > 0 ||
     normalizedGoals.length > 0 ||
-    goalAttachmentCount > 0;
+    goalAttachmentCount > 0 ||
+    frameBlobCount > 0;
   const requiresExtendedReceipt = traces.length > 0 || proactiveCardRefCount > 0 || hasContinuityContent;
 
   const baseForHash = {
@@ -1796,6 +1998,7 @@ export function computeBundleManifest(bundle) {
         },
       },
       goals: normalizedGoals,
+      ...(normalizedFrames.length > 0 && { frameBlobs: normalizedFrames }),
     }),
     chats: chats
       .map((chat) => {
@@ -1838,6 +2041,7 @@ export function computeBundleManifest(bundle) {
       groupsPageCount,
       goalCount: normalizedGoals.length,
       goalAttachmentCount,
+      ...(frameBlobCount > 0 && { frameBlobCount }),
     }),
     contentSha256: sha256(canonicalJson(normalizedV1)),
     extendedSha256: sha256(canonicalJson(normalizedV2)),
@@ -1877,7 +2081,8 @@ export function verifyTransferReceipt(expected, actual) {
     (expected.groupsIndexCount ?? 0) > 0 ||
     (expected.groupsPageCount ?? 0) > 0 ||
     (expected.goalCount ?? 0) > 0 ||
-    (expected.goalAttachmentCount ?? 0) > 0;
+    (expected.goalAttachmentCount ?? 0) > 0 ||
+    (expected.frameBlobCount ?? 0) > 0;
   const needsExtended = Boolean(
     expected.requiresExtendedReceipt ||
       (expected.traceCount ?? 0) > 0 ||
@@ -1903,6 +2108,7 @@ export function verifyTransferReceipt(expected, actual) {
     "groupsPageCount",
     "goalCount",
     "goalAttachmentCount",
+    "frameBlobCount",
   ];
   for (const field of v2CountFields) {
     if (expected[field] === undefined) continue;
@@ -1966,9 +2172,28 @@ export function readBackImportedBot(ws, importRecord) {
       chats.some((chat) => entry.owner === "chat:" + chat.id),
   );
   for (const entry of frameEntries) {
-    const htmlPath = join(ws.dir, "frames", entry.id + ".html");
-    if (existsSync(htmlPath)) frames[entry.id] = { id: entry.id };
+    try {
+      const collected = collectFrameForBundle(ws, entry, isV2);
+      if (collected) frames[entry.id] = collected;
+    } catch {}
   }
+
+  // If colliding frame IDs were remapped during import, map block.frame back to source IDs
+  // solely for v1 contentSha256 comparison while extendedSha256 hashes actual on-disk frame files.
+  const reverseFrameMap =
+    importRecord.frameIdRemaps && typeof importRecord.frameIdRemaps === "object"
+      ? importRecord.frameIdRemaps
+      : null;
+  const manifestPanels = reverseFrameMap
+    ? panels.map((panel) => ({
+        ...panel,
+        blocks: (panel.blocks ?? []).map((b) =>
+          b?.type === "html" && typeof b.frame === "string" && reverseFrameMap[b.frame]
+            ? { ...b, frame: reverseFrameMap[b.frame] }
+            : b,
+        ),
+      }))
+    : panels;
 
   const importedSkillNames = Array.isArray(importRecord.skillNames) ? importRecord.skillNames : [];
   const skills = importedSkillNames
@@ -1993,7 +2218,7 @@ export function readBackImportedBot(ws, importRecord) {
     ...(isV2 && { continuity, goals }),
     chats,
     runs,
-    panels,
+    panels: manifestPanels,
     frames,
     skills,
     pluginEnablement,
@@ -2121,6 +2346,68 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, 
     }
   }
 
+  // Preflight all frame target paths, symlinks, and SQLite blob integrity BEFORE mutating target state or files.
+  const framesDir = join(ws.dir, "frames");
+  const frameEntries = Object.values(bundle.frames ?? {});
+  const preflightFrames = [];
+  if (frameEntries.length) {
+    assertNoSymlinksInData(ws.dir, framesDir);
+    const existingFrameIds = new Set((ws.state.frames ?? []).map((f) => f.id));
+    for (const frame of frameEntries) {
+      const validId = typeof frame.id === "string" && SAFE_FRAME_ID_RE.test(frame.id);
+      const collided = !validId || existingFrameIds.has(frame.id);
+      const frameId = collided ? randomUUID() : frame.id;
+      existingFrameIds.add(frameId);
+
+      const htmlOutPath = join(framesDir, frameId + ".html");
+      assertNoSymlinksInData(ws.dir, htmlOutPath);
+      const jsonOutPath = frame.data !== undefined ? join(framesDir, frameId + ".json") : null;
+      if (jsonOutPath) assertNoSymlinksInData(ws.dir, jsonOutPath);
+
+      const plannedBlobs = [];
+      for (const blobDesc of Array.isArray(frame.blobs) ? frame.blobs : []) {
+        if (!isSafeFrameBlobRelPath(blobDesc?.relPath)) continue;
+        const staged = stagedBlobs?.get(frameBlobKeyOf(frame.id, blobDesc.relPath));
+        if (!staged || !staged.committed || !existsSync(staged.tempPath)) {
+          throw new Error(`Missing staged panel asset ${blobDesc.relPath} for frame ${frame.id}.`);
+        }
+        if (isFrameSqliteBlobPath(blobDesc.relPath)) {
+          validateImportedSqliteFile(staged.tempPath);
+        }
+        const targetPath = resolveFrameBlobSourcePath(ws.dir, frameId, blobDesc.relPath);
+        assertNoSymlinksInData(ws.dir, targetPath);
+        plannedBlobs.push({ blobDesc, staged, targetPath });
+      }
+
+      const liveOutPath =
+        typeof frame.liveVersion === "string" && /^v[1-9]\d*$/.test(frame.liveVersion)
+          ? join(framesDir, `${frameId}.versions`, "live")
+          : null;
+      if (liveOutPath) assertNoSymlinksInData(ws.dir, liveOutPath);
+
+      preflightFrames.push({ frame, frameId, collided, htmlOutPath, jsonOutPath, plannedBlobs, liveOutPath });
+    }
+  }
+
+  // Snapshot workspace state and track newly created disk paths so any mid-import failure rolls back cleanly.
+  const prevState = structuredClone(ws.state);
+  const createdPaths = [];
+  const trackCreated = (targetPath) => {
+    if (!existsSync(targetPath)) createdPaths.push(targetPath);
+  };
+  const rollbackTargetImport = () => {
+    try {
+      ws.frames?.closeAll?.();
+    } catch {}
+    for (let idx = createdPaths.length - 1; idx >= 0; idx -= 1) {
+      try {
+        rmSync(createdPaths[idx], { recursive: true, force: true });
+      } catch {}
+    }
+    ws.state = prevState;
+  };
+
+  try {
   const incomingBot = structuredClone(bundle.bot);
   const sourceBotId = incomingBot.id;
   // Preserve bot ID if unused on target; otherwise allocate a fresh UUID and remap references.
@@ -2208,6 +2495,7 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, 
 
   // Import Today panels and remap panel IDs & frame owners cleanly.
   const panelIdMap = new Map();
+  const importedPanels = [];
   for (const rawPanel of bundle.panels ?? []) {
     const panel = structuredClone(rawPanel);
     const oldPanelId = panel.id;
@@ -2215,20 +2503,27 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, 
     panelIdMap.set(oldPanelId, newPanelId);
     panel.id = newPanelId;
     panel.botId = targetBotId;
+    if (!panel.spaceId || !(ws.state.spaces ?? []).some((s) => s.id === panel.spaceId)) {
+      const targetToday = (ws.state.spaces ?? []).find((s) => s.builtin === "today" && !s.createdBy);
+      if (targetToday) panel.spaceId = targetToday.id;
+    }
     if (panel.refreshChatId && chatIdMap.has(panel.refreshChatId)) {
       panel.refreshChatId = chatIdMap.get(panel.refreshChatId);
     }
+    importedPanels.push(panel);
     ws.state.panels.push(panel);
     if (panel.spaceId) ws.spaces?.touch?.(panel.spaceId);
   }
 
-  // Import HTML frames.
-  const framesDir = join(ws.dir, "frames");
-  const frameEntries = Object.values(bundle.frames ?? {});
-  if (frameEntries.length) {
+  // Import HTML frames (plus optional SQLite DB & versioned builds) using preflighted paths and staged installs.
+  const frameIdMap = new Map();
+  const reverseFrameIdRemaps = {};
+  if (preflightFrames.length) {
+    trackCreated(framesDir);
     mkdirSync(framesDir, { recursive: true, mode: 0o700 });
     ws.state.frames ??= [];
-    for (const frame of frameEntries) {
+    for (const plan of preflightFrames) {
+      const { frame, frameId, collided, htmlOutPath, jsonOutPath, plannedBlobs, liveOutPath } = plan;
       let owner = frame.owner || "";
       if (owner.startsWith("panel:")) {
         const oldId = owner.slice("panel:".length);
@@ -2237,12 +2532,75 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, 
         const oldId = owner.slice("chat:".length);
         owner = "chat:" + (chatIdMap.get(oldId) ?? oldId);
       }
-      const frameId = ws.state.frames.some((f) => f.id === frame.id) ? randomUUID() : frame.id;
-      writeFileSync(join(framesDir, frameId + ".html"), String(frame.html ?? ""), { mode: 0o600 });
-      if (frame.data !== undefined) {
-        writeFileSync(join(framesDir, frameId + ".json"), JSON.stringify(frame.data), { mode: 0o600 });
+      frameIdMap.set(frame.id, frameId);
+      if (collided) reverseFrameIdRemaps[frameId] = frame.id;
+
+      assertNoSymlinksInData(ws.dir, htmlOutPath);
+      trackCreated(htmlOutPath);
+      writeFileSync(htmlOutPath, String(frame.html ?? ""), { mode: 0o600 });
+      if (jsonOutPath) {
+        assertNoSymlinksInData(ws.dir, jsonOutPath);
+        trackCreated(jsonOutPath);
+        writeFileSync(jsonOutPath, JSON.stringify(frame.data), { mode: 0o600 });
       }
-      ws.state.frames.push({ id: frameId, owner, botId: targetBotId });
+
+      const versionsRoot = join(framesDir, `${frameId}.versions`);
+      let restoredSqlite = Boolean(frame.sqlite);
+      const versionDirs = new Set();
+      for (const { blobDesc, staged, targetPath } of plannedBlobs) {
+        if (blobDesc.relPath !== "db.sqlite") trackCreated(versionsRoot);
+        assertNoSymlinksInData(ws.dir, targetPath);
+        mkdirSync(dirname(targetPath), { recursive: true, mode: 0o700 });
+        assertNoSymlinksInData(ws.dir, targetPath);
+        trackCreated(targetPath);
+        const tmpCopy = `${targetPath}.import.${process.pid}.${Date.now()}`;
+        copyFileSync(staged.tempPath, tmpCopy);
+        try { chmodSync(tmpCopy, 0o600); } catch {}
+        renameSync(tmpCopy, targetPath);
+        if (blobDesc.relPath === "db.sqlite") {
+          restoredSqlite = true;
+        } else {
+          const m = SAFE_FRAME_VERSION_FILE_RE.exec(blobDesc.relPath);
+          if (m) versionDirs.add(m[1]);
+        }
+      }
+      const versionCount = versionDirs.size;
+      if (liveOutPath) {
+        trackCreated(versionsRoot);
+        assertNoSymlinksInData(ws.dir, liveOutPath);
+        mkdirSync(versionsRoot, { recursive: true, mode: 0o700 });
+        assertNoSymlinksInData(ws.dir, liveOutPath);
+        trackCreated(liveOutPath);
+        writeFileSync(liveOutPath, frame.liveVersion, { mode: 0o600 });
+      }
+      const liveVersionNum =
+        typeof frame.liveVersion === "string" && /^v[1-9]\d*$/.test(frame.liveVersion)
+          ? Number(frame.liveVersion.slice(1))
+          : undefined;
+      ws.state.frames.push({
+        id: frameId,
+        owner,
+        botId: targetBotId,
+        ...(restoredSqlite ? { sqlite: true } : {}),
+        ...(liveVersionNum ? { liveVersion: liveVersionNum } : {}),
+        ...(versionCount > 0 ? { versionCount } : {}),
+      });
+    }
+
+    // Rewrite colliding frame references in imported panels and chat cards.
+    if (Object.keys(reverseFrameIdRemaps).length > 0) {
+      const remapBlocks = (blocks) => {
+        if (!Array.isArray(blocks)) return;
+        for (const block of blocks) {
+          if (block?.type === "html" && typeof block.frame === "string" && frameIdMap.has(block.frame)) {
+            block.frame = frameIdMap.get(block.frame);
+          }
+        }
+      };
+      for (const panel of importedPanels) remapBlocks(panel.blocks);
+      for (const run of importedRuns) {
+        for (const card of run.cards ?? []) remapBlocks(card?.blocks);
+      }
     }
   }
 
@@ -2330,6 +2688,7 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, 
         if (item.spaceId) touchedSpaces.add(item.spaceId);
 
         const folderRoot = goalDirPath(ws.dir, newGoalId);
+        trackCreated(folderRoot);
         const textFiles = entry.textFiles && typeof entry.textFiles === "object" ? entry.textFiles : {};
         for (const [relPath, text] of Object.entries(textFiles)) {
           if (!isSafeGoalTextRelPath(relPath) || typeof text !== "string") continue;
@@ -2404,6 +2763,7 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, 
     botName: incomingBot.name,
     bundleVersion: Number(bundle.version ?? 1),
     skillNames: importedSkillNames,
+    ...(Object.keys(reverseFrameIdRemaps).length > 0 && { frameIdRemaps: reverseFrameIdRemaps }),
     schemaVersion: isV2 ? CONVERT_SCHEMA_VERSION : 1,
     manifest,
     status: "imported",
@@ -2416,6 +2776,11 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, 
 
   const verification = readBackImportedBot(ws, record);
   return { status: "imported", targetBotId, verification, alreadyImported: false };
+  } catch (error) {
+    delete ws.nodeHost.imports[transferId];
+    rollbackTargetImport();
+    throw error;
+  }
 }
 
 /**
@@ -2538,22 +2903,69 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
     if (!stage || stage.peerServerId !== peer.serverId) {
       throw new Error("Unknown or expired migration staging session.");
     }
-    const goalId = safeText(payload.goalId, 80);
-    const relPath = typeof payload.relPath === "string" ? payload.relPath : "";
+    const isFrameBlob = payload.kind === "frame" || (typeof payload.frameId === "string" && payload.frameId.length > 0);
     const totalBytes = Number(payload.totalBytes);
     const totalChunks = Number(payload.totalChunks);
     const expectedSha256 = typeof payload.sha256 === "string" ? payload.sha256 : "";
-    if (!SAFE_GOAL_ID_RE.test(goalId)) throw new Error("Invalid goal ID for attachment.");
-    if (!isSafeGoalAttachmentRelPath(relPath)) throw new Error("Invalid attachment path.");
-    if (!Number.isInteger(totalBytes) || totalBytes < 0 || totalBytes > FILES_MAX_BYTES) {
-      throw new Error("Attachment exceeds size limit.");
+    const relPath = typeof payload.relPath === "string" ? payload.relPath : "";
+    if (!SHA256_RE.test(expectedSha256)) {
+      throw new Error("Invalid attachment checksum.");
     }
     const expectedChunks = totalBytes === 0 ? 0 : Math.ceil(totalBytes / CHUNK_BYTES);
     if (!Number.isInteger(totalChunks) || totalChunks !== expectedChunks) {
       throw new Error("Invalid attachment chunk count.");
     }
-    if (!SHA256_RE.test(expectedSha256)) {
-      throw new Error("Invalid attachment checksum.");
+
+    if (isFrameBlob) {
+      const frameId = safeText(payload.frameId, 80);
+      if (!SAFE_FRAME_ID_RE.test(frameId)) throw new Error("Invalid frame ID for panel asset.");
+      if (!isSafeFrameBlobRelPath(relPath)) throw new Error("Invalid panel asset path.");
+      const maxSingle = frameBlobMaxBytes(relPath);
+      if (!Number.isInteger(totalBytes) || totalBytes < 0 || totalBytes > maxSingle) {
+        throw new Error("Panel asset exceeds size limit.");
+      }
+      const key = frameBlobKeyOf(frameId, relPath);
+      const prev = stage.blobs.get(key);
+      if (
+        prev &&
+        prev.committed &&
+        prev.actualSha256 === expectedSha256 &&
+        prev.actualBytes === totalBytes &&
+        existsSync(prev.tempPath)
+      ) {
+        return { status: "already_committed", kind: "frame", frameId, relPath, key };
+      }
+      let frameBytes = totalBytes;
+      for (const [k, existingBlob] of stage.blobs.entries()) {
+        if (k !== key && existingBlob.kind === "frame") frameBytes += existingBlob.totalBytes;
+      }
+      if (frameBytes > FRAME_TOTAL_BLOB_MAX_BYTES) {
+        throw new Error("Panel frame assets exceed transfer cap.");
+      }
+      mkdirSync(stage.stagingDir, { recursive: true, mode: 0o700 });
+      const tempPath = join(stage.stagingDir, `${sha256(key).slice(0, 32)}.blob`);
+      writeFileSync(tempPath, Buffer.alloc(0), { mode: 0o600 });
+      stage.blobs.set(key, {
+        kind: "frame",
+        frameId,
+        relPath,
+        totalBytes,
+        totalChunks,
+        expectedSha256,
+        receivedChunks: new Set(),
+        tempPath,
+        committed: false,
+        actualBytes: 0,
+        actualSha256: "",
+      });
+      return { status: "blob_ready", kind: "frame", frameId, relPath };
+    }
+
+    const goalId = safeText(payload.goalId, 80);
+    if (!SAFE_GOAL_ID_RE.test(goalId)) throw new Error("Invalid goal ID for attachment.");
+    if (!isSafeGoalAttachmentRelPath(relPath)) throw new Error("Invalid attachment path.");
+    if (!Number.isInteger(totalBytes) || totalBytes < 0 || totalBytes > FILES_MAX_BYTES) {
+      throw new Error("Attachment exceeds size limit.");
     }
     const key = blobKeyOf(goalId, relPath);
     const prev = stage.blobs.get(key);
@@ -2596,9 +3008,11 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
     if (!stage || stage.peerServerId !== peer.serverId) {
       throw new Error("Unknown or expired migration staging session.");
     }
-    const goalId = safeText(payload.goalId, 80);
+    const isFrameBlob = payload.kind === "frame" || (typeof payload.frameId === "string" && payload.frameId.length > 0);
     const relPath = typeof payload.relPath === "string" ? payload.relPath : "";
-    const key = blobKeyOf(goalId, relPath);
+    const goalId = isFrameBlob ? "" : safeText(payload.goalId, 80);
+    const frameId = isFrameBlob ? safeText(payload.frameId, 80) : "";
+    const key = isFrameBlob ? frameBlobKeyOf(frameId, relPath) : blobKeyOf(goalId, relPath);
     const blob = stage.blobs.get(key);
     if (!blob || blob.committed) {
       throw new Error("Unknown or already committed attachment staging session.");
@@ -2634,7 +3048,7 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
     blob.receivedChunks.add(index);
     return {
       status: "blob_chunk_ok",
-      goalId,
+      ...(isFrameBlob ? { kind: "frame", frameId } : { goalId }),
       relPath,
       index,
       received: blob.receivedChunks.size,
@@ -2647,15 +3061,17 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
     if (!stage || stage.peerServerId !== peer.serverId) {
       throw new Error("Unknown or expired migration staging session.");
     }
-    const goalId = safeText(payload.goalId, 80);
+    const isFrameBlob = payload.kind === "frame" || (typeof payload.frameId === "string" && payload.frameId.length > 0);
     const relPath = typeof payload.relPath === "string" ? payload.relPath : "";
-    const key = blobKeyOf(goalId, relPath);
+    const goalId = isFrameBlob ? "" : safeText(payload.goalId, 80);
+    const frameId = isFrameBlob ? safeText(payload.frameId, 80) : "";
+    const key = isFrameBlob ? frameBlobKeyOf(frameId, relPath) : blobKeyOf(goalId, relPath);
     const blob = stage.blobs.get(key);
     if (!blob) throw new Error("Unknown attachment staging session.");
     if (blob.committed) {
       return {
         status: "blob_committed",
-        goalId,
+        ...(isFrameBlob ? { kind: "frame", frameId } : { goalId }),
         relPath,
         bytes: blob.actualBytes,
         sha256: blob.actualSha256,
@@ -2676,10 +3092,25 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
       stage.blobs.delete(key);
       throw new Error("Attachment checksum mismatch.");
     }
+    if (isFrameBlob && isFrameSqliteBlobPath(relPath)) {
+      try {
+        validateImportedSqliteFile(blob.tempPath);
+      } catch (error) {
+        rmSync(blob.tempPath, { force: true });
+        stage.blobs.delete(key);
+        throw error;
+      }
+    }
     blob.committed = true;
     blob.actualBytes = actualBytes;
     blob.actualSha256 = actualSha256;
-    return { status: "blob_committed", goalId, relPath, bytes: actualBytes, sha256: actualSha256 };
+    return {
+      status: "blob_committed",
+      ...(isFrameBlob ? { kind: "frame", frameId } : { goalId }),
+      relPath,
+      bytes: actualBytes,
+      sha256: actualSha256,
+    };
   }
 
   if (operation === "migrate.commit") {
@@ -2736,6 +3167,35 @@ export async function receiveMigration(ws, peer, operation, payload = {}) {
         }
         if (sha256FileInfo(staged.tempPath).sha256 !== att.sha256) {
           throw new Error(`Staged attachment corrupted on disk for ${att.relPath}.`);
+        }
+      }
+    }
+    // Verify all declared panel frame blobs (SQLite DB and version builds) were streamed & verified.
+    let totalFrameBlobBytes = 0;
+    for (const frame of Object.values(bundle.frames ?? {})) {
+      const frameId = String(frame?.id ?? "");
+      const blobs = Array.isArray(frame?.blobs) ? frame.blobs : [];
+      for (const blobDesc of blobs) {
+        if (!SAFE_FRAME_ID_RE.test(frameId) || !isSafeFrameBlobRelPath(blobDesc?.relPath)) {
+          throw new Error("Invalid panel asset descriptor in migration bundle.");
+        }
+        const bytes = Number(blobDesc.bytes ?? 0);
+        if (bytes > frameBlobMaxBytes(blobDesc.relPath)) {
+          throw new Error(`Panel asset ${blobDesc.relPath} exceeds size limit.`);
+        }
+        totalFrameBlobBytes += bytes;
+        if (totalFrameBlobBytes > FRAME_TOTAL_BLOB_MAX_BYTES) {
+          throw new Error("Panel frame assets exceed transfer cap.");
+        }
+        const staged = stage.blobs?.get(frameBlobKeyOf(frameId, blobDesc.relPath));
+        if (!staged || !staged.committed || !existsSync(staged.tempPath)) {
+          throw new Error(`Missing committed panel asset ${blobDesc.relPath} for frame ${frameId}.`);
+        }
+        if (staged.actualBytes !== bytes || staged.actualSha256 !== blobDesc.sha256) {
+          throw new Error(`Panel asset checksum mismatch for ${blobDesc.relPath}.`);
+        }
+        if (sha256FileInfo(staged.tempPath).sha256 !== blobDesc.sha256) {
+          throw new Error(`Staged panel asset corrupted on disk for ${blobDesc.relPath}.`);
         }
       }
     }
@@ -2874,6 +3334,7 @@ export function createConversionSnapshot(ws, jobId, meta = {}) {
     return base !== ".staged" && base !== ".upkeep-state.json";
   });
   copyIfExists("files");
+  ws.frames?.prepareBackup?.();
   copyIfExists("frames");
   copyIfExists("skills");
   copyIfExists("goals");
@@ -2960,6 +3421,7 @@ export async function undoConversion(ws, { snapshotId, peers } = {}) {
   };
   restoreDir("memory");
   restoreDir("files");
+  ws.frames?.closeAll?.();
   restoreDir("frames");
   restoreDir("skills");
   restoreDir("goals");
@@ -3262,6 +3724,82 @@ async function streamGoalAttachmentsToTarget(ws, peers, item, pin, payload, comm
   }
 }
 
+async function streamFrameBlobsToTarget(ws, peers, item, pin, payload, committedBlobs, frameBlobSources = null) {
+  const frames = Object.values(payload.frames ?? {});
+  for (const frame of frames) {
+    const frameId = String(frame?.id ?? "");
+    const blobs = Array.isArray(frame?.blobs) ? frame.blobs : [];
+    if (!frameId || !blobs.length) continue;
+    for (const blobDesc of blobs) {
+      const key = frameBlobKeyOf(frameId, blobDesc.relPath);
+      if (committedBlobs.has(key)) continue;
+      const snapPath = frameBlobSources?.get(key) ?? null;
+      const srcPath = snapPath ?? resolveFrameBlobSourcePath(ws.dir, frameId, blobDesc.relPath);
+      if (!snapPath) assertNoSymlinksInData(ws.dir, srcPath);
+      const totalBytes = Number(blobDesc.bytes ?? 0);
+      const totalChunks = totalBytes === 0 ? 0 : Math.ceil(totalBytes / CHUNK_BYTES);
+      const startRes = await peers.call(
+        item.targetHostId,
+        "migrate.blob.start",
+        {
+          transferId: item.transferId,
+          kind: "frame",
+          frameId,
+          relPath: blobDesc.relPath,
+          totalBytes,
+          totalChunks,
+          sha256: blobDesc.sha256,
+        },
+        pin,
+      );
+      if (startRes?.status === "already_committed") continue;
+      if (totalChunks > 0) {
+        const fd = openSync(srcPath, "r");
+        try {
+          const chunkBuf = Buffer.allocUnsafe(CHUNK_BYTES);
+          for (let index = 0; index < totalChunks; index++) {
+            const offset = index * CHUNK_BYTES;
+            const want = Math.min(CHUNK_BYTES, totalBytes - offset);
+            const read = readSync(fd, chunkBuf, 0, want, offset);
+            if (read !== want) {
+              throw new Error(`Panel asset ${blobDesc.relPath} changed while streaming.`);
+            }
+            const slice = chunkBuf.subarray(0, read);
+            await peers.call(
+              item.targetHostId,
+              "migrate.blob.chunk",
+              {
+                transferId: item.transferId,
+                kind: "frame",
+                frameId,
+                relPath: blobDesc.relPath,
+                index,
+                data: slice.toString("base64"),
+                sha256: sha256(slice),
+              },
+              pin,
+            );
+          }
+        } finally {
+          closeSync(fd);
+        }
+      }
+      await peers.call(
+        item.targetHostId,
+        "migrate.blob.commit",
+        {
+          transferId: item.transferId,
+          kind: "frame",
+          frameId,
+          relPath: blobDesc.relPath,
+          sha256: blobDesc.sha256,
+        },
+        pin,
+      );
+    }
+  }
+}
+
 async function transferBotToTarget(
   ws,
   peers,
@@ -3283,108 +3821,122 @@ async function transferBotToTarget(
     }
     effectiveSchema = caps.includes(CONTINUITY_CAPABILITY) ? CONVERT_SCHEMA_VERSION : 1;
   }
-  const { payload, manifest } = exportBotBundle(ws, item.botId, { serverId, name }, item.priorRoutines, {
-    schemaVersion: effectiveSchema,
-  });
-  const sourceFingerprint = sourceFingerprintOf(payload);
-  const serialized = Buffer.from(JSON.stringify(payload), "utf8");
-  if (serialized.length > MAX_TRANSFER_BYTES) {
-    throw new Error(`${item.botName} exceeds the maximum transfer size (${MAX_TRANSFER_BYTES} bytes).`);
-  }
-  const chunks = [];
-  for (let offset = 0; offset < serialized.length; offset += CHUNK_BYTES) {
-    chunks.push(serialized.subarray(offset, offset + CHUNK_BYTES));
-  }
-
-  const beginRes = await peers.call(
-    item.targetHostId,
-    "migrate.begin",
-    {
-      transferId: item.transferId,
-      jobId: item.jobId,
-      botId: item.botId,
-      manifest,
-      payloadSha256: sha256(serialized),
-      totalChunks: chunks.length,
-      totalBytes: serialized.length,
-      ...(replaceSha256 && { replaceSha256 }),
-      ...(replaceExtendedSha256 && { replaceExtendedSha256 }),
-    },
-    pin,
-  );
-
-  const peerReceiptVersion = Number.isInteger(beginRes?.receiptVersion) ? beginRes.receiptVersion : 1;
-  if (manifest.requiresExtendedReceipt && peerReceiptVersion < MIGRATION_RECEIPT_VERSION) {
-    throw new Error(
-      `Update Botkins on ${item.targetHostName || "the destination host"} before moving ${item.botName}: it has proactive traces or alert cards that older host versions cannot transfer or verify.`,
-    );
-  }
-
-  if (beginRes?.alreadyImported) {
-    if (replaceSha256) {
-      throw new Error(
-        `Could not refresh ${item.botName} on ${item.targetHostName || "the destination host"} because the destination copy is already active or changed.`,
-      );
+  const frameBlobSnapshotDir = mkdtempSync(join(ws.dir, ".convert-blobs-"));
+  try { chmodSync(frameBlobSnapshotDir, 0o700); } catch {}
+  const frameBlobSources = new Map();
+  try {
+    const { payload, manifest } = exportBotBundle(ws, item.botId, { serverId, name }, item.priorRoutines, {
+      schemaVersion: effectiveSchema,
+      frameBlobSnapshotDir,
+      frameBlobSources,
+    });
+    const sourceFingerprint = sourceFingerprintOf(payload);
+    const serialized = Buffer.from(JSON.stringify(payload), "utf8");
+    if (serialized.length > MAX_TRANSFER_BYTES) {
+      throw new Error(`${item.botName} exceeds the maximum transfer size (${MAX_TRANSFER_BYTES} bytes).`);
     }
-    const check = verifyTransferReceipt(manifest, beginRes.verification);
-    if (check.incompatible) throw new Error(check.reason);
-    // A stale, not-yet-activated copy from an earlier attempt: replace it with the current source state.
-    if (!check.ok && beginRes.verification?.contentSha256) {
-      return transferBotToTarget(ws, peers, item, { serverId, name }, pin, {
-        replaceSha256: item.verification?.contentSha256 ?? beginRes.verification.contentSha256,
-        replaceExtendedSha256: item.verification?.extendedSha256 ?? beginRes.verification.extendedSha256 ?? null,
-        targetCapabilities: caps,
-        schemaVersion: effectiveSchema,
-      });
+    const chunks = [];
+    for (let offset = 0; offset < serialized.length; offset += CHUNK_BYTES) {
+      chunks.push(serialized.subarray(offset, offset + CHUNK_BYTES));
     }
-    if (!check.ok) throw new Error(check.reason);
-    return { targetBotId: beginRes.targetBotId, verification: beginRes.verification, manifest, sourceFingerprint };
-  }
 
-  const received = new Set(Array.isArray(beginRes?.receivedChunks) ? beginRes.receivedChunks : []);
-  for (let i = 0; i < chunks.length; i++) {
-    if (received.has(i)) continue;
-    await peers.call(
+    const beginRes = await peers.call(
       item.targetHostId,
-      "migrate.chunk",
+      "migrate.begin",
       {
         transferId: item.transferId,
-        index: i,
-        data: chunks[i].toString("base64"),
-        sha256: sha256(chunks[i]),
+        jobId: item.jobId,
+        botId: item.botId,
+        manifest,
+        payloadSha256: sha256(serialized),
+        totalChunks: chunks.length,
+        totalBytes: serialized.length,
+        ...(replaceSha256 && { replaceSha256 }),
+        ...(replaceExtendedSha256 && { replaceExtendedSha256 }),
       },
       pin,
     );
+
+    const peerReceiptVersion = Number.isInteger(beginRes?.receiptVersion) ? beginRes.receiptVersion : 1;
+    if (manifest.requiresExtendedReceipt && peerReceiptVersion < MIGRATION_RECEIPT_VERSION) {
+      throw new Error(
+        `Update Botkins on ${item.targetHostName || "the destination host"} before moving ${item.botName}: it has proactive traces or alert cards that older host versions cannot transfer or verify.`,
+      );
+    }
+
+    if (beginRes?.alreadyImported) {
+      if (replaceSha256) {
+        throw new Error(
+          `Could not refresh ${item.botName} on ${item.targetHostName || "the destination host"} because the destination copy is already active or changed.`,
+        );
+      }
+      const check = verifyTransferReceipt(manifest, beginRes.verification);
+      if (check.incompatible) throw new Error(check.reason);
+      // A stale, not-yet-activated copy from an earlier attempt: replace it with the current source state.
+      if (!check.ok && beginRes.verification?.contentSha256) {
+        return transferBotToTarget(ws, peers, item, { serverId, name }, pin, {
+          replaceSha256: item.verification?.contentSha256 ?? beginRes.verification.contentSha256,
+          replaceExtendedSha256: item.verification?.extendedSha256 ?? beginRes.verification.extendedSha256 ?? null,
+          targetCapabilities: caps,
+          schemaVersion: effectiveSchema,
+        });
+      }
+      if (!check.ok) throw new Error(check.reason);
+      return { targetBotId: beginRes.targetBotId, verification: beginRes.verification, manifest, sourceFingerprint };
+    }
+
+    const received = new Set(Array.isArray(beginRes?.receivedChunks) ? beginRes.receivedChunks : []);
+    for (let i = 0; i < chunks.length; i++) {
+      if (received.has(i)) continue;
+      await peers.call(
+        item.targetHostId,
+        "migrate.chunk",
+        {
+          transferId: item.transferId,
+          index: i,
+          data: chunks[i].toString("base64"),
+          sha256: sha256(chunks[i]),
+        },
+        pin,
+      );
+    }
+
+    if (effectiveSchema >= 2) {
+      const committedBlobs = new Set(Array.isArray(beginRes?.committedBlobs) ? beginRes.committedBlobs : []);
+      if (Array.isArray(payload.goals) && payload.goals.length > 0) {
+        await streamGoalAttachmentsToTarget(ws, peers, item, pin, payload, committedBlobs);
+      }
+      if (Object.values(payload.frames ?? {}).some((f) => Array.isArray(f?.blobs) && f.blobs.length > 0)) {
+        await streamFrameBlobsToTarget(ws, peers, item, pin, payload, committedBlobs, frameBlobSources);
+      }
+    }
+
+    const commitRes = await peers.call(
+      item.targetHostId,
+      "migrate.commit",
+      { transferId: item.transferId },
+      pin,
+    );
+
+    const verifyRes = await peers.call(
+      item.targetHostId,
+      "migrate.verify",
+      { transferId: item.transferId },
+      pin,
+    );
+
+    const check = verifyTransferReceipt(manifest, verifyRes?.verification ?? commitRes?.verification);
+    if (!check.ok) throw new Error(check.reason);
+
+    return {
+      targetBotId: verifyRes?.targetBotId ?? commitRes?.targetBotId,
+      verification: verifyRes?.verification ?? commitRes?.verification,
+      manifest,
+      sourceFingerprint,
+    };
+  } finally {
+    rmSync(frameBlobSnapshotDir, { recursive: true, force: true });
   }
-
-  if (effectiveSchema >= 2 && Array.isArray(payload.goals) && payload.goals.length > 0) {
-    const committedBlobs = new Set(Array.isArray(beginRes?.committedBlobs) ? beginRes.committedBlobs : []);
-    await streamGoalAttachmentsToTarget(ws, peers, item, pin, payload, committedBlobs);
-  }
-
-  const commitRes = await peers.call(
-    item.targetHostId,
-    "migrate.commit",
-    { transferId: item.transferId },
-    pin,
-  );
-
-  const verifyRes = await peers.call(
-    item.targetHostId,
-    "migrate.verify",
-    { transferId: item.transferId },
-    pin,
-  );
-
-  const check = verifyTransferReceipt(manifest, verifyRes?.verification ?? commitRes?.verification);
-  if (!check.ok) throw new Error(check.reason);
-
-  return {
-    targetBotId: verifyRes?.targetBotId ?? commitRes?.targetBotId,
-    verification: verifyRes?.verification ?? commitRes?.verification,
-    manifest,
-    sourceFingerprint,
-  };
 }
 
 /**

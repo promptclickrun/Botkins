@@ -3,6 +3,8 @@
 // Native imports, so tests/spaces-phone.test.ts runs it.
 import type { PanelStart, PanelView, Person, SpaceAccess, SpaceNotify, SpaceShareInput, SpaceSummary } from "@/link/types";
 import type { PanelPin } from "@/state/prefs";
+import { arrangeSpacePin, arrangeSpaceStep, buildCanonicalPinOrder, canonicalSpacePinKey, snapshotConfirmBody, sortMergedSpaceList } from "../../../../desktop/src/shared/spacePins";
+export { buildCanonicalPinOrder, canonicalSpacePinKey, snapshotConfirmBody, sortMergedSpaceList };
 
 const first = (name: string) => name.trim().split(/\s+/)[0] || name;
 
@@ -89,24 +91,14 @@ export function spaceSections(spaces: SpaceSummary[], viewer: { owner: boolean; 
 /** Whether a space is shared with a person by a pick, with all members, or by link. */
 const sharedWith = (space: Pick<SpaceSummary, "access" | "people">, person: string) => space.access === "team" || space.access === "link" || (space.access === "members" && !!space.people?.some((one) => one.id === person));
 
-/** The pins and the order to send after a space is pinned or unpinned: pins keep their order, a new pin goes last. */
+/** The pins and the order to send after a space is pinned or unpinned: pinned first in exact pinned order, matching desktop. */
 export function withPin(spaces: SpaceSummary[], id: string, pinned: boolean): { order: string[]; pinned: string[] } {
-  const pins = spaces.filter((space) => space.pinned && space.id !== id).map((space) => space.id);
-  return { order: spaces.map((space) => space.id), pinned: pinned ? [...pins, id] : pins };
+  return arrangeSpacePin(spaces, id, pinned);
 }
 
 /** The order to send after "Move up" or "Move down" among the pinned or the others, or null at either end. */
 export function withMove(spaces: SpaceSummary[], id: string, by: -1 | 1): { order: string[]; pinned: string[] } | null {
-  const space = spaces.find((one) => one.id === id);
-  if (!space) return null;
-  const group = spaces.filter((one) => one.pinned === space.pinned).map((one) => one.id);
-  const at = group.indexOf(id);
-  const other = at + by;
-  if (other < 0 || other >= group.length) return null;
-  [group[at], group[other]] = [group[other]!, group[at]!];
-  const pins = space.pinned ? group : spaces.filter((one) => one.pinned).map((one) => one.id);
-  const rest = space.pinned ? spaces.filter((one) => !one.pinned).map((one) => one.id) : group;
-  return { order: [...pins, ...rest], pinned: pins };
+  return arrangeSpaceStep(spaces, id, by);
 }
 
 // ── Where a space is ─────────────────────────────────────────────────────────

@@ -313,7 +313,15 @@ const BRIDGE = String.raw`(() => {
       set: (patch, label) => ask("setState", { patch, label: label === undefined ? undefined : String(label) }).then((saved) => saved === true, () => false),
       onChange: (fn) => (stated.add(fn), () => stated.delete(fn)),
     }),
+    // Opt-in per-panel SQLite bridge (Continuity 13): query is read-only SELECT/WITH;
+    // exec is allowlisted table DML/DDL gated by user interaction and host pacing.
+    db: Object.freeze({
+      query: (sql, params) => ask("dbQuery", Object.assign({ sql: String(sql ?? "") }, params !== undefined ? { params } : {})),
+      exec: (sql, params) => ask("dbExec", Object.assign({ sql: String(sql ?? "") }, params !== undefined ? { params } : {})),
+    }),
   };
+  api.query = api.db.query;
+  api.exec = api.db.exec;
   api.sendMessage = api.sendAnswer;
   // Saved pages can also use either earlier spelling of the bridge.
   Object.defineProperty(window, "botkins", { value: Object.freeze(api) });
@@ -413,7 +421,10 @@ export type FrameMessage =
   | { type: "open"; id: number; url: string }
   /** A panel's page asks for its saved state, or to change it ("spaces-v1"). */
   | { type: "state"; id: number }
-  | { type: "setState"; id: number; patch: Record<string, unknown>; label?: string };
+  | { type: "setState"; id: number; patch: Record<string, unknown>; label?: string }
+  /** A panel's page runs a read-only SQLite query or allowlisted DML/DDL write (Continuity 13). */
+  | { type: "dbQuery"; id: number; sql: string; params?: unknown[] | Record<string, unknown> }
+  | { type: "dbExec"; id: number; sql: string; params?: unknown[] | Record<string, unknown> };
 
 /** A panel's state as the computer takes it: 64 KiB of JSON and 200 top-level keys at most. */
 export const STATE_LIMITS = { bytes: 64 * 1024, keys: 200, label: 80 };
@@ -466,6 +477,18 @@ export function readFrameMessage(raw: unknown): FrameMessage | null {
     const patch = statePatch(m.patch);
     const label = typeof m.label === "string" && m.label.trim() ? m.label.trim().slice(0, STATE_LIMITS.label) : undefined;
     return patch ? { type: "setState", id, patch, ...(label && { label }) } : { type: "refused", id };
+  }
+  if (m.type === "dbQuery" || m.type === "dbExec") {
+    const sql = typeof m.sql === "string" && m.sql.trim() && m.sql.length <= 16_384 && !m.sql.includes("\0") ? m.sql : null;
+    if (!sql) return { type: "refused", id };
+    const rawParams = m.params;
+    if (rawParams !== undefined && rawParams !== null && typeof rawParams !== "object") return { type: "refused", id };
+    return {
+      type: m.type,
+      id,
+      sql,
+      ...(rawParams !== undefined && rawParams !== null ? { params: rawParams as unknown[] | Record<string, unknown> } : {}),
+    };
   }
   if (m.type === "answer") return typeof m.text === "string" && m.text.trim() ? { type: "answer", id, text: m.text.slice(0, MAX_ANSWER) } : { type: "refused", id };
   if (m.type === "open") return typeof m.url === "string" && m.url.length <= 2000 && /^https?:\/\/[^\s/?#]+/i.test(m.url) ? { type: "open", id, url: m.url } : { type: "refused", id };

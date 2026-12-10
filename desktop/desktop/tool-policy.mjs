@@ -307,6 +307,8 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["today_list", "panels"],
   ["space_list", "panels"],
   ["today_publish", "panels"],
+  ["today_db_query", "panels"],
+  ["today_db_exec", "panels"],
   ["render_card", "panels"],
   ["today_routine", "panels"],
   ["today_remove", "panels"],

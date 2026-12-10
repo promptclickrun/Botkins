@@ -2,13 +2,19 @@
 // "App panels: saved state"). The frame itself is in HtmlFrame.tsx. This part decides when a
 // page's `set` may be passed on, and has no window in it, so a test can read it.
 
-/** A panel's state for its views, from the space's page. A view in a chat has none. */
+/** A panel's state and opt-in SQLite bridge for its views, from the space's page. A view in a chat has none. */
 export type FrameStore = {
   state: Record<string, unknown>;
   /** How many times the state changed (`stateRev`). */
   rev: number;
   /** Saves a patch on the computer and answers the state's new revision. Absent when the person may only look. */
   set?: (patch: Record<string, unknown>, label?: string) => Promise<number>;
+  /** Incremented when the panel's HTML/JS build updates or rolls back so the frame reloads fresh HTML. */
+  frameRev?: number;
+  /** Read-only SQLite query handler when the panel opts into per-panel SQLite. */
+  dbQuery?: (sql: string, params?: unknown[] | Record<string, unknown>) => Promise<unknown>;
+  /** Allowlisted SQLite DML/DDL handler (gated by user interaction and host pacing). Absent for view-only users. */
+  dbExec?: (sql: string, params?: unknown[] | Record<string, unknown>) => Promise<unknown>;
 };
 
 /** A page may save only this soon after the person clicked or pressed a key in its view. */

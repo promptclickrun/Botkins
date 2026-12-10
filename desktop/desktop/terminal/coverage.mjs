@@ -444,6 +444,11 @@ export const WORKSPACE = {
   "spaces.patchState": cmd("panels set-state"),
   "spaces.note": cmd("panels note"),
   "spaces.removeNote": cmd("panels remove-note"),
+  "spaces.dbQuery": cmd("panels db-query"),
+  "spaces.dbExec": cmd("panels db-exec"),
+  "spaces.versions": cmd("panels versions"),
+  "spaces.rollback": cmd("panels rollback"),
+  "spaces.exportSnapshot": cmd("panels snapshot"),
   // Sharing a space (control-sharing.mjs). `seen` and `here` say that a person opened a space on a device, or looks at it now: the window sends them on its own as a space comes into view, and a terminal is no device.
   "link.spaces.share": cmd("sharing set"), // (a link is made by `sharing link`, which uses this call too)
   "link.spaces.newLink": cmd("sharing link"),
@@ -935,6 +940,8 @@ export const CHANGES = {
   "panel.state": (args, value) => value?.panel?.id,
   "panel.note": (args, value) => value?.panel?.id,
   "panel.noteRemove": (args, value) => value?.panel?.id,
+  "panel.dbExec": (args, value) => value?.panel?.id,
+  "panel.rollback": (args, value) => (value?.panel?.id ? value.panel.id + " (" + value.versionId + ")" : null),
   "card.act": (args, value) => (value?.card?.id ? value.card.id + " (" + value.action + ")" : null),
   "card.setBrief": (args, value) => (value?.changed ? (value.queued ? "updated (fresh post queued)" : "updated") : "unchanged"),
   // ── Sharing a space (control-sharing.mjs) ──
@@ -1052,7 +1059,7 @@ export const MORE_READS = {
   voice: ["voice.get", "voice.options", "voice.models.list"], // (Image generation: `images.test` sends one test prompt to the chosen provider and keeps nothing.)
   images: ["images.get", "images.test"], // (`voice.options` can make the service ask a provider for its lists, with the saved key, at the address that the app saved: the call cannot choose it.)
   // (Spaces and panels)
-  spaces: ["space.list", "space.get", "panel.list", "panel.get", "panel.routine.review", "card.list", "card.get", "card.brief", "goal.read", "goal.leads"],
+  spaces: ["space.list", "space.get", "panel.list", "panel.get", "panel.routine.review", "panel.dbQuery", "panel.versions", "panel.snapshot", "card.list", "card.get", "card.brief", "goal.read", "goal.leads"],
   // (Sharing a space)
   sharing: ["sharing.list", "sharing.get", "sharing.preview", "sharing.getLinks"], // (`sharing.preview` changes nothing: it says who a change would add.)
   // (The team)

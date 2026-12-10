@@ -2167,9 +2167,14 @@ declare global {
       "spaces.patchState": (panelId: string, patch: Record<string, unknown>, label?: string) => Promise<{ rev: number }>;
       "spaces.note": (panelId: string, text: string) => Promise<string>;
       "spaces.removeNote": (panelId: string, noteId: string) => Promise<void>;
+      "spaces.dbQuery": (panelId: string, sql: string, params?: unknown[] | Record<string, unknown>) => Promise<{ rows: Record<string, unknown>[]; columns: string[]; truncated?: boolean }>;
+      "spaces.dbExec": (panelId: string, sql: string, params?: unknown[] | Record<string, unknown>) => Promise<{ changes: number | string; lastInsertRowid: number | string | null }>;
+      "spaces.versions": (panelId: string) => Promise<{ frameId: string | null; liveVersion: number | null; hasSqlite: boolean; versions: { id: string; version: number; createdAt: number; title?: string; revision?: number; hasDbSnapshot: boolean; dbBytes?: number; live: boolean }[] }>;
+      "spaces.rollback": (panelId: string, versionId: string) => Promise<{ version: number; versionId: string; revision: number; frameRev: number; restoredDb: boolean }>;
+      "spaces.exportSnapshot": (panelId: string) => Promise<{ name: string; title: string; html: string; capturedAt: number }>;
       "link.spaces.share": (id: string, input: SpaceShareInput) => Promise<{ link?: string }>;
       "link.spaces.newLink": (id: string) => Promise<{ link: string }>;
-      "link.spaces.arrange": (input: { order: string[]; pinned: string[] }) => Promise<void>;
+      "link.spaces.arrange": (input: { order: string[]; pinned: string[]; pinOrder?: string[] }) => Promise<void>;
       /** With `itemId`, only that panel or card was seen (opened). */
       "link.spaces.seen": (id: string, itemId?: string) => Promise<void>;
       "link.spaces.notify": (id: string, mode: SpaceNotify) => Promise<void>;
@@ -3735,6 +3740,11 @@ export type Panel = {
   /** Unified multi-host metadata: which computer owns this panel. */
   hostId?: string;
   hostName?: string;
+  /** Per-panel SQLite and versioned build metadata (Continuity 13). */
+  sqlite?: boolean;
+  liveVersion?: number;
+  versionCount?: number;
+  frameRev?: number;
 };
 
 export type ModelChoice = {

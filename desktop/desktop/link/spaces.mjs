@@ -32,8 +32,8 @@ export class Spaces {
    * @param app       the app's own half, host-side: `ensure(person)`, `release(person)`, `snapshot(id)`
    * @param demoLinks links are made without a relay (the demo computer): nothing is published
    */
-  constructor({ records, team, setTeam, names, relay, changed, app, demoLinks = false }) {
-    Object.assign(this, { records, team, setTeam, names, relay, changed, app, demoLinks });
+  constructor({ records, team, setTeam, names, relay, changed, app, serverId, demoLinks = false }) {
+    Object.assign(this, { records, team, setTeam, names, relay, changed, app, serverId, demoLinks });
     this.looking = new Map(); // person → { spaceId, panelId?, at }
     this.ensured = new Set();
     this.sweep = null;
@@ -50,7 +50,7 @@ export class Spaces {
   }
   /** What goes with the app's list to make one person's view of it. */
   context(person) {
-    return { role: this.role(person), names: this.names(), here: this.here(), linkOf: (share) => this.linkOf(share), leaving: this.leaving?.() };
+    return { role: this.role(person), names: this.names(), here: this.here(), linkOf: (share) => this.linkOf(share), leaving: this.leaving?.(), ...(this.serverId && { serverId: this.serverId() }) };
   }
   /** The `spaces` part for one person: `SpaceSummary[]`. */
   for(person, { partOnly = false } = {}) {
@@ -166,12 +166,19 @@ export class Spaces {
     const spaces = { ...spacesViewOf(team, person), ...patch };
     // A person who never pinned anything keeps the starting row until they do.
     if (spaces.pinned === null) delete spaces.pinned;
+    if (spaces.pinOrder === null) delete spaces.pinOrder;
     this.setTeam({ ...team, views: { ...(team.views ?? {}), [person]: { ...mine, spaces } } });
   }
-  /** The caller's own order and pins. Ids they cannot open are dropped. */
+  /** The caller's own order and pins (plus optional canonical cross-host `pinOrder` for unified setups). Ids they cannot open are dropped. */
   arrange(person, input) {
     const opens = (list) => [...new Set((Array.isArray(list) ? list : []).filter((id) => typeof id === "string"))].filter((id) => this.can(id, person)).slice(0, 2 * SPACE_LIMITS.spaces);
-    this.saveView(person, { order: opens(input?.order), pinned: opens(input?.pinned) });
+    const patch = { order: opens(input?.order), pinned: opens(input?.pinned) };
+    if (Array.isArray(input?.pinOrder)) {
+      patch.pinOrder = [...new Set(input.pinOrder.filter((key) => typeof key === "string" && /^[\w:~-]{1,220}$/.test(key)))].slice(0, 4 * SPACE_LIMITS.spaces);
+    } else if (input?.pinOrder === null) {
+      patch.pinOrder = null;
+    }
+    this.saveView(person, patch);
     return null;
   }
   /**

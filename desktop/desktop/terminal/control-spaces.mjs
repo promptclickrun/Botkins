@@ -456,6 +456,34 @@ export function spacesApi({ workspace, handlers, bot }) {
       await handlers["spaces.removeNote"](found.id, target.id);
       return { panel: panelNamed(found), removed: target.id };
     },
+    async "panel.dbQuery"([ref, sql, params]) {
+      const found = panel(ref);
+      if (typeof sql !== "string" || !sql.trim()) throw new ControlError("Give a SQL SELECT statement.", "BAD_ARGUMENT");
+      return handlers["spaces.dbQuery"](found.id, sql, params);
+    },
+    async "panel.dbExec"([ref, sql, params]) {
+      const found = panel(ref);
+      if (typeof sql !== "string" || !sql.trim()) throw new ControlError("Give a SQL statement.", "BAD_ARGUMENT");
+      const done = await handlers["spaces.dbExec"](found.id, sql, params);
+      return { panel: panelNamed(found), ...done };
+    },
+    async "panel.versions"([ref]) {
+      const found = panel(ref);
+      const info = await handlers["spaces.versions"](found.id);
+      return { panel: panelNamed(found), ...info };
+    },
+    async "panel.rollback"([ref, versionId, mark]) {
+      const found = panel(ref);
+      if (typeof versionId !== "string" || !/^v[1-9]\d*$/.test(versionId)) throw new ControlError("Give a version id such as v1.", "BAD_ARGUMENT");
+      if (!markOf(mark).agreed) throw needsAgreement("This rolls back the panel " + found.title + " to " + versionId + ", restoring its HTML and paired database snapshot.");
+      const done = await handlers["spaces.rollback"](found.id, versionId);
+      return { panel: panelNamed(found), ...done };
+    },
+    async "panel.snapshot"([ref]) {
+      const found = panel(ref);
+      const snap = await handlers["spaces.exportSnapshot"](found.id);
+      return { panel: panelNamed(found), ...snap };
+    },
 
     // ── The cards of Feed, Ideas and Goals ──
     /** The cards, newest first. `options`: { space?, kind?, status?, bot? }. */
