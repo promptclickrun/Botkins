@@ -1557,7 +1557,7 @@ export class MockBackend {
     // What this stand-in app supports itself, beyond the link's own list.
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
-    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "bot-profile-files-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
+    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "self-improvement-v1", "bot-profile-files-v1", "bot-voice-context-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
     this.capabilities.push("project-folders-v1", "project-mode-v1", "project-clone-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "compaction-models-v1", ROUTINE_RUNS, "usage-export-v1", "usage-range-v1", ...(process.env.BOTKINS_DEV_COST === "off" ? [] : ["usage-cost-v2"]));
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
@@ -3119,6 +3119,32 @@ export class MockBackend {
       this.profiles ??= new Map();
       this.profiles.set(id, { ...(this.profiles.get(id) ?? {}), [file]: text });
       return { file, text };
+    },
+    // A bot's compiled voice context digest ("bot-voice-context-v1"; desktop/voice-context.mjs).
+    botVoiceContext(id) {
+      const bot = this.bot(id);
+      this.voiceDigests ??= new Map();
+      const stored = this.voiceDigests.get(id);
+      const body = stored?.body ?? `## Who I am\n- ${bot.name}${bot.role ? ` (${bot.role})` : ""}: calm, direct, concise.\n\n## Who you are\n- Alex Demo, Europe/Stockholm.\n\n## Active projects\n- Botkins launch this month.\n\n## Preferences\n- Prefers short, direct answers.\n\n## Standing rules and hard silences\n- Keep to quiet hours.\n\n## Recurring commitments\n- None noted yet.`;
+      return {
+        body,
+        generatedAt: stored?.generatedAt ?? "2026-12-10T12:00:00.000Z",
+        formatVersion: 1,
+        bytes: Buffer.byteLength(body, "utf8"),
+        maxBytes: 6144,
+        stale: false,
+        building: false,
+        sourceKeys: ["IDENTITY.md", "USER.md", "MEMORY.md", "PROACTIVE_PREFERENCES.md"],
+        lastError: null,
+      };
+    },
+    rebuildBotVoiceContext(id) {
+      const bot = this.bot(id);
+      this.voiceDigests ??= new Map();
+      const nowIso = new Date().toISOString();
+      const body = `## Who I am\n- ${bot.name}${bot.role ? ` (${bot.role})` : ""}: calm, direct, concise.\n\n## Who you are\n- Alex Demo, Europe/Stockholm.\n\n## Active projects\n- Botkins launch this month.\n\n## Preferences\n- Prefers short, direct answers.\n\n## Standing rules and hard silences\n- Keep to quiet hours.\n\n## Recurring commitments\n- None noted yet.`;
+      this.voiceDigests.set(id, { body, generatedAt: nowIso });
+      return { ...this.handlers.botVoiceContext.call(this, id), rebuilt: true };
     },
     // A bot's self-improvement (the desktop's desktop/hill-climber.mjs): a sample of what one notes and changes.
     botLearning(id) {

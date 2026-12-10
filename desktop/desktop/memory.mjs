@@ -62,9 +62,11 @@ export class Memory {
     // stay in a session's prompt or in its record: those begin afresh at their next turn.
     const now = new Set(clean.split("\n").map((line) => line.trim()).filter(Boolean));
     if (before.some((line) => !now.has(line))) this.ws.sessionPrompts?.staleWhere((record) => record.botId === botId);
+    this.ws.voiceContext?.schedule(botId);
     this.ws.notify();
   }
   remove(botId) {
+    this.ws.voiceContext?.removeBot(botId);
     rmSync(join(this.dir, botId), { recursive: true, force: true });
   }
   entries(botId) {

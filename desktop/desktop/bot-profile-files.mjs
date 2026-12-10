@@ -66,6 +66,9 @@ export function writeProfile(ws, botId, { file, previous, text }) {
     rmSync(tmp, { force: true });
   }
   ws.releaseBotSessions(botId, { busy: true });
+  if (file === "IDENTITY.md" || file === "USER.md" || file === "PROACTIVE_PREFERENCES.md") {
+    ws.voiceContext?.schedule(botId);
+  }
   return { saved: file };
 }
 

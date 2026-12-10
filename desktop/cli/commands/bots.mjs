@@ -388,6 +388,20 @@ export const botsCommands = {
           context.print(await call(context, "bots.profile.set", ref, held.file, held.text, text), (done) => "Saved " + done.file + " of " + named(done.name) + " (" + count(done.characters, "character") + ").");
         },
       },
+      "voice-context": {
+        summary: "Show or rebuild a bot's compiled voice context digest",
+        usage: "botkins bots voice-context <bot> [--rebuild]",
+        options: {
+          rebuild: { type: "boolean", about: "Rebuild the voice context digest now from the bot's sources" },
+        },
+        details: "Shows the short compiled brief the bot uses in live voice calls, or rebuilds it from IDENTITY.md, USER.md, MEMORY.md, PROACTIVE_PREFERENCES.md and any continuity files.",
+        async run(context) {
+          if (context.args.length !== 1) throw usage("Name the bot (its name or id).");
+          const [ref] = context.args;
+          const result = await call(context, context.options.rebuild ? "bots.voiceContext.rebuild" : "bots.voiceContext", ref);
+          context.print(result, (v) => (v.body ? safeLines(v.body) : named(v.name) + " has no compiled voice digest yet."));
+        },
+      },
       learning: {
         summary: "Show what a bot learned from your corrections and its failures, or turn it on or off",
         usage: "botkins bots learning <bot> [--on | --off] [--feed <on|off>] [--max-changes <1-10|default>] [--forget-skill <name>] [--reset] [--yes]",

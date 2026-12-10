@@ -138,7 +138,10 @@ export const scrub = (value) =>
   typeof value !== "string"
     ? value
     : value
-        .replace(/\b(sk|pk|rk|ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[abprs]|AKIA|ASIA|AIza|ya29|npm|hf|shpat|whsec)[-_A-Za-z0-9.]{12,}/g, "[redacted]")
+        .replace(
+          /\b(?:sk[-_][A-Za-z0-9_.-]{12,}|(?:pk|rk)[-_](?:live|test)[-_][A-Za-z0-9_.-]{12,}|(?:gh[pousr]|github_pat|npm|hf|shpat|whsec)_[A-Za-z0-9_.-]{12,}|(?:glpat|xox[abprs])-[A-Za-z0-9_.-]{12,}|ya29\.[A-Za-z0-9_.-]{12,}|(?:AKIA|ASIA)[0-9A-Z]{16}\b|AIza[0-9A-Za-z_-]{35}\b)/g,
+          "[redacted]",
+        )
         .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, "[redacted]")
         .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, "[redacted]")
         .replace(/\b(https?:\/\/)[^\s/:@]+:[^\s/@]+@/gi, "$1[redacted]@")

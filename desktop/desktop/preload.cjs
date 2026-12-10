@@ -328,6 +328,8 @@ for (const name of [
   "setBotMemory",
   "botProfile",
   "setBotProfile",
+  "botVoiceContext",
+  "rebuildBotVoiceContext",
   "botLearning",
   "setBotLearning",
   "mentionables",

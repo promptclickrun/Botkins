@@ -772,6 +772,9 @@ function writeBotProfileDirect(ws, botId, file, text) {
   const target = join(folder, file);
   writeFileSync(target + ".tmp", text, { mode: 0o600 });
   renameSync(target + ".tmp", target);
+  if (file === "IDENTITY.md" || file === "USER.md" || file === "PROACTIVE_PREFERENCES.md") {
+    ws.voiceContext?.schedule(botId);
+  }
 }
 
 function writeImportedSkill(ws, skill) {
