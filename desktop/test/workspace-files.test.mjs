@@ -118,6 +118,50 @@ test("a folder lists folders first, then names in natural order; hidden entries 
   await assert.rejects(files.list({ chatId: "c", path: join(dir, "gone") }), /doesn't exist any more/);
 });
 
+test("a list is one level a page at a time: offset and limit page in the same order, omitted counts what is after", async () => {
+  const dir = temp("pages");
+  for (let i = 0; i < 25; i++) write(join(dir, "f" + i + ".txt"), "content " + i);
+  write(join(dir, "sub", "deep", "far.txt"));
+  const files = new WorkspaceFiles({ places: () => ({ start: dir, places: [] }) });
+  const whole = (await files.list({ chatId: "c", path: dir })).entries.map((e) => e.name);
+  assert.equal(whole.length, 26, "one level: what is in sub is not listed");
+  assert.equal(whole[0], "sub");
+  const pages = [];
+  for (let offset = 0, page; offset === 0 || page.omitted > 0; offset += 10) {
+    page = await files.list({ chatId: "c", path: dir, offset, limit: 10 });
+    pages.push(page);
+  }
+  assert.deepEqual(pages.map((p) => [p.entries.length, p.omitted]), [[10, 16], [10, 6], [6, 0]]);
+  assert.deepEqual(pages.flatMap((p) => p.entries.map((e) => e.name)), whole, "the pages join up to the whole list");
+  assert.deepEqual((await files.list({ chatId: "c", path: dir, offset: 40, limit: 10 })).entries, [], "past the end is empty");
+  // A limit over the cap is the cap.
+  const capped = new WorkspaceFiles({ places: () => ({ start: dir, places: [] }), maxEntries: 5 });
+  assert.deepEqual([(await capped.list({ chatId: "c", path: dir, limit: 50 })).entries.length, (await capped.list({ chatId: "c", path: dir, limit: 50 })).omitted], [5, 21]);
+  // A file added between pages is in the next read, not lost: the folder changed, so it is read again.
+  write(join(dir, "f0a.txt"));
+  const after = await files.list({ chatId: "c", path: dir, offset: 1, limit: 3 });
+  assert.deepEqual(after.entries.map((e) => e.name), ["f0.txt", "f0a.txt", "f1.txt"]);
+});
+
+test("a list never reads a file's contents, and stats each entry of the page once", async () => {
+  const dir = temp("reads");
+  for (let i = 0; i < 30; i++) write(join(dir, "f" + i + ".bin"), "x".repeat(100));
+  // Nothing in the list may read a file: a file that cannot be read still lists with its size.
+  chmodSync(join(dir, "f0.bin"), 0o000);
+  const files = new WorkspaceFiles({ places: () => ({ start: dir, places: [] }) });
+  const real = files.readFolder.bind(files);
+  let reads = 0;
+  files.readFolder = (path) => (reads++, real(path));
+  const page = await files.list({ chatId: "c", path: dir, limit: 5 });
+  assert.equal(reads, 1, "the folder is read once");
+  assert.deepEqual(page.entries.map((e) => [e.name, e.size]), [["f0.bin", 100], ["f1.bin", 100], ["f2.bin", 100], ["f3.bin", 100], ["f4.bin", 100]]);
+  assert.equal(page.omitted, 25);
+  // The next page of an unchanged folder reuses the sorted read.
+  await files.list({ chatId: "c", path: dir, offset: 5, limit: 5 });
+  assert.equal(reads, 1, "the next page needs no second read of the folder");
+  chmodSync(join(dir, "f0.bin"), 0o600);
+});
+
 test("links are followed: a folder link lists as a folder, a broken one as a plain file", async () => {
   const dir = temp("links");
   const elsewhere = temp("elsewhere");
@@ -270,6 +314,10 @@ test("the link lets the three calls through for the owner alone, cut to their sh
   assert.deepEqual(remoteArgs("files.list", [{ chatId: "c1" }]), [{ chatId: "c1" }]);
   assert.deepEqual(remoteArgs("files.list", [{ chatId: "c1", path: "C:\\Users\\me" }]), [{ chatId: "c1", path: "C:\\Users\\me" }]);
   assert.deepEqual(remoteArgs("files.list", [{ chatId: "c1", path: "/" }]), [{ chatId: "c1", path: "/" }]);
+  // A page: a whole offset and a limit of 1 to 2,000.
+  assert.deepEqual(remoteArgs("files.list", [{ chatId: "c1", path: "/", offset: 500, limit: 500 }]), [{ chatId: "c1", path: "/", offset: 500, limit: 500 }]);
+  for (const bad of [{ offset: -1 }, { offset: 1.5 }, { offset: "5" }, { limit: 0 }, { limit: 2001 }, { limit: null }])
+    assert.throws(() => remoteArgs("files.list", [{ chatId: "c1", path: "/", ...bad }]), /can't be shown/, JSON.stringify(bad));
   for (const bad of [{ chatId: "c1", path: "app" }, { chatId: "c1", path: "/a/../b" }, { chatId: "c1", path: "~/x" }, { chatId: "c1", path: "\\\\server\\x" }, { chatId: "c1", path: "/a\nb" }, { chatId: "c1", path: "/" + "x".repeat(4100) }, { path: "/a" }, "x"])
     assert.throws(() => remoteArgs("files.list", [bad]), /can't be shown|Choose a chat/, JSON.stringify(bad).slice(0, 40));
   assert.deepEqual(remoteArgs("files.find", [{ chatId: "c1", path: "/a", query: "btn", limit: 20, more: 1 }]), [{ chatId: "c1", path: "/a", query: "btn", limit: 20 }]);

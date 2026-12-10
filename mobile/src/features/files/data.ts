@@ -6,14 +6,39 @@
 // After T3 Code's mobile file tree hook (apps/mobile/src/features/files/useFileTreeEntries.ts, MIT;
 // see THIRD-PARTY-NOTICES.txt), cut down to what the computer's calls give.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { FilePlace } from "@/link/types";
+import type { FileListing, FilePlace } from "@/link/types";
+import { usePart } from "@/state/hooks";
 import { api } from "@/state/link";
-import { type FindRow, findRows, flattenTree, type FolderState, restoreView, savedView, toggleExpanded } from "./tree";
+import { onComputerChange, useApp } from "@/state/store";
+import { cacheKey, FolderCache } from "./folderCache";
+import { type FindRow, findRows, flattenTree, type FolderState, LIST_PAGE, readyFolder, restoreView, savedView, toggleExpanded, withPage } from "./tree";
 
 const AT_ONCE = 4;
+/** A listing read this recently is shown without reading it again. */
+const FRESH_MS = 5000;
 /** Where each chat's tree was and what was open, kept while the app runs. */
 const remembered = new Map<string, ReturnType<typeof savedView>>();
 const errorText = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
+/**
+ * Folders already read, so a folder opened again shows at once and is read again behind it. Emptied when
+ * the computer's files change (revs.artifacts, moved by its file watcher), on Refresh, when the link
+ * comes back and when the computer changes.
+ */
+const listings = new FolderCache<FileListing>(300);
+onComputerChange(() => listings.clear());
+type ReadyFolder = Extract<FolderState, { status: "ready" }>;
+
+/** Empties the cache when the computer's files changed or the link came back. */
+function useFreshListings() {
+  const revision = usePart("revs")?.artifacts;
+  const online = useApp((state) => state.link === "online");
+  const seen = useRef<string>(undefined);
+  const key = String(revision ?? 0) + ":" + String(online);
+  useEffect(() => {
+    if (seen.current !== undefined && seen.current !== key) listings.clear();
+    seen.current = key;
+  }, [key]);
+}
 
 export function useFileTree(chatId: string, enabled: boolean) {
   const [start, setStart] = useState<string>();
@@ -25,12 +50,24 @@ export function useFileTree(chatId: string, enabled: boolean) {
   const [tries, setTries] = useState(0);
   const asked = useRef(new Set<string>());
   const queue = useRef<{ running: number; waiting: (() => Promise<void>)[] }>({ running: 0, waiting: [] });
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  useFreshListings();
 
   const load = useCallback(
     (path: string, again = false) => {
       if (asked.current.has(path) && !again) return;
       asked.current.add(path);
-      setFolders((old) => ({ ...old, [path]: again && old[path]?.status === "ready" ? old[path]! : { status: "loading" } }));
+      const key = cacheKey(chatId, path);
+      if (again) listings.drop(key);
+      const held = listings.peek(key);
+      setFolders((old) => ({ ...old, [path]: held ? readyFolder(held.value) : again && old[path]?.status === "ready" ? old[path]! : { status: "loading" } }));
+      if (held && Date.now() - held.at < FRESH_MS) return;
       const next = () => {
         const job = queue.current.waiting.shift();
         if (!job) return;
@@ -42,11 +79,12 @@ export function useFileTree(chatId: string, enabled: boolean) {
       };
       queue.current.waiting.push(async () => {
         try {
-          const listing = await api["files.list"]({ chatId, path });
-          setFolders((old) => ({ ...old, [path]: { status: "ready", entries: listing.entries, omitted: listing.omitted } }));
+          if (held) listings.drop(key);
+          const listing = await listings.load(key, () => api["files.list"]({ chatId, path, limit: LIST_PAGE }));
+          if (live.current) setFolders((old) => ({ ...old, [path]: readyFolder(listing) }));
         } catch (error) {
           asked.current.delete(path);
-          setFolders((old) => ({ ...old, [path]: { status: "error", error: errorText(error, "That folder can't be read.") } }));
+          if (live.current) setFolders((old) => (held && old[path]?.status === "ready" ? old : { ...old, [path]: { status: "error", error: errorText(error, "That folder can't be read.") } }));
         }
       });
       if (queue.current.running < AT_ONCE) next();
@@ -103,10 +141,22 @@ export function useFileTree(chatId: string, enabled: boolean) {
       setExpanded((old) => toggleExpanded(old, path));
     },
     refresh: () => {
+      listings.clear();
       if (!top) return setTries((n) => n + 1);
       asked.current = new Set();
       load(top, true);
       for (const path of expanded) load(path, true);
+    },
+    /** The next page of a big folder, after the rows already shown. */
+    more: (path: string) => {
+      const now = folders[path];
+      if (now?.status !== "ready" || now.next === undefined || now.loadingMore) return;
+      const at = now.next;
+      setFolders((old) => (old[path]?.status === "ready" ? { ...old, [path]: { ...(old[path] as ReadyFolder), loadingMore: true } } : old));
+      api["files.list"]({ chatId, path, offset: at, limit: LIST_PAGE }).then(
+        (listing) => live.current && setFolders((old) => ({ ...old, [path]: withPage(old[path], listing, at) })),
+        () => live.current && setFolders((old) => (old[path]?.status === "ready" ? { ...old, [path]: { ...(old[path] as ReadyFolder), loadingMore: false } } : old)),
+      );
     },
     retry: () => setTries((n) => n + 1),
   };

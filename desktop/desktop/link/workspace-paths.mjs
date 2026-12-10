@@ -14,6 +14,8 @@ export const WORKSPACE_FILES = "workspace-files-v1";
 export const WORKSPACE_FILE_METHODS = ["files.places", "files.list", "files.find"];
 /** The most entries one folder lists; `omitted` counts the rest. */
 export const MAX_LIST_ENTRIES = 2000;
+/** The page an app asks for (`limit`) so a big folder's first rows come back at once; `offset` asks for the next. */
+export const LIST_PAGE = 500;
 export const DEFAULT_FIND_RESULTS = 50;
 export const MAX_FIND_RESULTS = 200;
 export const MAX_FIND_QUERY = 200;
@@ -105,7 +107,8 @@ export function foldersOf(paths) {
 /**
  * The arguments of one of the calls, cut to their shape, or null for another call. A chat id (it says
  * which computer, and where the browser starts), a whole path (left out: the chat's start), a query of
- * 1 to 200 characters and a limit of 1 to 200.
+ * 1 to 200 characters and a limit of 1 to 200. A list may name a page: `offset` (entries to skip) and
+ * `limit` (1 to 2,000).
  */
 export function workspaceFileArgs(method, args) {
   if (!WORKSPACE_FILE_METHODS.includes(method)) return null;
@@ -119,7 +122,9 @@ export function workspaceFileArgs(method, args) {
   const path = input.path === undefined || input.path === null || input.path === "" ? undefined : input.path;
   if (method === "files.list") {
     if (path !== undefined && !cleanAbsolute(path)) throw new Error("That folder can't be shown.");
-    return [{ chatId: input.chatId, ...(path !== undefined && { path }) }];
+    const count = (value, min, max) => value === undefined || (Number.isInteger(value) && value >= min && value <= max);
+    if (!count(input.offset, 0, 10_000_000) || !count(input.limit, 1, MAX_LIST_ENTRIES)) throw new Error("That folder can't be shown.");
+    return [{ chatId: input.chatId, ...(path !== undefined && { path }), ...(input.offset !== undefined && { offset: input.offset }), ...(input.limit !== undefined && { limit: input.limit }) }];
   }
   if (typeof input.query !== "string" || !input.query.trim()) throw new Error("Type something to find.");
   if ((path !== undefined && !cleanAbsolute(path)) || input.query.length > MAX_FIND_QUERY || input.query.includes("\0") || (input.limit !== undefined && !(Number.isInteger(input.limit) && input.limit >= 1 && input.limit <= MAX_FIND_RESULTS)))

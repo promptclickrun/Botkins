@@ -3948,7 +3948,7 @@ export type Calls = {
   /** Where a chat's file browser starts, and its quick places ("workspace-files-v1", the owner's). */
   "files.places"(chatId: string): FilePlaces;
   /** One folder by its whole path; the chat's start without one. */
-  "files.list"(query: { chatId: string; path?: string }): FileListing;
+  "files.list"(query: { chatId: string; path?: string; offset?: number; limit?: number }): FileListing;
   /** Files and folders found by name (1 to 200 characters) under a folder (the chat's start without one), best first; `limit` 1 to 200, 50 unless said. */
   "files.find"(query: { chatId: string; path?: string; query: string; limit?: number }): FileFind;
   /** Clears the workspace cache. Chats, bots, panels and routines stay. Needs "maintenance-v1". */

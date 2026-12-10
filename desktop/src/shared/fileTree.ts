@@ -23,12 +23,36 @@ export type TreeEntry = {
 /** A quick place to jump to: the chat's working folder, its project's folders, home, a drive. */
 export type FilePlace = { path: string; name: string; kind: "working" | "project" | "home" | "disk" };
 export type FileListing = { path: string; name: string; parent: string | null; repo: boolean; entries: TreeEntry[]; omitted: number };
-/** What is known of one folder: being read, read (with how many entries were left out), or not readable (the computer's words). */
-export type FolderState = { status: "loading" } | { status: "ready"; entries: TreeEntry[]; omitted: number } | { status: "error"; error: string };
+/**
+ * What is known of one folder: being read, read (with how many entries were left out, and where the next
+ * page starts when the computer pages: `next`), or not readable (the computer's words).
+ */
+export type FolderState = { status: "loading" } | { status: "ready"; entries: TreeEntry[]; omitted: number; next?: number; loadingMore?: boolean } | { status: "error"; error: string };
 
 export type TreeRow =
   | { type: "entry"; key: string; name: string; depth: number; expanded: boolean; loading: boolean; entry: TreeEntry }
-  | { type: "note"; key: string; depth: number; tone: "muted" | "error"; text: string };
+  | { type: "note"; key: string; depth: number; tone: "muted" | "error"; text: string; more?: string };
+
+/** The entries one request asks for (the computer's LIST_PAGE, link/workspace-paths.mjs). A computer from before pages answers up to 2,000 and ignores it. */
+export const LIST_PAGE = 500;
+
+/**
+ * A folder's first page as read: `next` is where the next page starts, only when the computer paged
+ * (it answered no more than was asked and left some out).
+ */
+export function readyFolder(listing: Pick<FileListing, "entries" | "omitted">, offset = 0, limit = LIST_PAGE): FolderState {
+  const paged = listing.entries.length <= limit && listing.omitted > 0;
+  return { status: "ready", entries: listing.entries, omitted: listing.omitted, ...(paged && { next: offset + listing.entries.length }) };
+}
+
+/** A folder with its next page added after the entries already shown (one already there is not shown twice). */
+export function withPage(state: FolderState | undefined, listing: Pick<FileListing, "entries" | "omitted">, offset: number, limit = LIST_PAGE): FolderState {
+  if (state?.status !== "ready") return readyFolder(listing, offset, limit);
+  const have = new Set(state.entries.map((entry) => entry.path));
+  const entries = [...state.entries, ...listing.entries.filter((entry) => !have.has(entry.path))];
+  const more = listing.omitted > 0 && listing.entries.length > 0;
+  return { status: "ready", entries, omitted: listing.omitted, ...(more && { next: offset + listing.entries.length }) };
+}
 
 const NOTE = "\u0000";
 
@@ -53,7 +77,14 @@ export function flattenTree({ top, folders, expanded }: { top: string; folders: 
       rows.push({ type: "entry", key: entry.path, name: entry.name, depth, expanded: open, loading: open && (!folders[entry.path] || folders[entry.path]!.status === "loading"), entry });
       if (open) children(entry.path, depth + 1);
     }
-    if (state.omitted > 0) rows.push({ type: "note", key: path + NOTE + "more", depth, tone: "muted", text: state.omitted + " more not shown" });
+    if (state.omitted > 0)
+      rows.push(
+        state.loadingMore
+          ? { type: "note", key: path + NOTE + "more", depth, tone: "muted", text: "Loading more…" }
+          : state.next !== undefined
+            ? { type: "note", key: path + NOTE + "more", depth, tone: "muted", text: "Show more (" + state.omitted.toLocaleString("en-US") + " left)", more: path }
+            : { type: "note", key: path + NOTE + "more", depth, tone: "muted", text: state.omitted + " more not shown" },
+      );
   };
   children(top, 0);
   return rows;

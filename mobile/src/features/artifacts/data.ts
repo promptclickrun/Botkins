@@ -14,6 +14,7 @@ import { useCapability, useOnline, usePart } from "@/state/hooks";
 import { api } from "@/state/link";
 import { onComputerChange, useApp } from "@/state/store";
 import type { PathLinks } from "@/ui";
+import { FolderCache } from "../files/folderCache";
 import { readWholePage } from "../../../../desktop/src/shared/htmlFile";
 import { type Filter, inFilter, INLINE_PICTURE_MAX, INLINE_PICTURE_SHARP, type Known, kindOf, linkKey, mediaOf, type MessagePart, messageParts, PathResolver, TEXT_LIMIT, uniquePaths } from "./logic";
 
@@ -65,6 +66,14 @@ export function openArtifactList(botId: string) {
 
 type ListState = { items: Artifact[]; cursor: string | null; loaded: boolean; error?: string; loadingMore: boolean };
 const EMPTY: ListState = { items: [], cursor: null, loaded: false, loadingMore: false };
+/**
+ * The first page of each list opened (a bot's, a folder's), so a folder opened again shows at once and is
+ * read again behind it. Emptied when the index changes (revs.artifacts), on pull to refresh, when the
+ * link comes back and when the computer changes.
+ */
+const firstPages = new FolderCache<ArtifactPage>(100);
+onComputerChange(() => firstPages.clear());
+let firstPagesFor = "";
 
 /**
  * A bot's artifacts, newest first, a page at a time. Read again when the index changes on the computer
@@ -85,15 +94,24 @@ export function useArtifactList({ botId, folder, filter = "all", enabled = true 
   const held = useRef(key);
 
   useEffect(() => {
+    // The index moved, or the link came back or went: what is kept may be old.
+    const freshness = String(revision ?? 0) + ":" + String(online);
+    if (firstPagesFor !== freshness) {
+      firstPagesFor = freshness;
+      firstPages.clear();
+    }
     if (!enabled || !online || !botId) return;
     const number = ++asked.current;
-    // Another list: what was shown for the last one goes, except what still fits the filter.
+    const kept = firstPages.peek(key);
     if (held.current !== key) {
+      // Another list: what is kept for it shows at once (then is read again); else what was shown for the
+      // last one goes, except what still fits the filter, and the loading grid stands in for the rest.
       const sameFolder = held.current.split("\u0000").slice(0, 2).join("\u0000") === key.split("\u0000").slice(0, 2).join("\u0000");
       held.current = key;
-      setState((now) => (sameFolder ? { ...now, items: now.items.filter((item) => inFilter(filter, item)), cursor: null, error: undefined, loaded: false } : EMPTY));
+      setState((now) => (kept ? { items: kept.value.items, cursor: kept.value.nextCursor, loaded: true, loadingMore: false } : sameFolder ? { ...now, items: now.items.filter((item) => inFilter(filter, item)), cursor: null, error: undefined, loaded: false } : EMPTY));
     }
-    api["artifacts.list"]({ botId, ...(folder && { folder }), ...(kindOf(filter) && { kind: kindOf(filter) }) }).then(
+    if (kept) firstPages.drop(key);
+    firstPages.load(key, () => api["artifacts.list"]({ botId, ...(folder && { folder }), ...(kindOf(filter) && { kind: kindOf(filter) }) })).then(
       (page: ArtifactPage) => {
         if (number !== asked.current) return;
         page.items.forEach(remember);
@@ -128,6 +146,7 @@ export function useArtifactList({ botId, folder, filter = "all", enabled = true 
 
   const refresh = async () => {
     if (!online) return;
+    firstPages.clear();
     setRefreshing(true);
     // Done when the answer comes, or after a while if it doesn't.
     await new Promise<void>((done) => {

@@ -150,9 +150,23 @@ function RowMenu({ chatId, path, folder, goTo, children }: { chatId: string; pat
   );
 }
 
-function TreeRowView({ row, chatId, refused, onToggle, goTo }: { row: TreeRow; chatId: string; refused: boolean; onToggle: (path: string) => void; goTo: (path: string) => void }) {
+function TreeRowView({ row, chatId, refused, onToggle, onMore, goTo }: { row: TreeRow; chatId: string; refused: boolean; onToggle: (path: string) => void; onMore: (path: string) => void; goTo: (path: string) => void }) {
   const { colors } = useTheme();
   const indent = space.sm + row.depth * 18;
+  if (row.type === "note" && row.more)
+    return (
+      <Tap
+        sink={1}
+        feel="select"
+        onPress={() => onMore(row.more!)}
+        accessibilityRole="button"
+        style={{ minHeight: ROW, justifyContent: "center", marginHorizontal: space.sm, paddingLeft: indent + 34 - space.sm, paddingRight: space.lg, borderRadius: 12 }}
+      >
+        <T variant="footnote" color="accent">
+          {row.text}
+        </T>
+      </Tap>
+    );
   if (row.type === "note")
     return (
       <View style={{ minHeight: ROW, justifyContent: "center", paddingLeft: indent + 34, paddingRight: space.lg, paddingVertical: space.xs }}>
@@ -339,7 +353,7 @@ export default function FilesScreen() {
           estimatedItemSize={ROW}
           recycleItems
           keyboardDismissMode="on-drag"
-          renderItem={({ item }) => <TreeRowView row={item} chatId={chatId} refused={item.type === "entry" && tree.folders[item.key]?.status === "error"} onToggle={tree.toggle} goTo={goTo} />}
+          renderItem={({ item }) => <TreeRowView row={item} chatId={chatId} refused={item.type === "entry" && tree.folders[item.key]?.status === "error"} onToggle={tree.toggle} onMore={tree.more} goTo={goTo} />}
         />
       )}
     </Page>
