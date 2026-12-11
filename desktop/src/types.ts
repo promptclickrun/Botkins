@@ -604,6 +604,7 @@ export type Chat = {
     messages?: number;
     toolCount?: number;
     subagentCount?: number;
+    cache?: import("./shared/cacheWindow").ChatCacheState;
     updatedAt?: number;
   };
   /** The latest task list from session.todos_changed, kept after the turn. */
@@ -3061,6 +3062,8 @@ declare global {
       /** Says which chat is open in the window (null for none), so a phone isn't pinged for it. */
       viewing(chatId: string | null): Promise<void>;
       usage(days: number, filter?: UsageFilter): Promise<UsageReport>;
+      /** Prompt cache window state and recent request rows for one chat (#843). */
+      chatCache?(chatId: string, options?: { limit?: number }): Promise<import("./shared/cacheWindow").ChatCacheReport>;
       /** The Prices view ("usage-cost-v2"): the source and its date, the overrides, and with a model its price. */
       usagePrices?(model?: string): Promise<import("./shared/usageView").PriceInfo>;
       /** What the person did with a chat's side pane (docs/SIDE_PANE.md): chose a tab (null: Details), closed or pinned a panel, closed or opened the pane. */

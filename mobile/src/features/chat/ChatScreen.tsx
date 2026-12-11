@@ -28,7 +28,7 @@ import { agentFor, coordinatorModel, holdMessageModel, messageAgent, projectAgen
 import { type ChatView, chatContext, pendingSends, showToast, useApp } from "@/state/store";
 import { usePrefs } from "@/state/prefs";
 import { frostOf, frostUnder, rowFaceSize, rowTop, STRIP, TUCK } from "@/features/home/strip";
-import { contextPercent, contextTone } from "./contextMath";
+import { contextPercent, contextTone, formatCacheStatus } from "./contextMath";
 import { chatDockRoom, dockGap } from "@/ui/shape";
 import { AvatarMotion, BackdropLayer, BotAvatar, Button, Chip, EmptyState, Frost, Glass, IconButton, LinkBanner, Loading, radius, space, T, Tap, tint, triggerAccessibilityEscape, useEdgePaneRegistration, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
 import { VeiledChat } from "@/ui/theme";
@@ -193,13 +193,14 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
   const prompt = useTextPrompt();
   const rename = () => prompt.ask({ title: "Rename chat", value: chat.title, onSubmit: (title) => void attempt(api.renameChat(chat.id, title)) });
   const used = context ? contextPercent(context) : undefined;
+  const cacheSummary = context?.cache ? formatCacheStatus(context.cache) : null;
   const diff = useChangeCounts(project?.folder ? project.id : undefined, chat.folder);
   const files = useFilesMenu(chat.id); // Files mount
   const actions = [
     // The project's uncommitted changes lead, as their counts: a green +added and a red −removed (a menu row takes one color per image, so each count is its own).
     ...(project?.folder ? [changesAction(diff, colors)] : []),
     // Where the bar has no meter of its own, the menu's button is the meter and this line is its number.
-    ...(used !== undefined ? [{ id: "context", title: "Context · " + used + "% used", image: "circle.dashed" }] : []),
+    ...(used !== undefined ? [{ id: "context", title: "Context · " + used + "% used" + (cacheSummary ? " · " + cacheSummary : ""), image: "circle.dashed" }] : []),
     ...(bot && !chat.botIds ? [{ id: "new", title: "Start a side thread", image: "bubble.left.and.text.bubble.right" }] : []),
     ...(!chat.main && canShare && (mine ? teamSize > 1 : place === "invited") ? [{ id: "people", title: mine ? "Invite" : "People in this chat", image: mine ? "person.badge.plus" : "person.2" }] : []),
     // Before the first message the chat can still change its project and mode.

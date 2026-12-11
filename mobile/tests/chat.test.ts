@@ -6,7 +6,7 @@ import { createChatViewport, FOLLOW_LATEST_SLOP, latestMessageKeys, restingDockH
 import { test } from "node:test";
 import type { BoardItem, Bot, ModelInfo, RunSummary } from "../src/link/types";
 import { arrived, boardMessage, boardQuote, findSlashParent, findSlashSubcommand, findTrigger, insertSlashTag, joinDictation, matchCommandOptions, mentionKey, queuedActionLabel, resolveCommandOptions, segmentSlashTags, stripSlashRange, stripTrigger, teammates, toInput, waitingCopies, withBoardQuote } from "../src/features/chat/compose";
-import { chatRuns, chatTtft, contextBudget, contextParts, contextPercent, contextTone, formatContextTokens, formatTtft, tokens, usageSummary } from "../src/features/chat/contextMath";
+import { cacheTone, chatRuns, chatTtft, contextBudget, contextParts, contextPercent, contextTone, formatCacheShort, formatCacheStatus, formatContextTokens, formatTtft, tokens, usageSummary } from "../src/features/chat/contextMath";
 import { contextFact, effortRows, modelFacts } from "../src/features/models/facts";
 import { completeUpTo } from "../link-host/parts.mjs";
 
@@ -392,4 +392,12 @@ test("mobile contextMath re-exports Option B 4-way budget and TTFT stats, and ch
   assert.equal(formatTtft(ttft.avgMs), "1.5s");
   assert.equal(formatTtft(ttft.p50Ms), "1.5s");
   assert.equal(formatTtft(ttft.latestMs), "1.2s");
+
+  const now = 1_700_000_000_000;
+  assert.equal(formatCacheStatus({ status: "warm", ttlObserved: "1h", expiresAt: now + 52 * 60_000 }, now), "cache: 52m left");
+  assert.equal(formatCacheShort({ status: "estimated", ttlObserved: "auto", estimated: true, expiresAt: now + 4 * 60_000 }, now), "est.");
+  assert.equal(formatCacheStatus({ status: "broken", ttlObserved: "unknown", brokenReason: "compaction" }, now), "cache: broken");
+  assert.equal(formatCacheShort({ status: "unknown", ttlObserved: "unknown" }, now), "n/a");
+  assert.equal(cacheTone({ status: "warm", ttlObserved: "1h", expiresAt: now + 10 * 60_000 }, now), "success");
+  assert.equal(cacheTone({ status: "warm", ttlObserved: "5m", expiresAt: now + 3 * 60_000, ttlMismatch: true }, now), "warning");
 });

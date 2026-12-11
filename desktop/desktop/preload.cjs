@@ -459,6 +459,7 @@ for (const name of [
   "usage",
   "usageTurns",
   "chatUsage",
+  "chatCache",
   "usagePrices",
   "providerUsage",
   "sidePane",

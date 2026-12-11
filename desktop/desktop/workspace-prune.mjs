@@ -657,6 +657,9 @@ async function prune(ws, { keepDays, keepRuns, mode, dryRun, now, compact }) {
       tracked("prune.sql", () => ws.sqlite.pruneRunsSql(batch));
       await yieldLoop();
     }
+    if (mode === "delete" && !ws.sqlite.closed) {
+      tracked("prune.cacheWindows", () => ws.cacheWindows?.pruneBefore?.(cutoff));
+    }
   }
   tracked("prune.save", () => ws.save());
 

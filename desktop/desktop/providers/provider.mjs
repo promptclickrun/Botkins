@@ -94,7 +94,7 @@
  * Copilot runtime) holds all of it. With `includesCache`, the cached part is taken out, so
  * `inputTokens` is always the uncached input and a cache hit rate can be read from any of them.
  */
-export function usageData({ input, output, cacheRead, cacheWrite, cacheWrite1h, includesCache = false, ...rest }) {
+export function usageData({ input, output, cacheRead, cacheWrite, cacheWrite1h, cacheWrite5m, includesCache = false, ...rest }) {
   const count = (value) => (Number.isFinite(value) && value > 0 ? value : 0);
   const read = count(cacheRead);
   const write = count(cacheWrite);
@@ -104,6 +104,7 @@ export function usageData({ input, output, cacheRead, cacheWrite, cacheWrite1h, 
     cacheReadTokens: read,
     cacheWriteTokens: write,
     ...(count(cacheWrite1h) > 0 && { cacheWrite1hTokens: Math.min(count(cacheWrite1h), write) }),
+    ...(count(cacheWrite5m) > 0 && { cacheWrite5mTokens: Math.min(count(cacheWrite5m), write) }),
     ...rest,
   };
 }

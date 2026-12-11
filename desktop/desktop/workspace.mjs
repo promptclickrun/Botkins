@@ -331,6 +331,7 @@ import { backfillRunPrices } from "./pricing/backfill.mjs";
 import { costText, firstPromptTokens, runApiCost } from "./usage.mjs";
 import { meterOn } from "./providers/botkins/capabilities/meter.capability.mjs";
 import { usageTools } from "./usage-tool.mjs";
+import { CacheWindowTracker, isSameModelFamily, toolSetHash } from "./cache-windows.mjs";
 
 // This identifier only correlates a local bubble with its echo. The host still owns every queue and run ID.
 const clientMessageTag = id => typeof id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(id) ? { clientMessageId: id } : {};
@@ -531,6 +532,7 @@ export class Workspace {
       this.file = this.jsonFile;
       this.writer = new WorkspaceWriter(this.jsonFile);
     }
+    this.cacheWindows = new CacheWindowTracker({ sqlite: this.sqlite, log: (msg) => console.warn(msg) });
     this.providers =
       providers instanceof Providers ? providers : new Providers([new CopilotProvider({ connect: providers })]);
     // What runs a turn around the model: the Copilot runtime for every plan it can serve, or each
@@ -1820,6 +1822,10 @@ export class Workspace {
       const line = modelSwitchMessage(from, to, { catalog, cause });
       if (!line) continue;
       chat.messages.push(line);
+      this.recordCacheBreak(chat, "model_switch", {
+        provider: to?.provider,
+        model: to?.model,
+      });
       // The person's own switch is the line they saw last: the router's next pick starts afresh (Router.noteParentSwitch),
       // for the chat and for each speaker of a group or Project chat.
       delete chat.routerShown;
@@ -2965,11 +2971,12 @@ export class Workspace {
               chat.compacted = { text: summary.slice(0, 12000), through: chat.messages.length };
               chat.restartSession = true;
               delete chat.context;
+              this.recordCacheBreak(chat, "compaction", { runId: run.id });
               this.markChatSessionPromptsStale(chat);
               this.save();
             } else {
               unsubscribe = this.listen(session, run, (event) => {
-                this.compacted(session, event);
+                this.compacted(session, event, chat);
                 if (event.type === "session.usage_info" && !event.agentId && event.data) {
                   if (recordCanvas(run, chat, task, this.metered(event, chosen, task.claudeSessionKey, task))) {
                     contextUpdated = true;
@@ -2996,6 +3003,7 @@ export class Workspace {
                 chat.sessions[session.providerId].through = chat.messages.length;
               }
               if (!contextUpdated) delete chat.context;
+              this.recordCacheBreak(chat, "compaction", { runId: run.id });
               this.save();
             }
           } catch (error) {
@@ -3236,6 +3244,7 @@ export class Workspace {
     return this.locked(chatId, () => {
       idle();
       changeMainContext(chat, action, value);
+      this.recordCacheBreak(chat, "new_session");
       this.reactionTurns.forget(chatId);
       this.clearCatalogs();
       this.save();
@@ -4691,6 +4700,15 @@ export class Workspace {
       }
       if (chat.sessionId) chat.restartSession = false;
       else delete chat.restartSession;
+      // Compaction paths already record a `"compaction"` break (and recordBreak also suppresses a
+      // redundant `"new_session"` right after `"compaction"`). Only non-compaction restarts record `"new_session"`.
+      if (!chat.temporary && !chat.helper && !chat.compacted) {
+        this.recordCacheBreak(chat, "new_session", {
+          runId: run?.id ?? "",
+          provider: provider?.id,
+          model: (hosted?.model ?? choice)?.model,
+        });
+      }
     } else if (entry && entry.folder !== undefined && entry.folder !== folder) {
       // Only this harness's folder moved: delete and restart only this harness's session.
       this.harness.gateway.clearClaudeSession?.(claudeSessionKey);
@@ -5122,6 +5140,15 @@ export class Workspace {
     if (task) {
       task.contextEstimate = specContextBreakdown(sessionSpec);
       task.providerId = provider.id;
+      task.cacheRetention = sessionSpec.cacheRetention;
+      task.cacheSessionId = sessionSpec.sessionId;
+      const hostedEntry = (hosted?.inference?.providers ?? []).find((p) => p?.name === hosted?.model?.source);
+      task.cacheApi = hostedEntry?.config?.api ?? "";
+      task.toolSetHash = toolSetHash({
+        tools: sessionSpec.tools,
+        mcpServers: sessionSpec.mcpServers,
+        skills: sessionSpec.skills?.directories,
+      });
     }
     const session = await provider.openSession(sessionSpec);
     // For group members, openSession must not pre-populate `through` with chat.messages.length
@@ -5235,8 +5262,93 @@ export class Workspace {
     }
   }
   /** A session event that says the session was compacted: its next turn begins from the current prompt (session-prompts.mjs). */
-  compacted(session, event) {
-    if (event?.type === "session.compaction_complete" && !event.agentId && session?.promptKey) this.sessionPrompts.stale(session.promptKey);
+  compacted(session, event, chat = null) {
+    if (event?.type === "session.compaction_complete" && !event.agentId) {
+      if (session?.promptKey) this.sessionPrompts.stale(session.promptKey);
+      if (chat && !chat.temporary && !chat.helper) {
+        this.recordCacheBreak(chat, "compaction", {
+          sessionId: session?.id ?? chat.sessionId ?? chat.id,
+          provider: session?.providerId ?? chat.sessionProvider,
+          model: chat.model?.model,
+        });
+      }
+    }
+  }
+  /** Records one `assistant.usage` event (each request row) into `cache_windows` and updates `chat.context.cache` for main-agent rows only. */
+  recordCacheUsage(chat, run, task, event) {
+    if (!this.cacheWindows || !chat || chat.temporary || chat.helper) return null;
+    if (event?.type !== "assistant.usage" || event.agentId || !event.data) return null;
+    const data = event.data;
+    const selection = run?.model ?? task?.route?.choice ?? this.effectiveModel(chat);
+    const provider = selection?.provider ?? task?.providerId ?? chat.sessionProvider ?? "unknown";
+    const harness = selection?.harness ?? task?.route?.via ?? task?.providerId ?? provider;
+    const cacheRetention = task?.cacheRetention ?? (this.state.settings.longPromptCache === false ? "short" : "long");
+    const api = task?.cacheApi ?? "";
+    const sessionId = task?.cacheSessionId ?? chat.sessionId ?? chat.id;
+    const hash = task?.toolSetHash ?? null;
+    const selectedModel = selection?.model && selection.model !== "auto" && selection.model !== "default" ? selection.model : null;
+    const primaryModel = selectedModel ?? data.resolvedModel ?? data.model ?? null;
+    const rows = Array.isArray(data.requests) && data.requests.length ? data.requests : [data];
+    let lastMainState = null;
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      if (!row || typeof row !== "object") continue;
+      const rowModel = row.resolvedModel ?? row.model ?? data.resolvedModel ?? data.model ?? selection?.model ?? "unknown";
+      const isAux = Boolean(row.agentId || row.agent || (primaryModel && !isSameModelFamily(rowModel, primaryModel)));
+      const reqRunId = rows.length > 1 ? String(run?.id ?? "req") + "#" + i : String(run?.id ?? "req");
+      const res = this.cacheWindows.recordRequest({
+        chatId: chat.id,
+        sessionId,
+        runId: reqRunId,
+        provider,
+        model: rowModel,
+        harness,
+        api,
+        at: Number.isFinite(row.at) ? row.at : Number.isFinite(data.at) ? data.at : Date.now(),
+        scope: isAux ? "aux" : "main",
+        primaryModel,
+        cacheRetention: isAux ? null : cacheRetention,
+        ttlRequestedMs: row.ttlRequestedMs ?? (isAux ? undefined : data.ttlRequestedMs),
+        writeTokens: row.cacheWriteTokens ?? 0,
+        write1hTokens: row.cacheWrite1hTokens ?? 0,
+        write5mTokens: row.cacheWrite5mTokens ?? 0,
+        readTokens: row.cacheReadTokens ?? 0,
+        inputTokens: row.inputTokens ?? 0,
+        toolSetHash: isAux ? null : hash,
+      });
+      if (!isAux && res?.state) lastMainState = res.state;
+    }
+    if (lastMainState && chat.context) {
+      chat.context = { ...chat.context, cache: lastMainState, updatedAt: Date.now() };
+    }
+    return lastMainState;
+  }
+  /** Records a prefix-breaking event (compaction, model_switch, tool_set_change, new_session) for a chat. */
+  recordCacheBreak(chat, reason, extra = {}) {
+    if (!this.cacheWindows || !chat || chat.temporary || chat.helper) return null;
+    const selection = this.effectiveModel(chat);
+    const state = this.cacheWindows.recordBreak({
+      chatId: chat.id,
+      reason,
+      runId: extra.runId ?? "",
+      sessionId: extra.sessionId ?? chat.sessionId ?? chat.id,
+      provider: extra.provider ?? selection?.provider ?? chat.sessionProvider ?? "unknown",
+      model: extra.model ?? selection?.model ?? "unknown",
+      harness: extra.harness ?? selection?.harness ?? null,
+      at: extra.at ?? Date.now(),
+      toolSetHash: extra.toolSetHash ?? null,
+    });
+    if (state && chat.context) {
+      chat.context = { ...chat.context, cache: state, updatedAt: Date.now() };
+    }
+    return state;
+  }
+  /** Returns one chat's prompt cache window report for Link `chatCache` and `botkins usage cache <chat>`. */
+  chatCache(chatId, { limit = 100 } = {}) {
+    const chat = this.state.chats.find((c) => c.id === chatId);
+    if (!chat) return null;
+    const botName = this.state.bots.find((b) => b.id === chat.botId)?.name ?? "Deleted bot";
+    return this.cacheWindows.chatReport(chat.id, { title: chat.title, botId: chat.botId, botName, limit });
   }
   /**
    * Decides whether a chat resuming after an idle gap should be compacted before its next turn.
@@ -6573,10 +6685,15 @@ export class Workspace {
     const overrides = this.state.settings.pricing?.overrides;
     const contextLimit = meterLimit(known);
     const speed = selection?.speed;
+    const cache = this.cacheWindows?.chatState?.(chat.id);
+    const cacheRetention = this.state.settings.longPromptCache === false ? "short" : "long";
     return {
       on: true,
       chatApi: Math.round(chatApi * 1e9) / 1e9,
       chatPriced,
+      ...(selection?.provider && { provider: selection.provider }),
+      cacheRetention,
+      ...(cache && { cache }),
       ...(speed && { speed }),
       ...(contextLimit && { contextLimit }),
       ...(this.prices?.dir && { pricesDir: this.prices.dir }),
@@ -7124,9 +7241,10 @@ export class Workspace {
         run.model = { ...current, ...(provider && { provider }), ...(harness && { harness }) };
       }
       unsubscribe = this.listen(session, run, (event) => {
-        this.compacted(session, event);
+        this.compacted(session, event, chat);
         if (event.type === "session.usage_info" || event.type === "assistant.usage") {
           if (recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen, task.claudeSessionKey, task))) {
+            if (event.type === "assistant.usage") this.recordCacheUsage(chat, run, task, event);
             if (event.type === "session.usage_info") onContext?.();
             this.notify();
           }
@@ -7253,7 +7371,7 @@ export class Workspace {
       if (task.call?.botId === bot.id) noteCallModel(task.call, run.model);
       const handleMemberEvent = (event) => {
         const { type, data, agentId } = event;
-        this.compacted(session, event);
+        this.compacted(session, event, chat);
         if (!event.agentId && !event.data?.parentToolCallId) {
           if (event.type === "tool.execution_start" && task.routerHold) holdInterim(task);
           else if (event.type === "tool.execution_start") {
@@ -7295,6 +7413,7 @@ export class Workspace {
             task.lastUsageInfo = { event, selection: run.model ?? chosen };
           }
           if (recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen, task.claudeSessionKey, task))) {
+            if (type === "assistant.usage") this.recordCacheUsage(chat, run, task, event);
             // Tag this member's reasoning, and show only its own while it thinks.
             if (type.startsWith("assistant.reasoning")) {
               const entry = run.reasoning?.find((r) => r.id === data?.reasoningId);
@@ -7516,7 +7635,9 @@ export class Workspace {
         if (task.stopped || this.closing) return;
         if (transcript) {
           unsubscribe = session.on(event => {
-            if (event.type === "assistant.usage") recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen));
+            if (event.type === "assistant.usage") {
+              recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen));
+            }
           });
           const result = await session.send({ prompt: transcript });
           if (task.stopped || this.closing) return;
@@ -7525,6 +7646,7 @@ export class Workspace {
           chat.compacted = { text: summary.slice(0, 12000), through: at + 1 };
           chat.restartSession = true;
           delete chat.context;
+          this.recordCacheBreak(chat, "compaction", { runId: run.id });
         }
         chat.messages.push({ role: "command", plain: true, time: Date.now(), runId: run.id, text: transcript ? "The conversation so far was summarized." : "The conversation is already empty." });
         Object.assign(run, { command: "compact", status: "Completed" });
@@ -7534,7 +7656,10 @@ export class Workspace {
         // Proposals and tool results stay out of the conversation. Only the host's
         // selection below becomes a message. A restarted read-only check can run afresh.
         unsubscribe = session.on((event) => {
-          if (event.type === "assistant.usage" || event.type === "session.usage_info") recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen, task.claudeSessionKey, task));
+          if (event.type === "assistant.usage" || event.type === "session.usage_info") {
+            recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen, task.claudeSessionKey, task));
+            if (event.type === "assistant.usage") this.recordCacheUsage(chat, run, task, event);
+          }
         });
         if (!task.stopped && !this.closing && this.proactive.current(chat, check.person)) {
           check.live = [];
@@ -7546,7 +7671,7 @@ export class Workspace {
         return;
       }
       const handleTurnEvent = (event) => {
-        this.compacted(session, event);
+        this.compacted(session, event, chat);
         if (!event.agentId && !event.data?.parentToolCallId) {
           if (event.type === "tool.execution_start") {
             // A reaction/child-result/wake turn that starts real tool work (anything beyond a silent `react`/`emote`
@@ -7606,7 +7731,10 @@ export class Workspace {
           if (event.type === "session.usage_info" && !event.agentId && event.data) {
             task.lastUsageInfo = { event, selection: run.model ?? chosen };
           }
-          if (recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen, task.claudeSessionKey, task))) this.notify();
+          if (recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen, task.claudeSessionKey, task))) {
+            if (event.type === "assistant.usage") this.recordCacheUsage(chat, run, task, event);
+            this.notify();
+          }
           else recordActivity(run, event, () => {
             if (event.type === "tool.execution_start" || event.type === "tool.execution_complete") this.saveSoon(run);
             else this.notify({ kind: "tool-step", runId: run.id, stepId: event.data.toolCallId });

@@ -3,6 +3,7 @@
 // can run it. The cost at API prices (layout B) is the computer's shared math: costMeter.ts, which
 // re-exports desktop/src/shared/costMeter.ts.
 export * from "./costMeter";
+export * from "./cacheWindow";
 export * from "../../../../desktop/src/shared/contextBudget";
 import type { ChatContext, RunSummary, Usage } from "@/link/types";
 import { compactNumber } from "../../state/time";

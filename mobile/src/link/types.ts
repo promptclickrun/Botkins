@@ -851,6 +851,7 @@ export type ChatContext = {
   messages?: number;
   toolCount?: number;
   subagentCount?: number;
+  cache?: import("../features/chat/cacheWindow").ChatCacheState;
   updatedAt?: number;
 };
 /** A person's saved message pin in a chat ("message-pins-v1"). */
@@ -4061,6 +4062,7 @@ export type Calls = {
   usageTurns(options?: { chatId?: string; botId?: string; limit?: number }): UsageTurn[];
   /** One chat's usage, the /cost data. Needs "usage-cost-v2". */
   chatUsage(chatId: string, options?: { limit?: number }): ChatUsage;
+  chatCache(chatId: string, options?: { limit?: number }): import("../features/chat/cacheWindow").ChatCacheReport;
   /** Where prices come from, the overrides, and with a model its price. Needs "usage-cost-v2". */
   usagePrices(model?: string): import("../features/usage/view").PriceInfo;
   /** The usage table of 7, 30 or 90 days as the text of a .csv file. Needs "files-v1". */

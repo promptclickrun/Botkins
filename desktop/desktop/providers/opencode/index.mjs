@@ -134,15 +134,30 @@ async function listMcpTools(name, config) {
 export function nativeUsage(native, model) {
   const records = native && typeof native === "object" ? [native, ...Object.values(native).filter((v) => v && typeof v === "object" && !Array.isArray(v))] : [];
   let cacheWrite1h = 0;
+  let cacheWrite5m = 0;
+  let hasCacheCreation = false;
   let resolvedModel;
   for (const record of records) {
-    const hour = record.cache_creation?.ephemeral_1h_input_tokens ?? record.usage?.cache_creation?.ephemeral_1h_input_tokens;
-    if (!cacheWrite1h && Number.isFinite(hour) && hour > 0) cacheWrite1h = hour;
+    const creation = record.cache_creation ?? record.usage?.cache_creation;
+    if (creation && typeof creation === "object") {
+      if (Number.isFinite(creation.ephemeral_1h_input_tokens) || Number.isFinite(creation.ephemeral_5m_input_tokens)) {
+        hasCacheCreation = true;
+      }
+      const hour = creation.ephemeral_1h_input_tokens;
+      const five = creation.ephemeral_5m_input_tokens;
+      if (!cacheWrite1h && Number.isFinite(hour) && hour > 0) cacheWrite1h = hour;
+      if (!cacheWrite5m && Number.isFinite(five) && five > 0) cacheWrite5m = five;
+    }
     const said = [record.responseModel, record.modelId, record.response?.model].find((v) => typeof v === "string" && v);
     resolvedModel ??= said;
   }
   const bare = String(model ?? "").split("/").at(-1);
-  return { cacheWrite1h, ...(resolvedModel && resolvedModel !== model && resolvedModel !== bare && { resolvedModel }) };
+  return {
+    cacheWrite1h,
+    ...(cacheWrite5m > 0 && { cacheWrite5m }),
+    ...(hasCacheCreation && { hasCacheCreation: true }),
+    ...(resolvedModel && resolvedModel !== model && resolvedModel !== bare && { resolvedModel }),
+  };
 }
 
 /** An engine ask's one decision (OpenCodeSession.openAsk). */
@@ -264,10 +279,20 @@ export class OpenCodeSession extends ProviderSession {
     const cacheWrite = data.tokens.cache?.write ?? 0;
     const said = nativeUsage(data.native, this.model.model);
     const { resolvedModel } = said;
-    const cacheWrite1h = Math.min(said.cacheWrite1h || this.cacheWrite1h(cacheWrite), cacheWrite);
+    // When the provider explicitly sent `cache_creation`, trust its 1h/5m split (including 0 for 1h);
+    // otherwise ask the session (which checks tapped gateway headers before falling back).
+    const cacheWrite1h = said.hasCacheCreation
+      ? Math.min(said.cacheWrite1h, cacheWrite)
+      : Math.min(said.cacheWrite1h || this.cacheWrite1h(cacheWrite), cacheWrite);
+    const cacheWrite5m = said.cacheWrite5m > 0 ? Math.min(said.cacheWrite5m, cacheWrite) : 0;
     // Each step is one model request, priced on its own (pricing/index.mjs).
     if ((turn.requests ??= []).length < 1000)
-      turn.requests.push({ ...usageData({ input, output, cacheRead, cacheWrite, cacheWrite1h }), model: this.model.model, ...(resolvedModel && { resolvedModel }) });
+      turn.requests.push({
+        ...usageData({ input, output, cacheRead, cacheWrite, cacheWrite1h, ...(cacheWrite5m > 0 && { cacheWrite5m }) }),
+        model: this.model.model,
+        ...(resolvedModel && { resolvedModel }),
+        at: Date.now(),
+      });
     turn.usage.input += input;
     turn.usage.output += output;
     turn.usage.cacheRead += cacheRead;

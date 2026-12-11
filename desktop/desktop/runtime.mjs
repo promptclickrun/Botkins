@@ -703,12 +703,17 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
         : void routines.setEnabled(chatId, id, action === "resume"),
     testNotification: () => notifier.test(),
     // `options.harness` narrows the report to one harness's turns; an older window or phone sends none.
-    usage: (days, options) => usageReport(workspace.state, { days, timeZone: zone(), ...usageOptions(options), range: usageRange(options) }),
+    usage: (days, options) => usageReport(workspace.state, { days, timeZone: zone(), ...usageOptions(options), range: usageRange(options), cacheWindows: workspace.cacheWindows }),
     // "usage-cost-v2": the per-turn ledger, one chat's breakdown (the /cost data) and the Prices view (desktop/usage.mjs, pricing/index.mjs).
     usageTurns: (options) => usageTurns(workspace.state, { chatId: options?.chatId, botId: options?.botId, limit: options?.limit }),
     jobUsage: (jobId) => jobUsage(workspace.state, jobId),
     chatUsage: (chatId, options) => {
       const found = chatUsage(workspace.state, String(chatId), { limit: options?.limit });
+      if (!found) throw new Error("There is no chat with that id.");
+      return found;
+    },
+    chatCache: (chatId, options) => {
+      const found = workspace.chatCache(String(chatId), { limit: options?.limit });
       if (!found) throw new Error("There is no chat with that id.");
       return found;
     },

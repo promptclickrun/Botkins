@@ -385,7 +385,7 @@ class ClaudeSession extends ProviderSession {
         // Each model request, the helpers' too, as Anthropic reports it: the model that answered,
         // its speed and its tokens, so each is priced on its own (pricing/index.mjs).
         if (e.type === "message_start" && e.message) {
-          const request = { model: e.message.model, usage: { ...e.message.usage } };
+          const request = { model: e.message.model, usage: { ...e.message.usage }, at: Date.now(), ...(agentId && { agentId }) };
           turn.open.set(agentId ?? "", request);
           if (turn.requests.length < 1000) turn.requests.push(request);
         } else if (e.type === "message_delta" && e.usage) {
@@ -731,14 +731,17 @@ export function claudeModelName(m) {
 export function claudeRequests(streamed = [], modelUsage = {}) {
   const used = Object.entries(modelUsage && typeof modelUsage === "object" ? modelUsage : {});
   const tokens = (row) => row.inputTokens + row.outputTokens + row.cacheReadTokens + row.cacheWriteTokens;
-  const rows = streamed.map(({ model, usage = {} }) => ({
+  const rows = streamed.map(({ model, usage = {}, at, agentId }) => ({
       model,
       inputTokens: usage.input_tokens || 0,
       outputTokens: usage.output_tokens || 0,
       cacheReadTokens: usage.cache_read_input_tokens || 0,
       cacheWriteTokens: usage.cache_creation_input_tokens || 0,
       ...(usage.cache_creation?.ephemeral_1h_input_tokens > 0 && { cacheWrite1hTokens: usage.cache_creation.ephemeral_1h_input_tokens }),
+      ...(usage.cache_creation?.ephemeral_5m_input_tokens > 0 && { cacheWrite5mTokens: usage.cache_creation.ephemeral_5m_input_tokens }),
       ...(usage.speed === "fast" && { speed: "fast" }),
+      ...(Number.isFinite(at) && { at }),
+      ...(agentId && { agentId }),
     }));
   const whole = used.map(([model, use]) => ({
     model: use?.canonicalModel || model,
@@ -747,6 +750,7 @@ export function claudeRequests(streamed = [], modelUsage = {}) {
     cacheReadTokens: use?.cacheReadInputTokens || 0,
     cacheWriteTokens: use?.cacheCreationInputTokens || 0,
     ...(use?.cacheCreationEphemeral1hInputTokens > 0 && { cacheWrite1hTokens: use.cacheCreationEphemeral1hInputTokens }),
+    ...(use?.cacheCreationEphemeral5mInputTokens > 0 && { cacheWrite5mTokens: use.cacheCreationEphemeral5mInputTokens }),
   }));
   // The stream's rows are used only when they hold all the turn's tokens (a helper's requests may
   // not stream); else the result's per-model totals, priced as one request per model.

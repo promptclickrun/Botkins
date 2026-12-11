@@ -379,6 +379,7 @@ const POLICY = {
   usage: "owner",
   usageTurns: "owner",
   chatUsage: "owner",
+  chatCache: "owner",
   usagePrices: "owner",
   exportUsageText: "owner",
   exportUsageFile: "owner",

@@ -278,6 +278,49 @@ const MCP_CATALOG_COLUMNS = [
   ["mcp_server_state", "fail_key", "TEXT"],
 ];
 
+// Per-request prompt cache window tracking (#843). Stores timestamps, token counts, TTLs, and
+// prefix-break metadata only — never prompt text.
+const CACHE_WINDOWS_SQL = `
+CREATE TABLE IF NOT EXISTS cache_windows (
+  chat_id TEXT NOT NULL,
+  session_id TEXT,
+  run_id TEXT NOT NULL DEFAULT '',
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  harness TEXT,
+  at INTEGER NOT NULL,
+  ttl_requested_ms INTEGER,
+  ttl_observed TEXT,
+  write_tokens INTEGER NOT NULL DEFAULT 0,
+  write_1h_tokens INTEGER NOT NULL DEFAULT 0,
+  read_tokens INTEGER NOT NULL DEFAULT 0,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  expires_at INTEGER,
+  event_kind TEXT NOT NULL DEFAULT 'request',
+  break_reason TEXT,
+  cold_miss INTEGER NOT NULL DEFAULT 0,
+  ttl_mismatch INTEGER NOT NULL DEFAULT 0,
+  estimated INTEGER NOT NULL DEFAULT 0,
+  tool_set_hash TEXT,
+  scope TEXT NOT NULL DEFAULT 'main',
+  PRIMARY KEY (chat_id, at, run_id)
+);
+CREATE INDEX IF NOT EXISTS idx_cache_windows_chat ON cache_windows(chat_id, at DESC);
+CREATE INDEX IF NOT EXISTS idx_cache_windows_prefix ON cache_windows(chat_id, scope, provider, model, at DESC);
+CREATE INDEX IF NOT EXISTS idx_cache_windows_at ON cache_windows(at DESC);
+`;
+
+const CACHE_WINDOWS_COLUMNS = [
+  ["cache_windows", "harness", "TEXT"],
+  ["cache_windows", "event_kind", "TEXT NOT NULL DEFAULT 'request'"],
+  ["cache_windows", "break_reason", "TEXT"],
+  ["cache_windows", "cold_miss", "INTEGER NOT NULL DEFAULT 0"],
+  ["cache_windows", "ttl_mismatch", "INTEGER NOT NULL DEFAULT 0"],
+  ["cache_windows", "estimated", "INTEGER NOT NULL DEFAULT 0"],
+  ["cache_windows", "tool_set_hash", "TEXT"],
+  ["cache_windows", "scope", "TEXT NOT NULL DEFAULT 'main'"],
+];
+
 function addMissingColumns(db, columns) {
   for (const [table, column, type] of columns) {
     const has = db.prepare("PRAGMA table_info(" + table + ")").all().some((row) => row.name === column);
@@ -464,7 +507,9 @@ export function openWorkspaceDb(dbPath) {
   }
   db.exec(MCP_CATALOG_SQL);
   db.exec(SCOPE_POLICY_SQL);
+  db.exec(CACHE_WINDOWS_SQL);
   addMissingColumns(db, MCP_CATALOG_COLUMNS);
+  addMissingColumns(db, CACHE_WINDOWS_COLUMNS);
   setPrivateMode(dbPath);
   setPrivateMode(dbPath + "-wal");
   setPrivateMode(dbPath + "-shm");
@@ -1289,6 +1334,7 @@ export class SqliteWorkspaceStore {
     }
 
     this._prepareMcpCatalog(db);
+    this._prepareCacheWindows(db);
 
     // Optional FTS5 trigram index for fast substring/phrase session_search over `messages`.
     // Backed by an explicit integer `doc_id` mapping table (`messages_fts_doc`) so rowids remain
@@ -3348,6 +3394,115 @@ export class SqliteWorkspaceStore {
       perBot[row.tool] = { count: Number(row.count) || 0, lastUsed: Number(row.last_used) || 0 };
     }
     return out;
+  }
+
+  _prepareCacheWindows(db) {
+    Object.assign(this._stmt, {
+      insertCacheWindow: db.prepare(
+        `INSERT OR REPLACE INTO cache_windows (
+           chat_id, session_id, run_id, provider, model, harness, at,
+           ttl_requested_ms, ttl_observed, write_tokens, write_1h_tokens,
+           read_tokens, input_tokens, expires_at, event_kind, break_reason,
+           cold_miss, ttl_mismatch, estimated, tool_set_hash, scope
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ),
+      selectLatestCacheWindow: db.prepare(
+        "SELECT * FROM cache_windows WHERE chat_id = ? AND scope = 'main' ORDER BY at DESC, rowid DESC LIMIT 1",
+      ),
+      selectLatestPrefixCacheWindow: db.prepare(
+        "SELECT * FROM cache_windows WHERE chat_id = ? AND provider = ? AND model = ? AND scope = ? AND event_kind = 'request' ORDER BY at DESC, rowid DESC LIMIT 1",
+      ),
+      selectLatestBreakCacheWindow: db.prepare(
+        "SELECT * FROM cache_windows WHERE chat_id = ? AND scope = 'main' AND event_kind = 'break' ORDER BY at DESC, rowid DESC LIMIT 1",
+      ),
+      selectCacheWindowsForChat: db.prepare(
+        "SELECT * FROM cache_windows WHERE chat_id = ? ORDER BY at DESC, rowid DESC LIMIT ?",
+      ),
+      selectCacheWindowsRange: db.prepare(
+        "SELECT * FROM cache_windows WHERE at >= ? AND at <= ? ORDER BY at ASC, rowid ASC",
+      ),
+      selectSessionTtlMismatch: db.prepare(
+        "SELECT 1 AS hit FROM cache_windows WHERE chat_id = ? AND COALESCE(session_id, '') = COALESCE(?, '') AND scope = 'main' AND ttl_mismatch = 1 LIMIT 1",
+      ),
+      pruneCacheWindowsBefore: db.prepare("DELETE FROM cache_windows WHERE at < ?"),
+    });
+  }
+
+  /** Insert or replace one prompt cache window row (request or prefix-break event). */
+  insertCacheWindow(row) {
+    if (this.closed || !row?.chat_id) return;
+    this._stmt.insertCacheWindow.run(
+      String(row.chat_id),
+      row.session_id != null ? String(row.session_id) : null,
+      String(row.run_id ?? ""),
+      String(row.provider ?? "unknown"),
+      String(row.model ?? "unknown"),
+      row.harness != null ? String(row.harness) : null,
+      Math.floor(Number(row.at) || Date.now()),
+      row.ttl_requested_ms != null && Number.isFinite(row.ttl_requested_ms) ? Math.floor(row.ttl_requested_ms) : null,
+      row.ttl_observed != null ? String(row.ttl_observed) : null,
+      Math.max(0, Math.floor(Number(row.write_tokens) || 0)),
+      Math.max(0, Math.floor(Number(row.write_1h_tokens) || 0)),
+      Math.max(0, Math.floor(Number(row.read_tokens) || 0)),
+      Math.max(0, Math.floor(Number(row.input_tokens) || 0)),
+      row.expires_at != null && Number.isFinite(row.expires_at) ? Math.floor(row.expires_at) : null,
+      row.event_kind === "break" ? "break" : "request",
+      row.break_reason != null ? String(row.break_reason) : null,
+      row.cold_miss ? 1 : 0,
+      row.ttl_mismatch ? 1 : 0,
+      row.estimated ? 1 : 0,
+      row.tool_set_hash != null ? String(row.tool_set_hash) : null,
+      row.scope === "aux" ? "aux" : "main",
+    );
+  }
+
+  /** Latest main-window `cache_windows` row for a chat, or null. */
+  latestCacheWindow(chatId) {
+    if (this.closed || !chatId) return null;
+    return this._stmt.selectLatestCacheWindow.get(String(chatId)) ?? null;
+  }
+
+  /** Latest request row for a specific `(chatId, provider, model, scope)` prefix, or null. */
+  latestPrefixCacheWindow(chatId, provider, model, scope = "main") {
+    if (this.closed || !chatId) return null;
+    return this._stmt.selectLatestPrefixCacheWindow.get(
+      String(chatId),
+      String(provider ?? "unknown"),
+      String(model ?? "unknown"),
+      scope === "aux" ? "aux" : "main",
+    ) ?? null;
+  }
+
+  /** Latest main-window break event for a chat, or null. */
+  latestBreakCacheWindow(chatId) {
+    if (this.closed || !chatId) return null;
+    return this._stmt.selectLatestBreakCacheWindow.get(String(chatId)) ?? null;
+  }
+
+  /** Recent `cache_windows` rows for a chat, newest first. */
+  listCacheWindows(chatId, { limit = 100 } = {}) {
+    if (this.closed || !chatId) return [];
+    const cap = Math.max(1, Math.min(2000, Math.floor(Number(limit)) || 100));
+    return this._stmt.selectCacheWindowsForChat.all(String(chatId), cap);
+  }
+
+  /** All `cache_windows` rows within `[fromMs, toMs]`, oldest first. */
+  listCacheWindowsSince(fromMs, toMs = Date.now()) {
+    if (this.closed) return [];
+    return this._stmt.selectCacheWindowsRange.all(Math.floor(Number(fromMs) || 0), Math.floor(Number(toMs) || Date.now()));
+  }
+
+  /** True when a 1h->5m TTL mismatch was already recorded for `(chatId, sessionId)`. */
+  hasSessionTtlMismatch(chatId, sessionId) {
+    if (this.closed || !chatId) return false;
+    return Boolean(this._stmt.selectSessionTtlMismatch.get(String(chatId), sessionId != null ? String(sessionId) : ""));
+  }
+
+  /** Delete `cache_windows` rows older than `cutoffMs`; returns count deleted. */
+  pruneCacheWindowsBefore(cutoffMs) {
+    if (this.closed || !Number.isFinite(cutoffMs)) return 0;
+    const res = this._stmt.pruneCacheWindowsBefore.run(Math.floor(cutoffMs));
+    return Number(res?.changes ?? 0);
   }
 
   /**
