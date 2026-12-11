@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+
+const src = fileURLToPath(new URL("../src/", import.meta.url));
+const bundle = await build({
+  absWorkingDir: src, entryPoints: ["./inboxQueue.ts"], bundle: true, write: false, format: "esm",
+  jsx: "automatic", loader: { ".css": "empty" }, define: { "process.env.NODE_ENV": '"production"' },
+  // WorkBar's waitingTasks is real; only the Vite-provided avatar artwork is absent in Node.
+  plugins: [{ name: "omit-art", setup(b) {
+    b.onLoad({ filter: /[/\\]Avatar\.tsx$/ }, () => ({ contents: "export const BotAvatar = () => null" }));
+  } }],
+});
+const { inboxRows, inboxCount } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`);
+
+const now = new Date(2026, 2, 8, 16).getTime();
+const chat = { id: "chat", botId: "bot", title: "Trip", projectId: "p", messages: [] };
+const question = { id: "one", chatId: chat.id, botId: "bot", kind: "question", title: "Which train?", time: now, freeform: true };
+const review = { id: "task", title: "Tickets", status: "review", review: "person", botId: "bot", runId: "result", priority: "normal", updatedAt: now - 1 };
+const run = { id: "live", title: "Plan", chatId: chat.id, status: "Working", time: now - 10 };
+const state = {
+  bots: [{ id: "bot", name: "Scout" }], chats: [chat], projects: [{ id: "p", name: "Coast" }],
+  requests: [question], tasks: [review], runs: [run], streams: {}, intents: {},
+};
+
+test("one row per decision, not per chat or copy of the waiting run", () => {
+  const approval = { ...question, id: "two", kind: "permission", time: now - 2 };
+  const snapshot = { ...state, requests: [approval, question, question], tasks: [review, review] };
+  const rows = inboxRows(snapshot, now);
+  assert.deepEqual(rows.map(r => [r.group, r.request?.id ?? r.task.id]), [["needs", "one"], ["needs", "task"], ["needs", "two"]]);
+  assert.equal(inboxCount(snapshot), rows.length);
+  assert.equal(rows[0].project.name, "Coast");
+});
+
+const person = { kind: "person", id: "m_me" };
+const member = (agents, today) => ({ me: { memberId: person.id, role: { perms: { agents, today } } } });
+
+test("chat input, work, owner approvals and project links have separate rights", () => {
+  const snapshot = {
+    ...state, requests: [question, { ...question, kind: "permission", id: "permission" }, { ...question, kind: "secure", id: "secret" }],
+    tasks: [{ ...review, chatId: chat.id, reviewers: [person] }, { ...review, id: "other", status: "blocked" }],
+  };
+  const asking = { ...snapshot, team: member(["view", "chat"], []) };
+  assert.equal(inboxCount(asking), 1);
+  assert.deepEqual(inboxRows(asking, now).map(r => [r.request.id, r.task, r.project]), [["one", undefined, undefined]]);
+  for (const right of ["view", "use"]) {
+    const work = { ...snapshot, team: member([], [right]) };
+    assert.equal(inboxCount(work), 1);
+    assert.deepEqual(inboxRows(work, now).map(r => [r.task.id, r.chat, r.project]), [["task", undefined, undefined]]);
+  }
+  assert.equal(inboxCount({ ...snapshot, remote: { using: { member: true } } }), 0, "unresolved member role");
+  assert.equal(inboxCount({ ...snapshot, team: member(["view"], []) }), 0);
+});
+
+test("only this person's pending gates, reviews, blocked and active assigned tasks need them", () => {
+  const gate = { kind: "person_approval", stageId: "spec", waitingOn: [person] };
+  const tasks = [
+    { ...review, id: "spec", review: "auto", gate },
+    { ...review, id: "not-mine", reviewers: [person], gate: { ...gate, waitingOn: [{ kind: "person", id: "owner" }] } },
+    { ...review, id: "already", reviewers: [person], gate: { ...gate, kind: "reviewers_all" }, reviewDecisions: { "person:m_me": { decision: "approved" } } },
+    ...["blocked", "later", "working", "ready", "archived", "done"].map(status => ({ ...review, id: status, status, assignee: person })),
+  ];
+  const snapshot = { ...state, team: member(["view"], ["view"]), tasks, runs: [] };
+  assert.deepEqual(inboxRows(snapshot, now).map(r => r.task.id).sort(), ["blocked", "ready", "spec", "working"]);
+  assert.equal(inboxCount(snapshot), 4);
+});
+
+test("a detached question doesn't hide a new turn; finish time sets the local day and order", () => {
+  const midnight = new Date(now).setHours(0, 0, 0, 0);
+  const overnight = { ...run, id: "overnight", time: midnight - 1000, finished: midnight, status: "Completed" };
+  const snapshot = { ...state, requests: [{ ...question, detached: true }], tasks: [], runs: [
+    overnight, run, { ...overnight, id: "old", finished: midnight - 1 }, { ...overnight, id: "failed", status: "Needs you", finished: now },
+    { ...overnight, id: "legacy", time: now - 5, finished: undefined }, { ...overnight, id: "missing", chatId: "gone" }, run,
+  ] };
+  assert.deepEqual(inboxRows(snapshot, now).map(r => [r.group, r.run?.id]), [
+    ["needs", undefined], ["working", "live"], ["finished", "failed"], ["finished", "legacy"], ["finished", "overnight"],
+  ]);
+  assert.equal(inboxCount(snapshot), 1);
+  assert.equal(inboxRows(snapshot, new Date(now).setDate(9)).length, 2);
+  assert.equal(inboxRows({ ...snapshot, team: member(["view"], []) }, now).length, 0);
+});
+
+test("a task review replaces just its own result; other runs still link to that task", () => {
+  const task = { ...review, threadChatId: chat.id };
+  const done = { ...run, id: task.runId, status: "Completed", finished: now };
+  const snapshot = { ...state, requests: [], tasks: [task], runs: [done, { ...done, id: "earlier", finished: now - 100 }] };
+  const rows = inboxRows(snapshot, now);
+  assert.deepEqual(rows.map(r => [r.group, r.task?.id, r.chat?.id]), [["needs", task.id, chat.id], ["finished", task.id, chat.id]]);
+  assert.equal(rows[1].run.id, "earlier");
+  assert.equal(inboxRows({ ...snapshot, tasks: [{ ...task, status: "done" }] }, now).length, 2);
+});
+
+test("owner can answer host-only requests without a phantom thread; a joined member host cannot borrow owner rights", () => {
+  const host = { ...question, nodeJob: true, chatId: "", kind: "permission" };
+  const snapshot = { ...state, requests: [host, { ...host, hostId: "team", id: "other" }], tasks: [{ ...review, hostId: "team" }],
+    remote: { unified: true, unifiedHosts: [{ id: "team", member: true }] }, runs: [] };
+  assert.equal(inboxCount(snapshot), 1);
+  const [row] = inboxRows(snapshot, now);
+  assert.equal(row.request.id, host.id);
+  assert.equal(row.chat, undefined);
+});
