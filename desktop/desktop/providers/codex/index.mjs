@@ -798,6 +798,13 @@ class CodexSession extends ProviderSession {
   }
 }
 
+const CODEX_INSTALL = {
+  url: "https://developers.openai.com/codex/cli",
+  command: "npm install -g @openai/codex",
+  npmPackage: "@openai/codex",
+  channel: { kind: "npm", package: "@openai/codex" },
+};
+
 export class CodexProvider extends ModelProvider {
   id = "codex";
   name = "ChatGPT";
@@ -824,9 +831,21 @@ export class CodexProvider extends ModelProvider {
     this.loaded = new Map();
     this.connection = null;
     this.login = null;
+    this.spawnedBinary = null;
   }
   locate() {
     return findBinary("codex", { override: this.binary || env("CODEX_BINARY") });
+  }
+  isBusy() {
+    return this.threads.size > 0 || [...this.loaded.values()].some((entry) => entry.session && (entry.session.turn || entry.session.sending));
+  }
+  cliInfo() {
+    return {
+      command: "codex",
+      install: CODEX_INSTALL,
+      binary: async () => this.spawnedBinary || (this.binary ? this.binary : this.spawn ? null : await this.locate()),
+      versionFromProcess: () => this.cliVersion || "",
+    };
   }
   /** The connected app-server. It starts on first use and again after it stops. */
   rpc() {
@@ -842,6 +861,7 @@ export class CodexProvider extends ModelProvider {
     else {
       const file = await this.locate();
       if (!file) throw new Error("The Codex CLI isn't installed. Install it from https://developers.openai.com/codex/cli and try again.");
+      this.spawnedBinary = file;
       // Botkins decides when a thread is unloaded (by unsubscribing); Codex's own delay would only add to that.
       rpc = new StdioRpc(file, ["app-server", "-c", "thread_unload_delay_secs=0"], { env: await cliEnv({ CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "Botkins" }) });
     }
@@ -849,6 +869,8 @@ export class CodexProvider extends ModelProvider {
       if (this.rpcNow !== rpc) return;
       this.connection = null;
       this.rpcNow = null;
+      this.spawnedBinary = null;
+      this.cliVersion = "";
       for (const session of this.threads.values()) session.turn?.reject(Object.assign(new Error("The Codex CLI stopped."), { code: "BOTKINS_PROVIDER_EXIT" }));
       this.threads.clear();
       for (const entry of this.loaded.values()) clearTimeout(entry.timer);
@@ -957,6 +979,8 @@ export class CodexProvider extends ModelProvider {
     const connection = this.connection;
     this.connection = null;
     this.rpcNow = null;
+    this.spawnedBinary = null;
+    this.cliVersion = "";
     this.threads.clear();
     for (const entry of this.loaded.values()) clearTimeout(entry.timer);
     this.loaded.clear();
@@ -972,7 +996,7 @@ export class CodexProvider extends ModelProvider {
         signIn: "browser",
         signOut: false,
         message: "Install the Codex CLI to use your ChatGPT plan.",
-        install: { url: "https://developers.openai.com/codex/cli", command: "npm install -g @openai/codex" },
+        install: { url: CODEX_INSTALL.url, command: CODEX_INSTALL.command },
       };
     const rpc = await this.rpc();
     const { account, requiresOpenaiAuth } = await rpc.request("account/read", { refreshToken: false }, 20000);

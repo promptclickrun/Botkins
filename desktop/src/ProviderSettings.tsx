@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type HTMLAttributes, type SyntheticEvent } from "react";
-import { ArrowLeft, LoaderCircle, Search } from "lucide-react";
+import { ArrowDownCircle, ArrowLeft, LoaderCircle, RefreshCw, Search } from "lucide-react";
 import type { AuthStatus, ProviderService, ProviderStatus } from "./types";
 import { ProviderInstall, ProviderToken } from "./ProviderSetup";
 import { ProviderKeyed } from "./ProviderKeyed";
@@ -8,7 +8,7 @@ import { useNow } from "./ProviderLimits";
 import { useAsk } from "./Pages";
 import { Group, ValueRow } from "./SettingsRows";
 import { COPILOT_PLANS, GitHubMark, useProviderSignIn } from "./Welcome";
-import { describe, inSetupOrder, plainError, redeemBankedReset, reloadProviders, signInLabel, toolName, useProviders, useProviderUsage } from "./providers";
+import { describe, inSetupOrder, plainError, redeemBankedReset, refreshModels, reloadProviders, signInLabel, toolName, updateProviderCli, useProviders, useProviderUsage } from "./providers";
 import {
   bankedResetsLabel,
   makeResetCreditIdempotencyKey,
@@ -52,6 +52,8 @@ function pill(p: ProviderStatus): { text: string; tone?: "ok" | "warn" } {
   return { text: p.signIn === "browser" ? "Signed out" : "Not connected" };
 }
 
+const modelCountLabel = (n: number) => (n === 1 ? "1 model" : n + " models");
+
 /** Settings › Model providers: each provider that is on, its account and actions, and the ones to add. */
 export default function ProviderSettings({
   general,
@@ -59,12 +61,16 @@ export default function ProviderSettings({
   windows,
   canRedeemResetCredits = false,
   hostId,
+  canRefreshModels = true,
+  canUpdateCli = true,
 }: {
   general?: () => void;
   setup: boolean;
   windows: boolean;
   canRedeemResetCredits?: boolean;
   hostId?: string;
+  canRefreshModels?: boolean;
+  canUpdateCli?: boolean;
 }) {
   const { providers, error, reload } = useProviders(hostId);
   const { usage } = useProviderUsage(hostId);
@@ -78,6 +84,9 @@ export default function ProviderSettings({
   const [resetFeedback, setResetFeedback] = useState<ResetCreditFeedback>();
   const [resetError, setResetError] = useState("");
   const canRedeem = canRedeemResetCredits && typeof api?.consumeProviderResetCredit === "function";
+  const [refreshNotes, setRefreshNotes] = useState<Record<string, string>>({});
+  const [refreshAllNote, setRefreshAllNote] = useState("");
+  const [refreshAllError, setRefreshAllError] = useState(false);
   // After Add or Remove, focus follows the provider to where it now is.
   const [focus, setFocus] = useState<{ id: string; to: "card" | "add" }>();
   const root = useRef<HTMLDivElement>(null);
@@ -85,6 +94,7 @@ export default function ProviderSettings({
   // ChatGPT, Claude and GitHub Copilot come first, in that order, as on the welcome; then the rest.
   const on = inSetupOrder(providers?.filter((p) => p.enabled) ?? []);
   const off = inSetupOrder(providers?.filter((p) => !p.enabled) ?? []);
+  const connectedCount = on.filter((p) => p.connected && !p.starting).length;
   const copilot = on.find((p) => p.id === "copilot");
   // Opening the page asks again (the main process keeps answers for half a minute).
   useEffect(() => {
@@ -181,9 +191,79 @@ export default function ProviderSettings({
     }
   }
 
+  async function handleRefreshModels(provider?: ProviderStatus) {
+    if (!canRefreshModels) return;
+    if (provider) {
+      setBusy(provider.id + ":refresh-models");
+      note(provider.id);
+      setRefreshNotes((prev) => ({ ...prev, [provider.id]: "" }));
+      try {
+        const list = await refreshModels({ provider: provider.id });
+        const count = list.filter((m) => m.provider === provider.id && m.provider !== "botkins-router").length;
+        setRefreshNotes((prev) => ({ ...prev, [provider.id]: "Refreshed · " + modelCountLabel(count) }));
+      } catch (e) {
+        note(provider.id, plainError(e) || "Couldn't refresh models.");
+      } finally {
+        setBusy("");
+      }
+      return;
+    }
+    setBusy("models:all");
+    setRefreshAllNote("");
+    setRefreshAllError(false);
+    try {
+      const list = await refreshModels();
+      const count = list.filter((m) => m.provider !== "botkins-router").length;
+      setRefreshAllNote("Refreshed · " + modelCountLabel(count));
+    } catch (e) {
+      setRefreshAllNote(plainError(e) || "Couldn't refresh models.");
+      setRefreshAllError(true);
+    } finally {
+      setBusy("");
+    }
+  }
+  async function handleUpdateCli(p: ProviderStatus) {
+    if (!canUpdateCli) return;
+    setBusy(p.id + ":cli-update");
+    note(p.id);
+    try {
+      await updateProviderCli(p.id);
+    } catch (e) {
+      note(p.id, plainError(e) || "Couldn't start update.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   return (
     // Escape in a question closes only that question, not Settings.
     <div className="set-stack provider-settings" ref={root} {...stopCancel}>
+      {providers && canRefreshModels && connectedCount > 0 && (
+        <div className="provider-toolbar">
+          <div className="provider-toolbar-status" role={refreshAllError ? "alert" : "status"} aria-live="polite">
+            {refreshAllNote && <span className={refreshAllError ? "error-text" : undefined}>{refreshAllNote}</span>}
+          </div>
+          <button
+            type="button"
+            className="set-button provider-refresh-btn"
+            data-refresh-models="all"
+            disabled={!!busy}
+            onClick={() => void handleRefreshModels()}
+          >
+            {busy === "models:all" ? (
+              <>
+                <LoaderCircle size={13} className="spin" aria-hidden="true" />
+                Refreshing…
+              </>
+            ) : (
+              <>
+                <RefreshCw size={13} aria-hidden="true" />
+                Refresh models
+              </>
+            )}
+          </button>
+        </div>
+      )}
       {!providers ? (
         error ? (
           <p className="set-status error-text" role="alert">
@@ -201,7 +281,19 @@ export default function ProviderSettings({
         on.map((p) => {
           const state = pill(p);
           const waiting = signin.waiting === p.id;
-          const problem = problems[p.id] || (signin.problem?.provider === p.id ? signin.problem.text : "");
+          const cli = p.cliUpdate;
+          const cliBusy = cli?.state === "waiting-for-idle" || cli?.state === "updating" || cli?.state === "restarting";
+          const problem =
+            problems[p.id] ||
+            (signin.problem?.provider === p.id ? signin.problem.text : "") ||
+            (cli?.state === "error" && cli.error ? cli.error : "");
+          const versionText = cli?.installedVersion ?? p.version;
+          const copyLabel =
+            cli?.binarySource === "bundled"
+              ? "bundled"
+              : cli?.binaryPath
+                ? cli.binaryPath
+                : "";
           const managed =
             p.id === "copilot" && p.connected && !p.signOut && copilotAuth?.type && copilotAuth.type !== "user"
               ? "Signed in through " + (VIA[copilotAuth.type] ?? copilotAuth.type) + ". Sign out there."
@@ -221,9 +313,15 @@ export default function ProviderSettings({
                     </h3>
                     <small>{describe(p)}</small>
                     {p.keyed?.needs && <small className="provider-needs">{p.keyed.needs}</small>}
-                    {p.version && (
+                    {versionText && (
                       <small className="provider-version">
-                        {toolName(p).replace(/^the /, "").replace(/^./, (c) => c.toUpperCase())} {p.version}
+                        {toolName(p).replace(/^the /, "").replace(/^./, (c) => c.toUpperCase())} {versionText}
+                        {copyLabel && (
+                          <span className="provider-cli-path" title={cli?.realPath || copyLabel}>
+                            {" · "}
+                            {copyLabel}
+                          </span>
+                        )}
                       </small>
                     )}
                   </div>
@@ -247,6 +345,57 @@ export default function ProviderSettings({
                 <ProviderInstall provider={p} available={setup} windows={windows} />
                 {setup && p.installed && !p.connected && p.signInWays?.token && p.signIn !== "key" && !p.starting && !waiting && (
                   <ProviderToken provider={p} />
+                )}
+                {cli && (cli.updateAvailable || cliBusy) && !p.starting && (
+                  <div className="set-row provider-cli-update" data-cli-update={p.id}>
+                    <div className="set-label">
+                      <span className="set-name">
+                        {cli.state === "waiting-for-idle" ? (
+                          <span className="provider-quiet">
+                            <LoaderCircle size={13} className="spin" aria-hidden="true" /> Updating when idle…
+                          </span>
+                        ) : cli.state === "updating" ? (
+                          <span className="provider-quiet">
+                            <LoaderCircle size={13} className="spin" aria-hidden="true" /> Updating {p.name}…
+                          </span>
+                        ) : cli.state === "restarting" ? (
+                          <span className="provider-quiet">
+                            <LoaderCircle size={13} className="spin" aria-hidden="true" /> Restarting {p.name}…
+                          </span>
+                        ) : cli.installedVersion && cli.latestVersion ? (
+                          `Update available: ${cli.installedVersion} -> ${cli.latestVersion}`
+                        ) : cli.latestVersion ? (
+                          `Update available: ${cli.latestVersion}`
+                        ) : (
+                          "Update available"
+                        )}
+                      </span>
+                      {cli.binaryPath && <small>{cli.binaryPath}</small>}
+                    </div>
+                    {canUpdateCli && cli.canUpdate && !cliBusy && (
+                      <div className="set-control">
+                        <button
+                          type="button"
+                          className="set-button primary provider-refresh-btn"
+                          data-update-cli={p.id}
+                          disabled={!!busy}
+                          onClick={() => void handleUpdateCli(p)}
+                        >
+                          {busy === p.id + ":cli-update" ? (
+                            <>
+                              <LoaderCircle size={13} className="spin" aria-hidden="true" />
+                              Starting…
+                            </>
+                          ) : (
+                            <>
+                              <ArrowDownCircle size={13} aria-hidden="true" />
+                              Update
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 )}
                 {p.connected && (p.account || p.plan || managed) && (
                   <ValueRow
@@ -346,6 +495,33 @@ export default function ProviderSettings({
                     </button>
                   ) : p.starting ? null : p.connected ? (
                     <>
+                      {refreshNotes[p.id] && (
+                        <span className="provider-refresh-note" role="status">
+                          {refreshNotes[p.id]}
+                        </span>
+                      )}
+                      {canRefreshModels && (
+                        <button
+                          type="button"
+                          className="set-button provider-refresh-btn"
+                          data-refresh-models={p.id}
+                          aria-label={"Refresh " + p.name + " models"}
+                          disabled={!!busy}
+                          onClick={() => void handleRefreshModels(p)}
+                        >
+                          {busy === p.id + ":refresh-models" ? (
+                            <>
+                              <LoaderCircle size={13} className="spin" aria-hidden="true" />
+                              Refreshing…
+                            </>
+                          ) : (
+                            <>
+                              <RefreshCw size={13} aria-hidden="true" />
+                              Refresh models
+                            </>
+                          )}
+                        </button>
+                      )}
                       <button type="button" className="set-button" disabled={!!busy} onClick={() => void reload(true)}>
                         Check connection
                       </button>

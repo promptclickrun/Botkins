@@ -1233,6 +1233,13 @@ export function client(base, password, { brand = "OpenCode", say = (text) => tex
   };
 }
 
+const OPENCODE_INSTALL = {
+  url: "https://opencode.ai",
+  command: "curl -fsSL https://opencode.ai/install | bash",
+  npmPackage: "opencode-ai",
+  channel: { kind: "github-release", repo: "anomalyco/opencode" },
+};
+
 export class OpenCodeProvider extends ModelProvider {
   id = "opencode";
   name = "OpenCode";
@@ -1269,6 +1276,17 @@ export class OpenCodeProvider extends ModelProvider {
     this.attempts = new Map();
     this.running = null;
     this.stream = null;
+    this.spawnedBinary = null;
+  }
+  isBusy() {
+    return [...this.open.values()].some((session) => session.turn || session.sending);
+  }
+  cliInfo() {
+    return {
+      command: "opencode",
+      install: OPENCODE_INSTALL,
+      binary: async () => this.spawnedBinary || (this.binary ? this.binary : this.connect ? null : await this.locate()),
+    };
   }
   /** One empty isolated folder reused by sources-only turns so ephemeral checks don't register unique dirs. */
   isolatedDir() {
@@ -1315,6 +1333,7 @@ export class OpenCodeProvider extends ModelProvider {
   }
   onServerExit() {
     this.mcpConfigs.clear();
+    this.spawnedBinary = null;
   }
   locate() {
     return findBinary("opencode", { override: this.binary || env("OPENCODE_BINARY") });
@@ -1356,6 +1375,7 @@ export class OpenCodeProvider extends ModelProvider {
     }
     const file = await this.locate();
     if (!file) throw new Error(this.missingMessage());
+    this.spawnedBinary = file;
     const port = await freePort();
     const password = randomBytes(24).toString("base64url");
     // The server's own folder is an empty one: OpenCode loads the folder it starts in as a project,
@@ -1513,6 +1533,7 @@ export class OpenCodeProvider extends ModelProvider {
     const child = this.child;
     this.child = null;
     this.running = null;
+    this.spawnedBinary = null;
     if (!child || child.exitCode !== null) return;
     child.kill();
     // A server that is still loading a folder ignores the polite request.
@@ -1535,7 +1556,7 @@ export class OpenCodeProvider extends ModelProvider {
         signIn: "services",
         signOut: false,
         message: "Install OpenCode to use the model services you connect to it.",
-        install: { url: "https://opencode.ai", command: "curl -fsSL https://opencode.ai/install | bash" },
+        install: { url: OPENCODE_INSTALL.url, command: OPENCODE_INSTALL.command },
       };
     const api = await this.server();
     const [version, integrations, models] = await Promise.all([this.version().catch(() => ""), api.get("/api/integration", undefined, SLOW), this.models()]);

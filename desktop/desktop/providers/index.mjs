@@ -149,33 +149,80 @@ export class Providers {
    * The models of every provider that is switched on and connected, in one catalog. Each entry
    * names its provider. A provider that fails or is slow is left out this time (a slow one's
    * earlier list is used when there is one); the catalog only fails when nothing could be listed.
+   *
+   * With `refresh: true`, clears cached model lists for the target provider (or all enabled
+   * providers), runs each target's `refreshModels()` hook, fetches fresh lists, and calls
+   * `this.changed()` once complete so `providerRevision` bumps across windows and phones.
+   * When a targeted single-provider refresh fails on that provider, its error surfaces directly.
    */
-  async models() {
+  async models({ refresh = false, provider } = {}) {
+    let target = null;
+    if (provider !== undefined && provider !== null) {
+      if (typeof provider !== "string" || !provider.trim()) throw new Error("Unknown model provider");
+      target = this.list.find((p) => p.id === provider);
+      if (!target) throw new Error("Unknown model provider");
+    }
+    const previousEntries = new Map();
+    if (refresh) {
+      const targets = target ? [target] : this.enabled();
+      for (const p of targets) {
+        const prev = this.modelCache.get(p.id);
+        if (prev?.value !== undefined) previousEntries.set(p.id, prev);
+        this.modelCache.delete(p.id);
+      }
+      await Promise.all(
+        targets.map(async (p) => {
+          try {
+            await p.refreshModels?.();
+          } catch (error) {
+            if (target && p.id === target.id) throw error;
+            console.error(p.name + " refreshModels:", error?.message ?? error);
+          }
+        }),
+      );
+    }
     const statuses = await this.statuses();
     const errors = [];
+    const refreshErrors = [];
+    let targetError = null;
+    let refreshedTargets = 0;
+    const isTarget = (id) => refresh && (!target || target.id === id);
     const lists = await Promise.all(
       statuses.map(async (status) => {
-        const provider = this.byId.get(status.id);
+        const p = this.byId.get(status.id);
         if (!status.enabled) return [];
         // Signed out means no models. A status that couldn't be read says nothing, so the models are still asked for.
         if (!status.connected && !status.error) return [];
-        const entry = this.cached(this.modelCache, provider.id, MODELS_FRESH, () => provider.models());
+        const targeted = isTarget(p.id);
+        if (targeted) refreshedTargets++;
+        const entry = this.cached(this.modelCache, p.id, MODELS_FRESH, () => p.models());
         if (entry.loading) {
           const done = await within(entry.loading, this.modelsWait, WAITING);
           if (done === WAITING) entry.loading?.then(() => this.changed());
         }
         if (entry.error && !entry.loading) {
           errors.push(entry.error);
-          console.error(provider.name + " models:", entry.error.message);
+          if (targeted) {
+            refreshErrors.push(entry.error);
+            if (target && p.id === target.id) targetError = entry.error;
+            const prev = previousEntries.get(p.id);
+            if (prev) this.modelCache.set(p.id, { ...prev, time: 0, loading: null });
+            else this.modelCache.delete(p.id);
+          }
+          console.error(p.name + " models:", entry.error.message);
         }
+        const raw = entry.value ?? (targeted ? previousEntries.get(p.id)?.value : undefined) ?? [];
         // What each family alias stands for today ("opus" → "claude-opus-5-5"), so usage and names go by the model itself.
-        for (const model of entry.value ?? []) if (model?.resolvedModel) noteModelAlias(model.id, model.resolvedModel);
+        for (const model of raw) if (model?.resolvedModel) noteModelAlias(model.id, model.resolvedModel);
         // Every model goes by a name people read, never by its id (desktop/modelnames.mjs).
-        return (entry.value ?? []).map((model) => ({ ...model, name: friendlyName(model.name, model.id), provider: provider.id, providerName: provider.name }));
+        return raw.map((model) => ({ ...model, name: friendlyName(model.name, model.id), provider: p.id, providerName: p.name }));
       }),
     );
+    if (targetError) throw targetError;
+    if (refresh && refreshedTargets > 0 && refreshErrors.length === refreshedTargets) throw refreshErrors[0];
     const catalog = lists.flat();
     if (!catalog.length && errors.length) throw errors[0];
+    if (refresh) this.changed();
     return catalog;
   }
   /**

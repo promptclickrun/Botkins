@@ -316,6 +316,15 @@ export default function Settings({
   const pages = kidsOf(entry);
   const focusable = shown.some((s) => s.id === entry) ? entry : shown[0]?.id;
   const requests = state.team && "requests" in state.team ? state.team.requests.length : 0;
+  const cliUpdates = !memberHost ? (state.providers?.cliUpdates?.filter((u) => u.updateAvailable).length ?? 0) : 0;
+  const settingsRemote = state.remote?.unified
+    ? state.remote.settingsHost && state.remote.settingsHost !== "local"
+      ? state.remote.unifiedHosts?.find((h) => h.id === state.remote?.settingsHost)
+      : null
+    : state.remote?.using;
+  const remoteIsMember = !!(settingsRemote && "member" in settingsRemote && settingsRemote.member);
+  const canRefreshModels = !memberHost && (!settingsRemote || (!remoteIsMember && !!settingsRemote.capabilities?.includes("models-refresh-v1")));
+  const canUpdateCli = !memberHost && (!settingsRemote || (!remoteIsMember && !!settingsRemote.capabilities?.includes("provider-cli-update-v1")));
   return (
     <div className="settings-page">
       <nav className="set-sidebar" aria-label="Settings sections">
@@ -374,6 +383,9 @@ export default function Settings({
                     <span className="set-tab-label">{label}</span>
                     {s === "team" && requests > 0 && (
                       <span className="count-badge set-tab-badge" aria-hidden="true">{requests}</span>
+                    )}
+                    {s === "account" && cliUpdates > 0 && (
+                      <span className="count-badge set-tab-badge" aria-hidden="true">{cliUpdates}</span>
                     )}
                   </button>
                 ))}
@@ -681,9 +693,11 @@ export default function Settings({
           {section === "account" && (
             <ProviderSettings
               key={state.remote?.unified ? (state.remote.settingsHost ?? "local") : (state.remote?.using?.id ?? "local")}
-              setup={!state.remote?.using || state.remote.using.capabilities.includes("provider-signin-v1")}
-              windows={!state.remote?.using && /Windows/i.test(navigator.userAgent)}
+              setup={!settingsRemote || !!settingsRemote.capabilities?.includes("provider-signin-v1")}
+              windows={!settingsRemote && /Windows/i.test(navigator.userAgent)}
               canRedeemResetCredits={canRedeemBankedResets(state)}
+              canRefreshModels={canRefreshModels}
+              canUpdateCli={canUpdateCli}
               general={() => setSection("general")}
             />
           )}

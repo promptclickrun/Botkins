@@ -483,6 +483,65 @@ const providersCommands = {
         context.print({ done: true, id: plan.id, ...result, output }, "Installed " + safe(plan.name) + (result?.version ? " (" + safe(result.version) + ")" : "") + ". Sign it in with `botkins providers login " + plan.id + "`.");
       },
     },
+    update: {
+      summary: "Update a CLI-backed model provider for the copy in use (waits until idle, restarts it, and refreshes models)",
+      usage: "botkins providers update [<provider> | --all] [--yes]",
+      options: {
+        all: { type: "boolean", about: "Update every enabled CLI-backed provider that has an update available" },
+        ...YES,
+      },
+      details: "Shows the copy in use and the update command first, and asks before running (--yes when there is no terminal). Never replaces a provider CLI while a turn or background job is running on it: waits until idle, restarts the provider, confirms the new version, and refreshes its models.",
+      async run(context) {
+        const updateAll = context.options.all === true;
+        if (updateAll && context.args.length) throw usage("Give either a provider id or --all, not both.");
+        if (!updateAll && context.args.length !== 1) throw usage("Name the provider to update, or pass --all.");
+        const target = updateAll ? "all" : context.args[0];
+        const preview = await context.client.call("providers.updatePlan", target);
+        const plans = preview?.plans ?? [];
+        if (!plans.length) {
+          return void context.print({ all: updateAll, results: [] }, "All CLI-backed providers are up to date.");
+        }
+        const runnable = plans.filter((p) => p.canUpdate);
+        if (!runnable.length) {
+          const lines = plans.map((p) => safe(p.name) + ": " + safe(p.reason || "cannot update automatically."));
+          context.print({ all: updateAll, plans, results: [] }, lines.join("\n"));
+          return EXIT.failed;
+        }
+        const summary = runnable
+          .map(
+            (p) =>
+              "  " +
+              safe(p.name) +
+              (p.installedVersion && p.latestVersion
+                ? ` (${safe(p.installedVersion)} -> ${safe(p.latestVersion)})`
+                : p.installedVersion
+                  ? ` (${safe(p.installedVersion)})`
+                  : "") +
+              (p.binaryPath ? "\n    copy in use: " + safe(p.binaryPath) : "") +
+              (p.command ? "\n    command: " + safe(p.command) : ""),
+          )
+          .join("\n");
+        show(context, "This updates the provider CLI copy in use on this computer (waiting for active turns to finish first):\n" + summary);
+        if (!(await confirm(context, runnable.length === 1 ? `Update ${safe(runnable[0].name)} now?` : `Update ${runnable.length} providers now?`))) {
+          context.note("Not updated.");
+          return EXIT.failed;
+        }
+        const outcome = await context.client.call("providers.update", target, { agreed: true });
+        const results = outcome?.results ?? [];
+        const failed = results.filter((r) => !r.ok);
+        context.print(outcome, () =>
+          results
+            .map((r) => {
+              if (!r.ok) return `${safe(r.name || r.id)}: failed (${safe(r.error)})`;
+              const ver = r.previousVersion && r.version ? `${safe(r.previousVersion)} -> ${safe(r.version)}` : r.version ? safe(r.version) : "updated";
+              const models = r.modelsRefreshed ? ` · refreshed ${r.modelCount} model${r.modelCount === 1 ? "" : "s"}` : "";
+              return `${safe(r.name)}: ${ver}${models}`;
+            })
+            .join("\n"),
+        );
+        if (failed.length) return EXIT.failed;
+      },
+    },
     disconnect: {
       summary: "Disconnect a model service of a provider that holds several (OpenCode)",
       usage: "botkins providers disconnect <provider> <service> [--yes]",

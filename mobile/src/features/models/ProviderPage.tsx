@@ -1,11 +1,25 @@
 import * as Clipboard from "expo-clipboard";
 import { router, useLocalSearchParams } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
-import { Copy, Download, ExternalLink, KeyRound, LogOut, Power, RotateCcw } from "lucide-react-native";
+import { ArrowDownCircle, Copy, Download, ExternalLink, KeyRound, LogOut, Power, RefreshCw, RotateCcw } from "lucide-react-native";
 import { useState } from "react";
 import { ActivityIndicator, Alert, StyleSheet, View } from "react-native";
 import type { ProviderStatus } from "@/link/types";
-import { refresh, useCapability, useListHostMeta, useMember, useModels, useProvidersFor, useProvidersHostId } from "@/state/hooks";
+import {
+  MODELS_REFRESH_CAPABILITY,
+  PROVIDER_CLI_UPDATE_CAPABILITY,
+  refresh,
+  refreshModels,
+  updateProviderCli,
+  useCapability,
+  useHostCapability,
+  useListHostMeta,
+  useMember,
+  useModels,
+  useOnline,
+  useProvidersFor,
+  useProvidersHostId,
+} from "@/state/hooks";
 import { hostListErrorMessage } from "@/state/hostListError";
 import { api, attempt } from "@/state/link";
 import { useProviderUsage } from "@/state/providerUsage";
@@ -24,7 +38,7 @@ import {
 } from "./resetCredits";
 import { Services } from "./Services";
 import { providerAction, SIGNIN_CAPABILITY } from "./signin";
-import { providerBadge } from "./status";
+import { cliUpdateLine, providerBadge } from "./status";
 
 export default function ProviderPage() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -59,6 +73,7 @@ export default function ProviderPage() {
 
 function Detail({ provider, sourceHostId }: { provider: ProviderStatus; sourceHostId: string | null }) {
   const { colors } = useTheme();
+  const online = useOnline();
   const models = useModels()?.filter((model) => model.provider === provider.id);
   const usageView = useProviderUsage(sourceHostId);
   const [redeeming, setRedeeming] = useState(false);
@@ -69,6 +84,10 @@ function Detail({ provider, sourceHostId }: { provider: ProviderStatus; sourceHo
   const action = providerAction(provider, useCapability(SIGNIN_CAPABILITY));
   // "keyed-providers-v1": the computer takes a keyed provider's endpoint and models from here.
   const configurable = useCapability(KEYED_CAPABILITY);
+  const canRefreshModels = useHostCapability(MODELS_REFRESH_CAPABILITY, sourceHostId);
+  const canUpdateCli = useHostCapability(PROVIDER_CLI_UPDATE_CAPABILITY, sourceHostId);
+  const [refreshingModels, setRefreshingModels] = useState(false);
+  const [startingUpdate, setStartingUpdate] = useState(false);
   const keyed = provider.signIn === "key" ? provider.keyed : undefined;
   const codexUsage = provider.id === "codex" && provider.connected ? usageView.of("codex") : undefined;
   const resetCredits = codexUsage && codexUsage.account !== "api-key" ? codexUsage.resetCredits : undefined;
@@ -109,6 +128,9 @@ function Detail({ provider, sourceHostId }: { provider: ProviderStatus; sourceHo
       { text: copy.confirm, onPress: () => void runRedeem() },
     ]);
   };
+  const cli = provider.cliUpdate;
+  const cliBusy = cli?.state === "waiting-for-idle" || cli?.state === "updating" || cli?.state === "restarting";
+  const cliLine = cliUpdateLine(provider);
   const openSheet = (mode: "signin" | "install" | "token") => router.push({ pathname: "/models/signin", params: { id: provider.id, mode } });
 
   const setOn = async (on: boolean) => {
@@ -132,11 +154,41 @@ function Detail({ provider, sourceHostId }: { provider: ProviderStatus; sourceHo
     await Clipboard.setStringAsync(text);
     showToast("Copied", "success");
   };
+  const handleRefreshModels = async () => {
+    if (refreshingModels || !canRefreshModels) return;
+    setRefreshingModels(true);
+    try {
+      const list = await attempt(refreshModels({ provider: provider.id, hostId: sourceHostId }));
+      if (list) {
+        const count = list.filter((m) => m.provider === provider.id && m.provider !== "botkins-router").length;
+        showToast(`Refreshed · ${count === 1 ? "1 model" : `${count} models`}`, "success");
+      }
+    } finally {
+      setRefreshingModels(false);
+    }
+  };
+  const handleUpdateCli = async () => {
+    if (startingUpdate || cliBusy || !canUpdateCli) return;
+    setStartingUpdate(true);
+    try {
+      const res = await attempt(updateProviderCli(provider.id, sourceHostId));
+      if (res?.state === "waiting-for-idle") {
+        showToast("Updating when idle…", "info");
+      } else if (res) {
+        showToast(`Updating ${provider.name}…`, "info");
+      }
+    } finally {
+      setStartingUpdate(false);
+    }
+  };
 
+  const versionValue = cli?.installedVersion ?? provider.version;
+  const copyValue = cli?.binarySource === "bundled" ? "Bundled with Botkins" : cli?.binaryPath;
   const facts = [
     { title: "Account", value: provider.account },
     { title: "Plan", value: provider.plan },
-    { title: "Version", value: provider.version },
+    { title: "Version", value: versionValue },
+    { title: "Copy in use", value: copyValue },
   ].filter((fact): fact is { title: string; value: string } => !!fact.value);
 
   return (
@@ -173,6 +225,36 @@ function Detail({ provider, sourceHostId }: { provider: ProviderStatus; sourceHo
           <T variant="subhead" color="danger">
             {provider.error}
           </T>
+        </View>
+      )}
+
+      {cli?.state === "error" && !!cli.error && (
+        <View style={{ padding: space.lg, borderRadius: radius.lg, backgroundColor: colors.dangerSoft }}>
+          <T variant="subhead" color="danger">
+            {cli.error}
+          </T>
+        </View>
+      )}
+
+      {cli && (cli.updateAvailable || cliBusy) && provider.installed && (
+        <View>
+          <Label>CLI update</Label>
+          <Group>
+            <Row
+              leading={<IconTile icon={ArrowDownCircle} color={colors.accent} />}
+              title={cliLine ?? "Update available"}
+              subtitle={cli.binaryPath}
+              subtitleLines={2}
+              trailing={cliBusy || startingUpdate ? <ActivityIndicator size="small" color={colors.muted} /> : undefined}
+              disabled={!online || cliBusy || startingUpdate || !canUpdateCli || !cli.canUpdate}
+              onPress={canUpdateCli && cli.canUpdate && !cliBusy ? () => void handleUpdateCli() : undefined}
+            />
+          </Group>
+          {!canUpdateCli && cli.updateAvailable && (
+            <T variant="footnote" color="muted" style={{ marginTop: space.xs, paddingHorizontal: space.lg }}>
+              Update Botkins on your computer to install CLI updates from here.
+            </T>
+          )}
         </View>
       )}
 
@@ -257,11 +339,21 @@ function Detail({ provider, sourceHostId }: { provider: ProviderStatus; sourceHo
         </>
       )}
 
-      {!!models?.length && (
+      {(!!models?.length || (provider.enabled && provider.connected && canRefreshModels)) && (
         <View>
           <Label>Models</Label>
           <Group>
-            {models.map((model) => (
+            {provider.enabled && provider.connected && canRefreshModels && (
+              <Row
+                leading={<IconTile icon={RefreshCw} color={colors.accent} />}
+                title={refreshingModels ? "Refreshing models…" : "Refresh models"}
+                subtitle={models ? `${models.length === 1 ? "1 model" : `${models.length} models`}` : undefined}
+                trailing={refreshingModels ? <ActivityIndicator size="small" color={colors.muted} /> : undefined}
+                disabled={!online || refreshingModels}
+                onPress={() => void handleRefreshModels()}
+              />
+            )}
+            {(models ?? []).map((model) => (
               <Row
                 key={model.id + (model.group ?? "")}
                 title={model.name}

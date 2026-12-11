@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { ModelProvider, ProviderSession, usageData } from "../provider.mjs";
-import { StdioRpc, cliEnv, findBinary } from "../cli.mjs";
+import { StdioRpc, cliEnv, findBinary, versionOf } from "../cli.mjs";
 import { buildInventory, resolvePrompt } from "../commands.mjs";
 import { SessionStore, missingConversation, resumeOrRecover, serversWithTokens } from "../sessions.mjs";
 import { skillChoices, skillSupport } from "../skills.mjs";
@@ -419,9 +419,22 @@ export class AcpProvider extends ModelProvider {
     this.live = new Map();
     this.connection = null;
     this.known = { models: [], efforts: [] };
+    this.spawnedBinary = null;
+    this.cliVersion = "";
   }
   locate() {
     return findBinary(this.command, { override: this.binary });
+  }
+  isBusy() {
+    return [...this.open.values()].some((session) => session.turn || session.sending);
+  }
+  cliInfo() {
+    return {
+      command: this.command,
+      install: this.install ?? null,
+      binary: async () => this.spawnedBinary || (this.binary ? this.binary : this.spawn ? null : await this.locate()),
+      versionFromProcess: () => this.cliVersion || "",
+    };
   }
   signedOutMessage() {
     return this.name + " isn't signed in. " + (this.signInCommand ? "Run `" + this.signInCommand + "` in a terminal, then try again." : "Sign in with its own command in a terminal, then try again.");
@@ -440,12 +453,15 @@ export class AcpProvider extends ModelProvider {
     else {
       const file = await this.locate();
       if (!file) throw new Error(this.name + " isn't installed.");
+      this.spawnedBinary = file;
       rpc = new StdioRpc(file, this.args, { jsonrpc: true, env: await cliEnv() });
     }
     rpc.exited?.then(() => {
       if (this.rpcNow !== rpc) return;
       this.connection = null;
       this.rpcNow = null;
+      this.spawnedBinary = null;
+      this.cliVersion = "";
       this.open.clear();
       this.live.clear();
     });
@@ -471,6 +487,7 @@ export class AcpProvider extends ModelProvider {
       throw error;
     }
     this.rpcNow = rpc;
+    this.cliVersion = versionOf(started?.agentInfo?.version ?? "");
     return { rpc, capabilities: started?.agentCapabilities ?? {}, authMethods: started?.authMethods ?? [], info: started?.agentInfo ?? {} };
   }
   /** Remembers the models and thinking levels a session reported, for the catalog. */
@@ -504,6 +521,8 @@ export class AcpProvider extends ModelProvider {
     const connection = this.connection;
     this.connection = null;
     this.rpcNow = null;
+    this.spawnedBinary = null;
+    this.cliVersion = "";
     this.open.clear();
     this.live.clear();
     if (connection) await connection.then(({ rpc }) => rpc.close()).catch(() => {});
@@ -546,6 +565,10 @@ export class AcpProvider extends ModelProvider {
   async auth() {
     const status = await this.status();
     return { connected: status.connected };
+  }
+  refreshModels() {
+    this.known.models = [];
+    this.known.efforts = [];
   }
   async models() {
     if (!this.known.models.length) await this.status();

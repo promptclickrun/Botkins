@@ -1813,7 +1813,20 @@ export type State = {
   /** Goes up whenever the wiki changes; read the wiki itself with wikiTree() and wikiPage(). */
   wiki?: { revision: number };
   /** Goes up when a model provider's status or models may have changed (ask providers() and models() again). */
-  providers?: { revision: number };
+  providers?: {
+    revision: number;
+    cliUpdates?: Array<{
+      id: string;
+      name: string;
+      installedVersion?: string;
+      latestVersion?: string;
+      updateAvailable: boolean;
+      canUpdate: boolean;
+      state: "idle" | "waiting-for-idle" | "updating" | "restarting" | "error";
+      message?: string;
+      error?: string;
+    }>;
+  };
   /** Goes up when indexed files, uploads or exports change. */
   artifacts?: { revision: number };
   /** Goes up when a phone pairs, connects or is removed (ask phoneLink() again). */
@@ -2135,7 +2148,7 @@ declare global {
        * The models of every switched-on, connected provider. `hostId` asks one computer of the unified
        * view (a bot's or chat's own); without it, the computer Settings applies to.
        */
-      models(options?: { hostId?: string }): Promise<ModelInfo[]>;
+      models(options?: { refresh?: boolean; provider?: string; hostId?: string }): Promise<ModelInfo[]>;
       setModel(
         scope: "global" | "routines" | "subagents" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat",
         id: string | null,
@@ -2907,6 +2920,7 @@ declare global {
       /** The harnesses that are programs of their own (Pi), with whether each is installed. Missing on an older app. */
       harnesses?(): Promise<HarnessStatus[]>;
       installProvider(id: string): Promise<{ session: string }>;
+      updateProviderCli(id: string): Promise<ProviderCliUpdateResult>;
       providerSignInRead(session: string, after: number): Promise<ProviderSignInView>;
       providerSignInCancel(session: string): Promise<unknown>;
       providerSignInInput(session: string, text: string): Promise<void>;
@@ -3955,6 +3969,32 @@ export type KeyedProvider = {
   /** Where to get a key. */
   keyUrl?: string;
 };
+export type ProviderCliUpdate = {
+  installedVersion?: string;
+  latestVersion?: string;
+  updateAvailable: boolean;
+  binaryPath?: string;
+  realPath?: string;
+  binarySource: "npm" | "homebrew" | "native" | "bundled" | "unknown";
+  canUpdate: boolean;
+  checkedAt?: number;
+  state?: "idle" | "waiting-for-idle" | "updating" | "restarting" | "error";
+  message?: string;
+  error?: string;
+  updatedAt?: number;
+};
+export type ProviderCliUpdateResult = {
+  id: string;
+  name: string;
+  state: "idle" | "waiting-for-idle" | "updating" | "restarting" | "error";
+  message?: string;
+  version?: string | null;
+  previousVersion?: string | null;
+  binaryPath?: string | null;
+  binarySource?: string;
+  modelsRefreshed?: boolean;
+  modelCount?: number;
+};
 export type ProviderStatus = {
   signInWays?: { guided: boolean; token: boolean };
   id: string;
@@ -3987,6 +4027,8 @@ export type ProviderStatus = {
   error?: string;
   /** For a provider whose signIn is "key" (OpenRouter, Azure Foundry, an OpenAI endpoint): its settings and what is missing ("keyed-providers-v1"). */
   keyed?: KeyedProvider;
+  /** Version check and wait-for-idle update state for CLI-backed providers ("provider-cli-update-v1"). */
+  cliUpdate?: ProviderCliUpdate;
 };
 /** A model service a provider can connect (for OpenCode: OpenAI, Anthropic, an OpenCode account…). */
 export type ProviderService = {

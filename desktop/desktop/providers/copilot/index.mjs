@@ -34,6 +34,7 @@ import { cpSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from
 import { join } from "node:path";
 import { CopilotClient, CopilotRequestHandler, CopilotWebSocketCloseStatus, CopilotWebSocketHandler, RuntimeConnection, defineTool as sdkTool } from "@microsoft/copilot-sdk";
 import { ModelProvider, ProviderSession, typedSchema, usageData } from "../provider.mjs";
+import { versionOf } from "../cli.mjs";
 export { typedSchema };
 import { resumeOrRecover } from "../sessions.mjs";
 import { QUIET_CHECK_MS, watchQuiet } from "../liveness.mjs";
@@ -702,7 +703,24 @@ export class CopilotProvider extends ModelProvider {
     this.teardowns = new Set();
     this.connection = null;
     this.signInFlow = null;
+    this.bypassListCache = false;
     this.signedOutFile = baseDirectory && join(baseDirectory, "botkins-signed-out");
+  }
+  isBusy() {
+    return [...this.pool.values()].some((entry) => entry.busy);
+  }
+  cliInfo() {
+    return {
+      command: "copilot",
+      bundled: true,
+      binary: async () => ({ file: null, bundled: true }),
+      version: async () => {
+        const client = this.connection ? await this.connection.catch(() => null) : null;
+        if (!client || typeof client.getStatus !== "function") return "";
+        const info = await client.getStatus().catch(() => null);
+        return versionOf(info?.version ?? "");
+      },
+    };
   }
   /**
    * The runtime keeps a folder of files for each session: `<baseDirectory>/session-state/<id>/files`.
@@ -825,11 +843,14 @@ export class CopilotProvider extends ModelProvider {
   }
   async status() {
     const auth = await this.auth();
+    const client = await this.client().catch(() => null);
+    const runtimeVersion = client && typeof client.getStatus === "function" ? versionOf((await client.getStatus().catch(() => null))?.version ?? "") : "";
     // A sign-in that came from the GitHub CLI or a token is removed there, not here.
     const elsewhere = { "gh-cli": "the GitHub CLI", env: "an environment token", token: "a token", "api-key": "an API key", hmac: "a GitHub App" };
     const managed = auth.connected && auth.type && auth.type !== "user";
     return {
       installed: true,
+      ...(runtimeVersion && { version: runtimeVersion }),
       connected: !!auth.connected,
       account: auth.login || undefined,
       signIn: "browser",
@@ -1021,8 +1042,23 @@ export class CopilotProvider extends ModelProvider {
     } else await this.releaseSessions();
   }
 
+  refreshModels() {
+    if (this.relayed) this.relayed.endpointList = null;
+    this.bypassListCache = true;
+  }
   async models() {
-    const list = await (await this.client()).listModels();
+    const client = await this.client();
+    const refresh = this.bypassListCache;
+    this.bypassListCache = false;
+    let list;
+    if (refresh && typeof client.rpc?.models?.list === "function") {
+      const response = await client.rpc.models.list({});
+      list = response?.models ?? [];
+      if (client.modelsCache && typeof client.modelsCache === "object") client.modelsCache.models = [...list];
+    } else {
+      if (refresh && client.modelsCache && typeof client.modelsCache === "object") client.modelsCache.models = null;
+      list = await client.listModels();
+    }
     return list.map((m) => ({
       id: m.id,
       name: m.name ?? m.id,

@@ -101,6 +101,7 @@ export const WORKSPACE = {
   ...each("signIn cancelSignIn providerUseToken connectProviderService finishProviderService cancelProviderService", cmd("providers login")),
   signOut: cmd("providers logout"),
   installProvider: cmd("providers install"),
+  updateProviderCli: cmd("providers update"),
   disconnectProviderService: cmd("providers disconnect"),
   providerUsage: cmd("providers usage"),
   consumeProviderResetCredit: cmd("providers reset-credit"),
@@ -923,6 +924,7 @@ export const CHANGES = {
   "payments.setPolicy": 0,
   // The provider as the caller named it; the command that runs is the provider's own and is never in the line.
   "providers.install": 0,
+  "providers.update": 0,
   // The provider and the model service: `opencode/anthropic`.
   "providers.disconnectService": (args, value) => value?.provider && value?.service ? value.provider + "/" + value.service : typeof args?.[0] === "string" && typeof args?.[1] === "string" ? args[0] + "/" + args[1] : null,
   // ── Voice (control-voice.mjs) ──
@@ -1084,7 +1086,7 @@ export const MORE_READS = {
   projects: ["projects.list", "projects.get", "projects.threadStatus", "projects.route", "projects.artifacts", "projects.changes", "projects.diff", "jobs.list", "jobs.setup", "jobs.status", "todos.list", "todos.get", "tasks.list", "tasks.inbox", "tasks.stats", "tasks.filters", "tasks.filterApply", "tasks.get", "tasks.notes", "notes.list", "notes.get", "artifacts.list", "artifacts.read", "artifacts.resolve"],
   wiki: ["wiki.tree", "wiki.find", "wiki.page", "wiki.search", "wiki.history", "wiki.version", "wiki.exportPlan"],
   prefs: ["preferences.get", "preferences.harnesses", "usage.report", "usage.export", "usage.turns", "usage.chat", "usage.cache", "usage.job", "usage.prices", "cache.info", "workspace.stats", "macTools.status"],
-  credentials: ["credentials.list", "credentials.grants", "credentials.audit", "credentials.vault", "credentials.managers", "protonPass.installPlan", "protonPass.signInRead", "providers.usage", "providers.installPlan", "providers.install.read", "providers.install.input", "providers.install.cancel", "permissions.overview", "permissions.routines", "permissions.spaces", "permissions.recipients.list", "permissions.recipients.audit", "permissions.codes.list"],
+  credentials: ["credentials.list", "credentials.grants", "credentials.audit", "credentials.vault", "credentials.managers", "protonPass.installPlan", "protonPass.signInRead", "providers.usage", "providers.installPlan", "providers.install.read", "providers.install.input", "providers.install.cancel", "providers.updatePlan", "permissions.overview", "permissions.routines", "permissions.spaces", "permissions.recipients.list", "permissions.recipients.audit", "permissions.codes.list"],
   voice: ["voice.get", "voice.options", "voice.models.list"], // (Image generation: `images.test` sends one test prompt to the chosen provider and keeps nothing.)
   images: ["images.get", "images.test"], // (`voice.options` can make the service ask a provider for its lists, with the saved key, at the address that the app saved: the call cannot choose it.)
   // (Spaces and panels)

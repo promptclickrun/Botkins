@@ -188,6 +188,7 @@ const POLICY = {
   providerSignInCancel: "owner",
   providerUseToken: "owner",
   installProvider: "owner",
+  updateProviderCli: "owner",
   createRoutine: ["today", "create"],
   updateRoutine: ["today", "manage"],
   setRoutineEnabled: ["today", "manage"],
@@ -1617,6 +1618,8 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
   // Overriding an uncertain GitHub write (githubUncertain) can double-post on GitHub, so only the owner may force it.
   if (method === "workflowRetryRun" && args[2]?.allowUncertainRetry === true) return "Only the owner can retry an uncertain GitHub action.";
   if (((method === "skills.upload" && args[0]?.replace?.length) || (method === "skillsCatalog.install" && args[1]?.length)) && !hasAction(role.perms, "skills", "manage")) return "Your team role cannot replace skills.";
+  // Manual model refresh ("models-refresh-v1") probes the owner's configured providers: owner only.
+  if (method === "models" && args[0] && typeof args[0] === "object" && Boolean(args[0].refresh)) return "Only the owner can refresh models.";
   if (method === "setModel" && args[0] === "decision") return "Only the owner can choose a decision model.";
   if (method === "setModel" && args[0] === "upkeep") return "Only the owner can choose an upkeep model.";
   // Botkins Router ("model-router-v1") spends the owner's whole pool: a member may choose it for a chat or a bot they can see, never as a host default.

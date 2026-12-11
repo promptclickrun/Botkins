@@ -1,15 +1,21 @@
 import { DecisionModelRows } from "@/features/projects/DecisionRouting";
 import { RouterEntryRow } from "./Router";
 import { type Href, router } from "expo-router";
-import { useState } from "react";
-import { View } from "react-native";
-import { refresh, useCan, useListHostMeta, useMember, useModelsFor, useOnline, usePart, useProvidersFor, useSettings } from "@/state/hooks";
+import { RefreshCw } from "lucide-react-native";
+import { useEffect, useState } from "react";
+import { ActivityIndicator, View } from "react-native";
+import { MODELS_REFRESH_CAPABILITY, refresh, refreshModels, useCan, useCapability, useListHostMeta, useMember, useModelsFor, useOnline, usePart, useProvidersFor, useSettings } from "@/state/hooks";
 import { hostListErrorMessage } from "@/state/hostListError";
 import { api, attempt } from "@/state/link";
+import { showToast } from "@/state/store";
 import { ChoiceMenu } from "@/features/settings/Chat";
-import { Badge, EmptyState, Group, Label, Loading, Page, ProviderIcon, Row, space, T } from "@/ui";
+import { Badge, EmptyState, Group, IconTile, Label, Loading, Page, ProviderIcon, Row, space, T, useTheme } from "@/ui";
 import { defaultProviderOf, describeChoice } from "./shared";
 import { providerBadge, providerLine } from "./status";
+
+// Tracks one-time CLI update notices per provider@version so the toast never nags repeatedly.
+const seenCliUpdateNotices = new Set<string>();
+const modelCountLabel = (n: number) => (n === 1 ? "1 model" : `${n} models`);
 
 const COMPACT_RESUME_CHOICES = [0, 30, 60, 120, 240];
 const compactResumeOption = (minutes: number) => ({
@@ -29,6 +35,7 @@ const compactKeepOption = (pct: number) => ({
 
 /** The computer's default model and the providers models come from. */
 export default function Providers() {
+  const { colors } = useTheme();
   const settings = useSettings();
   const modelsState = useModelsFor(undefined);
   const providersState = useProvidersFor(undefined);
@@ -39,7 +46,27 @@ export default function Providers() {
   const online = useOnline();
   const canManage = useCan("agents", "manage");
   const canManageSettings = useCan("settings", "manage");
+  const canRefreshModels = useCapability(MODELS_REFRESH_CAPABILITY) && !member;
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshingModels, setRefreshingModels] = useState(false);
+  const connectedCount = providers?.filter((p) => p.enabled && p.connected).length ?? 0;
+
+  // One-time non-nagging toast when an enabled provider CLI has an update available.
+  useEffect(() => {
+    if (member || !providers) return;
+    const outdated = providers.filter(
+      (p) => p.enabled && p.cliUpdate?.updateAvailable && p.cliUpdate.latestVersion,
+    );
+    const fresh = outdated.filter((p) => !seenCliUpdateNotices.has(`${p.id}@${p.cliUpdate!.latestVersion}`));
+    if (!fresh.length) return;
+    for (const p of fresh) seenCliUpdateNotices.add(`${p.id}@${p.cliUpdate!.latestVersion}`);
+    const first = fresh[0];
+    const message =
+      fresh.length === 1
+        ? `${first.name} update available: ${first.cliUpdate!.installedVersion ?? ""} -> ${first.cliUpdate!.latestVersion}`.replace("  ->", " ->")
+        : `${fresh.length} provider CLI updates available`;
+    showToast(message, "info");
+  }, [member, providers]);
   const fallback = describeChoice(settings?.model, models, defaultProviderOf(providers));
   // The Default routines model, on a computer that has one ("routine-models-v1"). Without it routines use the default model.
   const routineModels = !!usePart("meta")?.capabilities?.includes("routine-models-v1");
@@ -76,10 +103,30 @@ export default function Providers() {
 
   const reload = async () => {
     setRefreshing(true);
-    // Asks the computer to check each provider again, then reads the fresh lists.
-    await api.providers(true).catch(() => undefined);
-    await refresh("providers");
-    setRefreshing(false);
+    try {
+      // Asks the computer to check each provider again, refreshes model lists if supported, then reads the fresh lists.
+      await api.providers(true).catch(() => undefined);
+      if (canRefreshModels) {
+        await refreshModels().catch(() => undefined);
+      }
+      await refresh("providers");
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleRefreshModels = async () => {
+    if (refreshingModels || !canRefreshModels) return;
+    setRefreshingModels(true);
+    try {
+      const list = await attempt(refreshModels());
+      if (list) {
+        const count = list.filter((m) => m.provider !== "botkins-router").length;
+        showToast(`Refreshed · ${modelCountLabel(count)}`, "success");
+      }
+    } finally {
+      setRefreshingModels(false);
+    }
   };
 
   // Every provider uses 2-line titles/subtitles on its settings rows when model names are long.
@@ -228,6 +275,16 @@ export default function Providers() {
           )
         ) : (
           <Group>
+            {canRefreshModels && connectedCount > 0 && (
+              <Row
+                leading={<IconTile icon={RefreshCw} color={colors.accent} />}
+                title={refreshingModels ? "Refreshing models…" : "Refresh models"}
+                subtitle={models ? `${models.filter((m) => m.provider !== "botkins-router").length} available` : undefined}
+                trailing={refreshingModels ? <ActivityIndicator size="small" color={colors.muted} /> : undefined}
+                disabled={!online || refreshingModels}
+                onPress={() => void handleRefreshModels()}
+              />
+            )}
             {providers.map((provider) => {
               const badge = providerBadge(provider);
               return (
@@ -236,6 +293,7 @@ export default function Providers() {
                   leading={<ProviderIcon provider={provider.id} name={provider.name} size={36} tile />}
                   title={provider.name}
                   subtitle={providerLine(provider)}
+                  subtitleLines={2}
                   trailing={<Badge label={badge.label} tone={badge.tone} />}
                   chevron
                   onPress={() => router.push({ pathname: "/models/[id]", params: { id: provider.id } })}

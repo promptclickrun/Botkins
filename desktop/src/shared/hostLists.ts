@@ -153,10 +153,39 @@ export function createHostLists<T>(
     if (watched) void reload(key);
   }
 
+  /** Replaces a key's cached value immediately (e.g. after a manual refresh returned a fresh list). */
+  function replace(key: string, value: T) {
+    set(key, { value, loading: false });
+  }
+
+  /** Runs an explicit loader (such as a manual refresh), commits its result if the key wasn't reset, and rethrows errors without clobbering existing cached lists. */
+  async function update(key: string, fn: () => Promise<T>): Promise<T> {
+    const gen = generation.get(key) ?? 0;
+    const before = get(key);
+    set(key, { ...before, loading: true });
+    try {
+      const value = await fn();
+      if ((generation.get(key) ?? 0) === gen) set(key, { value, loading: false });
+      return value;
+    } catch (e) {
+      if ((generation.get(key) ?? 0) === gen) {
+        const cur = get(key);
+        set(key, {
+          value: cur.value,
+          ...(cur.value === undefined ? { error: plainError(e) || "Something went wrong." } : cur.error ? { error: cur.error } : {}),
+          loading: false,
+        });
+      }
+      throw e;
+    }
+  }
+
   return {
     get,
     reload,
     reset,
+    replace,
+    update,
     /** Asks again only for a key that is shown or was loaded: a computer nobody looked at costs nothing. */
     reloadIfUsed(key: string) {
       if (used(key)) void reload(key);

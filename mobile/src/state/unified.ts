@@ -982,6 +982,7 @@ const SETTINGS_HOST_METHODS = new Set([
   "setRouter",
   "providers",
   "providerConfigure",
+  "updateProviderCli",
   "skills",
   "harnesses",
   "providerUsage",

@@ -1071,6 +1071,7 @@ const HOST_SCOPED_CALLS = new Set([
   "cancelSignIn",
   "signOut",
   "installProvider",
+  "updateProviderCli",
   "providerUseToken",
   "connectProviderService",
   "finishProviderService",
@@ -1320,7 +1321,7 @@ export function hostListRoute(name, args = []) {
   if (!option || typeof option !== "object" || Array.isArray(option) || !hasText(option.hostId)) return null;
   const { hostId, ...rest } = option;
   const next = [...args];
-  if (name === "providerUsage" || name === "consumeProviderResetCredit") next[at] = Object.keys(rest).length ? rest : undefined;
+  if (name === "providerUsage" || name === "consumeProviderResetCredit" || name === "models") next[at] = Object.keys(rest).length ? rest : undefined;
   else next.length = at;
   while (next.length && next[next.length - 1] === undefined) next.pop();
   return { hostId, args: next };

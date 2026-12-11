@@ -157,11 +157,28 @@ export function hostView(serverId: string): { pairing?: Pairing; link: import("@
   if (client && state.pairing?.serverId === serverId) return { pairing: state.pairing, link: state.link, route: state.route, parts: state.parts as Partial<Parts> };
   return { pairing: state.pairings.find((pairing) => pairing.serverId === serverId), link: null, route: null, parts: {} };
 }
+/** Guards newer provider/model RPC options against older hosts so unsupported args are never sent. */
+function guardProviderCallArgs(method: string, args: unknown[], caps: string[] | undefined): { args: unknown[]; reject?: LinkError } {
+  if (method === "models" && args.length > 0 && Array.isArray(caps) && !caps.includes("models-refresh-v1")) {
+    const first = args[0];
+    if (first && typeof first === "object" && (first as { refresh?: unknown }).refresh === true) {
+      return { args, reject: new LinkError("remote", "Update the app on your computer to refresh models from here.") };
+    }
+    return { args: [] };
+  }
+  if (method === "updateProviderCli" && Array.isArray(caps) && !caps.includes("provider-cli-update-v1")) {
+    return { args, reject: new LinkError("remote", "Update the app on your computer to update provider tools from here.") };
+  }
+  return { args };
+}
 /** Sends one RPC call directly to a specific connected host in the pool (or active single host). */
 export function callHost<T = unknown>(serverId: string, method: string, ...args: unknown[]): Promise<T> {
   const pooled = pool.get(serverId);
-  if (pooled) return pooled.client.call<T>(method, ...args);
-  if (client && useApp.getState().pairing?.serverId === serverId) return client.call<T>(method, ...args);
+  const caps = pooled?.parts.meta?.capabilities ?? (useApp.getState().pairing?.serverId === serverId ? useApp.getState().parts.meta?.capabilities : undefined);
+  const checked = guardProviderCallArgs(method, args, caps);
+  if (checked.reject) return Promise.reject(checked.reject);
+  if (pooled) return pooled.client.call<T>(method, ...checked.args);
+  if (client && useApp.getState().pairing?.serverId === serverId) return client.call<T>(method, ...checked.args);
   return Promise.reject(new LinkError("offline", "That computer is not connected."));
 }
 type FrameHandle = { raf: number } | { timeout: ReturnType<typeof setTimeout> };
@@ -1568,10 +1585,14 @@ export const api = new Proxy({} as Api, {
       }
       const entry = pool.get(route.hostId);
       if (!entry) return Promise.reject(new LinkError("offline", "Computer is not connected."));
-      return entry.client.call(method, ...route.args).then((result) => rescopeMobileResult(method, result, route.hostId, primaryId));
+      const checked = guardProviderCallArgs(method, route.args, entry.parts.meta?.capabilities);
+      if (checked.reject) return Promise.reject(checked.reject);
+      return entry.client.call(method, ...checked.args).then((result) => rescopeMobileResult(method, result, route.hostId, primaryId));
     }
     if (!client) return Promise.reject(new LinkError("offline", "Pair with your computer first."));
-    return client.call(method, ...args);
+    const checked = guardProviderCallArgs(method, args, useApp.getState().parts.meta?.capabilities);
+    if (checked.reject) return Promise.reject(checked.reject);
+    return client.call(method, ...checked.args);
   },
 });
 
