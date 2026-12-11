@@ -90,6 +90,8 @@ const KEYS = [
   ["chatDisplay.steps", "open | folded | failed", "The older pair Work in chat replaced: how tool steps show on an older device"],
   ["chatDisplay.thinking", "open | folded | hidden", "The older pair Work in chat replaced: how thinking shows on an older device"],
   ["chatDisplay.updates", "on | off", "Show interim messages and status updates in chat"],
+  ["chatDisplay.showThinking", "on | off", "Show chain of thought and reasoning in chat"],
+  ["chatDisplay.tools", "on | off", "Show tool calls and code steps in chat"],
   ["chatDisplay.foldFinishedSteps", "on | off", "Collapse finished work into one expandable line"],
   ["chatDisplay.completionPosition", "latest | beginning", "Where a chat scrolls once a reply finishes"],
   ["chatDisplay.botTap", "main | latest | new", "What selecting a bot opens"],
