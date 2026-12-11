@@ -22,6 +22,8 @@ import {
   endedWords,
   isWorking,
   previewWords,
+  statusWords,
+  waitingReasonWords,
   workerSpecWords,
   workerStatusWords,
   workerTree,
@@ -117,16 +119,33 @@ export const ThreadWorkers = memo(function ThreadWorkers({ rows, bots }: { rows:
   const shown = unfolded ? rows : rows.filter(isWorking);
   return (
     <View accessibilityLabel={chatWorkersLine(rows)} style={{ paddingLeft: 60, paddingBottom: space.sm, gap: 2 }}>
-      {shown.map((row) => (
-        <Tap key={row.id} onPress={() => openWorker(row)} feel="select" sink={1} accessibilityLabel={row.label + ", " + row.status} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 36 }}>
-          <Dot tone={DOT[row.status]} size={7} />
-          <WorkerMark row={row} bots={bots} size={18} />
-          <T variant="subhead" color="ink2" numberOfLines={1} style={{ flex: 1 }}>
-            {row.label}
-          </T>
-          {row.status === "waiting" ? <Badge label="Needs you" tone="warning" /> : <T variant="footnote" color="faint">{elapsedWords(row)}</T>}
-        </Tap>
-      ))}
+      {shown.map((row) => {
+        const reason = waitingReasonWords(row);
+        return (
+          <Tap
+            key={row.id}
+            onPress={() => openWorker(row)}
+            feel="select"
+            sink={1}
+            accessibilityLabel={[row.label, statusWords[row.status], reason].filter(Boolean).join(", ")}
+            style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 36 }}
+          >
+            <Dot tone={DOT[row.status]} size={7} />
+            <WorkerMark row={row} bots={bots} size={18} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <T variant="subhead" color="ink2" numberOfLines={1}>
+                {row.label}
+              </T>
+              {!!reason && (
+                <T variant="caption" color="warning" numberOfLines={1}>
+                  {reason}
+                </T>
+              )}
+            </View>
+            {row.status === "waiting" ? <Badge label={statusWords.waiting} tone="warning" /> : <T variant="footnote" color="faint">{elapsedWords(row)}</T>}
+          </Tap>
+        );
+      })}
       {finished.length > 0 && (
         <Tap onPress={() => setUnfolded((on) => !on)} accessibilityRole="button" accessibilityState={{ expanded: unfolded }} style={{ flexDirection: "row", alignItems: "center", gap: 4, minHeight: 32 }}>
           {unfolded ? <ChevronDown size={14} color={colors.muted} strokeWidth={2.2} /> : <ChevronRight size={14} color={colors.muted} strokeWidth={2.2} />}

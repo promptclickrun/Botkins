@@ -865,6 +865,7 @@ export const CHANGES = {
   "tasks.gate": (args, value) => value?.title ?? args?.[0],
   "tasks.pipeline": (args, value) => value?.title ?? args?.[0],
   "projects.pipeline": (args, value) => (args?.[1] !== undefined ? value?.project?.name ?? args?.[0] : null),
+  "projects.shipBypass": (args, value) => (args?.[1] !== undefined ? value?.project?.name ?? args?.[0] : null),
   "workflows.pipelineSave": (args, value) => value?.name ?? args?.[0]?.name,
   "workflows.pipelineDelete": (args) => args?.[0],
   "tasks.start": (args, value) => value?.title ?? args?.[0],

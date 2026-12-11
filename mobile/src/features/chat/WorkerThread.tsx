@@ -173,8 +173,8 @@ export default function WorkerThread() {
     else if (entry.kind === "live")
       body = (
         <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.info }} />
-          <T variant="footnote" color="muted" style={{ flex: 1 }}>
+          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: row.status === "waiting" ? colors.warning : colors.info }} />
+          <T variant="footnote" color={row.status === "waiting" ? "warning" : "muted"} style={{ flex: 1 }}>
             {entry.text}
           </T>
         </View>

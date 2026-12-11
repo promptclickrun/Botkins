@@ -438,6 +438,23 @@ export const projectsCommands = {
           context.print(r, (x) => (x.pipeline ? safe(x.project.name) + " uses the " + safe(x.pipeline.name) + " pipeline: " + x.pipeline.stages.map(safe).join(" → ") + "." : safe(x.project.name) + " has no default pipeline: its tasks use the plain lanes."));
         },
       },
+      "ship-bypass": {
+        summary: "Show or set whether autonomous Ship may bypass branch rulesets after required checks pass",
+        usage: "botkins projects ship-bypass <project> [<on|off>]",
+        arguments: [{ name: "project", required: true }, { name: "on|off" }],
+        details: "Off by default: when branch rules refuse a Ship merge, the task moves to blocked with the reason. With on, after all required checks pass, Ship retries once via GitHub's merge API as a ruleset bypass actor.",
+        async run(context) {
+          if (!context.args.length || context.args.length > 2) throw usage("Give the project, and on or off to change it.");
+          const state = context.args[1];
+          if (state !== undefined && !["on", "off"].includes(String(state).toLowerCase())) throw usage("Use on or off.");
+          const r = await context.client.call("projects.shipBypass", context.args[0], ...(state !== undefined ? [String(state).toLowerCase()] : []));
+          context.print(r, (x) =>
+            x.shipBypassRules
+              ? safe(x.project.name) + " allows Ship to bypass branch rulesets after required checks pass."
+              : safe(x.project.name) + " blocks when branch rules refuse a Ship merge (default).",
+          );
+        },
+      },
       brief: {
         summary: "Show or replace a project's Brief",
         usage: "botkins projects brief <project> [--text <text>] [--text-file <path>] [--clear]",

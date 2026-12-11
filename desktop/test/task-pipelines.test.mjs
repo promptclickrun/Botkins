@@ -291,7 +291,7 @@ test("Software pipeline: Spec, approval, Build in a worktree, Review with send-b
 
   // Verify: the verifier (the assignee here) works in the same worktree; a pass moves on.
   assert.equal(task.stageId, "verify");
-  await waitFor(ws, () => task.stageId === "ship", "Verify to pass");
+  await waitFor(ws, () => task.stageId === "ship" && task.status === "review", "Verify to pass");
 
   // Ship: Bring in waits for a person (it can't be undone); bringing in passes the gate and finishes the task.
   assert.equal(task.status, "review");
@@ -299,6 +299,7 @@ test("Software pipeline: Spec, approval, Build in a worktree, Review with send-b
   await ws.pipelines.decide(id, "approve", { actor: { kind: "person", id: "owner" } });
   assert.equal(task.status, "done");
   assert.ok(task.mergedSha, "the merge commit is kept");
+  assert.equal(task.mergeCommit, task.mergedSha, "mergeCommit stays aligned with mergedSha");
   assert.equal(git(folder, "show", "HEAD:hello.txt").startsWith("hi"), true, "the work is on main");
   assert.deepEqual(
     task.stageHistory.map((h) => [h.stageId, h.outcome]),
@@ -609,12 +610,13 @@ function shipSetup(t, { gh } = {}) {
     ],
   });
   const calls = [];
+  ws.jobs.checkPollMs = 5;
   ws.jobs.gh = async (args, opts) => {
     calls.push(args);
     return gh(args, opts, calls);
   };
   const add = (title) => ws.tasks.get(ws.tasks.save({ title, assignee: { kind: "bot", id: bots(ws)[0] }, status: "ready", projectId, pipelineId: pipe.id }));
-  return { ...ctx, folder, calls, add };
+  return { ...ctx, folder, projectId, calls, add };
 }
 /** Points origin at github.com for reading, and pushes go to a local bare repository. */
 function fakeGithubRemote(dir, folder) {
@@ -625,25 +627,61 @@ function fakeGithubRemote(dir, folder) {
   return bare;
 }
 
-test("autonomous Ship with a GitHub remote pushes the branch, opens a PR for the owner, and is Done only with its link", async (t) => {
-  let fail = true;
+const repoJson = (method = "SQUASH") =>
+  JSON.stringify({
+    defaultBranchRef: { name: "main" },
+    mergeCommitAllowed: true,
+    squashMergeAllowed: true,
+    rebaseMergeAllowed: true,
+    viewerDefaultMergeMethod: method,
+  });
+
+test("autonomous Ship with a GitHub remote opens a PR, waits for required checks, and merges with the repo's normal merge method", async (t) => {
+  let failCreate = true;
+  let checkPolls = 0;
+  let merged = false;
   const { ws, dir, folder, calls, add } = shipSetup(t, {
     gh: (args) => {
       if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
-      if (args[0] === "repo") return { code: 0, stdout: "main\n", stderr: "" };
-      if (args[0] === "pr" && args[1] === "list") return { code: 0, stdout: "\n", stderr: "" };
+      if (args[0] === "repo") return { code: 0, stdout: repoJson("SQUASH"), stderr: "" };
+      if (args[0] === "pr" && args[1] === "list") {
+        if (args.includes("merged")) return { code: 0, stdout: "[]", stderr: "" };
+        return { code: 0, stdout: "\n", stderr: "" };
+      }
       if (args[0] === "pr" && args[1] === "create") {
-        if (fail) return { code: 1, stdout: "", stderr: "GraphQL: something went wrong" };
+        if (failCreate) return { code: 1, stdout: "", stderr: "GraphQL: something went wrong" };
         return { code: 0, stdout: "https://github.com/acme/app/pull/7\n", stderr: "" };
       }
-      return { code: 1, stdout: "", stderr: "unexpected" };
+      if (args[0] === "pr" && args[1] === "checks") {
+        checkPolls++;
+        if (checkPolls === 1) {
+          return { code: 8, stdout: JSON.stringify([{ name: "Tests", state: "IN_PROGRESS", bucket: "pending" }]), stderr: "" };
+        }
+        return { code: 0, stdout: JSON.stringify([{ name: "Tests", state: "SUCCESS", bucket: "pass" }]), stderr: "" };
+      }
+      if (args[0] === "pr" && args[1] === "merge") {
+        merged = true;
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      if (args[0] === "pr" && args[1] === "view") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            state: merged ? "MERGED" : "OPEN",
+            url: "https://github.com/acme/app/pull/7",
+            mergeCommit: merged ? { oid: "abc1234deadbeef" } : null,
+          }),
+          stderr: "",
+        };
+      }
+      return { code: 1, stdout: "", stderr: "unexpected: " + args.join(" ") };
     },
   });
   const bare = fakeGithubRemote(dir, folder);
   const head = git(folder, "rev-parse", "HEAD");
   const task = add("Add the feature");
 
-  // The pull request can't be opened: the task stays in Ship, blocked, with no link and nothing merged.
+  // When PR creation fails, the task stays in Ship, blocked, with no link and nothing merged.
   await waitFor(ws, () => task.status === "blocked", "a failed PR to block Ship");
   assert.equal(task.stageId, "ship");
   assert.equal(task.prUrl, undefined);
@@ -653,12 +691,14 @@ test("autonomous Ship with a GitHub remote pushes the branch, opens a PR for the
   assert.equal(git(bare, "rev-parse", "refs/heads/" + branch), git(folder, "rev-parse", branch), "the branch was pushed");
   assert.equal(git(folder, "rev-parse", "HEAD"), head, "the checkout is never written to");
 
-  // Try again: the PR opens, assigned to the repository's owner, with the task's result as its body.
-  fail = false;
+  // Try again: opens the PR, polls pending -> green checks, merges with --squash, and records mergeCommit.
+  failCreate = false;
   ws.tasks.move(task.id, "ready");
-  await waitFor(ws, () => task.status === "done", "Ship to open the PR");
+  await waitFor(ws, () => task.status === "done", "Ship to wait for checks and merge PR");
   assert.equal(task.prUrl, "https://github.com/acme/app/pull/7");
-  assert.equal(task.mergedSha, undefined, "nothing is brought in locally");
+  assert.equal(task.mergeCommit, "abc1234deadbeef");
+  assert.equal(task.mergedSha, "abc1234deadbeef", "mergedSha stays aligned with mergeCommit");
+  assert.equal(checkPolls, 2, "waited across pending check before merging");
   assert.equal(git(folder, "rev-parse", "HEAD"), head, "the checkout is never written to");
   assert.equal(git(folder, "branch", "--show-current"), "main");
   const create = calls.filter((a) => a[0] === "pr" && a[1] === "create").at(-1);
@@ -669,33 +709,506 @@ test("autonomous Ship with a GitHub remote pushes the branch, opens a PR for the
   assert.equal(flag("--assignee"), "acme");
   assert.equal(flag("--title"), "Add the feature");
   assert.match(flag("--body"), /Added the feature and checked it\./);
+  const mergeCall = calls.find((a) => a[0] === "pr" && a[1] === "merge");
+  assert.ok(mergeCall, "gh pr merge ran");
+  assert.ok(mergeCall.includes("--squash"), "used repo's normal merge method");
+  assert.ok(!mergeCall.includes("--admin"), "never bypassed branch rules");
   assert.deepEqual(task.stageHistory.map((h) => [h.stageId, h.outcome]).at(-1), ["ship", "passed"]);
   assert.match(task.history.at(-1).note, /pull\/7/);
-  // The worktree stays open on its branch, so a follow-up can keep working on the same PR.
-  assert.equal(ws.chat(task.threadChatId).job.state, "open");
-  assert.equal(ws.chat(task.threadChatId).job.prUrl, "https://github.com/acme/app/pull/7");
+  assert.equal(ws.chat(task.threadChatId).job.state, "brought-in");
+  assert.equal(ws.chat(task.threadChatId).job.mergedSha, "abc1234deadbeef");
 });
 
-test("autonomous Ship reuses an open PR for the branch, and an organization repo falls back to no assignee", async (t) => {
+test("autonomous Ship reuses an open PR, falls back to no assignee on org repos, and merges when no checks are required", async (t) => {
+  let prOpened = false;
+  let merged = false;
   const { ws, dir, folder, calls, add } = shipSetup(t, {
-    gh: (args, _opts, seen) => {
-      if (args[0] === "auth" || args[0] === "repo") return { code: 0, stdout: "main\n", stderr: "" };
-      if (args[0] === "pr" && args[1] === "list") return { code: 0, stdout: seen.filter((a) => a[1] === "create").length ? "https://github.com/acme/app/pull/9\n" : "\n", stderr: "" };
-      if (args.includes("--assignee")) return { code: 1, stdout: "", stderr: "could not assign user" };
-      return { code: 0, stdout: "https://github.com/acme/app/pull/9\n", stderr: "" };
+    gh: (args) => {
+      if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+      if (args[0] === "repo") return { code: 0, stdout: repoJson("MERGE"), stderr: "" };
+      if (args[0] === "pr" && args[1] === "list") {
+        if (args.includes("merged")) return { code: 0, stdout: "[]", stderr: "" };
+        return { code: 0, stdout: prOpened ? "https://github.com/acme/app/pull/9\n" : "\n", stderr: "" };
+      }
+      if (args[0] === "pr" && args[1] === "create") {
+        if (args.includes("--assignee")) return { code: 1, stdout: "", stderr: "could not assign user" };
+        prOpened = true;
+        return { code: 0, stdout: "https://github.com/acme/app/pull/9\n", stderr: "" };
+      }
+      if (args[0] === "pr" && args[1] === "checks") {
+        return { code: 1, stdout: "", stderr: "no required checks reported on the branch\n" };
+      }
+      if (args[0] === "pr" && args[1] === "merge") {
+        merged = true;
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      if (args[0] === "pr" && args[1] === "view") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({ state: merged ? "MERGED" : "OPEN", url: "https://github.com/acme/app/pull/9", mergeCommit: merged ? { oid: "999aaa" } : null }),
+          stderr: "",
+        };
+      }
+      return { code: 1, stdout: "", stderr: "unexpected" };
     },
   });
   fakeGithubRemote(dir, folder);
   const task = add("Org change");
-  await waitFor(ws, () => task.status === "done", "Ship to open the PR without an assignee");
+  await waitFor(ws, () => task.status === "done", "Ship to open without assignee and merge with no required checks");
   assert.equal(task.prUrl, "https://github.com/acme/app/pull/9");
+  assert.equal(task.mergeCommit, "999aaa");
   const creates = calls.filter((a) => a[0] === "pr" && a[1] === "create");
   assert.equal(creates.length, 2);
   assert.ok(!creates[1].includes("--assignee"));
-  // The same branch shipped again finds the open PR instead of opening a second one.
-  const result = await ws.jobs.openPullRequest(task.threadChatId, { title: "Org change", body: "again" });
-  assert.equal(result.url, "https://github.com/acme/app/pull/9");
-  assert.equal(calls.filter((a) => a[0] === "pr" && a[1] === "create").length, 2);
+  assert.ok(calls.some((a) => a[0] === "pr" && a[1] === "merge" && a.includes("--merge")));
+
+  // A branch that already has an open PR reuses it without calling gh pr create.
+  merged = false;
+  prOpened = true;
+  const second = add("Reuse existing PR");
+  await waitFor(ws, () => second.status === "done", "Ship to reuse existing open PR");
+  assert.equal(second.prUrl, "https://github.com/acme/app/pull/9");
+  assert.equal(calls.filter((a) => a[0] === "pr" && a[1] === "create").length, 2, "no duplicate PR created");
+});
+
+test("autonomous Ship sends back to Build when a required check fails and merges once fixed", async (t) => {
+  let checkRun = 0;
+  let merged = false;
+  const { ws, dir, folder, log, add } = shipSetup(t, {
+    gh: (args) => {
+      if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+      if (args[0] === "repo") return { code: 0, stdout: repoJson("SQUASH"), stderr: "" };
+      if (args[0] === "pr" && args[1] === "list") {
+        if (args.includes("merged")) return { code: 0, stdout: "[]", stderr: "" };
+        return { code: 0, stdout: checkRun > 0 ? "https://github.com/acme/app/pull/12\n" : "\n", stderr: "" };
+      }
+      if (args[0] === "pr" && args[1] === "create") return { code: 0, stdout: "https://github.com/acme/app/pull/12\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "checks") {
+        checkRun++;
+        if (checkRun === 1) {
+          return {
+            code: 1,
+            stdout: JSON.stringify([{ name: "Desktop tests", state: "FAILURE", bucket: "fail", description: "2 assertions failed", link: "https://github.com/acme/app/actions/runs/1" }]),
+            stderr: "",
+          };
+        }
+        return { code: 0, stdout: JSON.stringify([{ name: "Desktop tests", state: "SUCCESS", bucket: "pass" }]), stderr: "" };
+      }
+      if (args[0] === "pr" && args[1] === "merge") {
+        merged = true;
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      if (args[0] === "pr" && args[1] === "view") {
+        return { code: 0, stdout: JSON.stringify({ state: merged ? "MERGED" : "OPEN", url: "https://github.com/acme/app/pull/12", mergeCommit: merged ? { oid: "fixed123" } : null }), stderr: "" };
+      }
+      return { code: 1, stdout: "", stderr: "unexpected" };
+    },
+  });
+  fakeGithubRemote(dir, folder);
+  const task = add("Fix failing check");
+  await waitFor(ws, () => task.status === "done", "Ship to send back on failing check and merge after fix");
+  assert.equal(task.mergeCommit, "fixed123");
+  assert.equal(checkRun, 2);
+  assert.deepEqual(
+    task.stageHistory.map((h) => [h.stageId, h.outcome]),
+    [["build", "passed"], ["ship", "sent_back"], ["build", "passed"], ["ship", "passed"]],
+  );
+  assert.ok(log.sent.some((s) => s.prompt.includes("Desktop tests") && s.prompt.includes("2 assertions failed")), "Build received the failing check output");
+});
+
+test("autonomous Ship moves to blocked with the reason when branch rules refuse the merge (default off)", async (t) => {
+  const { ws, dir, folder, calls, add } = shipSetup(t, {
+    gh: (args) => {
+      if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+      if (args[0] === "repo") return { code: 0, stdout: repoJson("SQUASH"), stderr: "" };
+      if (args[0] === "pr" && args[1] === "list") return { code: 0, stdout: args.includes("merged") ? "[]" : "\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "create") return { code: 0, stdout: "https://github.com/acme/app/pull/15\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "checks") return { code: 0, stdout: JSON.stringify([{ name: "CI", state: "SUCCESS", bucket: "pass" }]), stderr: "" };
+      if (args[0] === "pr" && args[1] === "merge") {
+        return { code: 1, stdout: "", stderr: "GraphQL: Base branch policy prohibits the merge (required approving review missing)" };
+      }
+      if (args[0] === "pr" && args[1] === "view") {
+        return { code: 0, stdout: JSON.stringify({ state: "OPEN", url: "https://github.com/acme/app/pull/15", mergeCommit: null }), stderr: "" };
+      }
+      return { code: 1, stdout: "", stderr: "unexpected" };
+    },
+  });
+  fakeGithubRemote(dir, folder);
+  const task = add("Protected branch change");
+  await waitFor(ws, () => task.status === "blocked", "merge refusal to block the task");
+  assert.equal(task.stageId, "ship");
+  assert.equal(task.prUrl, "https://github.com/acme/app/pull/15");
+  assert.equal(task.mergeCommit, undefined, "not marked merged when merge was refused");
+  assert.match(task.problem, /Base branch policy prohibits the merge/);
+  assert.equal(calls.some((a) => a[0] === "api"), false, "ruleset bypass is off by default");
+});
+
+test("opt-in project.shipBypassRules retries once via gh api after required checks pass, and blocks with both errors if retry fails", async (t) => {
+  let retryFails = false;
+  const { ws, dir, folder, projectId, calls, add } = shipSetup(t, {
+    gh: (args) => {
+      if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+      if (args[0] === "repo") return { code: 0, stdout: repoJson("SQUASH"), stderr: "" };
+      if (args[0] === "pr" && args[1] === "list") return { code: 0, stdout: args.includes("merged") ? "[]" : "\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "create") return { code: 0, stdout: "https://github.com/acme/app/pull/18\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "checks") return { code: 0, stdout: JSON.stringify([{ name: "CI", state: "SUCCESS", bucket: "pass" }]), stderr: "" };
+      if (args[0] === "pr" && args[1] === "merge") {
+        return { code: 1, stdout: "", stderr: "GraphQL: Base branch policy prohibits the merge (At least 1 approving review is required)" };
+      }
+      if (args[0] === "api") {
+        if (retryFails) return { code: 1, stdout: "", stderr: "gh: Resource not accessible by integration (HTTP 403)" };
+        return { code: 0, stdout: JSON.stringify({ sha: "bypass18sha", merged: true, message: "Pull Request successfully merged" }), stderr: "" };
+      }
+      if (args[0] === "pr" && args[1] === "view") {
+        return { code: 0, stdout: JSON.stringify({ state: "OPEN", url: "https://github.com/acme/app/pull/18", mergeCommit: null }), stderr: "" };
+      }
+      return { code: 1, stdout: "", stderr: "unexpected: " + args.join(" ") };
+    },
+  });
+  fakeGithubRemote(dir, folder);
+  ws.projects.update(projectId, { shipBypassRules: true });
+  assert.equal(ws.projects.get(projectId).shipBypassRules, true);
+
+  // Path 1: ruleset bypass retry succeeds after required checks passed.
+  const okTask = add("Bypass merge succeeds");
+  await waitFor(ws, () => okTask.status === "done", "ruleset bypass retry to merge PR");
+  assert.equal(okTask.mergeCommit, "bypass18sha");
+  assert.equal(okTask.mergedSha, "bypass18sha");
+  const apiCall = calls.find((a) => a[0] === "api");
+  assert.deepEqual(apiCall, ["api", "-X", "PUT", "repos/acme/app/pulls/18/merge", "-f", "merge_method=squash"]);
+
+  // Path 2: bypass retry also fails -> blocks with BOTH errors.
+  retryFails = true;
+  const failTask = add("Bypass merge refused");
+  await waitFor(ws, () => failTask.status === "blocked", "failed bypass retry to block task");
+  assert.equal(failTask.mergeCommit, undefined);
+  assert.match(failTask.problem, /Base branch policy prohibits the merge/);
+  assert.match(failTask.problem, /Resource not accessible by integration/);
+});
+
+test("Ship skips already-merged GitHub PR branches when headRefOid matches, and never skips when a different head used the same branch name", async (t) => {
+  let prHeadOid = null;
+  let mergedNew = false;
+  const { ws, dir, folder, calls, add } = shipSetup(t, {
+    gh: (args) => {
+      if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+      if (args[0] === "repo") return { code: 0, stdout: repoJson("SQUASH"), stderr: "" };
+      if (args[0] === "pr" && args[1] === "list" && args.includes("merged")) {
+        const branch = args[args.indexOf("--head") + 1];
+        const head = prHeadOid ?? git(folder, "rev-parse", branch);
+        return {
+          code: 0,
+          stdout: JSON.stringify([{ url: "https://github.com/acme/app/pull/21", mergeCommit: { oid: "merged21sha" }, headRefOid: head, mergedAt: "2026-12-10T20:00:00Z" }]),
+          stderr: "",
+        };
+      }
+      if (args[0] === "pr" && args[1] === "list") return { code: 0, stdout: "\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "create") return { code: 0, stdout: "https://github.com/acme/app/pull/22\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "checks") return { code: 0, stdout: JSON.stringify([{ name: "CI", state: "SUCCESS", bucket: "pass" }]), stderr: "" };
+      if (args[0] === "pr" && args[1] === "merge") {
+        mergedNew = true;
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      if (args[0] === "pr" && args[1] === "view") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            state: mergedNew ? "MERGED" : "OPEN",
+            url: "https://github.com/acme/app/pull/22",
+            headRefOid: "0000000000000000000000000000000000000000",
+            mergeCommit: mergedNew ? { oid: "new22sha" } : null,
+          }),
+          stderr: "",
+        };
+      }
+      return { code: 1, stdout: "", stderr: "unexpected: " + args.join(" ") };
+    },
+  });
+  fakeGithubRemote(dir, folder);
+  // Diverge the local checkout with a conflicting feature.txt so a local merge would clash.
+  writeFileSync(join(folder, "feature.txt"), "diverged local main\n");
+  git(folder, "add", "feature.txt");
+  git(folder, "commit", "-q", "-m", "local main moved on");
+  const headBefore = git(folder, "rev-parse", "HEAD");
+
+  // Matching headRefOid -> passes as Merged without opening/merging a PR or touching local checkout.
+  const task = add("Already merged PR");
+  await waitFor(ws, () => task.status === "done", "already-merged PR to pass Ship");
+  assert.equal(task.prUrl, "https://github.com/acme/app/pull/21");
+  assert.equal(task.mergeCommit, "merged21sha");
+  assert.equal(task.mergedSha, "merged21sha");
+  assert.equal(git(folder, "rev-parse", "HEAD"), headBefore, "local checkout was never merged into");
+  assert.equal(task.problem, undefined, "no checkout clash reported");
+  assert.match(task.stageHistory.at(-1).note, /^Merged/);
+  assert.equal(calls.some((a) => a[0] === "pr" && (a[1] === "create" || a[1] === "merge")), false, "did not open or re-merge a PR");
+
+  // Same branch name, DIFFERENT headRefOid (old merged PR) -> branchMerged returns false, Ship opens & merges new PR.
+  prHeadOid = headBefore; // an unrelated commit (not equal to new branch head, and new head is not its ancestor)
+  const fresh = add("Fresh work same branch");
+  await waitFor(ws, () => fresh.status === "done", "new branch with same name as old merged PR to open and merge its own PR");
+  assert.equal(fresh.prUrl, "https://github.com/acme/app/pull/22", "opened a fresh PR instead of matching the old merged PR");
+  assert.equal(fresh.mergeCommit, "new22sha");
+  assert.ok(calls.some((a) => a[0] === "pr" && a[1] === "create"), "created PR for new work");
+
+  // Direct unit check: branchMerged returns merged:false when knownUrl points to a merged PR with an older headRefOid
+  // (branch has additional commits after the merged PR's head).
+  const chatId = fresh.threadChatId;
+  const chat = ws.chat(chatId);
+  chat.job.state = "open";
+  const oldHead = git(folder, "rev-parse", fresh.branch + "~1");
+  ws.jobs.gh = async (args) => {
+    if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+    if (args[0] === "pr" && args[1] === "list" && args.includes("merged")) {
+      return { code: 0, stdout: JSON.stringify([{ url: "https://github.com/acme/app/pull/21", mergeCommit: { oid: "oldsha" }, headRefOid: oldHead, mergedAt: "2026-12-10T20:00:00Z" }]), stderr: "" };
+    }
+    if (args[0] === "pr" && args[1] === "view") {
+      return { code: 0, stdout: JSON.stringify({ state: "MERGED", url: "https://github.com/acme/app/pull/21", mergeCommit: { oid: "oldsha" }, headRefOid: oldHead }), stderr: "" };
+    }
+    return { code: 1, stdout: "", stderr: "unexpected" };
+  };
+  const check = await ws.jobs.branchMerged(chatId, { prUrl: "https://github.com/acme/app/pull/21" });
+  assert.equal(check.merged, false, "commits after a merged PR's headRefOid are not treated as merged");
+});
+
+test("Ship blocks after checkMaxWaitMs when required checks stay pending forever", async (t) => {
+  const { ws, dir, folder, add } = shipSetup(t, {
+    gh: (args) => {
+      if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+      if (args[0] === "repo") return { code: 0, stdout: repoJson("SQUASH"), stderr: "" };
+      if (args[0] === "pr" && args[1] === "list") return { code: 0, stdout: args.includes("merged") ? "[]" : "\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "create") return { code: 0, stdout: "https://github.com/acme/app/pull/25\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "checks") {
+        return {
+          code: 8,
+          stdout: JSON.stringify([
+            { name: "Build", state: "SUCCESS", bucket: "pass" },
+            { name: "Expected CI", state: "EXPECTED", bucket: "pending" },
+            { name: "Lint", state: "IN_PROGRESS", bucket: "pending" },
+          ]),
+          stderr: "",
+        };
+      }
+      return { code: 1, stdout: "", stderr: "unexpected" };
+    },
+  });
+  fakeGithubRemote(dir, folder);
+  ws.jobs.checkPollMs = 5;
+  ws.jobs.checkMaxWaitMs = 25;
+  const task = add("Stuck check task");
+  await waitFor(ws, () => task.status === "blocked", "pending check timeout to block task");
+  assert.equal(task.stageId, "ship");
+  assert.match(task.problem, /^Required checks still pending after 25ms: Expected CI, Lint$/);
+
+  // With the default 2h window and a persisted shipChecksStartedAt older than 2h, message formats as "after 2h: ...".
+  ws.jobs.checkMaxWaitMs = 2 * 60 * 60_000;
+  ws.tasks.move(task.id, "ready");
+  task.shipChecksStartedAt = Date.now() - 2 * 60 * 60_000 - 1000;
+  await waitFor(ws, () => task.status === "blocked", "2h persisted pending timeout to block task");
+  assert.equal(task.problem, "Required checks still pending after 2h: Expected CI, Lint");
+});
+
+test("startup resumes working auto Ship and person-approved Ship tasks across a service restart", async (t) => {
+  let allowMerge = false;
+  let mergedAuto = false;
+  let mergedApproved = false;
+  const { ws, dir, folder, projectId, add } = shipSetup(t, {
+    gh: (args) => {
+      if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+      if (args[0] === "repo") return { code: 0, stdout: repoJson("SQUASH"), stderr: "" };
+      if (args[0] === "pr" && args[1] === "list") return { code: 0, stdout: args.includes("merged") ? "[]" : "\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "create") return { code: 0, stdout: "https://github.com/acme/app/pull/40\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "checks") {
+        return { code: 8, stdout: JSON.stringify([{ name: "Tests", state: "IN_PROGRESS", bucket: "pending" }]), stderr: "" };
+      }
+      return { code: 1, stdout: "", stderr: "unexpected" };
+    },
+  });
+  fakeGithubRemote(dir, folder);
+  ws.projects.update(projectId, { shipBypassRules: true });
+  ws.jobs.checkPollMs = 60_000;
+
+  // 1) Auto Ship task parked waiting on pending checks.
+  const autoTask = add("Resume auto ship");
+  await waitFor(ws, () => autoTask.stageId === "ship" && autoTask.status === "working" && autoTask.prUrl === "https://github.com/acme/app/pull/40", "auto Ship to open PR and wait on checks");
+
+  // 2) Human-gated Ship task approved by owner while checks are pending.
+  const gatedPipe = ws.pipelines.save({
+    name: "Gated Resume",
+    projectId,
+    stages: [
+      { name: "Build", mappedStatus: "working", entryAction: { kind: "run", actor: "assignee", where: "worktree" }, exitGate: { kind: "auto" } },
+      { name: "Ship", mappedStatus: "review", entryAction: { kind: "ship", mode: "bring_in" }, exitGate: { kind: "merged", sendBackTo: "build" } },
+    ],
+  });
+  const gatedId = ws.tasks.save({ title: "Resume approved ship", assignee: { kind: "bot", id: bots(ws)[0] }, status: "ready", projectId, pipelineId: gatedPipe.id });
+  const gatedTask = ws.tasks.get(gatedId);
+  await waitFor(ws, () => gatedTask.stageId === "ship" && gatedTask.status === "review", "gated Ship to reach gate");
+  // Mock PR #41 for gatedTask when owner approves.
+  ws.jobs.gh = async (args) => {
+    if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+    if (args[0] === "repo") return { code: 0, stdout: repoJson("SQUASH"), stderr: "" };
+    if (args[0] === "pr" && args[1] === "list") return { code: 0, stdout: args.includes("merged") ? "[]" : "\n", stderr: "" };
+    if (args[0] === "pr" && args[1] === "create") return { code: 0, stdout: "https://github.com/acme/app/pull/41\n", stderr: "" };
+    if (args[0] === "pr" && args[1] === "checks") return { code: 8, stdout: JSON.stringify([{ name: "Tests", state: "IN_PROGRESS", bucket: "pending" }]), stderr: "" };
+    return { code: 1, stdout: "", stderr: "unexpected" };
+  };
+  await ws.pipelines.decide(gatedId, "approve", { actor: { kind: "person", id: "owner" } });
+  assert.equal(gatedTask.status, "working");
+  assert.equal(gatedTask.prUrl, "https://github.com/acme/app/pull/41");
+
+  // Simulate a service restart: close workspace and create a fresh Workspace from disk.
+  ws.close();
+  allowMerge = true;
+  const restarted = new Workspace(join(dir, "data"), async () => ({ listModels: async () => models }), () => {});
+  t.after(() => restarted.close());
+  // Both Ship tasks must survive startup in "working" (not marked "Botkins closed before this task finished.") and project.shipBypassRules persists.
+  assert.equal(restarted.projects.get(projectId).shipBypassRules, true, "shipBypassRules persisted across restart");
+  const rAuto = restarted.tasks.get(autoTask.id);
+  const rGated = restarted.tasks.get(gatedId);
+  assert.equal(rAuto.status, "working");
+  assert.equal(rGated.status, "working");
+
+  restarted.jobs.checkPollMs = 5;
+  restarted.jobs.gh = async (args) => {
+    if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+    if (args[0] === "repo") return { code: 0, stdout: repoJson("SQUASH"), stderr: "" };
+    if (args[0] === "pr" && args[1] === "list") {
+      if (args.includes("merged")) return { code: 0, stdout: "[]", stderr: "" };
+      const head = args[args.indexOf("--head") + 1];
+      return { code: 0, stdout: head === rAuto.branch ? "https://github.com/acme/app/pull/40\n" : "https://github.com/acme/app/pull/41\n", stderr: "" };
+    }
+    if (args[0] === "pr" && args[1] === "checks") {
+      return allowMerge
+        ? { code: 0, stdout: JSON.stringify([{ name: "Tests", state: "SUCCESS", bucket: "pass" }]), stderr: "" }
+        : { code: 8, stdout: JSON.stringify([{ name: "Tests", state: "IN_PROGRESS", bucket: "pending" }]), stderr: "" };
+    }
+    if (args[0] === "pr" && args[1] === "merge") {
+      if (args.includes("https://github.com/acme/app/pull/40")) mergedAuto = true;
+      if (args.includes("https://github.com/acme/app/pull/41")) mergedApproved = true;
+      return { code: 0, stdout: "", stderr: "" };
+    }
+    if (args[0] === "pr" && args[1] === "view") {
+      const is40 = args.includes("https://github.com/acme/app/pull/40");
+      const done = is40 ? mergedAuto : mergedApproved;
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          state: done ? "MERGED" : "OPEN",
+          url: is40 ? "https://github.com/acme/app/pull/40" : "https://github.com/acme/app/pull/41",
+          headRefOid: "0000000000000000000000000000000000000000",
+          mergeCommit: done ? { oid: is40 ? "resumed40sha" : "resumed41sha" } : null,
+        }),
+        stderr: "",
+      };
+    }
+    return { code: 1, stdout: "", stderr: "unexpected: " + args.join(" ") };
+  };
+
+  await waitFor(restarted, () => rAuto.status === "done" && rGated.status === "done", "both Ship tasks to resume and merge after restart");
+  assert.equal(rAuto.mergeCommit, "resumed40sha");
+  assert.equal(rGated.mergeCommit, "resumed41sha");
+});
+
+test("Ship passes when the branch head is already an ancestor of origin/<default>, skipping local merge and clashes", async (t) => {
+  const ctx = setup(t, {
+    reply: (prompt) => (prompt.includes("Build") ? "Committed feature." : null),
+    onSend: async (prompt, chatId) => {
+      if (!prompt.includes("Build")) return;
+      const chat = ctx.ws.state.chats.find((c) => c.id === chatId);
+      if (!chat?.job?.path) return;
+      writeFileSync(join(chat.job.path, "feature.txt"), "from branch\n");
+      git(chat.job.path, "add", "feature.txt");
+      git(chat.job.path, "commit", "-q", "-m", "branch work");
+      // Simulate the branch already being fast-forwarded onto origin/main while local main diverged with a conflict.
+      const branchHead = git(chat.job.path, "rev-parse", "HEAD");
+      git(folder, "update-ref", "refs/remotes/origin/main", branchHead);
+      writeFileSync(join(folder, "feature.txt"), "local conflicting edit\n");
+      git(folder, "add", "feature.txt");
+      git(folder, "commit", "-q", "-m", "local conflict");
+    },
+  });
+  const { ws, dir } = ctx;
+  const folder = repo(dir);
+  const bare = join(dir, "bare.git");
+  git(dir, "init", "-q", "--bare", bare);
+  git(folder, "remote", "add", "origin", bare);
+  git(folder, "push", "-q", "origin", "main");
+  const projectId = ws.projects.create({ name: "AncestorApp", folder });
+  // Test human-gated Ship too: it should pass directly without pausing at the Bring in gate.
+  const pipe = ws.pipelines.save({
+    name: "Gated Ship",
+    projectId,
+    stages: [
+      { name: "Build", mappedStatus: "working", entryAction: { kind: "run", actor: "assignee", where: "worktree" }, exitGate: { kind: "auto" } },
+      { name: "Ship", mappedStatus: "review", entryAction: { kind: "ship", mode: "bring_in" }, exitGate: { kind: "merged", sendBackTo: "build" } },
+    ],
+  });
+  const id = ws.tasks.save({ title: "Ancestor branch", assignee: { kind: "bot", id: bots(ws)[0] }, status: "ready", projectId, pipelineId: pipe.id });
+  const task = ws.tasks.get(id);
+  await waitFor(ws, () => task.status === "done", "already-ancestor branch to skip Ship gate and finish");
+  assert.equal(task.gate, undefined, "never paused at a Ship gate");
+  assert.equal(task.problem, undefined, "no checkout clash reported");
+  assert.ok(task.mergeCommit, "mergeCommit recorded");
+  assert.match(task.stageHistory.at(-1).note, /^Merged/);
+  assert.equal(git(folder, "show", "HEAD:feature.txt"), "local conflicting edit", "local checkout was never merged into");
+});
+
+test("human-gated Software pipeline keeps its Ship gate and uses the PR flow on GitHub repos instead of local merge", async (t) => {
+  let merged = false;
+  const calls = [];
+  const ctx = setup(t, {
+    reply: (prompt) => (prompt.includes("Build") ? "Built." : null),
+    onSend: async (prompt, chatId) => {
+      if (!prompt.includes("Build")) return;
+      const chat = ctx.ws.state.chats.find((c) => c.id === chatId);
+      if (!chat?.job?.path) return;
+      writeFileSync(join(chat.job.path, "gh-gated.txt"), "gated\n");
+      git(chat.job.path, "add", "-A");
+      git(chat.job.path, "commit", "-q", "-m", "gated work");
+    },
+  });
+  const { ws, dir } = ctx;
+  const folder = repo(dir);
+  fakeGithubRemote(dir, folder);
+  const headBefore = git(folder, "rev-parse", "HEAD");
+  ws.jobs.checkPollMs = 5;
+  ws.jobs.gh = async (args) => {
+    calls.push(args);
+    if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+    if (args[0] === "repo") return { code: 0, stdout: repoJson("SQUASH"), stderr: "" };
+    if (args[0] === "pr" && args[1] === "list") return { code: 0, stdout: args.includes("merged") ? "[]" : "\n", stderr: "" };
+    if (args[0] === "pr" && args[1] === "create") return { code: 0, stdout: "https://github.com/acme/app/pull/30\n", stderr: "" };
+    if (args[0] === "pr" && args[1] === "checks") return { code: 0, stdout: JSON.stringify([{ name: "CI", state: "SUCCESS", bucket: "pass" }]), stderr: "" };
+    if (args[0] === "pr" && args[1] === "merge") {
+      merged = true;
+      return { code: 0, stdout: "", stderr: "" };
+    }
+    if (args[0] === "pr" && args[1] === "view") {
+      return { code: 0, stdout: JSON.stringify({ state: merged ? "MERGED" : "OPEN", url: "https://github.com/acme/app/pull/30", mergeCommit: merged ? { oid: "gated30sha" } : null }), stderr: "" };
+    }
+    return { code: 1, stdout: "", stderr: "unexpected" };
+  };
+  const projectId = ws.projects.create({ name: "GatedGitHub", folder });
+  const pipe = ws.pipelines.save({
+    name: "Gated GH",
+    projectId,
+    stages: [
+      { name: "Build", mappedStatus: "working", entryAction: { kind: "run", actor: "assignee", where: "worktree" }, exitGate: { kind: "auto" } },
+      { name: "Ship", mappedStatus: "review", entryAction: { kind: "ship", mode: "bring_in" }, exitGate: { kind: "merged", sendBackTo: "build" } },
+    ],
+  });
+  const id = ws.tasks.save({ title: "Human gated GH ship", assignee: { kind: "bot", id: bots(ws)[0] }, status: "ready", projectId, pipelineId: pipe.id });
+  const task = ws.tasks.get(id);
+  await waitFor(ws, () => task.stageId === "ship" && task.status === "review", "human-gated Ship to pause at gate");
+  assert.equal(task.gate.reason, "bring_in");
+  assert.equal(calls.some((a) => a[0] === "pr" && a[1] === "merge"), false, "never merges before human approves");
+
+  await ws.pipelines.decide(id, "approve", { actor: { kind: "person", id: "owner" } });
+  assert.equal(task.status, "done");
+  assert.equal(task.prUrl, "https://github.com/acme/app/pull/30");
+  assert.equal(task.mergeCommit, "gated30sha");
+  assert.equal(git(folder, "rev-parse", "HEAD"), headBefore, "GitHub bring_in used PR flow instead of local merge");
+  assert.ok(calls.some((a) => a[0] === "pr" && a[1] === "merge" && a.includes("--squash")));
 });
 
 test("autonomous Ship brings the branch in locally when there is no GitHub remote or the GitHub CLI isn't signed in", async (t) => {

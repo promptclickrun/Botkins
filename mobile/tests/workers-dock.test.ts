@@ -466,11 +466,20 @@ test("ThreadWorkers preserves active and completed worker access under Threads a
   const { mod, pushed } = loadWorkers();
   const rows = [
     row({ id: "w-active", label: "Active Worker", status: "running" }),
+    row({ id: "w-gate", kind: "task", label: "Ship PR", status: "waiting", gateReason: "bring_in", detail: "Ready to bring in" }),
     row({ id: "w-finished", label: "Finished Worker", status: "done", finished: T0 + 20_000 }),
   ];
 
   const screen = await mount(el(mod.ThreadWorkers, { rows, bots: [] }));
   t.after(screen.unmount);
+
+  // Person-gated task row shows "Waiting on you" badge and its gate reason.
+  const gateRow = screen.root.root.find(
+    (n) => n.type === ("Tap" as never) && String(n.props.accessibilityLabel).startsWith("Ship PR"),
+  );
+  assert.match(String(gateRow.props.accessibilityLabel), /Waiting on you.*Ready to bring in/);
+  assert.equal(gateRow.findAll((n) => n.type === ("Badge" as never) && n.props.label === "Waiting on you").length, 1);
+  assert.ok(gateRow.findAll((n) => n.type === ("T" as never) && n.props.children === "Ready to bring in").length >= 1);
 
   // Active worker is directly reachable right away in Threads.
   const activeRow = screen.root.root.find(

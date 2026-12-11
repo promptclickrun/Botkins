@@ -117,6 +117,7 @@ export class Tasks {
     for (const task of ws.state.tasks) {
       if (task.status !== "working") continue;
       if (ws.state.runs?.some((run) => (run.taskId === task.id || run.chatTaskId === task.id) && run.status === "Working")) continue;
+      if (ws.pipelines?.canResumeShip?.(task)) continue;
       if (task.stoppedAt != null) {
         if (now - task.stoppedAt < this.stopIdleMs) continue;
         delete task.stoppedAt;

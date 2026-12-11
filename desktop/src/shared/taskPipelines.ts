@@ -49,7 +49,7 @@ export const SOFTWARE_PIPELINE: TaskPipeline = {
     { id: "build", name: "Build", mappedStatus: "working", entryAction: { kind: "run", actor: "assignee", where: "worktree", prompt: "Build this task in your git worktree so it meets the acceptance criteria. Commit your work on your branch. Finish with a short summary of what changed and how you checked it." }, exitGate: { kind: "auto" } },
     { id: "review", name: "Review", mappedStatus: "review", entryAction: { kind: "review" }, exitGate: { kind: "reviewers_all", sendBackTo: "build" } },
     { id: "verify", name: "Verify", mappedStatus: "review", entryAction: { kind: "run", actor: "verifier", where: "worktree", prompt: "Verify this task: run the project's checks (tests, type checks, linters) in the worktree and test the acceptance criteria. Do not change code. End your reply with one line: \"Verdict: pass\" or \"Verdict: fail\", with the reason for a failure above it." }, exitGate: { kind: "checks_pass", sendBackTo: "build" } },
-    { id: "ship", name: "Ship", mappedStatus: "review", entryAction: { kind: "ship", mode: "bring_in" }, exitGate: { kind: "merged" } },
+    { id: "ship", name: "Ship", mappedStatus: "review", entryAction: { kind: "ship", mode: "bring_in" }, exitGate: { kind: "merged", sendBackTo: "build" } },
   ],
 };
 
@@ -65,7 +65,7 @@ export const SOFTWARE_AUTONOMOUS_PIPELINE: TaskPipeline = {
     { id: "build", name: "Build", mappedStatus: "working", entryAction: { kind: "run", actor: "assignee", where: "worktree", prompt: "Build this task in your git worktree so it meets the acceptance criteria. Commit your work on your branch. Finish with a short summary of what changed and how you checked it." }, exitGate: { kind: "auto" } },
     { id: "review", name: "Review", mappedStatus: "review", entryAction: { kind: "review" }, exitGate: { kind: "reviewers_all", sendBackTo: "build" } },
     { id: "verify", name: "Verify", mappedStatus: "review", entryAction: { kind: "run", actor: "verifier", where: "worktree", prompt: "Verify this task: run the project's checks (tests, type checks, linters) in the worktree and test the acceptance criteria. Do not change code. End your reply with one line: \"Verdict: pass\" or \"Verdict: fail\", with the reason for a failure above it." }, exitGate: { kind: "checks_pass", sendBackTo: "build" } },
-    { id: "ship", name: "Ship", mappedStatus: "working", entryAction: { kind: "ship", mode: "bring_in" }, exitGate: { kind: "auto" } },
+    { id: "ship", name: "Ship", mappedStatus: "working", entryAction: { kind: "ship", mode: "bring_in" }, exitGate: { kind: "auto", sendBackTo: "build" } },
   ],
 };
 export const BUILTIN_PIPELINES: TaskPipeline[] = [SOFTWARE_PIPELINE, SOFTWARE_AUTONOMOUS_PIPELINE];

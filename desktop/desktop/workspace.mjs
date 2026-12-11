@@ -863,6 +863,7 @@ export class Workspace {
     }
     this.tasks = new Tasks(this);
     this.workflows = new Workflows(this, options?.workflows);
+    this.pipelines.scheduleResume();
     this.githubAgent = new GithubAgentManager(this, options?.githubAgent);
     this.channels = new ChannelManager({
       workspace: this,
@@ -981,6 +982,7 @@ export class Workspace {
       this.watchdogTimer = null;
     }
     this.feedUpkeep?.stop();
+    this.pipelines?.close();
     for (const [id, { chat }] of this.childWork.live) this.childWork.stop(chat.id, id);
     for (const task of this.active.values()) clearTimeout(task.forceStopTimer);
     for (const entry of this.emotes.values()) clearTimeout(entry.timer);

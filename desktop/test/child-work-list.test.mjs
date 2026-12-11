@@ -480,3 +480,80 @@ test("nested Router pre-work rolls up into the parent worker row instead of show
   assert.equal(detail?.log.length, 2, "childWorkDetail includes rolled-up pre-work steps in chronological order");
   assert.deepEqual(detail?.log.map((s) => s.label), ["read voice.ts", "grep cancelVoice"]);
 });
+
+test("handoffRow reports waiting with gate reason at a person gate, done when merged, and never running after work ended", (t) => {
+  const { ws } = setup(t);
+  const chatId = ws.createChat("pip");
+  const now = Date.now();
+  const shipTaskId = ws.tasks.save({ title: "Ship autonomous pipeline", botId: "scout", status: "later" });
+  const shipTask = ws.tasks.get(shipTaskId);
+  shipTask.status = "review";
+  shipTask.gate = { stageId: "ship", kind: "merged", waitingOn: [{ kind: "person", id: "owner" }], since: now - 3600_000, reason: "bring_in" };
+
+  const specTaskId = ws.tasks.save({ title: "Approve spec", botId: "scout", status: "later" });
+  const specTask = ws.tasks.get(specTaskId);
+  specTask.status = "review";
+  specTask.gate = { stageId: "spec", kind: "person_approval", waitingOn: [{ kind: "person", id: "owner" }], since: now - 1000, reason: "person_approval" };
+
+  const mergedTaskId = ws.tasks.save({ title: "Already merged PR", botId: "scout", status: "later" });
+  const mergedTask = ws.tasks.get(mergedTaskId);
+  mergedTask.status = "review";
+  mergedTask.prUrl = "https://github.com/acme/app/pull/44";
+  mergedTask.mergeCommit = "deadbeef44";
+  mergedTask.updatedAt = now - 500;
+
+  const endedTaskId = ws.tasks.save({ title: "Ended working task", botId: "scout", status: "later" });
+  const endedTask = ws.tasks.get(endedTaskId);
+  endedTask.status = "working";
+  const endedChat = ws.createChat("scout");
+  endedTask.chatId = endedChat;
+  endedTask.runId = "r-ended-task";
+  ws.state.runs.unshift({
+    id: "r-ended-task",
+    chatId: endedChat,
+    time: now - 10_000,
+    finished: now - 2_000,
+    status: "Completed",
+    steps: [{ id: "st-1", name: "shell", label: "Ran tests", status: "Done", started: now - 9_000, finished: now - 3_000 }],
+  });
+
+  ws.state.runs.unshift({
+    id: "r-handoffs",
+    chatId,
+    time: now - 20_000,
+    finished: now - 15_000,
+    status: "Completed",
+    agents: [{ id: "stale-sub", childWork: true, name: "Stale subagent", status: "Running", started: now - 19_000 }],
+    taskHandoffs: [
+      { id: "h-ship", taskId: shipTaskId, botId: "scout", fromBotId: "pip", title: shipTask.title, status: "review", started: now - 18_000 },
+      { id: "h-spec", taskId: specTaskId, botId: "scout", fromBotId: "pip", title: specTask.title, status: "review", started: now - 17_000 },
+      { id: "h-merged", taskId: mergedTaskId, botId: "scout", fromBotId: "pip", title: mergedTask.title, status: "review", started: now - 16_000 },
+      { id: "h-ended", taskId: endedTaskId, botId: "scout", fromBotId: "pip", title: endedTask.title, status: "working", started: now - 15_000 },
+    ],
+  });
+
+  const byId = new Map(ws.snapshot().childWork.filter((r) => r.chatId === chatId).map((r) => [r.id, r]));
+
+  const shipRow = byId.get("h-ship");
+  assert.equal(shipRow?.status, "waiting");
+  assert.equal(shipRow?.gateReason, "bring_in");
+  assert.equal(shipRow?.detail, "Ready to bring in");
+  assert.equal(shipRow?.finished, undefined);
+
+  const specRow = byId.get("h-spec");
+  assert.equal(specRow?.status, "waiting");
+  assert.equal(specRow?.gateReason, "person_approval");
+  assert.equal(specRow?.detail, "Waiting for your approval");
+
+  const mergedRow = byId.get("h-merged");
+  assert.equal(mergedRow?.status, "done");
+  assert.equal(mergedRow?.finished, now - 500);
+
+  const endedRow = byId.get("h-ended");
+  assert.equal(endedRow?.status, "done");
+  assert.equal(endedRow?.finished, now - 2_000);
+
+  const staleRow = byId.get("stale-sub");
+  assert.equal(staleRow?.status, "done", "ended turn with no live subagent never stays running");
+  assert.equal(staleRow?.finished, now - 15_000);
+});

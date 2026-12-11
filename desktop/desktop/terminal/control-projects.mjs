@@ -62,6 +62,7 @@ export function projectsApi({ workspace, handlers, bot }) {
     folder: p.folder ?? null,
     folders: p.folders,
     ...(p.mode && { mode: p.mode }),
+    ...(p.shipBypassRules && { shipBypassRules: true }),
     ...(p.folder && !existsSync(p.folder) && { folderMissing: true }),
     todos: { open: p.todos.filter((todo) => !todo.done).length, done: p.todos.filter((todo) => todo.done).length },
     artifacts: workspace.projects.attached(p).length,
@@ -218,6 +219,9 @@ export function projectsApi({ workspace, handlers, bot }) {
       ...(t.stageHistory?.length && { stageHistory: t.stageHistory.map((h) => ({ ...h, enteredAt: iso(h.enteredAt), ...(h.exitedAt && { exitedAt: iso(h.exitedAt) }) })) }),
       ...(t.branch && { branch: t.branch }),
       ...(t.threadChatId && { threadChatId: t.threadChatId }),
+      ...(t.prUrl && { prUrl: t.prUrl }),
+      ...(t.mergeCommit && { mergeCommit: t.mergeCommit }),
+      ...(t.mergedSha && { mergedSha: t.mergedSha }),
       ...(t.verifier && { verifier: actorView(t.verifier) }),
       createdAt: iso(t.createdAt),
       updatedAt: iso(t.updatedAt),
@@ -314,7 +318,7 @@ export function projectsApi({ workspace, handlers, bot }) {
       const found = project(ref);
       if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new ControlError("Give what to change.", "BAD_ARGUMENT");
       const update = {};
-      for (const key of ["name", "description", "color", "mode"]) if (patch[key] !== undefined) update[key] = patch[key];
+      for (const key of ["name", "description", "color", "mode", "shipBypassRules"]) if (patch[key] !== undefined) update[key] = patch[key];
       // The folder is chosen by the app's own rule, as a phone chooses one; what comes back is the real path.
       if (patch.folder !== undefined) update.folder = patch.folder === null ? null : (await handlers.listFolders(text(patch.folder, 4000, "a folder's full path"))).path;
       if (!Object.keys(update).length) throw new ControlError("Give what to change.", "BAD_ARGUMENT");
@@ -794,6 +798,16 @@ export function projectsApi({ workspace, handlers, bot }) {
       const id = project(found.id).defaultPipelineId ?? null;
       const p = id ? workspace.pipelines.find(id) : null;
       return { project: named(found), pipeline: p ? { id: p.id, name: p.name, stages: p.stages.map((s) => s.name) } : null };
+    },
+    /** Show or set whether autonomous Ship may bypass branch rulesets after required checks pass (off by default). */
+    async "projects.shipBypass"([ref, value]) {
+      const found = project(ref);
+      if (value !== undefined) {
+        const flag = typeof value === "boolean" ? value : value === "on" || value === "true" ? true : value === "off" || value === "false" ? false : null;
+        if (flag === null) throw new ControlError("Use on or off.", "BAD_ARGUMENT");
+        await handlers.updateProject(found.id, { shipBypassRules: flag });
+      }
+      return { project: named(found), shipBypassRules: Boolean(project(found.id).shipBypassRules) };
     },
     async "tasks.move"([ref, status, markOrOpts, maybeMark]) {
       const found = task(ref);

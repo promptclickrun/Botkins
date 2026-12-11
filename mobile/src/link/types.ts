@@ -1926,8 +1926,9 @@ export type BotTask = {
   /** Its worktree thread from a pipeline's Build stage, and that thread's branch. */
   threadChatId?: string;
   branch?: string;
+  mergeCommit?: string;
   mergedSha?: string;
-  /** The pull request an autonomous Ship opened for its branch (a GitHub link). */
+  /** The pull request Ship opened or reused for its branch (a GitHub link). */
   prUrl?: string;
   verifier?: TaskActor;
 };
@@ -1962,6 +1963,8 @@ export type Project = {
   brief?: ProjectBrief;
   /** The task pipeline new tasks in the project move through ("task-pipelines-v1"). */
   defaultPipelineId?: string;
+  /** Opt-in: allow Ship to retry once via GitHub's merge API as a ruleset bypass actor after required checks pass. */
+  shipBypassRules?: boolean;
   folders?: string[];
   mode?: ChatMode;
   id: string;

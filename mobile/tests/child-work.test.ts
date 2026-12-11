@@ -50,6 +50,7 @@ test("the latest line is its newest step, or why it ended", () => {
   assert.equal(latestWords(row({ id: "b", intent: "Reading" })), "Reading");
   assert.equal(latestWords(row({ id: "c" })), "Starting");
   assert.equal(latestWords(row({ id: "d", status: "failed", detail: "The site refused (403)" })), "The site refused (403)");
+  assert.equal(latestWords(row({ id: "w", status: "waiting", gateReason: "bring_in", detail: "Ready to bring in", latest: { id: "s", label: "git commit" } })), "Ready to bring in");
   assert.equal(latestWords(row({ id: "e", status: "done", steps: 9 })), "9 steps");
 });
 
