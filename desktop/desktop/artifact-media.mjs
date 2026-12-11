@@ -12,19 +12,31 @@ function byteRange(header, size) {
     ? { start, end, partial: true } : null;
 }
 
+const MAX_MEDIA_ENTRIES = 64;
+
+function normalizeMediaMime(raw) {
+  const base = String(raw ?? "").split(";")[0].trim().toLowerCase();
+  if (base === "video/x-m4v") return "video/mp4";
+  return base;
+}
+
 export class ArtifactMedia {
   constructor(scheme) { this.scheme = scheme; this.entries = new Map(); }
   add(mime, size, read) {
-    if (!/^(audio|video)\/[a-z0-9.+-]+$/i.test(mime) || !Number.isSafeInteger(size) || size < 0) throw new Error("This file cannot be played.");
-    while (this.entries.size >= 16) this.entries.delete(this.entries.keys().next().value);
+    const cleanMime = normalizeMediaMime(mime);
+    if (!/^(audio|video)\/[a-z0-9.+-]+$/i.test(cleanMime) || !Number.isSafeInteger(size) || size < 0) throw new Error("This file cannot be played.");
+    while (this.entries.size >= MAX_MEDIA_ENTRIES) this.entries.delete(this.entries.keys().next().value);
     const url = this.scheme + "://media-" + randomUUID() + "/";
-    this.entries.set(url, { mime, size, read });
+    this.entries.set(url, { mime: cleanMime, size, read });
     return url;
   }
   close(url) { this.entries.delete(url); }
   response(request) {
     const item = this.entries.get(request.url);
     if (!item || !["HEAD", "GET"].includes(request.method)) return new Response(null, { status: 404 });
+    // Refresh LRU order so active inline players are not evicted while scrolling older messages.
+    this.entries.delete(request.url);
+    this.entries.set(request.url, item);
     const range = byteRange(request.headers.get("Range"), item.size);
     if (!range) return new Response(null, { status: 416, headers: { "Content-Range": "bytes */" + item.size } });
     const { start, end, partial } = range;

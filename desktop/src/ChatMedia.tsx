@@ -2,7 +2,8 @@
 // single photo/video preview, swipeable carousel for 2+ items, and chips for other files
 // (grouping rules: src/mediaParts.ts).
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, File as FileIcon, FileAudio, FileImage, FileVideo, Folder, Play } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, ExternalLink, File as FileIcon, FileAudio, FileImage, FileVideo, Folder, Maximize2, Play } from "lucide-react";
+import { claimActiveMedia, releaseActiveMedia } from "./activeMedia";
 import { ChatFileContext, type ChatFiles, type MediaGalleryItem } from "./ChatFileLink";
 import { isPicture, isVisualMedia, readsWhole, visualMediaFromFound } from "./mediaParts";
 import type { Artifact, Message } from "./types";
@@ -109,9 +110,128 @@ function PictureIn({ item, host, local = false, open }: { item: Artifact; host: 
   );
 }
 
-function VideoIn({ item, host, local = false, open }: { item: Artifact; host: string; local?: boolean; open: () => void }) {
+/** Opens a byte-range media stream handle (`botkins-app://media-*`) for an inline video when requested. */
+function useInlineVideoStream(item: Artifact, host: string, local: boolean, enabled: boolean) {
   const key = [host, local ? "local" : "art", item.id, item.size, item.time].join("\u0000");
+  const [state, setState] = useState<{ key: string; url: string | null; loading: boolean; error: string }>({
+    key: "",
+    url: null,
+    loading: false,
+    error: "",
+  });
+
+  useEffect(() => {
+    if (!enabled || typeof window === "undefined" || !window.botkins?.artifactMedia) return;
+    let current = true;
+    let openedUrl: string | null = null;
+    setState({ key, url: null, loading: true, error: "" });
+    void window.botkins.artifactMedia(item.id, local ? item.path : undefined)
+      .then((url) => {
+        if (!current) {
+          void window.botkins.closeArtifactMedia(url).catch(() => {});
+          return;
+        }
+        openedUrl = url;
+        setState({ key, url, loading: false, error: "" });
+      })
+      .catch((err) => {
+        if (!current) return;
+        setState({ key, url: null, loading: false, error: err instanceof Error ? err.message : "Could not load video." });
+      });
+    return () => {
+      current = false;
+      if (openedUrl) void window.botkins.closeArtifactMedia(openedUrl).catch(() => {});
+    };
+  }, [enabled, key, item.id, item.path, local]);
+
+  if (!enabled) return { url: null, loading: false, error: "" };
+  return state.key === key ? { url: state.url, loading: state.loading, error: state.error } : { url: null, loading: true, error: "" };
+}
+
+function VideoDecodeFallback({
+  item,
+  local,
+  message,
+  open,
+}: {
+  item: Artifact;
+  local: boolean;
+  message: string;
+  open: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const size = formatMediaSize(item.size);
+  const openExternal = async () => {
+    if (busy || typeof window === "undefined") return;
+    setBusy(true);
+    try {
+      if (local) await window.botkins.openChatPath(item.path, "open");
+      else await window.botkins.artifactCopy(item.id, "open");
+    } catch {
+      open();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const saveCopy = async () => {
+    if (busy || typeof window === "undefined") return;
+    setBusy(true);
+    try {
+      await window.botkins.artifactCopy(item.id, "save", local ? item.path : undefined);
+    } catch {
+      open();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="chat-media-video-error" role="group" aria-label={item.name}>
+      <div className="chat-media-video-error-head">
+        <FileVideo size={18} aria-hidden="true" />
+        <span className="chat-media-name" title={item.path}>{item.name}</span>
+        {size && <small>{size}</small>}
+      </div>
+      <p className="chat-media-video-error-note">{message}</p>
+      <div className="chat-media-video-error-actions">
+        <button type="button" className="chat-media-video-action" disabled={busy} onClick={() => void openExternal()}>
+          <ExternalLink size={13} aria-hidden="true" />
+          <span>Open in app</span>
+        </button>
+        <button type="button" className="chat-media-video-action" disabled={busy} onClick={() => void saveCopy()}>
+          <Download size={13} aria-hidden="true" />
+          <span>Save</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function VideoIn({
+  item,
+  host,
+  local = false,
+  remote = false,
+  open,
+}: {
+  item: Artifact;
+  host: string;
+  local?: boolean;
+  remote?: boolean;
+  open: () => void;
+}) {
+  const key = [host, local ? "local" : "art", item.id, item.size, item.time].join("\u0000");
+  const shellRef = useRef<HTMLSpanElement>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const [poster, setPoster] = useState<{ key: string; url: string | null }>();
+  const [inView, setInView] = useState(false);
+  const [requested, setRequested] = useState(false);
+  const [decodeFailed, setDecodeFailed] = useState(false);
+
+  useEffect(() => {
+    setRequested(false);
+    setDecodeFailed(false);
+  }, [key]);
+
   useEffect(() => {
     let current = true;
     void loadThumbnailUrl(item, host, local, 512).then((url) => {
@@ -119,32 +239,158 @@ function VideoIn({ item, host, local = false, open }: { item: Artifact; host: st
     });
     return () => { current = false; };
   }, [key, item, host, local]);
-  const url = poster?.key === key ? poster.url : null;
+
+  // Local videos mount their native <video preload="metadata"> lazily once scrolled near the viewport.
+  // Remote videos wait for a click so scrolling past old messages doesn't pull chunks over Link.
+  useEffect(() => {
+    if (remote || inView || typeof IntersectionObserver === "undefined") return;
+    const node = shellRef.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setInView(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "240px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [remote, inView]);
+
+  useEffect(() => () => releaseActiveMedia(videoRef.current), [key]);
+
+  const shouldStream = !decodeFailed && (requested || (!remote && inView));
+  const stream = useInlineVideoStream(item, host, local, shouldStream);
+  const posterUrl = poster?.key === key ? poster.url : null;
   const size = formatMediaSize(item.size);
-  return (
-    <span className="chat-media">
-      <button type="button" className="chat-media-video" title={item.name} aria-label={"Play " + item.name} onClick={open}>
-        {url ? <img src={url} alt={item.name} draggable={false} /> : <span className="chat-media-video-fallback" aria-hidden="true"><FileVideo size={30} /></span>}
-        <span className="chat-media-play" aria-hidden="true"><Play size={20} fill="currentColor" /></span>
-        <span className="chat-media-video-meta">
-          <span className="chat-media-name">{item.name}</span>
-          {size && <small>{size}</small>}
+
+  const openLightbox = () => {
+    try {
+      videoRef.current?.pause();
+    } catch {
+      // ignore
+    }
+    releaseActiveMedia(videoRef.current);
+    open();
+  };
+
+  if (decodeFailed || stream.error) {
+    return (
+      <span className="chat-media" ref={shellRef}>
+        <VideoDecodeFallback
+          item={item}
+          local={local}
+          message={stream.error || "This video format can't play inline."}
+          open={openLightbox}
+        />
+      </span>
+    );
+  }
+
+  if (stream.url) {
+    return (
+      <span className="chat-media" ref={shellRef}>
+        <span className="chat-media-video-shell">
+          <video
+            ref={videoRef}
+            key={stream.url}
+            className="chat-media-video-el"
+            src={stream.url}
+            poster={posterUrl ?? undefined}
+            controls
+            playsInline
+            autoPlay={requested}
+            preload={requested ? "auto" : "metadata"}
+            aria-label={item.name}
+            onPlay={(e) => claimActiveMedia(e.currentTarget)}
+            onEnded={(e) => releaseActiveMedia(e.currentTarget)}
+            onError={() => setDecodeFailed(true)}
+          />
+          <button
+            type="button"
+            className="chat-media-video-expand"
+            title={"Expand " + item.name}
+            aria-label={"Expand " + item.name}
+            onClick={openLightbox}
+          >
+            <Maximize2 size={14} aria-hidden="true" />
+          </button>
         </span>
-      </button>
+      </span>
+    );
+  }
+
+  return (
+    <span className="chat-media" ref={shellRef}>
+      <span className="chat-media-video-shell is-poster">
+        <button
+          type="button"
+          className="chat-media-video"
+          title={item.name}
+          aria-label={"Play " + item.name}
+          aria-busy={stream.loading}
+          onClick={() => setRequested(true)}
+        >
+          {posterUrl ? <img src={posterUrl} alt={item.name} draggable={false} /> : <span className="chat-media-video-fallback" aria-hidden="true"><FileVideo size={30} /></span>}
+          <span className="chat-media-play" aria-hidden="true">
+            {stream.loading ? <span className="chat-media-spinner" /> : <Play size={20} fill="currentColor" />}
+          </span>
+          <span className="chat-media-video-meta">
+            <span className="chat-media-name">{item.name}</span>
+            {size && <small>{size}</small>}
+          </span>
+        </button>
+        <button
+          type="button"
+          className="chat-media-video-expand"
+          title={"Open " + item.name + " in gallery"}
+          aria-label={"Open " + item.name + " in gallery"}
+          onClick={(e) => { e.stopPropagation(); openLightbox(); }}
+        >
+          <Maximize2 size={14} aria-hidden="true" />
+        </button>
+      </span>
     </span>
   );
 }
 
-function CarouselSlide({ entry, host, open }: { entry: MediaGalleryItem; host: string; open: () => void }) {
+function CarouselSlide({
+  entry,
+  host,
+  active,
+  open,
+}: {
+  entry: MediaGalleryItem;
+  host: string;
+  active: boolean;
+  open: () => void;
+}) {
   const { item, local = false } = entry;
   const key = [host, local ? "local" : "art", item.id, item.size, item.time].join("\u0000");
   const isVideo = item.kind === "video";
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const [step, setStep] = useState<"whole" | "small">(!isVideo && readsWhole(item) ? "whole" : "small");
   const [shown, setShown] = useState<{ key: string; url: string | null }>();
+  const [playingInline, setPlayingInline] = useState(false);
+  const [decodeFailed, setDecodeFailed] = useState(false);
 
   useEffect(() => {
     setStep(!isVideo && readsWhole(item) ? "whole" : "small");
+    setPlayingInline(false);
+    setDecodeFailed(false);
   }, [key, isVideo]);
+
+  useEffect(() => {
+    if (!active && playingInline) {
+      try { videoRef.current?.pause(); } catch {}
+      releaseActiveMedia(videoRef.current);
+      setPlayingInline(false);
+    }
+  }, [active, playingInline]);
+
+  useEffect(() => () => releaseActiveMedia(videoRef.current), [key]);
 
   useEffect(() => {
     let current = true;
@@ -157,42 +403,115 @@ function CarouselSlide({ entry, host, open }: { entry: MediaGalleryItem; host: s
     return () => { current = false; };
   }, [key, step, isVideo, item, host, local]);
 
+  const stream = useInlineVideoStream(item, host, local, isVideo && active && playingInline && !decodeFailed);
   const mine = shown?.key === key + step ? shown : undefined;
   const size = formatMediaSize(item.size);
 
+  const openLightbox = () => {
+    try { videoRef.current?.pause(); } catch {}
+    releaseActiveMedia(videoRef.current);
+    setPlayingInline(false);
+    open();
+  };
+
+  if (isVideo && playingInline && (decodeFailed || stream.error)) {
+    return (
+      <div className="chat-carousel-slide">
+        <div className="chat-carousel-item is-video is-playing">
+          <VideoDecodeFallback
+            item={item}
+            local={local}
+            message={stream.error || "This video format can't play inline."}
+            open={openLightbox}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (isVideo && stream.url) {
+    return (
+      <div className="chat-carousel-slide">
+        <div className="chat-carousel-item is-video is-playing">
+          <video
+            ref={videoRef}
+            key={stream.url}
+            className="chat-carousel-video"
+            src={stream.url}
+            poster={mine?.url ?? undefined}
+            controls
+            autoPlay
+            playsInline
+            aria-label={item.name}
+            onPlay={(e) => claimActiveMedia(e.currentTarget)}
+            onEnded={(e) => releaseActiveMedia(e.currentTarget)}
+            onError={() => setDecodeFailed(true)}
+          />
+          <button
+            type="button"
+            className="chat-media-video-expand is-left"
+            title={"Expand " + item.name}
+            aria-label={"Expand " + item.name}
+            onClick={openLightbox}
+          >
+            <Maximize2 size={14} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="chat-carousel-slide">
-      <button
-        type="button"
-        className={"chat-carousel-item" + (isVideo ? " is-video" : "")}
-        title={item.name}
-        aria-label={(isVideo ? "Play " : "Open ") + item.name}
-        aria-busy={!mine}
-        onClick={open}
-      >
-        {mine?.url ? (
-          <img
-            src={mine.url}
-            alt={item.name}
-            draggable={false}
-            onError={() => !isVideo && step === "whole" ? setStep("small") : setShown({ key: key + step, url: null })}
-          />
-        ) : mine ? (
-          <span className="chat-carousel-fallback" aria-hidden="true">
-            {isVideo ? <FileVideo size={32} /> : <FileImage size={32} />}
-            <span className="chat-media-name">{item.name}</span>
-          </span>
-        ) : null}
-        {isVideo && (
-          <>
-            <span className="chat-media-play" aria-hidden="true"><Play size={22} fill="currentColor" /></span>
-            <span className="chat-media-video-meta">
+      <div className="chat-carousel-slide-wrap">
+        <button
+          type="button"
+          className={"chat-carousel-item" + (isVideo ? " is-video" : "")}
+          title={item.name}
+          aria-label={(isVideo ? "Play " : "Open ") + item.name}
+          aria-busy={!mine || stream.loading}
+          onClick={() => {
+            if (isVideo) setPlayingInline(true);
+            else open();
+          }}
+        >
+          {mine?.url ? (
+            <img
+              src={mine.url}
+              alt={item.name}
+              draggable={false}
+              onError={() => !isVideo && step === "whole" ? setStep("small") : setShown({ key: key + step, url: null })}
+            />
+          ) : mine ? (
+            <span className="chat-carousel-fallback" aria-hidden="true">
+              {isVideo ? <FileVideo size={32} /> : <FileImage size={32} />}
               <span className="chat-media-name">{item.name}</span>
-              {size && <small>{size}</small>}
             </span>
-          </>
+          ) : null}
+          {isVideo && (
+            <>
+              <span className="chat-media-play" aria-hidden="true">
+                {stream.loading ? <span className="chat-media-spinner" /> : <Play size={22} fill="currentColor" />}
+              </span>
+              <span className="chat-media-video-meta">
+                <span className="chat-media-name">{item.name}</span>
+                {size && <small>{size}</small>}
+              </span>
+            </>
+          )}
+        </button>
+        {isVideo && (
+          <button
+            type="button"
+            className="chat-media-video-expand is-left"
+            title={"Open " + item.name + " in gallery"}
+            aria-label={"Open " + item.name + " in gallery"}
+            onClick={(e) => { e.stopPropagation(); openLightbox(); }}
+          >
+            <Maximize2 size={14} aria-hidden="true" />
+          </button>
         )}
-      </button>
+      </div>
     </div>
   );
 }
@@ -244,7 +563,7 @@ export function MediaCarousel({
       <div className="chat-carousel-viewport">
         <div className="chat-carousel-track" ref={trackRef} onScroll={onScroll}>
           {items.map((entry, idx) => (
-            <CarouselSlide key={entry.item.id + ":" + idx} entry={entry} host={host} open={() => onOpen(idx)} />
+            <CarouselSlide key={entry.item.id + ":" + idx} entry={entry} host={host} active={idx === active} open={() => onOpen(idx)} />
           ))}
         </div>
         <span className="chat-carousel-count" aria-live="polite">{active + 1} / {count}</span>
@@ -304,7 +623,7 @@ export function ChatMedia({ index }: { index: number }) {
     }
   };
   if (isPicture(item)) return <PictureIn item={item} host={files.hostId ?? ""} open={open} />;
-  if (item.kind === "video") return <VideoIn item={item} host={files.hostId ?? ""} open={open} />;
+  if (item.kind === "video") return <VideoIn item={item} host={files.hostId ?? ""} remote={files.remote} open={open} />;
   return <Chip item={item} open={open} />;
 }
 
@@ -340,12 +659,12 @@ export function ChatMediaGallery({ indices }: { indices: number[] }) {
     const only = entries[0].item;
     return isPicture(only)
       ? <PictureIn item={only} host={files.hostId ?? ""} open={() => openAt(0)} />
-      : <VideoIn item={only} host={files.hostId ?? ""} open={() => openAt(0)} />;
+      : <VideoIn item={only} host={files.hostId ?? ""} remote={files.remote} open={() => openAt(0)} />;
   }
   return <MediaCarousel items={entries} host={files.hostId ?? ""} onOpen={openAt} />;
 }
 
-const VISUAL_EXT = /\.(png|jpe?g|gif|webp|avif|bmp|heic|heif|svg|mp4|mov|m4v|webm|mkv|avi)$/i;
+const VISUAL_EXT = /\.(png|jpe?g|gif|webp|avif|bmp|heic|heif|svg|mp4|mov|m4v|webm|mkv|avi|ogv|3gp)$/i;
 
 /**
  * Renders `message.attachments`: photos and videos resolve into an inline preview (1 item) or
@@ -428,7 +747,7 @@ export function ChatAttachments({ list, files }: { list: Message["attachments"];
       {visual.length === 1 && (
         isPicture(visual[0].item)
           ? <PictureIn item={visual[0].item} host={host} local={visual[0].local} open={() => openGalleryAt(0)} />
-          : <VideoIn item={visual[0].item} host={host} local={visual[0].local} open={() => openGalleryAt(0)} />
+          : <VideoIn item={visual[0].item} host={host} local={visual[0].local} remote={!!files?.remote} open={() => openGalleryAt(0)} />
       )}
       {other.length > 0 && (
         <ul className="attach-chips sent" aria-label="Attachments">

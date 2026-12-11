@@ -9,7 +9,8 @@ import { detectPaths, isLinkablePath } from "../src/features/chat/paths";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import type { Artifact, ArtifactChunk, ArtifactPage } from "../src/link/types";
 import { isHtmlFile, openRoute, PAGE_LIMIT, pickArtifact, readWholePage } from "../../desktop/src/shared/htmlFile";
-import { batches, canSaveToPhotos, extOf, FILTERS, groupGalleryParts, inFilter, isBig, isMedia, isTextPreview, isVisualMedia, kindOf, type Known, linkedSpans, linkKey, mediaOf, messageParts, PathResolver, type PreviewKind, previewKind, rowLine, sizeWords, sourceWord, TEXT_LIMIT, textView, uniquePaths, visualMediaFromParts } from "../src/features/artifacts/logic";
+import { batches, canSaveToPhotos, clampVideoRatio, extOf, FILTERS, groupGalleryParts, inFilter, isBig, isMedia, isTextPreview, isVisualMedia, kindOf, type Known, linkedSpans, linkKey, mediaOf, messageParts, PathResolver, type PreviewKind, previewKind, rowLine, sizeWords, sourceWord, TEXT_LIMIT, textView, uniquePaths, visualMediaFromParts } from "../src/features/artifacts/logic";
+import { claimMobileMedia, releaseMobileMedia, stopActiveMobileMedia } from "../src/features/artifacts/activeMedia";
 import { type Colors, contrast, THEMES } from "../src/ui/themes";
 import { mount, phoneModule } from "./render-phone";
 
@@ -519,8 +520,9 @@ test("MediaCarousel renders a bordered pill bar whose active and inactive dots m
   const icon = () => el("Icon");
   const { MediaCarousel } = phoneModule("../src/features/artifacts/ArtifactBits.tsx", {
     "expo-image": { Image: "Image" },
-    "lucide-react-native": { File: icon, FileCode: icon, FileText: icon, Film: icon, Folder: icon, Image: icon, Music: icon, Package: icon, Play: icon },
+    "lucide-react-native": { CircleAlert: icon, File: icon, FileCode: icon, FileText: icon, Film: icon, Folder: icon, Image: icon, Maximize2: icon, Music: icon, Package: icon, Play: icon, Share: icon },
     "react-native": { View: "View", FlatList: (props: Record<string, unknown>) => el("FlatList", props) },
+    "@/state/files": { shareLocalFile: async () => {} },
     "@/state/hooks": { useCapability: () => true },
     "@/ui": {
       Group: "Group",
@@ -533,12 +535,16 @@ test("MediaCarousel renders a bordered pill bar whose active and inactive dots m
       space: { xs: 4, sm: 8, md: 12 },
       useTheme: () => ({ colors: currentColors }),
     },
+    "./NativeVideo": { NativeVideo: "NativeVideo" },
     "./data": {
+      download: async () => "file:///cache/clip.mp4",
       openArtifact: () => {},
       openArtifactList: () => {},
       openMediaGallery: () => {},
+      stopDownload: () => {},
       useArtifactList: () => ({ items: [] }),
-      useInlinePicture: () => null,
+      useDownloads: () => undefined,
+      useInlinePicture: () => ({ uri: null, settled: true }),
       useThumbnail: () => null,
     },
   });
@@ -578,4 +584,106 @@ test("MediaCarousel renders a bordered pill bar whose active and inactive dots m
     }
   }
   assert.deepEqual(failures, []);
+});
+
+test("extended video extensions classify as visual video media and clampVideoRatio bounds aspect ratios", () => {
+  for (const ext of ["mp4", "mov", "m4v", "webm", "mkv", "avi", "ogv", "3gp"]) {
+    const item = art({ kind: "file", mime: "application/octet-stream", name: `clip.${ext}` });
+    assert.equal(previewKind(item), "video", ext);
+    assert.equal(isVisualMedia(item), true, ext);
+  }
+  assert.equal(clampVideoRatio(1920, 1080), 1920 / 1080);
+  assert.equal(clampVideoRatio(1080, 1920), 9 / 16);
+  assert.equal(clampVideoRatio(400, 2000), 9 / 16);
+  assert.equal(clampVideoRatio(4000, 400), 21 / 9);
+  assert.equal(clampVideoRatio(0, 100), 16 / 10);
+  assert.equal(clampVideoRatio(Number.NaN, 100), 16 / 10);
+});
+
+test("mobile activeMedia pauses the previous video when a new one starts playing", () => {
+  let stoppedA = 0;
+  let stoppedB = 0;
+  const stopA = () => { stoppedA++; };
+  const stopB = () => { stoppedB++; };
+  claimMobileMedia(stopA);
+  claimMobileMedia(stopA);
+  assert.equal(stoppedA, 0);
+  claimMobileMedia(stopB);
+  assert.equal(stoppedA, 1);
+  assert.equal(stoppedB, 0);
+  releaseMobileMedia(stopA);
+  stopActiveMobileMedia();
+  assert.equal(stoppedB, 1);
+  stopActiveMobileMedia();
+  assert.equal(stoppedB, 1);
+});
+
+test("InlineMedia plays videos inline via NativeVideo on tap instead of navigating away, and Expand opens gallery", async () => {
+  const icon = () => el("Icon");
+  const downloaded: string[] = [];
+  const galleryOpens: string[] = [];
+  let cachedUri: string | undefined;
+  const { InlineMedia } = phoneModule("../src/features/artifacts/ArtifactBits.tsx", {
+    "expo-image": { Image: "Image" },
+    "lucide-react-native": { CircleAlert: icon, File: icon, FileCode: icon, FileText: icon, Film: icon, Folder: icon, Image: icon, Maximize2: icon, Music: icon, Package: icon, Play: icon, Share: icon },
+    "react-native": { View: "View", FlatList: (props: Record<string, unknown>) => el("FlatList", props) },
+    "@/state/files": { shareLocalFile: async () => {} },
+    "@/state/hooks": { useCapability: () => true },
+    "@/ui": {
+      Group: "Group",
+      IconTile: "IconTile",
+      Label: "Label",
+      Row: "Row",
+      T: "T",
+      Tap: "Tap",
+      radius: { pill: 999, md: 12, lg: 16 },
+      space: { xs: 4, sm: 8, md: 12 },
+      useTheme: () => ({ colors: THEMES[0].light }),
+    },
+    "./NativeVideo": { NativeVideo: "NativeVideo" },
+    "./data": {
+      download: async (item: Artifact) => { downloaded.push(item.id); return "file:///cache/demo.mp4"; },
+      openArtifact: () => {},
+      openArtifactList: () => {},
+      openMediaGallery: (list: Artifact[]) => { galleryOpens.push(list[0]!.id); },
+      stopDownload: () => {},
+      useArtifactList: () => ({ items: [] }),
+      useDownloads: (sel: (all: Record<string, { progress: number; uri?: string }>) => unknown) =>
+        sel(cachedUri ? { v1: { progress: 1, uri: cachedUri } } : {}),
+      useInlinePicture: () => ({ uri: null, settled: true }),
+      useThumbnail: () => "data:image/jpeg;base64,AA==",
+    },
+  });
+
+  const video = art({ id: "v1", path: "/Users/sam/demo.mp4", name: "demo.mp4", kind: "video", mime: "video/mp4", size: 2_000_000 });
+  cachedUri = "file:///cache/demo.mp4";
+  const mounted = await mount(el(InlineMedia, { artifact: video, gallery: [video] }));
+  try {
+    // Initially shows poster with Play button and no NativeVideo mounted yet.
+    assert.equal(mounted.root.root.findAllByType("NativeVideo" as never).length, 0);
+    const playTap = mounted.root.root.findAllByType("Tap" as never).find((node) => node.props.accessibilityLabel === "Play demo.mp4");
+    assert.ok(playTap, "Play button should be rendered");
+
+    // Tapping Play mounts NativeVideo inline without opening the fullscreen gallery.
+    const { act } = await import("react");
+    await act(async () => {
+      playTap.props.onPress();
+    });
+    const players = mounted.root.root.findAllByType("NativeVideo" as never);
+    assert.equal(players.length, 1);
+    assert.equal(players[0]!.props.uri, "file:///cache/demo.mp4");
+    assert.equal(players[0]!.props.inline, true);
+    assert.equal(players[0]!.props.autoPlay, true);
+    assert.deepEqual(galleryOpens, []);
+
+    // Tapping Expand opens the fullscreen gallery.
+    const expandTap = mounted.root.root.findAllByType("Tap" as never).find((node) => node.props.accessibilityLabel === "Open demo.mp4 in gallery");
+    assert.ok(expandTap, "Expand button should be rendered");
+    await act(async () => {
+      expandTap.props.onPress();
+    });
+    assert.deepEqual(galleryOpens, ["v1"]);
+  } finally {
+    await mounted.unmount();
+  }
 });

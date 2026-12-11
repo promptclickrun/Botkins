@@ -1,5 +1,6 @@
 // Host-side checks shared by the artifact index and user-initiated file actions.
-import { constants, closeSync, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { constants, closeSync, existsSync, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, extname, isAbsolute, join, resolve } from "node:path";
 
@@ -61,7 +62,7 @@ export function chunk(info, artifact, { offset = 0, length = chunkLimit } = {}) 
 
 // Opening an arbitrary extension with the OS can execute a program, shortcut or
 // installer. Unknown formats still have a useful action in Finder or Explorer.
-const documents = new Set("txt log md csv tsv json jsonl xml css yaml yml toml ini h c cpp hpp rs go ts tsx jsx java swift kt sql diff patch rtf pdf docx pptx xlsx odt ods odp jpg jpeg png gif webp bmp avif heic tiff mp4 mov webm mkv m4v avi mp3 m4a aac ogg flac wav opus zip".split(" "));
+const documents = new Set("txt log md csv tsv json jsonl xml css yaml yml toml ini h c cpp hpp rs go ts tsx jsx java swift kt sql diff patch rtf pdf docx pptx xlsx odt ods odp jpg jpeg png gif webp bmp avif heic tiff mp4 mov webm mkv m4v avi ogv 3gp mp3 m4a aac ogg flac wav opus zip".split(" "));
 const appBundle = /\.(app|workflow|action|plugin|bundle|prefPane|service|saver|scptd|wdgt)$/i;
 export async function openChatPath(shell, path, action = "open") {
   if (!["open", "reveal"].includes(action)) throw new Error("Unknown file action.");
@@ -82,25 +83,114 @@ export async function openChatPath(shell, path, action = "open") {
   if (error) throw new Error(error);
 }
 
+const VIDEO_THUMB_MAX_BYTES = 512 * 1024;
+const VIDEO_THUMB_TIMEOUT_MS = 5000;
+let cachedFfmpeg;
+
+function resolveFfmpeg() {
+  if (cachedFfmpeg !== undefined) return cachedFfmpeg;
+  const candidates = process.platform === "win32"
+    ? ["ffmpeg.exe"]
+    : ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg", "ffmpeg"];
+  for (const candidate of candidates) {
+    if (!candidate.includes("/") || existsSync(candidate)) {
+      cachedFfmpeg = candidate;
+      return cachedFfmpeg;
+    }
+  }
+  cachedFfmpeg = null;
+  return null;
+}
+
+function runFfmpegFrame(bin, path, size, seekSeconds) {
+  const scale = `scale='if(gte(iw,ih),min(iw,${size}),-2)':'if(gte(iw,ih),-2,min(ih,${size}))'`;
+  const args = [
+    "-v", "error",
+    "-nostdin",
+    ...(seekSeconds > 0 ? ["-ss", String(seekSeconds)] : []),
+    "-i", path,
+    "-frames:v", "1",
+    "-vf", scale,
+    "-f", "image2pipe",
+    "-vcodec", "mjpeg",
+    "-q:v", "6",
+    "pipe:1",
+  ];
+  return new Promise((done) => {
+    let settled = false;
+    const finish = (buf) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      done(buf);
+    };
+    let child;
+    try {
+      child = spawn(bin, args, { shell: false, stdio: ["ignore", "pipe", "ignore"] });
+    } catch {
+      finish(null);
+      return;
+    }
+    const parts = [];
+    let total = 0;
+    const timer = setTimeout(() => {
+      try { child.kill("SIGKILL"); } catch {}
+      finish(null);
+    }, VIDEO_THUMB_TIMEOUT_MS);
+    child.stdout.on("data", (chunkBytes) => {
+      total += chunkBytes.length;
+      if (total > VIDEO_THUMB_MAX_BYTES) {
+        try { child.kill("SIGKILL"); } catch {}
+        finish(null);
+        return;
+      }
+      parts.push(chunkBytes);
+    });
+    child.on("error", (err) => {
+      if (err?.code === "ENOENT") cachedFfmpeg = null;
+      finish(null);
+    });
+    child.on("close", (code) => {
+      if (code !== 0 || total < 4) { finish(null); return; }
+      const out = Buffer.concat(parts, total);
+      // Verify JPEG SOI marker so corrupt/empty output is never returned.
+      finish(out[0] === 0xff && out[1] === 0xd8 ? out : null);
+    });
+  });
+}
+
+async function videoThumbnailViaFfmpeg(info, size) {
+  const bin = resolveFfmpeg();
+  if (!bin) return null;
+  if (fileDetails(info.path)?.identity !== info.identity) return null;
+  const frame = (await runFfmpegFrame(bin, info.path, size, 0.5)) ?? (await runFfmpegFrame(bin, info.path, size, 0));
+  if (!frame || fileDetails(info.path)?.identity !== info.identity) return null;
+  return { data: frame.toString("base64"), mime: "image/jpeg" };
+}
+
 export async function thumbnail(info, size, nativeImage) {
   if (!Number.isInteger(size) || size < 16 || size > 512) throw new Error("Invalid thumbnail size.");
   if (!["image", "video"].includes(info.kind) && info.mime !== "application/pdf") return null;
-  // A host with nothing to draw pictures with (desktop/host/headless.mjs) has no thumbnails.
-  if (!nativeImage) return null;
   try {
-    let image;
-    if (process.platform !== "linux") image = await nativeImage.createThumbnailFromPath(info.path, { width: size, height: size });
-    else if (info.kind === "image" && info.size <= 8 * 1024 * 1024 && ["image/jpeg", "image/png"].includes(info.mime)) {
-      image = withFile(info, (fd, len) => {
-        if (len > 8 * 1024 * 1024) return null;
-        const bytes = Buffer.alloc(len);
-        const used = readSync(fd, bytes, 0, len, 0);
-        return nativeImage.createFromBuffer(bytes.subarray(0, used));
-      });
+    if (nativeImage) {
+      let image;
+      if (process.platform !== "linux") image = await nativeImage.createThumbnailFromPath(info.path, { width: size, height: size });
+      else if (info.kind === "image" && info.size <= 8 * 1024 * 1024 && ["image/jpeg", "image/png"].includes(info.mime)) {
+        image = withFile(info, (fd, len) => {
+          if (len > 8 * 1024 * 1024) return null;
+          const bytes = Buffer.alloc(len);
+          const used = readSync(fd, bytes, 0, len, 0);
+          return nativeImage.createFromBuffer(bytes.subarray(0, used));
+        });
+      }
+      if (image && !image.isEmpty() && fileDetails(info.path)?.identity === info.identity) {
+        const { width, height } = image.getSize();
+        if (Math.max(width, height) > size) image = image.resize(width > height ? { width: size } : { height: size });
+        return { data: image.toJPEG(78).toString("base64"), mime: "image/jpeg" };
+      }
     }
-    if (!image || image.isEmpty() || fileDetails(info.path)?.identity !== info.identity) return null;
-    const { width, height } = image.getSize();
-    if (Math.max(width, height) > size) image = image.resize(width > height ? { width: size } : { height: size });
-    return { data: image.toJPEG(78).toString("base64"), mime: "image/jpeg" };
+    // Linux, headless/VPS hosts, and formats OS thumbnailers skip fall back to ffmpeg when available.
+    if (info.kind === "video") return await videoThumbnailViaFfmpeg(info, size);
+    return null;
   } catch { return null; }
 }

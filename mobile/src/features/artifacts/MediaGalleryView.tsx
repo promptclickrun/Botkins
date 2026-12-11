@@ -1,5 +1,4 @@
 // Fullscreen swipeable media gallery modal for photos and videos sent in a chat message.
-import { Directory, File, Paths } from "expo-file-system";
 import { Image } from "expo-image";
 import { router, useLocalSearchParams } from "expo-router";
 import { CircleAlert, Download, Film, Image as ImageIcon, ImageDown, Play, Share, X } from "lucide-react-native";
@@ -9,17 +8,15 @@ import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
-import { WebView } from "react-native-webview";
 import type { Artifact } from "@/link/types";
 import { shareLocalFile } from "@/state/files";
 import { showToast } from "@/state/store";
-import { EmptyState, Loading, radius, shouldDismissSheetDown, space, T, Tap } from "@/ui";
+import { EmptyState, radius, shouldDismissSheetDown, space, T, Tap } from "@/ui";
 import { download, readMediaGallery, saveToPhotos, stopDownload, useDownloads, useThumbnail } from "./data";
 import { isBig, previewKind, sizeWords } from "./logic";
+import { NativeVideo } from "./NativeVideo";
 
 const errorText = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
-const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
-const shelf = () => new Directory(Paths.cache, "botkins-artifacts");
 
 function fetchFile(artifact: Artifact): Promise<string | undefined> {
   if (!isBig(artifact) || useDownloads.getState()[artifact.id]?.uri) return download(artifact);
@@ -33,28 +30,7 @@ function fetchFile(artifact: Artifact): Promise<string | undefined> {
 
 function VideoSlide({ artifact, uri, width, height, active }: { artifact: Artifact; uri: string; width: number; height: number; active: boolean }) {
   const poster = useThumbnail(artifact, 512);
-  const [page, setPage] = useState<{ uri: string; for: string }>();
-  const root = shelf().uri;
-
-  useEffect(() => {
-    if (!active) return;
-    try {
-      const safeId = artifact.id.replace(/[^\w.-]/g, "_").slice(0, 64) || "video";
-      const html = new File(shelf(), `player-${safeId}.html`);
-      const tag = '<video controls playsinline preload="metadata" src="' + escapeHtml(uri) + '"></video>';
-      html.create({ overwrite: true });
-      void html
-        .write(
-          '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; media-src file:; style-src 'unsafe-inline'\">" +
-            "<style>html,body{margin:0;height:100%;background:#000;display:flex;align-items:center;justify-content:center}video{width:100%;max-height:100%}</style>" +
-            tag,
-        )
-        .then(() => setPage({ uri: html.uri, for: uri }));
-    } catch {
-      setPage({ uri, for: uri });
-    }
-  }, [active, uri, artifact.id]);
+  const [failed, setFailed] = useState("");
 
   if (!active) {
     return (
@@ -80,24 +56,27 @@ function VideoSlide({ artifact, uri, width, height, active }: { artifact: Artifa
     );
   }
 
-  const source = page?.for === uri ? page.uri : undefined;
-  if (!source) return <View style={{ width, height, justifyContent: "center" }}><Loading /></View>;
+  if (failed) {
+    return (
+      <View style={{ width, height, justifyContent: "center", paddingHorizontal: space.xl, backgroundColor: "#000" }}>
+        <EmptyState icon={CircleAlert} title="Couldn't play video" text={failed} action="Open / Share" onAction={() => void shareLocalFile(uri)} />
+      </View>
+    );
+  }
 
   return (
-    <View style={{ width, height, backgroundColor: "#000" }} accessibilityLabel={artifact.name}>
-      <WebView
-        source={{ uri: source }}
-        allowingReadAccessToURL={root}
-        allowFileAccess
-        originWhitelist={["*"]}
-        javaScriptEnabled={false}
-        allowsInlineMediaPlayback
-        mediaPlaybackRequiresUserAction={false}
-        allowsLinkPreview={false}
-        onShouldStartLoadWithRequest={(request) => request.url.startsWith(root) || request.url === source}
-        style={{ flex: 1, backgroundColor: "#000" }}
-      />
-    </View>
+    <NativeVideo
+      id={artifact.id}
+      uri={uri}
+      name={artifact.name}
+      active={active}
+      autoPlay
+      inline={false}
+      contentFit="contain"
+      backgroundColor="#000"
+      style={{ width, height }}
+      onError={(msg) => setFailed(msg)}
+    />
   );
 }
 

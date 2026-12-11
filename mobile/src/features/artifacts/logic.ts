@@ -35,7 +35,7 @@ const CODE_EXT = new Set([
 ]);
 const CODE_MIME = /^(application\/(json|ld\+json|javascript|x-javascript|typescript|x-typescript|xml|x-sh|x-yaml|yaml|toml|sql|x-python|graphql)|text\/(javascript|typescript|x-[\w+-]+|html|css|xml|yaml))$/i;
 const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff", "avif"]);
-const VIDEO_EXT = new Set(["mp4", "mov", "m4v", "webm"]);
+const VIDEO_EXT = new Set(["mp4", "mov", "m4v", "webm", "mkv", "avi", "ogv", "3gp"]);
 const AUDIO_EXT = new Set(["mp3", "wav", "m4a", "aac", "aif", "aiff", "caf", "flac", "ogg", "opus"]);
 
 /** The name's ending in lower case, without the dot ("" when there is none). A name like "Dockerfile" is its own ending. */
@@ -88,6 +88,12 @@ export const isVisualMedia = (artifact: Pick<Artifact, "kind" | "mime" | "name">
 /** A download bigger than this waits for the person to ask for it. */
 export const BIG_DOWNLOAD = 25 * 1024 * 1024;
 export const isBig = (artifact: Pick<Artifact, "size">) => (artifact.size ?? 0) > BIG_DOWNLOAD;
+
+/** Clamps a video's width/height ratio so portrait and widescreen clips both fit cleanly inline. */
+export function clampVideoRatio(width: number, height: number): number {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return 16 / 10;
+  return Math.min(21 / 9, Math.max(9 / 16, width / height));
+}
 
 // ---- A row's second line
 

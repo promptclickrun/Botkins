@@ -866,7 +866,7 @@ else
       };
       const scoped = remote.isUnified() ? parseScopedId(id) : null;
       if (scoped) return (offset, length) => remote.callHost(scoped.hostId, "artifacts.read", [scoped.rawId, { offset, length }]);
-      const info = workspace.artifacts.entry(id)?.info;
+      const info = workspace.artifacts.open(id)?.info;
       if (info) return (offset, length) => chunk(info, publicFile(info), { offset, length });
       if (remote.isUnified()) {
         for (const [remoteHostId, slot] of remote.pool) {
