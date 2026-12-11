@@ -11,6 +11,7 @@
 //  - The socket cannot know that a person is there, so a saved credential that exists gets a new value from here and nothing
 //    else. Another name, website or kind is for the app's window or a paired phone.
 //  - The master password of a password manager, its items and its fields are not here: see desktop/terminal/control-credentials.mjs.
+import { randomUUID } from "node:crypto";
 import { CliError, EXIT, ago, table, usage } from "../output.mjs";
 import { shownText } from "../../desktop/shown-text.mjs";
 import { ask, confirm, secret } from "./input.mjs";
@@ -382,6 +383,42 @@ async function followInstall(context, session) {
   }
 }
 
+const RESET_CREDIT_OUTCOME_TEXT = {
+  reset: "ChatGPT usage limits reset.",
+  nothingToReset: "Nothing to reset right now.",
+  noCredit: "No banked resets available.",
+  alreadyRedeemed: "That banked reset was already used.",
+};
+
+function nextExpiryText(resetCredits, now = Date.now()) {
+  if (!resetCredits || resetCredits.availableCount <= 0 || !Array.isArray(resetCredits.credits)) return "";
+  let soonest;
+  for (const credit of resetCredits.credits) {
+    if (credit.status !== "available" && credit.status !== "unknown") continue;
+    if (typeof credit.expiresAt !== "number" || !Number.isFinite(credit.expiresAt) || credit.expiresAt <= now) continue;
+    if (soonest === undefined || credit.expiresAt < soonest) soonest = credit.expiresAt;
+  }
+  if (soonest === undefined) return "";
+  const sameYear = new Date(soonest).getFullYear() === new Date(now).getFullYear();
+  const formatted = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) }).format(soonest);
+  return " (expires " + formatted + ")";
+}
+
+function formatUsageEntry(entry) {
+  const lines = [safe(entry.name) + (entry.plan ? ": " + safe(entry.plan) : "") + (entry.account === "api-key" ? " (an API key: billed by use, with no plan limits)" : "")];
+  if (entry.limits.length) {
+    const pad = Math.max(...entry.limits.map((limit) => safe(limit.label).length)) + 2;
+    for (const limit of entry.limits) lines.push("  " + safe(limit.label).padEnd(pad) + limitText(limit));
+  }
+  if (entry.credits) lines.push("  " + safe(entry.credits.label) + ": " + entry.credits.amount + " " + safe(entry.credits.unit));
+  if (entry.resetCredits && entry.account !== "api-key") {
+    lines.push("  Banked resets: " + entry.resetCredits.availableCount + " available" + nextExpiryText(entry.resetCredits));
+  }
+  if (entry.note) lines.push("  " + safe(entry.note));
+  if (entry.error) lines.push("  The last read failed: " + safe(entry.error) + (entry.updatedAt ? " These numbers are from " + ago(entry.updatedAt) + "." : ""));
+  return lines.join("\n");
+}
+
 const PROVIDER = "Name the provider (see `botkins providers list`).";
 const providersCommands = {
   summary: "List model providers, and sign them in and out",
@@ -395,19 +432,36 @@ const providersCommands = {
         if (context.args.length > 1) throw usage(PROVIDER);
         context.print(await context.client.call("providers.usage", { refresh: context.options.refresh === true, ...(context.args.length && { provider: context.args[0] }) }), (list) => {
           if (!list.length) return "No provider is switched on and signed in, so there is no plan to show. See `botkins providers list`.";
-          return list
-            .map((entry) => {
-              const lines = [safe(entry.name) + (entry.plan ? ": " + safe(entry.plan) : "") + (entry.account === "api-key" ? " (an API key: billed by use, with no plan limits)" : "")];
-              if (entry.limits.length) {
-                const pad = Math.max(...entry.limits.map((limit) => safe(limit.label).length)) + 2;
-                for (const limit of entry.limits) lines.push("  " + safe(limit.label).padEnd(pad) + limitText(limit));
-              }
-              if (entry.credits) lines.push("  " + safe(entry.credits.label) + ": " + entry.credits.amount + " " + safe(entry.credits.unit));
-              if (entry.note) lines.push("  " + safe(entry.note));
-              if (entry.error) lines.push("  The last read failed: " + safe(entry.error) + (entry.updatedAt ? " These numbers are from " + ago(entry.updatedAt) + "." : ""));
-              return lines.join("\n");
-            })
-            .join("\n\n");
+          return list.map(formatUsageEntry).join("\n\n");
+        });
+      },
+    },
+    "reset-credit": {
+      summary: "Use a banked reset credit to reset ChatGPT usage limits",
+      usage: "botkins providers reset-credit [<provider>] [--credit <id>] [--idempotency-key <key>] [--yes]",
+      options: {
+        credit: { type: "string", value: "id", about: "Specific banked reset credit id to use" },
+        "idempotency-key": { type: "string", value: "key", about: "Idempotency key for this reset attempt" },
+        ...YES,
+      },
+      details: "Spends 1 banked reset credit to reset the active ChatGPT usage limit window, refreshes limits immediately, and clears active ChatGPT quota holds on reset. Defaults to codex when no provider is named. Asks first unless --yes is given.",
+      async run(context) {
+        if (context.args.length > 1) throw usage(PROVIDER);
+        const target = context.args[0] ?? "codex";
+        const creditId = context.options.credit;
+        const idempotencyKey = context.options["idempotency-key"] !== undefined ? context.options["idempotency-key"] : randomUUID();
+        if (!(await confirm(context, "Use 1 banked reset credit for " + safe(target) + "? This resets the active usage limit window."))) {
+          context.note("Not used.");
+          return EXIT.failed;
+        }
+        const result = await context.client.call("providers.resetCredit", target, {
+          agreed: true,
+          idempotencyKey,
+          ...(creditId !== undefined && { creditId }),
+        });
+        context.print(result, (res) => {
+          const headline = RESET_CREDIT_OUTCOME_TEXT[res.outcome] ?? ("Outcome: " + safe(res.outcome));
+          return res.usage ? headline + "\n\n" + formatUsageEntry(res.usage) : headline;
         });
       },
     },

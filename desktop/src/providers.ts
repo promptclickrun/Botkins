@@ -8,8 +8,9 @@
 // another one: while one loads the picker shows its loading grid.
 import { friendlyModel } from "../desktop/modelnames.mjs";
 import { useEffect, useSyncExternalStore } from "react";
-import type { ModelChoice, ModelInfo, ProviderStatus, ProviderUsage, State } from "./types";
+import type { ModelChoice, ModelInfo, ProviderStatus, ProviderUsage, ResetCreditOutcome, State } from "./types";
 import { createHostLists, hostListKey, hostListsWatch, listHost, type HostListSignal } from "./shared/hostLists";
+import { CHATGPT_BANKED_RESETS_CAP } from "./shared/resetCredits";
 
 export { listHost };
 
@@ -124,6 +125,35 @@ export function useProviderUsage(hostId?: string) {
     /** Reads every provider again now. */
     refresh: () => limits.reload(key, true),
   };
+}
+
+/** Whether the current owner view can redeem ChatGPT banked resets on the target host. */
+export function canRedeemBankedResets(state: Pick<State, "remote" | "team"> | undefined | null, hostId?: string): boolean {
+  if (state?.team && "me" in state.team) return false;
+  const remote = state?.remote;
+  if (remote?.unified) {
+    const target = hostId || remote.settingsHost || "local";
+    if (target === "local") return true;
+    const host = remote.unifiedHosts?.find((h) => h.id === target) ?? remote.hosts?.find((h) => h.id === target);
+    return !!host && !host.member && !!host.capabilities?.includes(CHATGPT_BANKED_RESETS_CAP);
+  }
+  if (remote?.using) {
+    return !remote.using.member && remote.using.capabilities.includes(CHATGPT_BANKED_RESETS_CAP);
+  }
+  return true;
+}
+
+/** Redeems a banked reset credit on the target host and refreshes cached usage immediately. */
+export async function redeemBankedReset(options: {
+  provider: string;
+  creditId?: string;
+  idempotencyKey?: string;
+  hostId?: string;
+}): Promise<{ outcome: ResetCreditOutcome; usage?: ProviderUsage }> {
+  const result = await api().consumeProviderResetCredit(options);
+  const key = hostListKey(options.hostId);
+  await limits.reload(key, false).catch(() => {});
+  return result;
 }
 
 /** The providers as they were last read, for code that has just asked for them again. */

@@ -389,6 +389,7 @@ const POLICY = {
   workspaceStats: "owner",
   workspacePrune: "owner",
   providerUsage: "owner",
+  consumeProviderResetCredit: "owner",
   testNotification: "owner",
   listFolders: "owner",
   addProjectFolder: "owner",
@@ -1474,6 +1475,8 @@ export const OWNER_DEVICE_ONLY = new Set([
   "nodeStatus", "nodeSetup", "nodeRename", "nodePause", "nodeSetWholeComputer", "nodeSetExecMode",
   "nodeAddAllowlistRule", "nodeRemoveAllowlistRule", "nodeAuditLog", "nodeShareProject", "nodeRevokeGrant", "nodeDisconnect",
   "nodeConvertInspect", "nodeConvertPlan", "nodeConvertRun", "nodeConvertStatus", "nodeConvertUndo", "resetVault",
+  // ChatGPT (Codex) banked resets ("chatgpt-banked-resets-v1"): strictly owner device only.
+  "consumeProviderResetCredit",
   "link.host.status", "link.host.setRelay", "link.host.resetRelay", "link.host.setScreen",
   // Usage and diagnostics: the computer's Object and Device IDs, and the switch. A gadget neither reads the ids nor
   // undoes a phone's off.

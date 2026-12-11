@@ -43,7 +43,7 @@ import MarketPage from "./MarketPage";
 import { warmMarketCache } from "./marketCache";
 import ModelPicker, { chatDefault, isRoutineChat, modelLabel } from "./ModelPicker";
 import ProviderIcon from "./ProviderIcon";
-import { isConnected, listHost, useModelCatalog, useProviders } from "./providers";
+import { canRedeemBankedResets, isConnected, listHost, useModelCatalog, useProviders } from "./providers";
 import { AvatarAnimations, botActivity } from "./Avatar";
 import ChatView, { type SideAnswer } from "./ChatView";
 import { WindowState, type HotMessage } from "./hotState";
@@ -1839,7 +1839,7 @@ function App() {
               <div className="page work-page usage-page">
                 <WorkBack back={openWork} side={work.side} />
                 <h1 className="page-title">Usage</h1>
-                <Usage runCount={state.runs.length} openChat={open} />
+                <Usage runCount={state.runs.length} openChat={open} canRedeemResetCredits={canRedeemBankedResets(state)} />
               </div>
             )}
           </div>

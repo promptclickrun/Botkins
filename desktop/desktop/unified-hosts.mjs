@@ -1079,6 +1079,7 @@ const HOST_SCOPED_CALLS = new Set([
   "auth",
   "models",
   "providerUsage",
+  "consumeProviderResetCredit",
   "usage",
   "usageTurns",
   "chatUsage",
@@ -1305,6 +1306,7 @@ const HOST_LIST_CALLS = new Map([
   ["models", 0],
   ["providers", 1],
   ["providerUsage", 0],
+  ["consumeProviderResetCredit", 0],
 ]);
 
 /**
@@ -1318,7 +1320,7 @@ export function hostListRoute(name, args = []) {
   if (!option || typeof option !== "object" || Array.isArray(option) || !hasText(option.hostId)) return null;
   const { hostId, ...rest } = option;
   const next = [...args];
-  if (name === "providerUsage") next[at] = Object.keys(rest).length ? rest : undefined;
+  if (name === "providerUsage" || name === "consumeProviderResetCredit") next[at] = Object.keys(rest).length ? rest : undefined;
   else next.length = at;
   while (next.length && next[next.length - 1] === undefined) next.pop();
   return { hostId, args: next };
@@ -1561,6 +1563,15 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
 
   // Host-level router & provider configuration calls route strictly by `settingsHost` BEFORE scanning args,
   // so a catalog model ID or provider payload can never redirect the call to another host.
+  if (name === "consumeProviderResetCredit") {
+    if (hasText(settingsHost) && settingsHost !== LOCAL_HOST_ID) {
+      if (Array.isArray(availableHostIds) && !availableHostIds.includes(settingsHost)) {
+        return { kind: "unavailable", hostId: settingsHost, error: "That computer is not connected." };
+      }
+      return { kind: "remote", hostId: settingsHost, name, args };
+    }
+    return { kind: "local", args };
+  }
   if (name === "routerStatus" || name === "setRouter" || name === "decisionModels" || name === "providerConfigure") {
     if (hasText(settingsHost) && settingsHost !== LOCAL_HOST_ID) {
       return { kind: "remote", hostId: settingsHost, name, args };

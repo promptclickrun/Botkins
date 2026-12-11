@@ -462,6 +462,7 @@ for (const name of [
   "chatCache",
   "usagePrices",
   "providerUsage",
+  "consumeProviderResetCredit",
   "sidePane",
   "remoteScreen",
   "exportTemplateText",

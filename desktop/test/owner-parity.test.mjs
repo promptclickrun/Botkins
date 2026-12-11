@@ -16,7 +16,7 @@ import { Workspace } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import { LinkHost } from "../desktop/link/index.mjs";
 import { authorize, OWNER_DEVICE_ONLY, TEAM_METHODS } from "../desktop/link/team.mjs";
-import { OWNER_REMOTE_METHODS, REMOTE_METHODS, nodeArgs } from "../desktop/link/methods.mjs";
+import { OWNER_REMOTE_METHODS, REMOTE_METHODS, nodeArgs, remoteArgs } from "../desktop/link/methods.mjs";
 import { drivers } from "../desktop/link/managers.mjs";
 import { DIALOG_CALLS, LIVE_CALLS, LOCAL_ONLY, OWNER_CALLS, SHARED_CALLS, ownerArgs, ownerRoute } from "../desktop/owner-calls.mjs";
 import { HERE, REMOTE_HOSTS, RemoteHosts } from "../desktop/remotehosts.mjs";
@@ -329,4 +329,31 @@ test("the phone's own credentials screen and this window's page reach the comput
   // Every call the phone's screen makes, this window's page makes too, and nothing more.
   assert.deepEqual([...phone].sort(), [...window].filter((name) => phone.has(name) || !["link.credentials.copy", "link.credentials.setGrant"].includes(name)).sort());
   for (const name of window) assert.equal(TEAM_METHODS[name], "owner", name);
+});
+
+test("consumeProviderResetCredit is owner-device-only, validates inputs strictly, and strips hostId on remote forwarding", () => {
+  assert.equal(TEAM_METHODS.consumeProviderResetCredit, "owner");
+  assert.ok(OWNER_DEVICE_ONLY.has("consumeProviderResetCredit"));
+  assert.deepEqual(ownerRoute("consumeProviderResetCredit"), { name: "consumeProviderResetCredit", capability: "chatgpt-banked-resets-v1" });
+  assert.deepEqual(ownerArgs("consumeProviderResetCredit", [{ provider: "codex", idempotencyKey: "k1", hostId: "host-b" }]), [
+    { provider: "codex", idempotencyKey: "k1" },
+  ]);
+
+  // Valid payloads pass remoteArgs cleanly.
+  assert.deepEqual(remoteArgs("consumeProviderResetCredit", [{ provider: "codex" }]), [{ provider: "codex" }]);
+  assert.deepEqual(
+    remoteArgs("consumeProviderResetCredit", [{ provider: "codex", creditId: "rc_1", idempotencyKey: "uuid-1" }]),
+    [{ provider: "codex", creditId: "rc_1", idempotencyKey: "uuid-1" }],
+  );
+
+  // Invalid providers, extra keys (including hostId), empty/overlong/control-char IDs and keys are refused.
+  assert.throws(() => remoteArgs("consumeProviderResetCredit", []), /banked resets/);
+  assert.throws(() => remoteArgs("consumeProviderResetCredit", [{ provider: "claude" }]), /banked resets/);
+  assert.throws(() => remoteArgs("consumeProviderResetCredit", [{ provider: "codex", hostId: "host-b" }]), /banked resets/);
+  assert.throws(() => remoteArgs("consumeProviderResetCredit", [{ provider: "codex", creditId: "  " }]), /Invalid reset credit ID/);
+  assert.throws(() => remoteArgs("consumeProviderResetCredit", [{ provider: "codex", creditId: "c".repeat(201) }]), /Invalid reset credit ID/);
+  assert.throws(() => remoteArgs("consumeProviderResetCredit", [{ provider: "codex", creditId: "bad\nid" }]), /Invalid reset credit ID/);
+  assert.throws(() => remoteArgs("consumeProviderResetCredit", [{ provider: "codex", idempotencyKey: "" }]), /Invalid idempotency key/);
+  assert.throws(() => remoteArgs("consumeProviderResetCredit", [{ provider: "codex", idempotencyKey: "k".repeat(129) }]), /Invalid idempotency key/);
+  assert.throws(() => remoteArgs("consumeProviderResetCredit", [{ provider: "codex", idempotencyKey: "bad\u0000key" }]), /Invalid idempotency key/);
 });

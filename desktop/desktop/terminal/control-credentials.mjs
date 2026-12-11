@@ -88,13 +88,28 @@ const managerView = (entry) => ({
   ...(entry.unsupported && { unsupported: true }),
 });
 const LIMIT = ["id", "label", "percentRemaining", "percentUsed", "resetAt", "primary", "window", "model", "used", "limit", "unit", "unlimited"];
+const RESET_CREDIT = ["id", "resetType", "status", "grantedAt", "expiresAt", "title", "description"];
 const keep = (object, keys) => Object.fromEntries(keys.filter((key) => object?.[key] !== undefined).map((key) => [key, object[key]]));
+const resetCreditsView = (raw) => {
+  if (!raw || typeof raw !== "object" || typeof raw.availableCount !== "number" || !Number.isFinite(raw.availableCount)) return undefined;
+  const credits = Array.isArray(raw.credits) ? raw.credits.filter((c) => c && typeof c === "object" && typeof c.id === "string").map((c) => keep(c, RESET_CREDIT)) : undefined;
+  return {
+    availableCount: Math.max(0, Math.floor(raw.availableCount)),
+    ...(credits && credits.length > 0 && { credits }),
+  };
+};
 /** One provider's plan and limits, each key named: nothing that a provider added is passed on. */
-const usageView = (entry) => ({
-  ...keep(entry, ["provider", "name", "plan", "account"]),
-  limits: (Array.isArray(entry.limits) ? entry.limits : []).map((limit) => keep(limit, LIMIT)),
-  ...keep(entry, ["credits", "note", "source", "updatedAt", "error"]),
-});
+const usageView = (entry) => {
+  const resetCredits = resetCreditsView(entry.resetCredits);
+  return {
+    ...keep(entry, ["provider", "name", "plan", "account"]),
+    ...(typeof entry.ordinaryUsageAllowed === "boolean" && { ordinaryUsageAllowed: entry.ordinaryUsageAllowed }),
+    limits: (Array.isArray(entry.limits) ? entry.limits : []).map((limit) => keep(limit, LIMIT)),
+    ...keep(entry, ["credits"]),
+    ...(resetCredits && { resetCredits }),
+    ...keep(entry, ["note", "source", "updatedAt", "error"]),
+  };
+};
 
 /**
  * @param workspace  The app's workspace.
@@ -254,6 +269,41 @@ export function credentialsApi({ workspace, handlers, signIns }) {
     async "providers.usage"([options = {}]) {
       const only = options?.provider === undefined ? null : provider(options.provider).id;
       return (await handlers.providerUsage({ refresh: options?.refresh === true })).filter((entry) => !only || entry.provider === only).map(usageView);
+    },
+    /** Redeems a banked rate-limit reset credit for a provider (ChatGPT / Codex). Requires explicit confirmation (`agreed: true`). */
+    async "providers.resetCredit"([ref, options = {}]) {
+      const found = provider(ref === undefined || ref === null ? "codex" : ref);
+      if (found.id !== "codex") throw new ControlError(found.name + " doesn't support banked resets.", "BAD_ARGUMENT");
+      if (options !== undefined && options !== null && (typeof options !== "object" || Array.isArray(options))) {
+        throw new ControlError("Invalid reset credit options.", "BAD_ARGUMENT");
+      }
+      const opts = options ?? {};
+      let creditId;
+      if (opts.creditId !== undefined && opts.creditId !== null) {
+        if (typeof opts.creditId !== "string" || !opts.creditId.trim() || opts.creditId.trim().length > 200 || /[\u0000-\u001f\u007f]/.test(opts.creditId)) {
+          throw new ControlError("Invalid reset credit ID.", "BAD_ARGUMENT");
+        }
+        creditId = opts.creditId.trim();
+      }
+      let idempotencyKey;
+      if (opts.idempotencyKey !== undefined && opts.idempotencyKey !== null) {
+        if (typeof opts.idempotencyKey !== "string" || !opts.idempotencyKey.trim() || opts.idempotencyKey.trim().length > 128 || /[\u0000-\u001f\u007f]/.test(opts.idempotencyKey)) {
+          throw new ControlError("Invalid idempotency key.", "BAD_ARGUMENT");
+        }
+        idempotencyKey = opts.idempotencyKey.trim();
+      }
+      if (!agreedBy(opts)) throw needsYes("Using a banked reset for " + found.name, "botkins providers reset-credit " + found.id);
+      const result = await handlers.consumeProviderResetCredit({
+        provider: found.id,
+        ...(creditId && { creditId }),
+        ...(idempotencyKey && { idempotencyKey }),
+      });
+      return {
+        provider: found.id,
+        name: found.name,
+        outcome: result.outcome,
+        ...(result.usage && { usage: usageView(result.usage) }),
+      };
     },
     /** The command that an install would run on this computer, for a person to look at first. Nothing runs. */
     "providers.installPlan": ([ref]) => installPlan(ref),

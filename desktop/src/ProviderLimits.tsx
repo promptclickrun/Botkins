@@ -2,9 +2,19 @@
 // cards on the Usage page, and the one line under a provider's name in the model picker. Every
 // number is the provider's own. A limit without a percent has no bar.
 import { useEffect, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { LoaderCircle, RefreshCw } from "lucide-react";
+import { useAsk } from "./Pages";
 import ProviderIcon from "./ProviderIcon";
-import { useProviderUsage } from "./providers";
+import { plainError, redeemBankedReset, useProviderUsage } from "./providers";
+import {
+  bankedResetsLabel,
+  makeResetCreditIdempotencyKey,
+  nextResetCreditExpiry,
+  resetCreditConfirmCopy,
+  resetCreditExpiryText,
+  resetCreditFeedback,
+  type ResetCreditFeedback,
+} from "./shared/resetCredits";
 import type { ProviderLimit, ProviderUsage } from "./types";
 import "./limits.css";
 
@@ -96,11 +106,54 @@ function Limit({ limit, now }: { limit: ProviderLimit; now: number }) {
   );
 }
 
-function Card({ usage, now }: { usage: ProviderUsage; now: number }) {
+function Card({
+  usage,
+  now,
+  canRedeem,
+  ask,
+  hostId,
+}: {
+  usage: ProviderUsage;
+  now: number;
+  canRedeem: boolean;
+  ask: ReturnType<typeof useAsk>["ask"];
+  hostId?: string;
+}) {
   const key = usage.account === "api-key";
   // A plan's name says its provider ("Claude Max 20x"), so it is the card's title by itself.
   const named = !!usage.plan && usage.plan.toLowerCase().includes(usage.name.toLowerCase());
   const aside = named ? "" : (usage.plan ?? (key ? "API key" : ""));
+  const [redeeming, setRedeeming] = useState(false);
+  const [feedback, setFeedback] = useState<ResetCreditFeedback>();
+  const [redeemError, setRedeemError] = useState("");
+  const resetCredits = !key ? usage.resetCredits : undefined;
+  const nextExpiry = nextResetCreditExpiry(resetCredits, now);
+  const expiryText = resetCreditExpiryText(nextExpiry, { now });
+  const showRedeem = canRedeem && usage.provider === "codex" && !!resetCredits && resetCredits.availableCount > 0;
+
+  async function handleRedeem() {
+    if (!resetCredits || redeeming) return;
+    const copy = resetCreditConfirmCopy(resetCredits.availableCount);
+    const confirmed = await ask({ title: copy.title, body: copy.body, confirm: copy.confirm });
+    if (!confirmed) return;
+    const idempotencyKey = makeResetCreditIdempotencyKey();
+    setRedeeming(true);
+    setRedeemError("");
+    setFeedback(undefined);
+    try {
+      const result = await redeemBankedReset({
+        provider: "codex",
+        idempotencyKey,
+        ...(hostId && { hostId }),
+      });
+      setFeedback(resetCreditFeedback(result.outcome));
+    } catch (e) {
+      setRedeemError(plainError(e));
+    } finally {
+      setRedeeming(false);
+    }
+  }
+
   return (
     <article className="limit-card" aria-label={usage.name}>
       <div className="limit-title">
@@ -124,6 +177,40 @@ function Card({ usage, now }: { usage: ProviderUsage; now: number }) {
           <strong>{usage.credits.amount.toLocaleString(undefined, { maximumFractionDigits: 2 })}</strong>
         </div>
       )}
+      {(resetCredits || feedback || redeemError) && (
+        <div className="limit-reset-credits">
+          {resetCredits && (
+            <div className="limit-reset-row">
+              <div className="limit-reset-meta">
+                <span>{bankedResetsLabel(resetCredits.availableCount)}</span>
+                {expiryText && <small>{expiryText}</small>}
+              </div>
+              {showRedeem && (
+                <button type="button" className="secondary limit-reset-btn" disabled={redeeming} onClick={() => void handleRedeem()}>
+                  {redeeming ? (
+                    <>
+                      <LoaderCircle size={13} className="spin" aria-hidden="true" />
+                      Resetting…
+                    </>
+                  ) : (
+                    "Use banked reset"
+                  )}
+                </button>
+              )}
+            </div>
+          )}
+          {feedback && (
+            <small className={"limit-reset-status " + feedback.tone} role="status">
+              {feedback.message}
+            </small>
+          )}
+          {redeemError && (
+            <small className="limit-error" role="alert">
+              {redeemError}
+            </small>
+          )}
+        </div>
+      )}
       {usage.updatedAt !== undefined && (
         <small className="limit-foot">
           Updated {ago(usage.updatedAt, now)}
@@ -135,9 +222,17 @@ function Card({ usage, now }: { usage: ProviderUsage; now: number }) {
 }
 
 /** The Usage page's section: one card for each connected provider. */
-export default function ProviderLimits() {
-  const { usage, loading, refreshing, error, refresh } = useProviderUsage();
+export default function ProviderLimits({
+  canRedeemResetCredits = false,
+  hostId,
+}: {
+  canRedeemResetCredits?: boolean;
+  hostId?: string;
+} = {}) {
+  const { usage, loading, refreshing, error, refresh } = useProviderUsage(hostId);
   const now = useNow();
+  const dialogs = useAsk();
+  const canRedeem = canRedeemResetCredits && typeof window.botkins?.consumeProviderResetCredit === "function";
   return (
     <section className="limits" aria-label="Plans and limits">
       <div className="limits-top">
@@ -153,10 +248,11 @@ export default function ProviderLimits() {
       {usage && usage.length > 0 && (
         <div className="limits-grid">
           {usage.map((entry) => (
-            <Card key={entry.provider} usage={entry} now={now} />
+            <Card key={entry.provider} usage={entry} now={now} canRedeem={canRedeem} ask={dialogs.ask} hostId={hostId} />
           ))}
         </div>
       )}
+      {dialogs.node}
     </section>
   );
 }

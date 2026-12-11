@@ -187,3 +187,50 @@ test("every picker for a bot, chat, routine or project passes that item's comput
   // Settings › Models is the Settings computer's own: it names no other computer.
   assert.doesNotMatch(source("../src/Settings.tsx"), /listHost/);
 });
+
+test("consumeProviderResetCredit routes by hostId or settingsHost, strips hostId, and fails closed when disconnected", () => {
+  // Explicit remote hostId routes to that host with hostId stripped.
+  assert.deepEqual(
+    routeUnifiedCall(
+      "consumeProviderResetCredit",
+      [{ provider: "codex", creditId: "rc-1", idempotencyKey: "k1", hostId: "host-b" }],
+      { settingsHost: "local", availableHostIds: ["host-b"] },
+    ),
+    { kind: "remote", hostId: "host-b", name: "consumeProviderResetCredit", args: [{ provider: "codex", creditId: "rc-1", idempotencyKey: "k1" }] },
+  );
+  // Explicit local hostId routes locally with hostId stripped.
+  assert.deepEqual(
+    routeUnifiedCall(
+      "consumeProviderResetCredit",
+      [{ provider: "codex", idempotencyKey: "k2", hostId: "local" }],
+      { settingsHost: "host-b", availableHostIds: ["host-b"] },
+    ),
+    { kind: "local", args: [{ provider: "codex", idempotencyKey: "k2" }] },
+  );
+  // Explicit disconnected hostId fails closed.
+  assert.deepEqual(
+    routeUnifiedCall(
+      "consumeProviderResetCredit",
+      [{ provider: "codex", hostId: "host-offline" }],
+      { settingsHost: "local", availableHostIds: ["host-b"] },
+    ),
+    { kind: "unavailable", hostId: "host-offline", error: "That computer is not connected." },
+  );
+  // Without hostId, routes strictly by settingsHost (ignoring scoped-looking creditIds) and fails closed if settingsHost is offline.
+  assert.deepEqual(
+    routeUnifiedCall(
+      "consumeProviderResetCredit",
+      [{ provider: "codex", creditId: "host-b::rc-1" }],
+      { settingsHost: "local", availableHostIds: ["host-b"] },
+    ),
+    { kind: "local", args: [{ provider: "codex", creditId: "host-b::rc-1" }] },
+  );
+  assert.deepEqual(
+    routeUnifiedCall(
+      "consumeProviderResetCredit",
+      [{ provider: "codex" }],
+      { settingsHost: "host-offline", availableHostIds: ["host-b"] },
+    ),
+    { kind: "unavailable", hostId: "host-offline", error: "That computer is not connected." },
+  );
+});

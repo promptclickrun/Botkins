@@ -1,16 +1,27 @@
 import * as Clipboard from "expo-clipboard";
 import { router, useLocalSearchParams } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
-import { Copy, Download, ExternalLink, KeyRound, LogOut, Power } from "lucide-react-native";
-import { Alert, StyleSheet, View } from "react-native";
+import { Copy, Download, ExternalLink, KeyRound, LogOut, Power, RotateCcw } from "lucide-react-native";
+import { useState } from "react";
+import { ActivityIndicator, Alert, StyleSheet, View } from "react-native";
 import type { ProviderStatus } from "@/link/types";
 import { refresh, useCapability, useListHostMeta, useMember, useModels, useProvidersFor, useProvidersHostId } from "@/state/hooks";
 import { hostListErrorMessage } from "@/state/hostListError";
 import { api, attempt } from "@/state/link";
+import { useProviderUsage } from "@/state/providerUsage";
 import { showToast } from "@/state/store";
 import { Badge, Button, EmptyState, Group, IconButton, IconTile, Label, Loading, Page, ProviderIcon, radius, Row, space, T, useTheme } from "@/ui";
 import { KEYED_CAPABILITY, keyedParts } from "./keyed";
 import { KeyedKey, KeyedSettings } from "./KeyedSettings";
+import {
+  bankedResetsLabel,
+  makeResetCreditIdempotencyKey,
+  nextResetCreditExpiry,
+  resetCreditConfirmCopy,
+  resetCreditExpiryText,
+  resetCreditFeedback,
+  type ResetCreditFeedback,
+} from "./resetCredits";
 import { Services } from "./Services";
 import { providerAction, SIGNIN_CAPABILITY } from "./signin";
 import { providerBadge } from "./status";
@@ -49,12 +60,55 @@ export default function ProviderPage() {
 function Detail({ provider, sourceHostId }: { provider: ProviderStatus; sourceHostId: string | null }) {
   const { colors } = useTheme();
   const models = useModels()?.filter((model) => model.provider === provider.id);
+  const usageView = useProviderUsage(sourceHostId);
+  const [redeeming, setRedeeming] = useState(false);
+  const [resetFeedback, setResetFeedback] = useState<ResetCreditFeedback>();
+  const [resetError, setResetError] = useState("");
   const badge = providerBadge(provider);
   // "provider-signin-v1": the computer runs the sign-in or the install, and the phone finishes it.
   const action = providerAction(provider, useCapability(SIGNIN_CAPABILITY));
   // "keyed-providers-v1": the computer takes a keyed provider's endpoint and models from here.
   const configurable = useCapability(KEYED_CAPABILITY);
   const keyed = provider.signIn === "key" ? provider.keyed : undefined;
+  const codexUsage = provider.id === "codex" && provider.connected ? usageView.of("codex") : undefined;
+  const resetCredits = codexUsage && codexUsage.account !== "api-key" ? codexUsage.resetCredits : undefined;
+  const now = Date.now();
+  const nextExpiry = nextResetCreditExpiry(resetCredits, now);
+  const expiryText = resetCreditExpiryText(nextExpiry, { now });
+  const canRedeemResets =
+    !!resetCredits &&
+    resetCredits.availableCount > 0 &&
+    usageView.canRedeemResetCredits === true &&
+    typeof usageView.consumeResetCredit === "function";
+
+  const runRedeem = async () => {
+    if (!usageView.consumeResetCredit || redeeming) return;
+    const idempotencyKey = makeResetCreditIdempotencyKey();
+    setRedeeming(true);
+    setResetError("");
+    setResetFeedback(undefined);
+    try {
+      const result = await usageView.consumeResetCredit({ provider: "codex", idempotencyKey });
+      const next = resetCreditFeedback(result.outcome);
+      setResetFeedback(next);
+      showToast(next.message, next.tone === "success" ? "success" : "info");
+    } catch (error) {
+      const message = error instanceof Error && error.message ? error.message : "Couldn't use banked reset.";
+      setResetError(message);
+      showToast(message, "error");
+    } finally {
+      setRedeeming(false);
+    }
+  };
+
+  const confirmRedeem = () => {
+    if (!resetCredits || redeeming) return;
+    const copy = resetCreditConfirmCopy(resetCredits.availableCount);
+    Alert.alert(copy.title, copy.body, [
+      { text: "Cancel", style: "cancel" },
+      { text: copy.confirm, onPress: () => void runRedeem() },
+    ]);
+  };
   const openSheet = (mode: "signin" | "install" | "token") => router.push({ pathname: "/models/signin", params: { id: provider.id, mode } });
 
   const setOn = async (on: boolean) => {
@@ -164,6 +218,39 @@ function Detail({ provider, sourceHostId }: { provider: ProviderStatus; sourceHo
                 ))}
                 {provider.connected && provider.signOut && !keyed && <Row leading={<IconTile icon={LogOut} color={colors.danger} />} title="Sign out" tone="danger" onPress={signOut} />}
               </Group>
+            </View>
+          )}
+          {!!(resetCredits || resetFeedback || resetError) && (
+            <View>
+              <Label>Banked resets</Label>
+              {!!resetCredits && (
+                <Group>
+                  <Row title={bankedResetsLabel(resetCredits.availableCount)} subtitle={expiryText} />
+                  {canRedeemResets && (
+                    <Row
+                      leading={redeeming ? <ActivityIndicator size="small" color={colors.accentText} /> : <IconTile icon={RotateCcw} color={colors.accent} />}
+                      title={redeeming ? "Resetting…" : "Use banked reset"}
+                      tone="accent"
+                      disabled={redeeming}
+                      onPress={confirmRedeem}
+                    />
+                  )}
+                </Group>
+              )}
+              {!!resetFeedback && (
+                <T
+                  variant="footnote"
+                  color={resetFeedback.tone === "success" ? "success" : resetFeedback.tone === "warning" ? "warning" : "muted"}
+                  style={{ marginTop: space.xs, paddingHorizontal: space.xs }}
+                >
+                  {resetFeedback.message}
+                </T>
+              )}
+              {!!resetError && (
+                <T variant="footnote" color="danger" accessibilityRole="alert" style={{ marginTop: space.xs, paddingHorizontal: space.xs }}>
+                  {resetError}
+                </T>
+              )}
             </View>
           )}
           {provider.signIn === "services" && <Services providerId={provider.id} />}

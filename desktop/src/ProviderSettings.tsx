@@ -4,10 +4,20 @@ import type { AuthStatus, ProviderService, ProviderStatus } from "./types";
 import { ProviderInstall, ProviderToken } from "./ProviderSetup";
 import { ProviderKeyed } from "./ProviderKeyed";
 import ProviderIcon from "./ProviderIcon";
+import { useNow } from "./ProviderLimits";
 import { useAsk } from "./Pages";
 import { Group, ValueRow } from "./SettingsRows";
 import { COPILOT_PLANS, GitHubMark, useProviderSignIn } from "./Welcome";
-import { describe, inSetupOrder, plainError, reloadProviders, signInLabel, toolName, useProviders } from "./providers";
+import { describe, inSetupOrder, plainError, redeemBankedReset, reloadProviders, signInLabel, toolName, useProviders, useProviderUsage } from "./providers";
+import {
+  bankedResetsLabel,
+  makeResetCreditIdempotencyKey,
+  nextResetCreditExpiry,
+  resetCreditConfirmCopy,
+  resetCreditExpiryText,
+  resetCreditFeedback,
+  type ResetCreditFeedback,
+} from "./shared/resetCredits";
 import "./settings.css";
 import "./models.css";
 
@@ -43,13 +53,31 @@ function pill(p: ProviderStatus): { text: string; tone?: "ok" | "warn" } {
 }
 
 /** Settings › Model providers: each provider that is on, its account and actions, and the ones to add. */
-export default function ProviderSettings({ general, setup, windows }: { general?: () => void; setup: boolean; windows: boolean }) {
-  const { providers, error, reload } = useProviders();
+export default function ProviderSettings({
+  general,
+  setup,
+  windows,
+  canRedeemResetCredits = false,
+  hostId,
+}: {
+  general?: () => void;
+  setup: boolean;
+  windows: boolean;
+  canRedeemResetCredits?: boolean;
+  hostId?: string;
+}) {
+  const { providers, error, reload } = useProviders(hostId);
+  const { usage } = useProviderUsage(hostId);
+  const now = useNow();
   const signin = useProviderSignIn();
   const dialogs = useAsk();
   // "<provider id>:<what>" while an action runs; every provider's buttons wait for it.
   const [busy, setBusy] = useState("");
   const [problems, setProblems] = useState<Record<string, string>>({});
+  const [redeeming, setRedeeming] = useState(false);
+  const [resetFeedback, setResetFeedback] = useState<ResetCreditFeedback>();
+  const [resetError, setResetError] = useState("");
+  const canRedeem = canRedeemResetCredits && typeof api?.consumeProviderResetCredit === "function";
   // After Add or Remove, focus follows the provider to where it now is.
   const [focus, setFocus] = useState<{ id: string; to: "card" | "add" }>();
   const root = useRef<HTMLDivElement>(null);
@@ -130,6 +158,28 @@ export default function ProviderSettings({ general, setup, windows }: { general?
     await reloadProviders(true).catch(() => {});
     setBusy("");
   }
+  async function useBankedReset(availableCount: number) {
+    if (redeeming) return;
+    const copy = resetCreditConfirmCopy(availableCount);
+    const confirmed = await dialogs.ask({ title: copy.title, body: copy.body, confirm: copy.confirm });
+    if (!confirmed) return;
+    const idempotencyKey = makeResetCreditIdempotencyKey();
+    setRedeeming(true);
+    setResetError("");
+    setResetFeedback(undefined);
+    try {
+      const result = await redeemBankedReset({
+        provider: "codex",
+        idempotencyKey,
+        ...(hostId && { hostId }),
+      });
+      setResetFeedback(resetCreditFeedback(result.outcome));
+    } catch (e) {
+      setResetError(plainError(e));
+    } finally {
+      setRedeeming(false);
+    }
+  }
 
   return (
     // Escape in a question closes only that question, not Settings.
@@ -205,6 +255,53 @@ export default function ProviderSettings({ general, setup, windows }: { general?
                     value={p.plan ?? ""}
                   />
                 )}
+                {p.id === "codex" &&
+                  p.connected &&
+                  (() => {
+                    const codexUsage = usage?.find((entry) => entry.provider === "codex");
+                    const resetCredits = codexUsage && codexUsage.account !== "api-key" ? codexUsage.resetCredits : undefined;
+                    if (!resetCredits && !resetFeedback && !resetError) return null;
+                    const nextExpiry = nextResetCreditExpiry(resetCredits, now);
+                    const expiryText = resetCreditExpiryText(nextExpiry, { now });
+                    const showButton = canRedeem && !!resetCredits && resetCredits.availableCount > 0;
+                    return (
+                      <div className="set-row provider-reset-credits">
+                        <div className="set-label">
+                          <span className="set-name">{resetCredits ? bankedResetsLabel(resetCredits.availableCount) : "Banked resets"}</span>
+                          {resetCredits && expiryText && <small>{expiryText}</small>}
+                          {resetFeedback && (
+                            <small className={"provider-reset-status " + resetFeedback.tone} role="status">
+                              {resetFeedback.message}
+                            </small>
+                          )}
+                          {resetError && (
+                            <small className="error-text" role="alert">
+                              {resetError}
+                            </small>
+                          )}
+                        </div>
+                        {showButton && resetCredits && (
+                          <div className="set-control">
+                            <button
+                              type="button"
+                              className="set-button limit-reset-btn"
+                              disabled={!!busy || redeeming}
+                              onClick={() => void useBankedReset(resetCredits.availableCount)}
+                            >
+                              {redeeming ? (
+                                <>
+                                  <LoaderCircle size={13} className="spin" aria-hidden="true" />
+                                  Resetting…
+                                </>
+                              ) : (
+                                "Use banked reset"
+                              )}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 {p.signIn === "key" && p.keyed && !p.starting && (
                   <ProviderKeyed provider={p} keyed={p.keyed} ask={dialogs.ask} busy={busy} setBusy={setBusy} />
                 )}

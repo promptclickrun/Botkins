@@ -28,7 +28,15 @@ import { displayValue } from "../../display.mjs";
 import { env } from "../../home.mjs";
 import { ReportedLimits, modelDetails } from "../../modeldetails.mjs";
 import { tierRejected } from "../../model-speed.mjs";
-import { codexUsage } from "../../providerusage.mjs";
+import { RESET_CREDIT_OUTCOMES, codexUsage } from "../../providerusage.mjs";
+
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+function isUnsupportedResetCreditRpc(error) {
+  if (error?.code === -32601) return true;
+  const message = String(error?.message ?? "");
+  return /method not found|unknown variant|unknown (?:rpc )?method|unrecognized method|unsupported (?:rpc )?method|not implemented/i.test(message);
+}
 
 /** Translate account-specific catalog labels to the tier ids Codex accepts. */
 function fastModes(model) {
@@ -1038,6 +1046,44 @@ export class CodexProvider extends ModelProvider {
     if (account.type !== "chatgpt") return { account: "api-key", limits: [], source: "Codex" };
     const { planType, ...usage } = codexUsage(await rpc.request("account/rateLimits/read", undefined, 20000));
     return { ...usage, plan: planName(planType ?? account.planType), source: "Codex" };
+  }
+  /**
+   * Redeems one banked rate-limit reset credit via Codex's `account/rateLimitResetCredit/consume`.
+   * Requires a ChatGPT subscription sign-in (never an API key).
+   */
+  async consumeResetCredit({ creditId, idempotencyKey } = {}) {
+    let cleanCreditId;
+    if (creditId !== undefined && creditId !== null) {
+      if (typeof creditId !== "string") throw new Error("Invalid reset credit ID.");
+      const trimmed = creditId.trim();
+      if (!trimmed || trimmed.length > 200 || CONTROL_CHARS.test(trimmed)) throw new Error("Invalid reset credit ID.");
+      cleanCreditId = trimmed;
+    }
+    let cleanKey;
+    if (idempotencyKey !== undefined && idempotencyKey !== null) {
+      if (typeof idempotencyKey !== "string") throw new Error("Invalid idempotency key.");
+      const trimmed = idempotencyKey.trim();
+      if (!trimmed || trimmed.length > 128 || CONTROL_CHARS.test(trimmed)) throw new Error("Invalid idempotency key.");
+      cleanKey = trimmed;
+    }
+    const rpc = await this.rpc();
+    const { account } = await rpc.request("account/read", { refreshToken: false }, 20000);
+    if (!account) throw new Error("Codex isn't signed in. Sign in with your ChatGPT account to use banked resets.");
+    if (account.type !== "chatgpt") throw new Error("Banked resets require a ChatGPT subscription sign-in, not an API key.");
+    const params = {
+      idempotencyKey: cleanKey || randomUUID(),
+      ...(cleanCreditId ? { creditId: cleanCreditId } : {}),
+    };
+    let reply;
+    try {
+      reply = await rpc.request("account/rateLimitResetCredit/consume", params, 20000);
+    } catch (error) {
+      if (isUnsupportedResetCreditRpc(error)) throw new Error("Update the Codex CLI to use banked resets.");
+      throw error;
+    }
+    const outcome = reply?.outcome;
+    if (!RESET_CREDIT_OUTCOMES.has(outcome)) throw new Error("Codex returned an unexpected reset result.");
+    return { outcome };
   }
   /**
    * Has Codex renew its ChatGPT sign-in when it is about to end. The gateway asks for this when the

@@ -41,7 +41,7 @@ import { GlassTabBar } from "./GlisseUI";
 import type { AppUpdate, AppInfo, TelemetryStatus, Bot, MarketAgentTemplate, Preferences, State, NotificationSettings } from "./types";
 import ModelPicker from "./ModelPicker";
 import ModelHolds from "./ModelHolds";
-import { useModelCatalog } from "./providers";
+import { canRedeemBankedResets, useModelCatalog } from "./providers";
 import { AppearanceSettings, BehaviorSettings, ChatDisplaySettings, CompactOnResumeSettings, BackgroundSettings, HarnessSettings, QuickChatSettings, SelfImprovementSettings, SummarySettings, TaskSettings } from "./Preferences";
 import { HARNESS_MIGRATION_NOTICE_TEXT, hasHarnessMigrationNotice } from "./shared/harnessEngine";
 import { OMP_MIGRATED_NOTICE } from "./shared/harness";
@@ -655,6 +655,7 @@ export default function Settings({
               key={state.remote?.unified ? (state.remote.settingsHost ?? "local") : (state.remote?.using?.id ?? "local")}
               runCount={runCount}
               costReports={!state.remote?.using || state.remote.using.capabilities.includes("usage-cost-v2")}
+              canRedeemResetCredits={canRedeemBankedResets(state)}
               views={preferences.usageViews ?? []}
               saveViews={(usageViews) => changePreferences({ usageViews })}
               openChat={openChat}
@@ -679,9 +680,10 @@ export default function Settings({
           )}
           {section === "account" && (
             <ProviderSettings
-              key={state.remote?.using?.id ?? "local"}
+              key={state.remote?.unified ? (state.remote.settingsHost ?? "local") : (state.remote?.using?.id ?? "local")}
               setup={!state.remote?.using || state.remote.using.capabilities.includes("provider-signin-v1")}
               windows={!state.remote?.using && /Windows/i.test(navigator.userAgent)}
+              canRedeemResetCredits={canRedeemBankedResets(state)}
               general={() => setSection("general")}
             />
           )}

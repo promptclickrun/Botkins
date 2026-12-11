@@ -936,6 +936,7 @@ test("the ChatGPT plan's limits come from Codex's app server, and an API key has
   const usage = await provider.usage();
   assert.deepEqual(usage, {
     account: "subscription",
+    ordinaryUsageAllowed: true,
     limits: [{ id: "weekly", label: "Weekly", window: "week", percentUsed: 8, resetAt: 1795630138000 }],
     credits: { label: "Credits", amount: 120.5, unit: "credits" },
     plan: "ChatGPT Pro",
@@ -1027,4 +1028,54 @@ test("dispatch isolates Codex environment and excludes configured MCP servers be
   await assert.rejects(inherited.send({ prompt: "keep private" }), /isolat/i);
   assert.equal(sent("turn/start").length, 1);
   await inherited.close({ discard: true });
+});
+
+test("consumeResetCredit supports all 4 outcomes, idempotency keys, unsupported CLI fallback, and ChatGPT-only auth", async (t) => {
+  let account = { type: "chatgpt", planType: "pro" };
+  let mode = "reset";
+  const { provider, sent } = setup(t, (method, params) => {
+    if (method === "account/read") return { account };
+    if (method === "account/rateLimitResetCredit/consume") {
+      if (mode === "method-not-found") throw Object.assign(new Error("Method not found"), { code: -32601 });
+      if (mode === "unknown-variant") throw Object.assign(new Error("unknown variant `account/rateLimitResetCredit/consume`"), { code: -32600 });
+      return { outcome: mode };
+    }
+    return {};
+  });
+
+  // All 4 valid outcomes, plus explicit idempotencyKey reuse and optional creditId forwarding.
+  for (const outcome of ["reset", "nothingToReset", "noCredit", "alreadyRedeemed"]) {
+    mode = outcome;
+    const res = await provider.consumeResetCredit({ idempotencyKey: "key-" + outcome, creditId: outcome === "reset" ? "credit-1" : undefined });
+    assert.deepEqual(res, { outcome });
+  }
+  const calls = sent("account/rateLimitResetCredit/consume");
+  assert.deepEqual(calls[0], { idempotencyKey: "key-reset", creditId: "credit-1" });
+  assert.deepEqual(calls[1], { idempotencyKey: "key-nothingToReset" });
+  assert.equal("creditId" in calls[1], false);
+
+  // Auto-generates UUID when idempotencyKey is omitted.
+  mode = "reset";
+  await provider.consumeResetCredit();
+  assert.match(sent("account/rateLimitResetCredit/consume").at(-1).idempotencyKey, /^[0-9a-f-]{36}$/i);
+
+  // Older Codex CLI binaries return a clear update message.
+  mode = "method-not-found";
+  await assert.rejects(provider.consumeResetCredit({ idempotencyKey: "k-old-1" }), /Update the Codex CLI to use banked resets\./);
+  mode = "unknown-variant";
+  await assert.rejects(provider.consumeResetCredit({ idempotencyKey: "k-old-2" }), /Update the Codex CLI to use banked resets\./);
+
+  // Invalid inputs are rejected before touching RPC.
+  const before = sent("account/rateLimitResetCredit/consume").length;
+  await assert.rejects(provider.consumeResetCredit({ creditId: "   " }), /Invalid reset credit ID/);
+  await assert.rejects(provider.consumeResetCredit({ creditId: "x".repeat(201) }), /Invalid reset credit ID/);
+  await assert.rejects(provider.consumeResetCredit({ idempotencyKey: "k".repeat(129) }), /Invalid idempotency key/);
+  assert.equal(sent("account/rateLimitResetCredit/consume").length, before);
+
+  // API key and signed-out accounts are rejected without calling consume.
+  account = { type: "apiKey" };
+  await assert.rejects(provider.consumeResetCredit(), /ChatGPT subscription sign-in/);
+  account = null;
+  await assert.rejects(provider.consumeResetCredit(), /isn't signed in/);
+  assert.equal(sent("account/rateLimitResetCredit/consume").length, before);
 });
