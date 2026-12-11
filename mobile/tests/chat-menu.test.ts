@@ -14,6 +14,13 @@ import { makeChat, threadsScreen } from "./threads-screen";
 
 const regen = { id: "regen", title: "Regenerate title", image: "sparkles" };
 
+test("the native chat header guards Context and menu taps from scrolling the transcript to the top", () => {
+  // UIKit recognizes this gesture outside React. Guard the controls, not the whole navigation bar.
+  const screen = readFileSync(resolve(__dirname, "../src/features/chat/ChatScreen.tsx"), "utf8");
+  assert.match(screen, /const barEnd = \(\s*<View[^>]*>\s*\{meter\}\s*\{menu\}/);
+  assert.match(screen, /headerRight:\s*\(\) => <ScrollToTopGuard>\{barEnd\}<\/ScrollToTopGuard>/);
+});
+
 test("in-chat menu offers Archive/Restore and never Delete for Main Chats and regular chats", () => {
   const ownerMain = makeChat({ id: "m1", botId: "b1", title: "Main chat", main: true });
   const mainActions = inChatManageActions({ chat: ownerMain, person: "owner", canChat: true, canRegenerate: true, regenerateAction: regen });
