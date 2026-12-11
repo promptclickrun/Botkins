@@ -12,6 +12,7 @@ import { HOT_FIELDS, createWindowPush } from "../desktop/window-push.mjs";
 import { snapshotOf } from "../desktop/remotehosts.mjs";
 import { composeUnifiedDesktopState } from "../desktop/unified-hosts.mjs";
 import { ownerWindowView } from "../desktop/admin-view.mjs";
+import { isNoRunSlashCommand, isRemoteChatWorking, remoteWorkingIds } from "../desktop/terminal/control-remote.mjs";
 
 function folder(t) {
   const dir = mkdtempSync(join(tmpdir(), "botkins-compact-pill-"));
@@ -359,4 +360,38 @@ test("compaction state flows through IPC hot push, Link parts, team byChat filte
   const reloaded = new Workspace(dir, new Providers([provider]), () => {});
   t.after(() => reloaded.close());
   assert.deepEqual(reloaded.snapshot().compactions, {}, "compaction state is transient and empty after restart");
+});
+
+test("remote CLI treats /compact as a no-run slash command, tracks remote compacting state, and send() enforces compact() guards", async (t) => {
+  assert.equal(isNoRunSlashCommand("/compact"), true);
+  assert.equal(isNoRunSlashCommand("  /compact @Bot "), true);
+  assert.equal(isNoRunSlashCommand("/COMPACT @Scout"), true);
+  assert.equal(isNoRunSlashCommand("/compaction"), false);
+  assert.equal(isNoRunSlashCommand("please /compact"), false);
+
+  const compactingSnap = {
+    streams: {},
+    intents: {},
+    runs: [],
+    compactions: {
+      c1: { status: "compacting", startedAt: 1000 },
+      c2: { status: "compacted", startedAt: 1000, finishedAt: 2000 },
+      c3: { status: "failed", startedAt: 1000, finishedAt: 2000, error: "err" },
+    },
+  };
+  assert.equal(isRemoteChatWorking(compactingSnap, "c1"), true);
+  assert.equal(isRemoteChatWorking(compactingSnap, "c2"), false);
+  assert.equal(isRemoteChatWorking(compactingSnap, "c3"), false);
+  assert.deepEqual([...remoteWorkingIds(compactingSnap)], ["c1"]);
+
+  // send() /compact enforces the same jobs-busy guard as compact().
+  const dir = folder(t);
+  const { provider } = makeProvider();
+  const ws = new Workspace(dir, new Providers([provider]), () => {});
+  t.after(() => ws.close());
+  const chatId = ws.createChat("pip");
+  ws.jobs.busy.add(chatId);
+  assert.throws(() => ws.compact(chatId), /worktree/i);
+  assert.throws(() => ws.send(chatId, "/compact"), /worktree/i);
+  ws.jobs.busy.delete(chatId);
 });

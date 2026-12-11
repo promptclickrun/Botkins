@@ -18,6 +18,7 @@ const MAIN_RESET_RE = /^\/(?:new|clear)\s*$/i;
 const RELOAD_TOOLS_RE = /^\/reload-tools\s*$/i;
 const COST_COMMAND_RE = /^\/cost(?:\s+(\S+))?\s*$/i;
 const PAIR_COMMAND_RE = /^\/pair(?:\s+[\s\S]*)?$/i;
+const COMPACT_COMMAND_RE = /^\/compact(?:\s|$)/i;
 
 /** Matches the exact slash commands that `workspace.mjs` handles without starting a model turn. */
 export function isNoRunSlashCommand(body, isMain = false) {
@@ -26,7 +27,8 @@ export function isNoRunSlashCommand(body, isMain = false) {
     (Boolean(isMain) && MAIN_RESET_RE.test(trimmed)) ||
     RELOAD_TOOLS_RE.test(trimmed) ||
     COST_COMMAND_RE.test(trimmed) ||
-    PAIR_COMMAND_RE.test(trimmed)
+    PAIR_COMMAND_RE.test(trimmed) ||
+    COMPACT_COMMAND_RE.test(trimmed)
   );
 }
 
@@ -36,6 +38,9 @@ export function remoteWorkingIds(snapshot) {
   if (!snapshot || typeof snapshot !== "object") return ids;
   for (const id of Object.keys(snapshot.streams ?? {})) ids.add(id);
   for (const id of Object.keys(snapshot.intents ?? {})) ids.add(id);
+  for (const [id, entry] of Object.entries(snapshot.compactions ?? {})) {
+    if (entry?.status === "compacting") ids.add(id);
+  }
   for (const run of snapshot.runs ?? []) {
     if (run?.chatId && run.status === "Working") ids.add(run.chatId);
   }
@@ -46,6 +51,7 @@ export function remoteWorkingIds(snapshot) {
 export function isRemoteChatWorking(snapshot, rawId) {
   if (!snapshot || !rawId) return false;
   if (Object.hasOwn(snapshot.streams ?? {}, rawId) || Object.hasOwn(snapshot.intents ?? {}, rawId)) return true;
+  if (snapshot.compactions?.[rawId]?.status === "compacting") return true;
   return (snapshot.runs ?? []).some((run) => run?.chatId === rawId && run.status === "Working");
 }
 

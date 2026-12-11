@@ -12,6 +12,8 @@ export type LocalCompaction = {
   startedAt: number;
   finishedAt?: number;
   error?: string;
+  /** Key of the host entry visible when this local trigger started (used to ignore stale host state without comparing clocks). */
+  priorHostKey?: string;
   /** True once a host compaction entry has been observed for this request. */
   acknowledged?: boolean;
 };
@@ -79,6 +81,25 @@ export function compactionPillFor(entry: CompactionEntry): CompactionPillView {
 }
 
 /**
+ * Returns true when `host` is the exact pre-existing non-compacting entry that was already
+ * present before `local` started. Comparing entry keys instead of timestamps avoids clock skew
+ * and quick-retry races.
+ */
+export function isPriorHostEntry(
+  host: CompactionEntry | undefined,
+  local: LocalCompaction | undefined,
+): boolean {
+  return Boolean(
+    host &&
+      local &&
+      !local.acknowledged &&
+      host.status !== "compacting" &&
+      local.priorHostKey !== undefined &&
+      compactionKey(host) === local.priorHostKey,
+  );
+}
+
+/**
  * Reconciles authoritative host compaction state with immediate optimistic client state and
  * dismissed failure keys into one live pill view (or null when hidden).
  */
@@ -89,18 +110,8 @@ export function reconcileCompaction(
   now = Date.now(),
 ): CompactionPillView | null {
   let effective: CompactionEntry | undefined;
-  if (host) {
-    if (
-      local &&
-      local.status === "compacting" &&
-      !local.acknowledged &&
-      host.status !== "compacting" &&
-      local.startedAt > (host.finishedAt ?? host.startedAt)
-    ) {
-      effective = local;
-    } else {
-      effective = host;
-    }
+  if (host && !isPriorHostEntry(host, local)) {
+    effective = host;
   } else if (local) {
     if (local.status === "compacting" && (local.acknowledged || now - local.startedAt > COMPACTION_OPTIMISTIC_MAX_MS)) {
       effective = undefined;

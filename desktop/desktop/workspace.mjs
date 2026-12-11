@@ -2103,8 +2103,11 @@ export class Workspace {
       });
     }
     if (chat && COMPACT_COMMAND.test(prompt.trim())) {
-      this.assertCanCompact(chat, author);
+      if (this.closing) throw new Error("Botkins is closing");
       if (chat.hostDispatch) throw new Error("Start a new chat to send this teammate a message.");
+      this.assertCanCompact(chat, author);
+      this.access.assertChat(chat, this.projects.botsOf(chat));
+      if (this.jobs?.busy.has(chat.id)) throw new Error("This job is setting up or changing its worktree. Wait for that to finish.");
       const existing = this.compactions.get(chat.id);
       if (existing?.status === "compacting" && existing.promise) return existing.promise;
       if (this.active.has(chatId)) throw new Error("Chat unavailable or already working");

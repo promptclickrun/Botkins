@@ -915,6 +915,12 @@ export type AgentRequest = {
   /** A secure input's fields: 1 is a single value, 2 to 8 a multi-value. Answered with `{ action: "accept", content: { [key]: string | CredentialRef } }`. */
   fields?: SecureField[];
 };
+export type CompactionState = {
+  status: "compacting" | "compacted" | "failed";
+  startedAt: number;
+  finishedAt?: number;
+  error?: string;
+};
 export type QueuedMessage = { clientMessageId?: string; id: string; text: string; steerFailed?: boolean };
 /** What is happening right now, per chat. */
 export type Live = {
@@ -926,6 +932,8 @@ export type Live = {
   intents: Record<string, string>;
   thinking: Record<string, string>;
   speakers: Record<string, string>;
+  /** Transient chat compaction status per chat (never persisted). */
+  compactions?: Record<string, CompactionState>;
   queued: Record<string, QueuedMessage[]>;
   requests: AgentRequest[];
   active: string[];

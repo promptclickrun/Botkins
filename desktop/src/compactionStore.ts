@@ -2,6 +2,8 @@ import { useEffect, useSyncExternalStore } from "react";
 import {
   COMPACTION_FAILED_MS,
   COMPACTION_OPTIMISTIC_MAX_MS,
+  compactionKey,
+  isPriorHostEntry,
   reconcileCompaction,
   type CompactionEntry,
   type CompactionPillView,
@@ -15,6 +17,7 @@ type Entry = {
 };
 
 const entries = new Map<string, Entry>();
+const lastHostKeys = new Map<string, string>();
 const listeners = new Set<() => void>();
 let version = 0;
 
@@ -53,13 +56,13 @@ function scheduleClear(chatId: string, startedAt: number, ms: number) {
   }, ms);
 }
 
-/** Records that the host has taken over compaction state for this chat. */
-function acknowledgeHost(chatId: string, host: CompactionEntry | undefined) {
+/** Records that the host has produced a fresh compaction state for this chat. */
+export function acknowledgeCompactionHost(chatId: string, host: CompactionEntry | undefined) {
+  if (host) lastHostKeys.set(chatId, compactionKey(host));
+  else lastHostKeys.delete(chatId);
   const existing = entries.get(chatId);
   if (!existing?.local || !host) return;
-  const local = existing.local;
-  const freshHost = host.status === "compacting" || (host.finishedAt ?? host.startedAt) >= local.startedAt - 2_000;
-  if (!freshHost) return;
+  if (isPriorHostEntry(host, existing.local)) return;
   clearTimer(chatId);
   existing.local = undefined;
   if (!existing.dismissedKey) entries.delete(chatId);
@@ -68,20 +71,22 @@ function acknowledgeHost(chatId: string, host: CompactionEntry | undefined) {
 
 /**
  * Triggers compaction with immediate optimistic "Compacting…" pill feedback when idle,
- * reconciling with host state or switching in place to the failure pill if the call rejects.
+ * reconciling with host state via entry keys (never comparing client and host clocks)
+ * or switching in place to the failure pill if the call rejects.
  */
 export async function triggerCompaction(
   chatId: string,
   run: () => Promise<unknown>,
-  options: { busy?: boolean } = {},
+  options: { busy?: boolean; priorHost?: CompactionEntry } = {},
 ): Promise<boolean> {
   const current = entries.get(chatId);
   if (current?.local?.status === "compacting" && !current.local.acknowledged) return false;
   const startedAt = Date.now();
+  const priorHostKey = options.priorHost ? compactionKey(options.priorHost) : lastHostKeys.get(chatId);
   if (!options.busy) {
     clearTimer(chatId);
     entries.set(chatId, {
-      local: { status: "compacting", startedAt },
+      local: { status: "compacting", startedAt, ...(priorHostKey !== undefined && { priorHostKey }) },
       dismissedKey: undefined,
     });
     scheduleClear(chatId, startedAt, COMPACTION_OPTIMISTIC_MAX_MS);
@@ -94,7 +99,13 @@ export async function triggerCompaction(
     const message = error instanceof Error ? error.message : String(error || "Compaction could not be completed.");
     clearTimer(chatId);
     entries.set(chatId, {
-      local: { status: "failed", startedAt, finishedAt: Date.now(), error: message },
+      local: {
+        status: "failed",
+        startedAt,
+        finishedAt: Date.now(),
+        error: message,
+        ...(priorHostKey !== undefined && { priorHostKey }),
+      },
       dismissedKey: undefined,
     });
     scheduleClear(chatId, startedAt, COMPACTION_FAILED_MS);
@@ -105,10 +116,6 @@ export async function triggerCompaction(
 
 export function dismissCompaction(chatId: string, key: string) {
   const existing = entries.get(chatId) ?? {};
-  if (existing.local?.status === "failed") {
-    clearTimer(chatId);
-    existing.local = undefined;
-  }
   existing.dismissedKey = key;
   entries.set(chatId, existing);
   emit();
@@ -117,13 +124,19 @@ export function dismissCompaction(chatId: string, key: string) {
 export function clearCompactionStore() {
   for (const entry of entries.values()) if (entry.timer) clearTimeout(entry.timer);
   entries.clear();
+  lastHostKeys.clear();
   emit();
+}
+
+export function getCompactionEntry(chatId: string): { local?: LocalCompaction; dismissedKey?: string } | undefined {
+  const entry = entries.get(chatId);
+  return entry ? { local: entry.local, dismissedKey: entry.dismissedKey } : undefined;
 }
 
 export function useCompactionPill(chatId: string, host: CompactionEntry | undefined): CompactionPillView | null {
   useSyncExternalStore(subscribe, () => version);
   useEffect(() => {
-    if (host) acknowledgeHost(chatId, host);
+    acknowledgeCompactionHost(chatId, host);
   }, [chatId, host]);
   const entry = entries.get(chatId);
   return reconcileCompaction(host, entry?.local, entry?.dismissedKey);

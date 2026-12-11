@@ -4,9 +4,16 @@ import {
   COMPACTION_LABELS,
   compactionKey,
   isCompactCommand,
+  isPriorHostEntry,
   reconcileCompaction,
 } from "../src/features/chat/compactionPill";
-import { dismissCompaction, triggerCompaction, useCompactionStore } from "../src/features/chat/compactionStore";
+import {
+  acknowledgeCompactionHost,
+  dismissCompaction,
+  triggerCompaction,
+  useCompactionStore,
+} from "../src/features/chat/compactionStore";
+import { useApp } from "../src/state/store";
 import { mergeUnifiedParts, scopePartsForHost, type PooledHostSnapshot } from "../src/state/unified";
 import { baseParts } from "../link-host/parts.mjs";
 import { authorize, defaultTeam, filterParts, ownerParts } from "../link-host/team.mjs";
@@ -54,9 +61,110 @@ test("compaction pill labels, /compact detection, and reconciliation follow exac
   const dismissed = reconcileCompaction(failedEntry, undefined, compactionKey(failedEntry), 3200);
   assert.equal(dismissed, null);
 
-  const retrig = reconcileCompaction(failedEntry, { status: "compacting", startedAt: 4000 }, compactionKey(failedEntry), 4010);
+  const retrig = reconcileCompaction(
+    failedEntry,
+    { status: "compacting", startedAt: 4000, priorHostKey: compactionKey(failedEntry) },
+    compactionKey(failedEntry),
+    4010,
+  );
   assert.equal(retrig?.status, "compacting");
   assert.equal(retrig?.label, "Compacting…");
+
+  // Quick retry 500ms after failure: prior host failure is ignored even when timestamps are within 2s.
+  const quickRetryLocal = { status: "compacting" as const, startedAt: 3500, priorHostKey: compactionKey(failedEntry) };
+  assert.equal(isPriorHostEntry(failedEntry, quickRetryLocal), true);
+  assert.equal(reconcileCompaction(failedEntry, quickRetryLocal, undefined, 3550)?.label, "Compacting…");
+  // Once host publishes a fresh result (even a new failure or fast completion), it reconciles immediately.
+  const fastDone = { status: "compacted" as const, startedAt: 3510, finishedAt: 3520 };
+  assert.equal(isPriorHostEntry(fastDone, quickRetryLocal), false);
+  assert.equal(reconcileCompaction(fastDone, quickRetryLocal, undefined, 3560)?.label, "Compacted!");
+
+  // 30s clock skew (client clock 30s ahead of host clock): fast host completion and failure still reconcile immediately.
+  const skewedLocal = { status: "compacting" as const, startedAt: 50_000 };
+  const hostDoneBehind = { status: "compacted" as const, startedAt: 20_005, finishedAt: 20_020 };
+  assert.equal(reconcileCompaction(hostDoneBehind, skewedLocal, undefined, 50_050)?.label, "Compacted!");
+  const hostFailBehind = { status: "failed" as const, startedAt: 20_005, finishedAt: 20_020, error: "err" };
+  assert.equal(reconcileCompaction(hostFailBehind, skewedLocal, undefined, 50_050)?.label, "Compaction could not be completed.");
+
+  // Offline immediate RPC rejection over an existing host "compacted" entry surfaces local failure instead of stale "Compacted!".
+  const priorDone = { status: "compacted" as const, startedAt: 1000, finishedAt: 2000 };
+  const offlineFailLocal = {
+    status: "failed" as const,
+    startedAt: 2500,
+    finishedAt: 2510,
+    error: "Offline",
+    priorHostKey: compactionKey(priorDone),
+  };
+  assert.equal(isPriorHostEntry(priorDone, offlineFailLocal), true);
+  assert.equal(reconcileCompaction(priorDone, offlineFailLocal, undefined, 2600)?.label, "Compaction could not be completed.");
+});
+
+test("mobile compactionStore handles quick retry after failure, 30s clock skew, and offline rejection over compacted entry", async () => {
+  const prevLive = useApp.getState().parts.live;
+  const setHostCompaction = (chatId: string, entry: { status: "compacting" | "compacted" | "failed"; startedAt: number; finishedAt?: number; error?: string } | undefined) => {
+    useApp.setState((s) => ({
+      parts: {
+        ...s.parts,
+        live: {
+          streams: {},
+          intents: {},
+          thinking: {},
+          speakers: {},
+          queued: {},
+          requests: [],
+          active: [],
+          ...s.parts.live,
+          compactions: entry ? { [chatId]: entry } : {},
+        },
+      },
+    }));
+  };
+  try {
+    // 1) Retry 500ms after failure: acknowledgeCompactionHost does not wipe optimistic "Compacting…" while old host failure remains.
+    useCompactionStore.getState().clearAll();
+    const oldFailure = { status: "failed" as const, startedAt: Date.now() - 1000, finishedAt: Date.now() - 500, error: "timeout" };
+    setHostCompaction("c-retry", oldFailure);
+    let releaseRetry!: () => void;
+    const retryGate = new Promise<void>((r) => { releaseRetry = r; });
+    const retryPromise = triggerCompaction("c-retry", () => retryGate);
+    acknowledgeCompactionHost("c-retry", oldFailure);
+    const duringRetry = useCompactionStore.getState().entries["c-retry"];
+    assert.equal(duringRetry?.local?.status, "compacting", "prior host failure does not wipe optimistic state");
+    assert.equal(reconcileCompaction(oldFailure, duringRetry?.local, duringRetry?.dismissedKey)?.label, "Compacting…");
+    // Host transitions to fresh "compacting" -> store reconciles and clears local optimistic entry.
+    const freshCompacting = { status: "compacting" as const, startedAt: Date.now() };
+    acknowledgeCompactionHost("c-retry", freshCompacting);
+    assert.equal(useCompactionStore.getState().entries["c-retry"], undefined);
+    releaseRetry();
+    await retryPromise;
+
+    // 2) 30s clock skew: client clock 30s ahead of host -> fast host "compacted" clears local and shows "Compacted!".
+    useCompactionStore.getState().clearAll();
+    setHostCompaction("c-skew", undefined);
+    await triggerCompaction("c-skew", async () => {});
+    const hostBehind = { status: "compacted" as const, startedAt: Date.now() - 30_000, finishedAt: Date.now() - 29_950 };
+    acknowledgeCompactionHost("c-skew", hostBehind);
+    assert.equal(useCompactionStore.getState().entries["c-skew"], undefined);
+    assert.equal(reconcileCompaction(hostBehind, undefined, undefined)?.label, "Compacted!");
+
+    // 3) Offline rejection over existing host "compacted" entry keeps failure pill visible and dismissible.
+    useCompactionStore.getState().clearAll();
+    const existingDone = { status: "compacted" as const, startedAt: Date.now() - 1000, finishedAt: Date.now() - 200 };
+    setHostCompaction("c-offline", existingDone);
+    const ok = await triggerCompaction("c-offline", async () => { throw new Error("Offline"); });
+    assert.equal(ok, false);
+    acknowledgeCompactionHost("c-offline", existingDone);
+    const entry = useCompactionStore.getState().entries["c-offline"];
+    assert.equal(entry?.local?.status, "failed");
+    const pill = reconcileCompaction(existingDone, entry?.local, entry?.dismissedKey);
+    assert.equal(pill?.label, "Compaction could not be completed.");
+    dismissCompaction("c-offline", pill!.key);
+    const afterDismiss = useCompactionStore.getState().entries["c-offline"];
+    assert.equal(reconcileCompaction(existingDone, afterDismiss?.local, afterDismiss?.dismissedKey), null, "dismissing hides failure without resurrecting old Compacted!");
+  } finally {
+    useCompactionStore.getState().clearAll();
+    useApp.setState((s) => ({ parts: { ...s.parts, live: prevLive } }));
+  }
 });
 
 test("mobile compactionStore gives instant optimistic feedback, deduplicates, handles RPC rejection, and dismisses cleanly", async () => {

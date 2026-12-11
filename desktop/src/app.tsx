@@ -983,7 +983,7 @@ function App() {
         void triggerCompaction(
           id,
           () => (useSend ? api.send(id, prompt, { ...(agent && { agent }) }) : api.compact(id)),
-          { busy: busyNow },
+          { busy: busyNow, priorHost: state?.compactions?.[id] },
         );
         return;
       }

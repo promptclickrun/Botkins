@@ -1386,7 +1386,7 @@ function ChatViewBody({
   // The context actions the header used to carry; now in the context popover and in Details.
   const compactNow = () => {
     if (busy || compacting) return;
-    void triggerCompaction(chat.id, () => window.botkins.compact(chat.id), { busy });
+    void triggerCompaction(chat.id, () => window.botkins.compact(chat.id), { busy, priorHost: state.compactions?.[chat.id] });
   };
   const resetContext = () => void window.botkins.changeMainFork(chat.id, "reset", undefined, chat.activeFork).catch((e) => setNotice(e.message));
   const archiving = useRef(false);
