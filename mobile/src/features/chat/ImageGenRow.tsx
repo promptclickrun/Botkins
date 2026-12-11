@@ -37,7 +37,7 @@ function Tile({ artifact, alt, width, height, fade, onOpen }: { artifact: Artifa
 }
 const NO_ARTIFACT = { id: "", botId: "", kind: "file", name: "", path: "", mime: "", size: 0, time: 0, source: "media" } as unknown as Artifact;
 
-export const ImageGenRow = memo(function ImageGenRow({ item }: { item: ImageItem }) {
+export const ImageGenRow = memo(function ImageGenRow({ item, inView }: { item: ImageItem; inView: boolean }) {
   const { colors } = useTheme();
   const moving = useMotion();
   const view = imageGenView(jobOf(item), { runWorking: item.runWorking, runEnding: item.runEnding, reducedMotion: !moving });
@@ -57,7 +57,7 @@ export const ImageGenRow = memo(function ImageGenRow({ item }: { item: ImageItem
         {view.state !== "failed" && (
           // The grid sits under the box until the pictures draw over it.
           <View pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center" }}>
-            {view.state === "working" && <LoadingGrid delay={0} cellSize={layout.height < 140 ? 11 : 15} label="Making the image" />}
+            {view.state === "working" && inView && <LoadingGrid delay={0} cellSize={layout.height < 140 ? 11 : 15} label="Making the image" />}
           </View>
         )}
         {view.state === "working" && view.tiles > 1 && (

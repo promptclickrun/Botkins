@@ -17,12 +17,13 @@ import { type Bubble, bubbles, bubbleShows, heatOf, isOff, moodAt, shortEffort, 
 
 const SPRING = { damping: 18, stiffness: 240, mass: 0.9 };
 const DRIFT_MS = 7000;
+const FADE_OUT_MS = 140;
 
 /** One thought bubble: it comes and goes with the level, and drifts a little while it shows. */
 function Thought({ bubble, shows, left, top, drift, color }: { bubble: Bubble; shows: boolean; left: number; top: number; drift: SharedValue<number>; color: string }) {
-  const seen = useSharedValue(shows ? 1 : 0);
+  const seen = useSharedValue(0);
   useEffect(() => {
-    seen.value = withTiming(shows ? 1 : 0, { duration: shows ? 260 : 140 });
+    seen.value = withTiming(shows ? 1 : 0, { duration: shows ? 260 : FADE_OUT_MS });
   }, [shows, seen]);
   const style = useAnimatedStyle(() => {
     const turn = (drift.value + bubble.phase) * 2 * Math.PI;
@@ -54,9 +55,6 @@ export type ThinkingSliderProps = {
 export function ThinkingSlider({ levels, value, usual, onChange, bot }: ThinkingSliderProps) {
   const { colors } = useTheme();
   const { width: windowWidth } = useWindowDimensions();
-  // The bubbles drift only while Animations is on, Reduce Motion is off and the slider can be seen.
-  const still = !useMotion();
-  useLoopLedger("ThinkingSlider:drift", !still);
   const [width, setWidth] = useState(0);
   const count = levels.length;
   const index = Math.max(0, levels.indexOf(value));
@@ -64,6 +62,20 @@ export function ThinkingSlider({ levels, value, usual, onChange, bot }: Thinking
   const off = isOff(levels[index]);
   const knobX = stopX(index, count, width);
   const field = useMemo(() => bubbles(), []);
+  // Keep disappearing bubbles mounted for their exit, then detach their worklets from drift.
+  const shown = useMemo(() => field.filter((bubble) => bubbleShows(bubble, heat, knobX, width)), [field, heat, knobX, width]);
+  const [previous, setPrevious] = useState(shown);
+  useEffect(() => {
+    if (previous === shown) return;
+    if (previous.every((bubble) => shown.includes(bubble))) {
+      setPrevious(shown);
+      return;
+    }
+    const timer = setTimeout(() => setPrevious(shown), FADE_OUT_MS);
+    return () => clearTimeout(timer);
+  }, [previous, shown]);
+  const still = !useMotion(shown.length > 0 || previous.length > 0);
+  useLoopLedger("ThinkingSlider:drift", !still);
 
   // The knob slides to its stop. It starts there, with no slide, once the track knows its width.
   const x = useSharedValue(0);
@@ -151,11 +163,11 @@ export function ThinkingSlider({ levels, value, usual, onChange, bot }: Thinking
         >
           <Glass style={{ height: SLIDER.height, borderRadius: SLIDER.height / 2, overflow: "hidden" }}>
             {width > 0 &&
-              field.map((bubble, i) => (
+              field.map((bubble, i) => (shown.includes(bubble) || previous.includes(bubble)) && (
                 <Thought
                   key={i}
                   bubble={bubble}
-                  shows={bubbleShows(bubble, heat, knobX, width)}
+                  shows={shown.includes(bubble)}
                   left={SLIDER.pad + bubble.u * (width - 2 * SLIDER.pad)}
                   top={bubble.v * SLIDER.height}
                   drift={drift}

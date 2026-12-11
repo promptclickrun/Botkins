@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { AgentRequest, ChildWorkDetail, ChildWorkStep, Step } from "@/link/types";
 import { api } from "@/state/link";
 import { useBots, useChat, useWatchedChat } from "@/state/hooks";
+import { useAppActive } from "@/state/useAppActive";
 import { useApp } from "@/state/store";
 import { Badge, Button, EmptyState, Label, Page, radius, space, T, Tap, useOnShow, useTheme } from "@/ui";
 import { elapsedWords, isWorking, kindWords, modelWords, previewWords, reasoningWords, statusWords, stepDurationWords, workerHistory, type WorkerHistoryItem } from "./childWork";
@@ -50,6 +51,48 @@ function toStep(step: ChildWorkStep): Step {
   };
 }
 
+function workerReads(chatId: string, id: string) {
+  type Listener = (detail: ChildWorkDetail | null | undefined) => void;
+  let listener: Listener | undefined;
+  let busy = false;
+  let again = false;
+  async function refresh() {
+    if (!listener) return;
+    if (busy) {
+      again = true;
+      return;
+    }
+    const current = listener;
+    busy = true;
+    let detail: ChildWorkDetail | null | undefined;
+    try {
+      detail = await api.childWorkDetail(chatId, id);
+    } catch {
+      // A failed read leaves the last successful detail on screen.
+    } finally {
+      busy = false;
+    }
+    if (listener === current && (detail !== undefined || !again)) current(detail);
+    if (again) {
+      again = false;
+      void refresh();
+    }
+  }
+  return {
+    listen(next: Listener) {
+      listener = next;
+      return () => {
+        listener = undefined;
+        again = false;
+      };
+    },
+    refresh,
+    poll() {
+      if (!busy) void refresh();
+    },
+  };
+}
+
 export default function WorkerThread() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -59,7 +102,7 @@ export default function WorkerThread() {
   const parent = useChat(chatId);
   const bots = useBots();
   const parentBot = bots.find((bot) => bot.id === (row?.botId ?? parent?.botId));
-  const onShow = useOnShow();
+  const onShow = useAppActive(useOnShow());
   const now = useElapsedClock(!!row && isWorking(row) && onShow);
   const liveRequests = useApp((state) => state.parts.live?.requests);
   const [detail, setDetail] = useState<ChildWorkDetail | null>();
@@ -74,30 +117,26 @@ export default function WorkerThread() {
     setFailed(false);
   }, [chatId, id]);
 
-  // Refetch on step/status/intent changes and poll while running so reasoning and progress stay fresh.
+  // Keep the last in-flight read across visibility changes. A burst of new steps queues
+  // one fresh read. Poll ticks never queue behind a slow connection.
+  const reads = useMemo(() => workerReads(chatId, id), [chatId, id]);
   useEffect(() => {
-    if (!chatId || !id) return;
-    let live = true;
-    const fetchDetail = () => {
-      api.childWorkDetail(chatId, id).then(
-        (next) => {
-          if (!live) return;
-          setFailed(false);
-          setDetail(next);
-        },
-        () => {
-          if (!live) return;
-          setFailed(true);
-        },
-      );
-    };
-    fetchDetail();
-    const timer = working && onShow ? setInterval(fetchDetail, 2000) : undefined;
-    return () => {
-      live = false;
-      if (timer) clearInterval(timer);
-    };
-  }, [chatId, id, row?.steps, row?.status, row?.latest?.id, row?.latest?.status, row?.intent, row?.finished, working, onShow, retrySeq]);
+    if (!onShow || !chatId || !id) return;
+    return reads.listen((next) => {
+      if (next === undefined) setFailed(true);
+      else {
+        setFailed(false);
+        setDetail(next);
+      }
+    });
+  }, [onShow, chatId, id, reads]);
+  useEffect(() => {
+    if (!onShow || !chatId || !id) return;
+    reads.refresh();
+    if (!working) return;
+    const timer = setInterval(reads.poll, 2000);
+    return () => clearInterval(timer);
+  }, [chatId, id, reads, row?.steps, row?.status, row?.latest?.id, row?.latest?.status, row?.intent, row?.finished, working, onShow, retrySeq]);
 
   const retry = () => {
     setFailed(false);

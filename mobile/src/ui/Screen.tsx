@@ -112,11 +112,13 @@ export type PageProps = {
   footer?: ReactNode;
   /** Called while the page scrolls, a few times a second at most. */
   onScroll?: () => void;
+  /** Recheck visible children after scrolling or a content size change, without a per-frame listener. */
+  onViewportChange?: () => void;
   /** Optional ref to the underlying ScrollView for programmatic scrolling. */
   scrollRef?: RefObject<ComponentRef<typeof ScrollView> | null>;
 };
 
-export function Page({ title, caption, actions, children, tab, scroll = true, onRefresh, refreshing = false, keyboard, contentStyle, quietLink, footer, onScroll, scrollRef: externalScrollRef }: PageProps) {
+export function Page({ title, caption, actions, children, tab, scroll = true, onRefresh, refreshing = false, keyboard, contentStyle, quietLink, footer, onScroll, onViewportChange, scrollRef: externalScrollRef }: PageProps) {
   const { colors } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
@@ -191,6 +193,11 @@ export function Page({ title, caption, actions, children, tab, scroll = true, on
         keyboardDismissMode="interactive"
         showsVerticalScrollIndicator={false}
         {...(onScroll && { onScroll, scrollEventThrottle: 200, onMomentumScrollEnd: onScroll })}
+        {...(onViewportChange && {
+          onScrollEndDrag: onViewportChange,
+          onMomentumScrollEnd: () => { onScroll?.(); onViewportChange(); },
+          onContentSizeChange: onViewportChange,
+        })}
         {...(keyboard && { bottomOffset: 24 })}
         refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={colors.muted} /> : undefined}
       >

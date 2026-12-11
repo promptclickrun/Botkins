@@ -119,7 +119,7 @@ function Control({ control, call, name, size, soft }: { control: DockControl; ca
 function Dock({ chatId, botId, computer, typing, hero }: { chatId: string; botId: string; computer?: string; typing: boolean; /** Agents home tab: replaces the dock bar with a large centered avatar and mic and audio output controls. */ hero?: boolean }) {
   const { colors } = useTheme();
   const bot = useBot(botId);
-  const call = useLiveSession({ chatId, botId, computer });
+  const call = useLiveSession({ chatId, botId, computer, typing });
   const name = bot?.name ?? "Your bot";
   const speaking = call.phase === "speaking";
   // Hands-free, a tap on the bot also stops it while it talks or while a tool is running.

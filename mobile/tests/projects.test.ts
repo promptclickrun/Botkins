@@ -11,7 +11,7 @@ import { MockBackend } from "../link-host/mock-backend.mjs";
 import { TEAM_METHODS, authorize } from "../link-host/team.mjs";
 import { addableChats, artifactCount } from "../src/features/projects/logic";
 import { type FetchLike, LinkClient, pair } from "../src/link/client";
-import type { Artifact, ArtifactPage, ChatSummary, Project } from "../src/link/types";
+import type { Artifact, ArtifactPage, ChatSummary, Project, ProjectChanges } from "../src/link/types";
 
 const real = fetch as unknown as FetchLike;
 const folders: string[] = [];
@@ -71,6 +71,19 @@ async function demo() {
   const client = new LinkClient(paired, { fetch: real, onParts() {}, onState() {} });
   return { backend, call: <T,>(method: string, ...args: unknown[]) => client.call<T>(method, ...args), stop: async () => (client.stop(), await link.stop()) };
 }
+
+test("a menu requests project totals over the link without downloading the changed files", async () => {
+  const { backend, call, stop } = await demo();
+  try {
+    const { id, folder } = backend.state.projects[0] as Project;
+    const totals = await call<ProjectChanges>("projectChanges", id, folder, "counts");
+    const full = await call<ProjectChanges>("projectChanges", id, folder);
+    assert.ok(full.repo && full.files.length > 0);
+    assert.deepEqual(totals, { ...full, files: [] });
+  } finally {
+    await stop();
+  }
+});
 
 test("the demo keeps a project's artifacts: attach, list, move to the front, remove", async () => {
   const { backend, call, stop } = await demo();

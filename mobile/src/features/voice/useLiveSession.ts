@@ -1,14 +1,14 @@
 // React adapter for the shared live-voice controller. The Watch companion uses the same controller
 // with a WatchConnectivity audio endpoint instead of this phone's native duplex endpoint.
 import { useEffect, useRef, useState } from "react";
-import { Animated } from "react-native";
+import { Animated, Platform } from "react-native";
 import { colorsOf, lookOf } from "@/data/botLook";
 import { type AvatarState, useCapability } from "@/state/hooks";
 import { trackResource } from "@/state/ledger";
 import { showToast, useApp } from "@/state/store";
 import { useAppActive } from "@/state/useAppActive";
 import { haptic, useTheme } from "@/ui";
-import { useReducedMotion } from "@/ui/BotAvatar";
+import { useMotion } from "@/ui/useMotion";
 import { endLiveCall } from "./liveCall";
 import { LiveSessionController, type LiveSessionState, phoneLiveKit } from "./live/session";
 import type { LiveStatus } from "./live/types";
@@ -60,11 +60,27 @@ const display = (state: LiveSessionState) => ({
   captions: state.captions,
 });
 
+// Mirror the three strips in VoiceDock (compact, hold-to-talk and hands-free).
+function stripActive(state: LiveSessionState, typing: boolean) {
+  if (state.status === "starting" || state.status === "ended") return false;
+  if (typing) return state.status === "speaking" || !state.muted;
+  if (state.input === "push") return state.holding;
+  return state.status === "speaking" || (state.status === "listening" && !state.muted);
+}
+
+function sameDisplay(a: ReturnType<typeof display>, b: ReturnType<typeof display>) {
+  // The controller replaces the captions array only on a transcript change.
+  return a.status === b.status && a.problem === b.problem && a.started === b.started &&
+    a.muted === b.muted && a.speaker === b.speaker && a.input === b.input &&
+    a.holding === b.holding && a.savesTurns === b.savesTurns && a.savesHistory === b.savesHistory &&
+    a.captions === b.captions;
+}
+
 /**
  * Runs one iPhone-owned call while this hook is mounted. The provider transport, history writer,
  * tools and audio gate live in LiveSessionController, which the Watch can run without this hook.
  */
-export function useLiveSession({ chatId, botId, computer }: { chatId: string; botId: string; computer?: string }) {
+export function useLiveSession({ chatId, botId, computer, typing }: { chatId: string; botId: string; computer?: string; typing: boolean }) {
   const supported = useVoiceSupported();
   const voice = useVoiceSettings();
   const bot = useApp((state) => state.parts.bots?.find((item) => item.id === botId));
@@ -80,11 +96,13 @@ export function useLiveSession({ chatId, botId, computer }: { chatId: string; bo
   const controller = useRef<LiveSessionController | null>(null);
   const pipMeta = useRef({ name: bot?.name ?? "Botkin", look: bot?.look, dark });
   pipMeta.current = { name: bot?.name ?? "Botkin", look: bot?.look, dark };
-  const still = useReducedMotion();
-  const stillNow = useRef(true);
+  // Only the on-screen strip follows motion and visibility. Neither can restart the call.
+  const motion = useMotion();
+  const strip = useRef({ motion, typing, target: -1 });
   useEffect(() => {
-    stillNow.current = still;
-  }, [still]);
+    strip.current = { motion, typing, target: -1 };
+    return () => level.stopAnimation();
+  }, [motion, typing, level]);
 
   const ready = supported && !!computer;
   useEffect(() => {
@@ -125,18 +143,22 @@ export function useLiveSession({ chatId, botId, computer }: { chatId: string; bo
     const off = next.subscribe((value) => {
       if (value.status === "thinking" && !value.botSound) liveWorkingSound.start(workingLevel);
       else void liveWorkingSound.stop();
-      pip.update({ status: value.status, muted: value.muted, level: value.level });
-      if (value.metered && !stillNow.current) {
-        setLevels(true);
-        Animated.timing(level, {
-          toValue: Math.min(1, Math.sqrt(value.level) * 1.5),
-          duration: 110,
-          useNativeDriver: true,
-          isInteraction: false,
-        }).start();
+      // Android's ongoing call notification only uses status and mute.
+      pip.update({ status: value.status, muted: value.muted, level: Platform.OS === "android" ? 0 : value.level });
+      const meter = strip.current;
+      if (meter.motion && value.metered && stripActive(value, meter.typing)) {
+        const target = Math.min(1, Math.sqrt(value.level) * 1.5);
+        if (meter.target !== target) {
+          if (meter.target < 0) setLevels(true);
+          meter.target = target;
+          Animated.timing(level, { toValue: target, duration: 110, useNativeDriver: true, isInteraction: false }).start();
+        }
+      } else if (meter.target >= 0) {
+        level.stopAnimation();
+        meter.target = -1;
       }
       const current = display(value);
-      if (JSON.stringify(current) !== JSON.stringify(old)) {
+      if (!sameDisplay(current, old)) {
         old = current;
         setState(current);
       }
@@ -190,7 +212,7 @@ export function useLiveSession({ chatId, botId, computer }: { chatId: string; bo
     asking: !!request,
     avatar: (failed ? "error" : request ? "waiting" : state.holding && live ? "listening" : AVATAR[state.status]) as AvatarState,
     savesTurns: state.savesTurns,
-    level: levels && !still ? level : undefined,
+    level: levels && motion ? level : undefined,
     toggleMute() {
       if (!controller.current) return showToast(state.problem ?? "The call has not started.", "error");
       haptic.select();

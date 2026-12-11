@@ -6,6 +6,7 @@
 // the desktop app (`liveRailSegment` in desktop/src/shared/contextRail.ts). The clock ticks once a
 // second only while the chat is on screen and the app is in front (useElapsedClock); with less
 // motion nothing moves (BreathDot and Shimmer follow useMotion).
+import { useMemo } from "react";
 import { router } from "expo-router";
 import { BreathDot, T, useTheme } from "@/ui";
 import { Shimmer } from "@/ui/Shimmer";
@@ -59,14 +60,17 @@ export function useLiveSegment(chatId: string): RailSegment | null {
     return state.parts.bots?.find((bot) => bot.id === speaker)?.name;
   });
   const live = !!run || streaming;
+  // The spoken elapsed time changes every second. The step history does not.
+  const steps = useMemo(() => run ? islandSteps(run).filter((step) => !step.agentId).length : 0, [run]);
+  const doing = useMemo(() => liveDoing(run, activityLabel(state), thoughts), [run, state, thoughts]);
   const now = useElapsedClock(live);
   if (!live) return null;
   const waiting = state === "waiting" || state === "needs-input";
   const words = liveRailSegment(
     {
       since: run?.time ?? now,
-      steps: run ? islandSteps(run).filter((step) => !step.agentId).length : 0,
-      doing: liveDoing(run, activityLabel(state), thoughts),
+      steps,
+      doing,
       waiting,
       who,
     },

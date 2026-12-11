@@ -668,7 +668,7 @@ These calls are owner-only. A computer advertising `project-folders-v1` sends `p
 | `setChatFolder(chatId, pathOrNull)` | Void. Null selects the default |
 | `startProjectChat(botIds, id, mode?, folder?)` | New chat ID |
 | `setChatProject(chatId, idOrNull, mode?, folder?)` | Void |
-| `projectChanges(id, folder?)`, `projectDiff(id, file, folder?)`, `projectCommit(id, message, folder?)` | Existing changes, diff and commit answers for the chosen folder |
+| `projectChanges(id, folder?, "counts"?)`, `projectDiff(id, file, folder?)`, `projectCommit(id, message, folder?)` | Existing changes, diff and commit answers for the chosen folder. With `"counts"`, the link sends the totals and repository metadata with an empty `files` array. Older links may still include the files. |
 
 With `project-mode-v1`, `updateProject(id, { mode })` saves Plan or YOLO and clears the preference for Default. Starting or assigning a chat inherits the preference when the caller omits the mode. Changing a started chat's project or working folder carries its transcript into a fresh provider session. A reply in progress must finish first. Group chats use folderless projects.
 

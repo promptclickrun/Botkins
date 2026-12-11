@@ -1,3 +1,4 @@
+import { useChangeCounts } from "./useChangeCounts";
 import { WorkerLedger } from "./workers";
 import { ComposerSlot } from "./ComposerSlot";
 import { CompactionPill } from "./CompactionPill";
@@ -194,7 +195,7 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
   const rename = () => prompt.ask({ title: "Rename chat", value: chat.title, onSubmit: (title) => void attempt(api.renameChat(chat.id, title)) });
   const used = context ? contextPercent(context) : undefined;
   const cacheSummary = context?.cache ? formatCacheStatus(context.cache) : null;
-  const diff = useChangeCounts(project?.folder ? project.id : undefined, chat.folder);
+  const diff = useChangeCounts(project?.id, chat.folder ?? project?.folder);
   const files = useFilesMenu(chat.id); // Files mount
   const actions = [
     // The project's uncommitted changes lead, as their counts: a green +added and a red −removed (a menu row takes one color per image, so each count is its own).
@@ -255,24 +256,6 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
     </MenuView>
     </>
   );
-}
-
-/** The added and removed line counts of a project folder's uncommitted changes, read again when a turn of the chat ends. undefined until known or when the folder isn't a repository. */
-function useChangeCounts(projectId: string | undefined, folder: string | undefined) {
-  const live = useApp((state) => (projectId ? (state.parts.live?.active?.length ?? 0) : 0));
-  const [counts, setCounts] = useState<{ added: number; removed: number }>();
-  useEffect(() => {
-    if (!projectId) return setCounts(undefined);
-    let current = true;
-    api.projectChanges(projectId, folder).then(
-      (changes) => current && setCounts(changes.repo ? { added: changes.added, removed: changes.removed } : undefined),
-      () => current && setCounts(undefined),
-    );
-    return () => {
-      current = false;
-    };
-  }, [projectId, folder, live]);
-  return counts;
 }
 
 /** The Changes row of the chat menu: the counts as a green +N and a red −N, or a plain diff mark while they load. */
@@ -493,7 +476,7 @@ const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, 
     <ScreenCard chatId={chatId} panel={item.panel} inView={inView} onOpen={() => openPanel(item.panel.id)} />
   ) : item.kind === "image" ? (
     // Image generation mount: one row per picture a bot made, keyed by its id (ImageGenRow.tsx).
-    <ImageGenRow item={item} />
+    <ImageGenRow item={item} inView={inView} />
   ) : item.kind === "call" ? (
     <ChatDivider text={item.text} live={item.live} />
   ) : item.kind === "ended" ? (
@@ -712,7 +695,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
     <TimelineRow item={item} chatId={chatId} group={group} bot={bot} bots={bots} sendText={sendText}
       draftText={draftText} messageActions={messageActions} openPanel={openPanel} openChat={openChat} holdFold={holdFold} viewport={viewport} continues={continues}
       replyRef={item.kind === "message" && item.latest && item.message.role === "assistant" ? latestReply : undefined}
-      active={live && (item.kind === "screen" || item.kind === "live" || (item.kind === "fold" && !!item.live))} />
+      active={live && (item.kind === "screen" || item.kind === "live" || (item.kind === "image" && item.status === "working") || (item.kind === "fold" && !!item.live))} />
   ), [chatId, group, bot, bots, sendText, draftText, messageActions, openPanel, openChat, holdFold, viewport, live]);
   if (emptyView) return emptyView;
   const transcript = (

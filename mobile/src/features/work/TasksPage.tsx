@@ -35,7 +35,6 @@ import {
   LiquidSegmented,
   Loading,
   Mascot,
-  Page,
   radius,
   Row,
   space,
@@ -62,7 +61,7 @@ import {
   type PersonOption,
   type TasksViewMode,
 } from "./taskViews";
-import { openTask, TaskRow } from "./Work";
+import { openTask, TaskPage, TaskRow, WorkingFace } from "./Work";
 import { allFilters, isEmptyFilter, matchesTaskFilter, NO_LANE, presetActive, removeFilter, renameFilter, saveFilter, SWIMLANE_MODES, swimlanesOf, withPreset, type SavedTaskFilter, type SwimlaneMode, type TaskFilter } from "./factory";
 import { filterPicker, GlassPicker, projectPicker, swimlanePicker, TaskPickerRows } from "./TaskPickers";
 
@@ -85,7 +84,7 @@ function ActorLeading({ actor, bots, state }: { actor: TaskActor | null; bots: M
   const { colors } = useTheme();
   if (actor?.kind === "bot") {
     const bot = bots.get(actor.id);
-    if (bot) return <BotAvatar bot={bot} size={40} state={state ?? "idle"} />;
+    if (bot) return state === "working" ? <WorkingFace bot={bot} /> : <BotAvatar bot={bot} size={40} state={state ?? "idle"} />;
   }
   if (actor?.kind === "person") {
     return <IconTile icon={User} color={colors.accent} size={40} />;
@@ -437,7 +436,7 @@ export default function TasksPage() {
   const remaining = allShown.length - shown.length;
 
   return (
-    <Page title="Tasks" actions={add}>
+    <TaskPage title="Tasks" actions={add}>
       {!synced ? (
         <Loading />
       ) : activeAll.length === 0 ? (
@@ -866,7 +865,7 @@ export default function TasksPage() {
           )}
         </>
       )}
-    </Page>
+    </TaskPage>
   );
 }
 

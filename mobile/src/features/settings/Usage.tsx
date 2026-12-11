@@ -15,7 +15,8 @@ import { BotAvatar, Button, Chip, EmptyState, Group, Label, Loading, Page, Provi
 import { Alert } from "react-native";
 import { useUsageRange } from "@/features/usage/rangeStore";
 import { useProviderUsage } from "@/state/providerUsage";
-import { cacheNeedsTick, cacheTone, formatCacheShort } from "@/features/chat/cacheWindow";
+import { useCacheClock, useCacheVisible } from "@/features/chat/useCacheClock";
+import { cacheTone, formatCacheShort } from "@/features/chat/cacheWindow";
 import {
   chartBars,
   chatSplitSegments,
@@ -76,12 +77,76 @@ let pickedContextSort: ContextSortKey = "context";
 
 const TTFT_CHART_HEIGHT = 76;
 
+// Only the row whose label changes redraws. The charts and the sort stay outside the clock.
+function ChatContextRow({ row, index, visible, sort, toneColor }: {
+  row: ReturnType<typeof sortChatContextRows>[number];
+  index: number;
+  visible: boolean;
+  sort: ContextSortKey;
+  toneColor: (tone: "accent" | "info" | "warning" | "success") => string;
+}) {
+  const { colors } = useTheme();
+  const tabular = { fontVariant: ["tabular-nums"] as ("tabular-nums")[] };
+  const cacheNow = useCacheClock(row.cache, visible);
+  const mini = chatSplitSegments(row);
+  const metricSummary = (row.avgContext !== null ? formatContextTokens(row.avgContext) : "–") + " · " + formatTtft(row.avgFirstTokenMs);
+  const cacheLabel = row.cache ? formatCacheShort(row.cache, cacheNow) : "n/a";
+  const cTone = cacheTone(row.cache, cacheNow);
+  const cacheColor = cTone === "success" ? "success" : cTone === "warning" ? "warning" : "muted";
+  const subDetail =
+    count(row.turns) +
+    (row.turns === 1 ? " turn" : " turns") +
+    (row.overheadPct !== null ? " · " + row.overheadPct + "% overhead" : "") +
+    (typeof row.coldMisses === "number" ? " · " + count(row.coldMisses) + (row.coldMisses === 1 ? " cold miss" : " cold misses") : "");
+  return (
+    <Tap
+      accessibilityRole="button"
+      accessibilityLabel={row.title + ", " + row.botName + ", " + metricSummary + ", cache " + cacheLabel + ", " + subDetail}
+      onPress={() => router.push({ pathname: "/chat/[id]", params: { id: row.chatId } })}
+      style={[
+        { paddingHorizontal: space.lg, paddingVertical: space.md, gap: 6, minHeight: 64 },
+        index > 0 && { borderTopWidth: 1, borderTopColor: colors.line },
+      ]}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
+        <T variant="subhead" weight="600" numberOfLines={1} style={{ flex: 1 }}>
+          {row.title}
+          <T variant="subhead" color="muted">
+            {" · " + row.botName}
+          </T>
+        </T>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <T variant="footnote" color={sort === "ttft" || sort === "context" ? "ink" : "muted"} style={tabular}>
+            {metricSummary}
+          </T>
+          <ChevronRight size={16} color={colors.muted} />
+        </View>
+      </View>
+      {mini.length > 0 ? (
+        <View style={{ flexDirection: "row", gap: 1.5, height: 5, borderRadius: 999, overflow: "hidden", backgroundColor: colors.sunken }}>
+          {mini.map((seg) => (
+            <View key={seg.key} style={{ flex: Math.max(0.001, seg.share), height: "100%", backgroundColor: toneColor(seg.tone) }} />
+          ))}
+        </View>
+      ) : null}
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
+        <T variant="caption" color="muted" numberOfLines={1} style={[tabular, { flex: 1 }]}>
+          {subDetail}
+        </T>
+        <T variant="caption" color={cacheColor} weight="600" style={tabular}>
+          {"cache: " + cacheLabel + (row.ttlMismatch ? " · 5m only" : "")}
+        </T>
+      </View>
+    </Tap>
+  );
+}
+
 /** Cross-chat Context & TTFT tab (Option 2): 2-up KPIs, stacked 4-part split and Avg TTFT cards, sort picker, and Channels-style chat rows. */
 export function ContextTab({ report, days }: { report: UsageReport; days: number }) {
   const { colors } = useTheme();
   const [sort, setSortState] = useState<ContextSortKey>(pickedContextSort);
   const [pickedBucket, setPickedBucket] = useState<number | null>(null);
-  const [cacheNow, setCacheNow] = useState(() => Date.now());
+  const visible = useCacheVisible();
   const setSort = (next: ContextSortKey) => {
     pickedContextSort = next;
     setSortState(next);
@@ -93,13 +158,6 @@ export function ContextTab({ report, days }: { report: UsageReport; days: number
     return colors.accent;
   };
   const shared = asReport(report);
-  const rawRows = shared.byChatContext ?? [];
-  const needsTick = rawRows.some((r) => cacheNeedsTick(r.cache, cacheNow));
-  useEffect(() => {
-    if (!needsTick) return;
-    const id = setInterval(() => setCacheNow(Date.now()), 30_000);
-    return () => clearInterval(id);
-  }, [needsTick]);
   const status = contextDataStatus(shared);
   if (status.isLegacyHost) {
     return (
@@ -339,60 +397,9 @@ export function ContextTab({ report, days }: { report: UsageReport; days: number
         </View>
         {rows.length > 0 ? (
           <Group>
-            {rows.map((row, index) => {
-              const mini = chatSplitSegments(row);
-              const metricSummary = (row.avgContext !== null ? formatContextTokens(row.avgContext) : "–") + " · " + formatTtft(row.avgFirstTokenMs);
-              const cacheLabel = row.cache ? formatCacheShort(row.cache, cacheNow) : "n/a";
-              const cTone = cacheTone(row.cache, cacheNow);
-              const cacheColor = cTone === "success" ? "success" : cTone === "warning" ? "warning" : "muted";
-              const subDetail =
-                count(row.turns) +
-                (row.turns === 1 ? " turn" : " turns") +
-                (row.overheadPct !== null ? " · " + row.overheadPct + "% overhead" : "") +
-                (typeof row.coldMisses === "number" ? " · " + count(row.coldMisses) + (row.coldMisses === 1 ? " cold miss" : " cold misses") : "");
-              return (
-                <Tap
-                  key={row.chatId}
-                  accessibilityRole="button"
-                  accessibilityLabel={row.title + ", " + row.botName + ", " + metricSummary + ", cache " + cacheLabel + ", " + subDetail}
-                  onPress={() => router.push({ pathname: "/chat/[id]", params: { id: row.chatId } })}
-                  style={[
-                    { paddingHorizontal: space.lg, paddingVertical: space.md, gap: 6, minHeight: 64 },
-                    index > 0 && { borderTopWidth: 1, borderTopColor: colors.line },
-                  ]}
-                >
-                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
-                    <T variant="subhead" weight="600" numberOfLines={1} style={{ flex: 1 }}>
-                      {row.title}
-                      <T variant="subhead" color="muted">
-                        {" · " + row.botName}
-                      </T>
-                    </T>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                      <T variant="footnote" color={sort === "ttft" || sort === "context" ? "ink" : "muted"} style={tabular}>
-                        {metricSummary}
-                      </T>
-                      <ChevronRight size={16} color={colors.muted} />
-                    </View>
-                  </View>
-                  {mini.length > 0 ? (
-                    <View style={{ flexDirection: "row", gap: 1.5, height: 5, borderRadius: 999, overflow: "hidden", backgroundColor: colors.sunken }}>
-                      {mini.map((seg) => (
-                        <View key={seg.key} style={{ flex: Math.max(0.001, seg.share), height: "100%", backgroundColor: toneColor(seg.tone) }} />
-                      ))}
-                    </View>
-                  ) : null}
-                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
-                    <T variant="caption" color="muted" numberOfLines={1} style={[tabular, { flex: 1 }]}>
-                      {subDetail}
-                    </T>
-                    <T variant="caption" color={cacheColor} weight="600" style={tabular}>
-                      {"cache: " + cacheLabel + (row.ttlMismatch ? " · 5m only" : "")}
-                    </T>
-                  </View>
-                </Tap>
-              );
-            })}
+            {rows.map((row, index) => (
+              <ChatContextRow key={row.chatId} row={row} index={index} visible={visible} sort={sort} toneColor={toneColor} />
+            ))}
           </Group>
         ) : (
           <Card>

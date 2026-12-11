@@ -2950,6 +2950,8 @@ export class LinkHost extends EventEmitter {
     const secrets = inlineSecrets.length ? [...new Set([...resolvedSecrets, ...inlineSecrets])] : resolvedSecrets;
     if (!secrets.length) {
       const answer = await this.backend.call(method, callArgs, { principal });
+      // Menu reads need the totals only. Keep the full result intact for the Changes sheet.
+      if (method === "projectChanges" && callArgs[2] === "counts" && answer?.repo) return { ...answer, files: [] };
       // Exclude owner geofence workflows and runs from member workflowsList calls.
       if (method === "workflowsList" && principal.kind === "member" && answer && typeof answer === "object") {
         const workflows = Array.isArray(answer.workflows) ? answer.workflows : [];
