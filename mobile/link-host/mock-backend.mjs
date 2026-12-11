@@ -3000,7 +3000,7 @@ export class MockBackend {
         delete this.state.settings.harnessMigrationNotice;
         if (patch.harness === "omp") {
           rest.ompMigrated = true;
-          if (!this.state.settings.harnessEnginePicked) rest.harnessEngine = "next";
+          if (!this.state.settings.harnessEnginePicked && !("harnessEngine" in rest)) rest.harnessEngine = "next";
         } else {
           delete this.state.settings.ompMigrated;
         }
@@ -3103,12 +3103,13 @@ export class MockBackend {
         rest.workspacePrune = { auto: next.auto, keepDays: next.keepDays, mode: next.mode };
       }
       if ("harness" in rest) {
-        rest.harnessPicked = true;
+        rest.harnessPicked = patch?.harness !== "omp";
         delete settings.harnessMigrationNotice;
       }
-      if ("harnessEngine" in rest) {
+      if (patch && Object.hasOwn(patch, "harnessEngine")) {
         rest.harnessEnginePicked = true;
         delete settings.harnessMigrationNotice;
+        delete settings.ompMigrated;
       }
       if ("harnessMigrationNotice" in rest) {
         delete rest.harnessMigrationNotice;

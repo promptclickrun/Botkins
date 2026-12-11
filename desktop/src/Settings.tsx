@@ -215,7 +215,7 @@ export default function Settings({
       appearance: { ...p.appearance, ...patch.appearance },
       ...(p.proactive && patch.proactive && { proactive: { ...p.proactive, ...patch.proactive } }),
       ...(patch.chatDisplay && { chatDisplay: { ...p.chatDisplay, ...patch.chatDisplay } }),
-      ...((patch.harness !== undefined || patch.harnessEngine !== undefined) && { harnessMigrationNotice: null }),
+      ...((patch.harness !== undefined || patch.harnessEngine !== undefined) && { harnessMigrationNotice: null, ompMigrated: null }),
     }) as Preferences);
     try {
       await api.setPreferences(patch);

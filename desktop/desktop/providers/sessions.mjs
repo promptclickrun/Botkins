@@ -174,12 +174,6 @@ export function migrateSessionHolder(holder, defaultProviderId = "copilot", { ke
     delete holder.sessions.omp;
     changed = true;
   }
-  if (hadOmpProvider) {
-    delete holder.sessionProvider;
-    if (!keepSessionId) delete holder.sessionId;
-    delete holder.sessionFolder;
-    changed = true;
-  }
   if (holder.sessions && Object.keys(holder.sessions).length === 0) {
     delete holder.sessions;
     changed = true;
@@ -187,12 +181,22 @@ export function migrateSessionHolder(holder, defaultProviderId = "copilot", { ke
   if (hadOmpProvider || hadOmpSession) {
     const remaining = holder.sessions ? Object.keys(holder.sessions) : [];
     if (remaining.length === 0) {
+      if (hadOmpProvider) {
+        delete holder.sessionProvider;
+        if (!keepSessionId) delete holder.sessionId;
+        delete holder.sessionFolder;
+        changed = true;
+      }
       if (holder.established) {
         holder.established = false;
         changed = true;
       }
     } else if (hadOmpProvider) {
-      holder.sessionProvider = remaining[0];
+      const nextProvider = remaining[0];
+      holder.sessionProvider = nextProvider;
+      const nextFolder = holder.sessions[nextProvider]?.folder;
+      if (nextFolder !== undefined) holder.sessionFolder = nextFolder;
+      else delete holder.sessionFolder;
       changed = true;
     }
   }
@@ -205,16 +209,16 @@ export function migrateSessionHolder(holder, defaultProviderId = "copilot", { ke
 /** Migrates every chat (including Main chat savedForks, group members, teammate helpers, and scoped helpers). */
 export function migrateChatSessions(chats, defaultProviderId = "copilot", scopedHelpers = null) {
   let changed = false;
-  const visit = (holder) => {
+  const visit = (holder, opts) => {
     if (!holder || typeof holder !== "object") return;
-    if (migrateSessionHolder(holder, defaultProviderId)) changed = true;
+    if (migrateSessionHolder(holder, defaultProviderId, opts)) changed = true;
     for (const member of Object.values(holder.members ?? {})) {
       if (migrateSessionHolder(member, defaultProviderId)) changed = true;
     }
     for (const helper of Object.values(holder.helpers ?? {})) {
       if (migrateSessionHolder(helper, defaultProviderId)) changed = true;
     }
-    for (const fork of Object.values(holder.savedForks ?? {})) visit(fork);
+    for (const fork of Object.values(holder.savedForks ?? {})) visit(fork, { keepSessionId: true });
   };
   for (const chat of chats ?? []) visit(chat);
   for (const helper of Object.values(scopedHelpers ?? {})) {
