@@ -10,7 +10,6 @@ import { findBinary } from "../../desktop/providers/cli.mjs";
 import { Providers } from "../../desktop/providers/index.mjs";
 import { CopilotProvider } from "../../desktop/providers/copilot/index.mjs";
 import { KeyedProvider } from "../../desktop/providers/keyed/index.mjs";
-import { OmpProvider } from "../../desktop/providers/omp/index.mjs";
 import { bundledPi, PiProvider } from "../../desktop/providers/pi/index.mjs";
 import { BotkinsHarnessProvider } from "../../desktop/providers/botkins/index.mjs";
 import { ToolBridge } from "../../desktop/providers/toolbridge.mjs";
@@ -35,7 +34,7 @@ function isRunnableFile(file, { allowScript = false } = {}) {
  * Never skips silently: throws a clear message naming the lane and what was checked.
  */
 export async function requireHarnessBinary(harness, env = process.env) {
-  assert.ok(["copilot", "pi", "omp", "botkins"].includes(harness), "Unknown parity harness: " + harness);
+  assert.ok(["copilot", "pi", "botkins"].includes(harness), "Unknown parity harness: " + harness);
   // The Botkins harness runs in this process on the Pi libraries Botkins ships: nothing to find.
   if (harness === "botkins") return "in-process";
   if (harness === "copilot") {
@@ -75,18 +74,6 @@ export async function requireHarnessBinary(harness, env = process.env) {
       `Unavailable pi binary: bundled @earendil-works/pi-coding-agent was not found and "pi" is not on PATH (set PI_BINARY). Required lane "pi" cannot pass by skipping.`,
     );
   }
-  const override = env.OMP_BINARY;
-  if (override) {
-    if (isRunnableFile(override)) return override;
-    throw new Error(
-      `Unavailable omp binary: OMP_BINARY=${override} does not exist or is not executable. Required lane "omp" cannot pass by skipping.`,
-    );
-  }
-  const found = await findBinary("omp", { env });
-  if (found) return found;
-  throw new Error(
-    `Unavailable omp binary: "omp" was not found on PATH (set OMP_BINARY). Required lane "omp" cannot pass by skipping.`,
-  );
 }
 
 async function bounded(promise, ms, label) {
@@ -123,7 +110,7 @@ function stream(response, sequence, decision) {
  * options.next: ({ dataDir, bridge, env }) => the Botkins harness's Next engine, to run "botkins" on it.
  */
 export async function withRuntime(harness, callback, { additionalHarnesses = [], next = null } = {}) {
-  assert.ok(["copilot", "pi", "omp", "botkins"].includes(harness), "Unknown parity harness: " + harness);
+  assert.ok(["copilot", "pi", "botkins"].includes(harness), "Unknown parity harness: " + harness);
   assert.ok(!inUse, "Use separate test processes for concurrent parity fixtures");
   const saved = { ...process.env };
   const resolvedBinaries = new Map();
@@ -148,7 +135,7 @@ export async function withRuntime(harness, callback, { additionalHarnesses = [],
       HTTP_PROXY: "http://127.0.0.1:1", HTTPS_PROXY: "http://127.0.0.1:1", NO_PROXY: "localhost,127.0.0.1,::1",
       ...(saved.SystemRoot && { SystemRoot: saved.SystemRoot }),
     };
-    // cliEnv uses the host login shell, and OMP derives its config path relative to the host's HOME.
+    // cliEnv uses the host login shell, so isolate process.env to this synthetic home.
     for (const key of Object.keys(saved)) delete process.env[key];
     Object.assign(process.env, env);
 
@@ -195,7 +182,7 @@ export async function withRuntime(harness, callback, { additionalHarnesses = [],
       sdk: { CopilotClient, RuntimeConnection: { forSpawnedStdio: opts => RuntimeConnection.forSpawnedStdio({ ...opts, env }) } },
     }) : id === "botkins" ? new BotkinsHarnessProvider({ dataDir: join(dataDir, id), env,
       // `next({ dataDir, bridge, env })` gives the Next engine: every session then runs on it.
-      ...(next && { engine: () => "next", next: next({ dataDir: join(dataDir, id), bridge, env }) }) }) : new (id === "omp" ? OmpProvider : PiProvider)({
+      ...(next && { engine: () => "next", next: next({ dataDir: join(dataDir, id), bridge, env }) }) }) : new PiProvider({
       dataDir: join(dataDir, id), bridge, env, binary: resolvedBinaries.get(id),
     }));
     providers = new Providers([owner, ...runners]);

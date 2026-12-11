@@ -102,7 +102,7 @@ export class ToolBridge {
       const changed = signature(next) !== signature(endpoint.tools);
       endpoint.tools = next;
       endpoint.idle = false;
-      // A backend that keeps its connection (Pi, OMP) lists the tools once; it is told when they change.
+      // A backend that keeps its connection (Pi) lists the tools once; it is told when they change.
       if (changed) notify(endpoint);
     };
     set(tools);

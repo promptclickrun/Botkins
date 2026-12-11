@@ -7,7 +7,7 @@ import { performSecureUse } from "../../desktop/secure-input.mjs";
 import { readPersistedWorkspaceText } from "../starter.mjs";
 import { withRuntime } from "./parity-runtime.mjs";
 
-// Match the advertised wire name (Pi/OMP may namespace it); never manufacture a call.
+// Match the advertised wire name (Pi may namespace it); never manufacture a call.
 function offered(tools, name) {
   return tools.filter(t => t.name === name || t.name.endsWith("_" + name));
 }
@@ -120,7 +120,7 @@ export async function toolRemoval(harness) {
   });
 }
 
-export async function harnessSwitch(harness, next = { copilot: "pi", pi: "omp", omp: "copilot", botkins: "pi" }[harness]) {
+export async function harnessSwitch(harness, next = { copilot: "pi", pi: "botkins", botkins: "pi" }[harness]) {
   assert.notEqual(next, harness, "Switch needs two different real harnesses");
   return withRuntime(harness, async ctx => {
     const first = "First reply " + randomUUID(), second = "Second reply " + randomUUID();

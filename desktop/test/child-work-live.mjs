@@ -1,5 +1,5 @@
 // Live: subagents and teammate asks outlive the turn that started them, on a real harness
-// (Pi, OMP or the Botkins harness), with a throwaway HOME and data folder and a loopback model.
+// (Pi or the Botkins harness), with a throwaway HOME and data folder and a loopback model.
 // Run: node test/child-work-live.mjs pi
 import assert from "node:assert/strict";
 import test from "node:test";

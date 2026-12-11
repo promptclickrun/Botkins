@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Interactions } from "../desktop/interactions.mjs";
 import { sessionOptions } from "../desktop/providers/copilot/index.mjs";
-import { OmpProvider } from "../desktop/providers/omp/index.mjs";
 import { PiProvider } from "../desktop/providers/pi/index.mjs";
 import { ASK, makeBotkinsExtension } from "../desktop/providers/pi/extension-shared.mjs";
 
@@ -27,9 +26,7 @@ async function fixture(t, harness, { servers = {}, approval = "ask", approvals =
     const options = sessionOptions(spec, { handlers }).permissions;
     return { chat, task, interactions, seen, mode: options.mode, request: options.onRequest };
   }
-  const isPi = harness === "Pi";
-  const Provider = isPi ? PiProvider : OmpProvider;
-  const provider = new Provider({ dataDir: dir });
+  const provider = new PiProvider({ dataDir: dir });
   const session = await provider.openSession({ sessionId: "fixture", model: {}, tools: [], handlers, mcpServers: servers });
   session.turn = { calls: new Map(), oauth: { controller: new AbortController(), pending: new Map(), requests: new Map() } };
   t.after(async () => { session.turn = null; await provider.stop(); });
@@ -38,14 +35,13 @@ async function fixture(t, harness, { servers = {}, approval = "ask", approvals =
   const extension = {};
   let tool;
   let callSeq = 0;
-  makeBotkinsExtension(file, { mcp: isPi })({
+  makeBotkinsExtension(file)({
     registerMcpServer() {},
     getAllTools: () => tool ? [tool] : [],
     on: (name, fn) => { extension[name] = fn; },
   });
   async function request({ input, info, event = {} }) {
-    tool = !isPi && info?.sourceInfo?.source === "builtin" && info.sourceInfo.path !== "builtin:mcp"
-      ? { ...info, sourceInfo: { ...info.sourceInfo, path: `<${info.sourceInfo.path}>` } } : info;
+    tool = info;
     const result = await extension.tool_call({ toolCallId: "call-" + ++callSeq, toolName: info?.name, input, ...event }, {
       ui: { select: async (title) => {
         assert.ok(title.startsWith(ASK + " "));
@@ -57,7 +53,7 @@ async function fixture(t, harness, { servers = {}, approval = "ask", approvals =
   return { chat, task, interactions, seen, request, session };
 }
 
-const harnesses = ["Copilot", "Pi", "OMP"];
+const harnesses = ["Copilot", "Pi"];
 const read = {
   copilot: { kind: "read", path },
   pi: { info: native("read"), input: { path } },
@@ -66,7 +62,7 @@ const read = {
     remember: ["reads of this path", path], readOnly: true, managed: false, sandboxEscape: false,
   },
 };
-const request = (ctx, harness, entry) => ctx.request(harness === "Copilot" ? entry.copilot : harness === "OMP" ? entry.omp ?? entry.pi : entry.pi);
+const request = (ctx, harness, entry) => ctx.request(harness === "Copilot" ? entry.copilot : entry.pi);
 
 test("trusted file reads show equivalent metadata and outcomes", async (t) => {
   for (const harness of harnesses) await t.test(harness, async (t) => {
@@ -118,18 +114,12 @@ const server = "fixture";
 const tool = "lookup";
 const servers = { [server]: { type: "http", url: "http://127.0.0.1:1/mcp", headers: { Authorization: "fixture-only" } } };
 const mcp = (mcpServerName, mcpToolName, readOnly) => {
-  const ompName = `mcp__${mcpServerName}_${mcpToolName}`;
   const input = { id: 1 };
   return {
     copilot: { kind: "mcp", serverName: mcpServerName, toolName: mcpToolName, args: input, readOnly },
     pi: {
       info: { name: `mcp__${mcpServerName}__${mcpToolName}`, sourceInfo: { source: "builtin", path: "builtin:mcp" },
         mcpServerName, mcpToolName, annotations: { readOnlyHint: readOnly } },
-      input,
-    },
-    omp: {
-      info: { name: ompName, sourceInfo: { source: "mcp", path: `<mcp:${ompName}>` },
-        mcpServerName, mcpToolName, mcpReadOnlyHint: readOnly },
       input,
     },
   };
@@ -163,7 +153,7 @@ test("authenticated direct MCP reads use explicit read-only metadata, not creden
     if (unexpected) ctx.interactions.respond(unexpected.id, { action: "deny" });
     assert.equal((await allowed).kind, "approve-once");
     const unknown = mcp(server, tool, undefined);
-    unknown.pi.input = unknown.omp.input = { readOnly: true };
+    unknown.pi.input = { readOnly: true };
     const unknownPending = request(ctx, harness, unknown);
     const [question] = ctx.interactions.snapshot();
     assert.ok(question);
@@ -198,7 +188,7 @@ test("a managed or escaping request cannot use a remembered grant", async (t) =>
   });
 });
 
-test("assisted delegates to Copilot, while unresolved Pi/OMP calls still ask", async (t) => {
+test("assisted delegates to Copilot, while unresolved Pi calls still ask", async (t) => {
   for (const harness of harnesses) await t.test(harness, async (t) => {
     const ctx = await fixture(t, harness, { approval: "assisted", servers });
     if (harness === "Copilot") assert.equal(ctx.mode, "assisted");
@@ -229,29 +219,25 @@ test("unknown or conflicting metadata cannot auto-approve or use a guessed scope
   });
 });
 
-test("stopping Pi or OMP before the approval reply cannot allow the call", async (t) => {
-  for (const harness of ["Pi", "OMP"]) await t.test(harness, async (t) => {
-    const ctx = await fixture(t, harness);
-    const pending = request(ctx, harness, read);
-    await ctx.session.abort();
-    ctx.interactions.respond(ctx.interactions.snapshot()[0].id, { action: "approve" });
-    assert.equal((await pending).kind, "reject");
-  });
+test("stopping Pi before the approval reply cannot allow the call", async (t) => {
+  const ctx = await fixture(t, "Pi");
+  const pending = request(ctx, "Pi", read);
+  await ctx.session.abort();
+  ctx.interactions.respond(ctx.interactions.snapshot()[0].id, { action: "approve" });
+  assert.equal((await pending).kind, "reject");
 });
 
 test("a single-file read grant does not cover a search", async (t) => {
-  for (const harness of ["Pi", "OMP"]) await t.test(harness, async (t) => {
-    const ctx = await fixture(t, harness);
-    const initial = request(ctx, harness, read);
-    ctx.interactions.respond(ctx.interactions.snapshot()[0].id, { action: "remember" });
-    await initial;
-    const pending = ctx.request({ info: native("grep"), input: { path, pattern: "fixture" } });
-    const [card] = ctx.interactions.snapshot();
-    assert.ok(card);
-    assert.equal(card.remember, null);
-    ctx.interactions.respond(card.id, { action: "deny" });
-    assert.equal((await pending).kind, "reject");
-  });
+  const ctx = await fixture(t, "Pi");
+  const initial = request(ctx, "Pi", read);
+  ctx.interactions.respond(ctx.interactions.snapshot()[0].id, { action: "remember" });
+  await initial;
+  const pending = ctx.request({ info: native("grep"), input: { path, pattern: "fixture" } });
+  const [card] = ctx.interactions.snapshot();
+  assert.ok(card);
+  assert.equal(card.remember, null);
+  ctx.interactions.respond(card.id, { action: "deny" });
+  assert.equal((await pending).kind, "reject");
 });
 
 test("malformed Copilot file edits do not fall back to a saved single-file grant", async (t) => {
@@ -266,17 +252,4 @@ test("malformed Copilot file edits do not fall back to a saved single-file grant
   assert.equal(card.remember, null);
   ctx.interactions.respond(card.id, { action: "deny" });
   assert.equal((await pending).kind, "reject");
-});
-
-test("OMP previews its native hashline patch verbatim and never guesses its scope", async (t) => {
-  const ctx = await fixture(t, "OMP", { approval: "read" });
-  const input = "[one.txt#A1B2]\nPUT 1.=1:\n+new line\n[two.txt#C3D4]\nMV other.txt";
-  const pending = ctx.request({ info: native("edit"), input: { input } });
-  const [card] = ctx.interactions.snapshot();
-  assert.ok(card);
-  ctx.interactions.respond(card.id, { action: "deny" });
-  assert.equal((await pending).kind, "reject");
-  assert.equal(card.preview, input);
-  assert.equal(card.remember, null);
-  assert.equal(ctx.seen[0].kind, "write");
 });

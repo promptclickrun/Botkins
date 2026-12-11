@@ -203,7 +203,7 @@ test("sourcesOnly / non-coding sessions omit coding-only rules while keeping ton
   assert.match(out, /<task_completion>/);
 });
 
-test("standalone Pi and OMP keep Pi's own self-description", () => {
+test("standalone Pi keeps Pi's own self-description", () => {
   const out = botkinsPrompt(PI, "You are Testy.");
   assert.match(out, /running inside pi, a coding agent harness/);
   assert.match(out, /PI_\* environment variables/);

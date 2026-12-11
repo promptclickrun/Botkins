@@ -1,5 +1,5 @@
 // Universal toolLoading (always / deferred) + per-family policy (including MCP servers)
-// across every provider/harness: copilot (Claude & non-Claude), claude, codex, pi, omp,
+// across every provider/harness: botkins, copilot (Claude & non-Claude), claude, codex, pi,
 // opencode, acp, and keyed providers.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -124,8 +124,6 @@ test("provider matrix x {always, deferred}: exact mode, exposed tools, and MCP s
     { label: "codex", providerId: "codex", model: { model: "gpt-5.4", source: "chatgpt", provider: "codex" }, expectedDeferred: "bridge" },
     { label: "pi (Claude plan)", providerId: "pi", model: { model: "claude-sonnet-4-6", source: "botkins-claude", provider: "pi" }, expectedDeferred: "claude-gateway" },
     { label: "pi (non-Claude)", providerId: "pi", model: { model: "gpt-5.4", source: "openai", provider: "pi" }, expectedDeferred: "bridge" },
-    { label: "omp (Claude plan)", providerId: "omp", model: { model: "claude-sonnet-4-6", source: "botkins-claude", provider: "omp" }, expectedDeferred: "claude-gateway" },
-    { label: "omp (non-Claude)", providerId: "omp", model: { model: "gemini-4-neon", source: "copilot", provider: "omp" }, expectedDeferred: "bridge" },
     { label: "opencode", providerId: "opencode", model: { model: "gpt-5.4", source: "openai", provider: "opencode" }, expectedDeferred: "bridge" },
     { label: "acp", providerId: "acp", model: { model: "default", source: "acp", provider: "acp" }, expectedDeferred: "bridge" },
     { label: "keyed (openai)", providerId: "openai", model: { model: "gpt-4.1-nano", source: "openai", provider: "openai" }, expectedDeferred: "bridge" },

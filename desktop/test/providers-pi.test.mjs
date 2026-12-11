@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { EXTRA_USAGE, PiProvider, PiRpc, bundledPi, errorText, launcher, parseOmpMcpOutput, parsePiMcpNotify, pluginAlias, summarizePiStderr } from "../desktop/providers/pi/index.mjs";
+import { EXTRA_USAGE, PiProvider, PiRpc, bundledPi, errorText, launcher, parsePiMcpNotify, pluginAlias, summarizePiStderr } from "../desktop/providers/pi/index.mjs";
 import { INVENTORY } from "../desktop/providers/pi/extension-shared.mjs";
 import { execFileSync } from "node:child_process";
 import { Providers } from "../desktop/providers/index.mjs";
@@ -177,15 +177,6 @@ test("Pi keeps the Botkins tool call open for the full secure prompt", async () 
   const { servers } = await session.describe();
   assert.ok(servers.botkins.timeout > 5 * 60, "Pi's timeout in seconds must outlast the secure prompt");
   assert.equal(servers.files.timeout, undefined);
-});
-
-test("OMP keeps the Botkins tool call open past a detached question, in milliseconds", async () => {
-  const provider = new PiProvider({ dataDir: join(root, "omp-timeout"), binary, runtime: "omp" });
-  const session = await provider.openSession(spec());
-  session.bridge = { url: "http://127.0.0.1:1/mcp/fixture", headers: {} };
-  const { servers } = await session.describe();
-  // OMP's own tools/call default is 600000 ms, the same moment a question detaches.
-  assert.ok(servers.botkins.timeout > 10 * 60 * 1000, "OMP's timeout in milliseconds must outlast a detached question");
 });
 
 test("a Pi turn that is quiet for hours is not given up on, and a caller's own limit still applies", { skip }, async (t) => {
@@ -546,11 +537,6 @@ test("MCP status parsers distinguish connected, pending, failed, needs-auth, dis
     auth: "needs-auth",
     bad: "failed",
   });
-
-  assert.deepEqual(parseOmpMcpOutput('Server "empty" connected (0 tools).'), { name: "empty", status: "connected" });
-  assert.deepEqual(parseOmpMcpOutput('Connection to "auth" failed: HTTP 401: unauthorized [WWW-Authenticate: Bearer]'), { name: "auth", status: "needs-auth" });
-  assert.deepEqual(parseOmpMcpOutput('Connection to "down" failed: HTTP 500: boom'), { name: "down", status: "failed" });
-  assert.deepEqual(parseOmpMcpOutput('Server "gone" not found.'), { name: "gone", status: "unavailable" });
 });
 
 test("Pi inventory reflects runtime connection states, direct vs indirect exposure, changed access and active turns", { skip }, async (t) => {

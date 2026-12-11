@@ -18,7 +18,6 @@ import { CopilotProvider } from "../desktop/providers/copilot/index.mjs";
 import { ClaudeProvider } from "../desktop/providers/claude/index.mjs";
 import { CodexProvider } from "../desktop/providers/codex/index.mjs";
 import { PiProvider } from "../desktop/providers/pi/index.mjs";
-import { OmpProvider } from "../desktop/providers/omp/index.mjs";
 import { BotkinsHarnessProvider } from "../desktop/providers/botkins/index.mjs";
 import { NextEngine } from "../desktop/providers/botkins/next/index.mjs";
 import { EngineInstall } from "../desktop/providers/botkins/next/install.mjs";
@@ -29,7 +28,7 @@ const CASES = process.argv.slice(2).filter((arg) => !arg.startsWith("-")).map((e
   return { harnessId, provider, model: model.join(":") };
 });
 if (!CASES.length) {
-  console.error("Name a case: <pi|omp|botkins|next>:<provider>:<model>, such as pi:copilot:gemini-4-neon");
+  console.error("Name a case: <pi|botkins|next>:<provider>:<model>, such as pi:copilot:gemini-4-neon");
   process.exit(2);
 }
 const GAP_MS = Number(process.env.CACHE_GAP_MS) || 5000;
@@ -38,14 +37,13 @@ const bridge = new ToolBridge();
 let engine = "standard";
 const copilot = new CopilotProvider({ baseDirectory: join(dir, "copilot"), workingDirectory: dir });
 const pi = new PiProvider({ dataDir: join(dir, "pi"), bridge });
-const omp = new OmpProvider({ dataDir: join(dir, "omp"), bridge, packages: pi.packages });
 const next = new NextEngine({ dataDir: join(dir, "botkins-harness"), bridge, ...(process.env.BOTKINS_NEXT_BIN && { install: new EngineInstall({ dir: process.env.BOTKINS_NEXT_BIN }) }) });
 const botkins = new BotkinsHarnessProvider({ dataDir: join(dir, "botkins-harness"), engine: () => engine, next });
 const owners = [copilot];
 // A Claude or ChatGPT plan is this computer's own sign-in, used where it is (never copied).
 if (CASES.some((each) => each.provider === "claude")) owners.push(new ClaudeProvider({}));
 if (CASES.some((each) => each.provider === "codex")) owners.push(new CodexProvider({}));
-const providers = new Providers([...owners, pi, omp, botkins]);
+const providers = new Providers([...owners, pi, botkins]);
 providers.configure({ enabled: () => true });
 let choice = "pi";
 const harness = new Harness({ providers, choice: () => choice, dir, bridge });
@@ -158,7 +156,7 @@ try {
     }
   }
 } finally {
-  await Promise.allSettled([harness.stop(), pi.stop(), omp.stop(), botkins.stop(), next.stop(), copilot.stop(), bridge.stop()]);
+  await Promise.allSettled([harness.stop(), pi.stop(), botkins.stop(), next.stop(), copilot.stop(), bridge.stop()]);
   rmSync(dir, { recursive: true, force: true });
 }
 process.exit(failed ? 1 : 0);

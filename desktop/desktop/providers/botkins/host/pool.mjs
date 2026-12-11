@@ -31,7 +31,7 @@ export class SessionPool extends ModelProvider {
   id = BOTKINS_ID;
   name = "Botkins";
   description = "The Botkins harness: every model and plan in the app itself, with nothing to install.";
-  /** A harness, not a model provider: Providers lists it with Pi and OMP, never among the models. */
+  /** A harness, not a model provider: Providers lists it with Pi, never among the models. */
   harness = true;
 
   constructor({ dataDir, env, toolsFor, gateFor, mcpFor, store = "sessions.json" }) {

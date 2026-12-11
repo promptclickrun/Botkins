@@ -44,6 +44,7 @@ import ModelHolds from "./ModelHolds";
 import { useModelCatalog } from "./providers";
 import { AppearanceSettings, BehaviorSettings, ChatDisplaySettings, CompactOnResumeSettings, BackgroundSettings, HarnessSettings, QuickChatSettings, SelfImprovementSettings, SummarySettings, TaskSettings } from "./Preferences";
 import { HARNESS_MIGRATION_NOTICE_TEXT, hasHarnessMigrationNotice } from "./shared/harnessEngine";
+import { OMP_MIGRATED_NOTICE } from "./shared/harness";
 import Usage from "./Usage";
 import FleetSettings from "./FleetSettings";
 import AccessSettings from "./AccessSettings";
@@ -214,7 +215,7 @@ export default function Settings({
       appearance: { ...p.appearance, ...patch.appearance },
       ...(p.proactive && patch.proactive && { proactive: { ...p.proactive, ...patch.proactive } }),
       ...(patch.chatDisplay && { chatDisplay: { ...p.chatDisplay, ...patch.chatDisplay } }),
-      ...((patch.harness !== undefined || patch.harnessEngine !== undefined) && { harnessMigrationNotice: null }),
+      ...((patch.harness !== undefined || patch.harnessEngine !== undefined) && { harnessMigrationNotice: null, ompMigrated: null }),
     }) as Preferences);
     try {
       await api.setPreferences(patch);
@@ -426,7 +427,25 @@ export default function Settings({
                 </select>
               </div>
             )}
-          {!memberHost && hasHarnessMigrationNotice(preferences) && (
+          {!memberHost && preferences.ompMigrated ? (
+            <div className="set-notice" role="status">
+              <p>{OMP_MIGRATED_NOTICE}</p>
+              <div className="set-notice-actions">
+                {section !== "harness" && (
+                  <button type="button" className="set-button" onClick={() => setSection("harness")}>
+                    Harness
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="set-button"
+                  onClick={() => void changePreferences({ ompMigrated: null }).catch(fail)}
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          ) : !memberHost && hasHarnessMigrationNotice(preferences) && (
             <div className="set-notice" role="status">
               <p>{HARNESS_MIGRATION_NOTICE_TEXT}</p>
               <div className="set-notice-actions">

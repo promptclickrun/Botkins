@@ -152,6 +152,7 @@ import {
   AUTO_COMPACT_PERCENT_DEFAULT,
   COMPACT_KEEP_PERCENT_DEFAULT,
   harnessDefaultsMigrationState,
+  DEFAULT_HARNESS_ENGINE,
   HARNESS_DEFAULTS_VERSION,
   resolveCompactionPercents,
   resolveLoadedHarnessSettings,
@@ -167,7 +168,7 @@ import { taskFiltersField } from "./link/task-factory.mjs";
 import { backgroundField } from "./startup.mjs";
 import { defaultQuickChat, quickChatField } from "./quick-chat.mjs";
 import { defaultHoldDictate, holdDictateField } from "./hold-dictate.mjs";
-import { BOTKINS, Harness } from "./harness/index.mjs";
+import { BOTKINS, DEFAULT_HARNESS, Harness } from "./harness/index.mjs";
 import { adjustContextToolTokens } from "./harness/claude-defer.mjs";
 import { friendlyModel } from "./modelnames.mjs";
 import { isModelSwitch, modelSwitchMessage } from "./model-switch.mjs";
@@ -352,9 +353,9 @@ const SAVE_SOON_MS = 750;
 /** How many bots get their last chat opened ahead at launch (Workspace.warmRecent). */
 const LAUNCH_WARM_BOTS = 4;
 /** The harnesses Botkins hands a plugin's MCP servers and hooks to. The others get its skills only. */
-const PLUGIN_RUNTIMES = new Set(["copilot", "pi", "botkins", "omp"]);
+const PLUGIN_RUNTIMES = new Set(["copilot", "pi", "botkins"]);
 /** The Pi-compatible harnesses, both Botkins harness engines included: their MCP sign-ins renew while a session runs (liveOAuth). */
-const PI_RUNTIMES = new Set(["pi", "botkins", "omp"]);
+const PI_RUNTIMES = new Set(["pi", "botkins"]);
 /** Hook events a child doesn't run itself. A Copilot `task` child runs neither (test/subagent-hooks-probe-live.mjs). */
 const PARENT_ONLY_HOOKS = new Set(["onSessionStart", "onSessionEnd", "onSubagentStart", "onSubagentStop"]);
 /**
@@ -606,6 +607,8 @@ export class Workspace {
     // Harness and engine defaults: new workspaces start on Botkins + Next. Deliberate harness or
     // engine picks stay untouched. Defaulted existing workspaces move once to Botkins + Next when
     // the Next engine is available on this platform, gated by settings.harnessDefaultsVersion.
+    // Retired "omp" workspaces, bots and chats move to DEFAULT_HARNESS (+ Next engine) on load;
+    // any existing data/omp directory on disk is left untouched and is safe to delete manually.
     const harnessLoaded = resolveLoadedHarnessSettings(savedSettings, { isNew });
     this.state.settings.harness = harnessLoaded.harness;
     this.state.settings.harnessPicked = harnessLoaded.harnessPicked;
@@ -621,6 +624,35 @@ export class Workspace {
     } else {
       delete this.state.settings.harnessMigrationNotice;
     }
+    let migratedOmp = harnessLoaded.ompMigrated === true;
+    for (const bot of this.state.bots) {
+      if (bot?.harness === "omp") {
+        bot.harness = DEFAULT_HARNESS;
+        if (typeof bot.harnessPicked === "boolean") bot.harnessPicked = false;
+        migratedOmp = true;
+      }
+      if (bot?.model?.harness === "omp") {
+        bot.model = { ...bot.model, harness: DEFAULT_HARNESS };
+        migratedOmp = true;
+      }
+    }
+    for (const chat of this.state.chats) {
+      if (chat?.harness === "omp") {
+        chat.harness = DEFAULT_HARNESS;
+        if (typeof chat.harnessPicked === "boolean") chat.harnessPicked = false;
+        migratedOmp = true;
+      }
+      if (chat?.model?.harness === "omp") {
+        chat.model = { ...chat.model, harness: DEFAULT_HARNESS };
+        migratedOmp = true;
+      }
+    }
+    if (migratedOmp) {
+      this.state.settings.ompMigrated = true;
+      delete this.state.settings.harnessMigrationNotice;
+    } else {
+      delete this.state.settings.ompMigrated;
+    }
     this.harnessMigrationPending = false;
     this.harnessMigrationCheck = null;
     const migrationState = harnessDefaultsMigrationState(this.state.settings);
@@ -629,6 +661,7 @@ export class Workspace {
     } else if (migrationState === "migrate") {
       if (this.nextCanDownload()) {
         applyHarnessDefaultsMigration(this.state.settings);
+        if (this.state.settings.ompMigrated) delete this.state.settings.harnessMigrationNotice;
       } else if (this.providers.byId.get(BOTKINS)?.next) {
         // Next is wired without downloads (or on an unbundled platform): check for a verified local copy asynchronously.
         this.harnessMigrationPending = true;
@@ -746,7 +779,7 @@ export class Workspace {
     backfillChatTimes(this.state.chats, this.state.runs);
     migrateAgents(this.state);
     migrateMainChats(this.state.bots, this.state.chats);
-    migrateChatSessions(this.state.chats, this.providers.default.id);
+    migrateChatSessions(this.state.chats, this.providers.default.id, this.state.scopedHelpers);
     // Every bot is a Botkin (desktop/looks.mjs). A bot without a look takes the one a phone saved
     // for it in the link's own file, where looks were kept before bots had them.
     migrateLooks(this.state, linkLooks(dir));
@@ -1363,6 +1396,24 @@ export class Workspace {
   }
   setPreferences(patch) {
     this.state.settings = changeSettings(this.state.settings, patch);
+    if (patch && patch.harness === "omp") {
+      const needsNext = this.state.settings.harnessEnginePicked !== true && this.state.settings.harnessEngine !== DEFAULT_HARNESS_ENGINE;
+      if (needsNext) {
+        if (this.nextCanDownload()) {
+          this.state.settings.harnessEngine = DEFAULT_HARNESS_ENGINE;
+          this.state.settings.harnessDefaultsVersion = HARNESS_DEFAULTS_VERSION;
+          delete this.state.settings.harnessMigrationNotice;
+        } else {
+          delete this.state.settings.harnessDefaultsVersion;
+          if (this.providers.byId.get(BOTKINS)?.next) {
+            this.harnessMigrationPending = true;
+            void this.migrateHarnessDefaults().catch(() => {});
+          }
+        }
+      } else if (harnessDefaultsMigrationState(this.state.settings) === "stamp") {
+        this.state.settings.harnessDefaultsVersion = HARNESS_DEFAULTS_VERSION;
+      }
+    }
     if (patch && Object.hasOwn(patch, "pricing")) this.prices.apply(this.state.settings.pricing?.overrides);
     if (patch && Object.hasOwn(patch, "proactive")) this.proactive.sync();
     if (patch && Object.hasOwn(patch, "tasksCreatorReviewExisting") && patch.tasksCreatorReviewExisting === true) {
@@ -3918,7 +3969,7 @@ export class Workspace {
     }
 
     // Bridge mode: universal fallback for every non-claude-gateway harness (including Copilot non-Claude,
-    // Claude Code, Codex, Pi/OMP non-Claude, OpenCode, ACP, and keyed models).
+    // Claude Code, Codex, Pi non-Claude, OpenCode, ACP, and keyed models).
     const onInnerEvent = (event) => {
       if (task?.emitInnerToolEvent) {
         task.emitInnerToolEvent(event);
@@ -4152,9 +4203,10 @@ export class Workspace {
     const choice = previous?.choice ?? this.effectiveModel(chat);
     const claudeSessionKey = chat.routerDraft ? chat.sessionId : chat.temporary ? ("tmp-" + (chat.id ?? randomUUID())) : (chat.sessionId ?? chat.id);
     // A recovered turn goes on where it ran; one saved before program harnesses says only whether Copilot hosted it.
+    const previousVia = previous ? (previous.via ?? (previous.hosted ? "copilot" : null)) : undefined;
     const { provider, hosted, via } = await this.runnerFor(
       choice,
-      previous ? (previous.via ?? (previous.hosted ? "copilot" : null)) : undefined,
+      previousVia === "omp" ? undefined : previousVia,
       { sessionId: claudeSessionKey },
     );
     const isDeferred = toolLoadingFor(this.state.settings, provider.id) === "deferred";
@@ -4273,8 +4325,19 @@ export class Workspace {
           const at = chat.messages.findIndex(m => m.role === "user" && m.runId === run.id);
           return at < 0 ? Math.max(0, (chat.messages?.length ?? 0) - 1) : at;
         })() : (chat.messages?.length ?? 0));
+    // Only a chat whose OMP session was retired (providers/sessions.mjs) catches up without a switch.
+    const missedTurns = !!chat.ompCatchUp && !chat.temporary && providerEstablished && typeof entry.through === "number" && (
+      chat.helper
+        ? entry.through < (chat.helperMessages?.length ?? 0)
+        : (chat.messages ?? []).slice(entry.through, priorEnd).some((m) => m.role === "assistant")
+    );
+    const needsHistory = !!chat.ompCatchUp && !chat.temporary && !providerEstablished && (
+      chat.helper
+        ? (chat.helperMessages?.length ?? 0) > 0
+        : (chat.messages ?? []).slice(0, priorEnd).some((m) => m.role === "assistant")
+    );
     let catchUpContext = "";
-    if (!chat.temporary && !chat.forkContext && !chat.group && switchedProvider) {
+    if (!chat.temporary && !chat.forkContext && !chat.group && (switchedProvider || missedTurns || needsHistory)) {
       if (!providerEstablished) {
         if (chat.helper && Array.isArray(chat.helperMessages) && chat.helperMessages.length > 0) {
           catchUpContext = forkTranscript(chat.helperMessages, bot.name);
@@ -4298,6 +4361,7 @@ export class Workspace {
       }
     }
     if (catchUpContext) chat.forkContext = catchUpContext;
+    if (chat.ompCatchUp) delete chat.ompCatchUp;
     const channelRestricted = !!chat.channel && (this.channels?.toolProfileForChat(chat) ?? "restricted") === "restricted";
     const handlers = run && {
       cancelForSteer: () => this.interactions.cancel(chat.id),
@@ -4349,7 +4413,7 @@ export class Workspace {
     const allowMcp = access.mcp && !channelRestricted;
     const allowPlugins = access.plugins && !channelRestricted;
     const allowSkills = access.skills && !channelRestricted;
-    // The harnesses that take a plugin's MCP servers and hooks from Botkins (Pi, OMP and the
+    // The harnesses that take a plugin's MCP servers and hooks from Botkins (Pi and the
     // Botkins harness run the hooks in Botkins' approval step: providers/pi/index.mjs,
     // providers/botkins/gate.mjs). The others get its skills only.
     const fullPlugins = PLUGIN_RUNTIMES.has(provider.id);
@@ -5101,7 +5165,7 @@ export class Workspace {
   }
   /**
    * What runs a turn on a model choice: `provider` opens the session, and `hosted` is set when a
-   * harness (Copilot SDK, Pi or OMP) runs the turn and the model's own plan answers it. `via` is
+   * harness (Botkins, Copilot SDK or Pi) runs the turn and the model's own plan answers it. `via` is
    * the harness route (this.harness.via); a recovered turn passes the one it ran on.
    */
   async runnerFor(choice, via, { sessionId = null } = {}) {
@@ -5153,7 +5217,7 @@ export class Workspace {
       if (this.closing || this.active.has(chatId)) return;
       try {
         const session = await this.openSession(chat, bot, null, { stopped: false });
-        // A harness with a program per conversation (Pi, OMP) starts it now; it stays for the turn.
+        // A harness with a program per conversation (Pi) starts it now; it stays for the turn.
         await session.warm?.().catch(() => {});
         await session.close();
       } catch {
@@ -5206,6 +5270,7 @@ export class Workspace {
         // Re-check after awaiting: a deliberate user change may have landed while checking.
         if (harnessDefaultsMigrationState(this.state.settings) !== "migrate") return false;
         applyHarnessDefaultsMigration(this.state.settings);
+        if (this.state.settings.ompMigrated) delete this.state.settings.harnessMigrationNotice;
         this.save();
         return true;
       } finally {
@@ -7942,7 +8007,7 @@ export function deliveryGuidance(folder, ownerChat = true) {
 }
 /**
  * Which tool drives a browser or a computer, said the same way on every harness: Copilot models
- * pieced this together from long tool descriptions, smaller Pi and OMP models didn't.
+ * pieced this together from long tool descriptions, smaller Pi models didn't.
  */
 export const COMPUTER_USE_GUIDANCE =
   "\n\n## Websites and computers\nUse the first of these that is offered and fits. Call a tool by the exact name your tool list shows. Pi, for example, lists browser_click as mcp__botkins__browser_click." +

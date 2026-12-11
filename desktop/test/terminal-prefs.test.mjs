@@ -147,7 +147,6 @@ test("preferences harnesses: the choices, the one that is set, and whether a har
   // Stand-ins for the program harnesses: the answer must not depend on what this computer has installed.
   running.runtime.handlers.harnesses = async () => [
     { id: "pi", name: "Pi", harness: true, installed: true, version: "1.0.0", connected: true },
-    { id: "omp", name: "OMP", harness: true, installed: false, connected: false },
   ];
   const shown = await botkins(["preferences", "harnesses"]);
   assert.equal(shown.exit, 0, shown.err);
@@ -155,15 +154,24 @@ test("preferences harnesses: the choices, the one that is set, and whether a har
   assert.match(shown.out, /^copilot +- +One harness runs every chat/m);
   assert.match(shown.out, /^PROGRAM +INSTALLED +VERSION +NOTE\npi +yes +1\.0\.0 +-$/m);
   const before = (await botkins(["preferences", "harnesses", "--json"])).json();
-  assert.deepEqual([before.chosen, before.choices.map((entry) => entry.id), before.programs.map((entry) => [entry.id, entry.installed])], ["botkins", ["botkins", "pi", "provider", "copilot", "omp"], [["pi", true], ["omp", false]]]);
+  assert.deepEqual([before.chosen, before.choices.map((entry) => entry.id), before.programs.map((entry) => [entry.id, entry.installed])], ["botkins", ["botkins", "pi", "provider", "copilot"], [["pi", true]]]);
   assert.equal(before.programs[0].version, "1.0.0");
   // The choice is the preference `harness`: setting it moves the mark.
   assert.equal((await botkins(["preferences", "set", "harness", "copilot"])).exit, 0);
   assert.equal((await client.call("preferences.harnesses")).chosen, "copilot");
   assert.match((await botkins(["preferences", "harnesses"])).out, /^copilot +yes +One harness runs every chat/m);
-  assert.equal((await botkins(["preferences", "set", "harness", "omp"])).exit, 0);
-  assert.equal((await client.call("preferences.harnesses")).chosen, "omp");
-  assert.match((await botkins(["preferences", "harnesses"])).out, /^omp +yes +The OMP program/m);
+  assert.equal((await botkins(["preferences", "set", "harness", "pi"])).exit, 0);
+  assert.equal((await client.call("preferences.harnesses")).chosen, "pi");
+  assert.match((await botkins(["preferences", "harnesses"])).out, /^pi +yes +The Pi program/m);
+  // Older CLI/remote clients sending retired "omp" map cleanly to the default instead of failing.
+  const legacyOmp = await botkins(["preferences", "set", "harness", "omp", "--json"]);
+  assert.equal(legacyOmp.exit, 0, legacyOmp.err);
+  assert.deepEqual(legacyOmp.json(), { key: "harness", value: "botkins" });
+  assert.equal((await client.call("preferences.harnesses")).chosen, "botkins");
+  assert.equal(running.runtime.workspace.state.settings.harnessPicked, false);
+  assert.equal(running.runtime.workspace.state.settings.ompMigrated, true);
+  // Unknown harness names still fail validation.
+  assert.equal((await botkins(["preferences", "set", "harness", "bogus"])).exit, 1);
   assert.equal((await botkins(["preferences", "harnesses", "extra"])).exit, 2);
   // Every program is a read: it leaves no line in the log.
   assert.deepEqual((await client.call("logs.read", { tail: 400 })).entries.map((entry) => entry.text).filter((text) => text.includes("harnesses")), []);

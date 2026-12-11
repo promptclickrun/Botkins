@@ -225,7 +225,6 @@ const PROVIDERS = [
 // The harnesses that are programs of their own, absent until the phone installs them.
 const HARNESS_TOOLS = [
   { id: "pi", name: "Pi", description: "The Pi coding agent, as the harness for GitHub Copilot, ChatGPT, Claude and OpenCode models.", harness: true, enabled: true, default: false, installed: false, connected: false, signIn: null, signOut: false, install: { url: "https://pi.dev", command: "curl -fsSL https://pi.dev/install.sh | sh" }, message: "Install Pi on your computer to use it as the harness." },
-  { id: "omp", name: "OMP", description: "OMP, the enhanced Pi coding agent, as the harness for GitHub Copilot, ChatGPT, Claude and OpenCode models.", harness: true, enabled: true, default: false, installed: false, connected: false, signIn: null, signOut: false, install: { url: "https://omp.sh", command: "curl -fsSL https://omp.sh/install | sh" }, message: "Install OMP on your computer to use it as the harness." },
 ];
 
 const SKILLS = [
@@ -2989,7 +2988,23 @@ export class MockBackend {
     },
     setPreferences(patch) {
       const { appearance, ...rest } = patch ?? {};
-      if ("harness" in rest && !["botkins", "copilot", "provider", "pi", "omp"].includes(rest.harness)) throw new Error("Choose a harness");
+      if ("ompMigrated" in rest) {
+        if (rest.ompMigrated !== null && rest.ompMigrated !== false) throw new Error("Invalid OMP migration notice.");
+        delete rest.ompMigrated;
+        delete this.state.settings.ompMigrated;
+      }
+      if ("harness" in rest) {
+        const mapped = rest.harness === "omp" ? "botkins" : rest.harness;
+        if (!["botkins", "copilot", "provider", "pi"].includes(mapped)) throw new Error("Choose a harness");
+        rest.harness = mapped;
+        delete this.state.settings.harnessMigrationNotice;
+        if (patch.harness === "omp") {
+          rest.ompMigrated = true;
+          if (!this.state.settings.harnessEnginePicked && !("harnessEngine" in rest)) rest.harnessEngine = "next";
+        } else {
+          delete this.state.settings.ompMigrated;
+        }
+      }
       if ("harnessEngine" in rest && !["next", "standard"].includes(rest.harnessEngine)) throw new Error("Choose next or standard for the Botkins harness engine.");
       if ("harnessMigrationNotice" in rest && rest.harnessMigrationNotice !== null && rest.harnessMigrationNotice !== false) throw new Error("Invalid harness migration notice.");
       if ("longPromptCache" in rest && typeof rest.longPromptCache !== "boolean") throw new Error("Choose on or off");
@@ -3088,12 +3103,13 @@ export class MockBackend {
         rest.workspacePrune = { auto: next.auto, keepDays: next.keepDays, mode: next.mode };
       }
       if ("harness" in rest) {
-        rest.harnessPicked = true;
+        rest.harnessPicked = patch?.harness !== "omp";
         delete settings.harnessMigrationNotice;
       }
-      if ("harnessEngine" in rest) {
+      if (patch && Object.hasOwn(patch, "harnessEngine")) {
         rest.harnessEnginePicked = true;
         delete settings.harnessMigrationNotice;
+        delete settings.ompMigrated;
       }
       if ("harnessMigrationNotice" in rest) {
         delete rest.harnessMigrationNotice;

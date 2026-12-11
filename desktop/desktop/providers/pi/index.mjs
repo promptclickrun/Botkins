@@ -19,8 +19,7 @@ import { PiPackages } from "./packages.mjs";
 import { createHash, randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { ModelProvider, ProviderSession, usageData } from "../provider.mjs";
@@ -37,12 +36,11 @@ import { permissionName } from "../permission-request.mjs";
 import { describeRequest } from "../copilot/permissions.mjs";
 import { NativeDialogs } from "./dialogs.mjs";
 import { DETAIL, INVENTORY, MORE, RESULT } from "./extension-shared.mjs";
-import { PLAN_INSTRUCTIONS, planFromOmpPhases, planSignature, planToOmpPhases, toTodoResult, updatePlanTool } from "./plan.mjs";
+import { PLAN_INSTRUCTIONS, toTodoResult, updatePlanTool } from "./plan.mjs";
 import { PiSse } from "./sse.mjs";
 import { sweepOld } from "../../disk-health.mjs";
 
 export const PI_ID = "pi";
-export const OMP_ID = "omp";
 /** The bridge's name among a session's MCP servers. Its tools never ask. */
 export const BRIDGE = "botkins";
 /** How the extension asks for an approval (extension.mjs). */
@@ -50,28 +48,15 @@ export const ASK = "botkins:permission";
 const PROVIDER_DIR = dirname(fileURLToPath(import.meta.url));
 export const EXTENSION = join(PROVIDER_DIR, "extension.mjs");
 const RUN_BUNDLED = join(PROVIDER_DIR, "run-bundled.mjs");
-export const OMP_EXTENSION = join(PROVIDER_DIR, "..", "omp", "extension.mjs");
 export const INSTALL = { url: "https://pi.dev", command: "curl -fsSL https://pi.dev/install.sh | sh" };
-export const OMP_INSTALL = { url: "https://omp.sh", command: "curl -fsSL https://omp.sh/install | sh" };
-const RUNTIMES = {
-  [PI_ID]: {
-    id: PI_ID,
-    name: "Pi",
-    binary: "pi",
-    description: "The Pi coding agent, as the harness for GitHub Copilot, ChatGPT, Claude and OpenCode models.",
-    install: INSTALL,
-    extension: EXTENSION,
-    sessionEnv: "BOTKINS_PI_SESSION",
-  },
-  [OMP_ID]: {
-    id: OMP_ID,
-    name: "OMP",
-    binary: "omp",
-    description: "OMP, the enhanced Pi coding agent, as the harness for GitHub Copilot, ChatGPT, Claude and OpenCode models.",
-    install: OMP_INSTALL,
-    extension: OMP_EXTENSION,
-    sessionEnv: "BOTKINS_OMP_SESSION",
-  },
+const PROGRAM = {
+  id: PI_ID,
+  name: "Pi",
+  binary: "pi",
+  description: "The Pi coding agent, as the harness for GitHub Copilot, ChatGPT, Claude and OpenCode models.",
+  install: INSTALL,
+  extension: EXTENSION,
+  sessionEnv: "BOTKINS_PI_SESSION",
 };
 /**
  * The Pi that ships with Botkins (the @earendil-works/pi-coding-agent dependency): its command
@@ -105,45 +90,6 @@ const level = (effort) => (effort === "none" ? "off" : LEVELS.has(effort) ? effo
 const IDLE_MS = 15 * 60 * 1000;
 /** How long Pi lets one call to Botkins' tool server take. A call can wait for the person (a secure prompt), so it is longer than Pi's 60 seconds. */
 const BRIDGE_CALL_TIMEOUT_S = 15 * 60;
-/**
- * How long OMP waits for initial MCP discovery before answering `get_state`. Local Botkins bridge
- * discovery finishes in milliseconds, so this keeps cold and prewarmed sessions populated while
- * keeping unreachable external servers bounded.
- */
-const OMP_MCP_STARTUP_TIMEOUT_MS = 2000;
-/**
- * OMP's isolated config overlay (`botkins.yml`).
- * - `mcp.enableProjectConfig: false`: never pull a repo's `.omp/mcp.json` into Botkins.
- * - `mcp.shared: false`: keep each session's ToolBridge token and MCP catalog out of OMP's shared daemon.
- * - `tools.commands: false`: expose Botkins and MCP tools directly as typed model tool schemas
- *   rather than hiding them behind OMP's bash command wrapper.
- * - `todo.enabled: false` and `todo.reminders: false`: Botkins owns the chat plan (via `update_plan`
- *   and `set_todos` sync) and continuation decisions (`keep-moving.mjs`), so disable OMP's competing
- *   schema-less `todo` tool and internal reminder loop.
- */
-const OMP_CONFIG = [
-  "mcp:",
-  "  enableProjectConfig: false",
-  "  shared: false",
-  "  startupTimeoutMs: " + OMP_MCP_STARTUP_TIMEOUT_MS,
-  "enabledProviders: []",
-  "tools:",
-  "  commands: false",
-  "todo:",
-  "  enabled: false",
-  "  reminders: false",
-  "",
-].join("\n");
-/** Additional OMP config for sources-only turns: disables built-in autoqa (`report_issue`), goal and plan tools. */
-const OMP_SOURCES_ONLY_CONFIG = OMP_CONFIG + [
-  "dev:",
-  "  autoqa: false",
-  "goal:",
-  "  enabled: false",
-  "plan:",
-  "  enabled: false",
-  "",
-].join("\n");
 const MAX_LIVE = 8;
 /** Pi's session ids: letters, digits, `.`, `_` and `-`, starting and ending with a letter or digit. */
 const piSessionId = (id) => (/^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9])?$/.test(id) ? id : uuidFor(id));
@@ -152,26 +98,23 @@ const hash = (value) => createHash("sha256").update(JSON.stringify(value)).diges
 const INVENTORY_WAIT_MS = 1500;
 const INVENTORY_STEP_MS = 100;
 const PI_MCP_PROBE_MS = 700;
-const OMP_MCP_PROBE_MS = 1200;
-const OMP_PROBE_TTL_MS = 5000;
-/** [tool, MCP server or undefined] for a Pi or OMP MCP tool name. */
+/** [tool, MCP server or undefined] for a Pi MCP tool name. */
 function splitName(name) {
   const match = /^mcp__(.+?)__(.+)$/.exec(String(name ?? "")) ?? /^mcp__([^_]+)_(.+)$/.exec(String(name ?? ""));
   return match ? [match[2], match[1]] : [String(name ?? "tool"), undefined];
 }
 /**
- * The name a plugin's MCP server has inside Pi and OMP. Its own name (pluginServerName) is long
- * and has `__` in it: Pi cuts a tool's name at 64 characters and OMP joins runs of `_`, so the
- * server could not be read back from a tool's name. Botkins maps this name back to the plugin's
- * own before anything else sees it (approvals, "Always allow", the activity, revocation).
+ * The name a plugin's MCP server has inside Pi. Its own name (pluginServerName) is long
+ * and has `__` in it: Pi cuts a tool's name at 64 characters, so the server could not be read back
+ * from a tool's name. Botkins maps this name back to the plugin's own before anything else sees it
+ * (approvals, "Always allow", the activity, revocation).
  */
-// Lower-case letters only: OMP's name rules can leave out digits.
 export const pluginAlias = (name) => "bkp_" + [...createHash("sha256").update(String(name)).digest().subarray(0, 12)].map((byte) => String.fromCharCode(97 + (byte % 26))).join("");
 const PLUGIN_ALIAS = /^bkp_[a-z]{12}$/;
 /** More ends of one turn than plugin-runtime.mjs lets plugins block (TURN_STOP_BLOCKS): a guard, never reached. */
 const MAX_STOP_ROUNDS = 8;
 const isPluginServer = (name) => String(name).startsWith("plugin_");
-/** `aliases` (harness name → Botkins name) are matched on the tool's name first: Pi's `mcp__<server>__<tool>`, OMP's `mcp__<server>_<tool>`. */
+/** `aliases` (harness name → Botkins name) are matched on the tool's name first: Pi's `mcp__<server>__<tool>`. */
 const toolIdentity = (call, aliases) => {
   const raw = String(call.toolName ?? "");
   if (!call.mcpServerName && aliases?.size)
@@ -182,7 +125,7 @@ const toolIdentity = (call, aliases) => {
   const server = call.mcpServerName ?? fallbackServer;
   return { name: call.mcpToolName ?? fallbackName, server: (server && aliases?.get(server)) ?? server };
 };
-/** Resolves an MCP tool's [remoteTool, server] even when an OMP server name contains underscores. */
+/** Resolves an MCP tool's [remoteTool, server] even when a server name contains underscores. */
 function splitMcpTool(name, knownServers = []) {
   const raw = String(name ?? "");
   const double = /^mcp__(.+?)__(.+)$/.exec(raw);
@@ -232,22 +175,6 @@ export function parsePiMcpNotify(message) {
   }
   return states.size ? { states, settled: true } : null;
 }
-/** Parses OMP's `/mcp test <name>` command_output text. */
-export function parseOmpMcpOutput(text) {
-  const raw = String(text ?? "").trim();
-  if (!raw) return null;
-  const ok = /^Server\s+"([^"]+)"\s+connected\b/i.exec(raw);
-  if (ok) return { name: ok[1], status: "connected" };
-  const fail = /^Connection to\s+"([^"]+)"\s+failed:\s*([\s\S]*)$/i.exec(raw);
-  if (fail) {
-    const reason = fail[2] ?? "";
-    const status = /\b401\b|unauthorized|oauth|sign[- ]in|www-authenticate/i.test(reason) ? "needs-auth" : "failed";
-    return { name: fail[1], status };
-  }
-  const missing = /^Server\s+"([^"]+)"\s+not found\b/i.exec(raw);
-  if (missing) return { name: missing[1], status: "unavailable" };
-  return null;
-}
 function createRuntimeState() {
   return {
     startedAt: Date.now(),
@@ -256,9 +183,6 @@ function createRuntimeState() {
     mcpStates: new Map(),
     mcpSettled: false,
     mcpProbeInFlight: null,
-    toolCommands: new Set(),
-    availableCommands: null,
-    probed: new Map(),
   };
 }
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -279,7 +203,7 @@ export function errorText(text) {
   }
 }
 /**
- * Extracts a concise, actionable failure summary from Pi/OMP stderr output.
+ * Extracts a concise, actionable failure summary from Pi stderr output.
  * Node.js uncaught-exception traces end with stack frames and a bare `Node.js vX.Y.Z` footer,
  * so naively taking the last 2 lines hides the actual error line.
  */
@@ -328,27 +252,18 @@ function piServer(server) {
   if (!server.url) return null;
   return { ...(server.type === "sse" && { type: "sse" }), url: server.url, ...(server.headers && { headers: server.headers }), exposure };
 }
-/** A Botkins MCP server record in OMP's native mcp.json format. */
-function ompServer(server) {
-  if (server.type === "stdio") return { type: "stdio", command: server.command, ...(server.args?.length && { args: server.args }), ...(server.env && Object.keys(server.env).length && { env: server.env }), ...(folderOf(server) && { cwd: folderOf(server) }) };
-  if (!server.url) return null;
-  return { type: server.type === "sse" ? "sse" : "http", url: server.url, ...(server.headers && { headers: server.headers }) };
-}
 
 /**
  * A `pi --mode rpc` process: commands in, events out, one JSON object per line. Lines are split on
  * LF only, as Pi's framing says: a JSON string may hold U+2028, which a line reader splits on.
  */
 export class PiRpc {
-  constructor(file, args, { env, cwd, name = "Pi", protocolVersion } = {}) {
+  constructor(file, args, { env, cwd, name = "Pi" } = {}) {
     this.next = 1;
     this.pending = new Map();
     this.listeners = new Set();
     this.stderr = "";
     this.name = name;
-    this.protocolVersion = protocolVersion;
-    this.negotiated = false;
-    this.chunks = new Map();
     this.child = spawn(file, args, { env, cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell: process.platform === "win32" && /\.(cmd|bat)$/i.test(file) });
     this.exited = new Promise((resolve) => {
       const done = (error) => {
@@ -432,45 +347,12 @@ export class PiRpc {
       else waiting.resolve(message.data);
       return;
     }
-    if (message.type === "rpc_chunk") return this.receiveChunk(message);
-    if (message.type === "ready" && this.protocolVersion === 2 && !this.negotiated && message.supportedProtocolVersions?.includes?.(2)) {
-      this.negotiated = true;
-      void this.request({ type: "negotiate_protocol", protocolVersion: 2 }, 15000).catch((error) => console.error("OMP protocol negotiation:", error.message));
-    }
     for (const listener of this.listeners) {
       try {
         listener(message);
       } catch (error) {
         console.error("Pi event:", error.message);
       }
-    }
-  }
-  receiveChunk(message) {
-    const id = String(message.chunkId ?? "");
-    const count = Number(message.count);
-    const index = Number(message.index);
-    const total = Number(message.byteLength);
-    const data = typeof message.data === "string" ? Buffer.from(message.data, "base64") : null;
-    if (!id || !Number.isSafeInteger(count) || count < 1 || count > 10000 || !Number.isSafeInteger(index) || index < 0 || index >= count || !Number.isSafeInteger(total) || total < 1 || total > 67_108_864 || !data) return;
-    let chunks = this.chunks.get(id);
-    if (!chunks) {
-      chunks = { count, total, received: 0, parts: new Array(count) };
-      this.chunks.set(id, chunks);
-    }
-    if (chunks.count !== count || chunks.total !== total || chunks.parts[index]) {
-      this.chunks.delete(id);
-      return;
-    }
-    chunks.parts[index] = data;
-    chunks.received++;
-    if (chunks.received !== count) return;
-    this.chunks.delete(id);
-    const joined = Buffer.concat(chunks.parts);
-    if (joined.length !== total) return;
-    try {
-      this.receive(joined.toString("utf8"));
-    } catch (error) {
-      console.error("OMP chunk:", error.message);
     }
   }
   on(listener) {
@@ -491,7 +373,7 @@ export class PiRpc {
 }
 
 class PiSession extends ProviderSession {
-  get interruptsForSteering() { return this.provider.runtime === PI_ID; }
+  get interruptsForSteering() { return true; }
   constructor(provider, spec) {
     super();
     this.provider = provider;
@@ -539,9 +421,9 @@ class PiSession extends ProviderSession {
     const specTools = spec.tools ?? [];
     if (this.bridge && (!spec.sourcesOnly || specTools.length > 0)) {
       const entry = this.provider.serverRecord({ type: "http", url: this.bridge.url, headers: this.bridge.headers });
-      // Pi defaults to 60 seconds per MCP call and OMP to 10 minutes. A question waits up to 10
-      // minutes before it detaches, so both get the same longer limit. Pi takes seconds, OMP milliseconds.
-      if (entry) servers[BRIDGE] = { ...entry, timeout: this.provider.runtime === PI_ID ? BRIDGE_CALL_TIMEOUT_S : BRIDGE_CALL_TIMEOUT_S * 1000 };
+      // Pi defaults to 60 seconds per MCP call. A question waits up to 10 minutes before it
+      // detaches, so the bridge gets a longer limit (seconds).
+      if (entry) servers[BRIDGE] = { ...entry, timeout: BRIDGE_CALL_TIMEOUT_S };
     }
     return {
       providers: (spec.inference?.providers ?? []).map(({ name, config }) => ({ name, config })),
@@ -568,7 +450,7 @@ class PiSession extends ProviderSession {
   hookBase() {
     return { sessionId: this.spec.sessionId, timestamp: new Date(), workingDirectory: this.spec.folder };
   }
-  /** In-chat progress checklist tool for Pi and OMP; omitted in throwaway or sources-only sessions. */
+  /** In-chat progress checklist tool for Pi; omitted in throwaway or sources-only sessions. */
   planTools() {
     return !this.spec.temporary && !this.spec.sourcesOnly ? [updatePlanTool(this)] : [];
   }
@@ -580,34 +462,13 @@ class PiSession extends ProviderSession {
     if (live && live.folder === this.spec.folder && live.plan !== undefined) return live.plan;
     return this.provider.storedPlan(this.spec.sessionId, this.spec.folder);
   }
-  /** Records a normalized `{ rows, dependencies }` plan, persists it, optionally mirrors to OMP `set_todos`, and emits `session.todos_changed`. */
-  async setPlan(plan, { syncNative = false, emit = true } = {}) {
+  /** Records a normalized `{ rows, dependencies }` plan, persists it, and emits `session.todos_changed`. */
+  async setPlan(plan, { emit = true } = {}) {
     const normalized = toTodoResult(plan);
     this.plan = normalized;
     if (this.live) this.live.plan = normalized;
     if (!this.spec.temporary) this.provider.savePlan(this.spec.sessionId, this.spec.folder, normalized);
-    if (syncNative && this.provider.runtime === OMP_ID && this.live && !this.live.rpc.closed) {
-      await this.live.rpc.request({ type: "set_todos", phases: planToOmpPhases(normalized) }, 15000).catch(() => {});
-    }
     if (emit) this.emit("session.todos_changed", {});
-  }
-  /** Reconciles OMP's native `todoPhases` into Botkins' plan without ever inventing dependency edges. */
-  syncFromOmpPhases(phases, { emit = true, allowEmpty = false } = {}) {
-    const current = this.storedPlan();
-    const next = planFromOmpPhases(phases, current, { allowEmpty });
-    if (!next || planSignature(next) === planSignature(current)) return false;
-    this.plan = next;
-    if (this.live) this.live.plan = next;
-    if (!this.spec.temporary) this.provider.savePlan(this.spec.sessionId, this.spec.folder, next);
-    if (emit) this.emit("session.todos_changed", {});
-    return true;
-  }
-  async syncOmpTodos(rpc, { emit = true } = {}) {
-    if (this.provider.runtime !== OMP_ID || !rpc || rpc.closed) return;
-    const state = await rpc.request({ type: "get_state" }, 15000).catch(() => null);
-    if (Array.isArray(state?.todoPhases)) {
-      this.syncFromOmpPhases(state.todoPhases, { emit, allowEmpty: !!this.storedPlan() });
-    }
   }
   /** Starts this conversation's process when its chat opens, so its first message doesn't wait for it (Workspace.prewarm). */
   async warm() {
@@ -627,7 +488,7 @@ class PiSession extends ProviderSession {
     const specTools = spec.tools ?? [];
     const tools = spec.sourcesOnly ? [...specTools] : [...specTools, ...this.skills.tools, ...this.planTools()];
     const needsBridge = !spec.sourcesOnly || tools.length > 0;
-    const bridgeShape = provider.runtime === OMP_ID || spec.sourcesOnly
+    const bridgeShape = spec.sourcesOnly
       ? hash(tools.map(({ name, description, parameters }) => ({ name, description: description ?? "", parameters: parameters ?? null })))
       : null;
     this.bridgeShape = bridgeShape;
@@ -665,14 +526,6 @@ class PiSession extends ProviderSession {
         this.plan = carried;
         live.plan = carried;
       }
-      if (provider.runtime === OMP_ID) {
-        const phases = live.state?.todoPhases;
-        if (Array.isArray(phases) && phases.some((phase) => Array.isArray(phase?.tasks) && phase.tasks.length)) {
-          this.syncFromOmpPhases(phases, { emit: true });
-        } else if (live.plan?.rows?.length && !live.rpc.closed) {
-          await live.rpc.request({ type: "set_todos", phases: planToOmpPhases(live.plan) }, 15000).catch(() => {});
-        }
-      }
     }
     // Only inject transcript context when the workspace believed this harness already held the session
     // (or when resuming a stale ref failed). A brand-new session on a fresh chat needs no transcript.
@@ -688,7 +541,7 @@ class PiSession extends ProviderSession {
    * process ending ends the turn (PiRpc tells the turn). `timeoutMs` is for a caller with nobody
    * to stop it, such as a background summary. `onReady(deliver)` is called once the harness is
    * working on it. Pi interrupts the old operation and admits the new instruction on the same
-   * session. OMP uses its native steering queue.
+   * session.
    */
   async send(message, timeoutMs, onReady) {
     if (this.turn || this.sending) throw new Error("This conversation is already working.");
@@ -701,7 +554,6 @@ class PiSession extends ProviderSession {
       // A plugin's session hook once for each harness process, then its prompt hook once, before the
       // harness sees the message: the Copilot runtime's order (test/hook-events-probe-live.mjs).
       const started = await this.sessionStart(live, message.prompt);
-      await this.watchSubagents(live);
       const hooked = await this.userPromptSubmitted(message.prompt);
       if (hooked.block) return { text: "" };
       message = { ...message, prompt: (started ? started + "\n\n" : "") + hooked.prompt };
@@ -769,7 +621,7 @@ class PiSession extends ProviderSession {
           live.registeredConfigs ??= new Map();
           for (const [name, serialized] of live.pendingConfigs) live.registeredConfigs.set(name, serialized);
         }
-        // An extension or built-in slash command (e.g. OMP `/todo`) can finish inside prompt() without starting an agent turn.
+        // An extension or built-in slash command can finish inside prompt() without starting an agent turn.
         const handled = answer?.disposition === "handled" || answer?.agentInvoked === false;
         if (!handled && this.interruptsForSteering && onReady) {
           await this.runSteerablePi(rpc, turn, settled, nextSettle, withFiles, onReady);
@@ -807,9 +659,6 @@ class PiSession extends ProviderSession {
           if (again?.disposition !== "handled" && again?.agentInvoked !== false) await settled;
         }
         await Promise.all(turn.pending.splice(0));
-        if (this.provider.runtime === OMP_ID && (handled || turn.ompCommandOutput)) {
-          await this.syncOmpTodos(rpc, { emit: true });
-        }
         turn.ended = true;
       } catch (error) {
         turn.ended = true;
@@ -978,19 +827,9 @@ class PiSession extends ProviderSession {
         this.emit("tool.execution_partial_result", { toolCallId: event.toolCallId, partialOutput: partial });
         return;
       }
-      case "command_output": {
-        if (this.provider.runtime === OMP_ID) turn.ompCommandOutput = true;
-        return;
-      }
       case "tool_execution_end": {
         turn.calls.delete(event.toolCallId);
         turn.rows.delete(event.toolCallId);
-        if (this.provider.runtime === OMP_ID && !event.isError && event.toolName === "todo") {
-          const details = event.result?.details;
-          if (details && details.op !== "view" && Array.isArray(details.phases)) {
-            this.syncFromOmpPhases(details.phases, { emit: true, allowEmpty: true });
-          }
-        }
         const rawOutput = textOf(event.result?.content) || (event.result?.details ? displayValue(event.result.details, 12000) : "");
         const output = this.scrubText(rawOutput);
         const success = !event.isError;
@@ -1046,7 +885,7 @@ class PiSession extends ProviderSession {
     const { name, server } = toolIdentity(call, this.aliases);
     if (!permissionName(name) || (server !== undefined && !permissionName(server))) return false;
     turn.calls?.set(call.toolCallId, { name, server });
-    // A name alone is not the bridge: Pi's or OMP's registry must say the tool is Botkins' own.
+    // A name alone is not the bridge: Pi's registry must say the tool is Botkins' own.
     if (server === BRIDGE && !(this.bridge && call.registryServer === BRIDGE && !call.managed && !call.sandboxEscape)) return false;
     // A sources-only turn allows only the supplied bridge tools: never built-in harness tools or external MCP servers.
     if (this.spec.sourcesOnly) {
@@ -1139,95 +978,6 @@ class PiSession extends ProviderSession {
     live.sessionStarted = true;
     const out = await this.runHook("onSessionStart", { source: live.resumed ? "resume" : "new", initialPrompt: prompt });
     return typeof out?.additionalContext === "string" ? out.additionalContext.trim() : "";
-  }
-  /**
-   * OMP runs subagents of its own (its `task` tool) as background jobs, and says when each starts
-   * and ends with a `subagent_lifecycle` frame once asked (`set_subagent_subscription`). With a
-   * plugin's subagent hook, Botkins asks, and runs subagentStart and subagentStop from those frames
-   * (test/omp-subagent-probe-live.mjs). Pi has no subagents.
-   *
-   * A child belongs to the turn whose `task` call started it, and only that turn's hooks ever hear
-   * of it: the call's id is registered with its turn when Botkins approves the call (`owners`), and
-   * a frame names it (`parentToolCallId`). A later turn on the same warm process, with other
-   * plugins, never takes over a child it didn't start. A frame for a call no turn registered (a
-   * child of a turn with no subagent hook) runs nothing.
-   */
-  async watchSubagents(live) {
-    if (this.provider.runtime !== OMP_ID || !this.subagentHooks()) return;
-    live.subagents ??= { subscribed: false, owners: new Map(), children: new Map() };
-    if (live.subagents.subscribed) return;
-    try {
-      await live.rpc.request({ type: "set_subagent_subscription", level: "progress" }, 15000);
-      live.subagents.subscribed = true;
-    } catch {
-      // An OMP without the subagent event bus: its children run without these hooks.
-    }
-  }
-  /** This turn's subagent hooks, fixed when the turn began: { start, stop, authorized, parent }, or null. */
-  subagentHooks() {
-    const start = this.hook("onSubagentStart");
-    const stop = this.hook("onSubagentStop");
-    if (!start && !stop) return null;
-    return { start, stop, authorized: typeof this.spec.pluginAuthorized === "function" ? this.spec.pluginAuthorized : () => true, parent: this.spec.sessionId };
-  }
-  /** A `task` call this turn approved: its children report to this turn's hooks (`owners`). */
-  ownTaskCall(live, toolCallId) {
-    if (this.provider.runtime !== OMP_ID || !toolCallId) return;
-    const hooks = this.subagentHooks();
-    if (!hooks || !live.subagents) return;
-    // OMP may name the call "<call id>|<item id>" in one place and by its first part in the other.
-    for (const key of new Set([String(toolCallId), String(toolCallId).split("|")[0]])) live.subagents.owners.set(key, hooks);
-    // A process lives long; its oldest calls go first.
-    if (live.subagents.owners.size > 500) live.subagents.owners.delete(live.subagents.owners.keys().next().value);
-  }
-  /**
-   * One `subagent_lifecycle` frame of OMP's: `started` runs subagentStart, `completed` runs
-   * subagentStop with the child's last reply (read with `get_subagent_messages`). A child that
-   * `failed` or was `aborted` has no subagentStop, as on Copilot. Each child's id is its own, and
-   * each hook runs once for it, with the hooks of the turn that started it, while that turn's
-   * plugins are still allowed. OMP's children run in the background, after OMP has already begun
-   * them and while their result goes to OMP: a hook's answer can't change them here.
-   */
-  static async subagentLifecycle(live, payload) {
-    const id = typeof payload?.id === "string" ? payload.id : "";
-    const seen = live.subagents;
-    if (!id || !seen) return;
-    let child = seen.children.get(id);
-    if (payload.status === "started") {
-      if (child) return;
-      // OMP writes the call's id as "<call id>|<item id>"; Botkins approved it by the first part.
-      const call = String(payload.parentToolCallId ?? "");
-      const hooks = seen.owners.get(call) ?? seen.owners.get(call.split("|")[0]);
-      child = { hooks: hooks ?? null, ended: false };
-      seen.children.set(id, child);
-      if (!hooks) return;
-      child.identity = { agentId: id, agentType: String(payload.agent ?? "task"), agentName: String(payload.agent ?? "task"), ...(payload.description && { agentDisplayName: String(payload.description) }), parentAgentId: hooks.parent, transcriptPath: typeof payload.sessionFile === "string" ? payload.sessionFile : "" };
-      if (hooks.start && hooks.authorized()) await PiSession.callHook(hooks.start, hooks.parent, child.identity);
-      return;
-    }
-    if (!child || child.ended) return;
-    child.ended = true;
-    const hooks = child.hooks;
-    if (payload.status !== "completed" || !hooks?.stop || !hooks.authorized()) return;
-    let response = "";
-    try {
-      const read = await live.rpc.request({ type: "get_subagent_messages", subagentId: id }, 15000);
-      const last = (read?.messages ?? []).filter((message) => message?.role === "assistant").at(-1);
-      response = textOf(last?.content);
-    } catch {
-      // The transcript couldn't be read: the hook is told no response.
-    }
-    // Asked again: the plugin could have been switched off while the transcript was read.
-    if (!hooks.authorized()) return;
-    await PiSession.callHook(hooks.stop, hooks.parent, { ...child.identity, stopReason: "end_turn", stopHookActive: false, response });
-  }
-  /** Runs one hook handler held from an earlier turn; a hook that fails said nothing. */
-  static async callHook(handler, sessionId, input) {
-    try {
-      return (await handler({ sessionId, timestamp: new Date(), workingDirectory: "", ...input }, { sessionId })) ?? null;
-    } catch {
-      return null;
-    }
   }
   /** agentStop at a natural end of the turn: the reason to go on with, when a hook blocks; else null. */
   async agentStop(active) {
@@ -1461,11 +1211,9 @@ class PiSession extends ProviderSession {
     return (name && this.aliases?.get(name)) ?? name;
   }
   /** Classifies live runtime tools into Botkins bridge tools and per-server MCP tools with direct/indirect exposure. */
-  classifyTools(live, state, allowedServers) {
+  classifyTools(live, _state, allowedServers) {
     const rt = live?.runtime;
-    const isOmp = this.provider.runtime === OMP_ID;
     const knownServers = [BRIDGE, ...allowedServers, ...(this.aliases?.keys() ?? [])];
-    const directDump = isOmp && Array.isArray(state?.dumpTools) ? new Map(state.dumpTools.filter((t) => t?.name).map((t) => [String(t.name), t])) : null;
     const byServer = new Map();
     const record = (server, tool) => {
       let map = byServer.get(server);
@@ -1481,39 +1229,9 @@ class PiSession extends ProviderSession {
       if (!server || (server !== BRIDGE && !allowedServers.includes(server))) continue;
       const name = tool.mcpToolName ?? fallbackName;
       if (!name) continue;
-      let exposure = null;
-      if (isOmp) {
-        if (directDump) {
-          if (directDump.has(tool.name)) exposure = "direct";
-          else if (tool.active !== false || rt.toolCommands.has(tool.name)) exposure = "indirect";
-        } else if (rt.toolCommands.has(tool.name)) {
-          exposure = "indirect";
-        } else if (tool.active !== false) {
-          exposure = "direct";
-        }
-      } else {
-        if (tool.exposure === "hidden" || tool.active === false) continue;
-        exposure = tool.exposure && tool.exposure !== "direct" ? "indirect" : "direct";
-      }
-      if (!exposure) continue;
+      if (tool.exposure === "hidden" || tool.active === false) continue;
+      const exposure = tool.exposure && tool.exposure !== "direct" ? "indirect" : "direct";
       record(server, { name, description: String(tool.description ?? ""), exposure });
-    }
-    if (directDump) {
-      for (const [fullName, tool] of directDump) {
-        const [name, rawServer] = splitMcpTool(fullName, knownServers);
-        const server = this.realServerName(rawServer);
-        if (!server || (server !== BRIDGE && !allowedServers.includes(server))) continue;
-        record(server, { name, description: String(tool.description ?? ""), exposure: "direct" });
-      }
-    }
-    if (isOmp) {
-      for (const fullName of rt?.toolCommands ?? []) {
-        const [name, rawServer] = splitMcpTool(fullName, knownServers);
-        const server = this.realServerName(rawServer);
-        if (!server || (server !== BRIDGE && !allowedServers.includes(server))) continue;
-        const exposure = directDump?.has(fullName) ? "direct" : "indirect";
-        record(server, { name, description: "", exposure });
-      }
     }
     return byServer;
   }
@@ -1536,32 +1254,7 @@ class PiSession extends ProviderSession {
     rt.mcpProbeInFlight = probe;
     return probe;
   }
-  async probeOmpMcp(live, name) {
-    if (!name || /\s/.test(name)) return;
-    const rt = live.runtime;
-    const last = rt.probed.get(name) ?? 0;
-    if (Date.now() - last < OMP_PROBE_TTL_MS) return;
-    rt.probed.set(name, Date.now());
-    let settled = false;
-    const waiter = Promise.withResolvers();
-    const off = live.rpc.on((event) => {
-      if (event.type !== "command_output") return;
-      const parsed = parseOmpMcpOutput(event.text);
-      if (parsed?.name === name) {
-        settled = true;
-        waiter.resolve(parsed.status);
-      }
-    });
-    try {
-      const req = live.rpc.request({ type: "prompt", message: "/mcp test " + name }, OMP_MCP_PROBE_MS).catch(() => null);
-      await Promise.race([waiter.promise, req.then(() => delay(30)), delay(OMP_MCP_PROBE_MS)]);
-      if (!settled && !rt.mcpStates.has(name)) rt.mcpStates.set(name, "pending");
-    } finally {
-      off();
-    }
-  }
   async inventory() {
-    const isOmp = this.provider.runtime === OMP_ID;
     // Asking for the menu during a turn must never restart its process.
     const activeTurn = !!this.turn;
     const live = activeTurn ? this.live : await this.start();
@@ -1596,21 +1289,19 @@ class PiSession extends ProviderSession {
       return registered !== undefined && current !== undefined && registered !== current;
     };
     const unregisteredOnWarmPi = (name) => {
-      if (isOmp || !live) return false;
+      if (!live) return false;
       const h = harnessName(name);
       if (Array.isArray(live.runtime?.servers)) return !live.runtime.servers.some((s) => s.name === h || s.name === name);
       if (live.registeredConfigs) return !live.registeredConfigs.has(h) && !live.registeredConfigs.has(name);
       return false;
     };
-    let state = live ? await live.rpc.request({ type: "get_state" }, activeTurn ? 1500 : 10000).catch(() => null) : null;
+    const state = live ? await live.rpc.request({ type: "get_state" }, activeTurn ? 1500 : 10000).catch(() => null) : null;
     const rawCommands = !live
       ? null
-      : isOmp
-        ? (await live.rpc.request({ type: "get_available_commands" }, activeTurn ? 1500 : 5000).catch(() => null))?.commands ?? live.runtime?.availableCommands ?? null
-        : (await live.rpc.request({ type: "get_commands" }, activeTurn ? 1500 : 5000).catch(() => null))?.commands ?? null;
+      : (await live.rpc.request({ type: "get_commands" }, activeTurn ? 1500 : 5000).catch(() => null))?.commands ?? null;
     const commands = Array.isArray(rawCommands) ? rawCommands : [];
     const hasMcpCommand = commands.some((c) => c?.name === "mcp");
-    const hasTelemetry = () => live?.runtime?.tools !== null || (isOmp && Array.isArray(state?.dumpTools));
+    const hasTelemetry = () => live?.runtime?.tools !== null;
     // Wait briefly after cold start so fast local/HTTP MCP servers and the Botkins bridge settle before returning.
     if (!activeTurn && live && (supportedNames.length > 0 || (this.provider.bridge && this.spec.tools.length > 0))) {
       const deadline = Date.now() + INVENTORY_WAIT_MS;
@@ -1623,7 +1314,6 @@ class PiSession extends ProviderSession {
         );
         if (bridgeReady && serversReady) break;
         await delay(INVENTORY_STEP_MS);
-        if (isOmp) state = (await live.rpc.request({ type: "get_state" }, 2000).catch(() => null)) ?? state;
       }
     }
     let toolsByServer = live ? this.classifyTools(live, state, supportedNames) : new Map();
@@ -1633,16 +1323,7 @@ class PiSession extends ProviderSession {
         (name) => !unregisteredOnWarmPi(name) && !staleConfig(name) && !(toolsByServer.get(name)?.size > 0) && !recordedState(name),
       );
       if (unresolved.length > 0) {
-        if (isOmp) {
-          const probeDeadline = Date.now() + 2500;
-          for (const name of unresolved) {
-            if (this.turn || this.closed || Date.now() >= probeDeadline) break;
-            await this.probeOmpMcp(live, harnessName(name));
-          }
-          state = (await live.rpc.request({ type: "get_state" }, 2000).catch(() => null)) ?? state;
-        } else {
-          await this.probePiMcp(live);
-        }
+        await this.probePiMcp(live);
         toolsByServer = this.classifyTools(live, state, supportedNames);
       }
     }
@@ -1658,8 +1339,7 @@ class PiSession extends ProviderSession {
       }
       if (recorded && recorded !== "connected") return { name, status: recorded, tools: [] };
       if (recorded === "connected") return { name, status: "connected", tools: [] };
-      if (!isOmp && hasTelemetry() && !live.runtime.mcpSettled) return { name, status: "pending", tools: [] };
-      if (isOmp && state?.hasPendingAsyncWork) return { name, status: "pending", tools: [] };
+      if (hasTelemetry() && !live.runtime.mcpSettled) return { name, status: "pending", tools: [] };
       return { name, status: "unobservable", tools: [] };
     });
     // Botkins' own tools: when real runtime telemetry is active on a bridged session, reflect observed exposure and availability.
@@ -1684,11 +1364,7 @@ class PiSession extends ProviderSession {
       const taken = new Set(inventory.choices.flatMap((item) => [item.command, ...(item.aliases ?? [])]));
       for (const cmd of commands) {
         if (!cmd?.name || taken.has(cmd.name)) continue;
-        if (isOmp) {
-          if ((cmd.source !== "extension" && cmd.source !== "skill") || cmd.name === "autoresearch") continue;
-        } else {
-          if (cmd.sourceInfo?.path?.startsWith("builtin:")) continue;
-        }
+        if (cmd.sourceInfo?.path?.startsWith("builtin:")) continue;
         inventory.choices.push({
           name: cmd.name,
           command: cmd.name,
@@ -1720,21 +1396,16 @@ export class PiProvider extends ModelProvider {
    * @param options.bridge   The tool bridge Botkins' tools are offered through.
    * @param options.binary   For tests: the program to run.
    * @param options.env      For tests: what the program runs with instead of this computer's environment.
-   * @param options.runtime  Internal: `pi` or `omp`.
-   * @param options.packages The Marketplace › Pi packages to load. Pi owns them; OMP is given Pi's, so
-   *                         a package turned on in the Marketplace reaches both harnesses.
+   * @param options.packages The Marketplace › Pi packages to load.
    */
-  constructor({ dataDir, bridge, binary, env, runtime = PI_ID, packages } = {}) {
+  constructor({ dataDir, bridge, binary, env, packages } = {}) {
     super();
-    const program = RUNTIMES[runtime];
-    if (!program) throw new Error("Unknown Pi-compatible harness " + runtime);
-    if (typeof dataDir !== "string" || !dataDir) throw new Error(program.name + " needs a dataDir: Botkins keeps harness data only in its data folder, never in the temporary folder.");
+    if (typeof dataDir !== "string" || !dataDir) throw new Error(PROGRAM.name + " needs a dataDir: Botkins keeps harness data only in its data folder, never in the temporary folder.");
     Object.assign(this, {
-      runtime,
-      program,
-      id: program.id,
-      name: program.name,
-      description: program.description,
+      program: PROGRAM,
+      id: PROGRAM.id,
+      name: PROGRAM.name,
+      description: PROGRAM.description,
       dataDir,
       bridge,
       binary,
@@ -1745,8 +1416,6 @@ export class PiProvider extends ModelProvider {
     this.plans = new Map();
     // Botkins session id → { rpc, ref, key, file, folder, session, timer, plan, state }: one process per conversation.
     this.live = new Map();
-    // OMP session id → current ToolBridge key (rotated when declared bridge schemas change so OMP refreshes tools/list).
-    this.bridgeKeys = new Map();
     this.packages = packages ?? new PiPackages({ dataDir: this.dataDir, install: (source, dir) => this.installPackage(source, dir) });
   }
   storedPlan(sessionId, folder) {
@@ -1795,15 +1464,13 @@ export class PiProvider extends ModelProvider {
     if (result.code !== 0) throw new Error("Pi couldn't install the package. " + (result.stderr || result.stdout).trim().slice(-600));
   }
   /**
-   * Where the program is. Pi: the copy that ships with Botkins, which this adapter is built and
-   * tested against, else one on the PATH. OMP: on the PATH (it doesn't ship with Botkins).
+   * Where the program is: the copy of Pi that ships with Botkins, which this adapter is built and
+   * tested against, else one on the PATH.
    */
   async locate() {
     if (this.binary) return findBinary(this.program.binary, { override: this.binary, env: this.baseEnv });
-    if (this.runtime === PI_ID) {
-      const bundled = this.bundled === undefined ? bundledPi() : this.bundled;
-      if (bundled) return bundled;
-    }
+    const bundled = this.bundled === undefined ? bundledPi() : this.bundled;
+    if (bundled) return bundled;
     return findBinary(this.program.binary, { env: this.baseEnv });
   }
   async status() {
@@ -1826,34 +1493,18 @@ export class PiProvider extends ModelProvider {
     return this.name + " " + ((await this.status()).version ?? "");
   }
   serverRecord(server) {
-    return this.runtime === OMP_ID ? ompServer(server) : piServer(server);
+    return piServer(server);
   }
   settled(event) {
-    return event.type === (this.runtime === OMP_ID ? "session_settled" : "agent_settled");
+    return event.type === "agent_settled";
   }
-  agentDir(spec) {
-    return this.runtime === OMP_ID ? join(this.dataDir, "agents", hash(spec.sessionId).slice(0, 24)) : join(this.dataDir, "agent");
+  agentDir() {
+    return join(this.dataDir, "agent");
   }
-  /** Each active package is an extension path to both harnesses (a folder whose package.json lists `pi.extensions`). */
+  /** Each active package is an extension path to Pi (a folder whose package.json lists `pi.extensions`). */
   launchArgs(live, spec, target, wanted, packages = []) {
     const loadPackages = packages.flatMap((path) => ["-e", path]);
     const hasSourceTools = !spec.sourcesOnly || (spec.tools ?? []).length > 0;
-    if (this.runtime === OMP_ID) {
-      return [
-        "--mode", "rpc-ui",
-        ...(spec.temporary ? ["--no-session"] : ["--session-dir", join(this.dataDir, "sessions"), ...(live.ref ? ["--resume", live.ref] : [])]),
-        "--cwd", spec.folder,
-        "--allow-home",
-        "--model", target.provider + "/" + target.modelId,
-        ...(wanted ? ["--thinking", wanted] : []),
-        "--auto-approve", "--offline",
-        "--no-extensions", "--no-skills", "--no-rules",
-        ...(spec.sourcesOnly ? ["--no-tools", "--no-lsp", "--no-context-files"] : []),
-        "--config", live.config,
-        "-e", this.program.extension,
-        ...loadPackages,
-      ];
-    }
     return [
       "--mode", "rpc",
       ...(spec.temporary ? ["--no-session"] : ["--session-dir", join(this.dataDir, "sessions"), "--session-id", live.ref]),
@@ -1873,12 +1524,11 @@ export class PiProvider extends ModelProvider {
   async process(session, described, { ref: explicitRef, fresh = false } = {}) {
     const { spec } = session;
     const target = session.target();
-    // Both harnesses take connections and package state at start; OMP also takes its isolated MCP config.
+    // Pi takes connections and package state at start.
     const packages = spec.sourcesOnly ? [] : this.packages.activePaths();
     // An hour's prompt cache where a connection can keep one (pi-ai's PI_CACHE_RETENTION, read as each request is made).
     const retention = spec.cacheRetention === "long" ? "long" : "short";
-    // OMP discovers bridge tool schemas at startup, and sources-only runs change CLI flags/allowlist:
-    // restart when sourcesOnly mode or its declared bridge schema set changes.
+    // Sources-only runs change CLI flags/allowlist: restart when sourcesOnly mode or its declared bridge schema set changes.
     const key = hash([
       spec.folder,
       described.providers,
@@ -1886,7 +1536,7 @@ export class PiProvider extends ModelProvider {
       !!spec.sourcesOnly,
       packages,
       retention,
-      ...(this.runtime === OMP_ID || spec.sourcesOnly ? [described.servers, session.bridgeShape ?? null] : []),
+      ...(spec.sourcesOnly ? [described.servers, session.bridgeShape ?? null] : []),
     ]);
     let live = this.live.get(spec.sessionId);
     if (live && (fresh || live.key !== key || live.rpc.closed)) {
@@ -1909,11 +1559,9 @@ export class PiProvider extends ModelProvider {
     const file = await this.locate();
     if (!file) throw new Error(this.name + " isn't installed. Install it in Settings › Harness, or choose another harness.");
     const remembered = fresh ? undefined : (explicitRef ?? this.sessions.get(spec.sessionId)?.ref);
-    const ref = this.runtime === OMP_ID
-      ? remembered
-      : (fresh && explicitRef === undefined && this.sessions.get(spec.sessionId) === undefined && spec.established
-          ? piSessionId(spec.sessionId + ":" + randomBytes(4).toString("hex"))
-          : remembered ?? piSessionId(spec.sessionId));
+    const ref = fresh && explicitRef === undefined && this.sessions.get(spec.sessionId) === undefined && spec.established
+      ? piSessionId(spec.sessionId + ":" + randomBytes(4).toString("hex"))
+      : remembered ?? piSessionId(spec.sessionId);
     const dir = join(this.dataDir, "run");
     // Files left by processes of an earlier run of Botkins (they hold session secrets) go first.
     if (!this.runCleared) {
@@ -1921,16 +1569,13 @@ export class PiProvider extends ModelProvider {
       rmSync(dir, { recursive: true, force: true });
     }
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const agentDir = this.agentDir(spec);
-    const launchDir = this.runtime === OMP_ID ? join(this.dataDir, "launch", hash(spec.sessionId).slice(0, 24)) : spec.folder;
-    if (this.runtime === OMP_ID) mkdirSync(launchDir, { recursive: true, mode: 0o700 });
+    const agentDir = this.agentDir();
     live = {
       ref,
       key,
       folder: spec.folder,
       // A file of this process's own: one let go a moment ago may still be exiting, and removes its own.
       file: join(dir, hash(spec.sessionId).slice(0, 24) + "-" + randomBytes(4).toString("hex") + ".json"),
-      config: join(agentDir, "botkins.yml"),
       agentDir,
       session,
       timer: null,
@@ -1947,14 +1592,6 @@ export class PiProvider extends ModelProvider {
     const env = await cliEnv({
       ...this.tmpEnv(),
       PI_CODING_AGENT_DIR: live.agentDir,
-      ...(this.runtime === OMP_ID && {
-        // Keep inherited named profiles and overlays from redirecting an embedded Botkins run
-        // to the person's interactive OMP setup. PI_CONFIG_DIR is relative to the home folder.
-        PI_CONFIG_DIR: relative(homedir(), join(live.agentDir, "config-root")),
-        OMP_PROFILE: undefined,
-        PI_PROFILE: undefined,
-        PI_CONFIG_FILES: undefined,
-      }),
       PI_SKIP_VERSION_CHECK: "1",
       PI_TELEMETRY: "0",
       PI_OFFLINE: "1",
@@ -1965,7 +1602,7 @@ export class PiProvider extends ModelProvider {
     const start = launcher(file, args);
     try {
       await this.write(live, described);
-      live.rpc = new PiRpc(start.file, start.args, { env: { ...env, ...start.env }, cwd: launchDir, name: this.name, ...(this.runtime === OMP_ID && { protocolVersion: 2 }) });
+      live.rpc = new PiRpc(start.file, start.args, { env: { ...env, ...start.env }, cwd: spec.folder, name: this.name });
     } catch (error) {
       live.oauth?.close();
       await live.sse?.stop();
@@ -1975,8 +1612,6 @@ export class PiProvider extends ModelProvider {
     live.rpc.on((event) => {
       this.observeRuntime(live, event);
       if (event.type === "extension_ui_request") void this.dialog(live, event);
-      // OMP's own subagents (its `task` tool), when a plugin has a subagent hook (PiSession.subagentLifecycle).
-      else if (event.type === "subagent_lifecycle") void PiSession.subagentLifecycle(live, event.payload);
     });
     live.cleaned = live.rpc.exited.then(async () => {
       this.sessionEnded(live, "complete");
@@ -1999,7 +1634,6 @@ export class PiProvider extends ModelProvider {
     try {
       state = await live.rpc.request({ type: "get_state" }, 60000);
       live.state = state;
-      if (this.runtime === OMP_ID && state?.sessionId) live.ref = state.sessionId;
     } catch (error) {
       this.live.delete(spec.sessionId);
       await live.rpc.close().catch(() => {});
@@ -2008,7 +1642,7 @@ export class PiProvider extends ModelProvider {
     }
     return live;
   }
-  /** Writes the files the extension and OMP read, each containing session secrets and user-only. */
+  /** Writes the session file the extension reads, containing session secrets and user-only. */
   async write(live, described) {
     const servers = Object.entries(described.servers);
     // Track unprojected configs so inventory's staleConfig() compares against the same serverRecord() shape.
@@ -2030,17 +1664,13 @@ export class PiProvider extends ModelProvider {
     // Every server Botkins gave this process (PiSession.permission).
     live.given = new Set([...(live.given ?? []), ...Object.keys(described.servers ?? {})]);
     mkdirSync(live.agentDir, { recursive: true, mode: 0o700 });
-    if (this.runtime === PI_ID && (live.sse || Object.values(described.servers).some(server => server.type === "sse"))) {
+    if (live.sse || Object.values(described.servers).some(server => server.type === "sse")) {
       live.sse ??= new PiSse();
       described = { ...described, servers: await live.sse.records(described.servers, () => live.session) };
     }
     writeFileSync(live.file, JSON.stringify(described), { mode: 0o600 });
-    if (this.runtime === OMP_ID) {
-      writeFileSync(join(live.agentDir, "mcp.json"), JSON.stringify({ mcpServers: described.servers }), { mode: 0o600 });
-      writeFileSync(live.config, described.sourcesOnly ? OMP_SOURCES_ONLY_CONFIG : OMP_CONFIG, { mode: 0o600 });
-    }
   }
-  /** Passively tracks runtime tool snapshots, MCP notices and command updates from the harness stream. */
+  /** Passively tracks runtime tool snapshots and MCP notices from the harness stream. */
   observeRuntime(live, event) {
     const rt = live.runtime;
     if (!rt || !event) return;
@@ -2062,26 +1692,6 @@ export class PiProvider extends ModelProvider {
           for (const [name, status] of parsed.states) rt.mcpStates.set(name, status);
         }
       }
-      return;
-    }
-    if (event.type === "notice" && event.source === "toolCommands" && typeof event.message === "string") {
-      const match = /^Tool commands:\s+(added|removed)\s+(.+)$/i.exec(event.message.trim());
-      if (match) {
-        const adding = match[1].toLowerCase() === "added";
-        for (const name of match[2].split(/[\s,]+/).filter(Boolean)) {
-          if (adding) rt.toolCommands.add(name);
-          else rt.toolCommands.delete(name);
-        }
-      }
-      return;
-    }
-    if (event.type === "available_commands_update" && Array.isArray(event.commands)) {
-      rt.availableCommands = event.commands;
-      return;
-    }
-    if (event.type === "command_output" && typeof event.text === "string") {
-      const parsed = parseOmpMcpOutput(event.text);
-      if (parsed) rt.mcpStates.set(parsed.name, parsed.status);
     }
   }
   cancelDialogs(live) {
@@ -2133,8 +1743,6 @@ export class PiProvider extends ModelProvider {
       // Not Botkins' own question.
     }
     const answer = live.session ? await live.session.permission(call) : false;
-    // OMP's `task` call that Botkins lets run: the children it starts report to this turn's hooks.
-    if (answer && !answer.deny && call.toolName === "task") live.session.ownTaskCall(live, call.toolCallId);
     if (answer === true) return reply({ value: "allow" });
     // A call that doesn't run gets no result hook (Copilot: "rejected" and "denied" results don't).
     if ((!answer || answer.deny) && call.toolCallId) live.session?.turn?.refused.add(String(call.toolCallId));
@@ -2210,22 +1818,14 @@ export class PiProvider extends ModelProvider {
     }));
     await Promise.allSettled(all.map((live) => live.pending));
   }
-  /** Stable ToolBridge key per session. For OMP, rotates when declared bridge tool schemas change so OMP's discovery cache refreshes. */
-  bridgeKey(sessionId, shape) {
-    const base = this.id + ":" + sessionId;
-    if (this.runtime !== OMP_ID) return base;
-    const next = shape ? base + ":" + shape.slice(0, 16) : base;
-    const prev = this.bridgeKeys.get(sessionId);
-    if (prev && prev !== next) this.bridge?.forget(prev);
-    this.bridgeKeys.set(sessionId, next);
-    return next;
+  /** Stable ToolBridge key per session. */
+  bridgeKey(sessionId) {
+    return this.id + ":" + sessionId;
   }
   async deleteSession(sessionId) {
     this.release(sessionId);
-    const prev = this.bridgeKeys.get(sessionId);
-    this.bridgeKeys.delete(sessionId);
     this.plans.delete(sessionId);
-    this.bridge?.forget(prev ?? this.id + ":" + sessionId);
+    this.bridge?.forget(this.id + ":" + sessionId);
     const record = this.sessions.get(sessionId);
     if (!record) return;
     this.sessions.delete(sessionId);

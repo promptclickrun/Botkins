@@ -754,7 +754,7 @@ export class CopilotProvider extends ModelProvider {
     return this.github?.() ?? (!loadSavedAccount && this.signedOutFile && existsSync(this.signedOutFile) ? { useLoggedInUser: false } : undefined);
   }
   /**
-   * GitHub Copilot's models for another harness (Pi, OMP): the runtime that lends its requests'
+   * GitHub Copilot's models for another harness (Botkins, Pi): the runtime that lends its requests'
    * sign-in to the gateway (relay.mjs). Null for a test runtime (`connect`) or an SDK without a
    * request handler.
    */

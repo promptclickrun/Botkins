@@ -148,7 +148,7 @@ test("a context note and a fork's transcript are told only when the session took
   copilot.openSession = async (spec) => {
     const session = await open(spec);
     const send = session.send.bind(session);
-    // As Pi, OMP, OpenCode, Codex and ACP do when Stop comes while the session starts: nothing is sent.
+    // As Pi, OpenCode, Codex and ACP do when Stop comes while the session starts: nothing is sent.
     session.send = async (...args) => (stopNext ? ((stopNext = false), await ws.stop(chatId), { text: "" }) : send(...args));
     return session;
   };

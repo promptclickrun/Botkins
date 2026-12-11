@@ -80,7 +80,7 @@ const KEYS = [
   ["notifications.bots.ids", "id,id | none", "Bot IDs to notify for when notifications.bots.mode is only"],
   ["notifications.mutedBots", "id,id | none", "Bot IDs muted from reply and routine notifications"],
   ["access.allBots", "on | off", "Every bot can use every project"],
-  ["harness", "botkins | pi | provider | copilot | omp", "What runs a bot's turn (`botkins preferences harnesses` lists the choices)"],
+  ["harness", "botkins | pi | provider | copilot", "What runs a bot's turn (`botkins preferences harnesses` lists the choices)"],
   ["background.keepRunning", "on | off", "For the desktop app's window (this host runs as a service)"],
   ["background.runAtStartup", "on | off", "For the desktop app's window (this host starts with `botkins service install`)"],
   ["sidebar.order", "Home, Today, Chats, Work, Projects, Tasks, Routines, Spaces, Wiki, Market, Activity, Usage", "The order of the places on the side menu"],
@@ -223,7 +223,7 @@ const preferences = {
     harnesses: {
       summary: "Show what can run a bot's turn, and which one is chosen",
       usage: "botkins preferences harnesses",
-      details: "The choice is the preference `harness`: `botkins preferences set harness <choice>`. The programs are the harnesses that are a program of their own (Pi and OMP): each says whether it is installed on this computer.",
+      details: "The choice is the preference `harness`: `botkins preferences set harness <choice>`. The programs are the harnesses that are a program of their own (Pi): each says whether it is installed on this computer.",
       async run(context) {
         if (context.args.length) throw usage("This command takes no words.");
         context.print(await context.client.call("preferences.harnesses"), (found) =>
@@ -249,7 +249,7 @@ const daysOf = (context, allowed = [7, 30, 90]) => {
   if (!allowed.includes(days)) throw usage("--days is " + allowed.slice(0, -1).join(", ") + " or " + allowed.at(-1) + ".");
   return days;
 };
-const HARNESS = { harness: { type: "string", value: "id", about: "Count only the turns of one harness, by its id (botkins, copilot, pi, omp, claude, codex, opencode, unknown)" } };
+const HARNESS = { harness: { type: "string", value: "id", about: "Count only the turns of one harness, by its id (botkins, copilot, pi, claude, codex, opencode, unknown)" } };
 /** The arguments of a usage call: the days, then the harness when one is named. */
 const usageArgs = (context, allowed) => {
   const days = daysOf(context, allowed);

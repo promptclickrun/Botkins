@@ -70,6 +70,28 @@ export function resolveLoadedHarnessSettings(saved = {}, { isNew = false } = {})
     ? saved.harnessDefaultsVersion
     : 0;
   const savedHarness = saved?.harness;
+  const savedEngine = HARNESS_ENGINE_VALUES.includes(saved?.harnessEngine) ? saved.harnessEngine : null;
+  const harnessEnginePicked =
+    typeof saved?.harnessEnginePicked === "boolean"
+      ? saved.harnessEnginePicked
+      : savedEngine === "next";
+  if (savedHarness === "omp") {
+    // Retired OMP moves to DEFAULT_HARNESS ("botkins"), leaving engine promotion to workspace.mjs's
+    // Next availability guard so hosts without Next run cleanly on Standard and upgrade later.
+    return {
+      harness: DEFAULT_HARNESS,
+      harnessPicked: false,
+      harnessEngine: harnessEnginePicked && savedEngine
+        ? savedEngine
+        : savedVersion < HARNESS_DEFAULTS_VERSION
+          ? EARLIER_DEFAULT_HARNESS_ENGINE
+          : DEFAULT_HARNESS_ENGINE,
+      harnessEnginePicked,
+      harnessDefaultsVersion: savedVersion,
+      harnessMigrationNotice: undefined,
+      ompMigrated: true,
+    };
+  }
   const harnessPicked =
     typeof saved?.harnessPicked === "boolean"
       ? saved.harnessPicked
@@ -79,12 +101,6 @@ export function resolveLoadedHarnessSettings(saved = {}, { isNew = false } = {})
     : HARNESSES.includes(savedHarness) && savedHarness !== "copilot"
       ? savedHarness
       : EARLIER_DEFAULT_HARNESS;
-
-  const savedEngine = HARNESS_ENGINE_VALUES.includes(saved?.harnessEngine) ? saved.harnessEngine : null;
-  const harnessEnginePicked =
-    typeof saved?.harnessEnginePicked === "boolean"
-      ? saved.harnessEnginePicked
-      : savedEngine === "next";
 
   // Deliberate non-Botkins workspaces keep whatever engine they saved, or resolve missing engine to the new default.
   // Pre-migration Botkins or unpicked workspaces without a saved engine ran on "standard" until migration moves them.
@@ -101,6 +117,7 @@ export function resolveLoadedHarnessSettings(saved = {}, { isNew = false } = {})
     harnessEnginePicked,
     harnessDefaultsVersion: savedVersion,
     harnessMigrationNotice,
+    ompMigrated: saved?.ompMigrated === true,
   };
 }
 
@@ -436,7 +453,7 @@ export const defaultSettings = {
   deviceSimulatorAgentControl: false,
   // Opt-in migration: hand existing bot-created tasks in Review to their creator bot.
   tasksCreatorReviewExisting: false,
-  // Ask providers that support it to keep a chat's prompt cache for about an hour, not five minutes (Pi and OMP: PI_CACHE_RETENTION=long).
+  // Ask providers that support it to keep a chat's prompt cache for about an hour, not five minutes (Botkins and Pi: PI_CACHE_RETENTION=long).
   longPromptCache: true,
   // Stop a single tool step that runs without progress longer than this many minutes (0 = off).
   toolCallTimeoutMinutes: TOOL_CALL_TIMEOUT_DEFAULT,
@@ -466,8 +483,7 @@ export const defaultSettings = {
   // Owner home and optional work IANA time zones (desktop/time-location.mjs, Spec §6.2 / §9).
   timezones: { ...DEFAULT_TIMEZONES },
   // What runs a turn around the model (desktop/harness): "botkins" (the default, built into
-  // Botkins), "pi", "provider" (each provider's own tool), "copilot" (one harness for every plan)
-  // or "omp".
+  // Botkins), "pi", "provider" (each provider's own tool), or "copilot" (one harness for every plan).
   harness: DEFAULT_HARNESS,
   // Model for headless Claude Code artifact sub-runs ("haiku" | "sonnet" | "opus").
   claudeArtifactModel: "haiku",
@@ -781,13 +797,21 @@ export function changeSettings(settings, patch) {
         if (typeof value !== "boolean") throw new Error("Choose on or off");
         next.tasksCreatorReviewExisting = value;
         break;
-      case "harness":
-        if (!HARNESSES.includes(value)) throw new Error("Choose a harness");
-        next.harness = value;
+      case "harness": {
+        // Older phones and remote hosts may still send retired "omp"; map it to the default instead of failing.
+        const mapped = value === "omp" ? DEFAULT_HARNESS : value;
+        if (!HARNESSES.includes(mapped)) throw new Error("Choose a harness");
+        next.harness = mapped;
         // From now on it is the person's own choice, kept when the default changes (desktop/harness).
-        next.harnessPicked = true;
+        next.harnessPicked = value !== "omp";
         delete next.harnessMigrationNotice;
+        if (value === "omp") {
+          next.ompMigrated = true;
+        } else {
+          delete next.ompMigrated;
+        }
         break;
+      }
       case "background":
         next.background = backgroundField(value, backgroundField(settings.background));
         break;
@@ -845,10 +869,15 @@ export function changeSettings(settings, patch) {
         next.harnessEngine = value;
         next.harnessEnginePicked = true;
         delete next.harnessMigrationNotice;
+        delete next.ompMigrated;
         break;
       case "harnessMigrationNotice":
         if (value !== null && value !== false) throw new Error("Invalid harness migration notice.");
         delete next.harnessMigrationNotice;
+        break;
+      case "ompMigrated":
+        if (value !== null && value !== false) throw new Error("Invalid OMP migration notice.");
+        delete next.ompMigrated;
         break;
       case "toolLoading":
         if (!TOOL_LOADING_VALUES.includes(value))

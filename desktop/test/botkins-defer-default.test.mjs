@@ -54,7 +54,7 @@ test("auto is the default: on demand on the Botkins harness only; always and def
 
   for (const settings of [{}, { toolLoading: "auto" }, null]) {
     assert.equal(toolLoadingFor(settings, "botkins"), "deferred");
-    for (const other of ["pi", "omp", "copilot", "claude", "codex", "opencode", "ollama", ""]) {
+    for (const other of ["pi", "copilot", "claude", "codex", "opencode", "ollama", ""]) {
       assert.equal(toolLoadingFor(settings, other), "always", `${other} keeps loading tools up front under auto`);
     }
   }

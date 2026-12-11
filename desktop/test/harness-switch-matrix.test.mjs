@@ -8,11 +8,10 @@
 //     another harness afterwards never leaks harness A's ref into harness B.
 //  4. Group-member sessions (memberSessionId) survive harness switches and retain context.
 //  5. Helper/teammate sessions (helperSessionId) survive harness switches and retain context.
-//  6. Migration of legacy single-provider chat shape (including Sherlock's broken OMP chat where
-//     a foreign ref was handed to OMP / missing from omp/sessions.json) recovers automatically
+//  6. Migration of legacy single-provider chat shape recovers automatically
 //     with no manual steps and preserves the transcript.
-//  7. Stale / missing native ref recovery via shared `resumeOrRecover` on ALL 7 providers:
-//     Pi, OMP, Claude Code, Codex, Copilot, OpenCode, and ACP — each falls back to a fresh
+//  7. Stale / missing native ref recovery via shared `resumeOrRecover` on all providers:
+//     Pi, Claude Code, Codex, Copilot, OpenCode, and ACP — each falls back to a fresh
 //     session with the Botkins transcript instead of throwing, and persists the new ref.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -29,7 +28,6 @@ import { ClaudeProvider } from "../desktop/providers/claude/index.mjs";
 import { OpenCodeProvider } from "../desktop/providers/opencode/index.mjs";
 import { AcpProvider } from "../desktop/providers/acp/index.mjs";
 import { PiProvider } from "../desktop/providers/pi/index.mjs";
-import { OmpProvider } from "../desktop/providers/omp/index.mjs";
 import { resumeOrRecover, missingConversation, migrateChatSessions } from "../desktop/providers/sessions.mjs";
 import { memberSessionId } from "../desktop/groups.mjs";
 import { helperSessionId } from "../desktop/teamwork.mjs";
@@ -298,10 +296,10 @@ test("helper sessions (helperSessionId) survive A -> B -> A harness switches", a
   assert.doesNotMatch(backPrompt, /Topic alpha/, "A already had Topic alpha in its native helper session");
 });
 
-test("migration upgrades legacy single-provider chats (and Sherlock's broken OMP chat) seamlessly", async (t) => {
+test("migration upgrades legacy single-provider chats seamlessly", async (t) => {
   const dir = folder(t);
   const brokenId = "01a2101d-2f38-7116-807b-7c7d78a65f20";
-  // Legacy workspace.json: Sherlock's chat marked established on omp with a ref OMP does not hold.
+  // Legacy workspace.json: chat marked established on pi with a ref Pi does not hold.
   writeFileSync(
     join(dir, "workspace.json"),
     JSON.stringify({
@@ -313,7 +311,7 @@ test("migration upgrades legacy single-provider chats (and Sherlock's broken OMP
           title: "Sherlock",
           time: 1000,
           established: true,
-          sessionProvider: "omp",
+          sessionProvider: "pi",
           messages: [
             { role: "user", text: "What clues do we have?" },
             { role: "assistant", text: "Three footprints by the window." },
@@ -325,23 +323,23 @@ test("migration upgrades legacy single-provider chats (and Sherlock's broken OMP
     }),
   );
 
-  // Stand-in "omp" provider whose native store does NOT have `brokenId` (simulating stale ref).
+  // Stand-in "pi" provider whose native store does NOT have `brokenId` (simulating stale ref).
   const copilot = new StandInProvider("copilot");
-  const omp = new StandInProvider("omp");
-  const registry = new Providers([copilot, omp]);
+  const pi = new StandInProvider("pi");
+  const registry = new Providers([copilot, pi]);
   const ws = new Workspace(dir, registry, () => {});
   const chat = ws.chat(brokenId);
 
-  // Migration populated `sessions.omp` with through === 2 while preserving messages.
-  assert.deepEqual(chat.sessions, { omp: { through: 2 } });
+  // Migration populated `sessions.pi` with through === 2 while preserving messages.
+  assert.deepEqual(chat.sessions, { pi: { through: 2 } });
   assert.equal(chat.messages.length, 2);
 
-  // Sending a new message on OMP recovers from the missing native ref via transcript fallback instead of failing.
-  await ws.setModel("chat", brokenId, { provider: "omp", model: "m1" });
+  // Sending a new message on Pi recovers from the missing native ref via transcript fallback instead of failing.
+  await ws.setModel("chat", brokenId, { provider: "pi", model: "m1" });
   await ws.send(brokenId, "Try again");
   assert.equal(ws.state.runs[0].status, "Completed");
-  assert.match(omp.log.prompts[0].prompt, /Three footprints by the window/, "recovered session received full transcript");
-  assert.equal(chat.messages.at(-1).text, "omp:Try again");
+  assert.match(pi.log.prompts[0].prompt, /Three footprints by the window/, "recovered session received full transcript");
+  assert.equal(chat.messages.at(-1).text, "pi:Try again");
 });
 
 test("resumeOrRecover recovers on missingConversation errors and rethrows unrelated errors", async () => {
@@ -377,10 +375,10 @@ test("resumeOrRecover recovers on missingConversation errors and rethrows unrela
     }),
     /Model not found/,
   );
-  assert.equal(missingConversation(new Error('OMP couldn\'t start. Error: Session "abc-123" not found.')), true);
+  assert.equal(missingConversation(new Error('Pi couldn\'t start. Error: Session "abc-123" not found.')), true);
 });
 
-// ── Stale-ref recovery across ALL 7 real provider adapters ──────────────────────────────────────
+// ── Stale-ref recovery across real provider adapters ──────────────────────────────────────────
 
 const HISTORY = [
   { role: "user", text: "Remember the secret word: marmalade" },
@@ -578,68 +576,9 @@ test("stale ref recovery on AcpProvider falls back to session/new with transcrip
 
 const skipShell = process.platform === "win32" && "Stand-in script uses /bin/sh";
 
-test("stale ref recovery on OmpProvider and PiProvider falls back to fresh session with transcript", { skip: skipShell }, async (t) => {
+test("stale ref recovery on PiProvider falls back to fresh session with transcript", { skip: skipShell }, async (t) => {
   const dir = folder(t);
-  // Stand-in OMP script that fails on `--resume stale-omp-ref` with the exact error Sherlock hit,
-  // and succeeds when launched without `--resume` (fresh session).
-  const fakeOmpPath = join(dir, "fake-omp-stale.mjs");
-  const ompLog = join(dir, "omp.log.jsonl");
-  writeFileSync(
-    fakeOmpPath,
-    `
-import { appendFileSync } from "node:fs";
-const args = process.argv.slice(2);
-const log = (x) => appendFileSync(${JSON.stringify(ompLog)}, JSON.stringify(x) + "\\n");
-if (args.includes("--version")) { console.log("omp/19.1.0"); process.exit(0); }
-const resumeAt = args.indexOf("--resume");
-const resumed = resumeAt >= 0 ? args[resumeAt + 1] : null;
-log({ args, resumed });
-if (resumed === "01a2101d-2f38-7116-807b-7c7d78a65f20") {
-  process.stderr.write('Error: Session "01a2101d-2f38-7116-807b-7c7d78a65f20" not found. Run \`omp --resume\` without an argument...\\n');
-  process.exit(1);
-}
-const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
-send({ type: "ready", protocolVersion: 1, supportedProtocolVersions: [1, 2], maxFrameBytes: 1048576, maxReassembledFrameBytes: 67108864 });
-let buf = "";
-process.stdin.on("data", (c) => {
-  buf += c;
-  for (let i; (i = buf.indexOf("\\n")) >= 0; ) {
-    const cmd = JSON.parse(buf.slice(0, i));
-    buf = buf.slice(i + 1);
-    const ok = (data) => send({ type: "response", id: cmd.id, command: cmd.type, success: true, ...(data && { data }) });
-    if (cmd.type === "negotiate_protocol") ok({ protocolVersion: cmd.protocolVersion });
-    else if (cmd.type === "get_state") ok({ sessionId: "fresh-omp-session-99", model: { provider: "botkins-claude", id: "opus" }, thinkingLevel: "high", isSettled: true });
-    else if (cmd.type === "prompt") {
-      log({ prompt: cmd.message });
-      ok({ agentInvoked: true });
-      send({ type: "agent_start" });
-      send({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "marmalade" }], stopReason: "stop", usage: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0 } } });
-      send({ type: "agent_end", messages: [], isTerminal: true });
-      send({ type: "session_settled" });
-    } else ok();
-  }
-});
-`,
-  );
-  const ompBin = join(dir, "omp");
-  writeFileSync(ompBin, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(fakeOmpPath)} "$@"\n`);
-  chmodSync(ompBin, 0o755);
-
   const CONNECTION = { name: "botkins-claude", config: { name: "Claude", baseUrl: "http://127.0.0.1:1/claude", api: "anthropic-messages", apiKey: "s", models: [{ id: "opus", name: "Opus", reasoning: true, input: ["text"], contextWindow: 1000, maxTokens: 100, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] } };
-  const omp = new OmpProvider({ dataDir: join(dir, "omp-data"), binary: ompBin });
-  t.after(() => omp.stop());
-  // Seed OMP's session store with the stale ref Sherlock hit.
-  omp.sessions.set("stale-chat-1", { ref: "01a2101d-2f38-7116-807b-7c7d78a65f20", folder: dir });
-
-  const ompSession = await omp.openSession(baseSpec(dir, { model: { model: "opus", source: "botkins-claude" }, inference: { providers: [CONNECTION] } }));
-  const { text: ompReply } = await ompSession.send({ prompt: "What was the word?" });
-  await ompSession.close();
-  assert.equal(ompReply, "marmalade");
-  assert.equal(omp.sessions.get("stale-chat-1").ref, "fresh-omp-session-99", "stale ref replaced with fresh OMP session id");
-  const ompEntries = readFileSync(ompLog, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-  assert.equal(ompEntries[0].resumed, "01a2101d-2f38-7116-807b-7c7d78a65f20", "first attempt tried stale ref");
-  assert.equal(ompEntries[1].resumed, null, "second attempt started fresh without --resume");
-  assert.match(ompEntries.find((e) => e.prompt).prompt, /<earlier-conversation>[\s\S]*marmalade[\s\S]*<\/earlier-conversation>/);
 
   // Stand-in Pi script that fails on a stale --session-id and succeeds on the recovered fresh id.
   const fakePiPath = join(dir, "fake-pi-stale.mjs");

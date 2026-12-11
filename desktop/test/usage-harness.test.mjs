@@ -29,7 +29,7 @@ const report = (options) => usageReport(state, { days: 7, now, timeZone: "UTC", 
 test("a turn's harness is the one it recorded, else its provider's own program, else unknown", () => {
   const [hosted, claude, oldCodex, oldKeyed, bare, grok] = state.runs;
   assert.deepEqual([hosted, claude, oldCodex, oldKeyed, bare, grok].map(harnessOf), ["botkins", "claude", "codex", "unknown", "unknown", "grok"]);
-  assert.deepEqual(["botkins", "copilot", "pi", "omp", "claude", "codex", "opencode", "grok", "unknown", "something-new"].map(harnessLabel), ["Botkins", "Copilot", "Pi", "OMP", "Claude Code", "Codex", "OpenCode", "Grok", "Unknown", "something-new"]);
+  assert.deepEqual(["botkins", "copilot", "pi", "claude", "codex", "opencode", "grok", "unknown", "something-new"].map(harnessLabel), ["Botkins", "Copilot", "Pi", "Claude Code", "Codex", "OpenCode", "Grok", "Unknown", "something-new"]);
 });
 
 test("the report has a row per harness, largest first, and names every harness for the picker", () => {
@@ -53,7 +53,7 @@ test("a harness filter narrows the totals, the days, the models, the bots and th
   assert.equal(one.harnesses.length, 5, "the picker still offers every harness of the range");
   const unknown = report({ harness: "unknown" });
   assert.deepEqual(unknown.byModel.map((row) => row.model).sort(), ["Unknown", "llama"]);
-  const none = report({ harness: "omp" });
+  const none = report({ harness: "pi" });
   assert.deepEqual([none.totals.turns, none.byModel.length, none.byBot.length, none.byHarness.length], [0, 0, 0, 0]);
   assert.deepEqual(report({ harness: "" }).totals, report().totals, "an empty filter is every harness");
   assert.throws(() => report({ harness: 4 }), /Choose a harness/);

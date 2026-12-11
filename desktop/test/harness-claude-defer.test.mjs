@@ -70,10 +70,9 @@ function makeWorkspace(t) {
   return ws;
 }
 
-test("name normalization, family inference, and tool_reference extraction handle Copilot, Pi, and OMP formats", () => {
+test("name normalization, family inference, and tool_reference extraction handle Copilot and Pi formats", () => {
   assert.equal(unwrapBotkinsToolName("memory_read"), "memory_read");
   assert.equal(unwrapBotkinsToolName("mcp__botkins__memory_read"), "memory_read");
-  assert.equal(unwrapBotkinsToolName("mcp__botkins_memory_read"), "memory_read");
   assert.equal(unwrapBotkinsToolName("botkins-tool_search"), "tool_search");
   assert.equal(unwrapBotkinsToolName("Home_Assistant-turn_on"), "Home_Assistant-turn_on");
 
@@ -568,7 +567,7 @@ test("claude-relay restoreToolReferences restores stripped tool_reference blocks
   assert.deepEqual(restoredOnly.messages[0].content[0].content, [{ ...toolRefBlock, cache_control: MARK }]);
 });
 
-test("resolveDeferralMode and formatDeferredPromptLine wire claude-gateway for Copilot, Pi, and OMP Claude-plan models", () => {
+test("resolveDeferralMode and formatDeferredPromptLine wire claude-gateway for Botkins, Copilot, and Pi Claude-plan models", () => {
   // Default (toolLoading: "always" or unset) loads all allowed tools eagerly on every harness.
   assert.equal(
     resolveDeferralMode({ providerId: "copilot", model: { model: "claude-opus-4-7", source: "claude" }, hasDeferred: true }),
@@ -576,10 +575,6 @@ test("resolveDeferralMode and formatDeferredPromptLine wire claude-gateway for C
   );
   assert.equal(
     resolveDeferralMode({ providerId: "pi", model: { model: "claude-sonnet-4-6", source: "botkins-claude" }, hasDeferred: true }),
-    "all",
-  );
-  assert.equal(
-    resolveDeferralMode({ providerId: "omp", model: { model: "claude-sonnet-4-6", source: "botkins-claude" }, hasDeferred: true }),
     "all",
   );
 
@@ -591,10 +586,6 @@ test("resolveDeferralMode and formatDeferredPromptLine wire claude-gateway for C
   );
   assert.equal(
     resolveDeferralMode({ providerId: "pi", model: { model: "claude-sonnet-4-6", source: "botkins-claude" }, settings: deferredSettings, hasDeferred: true }),
-    "claude-gateway",
-  );
-  assert.equal(
-    resolveDeferralMode({ providerId: "omp", model: { model: "claude-sonnet-4-6", source: "botkins-claude" }, settings: deferredSettings, hasDeferred: true }),
     "claude-gateway",
   );
   // Legacy modelToolLoading overrides are ignored: only the global toolLoading setting applies.
@@ -980,7 +971,6 @@ test("toolLoading Always (an explicit choice) sends no defer_loading, includes O
   for (const [providerId, model] of [
     ["copilot", { model: "claude-opus-4-7", source: "claude" }],
     ["pi", { model: "claude-sonnet-4-6", source: "botkins-claude" }],
-    ["omp", { model: "claude-sonnet-4-6", source: "botkins-claude" }],
     ["copilot", { model: "gpt-5.4", source: "copilot" }],
     ["claude", { model: "claude-sonnet-4-6" }],
     ["codex", { model: "gpt-5.4" }],

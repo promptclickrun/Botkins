@@ -1,6 +1,6 @@
 // Searching past chats: session_search and session_read, for every bot on every harness.
 //
-// Every harness (Copilot, Claude Code, Codex, OpenCode, Pi, OMP, ACP agents) leaves its turns in the
+// Every harness (Botkins, Copilot, Claude Code, Codex, OpenCode, Pi, ACP agents) leaves its turns in the
 // same place: each chat's `messages` in the workspace. So one search here covers all of them, needs no
 // harness's own session files, and works the same for a phone, the command line and a bot.
 //

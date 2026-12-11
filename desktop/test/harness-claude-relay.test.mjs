@@ -454,7 +454,7 @@ test("a caller that offers both the bare and the prefixed name keeps each distin
   assert.equal(names.called(names.native("ask_person")), "ask_person");
 });
 
-test("Pi/OMP-shaped request (string vs block content, harness cache_control, is_error and nested tool_result, trailing date, email reminder)", () => {
+test("Pi-shaped request (string vs block content, harness cache_control, is_error and nested tool_result, trailing date, email reminder)", () => {
   const piSystem = [{ type: "text", text: "Pi system prompt", cache_control: { type: "ephemeral" } }];
   const piTools = [
     { name: "fetch_chunk", description: "Fetch chunk", input_schema: { type: "object", properties: { id: { type: "string" } } }, cache_control: { type: "ephemeral" } },
@@ -516,7 +516,7 @@ test("Pi/OMP-shaped request (string vs block content, harness cache_control, is_
   assert.equal(prefixThrough(sent2, [0, 0]), prefixThrough(sent1, [0, 0]));
   assert.equal(breakpoints(sent2), 4);
 
-  // Call 3: OMP/Pi nested array tool_result with is_error: true, email reminder appended inside nested text blocks, and wrapped trailing date.
+  // Call 3: Pi nested array tool_result with is_error: true, email reminder appended inside nested text blocks, and wrapped trailing date.
   const ompNested = [
     { type: "text", text: "Error line 1" },
     { type: "text", text: "Error line 2" },
@@ -571,7 +571,7 @@ test("Pi/OMP-shaped request (string vs block content, harness cache_control, is_
   assert.equal(prefixThrough(sent3, [3, 0]), prefixThrough(sent2, [3, 0]));
   assert.equal(breakpoints(sent3), 4);
 
-  // Wrapped <system-reminder> trailing date variant also folds cleanly on the same OMP/Pi shape.
+  // Wrapped <system-reminder> trailing date variant also folds cleanly on the same Pi shape.
   const wrappedNative3 = structuredClone(native3);
   wrappedNative3.messages.at(-1).content[0].text = DATE_WRAPPED;
   const sent3Wrapped = JSON.parse(transformMessagesBody(wire(wrappedNative3), queried3).toString("utf8"));

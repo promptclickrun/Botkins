@@ -181,7 +181,6 @@ const BRAND: Record<string, string> = {
   codex: "#10A37F",
   copilot: "#8534F3",
   pi: "#3B6FD8",
-  omp: "#0E9AA7",
   opencode: "#6B6560",
   grok: "#3D3D3D",
   kiro: "#9046FF",

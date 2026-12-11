@@ -1,8 +1,7 @@
-// In-chat plan support for Pi and OMP: the `update_plan` tool (with optional explicit
-// dependencies) plus conversion/reconciliation with OMP's native `todoPhases` state. The plan is
-// kept in Botkins' `{ rows, dependencies }` format so `todos()`, the chat's task list (`mapTodos`)
-// and Botkins' "keep the work moving" rules (desktop/keep-moving.mjs) behave identically across
-// Copilot, Pi and OMP.
+// In-chat plan support for Pi: the `update_plan` tool (with optional explicit dependencies).
+// The plan is kept in Botkins' `{ rows, dependencies }` format so `todos()`, the chat's task list
+// (`mapTodos`) and Botkins' "keep the work moving" rules (desktop/keep-moving.mjs) behave
+// identically across Botkins, Copilot and Pi.
 import { defineTool } from "../provider.mjs";
 
 /** Steps in one plan. */
@@ -108,69 +107,7 @@ export function planSignature(plan) {
   return normalized ? JSON.stringify(normalized) : "";
 }
 
-const ompStatus = (status) => {
-  const s = String(status || "").toLowerCase();
-  if (s === "completed" || s === "done" || s === "complete" || s === "finished") return "completed";
-  if (s === "in_progress" || s === "in-progress" || s === "inprogress" || s === "active" || s === "running") return "in_progress";
-  if (s === "abandoned" || s === "cancelled" || s === "canceled" || s === "skipped") return "abandoned";
-  return "pending";
-};
-
-/** Converts Botkins' `{ rows, dependencies }` into OMP's `set_todos` phases payload. */
-export function planToOmpPhases(plan) {
-  const normalized = toTodoResult(plan);
-  if (!normalized?.rows?.length) return [];
-  return [{ name: "Plan", tasks: normalized.rows.map((row) => ({ content: row.title, status: ompStatus(row.status) })) }];
-}
-
-/**
- * Converts OMP's native `todoPhases` (`[{ name, tasks: [{ content, status }] }]`) into Botkins'
- * `{ rows, dependencies }`. Reuses IDs and existing explicit dependencies for matching task titles
- * from `existingPlan`, and never invents dependencies from phase or task order.
- */
-export function planFromOmpPhases(phases, existingPlan = null, { allowEmpty = false } = {}) {
-  if (!Array.isArray(phases)) return null;
-  const flat = [];
-  for (const phase of phases) {
-    for (const task of Array.isArray(phase?.tasks) ? phase.tasks : []) {
-      const title = typeof task?.content === "string" ? task.content.replace(/\s+/g, " ").trim().slice(0, TEXT_LIMIT) : "";
-      if (!title) continue;
-      flat.push({ title, status: ompStatus(task?.status) });
-      if (flat.length >= PLAN_LIMIT) break;
-    }
-    if (flat.length >= PLAN_LIMIT) break;
-  }
-  const existing = toTodoResult(existingPlan);
-  if (!flat.length) return allowEmpty || existing ? { rows: [], dependencies: [] } : null;
-  // Reconcile IDs by exact title (preserving order for duplicates) so native OMP updates keep
-  // stable step IDs and retain any explicit dependencies already recorded via update_plan.
-  const unusedByTitle = new Map();
-  const usedIds = new Set();
-  for (const row of existing?.rows ?? []) {
-    const list = unusedByTitle.get(row.title) ?? [];
-    list.push(row.id);
-    unusedByTitle.set(row.title, list);
-  }
-  let nextNum = 1;
-  const allocId = () => {
-    while (usedIds.has("omp-" + nextNum)) nextNum++;
-    const id = "omp-" + nextNum++;
-    usedIds.add(id);
-    return id;
-  };
-  const rows = flat.map((item) => {
-    const matches = unusedByTitle.get(item.title);
-    const id = matches?.length ? matches.shift() : allocId();
-    usedIds.add(id);
-    return { id, title: item.title, status: item.status };
-  });
-  const rowIds = new Set(rows.map((row) => row.id));
-  // Keep only previously recorded explicit dependencies whose steps are still present; never invent new ones.
-  const dependencies = (existing?.dependencies ?? []).filter((dep) => rowIds.has(dep.todoId) && rowIds.has(dep.dependsOn));
-  return { rows, dependencies };
-}
-
-/** The `update_plan` tool for Pi and OMP sessions: saves rows + explicit dependencies and notifies Botkins. */
+/** The `update_plan` tool for Pi sessions: saves rows + explicit dependencies and notifies Botkins. */
 export function updatePlanTool(session) {
   return defineTool("update_plan", {
     family: "projects",

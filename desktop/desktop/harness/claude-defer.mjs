@@ -24,7 +24,7 @@ const MAX_SESSIONS = 200;
 const MAX_REGEX_CHARS = 200;
 const MAX_SEARCH_CAP = 12;
 
-/** Core harness built-in tools (Copilot, Pi, OMP) plus `tool_search` that stay always-loaded. */
+/** Core harness built-in tools (Botkins, Copilot, Pi) plus `tool_search` that stay always-loaded. */
 export const DEFAULT_CLAUDE_CORE_TOOLS = new Set([
   "tool_search",
   "bash",
@@ -51,16 +51,15 @@ export const DEFAULT_CLAUDE_ALWAYS_TOOLS = new Set([
   ...DEFAULT_ALWAYS_TOOLS,
 ]);
 
-/** Unwraps Pi (`mcp__botkins__<name>`), OMP (`mcp__botkins_<name>`), and MCP (`botkins-<name>`) prefixes for Botkins tools. */
+/** Unwraps Pi (`mcp__botkins__<name>`) and MCP (`botkins-<name>`) prefixes for Botkins tools. */
 export function unwrapBotkinsToolName(name) {
   if (typeof name !== "string" || !name) return "";
   if (name.startsWith("mcp__botkins__")) return name.slice("mcp__botkins__".length);
-  if (name.startsWith("mcp__botkins_")) return name.slice("mcp__botkins_".length);
   if (name.startsWith("botkins-")) return name.slice("botkins-".length);
   return name;
 }
 
-/** Whether a tool name refers to Botkins's client-side `tool_search` tool (on Copilot, Pi, or OMP). */
+/** Whether a tool name refers to Botkins's client-side `tool_search` tool (on Botkins, Copilot, or Pi). */
 export function isSearchToolName(name) {
   return unwrapBotkinsToolName(name) === "tool_search";
 }
