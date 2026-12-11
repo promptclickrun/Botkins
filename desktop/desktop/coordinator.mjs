@@ -22,6 +22,7 @@ import { roleOfMember, visible } from "./link/team.mjs";
 import { defineTool } from "./providers/provider.mjs";
 import { turnLive } from "./child-work.mjs";
 import { unseenMessages } from "./groups.mjs";
+import { agentSpeaker } from "./team-turn.mjs";
 import { placeProjectCard } from "./link/project-cards.mjs";
 import {
   DECISION_PROVIDERS,
@@ -261,7 +262,7 @@ export class Coordinator {
    * commands are not approved yet asks the person first when `ask` is given (a coordinator's turn), else refuses.
    * Returns { chatId, where, branch? }.
    */
-  async startThread(projectId, { botId, prompt, where = "worktree", title } = {}, { by = "person", ask, author, wake, turn } = {}) {
+  async startThread(projectId, { botId, prompt, where = "worktree", title } = {}, { by = "person", ask, author, from, wake, turn } = {}) {
     const project = this.ws.projects.get(projectId);
     if (typeof prompt !== "string" || !prompt.trim() || prompt.length > MAX_PROMPT) throw new Error("Give the thread a prompt (up to 32,000 characters).");
     if (!["worktree", "checkout", "chat"].includes(where)) throw new Error("Choose worktree, checkout or chat.");
@@ -275,7 +276,7 @@ export class Coordinator {
       chat.title = clip(title?.trim() || prompt.trim().split("\n")[0], 80);
       chat.thread = { by, startedAt: Date.now(), ...(wake && { depth: wake.depth }) };
       this.ws.save();
-      const turn = this.ws.submit(chatId, prompt, { delivery: "queue", keepTitle: true, ...(author && { author }) });
+      const turn = this.ws.submit(chatId, prompt, { delivery: "queue", keepTitle: true, ...(author && { author }), ...(from?.kind === "agent" && { from }) });
       turn?.catch?.((error) => console.error("Thread turn:", error?.message ?? error));
     } else {
       if (where === "worktree") {
@@ -293,7 +294,7 @@ export class Coordinator {
           await this.ws.jobs.approveSetup(project.id, undefined, info.hash);
         }
       }
-      [chatId] = await this.ws.jobs.start(project.id, { botIds: [bot.id], prompt, where, ...(title?.trim() && { topic: title.trim() }), ...(turn && { turn }) }, author);
+      [chatId] = await this.ws.jobs.start(project.id, { botIds: [bot.id], prompt, where, ...(title?.trim() && { topic: title.trim() }), ...(turn && { turn }), ...(from?.kind === "agent" && { from }) }, author);
       const chat = this.ws.chat(chatId);
       if (title?.trim()) chat.title = clip(title.trim(), 80);
       chat.thread = { by, startedAt: Date.now(), ...(wake && { depth: wake.depth }) };
@@ -542,7 +543,7 @@ export class Coordinator {
     return (chat?.messages ?? [])
       .filter((m) => m.text && !m.interim && m.role !== "command" && m.runId !== skipRunId)
       .slice(-6)
-      .map((m) => ({ from: m.projectCard ? "Botkins (result card)" : m.role === "user" ? m.author?.name ?? "Person" : name(m.botId), text: m.text }));
+      .map((m) => ({ from: m.projectCard ? "Botkins (result card)" : m.role === "user" ? agentSpeaker(m.from) || m.author?.name || "Person" : name(m.botId), text: m.text }));
   }
 
   /**
@@ -708,7 +709,7 @@ export class Coordinator {
           if (!target) throw new Error("No bot is called “" + ref + "”.");
           const effective = where ?? (p.folder ? "worktree" : "chat");
           const ask = async (view) => (await this.ws.interactions.request(chat, task, view)).action === "approve";
-          const result = await this.startThread(p.id, { botId: target.id, prompt, where: effective, title }, { by: "coordinator", ask, author: task?.author, wake: { depth } });
+          const result = await this.startThread(p.id, { botId: target.id, prompt, where: effective, title }, { by: "coordinator", ask, author: task?.author, ...(task?.from?.kind === "agent" && { from: task.from }), wake: { depth } });
           if (result.declined) return "The person declined the worktree setup, so no thread was started.";
           return result;
         },

@@ -2938,9 +2938,21 @@ export class LinkHost extends EventEmitter {
     }
     if (!REMOTE_METHODS.has(method)) throw new Error("That can't be done from a phone.");
     // A credential reference is filled in at a few fixed places of three calls, and refused everywhere else.
+    // Who is calling, and on what, is the link's own word (methods.mjs: only the owner's own device, never a
+    // gadget or a browser, may mark a message as an outside agent's). The team rides with the state, which the
+    // app's snapshot does not hold, so that mark's id can be checked against the people's as well as the bots'.
+    // Still built only when a method reads it, so idle polls never rebuild the snapshot.
+    let withTeam = null;
+    const linkStore = this.store;
     const { args: callArgs, secrets: resolvedSecrets } = await this.credentials.resolve(
       method,
-      remoteArgs(method, forApp, { deviceId: session.deviceId, uploads: this.uploads, get state() { return getState(); } }),
+      remoteArgs(method, forApp, {
+        deviceId: session.deviceId,
+        uploads: this.uploads,
+        get state() { return (withTeam ??= { ...getState(), team: linkStore.data.team }); },
+        principal,
+        deviceKind: deviceKindOf,
+      }),
     );
     // Inline channel secrets (channelAdd/channelUpdate) are scrubbed from responses and errors too.
     const inlineSecrets =

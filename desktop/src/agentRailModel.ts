@@ -25,7 +25,9 @@ export type IncomingAgentRailModel = {
   kind: "incoming";
   from: MessageFrom;
   senderName: string;
-  senderBotId: string;
+  /** The sending bot's id, or the outside agent's. Only a bot's id may be looked up among the bots. */
+  senderId: string;
+  senderBotId?: string;
   via: MessageFrom["via"];
   viaLabel: string;
   hostLabel?: string;
@@ -78,15 +80,16 @@ export type TaskHandoffRailModel = {
   ariaLabel: string;
 };
 
-/** True when a chat message was sent by another bot (not by a person). */
+/** True when a chat message was sent by another bot, or by an agent outside Botkins: nobody typed it, so it is never a person's bubble. */
 export function isAgentMessage(message: Pick<Message, "role" | "from"> | null | undefined): message is Pick<Message, "role" | "from"> & { from: MessageFrom } {
-  return !!message && message.role === "user" && message.from?.kind === "bot";
+  return !!message && message.role === "user" && (message.from?.kind === "bot" || message.from?.kind === "agent");
 }
 
-/** Human-readable channel label for a bot-to-bot message. */
+/** Human-readable channel label for a message nobody typed. */
 export function viaLabel(via: MessageFrom["via"], hostLabel?: string): string {
   if (via === "task") return "Task Board";
   if (via === "remote") return hostLabel ? "Remote · " + hostLabel : "Remote";
+  if (via === "external") return "External agent";
   return "Teamwork";
 }
 
@@ -119,7 +122,7 @@ export function foldPreview(text: string): { preview: string; collapsible: boole
   return { preview, collapsible: true };
 }
 
-/** Builds the display model for an incoming bot-to-bot message in the recipient's chat. */
+/** Builds the display model for an incoming message in the recipient's chat: another bot's, or an outside agent's. */
 export function buildIncomingRail(
   message: Pick<Message, "role" | "text" | "time" | "from">,
   options: {
@@ -129,11 +132,13 @@ export function buildIncomingRail(
 ): IncomingAgentRailModel | null {
   if (!isAgentMessage(message)) return null;
   const from = message.from;
-  const matchedBot = options.bots?.find((b) => b.id === from.botId);
-  const senderName = (from.name || matchedBot?.name || "a bot").trim();
+  // An outside agent's id is its own computer's, so it is never looked up among this chat's bots:
+  // a bot that happened to carry the same id would lend it a face and a name.
+  const matchedBot = from.kind === "bot" ? options.bots?.find((b) => b.id === from.botId) : undefined;
+  const senderName = (from.name || matchedBot?.name || (from.kind === "agent" ? "an agent" : "a bot")).trim();
   const hostLabel = from.hostName?.trim() || undefined;
   const sourceChatId =
-    from.chatId && (!options.accessibleChatIds || options.accessibleChatIds.has(from.chatId))
+    from.kind === "bot" && from.chatId && (!options.accessibleChatIds || options.accessibleChatIds.has(from.chatId))
       ? from.chatId
       : undefined;
   const { title: taskTitle, body } = readableAgentBody(message.text, from.via);
@@ -143,7 +148,8 @@ export function buildIncomingRail(
     kind: "incoming",
     from,
     senderName,
-    senderBotId: from.botId,
+    senderId: from.kind === "agent" ? from.agentId : from.botId,
+    ...(from.kind === "bot" && { senderBotId: from.botId }),
     via: from.via,
     viaLabel: channel,
     hostLabel,
@@ -573,7 +579,7 @@ export function isAnswerReceipt(
   message: Pick<Message, "role" | "text" | "from" | "receipt" | "answer"> | null | undefined,
   previous?: (Pick<Message, "role"> & { request?: unknown }) | null,
 ): boolean {
-  if (!message || message.role !== "user" || message.from?.kind === "bot") return false;
+  if (!message || message.role !== "user" || isAgentMessage(message)) return false;
   if (message.receipt === true || !!message.answer) return true;
   if (a2uiActionPromptLabel(message.text) !== null) return true;
   return !!previous?.request && KNOWN_RECEIPT_TEXTS.has(message.text);

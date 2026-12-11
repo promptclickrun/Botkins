@@ -330,8 +330,8 @@ export type Mention =
   | { kind: "board"; id: string; label: string; board?: "feed" | "idea" | "goal"; body?: string; links?: { url: string; title?: string }[] };
 /** What the composer sends for a mention; the main process checks it and fills in the label. */
 export type MentionInput = { kind: "project" | "board" | "task"; id: string } | { kind: "file" | "wiki"; path: string };
-/** Structured sender metadata for bot-to-bot messages (teamwork, task handoffs, remote dispatches). */
-export type MessageFrom = {
+/** Structured sender metadata for a bot-to-bot message (teamwork, a task handoff, a remote dispatch). */
+export type BotMessageFrom = {
   kind: "bot";
   botId: string;
   name: string;
@@ -340,6 +340,28 @@ export type MessageFrom = {
   chatId?: string;
   via: "teamwork" | "task" | "remote";
 };
+/**
+ * Structured sender metadata for a message an agent outside Botkins sent from a terminal
+ * (`botkins identity set`, desktop/docs/terminal.md). `agentId` is the sending computer's stable
+ * id for that agent: clearing the identity keeps it, so setting one again is the same agent.
+ * The name, role and about are what the sending computer says about itself; what the receiving
+ * computer trusts is the device, which must be signed in as the owner. A bot is told this is an
+ * external agent, never the owner.
+ */
+export type AgentMessageFrom = {
+  kind: "agent";
+  agentId: string;
+  name: string;
+  role?: string;
+  about?: string;
+  /** Where the agent lives, in its own words ("Muse"). */
+  source?: string;
+  emoji?: string;
+  hostName?: string;
+  via: "external";
+};
+/** Who sent a message nobody typed: another bot, or an agent outside Botkins. */
+export type MessageFrom = BotMessageFrom | AgentMessageFrom;
 /** A chat transcript's format and what goes in it ("chat-export-v1"). */
 export type ChatExportFormat = "md" | "txt" | "csv";
 export type ChatExportOptions = { format?: ChatExportFormat; fork?: string; includeTools?: boolean; timeZone?: string };
@@ -385,7 +407,7 @@ export type Message = {
   botId?: string;
   /** A team member's stamped identity. The original displayed text is unchanged. */
   author?: { memberId: string; name: string };
-  /** Structured sender metadata when another bot sent this message. */
+  /** Structured sender metadata when another bot, or an agent outside Botkins, sent this message. */
   from?: MessageFrom;
   /** Metadata when this message was posted by a Workflow Output step. */
   fromWorkflow?: { workflowId: string; workflowName: string; runId: string };
@@ -1103,7 +1125,7 @@ export type TeamAsk = {
   /** The bot that asked. */
   fromBotId: string;
   /** Structured sender metadata set by the backend. */
-  from?: MessageFrom;
+  from?: BotMessageFrom;
   remote?: { hostId: string; hostName: string; botName: string };
   message: string;
   expecting?: string;
@@ -1127,7 +1149,7 @@ export type TaskHandoff = {
   toolCallId?: string;
   botId: string;
   fromBotId: string;
-  from?: MessageFrom;
+  from?: BotMessageFrom;
   title: string;
   details?: string;
   priority?: TaskPriority;

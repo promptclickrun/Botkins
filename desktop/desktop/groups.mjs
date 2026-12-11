@@ -2,6 +2,7 @@
 // Each member keeps its own Copilot session. Before a member replies it receives what the others
 // said since its last turn, so every bot answers from the whole conversation.
 import { randomUUID } from "node:crypto";
+import { agentSpeaker } from "./team-turn.mjs";
 
 export const GROUP_MIN = 2;
 export const GROUP_MAX = 6;
@@ -150,7 +151,8 @@ export function catchUp(chat, bot, bots, speakerOf = () => "", since) {
     if (m.role === "assistant" && m.botId === bot.id && since === undefined) continue;
     if (m.role === "command" || (!m.text && !m.attachments?.length)) continue;
     // A project's result card (desktop/coordinator.mjs) is Botkins' notice about other bots' work: data, not a speaker.
-    const who = m.projectCard ? "Botkins (result card)" : m.role === "user" ? speakerOf(m) || "Person" : (bots.find((b) => b.id === m.botId)?.name ?? "A bot");
+    // An outside agent is named as the agent, whoever was asked to name the people.
+    const who = m.projectCard ? "Botkins (result card)" : m.role === "user" ? agentSpeaker(m.from) || speakerOf(m) || "Person" : (bots.find((b) => b.id === m.botId)?.name ?? "A bot");
     const quote = m.quote ? "(replying to: " + m.quote.trim().slice(0, 400) + ")\n" : "";
     const attached = m.role === "user" && m.attachments?.length
       ? "\n[Attached: " + m.attachments.map((a) => (a.name ? a.name + " (" + a.path + ")" : a.path)).join(", ") + "]"

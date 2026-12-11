@@ -1204,7 +1204,7 @@ function ChatViewBody({
       const markdown = transcriptMarkdown(
         chat.title,
         messages.map((m) => ({
-          speaker: m.role === "user" ? m.author?.name ?? "You" : m.role === "command" ? "Command" : botName(m.botId),
+          speaker: m.from?.name?.trim() || (m.role === "user" ? m.author?.name ?? "You" : m.role === "command" ? "Command" : botName(m.botId)),
           when: m.time ? new Date(m.time).toLocaleString() : undefined,
           text: m.text ?? "",
         })),

@@ -351,6 +351,59 @@ function cleanMentions(mentions) {
   return kept;
 }
 
+// An outside agent's mark on a message: who sent it, when it was not a person
+// and not a bot of this workspace. An agent that lives outside Botkins (Muse, say) can reach a bot
+// through the owner's own devices, and without a mark its words would look like the owner's. The
+// whole marker is { kind: "agent", agentId, name, role?, about?, source?, emoji?, hostName?,
+// via: "external" }: no botId, chatId or hostId, and nothing else, so nothing in it may be read as
+// a bot of this workspace or as a person. `via` is written here, never taken from the caller, so a
+// message from outside can never claim it came by teamwork or a task. A bot's own mark
+// (kind "bot") is Botkins' to make, inside the app: a device that sends one gets nothing.
+const AGENT_ID = /^agent_[a-f0-9]{32}$/;
+/**
+ * A host that keeps an outside agent's mark on a message says so with this name. A sender with an
+ * identity set never sends to a host without it: an older host would drop the mark and the
+ * message would land as the owner's (desktop/terminal/control.mjs chat.send fails closed).
+ */
+export const AGENT_SENDER_CAPABILITY = "agent-sender-v1";
+const AGENT_LIMITS = { name: 60, role: 80, about: 240, source: 40, emoji: 16, hostName: 60 };
+// Control characters, marks that turn text around and characters that take no room: the wide list
+// of desktop/shown-text.mjs, written out again because the link is shared with the phone and reads
+// nothing of the app. Brackets are refused too: they are how a message says who sent it, so a name
+// that held them could be made to look like somebody else's mark. So are < and >, which would let a
+// name close a quoted conversation (canvas.mjs <earlier-conversation>) and speak outside it.
+const AGENT_UNSHOWN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u034f\u115f\u1160\u180e\u3164\uffa0\ufe00-\ufe0f\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}[\]<>]/u;
+
+/**
+ * An outside agent's marker, checked whole, or undefined when it is not one. Nothing is fixed up
+ * quietly beyond trimming a field's ends and writing `via`: a field that is too long, holds a
+ * second line, a bracket or a character that takes no room, a key the marker does not hold, or an
+ * id that is already a bot's or a person's here (`state.bots`, `state.team`, "owner") turns the
+ * whole marker away, so the message goes as it would have without one rather than as half an
+ * agent. An optional field with nothing in it is simply left out. Who may send one at all is
+ * `remoteArgs`' to say (the owner's own device, never a member's, a gadget or a browser); this
+ * only says what one is, so the app can check a marker again wherever a message reaches it.
+ */
+export function agentFrom(raw, state) {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  if (raw.kind !== "agent" || typeof raw.agentId !== "string" || !AGENT_ID.test(raw.agentId)) return undefined;
+  if (!Object.keys(raw).every((key) => ["kind", "agentId", "via", ...Object.keys(AGENT_LIMITS)].includes(key))) return undefined;
+  const taken = new Set(["owner", ...(state?.bots ?? []).map((bot) => bot?.id), ...(state?.team?.members ?? []).map((member) => member?.id), ...(state?.team?.people ?? []).map((person) => person?.id)]);
+  if (taken.has(raw.agentId)) return undefined;
+  const marker = { kind: "agent", agentId: raw.agentId };
+  for (const [field, limit] of Object.entries(AGENT_LIMITS)) {
+    const value = raw[field];
+    if (value === undefined || value === null) continue;
+    if (typeof value !== "string") return undefined;
+    const text = value.trim();
+    if (!text) continue;
+    if (text.length > limit || AGENT_UNSHOWN.test(text)) return undefined;
+    marker[field] = text;
+  }
+  if (!marker.name) return undefined;
+  return { ...marker, via: "external" };
+}
+
 // A folder on the computer: its whole path from the top of the disk, with no step that climbs.
 const folderPath = (value) => typeof value === "string" && value.length > 0 && value.length <= 4096 && !value.includes("\0") && !climbs(value) && /^([\\/]|[A-Za-z]:[\\/])/.test(value);
 const refuse = (sentence) => {
@@ -733,9 +786,12 @@ function catalogArgs(method, args) {
  * Arguments as a phone may send them. A call that stands in for a file or folder dialog is cut to
  * the shape above and refused with a sentence when it has another. A message can attach only files this phone uploaded itself
  * (`context.uploads`, for `context.deviceId`); any other attachment is dropped without a word, and the
- * path kept is the file's real one. Its mentions are cleaned to the shapes above.
+ * path kept is the file's real one. Its mentions are cleaned to the shapes above. Who a message
+ * is from is never the device's to say as it likes: `context.principal` and `context.deviceKind`
+ * are what the link itself knows of the caller (server.mjs), and with neither, a message carries
+ * no mark at all.
  */
-export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
+export function remoteArgs(method, args, { deviceId, uploads, state, principal, deviceKind } = {}) {
   // A chat's workspace files: a whole path that never climbs, a query (workspace-paths.mjs).
   const workspaceFiles = workspaceFileArgs(method, args);
   if (workspaceFiles) return workspaceFiles;
@@ -1066,7 +1122,13 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
   }
   if (method === "send" && args[2] && typeof args[2] === "object") {
     // routerPolicy and dispatchModel are Botkins' own (routed work handing on its policy and model): never from a device.
-    const { attachments, mentions, tz: rawTz, location: rawLocation, routerPolicy: _policy, dispatchModel: _model, ...options } = args[2];
+    // Who the message is from is not the device's word either: `author` is the member the link checked (the app
+    // stamps it, desktop/device-call.mjs), and `from` as sent could claim to be a bot of this workspace. Both go.
+    // The one mark that may come back is an outside agent's, checked whole (agentFrom), and only from the owner's
+    // own device: a member's message is the member's, a gadget's words are spoken and transcribed, and a browser
+    // is the least trusted thing paired here. A caller the link did not name gets no mark.
+    const { attachments, mentions, tz: rawTz, location: rawLocation, routerPolicy: _policy, dispatchModel: _model, author: _author, from: rawFrom, ...options } = args[2];
+    const from = principal?.kind === "owner" && deviceKind !== "gadget" && deviceKind !== "browser" ? agentFrom(rawFrom, state) : undefined;
     const own = [];
     for (const item of Array.isArray(attachments) ? attachments : []) {
       const path = uploads?.ownFile(deviceId, item?.path);
@@ -1104,7 +1166,7 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
       }
       if (Object.keys(loc).length > 0) location = loc;
     }
-    return [args[0], args[1], { ...options, ...(tz && { tz }), ...(location && { location }), ...(own.length && { attachments: own }), ...(said.length && { mentions: said }) }];
+    return [args[0], args[1], { ...options, ...(from && { from }), ...(tz && { tz }), ...(location && { location }), ...(own.length && { attachments: own }), ...(said.length && { mentions: said }) }];
   }
   if (method === "interjectTask") {
     const id = typeof args[0] === "string" ? args[0].trim() : "";

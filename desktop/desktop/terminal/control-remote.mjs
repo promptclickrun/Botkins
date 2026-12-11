@@ -409,6 +409,8 @@ export function createRemoteControl({ service, workspace, link }) {
           ...(message.time && { time: new Date(message.time).toISOString() }),
           ...(tools.length && { tools }),
           ...(message.router && { router: message.router }),
+          ...(message.from && { from: message.from }),
+          ...(message.author && { author: message.author }),
           interim: message.interim,
         };
       })

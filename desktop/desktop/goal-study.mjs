@@ -84,7 +84,8 @@ export function hasOwnerChatActivitySince(ws, botId, since = 0) {
     const messages = Array.isArray(chat.messages) ? chat.messages : [];
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i];
-      if (!m || m.role !== "user") continue;
+      // A bot's or an outside agent's message is not the owner being here.
+      if (!m || m.role !== "user" || m.from) continue;
       const t = Number(m.time) || 0;
       if (t > cutoff) return true;
       if (t > 0 && t <= cutoff) break;
@@ -100,9 +101,13 @@ export function collectOwnerChatExcerpts(ws, botId, since = 0, { maxMessages = M
   for (const chat of ws.state?.chats ?? []) {
     if (!isEligibleOwnerConversation(ws, chat, botId)) continue;
     const messages = Array.isArray(chat.messages) ? chat.messages : [];
+    // Turns a bot or an outside agent wrote the message for, and the replies to them: an agent's
+    // words about the owner are not the owner's, and a reply quoting them is not evidence either.
+    const marked = new Set(messages.filter((m) => m?.role === "user" && m.from && m.runId).map((m) => m.runId));
     for (let i = 0; i < messages.length; i++) {
       const m = messages[i];
       if (!m || (m.role !== "user" && m.role !== "assistant")) continue;
+      if (m.from || (m.runId && marked.has(m.runId))) continue;
       if (m.role === "user" && m.author?.memberId && m.author.memberId !== "owner") continue;
       const t = Number(m.time) || 0;
       if (t <= cutoff) continue;

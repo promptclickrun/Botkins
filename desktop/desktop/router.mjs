@@ -30,6 +30,7 @@ import { meterLimit } from "./modeldetails.mjs";
 import { turnLive } from "./child-work.mjs";
 import { modelSwitchMessage } from "./model-switch.mjs";
 import { recordCanvas } from "./canvas.mjs";
+import { agentSpeaker } from "./team-turn.mjs";
 import { createSandbox, applySandbox, keepSandbox, removeSandbox, snapshot, diffTrees, repoRoot } from "./router-sandbox.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
@@ -1793,7 +1794,8 @@ export class Router {
       .filter((m) => (m.role === "user" || m.role === "assistant") && !m.interim && m.runId !== runId && typeof m.text === "string" && m.text.trim())
       .slice(-MAX_RECENT)
       .map((m) => ({
-        from: m.role === "user" ? (roleOnly ? "User" : this.scrub(m.author?.name ?? "Person")) : "Assistant",
+        // An outside agent is never the user: named where names go, and only an agent where they do not.
+        from: m.role === "user" ? (m.from?.kind === "agent" ? (roleOnly ? "External agent" : this.scrub(agentSpeaker(m.from))) : roleOnly ? "User" : this.scrub(m.author?.name ?? "Person")) : "Assistant",
         text: m.text,
       }));
   }

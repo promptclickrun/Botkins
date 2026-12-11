@@ -404,6 +404,8 @@ export function chatsApi({ workspace, handlers, bot, remote }) {
             ...(tools.length && { tools }),
             // Botkins Router ("model-router-v1"): how the reply was made.
             ...(message.router && { router: message.router }),
+            ...(message.from && { from: message.from }),
+            ...(message.author && { author: message.author }),
             interim: message.interim,
           };
         })

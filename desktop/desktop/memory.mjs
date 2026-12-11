@@ -440,7 +440,9 @@ export class Memory {
    */
   tools(bot, chat, run, task, { catalog = false } = {}) {
     if (!catalog && !isOwnerOnlyChat(this.ws, chat)) return [];
-    const readOnly = !!(chat.helper || run?.panelId || run?.scheduleId || run?.taskId || run?.workflowRunId);
+    // An outside agent's turn reads memory and never writes it: what an agent said is not what the
+    // person said, and a turn it started must not be able to make it durable in the person's name.
+    const readOnly = !!(chat.helper || run?.panelId || run?.scheduleId || run?.taskId || run?.workflowRunId || task?.from?.kind === "agent");
     let changes = 0;
     const tool = (name, description, properties, required, handler) =>
       defineTool(name, {

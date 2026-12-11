@@ -44,6 +44,8 @@ import { permissionsApi } from "./control-permissions.mjs";
 import { parseScopedId, scopeId } from "../unified-hosts.mjs";
 import { chatViewMark, createRemoteControl, isRemoteChatWorking, remoteChatCount, remoteWorkingIds } from "./control-remote.mjs";
 import { checkReach } from "./reach.mjs";
+import { createAgentIdentity, externalAgentFrom, IdentityError } from "./identity.mjs";
+import { AGENT_SENDER_CAPABILITY } from "../link/methods.mjs";
 import { normaliseConfig } from "../providers/keyed/config.mjs";
 
 const WAIT_MS = 25_000;
@@ -213,7 +215,7 @@ export function controlApi(service) {
         }
       : undefined;
     if (!workspace.inChat(chat.id, "owner")) chat = withoutProactiveAlerts(chat);
-    const messages = chat.messages.map((message, index) => ({ index, role: message.role, text: message.text ?? "", ...(message.interim && { interim: true }) })).filter((message) => message.index >= after && !message.interim && !isSilentMessage(message));
+    const messages = chat.messages.map((message, index) => ({ index, role: message.role, text: message.text ?? "", ...(message.from?.kind === "agent" && { from: message.from }), ...(message.interim && { interim: true }) })).filter((message) => message.index >= after && !message.interim && !isSilentMessage(message));
     const request = workspace.interactions.snapshot().find((entry) => entry.chatId === chat.id);
     return {
       chatId: chat.id,
@@ -239,6 +241,42 @@ export function controlApi(service) {
 
   const remoteControl = createRemoteControl({ service, workspace, link });
   const { remote, isUnified, focusedHost, localHostName, remoteEntries, findRemoteBot } = remoteControl;
+  // Who this command line sends as, when it is an agent outside Botkins and not the person
+  // (desktop/terminal/identity.mjs). The folder is read lazily and may be missing: the desktop
+  // app's socket and the terminal host both have one, a stand-in service in a test may not, and
+  // building these calls must not be what fails. It is this host's own file, never its config,
+  // which the app has none of.
+  const agentIdentity = createAgentIdentity({ dataDir: () => service.paths?.dataDir, log: (line) => log?.info?.(line) });
+  /** An identity call, with the store's own refusal said as the socket's error. */
+  const identityCall = (work) => {
+    try {
+      return { identity: work() };
+    } catch (error) {
+      throw error instanceof IdentityError ? new ControlError(error.message, error.code) : error;
+    }
+  };
+  /**
+   * The `from` a message sent from here carries, or null: none set, the caller said
+   * `{ noIdentity: true }` (the command line's --no-identity), or the identity could not be
+   * read. A bad identity file never stops a message: it goes out as the person, as it did
+   * before there was one, and the log says why.
+   */
+  const sentFrom = (mark) => {
+    if (mark !== null && typeof mark === "object" && !Array.isArray(mark) && mark.noIdentity === true) return null;
+    try {
+      const identity = agentIdentity.get();
+      if (!identity) return null;
+      let hostName;
+      try {
+        hostName = localHostName();
+      } catch {
+        hostName = undefined;
+      }
+      return externalAgentFrom(identity, hostName);
+    } catch {
+      return null;
+    }
+  };
   const remoteBotView = (entry, host, snapshot, scoped) => ({
     id: scoped ? scopeId(host.id, entry.id) : entry.id,
     name: entry.name,
@@ -928,26 +966,41 @@ export function controlApi(service) {
      * could choose; one that sets up a schedule of it (`/every 1m /name`) arms it. So it is sent as a script command only with
      * `{ agreed: true }` as the last argument: the caller showed the person the command and its words and got a yes (the command
      * line asks at a terminal, or takes --yes). Without it the call is refused. Any other message is plain text and needs no mark.
+     *
+     * When an agent identity is set here (`botkins identity`), the message carries it as its `from`,
+     * to a bot on this computer and to one on another alike, unless the mark says
+     * `{ noIdentity: true }`. A message that says an agent sent it never runs a script, agreed or
+     * not: a script command with an identity on it is refused, and --no-identity is how a person
+     * runs one as themselves. Only this computer's script commands are known here; a message to
+     * another computer carries the same `from` and no leave to run a script, so it is plain text there.
      */
     async "chat.send"([chatId, message, mark], { signal } = {}) {
+      // Read before the chat is looked up, so a local and a remote send say the same thing about who sent it.
+      const from = sentFrom(mark);
       const target = await remoteControl.resolveChatTarget(chatId, signal);
       if (target) {
         const existing = target.entry.snapshot.chats?.find((c) => c.id === target.rawId);
         const before = remoteChatCount(existing);
         const body = text(message, 200_000, "a message");
+        // Fails closed: a host that doesn't keep an agent's mark would show this message as the owner's.
+        const caps = target.entry?.host?.capabilities ?? target.entry?.parts?.meta?.capabilities ?? [];
+        if (from && !caps.includes(AGENT_SENDER_CAPABILITY))
+          throw new ControlError((target.host?.name ?? "That computer") + " runs an older Botkins that doesn't keep an agent identity on a message, so this one would land as the owner's. Nothing was sent. Update Botkins there, or send it with --no-identity to send it as yourself.", "IDENTITY_UNSUPPORTED");
         const clientMessageId = remoteControl.newClientMessageId();
         remoteControl.followChat(target.hostId, target.rawId);
-        await remote().callHost(target.hostId, "send", [target.rawId, body, { delivery: "queue", clientMessageId }]);
+        await remote().callHost(target.hostId, "send", [target.rawId, body, { delivery: "queue", clientMessageId, ...(from && { from }) }]);
         remoteControl.recordPendingSend(target.hostId, target.rawId, { clientMessageId, text: body, beforeCount: before, isMain: existing?.main === true });
         return { chatId: target.chatId, after: before, clientMessageId };
       }
       const chat = workspace.chat(String(chatId));
       const before = chat.messages.length;
       const script = typeof message === "string" ? workspace.scriptCommandIn(message) : null;
+      if (script && from)
+        throw new ControlError("/" + script.name + " is a script command, and this message would go out as " + from.name + ", the agent identity set here. A message from an agent never runs a script on this computer, so nothing was sent. To run it as yourself, send it again with --no-identity (or give `{ \"noIdentity\": true }` as the last argument). To say the words to the bot instead, put something before the slash.", "IDENTITY_SCRIPT_COMMAND");
       const agreed = mark !== null && typeof mark === "object" && !Array.isArray(mark) && mark.agreed === true;
       if (script && !agreed)
         throw new ControlError("/" + script.name + " is a script command" + (script.via ? ", and /" + script.via + " would run it again and again" : "") + ": it runs a script on this computer with the words after its name. Show the person the command and its words, and give `{ \"agreed\": true }` as the last argument (on the command line, `botkins chat` asks at a terminal, or takes --yes).", "NEEDS_YES");
-      handlers.send(chat.id, text(message, 200_000, "a message"), { delivery: "queue", ...(script && { allowScript: true }) });
+      handlers.send(chat.id, text(message, 200_000, "a message"), { delivery: "queue", ...(script && { allowScript: true }), ...(from && { from }) });
       return { chatId: chat.id, after: before };
     },
     /** A chat as it stands. With `wait`, answers when it differs from what the caller has (`seen`: stream length, message count, working), or after a while. */
@@ -1191,6 +1244,14 @@ export function controlApi(service) {
     "telemetry.status": () => handlers.telemetryStatus(),
     "telemetry.set": ([on]) => handlers.setTelemetry(on === true),
 
+    // ── The agent this command line sends as ────────────────────────────────────────────────
+    // One identity for this host (desktop/terminal/identity.mjs): { agentId, name, role?, about?,
+    // source?, emoji? }, or null when none is set and messages go out as the person. The id is
+    // minted here on the first set and kept through a rename and a clear; a caller never gives one.
+    "identity.get": () => identityCall(() => agentIdentity.get()),
+    "identity.set": ([fields]) => identityCall(() => agentIdentity.set(fields)),
+    "identity.clear": () => identityCall(() => agentIdentity.clear()),
+
     methods: () => ({ control: Object.keys(api).sort(), workspace: Object.keys(handlers).sort() }),
   };
   // Tools (MCP servers), skills, and a bot's tools, skills and access (desktop/terminal/control-tools.mjs).
@@ -1199,7 +1260,7 @@ export function controlApi(service) {
   Object.assign(api, pluginsApi({ workspace, handlers, bot, signIns, log: (line) => log?.info?.(line) }));
   // The rest of the workspace, one file for each area (desktop/terminal/control-<area>.mjs). A name that is there already is not replaced.
   for (const area of [botsApi, chatsApi, routinesApi, projectsApi, wikiApi, peopleApi, prefsApi, credentialsApi, voiceApi, imagesApi, spacesApi, sharingApi, teamApi, appsApi, nodeApi, channelsApi, paymentsApi, simulatorsApi, permissionsApi]) {
-    for (const [name, call] of Object.entries(area({ workspace, handlers, bot, signIns, selection, remote: remoteControl }))) {
+    for (const [name, call] of Object.entries(area({ workspace, handlers, bot, signIns, selection, remote: remoteControl, sentFrom }))) {
       if (Object.hasOwn(api, name)) throw new Error("Two control calls have the name " + name + ".");
       api[name] = call;
     }

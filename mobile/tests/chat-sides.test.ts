@@ -63,3 +63,19 @@ test("a person's messages in a row show their name and badge on the first only",
   // A member viewing: the owner's run continues, their own doesn't count.
   assert.deepEqual([...continuingKeys(items, "m_ben")], ["2", "9"]);
 });
+
+test("an agent outside Botkins is never this phone's own person", () => {
+  // It carries no author, and no author means the owner, so every rule here has to say so.
+  const gus = {
+    role: "user",
+    text: "Gordie, is the build green?",
+    from: { kind: "agent", agentId: "agent-1", name: "Gus", source: "Muse", emoji: "🦞", hostName: "Gus", via: "external" },
+  } as Message;
+  assert.equal(sideOf(gus, "owner"), "left");
+  assert.equal(sideOf(gus, "m_ana"), "left");
+  assert.equal(personTag(gus, undefined, "owner", names), "", "its divider names it, not a person's tag");
+  assert.equal(personTag(gus, undefined, "m_ana", names), "");
+  const item = (key: string, message: Message) => ({ kind: "message", key, message });
+  // It breaks a person's run, so Ana is named again after it, and it never continues one.
+  assert.deepEqual([...continuingKeys([item("1", ana), item("2", gus), item("3", ana), item("4", ana)], "owner")], ["4"]);
+});

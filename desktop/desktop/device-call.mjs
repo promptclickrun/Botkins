@@ -45,10 +45,21 @@ const FOR_A_PERSON = {
  * The arguments of a call as a person's: a message the person sends, or a turn they send again, may be a script command
  * (desktop/script-commands.mjs). A call that comes from the window (main.mjs) or from a paired device (below) is a person's;
  * a call from the control socket is not, unless the person agreed (desktop/terminal/control.mjs). `send` takes it as an option
- * in its third argument, `retry` in its second.
+ * in its third argument, `retry` in its second. A message that carries an outside agent's mark is the exception
+ * wherever it came from: an agent is not a person, so it never runs a script command.
  */
 export function asPerson(name, args) {
-  if (name === "send") return [args[0], args[1], { ...(args[2] && typeof args[2] === "object" ? args[2] : {}), allowScript: true }, ...args.slice(3)];
+  if (name === "send") {
+    const options = args[2] && typeof args[2] === "object" ? args[2] : {};
+    // A message marked as an outside agent's (link/methods.mjs agentFrom, or the command line's own
+    // identity) is not a person's, whoever's device it arrived on: its "/name" is ordinary text, and
+    // a mark of a person's that rode along with it goes too.
+    if (options.from?.kind === "agent") {
+      const { allowScript: _person, ...rest } = options;
+      return [args[0], args[1], rest, ...args.slice(3)];
+    }
+    return [args[0], args[1], { ...options, allowScript: true }, ...args.slice(3)];
+  }
   if (name === "retry") return [args[0], { allowScript: true }];
   return args;
 }

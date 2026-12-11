@@ -126,7 +126,7 @@ export function continuesPerson(previous: FeedRow | undefined, row: FeedRow, me:
   const person = (one: FeedRow | undefined): string | null => {
     if (!one || one.kind !== "message") return null;
     const message = one.message;
-    if (message.role !== "user" || message.from?.kind === "bot" || one.receipt || isAnswerReceipt(message)) return null;
+    if (message.role !== "user" || isAgentMessage(message) || one.receipt || isAnswerReceipt(message)) return null;
     return authorOf(message);
   };
   const who = person(row);

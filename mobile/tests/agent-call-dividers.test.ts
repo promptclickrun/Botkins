@@ -5,6 +5,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chatTimeline, type Item } from "../src/features/chat/turn";
+import { incomingCallLine } from "../src/features/chat/agentCalls";
+import { isAgentMessage, viaLabel } from "../src/features/chat/agentRailModel";
+import { continuesPerson, feedItemType } from "../src/features/chat/feedModel";
 import type { Run } from "../src/link/types";
 
 const T0 = 1_700_000_000_000;
@@ -102,4 +105,20 @@ test("the chat history draws no agent rail: ChatScreen, FoldRow and Messages don
   // Both platforms draw agent-call and model-handoff dividers with the one ChatDivider.
   assert.match(readFileSync(join(dir, "ChatScreen.tsx"), "utf8"), /<ChatDivider text=\{item\.text\}/);
   assert.match(readFileSync(join(dir, "TurnRoute.tsx"), "utf8"), /export function HandoffDivider[\s\S]*<ChatDivider /);
+});
+
+test("an agent outside Botkins wrote to the bot: the same divider as the computer, and an agent's row", () => {
+  const from = { kind: "agent" as const, agentId: "agent-1", name: "Gus", role: "Sam's assistant", about: "A lobster.", source: "Muse", emoji: "🦞", hostName: "Gus", via: "external" as const };
+  assert.equal(incomingCallLine(from, "glory", bots), "🦞 Gus (Muse) wrote to Glory");
+  assert.equal(incomingCallLine({ ...from, hostName: "Mac Studio" }, "glory", bots), "🦞 Gus (Muse) on Mac Studio wrote to Glory");
+  assert.equal(incomingCallLine({ kind: "bot", botId: "alfie", name: "Alfie" }, "glory", bots), "Alfie called Glory");
+  const message = { role: "user" as const, text: "Is the build green?", from };
+  assert.equal(isAgentMessage(message), true);
+  assert.equal(viaLabel("external"), "External agent");
+  // The list draws it as an agent's row, and it never continues a person's run of messages.
+  const row = { kind: "message", key: "g", message } as never;
+  const ana = { kind: "message", key: "a", message: { role: "user", text: "Hi", author: { memberId: "m_ana", name: "Ana" } } } as never;
+  assert.equal(feedItemType(row), "message:agent");
+  assert.equal(continuesPerson(ana, row, "owner"), false);
+  assert.equal(continuesPerson(row, ana, "owner"), false);
 });

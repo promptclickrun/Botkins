@@ -498,6 +498,31 @@ const OWNER_ONLY_TOOLS = new Set([
   "resolve_location",
 ]);
 
+/**
+ * What an outside agent's turn never gets (workspace.mjs accessForTurn `agent`). Its name is what it
+ * says of itself and the trusted thing is the owner's paired device, so its turn keeps the bot's
+ * ordinary tools but nothing that spends money, fills or reads a secret, drives a browser or a
+ * screen, sets up a script, writes what every bot reads later, or says where the person is.
+ */
+const AGENT_DENIED_FAMILIES = new Set(["payments", "secureInputs", "browser", "computerUse", "scriptCommands", "plugins"]);
+const AGENT_DENIED_TOOLS = new Set([
+  ...OWNER_ONLY_TOOLS,
+  "memory_save",
+  "memory_forget",
+  "profile_write",
+  "people_update",
+  "wiki_write",
+  "wiki_edit",
+  "wiki_organize",
+  "proactive_rule",
+  "routine_create",
+  "workflow_create",
+  "imessage_send",
+  "imessage_send_rich",
+  "mail_send",
+  "phone_mail_compose",
+]);
+
 const MCP_SERVER_FAMILY_RE = /^mcp:([a-z0-9][a-z0-9_-]{0,63})$/i;
 
 /** Stable lowercase slug for an MCP server name, matching `mcp-apps.mjs:proxyPrefix`. */
@@ -788,6 +813,9 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
     if (family === "plugins" && access?.plugins === false) return true;
     if (isMcpFamily && access?.mcp === false) return true;
   }
+
+  // An outside agent's turn (workspace.mjs accessForTurn `agent`).
+  if (access?.agent && (AGENT_DENIED_FAMILIES.has(family) || AGENT_DENIED_TOOLS.has(toolName))) return true;
 
   // Helper chat: only record-reading tools
   if (isHelper) {

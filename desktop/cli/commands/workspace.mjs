@@ -125,6 +125,13 @@ async function turn(context, chatId, message, { live, typed = false }) {
   // A message that is a script command runs a script on this computer with the words after its name. A message that a person
   // typed at the prompt is theirs; one that came on the command line (-m) is shown first, and the person says yes (or --yes does).
   const script = await client.call("chat.scriptCommand", chatId, message);
+  // With an agent identity set here, a script command is refused before anyone is asked: the
+  // service would refuse it after the yes anyway (IDENTITY_SCRIPT_COMMAND), so the question is moot.
+  if (script && context.options?.["no-identity"] !== true) {
+    const identity = (await client.call("identity.get").catch(() => null))?.identity;
+    if (identity?.name)
+      throw new CliError("/" + shownText(script.name) + " is a script command, and this message would go out as " + shownText(identity.name) + ", the agent identity set here. A message from an agent never runs a script, so nothing was sent. Send it with --no-identity to run it as yourself.", EXIT.failed, "IDENTITY_SCRIPT_COMMAND");
+  }
   if (script && !typed) {
     const name = shownText(script.name);
     context.stderr.write(
@@ -139,7 +146,11 @@ async function turn(context, chatId, message, { live, typed = false }) {
     }
   }
   const isCompact = /^\/compact(?:\s|$)/i.test(String(message ?? "").trim());
-  const sent = await client.call("chat.send", chatId, message, ...(script ? [{ agreed: true }] : []));
+  // The mark the service reads: a yes to a script command, and --no-identity, which sends this
+  // message as the person while an agent identity is set here (`botkins identity`). With neither
+  // to say, no mark is given at all, as before there was an identity to leave off.
+  const mark = { ...(script && { agreed: true }), ...(context.options?.["no-identity"] === true && { noIdentity: true }) };
+  const sent = await client.call("chat.send", chatId, message, ...(Object.keys(mark).length ? [mark] : []));
   let printed = "";
   let seen;
   let answered = new Set();
@@ -789,14 +800,15 @@ export const workspace = {
   },
   chat: {
     summary: "Talk to a bot",
-    usage: "botkins chat <bot> [-m <message>] [--chat <id> | --new] [--yes]",
+    usage: "botkins chat <bot> [-m <message>] [--chat <id> | --new] [--yes] [--no-identity]",
     options: {
       yes: { type: "boolean", about: "With -m: agree to run a script command that the message is, without asking" },
+      "no-identity": { type: "boolean", about: "Send as you, not as the agent identity set here (see `botkins identity`)" },
       message: { type: "string", short: "m", value: "text", about: "Send one message, print the reply and return (\"-\" reads it from standard input)" },
       chat: { type: "string", value: "id", about: "Continue this chat instead of Main chat" },
       new: { type: "boolean", about: "Start an ordinary new chat instead of Main chat" },
     },
-    details: "Without -m, a prompt opens: type a message and Enter. Ctrl-C stops a reply; Ctrl-D, or /quit, leaves. The chat is an ordinary one: a paired phone shows it too. When the bot asks for an approval, the request is shown on standard error and you are asked at a terminal. With no terminal the request is refused: no flag approves it. A message that is a script command (/name words) runs a script on this computer: with -m it is shown, and you are asked first (--yes answers for you when there is no terminal); a line typed at the prompt is yours and is sent.",
+    details: "Without -m, a prompt opens: type a message and Enter. Ctrl-C stops a reply; Ctrl-D, or /quit, leaves. The chat is an ordinary one: a paired phone shows it too. When the bot asks for an approval, the request is shown on standard error and you are asked at a terminal. With no terminal the request is refused: no flag approves it. A message that is a script command (/name words) runs a script on this computer: with -m it is shown, and you are asked first (--yes answers for you when there is no terminal); a line typed at the prompt is yours and is sent. While an agent identity is set here (`botkins identity`), a message says that agent sent it rather than you, at the prompt as well as with -m; --no-identity sends as you. A message from an agent never runs a script command, so one is refused until it is sent with --no-identity.",
     async run(context) {
       if (context.args.length !== 1) throw usage("Name the bot (its name or id).");
       const { client, color } = context;

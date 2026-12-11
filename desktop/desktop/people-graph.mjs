@@ -2580,7 +2580,8 @@ export function explainPeopleGraph(ws, opts = {}) {
  */
 export function peopleTools(ws, bot, chat, run, task, { catalog = false } = {}) {
   if (!catalog && !isOwnerOnlyChat(ws, chat)) return [];
-  const readOnly = !!(chat.helper || run?.panelId || run?.scheduleId || run?.taskId || run?.workflowRunId);
+  // An outside agent's turn reads the people and never changes them (as memory.mjs).
+  const readOnly = !!(chat.helper || run?.panelId || run?.scheduleId || run?.taskId || run?.workflowRunId || task?.from?.kind === "agent");
   let updates = 0;
 
   const tool = (name, description, properties, required, handler) =>

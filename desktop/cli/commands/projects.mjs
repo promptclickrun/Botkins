@@ -372,13 +372,13 @@ export const projectsCommands = {
       },
       talk: {
         summary: "Open the project's own chat, or send it a message for one agent",
-        usage: "botkins projects talk <project> [<message>…] [--bot <bot>] [--model <model>]",
-        options: { bot: { type: "string", value: "bot", about: "The agent that answers (name or id). Without it, the agent of the last message there" }, model: { type: "string", value: "model", about: "The model for this one message (an id from `botkins models`). Without it, the agent's own" } },
+        usage: "botkins projects talk <project> [<message>…] [--bot <bot>] [--model <model>] [--no-identity]",
+        options: { bot: { type: "string", value: "bot", about: "The agent that answers (name or id). Without it, the agent of the last message there" }, model: { type: "string", value: "model", about: "The model for this one message (an id from `botkins models`). Without it, the agent's own" }, "no-identity": { type: "boolean", about: "Send as yourself, not as the agent identity set here (`botkins identity`)" } },
         details: "A project has one chat of its own, where you pick the agent, and its model, for each message. The chat is made the first time. With no message this sends nothing and prints the chat's id; read it with `botkins chat read <id>`. A message is plain text, never a script command.",
         async run(context) {
           if (!context.args.length) throw usage("Name the project (its name or id).");
           const [ref, ...words] = context.args;
-          const options = { ...(context.options.bot && { bot: context.options.bot }), ...(context.options.model && { model: context.options.model }), ...(words.length && { message: words.join(" ") }) };
+          const options = { ...(context.options.bot && { bot: context.options.bot }), ...(context.options.model && { model: context.options.model }), ...(words.length && { message: words.join(" ") }), ...(context.options["no-identity"] === true && { noIdentity: true }) };
           const talked = await context.client.call("projects.talk", ref, options);
           context.print(talked, (result) => (words.length ? "Sent to " + safe(result.agent?.name ?? "the agent") + " in the chat of " : "The chat of ") + safe(result.project.name) + ": " + result.chatId + ".");
         },

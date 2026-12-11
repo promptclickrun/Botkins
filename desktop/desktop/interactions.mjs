@@ -248,8 +248,12 @@ export class Interactions {
           .digest("hex")
       : null;
     const mode = this.ws.effectiveApproval ? this.ws.effectiveApproval(chat) : (chat.approval ?? this.ws.state.settings.approval);
+    // An outside agent's turn asks every time: it never rides the owner's YOLO, Approve all, read-only
+    // yeses or remembered approvals, and an "Always allow" given on it is not kept for the chat.
+    const agentTurn = task?.from?.kind === "agent";
     if (
       !request.managed &&
+      !agentTurn &&
       (mode === "all" ||
         // YOLO is per chat: only a coding chat set to YOLO, whose folder still exists, runs without asking.
         // External channel chats never auto-approve via YOLO. A request to leave or loosen the sandbox still asks.
@@ -273,7 +277,7 @@ export class Interactions {
       }),
     });
     if (task.stopped || task.ended || !["approve", "remember"].includes(action)) return { allow: false };
-    if (action === "remember" && key) {
+    if (action === "remember" && key && !agentTurn) {
       chat.approvals = [...new Set([...(chat.approvals || []), key])];
       this.ws.save();
     }

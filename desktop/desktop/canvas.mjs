@@ -2,6 +2,7 @@ import { associateHelper, helperId } from "./activity.mjs";
 import { reasoningPreview } from "./link/reasoning-preview.mjs";
 import { isStepCoveredByRail } from "./link/activityModel.mjs";
 import { toolKind } from "./tool-kind.mjs";
+import { agentSpeaker } from "./team-turn.mjs";
 import { addRequest, billingOf, BILLING, recordedModel, requestRow, speedLedger } from "./pricing/index.mjs";
 import { resolveContextBreakdown } from "./tool-schema-size.mjs";
 // Chat canvas helpers: reasoning, usage, context, todos, background helpers,
@@ -349,7 +350,8 @@ export function forkTranscript(messages, botName, cap = 30000) {
   for (const m of messages) {
     // A model-switch divider is a line in the chat, never part of the conversation a model reads.
     if (!m.text?.trim() || m.modelSwitch) continue;
-    const who = m.role === "user" ? "User" : m.role === "command" ? "Command" : botName;
+    // An outside agent's message keeps its writer through a fork, a moved session and a compaction.
+    const who = m.role === "user" ? agentSpeaker(m.from) || "User" : m.role === "command" ? "Command" : botName;
     let text = m.text.trim();
     if (m.quote) text = "(replying to: " + m.quote.trim().slice(0, 400) + ")\n" + text;
     if (m.attachments?.length) text += "\n[attached: " + m.attachments.map((a) => a.name).join(", ") + "]";
@@ -407,7 +409,8 @@ export function compactionTranscript(chat, botName, { end = chat.messages?.lengt
   for (const m of messages) {
     // A model-switch divider is a line in the chat, never part of the conversation a model reads.
     if (!m.text?.trim() || m.modelSwitch) continue;
-    const who = m.role === "user" ? "User" : m.role === "command" ? "Command" : botName;
+    // An outside agent's message keeps its writer through a fork, a moved session and a compaction.
+    const who = m.role === "user" ? agentSpeaker(m.from) || "User" : m.role === "command" ? "Command" : botName;
     let text = m.text.trim();
     if (m.quote) text = "(replying to: " + m.quote.trim().slice(0, 400) + ")\n" + text;
     if (m.attachments?.length) text += "\n[attached: " + m.attachments.map((a) => a.name).join(", ") + "]";

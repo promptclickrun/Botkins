@@ -147,6 +147,8 @@ export class SessionSearch {
         ...(conv !== chat && { fork: conv.activeFork ?? true }),
         index,
         role: message.role,
+        // Whose words: an outside agent's or a member's message is never shown as the person's.
+        ...(message.from?.kind === "agent" && { from: { kind: "agent", name: message.from.name } }),
         snippet: words.some((w) => low.includes(w)) ? snippet(message.text, low, words) : clip(flat(message.text), SNIPPET),
       });
       return true;
@@ -264,7 +266,7 @@ export class SessionSearch {
       const text = clip(String(m.text ?? ""), MESSAGE_CHARS);
       if (used + text.length > READ_CHARS && messages.length) break;
       used += text.length;
-      messages.push({ index, role: m.role, time: m.time ? new Date(Number(m.time)).toISOString() : null, text });
+      messages.push({ index, role: m.role, time: m.time ? new Date(Number(m.time)).toISOString() : null, ...(m.from?.kind === "agent" && { from: { kind: "agent", name: m.from.name } }), text });
     }
     return { chatId: chat.id, title: chat.title ?? "", total: list.length, messages };
   }

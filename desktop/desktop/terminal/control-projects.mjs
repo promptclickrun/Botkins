@@ -50,7 +50,7 @@ function pick(list, ref, what, see, label = (entry) => entry.name) {
 /** The mark of a caller that showed the person what happens and got their yes at a terminal or in the app. */
 const personAgreed = (mark) => mark !== null && typeof mark === "object" && !Array.isArray(mark) && mark.agreed === true;
 
-export function projectsApi({ workspace, handlers, bot }) {
+export function projectsApi({ workspace, handlers, bot, sentFrom = () => null }) {
   const state = () => workspace.state;
   const projects = () => state().projects ?? [];
   const project = (ref) => pick(projects(), ref, "project", "botkins projects list");
@@ -405,7 +405,8 @@ export function projectsApi({ workspace, handlers, bot }) {
     /**
      * The project's own chat ("project-chat-v1"), made the first time. With `message`, sends it to one agent:
      * `options` { bot?: name or id (else the agent of the last message there), message?: text, model?: model id }.
-     * A message here is plain text: it is never a script command.
+     * A message here is plain text: it is never a script command. With an agent identity set here
+     * (`botkins identity`) it carries that identity, as `chat.send` does, unless `noIdentity: true`.
      */
     async "projects.talk"([ref, options = {}]) {
       const found = project(ref);
@@ -418,7 +419,8 @@ export function projectsApi({ workspace, handlers, bot }) {
         if (workspace.scriptCommandIn(words)) throw new ControlError("A project chat takes plain messages, not script commands.", "BAD_ARGUMENT");
         const agentId = chosen?.id ?? chat.lastAgent ?? chat.botId;
         const model = options.model !== undefined ? { model: text(options.model, 200, "the model") } : undefined;
-        handlers.send(chatId, words, { delivery: "queue", agent: { botId: agentId, ...(model && { model }) } });
+        const from = sentFrom(options.noIdentity === true ? { noIdentity: true } : undefined);
+        handlers.send(chatId, words, { delivery: "queue", agent: { botId: agentId, ...(model && { model }) }, ...(from && { from }) });
       }
       const agentId = chat.lastAgent ?? chat.botId;
       const agent = state().bots.find((entry) => entry.id === agentId);

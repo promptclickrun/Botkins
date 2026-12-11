@@ -1,7 +1,9 @@
-// A message another bot sent into this chat (a teammate's ask, a task handed to this chat's bot, a
-// remote dispatch), the same as the computer's (desktop/src/IncomingAgentMessage.tsx): a
-// "Alfie called Glory" divider (ChatDivider, as a model handoff), then the message as plain text,
-// so nothing it said leaves the history. The call's run is in the calling chat's Workers notch.
+// A message nobody typed into this chat: another bot's (a teammate's ask, a task handed to this
+// chat's bot, a remote dispatch), or an agent outside Botkins writing from a terminal under the
+// identity it set. The same as the computer's (desktop/src/IncomingAgentMessage.tsx): a divider
+// naming who it was ("Alfie called Glory", "🦞 Gus (Muse) wrote to Gordie"; ChatDivider, as a
+// model handoff), then the message as plain text, so nothing it said leaves the history. A call's
+// run is in the calling chat's Workers notch.
 import { View } from "react-native";
 import type { Bot, Message } from "@/link/types";
 import { Markdown, space, T } from "@/ui";

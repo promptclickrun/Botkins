@@ -224,7 +224,8 @@ export function transcriptOf(chat, { botName = () => "", personName = () => "", 
     let tools;
     // In a group chat the bots share a turn's run: each bot's reply gets its own steps, once.
     const toolsKey = message.runId + "\u0000" + (message.botId ?? "");
-    if (includeTools && agent && message.runId && !toolsTaken.has(toolsKey)) {
+    // Steps belong to the reply that took them: an outside agent's message (an "Agent" turn too) shares its run, never its steps.
+    if (includeTools && message.role === "assistant" && message.runId && !toolsTaken.has(toolsKey)) {
       toolsTaken.add(toolsKey);
       tools = toolLines(runById.get(message.runId), message.botId);
     }

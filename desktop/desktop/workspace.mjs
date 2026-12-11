@@ -202,7 +202,7 @@ import { createGoalStudyPass } from "./goal-study.mjs";
 import { ComputerUse } from "./computer-use.mjs";
 import { DeviceSimulators } from "./simulators.mjs";
 import { Interactions } from "./interactions.mjs";
-import { MAX_CONTINUATIONS, mergedPrompt, nextMove, openSteps, takeBatch } from "./keep-moving.mjs";
+import { MAX_CONTINUATIONS, mergedPrompt, nextMove, openSteps, senderKey, takeBatch } from "./keep-moving.mjs";
 import { recordActivity } from "./activity.mjs";
 import {
   compactionTranscript,
@@ -320,7 +320,7 @@ import { migrateWorkspaceFile, SqliteWorkspaceStore, WORKSPACE_DB_FILENAME } fro
 import { Access } from "./access.mjs";
 import { SessionSearch } from "./session-search.mjs";
 import { HowToBotkins } from "./how-to-botkins.mjs";
-import { memberCanSpaces, narrower, personName, speakerContext, speakerPrompt, turnAccess } from "./team-turn.mjs";
+import { agentName, agentSpeaker, memberCanSpaces, narrower, personName, speakerContext, speakerPrompt, turnAccess } from "./team-turn.mjs";
 import { Spaces } from "./spaces.mjs";
 import { a2uiTools, attachRunA2uiSurfaces, handleChatA2uiAction, handleChatA2uiFunction, handleChatA2uiPatchData, hasPendingRunA2uiSurfaces } from "./a2ui-host.mjs";
 import { PAIR_COMMAND, buildPairA2uiSurface, parsePairCommand } from "./pair-command.mjs";
@@ -428,7 +428,7 @@ function mergeMessages(first, all) {
   return {
     ...first,
     ...(tz && { tz }),
-    text: mergedPrompt(all.map((each) => quotedPrompt(each.text, each.quote))),
+    text: mergedPrompt(all.map((each) => quotedPrompt(each.text, each.quote)), agentName(first.from)),
     quote: undefined,
     attachments,
     mentions: all.flatMap((each) => each.refs.list),
@@ -1403,12 +1403,14 @@ export class Workspace {
             list.filter(item => {
               if (item.taskReviewId) return false;
               const task = this.active.get(id);
-              const sameAuthor = (item.author?.memberId ?? "owner") === (task?.author?.memberId ?? "owner");
-              return task?.session?.interruptsForSteering || (item.id !== task?.delivering && !(item.steer && sameAuthor && task?.deliverSteer && !item.text.startsWith("/")));
-            }).map(({ id, text, attachments, clientMessageId, steerFailed }) => ({
+              const sameSender = senderKey(item) === senderKey(task);
+              return task?.session?.interruptsForSteering || (item.id !== task?.delivering && !(item.steer && sameSender && task?.deliverSteer && !item.text.startsWith("/")));
+            }).map(({ id, text, attachments, clientMessageId, steerFailed, from }) => ({
               ...clientMessageTag(clientMessageId),
               id,
               text,
+              // An outside agent's waiting message is shown as the agent's, not as the person's own.
+              ...(from && { from }),
               ...(attachments?.length && { attachments }),
               ...(steerFailed && { steerFailed: true }),
             })),
@@ -2180,10 +2182,13 @@ export class Workspace {
         ? rawQuote.trim().slice(0, 4000)
         : undefined;
     const chat = this.state.chats.find((c) => c.id === chatId);
-    if (chat?.main && MAIN_RESET.test(prompt.trim())) return this.changeMainFork(chat.id, "reset", undefined, undefined, author?.memberId ?? "owner");
-    if (chat && RELOAD_TOOLS.test(prompt.trim())) return this.reloadTools(chat.id);
-    if (chat && COST_COMMAND.test(prompt.trim())) return this.costCommand(chat.id, prompt, { ...context, author, allowScript, from, proactiveCheck });
-    if (chat && PAIR_COMMAND.test(prompt.trim())) {
+    // Botkins' own commands are a person's. An outside agent's "/new", "/cost" or "/pair" is text for the
+    // bot, marked as the agent's (desktop/team-turn.mjs), never a command run here in the owner's name.
+    const agentSent = from?.kind === "agent";
+    if (chat?.main && !agentSent && MAIN_RESET.test(prompt.trim())) return this.changeMainFork(chat.id, "reset", undefined, undefined, author?.memberId ?? "owner");
+    if (chat && !agentSent && RELOAD_TOOLS.test(prompt.trim())) return this.reloadTools(chat.id);
+    if (chat && !agentSent && COST_COMMAND.test(prompt.trim())) return this.costCommand(chat.id, prompt, { ...context, author, allowScript, from, proactiveCheck });
+    if (chat && !agentSent && PAIR_COMMAND.test(prompt.trim())) {
       return this.runPairCommand(chat.id, prompt, {
         ...context,
         author,
@@ -2193,7 +2198,7 @@ export class Workspace {
         proactiveCheck,
       });
     }
-    if (chat && COMPACT_COMMAND.test(prompt.trim())) {
+    if (chat && !agentSent && COMPACT_COMMAND.test(prompt.trim())) {
       if (this.closing) throw new Error("Botkins is closing");
       if (chat.hostDispatch) throw new Error("Start a new chat to send this teammate a message.");
       this.assertCanCompact(chat, author);
@@ -2269,7 +2274,7 @@ export class Workspace {
       ...context,
       // Only a person's message, a routine's or a task's own prompt, and a schedule that a person made may be a script command.
       // Anything else that starts a turn (a proactive offer, a space or a panel asking, a retry by a program, the voice desk, a routine's follow-up) treats "/name" as the ordinary text it is.
-      ...(allowScript === true && { allowScript: true }),
+      ...(allowScript === true && !agentSent && { allowScript: true }),
       title: context.title || prompt.slice(0, 100),
       ...(agent && { agent }),
       ...(routeAuto && { routePending: true }),
@@ -2302,10 +2307,14 @@ export class Workspace {
       ...(agent && { agent }),
     }, voiceId);
     if (agent) chat.lastAgent = agent.botId;
-    if (!context.panelId && context.scheduleId == null && !proactiveCheck && !context.reaction) {
+    // A message with a mark on it was written by a bot or an outside agent, not a person: nobody is
+    // mentioned by a person in it, and it starts no workflow. The chat trigger reads the text and not
+    // the sender (desktop/workflows.mjs onChatMessage), so a distinct sender would not be enough:
+    // the event is simply not sent, and a workflow stays something a person sets off.
+    if (!from && !context.panelId && context.scheduleId == null && !proactiveCheck && !context.reaction) {
       this.recordHumanMentions(chat, prompt, { senderId: author?.memberId ?? "owner", senderName: author?.name });
     }
-    if (!context.panelId && context.scheduleId == null && !context.taskId && !context.workflowRunId && !chat.workflowId && !proactiveCheck && !context.reaction) {
+    if (!from && !context.panelId && context.scheduleId == null && !context.taskId && !context.workflowRunId && !chat.workflowId && !proactiveCheck && !context.reaction) {
       this.events.emit("chat.message", {
         chat,
         bot,
@@ -2460,11 +2469,12 @@ export class Workspace {
       const added = { role: "user", text: textField(item.text, 32000, "message"), ...clientMessageTag(item.clientMessageId), steeredRunId: run.id, joined: true, time: Date.now(),
         ...(itemTz && { tz: itemTz }),
         ...(item.author && { author: item.author }),
+        ...(item.from && { from: item.from }),
         ...(typeof item.quote === "string" && item.quote.trim() && { quote: item.quote.trim().slice(0, 4000) }),
         ...(attachments.length && { attachments }),
         ...(refs.list.length && { mentions: refs.list, context: refs.context }) };
       chat.messages.push(added);
-      this.recordHumanMentions(chat, added.text, { senderId: item.author?.memberId ?? "owner", senderName: item.author?.name });
+      if (!item.from) this.recordHumanMentions(chat, added.text, { senderId: item.author?.memberId ?? "owner", senderName: item.author?.name });
       all.push({ text: added.text, quote: added.quote, attachments, refs, ...(itemTz && { tz: itemTz }) });
     }
     return mergeMessages(first, all);
@@ -2541,6 +2551,10 @@ export class Workspace {
       attachments: [...attachments, ...mentionedFiles],
       quote,
       author: message.author,
+      // Who wrote it when no person did: a bot's mark, or an outside agent's. The turn is told so
+      // (speakerOf), only the same sender may steer into it (flushSteering), and an agent's turn
+      // reads memory without writing it (desktop/memory.mjs).
+      from: message.from,
       also: message.also,
       // A retried Botkins Router Cascade draft goes on in its own throwaway worktree (desktop/router.mjs planLegs).
       ...(recovering && run.router?.plan?.sandbox && !run.router.plan.done && { routerSandbox: run.router.plan.sandbox }),
@@ -2573,12 +2587,14 @@ export class Workspace {
     this.access.assertChat(chat, this.projects.botsOf(chat));
     // A job's setup, bring-in or removal is under way (desktop/jobs.mjs): its bot doesn't start meanwhile.
     if (this.jobs?.busy.has(chat.id)) throw new Error("This job is setting up or changing its worktree. Wait for that to finish.");
-    if (chat.main && typeof text === "string" && MAIN_RESET.test(text.trim()))
+    // As in `send`: an outside agent's slash text waits its turn as text, and runs nothing here.
+    const agentSent = options.from?.kind === "agent";
+    if (chat.main && !agentSent && typeof text === "string" && MAIN_RESET.test(text.trim()))
       return this.changeMainFork(chat.id, "reset", undefined, undefined, options.author?.memberId ?? "owner");
-    if (typeof text === "string" && RELOAD_TOOLS.test(text.trim())) return this.reloadTools(chat.id);
-    if (typeof text === "string" && COST_COMMAND.test(text.trim())) return this.costCommand(chat.id, text, options);
-    if (typeof text === "string" && PAIR_COMMAND.test(text.trim())) return this.runPairCommand(chat.id, text, options);
-    if (typeof text === "string" && COMPACT_COMMAND.test(text.trim())) {
+    if (!agentSent && typeof text === "string" && RELOAD_TOOLS.test(text.trim())) return this.reloadTools(chat.id);
+    if (!agentSent && typeof text === "string" && COST_COMMAND.test(text.trim())) return this.costCommand(chat.id, text, options);
+    if (!agentSent && typeof text === "string" && PAIR_COMMAND.test(text.trim())) return this.runPairCommand(chat.id, text, options);
+    if (!agentSent && typeof text === "string" && COMPACT_COMMAND.test(text.trim())) {
       return this.compact(chat.id, { ...options, prompt: text.trim() });
     }
     const { delivery, ...messageOptions } = options;
@@ -2586,12 +2602,17 @@ export class Workspace {
     if (isGroup(chat) && !chat.projectChat && options.attachments?.length)
       throw new Error("Group chats take text only. Send files in a chat with one bot.");
     const defaultDelivery = this.state.settings.chatDisplay?.busyDelivery ?? "steer";
-    const effectiveDelivery =
+    const asked =
       delivery === "steer" || delivery === "queue" || delivery === "interrupt"
         ? delivery
         : delivery === "default"
           ? defaultDelivery
           : "queue";
+    // An interrupt stops the turn under way. An outside agent may stop only its own; a message for
+    // someone else's turn waits its turn instead (keep-moving.mjs senderKey), and so does anyone's
+    // message into an agent's turn: neither side cuts the other off mid-reply.
+    const running = this.active.get(chat.id);
+    const effectiveDelivery = asked === "interrupt" && running && senderKey(running) !== senderKey({ author: options.author, from: options.from }) && (agentSent || running.from?.kind === "agent") ? "queue" : asked;
     const queuedTz = this.ownerMessageTz(chat, options);
     const queuedLoc = this.ownerMessageLocation(chat, options);
     const item = {
@@ -2601,7 +2622,7 @@ export class Workspace {
       ...(queuedTz && { tz: queuedTz }),
       ...(queuedLoc && { location: queuedLoc }),
       ...(options.notify === false && { notify: false }),
-      ...(options.allowScript === true && { allowScript: true }),
+      ...(options.allowScript === true && !agentSent && { allowScript: true }),
       ...(typeof options.voiceId === "string" && options.voiceId.length <= 256 && { voiceId: options.voiceId }),
       text: textField(text, 32000, "message"),
       attachments: validateAttachments(options.attachments),
@@ -2610,6 +2631,9 @@ export class Workspace {
       // Checked now so a bad mention is refused at once, and again when the message is sent.
       ...(this.mentions.resolve(chat, options.mentions, options.author).list.length && { mentions: options.mentions }),
       ...(options.author && { author: options.author }),
+      // The mark waits with the message, in the queue and in the file it is saved in, so a message
+      // read after a restart is still its sender's (desktop/keep-moving.mjs senderKey).
+      ...(options.from && { from: options.from }),
       ...(chat.projectChat && options.agent && { agent: projectAgentChoice(options.agent) }),
       // A routed job's policy or a task's own model waits with its message (send checks both again).
       ...(!options.author?.memberId && policyField(options.routerPolicy) && { routerPolicy: policyField(options.routerPolicy) }),
@@ -2643,14 +2667,15 @@ export class Workspace {
     const task = this.active.get(chat.id);
     if (!task?.deliverSteer || task.stopped) return;
     if (task.steering) return task.steering;
-    // A live session carries the active turn's tool/MCP permissions: never let a different author steer into it
-    // (they must queue for a fresh turn under their own permissions).
-    const sameAuthor = (a, b) => (a?.memberId ?? "owner") === (b?.memberId ?? "owner");
-    if (!this.queues.get(chat.id)?.some(q => q.steer && !q.text.startsWith("/") && sameAuthor(q.author, task.author))) return;
+    // A live session carries the active turn's tool/MCP permissions: never let a different sender steer into it
+    // (they must queue for a fresh turn under their own permissions). An outside agent is a sender of its
+    // own (desktop/keep-moving.mjs senderKey), so it steers into its own turn and into nobody else's,
+    // and the owner does not steer into an agent's either: each waits for a turn under its own name.
+    if (!this.queues.get(chat.id)?.some(q => q.steer && !q.text.startsWith("/") && senderKey(q) === senderKey(task))) return;
     const deliver = async () => {
       while (task.deliverSteer && !task.stopped) {
         const list = this.queues.get(chat.id);
-        const item = list?.find(q => q.steer && !q.text.startsWith("/") && sameAuthor(q.author, task.author));
+        const item = list?.find(q => q.steer && !q.text.startsWith("/") && senderKey(q) === senderKey(task));
         if (!item) break;
         task.delivering = item.id;
         try {
@@ -2659,7 +2684,7 @@ export class Workspace {
           const attachments = validateAttachments(item.attachments);
           const mentioned = refs.list.filter(m => m.kind === "file" && !attachments.some(a => a.path === m.path))
             .map(m => ({ kind: "file", path: m.path, name: m.label }));
-          const authored = this.speakerPrompt(item.text, chat, null, { author: item.author }, { line: false });
+          const authored = this.speakerPrompt(item.text, chat, null, { author: item.author, from: item.from }, { line: false });
           const steerTz = this.ownerMessageTz(chat, item);
           const steerLoc = this.ownerMessageLocation(chat, item);
           if (steerLoc && task.run?.id) this.turnLocations.set(task.run.id, steerLoc);
@@ -2680,9 +2705,10 @@ export class Workspace {
           addUserMessage(chat, { role: "user", text: item.text, ...clientMessageTag(item.clientMessageId), steeredRunId: task.run.id, time: Date.now(),
             ...(steerTz && { tz: steerTz }),
             ...(item.author && { author: item.author }),
+            ...(item.from && { from: item.from }),
             ...(item.quote && { quote: item.quote }), ...(attachments.length && { attachments }),
             ...(refs.list.length && { mentions: refs.list, context: refs.context }) }, item.voiceId);
-          this.recordHumanMentions(chat, item.text, { senderId: item.author?.memberId ?? "owner", senderName: item.author?.name });
+          if (!item.from) this.recordHumanMentions(chat, item.text, { senderId: item.author?.memberId ?? "owner", senderName: item.author?.name });
           const remaining = this.queues.get(chat.id)?.filter(q => q.id !== item.id);
           if (remaining?.length) this.queues.set(chat.id, remaining);
           else this.queues.delete(chat.id);
@@ -2805,7 +2831,7 @@ export class Workspace {
     if (this.closing || this.active.has(chatId) || this.isCompacting(chatId)) return;
     const list = this.queues.get(chatId);
     const chat = this.state.chats.find((c) => c.id === chatId);
-    // Messages from one person that wait together are read in one turn; someone else's keeps its own turn, in order.
+    // Messages from one sender that wait together are read in one turn; someone else's, an outside agent's among them, keeps its own turn, in order.
     const ready = list?.filter(item => !item.heldAfterStop);
     const { first: next, rest } = ready ? takeBatch(ready, (item) => this.canSend(chat, item)) : {};
     if (!next) return this.childWork.deliver(chat);
@@ -2825,6 +2851,7 @@ export class Workspace {
         quote: next.quote,
         mentions: next.mentions,
         author: next.author,
+        ...(next.from && { from: next.from }),
         ...(next.notify === false && { notify: false }),
         ...(next.title && { title: next.title }),
         ...(next.taskReviewId && { taskReviewId: next.taskReviewId }),
@@ -2865,6 +2892,7 @@ export class Workspace {
             runId: run.id,
             time,
             ...(next.author && { author: next.author }),
+            ...(next.from && { from: next.from }),
             ...(next.attachments?.length && { attachments: next.attachments }),
             ...(next.quote && { quote: next.quote }),
           }, next.voiceId);
@@ -2921,12 +2949,15 @@ export class Workspace {
     // A turn that began with several messages begins with all of them again.
     const merged = chat.messages
       .filter((m) => m.role === "user" && m.steeredRunId === runId && m.joined)
-      .map(({ text, quote, attachments, mentions, author, tz }) => ({ text, quote, attachments, mentions, author, ...(tz && { tz }) }))
+      .map(({ text, quote, attachments, mentions, author, from, tz }) => ({ text, quote, attachments, mentions, author, ...(from && { from }), ...(tz && { tz }) }))
       .filter((item) => this.canSend(chat, item));
     return this.submit(chat.id, message.text, {
       attachments,
       quote: message.quote,
       author: message.author,
+      // Sent again by whoever asks, it is still its writer's message: an outside agent's turn does
+      // not become the owner's because the owner pressed Try again.
+      ...(message.from && { from: message.from }),
       ...(message.tz && { tz: message.tz }),
       ...(merged.length && { merged }),
       ...(message.also?.length && { also: message.also }),
@@ -2936,7 +2967,7 @@ export class Workspace {
       ...(run.scheduleId != null && { scheduleId: run.scheduleId }),
       ...(run.taskId && { taskId: run.taskId }),
       // A script command that a person ran is run again only when a person asks again (the window or a phone), never by a program.
-      ...(allowScript === true && run.allowScript === true && { allowScript: true }),
+      ...(allowScript === true && run.allowScript === true && message.from?.kind !== "agent" && { allowScript: true }),
     });
   }
   /** Compacts a chat's conversation without adding a chat bubble or visible turn. */
@@ -4516,8 +4547,10 @@ export class Workspace {
   /** Who is in the turn, for `speakerContext`: the chat's people, the turn's writer, and whether no person wrote it. */
   speakerOf(chat, run, task, options) {
     const { createdBy, invited } = this.chatPeople(chat.id);
-    const automatic = !!run && (run.scheduleId != null || !!run.panelId || !!run.taskId);
-    return { team: this.teamOf(), humans: [createdBy, ...invited], author: task?.author, automatic, ...options };
+    // An outside agent wrote this turn's message, so it did not start on its own, whatever else the
+    // run carries. A bot's mark is left as it was: a task's turn is still a turn that started itself.
+    const automatic = task?.from?.kind !== "agent" && !!run && (run.scheduleId != null || !!run.panelId || !!run.taskId);
+    return { team: this.teamOf(), humans: [createdBy, ...invited], author: task?.author, from: task?.from, automatic, ...options };
   }
   /** A turn's text with who it is from (desktop/team-turn.mjs `speakerPrompt`). */
   speakerPrompt(text, chat, run, task, options) {
@@ -4534,11 +4567,13 @@ export class Workspace {
    */
   speakerNamer(chat) {
     const automatic = new Set(this.state.runs.filter((run) => run.chatId === chat.id && (run.scheduleId != null || run.panelId || run.taskId)).map((run) => run.id));
-    const idOf = (message) => (message.role === "user" && !automatic.has(message.runId) ? message.author?.memberId ?? "owner" : null);
+    // An outside agent is not one of the chat's people, and its message does not make the owner one
+    // of several: it is named as the agent, in a chat of one person too.
+    const idOf = (message) => (message.role === "user" && message.from?.kind !== "agent" && !automatic.has(message.runId) ? message.author?.memberId ?? "owner" : null);
     const { createdBy, invited } = this.chatPeople(chat.id);
     const people = new Set([createdBy, ...invited, ...chat.messages.map(idOf).filter(Boolean)]);
     const team = this.teamOf();
-    return (message) => (people.size > 1 && idOf(message) ? personName(team, idOf(message)) : "");
+    return (message) => agentSpeaker(message.from) || (people.size > 1 && idOf(message) ? personName(team, idOf(message)) : "");
   }
   /** A member as the author of a message: { memberId, name }, with the name the team has for them. */
   memberAuthor(memberId) {
@@ -4628,7 +4663,11 @@ export class Workspace {
     const last = [...(chat?.messages ?? [])].reverse().find((message) => message.role === "user");
     const writer = task?.author ?? last?.author;
     const also = (task?.also ?? last?.also ?? []).filter((id) => typeof id === "string" && id);
-    return [turnAccess(writer, team), ...also.map((memberId) => turnAccess({ memberId }, team))].reduce(narrower, turnAccess(chat?.createdBy ? { memberId: chat.createdBy } : null, team));
+    const access = [turnAccess(writer, team), ...also.map((memberId) => turnAccess({ memberId }, team))].reduce(narrower, turnAccess(chat?.createdBy ? { memberId: chat.createdBy } : null, team));
+    // An outside agent's turn (desktop/link/methods.mjs agentFrom) is a tier of its own: the owner's
+    // ordinary tools, but never what spends, signs in, drives a screen or writes what every bot reads
+    // later (tool-policy.mjs AGENT_DENIED_*). Read from the turn's own mark only, never the last message.
+    return task?.from?.kind === "agent" ? { ...access, agent: true } : access;
   }
   /**
    * Opens the provider session for a chat (or a member's or teammate's view of one). `run` and
@@ -6701,7 +6740,7 @@ export class Workspace {
       // (Messages that started the turn with its first one are already in the saved prompt.)
       const followups = this.chat(run.chatId).messages.filter(m => m.steeredRunId === run.id && !m.joined);
       const context = [
-        ...followups.map(m => "The person added during this turn: " + quotedPrompt(m.text, m.quote) + (m.context || "") +
+        ...followups.map(m => (agentSpeaker(m.from) || "The person") + " added during this turn: " + quotedPrompt(m.text, m.quote) + (m.context || "") +
           (m.attachments?.length ? "\nAttached: " + m.attachments.map(a => a.path).join(", ") : "")),
         checkpoint.draft && "Earlier partial reply:\n" + checkpoint.draft,
         progress.length && "Recorded tool activity:\n" + progress.join("\n"),
@@ -6744,7 +6783,9 @@ export class Workspace {
       const tzMeta = this.turnTimeZoneMetadata(chat, run, task);
       if (tzMeta) prompt = prompt + "\n\n" + tzMeta;
     }
-    if (!note && !run?.scheduleId && !run?.panelId && !run?.taskId && typeof input.prompt === "string") {
+    // The person's goal leads are offered on the person's turns: an outside agent's message neither
+    // reads them nor marks one offered.
+    if (!note && task.from?.kind !== "agent" && !run?.scheduleId && !run?.panelId && !run?.taskId && typeof input.prompt === "string") {
       const leadSection = this.goalLeadsContextForTurn(chat, bot.id, input.prompt, { markOffered: true });
       if (leadSection) prompt += "\n\n" + leadSection;
     }
@@ -6875,7 +6916,7 @@ export class Workspace {
    */
   callerOf(chat, prompt, run, task, order) {
     if (!order.length || run.reaction || run.coordinatorWake) return null;
-    const person = task.author?.name || "You";
+    const person = agentName(task.from) || task.author?.name || "You";
     if (chat.projectChat) {
       // Routed by the project's decision model: the coordinator called the agent.
       if (run.routing?.specialist && run.routing.botId === order[0].id) {
@@ -6908,7 +6949,8 @@ export class Workspace {
     task.opened(null);
     // Where the wait before the first reply goes: each phase is the first member's to reach it (desktop/turn-timing.mjs).
     task.clock ??= turnClock();
-    const compacting = !run.reaction && COMPACT_COMMAND.test(String(prompt ?? "").trim());
+    // "/compact" from an outside agent is text for the bots, not a command run on their sessions.
+    const compacting = !run.reaction && task.from?.kind !== "agent" && COMPACT_COMMAND.test(String(prompt ?? "").trim());
     if (compacting) run.command = "compact";
     // A policy the run came with (routed work that started it), kept apart from the one its first routed speaker sets.
     if (!compacting && !("routerInherited" in run)) run.routerInherited = policyField(run.routerPolicy) ?? null;
@@ -7707,7 +7749,7 @@ export class Workspace {
         // Its provider has a command of that name: the message goes the way every message goes.
         Object.assign(task, { script: false, typedScript: undefined });
       }
-      task.compactRequested = chat.main && !check && prompt.trim() === "/compact";
+      task.compactRequested = chat.main && !check && task.from?.kind !== "agent" && prompt.trim() === "/compact";
       // Compact on resume: if a regular or Main chat sat idle past the configured window and its
       // context is large enough to justify summarizing, compact prior turns with the compaction
       // model right before opening the turn's session (failing open on timeout or error).
@@ -7873,6 +7915,11 @@ export class Workspace {
       await this.applyChatMode(session, chat);
       let effect;
       if (task.recovering && run.recovery?.input) {
+        effect = { kind: "agent-prompt", prompt };
+      } else if (task.from?.kind === "agent") {
+        // The harness is never asked what an outside agent's text is: `resolvePrompt` reads a leading
+        // "/name" as a command or a skill of the person's, and an agent's words are only ever words.
+        // Who wrote them goes in front of them when they are sent (sendOrRecover, desktop/team-turn.mjs).
         effect = { kind: "agent-prompt", prompt };
       } else {
         if (prompt.startsWith("/")) {

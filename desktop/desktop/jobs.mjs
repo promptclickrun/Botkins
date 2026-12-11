@@ -470,7 +470,7 @@ export class Jobs {
       const chatId = this.ws.projects.startChat([botId], projectId, options.mode, options.folder);
       const chat = this.ws.chat(chatId);
       chat.title = titleOf(prompt);
-      chat.job = { prompt, where, state: "open", createdAt: Date.now(), ...(folder && { folder }), ...(typeof options.topic === "string" && options.topic.trim() && { topic: options.topic.trim().slice(0, 200) }) };
+      chat.job = { prompt, where, state: "open", createdAt: Date.now(), ...(folder && { folder }), ...(typeof options.topic === "string" && options.topic.trim() && { topic: options.topic.trim().slice(0, 200) }), ...(options.from?.kind === "agent" && { from: options.from }) };
       if (where === "worktree") {
         try {
           await this.makeWorktree(chat, info, carry);
@@ -546,7 +546,8 @@ export class Jobs {
   /** Sends the job's prompt. `context` is a task pipeline's turn (taskId, pipelineStageId, title) when a stage started it. */
   send(chat, author, context) {
     try {
-      const turn = this.ws.submit(chat.id, chat.job.prompt, { delivery: "queue", ...(context && typeof context === "object" && context), ...(author && { author }) });
+      // A thread an outside agent's turn started keeps its mark, so its turn has the agent's limits too (coordinator.mjs thread_start).
+      const turn = this.ws.submit(chat.id, chat.job.prompt, { delivery: "queue", ...(context && typeof context === "object" && context), ...(author && { author }), ...(chat.job.from?.kind === "agent" && { from: chat.job.from }) });
       turn?.catch?.((error) => console.error("Job turn:", error?.message ?? error));
     } catch (error) {
       console.error("Job turn:", error?.message ?? error);
