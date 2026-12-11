@@ -118,6 +118,7 @@ const SAME_NAME = {
   nodeConvertRun: "node-remote-v1",
   nodeConvertStatus: "node-remote-v1",
   nodeConvertUndo: "node-remote-v1",
+  consumeProviderResetCredit: "chatgpt-banked-resets-v1",
 };
 
 /**
@@ -238,6 +239,11 @@ export function ownerArgs(name, args) {
       const bytes = args[0];
       if (!(bytes instanceof Uint8Array) || !bytes.byteLength) throw new Error("There was nothing to hear. Try again.");
       return [{ audio: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64"), format: args[1], ...(typeof args[2] === "string" && args[2] && { language: args[2] }) }];
+    }
+    case "consumeProviderResetCredit": {
+      const opts = args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) ? args[0] : {};
+      const { hostId: _strip, ...rest } = opts;
+      return [rest];
     }
     default:
       return args;

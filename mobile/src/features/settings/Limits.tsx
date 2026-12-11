@@ -2,12 +2,23 @@
 // numbers are the provider's own, read by the computer (src/state/providerUsage.ts). A value the
 // provider doesn't give is said to be not available: there is never a made-up number or bar.
 import { RefreshCw } from "lucide-react-native";
-import { ActivityIndicator, View } from "react-native";
-import type { ProviderLimit, ProviderStatus, ProviderUsage } from "@/link/types";
+import { useState } from "react";
+import { ActivityIndicator, Alert, StyleSheet, View } from "react-native";
+import type { ConsumeResetCreditOptions, ConsumeResetCreditResult, ProviderLimit, ProviderStatus, ProviderUsage } from "@/link/types";
 import { useProviders } from "@/state/hooks";
 import { type ProviderUsageView } from "@/state/providerUsage";
-import { Group, Label, ProviderIcon, slopFor, space, T, Tap, useTheme } from "@/ui";
+import { showToast } from "@/state/store";
+import { Group, Label, ProviderIcon, radius, slopFor, space, T, Tap, useTheme } from "@/ui";
 import { countWords, creditWords, limitTone, percentWords, resetWords, updatedWords } from "../models/limits";
+import {
+  bankedResetsLabel,
+  makeResetCreditIdempotencyKey,
+  nextResetCreditExpiry,
+  resetCreditConfirmCopy,
+  resetCreditExpiryText,
+  resetCreditFeedback,
+  type ResetCreditFeedback,
+} from "../models/resetCredits";
 
 function LimitLine({ limit }: { limit: ProviderLimit }) {
   const { colors } = useTheme();
@@ -49,12 +60,65 @@ function LimitLine({ limit }: { limit: ProviderLimit }) {
   );
 }
 
-function ProviderBlock({ id, name, plan, usage }: { id: string; name: string; plan?: string; usage?: ProviderUsage }) {
+function ProviderBlock({
+  id,
+  name,
+  plan,
+  usage,
+  canRedeem,
+  onRedeem,
+}: {
+  id: string;
+  name: string;
+  plan?: string;
+  usage?: ProviderUsage;
+  canRedeem?: boolean;
+  onRedeem?: (options: ConsumeResetCreditOptions) => Promise<ConsumeResetCreditResult>;
+}) {
+  const { colors, control } = useTheme();
+  const [redeeming, setRedeeming] = useState(false);
+  const [feedback, setFeedback] = useState<ResetCreditFeedback>();
+  const [redeemError, setRedeemError] = useState("");
   const key = usage?.account === "api-key";
   // An API key has no plan. Otherwise the plan as the limits say it, else as the provider's own page says it.
   const tier = key ? "API key" : (usage?.plan ?? plan);
   // When the numbers were read, and from what: "Updated 5 min ago · from Claude Code".
-  const updated = updatedWords(usage?.updatedAt, Date.now(), usage?.source);
+  const now = Date.now();
+  const updated = updatedWords(usage?.updatedAt, now, usage?.source);
+  const resetCredits = !key ? usage?.resetCredits : undefined;
+  const nextExpiry = nextResetCreditExpiry(resetCredits, now);
+  const expiryText = resetCreditExpiryText(nextExpiry, { now });
+  const showRedeem = !!canRedeem && !!onRedeem && id === "codex" && !!resetCredits && resetCredits.availableCount > 0;
+
+  const runRedeem = async () => {
+    if (!onRedeem || redeeming) return;
+    const idempotencyKey = makeResetCreditIdempotencyKey();
+    setRedeeming(true);
+    setRedeemError("");
+    setFeedback(undefined);
+    try {
+      const result = await onRedeem({ provider: "codex", idempotencyKey });
+      const next = resetCreditFeedback(result.outcome);
+      setFeedback(next);
+      showToast(next.message, next.tone === "success" ? "success" : "info");
+    } catch (error) {
+      const message = error instanceof Error && error.message ? error.message : "Couldn't use banked reset.";
+      setRedeemError(message);
+      showToast(message, "error");
+    } finally {
+      setRedeeming(false);
+    }
+  };
+
+  const confirmRedeem = () => {
+    if (!resetCredits || redeeming) return;
+    const copy = resetCreditConfirmCopy(resetCredits.availableCount);
+    Alert.alert(copy.title, copy.body, [
+      { text: "Cancel", style: "cancel" },
+      { text: copy.confirm, onPress: () => void runRedeem() },
+    ]);
+  };
+
   return (
     <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.md }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
@@ -79,6 +143,57 @@ function ProviderBlock({ id, name, plan, usage }: { id: string; name: string; pl
           <T variant="subhead" weight="600">
             {creditWords(usage.credits)}
           </T>
+        </View>
+      )}
+      {!!resetCredits && (
+        <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, paddingTop: space.md, gap: space.sm }}>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: space.sm }}>
+            <View style={{ flex: 1, minWidth: 140, gap: 2 }}>
+              <T variant="subhead" weight="500">
+                {bankedResetsLabel(resetCredits.availableCount)}
+              </T>
+              {!!expiryText && (
+                <T variant="footnote" color="muted">
+                  {expiryText}
+                </T>
+              )}
+            </View>
+            {showRedeem && (
+              <Tap
+                onPress={confirmRedeem}
+                disabled={redeeming}
+                accessibilityRole="button"
+                accessibilityLabel={redeeming ? "Resetting" : "Use banked reset"}
+                accessibilityState={{ disabled: redeeming, busy: redeeming }}
+                hitSlop={slopFor(control.button.sm)}
+                style={{
+                  minHeight: control.button.sm,
+                  paddingHorizontal: space.md,
+                  borderRadius: radius.sm,
+                  backgroundColor: colors.sunken,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: space.xs,
+                }}
+              >
+                {redeeming && <ActivityIndicator size="small" color={colors.ink} />}
+                <T variant="subhead" weight="600">
+                  {redeeming ? "Resetting…" : "Use banked reset"}
+                </T>
+              </Tap>
+            )}
+          </View>
+          {!!feedback && (
+            <T variant="footnote" color={feedback.tone === "success" ? "success" : feedback.tone === "warning" ? "warning" : "muted"}>
+              {feedback.message}
+            </T>
+          )}
+          {!!redeemError && (
+            <T variant="footnote" color="danger" accessibilityRole="alert">
+              {redeemError}
+            </T>
+          )}
         </View>
       )}
       {key && (
@@ -170,7 +285,14 @@ export function Limits({ view }: { view: ProviderUsageView }) {
       {head}
       <Group>
         {list.length ? (
-          list.map((row) => <ProviderBlock key={row.id} {...row} />)
+          list.map((row) => (
+            <ProviderBlock
+              key={row.id}
+              {...row}
+              canRedeem={view.canRedeemResetCredits === true}
+              onRedeem={view.consumeResetCredit}
+            />
+          ))
         ) : (
           <View style={{ padding: space.lg }}>
             <T variant="subhead" color="muted">

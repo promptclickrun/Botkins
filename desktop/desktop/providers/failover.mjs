@@ -205,6 +205,23 @@ export class ModelHolds {
     return this.entries.delete("provider:" + provider) ? (this.save(), true) : false;
   }
 
+  /**
+   * Clears active quota holds for `provider` (for example after redeeming a banked reset),
+   * leaving sign-out holds and other providers' holds intact.
+   */
+  clearProviderQuota(provider) {
+    if (!provider) return false;
+    let changed = false;
+    for (const [key, entry] of [...this.entries]) {
+      if (entry.kind === "quota" && entry.provider === provider) {
+        this.entries.delete(key);
+        changed = true;
+      }
+    }
+    if (changed) this.save();
+    return changed;
+  }
+
   /** Clears one hold by its key (Settings, the phone, `botkins models holds --clear`). */
   clear(key) {
     if (!this.entries.has(key)) throw new Error("There is no hold " + key + ".");

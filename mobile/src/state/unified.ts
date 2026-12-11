@@ -985,6 +985,7 @@ const SETTINGS_HOST_METHODS = new Set([
   "skills",
   "harnesses",
   "providerUsage",
+  "consumeProviderResetCredit",
   "usage",
   "usageTurns",
   "usagePrices",

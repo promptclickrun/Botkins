@@ -103,6 +103,7 @@ export const WORKSPACE = {
   installProvider: cmd("providers install"),
   disconnectProviderService: cmd("providers disconnect"),
   providerUsage: cmd("providers usage"),
+  consumeProviderResetCredit: cmd("providers reset-credit"),
   // ── Chats ──
   ...each("createChat send stop respond", cmd("chat")),
   // One helper or background command of a turn, stopped alone: `chats stop-helper` lists them and stops one.
@@ -666,6 +667,7 @@ export const CHANGES = {
   "providers.login": 0,
   "providers.logout": 0,
   "providers.set": 0,
+  "providers.resetCredit": (args, value) => value?.provider ?? args?.[0] ?? "codex",
   "models.default": null,
   "models.speed": ([scope, id]) => id ?? scope,
   "models.routines": null,

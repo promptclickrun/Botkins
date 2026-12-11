@@ -1243,17 +1243,42 @@ export type ProviderLimit = {
  * as `updatedAt` says. `note` is one sentence when there is nothing to show and nothing went wrong.
  * `credits` is a bought balance, where the provider has one.
  */
+export type ProviderResetCredit = {
+  id: string;
+  resetType: "codexRateLimits" | "unknown";
+  status: "available" | "redeeming" | "redeemed" | "unknown";
+  grantedAt?: number;
+  expiresAt?: number;
+  title?: string;
+  description?: string;
+};
+export type ProviderResetCredits = {
+  availableCount: number;
+  credits?: ProviderResetCredit[];
+};
+export type ResetCreditOutcome = "reset" | "nothingToReset" | "noCredit" | "alreadyRedeemed";
+export type ConsumeResetCreditOptions = {
+  provider: string;
+  creditId?: string;
+  idempotencyKey?: string;
+};
+export type ConsumeResetCreditResult = {
+  outcome: ResetCreditOutcome;
+  usage?: ProviderUsage;
+};
 export type ProviderUsage = {
   provider: string;
   name?: string;
   plan?: string;
   account?: "subscription" | "api-key";
+  ordinaryUsageAllowed?: boolean;
   limits: ProviderLimit[];
   updatedAt?: number;
   error?: string;
   source?: string;
   note?: string;
   credits?: { label: string; amount: number; unit: string };
+  resetCredits?: ProviderResetCredits;
 };
 /** A file the computer hands over for the phone to share or save: its text, or base64 when it is not text (a zip, a PDF). */
 export type SharedFile = { name: string; text: string } | { name: string; base64: string };
@@ -2127,6 +2152,8 @@ export type Calls = {
   sidePane(chatId: string, action: "select" | "remove" | "pin" | "unpin" | "closed" | "opened", panelId?: string): void;
   /** Each connected provider's plan and limits. `refresh` asks the computer to read the providers again now. */
   providerUsage(options?: { refresh?: boolean }): ProviderUsage[];
+  /** Redeems a banked rate-limit reset credit for a provider (owner-only, "chatgpt-banked-resets-v1"). */
+  consumeProviderResetCredit(options: ConsumeResetCreditOptions): ConsumeResetCreditResult;
   // ---- Plugins ("plugins-v1", docs/plugins.md)
   "plugins.marketplaces"(): PluginMarketplace[];
   /** `owner/repo`, `owner/repo#ref`, an https URL, or a folder path. */

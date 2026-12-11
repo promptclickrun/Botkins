@@ -24,6 +24,51 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 export const PROVIDER_USAGE = "provider-usage-v1";
+export const CHATGPT_BANKED_RESETS = "chatgpt-banked-resets-v1";
+export const RESET_CREDIT_OUTCOMES = new Set(["reset", "nothingToReset", "noCredit", "alreadyRedeemed"]);
+const RESET_CREDIT_TYPES = new Set(["codexRateLimits", "unknown"]);
+const RESET_CREDIT_STATUSES = new Set(["available", "redeeming", "redeemed", "unknown"]);
+const MAX_RESET_CREDITS = 50;
+
+/** Sanitizes Codex banked reset credits without keeping unknown fields or identifiers. */
+function sanitizeResetCredits(raw) {
+  if (!raw || typeof raw !== "object") return undefined;
+  const rawCount = raw.availableCount;
+  const countNum = typeof rawCount === "string" && /^\d+$/.test(rawCount.trim()) ? Number(rawCount.trim()) : number(rawCount);
+  if (countNum === undefined || countNum < 0) return undefined;
+  const availableCount = Math.floor(countNum);
+  let credits;
+  if (Array.isArray(raw.credits)) {
+    credits = [];
+    const seen = new Set();
+    for (const item of raw.credits) {
+      if (credits.length >= MAX_RESET_CREDITS) break;
+      if (!item || typeof item !== "object") continue;
+      const id = text(item.id, 200);
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const resetType = RESET_CREDIT_TYPES.has(item.resetType) ? item.resetType : "unknown";
+      const status = RESET_CREDIT_STATUSES.has(item.status) ? item.status : "unknown";
+      const grantedAt = instant(item.grantedAt);
+      const expiresAt = instant(item.expiresAt);
+      const title = text(item.title, 120);
+      const description = text(item.description, 300);
+      credits.push({
+        id,
+        resetType,
+        status,
+        ...(grantedAt !== undefined && { grantedAt }),
+        ...(expiresAt !== undefined && { expiresAt }),
+        ...(title && { title }),
+        ...(description && { description }),
+      });
+    }
+  }
+  return {
+    availableCount,
+    ...(credits && credits.length > 0 && { credits }),
+  };
+}
 
 const number = (value) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
 const round = (value) => Math.round(value * 10) / 10;
@@ -147,11 +192,14 @@ export function codexUsage(reply) {
     take(snapshot, text(snapshot.limitName, 40) ?? words(id).slice(0, 40));
   }
   const balance = main.credits?.hasCredits === true && main.credits.unlimited !== true ? Number(main.credits.balance) : NaN;
+  const resetCredits = sanitizeResetCredits(reply.rateLimitResetCredits);
   return {
     account: "subscription",
     planType: text(main.planType, 40),
+    ...(typeof reply.ordinaryUsageAllowed === "boolean" && { ordinaryUsageAllowed: reply.ordinaryUsageAllowed }),
     limits: out,
     ...(Number.isFinite(balance) && balance >= 0 && { credits: { label: "Credits", amount: Math.round(balance * 100) / 100, unit: "credits" } }),
+    ...(resetCredits && { resetCredits }),
   };
 }
 
@@ -259,11 +307,14 @@ export function normalizeUsage(raw, { now = Date.now() } = {}) {
   const note = text(raw?.note, 200);
   const source = text(raw?.source, 60);
   const amount = number(raw?.credits?.amount);
+  const resetCredits = sanitizeResetCredits(raw?.resetCredits);
   return {
     ...(plan && { plan }),
     ...((raw?.account === "subscription" || raw?.account === "api-key") && { account: raw.account }),
+    ...(typeof raw?.ordinaryUsageAllowed === "boolean" && { ordinaryUsageAllowed: raw.ordinaryUsageAllowed }),
     limits,
     ...(amount !== undefined && amount >= 0 && text(raw.credits.label, 40) && { credits: { label: text(raw.credits.label, 40), amount, unit: text(raw.credits.unit, 20) ?? "credits" } }),
+    ...(resetCredits && { resetCredits }),
     ...(note && { note }),
     ...(source && { source }),
   };
@@ -373,6 +424,23 @@ export class ProviderUsage {
         return this.view(status);
       }),
     );
+  }
+  /**
+   * Forces a fresh read for one provider immediately after a state-changing action (such as
+   * redeeming a banked reset credit), bypassing `againMs` throttling and notifying listeners.
+   */
+  async refreshOne(id) {
+    const status = await this.providers.status(id);
+    if (!status?.enabled || !status?.connected) return undefined;
+    let entry = this.entries.get(id);
+    if (entry?.value && entry.who !== whoOf(status)) {
+      this.entries.delete(id);
+      entry = undefined;
+    }
+    if (entry?.loading) await entry.loading.catch(() => {});
+    await this.read(status);
+    this.changed();
+    return this.view(status);
   }
   /** One provider's entry as it is known now, without asking. */
   view(status) {

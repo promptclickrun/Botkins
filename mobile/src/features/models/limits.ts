@@ -1,7 +1,7 @@
 // A provider's plan and what is left of its limits, as words and numbers for a screen. No React
 // Native imports, so tests/limits.test.ts runs it. Nothing here makes a number up: a value the
 // computer didn't send stays absent, and a screen then says "Not available" or shows nothing.
-import type { ProviderLimit, ProviderUsage } from "@/link/types";
+import type { ProviderLimit, ProviderResetCredit, ProviderResetCredits, ProviderUsage } from "@/link/types";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -12,58 +12,113 @@ const percent = (value: unknown) => {
   const n = number(value);
   return n === undefined ? undefined : Math.min(100, Math.max(0, n));
 };
+const instantMs = (value: unknown) => {
+  const n = number(value);
+  if (n === undefined || n <= 0) return undefined;
+  return Math.round(n < 1e11 ? n * 1000 : n);
+};
+
+function cleanResetCredits(raw: unknown): ProviderResetCredits | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const obj = raw as Record<string, unknown>;
+  const count = number(obj.availableCount);
+  if (count === undefined || count < 0) return undefined;
+  const availableCount = Math.floor(count);
+  let credits: ProviderResetCredit[] | undefined;
+  if (Array.isArray(obj.credits)) {
+    credits = [];
+    const seen = new Set<string>();
+    for (const item of obj.credits) {
+      if (credits.length >= 50) break;
+      if (!item || typeof item !== "object") continue;
+      const row = item as Record<string, unknown>;
+      const id = text(row.id, 200);
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const resetType: ProviderResetCredit["resetType"] = row.resetType === "codexRateLimits" ? "codexRateLimits" : "unknown";
+      const status: ProviderResetCredit["status"] =
+        row.status === "available" || row.status === "redeeming" || row.status === "redeemed" ? row.status : "unknown";
+      const grantedAt = instantMs(row.grantedAt);
+      const expiresAt = instantMs(row.expiresAt);
+      const title = text(row.title, 120);
+      const description = text(row.description, 300);
+      credits.push({
+        id,
+        resetType,
+        status,
+        ...(grantedAt !== undefined && { grantedAt }),
+        ...(expiresAt !== undefined && { expiresAt }),
+        ...(title && { title }),
+        ...(description && { description }),
+      });
+    }
+  }
+  return {
+    availableCount,
+    ...(credits && credits.length > 0 && { credits }),
+  };
+}
+
+/** Sanitizes a single provider usage entry returned by the computer. */
+export function cleanUsageEntry(item: unknown): ProviderUsage | undefined {
+  if (!item || typeof item !== "object") return undefined;
+  const entry = item as Record<string, unknown>;
+  if (typeof entry.provider !== "string" || !entry.provider) return undefined;
+  const limits: ProviderLimit[] = [];
+  for (const each of Array.isArray(entry.limits) ? entry.limits : []) {
+    if (!each || typeof each !== "object") continue;
+    const limit = each as Record<string, unknown>;
+    const label = text(limit.label, 60);
+    if (!label) continue;
+    const unlimited = limit.unlimited === true;
+    // What is left, as the provider says it, or as 100 less what it says is used. An allowance without a limit has no percent.
+    const used = percent(limit.percentUsed);
+    const left = unlimited ? undefined : (percent(limit.percentRemaining) ?? (used === undefined ? undefined : 100 - used));
+    const resetAt = number(limit.resetAt);
+    const counted = number(limit.used);
+    const most = number(limit.limit);
+    limits.push({
+      id: text(limit.id, 60) ?? label,
+      label,
+      ...(left !== undefined && { percentRemaining: left }),
+      ...(used !== undefined && !unlimited && { percentUsed: used }),
+      ...(resetAt !== undefined && resetAt > 0 && { resetAt }),
+      ...(limit.primary === true && { primary: true }),
+      ...((limit.window === "session" || limit.window === "week" || limit.window === "month") && { window: limit.window }),
+      ...(text(limit.model, 40) && { model: text(limit.model, 40) }),
+      ...(counted !== undefined && counted >= 0 && { used: counted }),
+      ...(most !== undefined && most > 0 && { limit: most }),
+      ...((limit.unit === "requests" || limit.unit === "credits") && { unit: limit.unit }),
+      ...(unlimited && { unlimited: true }),
+    });
+  }
+  const credits = entry.credits && typeof entry.credits === "object" ? (entry.credits as Record<string, unknown>) : null;
+  const amount = number(credits?.amount);
+  const updatedAt = number(entry.updatedAt);
+  const resetCredits = cleanResetCredits(entry.resetCredits);
+  return {
+    provider: entry.provider,
+    ...(text(entry.name, 60) && { name: text(entry.name, 60) }),
+    ...(text(entry.plan, 80) && { plan: text(entry.plan, 80) }),
+    ...((entry.account === "subscription" || entry.account === "api-key") && { account: entry.account }),
+    ...(typeof entry.ordinaryUsageAllowed === "boolean" && { ordinaryUsageAllowed: entry.ordinaryUsageAllowed }),
+    limits,
+    ...(updatedAt !== undefined && updatedAt > 0 && { updatedAt }),
+    ...(text(entry.error, 200) && { error: text(entry.error, 200) }),
+    ...(text(entry.source, 40) && { source: text(entry.source, 40) }),
+    ...(text(entry.note, 200) && { note: text(entry.note, 200) }),
+    ...(credits && text(credits.label, 40) && amount !== undefined && { credits: { label: text(credits.label, 40)!, amount, unit: text(credits.unit, 20) ?? "" } }),
+    ...(resetCredits && { resetCredits }),
+  };
+}
 
 /** What the computer sent, kept only where it is what the type says. A percent is kept within 0 to 100. */
 export function cleanUsage(raw: unknown): ProviderUsage[] {
   if (!Array.isArray(raw)) return [];
   const out: ProviderUsage[] = [];
   for (const item of raw) {
-    if (!item || typeof item !== "object") continue;
-    const entry = item as Record<string, unknown>;
-    if (typeof entry.provider !== "string" || !entry.provider) continue;
-    const limits: ProviderLimit[] = [];
-    for (const each of Array.isArray(entry.limits) ? entry.limits : []) {
-      if (!each || typeof each !== "object") continue;
-      const limit = each as Record<string, unknown>;
-      const label = text(limit.label, 60);
-      if (!label) continue;
-      const unlimited = limit.unlimited === true;
-      // What is left, as the provider says it, or as 100 less what it says is used. An allowance without a limit has no percent.
-      const used = percent(limit.percentUsed);
-      const left = unlimited ? undefined : (percent(limit.percentRemaining) ?? (used === undefined ? undefined : 100 - used));
-      const resetAt = number(limit.resetAt);
-      const counted = number(limit.used);
-      const most = number(limit.limit);
-      limits.push({
-        id: text(limit.id, 60) ?? label,
-        label,
-        ...(left !== undefined && { percentRemaining: left }),
-        ...(used !== undefined && !unlimited && { percentUsed: used }),
-        ...(resetAt !== undefined && resetAt > 0 && { resetAt }),
-        ...(limit.primary === true && { primary: true }),
-        ...((limit.window === "session" || limit.window === "week" || limit.window === "month") && { window: limit.window }),
-        ...(text(limit.model, 40) && { model: text(limit.model, 40) }),
-        ...(counted !== undefined && counted >= 0 && { used: counted }),
-        ...(most !== undefined && most > 0 && { limit: most }),
-        ...((limit.unit === "requests" || limit.unit === "credits") && { unit: limit.unit }),
-        ...(unlimited && { unlimited: true }),
-      });
-    }
-    const credits = entry.credits && typeof entry.credits === "object" ? (entry.credits as Record<string, unknown>) : null;
-    const amount = number(credits?.amount);
-    const updatedAt = number(entry.updatedAt);
-    out.push({
-      provider: entry.provider,
-      ...(text(entry.name, 60) && { name: text(entry.name, 60) }),
-      ...(text(entry.plan, 80) && { plan: text(entry.plan, 80) }),
-      ...((entry.account === "subscription" || entry.account === "api-key") && { account: entry.account }),
-      limits,
-      ...(updatedAt !== undefined && updatedAt > 0 && { updatedAt }),
-      ...(text(entry.error, 200) && { error: text(entry.error, 200) }),
-      ...(text(entry.source, 40) && { source: text(entry.source, 40) }),
-      ...(text(entry.note, 200) && { note: text(entry.note, 200) }),
-      ...(credits && text(credits.label, 40) && amount !== undefined && { credits: { label: text(credits.label, 40)!, amount, unit: text(credits.unit, 20) ?? "" } }),
-    });
+    const cleaned = cleanUsageEntry(item);
+    if (cleaned) out.push(cleaned);
   }
   return out;
 }

@@ -112,8 +112,23 @@ test("ChatGPT: the weekly window, the plan type and the credit balance", () => {
   assert.deepEqual(codexUsage(CODEX), {
     account: "subscription",
     planType: "prolite",
+    ordinaryUsageAllowed: true,
     limits: [{ id: "weekly", label: "Weekly", window: "week", percentUsed: 8, resetAt: 1795630138000 }],
     credits: { label: "Credits", amount: 26355.87, unit: "credits" },
+    resetCredits: {
+      availableCount: 1,
+      credits: [
+        {
+          id: "RateLimitResetCredit_sample",
+          resetType: "codexRateLimits",
+          status: "available",
+          grantedAt: 1793477046000,
+          expiresAt: 1796069046000,
+          title: "Full reset",
+          description: "One free rate limit reset.",
+        },
+      ],
+    },
   });
   assert.ok(!JSON.stringify(codexUsage(CODEX)).includes("00000000"), "the account id is not read into the answer");
 });
@@ -424,4 +439,104 @@ test("the last answers are kept in a file without anything that says whose they 
   assert.deepEqual((await make().list()).map((entry) => entry.provider), ["claude", "codex", "opencode"], "a file that can't be read is the same as none");
   reopened.forget("claude");
   assert.ok(!Object.keys(JSON.parse(readFileSync(path, "utf8"))).includes("claude"));
+});
+
+test("ChatGPT banked resets: sanitization, persistence across reloads, and refreshOne bypassing againMs", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-usage-resets-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "provider-usage.json");
+  let count = 2;
+  let used = 85;
+  let reads = 0;
+  let changed = 0;
+  let clock = 1_795_000_000_000;
+  const provider = {
+    id: "codex",
+    name: "ChatGPT",
+    async usage() {
+      reads++;
+      return {
+        account: "subscription",
+        plan: "ChatGPT Pro",
+        ordinaryUsageAllowed: used === 0,
+        limits: [{ id: "weekly", label: "Weekly", window: "week", percentUsed: used, resetAt: clock + 86_400_000 }],
+        resetCredits: {
+          availableCount: count,
+          credits: [
+            {
+              id: "rc-1",
+              resetType: "codexRateLimits",
+              status: "available",
+              grantedAt: 1_793_477_046,
+              expiresAt: 1_796_069_046,
+              title: "Full reset",
+              description: "Resets limits.",
+              email: "secret@example.com",
+              accountId: "acct-secret",
+              token: "sk-secret",
+            },
+            { id: "rc-2", resetType: "futureType", status: "weirdStatus", grantedAt: 1_793_500_000 },
+          ],
+          secretToken: "must-drop",
+        },
+        source: "Codex",
+        email: "secret@example.com",
+      };
+    },
+  };
+  const providers = {
+    list: [provider],
+    get: (id) => (id === "codex" ? provider : undefined),
+    require: (id) => (id === "codex" ? provider : undefined),
+    status: async () => ({ id: "codex", name: "ChatGPT", enabled: true, connected: true, account: "ada@example.com" }),
+    statuses: async () => [{ id: "codex", name: "ChatGPT", enabled: true, connected: true, account: "ada@example.com" }],
+  };
+  const usage = new ProviderUsage({ providers, file: path, now: () => clock, changed: () => changed++, againMs: 60_000 });
+  const [first] = await usage.list({ refresh: true });
+  assert.equal(reads, 1);
+  assert.equal(first.ordinaryUsageAllowed, false);
+  assert.equal(first.resetCredits?.availableCount, 2);
+  assert.deepEqual(first.resetCredits?.credits, [
+    {
+      id: "rc-1",
+      resetType: "codexRateLimits",
+      status: "available",
+      grantedAt: 1_793_477_046_000,
+      expiresAt: 1_796_069_046_000,
+      title: "Full reset",
+      description: "Resets limits.",
+    },
+    {
+      id: "rc-2",
+      resetType: "unknown",
+      status: "unknown",
+      grantedAt: 1_793_500_000_000,
+    },
+  ]);
+  const disk = readFileSync(path, "utf8");
+  assert.ok(!/secret@example\.com|acct-secret|sk-secret|must-drop|ada@example\.com/.test(disk), "no token, email, or account id persisted");
+
+  // Reloading from disk preserves ordinaryUsageAllowed and resetCredits.
+  const reloaded = new ProviderUsage({ providers, file: path, now: () => clock + 1000, againMs: 60_000 });
+  const [fromDisk] = await reloaded.list();
+  assert.equal(fromDisk.ordinaryUsageAllowed, false);
+  assert.equal(fromDisk.resetCredits?.availableCount, 2);
+  assert.equal(fromDisk.resetCredits?.credits?.[0]?.expiresAt, 1_796_069_046_000);
+
+  // Within againMs, normal list({ refresh: true }) stays throttled, but refreshOne bypasses againMs and notifies.
+  const readsBefore = reads;
+  count = 1;
+  used = 0;
+  clock += 1000;
+  const [throttled] = await usage.list({ refresh: true });
+  assert.equal(reads, readsBefore);
+  assert.equal(throttled.resetCredits?.availableCount, 2);
+
+  const beforeChanged = changed;
+  const refreshed = await usage.refreshOne("codex");
+  assert.equal(reads, readsBefore + 1);
+  assert.ok(changed > beforeChanged, "refreshOne notifies listeners");
+  assert.equal(refreshed?.resetCredits?.availableCount, 1);
+  assert.equal(refreshed?.limits[0]?.percentRemaining, 100);
+  assert.equal(refreshed?.ordinaryUsageAllowed, true);
 });

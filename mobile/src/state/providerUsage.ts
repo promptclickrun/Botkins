@@ -3,11 +3,12 @@
 // a provider itself and never sees a token. Screens read `useProviderUsage()`.
 import { useEffect } from "react";
 import { create } from "zustand";
-import { onComputerChange } from "./store";
-import { cleanUsage } from "@/features/models/limits";
-import type { ProviderUsage } from "@/link/types";
+import { onComputerChange, useApp } from "./store";
+import { cleanUsage, cleanUsageEntry } from "@/features/models/limits";
+import { CHATGPT_BANKED_RESETS_CAP } from "@/features/models/resetCredits";
+import type { ConsumeResetCreditOptions, ConsumeResetCreditResult, ProviderUsage } from "@/link/types";
 import { usePart } from "./hooks";
-import { api, callHost } from "./link";
+import { api, callHost, hostView } from "./link";
 import { usePrefs } from "./prefs";
 
 type State = {
@@ -55,20 +56,55 @@ export function loadProviderUsage(refresh = false, hostId?: string | null): Prom
   return next;
 }
 
+/** Redeems a banked reset credit on the target host and updates cached limits immediately. */
+export async function consumeProviderResetCredit(
+  options: ConsumeResetCreditOptions,
+  hostId?: string | null,
+): Promise<ConsumeResetCreditResult> {
+  const result = hostId
+    ? await callHost<ConsumeResetCreditResult>(hostId, "consumeProviderResetCredit", options)
+    : await api.consumeProviderResetCredit(options);
+  const cleaned = result?.usage ? cleanUsageEntry(result.usage) : undefined;
+  if (cleaned && loadedHost === hostId) {
+    useUsageStore.setState((prev) => {
+      const existing = prev.items ?? [];
+      const found = existing.some((item) => item.provider === cleaned.provider);
+      const nextItems = found
+        ? existing.map((item) => (item.provider === cleaned.provider ? cleaned : item))
+        : [...existing, cleaned];
+      return { items: nextItems, fetchedAt: Date.now(), error: undefined };
+    });
+  }
+  await loadProviderUsage(false, hostId).catch(() => {});
+  return cleaned ? { outcome: result.outcome, usage: cleaned } : result;
+}
+
 export type ProviderUsageView = State & {
   /** False on a computer that can't say (an older app). Undefined until the computer has said what it can do. */
   supported: boolean | undefined;
+  /** True when the owner is viewing a computer that advertises "chatgpt-banked-resets-v1". */
+  canRedeemResetCredits?: boolean;
   refresh(): Promise<void>;
+  /** Redeems a banked reset credit for a provider on this computer and refreshes limits. */
+  consumeResetCredit?(options: ConsumeResetCreditOptions): Promise<ConsumeResetCreditResult>;
   /** A provider's entry, by its id. */
   of(provider: string): ProviderUsage | undefined;
 };
 
 /** Each provider's plan and limits, asked for when a screen that shows them opens and the last answer is old. */
 export function useProviderUsage(hostId?: string | null): ProviderUsageView {
-  const capabilities = usePart("meta")?.capabilities;
-  const supported = capabilities ? capabilities.includes("provider-usage-v1") : undefined;
+  const defaultMeta = usePart("meta");
+  const defaultPairing = useApp((s) => s.pairing);
+  useApp((s) => s.unifiedHosts);
   const settingsHost = usePrefs((s) => s.settingsHost);
   const effectiveHost = hostId === undefined ? settingsHost : hostId;
+  const targetView = effectiveHost ? hostView(effectiveHost) : undefined;
+  const targetMeta = targetView?.parts.meta ?? defaultMeta;
+  const targetPairing = targetView?.pairing ?? defaultPairing;
+  const capabilities = targetMeta?.capabilities;
+  const supported = capabilities ? capabilities.includes("provider-usage-v1") : undefined;
+  const isMember = targetMeta?.you?.kind === "member" || !!targetPairing?.member;
+  const canRedeemResetCredits = !isMember && !!capabilities?.includes(CHATGPT_BANKED_RESETS_CAP);
   const state = useUsageStore();
   useEffect(() => {
     if (!supported) return;
@@ -85,7 +121,9 @@ export function useProviderUsage(hostId?: string | null): ProviderUsageView {
     ...state,
     items,
     supported,
+    canRedeemResetCredits,
     refresh: () => loadProviderUsage(true, effectiveHost),
+    consumeResetCredit: (options) => consumeProviderResetCredit(options, effectiveHost),
     of: (provider) => items?.find((item) => item.provider === provider),
   };
 }

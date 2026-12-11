@@ -1652,7 +1652,7 @@ export class MockBackend {
     // What this stand-in app supports itself, beyond the link's own list.
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
-    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, CHAT_DISPLAY_SWITCHES_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "upkeep-v1", "continuity-v1", ...(process.env.BOTKINS_DEV_MEMORY_IMPORT === "off" ? [] : ["memory-import-v1"]), ...(process.env.BOTKINS_DEV_TIMEZONES === "off" ? [] : ["timezones-v1"]), "people-graph-v1", "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "goal-workspaces-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1"])];
+    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, CHAT_DISPLAY_SWITCHES_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "upkeep-v1", "continuity-v1", ...(process.env.BOTKINS_DEV_MEMORY_IMPORT === "off" ? [] : ["memory-import-v1"]), ...(process.env.BOTKINS_DEV_TIMEZONES === "off" ? [] : ["timezones-v1"]), "people-graph-v1", "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "goal-workspaces-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1", "chatgpt-banked-resets-v1"])];
     if (process.env.BOTKINS_DEV_GEOFENCES !== "off") {
       this.geofenceEvents = [];
       this.onGeofence = (payload, meta) => {
@@ -1779,6 +1779,15 @@ export class MockBackend {
     }
     /** How many test notifications the demo computer was asked to show. */
     this.tested = 0;
+    this.codexResetState = {
+      usedWeekly: 52,
+      usedSession: 9,
+      credits: [
+        { id: "reset-credit-1", resetType: "codexRateLimits", status: "available", grantedAt: now() - 2 * 24 * HOUR, expiresAt: now() + 14 * 24 * HOUR, title: "Full reset", description: "One free rate limit reset." },
+        { id: "reset-credit-2", resetType: "codexRateLimits", status: "available", grantedAt: now() - 24 * HOUR, expiresAt: now() + 30 * 24 * HOUR, title: "Full reset", description: "One free rate limit reset." },
+      ],
+      keys: new Set(),
+    };
     // Custom views (html blocks): the pages, kept apart from the state a phone is sent, as the desktop app does.
     this.pages = new Map();
     this.frames = {
@@ -7263,11 +7272,15 @@ export class MockBackend {
           ],
         },
         codex: {
-          plan: "ChatGPT Pro", account: "subscription", source: "Codex", updatedAt: read, credits: { label: "Credits", amount: 1250, unit: "credits" },
+          plan: "ChatGPT Pro", account: "subscription", ordinaryUsageAllowed: true, source: "Codex", updatedAt: read, credits: { label: "Credits", amount: 1250, unit: "credits" },
           limits: [
-            { id: "weekly", label: "Weekly", percentRemaining: 48, percentUsed: 52, window: "week", resetAt: now() + 3 * 24 * HOUR, primary: true },
-            { id: "session", label: "5-hour session", percentRemaining: 91, percentUsed: 9, window: "session", resetAt: now() + 2 * HOUR },
+            { id: "weekly", label: "Weekly", percentRemaining: 100 - this.codexResetState.usedWeekly, percentUsed: this.codexResetState.usedWeekly, window: "week", resetAt: now() + 3 * 24 * HOUR, primary: true },
+            { id: "session", label: "5-hour session", percentRemaining: 100 - this.codexResetState.usedSession, percentUsed: this.codexResetState.usedSession, window: "session", resetAt: now() + 2 * HOUR },
           ],
+          resetCredits: {
+            availableCount: this.codexResetState.credits.filter((c) => c.status === "available").length,
+            credits: this.codexResetState.credits.map((c) => ({ ...c })),
+          },
         },
         claude: {
           plan: "Claude Max 20x", account: "subscription", source: "Claude Code", updatedAt: now() - 3 * HOUR, error: "Claude didn't answer just now.",
@@ -7284,6 +7297,32 @@ export class MockBackend {
         name: provider.name,
         ...(mode === "keys" ? { account: "api-key", limits: [], updatedAt: read } : (shapes[provider.id] ?? { limits: [], updatedAt: read })),
       }));
+    },
+    async consumeProviderResetCredit(options = {}) {
+      if (options?.provider !== "codex") throw new Error("Choose a provider that supports banked resets.");
+      if (process.env.BOTKINS_DEV_USAGE === "keys") throw new Error("Banked resets require a ChatGPT subscription sign-in, not an API key.");
+      const key = typeof options.idempotencyKey === "string" && options.idempotencyKey.trim() ? options.idempotencyKey.trim() : "";
+      let outcome;
+      if (key && this.codexResetState.keys.has(key)) {
+        outcome = "alreadyRedeemed";
+      } else {
+        const credit = options.creditId
+          ? this.codexResetState.credits.find((c) => c.id === options.creditId)
+          : this.codexResetState.credits.find((c) => c.status === "available");
+        if (!credit) outcome = "noCredit";
+        else if (credit.status === "redeemed") outcome = "alreadyRedeemed";
+        else if (this.codexResetState.usedWeekly === 0 && this.codexResetState.usedSession === 0) outcome = "nothingToReset";
+        else {
+          credit.status = "redeemed";
+          this.codexResetState.usedWeekly = 0;
+          this.codexResetState.usedSession = 0;
+          if (key) this.codexResetState.keys.add(key);
+          outcome = "reset";
+        }
+      }
+      const list = await this.handlers.providerUsage.call(this, { refresh: true });
+      const usage = list.find((entry) => entry.provider === "codex");
+      return { outcome, ...(usage && { usage }) };
     },
   };
 }

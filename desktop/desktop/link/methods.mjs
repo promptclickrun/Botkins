@@ -279,7 +279,7 @@ export const REMOTE_METHODS = new Set([
   "wikiTree", "wikiPage", "saveWikiPage", "createWikiPage", "createWikiPageFor", "createWikiFolder", "moveWiki",
   "deleteWiki", "searchWiki", "wikiHistory", "wikiVersion", "restoreWikiVersion", "wikiExportPlan", "exportWikiFile",
   // Usage and storage. "testNotification" shows a notification on the computer, which is what its button is for.
-  "usage", "usageTurns", "chatUsage", "chatCache", "usagePrices", "exportUsageText", "exportUsageFile", "cacheInfo", "clearCache", "clearNativeBrowserProfile", "workspaceStats", "workspacePrune", "providerUsage", "testNotification",
+  "usage", "usageTurns", "chatUsage", "chatCache", "usagePrices", "exportUsageText", "exportUsageFile", "cacheInfo", "clearCache", "clearNativeBrowserProfile", "workspaceStats", "workspacePrune", "providerUsage", "consumeProviderResetCredit", "testNotification",
   // The computer's folders, by name only, and the two calls that take one a person chose there
   "listFolders", "addProjectFolder", "addSkillFolderAt",
   // What a bot made or was given ("artifacts-v1"): the app keeps an index, and these read only what is in it
@@ -787,6 +787,29 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
     }
     const checked = usageReportOptions(options);
     return checked ? [args[0], checked] : [args[0]];
+  }
+  if (method === "consumeProviderResetCredit") {
+    if (args.length !== 1) refuse("Choose a provider that supports banked resets.");
+    const options = args[0];
+    if (!options || typeof options !== "object" || Array.isArray(options) || !within(options, ["provider", "creditId", "idempotencyKey"])) {
+      refuse("Choose a provider that supports banked resets.");
+    }
+    const provider = typeof options.provider === "string" ? options.provider.trim() : "";
+    if (provider !== "codex") refuse("Choose a provider that supports banked resets.");
+    const out = { provider };
+    if (options.creditId !== undefined && options.creditId !== null) {
+      if (typeof options.creditId !== "string") refuse("Invalid reset credit ID.");
+      const creditId = options.creditId.trim();
+      if (!creditId || creditId.length > 200 || /[\u0000-\u001f\u007f]/.test(creditId)) refuse("Invalid reset credit ID.");
+      out.creditId = creditId;
+    }
+    if (options.idempotencyKey !== undefined && options.idempotencyKey !== null) {
+      if (typeof options.idempotencyKey !== "string") refuse("Invalid idempotency key.");
+      const idempotencyKey = options.idempotencyKey.trim();
+      if (!idempotencyKey || idempotencyKey.length > 128 || /[\u0000-\u001f\u007f]/.test(idempotencyKey)) refuse("Invalid idempotency key.");
+      out.idempotencyKey = idempotencyKey;
+    }
+    return [out];
   }
   if (method === "usageTurns") {
     if (args.length > 1) refuse("Choose which turns to list.");

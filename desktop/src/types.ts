@@ -1,5 +1,7 @@
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
 export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
+import type { ProviderResetCredit, ProviderResetCredits, ResetCreditOutcome } from "./shared/resetCredits";
+export type { ProviderResetCredit, ProviderResetCredits, ResetCreditOutcome } from "./shared/resetCredits";
 import type {
   ConnectorCapLevel,
   ConnectorScopeLevel,
@@ -2017,9 +2019,13 @@ export type ProviderUsage = {
   plan?: string;
   /** An API-key account is billed by use and has no plan limits. */
   account?: "subscription" | "api-key";
+  /** Whether ordinary plan usage is currently allowed (reported by ChatGPT / Codex). */
+  ordinaryUsageAllowed?: boolean;
   limits: ProviderLimit[];
   /** A bought balance, where the provider has one. */
   credits?: { label: string; amount: number; unit: string };
+  /** Banked rate-limit reset credits available on this account (reported by ChatGPT / Codex). */
+  resetCredits?: ProviderResetCredits;
   /** One plain sentence when there is nothing to show and it is not an error. */
   note?: string;
   /** Whose tool said it: "Claude Code", "Codex", "GitHub Copilot". */
@@ -3162,6 +3168,13 @@ declare global {
       ): Promise<{ hostId: string; hostName: string; action: string; nodeHost: NodeHostState }>;
       /** Each connected provider's plan and limits. `refresh` reads every provider again first. */
       providerUsage(options?: { refresh?: boolean; hostId?: string }): Promise<ProviderUsage[]>;
+      /** Redeems a banked rate-limit reset credit for a provider (owner-only, "chatgpt-banked-resets-v1"). */
+      consumeProviderResetCredit(options: {
+        provider: string;
+        creditId?: string;
+        idempotencyKey?: string;
+        hostId?: string;
+      }): Promise<{ outcome: ResetCreditOutcome; usage?: ProviderUsage }>;
       /** A read that nobody waited for has come in: ask again. */
       onProviderUsage(fn: () => void): () => void;
       exportUsage(days: number, filter?: UsageFilter): Promise<boolean>;

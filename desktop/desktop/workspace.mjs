@@ -6415,6 +6415,29 @@ export class Workspace {
     return left;
   }
 
+  /** Clears active quota holds for a provider (for example after a banked reset), leaving sign-out and other providers' holds intact. */
+  clearProviderQuotaHolds(providerId) {
+    if (typeof providerId !== "string" || !providerId) return false;
+    const changed = this.holds.clearProviderQuota(providerId);
+    if (changed) this.save();
+    return changed;
+  }
+
+  /**
+   * Redeems a banked rate-limit reset credit for a provider (currently ChatGPT / Codex).
+   * Clears active quota holds for that provider when `outcome === "reset"` and forces a fresh usage read.
+   */
+  async consumeProviderResetCredit(providerId, { creditId, idempotencyKey } = {}, { refreshUsage } = {}) {
+    if (typeof providerId !== "string" || !providerId.trim()) throw new Error("Choose a provider that supports banked resets.");
+    const provider = this.providers.require(providerId.trim());
+    if (!this.providers.isEnabled(provider)) throw new Error(provider.name + " is switched off.");
+    if (typeof provider.consumeResetCredit !== "function") throw new Error(provider.name + " doesn't support banked resets.");
+    const result = await provider.consumeResetCredit({ creditId, idempotencyKey });
+    if (result?.outcome === "reset") this.clearProviderQuotaHolds(provider.id);
+    const usage = refreshUsage ? await refreshUsage(provider.id).catch(() => undefined) : undefined;
+    return { outcome: result.outcome, ...(usage && { usage }) };
+  }
+
   /** A choice with its provider's registry id, as the hold ledger keys it. */
   withProvider(choice) {
     return { ...choice, provider: this.providers.for(choice).id };

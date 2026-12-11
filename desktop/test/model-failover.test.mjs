@@ -405,3 +405,58 @@ test("a good turn ends its model's hold", async (t) => {
   assert.equal(ws.state.runs[0].status, "Completed");
   assert.deepEqual(ws.holds.list(), []);
 });
+
+test("banked reset clears active codex quota holds only when outcome is reset, preserving signed_out and other providers' holds", async (t) => {
+  let outcome = "nothingToReset";
+  const codex = new Limited("codex");
+  codex.consumeResetCredit = async () => ({ outcome });
+  const claude = new Limited("claude");
+  const { ws, dir } = setup(t, [codex, claude]);
+
+  // Record a mix of holds: two codex quota holds, one codex signed_out hold, and one claude quota hold.
+  ws.holds.record("quota", { provider: "codex", model: "m1" });
+  ws.holds.record("quota", { provider: "codex", model: "m2" });
+  ws.holds.record("signed_out", { provider: "codex", model: "m1" });
+  ws.holds.record("quota", { provider: "claude", model: "m1" });
+
+  let refreshed = 0;
+  const refreshUsage = async (id) => {
+    refreshed++;
+    return { provider: id, name: "ChatGPT", limits: [], resetCredits: { availableCount: outcome === "reset" ? 1 : 2 } };
+  };
+
+  // Non-reset outcomes keep quota holds intact while still refreshing usage.
+  for (const nonReset of ["nothingToReset", "noCredit", "alreadyRedeemed"]) {
+    outcome = nonReset;
+    const res = await ws.consumeProviderResetCredit("codex", { idempotencyKey: "k-" + nonReset }, { refreshUsage });
+    assert.equal(res.outcome, nonReset);
+    assert.equal(ws.holds.list().filter((h) => h.provider === "codex" && h.kind === "quota").length, 2);
+  }
+  assert.equal(refreshed, 3);
+
+  // Outcome "reset" clears all codex quota holds, persists, and leaves codex signed_out + claude quota intact.
+  outcome = "reset";
+  const done = await ws.consumeProviderResetCredit("codex", { idempotencyKey: "k-reset" }, { refreshUsage });
+  assert.equal(done.outcome, "reset");
+  assert.equal(done.usage?.resetCredits?.availableCount, 1);
+  assert.equal(refreshed, 4);
+
+  const remaining = ws.holds.list().map((h) => [h.provider, h.kind]).sort();
+  assert.deepEqual(remaining, [
+    ["claude", "quota"],
+    ["codex", "signed_out"],
+  ]);
+
+  // Reloading from disk confirms cleared holds were persisted.
+  const reloaded = new ModelHolds(join(dir, "model-holds.json"));
+  assert.deepEqual(
+    reloaded.list().map((h) => [h.provider, h.kind]).sort(),
+    [
+      ["claude", "quota"],
+      ["codex", "signed_out"],
+    ],
+  );
+
+  // Non-supporting providers are rejected cleanly.
+  await assert.rejects(ws.consumeProviderResetCredit("claude"), /doesn't support banked resets/);
+});

@@ -1222,12 +1222,14 @@ function ContextTab({ report, days, openChat }: { report: UsageReport; days: num
 export default function Usage({
   runCount,
   costReports: hostCostReports = true,
+  canRedeemResetCredits = false,
   views = [],
   saveViews,
   openChat,
 }: {
   runCount: number;
   costReports?: boolean;
+  canRedeemResetCredits?: boolean;
   views?: UsageView[];
   saveViews?: (views: UsageView[]) => Promise<void> | void;
   openChat?: (chatId: string) => void;
@@ -1320,7 +1322,7 @@ export default function Usage({
         ))}
       </div>
       {tab === "limits" ? (
-        <ProviderLimits />
+        <ProviderLimits canRedeemResetCredits={canRedeemResetCredits} />
       ) : prices && costReports ? (
         <Prices back={() => setPrices(false)} fail={(e) => setError(String(e instanceof Error ? e.message : e))} />
       ) : (

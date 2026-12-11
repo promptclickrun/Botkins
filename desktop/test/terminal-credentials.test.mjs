@@ -420,6 +420,84 @@ test("a provider's plan and limits are listed with nothing of the account", { sk
   none("in usage");
 });
 
+test("providers.usage exposes banked resets and `botkins providers reset-credit` requires --yes, redeems, and prints refreshed limits", { skip }, async (t) => {
+  const { botkins, changes, client, running, none } = world;
+  const registry = running.runtime.providers;
+  const origStatus = registry.status;
+  const origStatuses = registry.statuses;
+  const origList = [...registry.list];
+  const origEnabled = registry.isEnabled;
+  let available = 2;
+  let usedPercent = 80;
+  const calls = [];
+  const expiresAt = Math.floor((Date.now() + 7 * 86_400_000) / 1000);
+  const fakeCodex = {
+    id: "codex",
+    name: "ChatGPT",
+    defaultEnabled: true,
+    async usage() {
+      return {
+        account: "subscription",
+        plan: "ChatGPT Pro",
+        ordinaryUsageAllowed: available > 0 ? false : true,
+        limits: [{ id: "weekly", label: "Weekly", window: "week", percentUsed: usedPercent, resetAt: Date.now() + 86_400_000 }],
+        resetCredits: {
+          availableCount: available,
+          credits: available > 0 ? [{ id: "rc-cli-1", resetType: "codexRateLimits", status: "available", grantedAt: Math.floor(Date.now() / 1000) - 3600, expiresAt }] : [],
+        },
+        source: "Codex",
+      };
+    },
+    async consumeResetCredit(opts) {
+      calls.push(opts);
+      available = Math.max(0, available - 1);
+      usedPercent = 0;
+      return { outcome: "reset" };
+    },
+  };
+  registry.list = [...origList, fakeCodex];
+  registry.byId.set("codex", fakeCodex);
+  registry.isEnabled = (p) => p.id === "codex" || origEnabled.call(registry, p);
+  registry.status = async (id) => (id === "codex" ? { id: "codex", name: "ChatGPT", enabled: true, connected: true, account: "ada@example.com" } : origStatus.call(registry, id));
+  registry.statuses = async () => [{ id: "codex", name: "ChatGPT", enabled: true, connected: true, account: "ada@example.com" }];
+  t.after(() => {
+    registry.list = origList;
+    registry.byId.delete("codex");
+    registry.isEnabled = origEnabled;
+    registry.status = origStatus;
+    registry.statuses = origStatuses;
+  });
+
+  // `botkins providers usage` displays banked resets and preserves ordinaryUsageAllowed + resetCredits in JSON.
+  const usageOut = await botkins(["providers", "usage", "codex", "--refresh"]);
+  assert.equal(usageOut.exit, 0, usageOut.err);
+  assert.match(usageOut.out, /Banked resets: 2 available \(expires /);
+  const usageJson = (await botkins(["providers", "usage", "codex", "--json"])).json();
+  assert.equal(usageJson[0]?.ordinaryUsageAllowed, false);
+  assert.equal(usageJson[0]?.resetCredits?.availableCount, 2);
+
+  // Control socket enforces agreed: true and rejects non-codex providers.
+  await assert.rejects(client.call("providers.resetCredit", "codex", {}), /needs a yes/);
+  await assert.rejects(client.call("providers.resetCredit", "grok", { agreed: true }), /doesn't support banked resets/);
+  assert.equal(calls.length, 0);
+
+  // CLI without --yes refuses in non-TTY mode.
+  const refused = await botkins(["providers", "reset-credit"]);
+  assert.equal(refused.exit, 2);
+  assert.match(refused.err, /This needs a yes\. Run it again with --yes\./);
+  assert.equal(calls.length, 0);
+
+  // CLI with --yes redeems, prints outcome + refreshed limits, and logs the change.
+  const done = await botkins(["providers", "reset-credit", "codex", "--credit", "rc-cli-1", "--idempotency-key", "cli-key-1", "--yes"]);
+  assert.equal(done.exit, 0, done.err);
+  assert.match(done.out, /ChatGPT usage limits reset\./);
+  assert.match(done.out, /100% left/);
+  assert.match(done.out, /Banked resets: 1 available/);
+  assert.deepEqual(calls, [{ creditId: "rc-cli-1", idempotencyKey: "cli-key-1" }]);
+  assert.ok((await changes()).includes("providers.resetCredit codex"));
+  none("in reset-credit");
+});
+
 test("a provider's tool is installed with the command it names: shown first, a yes, and no other command", { skip }, async (t) => {
   const { botkins, changes, client, dir, running, none } = world;
   const registry = running.runtime.providers;
@@ -593,8 +671,8 @@ test("no call of the area takes a reference to a saved credential, in any argume
   const { control } = await client.call("methods");
   const mine = control.filter((name) => name.startsWith("credentials.") || name.startsWith("providers.") && !["providers.list", "providers.services", "providers.login.read", "providers.login.input", "providers.login.cancel"].includes(name) && !/^providers\.(login|logout|enable|set)/.test(name));
   // The calls that this file made: every one of them is in the list that is looked at.
-  for (const name of ["credentials.list", "credentials.save", "credentials.edit", "credentials.remove", "credentials.vault", "credentials.vaultRemove", "credentials.vaultReset", "credentials.managers", "credentials.managerLock", "providers.usage", "providers.installPlan", "providers.install", "providers.install.read", "providers.install.input", "providers.install.cancel", "providers.disconnectService"]) assert.ok(mine.includes(name), name);
-  for (const name of ["credentials.list", "credentials.save", "credentials.edit", "credentials.remove", "credentials.vault", "credentials.vaultRemove", "credentials.vaultReset", "credentials.managers", "credentials.managerLock", "providers.usage", "providers.installPlan", "providers.install", "providers.install.read", "providers.install.input", "providers.install.cancel", "providers.disconnectService"]) {
+  for (const name of ["credentials.list", "credentials.save", "credentials.edit", "credentials.remove", "credentials.vault", "credentials.vaultRemove", "credentials.vaultReset", "credentials.managers", "credentials.managerLock", "providers.usage", "providers.resetCredit", "providers.installPlan", "providers.install", "providers.install.read", "providers.install.input", "providers.install.cancel", "providers.disconnectService"]) assert.ok(mine.includes(name), name);
+  for (const name of ["credentials.list", "credentials.save", "credentials.edit", "credentials.remove", "credentials.vault", "credentials.vaultRemove", "credentials.vaultReset", "credentials.managers", "credentials.managerLock", "providers.usage", "providers.resetCredit", "providers.installPlan", "providers.install", "providers.install.read", "providers.install.input", "providers.install.cancel", "providers.disconnectService"]) {
     await assert.rejects(client.call(name, ref), refused, name + " takes none as its first argument");
     await assert.rejects(client.call(name, "x", ref), refused, name + " takes none as its second argument");
     await assert.rejects(client.call(name, { nested: [{ deeper: ref }] }), refused, name + " takes none inside an object");
@@ -608,13 +686,14 @@ test("`botkins help --json` lists the commands of the area, and the ones that as
   const { botkins, none } = world;
   const all = (await botkins(["help", "--json"])).json();
   const commands = all.areas.flatMap((area) => area.commands);
-  const mine = ["credentials list", "credentials save", "credentials edit", "credentials remove", "vault list", "vault remove", "vault reset", "password-managers list", "password-managers lock", "providers usage", "providers install", "providers disconnect"];
+  const mine = ["credentials list", "credentials save", "credentials edit", "credentials remove", "vault list", "vault remove", "vault reset", "password-managers list", "password-managers lock", "providers usage", "providers reset-credit", "providers install", "providers disconnect"];
   for (const name of mine) assert.ok(commands.some((entry) => entry.command === name), name + " is listed");
   const entry = (name) => commands.find((one) => one.command === name);
   assert.deepEqual(entry("credentials remove").arguments, [{ name: "credential", required: true }]);
   assert.deepEqual(entry("providers disconnect").arguments, [{ name: "provider", required: true }, { name: "service", required: true }]);
   assert.deepEqual(entry("providers usage").arguments, [{ name: "provider", required: false }]);
-  assert.deepEqual(["credentials edit", "credentials remove", "vault remove", "vault reset", "providers install", "providers disconnect"].map((name) => entry(name).asks), ["--yes", "--yes", "--yes", "--yes --erase-all-saved-secrets", "--yes", "--yes"]);
+  assert.deepEqual(entry("providers reset-credit").arguments, [{ name: "provider", required: false }]);
+  assert.deepEqual(["credentials edit", "credentials remove", "vault remove", "vault reset", "providers reset-credit", "providers install", "providers disconnect"].map((name) => entry(name).asks), ["--yes", "--yes", "--yes", "--yes --erase-all-saved-secrets", "--yes", "--yes", "--yes"]);
   assert.equal(entry("credentials save").options.some((option) => option.name === "--value"), false, "a value is not an option of save");
   // `edit` gives a new value and nothing else: it has no option that changes how a credential is shown or where it is offered, and no option that carries a value.
   assert.deepEqual(entry("credentials edit").options.map((option) => option.name), ["--yes"]);

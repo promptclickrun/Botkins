@@ -23,8 +23,21 @@ type ProviderUsage = {
   name: string;                           // the provider's name as the app shows it: "GitHub Copilot", "ChatGPT", "Claude"
   plan?: string;                          // "Claude Max 20x", "ChatGPT Pro", "GitHub Copilot Pro+". Absent when the provider doesn't say.
   account?: "subscription" | "api-key";   // an API-key account is billed by use and has no plan limits
+  ordinaryUsageAllowed?: boolean;         // whether ordinary plan usage is currently allowed (ChatGPT / Codex)
   limits: ProviderLimit[];                // [] when the provider gives none
   credits?: { label: string; amount: number; unit: string };   // a bought balance, where the provider has one
+  resetCredits?: {                        // banked rate-limit reset credits (ChatGPT / Codex)
+    availableCount: number;
+    credits?: {
+      id: string;
+      resetType: "codexRateLimits" | "unknown";
+      status: "available" | "redeeming" | "redeemed" | "unknown";
+      grantedAt?: number;
+      expiresAt?: number;
+      title?: string;
+      description?: string;
+    }[];
+  };
   note?: string;                          // one plain sentence when there is nothing to show and it is not an error
   source?: string;                        // whose tool said it: "Claude Code", "Codex", "GitHub Copilot"
   updatedAt?: number;                     // when these numbers were read from the provider
@@ -72,7 +85,7 @@ Read from real sign-ins on 19 November 2026.
 Notes:
 
 - Claude: Anthropic reports the 5-hour window only at some times. When it is absent there is no `session` limit. An API key, Amazon Bedrock or Google Vertex sign-in gives `account: "api-key"` and no limits. Claude Code is started without a prompt for the read, so nothing is used from the plan, and its scan of local transcripts is skipped.
-- ChatGPT: an OpenAI API key gives `account: "api-key"` and no limits.
+- ChatGPT: an OpenAI API key gives `account: "api-key"` and no limits. Banked resets (`rateLimitResetCredits`) and `ordinaryUsageAllowed` are preserved on subscription accounts. Redeeming a banked reset uses `consumeProviderResetCredit` (capability `"chatgpt-banked-resets-v1"`, strictly owner-only), triggers an immediate forced usage refresh, and clears active `codex` quota holds when `outcome === "reset"`.
 - GitHub Copilot: a quota's own `resetDate` is the time of the call when GitHub gives no reset for it. The app takes the reset from the account's `quota_reset_date_utc` and uses the quota's own date only when it lies ahead. `unit` is `"credits"` when the account is billed by tokens and `"requests"` otherwise.
 
 ## Tests
