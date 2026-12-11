@@ -1287,8 +1287,11 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   ) : (
     <Stack.Screen
       options={{
-        headerTitle: () => <ChatTitle chat={chat} bot={bot} bots={bots} state={headerAvatarState} model={model.name} room={measured ? 250 : 194} docked={docked} />,
-        // Keep Context, view switcher and menu taps out of the iOS navigation bar's scroll-to-top gesture.
+        // Keep control taps out of the iOS scroll-to-top gesture, leaving empty bar space active.
+        headerTitle: () => {
+          const title = <ChatTitle chat={chat} bot={bot} bots={bots} state={headerAvatarState} model={model.name} room={measured ? 250 : 194} docked={docked} />;
+          return bot && !group && !projectChat ? <ScrollToTopGuard>{title}</ScrollToTopGuard> : title;
+        },
         headerRight: () => <ScrollToTopGuard>{barEnd}</ScrollToTopGuard>,
         headerTransparent: false,
         headerStyle: { backgroundColor: colors.canvas },
