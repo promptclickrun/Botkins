@@ -62,6 +62,7 @@ export function storedDefinition(tool) {
     ...(typeof tool.title === "string" && { title: tool.title }),
     ...(typeof tool.description === "string" && { description: tool.description }),
     inputSchema: tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} },
+    ...(tool.outputSchema && typeof tool.outputSchema === "object" && { outputSchema: tool.outputSchema }),
     ...(tool.annotations && typeof tool.annotations === "object" && { annotations: tool.annotations }),
     ...(Object.keys(meta).length && { _meta: meta }),
   };

@@ -90,6 +90,7 @@ import {
   prepareUpkeepTools,
 } from "./background-sync.mjs";
 import { findTrace, pruneAllTraces, queryTraces } from "./proactive-traces.mjs";
+import { defaultSourceRecordTypes, normalizeRecordTypes, sourceRecordTypesField } from "./source-record-types.mjs";
 import { PhoneTools } from "./phonetools.mjs";
 import { BrowserExtensionTools } from "./browsertools.mjs";
 import { DEVICE_TOOLS } from "./link/device.mjs";
@@ -689,6 +690,11 @@ export class Workspace {
       this.state.settings.backgroundSync = backgroundSyncField(this.state.settings.backgroundSync);
     } catch {
       this.state.settings.backgroundSync = defaultBackgroundSync();
+    }
+    try {
+      this.state.settings.sourceRecordTypes = sourceRecordTypesField(this.state.settings.sourceRecordTypes);
+    } catch {
+      this.state.settings.sourceRecordTypes = defaultSourceRecordTypes();
     }
     // A side menu saved by an earlier version gains the places added since.
     try {
@@ -1474,6 +1480,30 @@ export class Workspace {
       return { kind: "composio", id: slug, slug, setting: setting ?? "allow" };
     }
     throw new Error("Choose an MCP server, Mac source, or Composio toolkit.");
+  }
+  setSourceRecordTypes(kindOrTarget, targetId, targetRecordTypes) {
+    const req =
+      kindOrTarget && typeof kindOrTarget === "object" && !Array.isArray(kindOrTarget)
+        ? kindOrTarget
+        : { kind: kindOrTarget, id: targetId, recordTypes: targetRecordTypes };
+    const kind = String(req.kind || "").trim().toLowerCase();
+    const recordTypes = normalizeRecordTypes(req.recordTypes ?? req.value);
+    if (kind === "mcp") {
+      const id = typeof req.id === "string" ? req.id.trim() : "";
+      if (!id) throw new Error("Choose an MCP server.");
+      const value = this.integrations.setServerRecordTypes(id, recordTypes);
+      return { kind: "mcp", id, recordTypes: value };
+    }
+    if (kind === "composio") {
+      const slug = normalizeToolkitSlug(req.slug ?? req.id);
+      if (!slug) throw new Error("Choose a Composio toolkit.");
+      const nextComposio = { ...(this.state.settings.sourceRecordTypes?.composio ?? {}), [slug]: recordTypes === undefined ? null : recordTypes };
+      this.state.settings.sourceRecordTypes = sourceRecordTypesField({ composio: nextComposio }, this.state.settings.sourceRecordTypes);
+      this.save();
+      this.releaseServerSessions?.();
+      return { kind: "composio", id: slug, slug, recordTypes: recordTypes ?? null };
+    }
+    throw new Error("Choose an MCP server or Composio toolkit.");
   }
   proactiveTraces(botId, query = {}) {
     this.bot(botId);

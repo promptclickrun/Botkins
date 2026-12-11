@@ -24,6 +24,7 @@ import { MANIFESTS as PLUGIN_MANIFESTS } from "./plugin-reading.mjs";
 import { isRef } from "./vault.mjs";
 import { SCRIPT_FILE, SCRIPT_KIND, cleanScriptCommand, commandKind, hashScript, scriptSkillFile } from "./script-commands.mjs";
 import { normalizeBackgroundSync } from "./background-sync.mjs";
+import { inferConnectionRecordTypes, normalizeRecordTypes } from "./source-record-types.mjs";
 import {
   MAX_ACTIVE_LEARNED_SKILLS,
   activeLearnedSkills,
@@ -142,7 +143,15 @@ export function serverField(data, existing, seal) {
   const type = data.type === "local" ? "stdio" : (data.type ?? (data.url ? "http" : "stdio"));
   const exposure = exposureField(data.exposure, existing?.exposure);
   const backgroundSync = data.backgroundSync === undefined ? existing?.backgroundSync : normalizeBackgroundSync(data.backgroundSync);
-  const base = { name, type, enabled: data.enabled !== false, ...(exposure && { exposure }), ...(backgroundSync && { backgroundSync }) };
+  const recordTypes = data.recordTypes === undefined ? existing?.recordTypes : normalizeRecordTypes(data.recordTypes);
+  const base = {
+    name,
+    type,
+    enabled: data.enabled !== false,
+    ...(exposure && { exposure }),
+    ...(backgroundSync && { backgroundSync }),
+    ...(recordTypes !== undefined && { recordTypes }),
+  };
   if (type === "http" || type === "sse") {
     let url;
     try {
@@ -443,23 +452,29 @@ export class Integrations {
             : typeof value === "string" && value.startsWith(SEALED) && (this.ws.secrets?.open?.(value.slice(SEALED.length)) ?? null) === null,
         )
         .map(([key]) => key);
-    return this.servers.map(({ env, headers, oauth, ...rest }) => ({
-      ...rest,
-      ...(env && { env: Object.keys(env) }),
-      ...(headers && { headers: Object.keys(headers) }),
-      ...([...lost(env), ...lost(headers)].length && { needs: [...lost(env), ...lost(headers)] }),
-      ...(rest.type !== "stdio" && {
-        auth: oauth
-          ? {
-              type: "oauth",
-              ...this.oauth.status({ id: rest.id, name: rest.name, url: rest.url }),
-              ...(oauth.clientId && { clientId: oauth.clientId }),
-              ...(oauth.scope && { scope: oauth.scope }),
-              clientSecret: !!oauth.clientSecret,
-            }
-          : { type: Object.keys(headers ?? {}).length ? "header" : "none" },
-      }),
-    }));
+    return this.servers.map(({ env, headers, oauth, ...rest }) => {
+      const identId = this.ws.mcpApps?.identity?.(rest)?.id ?? rest.id;
+      const catalogTools = this.ws.mcpApps?.catalog?.toolsFor?.(identId) ?? null;
+      const inferredRecordTypes = Array.isArray(catalogTools) ? inferConnectionRecordTypes(catalogTools) : [];
+      return {
+        ...rest,
+        ...(inferredRecordTypes.length && { inferredRecordTypes }),
+        ...(env && { env: Object.keys(env) }),
+        ...(headers && { headers: Object.keys(headers) }),
+        ...([...lost(env), ...lost(headers)].length && { needs: [...lost(env), ...lost(headers)] }),
+        ...(rest.type !== "stdio" && {
+          auth: oauth
+            ? {
+                type: "oauth",
+                ...this.oauth.status({ id: rest.id, name: rest.name, url: rest.url }),
+                ...(oauth.clientId && { clientId: oauth.clientId }),
+                ...(oauth.scope && { scope: oauth.scope }),
+                clientSecret: !!oauth.clientSecret,
+              }
+            : { type: Object.keys(headers ?? {}).length ? "header" : "none" },
+        }),
+      };
+    });
   }
   /** The vault as Settings shows it: how it is protected and what it holds, without any secret. */
   credentials() {
@@ -623,6 +638,15 @@ export class Integrations {
     this.changed();
     this.ws.releaseServerSessions?.();
     return normalized ?? "allow";
+  }
+  setServerRecordTypes(id, recordTypes) {
+    const server = this.server(id);
+    const normalized = normalizeRecordTypes(recordTypes);
+    if (normalized === undefined) delete server.recordTypes;
+    else server.recordTypes = normalized;
+    this.changed();
+    this.ws.releaseServerSessions?.();
+    return normalized ?? null;
   }
   removeServer(id) {
     const server = this.server(id);

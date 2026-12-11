@@ -22,7 +22,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import type { BackgroundSyncSetting, Credential, Credentials, McpServer, McpServerInput, State } from "./types";
+import type { BackgroundSyncSetting, Credential, Credentials, McpServer, McpServerInput, SourceRecordType, State } from "./types";
 import { when } from "./wikiModel";
 import { useAsk } from "./Pages";
 import { Group, Sheet, SwitchRow, canSetBackgroundSync, errorText } from "./SettingsRows";
@@ -261,6 +261,19 @@ export default function McpSettings({ state, credentials }: { state: State; cred
                         onClick={() => void run(() => api.setBackgroundSync("mcp", s.id, s.backgroundSync === "deny" ? "allow" : "deny"))}
                       >
                         {s.backgroundSync === "deny" ? "Allow" : "Deny"}
+                      </button>
+                    </small>
+                  )}
+                  {canBgSync && (s.recordTypes !== undefined || !!s.inferredRecordTypes?.length) && (
+                    <small className="int-note">
+                      {"Verifies: " +
+                        (s.recordTypes !== undefined
+                          ? s.recordTypes.length
+                            ? s.recordTypes.map((t) => RECORD_TYPE_LABEL[t] ?? t).join(", ")
+                            : "None"
+                          : (s.inferredRecordTypes ?? []).map((t) => RECORD_TYPE_LABEL[t] ?? t).join(", ") + " (auto)")}
+                      <button type="button" className="set-link int-more" onClick={() => setEditing({ server: s })}>
+                        Change
                       </button>
                     </small>
                   )}
@@ -635,10 +648,23 @@ const METHODS: { id: Method; label: string; hint: string }[] = [
   { id: "headers", label: "Custom headers", hint: "Names and values to send with every request." },
 ];
 
+const RECORD_TYPE_OPTIONS: { id: SourceRecordType; label: string }[] = [
+  { id: "calendar", label: "Calendar" },
+  { id: "task", label: "Tasks" },
+  { id: "order", label: "Orders" },
+  { id: "billing", label: "Billing" },
+  { id: "home", label: "Smart home" },
+  { id: "travel", label: "Travel" },
+  { id: "issue", label: "Issues" },
+];
+const RECORD_TYPE_LABEL: Record<SourceRecordType, string> = Object.fromEntries(RECORD_TYPE_OPTIONS.map((o) => [o.id, o.label])) as Record<SourceRecordType, string>;
+
 /** Add server / Edit server. Secret values are write-only: the form says a value is saved and offers to replace it. */
 function ServerSheet({ server, canBgSync, close, saved }: { server?: McpServer; canBgSync: boolean; close: () => void; saved: (name: string) => void }) {
   const [name, setName] = useState(server?.name ?? "");
   const [backgroundSync, setBackgroundSync] = useState<BackgroundSyncSetting>(server?.backgroundSync === "deny" ? "deny" : "allow");
+  const [recordTypeMode, setRecordTypeMode] = useState<"auto" | "custom">(server?.recordTypes !== undefined ? "custom" : "auto");
+  const [recordTypes, setRecordTypes] = useState<SourceRecordType[]>(() => server?.recordTypes ?? server?.inferredRecordTypes ?? []);
   const [remote, setRemote] = useState(server ? server.type !== "stdio" : false);
   const [transport, setTransport] = useState<"http" | "sse">(server?.type === "sse" ? "sse" : "http");
   const [command, setCommand] = useState(server?.command ?? "");
@@ -704,6 +730,7 @@ function ServerSheet({ server, canBgSync, close, saved }: { server?: McpServer; 
         type: remote ? transport : "stdio",
         enabled: server?.enabled ?? true,
         ...(canBgSync && { backgroundSync }),
+        ...(canBgSync && (recordTypeMode === "custom" ? { recordTypes } : server?.recordTypes !== undefined ? { recordTypes: null } : {})),
         ...(remote
           ? { url: url.trim(), ...remoteAuth() }
           : {
@@ -960,6 +987,44 @@ function ServerSheet({ server, canBgSync, close, saved }: { server?: McpServer; 
             checked={backgroundSync !== "deny"}
             onChange={(on) => setBackgroundSync(on ? "allow" : "deny")}
           />
+        </div>
+      )}
+      {canBgSync && (
+        <div className="int-field">
+          <span className="int-field-label" id="mcp-record-types">
+            Proactive record types
+          </span>
+          <div className="segmented" role="radiogroup" aria-labelledby="mcp-record-types">
+            <button type="button" role="radio" aria-checked={recordTypeMode === "auto"} onClick={() => setRecordTypeMode("auto")}>
+              Auto
+            </button>
+            <button type="button" role="radio" aria-checked={recordTypeMode === "custom"} onClick={() => setRecordTypeMode("custom")}>
+              Custom
+            </button>
+          </div>
+          {recordTypeMode === "auto" ? (
+            <small className="int-hint">
+              {server?.inferredRecordTypes?.length
+                ? "Detected from tool metadata: " + server.inferredRecordTypes.map((t) => RECORD_TYPE_LABEL[t] ?? t).join(", ") + "."
+                : "Inferred automatically from read-only tool metadata and output schemas."}
+            </small>
+          ) : (
+            <fieldset className="checklist">
+              {RECORD_TYPE_OPTIONS.map((opt) => (
+                <label key={opt.id}>
+                  <input
+                    type="checkbox"
+                    checked={recordTypes.includes(opt.id)}
+                    onChange={(e) =>
+                      setRecordTypes((prev) => (e.target.checked ? [...prev, opt.id] : prev.filter((item) => item !== opt.id)))
+                    }
+                  />
+                  <span>{opt.label}</span>
+                </label>
+              ))}
+              <small className="int-hint">Leave all unchecked to keep this server out of primary alert verification.</small>
+            </fieldset>
+          )}
         </div>
       )}
       {(!remote || method === "key" || method === "headers" || method === "oauth") && (

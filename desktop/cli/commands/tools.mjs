@@ -534,6 +534,27 @@ export const tools = {
           context.print(done, (result) => safe(result.id) + " (" + result.kind + ") background sync: " + result.setting + ".");
         },
       },
+      "record-types": {
+        summary: "Set or reset which proactive record types a connection verifies",
+        usage: "botkins tools record-types <target> <types|auto|none> [--kind <mcp|composio>]",
+        options: {
+          kind: { type: "string", value: "mcp|composio", about: "Connector kind (default: mcp)" },
+        },
+        details: "Give comma-separated record types (calendar, task, order, billing, home, travel, issue), `none` to exclude from primary verification, or `auto` to return to automatic detection from tool metadata.",
+        async run(context) {
+          if (context.args.length !== 2) throw usage("Give the target (tool name or id, or Composio app slug) and comma-separated record types, `none`, or `auto`.");
+          const [id, raw] = context.args;
+          const kind = context.options.kind ?? "mcp";
+          if (kind !== "mcp" && kind !== "composio") throw usage("--kind must be mcp or composio.");
+          const clean = String(raw ?? "").trim().toLowerCase();
+          const recordTypes = clean === "auto" ? null : clean === "none" ? [] : clean.split(",").map((s) => s.trim()).filter(Boolean);
+          const done = await context.client.call("tools.recordTypes", { kind, id, recordTypes });
+          context.print(done, (result) => {
+            const label = result.recordTypes === null ? "auto" : result.recordTypes.length ? result.recordTypes.join(", ") : "none";
+            return safe(result.id) + " (" + result.kind + ") record types: " + label + ".";
+          });
+        },
+      },
       test: {
         summary: "Connect a tool once and list what it offers",
         usage: "botkins tools test <tool> [--yes]",

@@ -256,7 +256,7 @@ export const REMOTE_METHODS = new Set([
   ...SPACE_METHODS,
   // Skills and MCP servers
   "skills", "readSkill", "saveSkill", "removeSkill", "setSkillEnabled", "removeSkillFolder",
-  "saveMcpServer", "setMcpServerEnabled", "setBackgroundSync", "removeMcpServer", "testMcpServer", "signInMcpServer",
+  "saveMcpServer", "setMcpServerEnabled", "setBackgroundSync", "setSourceRecordTypes", "removeMcpServer", "testMcpServer", "signInMcpServer",
   "cancelMcpSignIn", "signOutMcpServer", "importMcpServers",
   "credentials", "removeCredential",
   // Projects
@@ -1150,6 +1150,24 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
     const setting = args[2] === "allow" || args[2] === "deny" ? args[2] : null;
     if (!setting) throw new Error("Choose allow or deny for background sync.");
     return [kind, id, setting];
+  }
+  if (method === "setSourceRecordTypes") {
+    const kind = args[0];
+    if (kind !== "mcp" && kind !== "composio") throw new Error("Choose mcp or composio for record types.");
+    const id = typeof args[1] === "string" ? args[1].trim() : "";
+    if (!id || id.length > 200 || /[\u0000-\u001f]/.test(id)) throw new Error("Name the connector for record types.");
+    const raw = args[2];
+    if (raw === null || raw === undefined || raw === "auto") return [kind, id, null];
+    const allowed = ["calendar", "task", "order", "billing", "home", "travel", "issue"];
+    if (!Array.isArray(raw) || raw.length > allowed.length) throw new Error("Choose record types from: " + allowed.join(", ") + ".");
+    const picked = new Set();
+    for (const item of raw) {
+      if (typeof item !== "string" || !allowed.includes(item.trim().toLowerCase())) {
+        throw new Error("Choose record types from: " + allowed.join(", ") + ".");
+      }
+      picked.add(item.trim().toLowerCase());
+    }
+    return [kind, id, allowed.filter((t) => picked.has(t))];
   }
   if (method === "proactiveTraces") {
     const botId = clean(args[0]) && args[0].length <= 200 ? args[0] : null;

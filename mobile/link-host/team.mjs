@@ -325,6 +325,7 @@ const POLICY = {
   saveMcpServer: ["mcp", "create"],
   setMcpServerEnabled: ["mcp", "manage"],
   setBackgroundSync: "owner",
+  setSourceRecordTypes: "owner",
   removeMcpServer: ["mcp", "delete"],
   testMcpServer: ["mcp", "use"],
   signInMcpServer: "owner",
@@ -1631,6 +1632,9 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
   if (method === "saveMcpServer" && args[0]?.backgroundSync !== undefined) {
     return "Only the owner can change Background Sync.";
   }
+  if (method === "saveMcpServer" && args[0]?.recordTypes !== undefined) {
+    return "Only the owner can change record types.";
+  }
   const bot = botIdOf(method, args);
   const botIds = Array.isArray(bot) ? bot : bot == null ? [] : [bot];
   if (botIds.length) {
@@ -1831,7 +1835,7 @@ export function teamPart(team, forOwner, principal = { kind: "owner" }, ownerNam
 }
 
 /** What one person's check did, as the app keeps it beside a bot's settings: the owner's at the top of the entry, each member's under `activity`. */
-const PROACTIVE_ACTIVITY = ["chatId", "lastSweepAt", "day", "pings", "log", "nextReviewAt", "learning"];
+const PROACTIVE_ACTIVITY = ["chatId", "lastSweepAt", "day", "pings", "log", "nextReviewAt", "learning", "coverageGaps"];
 
 /**
  * The `proactive` part as a member is sent it ("proactive-team-v1"): the computer's switch, and for each bot their role
@@ -1993,7 +1997,7 @@ export function filterParts(parts, principal, team, extra = {}) {
     out.board = can("today") ? (parts.board ?? []).filter((item) => !item.botId || botIds.has(item.botId)) : [];
   }
   out.skills = can("skills") ? scrub(parts.skills ?? emptySkills) : emptySkills;
-  out.mcp = can("mcp") ? scrub(parts.mcp ?? []).map((server) => (server && typeof server === "object" ? (({ backgroundSync: _bg, ...rest }) => rest)(server) : server)) : [];
+  out.mcp = can("mcp") ? scrub(parts.mcp ?? []).map((server) => (server && typeof server === "object" ? (({ backgroundSync: _bg, recordTypes: _rt, inferredRecordTypes: _irt, ...rest }) => rest)(server) : server)) : [];
   out.plugins = can("plugins") ? scrub(parts.plugins ?? []) : [];
   out.settings = can("settings") ? Object.fromEntries(Object.entries(parts.settings ?? {}).filter(([name]) => MEMBER_PREFERENCE_FIELDS.includes(name))) : {};
   if ((can("agents") || can("settings")) && (typeof view.showRoutineChats === "boolean" || Object.hasOwn(parts.settings ?? {}, "showRoutineChats"))) {

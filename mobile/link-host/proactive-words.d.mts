@@ -2,6 +2,10 @@
 export const PROACTIVE_TEAM: "proactive-team-v1";
 export const PROACTIVE_TRACES: "proactive-traces-v1";
 export const BACKGROUND_SYNC: "background-sync-v1";
+export type SourceRecordType = "calendar" | "task" | "order" | "billing" | "home" | "travel" | "issue";
+export const SOURCE_RECORD_TYPES: SourceRecordType[];
+export const SOURCE_RECORD_TYPE_LABELS: Record<SourceRecordType, string>;
+export const COVERAGE_GAP_MESSAGES: Record<SourceRecordType, string>;
 
 export type WizardStep = "people" | "notify" | "matters" | "often";
 export const WIZARD_STEPS: WizardStep[];

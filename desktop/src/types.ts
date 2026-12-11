@@ -2617,6 +2617,8 @@ declare global {
       proactiveAct(botId: string, runId: string, action: "take" | "later"): Promise<{ chatId?: string; until?: number }>;
       /** Sets per-connector Background Sync ("background-sync-v1", owner only). */
       setBackgroundSync(kind: "mcp" | "mac" | "composio", target: string, setting: BackgroundSyncSetting): Promise<void>;
+      /** Sets or resets per-connection proactive verification record types (owner only). */
+      setSourceRecordTypes(kind: "mcp" | "composio", target: string, recordTypes: SourceRecordType[] | null): Promise<void>;
       /** Queries proactive run traces for a bot ("proactive-traces-v1", owner only). */
       proactiveTraces(botId: string, query?: ProactiveTraceQuery): Promise<ProactiveTrace[]>;
       /** Looks up one proactive run trace by runId or trace id ("proactive-traces-v1", owner only). */
@@ -3211,6 +3213,9 @@ export type HoldDictateEvent = {
   error?: string;
 };
 
+export type SourceRecordType = "calendar" | "task" | "order" | "billing" | "home" | "travel" | "issue";
+export type ProactiveCoverageGap = { domain: SourceRecordType; message: string; firstSeenAt: number; lastSeenAt: number; count: number };
+
 /** An MCP server as the page sees it: `env` and `headers` list names only, never values. */
 export type McpServer = {
   id: string;
@@ -3218,6 +3223,10 @@ export type McpServer = {
   type: "stdio" | "http" | "sse";
   enabled: boolean;
   backgroundSync?: BackgroundSyncSetting;
+  /** Owner override of proactive verification record types for this connection (omitted = auto). */
+  recordTypes?: SourceRecordType[];
+  /** Record types inferred automatically from this connection's listed tool metadata. */
+  inferredRecordTypes?: SourceRecordType[];
   command?: string;
   args?: string[];
   env?: string[];
@@ -3475,6 +3484,8 @@ export type McpServerInput = {
   type: "stdio" | "http" | "sse";
   enabled?: boolean;
   backgroundSync?: BackgroundSyncSetting;
+  /** Owner override of proactive verification record types, or null to reset to auto. */
+  recordTypes?: SourceRecordType[] | null;
   command?: string;
   args?: string[];
   env?: Record<string, string | null>;
@@ -4373,6 +4384,7 @@ export type ProactiveBot = Partial<ProactiveBotSettings> & {
   day?: string;
   log?: ProactiveLog[];
   nextReviewAt?: number;
+  coverageGaps?: ProactiveCoverageGap[];
   learning?: { rated: number; preferred: string[]; retired: string[];
     evaluation?: { trained: number; tested: number; baseline: number; previous: number; challenger: number; promoted: boolean };
   };

@@ -291,6 +291,7 @@ for (const name of [
   "saveMcpServer",
   "setMcpServerEnabled",
   "setBackgroundSync",
+  "setSourceRecordTypes",
   "removeMcpServer",
   "testMcpServer",
   "signInMcpServer",

@@ -33,9 +33,10 @@ const TRACE_WAKE_REASONS = new Set(["signal", "signals", "context", "review", "s
 const TRACE_OUTCOMES = new Set(["alerted", "held", "silenced", "silent", "deferred", "failed"]);
 const TRACE_CANDIDATE_STATUSES = new Set(["selected", "held", "silenced", "deduped", "outranked", "rejected"]);
 const TRACE_CANDIDATE_METHODS = new Set(["prepare", "connect", "discover", "unblock", "alert"]);
-const TRACE_VERIFICATION_STATUSES = new Set(["verified", "gentle_check", "secondary_only", "unverified", "failed"]);
+const TRACE_VERIFICATION_STATUSES = new Set(["verified", "secondary_lead", "gentle_check", "secondary_only", "unverified", "failed"]);
 const TRACE_FILTER_NAMES = new Set([
   "verification",
+  "coverage",
   "dedupe",
   "hard_silence",
   "rate_limit",
@@ -55,6 +56,8 @@ export const TRACE_REASON_CODES = new Set([
   "missing_primary_evidence",
   "mismatched_primary_evidence",
   "not_gentle_question",
+  "unverified_lead",
+  "no_primary_source",
   "rule_match",
   "model_match",
   "silence_check_failed",

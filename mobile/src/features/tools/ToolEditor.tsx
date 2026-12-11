@@ -3,7 +3,7 @@ import * as Clipboard from "expo-clipboard";
 import { Check, ChevronDown, Copy, FlaskConical, LogIn, LogOut, Trash2 } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Alert, View } from "react-native";
-import type { BackgroundSyncSetting, McpServer, McpServerInput } from "@/link/types";
+import type { BackgroundSyncSetting, McpServer, McpServerInput, SourceRecordType } from "@/link/types";
 import { useCan, useCapability, useMember, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
@@ -43,7 +43,19 @@ type Draft = {
   env: Secret[];
   cwd: string;
   backgroundSync: BackgroundSyncSetting;
+  recordTypeMode: "auto" | "custom";
+  recordTypes: SourceRecordType[];
 };
+
+const RECORD_TYPE_OPTIONS: { id: SourceRecordType; label: string }[] = [
+  { id: "calendar", label: "Calendar" },
+  { id: "task", label: "Tasks" },
+  { id: "order", label: "Orders" },
+  { id: "billing", label: "Billing" },
+  { id: "home", label: "Smart home" },
+  { id: "travel", label: "Travel" },
+  { id: "issue", label: "Issues" },
+];
 
 function draftOf(server: McpServer | undefined): Draft {
   const needs = server?.needs ?? [];
@@ -73,6 +85,8 @@ function draftOf(server: McpServer | undefined): Draft {
     env: (server?.env ?? []).map((name) => storedSecret(name, !needs.includes(name))),
     cwd: server?.cwd ?? "",
     backgroundSync: server?.backgroundSync === "deny" ? "deny" : "allow",
+    recordTypeMode: server?.recordTypes !== undefined ? "custom" : "auto",
+    recordTypes: server?.recordTypes ?? server?.inferredRecordTypes ?? [],
   };
 }
 
@@ -97,6 +111,13 @@ function inputOf(draft: Draft, server: McpServer | undefined, includeBackgroundS
     ...(server ? { id: server.id } : { enabled: true }),
     name: draft.name.trim(),
     ...(includeBackgroundSync ? { backgroundSync: draft.backgroundSync } : {}),
+    ...(includeBackgroundSync
+      ? draft.recordTypeMode === "custom"
+        ? { recordTypes: draft.recordTypes }
+        : server?.recordTypes !== undefined
+          ? { recordTypes: null }
+          : {}
+      : {}),
   };
   if (draft.where === "computer")
     return {
@@ -446,15 +467,50 @@ function Editor({ server }: { server: McpServer | undefined }) {
       )}
 
       {canBgSync && (
-        <Group>
-          <Row
-            title="Background sync"
-            subtitle="Allow proactive sweeps, unattended routines, and upkeep passes. Off keeps this server working in interactive chats."
-            subtitleLines={3}
-            toggled={draft.backgroundSync !== "deny"}
-            onToggle={(on) => set({ backgroundSync: on ? "allow" : "deny" })}
-          />
-        </Group>
+        <>
+          <Group>
+            <Row
+              title="Background sync"
+              subtitle="Allow proactive sweeps, unattended routines, and upkeep passes. Off keeps this server working in interactive chats."
+              subtitleLines={3}
+              toggled={draft.backgroundSync !== "deny"}
+              onToggle={(on) => set({ backgroundSync: on ? "allow" : "deny" })}
+            />
+          </Group>
+          <View style={{ gap: 8 }}>
+            <FormLabel>Proactive record types</FormLabel>
+            <Segmented
+              value={draft.recordTypeMode}
+              options={[
+                { value: "auto", label: "Auto" },
+                { value: "custom", label: "Custom" },
+              ]}
+              onChange={(recordTypeMode) => set({ recordTypeMode })}
+            />
+            {draft.recordTypeMode === "auto" ? (
+              <T variant="footnote" color="muted">
+                {server?.inferredRecordTypes?.length
+                  ? "Detected from tool metadata: " + server.inferredRecordTypes.map((id) => RECORD_TYPE_OPTIONS.find((o) => o.id === id)?.label ?? id).join(", ") + "."
+                  : "Inferred automatically from read-only tool metadata and output schemas."}
+              </T>
+            ) : (
+              <Group>
+                {RECORD_TYPE_OPTIONS.map((opt) => (
+                  <Row
+                    key={opt.id}
+                    title={opt.label}
+                    toggled={draft.recordTypes.includes(opt.id)}
+                    onToggle={(on) =>
+                      set({
+                        recordTypes: on ? [...draft.recordTypes, opt.id] : draft.recordTypes.filter((item) => item !== opt.id),
+                      })
+                    }
+                  />
+                ))}
+              </Group>
+            )}
+          </View>
+        </>
       )}
 
       {server && (

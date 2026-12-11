@@ -896,6 +896,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       if (enabled === true && !workspace.mcpApps.catalog.has(workspace.mcpApps.identity(workspace.integrations.server(id)).id)) workspace.mcpApps.refresh(workspace.integrations.server(id));
     },
     setBackgroundSync: (kind, target, setting) => workspace.setBackgroundSync(kind, target, setting),
+    setSourceRecordTypes: (kind, target, recordTypes) => workspace.setSourceRecordTypes(kind, target, recordTypes),
     removeMcpServer: (id) => workspace.integrations.removeServer(id),
     testMcpServer: (id) => workspace.integrations.testServer(id),
     // Sign-in for a remote server (OAuth), and the vault that holds every credential.
