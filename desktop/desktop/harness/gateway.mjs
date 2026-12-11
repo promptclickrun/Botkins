@@ -44,7 +44,7 @@ import { filterResults, resultFilters as appResultFilters, UncheckedResults } fr
 import { nextTimings as appNextTimings } from "./next-timing.mjs";
 import { tapCacheWrites } from "./next-cache-writes.mjs";
 import { fitNextRequest, nextContexts as appNextContexts } from "./next-context.mjs";
-import { payloadTools, requestToolSchema } from "../tool-schema-size.mjs";
+import { payloadTools, requestContextBreakdown, requestToolSchema } from "../tool-schema-size.mjs";
 
 const MAX_BODY = 64 * 1024 * 1024;
 
@@ -253,6 +253,7 @@ export class Gateway {
       } catch {
         throw new PlanError(400, "invalid_request_error", "The request isn't JSON.");
       }
+      let nextTiming = null;
       if (next) {
         const api = path.endsWith("/messages") ? "messages" : path.endsWith("/responses") ? "responses" : "chat";
         try {
@@ -294,9 +295,12 @@ export class Gateway {
           }
           const onTiming = this.nextTimings?.get(bridge);
           if (onTiming) {
+            nextTiming = onTiming;
             try { onTiming("request", Date.now()); } catch {}
             const toolSchema = requestToolSchema(payloadTools(body));
             if (toolSchema) try { onTiming("toolSchema", toolSchema); } catch {}
+            const breakdown = requestContextBreakdown(body);
+            if (breakdown) try { onTiming("contextBreakdown", breakdown); } catch {}
             let responded = false;
             const prevWriteHead = response.writeHead;
             response.writeHead = function (...args) {
@@ -343,7 +347,8 @@ export class Gateway {
         const tier = speed ? await this.speedTier(plan === "chatgpt" ? "codex" : "claude", body.model, speed).catch(() => undefined) : undefined;
         if (plan === "chatgpt" && !sessionKey && endpoint === "/responses") return await this.chatgptRequest(body, response, gone.signal, tier, speed);
         // A Next session's longer cache reaches the request Claude Code sends (its own marks), through the relay.
-        if (plan === "claude" && endpoint === "/v1/messages") return await this.claudeRequest(body, response, gone.signal, tier === "fast", sessionKey, { cacheTtl: longCache ? "1h" : null });
+        const onBreakdown = nextTiming ? (breakdown) => { if (breakdown) try { nextTiming("contextBreakdown", breakdown); } catch {} } : null;
+        if (plan === "claude" && endpoint === "/v1/messages") return await this.claudeRequest(body, response, gone.signal, tier === "fast", sessionKey, { cacheTtl: longCache ? "1h" : null, onBreakdown });
       }
       throw new PlanError(404, "not_found_error", "Not found");
     } catch (error) {
@@ -501,13 +506,14 @@ export class Gateway {
   }
 
   /** `cacheTtl` ("1h"): a Next session's longer cache, given to the cache marks of the request Claude Code sends. */
-  async claudeRequest(body, response, signal, fastMode, sessionKey = null, { cacheTtl = null } = {}) {
+  async claudeRequest(body, response, signal, fastMode, sessionKey = null, { cacheTtl = null, onBreakdown = null } = {}) {
     if (!this.claude) throw new PlanError(503, "api_error", "Claude isn't set up on this computer.");
     const run = await this.claude();
     const systemText = (Array.isArray(body?.system) ? body.system.map((block) => block?.text ?? "") : [typeof body?.system === "string" ? body.system : ""]).filter(Boolean).join("\n\n");
     const firstMsg = Array.isArray(body?.messages) ? body.messages[0] ?? null : null;
     const effectiveSession = sessionKey || sessionIdFor(systemText, firstMsg);
     const prepared = this.claudeDeferral.prepareRequest(effectiveSession, body);
+    if (prepared.contextBreakdown && onBreakdown) onBreakdown(prepared.contextBreakdown);
     const outgoing = prepared.body;
     const onDispatch = (schema) => this.claudeDeferral.notifyRequest(effectiveSession, schema);
     const streaming = outgoing.stream !== false;

@@ -594,7 +594,18 @@ export type Chat = {
   /** Set on a chat made by Fork from here. */
   forkedFrom?: { chatId: string; messageIndex: number };
   /** The last known context-window use, from session.usage_info. */
-  context?: { current: number; limit: number; system?: number; tools?: number; conversation?: number; messages?: number; updatedAt?: number };
+  context?: {
+    current: number;
+    limit: number;
+    system?: number;
+    tools?: number;
+    subagents?: number;
+    conversation?: number;
+    messages?: number;
+    toolCount?: number;
+    subagentCount?: number;
+    updatedAt?: number;
+  };
   /** The latest task list from session.todos_changed, kept after the turn. */
   todos?: Todo[];
   schedules?: ChatSchedule[];
@@ -728,6 +739,8 @@ export type Run = {
   chatId: string;
   title: string;
   time: number;
+  /** Milliseconds from send until the first visible token, thought, or tool call of this turn. */
+  firstTokenMs?: number;
   status: string;
   detail: string;
   model?: ModelChoice;

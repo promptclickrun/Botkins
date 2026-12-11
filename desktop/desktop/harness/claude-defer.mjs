@@ -19,6 +19,7 @@
 //     first seen mid-session is added as `defer_loading: true` (Workspace.lateTools).
 import { DEFAULT_ALWAYS_TOOLS, familyForTool, isMcpServerFamily, mcpServerFamilyId, mcpServerSlug } from "../tool-policy.mjs";
 import { bm25Search, isMcpTool, MAX_SEARCH_RESULTS, mcpUnavailable, shortToolDescription } from "../tool-defer.mjs";
+import { requestContextBreakdown, resolveContextBreakdown } from "../tool-schema-size.mjs";
 
 const MAX_SESSIONS = 200;
 const MAX_REGEX_CHARS = 200;
@@ -194,8 +195,26 @@ export function collectLoadedDeferredTools(messages, deferredNames) {
  * Adjusts a harness's `session.usage_info` payload so `toolDefinitionsTokens` (and `currentTokens`)
  * count only the tool schemas actually sent to the model rather than the full deferred catalog.
  */
-export function adjustContextToolTokens(data, toolUsage) {
+export function adjustContextToolTokens(data, toolUsage, { currentIsPostDeferral = false } = {}) {
   if (!data || !toolUsage?.active) return data;
+  // Next and Standard report real post-deferral currentTokens; apply exact post-deferral
+  // breakdown without subtracting omitted tool tokens from currentTokens again.
+  if (currentIsPostDeferral && toolUsage.breakdown) {
+    const resolved = resolveContextBreakdown({
+      currentTokens: data.currentTokens,
+      ...toolUsage.breakdown,
+      messagesLength: data.messagesLength ?? toolUsage.breakdown.messagesLength,
+    });
+    return {
+      ...data,
+      systemTokens: resolved.system,
+      toolDefinitionsTokens: resolved.tools,
+      subagentDefinitionsTokens: resolved.subagents,
+      conversationTokens: resolved.conversation,
+      ...(resolved.toolCount !== undefined && { toolCount: resolved.toolCount }),
+      ...(resolved.subagentCount !== undefined && { subagentCount: resolved.subagentCount }),
+    };
+  }
   const reportedTools = data.toolDefinitionsTokens;
   if (typeof reportedTools !== "number" || !Number.isFinite(reportedTools) || reportedTools <= 0) return data;
   const ratio = typeof toolUsage.ratio === "number" && Number.isFinite(toolUsage.ratio)
@@ -208,6 +227,12 @@ export function adjustContextToolTokens(data, toolUsage) {
   const next = { ...data, toolDefinitionsTokens: sentTools };
   if (typeof data.currentTokens === "number" && Number.isFinite(data.currentTokens)) {
     next.currentTokens = Math.max(0, data.currentTokens - omitted);
+  }
+  if (toolUsage.breakdown?.toolCount !== undefined) {
+    next.toolCount = toolUsage.breakdown.toolCount;
+  }
+  if (toolUsage.breakdown?.subagentCount !== undefined) {
+    next.subagentCount = toolUsage.breakdown.subagentCount;
   }
   return next;
 }
@@ -624,6 +649,8 @@ export class ClaudeDeferralRegistry {
 
     const loadedDeferredCount = loadedDeferred.size;
     const sentCount = eagerCount + loadedDeferredCount + serverTools.length;
+    const outBody = { ...body, tools: outTools };
+    const contextBreakdown = requestContextBreakdown(outBody, { loadedTools: loadedDeferred });
     const toolUsage = {
       active: true,
       estimated: false,
@@ -635,12 +662,13 @@ export class ClaudeDeferralRegistry {
       incomingBytes,
       sentBytes,
       ratio: incomingBytes > 0 ? Math.min(1, sentBytes / incomingBytes) : 1,
+      ...(contextBreakdown && { breakdown: contextBreakdown }),
     };
     session.toolUsage = toolUsage;
     this.notifyToolUsage(session.key, toolUsage);
 
     return {
-      body: { ...body, tools: outTools },
+      body: outBody,
       active: true,
       eagerCount,
       deferredCount,
@@ -648,6 +676,7 @@ export class ClaudeDeferralRegistry {
       loadedDeferredCount,
       sentCount,
       toolUsage,
+      ...(contextBreakdown && { contextBreakdown }),
       availableTools: new Set(names),
     };
   }

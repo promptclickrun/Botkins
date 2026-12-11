@@ -3,10 +3,11 @@
 // can run it. The cost at API prices (layout B) is the computer's shared math: costMeter.ts, which
 // re-exports desktop/src/shared/costMeter.ts.
 export * from "./costMeter";
+export * from "../../../../desktop/src/shared/contextBudget";
 import type { ChatContext, RunSummary, Usage } from "@/link/types";
 import { compactNumber } from "../../state/time";
 
-export type ContextPart = { key: "system" | "tools" | "conversation" | "other"; label: string; value: number };
+export type ContextPart = { key: "system" | "tools" | "subagents" | "conversation" | "other"; label: string; value: number };
 export type ContextTone = "success" | "warning" | "danger";
 
 /** How much of the window is in use, 0 to 100. */
@@ -20,6 +21,7 @@ export function contextParts(context: ChatContext): { parts: ContextPart[]; free
   const parts: ContextPart[] = [];
   if (context.system !== undefined) parts.push({ key: "system", label: "Instructions and system", value: context.system });
   if (context.tools !== undefined) parts.push({ key: "tools", label: "Tool definitions", value: context.tools });
+  if (context.subagents !== undefined) parts.push({ key: "subagents", label: "Subagent definitions", value: context.subagents });
   if (context.conversation !== undefined) parts.push({ key: "conversation", label: "Conversation", value: context.conversation });
   const known = parts.length > 0;
   const sum = parts.reduce((total, part) => total + part.value, 0);
@@ -36,8 +38,14 @@ export function chatRuns(
 ): RunSummary[] {
   const byId = new Map<string, RunSummary>();
   for (const run of recent ?? []) if (run.chatId === chatId) byId.set(run.id, run);
-  for (const run of Object.values(loaded ?? {})) byId.set(run.id, { ...byId.get(run.id), ...run, usage: run.usage ?? byId.get(run.id)?.usage });
-  if (active && active.chatId === chatId) byId.set(active.id, { ...byId.get(active.id), ...active, usage: active.usage ?? byId.get(active.id)?.usage });
+  for (const run of Object.values(loaded ?? {})) {
+    const prev = byId.get(run.id);
+    byId.set(run.id, { ...prev, ...run, usage: run.usage ?? prev?.usage, firstTokenMs: run.firstTokenMs ?? prev?.firstTokenMs });
+  }
+  if (active && active.chatId === chatId) {
+    const prev = byId.get(active.id);
+    byId.set(active.id, { ...prev, ...active, usage: active.usage ?? prev?.usage, firstTokenMs: active.firstTokenMs ?? prev?.firstTokenMs });
+  }
   return [...byId.values()].sort((a, b) => b.time - a.time);
 }
 

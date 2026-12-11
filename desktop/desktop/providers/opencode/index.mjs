@@ -26,6 +26,7 @@ import { skillChoices, skillSupport } from "../skills.mjs";
 import { displayValue } from "../../display.mjs";
 import { env } from "../../home.mjs";
 import { modelDetails } from "../../modeldetails.mjs";
+import { resolveContextBreakdown } from "../../tool-schema-size.mjs";
 
 /** Every session's bridge is named with this prefix, so one rule can close them all to a session. */
 /** How long a failed MCP tool listing for the '/' menu stands before it is tried again. */
@@ -385,13 +386,31 @@ export class OpenCodeSession extends ProviderSession {
   contextLimit() {
     return this.provider.modelLimits?.get(this.model?.model);
   }
+  /** Latest measured outgoing-request context breakdown, when the gateway recorded one. */
+  contextBreakdown() {
+    return this.turn?.contextBreakdown ?? this.lastContextBreakdown ?? null;
+  }
   /** Reports one step's context fill for the chat's context window meter. */
   reportContext(tokens) {
     if (!tokens) return;
     const currentTokens = (tokens.input ?? 0) + (tokens.output ?? 0) + (tokens.reasoning ?? 0) + (tokens.cache?.read ?? 0) + (tokens.cache?.write ?? 0);
     if (!(currentTokens > 0)) return;
     const tokenLimit = this.contextLimit();
-    this.emit("session.usage_info", { currentTokens, ...(tokenLimit > 0 && { tokenLimit }) });
+    const rawBreakdown = this.contextBreakdown();
+    const resolved = rawBreakdown ? resolveContextBreakdown({ currentTokens, ...rawBreakdown }) : null;
+    this.emit("session.usage_info", {
+      currentTokens,
+      ...(tokenLimit > 0 && { tokenLimit }),
+      ...(resolved && {
+        systemTokens: resolved.system,
+        toolDefinitionsTokens: resolved.tools,
+        subagentDefinitionsTokens: resolved.subagents,
+        conversationTokens: resolved.conversation,
+        ...(resolved.toolCount !== undefined && { toolCount: resolved.toolCount }),
+        ...(resolved.subagentCount !== undefined && { subagentCount: resolved.subagentCount }),
+        ...(resolved.messagesLength !== undefined && { messagesLength: resolved.messagesLength }),
+      }),
+    });
     if (this.turn) this.turn.reportedContext = true;
   }
   bridgeConfig() {

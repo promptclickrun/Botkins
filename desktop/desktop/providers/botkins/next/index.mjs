@@ -92,6 +92,13 @@ export class NextSession extends OpenCodeSession {
     provider.results.set(this.bridgeName, this.resultFilter);
     this.timingHook = (phase, at) => {
       if (phase === "cacheWrites") return void this.noteCacheWrites(at);
+      if (phase === "contextBreakdown") {
+        if (at && typeof at === "object") {
+          this.lastContextBreakdown = at;
+          if (this.turn) this.turn.contextBreakdown = at;
+        }
+        return;
+      }
       if (!this.turn) return;
       if (phase === "toolSchema") {
         if (!this.sending || !this.sendTiming || this.sendTiming.has("toolSchema")) return;

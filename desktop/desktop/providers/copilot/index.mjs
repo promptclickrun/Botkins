@@ -45,6 +45,7 @@ import { env } from "../../home.mjs";
 import { modelDetails } from "../../modeldetails.mjs";
 import { copilotUsage } from "../../providerusage.mjs";
 import { contentFilterError } from "../content-filter.mjs";
+import { enrichUsageBreakdown, specContextBreakdown } from "../../tool-schema-size.mjs";
 
 const permissionMode = { all: "allow-all", assisted: "assisted" };
 const STEER_ADMISSION_MS = 10_000;
@@ -311,7 +312,19 @@ class CopilotSession extends ProviderSession {
         // A long session keeps only the latest calls.
         if (this.commands.size > 300) this.commands.delete(this.commands.keys().next().value);
       }
-      handler(event?.type === "assistant.usage" && event.data ? { ...event, data: copilotUsageData(event.data) } : event);
+      if (event?.type === "assistant.usage" && event.data) {
+        handler({ ...event, data: copilotUsageData(event.data) });
+      } else if (
+        event?.type === "session.usage_info" &&
+        event.data &&
+        (event.data.systemTokens !== undefined || event.data.toolDefinitionsTokens !== undefined) &&
+        event.data.subagentDefinitionsTokens === undefined &&
+        this.entry?.spec
+      ) {
+        handler({ ...event, data: enrichUsageBreakdown(event.data, specContextBreakdown(this.entry.spec)) });
+      } else {
+        handler(event);
+      }
       // The list is read when a helper or a shell call starts or ends, never for a text delta.
       if (/^subagent\./.test(event?.type ?? "") || (/^tool\.execution_(start|complete)$/.test(event?.type ?? "") && this.commands.has(event.data?.toolCallId))) void this.readTasks();
     });
@@ -1097,6 +1110,7 @@ export class CopilotProvider extends ModelProvider {
           }
           await timed("reuse session", () => warm.sdk.setTools(sdkTools(spec.tools)));
           warm.turn.handlers = spec.handlers;
+          warm.spec = spec;
           return new CopilotSession(this, warm);
         } catch (error) {
           console.error("Warm session:", error.message);
@@ -1144,6 +1158,7 @@ export class CopilotProvider extends ModelProvider {
       quietCheckMs: this.quietCheckMs,
       mode: permissionMode[spec.approval] ?? "manual",
       turn,
+      spec,
       busy: true,
       timer: null,
       used: Date.now(),

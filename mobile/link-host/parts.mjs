@@ -104,6 +104,7 @@ function runSummary(run) {
     ...(run.detail && { detail: clip(run.detail, 400) }),
     ...(run.trigger && { trigger: run.trigger }),
     ...(run.finished && { finished: run.finished }),
+    ...(Number.isFinite(run.firstTokenMs) && run.firstTokenMs >= 0 && { firstTokenMs: run.firstTokenMs }),
     ...(work.summary && { summary: work.summary }),
     ...(work.kinds.length > 0 && { stepKinds: work.kinds }),
     ...(work.stepCount > 0 && { stepCount: work.stepCount }),

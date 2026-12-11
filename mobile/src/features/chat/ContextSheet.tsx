@@ -15,10 +15,18 @@ import { ago } from "@/state/time";
 import { Badge, Button, EmptyState, Group, Label, Loading, ProviderIcon, radius, Row, Sheet, space, T, useTheme } from "@/ui";
 import { BILLING_LABELS, BILLING_TONES, billingNote, chatCost, type CostRun, deltaText, kindRow, percentText, pointText, tokensShort, usd } from "./costMeter";
 import { defaultProviderOf } from "../models/shared";
-import { chatRuns, contextParts, contextPercent, contextTone, type ContextPart, tokens } from "./contextMath";
-
-type Tone = "info" | "warning" | "accent" | "faint";
-const PART_TONE: Record<ContextPart["key"], Tone> = { system: "info", tools: "warning", conversation: "accent", other: "faint" };
+import {
+  type BudgetPartTone,
+  chatRuns,
+  type ChatTtft,
+  chatTtft,
+  contextBudget,
+  contextTone,
+  formatContextTokens,
+  formatTtft,
+  tokens,
+  ttftPointText,
+} from "./contextMath";
 
 /** What is loaded for the chat: its tools, skills and commands, and each tool server. */
 function useLoaded(botId: string | undefined, chatId: string) {
@@ -69,7 +77,7 @@ export default function ContextSheet() {
   const choice = effectiveModel(settings, bot, chat);
   const model = models ? findModel(models, choice, defaultProviderOf(providers)) : undefined;
   const runs = chatRuns(chatId, recent, view?.runs, activeRun);
-  const colorOf = (tone: Tone) => (tone === "faint" ? colors.lineStrong : colors[tone]);
+  const budgetColor = (partTone: BudgetPartTone) => (partTone === "faint" ? colors.lineStrong : colors[partTone]);
 
   const mine = !chat || myPlace(chat, myself(meta)) === "manages";
   const compact = async () => {
@@ -79,47 +87,115 @@ export default function ContextSheet() {
     if (done) router.back();
   };
 
-  const percent = context ? contextPercent(context) : 0;
-  const { parts, free, known } = context ? contextParts(context) : { parts: [], free: 0, known: false };
+  const budget = context ? contextBudget(context) : null;
+  const ttft = chatTtft(runs);
+  const percent = budget ? budget.percent : 0;
   const tone = contextTone(percent);
   const choices = loaded.catalog?.choices ?? [];
   const count = (kind: "Tool" | "Skill" | "Command") => choices.filter((choice) => choice.kind === kind).length;
 
+  const subParts = budget && context
+    ? [
+        formatContextTokens(budget.current) + " of " + formatContextTokens(budget.limit),
+        formatContextTokens(budget.free) + " free",
+        ...(budget.messages !== undefined ? [budget.messages.toLocaleString() + (budget.messages === 1 ? " msg" : " msgs")] : []),
+        ...(context.updatedAt ? ["updated " + (ago(context.updatedAt) === "now" ? "just now" : ago(context.updatedAt))] : []),
+      ]
+    : [];
+  const visibleSegments = budget ? budget.segments.filter((seg) => seg.tokens > 0) : [];
+
   return (
     <Sheet title="Context">
-      {context ? (
+      {budget && context ? (
         <View style={{ gap: space.md }}>
           <View style={{ gap: 2 }}>
-            <T variant="display" color={tone === "success" ? "ink" : tone} accessibilityLabel={"Context " + percent + "% used"}>
-              {percent + "%"}
-            </T>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
+              <T variant="display" color={tone === "success" ? "ink" : tone} accessibilityLabel={"Context " + percent + "% used"}>
+                {percent + "%"}
+              </T>
+              {ttft.count > 0 && <Badge label={"Avg TTFT " + formatTtft(ttft.avgMs)} tone="info" />}
+            </View>
             <T variant="subhead" color="muted">
-              {tokens(context.current) + " of " + tokens(context.limit) + " tokens" + (context.updatedAt ? " · measured " + (ago(context.updatedAt) === "now" ? "just now" : ago(context.updatedAt)) : "")}
+              {subParts.join(" · ")}
             </T>
           </View>
-          {/* The window as one bar: each known part, then what's free. */}
-          <View accessible={false} importantForAccessibility="no-hide-descendants" style={{ height: 12, borderRadius: radius.pill, backgroundColor: colors.sunken, overflow: "hidden", flexDirection: "row" }}>
-            {known ? (
-              parts.map((part) => <View key={part.key} style={{ width: (Math.min(part.value, context.limit) / context.limit) * 100 + "%", backgroundColor: colorOf(PART_TONE[part.key]) }} />)
-            ) : (
-              <View style={{ width: percent + "%", backgroundColor: colors[tone] }} />
-            )}
+          {/* Bar 1: overall context window fill. */}
+          <View
+            accessible
+            accessibilityLabel={"Context fill " + percent + "% (" + formatContextTokens(budget.current) + " of " + formatContextTokens(budget.limit) + ")"}
+            style={{ height: 10, borderRadius: radius.pill, backgroundColor: colors.sunken, overflow: "hidden", flexDirection: "row" }}
+          >
+            <View style={{ width: percent + "%", backgroundColor: tone === "success" ? colors.accent : colors[tone] }} />
           </View>
-          <Group>
-            {known ? (
-              parts.map((part) => <Row key={part.key} title={part.label} value={tokens(part.value)} leading={<Swatch color={colorOf(PART_TONE[part.key])} />} />)
-            ) : (
-              <Row title="In use" value={tokens(context.current)} leading={<Swatch color={colors[tone]} />} />
-            )}
-            <Row title="Free" value={tokens(free)} leading={<Swatch color={colors.sunken} outline={colors.lineStrong} />} />
-            {context.messages !== undefined && <Row title="Messages in context" value={String(context.messages)} />}
-          </Group>
+          {budget.hasBreakdown ? (
+            <View style={{ gap: space.sm }}>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                <Label>{"Inside " + formatContextTokens(budget.current) + " used"}</Label>
+                <T variant="caption" color="muted">
+                  {budget.rows.length + (budget.rows.length === 1 ? " part" : " parts")}
+                </T>
+              </View>
+              {/* Bar 2: 100%-normalized breakdown of used context so small slices remain legible. */}
+              <View
+                accessible
+                accessibilityLabel={budget.segments.map((seg) => seg.label + " " + seg.percent + "%").join(", ")}
+                style={{ height: 10, borderRadius: radius.pill, backgroundColor: colors.sunken, overflow: "hidden", flexDirection: "row", gap: 2 }}
+              >
+                {visibleSegments.map((seg) => (
+                  <View key={seg.key} style={{ flex: seg.tokens, minWidth: 4, backgroundColor: budgetColor(seg.tone) }} />
+                ))}
+              </View>
+              <Group>
+                <View style={{ paddingHorizontal: space.md, paddingVertical: space.md, gap: space.md }}>
+                  {budget.rows.map((row) => {
+                    const color = budgetColor(row.tone);
+                    return (
+                      <View key={row.key} style={{ gap: 6 }}>
+                        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flex: 1, minWidth: 0 }}>
+                            <Swatch color={color} />
+                            <T variant="body" numberOfLines={1} style={{ flexShrink: 1 }}>
+                              {row.label}
+                            </T>
+                            {!!row.subcount && (
+                              <T variant="footnote" color="muted" numberOfLines={1}>
+                                {row.subcount}
+                              </T>
+                            )}
+                          </View>
+                          <View style={{ flexDirection: "row", alignItems: "baseline", gap: space.xs }}>
+                            <T variant="body" weight="600" style={{ fontVariant: ["tabular-nums"] }}>
+                              {formatContextTokens(row.tokens)}
+                            </T>
+                            <T variant="footnote" color="muted" style={{ fontVariant: ["tabular-nums"], minWidth: 32, textAlign: "right" }}>
+                              {row.percent + "%"}
+                            </T>
+                          </View>
+                        </View>
+                        <View style={{ height: 4, borderRadius: radius.pill, backgroundColor: colors.line, overflow: "hidden" }}>
+                          <View style={{ width: (row.tokens > 0 ? Math.max(2, row.share * 100) : 0) + "%", height: "100%", borderRadius: radius.pill, backgroundColor: color }} />
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              </Group>
+            </View>
+          ) : (
+            <Group>
+              <Row title="In use" value={formatContextTokens(budget.current)} leading={<Swatch color={tone === "success" ? colors.accent : colors[tone]} />} />
+              <Row title="Free" value={formatContextTokens(budget.free)} leading={<Swatch color={colors.sunken} outline={colors.lineStrong} />} />
+              {budget.messages !== undefined && <Row title="Messages in context" value={String(budget.messages)} />}
+            </Group>
+          )}
         </View>
       ) : (
         <T variant="subhead" color="muted">
           Not measured yet. It's measured after the next reply.
         </T>
       )}
+
+      <TtftSection ttft={ttft} />
 
       {model && (
         <View>
@@ -179,6 +255,85 @@ export default function ContextSheet() {
         </View>
       )}
     </Sheet>
+  );
+}
+
+/** Per-turn TTFT summary and interactive sparkline (Option B, shared with desktop src/ContextDetails.tsx). */
+function TtftSection({ ttft }: { ttft: ChatTtft }) {
+  const { colors } = useTheme();
+  const [picked, setPicked] = useState<number | null>(null);
+  if (!ttft.count) return null;
+  const shown = picked !== null ? ttft.points[picked] : null;
+  const barHeight = 44;
+  return (
+    <View style={{ gap: space.sm }}>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+        <Label>Time to first token</Label>
+        <T variant="caption" color="muted">
+          {ttft.count + (ttft.count === 1 ? " turn" : " turns")}
+        </T>
+      </View>
+      <Group>
+        <View style={{ paddingHorizontal: space.md, paddingVertical: space.md, gap: space.sm }}>
+          <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: space.sm }}>
+            <View style={{ flexDirection: "row", alignItems: "baseline", gap: 5 }}>
+              <T variant="title3" weight="700" style={{ fontVariant: ["tabular-nums"] }}>
+                {formatTtft(ttft.avgMs)}
+              </T>
+              <T variant="footnote" color="muted">
+                avg
+              </T>
+            </View>
+            <T variant="footnote" color="muted" style={{ fontVariant: ["tabular-nums"] }}>
+              {"p50 " + formatTtft(ttft.p50Ms) + " · latest " + formatTtft(ttft.latestMs)}
+            </T>
+          </View>
+          <View style={{ height: barHeight, position: "relative" }}>
+            <View
+              pointerEvents="none"
+              style={{
+                position: "absolute",
+                left: 0,
+                right: 0,
+                bottom: Math.min(barHeight - 1, Math.max(0, Math.round(ttft.avgShare * barHeight))),
+                borderTopWidth: 1,
+                borderStyle: "dashed",
+                borderColor: colors.muted,
+                zIndex: 1,
+              }}
+            />
+            <View
+              accessibilityLabel={"Time to first token per turn, last " + ttft.points.length + (ttft.points.length === 1 ? " turn" : " turns")}
+              style={{ height: barHeight, flexDirection: "row", alignItems: "flex-end", gap: 3 }}
+            >
+              {ttft.points.map((point, i) => (
+                <Pressable
+                  key={point.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={ttftPointText(point)}
+                  onPress={() => setPicked(picked === i ? null : i)}
+                  hitSlop={{ top: 12, bottom: 4 }}
+                  style={{
+                    flex: 1,
+                    height: Math.max(6, Math.round(point.share * barHeight)),
+                    borderTopLeftRadius: 2,
+                    borderTopRightRadius: 2,
+                    backgroundColor: picked === i ? colors.accent : point.latest ? colors.info : colors.lineStrong,
+                  }}
+                />
+              ))}
+            </View>
+          </View>
+          <T variant="footnote" color="muted">
+            {shown
+              ? ttftPointText(shown)
+              : ttft.points.length > 1
+                ? "Tap a bar for that turn's TTFT · dashed line is chat avg"
+                : "Dashed line is chat avg"}
+          </T>
+        </View>
+      </Group>
+    </View>
   );
 }
 

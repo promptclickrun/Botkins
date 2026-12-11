@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import type { Chat, ModelChoice, Run } from "./types";
 import { BILLING_LABELS, BILLING_TONES, billingNote, chatCost, deltaText, kindRow, percentText, pointText, tokensShort, usd } from "./shared/costMeter";
+import { chatTtft, contextBudget, formatContextTokens, formatTtft, ttftPointText, type ChatTtft } from "./shared/contextBudget";
 
 const n = (v?: number) => (v ?? 0).toLocaleString();
 const ago = (t?: number) => {
@@ -122,6 +123,68 @@ function CostSection({ runs }: { runs: Run[] }) {
 }
 
 /**
+ * Per-turn Time to first token (TTFT) summary and sparkline (Option B, src/shared/contextBudget.ts).
+ */
+function TtftSection({ ttft }: { ttft: ChatTtft }) {
+  const [hover, setHover] = useState<number | null>(null);
+  if (!ttft.count) return null;
+  const shown = hover !== null ? ttft.points[hover] : null;
+  return (
+    <section className="cd-ttft" aria-label="Time to first token">
+      <div className="cd-sec">
+        <span>Time to first token</span>
+        <span>{ttft.count + (ttft.count === 1 ? " turn" : " turns")}</span>
+      </div>
+      <div className="cd-ttft-card">
+        <div className="cd-ttft-head">
+          <span className="cd-ttft-avg">
+            <strong>{formatTtft(ttft.avgMs)}</strong>
+            <small>avg</small>
+          </span>
+          <span className="cd-ttft-meta">
+            {"p50 " + formatTtft(ttft.p50Ms) + " · latest " + formatTtft(ttft.latestMs)}
+          </span>
+        </div>
+        <div className="cd-ttft-spark-wrap">
+          <div
+            className="cd-ttft-avg-line"
+            aria-hidden="true"
+            style={{ bottom: Math.min(41, Math.max(0, Math.round(ttft.avgShare * 42))) + "px" }}
+          />
+          <div
+            className="cd-spark cd-ttft-spark"
+            role="group"
+            aria-label={"Time to first token per turn, last " + ttft.points.length + (ttft.points.length === 1 ? " turn" : " turns")}
+            onMouseLeave={() => setHover(null)}
+          >
+            {ttft.points.map((point, i) => (
+              <button
+                type="button"
+                key={point.id}
+                className={point.latest ? "latest" : ""}
+                style={{ height: Math.max(10, point.share * 100) + "%" }}
+                aria-label={ttftPointText(point)}
+                title={ttftPointText(point)}
+                onMouseEnter={() => setHover(i)}
+                onFocus={() => setHover(i)}
+                onBlur={() => setHover(null)}
+              />
+            ))}
+          </div>
+        </div>
+        <small className="cd-legend" aria-live="polite">
+          {shown
+            ? ttftPointText(shown)
+            : ttft.points.length > 1
+              ? "Hover a bar for that turn's TTFT · dashed line is chat avg"
+              : "Dashed line is chat avg"}
+        </small>
+      </div>
+    </section>
+  );
+}
+
+/**
  * The context window's makeup and this chat's token use, opened from the header's context ring.
  * The ring is the header's only context control, so what to do about the context is here too:
  * Compact, and for the person's own main chat, its threads and Reset context.
@@ -163,13 +226,14 @@ export default function ContextDetails({
     };
   }, [close]);
   const c = chat.context!;
-  const percent = Math.min(100, Math.round((c.current / c.limit) * 100));
-  const parts = [
-    { label: "Instructions and system", value: c.system, tone: "system" },
-    { label: "Tool definitions", value: c.tools, tone: "tools" },
-    { label: "Conversation", value: c.conversation, tone: "conversation" },
-  ].filter((p) => p.value !== undefined);
-  const known = parts.reduce((s, p) => s + (p.value ?? 0), 0);
+  const budget = contextBudget(c);
+  const ttft = chatTtft(runs);
+  const fillTone = budget.percent >= 90 ? "cd-fill-danger" : budget.percent >= 70 ? "cd-fill-warning" : "cd-tone-accent";
+  const subParts = [
+    formatContextTokens(budget.free) + " free",
+    ...(budget.messages !== undefined ? [budget.messages.toLocaleString() + (budget.messages === 1 ? " msg" : " msgs")] : []),
+    ...(c.updatedAt ? ["updated " + ago(c.updatedAt)] : []),
+  ];
   // What the model's own provider states about it, for the model the chat last ran on (or its effective model).
   const catalog = useModelCatalog(hostId);
   const ran = [...runs].sort((a, b) => b.time - a.time).find((r) => r.model)?.model ?? fallbackModel;
@@ -183,6 +247,7 @@ export default function ContextDetails({
         { label: "Knowledge to", value: model.knowledge },
       ].filter((fact) => fact.value)
     : [];
+  const visibleSegments = budget.segments.filter((seg) => seg.tokens > 0);
   return (
     <div className="context-details" role="dialog" aria-label="Context window details" tabIndex={-1} ref={box}>
       <div className="cd-head">
@@ -191,63 +256,79 @@ export default function ContextDetails({
           <X size={15} />
         </button>
       </div>
-      <div className="cd-total">
-        <b>{percent}%</b>
-        <span>
-          {n(c.current)} of {n(c.limit)} tokens
-          {c.updatedAt ? <small> · updated {ago(c.updatedAt)}</small> : null}
-        </span>
-      </div>
-      <div className="cd-bar" aria-hidden="true">
-        {parts.length ? (
-          parts.map((p) => <i key={p.tone} className={"cd-" + p.tone} style={{ width: ((p.value ?? 0) / c.limit) * 100 + "%" }} />)
-        ) : (
-          <i className="cd-conversation" style={{ width: percent + "%" }} />
+      <div className="cd-hero">
+        <div className="cd-hero-main">
+          <div className="cd-total">
+            <b>{budget.percent}%</b>
+            <span>{formatContextTokens(budget.current)} / {formatContextTokens(budget.limit)}</span>
+          </div>
+          <small className="cd-sub">{subParts.join(" · ")}</small>
+        </div>
+        {ttft.count > 0 && (
+          <span className="cd-badge info cd-ttft-pill">Avg TTFT {formatTtft(ttft.avgMs)}</span>
         )}
-        {parts.length > 0 && c.current > known && <i className="cd-other" style={{ width: ((c.current - known) / c.limit) * 100 + "%" }} />}
       </div>
-      <dl className="cd-parts">
-        {parts.length > 0 ? (
-          <>
-            {parts.map((p) => (
-              <div key={p.tone}>
-                <dt>
-                  <i className={"cd-" + p.tone} />
-                  {p.label}
-                </dt>
-                <dd>{n(p.value)}</dd>
+      <div className="cd-bar" role="img" aria-label={"Context fill " + budget.percent + "% (" + formatContextTokens(budget.current) + " of " + formatContextTokens(budget.limit) + ")"}>
+        <i className={fillTone} style={{ width: budget.percent + "%" }} />
+      </div>
+      {budget.hasBreakdown ? (
+        <>
+          <div className="cd-sec">
+            <span>{"Inside " + formatContextTokens(budget.current) + " used"}</span>
+            <span>100%</span>
+          </div>
+          <div
+            className="cd-bar cd-bar-zoom"
+            role="img"
+            aria-label={budget.segments.map((seg) => seg.label + " " + seg.percent + "%").join(", ")}
+          >
+            {visibleSegments.map((seg) => (
+              <i key={seg.key} className={"cd-tone-" + seg.tone} style={{ flexGrow: seg.tokens, flexBasis: 0 }} />
+            ))}
+          </div>
+          <div className="cd-budget-card">
+            {budget.rows.map((row) => (
+              <div key={row.key} className="cd-budget-row">
+                <div className="cd-budget-head">
+                  <span className="cd-budget-label">
+                    <i className={"cd-swatch cd-tone-" + row.tone} />
+                    <span>{row.label}</span>
+                    {row.subcount && <small>{row.subcount}</small>}
+                  </span>
+                  <span className="cd-budget-val">
+                    <strong>{formatContextTokens(row.tokens)}</strong>
+                    <span>{row.percent}%</span>
+                  </span>
+                </div>
+                <div className="cd-budget-track" aria-hidden="true">
+                  <i className={"cd-tone-" + row.tone} style={{ width: (row.tokens > 0 ? Math.max(2, row.share * 100) : 0) + "%" }} />
+                </div>
               </div>
             ))}
-            {c.current > known && (
-              <div>
-                <dt>
-                  <i className="cd-other" />
-                  Other
-                </dt>
-                <dd>{n(c.current - known)}</dd>
-              </div>
-            )}
-          </>
-        ) : (
+          </div>
+        </>
+      ) : (
+        <dl className="cd-parts">
           <div>
             <dt>
-              <i className="cd-conversation" />
+              <i className="cd-tone-accent" />
               In use
             </dt>
-            <dd>{n(c.current)}</dd>
+            <dd>{formatContextTokens(budget.current)}</dd>
           </div>
-        )}
-        <div>
-          <dt>Free</dt>
-          <dd>{n(Math.max(0, c.limit - c.current))}</dd>
-        </div>
-        {c.messages !== undefined && (
           <div>
-            <dt>Messages in context</dt>
-            <dd>{n(c.messages)}</dd>
+            <dt>Free</dt>
+            <dd>{formatContextTokens(budget.free)}</dd>
           </div>
-        )}
-      </dl>
+          {budget.messages !== undefined && (
+            <div>
+              <dt>Messages in context</dt>
+              <dd>{n(budget.messages)}</dd>
+            </div>
+          )}
+        </dl>
+      )}
+      <TtftSection ttft={ttft} />
       {model && facts.length > 0 && (
         <dl className="cd-parts">
           <div className="cd-section">
@@ -264,7 +345,7 @@ export default function ContextDetails({
       )}
       <CostSection runs={runs} />
       <div className="cd-actions">
-        <small>Compact summarizes earlier turns to free space. The chat itself stays.</small>
+        <small>Compact frees conversation room. The chat itself stays.</small>
         <span className="cd-buttons">
           {reset && (
             <button className="btn small quiet danger" disabled={busy} onClick={reset}>
