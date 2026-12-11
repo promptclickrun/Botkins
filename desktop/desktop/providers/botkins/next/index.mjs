@@ -8,7 +8,7 @@ import { missingConversation, serversWithTokens } from "../../sessions.mjs";
 import { DirectMcpOAuth } from "../../pi/direct-mcp-oauth.mjs";
 import { skillSupport } from "../../skills.mjs";
 import { AGENT, COMPACTION_SYSTEM, connectionRoutes, engineCompaction, sharedCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, projectContext, removeEngineConfig, sessionPrompt, shellEnv, writeEngineConfig } from "./config.mjs";
-import { EngineInstall } from "./install.mjs";
+import { EngineInstall, assetFor } from "./install.mjs";
 import { trustedPrompts } from "../../../harness/next-scrub.mjs";
 import { STABLE_BRIDGE } from "../../../harness/next-names.mjs";
 import { abortBridgeTools, agentStopHook, cancelBridgeTool, errorOccurredHook, hasPreToolHook, hookAskCard, hookedTool, postToolUse, preToolUse, sessionEndHook, sessionStartHook, userPromptHook } from "./hooks.mjs";
@@ -847,6 +847,22 @@ export class NextEngine extends OpenCodeProvider {
     this.writtenConfig = null;
     this.stopping = false;
     this.unsupported = [];
+  }
+  /** Whether the engine can be downloaded on this platform/arch without spawning a check. */
+  canDownload() {
+    if (!this.install) return false;
+    if (typeof this.install.canDownload === "function") return this.install.canDownload();
+    if (this.install.download === false) return false;
+    const platform = this.install.platform ?? process.platform;
+    const arch = this.install.arch ?? process.arch;
+    return assetFor(platform, arch) !== null;
+  }
+  /** Whether the Next engine is already verified locally or installable on this platform. */
+  async isAvailable() {
+    if (this.canDownload()) return true;
+    if (typeof this.install?.available === "function") return !!(await this.install.available().catch(() => false));
+    if (typeof this.install?.findInstalled === "function") return (await this.install.findInstalled().catch(() => null)) !== null;
+    return false;
   }
   /** Single empty isolated folder reused by sources-only turns (already the engine server's cwd). */
   isolatedDir() {

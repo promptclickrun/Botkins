@@ -2,10 +2,11 @@
 //
 // Five choices (settings.harness). Settings shows Botkins first, then "Other harnesses": Provider
 //   default, Copilot, Pi, OMP (HARNESS_MENU). The order below (HARNESSES) is the fallback order.
-//   Botkins is the default of a new workspace (2026-12-04; Pi was from 2026-11-23). A workspace that
-//   already exists keeps the harness it runs, chosen or not (Workspace's loader). While nobody
-//   chose, a harness whose program isn't on this computer gives way to the next in the order
-//   (Harness.effective). Botkins ships with the app, so it never gives way.
+//   Botkins (on the Next engine) is the default for new workspaces and for defaulted workspaces
+//   that move once via settings.harnessDefaultsVersion when Next is available here (Workspace's
+//   loader). Deliberate harness or engine picks stay intact. While nobody chose, a harness whose
+//   program isn't on this computer gives way to the next in the order (Harness.effective). Botkins
+//   ships with the app, so it never gives way.
 //   "copilot"   One harness for every plan. The Copilot runtime runs the turn, and the model's own
 //               plan answers the model requests: GitHub Copilot's models as always, and a ChatGPT
 //               plan, a Claude plan and OpenCode's models through the gateway (gateway.mjs).

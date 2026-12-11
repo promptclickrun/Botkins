@@ -1,12 +1,38 @@
 // The phone's plain logic for Settings › Harness, kept apart from the screen so it can be tested.
 import type { HarnessStatus, Preferences } from "@/link/types";
+import {
+  DEFAULT_HARNESS_ENGINE,
+  HARNESS_ENGINE_CHOICES,
+  HARNESS_ENGINE_HELP,
+  HARNESS_MIGRATION_NOTICE_TEXT,
+  harnessMigrationNoticeText,
+  hasHarnessMigrationNotice,
+  type HarnessEngine,
+  type HarnessMigrationNotice,
+} from "../../../../desktop/src/shared/harnessEngine";
+
+export {
+  DEFAULT_HARNESS_ENGINE,
+  HARNESS_ENGINE_CHOICES,
+  HARNESS_ENGINE_HELP,
+  HARNESS_MIGRATION_NOTICE_TEXT,
+  harnessMigrationNoticeText,
+  hasHarnessMigrationNotice,
+  type HarnessEngine,
+  type HarnessMigrationNotice,
+};
+
+export const HARNESS_ENGINE_OPTIONS = HARNESS_ENGINE_CHOICES.map((choice) => ({
+  value: choice.id,
+  label: choice.name,
+}));
 
 export type Harness = NonNullable<Preferences["harness"]>;
 
 // The same choices, names and words as Settings › General › Harness on the computer: Botkins on its
 // own, then the rest under "Other harnesses" in this order.
 export const HARNESSES: { value: Harness; title: string; subtitle: string }[] = [
-  { value: "botkins", title: "Botkins", subtitle: "Built-in harness for every model and plan" },
+  { value: "botkins", title: "Botkins", subtitle: "Default harness powered by the Next engine" },
   { value: "provider", title: "Provider default", subtitle: "Codex for ChatGPT, Claude Code for Claude" },
   { value: "copilot", title: "Copilot", subtitle: "One harness for every model and plan" },
   { value: "pi", title: "Pi", subtitle: "Pi for every model and plan" },

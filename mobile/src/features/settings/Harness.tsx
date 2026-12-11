@@ -8,9 +8,17 @@ import type { HarnessStatus } from "@/link/types";
 import { useCapability, useSettings } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
-import { Button, EmptyState, Group, Label, Loading, Page, Row, T, useOnShow, useTheme } from "@/ui";
+import { Button, EmptyState, Group, Label, Loading, Page, Row, space, T, useOnShow, useTheme } from "@/ui";
 import { ChoiceMenu } from "./Chat";
-import { FEATURED_HARNESS, harnessChoices, programAction } from "./harnessChoices";
+import {
+  FEATURED_HARNESS,
+  HARNESS_ENGINE_HELP,
+  HARNESS_ENGINE_OPTIONS,
+  HARNESS_MIGRATION_NOTICE_TEXT,
+  harnessChoices,
+  hasHarnessMigrationNotice,
+  programAction,
+} from "./harnessChoices";
 import { ChoiceRow, useHeld } from "./shared";
 
 export { HARNESSES, harnessName } from "./harnessChoices";
@@ -37,15 +45,7 @@ const MODEL_METER_HELP: Record<"auto" | "on" | "off", string> = {
   off: "Models don't see their own usage.",
 };
 
-// The Botkins harness's engines, as Settings › General › Harness has them on the computer.
-const HARNESS_ENGINE_OPTIONS = [
-  { value: "standard", label: "Standard" },
-  { value: "next", label: "Next" },
-];
-const HARNESS_ENGINE_HELP: Record<"standard" | "next", string> = {
-  standard: "The Botkins harness runs on its standard engine.",
-  next: "Preview: the Botkins harness runs on its next engine, installed on first use. A chat's next reply uses it.",
-};
+// The Botkins harness's engines, as Settings › Harness has them on the computer (shared/harnessEngine.ts).
 
 /** Settings › Harness: what runs a bot's turn around the model. The choice is the computer's. */
 export default function HarnessSettings() {
@@ -101,6 +101,21 @@ export default function HarnessSettings() {
   );
   return (
     <Page title="Harness">
+      {hasHarnessMigrationNotice(settings) && (
+        <Group>
+          <View style={{ padding: space.lg, gap: space.md }}>
+            <T variant="subhead">{HARNESS_MIGRATION_NOTICE_TEXT}</T>
+            <View style={{ flexDirection: "row", gap: space.sm }}>
+              <Button
+                title="Dismiss"
+                variant="secondary"
+                size="sm"
+                onPress={() => void attempt(api.setPreferences({ harnessMigrationNotice: null }))}
+              />
+            </View>
+          </View>
+        </Group>
+      )}
       <View>
         <Label>What runs your bots</Label>
         <Group>{featured.map(choiceRow)}</Group>

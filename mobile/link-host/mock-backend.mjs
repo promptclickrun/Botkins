@@ -555,7 +555,11 @@ export function seed() {
       proactive: { enabled: true },
       timezones: { home: null, work: null },
       workspacePrune: { auto: false, keepDays: 30, mode: "trim" },
-      harness: "copilot",
+      harness: "botkins",
+      harnessPicked: false,
+      harnessEngine: "next",
+      harnessEnginePicked: false,
+      harnessDefaultsVersion: 1,
       longPromptCache: true,
       toolCallTimeoutMinutes: 15,
       compactOnResumeMinutes: 60,
@@ -2985,7 +2989,9 @@ export class MockBackend {
     },
     setPreferences(patch) {
       const { appearance, ...rest } = patch ?? {};
-      if ("harness" in rest && !["copilot", "provider", "pi", "omp"].includes(rest.harness)) throw new Error("Choose a harness");
+      if ("harness" in rest && !["botkins", "copilot", "provider", "pi", "omp"].includes(rest.harness)) throw new Error("Choose a harness");
+      if ("harnessEngine" in rest && !["next", "standard"].includes(rest.harnessEngine)) throw new Error("Choose next or standard for the Botkins harness engine.");
+      if ("harnessMigrationNotice" in rest && rest.harnessMigrationNotice !== null && rest.harnessMigrationNotice !== false) throw new Error("Invalid harness migration notice.");
       if ("longPromptCache" in rest && typeof rest.longPromptCache !== "boolean") throw new Error("Choose on or off");
       if ("toolCallTimeoutMinutes" in rest && !(rest.toolCallTimeoutMinutes === 0 || (Number.isInteger(rest.toolCallTimeoutMinutes) && rest.toolCallTimeoutMinutes >= 1 && rest.toolCallTimeoutMinutes <= 240))) throw new Error("Choose off, or 1 to 240 minutes.");
       if ("compactOnResumeMinutes" in rest && !(rest.compactOnResumeMinutes === 0 || (Number.isInteger(rest.compactOnResumeMinutes) && rest.compactOnResumeMinutes >= 5 && rest.compactOnResumeMinutes <= 1440))) throw new Error("Choose off, or 5 to 1440 minutes.");
@@ -3080,6 +3086,18 @@ export class MockBackend {
         if (!Number.isInteger(next.keepDays) || next.keepDays < 1 || next.keepDays > 3650) throw new Error("Keep days must be a whole number from 1 to 3650.");
         if (next.mode !== "trim" && next.mode !== "delete") throw new Error("Choose trim or delete for workspace prune mode.");
         rest.workspacePrune = { auto: next.auto, keepDays: next.keepDays, mode: next.mode };
+      }
+      if ("harness" in rest) {
+        rest.harnessPicked = true;
+        delete settings.harnessMigrationNotice;
+      }
+      if ("harnessEngine" in rest) {
+        rest.harnessEnginePicked = true;
+        delete settings.harnessMigrationNotice;
+      }
+      if ("harnessMigrationNotice" in rest) {
+        delete rest.harnessMigrationNotice;
+        delete settings.harnessMigrationNotice;
       }
       Object.assign(settings, rest);
       if (appearance) Object.assign(settings.appearance, appearance, appearance.colorTheme !== undefined && { themePicked: true }, appearance.font !== undefined && { fontPicked: true });
