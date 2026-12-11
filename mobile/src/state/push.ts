@@ -27,7 +27,7 @@ import { ALL_CARD, cardOver } from "../../link-host/cards.mjs";
 import { botsWithWork, hasWork, MAX_CARDS, phoneCard } from "./cards";
 import { answerPendingAsks } from "./device";
 import { api, attempt, callHost, chatOnScreen, holdBackgroundLink, isSavedStorageLocked, isUnifiedActive, onChatOnScreen, pooledEntries, restIfAway, switchComputer, syncForPush, tellOthers, wakeForNotification } from "./link";
-import { buildPushKeyDiagnostics, buildPushKeyEntries, collectPushPairings, hasPushKeyMaterial, onProfilePairingsChanged, type PushKeyDiagnosticExpected, readProfilePairings } from "./pushKeys";
+import { buildPushKeyDiagnostics, buildPushKeyEntries, collectPushPairings, hasPushKeyMaterial, onProfilePairingsChanged, parseWantedFlag, planPushKeySync, type PushKeyDiagnosticExpected, readProfilePairings } from "./pushKeys";
 import { hostPushRecords, mergePushPrefs, planBotMuteUpdate, planPushPrefsUpdate, PUSH_DEFAULTS } from "./pushPrefs";
 import { routeForNotification } from "./pushRouting";
 import { hostOfId, idForHost, unscopeId } from "./unified";
@@ -173,18 +173,19 @@ let startToken: string | undefined;
 let wantedLocked = false;
 
 async function loadWanted(): Promise<boolean> {
+  let saved: string | null;
   try {
-    const saved = await readKept(KEY);
+    saved = await readKept(KEY);
     wantedLocked = false;
-    if (saved && (JSON.parse(saved) as { wanted?: boolean }).wanted) {
-      usePush.setState({ wanted: true });
-      return true;
-    }
-    return usePush.getState().wanted;
   } catch {
     wantedLocked = true;
     return false;
   }
+  if (parseWantedFlag(saved)) {
+    usePush.setState({ wanted: true });
+    return true;
+  }
+  return usePush.getState().wanted;
 }
 
 /**
@@ -275,13 +276,15 @@ export async function enablePush(): Promise<PushStatus> {
     usePush.setState({ status: "denied" });
     return "denied";
   }
+  wantedLocked = false;
   usePush.setState({ wanted: true, problem: null });
-  void keep(KEY, JSON.stringify({ wanted: true })).catch(() => {});
+  await keep(KEY, JSON.stringify({ wanted: true })).catch(() => {});
   await register(true);
   return usePush.getState().status;
 }
 
 export async function disablePush() {
+  wantedLocked = false;
   usePush.setState({ wanted: false, status: native ? "off" : "unsupported", problem: null });
   registrar.reset();
   savedKeyMap.clear();
@@ -295,8 +298,10 @@ export async function disablePush() {
 }
 
 const savedKeyMap = new Map<string, string>();
-let keySync: Promise<boolean> | null = null;
+let keySync: Promise<{ ok: boolean; error: string | null }> | null = null;
 let keySyncQueued = false;
+let keySyncQueuedManual = false;
+let keySyncQueuedAllowEmpty = false;
 
 function currentPushPairings(): Pairing[] {
   const state = useApp.getState();
@@ -332,50 +337,96 @@ export function expectedPushKeys(): PushKeyDiagnosticExpected[] {
   return buildPushKeyDiagnostics(currentPushPairings());
 }
 
-/** Forces an immediate keychain sync of current push keys and reports any native error. */
-export async function syncPushKeysNow(): Promise<{ ok: boolean; error: string | null }> {
+/** Serializes all push-key writes through `keySync` and never wipes keys when unbooted, locked, or empty on manual sync. */
+async function runSerializedKeySync(options: { requireWanted: boolean; allowEmpty: boolean; notify: boolean }): Promise<{ ok: boolean; error: string | null }> {
   if (!Activities) return { ok: false, error: "Native Live Activity module is unavailable." };
-  try {
-    const ok = await saveKeys(currentPushPairings());
-    return { ok, error: ok ? null : "No paired computer has key material yet." };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    usePush.setState({ lastKeySyncError: message, lastKeySyncAt: Date.now() });
-    return { ok: false, error: message };
-  }
-}
-
-/** Serialized push-key sync across local, pooled, and profile pairings. */
-async function syncKeys(notify = true): Promise<boolean> {
-  if (!Activities || !usePush.getState().wanted) return false;
-  const state = useApp.getState();
-  if (!state.booted || isSavedStorageLocked()) return false;
+  const initialState = useApp.getState();
+  const initialPlan = planPushKeySync({
+    booted: initialState.booted,
+    storageLocked: isSavedStorageLocked(),
+    wanted: usePush.getState().wanted,
+    requireWanted: options.requireWanted,
+    allowEmpty: options.allowEmpty,
+    pairings: currentPushPairings(),
+  });
+  if (!initialPlan.run) return { ok: false, error: initialPlan.error };
   if (keySync) {
     keySyncQueued = true;
-    return keySync;
+    if (!options.requireWanted) keySyncQueuedManual = true;
+    if (options.allowEmpty) keySyncQueuedAllowEmpty = true;
+    const result = await keySync;
+    if (options.notify && result.ok && unsealed.size > 0) {
+      sealRetryAttempt = 0;
+      clearSealRetry();
+      void followActivities();
+    }
+    return result;
   }
-  let ok = false;
+  let manualPass = !options.requireWanted;
+  let allowEmptyPass = options.allowEmpty;
+  let lastResult: { ok: boolean; error: string | null } = { ok: false, error: null };
   keySync = (async () => {
     do {
       keySyncQueued = false;
-      try {
-        ok = await saveKeys(currentPushPairings());
-      } catch (error) {
-        ok = false;
-        usePush.setState({ lastKeySyncError: error instanceof Error ? error.message : String(error), lastKeySyncAt: Date.now() });
+      const requireWanted = !manualPass;
+      const allowEmpty = allowEmptyPass;
+      manualPass = false;
+      allowEmptyPass = false;
+      const state = useApp.getState();
+      const pairings = currentPushPairings();
+      const plan = planPushKeySync({
+        booted: state.booted,
+        storageLocked: isSavedStorageLocked(),
+        wanted: usePush.getState().wanted,
+        requireWanted,
+        allowEmpty,
+        pairings,
+      });
+      if (!plan.run) {
+        lastResult = { ok: false, error: plan.error };
+      } else {
+        try {
+          const saved = await saveKeys(pairings);
+          lastResult = { ok: saved, error: saved ? null : "No paired computer has key material yet." };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          usePush.setState({ lastKeySyncError: message, lastKeySyncAt: Date.now() });
+          lastResult = { ok: false, error: message };
+        }
       }
-    } while (keySyncQueued && usePush.getState().wanted);
-    return ok;
+      if (keySyncQueuedManual) {
+        manualPass = true;
+        keySyncQueuedManual = false;
+      }
+      if (keySyncQueuedAllowEmpty) {
+        allowEmptyPass = true;
+        keySyncQueuedAllowEmpty = false;
+      }
+    } while (keySyncQueued && (manualPass || usePush.getState().wanted));
+    return lastResult;
   })().finally(() => {
     keySync = null;
+    keySyncQueuedManual = false;
+    keySyncQueuedAllowEmpty = false;
   });
   const result = await keySync;
-  if (notify && result && unsealed.size > 0) {
+  if (options.notify && result.ok && unsealed.size > 0) {
     sealRetryAttempt = 0;
     clearSealRetry();
     void followActivities();
   }
   return result;
+}
+
+/** Forces an immediate serialized keychain sync of current push keys and reports any error. */
+export async function syncPushKeysNow(): Promise<{ ok: boolean; error: string | null }> {
+  return runSerializedKeySync({ requireWanted: false, allowEmpty: false, notify: true });
+}
+
+/** Serialized push-key sync across local, pooled, and profile pairings. */
+async function syncKeys(notify = true): Promise<boolean> {
+  const result = await runSerializedKeySync({ requireWanted: true, allowEmpty: true, notify });
+  return result.ok;
 }
 
 /** Re-syncs push keys when the in-memory set or shared keychain disagrees with current pairings. */

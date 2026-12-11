@@ -12,8 +12,8 @@ import { MockBackend } from "../link-host/mock-backend.mjs";
 import { type FetchLike, LinkClient, checkJoin, pair, pushKeyOf, startJoin, type Pairing } from "../src/link/client";
 import { agree, fromUtf8, hkdf, open, unb64u, utf8 } from "../src/link/crypto";
 import { CARD_AAD, defaultLook } from "../link-host/cards.mjs";
-import { buildPushKeyDiagnostics, buildPushKeyEntries, collectPushPairings, parsePushKeyHost, pushKeyAccount, pushKeyFingerprint } from "../src/state/pushKeys";
-import { diagnosticVerdict, expectedKeyPresence, misplacedPushAccounts, osStatusLabel, serializePushDiagnosticReport } from "../src/features/settings/diagnostics";
+import { buildPushKeyDiagnostics, buildPushKeyEntries, collectPushPairings, parsePushKeyHost, parseWantedFlag, planPushKeySync, pushKeyAccount, pushKeyFingerprint } from "../src/state/pushKeys";
+import { diagnosticVerdict, expectedKeyPresence, misplacedPushAccounts, osStatusLabel, resolveDiagnosticsHost, serializePushDiagnosticReport } from "../src/features/settings/pushDiagnostics";
 
 const fetcher = fetch as unknown as FetchLike;
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -1252,6 +1252,7 @@ test("diagnostics plain logic formats OSStatus, detects mismatches, flags mispla
       appGroup: "group.app.botkins.mobile",
       widget: { outcome: "ok" as const, keyCount: 1, status: 0, keychainGroup: "ZWDGY4GYX9.app.botkins.mobile.shared", matchedAccount: "key:srv-1", matchedFingerprint: "a1b2c3d4", at: 1_700_000_000_000 },
     },
+    nativeError: null,
     expected: [{ serverId: "srv-1", deviceId: "dev-1", host: "srv-1", account: "key:srv-1", fingerprint: "a1b2c3d4" }],
   };
 
@@ -1268,5 +1269,89 @@ test("diagnostics plain logic formats OSStatus, detects mismatches, flags mispla
     diagnosticVerdict({ ...baseReport, hostProbe: { ...baseReport.hostProbe, hostDeviceId: "dev-other" } }).value,
     "deviceId mismatch",
   );
+  assert.equal(
+    diagnosticVerdict({ ...baseReport, native: null, nativeError: "Keychain read threw" }).value,
+    "keychain error",
+  );
   assert.ok(serializePushDiagnosticReport(baseReport).includes("a1b2c3d4"));
+});
+
+test("diagnostics target-host resolution follows settingsHostId in Unified mode and falls back safely", () => {
+  const mkPairing = (serverId: string, deviceId: string, name: string): Pairing => ({
+    serverId,
+    serverKey: "k".repeat(43),
+    deviceId,
+    secretKey: "s".repeat(43),
+    hosts: ["127.0.0.1:47610"],
+    name,
+  });
+  const primary = mkPairing("srv-primary", "dev-primary", "Mac Studio");
+  const secondary = mkPairing("srv-secondary", "dev-secondary", "Cloud Host");
+  const pooled = [
+    { pairing: primary, link: "online" as const, parts: { meta: { name: "Mac Studio Live" } } },
+    { pairing: secondary, link: "offline" as const, parts: { meta: { name: "Cloud Live" } } },
+  ];
+
+  // Single-host mode ignores settingsHostId and probes primary via api.
+  const single = resolveDiagnosticsHost({
+    unified: false,
+    settingsHostId: secondary.serverId,
+    primaryPairing: primary,
+    primaryLink: "online",
+    primaryMetaName: "Mac Studio Live",
+    pooled,
+  });
+  assert.equal(single.pairing?.serverId, primary.serverId);
+  assert.equal(single.link, "online");
+  assert.equal(single.viaPool, false);
+
+  // Unified mode with secondary selected targets secondary's pairing, link state, and name via pool.
+  const unifiedSecondary = resolveDiagnosticsHost({
+    unified: true,
+    settingsHostId: secondary.serverId,
+    primaryPairing: primary,
+    primaryLink: "online",
+    primaryMetaName: "Mac Studio Live",
+    pooled,
+  });
+  assert.equal(unifiedSecondary.pairing?.serverId, secondary.serverId);
+  assert.equal(unifiedSecondary.pairing?.deviceId, secondary.deviceId);
+  assert.equal(unifiedSecondary.link, "offline");
+  assert.equal(unifiedSecondary.hostName, "Cloud Live");
+  assert.equal(unifiedSecondary.viaPool, true);
+
+  // Unified mode with an excluded settingsHostId falls back to primary.
+  const unifiedExcluded = resolveDiagnosticsHost({
+    unified: true,
+    settingsHostId: "srv-excluded",
+    primaryPairing: primary,
+    primaryLink: "online",
+    primaryMetaName: "Mac Studio Live",
+    pooled,
+  });
+  assert.equal(unifiedExcluded.pairing?.serverId, primary.serverId);
+  assert.equal(unifiedExcluded.viaPool, false);
+});
+
+test("push key sync planning refuses unbooted, locked, or empty manual writes and wanted parsing handles corrupt JSON", () => {
+  const validPairing: Pairing = {
+    serverId: "srv-1",
+    serverKey: Buffer.alloc(32, 1).toString("base64url"),
+    deviceId: "dev-1",
+    secretKey: Buffer.alloc(32, 2).toString("base64url"),
+    hosts: ["127.0.0.1:47610"],
+    name: "Cloud",
+  };
+  assert.equal(planPushKeySync({ booted: false, storageLocked: false, wanted: true, requireWanted: false, allowEmpty: false, pairings: [validPairing] }).run, false);
+  assert.equal(planPushKeySync({ booted: true, storageLocked: true, wanted: true, requireWanted: false, allowEmpty: false, pairings: [validPairing] }).run, false);
+  assert.equal(planPushKeySync({ booted: true, storageLocked: false, wanted: true, requireWanted: false, allowEmpty: false, pairings: [] }).run, false);
+  assert.equal(planPushKeySync({ booted: true, storageLocked: false, wanted: false, requireWanted: true, allowEmpty: true, pairings: [validPairing] }).run, false);
+  assert.equal(planPushKeySync({ booted: true, storageLocked: false, wanted: false, requireWanted: false, allowEmpty: false, pairings: [validPairing] }).run, true);
+  assert.equal(planPushKeySync({ booted: true, storageLocked: false, wanted: true, requireWanted: true, allowEmpty: true, pairings: [] }).run, true);
+
+  assert.equal(parseWantedFlag('{"wanted":true}'), true);
+  assert.equal(parseWantedFlag('{"wanted":false}'), false);
+  assert.equal(parseWantedFlag("null"), false);
+  assert.equal(parseWantedFlag("{corrupt json"), false);
+  assert.equal(parseWantedFlag(null), false);
 });

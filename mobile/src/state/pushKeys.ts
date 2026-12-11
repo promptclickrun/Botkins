@@ -120,6 +120,35 @@ export function buildPushKeyDiagnostics(pairings: readonly Pairing[]): PushKeyDi
   return rows;
 }
 
+/** Guard decision before writing push keys to BotkinsKeychainGroup (never wipes when locked/unbooted, or on empty manual sync). */
+export function planPushKeySync(input: {
+  booted: boolean;
+  storageLocked: boolean;
+  wanted: boolean;
+  requireWanted: boolean;
+  allowEmpty: boolean;
+  pairings: readonly Pairing[];
+}): { run: true; entries: PushKeyEntry[] } | { run: false; error: string | null } {
+  if (input.requireWanted && !input.wanted) return { run: false, error: null };
+  if (!input.booted) return { run: false, error: "Paired computers are still loading." };
+  if (input.storageLocked) return { run: false, error: "Protected storage is still locked. Unlock your phone and try again." };
+  const entries = buildPushKeyEntries(input.pairings);
+  if (entries.length === 0 && (!input.allowEmpty || input.pairings.length > 0)) {
+    return { run: false, error: "No paired computer has key material yet." };
+  }
+  return { run: true, entries };
+}
+
+/** Parses stored `{ wanted?: boolean }` JSON without throwing on corrupt values. */
+export function parseWantedFlag(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  try {
+    return (JSON.parse(raw) as { wanted?: boolean } | null)?.wanted === true;
+  } catch {
+    return false;
+  }
+}
+
 // Lightweight hook so profile.ts can publish profile pairings without push.ts importing expo-network.
 let profilePairingsReader: () => Pairing[] = () => [];
 const profilePairingsListeners = new Set<() => void>();

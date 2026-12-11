@@ -1,7 +1,59 @@
 // Plain logic for Settings › About › Diagnostics (push key keychain and Live Activity seal check).
 // No React Native imports so Node tests run it directly. Never carries raw key bytes.
+import type { LinkState, Pairing } from "@/link/client";
+import { activeSettingsHostId } from "@/state/unified";
 import type { PushKeyDiagnostics, PushKeyDiagnosticAccount, WidgetSealedOutcome } from "../../../modules/botkins-activity";
 import type { PushKeyDiagnosticExpected } from "@/state/pushKeys";
+
+export type DiagnosticsPoolEntry = {
+  pairing: Pairing;
+  link: LinkState;
+  parts: { meta?: { name?: string } };
+};
+
+export type ResolvedDiagnosticsHost = {
+  pairing: Pairing | null;
+  link: LinkState;
+  hostName: string;
+  viaPool: boolean;
+};
+
+/**
+ * Resolves the exact computer that Settings › About › Diagnostics should probe and compare against.
+ * In Unified mode, follows `activeSettingsHostId` into `pooled` (falling back to primary when
+ * `settingsHostId` is unset or outside the active pool), matching `SETTINGS_HOST_METHODS`.
+ */
+export function resolveDiagnosticsHost(input: {
+  unified: boolean;
+  settingsHostId: string | null;
+  primaryPairing: Pairing | null;
+  primaryLink: LinkState;
+  primaryMetaName?: string | null;
+  pooled: readonly DiagnosticsPoolEntry[];
+}): ResolvedDiagnosticsHost {
+  const targetId = activeSettingsHostId({
+    unified: input.unified,
+    settingsHost: input.settingsHostId,
+    primaryHostId: input.primaryPairing?.serverId ?? null,
+  });
+  if (input.unified && targetId) {
+    const match = input.pooled.find((entry) => entry.pairing.serverId === targetId);
+    if (match) {
+      return {
+        pairing: match.pairing,
+        link: match.link,
+        hostName: match.parts.meta?.name ?? match.pairing.name ?? "Your computer",
+        viaPool: true,
+      };
+    }
+  }
+  return {
+    pairing: input.primaryPairing,
+    link: input.primaryLink,
+    hostName: input.primaryMetaName ?? input.primaryPairing?.name ?? "Your computer",
+    viaPool: false,
+  };
+}
 
 export type HostSealProbe = {
   hostName: string;
@@ -28,6 +80,7 @@ export type PushDiagnosticReport = {
   };
   hostProbe: HostSealProbe;
   native: PushKeyDiagnostics | null;
+  nativeError: string | null;
   expected: PushKeyDiagnosticExpected[];
 };
 
@@ -69,8 +122,15 @@ export function expectedKeyPresence(
 
 /** Overall readout verdict ("ok" or a specific short problem description). */
 export function diagnosticVerdict(report: PushDiagnosticReport): { value: string; note: string; ok: boolean } {
-  const { hostProbe, native, pushState } = report;
+  const { hostProbe, native, nativeError, pushState } = report;
   if (!native) {
+    if (nativeError) {
+      return {
+        value: "keychain error",
+        note: nativeError,
+        ok: false,
+      };
+    }
     return {
       value: "unavailable",
       note: "Native keychain diagnostics need an iOS build with diagnosePushKeys.",

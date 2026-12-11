@@ -2,15 +2,17 @@
 // probes the connected computer with `link.push.sealTest`, tries opening the sealed probe with
 // every stored key, and reads the widget extension's last Sealed.open outcome from App Group UserDefaults.
 import * as Clipboard from "expo-clipboard";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Share, View } from "react-native";
 import { Activities, type PushKeyDiagnostics } from "../../../modules/botkins-activity";
 import { pushKeyOf } from "@/link/client";
+import type { Calls } from "@/link/types";
 import { useOnline } from "@/state/hooks";
-import { api, isSavedStorageLocked } from "@/state/link";
+import { api, callHost, isSavedStorageLocked, pooledEntries } from "@/state/link";
 import { expectedPushKeys, syncPushKeysNow, usePush } from "@/state/push";
 import { hasPushKeyMaterial, pushKeyFingerprint } from "@/state/pushKeys";
 import { showToast, useApp } from "@/state/store";
+import { activeSettingsHostId } from "@/state/unified";
 import { Button, Group, Label, Page, Row, space } from "@/ui";
 import {
   diagnosticVerdict,
@@ -18,24 +20,53 @@ import {
   misplacedPushAccounts,
   osStatusLabel,
   type PushDiagnosticReport,
+  resolveDiagnosticsHost,
   serializePushDiagnosticReport,
-} from "./diagnostics";
+} from "./pushDiagnostics";
 
 export default function Diagnostics() {
   const online = useOnline();
   const push = usePush();
   const pairing = useApp((state) => state.pairing);
   const booted = useApp((state) => state.booted);
+  const unified = useApp((state) => state.unified);
+  const settingsHostId = useApp((state) => state.settingsHostId);
+  const unifiedHosts = useApp((state) => state.unifiedHosts);
   const [running, setRunning] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [report, setReport] = useState<PushDiagnosticReport | null>(null);
+  const runIdRef = useRef(0);
+
+  const effectiveHostId = activeSettingsHostId({
+    unified,
+    settingsHost: settingsHostId,
+    primaryHostId: pairing?.serverId ?? null,
+  });
+  const targetPoolState = unified && effectiveHostId
+    ? (unifiedHosts.find((host) => host.id === effectiveHostId)?.state ?? null)
+    : null;
+
+  useEffect(() => {
+    return () => {
+      runIdRef.current += 1;
+    };
+  }, []);
 
   const run = useCallback(async () => {
+    const runId = ++runIdRef.current;
     setRunning(true);
     try {
       const state = useApp.getState();
       const pushNow = usePush.getState();
-      const active = state.pairing;
+      const target = resolveDiagnosticsHost({
+        unified: state.unified,
+        settingsHostId: state.settingsHostId,
+        primaryPairing: state.pairing,
+        primaryLink: state.link,
+        primaryMetaName: state.parts.meta?.name ?? null,
+        pooled: pooledEntries(),
+      });
+      const active = target.pairing;
       const phoneFingerprint = active && hasPushKeyMaterial(active) ? pushKeyFingerprint(pushKeyOf(active)) : null;
       let hostSealed: string | null = null;
       let hostFingerprint: string | null = null;
@@ -46,11 +77,13 @@ export default function Diagnostics() {
 
       if (!active) {
         hostError = "No computer is paired.";
-      } else if (state.link !== "online") {
+      } else if (target.link !== "online") {
         hostError = "Computer is offline.";
       } else {
         try {
-          const probe = await api["link.push.sealTest"]();
+          const probe = target.viaPool
+            ? await callHost<ReturnType<Calls["link.push.sealTest"]>>(active.serverId, "link.push.sealTest")
+            : await api["link.push.sealTest"]();
           hostSealed = probe.sealed;
           hostFingerprint = probe.fingerprint;
           hostAad = probe.aad;
@@ -62,14 +95,16 @@ export default function Diagnostics() {
       }
 
       let nativeResult: PushKeyDiagnostics | null = null;
+      let nativeError: string | null = null;
       if (typeof Activities?.diagnosePushKeys === "function") {
         try {
           nativeResult = await Activities.diagnosePushKeys(hostSealed, hostAad, hostFingerprint);
         } catch (error) {
-          hostError = hostError ?? (error instanceof Error ? error.message : String(error));
+          nativeError = error instanceof Error ? error.message : String(error);
         }
       }
 
+      if (runId !== runIdRef.current) return;
       setReport({
         ranAt: Date.now(),
         pushState: {
@@ -82,7 +117,7 @@ export default function Diagnostics() {
           lastKeySyncAt: pushNow.lastKeySyncAt,
         },
         hostProbe: {
-          hostName: state.parts.meta?.name ?? active?.name ?? "Your computer",
+          hostName: target.hostName,
           phoneServerId: active?.serverId ?? null,
           phoneDeviceId: active?.deviceId ?? null,
           phoneFingerprint,
@@ -93,16 +128,17 @@ export default function Diagnostics() {
           error: hostError,
         },
         native: nativeResult,
+        nativeError,
         expected: expectedPushKeys(),
       });
     } finally {
-      setRunning(false);
+      if (runId === runIdRef.current) setRunning(false);
     }
   }, []);
 
   useEffect(() => {
     void run();
-  }, [run, online, pairing?.serverId, pairing?.deviceId]);
+  }, [run, online, unified, settingsHostId, targetPoolState, pairing?.serverId, pairing?.deviceId]);
 
   const syncKeys = async () => {
     setSyncing(true);
@@ -246,6 +282,8 @@ export default function Diagnostics() {
                     />
                   ))}
                 </>
+              ) : report.nativeError ? (
+                <Row title="Keychain read error" subtitle={report.nativeError} subtitleLines={3} />
               ) : (
                 <Row title="Native module unavailable" subtitle="Run on iOS to inspect BotkinsKeychainGroup." />
               )}
