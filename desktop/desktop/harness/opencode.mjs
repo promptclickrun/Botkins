@@ -1,4 +1,4 @@
-// An OpenCode model as the model behind another harness (Pi, OMP, the Copilot runtime).
+// An OpenCode model as the model behind another harness (Botkins, Pi, the Copilot runtime).
 //
 // OpenCode keeps the person's model services and their sign-ins (desktop/providers/opencode), and
 // it has no endpoint that answers one model request with tools: its server runs whole agent turns.

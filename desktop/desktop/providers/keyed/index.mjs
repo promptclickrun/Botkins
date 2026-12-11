@@ -1,8 +1,8 @@
 // Model providers that answer on a key: OpenRouter, Azure Foundry and an OpenAI endpoint
 // (Settings › Model providers, `botkins providers login|set`).
 //
-// None of them has a program of its own. A chat on one of their models runs in a harness (Pi,
-// OMP, or the Copilot runtime, see desktop/harness/index.mjs), and the harness sends its model
+// None of them has a program of its own. A chat on one of their models runs in a harness (Botkins,
+// Pi, or the Copilot runtime, see desktop/harness/index.mjs), and the harness sends its model
 // requests to the local gateway (desktop/harness/gateway.mjs, POST /key/<id>/…), which adds the
 // real key from the credential vault and forwards them. So the key never reaches a harness, a
 // log or the app's page: this class reads it from the vault only to say whether there is one
@@ -324,7 +324,7 @@ export class KeyedProvider extends ModelProvider {
   }
   async openSession() {
     throw new Error(
-      this.name + " has no program of its own: a chat on its models runs in Pi, OMP or the Copilot runtime. Choose one in Settings › General › Harness (and install Pi or OMP if it isn't on this computer).",
+      this.name + " has no program of its own: a chat on its models runs in Botkins, Pi or the Copilot runtime. Choose one in Settings › General › Harness (and install Pi if it isn't on this computer).",
     );
   }
   async version() {

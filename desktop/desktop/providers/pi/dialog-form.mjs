@@ -13,7 +13,7 @@ const controls = new Set(["input", "textarea", "select"]);
 const unsafe = new Set(["script", "iframe", "object", "embed", "template"]);
 const fieldName = /^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/;
 
-/** Project an OMP form onto Botkins' existing inert form control. Never deliver the HTML. */
+/** Project an extension form onto Botkins' existing inert form control. Never deliver the HTML. */
 export function dialogForm(html) {
   if (typeof html !== "string" || html.length > 64000) return null;
   const all = [...nodes(parseFragment(html))];

@@ -113,7 +113,7 @@
     {
      "id": "what-is-a-harness",
      "question": "What is a harness?",
-     "answer": "The program that actually runs a bot's turn. The default is the Botkins harness running on the Next engine, which runs every model and plan (Copilot Auto uses the Copilot runtime). You can switch to the Standard engine or another harness at any time: Provider default lets each provider's own tool run its chats (Codex, Claude Code or the Copilot runtime), Copilot SDK runs every model on the Copilot runtime, and Pi (pi.dev) and OMP (omp.sh) can be installed from the app. ACP agents always run themselves. Deliberate harness or engine choices stay untouched on updates. Change it in Settings › Advanced › Runtime on your computer or Settings › Advanced › Harness on your phone.\n Some features depend on the harness. Typing into a reply that's still running steers it on the Botkins harness, Copilot harness, or native ChatGPT; elsewhere your message waits for the next turn. Botkins, Copilot, Pi and OMP can run approved plugin hooks and plugin MCP servers. On Botkins, Pi and OMP, native prompts supported by Botkins appear in chat, where you can answer them from the computer or phone.\n Interactive bots get the same tool order across harnesses: use an app connection or API first, then the browser extension, then local desktop tools, then Node Host tools. Bots are told to pick the first available option that fits and use screen coordinates only as a last resort.",
+     "answer": "The program that actually runs a bot's turn. The default is the Botkins harness running on the Next engine, which runs every model and plan (Copilot Auto uses the Copilot runtime). You can switch to the Standard engine or another harness at any time: Provider default lets each provider's own tool run its chats (Codex, Claude Code or the Copilot runtime), Copilot SDK runs every model on the Copilot runtime, and Pi (pi.dev) can be installed from the app. ACP agents always run themselves. Deliberate harness or engine choices stay untouched on updates. Change it in Settings › Advanced › Runtime on your computer or Settings › Advanced › Harness on your phone.\n Some features depend on the harness. Typing into a reply that's still running steers it on the Botkins harness, Copilot harness, Pi or native ChatGPT; elsewhere your message waits for the next turn. Botkins, Copilot and Pi can run approved plugin hooks and plugin MCP servers. On Botkins and Pi, native prompts supported by Botkins appear in chat, where you can answer them from the computer or phone.\n Interactive bots get the same tool order across harnesses: use an app connection or API first, then the browser extension, then local desktop tools, then Node Host tools. Bots are told to pick the first available option that fits and use screen coordinates only as a last resort.",
      "url": "https://botkins.app/faq#what-is-a-harness"
     },
     {
@@ -179,7 +179,7 @@
     {
      "id": "what-do-the-approval-levels-mean",
      "question": "What do the approval levels mean?",
-     "answer": "You choose how much a bot may do without asking: per request, read-only, assisted, or approve-all (YOLO). An approval waits as long as it takes, with no timeout. Risky commands need a press and hold on the phone. Turns themselves have no time limit either; Stop ends one.\n Pi, OMP and Copilot show the file or MCP tool a request targets when the harness can identify it. A remembered approval applies only to the scope shown on the card. Assisted review is a Copilot feature; Pi and OMP ask when Botkins' existing rules don't settle the request.",
+     "answer": "You choose how much a bot may do without asking: per request, read-only, assisted, or approve-all (YOLO). An approval waits as long as it takes, with no timeout. Risky commands need a press and hold on the phone. Turns themselves have no time limit either; Stop ends one.\n Botkins, Pi and Copilot show the file or MCP tool a request targets when the harness can identify it. A remembered approval applies only to the scope shown on the card. Assisted review is a Copilot feature; Botkins and Pi ask when Botkins' existing rules don't settle the request.",
      "url": "https://botkins.app/faq#what-do-the-approval-levels-mean"
     },
     {
@@ -197,7 +197,7 @@
     {
      "id": "what-is-the-task-board",
      "question": "What is the task board?",
-     "answer": "The desktop board shows the pipeline: Later, Ready, Working, Review and Done. Requests waiting for you, including blocked tasks and tasks that need your review, appear under Needs you. Put a task in Ready with a bot and it starts in its own chat. If you are its reviewer, you can approve the result or send it back. By default two tasks run at once, one per bot. Settings raise that to 16 and 8.\n A checklist in a chat is different. It shows which steps the bot has finished, including when you use Pi or OMP. A checklist doesn't create a task or start another job.",
+     "answer": "The desktop board shows the pipeline: Later, Ready, Working, Review and Done. Requests waiting for you, including blocked tasks and tasks that need your review, appear under Needs you. Put a task in Ready with a bot and it starts in its own chat. If you are its reviewer, you can approve the result or send it back. By default two tasks run at once, one per bot. Settings raise that to 16 and 8.\n A checklist in a chat is different. It shows which steps the bot has finished, including when you use Botkins or Pi. A checklist doesn't create a task or start another job.",
      "url": "https://botkins.app/faq#what-is-the-task-board"
     },
     {
@@ -275,7 +275,7 @@
     {
      "id": "can-i-add-my-own-mcp-servers",
      "question": "Can I add my own MCP servers?",
-     "answer": "Yes, local or remote, signed in with an API key, OAuth or custom headers. Import… takes an mcpServers JSON block from another tool.\n If you connect a Streamable HTTP server directly, Pi and OMP can renew its OAuth sign-in in the same chat. If the server rejects a tool call, Botkins doesn't repeat it. Check whether the action took effect before you try again. Pi also supports older SSE servers, but not this sign-in renewal for SSE.",
+     "answer": "Yes, local or remote, signed in with an API key, OAuth or custom headers. Import… takes an mcpServers JSON block from another tool.\n If you connect a Streamable HTTP server directly, Botkins and Pi can renew its OAuth sign-in in the same chat. If the server rejects a tool call, Botkins doesn't repeat it. Check whether the action took effect before you try again. Pi also supports older SSE servers, but not this sign-in renewal for SSE.",
      "url": "https://botkins.app/faq#can-i-add-my-own-mcp-servers"
     },
     {
@@ -293,7 +293,7 @@
     {
      "id": "what-are-plugins-and-the-marketplace",
      "question": "What are plugins and the Marketplace?",
-     "answer": "Plugins bundle skills, hooks and MCP servers. The built-in marketplaces are Botkins', github/awesome-copilot and github/copilot-plugins, and you can add more. Before you install, Botkins shows every command the plugin will start. It warns about risky plugins but leaves the decision to you.\n Approved hooks and plugin MCP servers can run on Copilot, Pi and OMP. Other harnesses use the plugin's skills only. On Pi and OMP, a plugin hook can ask for approval or refuse a tool call, but can't approve a call on your behalf.\n When Botkins starts a subagent, an approved plugin hook can add instructions before the child starts or change the reply its parent receives. If OMP starts its own subagent, hooks can see when it starts and what it returns, but can't change either the instructions or the reply.",
+     "answer": "Plugins bundle skills, hooks and MCP servers. The built-in marketplaces are Botkins', github/awesome-copilot and github/copilot-plugins, and you can add more. Before you install, Botkins shows every command the plugin will start. It warns about risky plugins but leaves the decision to you.\n Approved hooks and plugin MCP servers can run on Botkins, Copilot and Pi. Other harnesses use the plugin's skills only. On Botkins and Pi, a plugin hook can ask for approval or refuse a tool call, but can't approve a call on your behalf.\n When Botkins starts a subagent, an approved plugin hook can add instructions before the child starts or change the reply its parent receives.",
      "url": "https://botkins.app/faq#what-are-plugins-and-the-marketplace"
     },
     {
@@ -533,7 +533,7 @@
     {
      "id": "a-tool-disappeared-from-a-chat",
      "question": "A tool disappeared from a chat",
-     "answer": "After the current reply finishes, type /reload-tools. The next turn reconnects to Botkins' tools and the bot's MCP servers while keeping the chat history. On Pi and OMP, Settings › Inspect capabilities can show which MCP servers the running harness discovered.",
+     "answer": "After the current reply finishes, type /reload-tools. The next turn reconnects to Botkins' tools and the bot's MCP servers while keeping the chat history. On Botkins and Pi, Settings › Inspect capabilities can show which MCP servers the running harness discovered.",
      "url": "https://botkins.app/faq#a-tool-disappeared-from-a-chat"
     },
     {

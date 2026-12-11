@@ -1371,12 +1371,12 @@ const standIn = () => {
 const harness = (providers, choice = () => "copilot", gate = standIn()) => new Harness({ providers, choice, dir: root, bridge: null, gateway: gate });
 
 test("Botkins is the usual choice, and a saved value that is not a harness is that choice", () => {
-  assert.deepEqual(HARNESSES, ["botkins", "pi", "provider", "copilot", "omp"]);
+  assert.deepEqual(HARNESSES, ["botkins", "pi", "provider", "copilot"]);
   assert.equal(harnessField("copilot"), "copilot");
   assert.equal(harnessField("provider"), "provider");
   assert.equal(harnessField("pi"), "pi");
-  assert.equal(harnessField("omp"), "omp");
-  for (const value of ["opencode", "", "COPILOT", undefined, null, 3, {}]) assert.equal(harnessField(value), "botkins", String(value));
+  assert.equal(harnessField("botkins"), "botkins");
+  for (const value of ["omp", "opencode", "", "COPILOT", undefined, null, 3, {}]) assert.equal(harnessField(value), "botkins", String(value));
 });
 
 test("the Copilot runtime hosts a ChatGPT or Claude selection when the choice is copilot", () => {
@@ -1436,23 +1436,10 @@ test("with Pi chosen, Pi runs every provider's models it can reach; an ACP agent
   assert.equal(harness(providers).runner({ provider: "claude", model: "opus" }, "pi"), providers.byId.get("pi"));
   // An app without Pi runs each provider's own.
   const without = harness(registry({ relay: true }), () => "pi");
-  for (const provider of ["codex", "copilot", "opencode"]) {
+  for (const provider of ["codex", "claude", "copilot", "opencode"]) {
     assert.equal(without.via({ provider, model: "m" }), null, provider);
     assert.equal(without.runner({ provider, model: "m" }), without.providers.byId.get(provider), provider);
   }
-});
-
-test("with OMP chosen, OMP runs the plan models through the same gateway contract", async () => {
-  const providers = registry({ ids: ["copilot", "codex", "claude", "opencode", "omp"], models: async () => CATALOG });
-  const one = harness(providers, () => "omp");
-  assert.equal(one.via({ provider: "codex", model: "gpt-6-astra" }), "omp");
-  assert.equal(one.via({ provider: "claude", model: "opus" }), "omp");
-  assert.equal(one.runner({ provider: "codex", model: "gpt-6-astra" }), providers.byId.get("omp"));
-  assert.equal(one.runner({ provider: "claude", model: "opus" }), providers.byId.get("omp"));
-  assert.equal(one.runner({ provider: "copilot", model: "gpt-5" }), providers.byId.get("copilot"));
-  const out = await one.session({ provider: "claude", model: "opus" }, "omp");
-  assert.deepEqual(out.model, { model: "opus", source: PI_PLANS.claude.name });
-  assert.deepEqual(out.inference.providers.map((provider) => provider.name), ["botkins-chatgpt", "botkins-claude"]);
 });
 
 test("Pi's session has a connection to the gateway for each plan with models, in Pi's own format", async () => {
@@ -1584,7 +1571,7 @@ test("a Harness made without a gateway makes one that serves only the plans it h
 
 test("hosted sessions keep speed on their own connections across all harnesses", async () => {
   const one = harness(registry({ models: async () => CATALOG }));
-  for (const route of ["copilot", "pi", "omp"]) {
+  for (const route of ["copilot", "pi", "botkins"]) {
     const [fast, standard] = await Promise.all(["ultrafast", "off"].map((fastMode) =>
       one.session({ provider: "codex", model: "gpt-6-astra", fastMode }, route)));
     const url = (session) => {

@@ -1,4 +1,5 @@
 import { saveChatDisplay } from "./chatDisplay";
+import { isKnownHarness, visibleHarnessPrograms } from "./shared/harness";
 import { pairOfWork, type WorkInChat } from "./shared/workStory";
 import { HARNESS_ENGINE_CHOICES, HARNESS_ENGINE_HELP } from "./shared/harnessEngine";
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
@@ -27,14 +28,12 @@ const OTHER_HARNESSES: { id: HarnessId; name: string }[] = [
   { id: "provider", name: "Provider default" },
   { id: "copilot", name: "Copilot" },
   { id: "pi", name: "Pi" },
-  { id: "omp", name: "OMP" },
 ];
 const HARNESS_HELP: Record<HarnessId, string> = {
   copilot: "Runs every model on the Copilot SDK with shared tools and skills.",
   provider: "Each model uses its provider's own CLI (Codex, Claude Code, Copilot SDK, OpenCode).",
   pi: "Pi runs every model on its own plan (Copilot Auto uses Copilot SDK).",
   botkins: "Botkins' default harness for every model and plan, powered by the Next engine (Copilot Auto uses Copilot SDK).",
-  omp: "OMP runs every model with Pi-compatible tools (Copilot Auto uses Copilot SDK).",
 };
 
 const TOOL_TIMEOUT_CHOICES = [0, 5, 10, 15, 30, 60, 120];
@@ -159,7 +158,7 @@ const MODEL_METER_HELP: Record<NonNullable<Values["modelMeter"]>, string> = {
 
 /** Settings › General › Harness: one harness for every plan (the Copilot SDK), or each provider's own. */
 export function HarnessSettings({ settings, change, fail, setup = true, windows = false }: Props & { setup?: boolean; windows?: boolean }) {
-  const harness = settings.harness ?? "botkins";
+  const harness: HarnessId = isKnownHarness(settings.harness) ? settings.harness : "botkins";
   const toolLoading = settings.toolLoading ?? "auto";
   const toolTimeout = settings.toolCallTimeoutMinutes ?? 15;
   const timeoutChoices = TOOL_TIMEOUT_CHOICES.includes(toolTimeout)
@@ -168,11 +167,12 @@ export function HarnessSettings({ settings, change, fail, setup = true, windows 
   const [programs, setPrograms] = useState<HarnessStatus[]>([]);
   const load = () =>
     (window.botkins.harnesses?.() ?? Promise.resolve([]))
-      .then((list) => setPrograms(list))
+      .then((list) => setPrograms(visibleHarnessPrograms(list)))
       .catch(() => setPrograms([]));
   useEffect(() => void load(), []);
   // An older computer only offers program harnesses it reports, plus the one already selected.
-  const knownPrograms = new Set(programs.map((item) => item.id));
+  const shownPrograms = visibleHarnessPrograms(programs);
+  const knownPrograms = new Set(shownPrograms.map((item) => item.id));
   const others = OTHER_HARNESSES.filter((option) => option.id === "copilot" || option.id === "provider" || knownPrograms.has(option.id) || harness === option.id);
   const otherSelected = others.find((option) => option.id === harness);
   // Folded unless the harness in use is one of them, so a person never has to hunt for their own choice.
@@ -241,7 +241,7 @@ export function HarnessSettings({ settings, change, fail, setup = true, windows 
       )}
       <SwitchRow
         label="Keep prompt cache longer"
-        help="With Pi or OMP, keeps a chat's cache for an hour instead of five minutes where the provider allows it."
+        help="With Botkins or Pi, keeps a chat's cache for an hour instead of five minutes where the provider allows it."
         checked={settings.longPromptCache ?? true}
         onChange={(on) => void change({ longPromptCache: on }).catch(fail)}
       />
@@ -264,11 +264,11 @@ export function HarnessSettings({ settings, change, fail, setup = true, windows 
           </select>
         )}
       </Row>
-      {programs.filter((program) => program.installed).map((program) => (
+      {shownPrograms.filter((program) => program.installed).map((program) => (
         <ValueRow key={program.id} label={program.name} value={program.version ? "Version " + program.version : "Installed"} />
       ))}
       {/* Kept mounted after an install, so each result stays; it shows nothing while installed and idle. */}
-      {programs.map((program) => (
+      {shownPrograms.map((program) => (
         <ProviderInstall
           key={program.id}
           provider={{ ...program, message: program.message || program.name + " isn't on this computer. Install it to use it as the harness." }}

@@ -10,6 +10,7 @@ import {
   type HarnessEngine,
   type HarnessMigrationNotice,
 } from "../../../../desktop/src/shared/harnessEngine";
+import { isKnownHarness, OMP_MIGRATED_NOTICE, visibleHarnessPrograms } from "../../../../desktop/src/shared/harness";
 
 export {
   DEFAULT_HARNESS_ENGINE,
@@ -18,6 +19,9 @@ export {
   HARNESS_MIGRATION_NOTICE_TEXT,
   harnessMigrationNoticeText,
   hasHarnessMigrationNotice,
+  isKnownHarness,
+  OMP_MIGRATED_NOTICE,
+  visibleHarnessPrograms,
   type HarnessEngine,
   type HarnessMigrationNotice,
 };
@@ -26,7 +30,6 @@ export const HARNESS_ENGINE_OPTIONS = HARNESS_ENGINE_CHOICES.map((choice) => ({
   value: choice.id,
   label: choice.name,
 }));
-
 export type Harness = NonNullable<Preferences["harness"]>;
 
 // The same choices, names and words as Settings › General › Harness on the computer: Botkins on its
@@ -36,20 +39,23 @@ export const HARNESSES: { value: Harness; title: string; subtitle: string }[] = 
   { value: "provider", title: "Provider default", subtitle: "Codex for ChatGPT, Claude Code for Claude" },
   { value: "copilot", title: "Copilot", subtitle: "One harness for every model and plan" },
   { value: "pi", title: "Pi", subtitle: "Pi for every model and plan" },
-  { value: "omp", title: "OMP", subtitle: "Enhanced Pi harness for every model and plan" },
 ];
 /** The harness Settings shows first, outside the "Other harnesses" section. */
 export const FEATURED_HARNESS: Harness = "botkins";
-export const harnessName = (value: Preferences["harness"]) => HARNESSES.find((harness) => harness.value === value)?.title;
+export const harnessName = (value: Preferences["harness"] | string | undefined) => {
+  const normalized = value === "omp" ? FEATURED_HARNESS : value;
+  return HARNESSES.find((harness) => harness.value === normalized)?.title;
+};
 
 /**
  * The choices this computer has. A program harness is one only on a computer that knows it
- * (harnesses() names it), or one already set to it.
+ * (harnesses() names it), or one already set to it. Retired program harnesses from older hosts are hidden.
  */
-export function harnessChoices(current: Preferences["harness"], programs: HarnessStatus[] | HarnessStatus | undefined) {
-  const list = Array.isArray(programs) ? programs : programs ? [programs] : [];
+export function harnessChoices(current: Preferences["harness"] | string | undefined, programs: HarnessStatus[] | HarnessStatus | undefined) {
+  const list = visibleHarnessPrograms(Array.isArray(programs) ? programs : programs ? [programs] : []);
   const known = new Set(list.map((program) => program.id));
-  return HARNESSES.filter((harness) => harness.value === "botkins" || harness.value === "copilot" || harness.value === "provider" || known.has(harness.value) || current === harness.value);
+  const active = isKnownHarness(current) ? current : FEATURED_HARNESS;
+  return HARNESSES.filter((harness) => harness.value === "botkins" || harness.value === "copilot" || harness.value === "provider" || known.has(harness.value) || active === harness.value);
 }
 
 /**

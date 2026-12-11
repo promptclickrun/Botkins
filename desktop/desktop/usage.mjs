@@ -227,13 +227,12 @@ export function modelOf(run) {
 export const providerOf = (run) => (typeof run.model?.provider === "string" ? run.model.provider : "");
 
 // The runners a turn can go through, by the names Settings › Harness gives them (Botkins, Copilot,
-// Pi, OMP) and the names its "Provider default" line gives each provider's own program (Codex,
+// Pi) and the names its "Provider default" line gives each provider's own program (Codex,
 // Claude Code, OpenCode). An ACP agent goes by its own name (providers/acp/agents.mjs).
 const HARNESS_LABELS = {
   botkins: "Botkins",
   copilot: "Copilot",
   pi: "Pi",
-  omp: "OMP",
   claude: "Claude Code",
   codex: "Codex",
   opencode: "OpenCode",

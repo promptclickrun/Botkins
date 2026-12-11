@@ -1,6 +1,6 @@
 // Claude artifacts for every harness (desktop/claude-artifacts.mjs).
 //
-// Lets any Botkins bot — regardless of harness (Pi, Codex, Copilot, OpenCode, OMP, ACP, Claude) —
+// Lets any Botkins bot — regardless of harness (Botkins, Pi, Codex, Copilot, OpenCode, ACP, Claude) —
 // publish, update, list, or read private Claude artifacts on claude.ai using the person's own
 // Claude Code installation and claude.ai subscription login.
 //

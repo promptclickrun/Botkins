@@ -17,7 +17,10 @@ import {
   HARNESS_MIGRATION_NOTICE_TEXT,
   harnessChoices,
   hasHarnessMigrationNotice,
+  isKnownHarness,
+  OMP_MIGRATED_NOTICE,
   programAction,
+  visibleHarnessPrograms,
 } from "./harnessChoices";
 import { ChoiceRow, useHeld } from "./shared";
 
@@ -64,7 +67,7 @@ export default function HarnessSettings() {
     let live = true;
     api
       .harnesses()
-      .then((list) => live && setPrograms(list))
+      .then((list) => live && setPrograms(visibleHarnessPrograms(list)))
       .catch(() => live && setPrograms([]));
     return () => {
       live = false;
@@ -82,26 +85,42 @@ export default function HarnessSettings() {
         <EmptyState title="Not on this computer yet" text="Update the app on your computer." />
       </Page>
     );
-  const programOf = (id: string) => programs.find((program) => program.id === id);
-  const selectedProgram = settings.harness ? programOf(settings.harness) : undefined;
-  const choices = harnessChoices(settings.harness, programs);
+  const shownPrograms = visibleHarnessPrograms(programs);
+  const currentHarness = isKnownHarness(settings.harness) ? settings.harness : FEATURED_HARNESS;
+  const programOf = (id: string) => shownPrograms.find((program) => program.id === id);
+  const selectedProgram = programOf(currentHarness);
+  const choices = harnessChoices(currentHarness, shownPrograms);
   const featured = choices.filter((harness) => harness.value === FEATURED_HARNESS);
   const others = choices.filter((harness) => harness.value !== FEATURED_HARNESS);
-  const otherInUse = others.find((harness) => harness.value === settings.harness);
+  const otherInUse = others.find((harness) => harness.value === currentHarness);
   const open = othersOpen ?? !!otherInUse;
   const choiceRow = (harness: (typeof choices)[number]) => (
     <ChoiceRow
       key={harness.value}
       title={harness.title}
       subtitle={programOf(harness.value) && !programOf(harness.value)?.installed ? "Not installed on your computer" : harness.subtitle}
-      selected={settings.harness === harness.value}
-      warning={settings.harness === harness.value && !!selectedProgram && !selectedProgram.installed}
-      onPress={() => settings.harness !== harness.value && void attempt(api.setPreferences({ harness: harness.value }))}
+      selected={currentHarness === harness.value}
+      warning={currentHarness === harness.value && !!selectedProgram && !selectedProgram.installed}
+      onPress={() => currentHarness !== harness.value && void attempt(api.setPreferences({ harness: harness.value }))}
     />
   );
   return (
     <Page title="Harness">
-      {hasHarnessMigrationNotice(settings) && (
+      {settings.ompMigrated ? (
+        <Group>
+          <View style={{ padding: space.lg, gap: space.md }}>
+            <T variant="subhead">{OMP_MIGRATED_NOTICE}</T>
+            <View style={{ flexDirection: "row", gap: space.sm }}>
+              <Button
+                title="Dismiss"
+                variant="secondary"
+                size="sm"
+                onPress={() => void attempt(api.setPreferences({ ompMigrated: null }))}
+              />
+            </View>
+          </View>
+        </Group>
+      ) : hasHarnessMigrationNotice(settings) && (
         <Group>
           <View style={{ padding: space.lg, gap: space.md }}>
             <T variant="subhead">{HARNESS_MIGRATION_NOTICE_TEXT}</T>
@@ -132,7 +151,7 @@ export default function HarnessSettings() {
           A chat keeps its conversation when you switch. Its next reply starts on the other harness.
         </T>
       </View>
-      {settings.harness === "botkins" && settings.harnessEngine !== undefined && (
+      {currentHarness === "botkins" && settings.harnessEngine !== undefined && (
         <View>
           <Group>
             <ChoiceMenu title="Harness engine" value={settings.harnessEngine} options={HARNESS_ENGINE_OPTIONS} onChange={(value) => void attempt(api.setPreferences({ harnessEngine: value as "standard" | "next" }))} />
@@ -180,7 +199,7 @@ export default function HarnessSettings() {
           />
         </Group>
         <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
-          With Pi or OMP, keeps a chat's cache for an hour instead of five minutes where the provider allows it. Free on a plan.
+          With Botkins or Pi, keeps a chat's cache for an hour instead of five minutes where the provider allows it. Free on a plan.
         </T>
       </View>
       {settings.toolCallTimeoutMinutes !== undefined && (
@@ -201,7 +220,7 @@ export default function HarnessSettings() {
           </T>
         </View>
       )}
-      {programs.map((program) => {
+      {shownPrograms.map((program) => {
         const action = programAction(program, capable);
         return (
           <View key={program.id}>

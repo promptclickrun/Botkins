@@ -384,10 +384,9 @@ test("a usage update without a size lists no window", async (t) => {
   assert.equal((await provider.models()).some((m) => "contextWindow" in m), false);
 });
 
-test("Pi, OMP, OpenCode and ACP agents need a data folder and never fall back to the temporary folder", async () => {
+test("Pi, OpenCode and ACP agents need a data folder and never fall back to the temporary folder", async () => {
   const { PiProvider } = await import("../desktop/providers/pi/index.mjs");
-  const { OmpProvider } = await import("../desktop/providers/omp/index.mjs");
   const { OpenCodeProvider } = await import("../desktop/providers/opencode/index.mjs");
-  for (const make of [() => new PiProvider(), () => new OmpProvider({}), () => new OpenCodeProvider({}), () => new AcpProvider({ id: "x", name: "X", command: "x" })])
+  for (const make of [() => new PiProvider(), () => new OpenCodeProvider({}), () => new AcpProvider({ id: "x", name: "X", command: "x" })])
     assert.throws(make, /needs a dataDir/);
 });

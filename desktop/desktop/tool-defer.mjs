@@ -396,7 +396,7 @@ export function toolLoadingFor(settings, harnessId = "") {
  * Resolve how deferred tools should be exposed on this turn:
  *  - `"all"`: load every allowed tool directly (no deferral, no bridge)
  *  - `"claude-gateway"`: cache-safe Anthropic `defer_loading: true` on the Claude gateway with
- *    client-side `tool_search` returning `tool_reference` blocks (Copilot, Pi, OMP on Claude plan)
+ *    client-side `tool_search` returning `tool_reference` blocks (Botkins, Copilot, Pi on Claude plan)
  *  - `"bridge"`: send only `"always"` tools directly + `tool_search` / `tool_get` / `tool_call` bridge
  *
  * Driven by the global `settings.toolLoading` setting through toolLoadingFor: `"auto"` (the default)
@@ -412,7 +412,7 @@ export function resolveDeferralMode({ providerId = "", model = null, settings = 
   // harness's Next engine), so the gateway can't mark them; the bridge finds them instead.
   const isClaudeGateway =
     claudeGateway &&
-    ["copilot", "pi", "botkins", "omp"].includes(providerId) &&
+    ["copilot", "pi", "botkins"].includes(providerId) &&
     (source === "claude" || source === "botkins-claude");
   if (isClaudeGateway) return "claude-gateway";
 

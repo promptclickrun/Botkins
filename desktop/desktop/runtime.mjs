@@ -19,7 +19,6 @@ import { ClaudeProvider } from "./providers/claude/index.mjs";
 import { OpenCodeProvider } from "./providers/opencode/index.mjs";
 import { AcpProvider } from "./providers/acp/index.mjs";
 import { PiProvider } from "./providers/pi/index.mjs";
-import { OmpProvider } from "./providers/omp/index.mjs";
 import { BotkinsHarnessProvider } from "./providers/botkins/index.mjs";
 import { NextEngine } from "./providers/botkins/next/index.mjs";
 import { keyedProviders } from "./providers/keyed/index.mjs";
@@ -399,7 +398,6 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       engine: () => workspace?.state?.settings?.harnessEngine ?? DEFAULT_HARNESS_ENGINE,
       next: new NextEngine({ dataDir: join(dataDir, "botkins-harness"), bridge }),
     }),
-    new OmpProvider({ dataDir: join(dataDir, "omp"), bridge, packages: pi.packages }),
   ];
   // BOTKINS_PROVIDERS=copilot,claude keeps only those (in that list's order here), for tests
   // that must not depend on which tools this computer happens to have.
@@ -1589,7 +1587,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
         return { ...status, signInWays: signIns.ways(provider), signOut: status.signOut || signIns.hasToken(provider.id) };
       });
     },
-    // The harnesses that are programs of their own (Pi and OMP), and whether each is installed, for Settings › Harness.
+    // The harnesses that are programs of their own (Pi), and whether each is installed, for Settings › Harness.
     harnesses: () => providers.harnessStatuses(),
     // Claude artifacts (desktop/claude-artifacts.mjs): availability, model, and per-bot standing grants.
     "claudeArtifacts.status": (refresh) => workspace.claudeArtifacts.status({ refresh: refresh === true }),

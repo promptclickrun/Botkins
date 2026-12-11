@@ -1,11 +1,11 @@
 // What the real Copilot SDK runtime does with each plugin hook event: the order, how many times,
-// the input's keys, and what a block or an abort does. The answers are what Pi and OMP copy
+// the input's keys, and what a block or an abort does. The answers are what Pi copies
 // (desktop/providers/pi/index.mjs). No account, no network: the model is this script, on 127.0.0.1.
 //   node test/hook-events-probe-live.mjs     (prints one JSON object per case)
 //   PROBE_ONLY=tools,abort limits the cases; PROBE_MESSAGES=1 also prints what the model was sent.
 //   node test/hook-events-probe-live.mjs --gate   (or BOTKINS_RELEASE_GATE=1): runs every case and asserts
-//   what Pi and OMP rely on (#315). It doesn't pin retry counts, timing or error wording. Exit 0 only when all hold.
-// Findings on SDK 2.0.1 (2026-11-27), which test/pi-plugin-hooks.test.mjs holds Pi and OMP to:
+//   what Pi relies on (#315). It doesn't pin retry counts, timing or error wording. Exit 0 only when all hold.
+// Findings on SDK 2.0.1 (2026-11-27), which test/pi-plugin-hooks.test.mjs holds Pi to:
 //   order: sessionStart, userPromptSubmitted, preToolUse, postToolUse | postToolUseFailure, agentStop, sessionEnd (on disconnect);
 //   sessionStart once per session, its context as a user message before the first prompt;
 //   userPromptSubmitted context as <system_reminder> after the prompt, and it runs on each agentStop "block" reason too;
@@ -116,7 +116,7 @@ async function probe(label, steps, { answers = {}, abortOnSlow = false, prompts 
   return result;
 }
 
-// What Pi and OMP copy (desktop/providers/pi/index.mjs), as checks on the cases' results.
+// What Pi copies (desktop/providers/pi/index.mjs), as checks on the cases' results.
 const count = (r, event, test = () => true) => r.log.filter((entry) => entry.event === event && test(entry)).length;
 const names = (r) => r.log.map((entry) => entry.event);
 const failedOutcome = (r) => r.outcome.some((item) => item.startsWith("error:"));
@@ -154,7 +154,7 @@ const CHECKS = {
   "post-modify": () => [],
   "error-baseline": (r) => [["one errorOccurred for each failed model request", count(r, "ErrorOccurred") === r.failedRequests && r.failedRequests > 0]],
 };
-// errorHandling: compared with the baseline that answers nothing. Copilot ignored it (2.0.1); Pi and OMP ignore it too.
+// errorHandling: compared with the baseline that answers nothing. Copilot ignored it (2.0.1); Pi ignores it too.
 const sameAsBaseline = (r, base) => [
   ["one errorOccurred for each failed model request", count(r, "ErrorOccurred") === r.failedRequests && r.failedRequests > 0],
   ["the outcome is the baseline's", failedOutcome(r) === failedOutcome(base) && JSON.stringify(names(r)) === JSON.stringify(names(base))],

@@ -8,7 +8,7 @@ export const CONTENT_FILTER = "BOTKINS_CONTENT_FILTER";
 
 const WORDS = new RegExp(
   [
-    // OpenAI-style finish_reason (pi-ai openai-completions: Pi, OMP, the Botkins harness; OpenCode).
+    // OpenAI-style finish_reason (pi-ai openai-completions: Pi, the Botkins harness; OpenCode).
     String.raw`finish_reason:?\s*content[-_]filter`,
     String.raw`\bcontent[-_]filter(?:ed)?\b`,
     // The Copilot runtime: "The model returned no content because the response was blocked by content filtering."

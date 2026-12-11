@@ -1,4 +1,4 @@
-// Offline wire-level verification for #327: runs real bundled Pi and real OMP against a local
+// Offline wire-level verification for #327: runs real bundled Pi against a local
 // OpenAI Responses SSE fixture and ToolBridge (no network or account required) and asserts exact
 // outgoing request.tools names for normal, empty sourcesOnly, and allowlisted sourcesOnly turns.
 import test from "node:test";
@@ -9,7 +9,6 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bundledPi, PiProvider } from "../desktop/providers/pi/index.mjs";
-import { OmpProvider } from "../desktop/providers/omp/index.mjs";
 import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
 import { defineTool } from "../desktop/providers/provider.mjs";
 import { modelReply } from "./fixtures/pi-model-response.mjs";
@@ -20,28 +19,6 @@ const PI_NORMAL_TOOLS = [
   "mcp__botkins__source_read",
   "mcp__botkins__update_plan",
   "read",
-  "write",
-];
-
-const OMP_NORMAL_TOOLS = [
-  "ask",
-  "ast_edit",
-  "bash",
-  "debug",
-  "edit",
-  "eval",
-  "glob",
-  "grep",
-  "lsp",
-  "mcp__botkins_source_read",
-  "mcp__botkins_update_plan",
-  "read",
-  "reject",
-  "report_issue",
-  "resolve",
-  "task",
-  "wait",
-  "web_search",
   "write",
 ];
 
@@ -311,21 +288,5 @@ test("real bundled Pi enforces exact outgoing model tool names for normal and so
     expectedNormal: PI_NORMAL_TOOLS,
     expectedAllowed: ["mcp__botkins__calendar_list", "mcp__botkins__source_read"],
     expectedInvokeNames: ["mcp__botkins__source_read", "mcp__botkins__calendar_list"],
-  });
-});
-
-test("real OMP enforces exact outgoing model tool names for normal and sourcesOnly turns", { timeout: 90000 }, async (t) => {
-  const probe = new OmpProvider({ dataDir: join(tmpdir(), "bk-omp-probe-unused"), ...(process.env.OMP_BINARY && { binary: process.env.OMP_BINARY }) });
-  const binary = await probe.locate();
-  if (!binary) {
-    t.skip("omp binary not installed in this environment");
-    return;
-  }
-  await runHarnessCheck(t, {
-    name: "omp",
-    makeProvider: ({ dataDir, bridge }) => new OmpProvider({ dataDir, bridge, binary }),
-    expectedNormal: OMP_NORMAL_TOOLS,
-    expectedAllowed: ["mcp__botkins_calendar_list", "mcp__botkins_source_read"],
-    expectedInvokeNames: ["mcp__botkins_source_read", "mcp__botkins_calendar_list"],
   });
 });

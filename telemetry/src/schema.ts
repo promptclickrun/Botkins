@@ -53,7 +53,7 @@ export const FEATURES = [
 
 const OS = ["macos", "windows", "linux", "ios", "ipados", "android", "other"] as const;
 /** Known harnesses plus "custom" fallback. Enforced on both client and Worker so arbitrary names cannot leak. */
-export const HARNESSES = ["botkins", "copilot", "claude", "codex", "opencode", "pi", "omp", "gemini", "goose", "keyed", "acp", "hermes", "openclaw", "custom"] as const;
+export const HARNESSES = ["botkins", "copilot", "claude", "codex", "opencode", "pi", "gemini", "goose", "keyed", "acp", "hermes", "openclaw", "custom"] as const;
 /** Standard POSIX/Node/JS error codes; anything else maps to "unknown" before leaving the device. */
 export const ERROR_CODES = [
   "econnreset",

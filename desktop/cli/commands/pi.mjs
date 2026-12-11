@@ -26,7 +26,7 @@ async function change(context, action) {
     context.stderr.write(
       (action === "install" ? "Pi will run pi install npm:" + source + ". " : "") +
         source +
-        " can run code on this computer in every Botkins chat using Pi or OMP.\n",
+        " can run code on this computer in every Botkins chat using Pi.\n",
     );
     if (yes && !revision)
       throw usage("--yes needs --revision <version>. Read the version with botkins pi show or botkins pi list.");
@@ -112,7 +112,7 @@ export const piCommands = {
           const pkg = (await context.client.call("piPackages.list")).find((row) => row.name === name);
           if (!pkg) throw usage("That Pi package isn't installed. Use botkins pi list.");
           const source = safe(name) + "@" + safe(pkg.version);
-          context.stderr.write(source + " will be removed from every Botkins chat using Pi or OMP, and its files deleted.\n");
+          context.stderr.write(source + " will be removed from every Botkins chat using Pi, and its files deleted.\n");
           if (!(await confirm(context, "Remove " + source + "?"))) return context.note("Not removed.");
           await context.client.call("piPackages.remove", name, pkg.version);
           context.print({ name, version: pkg.version, removed: true }, () => "Removed " + source + ".");

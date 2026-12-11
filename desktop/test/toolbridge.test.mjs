@@ -1,5 +1,5 @@
 // The tool bridge (desktop/providers/toolbridge.mjs) and /reload-tools: Botkins' tools must stay listed for a
-// backend that keeps its MCP connection (Pi, OMP). A chat warmed ahead of its message closed the bridge before Pi
+// backend that keeps its MCP connection (Pi). A chat warmed ahead of its message closed the bridge before Pi
 // connected, Pi cached an empty list for the life of its process, and the bot lost every mcp__botkins__ tool.
 import test from "node:test";
 import assert from "node:assert/strict";

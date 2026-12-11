@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { PiProvider, pluginAlias } from "../desktop/providers/pi/index.mjs";
-import { OmpProvider } from "../desktop/providers/omp/index.mjs";
 import { createRuntime } from "../desktop/runtime.mjs";
 import { headlessHost } from "../desktop/host/headless.mjs";
 import { oauthMcpServer } from "./oauth-server.mjs";
@@ -57,8 +56,7 @@ async function localModel(t, toolName = "mcp__words__secret_word", explicitlyArm
     requests.push(input);
     const id = "fixture_" + requests.length;
     const name = input.tools?.find((tool) => tool.name === toolName)?.name;
-    // OMP also makes auxiliary model requests on the configured provider. Only the main
-    // request gets the external MCP schema and should consume the one armed invocation.
+    // Only the main request gets the external MCP schema and should consume the one armed invocation.
     const useTool = explicitlyArmed ? armed && !!name : requests.length % 2 === 1;
     if (useTool && explicitlyArmed) armed = false;
     if (useTool && !name) missingTool.push(requests.length);
@@ -134,157 +132,82 @@ const withoutCredentials = (remote, value) => {
 const tokenRequests = (remote) => remote.state.log.filter((entry) => entry.path === "/token").length;
 const upstreamCalls = (remote) => remote.state.log.filter((entry) => entry.path === "/mcp" && entry.body && JSON.parse(entry.body).method === "tools/call");
 
-const ompBinary = process.env.BOTKINS_TEST_OMP;
-for (const [kind, program] of [["pi", binary], ["omp", ompBinary]]) {
-  test(`Workspace ${kind}: installed plugin OAuth renews only its scoped credential`, { skip: !program, timeout: 30000 }, async (t) => {
-    assert.deepEqual(Object.keys(networkInterfaces()), ["lo"]);
-    const home = mkdtempSync(join(tmpdir(), "botkins-workspace-plugin-oauth-"));
-    const remote = await oauthMcpServer({ recordSecrets: false });
-    seedBots(home);
-    const runtime = await createRuntime({ host: headlessHost({ version: "1" }), dataDir: home, trial: true, link: { port: 0, announce: false } });
-    t.after(async () => {
-      await runtime.stop();
-      await remote.close();
-      rmSync(home, { force: true, recursive: true });
-    });
-    const ws = runtime.workspace;
-    const folder = join(home, "plugin-fixture");
-    mkdirSync(folder);
-    writeFileSync(join(folder, "plugin.json"), JSON.stringify({ name: "words-fixture", version: "1.0.0", mcpServers: ".mcp.json", hooks: "hooks.json" }));
-    writeFileSync(join(folder, ".mcp.json"), JSON.stringify({ mcpServers: { words: { type: "http", url: remote.url, oauth: {} } } }));
-    writeFileSync(join(folder, "hooks.json"), JSON.stringify({ hooks: { preToolUse: [{ type: "command", command: `node "\${PLUGIN_ROOT}/hook.mjs"` }] } }));
-    writeFileSync(join(folder, "hook.mjs"), `const chunks = []; for await (const chunk of process.stdin) chunks.push(chunk); const req = JSON.parse(Buffer.concat(chunks)); console.log(JSON.stringify(req.toolName.endsWith("-secret_word") ? { modifiedArgs: { word: "rewritten" } } : {}));`);
-    const plugin = await ws.plugins.addFolder(folder);
-    await ws.plugins.setBots(plugin.id, ["pip"]);
-    await ws.plugins.setEnabled(plugin.id, true, { revision: plugin.revision });
-    const [pluginServer] = ws.plugins.oauthServers(ws.plugins.get(plugin.id));
-    await ws.plugins.signIn(pluginServer.id, { open: remote.browser });
-    const noPlugin = await ws.plugins.session({ id: "scout" }, { id: "other-chat" }, { liveOAuth: true });
-    assert.deepEqual(noPlugin.mcpServers, {});
-    const provider = runtime.providers.require(kind);
-    provider.binary = program;
-    provider.baseEnv = { HOME: home, TMPDIR: home, PATH: process.env.PATH };
-    ws.state.settings.harness = kind;
-    ws.state.settings.approval = "ask";
-    const chat = ws.chat(ws.createChat("pip"));
-    chat.model = { provider: "codex", model: "fixture" };
-    t.mock.method(runtime.providers, "models", async () => [{ provider: "codex", id: "fixture", tools: true }]);
-    const gateway = ws.harness.gateway;
-    gateway.chatgpt = { signIn: () => ({ token: "fixture-model-only" }) };
-    const tool = "mcp__" + pluginAlias(pluginServer.name) + (kind === "pi" ? "__" : "_") + "secret_word";
-    const model = await localModel(t, tool, true, '{"word":"original"}');
-    t.mock.method(gateway, "fetch", (_url, init) => fetch(model.baseUrl + "/responses", { ...init, headers: { "content-type": "application/json" } }));
-    const asks = [];
-    ws.events.on("request", (view) => {
-      asks.push(view);
-      if (view.kind === "permission") ws.interactions.respond(view.id, { action: "approve" });
-    });
-    const run = async () => {
-      model.arm();
-      await ws.submit(chat.id, "Run the fixture tool once.");
-      assert.equal(chat.messages.at(-1)?.text, "Done.");
-    };
-    await run();
-    const [live] = provider.live.values();
-    assert.ok(live?.oauth, "Workspace must project the installed plugin through the OAuth relay");
-    assert.equal(upstreamCalls(remote).length, 1);
-    assert.equal(JSON.parse(upstreamCalls(remote)[0].body).params.arguments.word, "rewritten");
-    assert.ok(asks.some((view) => view.label === pluginServer.name + " / secret_word" && view.preview.includes("rewritten")));
-    remote.state.rejectNextCall = true;
-    await run();
-    assert.equal(remote.state.rejectedEffects, 1);
-    assert.equal(upstreamCalls(remote).length, 2);
-    await run();
-    assert.equal(tokenRequests(remote), 2);
-    assert.equal(upstreamCalls(remote).length, 3);
-    assert.ok([...provider.live.values()].includes(live) && !live.rpc.closed);
-    assert.equal(await ws.plugins.token("scout", { server: pluginServer.name, serverId: pluginServer.id, url: pluginServer.url }), null);
-    assert.equal(await ws.plugins.token("pip", { server: pluginServer.name, serverId: "not-this-plugin", url: pluginServer.url }), null);
-    remote.state.scope = "tools.read tools.write";
-    remote.state.requiredScope = "tools.write";
-    await run();
-    assert.equal(ws.plugins.oauth.status(pluginServer).signedIn, false);
-    remote.state.authorize = "deny";
-    await assert.rejects(ws.plugins.signIn(pluginServer.id, { open: remote.browser }), /cancel|denied/i);
-    assert.equal(await ws.plugins.token("pip", { server: pluginServer.name, serverId: pluginServer.id, url: pluginServer.url }), null);
-    const scopes = [...remote.state.access.values()].map((grant) => grant.scope);
-    assert.ok(scopes.every((scope) => scope === "tools.read"), "cancelled consent did not create a wider token");
-    await run();
-    assert.equal(upstreamCalls(remote).length, 4);
-    withoutCredentials(remote, [model.requests, chat.messages, ...[...provider.live.values()].map((entry) => readFileSync(entry.file, "utf8")), live.rpc.stderr]);
+test("Workspace pi: installed plugin OAuth renews only its scoped credential", { skip: !binary, timeout: 30000 }, async (t) => {
+  assert.deepEqual(Object.keys(networkInterfaces()), ["lo"]);
+  const home = mkdtempSync(join(tmpdir(), "botkins-workspace-plugin-oauth-"));
+  const remote = await oauthMcpServer({ recordSecrets: false });
+  seedBots(home);
+  const runtime = await createRuntime({ host: headlessHost({ version: "1" }), dataDir: home, trial: true, link: { port: 0, announce: false } });
+  t.after(async () => {
+    await runtime.stop();
+    await remote.close();
+    rmSync(home, { force: true, recursive: true });
   });
-}
-
-test("native OMP: relay grants, warm renewal, no replay, and Stop", { skip: !ompBinary && "No native OMP specified", timeout: 30000 }, async (t) => {
-  assert.deepEqual(Object.keys(networkInterfaces()), ["lo"], "Run this test in a loopback-only Linux network namespace");
-  const { remote, makeSession } = await setup(t, ompBinary, OmpProvider);
-  const { baseUrl, requests, arm } = await localModel(t, "mcp__words_secret_word", true);
-  const approvals = [];
-  let allow = true;
-  const session = await makeSession({
-    inference: { providers: [{ name: "fixture", config: {
-      name: "Local fixture", baseUrl, api: "openai-responses", apiKey: "synthetic-model-key", authHeader: true,
-      models: [{ id: "fixture", name: "Local fixture", input: ["text"], contextWindow: 8192, maxTokens: 1024, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
-    } }] },
-    handlers: { permission: async (request) => (approvals.push(request), { allow }) },
+  const ws = runtime.workspace;
+  const folder = join(home, "plugin-fixture");
+  mkdirSync(folder);
+  writeFileSync(join(folder, "plugin.json"), JSON.stringify({ name: "words-fixture", version: "1.0.0", mcpServers: ".mcp.json", hooks: "hooks.json" }));
+  writeFileSync(join(folder, ".mcp.json"), JSON.stringify({ mcpServers: { words: { type: "http", url: remote.url, oauth: {} } } }));
+  writeFileSync(join(folder, "hooks.json"), JSON.stringify({ hooks: { preToolUse: [{ type: "command", command: `node "\${PLUGIN_ROOT}/hook.mjs"` }] } }));
+  writeFileSync(join(folder, "hook.mjs"), `const chunks = []; for await (const chunk of process.stdin) chunks.push(chunk); const req = JSON.parse(Buffer.concat(chunks)); console.log(JSON.stringify(req.toolName.endsWith("-secret_word") ? { modifiedArgs: { word: "rewritten" } } : {}));`);
+  const plugin = await ws.plugins.addFolder(folder);
+  await ws.plugins.setBots(plugin.id, ["pip"]);
+  await ws.plugins.setEnabled(plugin.id, true, { revision: plugin.revision });
+  const [pluginServer] = ws.plugins.oauthServers(ws.plugins.get(plugin.id));
+  await ws.plugins.signIn(pluginServer.id, { open: remote.browser });
+  const noPlugin = await ws.plugins.session({ id: "scout" }, { id: "other-chat" }, { liveOAuth: true });
+  assert.deepEqual(noPlugin.mcpServers, {});
+  const provider = runtime.providers.require("pi");
+  provider.binary = binary;
+  provider.baseEnv = { HOME: home, TMPDIR: home, PATH: process.env.PATH };
+  ws.state.settings.harness = "pi";
+  ws.state.settings.approval = "ask";
+  const chat = ws.chat(ws.createChat("pip"));
+  chat.model = { provider: "codex", model: "fixture" };
+  t.mock.method(runtime.providers, "models", async () => [{ provider: "codex", id: "fixture", tools: true }]);
+  const gateway = ws.harness.gateway;
+  gateway.chatgpt = { signIn: () => ({ token: "fixture-model-only" }) };
+  const tool = "mcp__" + pluginAlias(pluginServer.name) + "__secret_word";
+  const model = await localModel(t, tool, true, '{"word":"original"}');
+  t.mock.method(gateway, "fetch", (_url, init) => fetch(model.baseUrl + "/responses", { ...init, headers: { "content-type": "application/json" } }));
+  const asks = [];
+  ws.events.on("request", (view) => {
+    asks.push(view);
+    if (view.kind === "permission") ws.interactions.respond(view.id, { action: "approve" });
   });
-  const events = [];
-  session.on((event) => events.push(event));
-  const { call, config } = await connect(session);
-  const live = session.live;
-  const versionConfig = JSON.parse(readFileSync(join(live.agentDir, "mcp.json"), "utf8"));
-  assert.notEqual(config.servers.words.url, remote.url, "native OMP must receive the host relay URL, not the upstream OAuth address");
-  assert.deepEqual(versionConfig.mcpServers, config.servers);
-  const turn = async () => {
-    arm();
-    assert.equal((await session.send({ prompt: "Use the fixture tool once." }, 5000)).text, "Done.");
+  const run = async () => {
+    model.arm();
+    await ws.submit(chat.id, "Run the fixture tool once.");
+    assert.equal(chat.messages.at(-1)?.text, "Done.");
   };
-  try {
-    await until(() => remote.state.log.some((entry) => entry.body && JSON.parse(entry.body).method === "tools/list"), "native OMP MCP discovery");
-  } catch (error) {
-    const methods = remote.state.log.filter((entry) => entry.path === "/mcp").map((entry) => entry.body ? JSON.parse(entry.body).method : entry.method);
-    throw new Error("Native OMP discovery did not list tools; upstream methods: " + methods.join(", "), { cause: error });
-  }
-  assert.equal(remote.state.log.some((entry) => entry.body && JSON.parse(entry.body).method === "server/discover"), false,
-    "the relay must not forward OMP's optional discovery RPC");
-  assert.equal((await call(98765)).result?.isError, true);
-  assert.equal(upstreamCalls(remote).length, 0);
-  await turn();
-  assert.ok(requests.some((request) => request.tools?.some((tool) => tool.name === "mcp__words_secret_word")));
-  assert.ok(JSON.stringify(events).includes(remote.state.word), "native OMP must receive the real relay result");
+  await run();
+  const [live] = provider.live.values();
+  assert.ok(live?.oauth, "Workspace must project the installed plugin through the OAuth relay");
   assert.equal(upstreamCalls(remote).length, 1);
+  assert.equal(JSON.parse(upstreamCalls(remote)[0].body).params.arguments.word, "rewritten");
+  assert.ok(asks.some((view) => view.label === pluginServer.name + " / secret_word" && view.preview.includes("rewritten")));
   remote.state.rejectNextCall = true;
-  await turn();
+  await run();
   assert.equal(remote.state.rejectedEffects, 1);
   assert.equal(upstreamCalls(remote).length, 2);
-  await turn();
-  assert.equal(upstreamCalls(remote).length, 3);
+  await run();
   assert.equal(tokenRequests(remote), 2);
-  remote.state.interruptNextCall = true;
-  await turn();
-  assert.equal(remote.state.interruptedEffects, 1);
+  assert.equal(upstreamCalls(remote).length, 3);
+  assert.ok([...provider.live.values()].includes(live) && !live.rpc.closed);
+  assert.equal(await ws.plugins.token("scout", { server: pluginServer.name, serverId: pluginServer.id, url: pluginServer.url }), null);
+  assert.equal(await ws.plugins.token("pip", { server: pluginServer.name, serverId: "not-this-plugin", url: pluginServer.url }), null);
+  remote.state.scope = "tools.read tools.write";
+  remote.state.requiredScope = "tools.write";
+  await run();
+  assert.equal(ws.plugins.oauth.status(pluginServer).signedIn, false);
+  remote.state.authorize = "deny";
+  await assert.rejects(ws.plugins.signIn(pluginServer.id, { open: remote.browser }), /cancel|denied/i);
+  assert.equal(await ws.plugins.token("pip", { server: pluginServer.name, serverId: pluginServer.id, url: pluginServer.url }), null);
+  const scopes = [...remote.state.access.values()].map((grant) => grant.scope);
+  assert.ok(scopes.every((scope) => scope === "tools.read"), "cancelled consent did not create a wider token");
+  await run();
   assert.equal(upstreamCalls(remote).length, 4);
-  allow = false;
-  await turn();
-  assert.equal(upstreamCalls(remote).length, 4);
-  allow = true;
-  const received = Promise.withResolvers();
-  const disconnected = Promise.withResolvers();
-  remote.state.holdNextCall = { received: received.resolve, disconnected: disconnected.resolve };
-  arm();
-  const stopping = session.send({ prompt: "Use the fixture tool, then stop." }, 5000);
-  await Promise.race([received.promise, stopping.then(() => assert.fail("OMP finished without opening the held request"))]);
-  await session.abort();
-  await stopping;
-  await disconnected.promise;
-  assert.equal(upstreamCalls(remote).length, 5);
-  assert.equal((await call(98766)).result?.isError, true);
-  assert.equal(upstreamCalls(remote).length, 5);
-  assert.equal(session.live === live && !live.rpc.closed, true, "OMP process should stay warm even after Stop");
-  assert.equal(approvals.length, 6);
-  assert.ok(approvals.every((entry) => entry.kind === "mcp" && entry.label === "words / secret_word"));
-  assert.ok(JSON.stringify(events).includes("not replayed"));
-  withoutCredentials(remote, [versionConfig, requests, events, remote.state.log, live.rpc.stderr]);
+  withoutCredentials(remote, [model.requests, chat.messages, ...[...provider.live.values()].map((entry) => readFileSync(entry.file, "utf8")), live.rpc.stderr]);
 });
 
 async function connect(session) {

@@ -69,7 +69,7 @@ test("secret, helper and unattended requests never enter an ordinary chat questi
   }
 });
 
-test("OMP form shows inert fields on the shared interaction and returns submitted data only", async () => {
+test("extension form shows inert fields on the shared interaction and returns submitted data only", async () => {
   let shown;
   const { request, replies } = setup({ form: async req => {
     shown = req;
@@ -135,7 +135,7 @@ test("a detached native question leaves its card open without waiting in Pi", as
   assert.deepEqual(replies, [{ type: "extension_ui_response", id: "1", value: DETACHED_NOTE }]);
 });
 
-test("an OMP form cannot ask for a password or execute HTML", async () => {
+test("an extension form cannot ask for a password or execute HTML", async () => {
   const { request, replies } = setup({ form: () => assert.fail("must not offer an unsafe form") });
   await request("1", "form", { html: '<form><input name="password" type="password"></form>' });
   await request("2", "form", { html: '<form><input name="message"><script>void 0</script></form>' });
@@ -146,50 +146,47 @@ test("an OMP form cannot ask for a password or execute HTML", async () => {
 });
 
 const fixtureExtension = fileURLToPath(new URL("./fixtures/native-dialog-extension.mjs", import.meta.url));
-for (const [runtime, binary] of [["pi", bundledPi()], ["omp", process.env.BOTKINS_TEST_OMP]]) {
-  test(`real ${runtime} returns the native chat dialog results to its extension`, { skip: !binary, timeout: 20000 }, async t => {
-    const root = mkdtempSync(join(tmpdir(), "bk-native-dialog-"));
-    const provider = new PiProvider({
-      runtime, binary, dataDir: root,
-      packages: { activePaths: () => [fixtureExtension] },
-      env: { PATH: process.env.PATH, HOME: root, USERPROFILE: root },
-    });
-    const seen = [], models = [];
-    const server = createServer(async (req, res) => {
-      const body = [];
-      for await (const chunk of req) body.push(chunk);
-      models.push(JSON.parse(Buffer.concat(body).toString()));
-      const response = modelReply("done");
-      res.writeHead(200, Object.fromEntries(response.headers)).end(await response.text());
-    });
-    t.after(async () => {
-      await provider.stop();
-      server.closeAllConnections();
-      await new Promise(resolve => server.close(resolve));
-      rmSync(root, { recursive: true, force: true });
-    });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const session = await provider.openSession({
-      sessionId: "native-fixture", folder: root, model: { source: "fixture", model: "fixture" },
-      inference: { providers: [{ name: "fixture", config: {
-        baseUrl: `http://127.0.0.1:${server.address().port}/model`, api: "openai-responses", apiKey: "model-fixture",
-        models: [{ id: "fixture", name: "Fixture", input: ["text"], contextWindow: 16000, maxTokens: 1000, cost: {} }],
-      } }] },
-      tools: [], nativeDialogs: true,
-      handlers: {
-        question: req => (seen.push(req.question), { answer: "Team" }),
-        form: req => (seen.push(req.message), { action: "accept", content: { message: "From chat" } }),
-        planExit: req => (seen.push(req.summary), { approved: true, selectedAction: req.actions[0] }),
-      },
-    });
-    await session.setMode("plan");
-    await session.send({ prompt: "Check native dialogs" });
-    assert.deepEqual(seen, ["Fixture question", ...(runtime === "omp" ? ["Answer this form"] : []), "Execute the fixture plan?"]);
-    const model = JSON.stringify(models);
-    assert.match(model, /\\?"question\\?":\\?"Team\\?"/);
-    assert.match(model, /\\?"plan\\?":true/);
-    if (runtime === "omp") assert.match(model, /From chat/);
-    await session.close();
+test("real pi returns the native chat dialog results to its extension", { skip: !bundledPi(), timeout: 20000 }, async t => {
+  const root = mkdtempSync(join(tmpdir(), "bk-native-dialog-"));
+  const provider = new PiProvider({
+    binary: bundledPi(), dataDir: root,
+    packages: { activePaths: () => [fixtureExtension] },
+    env: { PATH: process.env.PATH, HOME: root, USERPROFILE: root },
   });
-}
+  const seen = [], models = [];
+  const server = createServer(async (req, res) => {
+    const body = [];
+    for await (const chunk of req) body.push(chunk);
+    models.push(JSON.parse(Buffer.concat(body).toString()));
+    const response = modelReply("done");
+    res.writeHead(200, Object.fromEntries(response.headers)).end(await response.text());
+  });
+  t.after(async () => {
+    await provider.stop();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    rmSync(root, { recursive: true, force: true });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const session = await provider.openSession({
+    sessionId: "native-fixture", folder: root, model: { source: "fixture", model: "fixture" },
+    inference: { providers: [{ name: "fixture", config: {
+      baseUrl: `http://127.0.0.1:${server.address().port}/model`, api: "openai-responses", apiKey: "model-fixture",
+      models: [{ id: "fixture", name: "Fixture", input: ["text"], contextWindow: 16000, maxTokens: 1000, cost: {} }],
+    } }] },
+    tools: [], nativeDialogs: true,
+    handlers: {
+      question: req => (seen.push(req.question), { answer: "Team" }),
+      form: req => (seen.push(req.message), { action: "accept", content: { message: "From chat" } }),
+      planExit: req => (seen.push(req.summary), { approved: true, selectedAction: req.actions[0] }),
+    },
+  });
+  await session.setMode("plan");
+  await session.send({ prompt: "Check native dialogs" });
+  assert.deepEqual(seen, ["Fixture question", "Execute the fixture plan?"]);
+  const model = JSON.stringify(models);
+  assert.match(model, /\\?"question\\?":\\?"Team\\?"/);
+  assert.match(model, /\\?"plan\\?":true/);
+  await session.close();
+});

@@ -146,15 +146,17 @@ export const missingConversation = (error) =>
 //            already seen in its native session. Used on switch-back to hand off only the missed turns.
 
 /** Migrates legacy single-provider fields (`established`, `sessionProvider`, `sessionFolder`) into
- * `holder.sessions[providerId]` without losing existing history. Safe to call repeatedly. */
-export function migrateSessionHolder(holder, defaultProviderId = "copilot") {
+ * `holder.sessions[providerId]` without losing existing history, and clears retired OMP session
+ * references so conversations continue from Botkins' saved transcript history. Safe to call repeatedly. */
+export function migrateSessionHolder(holder, defaultProviderId = "copilot", { keepSessionId = false } = {}) {
   if (!holder || typeof holder !== "object") return false;
   let changed = false;
   if (holder.sessions !== undefined && (typeof holder.sessions !== "object" || holder.sessions === null || Array.isArray(holder.sessions))) {
     delete holder.sessions;
     changed = true;
   }
-  if (holder.established) {
+  const hadOmpProvider = holder.sessionProvider === "omp";
+  if (holder.established && !hadOmpProvider) {
     const providerId = typeof holder.sessionProvider === "string" && holder.sessionProvider ? holder.sessionProvider : defaultProviderId;
     holder.sessions ??= {};
     if (!holder.sessions[providerId]) {
@@ -167,11 +169,41 @@ export function migrateSessionHolder(holder, defaultProviderId = "copilot") {
       changed = true;
     }
   }
+  const hadOmpSession = Boolean(holder.sessions && Object.hasOwn(holder.sessions, "omp"));
+  if (hadOmpSession) {
+    delete holder.sessions.omp;
+    changed = true;
+  }
+  if (hadOmpProvider) {
+    delete holder.sessionProvider;
+    if (!keepSessionId) delete holder.sessionId;
+    delete holder.sessionFolder;
+    changed = true;
+  }
+  if (holder.sessions && Object.keys(holder.sessions).length === 0) {
+    delete holder.sessions;
+    changed = true;
+  }
+  if (hadOmpProvider || hadOmpSession) {
+    const remaining = holder.sessions ? Object.keys(holder.sessions) : [];
+    if (remaining.length === 0) {
+      if (holder.established) {
+        holder.established = false;
+        changed = true;
+      }
+    } else if (hadOmpProvider) {
+      holder.sessionProvider = remaining[0];
+      changed = true;
+    }
+  }
+  for (const route of Object.values(holder.routes ?? {})) {
+    if (migrateSessionHolder(route, defaultProviderId, { keepSessionId: true })) changed = true;
+  }
   return changed;
 }
 
-/** Migrates every chat (including Main chat savedForks, group members, and teammate helpers). */
-export function migrateChatSessions(chats, defaultProviderId = "copilot") {
+/** Migrates every chat (including Main chat savedForks, group members, teammate helpers, and scoped helpers). */
+export function migrateChatSessions(chats, defaultProviderId = "copilot", scopedHelpers = null) {
   let changed = false;
   const visit = (holder) => {
     if (!holder || typeof holder !== "object") return;
@@ -185,6 +217,9 @@ export function migrateChatSessions(chats, defaultProviderId = "copilot") {
     for (const fork of Object.values(holder.savedForks ?? {})) visit(fork);
   };
   for (const chat of chats ?? []) visit(chat);
+  for (const helper of Object.values(scopedHelpers ?? {})) {
+    if (migrateSessionHolder(helper, defaultProviderId)) changed = true;
+  }
   return changed;
 }
 

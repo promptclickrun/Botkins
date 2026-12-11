@@ -220,7 +220,7 @@ test("the three are registered off, with no program of their own", async () => {
   assert.deepEqual(KEYED_IDS, ["openrouter", "foundry", "openai-api"]);
   const { provider } = make("openrouter", { key: KEY });
   assert.equal(provider.defaultEnabled, false);
-  await assert.rejects(provider.openSession({}), /no program of its own[\s\S]*Pi, OMP or the Copilot runtime/);
+  await assert.rejects(provider.openSession({}), /no program of its own[\s\S]*Botkins, Pi or the Copilot runtime/);
 });
 
 // ---- Models ----
@@ -521,7 +521,7 @@ test("a redirect from the provider is not followed, so the key goes nowhere else
 // ---- The harness ----
 
 /** A registry of made-up providers for the harness: the real key providers and stand-ins for the rest. */
-function registry({ ids = ["copilot", "pi", "omp"], keyed = ["openrouter", "foundry", "openai-api"], models = [], configs = {} } = {}) {
+function registry({ ids = ["copilot", "pi", "botkins"], keyed = ["openrouter", "foundry", "openai-api"], models = [], configs = {} } = {}) {
   const byId = new Map(ids.map((id) => [id, { id }]));
   for (const id of keyed) {
     const { provider } = make(id, { config: configs[id] });
@@ -542,11 +542,11 @@ const CATALOG = [
 ];
 const FOUNDRY_CONFIG = { endpoint: "https://n.openai.azure.com", models: [{ id: "DeepSeek-V4-Pro" }, { id: "o-x", api: "responses" }] };
 
-test("a key provider's turns go to Pi or OMP when one is chosen, to Pi for 'provider', to the Copilot runtime for 'copilot'", () => {
+test("a key provider's turns go to Botkins or Pi when one is chosen, to Pi for 'provider', to the Copilot runtime for 'copilot'", () => {
   const providers = registry();
   const selection = { provider: "openrouter", model: "vendor/a" };
   assert.equal(harness(providers, "pi").via(selection), "pi");
-  assert.equal(harness(providers, "omp").via(selection), "omp");
+  assert.equal(harness(providers, "botkins").via(selection), "botkins");
   assert.equal(harness(providers, "provider").via(selection), "pi", "they have no program of their own");
   assert.equal(harness(providers, "copilot").via(selection), "copilot");
   assert.equal(harness(providers, "copilot").hosts(selection), true);
@@ -558,18 +558,16 @@ test("a key provider's turns have no route when no harness can run them, and the
   const none = registry({ ids: ["copilot"] });
   const selection = { provider: "foundry", model: "m" };
   assert.equal(harness(none, "pi").via(selection), null);
-  assert.equal(harness(none, "omp").via(selection), null);
+  assert.equal(harness(none, "botkins").via(selection), null);
   assert.equal(harness(none, "provider").via(selection), null);
   assert.equal(harness(registry({ ids: ["pi"] }), "copilot").via(selection), null, "no Copilot runtime");
   const runner = harness(none, "pi").runner(selection);
   assert.equal(runner, none.byId.get("foundry"));
   await assert.rejects(runner.openSession({}), /no program of its own/);
-  // 'provider' goes on to OMP when Pi's program is known to be missing.
-  const both = harness(registry({ ids: ["pi", "omp"] }), "provider");
-  both.missing.add("pi");
-  assert.equal(both.via(selection), "omp");
-  both.missing.add("omp");
-  assert.equal(both.via(selection), "pi", "with neither found, Pi's own error says to install it");
+  // 'provider' still routes to Pi even when Pi's program is missing, so Pi's own error says to install it.
+  const onlyPi = harness(registry({ ids: ["pi"] }), "provider");
+  onlyPi.missing.add("pi");
+  assert.equal(onlyPi.via(selection), "pi", "with Pi missing, Pi's own error says to install it");
 });
 
 test("the plans' routes are as they were", () => {
@@ -607,7 +605,7 @@ test("Pi is given a connection to the gateway for each configured key provider, 
 
 test("the chosen model is offered with its API even when its provider's list couldn't be read", async () => {
   const providers = registry({ models: [], configs: { foundry: FOUNDRY_CONFIG } });
-  const out = await harness(providers, "omp").session({ provider: "foundry", model: "o-x", reasoningEffort: "high" }, "omp");
+  const out = await harness(providers, "botkins").session({ provider: "foundry", model: "o-x", reasoningEffort: "high" }, "botkins");
   assert.deepEqual(out.model, { model: "o-x", source: "botkins-foundry-responses", reasoningEffort: "high" });
   assert.deepEqual(out.inference.providers.map((p) => p.name), ["botkins-foundry-responses"]);
   const unknown = await harness(registry({ models: [] }), "pi").session({ provider: "openrouter", model: "vendor/new" }, "pi");

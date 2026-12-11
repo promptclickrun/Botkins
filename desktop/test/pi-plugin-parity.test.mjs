@@ -1,21 +1,20 @@
-// A marketplace plugin's hooks and MCP servers on Pi and OMP (#309, #310): a fixture plugin read by
-// Botkins' own pluginSession(), run against the stand-in OMP (test/fixtures/fake-omp.mjs), which
-// speaks the extension's approval exchange. Nothing here starts the real OMP or reaches a model.
+// A marketplace plugin's hooks and MCP servers on Pi (#309, #310): a fixture plugin read by
+// Botkins' own pluginSession(), run against the stand-in Pi (test/fixtures/fake-pi.mjs), which
+// speaks the extension's approval exchange. Nothing here starts the real Pi or reaches a model.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { OmpProvider } from "../desktop/providers/omp/index.mjs";
-import { pluginAlias } from "../desktop/providers/pi/index.mjs";
+import { PiProvider, pluginAlias } from "../desktop/providers/pi/index.mjs";
 import { pluginServerName, pluginSession } from "../desktop/plugin-runtime.mjs";
 
 const skip = process.platform === "win32" && "The stand-in is a shell script.";
-const FIXTURE = fileURLToPath(new URL("./fixtures/fake-omp.mjs", import.meta.url));
+const FIXTURE = fileURLToPath(new URL("./fixtures/fake-pi.mjs", import.meta.url));
 const root = mkdtempSync(join(tmpdir(), "botkins-plugin-parity-"));
 after(() => rmSync(root, { recursive: true, force: true }));
-const binary = join(root, "omp");
+const binary = join(root, "pi");
 writeFileSync(binary, "#!/bin/sh\nexec " + JSON.stringify(process.execPath) + " " + JSON.stringify(FIXTURE) + ' "$@"\n');
 chmodSync(binary, 0o755);
 
@@ -54,7 +53,7 @@ function setup() {
   const dir = join(root, "case-" + ++n);
   mkdirSync(dir, { recursive: true });
   const logFile = join(dir, "log.jsonl");
-  const provider = new OmpProvider({ dataDir: dir, binary, env: { ...process.env, FAKE_OMP_LOG: logFile } });
+  const provider = new PiProvider({ dataDir: dir, binary, env: { ...process.env, FAKE_PI_LOG: logFile } });
   const seen = () => (existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
   return { provider, dir, seen };
 }
@@ -89,7 +88,7 @@ const hookCalls = (dir) => {
   });
 };
 
-test("a plugin's preToolUse hook changes, asks or denies once on OMP, with the outcome the person sees on Copilot", { skip }, async () => {
+test("a plugin's preToolUse hook changes, asks or denies once on Pi, with the outcome the person sees on Copilot", { skip }, async () => {
   const { provider, dir, seen } = setup();
   const asked = [];
   const session = await provider.openSession(spec(dir, [record()], asked));
@@ -125,7 +124,7 @@ test("a plugin's preToolUse hook changes, asks or denies once on OMP, with the o
   await provider.stop();
 });
 
-test("a plugin's prompt hook changes the message or blocks it before OMP sees it", { skip }, async () => {
+test("a plugin's prompt hook changes the message or blocks it before Pi sees it", { skip }, async () => {
   const { provider, dir, seen } = setup();
   const session = await provider.openSession(spec(dir, [record()], []));
   const { text } = await session.send({ prompt: "hello" });
@@ -137,19 +136,20 @@ test("a plugin's prompt hook changes the message or blocks it before OMP sees it
   await provider.stop();
 });
 
-test("a plugin's MCP tool is configured, scoped and named as the plugin's, and goes away with the plugin", { skip }, async () => {
+test("a plugin's MCP tool is configured, scoped and named as the plugin's, and goes away with the plugin", { skip }, async (t) => {
   const { provider, dir, seen } = setup();
+  t.after(() => provider.stop());
   const asked = [];
   const alias = pluginAlias(SERVER);
   const session = await provider.openSession(spec(dir, [record()], asked));
   await session.send({ prompt: "run mcp:" + alias + ":echo" });
   const { started } = seen().find((entry) => entry.started);
-  const config = started.config.mcpServers[alias];
-  assert.ok(config, "OMP gets the plugin's server under a name it keeps whole");
-  assert.equal(config.type, "stdio");
+  const config = started.described.servers[alias];
+  assert.ok(config, "Pi gets the plugin's server under a name it keeps whole");
+  assert.equal(config.command, process.execPath);
   assert.equal(config.env.TOKEN, "synthetic-token-value", "the approved setting goes to its own server only");
   assert.ok(config.cwd, "the server starts in the plugin's folder");
-  assert.equal(Object.keys(started.config.mcpServers).filter((name) => name !== alias).length, 0);
+  assert.equal(Object.keys(started.described.servers).filter((name) => name !== alias).length, 0);
   assert.ok(!started.described.prompt.includes("synthetic-token-value"), "the setting never reaches the model's prompt");
   // Approval, "Always allow" and the activity name the plugin's server, not the harness's alias.
   assert.deepEqual([asked[0].kind, asked[0].label, asked[0].remember], ["mcp", SERVER + " / echo", ["MCP tool " + SERVER + "/echo", SERVER, "echo"]]);
@@ -160,8 +160,6 @@ test("a plugin's MCP tool is configured, scoped and named as the plugin's, and g
   await off.send({ prompt: "run mcp:" + alias + ":echo" });
   assert.equal(asked.length, 1, "nobody is asked about a revoked tool");
   assert.equal(seen().filter((entry) => Object.hasOwn(entry, "ran")).at(-1).ran, null);
-  const restarted = seen().filter((entry) => entry.started).at(-1).started;
-  assert.equal(restarted.config.mcpServers[alias], undefined, "OMP starts again without it");
+  assert.ok(!off.spec.mcpServers[SERVER], "plugin server is omitted when disabled");
   await off.close();
-  await provider.stop();
 });

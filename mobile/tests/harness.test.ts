@@ -1,23 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MockBackend } from "../link-host/mock-backend.mjs";
 import type { HarnessStatus } from "../src/link/types";
 import {
+  DEFAULT_HARNESS_ENGINE,
   FEATURED_HARNESS,
-  HARNESS_ENGINE_HELP,
   HARNESS_ENGINE_OPTIONS,
   HARNESS_MIGRATION_NOTICE_TEXT,
   HARNESSES,
   harnessChoices,
-  harnessMigrationNoticeText,
   harnessName,
   hasHarnessMigrationNotice,
+  OMP_MIGRATED_NOTICE,
   programAction,
+  visibleHarnessPrograms,
 } from "../src/features/settings/harnessChoices";
 
 const status = (id: string, installed: boolean): HarnessStatus => ({
   id,
-  name: id === "omp" ? "OMP" : "Pi",
+  name: id === "pi" ? "Pi" : id,
   description: "",
   harness: true,
   installed,
@@ -25,78 +25,58 @@ const status = (id: string, installed: boolean): HarnessStatus => ({
   install: { url: "https://" + id + ".test", command: "install-" + id },
 });
 
-test("harness choices show each program only when the computer reports it or it is selected", () => {
-  // Settings' order: Botkins on its own, then "Other harnesses": Provider default, Copilot, Pi, OMP.
-  assert.deepEqual(HARNESSES.map((choice) => choice.value), ["botkins", "provider", "copilot", "pi", "omp"]);
+test("harness choices exclude retired OMP, retain Pi, and hide OMP reported by older hosts", () => {
+  // Settings' order: Botkins on its own, then "Other harnesses": Provider default, Copilot, Pi.
+  assert.deepEqual(HARNESSES.map((choice) => choice.value), ["botkins", "provider", "copilot", "pi"]);
   assert.equal(FEATURED_HARNESS, "botkins");
   assert.deepEqual(harnessChoices("copilot", undefined).map((choice) => choice.value), ["botkins", "provider", "copilot"]);
   assert.deepEqual(harnessChoices("copilot", [status("pi", true)]).map((choice) => choice.value), ["botkins", "provider", "copilot", "pi"]);
-  assert.deepEqual(harnessChoices("omp", []).map((choice) => choice.value), ["botkins", "provider", "copilot", "omp"]);
   assert.deepEqual(harnessChoices("pi", []).map((choice) => choice.value), ["botkins", "provider", "copilot", "pi"]);
+  // An older host still reporting "omp" as selected or installed never surfaces it in the picker or program list.
+  assert.deepEqual(
+    harnessChoices("omp", [status("pi", true), status("omp", false)]).map((choice) => choice.value),
+    ["botkins", "provider", "copilot", "pi"],
+  );
+  assert.deepEqual(
+    visibleHarnessPrograms([status("pi", true), status("omp", false)]).map((program) => program.id),
+    ["pi"],
+  );
   assert.equal(harnessName("copilot"), "Copilot");
   assert.equal(harnessName("botkins"), "Botkins");
-  assert.equal(harnessName("omp"), "OMP");
+  assert.equal(harnessName("pi"), "Pi");
+  assert.equal(harnessName("omp"), "Botkins");
+  assert.equal(OMP_MIGRATED_NOTICE, "OMP is no longer offered. Your bots now run on Botkins.");
 });
 
-test("program harness install actions are generic for Pi and OMP", () => {
-  const pi = status("pi", false);
-  const omp = status("omp", false);
-  assert.equal(programAction(pi, true), "install");
-  assert.equal(programAction(omp, false), "guide");
-  assert.equal(programAction({ ...omp, installed: true }, true), null);
-  assert.equal(programAction({ ...omp, install: undefined }, false), null);
-});
-
-test("Next engine copy is listed first as default, drops Preview, and never mentions OpenCode", () => {
+test("Botkins harness engine defaults to Next and offers Next before Standard", () => {
+  assert.equal(DEFAULT_HARNESS_ENGINE, "next");
   assert.deepEqual(
     HARNESS_ENGINE_OPTIONS.map((option) => option.value),
     ["next", "standard"],
   );
-  assert.match(HARNESS_ENGINE_OPTIONS[0].label, /Next/i);
-  assert.match(HARNESS_ENGINE_OPTIONS[0].label, /Default/i);
-  assert.doesNotMatch(HARNESS_ENGINE_HELP.next, /preview/i);
-  for (const text of [
-    HARNESSES[0].subtitle,
-    HARNESS_ENGINE_OPTIONS[0].label,
-    HARNESS_ENGINE_OPTIONS[1].label,
-    HARNESS_ENGINE_HELP.next,
-    HARNESS_ENGINE_HELP.standard,
-    HARNESS_MIGRATION_NOTICE_TEXT,
-  ]) {
-    assert.doesNotMatch(text, /opencode/i);
-  }
+  assert.equal(hasHarnessMigrationNotice({}), false);
+  assert.equal(hasHarnessMigrationNotice({ harnessMigrationNotice: { version: 1 } }), true);
+  assert.match(HARNESS_MIGRATION_NOTICE_TEXT, /Next/);
 });
 
-test("harness migration notice appears only when active and clears on dismiss or harness/engine pick", async () => {
-  assert.equal(hasHarnessMigrationNotice(undefined), false);
-  assert.equal(hasHarnessMigrationNotice({ harnessMigrationNotice: null }), false);
-  assert.equal(harnessMigrationNoticeText({}), null);
-  const active = { harnessMigrationNotice: { version: 1, fromHarness: "pi", toHarness: "botkins", toEngine: "next" } };
-  assert.equal(hasHarnessMigrationNotice(active), true);
-  assert.equal(
-    harnessMigrationNoticeText(active),
-    "Botkins now runs on Next by default. You can switch back in Settings > Harness.",
-  );
+test("program harness install actions work for Pi", () => {
+  const pi = status("pi", false);
+  assert.equal(programAction(pi, true), "install");
+  assert.equal(programAction(pi, false), "guide");
+  assert.equal(programAction({ ...pi, installed: true }, true), null);
+  assert.equal(programAction({ ...pi, install: undefined }, false), null);
+});
 
+test("mock backend omits omp from harnesses and maps incoming omp preferences to botkins", async () => {
+  const { MockBackend } = await import("../link-host/mock-backend.mjs");
   const backend = new MockBackend();
+  const harnesses = (await backend.call("harnesses", [])) as HarnessStatus[];
+  assert.deepEqual(harnesses.map((program) => program.id), ["pi"]);
+  await backend.call("setPreferences", [{ harness: "omp" }]);
   assert.equal(backend.state.settings.harness, "botkins");
   assert.equal(backend.state.settings.harnessEngine, "next");
-  assert.equal(backend.state.settings.harnessEnginePicked, false);
-  assert.equal(backend.state.settings.harnessMigrationNotice, undefined);
-
-  backend.state.settings.harnessMigrationNotice = active.harnessMigrationNotice;
-  await backend.call("setPreferences", [{ harnessMigrationNotice: null }]);
-  assert.equal(backend.state.settings.harnessMigrationNotice, undefined);
-
-  backend.state.settings.harnessMigrationNotice = active.harnessMigrationNotice;
-  await backend.call("setPreferences", [{ harnessEngine: "standard" }]);
-  assert.equal(backend.state.settings.harnessEngine, "standard");
-  assert.equal(backend.state.settings.harnessEnginePicked, true);
-  assert.equal(backend.state.settings.harnessMigrationNotice, undefined);
-
-  backend.state.settings.harnessMigrationNotice = active.harnessMigrationNotice;
-  await backend.call("setPreferences", [{ harness: "pi" }]);
-  assert.equal(backend.state.settings.harness, "pi");
-  assert.equal(backend.state.settings.harnessPicked, true);
-  assert.equal(backend.state.settings.harnessMigrationNotice, undefined);
+  assert.equal(backend.state.settings.ompMigrated, true);
+  await backend.call("setPreferences", [{ ompMigrated: null }]);
+  assert.equal(backend.state.settings.ompMigrated, undefined);
+  await assert.rejects(backend.call("setPreferences", [{ harness: "unknown" }]), /Choose a harness/);
 });

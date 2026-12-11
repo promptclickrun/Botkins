@@ -1,4 +1,4 @@
-// The gateway: where a harness (the Copilot runtime, Pi, OMP) sends the model requests of a
+// The gateway: where a harness (Botkins, the Copilot runtime, Pi) sends the model requests of a
 // provider it doesn't own. It is a small server on this computer only (127.0.0.1, a port of its
 // own) that answers only to the secret the harness was given for this run of the app, and turns
 // away any request that names a browser origin.

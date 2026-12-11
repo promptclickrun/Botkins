@@ -1,11 +1,11 @@
 // GitHub Copilot's and OpenCode's models on the other harnesses, live: real turns on this
-// computer's Copilot sign-in and OpenCode services, run by Pi, OMP and the Copilot runtime through
+// computer's Copilot sign-in and OpenCode services, run by Pi and the Copilot runtime through
 // the gateway (desktop/harness). Each turn calls one of Botkins' own tools and answers with what it
 // returned. It needs Copilot signed in here and OpenCode with a connected service, costs a few
 // requests of each, and is not part of `npm test`. Every folder is the script's own; the Botkins
 // app's own data is not touched. Run it with:
 //   node test/harness-relays-live.mjs
-//   LIVE_CASES=pi:copilot:gpt-5.6-luna,omp:opencode:google/gemini-3.5-flash-lite node test/…
+//   LIVE_CASES=pi:copilot:gpt-5.6-luna,copilot:opencode:google/gemini-3.5-flash-lite node test/…
 //   LIVE_SWITCH=pi:copilot:gpt-5.6-luna>opencode:google/gemini-3.8-flash node test/…
 //                                   one chat whose model changes between its turns (">" between models)
 import assert from "node:assert/strict";
@@ -17,7 +17,6 @@ import { Providers } from "../desktop/providers/index.mjs";
 import { CopilotProvider } from "../desktop/providers/copilot/index.mjs";
 import { OpenCodeProvider } from "../desktop/providers/opencode/index.mjs";
 import { PiProvider } from "../desktop/providers/pi/index.mjs";
-import { OmpProvider } from "../desktop/providers/omp/index.mjs";
 import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-relays-live-"));
@@ -25,12 +24,11 @@ const bridge = new ToolBridge();
 const copilot = new CopilotProvider({ baseDirectory: join(dir, "copilot"), workingDirectory: dir });
 const opencode = new OpenCodeProvider({ dataDir: join(dir, "opencode"), bridge });
 const pi = new PiProvider({ dataDir: join(dir, "pi"), bridge });
-const omp = new OmpProvider({ dataDir: join(dir, "omp"), bridge, packages: pi.packages });
-const providers = new Providers([copilot, opencode, pi, omp]);
+const providers = new Providers([copilot, opencode, pi]);
 providers.configure({ enabled: () => true });
 let choice = "pi";
 const harness = new Harness({ providers, choice: () => choice, dir, bridge });
-const CASES = (process.env.LIVE_CASES ?? (process.env.LIVE_SWITCH ? "" : null) ?? "pi:copilot:gpt-5.6-luna,omp:copilot:claude-haiku-5.5,pi:copilot:gemini-4-neon,pi:opencode:google/gemini-3.5-flash-lite,omp:opencode:google/gemini-3.5-flash-lite,copilot:opencode:google/gemini-3.5-flash-lite")
+const CASES = (process.env.LIVE_CASES ?? (process.env.LIVE_SWITCH ? "" : null) ?? "pi:copilot:gpt-5.6-luna,pi:copilot:gemini-4-neon,pi:opencode:google/gemini-3.5-flash-lite,copilot:opencode:google/gemini-3.5-flash-lite")
   .split(",")
   .filter(Boolean)
   .map((each) => {
@@ -125,7 +123,7 @@ try {
     console.log(JSON.stringify(results.at(-1)));
   }
 } finally {
-  await Promise.allSettled([harness.stop(), pi.stop(), omp.stop(), opencode.stop(), copilot.stop(), bridge.stop()]);
+  await Promise.allSettled([harness.stop(), pi.stop(), opencode.stop(), copilot.stop(), bridge.stop()]);
   rmSync(dir, { recursive: true, force: true });
 }
 const failed = results.filter((result) => !result.ok);

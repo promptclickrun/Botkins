@@ -1,4 +1,4 @@
-// A one-tool MCP stdio server for the real-OMP live check.
+// A one-tool MCP stdio server for harness live checks.
 let buffer = "";
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\n");
 process.stdin.on("data", (chunk) => {

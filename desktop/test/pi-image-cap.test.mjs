@@ -1,4 +1,4 @@
-// Model requests from Pi and OMP carry only the newest images (desktop/providers/pi/extension-shared.mjs).
+// Model requests from Pi carry only the newest images (desktop/providers/pi/extension-shared.mjs).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";

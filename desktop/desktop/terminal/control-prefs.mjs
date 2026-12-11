@@ -93,7 +93,7 @@ export const PREFERENCES = {
   "notifications.bots.ids": { type: "ids", about: "Bot IDs to notify for when notifications.bots.mode is only, comma-separated or none" },
   "notifications.mutedBots": { type: "ids", about: "Bot IDs muted from reply/routine notifications, comma-separated or none" },
   "access.allBots": switches("Every bot can use every project"),
-  harness: choice(HARNESSES, "What runs a bot's turn: botkins (built into Botkins, the default), provider (each provider's own tool), copilot (one for every plan), pi (Pi) or omp (OMP). Deliberate choices stay when defaults update"),
+  harness: choice(HARNESSES, "What runs a bot's turn: botkins (built into Botkins, the default), provider (each provider's own tool), copilot (one for every plan) or pi (Pi). Deliberate choices stay when defaults update"),
   "background.keepRunning": switches("The desktop app keeps running when its window closes (for the app's window; this host runs as a service)"),
   "background.runAtStartup": switches("The desktop app starts with the computer (for the app's window; this host starts with `botkins service install`)"),
   "sidebar.order": { type: "list", values: SIDEBAR, about: "The order of the places on the side menu: " + SIDEBAR.join(", ") },
@@ -133,7 +133,6 @@ export const HARNESS_ABOUT = {
   provider: "Each provider's own tool runs its chats",
   botkins: "Botkins runs the chats itself on the Next engine, every model and plan (the default)",
   pi: "The Pi program runs the chats of GitHub Copilot, ChatGPT, Claude, OpenCode and key-provider models",
-  omp: "The OMP program runs the chats of GitHub Copilot, ChatGPT, Claude, OpenCode and key-provider models with Pi-compatible tools and OMP improvements",
 };
 /** The levels of "approval", from the one that asks the most to the one that asks nothing: a later one is looser. */
 export const APPROVAL_ORDER = ["ask", "read", "assisted", "all"];
@@ -373,7 +372,7 @@ export function prefsApi({ workspace, handlers }) {
 
     /**
      * What can run a bot's turn: { chosen, choices: [{ id, about }], programs: [...] }. `programs` are the harnesses that are a
-     * program of their own (Pi or OMP), each with whether it is installed. The choice is the preference `harness`.
+     * program of their own (Pi), each with whether it is installed. The choice is the preference `harness`.
      */
     async "preferences.harnesses"() {
       const programs = await handlers.harnesses();

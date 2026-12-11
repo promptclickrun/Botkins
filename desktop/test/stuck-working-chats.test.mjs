@@ -1,4 +1,4 @@
-// Stuck Working chats: Pi/OMP deferred release while busy, configurable tool-call timeout,
+// Stuck Working chats: Pi deferred release while busy, configurable tool-call timeout,
 // turn watchdog for vanished sessions/orphans, and Stop that always finishes the run.
 import test from "node:test";
 import assert from "node:assert/strict";

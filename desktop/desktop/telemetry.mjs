@@ -34,7 +34,7 @@ const CODE = /^[a-z0-9_]{1,64}$/;
 const VERSION = /^[0-9]{1,4}(\.[0-9]{1,4}){0,3}$/;
 
 /** The harnesses the Worker may hear by name. Any other becomes "custom". */
-export const KNOWN_HARNESSES = new Set(["botkins", "copilot", "claude", "codex", "opencode", "pi", "omp", "gemini", "goose", "keyed", "acp", "hermes", "openclaw"]);
+export const KNOWN_HARNESSES = new Set(["botkins", "copilot", "claude", "codex", "opencode", "pi", "gemini", "goose", "keyed", "acp", "hermes", "openclaw"]);
 /** Standard POSIX/Node/JS error codes; anything else becomes "unknown" before leaving this computer. */
 export const KNOWN_ERROR_CODES = new Set([
   "econnreset", "econnrefused", "etimedout", "enotfound", "ehostunreach", "enetunreach", "eai_again", "epipe",

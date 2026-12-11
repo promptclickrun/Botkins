@@ -1,4 +1,4 @@
-// GitHub Copilot's models as model endpoints, for a harness that isn't the Copilot runtime (Pi, OMP).
+// GitHub Copilot's models as model endpoints, for a harness that isn't the Copilot runtime (Botkins, Pi).
 //
 // Copilot's model API (api.*.githubcopilot.com) answers requests signed with the person's GitHub
 // sign-in. On a Mac that sign-in is in the keychain's "copilot-cli" entries, which only GitHub's
