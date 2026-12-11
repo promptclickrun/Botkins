@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { recordCanvas } from "../desktop/canvas.mjs";
+import { remoteArgs } from "../desktop/link/methods.mjs";
 import { usageViewsField } from "../desktop/link/settings-sync.mjs";
 import { usageReport, withoutSamples } from "../desktop/usage.mjs";
 import { usageAnswer } from "../desktop/usage-tool.mjs";
@@ -362,6 +363,31 @@ test("mergeUsageReports pools raw context sums and TTFT samples across hosts, sc
   assert.equal(singleSecondary.context.fastestChat.chatId, "rh~mac-b~c1");
   assert.equal(singleSecondary.bots[0].id, "rh~mac-b~b1");
 
+  // Merged report.botId derives from the matching host and never leaks the "__other_host__" sentinel.
+  const primarySentinel = usageReport(stateA, { days: 7, now, timeZone: "UTC", botId: "__other_host__" });
+  const secondaryMatched = usageReport(stateB, { days: 7, now, timeZone: "UTC", botId: "b1" });
+  const mergedSecondaryBot = mergeUsageReports([
+    { hostId: "mac-a", hostName: "Mac Studio", isPrimary: true, report: primarySentinel },
+    { hostId: "mac-b", hostName: "Mini", isPrimary: false, report: secondaryMatched, scopeId: scopeB },
+  ]);
+  assert.equal(mergedSecondaryBot.botId, "rh~mac-b~b1");
+  assert.equal(mergedSecondaryBot.byChatContext.length, 1);
+
+  const primaryMatched = usageReport(stateA, { days: 7, now, timeZone: "UTC", botId: "b1" });
+  const secondarySentinel = usageReport(stateB, { days: 7, now, timeZone: "UTC", botId: "__other_host__" });
+  const mergedPrimaryBot = mergeUsageReports([
+    { hostId: "mac-a", hostName: "Mac Studio", isPrimary: true, report: primaryMatched },
+    { hostId: "mac-b", hostName: "Mini", isPrimary: false, report: secondarySentinel, scopeId: scopeB },
+  ]);
+  assert.equal(mergedPrimaryBot.botId, "b1");
+
+  const mergedNoMatch = mergeUsageReports([
+    { hostId: "mac-a", hostName: "Mac Studio", isPrimary: true, report: primarySentinel },
+    { hostId: "mac-b", hostName: "Mini", isPrimary: false, report: secondarySentinel, scopeId: scopeB },
+  ]);
+  assert.equal(mergedNoMatch.botId, undefined);
+  assert.equal(mergeUsageReports([{ hostId: "mac-a", hostName: "Mac Studio", isPrimary: true, report: primarySentinel }]).botId, undefined);
+
   // Legacy-host degradation: one legacy host + one modern host merges cleanly; all legacy hosts report isLegacyHost.
   const legacyReport = { ...reportB };
   delete legacyReport.context;
@@ -395,8 +421,14 @@ test("USAGE_TABS order, saved-view validation, and context tab CSV/HTML export",
 
   const now = Date.parse("2026-12-11T16:00:00Z");
   const state = {
-    bots: [{ id: "b1", name: "Alfie" }],
-    chats: [{ id: "c1", botId: "b1", title: "Botkins Project", messages: [] }],
+    bots: [
+      { id: "b1", name: "Alfie" },
+      { id: "b2", name: "Sentinel" },
+    ],
+    chats: [
+      { id: "c1", botId: "b1", title: "Botkins Project", messages: [] },
+      { id: "c2", botId: "b2", title: "Security Audit", messages: [] },
+    ],
     runs: [
       {
         id: "r1",
@@ -407,6 +439,15 @@ test("USAGE_TABS order, saved-view validation, and context tab CSV/HTML export",
         firstTokenMs: 1600,
         contextBreakdown: { system: 14_000, tools: 12_000, subagents: 4_000, conversation: 70_000 },
       },
+      {
+        id: "r2",
+        chatId: "c2",
+        time: now - HOUR,
+        status: "Done",
+        usage: { input: 50_000, output: 500 },
+        firstTokenMs: 2400,
+        contextBreakdown: { system: 15_000, tools: 10_000, subagents: 5_000, conversation: 20_000 },
+      },
     ],
   };
 
@@ -414,6 +455,23 @@ test("USAGE_TABS order, saved-view validation, and context tab CSV/HTML export",
   assert.equal(csvFile.name, "botkins-usage-7d-context.csv");
   assert.match(csvFile.text, /^chat,bot,turns,avg_context_tokens,peak_context_tokens,system_tokens,tools_tokens,subagents_tokens,conversation_tokens,overhead_pct,avg_ttft_ms,p50_ttft_ms\n/);
   assert.match(csvFile.text, /Botkins Project,Alfie,1,100000,100000,14000,12000,4000,70000,30,1600,1600/);
+  assert.match(csvFile.text, /Security Audit,Sentinel,1,50000,50000,15000,10000,5000,20000,60,2400,2400/);
+
+  // botId-filtered context CSV and HTML exports include only the chosen bot and clamp .ttft-avg at 96% when avgShare === 1.
+  const filteredCsv = await usageExportFile({ days: 7, tab: "context", scope: "view", format: "csv", botId: "b2" }, { state, now, timeZone: "UTC" });
+  assert.match(filteredCsv.text, /Security Audit,Sentinel,1,50000/);
+  assert.ok(!filteredCsv.text.includes("Botkins Project"));
+
+  const filteredHtml = await usageExportFile({ days: 7, tab: "context", scope: "view", format: "html", orientation: "landscape", botId: "b2" }, { state, now, timeZone: "UTC" });
+  assert.match(filteredHtml.text, /<span class="pill on">Sentinel<\/span>/);
+  assert.match(filteredHtml.text, /Security Audit/);
+  assert.ok(!filteredHtml.text.includes("Botkins Project"));
+  assert.match(filteredHtml.text, /class="ttft-avg" style="bottom:96%"/);
+
+  // Link exportUsageFile accepts valid botId and refuses scoped "~" IDs.
+  const checkedLink = remoteArgs("exportUsageFile", [{ days: 7, tab: "context", scope: "view", format: "csv", botId: "b2" }]);
+  assert.equal(checkedLink[0].botId, "b2");
+  assert.throws(() => remoteArgs("exportUsageFile", [{ days: 7, tab: "context", scope: "view", format: "csv", botId: "rh~mac~b2" }]), /Choose a bot/);
 
   const htmlLandscape = await usageExportFile({ days: 7, tab: "context", scope: "view", format: "html", orientation: "landscape" }, { state, now, timeZone: "UTC" });
   assert.match(htmlLandscape.text, /Context split across chats/);

@@ -2230,7 +2230,7 @@ export type Preferences = {
   /** Synced agent carousel order ("sync-settings-v1"): bot IDs or canonical `serverId::botId` refs. */
   carouselOrder?: string[];
   /** Saved views of the Usage screen, synced across devices: a name, tab, harness and range each. */
-  usageViews?: { id: string; name: string; tab: "overview" | "harnesses" | "models" | "bots" | "activity" | "limits"; harness?: string; range: { days: 7 | 30 | 90 } | { last: number } | { from: number; to: number } }[];
+  usageViews?: import("../features/usage/view").UsageView[];
   /** Synced order of the chips over Threads ("sync-settings-v1"): "all", "unread", "running", "archived", "section:<id>". The leftmost is the view Threads opens on. */
   chatChipOrder?: string[];
   /** The person's saved task filters ("task-factory-v1"), synced with the desktop app. */
@@ -2416,7 +2416,7 @@ export type UsageTurn = { runId: string; chatId: string; title?: string; botId?:
 /** One chat's usage ("usage-cost-v2"): the /cost data. */
 export type ChatUsage = { chatId: string; title: string; botId: string; botName: string; totals: UsageTotals; latest: UsageTurn | null; turns: UsageTurn[] };
 /** The Usage screen's export ("usage-export-v1"): this view or the full report, as CSV, PNG or HTML, portrait or landscape. */
-export type UsageExportRequest = { days: number; harness?: string; range?: { from: number; to: number }; tab: "overview" | "context" | "harnesses" | "models" | "bots" | "activity" | "limits"; scope: "view" | "full"; format: "csv" | "png" | "html"; orientation?: "portrait" | "landscape"; dark?: boolean };
+export type UsageExportRequest = { days: number; harness?: string; botId?: string; range?: { from: number; to: number }; tab: "overview" | "context" | "harnesses" | "models" | "bots" | "activity" | "limits"; scope: "view" | "full"; format: "csv" | "png" | "html"; orientation?: "portrait" | "landscape"; dark?: boolean };
 
 /**
  * `capabilities` names what this computer's link can do beyond the basics: "credentials-v1",

@@ -10,6 +10,7 @@ import { BillingFigures, CostBreakdown, DecisionFigures, PriceChart } from "@/fe
 import { api, attempt, callHost, loadUnifiedUsage } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
+import { exportBotIdForHost, parseScopedId } from "@/state/unified";
 import { BotAvatar, Button, Chip, EmptyState, Group, Label, Loading, Page, ProviderIcon, Row, Segmented, space, T, Tap, useTextPrompt, useTheme } from "@/ui";
 import { Alert } from "react-native";
 import { useUsageRange } from "@/features/usage/rangeStore";
@@ -805,7 +806,19 @@ export default function Usage() {
   const { range: custom, last: span, set: setCustom } = useUsageRange();
   const canRange = useCapability("usage-range-v1");
   const grouped = costReports && group !== "day";
-  const activeBot = costReports && botId ? botId : "";
+  const parsedBot = botId ? parseScopedId(botId) : null;
+  const foreignScopedBot =
+    !!parsedBot &&
+    (!multiHost
+      ? parsedBot.hostId !== currentPairing?.serverId
+      : !unifiedHosts.some((h) => h.id === parsedBot.hostId));
+  const activeBot = costReports && botId && !foreignScopedBot ? botId : "";
+  useEffect(() => {
+    if (foreignScopedBot) {
+      pickedBot = "";
+      setBotId("");
+    }
+  }, [foreignScopedBot]);
   const filter =
     harness || activeBot || custom || grouped
       ? { ...(harness && { harness }), ...(activeBot && { botId: activeBot }), ...(custom && { range: custom }), ...(grouped && { group }) }
@@ -847,14 +860,22 @@ export default function Usage() {
     : undefined;
   const exportHostName = exportHostId ? unifiedHosts.find((h) => h.id === exportHostId)?.name : undefined;
   const exportFile = async () => {
+    const activeReport = report ?? last;
     if (canExportMore) {
-      const label = harness ? (last?.harnesses?.find((h) => h.id === harness)?.label ?? harness) : "";
+      const label = harness ? (activeReport?.harnesses?.find((h) => h.id === harness)?.label ?? harness) : "";
+      const rawExportBot = activeReport?.bots
+        ? exportBotIdForHost(activeBot, { exportHostId, primaryId: currentPairing?.serverId })
+        : "";
+      const exportBotLabel = rawExportBot
+        ? (activeReport?.bots?.find((b) => b.id === activeBot)?.name ?? activeReport?.byBot.find((b) => b.botId === activeBot)?.name ?? rawExportBot)
+        : "";
       router.push({
         pathname: "/settings/usage-export",
         params: {
           days: String(days),
           tab,
           ...(harness && { harness, harnessLabel: label }),
+          ...(rawExportBot && { botId: rawExportBot, botLabel: exportBotLabel }),
           ...(custom && { from: String(custom.from), to: String(custom.to) }),
           ...(exportHostId && { hostId: exportHostId, ...(exportHostName && { hostName: exportHostName }) }),
         },
@@ -862,10 +883,11 @@ export default function Usage() {
       return;
     }
     setExporting(true);
+    const legacyFilter = harness || custom ? { ...(harness && { harness }), ...(custom && { range: custom }) } : undefined;
     const req = exportHostId
-      ? callHost<import("@/link/types").SharedFile>(exportHostId, "exportUsageText", ...(filter ? [days, filter] : [days]))
-      : filter
-        ? api.exportUsageText(days, filter)
+      ? callHost<import("@/link/types").SharedFile>(exportHostId, "exportUsageText", ...(legacyFilter ? [days, legacyFilter] : [days]))
+      : legacyFilter
+        ? api.exportUsageText(days, legacyFilter)
         : api.exportUsageText(days);
     await shareFrom(req, "Exported.");
     setExporting(false);

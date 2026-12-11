@@ -582,7 +582,7 @@ export type ExportFormat = "csv" | "png" | "html";
 export type ExportScope = "view" | "full";
 export type ExportOrientation = "portrait" | "landscape";
 /** What a usage export is asked for. `view` is this tab with these filters; `full` is every tab, every harness. */
-export type UsageExportRequest = { days: number; harness?: string; range?: TimeRange; tab: UsageTab; scope: ExportScope; format: ExportFormat; orientation?: ExportOrientation; dark?: boolean };
+export type UsageExportRequest = { days: number; harness?: string; botId?: string; range?: TimeRange; tab: UsageTab; scope: ExportScope; format: ExportFormat; orientation?: ExportOrientation; dark?: boolean };
 export const EXPORT_FORMATS: { id: ExportFormat; label: string; note: string }[] = [
   { id: "csv", label: "CSV", note: "A table for a spreadsheet" },
   { id: "png", label: "PNG", note: "A picture of the report" },
@@ -605,6 +605,7 @@ export function checkExportRequest(value: unknown): UsageExportRequest | string 
   if (v.scope !== "view" && v.scope !== "full") return "Choose this view or the full report.";
   if (!EXPORT_FORMATS.some((f) => f.id === v.format)) return "Choose CSV, PNG or HTML.";
   if (v.harness !== undefined && v.harness !== null && v.harness !== "" && (typeof v.harness !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(v.harness))) return "Choose a harness.";
+  if (v.botId !== undefined && v.botId !== null && v.botId !== "" && (typeof v.botId !== "string" || !/^[\w.:-]{1,200}$/.test(v.botId))) return "Choose a bot.";
   if (v.orientation !== undefined && v.orientation !== "portrait" && v.orientation !== "landscape") return "Choose portrait or landscape.";
   const r = v.range as Record<string, unknown> | undefined | null;
   if (r !== undefined && r !== null && (typeof r !== "object" || !Number.isFinite(r.from) || !Number.isFinite(r.to) || (r.to as number) <= (r.from as number))) return "Choose a start and an end.";
@@ -615,6 +616,7 @@ export function checkExportRequest(value: unknown): UsageExportRequest | string 
     scope: v.scope,
     format: v.format as ExportFormat,
     ...(typeof v.harness === "string" && v.harness && v.scope === "view" && { harness: v.harness }),
+    ...(typeof v.botId === "string" && v.botId && v.scope === "view" && { botId: v.botId }),
     ...(v.format !== "csv" && { orientation: (v.orientation as ExportOrientation) ?? "landscape" }),
     ...(v.dark === true && { dark: true }),
   };
@@ -1104,11 +1106,18 @@ export function mergeUsageReports<R extends Report>(entries: HostTaggedReport<R>
   if (!entries.length) return undefined;
   if (entries.length === 1) {
     const only = entries[0];
-    if (!only.scopeId || only.isPrimary) return only.report;
+    if (!only.scopeId || only.isPrimary) {
+      if (only.report.botId === "__other_host__") {
+        const { botId: _drop, ...rest } = only.report;
+        return rest as R;
+      }
+      return only.report;
+    }
     const scope = only.scopeId;
+    const { botId: onlyBotId, ...restOnly } = only.report;
     return {
-      ...only.report,
-      ...(only.report.botId ? { botId: scope(only.report.botId) } : {}),
+      ...restOnly,
+      ...(onlyBotId && onlyBotId !== "__other_host__" ? { botId: scope(onlyBotId) } : {}),
       ...(only.report.bots ? { bots: only.report.bots.map((b) => ({ ...b, id: scope(b.id) })) } : {}),
       byBot: only.report.byBot.map((b) => ({ ...b, botId: scope(b.botId) })),
       ...(only.report.topChats && { topChats: only.report.topChats.map((c) => ({ ...c, chatId: scope(c.chatId), botId: scope(c.botId) })) }),
@@ -1138,7 +1147,7 @@ export function mergeUsageReports<R extends Report>(entries: HostTaggedReport<R>
             : null,
         },
       }),
-    };
+    } as R;
   }
   const first = entries[0].report;
   const order = (a: Totals, b: Totals) => b.input + b.output - (a.input + a.output) || b.turns - a.turns;
@@ -1581,8 +1590,18 @@ export function mergeUsageReports<R extends Report>(entries: HostTaggedReport<R>
     };
   }
 
+  let mergedBotId: string | undefined;
+  for (const { isPrimary, report, scopeId } of entries) {
+    if (report.botId && report.botId !== "__other_host__") {
+      mergedBotId = !isPrimary && scopeId ? scopeId(report.botId) : report.botId;
+      break;
+    }
+  }
+  const { botId: _firstBotId, ...baseFirst } = first;
+
   return {
-    ...first,
+    ...baseFirst,
+    ...(mergedBotId ? { botId: mergedBotId } : {}),
     totals: mergeTotals(entries.map((e) => e.report.totals)),
     byDay,
     ...(byGroup ? { byGroup } : {}),
@@ -1598,5 +1617,5 @@ export function mergeUsageReports<R extends Report>(entries: HostTaggedReport<R>
     ...(decisions ? { decisions } : { decisions: undefined }),
     ...(mergedContext ? { context: mergedContext } : {}),
     ...(mergedByChatContext ? { byChatContext: mergedByChatContext } : {}),
-  };
+  } as R;
 }

@@ -13,13 +13,14 @@ import { EmptyState, Group, Label, Row, Sheet, useTheme } from "@/ui";
 import { EXPORT_FORMATS, EXPORT_ORIENTATIONS, EXPORT_SCOPES, type ExportFormat, type ExportOrientation, type ExportScope, isUsageTab, rangeLabel, tabLabel } from "./view";
 
 export default function UsageExport() {
-  const params = useLocalSearchParams<{ days?: string; harness?: string; tab?: string; harnessLabel?: string; from?: string; to?: string; hostId?: string; hostName?: string }>();
+  const params = useLocalSearchParams<{ days?: string; harness?: string; botId?: string; botLabel?: string; tab?: string; harnessLabel?: string; from?: string; to?: string; hostId?: string; hostName?: string }>();
   const { colors, dark } = useTheme();
   const can = useCapability("usage-export-v1");
   const online = useOnline();
   const days = [7, 30, 90].includes(Number(params.days)) ? Number(params.days) : 7;
   const tab = isUsageTab(params.tab) ? params.tab : "overview";
   const harness = params.harness || "";
+  const botId = params.botId || "";
   const hostId = params.hostId || "";
   const hostName = params.hostName || "";
   const range = params.from && params.to && Number.isFinite(Number(params.from)) && Number.isFinite(Number(params.to)) ? { from: Number(params.from), to: Number(params.to) } : undefined;
@@ -33,7 +34,17 @@ export default function UsageExport() {
   const go = async () => {
     setBusy(true);
     try {
-      const payload = { days, tab, scope, format, ...(range && { range }), ...(harness && scope === "view" && { harness }), ...(format !== "csv" && { orientation }), ...(dark && format !== "csv" && { dark: true }) };
+      const payload = {
+        days,
+        tab,
+        scope,
+        format,
+        ...(range && { range }),
+        ...(harness && scope === "view" && { harness }),
+        ...(botId && scope === "view" && { botId }),
+        ...(format !== "csv" && { orientation }),
+        ...(dark && format !== "csv" && { dark: true }),
+      };
       const file = hostId
         ? await callHost<import("@/link/types").SharedFile>(hostId, "exportUsageFile", payload)
         : await api.exportUsageFile(payload);
@@ -47,7 +58,7 @@ export default function UsageExport() {
     setBusy(false);
   };
 
-  const viewNote = [hostName, tabLabel(tab), range ? rangeLabel(range) : days + " days", harness ? params.harnessLabel || harness : ""].filter(Boolean).join(" · ");
+  const viewNote = [hostName, tabLabel(tab), range ? rangeLabel(range) : days + " days", harness ? params.harnessLabel || harness : "", botId ? params.botLabel || botId : ""].filter(Boolean).join(" · ");
   return (
     <Sheet title="Export usage" action="Export" onAction={() => void go()} actionDisabled={!can || !online || busy} actionLoading={busy}>
       {!can ? (

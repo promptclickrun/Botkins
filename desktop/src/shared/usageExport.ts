@@ -225,7 +225,7 @@ function contextTab(report: Report, shape: Shape) {
   const series = ttftSeries(report);
   const hourly = report.bucket === "hour";
   const ttftHtml = series.hasData
-    ? `<div class="ttft-wrap"><div class="ttft-avg" style="bottom:${Math.round(series.avgShare * 100)}%"></div><div class="ttft-bars">${series.buckets
+    ? `<div class="ttft-wrap"><div class="ttft-avg" style="bottom:${Math.max(4, Math.min(96, Math.round(series.avgShare * 100)))}%"></div><div class="ttft-bars">${series.buckets
         .map((b) => `<span title="${esc(b.label + ": " + (b.hasData ? formatTtft(b.avgMs) : "no samples"))}"><i class="${b.isLatest ? "latest" : b.hasData ? "bar" : "none"}" style="height:${b.hasData ? Math.max(6, Math.round(b.share * 100)) : 4}%"></i></span>`)
         .join("")}</div></div><div class="axis"><small>${esc(series.buckets[0]?.label ?? "")}</small><small>avg ${esc(formatTtft(series.avgMs))}</small><small>${esc(report.range ? series.buckets[series.buckets.length - 1]?.label ?? "" : "Today")}</small></div>${
         ctx.fastestChat
@@ -311,17 +311,20 @@ export function usageHtml(page: Page) {
   const shape: Shape = request.orientation ?? "landscape";
   const dark = request.dark === true;
   const harnessLabel = request.harness ? (page.report.harnesses?.find((h) => h.id === request.harness)?.label ?? request.harness) : "All harnesses";
+  const botLabel = request.botId
+    ? (page.report.bots?.find((b) => b.id === request.botId)?.name ?? page.report.byBot.find((b) => b.botId === request.botId)?.name ?? request.botId)
+    : "";
   const made = page.made.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
   const span = request.range ? rangeLabel(request.range, "en-US") : "last " + page.report.days + " days";
-  const filters = (report: Report, harness: string) =>
-    `<div class="filters">${request.range ? `<span class="pill on">${esc(rangeLabel(request.range, "en-US"))}</span>` : [7, 30, 90].map((d) => `<span class="pill${d === report.days ? " on" : ""}">${d} days</span>`).join("")}<span class="pill on">${esc(harness)}</span></div>`;
+  const filters = (report: Report, harness: string, bot?: string) =>
+    `<div class="filters">${request.range ? `<span class="pill on">${esc(rangeLabel(request.range, "en-US"))}</span>` : [7, 30, 90].map((d) => `<span class="pill${d === report.days ? " on" : ""}">${d} days</span>`).join("")}<span class="pill on">${esc(harness)}</span>${bot ? `<span class="pill on">${esc(bot)}</span>` : ""}</div>`;
   const nav = (tab: UsageTab) =>
     shape === "landscape"
       ? `<div class="tabs">${USAGE_TABS.map((t) => `<span class="${t.id === tab ? "on" : ""}">${esc(t.label)}</span>`).join("")}</div>`
       : `<div class="menu">${esc(tabLabel(tab))} ▾</div>`;
   const body =
     request.scope === "view"
-      ? `${nav(request.tab)}${filters(page.report, harnessLabel)}${tabHtml(page, request.tab, page.report, shape)}`
+      ? `${nav(request.tab)}${filters(page.report, harnessLabel, botLabel)}${tabHtml(page, request.tab, page.report, shape)}`
       : `${filters(page.full, "All harnesses")}${USAGE_TABS.map((t) => `<div class="section"><h2>${esc(t.label)}</h2>${tabHtml(page, t.id, page.full, shape)}</div>`).join("")}`;
   const title = "Botkins usage" + (request.scope === "view" ? " · " + tabLabel(request.tab) : " · Full report");
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:"><title>${esc(title)}</title><style>${STYLE(shape, dark)}</style></head><body><div class="page"><header><div><h1>Usage</h1><div class="sub">${esc(request.scope === "full" ? "Full report" : tabLabel(request.tab))} · ${esc(span)} · ${esc(made)}</div></div><span class="brand">${markSvg("botkins", 22, "#A83519")}Botkins</span></header>${body}<footer>Made by Botkins on ${esc(made)}. Token counts and costs are as each provider reported them. Copilot turns are counted in AI credits.</footer></div></body></html>`;

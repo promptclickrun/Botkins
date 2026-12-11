@@ -834,7 +834,7 @@ function ViewsMenu({ views, current, open, save, remove }: { views: UsageView[];
 }
 
 /** Export: CSV, PNG or HTML, of this view or the full report; PNG and HTML as on the phone or as here. */
-function ExportDialog({ days, range, harness, tab, close, done }: { days: number; range: TimeRange | null; harness: string; tab: UsageTab; close: () => void; done: (note: string) => void }) {
+function ExportDialog({ days, range, harness, botId, botLabel, tab, close, done }: { days: number; range: TimeRange | null; harness: string; botId?: string; botLabel?: string; tab: UsageTab; close: () => void; done: (note: string) => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [format, setFormat] = useState<ExportFormat>("csv");
   const [scope, setScope] = useState<ExportScope>("view");
@@ -850,7 +850,17 @@ function ExportDialog({ days, range, harness, tab, close, done }: { days: number
     setError("");
     try {
       const dark = document.documentElement.dataset.mode === "dark";
-      const saved = await api.saveUsageExport({ days, tab, scope, format, ...(range && { range }), ...(harness && scope === "view" && { harness }), ...(format !== "csv" && { orientation }), ...(dark && format !== "csv" && { dark }) });
+      const saved = await api.saveUsageExport({
+        days,
+        tab,
+        scope,
+        format,
+        ...(range && { range }),
+        ...(harness && scope === "view" && { harness }),
+        ...(botId && scope === "view" && { botId }),
+        ...(format !== "csv" && { orientation }),
+        ...(dark && format !== "csv" && { dark }),
+      });
       if (saved) done("Exported.");
       close();
     } catch (e) {
@@ -880,7 +890,16 @@ function ExportDialog({ days, range, harness, tab, close, done }: { days: number
         </button>
       </div>
       {range && <small className="usage-note">Both use the custom range: {rangeLabel(range)}.</small>}
-      <Choice label="What" value={scope} set={setScope} options={EXPORT_SCOPES.map((s) => (s.id === "view" ? { ...s, note: tabName + " · " + (range ? rangeLabel(range) : days + " days") + (harness ? " · " + harness : "") } : s))} />
+      <Choice
+        label="What"
+        value={scope}
+        set={setScope}
+        options={EXPORT_SCOPES.map((s) =>
+          s.id === "view"
+            ? { ...s, note: tabName + " · " + (range ? rangeLabel(range) : days + " days") + (harness ? " · " + harness : "") + (botLabel ? " · " + botLabel : "") }
+            : s,
+        )}
+      />
       <Choice label="Export as" value={format} set={setFormat} options={EXPORT_FORMATS} />
       {format !== "csv" && <Choice label="Layout" value={orientation} set={setOrientation} options={EXPORT_ORIENTATIONS} />}
       {error && <p role="alert">{error}</p>}
@@ -1317,7 +1336,17 @@ export default function Usage({
               className="btn small"
               disabled={!report?.totals.turns || days === 1}
               title={days === 1 ? "Exports cover 7, 30 or 90 days" : undefined}
-              onClick={() => (canExport ? setExporting(true) : void api.exportUsage(days, filter).then((saved) => setNote(saved ? "Exported." : "")).catch((e) => setError(String(e))))}
+              onClick={() => {
+                if (canExport) {
+                  setExporting(true);
+                  return;
+                }
+                const legacyFilter: UsageFilter | undefined = harness || range ? { ...(harness && { harness }), ...(range && { range }) } : undefined;
+                void api
+                  .exportUsage(days, legacyFilter)
+                  .then((saved) => setNote(saved ? "Exported." : ""))
+                  .catch((e) => setError(String(e)));
+              }}
             >
               <Download size={14} />
               Export
@@ -1351,7 +1380,18 @@ export default function Usage({
           </button>
         </div>
       )}
-      {exporting && <ExportDialog days={days} range={range} harness={harness} tab={tab} close={() => setExporting(false)} done={setNote} />}
+      {exporting && (
+        <ExportDialog
+          days={days}
+          range={range}
+          harness={harness}
+          botId={report?.bots && activeBot ? activeBot : ""}
+          botLabel={report?.bots && activeBot ? (bots.find((b) => b.id === activeBot)?.name ?? activeBot) : ""}
+          tab={tab}
+          close={() => setExporting(false)}
+          done={setNote}
+        />
+      )}
       {picking && <CustomRange value={range} close={() => setPicking(false)} apply={(r) => setRange(r, QUICK_SPANS.some((q) => Math.abs(r.to - r.from - q.ms) < 1000 && Math.abs(r.to - Date.now()) < 5000) ? r.to - r.from : null)} />}
     </div>
   );
