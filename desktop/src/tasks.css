@@ -737,13 +737,21 @@
 }
 
 /* ── Phase 3: Unified header, 4-view toggle, List table, Epics roll-up, Inbox, Actor chips & Slide-over Drawer ── */
-.tasks-unified-header {
+.page.work-page.tasks-page {
+  gap: 14px;
+  padding-block-start: 22px;
+}
+.tasks-page .work-bar {
+  gap: 10px;
+}
+.tasks-page .tasks-unified-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
-  margin-bottom: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
 }
 .tasks-header-left,
 .tasks-header-right {
@@ -754,6 +762,7 @@
 }
 .tasks-project-select {
   min-width: 150px;
+  max-width: min(100%, 230px);
   padding: 6px 10px;
   border-radius: var(--radius-sm);
   background: var(--surface);
@@ -763,6 +772,7 @@
 }
 .tasks-view-toggle {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
   padding: 3px;
@@ -826,7 +836,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  margin-bottom: 10px;
+  justify-content: space-between;
 }
 .task-active-epic-chip {
   display: inline-flex;

@@ -41,7 +41,6 @@ import {
   FileDown,
   FolderGit2,
   GitFork,
-  PanelLeft,
   PanelRight,
   Monitor,
   Smile,
@@ -377,8 +376,6 @@ function ChatViewBody({
   openBot,
   newThread,
   listShown,
-  toggleList,
-  listName = "threads",
   row,
   paneAsDrawer,
   onPaneBeside,
@@ -415,12 +412,8 @@ function ChatViewBody({
   openBot?: () => void;
   /** Starts a new thread with this chat's bot: the card's Thread button. */
   newThread?: () => void;
-  /** Whether the chat list beside the chat is showing; given with toggleList. */
+  /** Whether the full sidebar is taking up space beside this chat. */
   listShown?: boolean;
-  /** Shows or hides the list beside the chat. Without it the header's left button goes back to Threads. */
-  toggleList?: () => void;
-  /** What that list holds, for the button's name: "threads", or "your bots" on Main. */
-  listName?: string;
   /** Told whether the side pane is open beside the chat (not as a drawer), so the window can fold the side column for it. */
   onPaneBeside?: (beside: boolean) => void;
   /** The row of bots (src/BotRow.tsx), drawn in place of the chat's face and title: Main with its side list collapsed. */
@@ -626,17 +619,9 @@ function ChatViewBody({
   const doing = activityLabel(activity);
   // The side pane's open or closed choice is kept per computer, for every chat. In a narrow window
   // the pane is a drawer over the conversation instead, open only when asked for.
-  const [sideOpen, setSideOpen] = useState(() => {
-    try {
-      // Hidden until the person (or a bot) opens it; once opened it stays open from chat to chat.
-      return localStorage.getItem("botkins.chatSide") === "1";
-    } catch {
-      return false;
-    }
-  });
+  const [paneChat, setPaneChat] = useState<string>();
   // In a project's workspace the rails take the room: the side pane opens over the chat, when asked for.
   const narrow = useNarrow(!!listShown) || !!paneAsDrawer;
-  const [paneDrawer, setPaneDrawer] = useState(false);
   const [pull, setPull] = useState<{ url: string; chatId: string }>();
   const [preview, setPreview] = useState<(FilePreview & { chatId: string })>();
   const [gallery, setGallery] = useState<(MediaGalleryOpen & { chatId: string })>();
@@ -654,25 +639,16 @@ function ChatViewBody({
   // Crew cards the person opened, by turn. Folded is the default: a folded card never repaints.
   const [crewOpen, setCrewOpen] = useState<ReadonlySet<string>>(() => new Set());
   const panels = chat.pane?.panels ?? [];
-  // A group chat has no Details, so its pane is there only once a bot opened a panel.
-  const paneAllowed = true;
-  const paneShown = paneAllowed && (narrow ? paneDrawer : sideOpen);
+  const paneShown = paneChat === chat.id;
   const detailsButton = useRef<HTMLButtonElement>(null);
   const paneBeside = paneShown && !narrow;
   useEffect(() => {
     onPaneBeside?.(paneBeside);
   }, [paneBeside, onPaneBeside]);
   useEffect(() => () => onPaneBeside?.(false), [onPaneBeside]);
-  useEffect(() => setPaneDrawer(false), [chat.id]);
-  const showPane = (open: boolean) => {
-    if (narrow) return setPaneDrawer(open);
-    setSideOpen(open);
-    try {
-      localStorage.setItem("botkins.chatSide", open ? "1" : "0");
-    } catch {
-      // Without storage the choice lasts until the window closes.
-    }
-  };
+  // Switching threads restores the full canvas. Resizing the same thread keeps its current view.
+  useEffect(() => setPaneChat(undefined), [chat.id]);
+  const showPane = (open: boolean) => setPaneChat(open ? chat.id : undefined);
   // The person opens or closes the pane: the app hears of it, so a bot doesn't open it again this turn.
   const toggleSide = () => {
     showPane(!paneShown);
@@ -752,7 +728,7 @@ function ChatViewBody({
   const closePane = () => {
     showPane(false);
     paneAction(chat.id, "closed");
-    if (narrow) detailsButton.current?.focus();
+    detailsButton.current?.focus();
   };
   // A bot asked for the pane to open on a panel, or to close.
   usePaneAsk(state, chat, (close) => showPane(!close));
@@ -2133,18 +2109,7 @@ function ChatViewBody({
           menu. The model is in the message box and in Details; threads, Compact and Reset context
           are in the ring's popover and in Details; Invite and Bot settings are in ⋯ and Details. */}
       <div className={"chathead" + (row ? " with-row" : "")}>
-        {toggleList ? (
-          // While the column shows it has the button that folds it; this one brings it back.
-          !listShown && <button
-            className="chathead-icon chathead-list"
-            aria-label={(listShown ? "Hide " : "Show ") + listName}
-            title={(listShown ? "Hide " : "Show ") + listName}
-            aria-pressed={!!listShown}
-            onClick={toggleList}
-          >
-            <PanelLeft size={18} />
-          </button>
-        ) : (
+        {!chat.main && !paneAsDrawer && (
           <button className="chathead-back" aria-label="Back to threads" title="Back to threads" onClick={back}>
             <ArrowLeft size={18} />
           </button>
@@ -2228,20 +2193,19 @@ function ChatViewBody({
               )}
             </div>
           )}
-          {paneAllowed && (
-            <button
-              ref={detailsButton}
-              className={"chathead-icon chathead-details" + (panels.length ? " has-panels" : "")}
-              aria-label={group ? "Side pane" : "Details"}
-              title={(paneShown ? "Hide " : "Show ") + (panels.length ? "side pane" : "details")}
-              aria-pressed={paneShown}
-              aria-description={unseen ? "Something new" : undefined}
-              onClick={toggleSide}
-            >
-              <PanelRight size={17} />
-              {unseen && <i className="pane-dot" aria-hidden="true" />}
-            </button>
-          )}
+          <button
+            ref={detailsButton}
+            className={"chathead-icon chathead-details" + (panels.length ? " has-panels" : "")}
+            aria-label="Chat views"
+            title={paneShown ? "Hide chat views" : "Show chat views"}
+            aria-expanded={paneShown}
+            aria-description={unseen ? "Something new" : undefined}
+            onClick={toggleSide}
+            onKeyDown={(e) => { if (paneShown && e.key === "Escape") closePane(); }}
+          >
+            <PanelRight size={18} />
+            {unseen && <i className="pane-dot" aria-hidden="true" />}
+          </button>
           <ChatOptions
             key={chat.id}
             state={state}

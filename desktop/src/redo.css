@@ -1,19 +1,9 @@
 /*
- * The window's shell, redone to match the phone (the owner's, 2026-11-28; mockups in the Botkins
- * desktop redesign canvas). Three parts on one quiet ground:
- *
- *   the menu     a slim strip that is always there: New chat, the places the person keeps on it
- *                (Main, Threads, Work, then All), and at its foot the computer and Settings.
- *   the column   what the place lists: your bots on Main, the threads beside a thread, Work's
- *                pages, the spaces. ⌘B folds it away (`.shell.with-side` while it shows).
- *   the sheet    the page itself, on the theme's canvas with round corners and no hard line.
- *
- * `.shell` keeps the class `collapsed` always: the menu is the old side menu's icons-only form, with
- * each place's name under its icon. Every rule starts at `:root .shell`, so it wins over the older
- * rules in style.css and sidebar.css whatever order the files load in. Tokens only.
+ * The team sidebar holds the editable places and the current list in one resizable column.
+ * The compact rail keeps the same places and their labels. The sheet fills the remaining width.
  */
 
-/* ---- The ground and the three parts -------------------------------------------------------- */
+/* ---- The ground and sheet ------------------------------------------------------------------ */
 /* The ground under the menu and the column: the theme's quiet tint by day, its surface by night,
    so the sheet (the canvas) stands off it in both. What is picked on the ground is raised. */
 :root {
@@ -28,7 +18,7 @@
   transition: none;
 }
 :root .shell.collapsed.with-side {
-  grid-template-columns: 72px var(--side-col-width, 320px) minmax(0, 1fr);
+  grid-template-columns: var(--side-col-width, 320px) minmax(0, 1fr);
 }
 :root .shell.resizing-side,
 :root .shell.resizing-side * {
@@ -66,18 +56,46 @@
   gap: 4px;
   overflow: visible;
 }
-:root .shell > aside > .newchat {
-  width: 40px;
-  height: 40px;
+.team-head,
+.team-search,
+.team-inbox {
+  display: flex;
   flex: none;
-  margin-bottom: 10px;
-  padding: 0;
-  border-radius: 50%;
-  background: var(--accent);
-  color: var(--on-accent);
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: var(--muted);
 }
-:root .shell > aside > .newchat:hover {
-  background: color-mix(in srgb, var(--accent) 86%, var(--canvas));
+.team-head,
+.team-inbox {
+  flex-direction: column;
+}
+.team-head button,
+.team-search {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 11px;
+}
+.team-inbox {
+  position: relative;
+  width: 56px;
+  height: 50px;
+  padding: 0;
+  border-radius: 12px;
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 600;
+}
+.team-inbox .count-badge {
+  position: absolute;
+  right: 1px;
+  top: 0;
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+.team-inbox[aria-current] {
+  color: var(--accent-text);
+  background: var(--canvas);
 }
 :root .shell.collapsed > aside > nav {
   gap: 4px;
@@ -214,6 +232,105 @@
   color: var(--ink);
 }
 
+/* Keep the computer switcher and shared actions reachable even with every place pinned. */
+:root .shell.team-shell.with-side > aside {
+  position: relative;
+  align-items: stretch;
+  padding: 10px 14px 8px;
+  gap: 3px;
+  min-height: 0;
+}
+.with-side .team-head {
+  flex-direction: row;
+  justify-content: space-between;
+  padding: 0 1px 8px;
+}
+.with-side .team-search {
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 10px;
+  padding: 0 12px;
+  font-size: calc(14px * var(--text-scale));
+  font-weight: 450;
+  background: color-mix(in srgb, var(--canvas) 82%, transparent);
+  border: 1px solid var(--line);
+}
+.team-search kbd {
+  margin-left: auto;
+  font: inherit;
+  font-size: calc(12px * var(--text-scale));
+  border: 1px solid var(--line-strong);
+  padding: 1px 5px;
+  border-radius: 5px;
+}
+:root .shell.team-shell.with-side > aside > nav {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  gap: 3px;
+  max-height: 37vh;
+  scrollbar-width: thin;
+}
+:root .shell.team-shell.with-side > aside > nav button,
+:root .shell.team-shell.with-side .team-inbox {
+  flex: none;
+  width: 100%;
+  flex-direction: row;
+  justify-content: flex-start;
+  padding: 0 12px;
+  gap: 12px;
+  height: clamp(32px, 4.5vh, 43px);
+  border-radius: 11px;
+  font-size: calc(15px * var(--text-scale));
+  font-weight: 520;
+  color: var(--ink);
+}
+:root .shell.team-shell.with-side > aside > nav .nav-label {
+  max-width: none;
+  font: inherit;
+}
+:root .shell.team-shell.with-side > aside > nav button > .count-badge,
+.team-shell.with-side .team-inbox .count-badge {
+  position: static;
+  margin-left: auto;
+}
+:root .shell.team-shell.with-side > aside > nav button.selected,
+:root .shell.team-shell.with-side .team-inbox[aria-current] {
+  background: var(--canvas);
+  color: var(--accent-text);
+  font-weight: 650;
+  box-shadow: 0 1px 3px var(--line);
+}
+:root .shell.team-shell.with-side > aside .sidebar-foot {
+  flex-direction: row;
+  gap: 5px;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}
+.team-shell.with-side .host-switch {
+  flex: 1;
+  min-width: 0;
+}
+:root .shell.team-shell.with-side > aside .host-switch .host-button {
+  width: 100%;
+  justify-content: flex-start;
+  padding-inline: 8px;
+  gap: 9px;
+}
+:root .shell.team-shell.with-side > aside .host-button > .nav-label {
+  display: flex;
+}
+:root .shell.team-shell.with-side > aside .host-chevron {
+  display: block;
+}
+.team-shell .sidecol {
+  position: static;
+  flex: 1 1 42%;
+  padding: 10px 0 4px;
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+}
 /* ---- The side column ---------------------------------------------------------------------- */
 .sidecol {
   position: relative;
@@ -524,91 +641,10 @@
   }
 }
 .sidecol .bots-col .botcard-wrap.selected {
-  background: var(--raised);
-  box-shadow: var(--shadow);
+  background: var(--accent-soft);
 }
 .sidecol .bots-col .botcard-wrap.selected > .menu-button {
-  top: 8px;
-  right: 8px;
-  background: var(--raised);
-}
-.sidecol .bots-col .botcard-wrap.selected .botcard {
-  flex-direction: column;
-  align-items: stretch;
-  padding: 12px;
-  gap: 8px;
-}
-.sidecol .bots-col .botcard-wrap.selected .botcard-hero-top > .bot-avatar {
-  width: 52px !important;
-  height: 52px !important;
-}
-.sidecol .bots-col .botcard-wrap.selected .botcard-top strong {
-  font-size: calc(16.5px * var(--text-scale));
-  font-weight: 700;
-}
-.botcard-hero-top {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  min-width: 0;
-}
-.botcard-hero-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-top: 7px;
-  border-top: 1px solid var(--line);
-  min-width: 0;
-}
-.botcard-hero-foot .botcard-state {
-  margin-top: 0;
-  flex: 0 1 auto;
-  min-width: 0;
-}
-.botcard-hero-badges {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: 0 1 auto;
-  min-width: 0;
-}
-.botcard-hero-badges .host-chip {
-  max-width: 140px;
-}
-.botcard-hero-badges .botbadge {
-  flex: none;
-}
-.botcard-role,
-.botcard-state {
-  display: block;
-  font-size: calc(13px * var(--text-scale));
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.botcard-state {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 3px;
-  font-size: calc(12px * var(--text-scale));
-  font-weight: 600;
-  color: var(--ink-2);
-}
-.botcard-state i {
-  width: 7px;
-  height: 7px;
-  flex: none;
-  border-radius: 50%;
-  background: currentColor;
-}
-.botcard-state.ready {
-  color: var(--success);
-}
-.botcard-state.waiting {
-  color: var(--warning);
+  background: var(--accent-soft);
 }
 .sidecol .bots-col .botgroup {
   margin-top: 8px;
@@ -807,11 +843,8 @@
   margin-bottom: -10px;
   z-index: 3;
 }
-:root .conversation .chathead.with-row > .chathead-list {
-  justify-self: start;
-  margin-top: 26px;
-}
 :root .conversation .chathead.with-row > .chathead-tools {
+  grid-column: 3;
   justify-self: end;
   margin: 26px 0 0;
 }
@@ -1325,18 +1358,6 @@
   }
 }
 
-/* ---- A smaller window: the column gives the chat some of its room ----------------------------- */
-@media (max-width: 1280px) {
-  :root .shell.collapsed.with-side {
-    grid-template-columns: 72px var(--side-col-width, 284px) minmax(0, 1fr);
-  }
-}
-@media (max-width: 900px) {
-  :root .shell.collapsed.with-side {
-    grid-template-columns: 72px var(--side-col-width, 256px) minmax(0, 1fr);
-  }
-}
-
 /* A short window: the places sit a little closer, so more of them show. */
 @media (max-height: 760px) {
   :root .shell.collapsed > aside > nav {
@@ -1344,8 +1365,5 @@
   }
   :root .shell.collapsed > aside > nav button {
     height: 48px;
-  }
-  :root .shell.collapsed > aside > .newchat {
-    margin-bottom: 6px;
   }
 }

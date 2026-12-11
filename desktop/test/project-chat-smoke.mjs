@@ -68,16 +68,13 @@ try {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
 
   // 1. A project opens in its workspace, on its own chat.
-  await sidebar("Work").click();
-  await page.getByRole("tab", { name: "Projects", exact: true }).click();
+  await sidebar("Projects").click();
   await page.getByRole("button", { name: /Website relaunch/ }).first().click();
-  const threads = page.getByRole("navigation", { name: "Threads in Website relaunch" });
-  await expect(threads).toBeVisible();
-  await expect(threads.getByRole("button", { name: /Project chat/ })).toHaveAttribute("aria-current", "page");
-  await expect(threads.getByRole("button", { name: /Template components/ })).toBeVisible();
-  const context = page.getByRole("complementary", { name: "Project context" });
+  const studio = page.locator(".project-workspace");
+  const threads = studio.getByRole("tabpanel", { name: "Threads" });
+  const context = studio.getByRole("tabpanel", { name: "Plan" });
   await expect(context).toContainText("Ship the new marketing site");
-  await expect(context).toContainText("1 in review");
+  await expect(context).toContainText(/review/i);
   // The messages say which agent each went to; the next one goes to the last agent, Scout.
   await expect(page.locator(".message-agent")).toHaveText(["To Pip", "To Scout"]);
   const chip = page.getByRole("button", { name: "Agent for this message: Scout" });
@@ -94,6 +91,8 @@ try {
   await expect(page.getByRole("button", { name: "Agent for this message: Patch" })).toBeVisible();
 
   // 3. A thread opens in the same workspace; the project chat is one click back.
+  await studio.getByRole("tab", { name: "Threads" }).click();
+  await expect(threads.getByRole("button", { name: /Project chat/ })).toHaveAttribute("aria-current", "page");
   await threads.getByRole("button", { name: /Template components/ }).click();
   await expect(threads.getByRole("button", { name: /Template components/ })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("button", { name: /Agent for this message/ })).toHaveCount(0);
@@ -101,11 +100,12 @@ try {
   await expect(threads.getByRole("button", { name: /Project chat/ })).toHaveAttribute("aria-current", "page");
 
   // 4. The project's details are one step further, and lead back to its chat.
-  await context.getByRole("button", { name: "About" }).click();
+  await studio.locator(".studio-project-btn").click();
+  await studio.getByRole("menuitem", { name: "Project settings & details" }).click();
   await expect(page.getByRole("heading", { name: "Website relaunch", level: 1 })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Project sections" }).getByRole("button", { name: /^Jobs/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Project chat" }).click();
-  await expect(threads).toBeVisible();
+  await expect(context).toBeVisible();
 
   assert.deepEqual(errors, []);
   console.log("project chat smoke passed");

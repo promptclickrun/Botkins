@@ -151,16 +151,15 @@ test("the side menu's places, their order and its collapsed state are settings",
   const after = (...first) => [...first, ...SIDEBAR.filter((place) => !first.includes(place))];
   // Every place can be on the menu. A new menu is short: the rest are tiles on the All page.
   assert.deepEqual(SIDEBAR, ["Home", "Today", "Chats", "Work", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"]);
-  assert.deepEqual(SIDEBAR_USUAL, ["Home", "Chats", "Work"]);
-  const off = ["Today", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"];
-  // The usual menu shows icons only.
-  assert.deepEqual(ws.state.settings.sidebar, { order: [...SIDEBAR], hidden: off, collapsed: true });
+  assert.deepEqual(SIDEBAR_USUAL, ["Home", "Chats", "Work", "Projects", "Tasks", "Spaces"]);
+  const off = ["Today", "Routines", "Wiki", "Market", "Activity", "Usage"];
+  assert.deepEqual(ws.state.settings.sidebar, { order: [...SIDEBAR], hidden: off, collapsed: false });
   // A new order names the places it cares about; the rest follow in their usual order. Unknown and repeated names are dropped.
   ws.setPreferences({ sidebar: { order: ["Wiki", "Chats", "Nope", "Wiki"] } });
-  assert.deepEqual(ws.state.settings.sidebar, { order: after("Wiki", "Chats"), hidden: off, collapsed: true }, "reordering is not a choice about icons, and takes nothing off the menu or onto it");
+  assert.deepEqual(ws.state.settings.sidebar, { order: after("Wiki", "Chats"), hidden: off, collapsed: false }, "reordering is not a choice about icons, and takes nothing off the menu or onto it");
   // The places kept off the menu are a list of their own, kept in the usual order. Unknown and repeated names are dropped.
   ws.setPreferences({ sidebar: { hidden: ["Usage", "Home", "Nope", "Usage"] } });
-  assert.deepEqual(ws.state.settings.sidebar, { order: after("Wiki", "Chats"), hidden: ["Home", "Usage"], collapsed: true }, "taking places off keeps the order");
+  assert.deepEqual(ws.state.settings.sidebar, { order: after("Wiki", "Chats"), hidden: ["Home", "Usage"], collapsed: false }, "taking places off keeps the order");
   ws.setPreferences({ sidebar: { hidden: [] } });
   assert.deepEqual(ws.state.settings.sidebar.hidden, [], "every place can be on the menu at once");
   ws.setPreferences({ sidebar: { hidden: ["Market"] } });
@@ -186,19 +185,19 @@ test("the side menu's places, their order and its collapsed state are settings",
   assert.deepEqual(sidebarField({ order: ["Home", "Today"] }).hidden, off, "an order that changes nothing is the usual order");
   assert.deepEqual(sidebarField({ order: ["Wiki", "Chats"] }).hidden, ["Projects", "Tasks", "Routines", "Activity", "Usage"]);
   // A client from before then sends only an order: the places off the menu stay as they were.
-  assert.deepEqual(sidebarField({ order: ["Work"] }, { order: SIDEBAR, hidden: ["Home"], collapsed: true }), { order: after("Work"), hidden: ["Home"], collapsed: true });
+  assert.deepEqual(sidebarField({ order: ["Work"] }, { order: SIDEBAR, hidden: ["Home"], collapsed: true, picked: true }), { order: after("Work"), hidden: ["Home"], collapsed: true, picked: true });
   const old = join(dir, "old");
   mkdirSync(old);
   writeFileSync(join(old, "workspace.json"), JSON.stringify({ bots: [], chats: [], runs: [], settings: { sidebar: { order: ["Work", "Home"], collapsed: "broken" } } }));
-  assert.deepEqual(new Workspace(old, async () => ({}), () => {}).state.settings.sidebar, { order: [...SIDEBAR], hidden: off, collapsed: true }, "a damaged setting falls back to the usual menu");
+  assert.deepEqual(new Workspace(old, async () => ({}), () => {}).state.settings.sidebar, { order: [...SIDEBAR], hidden: off, collapsed: false }, "a damaged setting falls back to the usual menu");
   // A menu saved open before the choice was recorded was only the usual menu of its day: it becomes
-  // today's usual menu, in its own order. One saved collapsed stays collapsed.
+  // today's usual menu, in its own order. Only an explicitly picked collapse overrides the default.
   const earlier = join(dir, "earlier");
   mkdirSync(earlier);
   writeFileSync(join(earlier, "workspace.json"), JSON.stringify({ bots: [], chats: [], runs: [], settings: { sidebar: { order: ["Work", "Home"], collapsed: false } } }));
   const moved = new Workspace(earlier, async () => ({}), () => {});
-  assert.deepEqual(moved.state.settings.sidebar, { order: after("Work", "Home"), hidden: ["Projects", "Tasks", "Routines", "Activity", "Usage"], collapsed: true });
-  assert.deepEqual(sidebarField({ order: SIDEBAR, collapsed: true }), { order: [...SIDEBAR], hidden: off, collapsed: true });
+  assert.deepEqual(moved.state.settings.sidebar, { order: after("Work", "Home"), hidden: ["Projects", "Tasks", "Routines", "Activity", "Usage"], collapsed: false });
+  assert.deepEqual(sidebarField({ order: SIDEBAR, collapsed: true }), { order: [...SIDEBAR], hidden: off, collapsed: false });
   // Once opened by the person, it stays open across restarts, and so do the places.
   moved.setPreferences({ sidebar: { collapsed: false } });
   const kept = new Workspace(earlier, async () => ({}), () => {}).state.settings.sidebar;
@@ -490,4 +489,3 @@ test("toolLoading defaults to auto, upgrades a missing legacy setting to auto, a
   assert.equal(reopened.sessionPrompts.get(prompt.key)?.stale, true, "switching toolLoading marks active prompts stale once");
   assert.equal(new Workspace(legacyDir, async () => ({}), () => {}).state.settings.toolLoading, "deferred");
 });
-

@@ -59,13 +59,14 @@ try {
   await atHome(page);
   await size(1190, 830);
   const spaces = await showsSpaces(page).catch(() => false);
-  // ---- A new workspace: the phone's four places, each with its name under its icon.
+  // Start from the previous menu to exercise adding the newer default pins from All.
+  await page.evaluate(() => window.botkins.setPreferences({ sidebar: { collapsed: true, hidden: ["Today", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"] } }));
   const usual = ["Home", "Chats", "Work", "All"];
-  assert.deepEqual(await menu(), usual);
+  await expect.poll(menu).toEqual(usual);
   assert.deepEqual(await nav().locator(".nav-label").allTextContents(), ["Main", "Threads", "Work", "All"]);
   for (const place of usual) assert.ok((await row(place).locator(".nav-label").evaluate((el) => el.getBoundingClientRect().height)) > 8, place + " shows no name");
   assert.equal(await page.getByRole("navigation", { name: "Spaces" }).count(), 0, "a new menu lists no spaces");
-  console.log("A new workspace's side menu is Main, Threads, Work and All.");
+  console.log("Saved menu: Main, Threads, Work and All.");
 
   // ---- All: every place as a tile, the ones on the menu marked.
   await row("All").click();
@@ -179,7 +180,7 @@ try {
   await page.getByRole("region", { name: "Start from a template" }).getByRole("button", { name: /^Morning brief/ }).waitFor();
   assert.deepEqual(await menu(), kept);
   await shot("work-column");
-  await work.getByRole("button", { name: "Hide Work's list" }).click();
+  await page.getByRole("button", { name: "Hide side column" }).click();
   await expect(page.locator(".shell")).not.toHaveClass(/with-side/);
   assert.equal((await snap()).settings.sidebar.collapsed, true);
   await row("All").click();
@@ -206,12 +207,12 @@ try {
   await row("Home").click();
   await expect(botrow.locator(".botrow-tag")).toContainText(otherName);
   // Unfolded, the bots are a list beside the chat, with the one on show marked.
-  await page.getByRole("button", { name: "Show your bots", exact: true }).click();
+  await page.getByRole("button", { name: "Show side column", exact: true }).click();
   const bots = page.getByRole("complementary", { name: "Your bots" });
   await expect(bots.locator(".botcard-wrap.selected")).toContainText(otherName);
   await expect(page.getByRole("group", { name: "Your bots" })).toHaveCount(0);
   await shot("main-bots");
-  await bots.getByRole("button", { name: "Hide your bots" }).click();
+  await page.getByRole("button", { name: "Hide side column" }).click();
   await expect(botrow).toHaveCount(1);
   console.log("The menu survives a relaunch, the window opens on Main, and Main shows the bots as a row or a list.");
 

@@ -22,11 +22,7 @@ delete env.ELECTRON_RUN_AS_NODE;
 const launch = () => _electron.launch({ args: ["."], env, timeout: 300000 });
 const long = { timeout: 120000 };
 
-let app = await launch();
-await atHome(await home(app));
-await app.close();
-
-// ---- The chats, in made-up words, and one stored page for a rich UI panel.
+// Seed the transcripts before the first launch migrates the workspace to SQLite.
 const file = join(dir, "data", "workspace.json");
 const ws = JSON.parse(readFileSync(file, "utf8"));
 ws.settings.onboarded = true;
@@ -83,20 +79,20 @@ const turn = randomUUID();
 const ask = (seq, panelId, more = {}) => ({ seq, panelId, runId: turn, botId: "pip", at: Date.now(), ...more });
 // The chat's pane in the main process's state, sent to the window as after a bot's tool call.
 const setPane = (chatId, pane) =>
-  app.evaluate((_, { chatId, pane }) => {
-    const chat = globalThis.__live().chats.find((c) => c.id === chatId);
+  app.evaluate(async (_, { chatId, pane }) => {
+    const chat = (await globalThis.__live()).chats.find((c) => c.id === chatId);
     chat.pane = pane;
-    globalThis.__push();
+    await globalThis.__push();
   }, { chatId, pane });
 const push = () => app.evaluate(() => globalThis.__push());
 const calls = () => app.evaluate(() => globalThis.__calls.map((c) => c.filter((x) => x !== undefined && x !== null)));
 const clearCalls = () => app.evaluate(() => void (globalThis.__calls = []));
-const realPane = (chatId) => app.evaluate((_, id) => JSON.parse(JSON.stringify(globalThis.__live().chats.find((c) => c.id === id).pane ?? null)), chatId);
+const realPane = (chatId) => app.evaluate(async (_, id) => (await globalThis.__live()).chats.find((c) => c.id === id).pane ?? null, chatId);
 // Workspace.snapshot() clones the runs array, but (for ordinary runs) keeps each run object. Seed
 // through that shared object so sidePane.act() sees the same active turn as the rendered snapshot.
 const seedLiveRun = (run) =>
-  app.evaluate((_, value) => {
-    const live = globalThis.__live();
+  app.evaluate(async (_, value) => {
+    const live = await globalThis.__live();
     const target = live.runs.find((candidate) => candidate.chatId === value.chatId);
     if (!target) throw new Error("The smoke fixture could not find the chat's workspace run.");
     Object.assign(target, value);
@@ -127,7 +123,7 @@ const tab = (name) => page.getByRole("tab", { name: new RegExp("^" + name) });
 const toggle = () => page.locator(".chathead-details");
 const paneWidth = () => pane().evaluate((el) => Math.round(el.getBoundingClientRect().width));
 
-app = await launch();
+const app = await launch();
 try {
   page = await home(app);
   page.on("pageerror", (e) => errors.push(e.message));
@@ -136,10 +132,10 @@ try {
   // The main process's live state, the person's sidePane() calls watched, and made-up phone status.
   await app.evaluate(({ BrowserWindow, ipcMain }) => {
     const win = BrowserWindow.getAllWindows()[0];
-    const event = () => ({ senderFrame: { url: win.webContents.getURL() }, sender: win.webContents });
+    const event = () => ({ senderFrame: win.webContents.mainFrame, sender: win.webContents });
     const snapshot = ipcMain._invokeHandlers.get("snapshot");
     globalThis.__live = () => snapshot(event());
-    globalThis.__push = () => win.webContents.send("changed", globalThis.__live());
+    globalThis.__push = async () => win.webContents.send("changed", await globalThis.__live());
     const act = ipcMain._invokeHandlers.get("sidePane");
     globalThis.__calls = [];
     ipcMain.removeHandler("sidePane");
@@ -180,10 +176,16 @@ try {
   await expect(pane()).toHaveCount(0);
   await toggle().click();
   await clearCalls();
-  // ---- Details, as before: the pane is narrow, with the Artifacts tab alongside it.
+  // A fresh chat keeps the conversation wide. Opening its views keeps the bot's details accessible.
   await expect(pane()).toBeVisible(long);
   await expect(page.locator(".side-pane .chat-side")).toBeVisible();
   await expect(page.getByRole("tablist", { name: "Side pane tabs" })).toHaveCount(1);
+  await expect(tab("Thread")).toHaveAttribute("aria-selected", "true");
+  await tab("Plan").click();
+  await expect(page.getByRole("tabpanel", { name: "Plan" })).toBeVisible();
+  await tab("Activity").click();
+  await expect(page.getByRole("tabpanel", { name: "Activity" })).toBeVisible();
+  await tab("Thread").click();
   await expect(tab("Artifacts")).toBeVisible();
   await expect.poll(paneWidth, long).toBe(316);
   await bothThemes("01-details");
@@ -251,7 +253,7 @@ try {
   await setPane(main, { panels: [table, web], active: web.id, ask: ask(2, web.id) });
   await expect(tab("Example site")).toHaveAttribute("aria-selected", "true");
   await expect(tab("Plant list")).toBeVisible();
-  await expect(tab("Details")).toBeVisible();
+  await expect(tab("Thread")).toBeVisible();
   await expect(tab("Artifacts")).toBeVisible();
   // The website viewer: the app's viewer partition, an https address, nothing that loosens it.
   const viewer = page.locator(".side-pane webview");
@@ -273,15 +275,15 @@ try {
   await expect.poll(calls).toEqual([[main, "select", table.id]]);
   await expect.poll(async () => (await realPane(main)).active).toBe(table.id);
   await expect(viewer).toHaveCount(1);
-  await tab("Details").click();
+  await tab("Thread").click();
   await expect.poll(calls).toEqual([[main, "select", table.id], [main, "select"]]);
-  await expect.poll(paneWidth, long).toBe(320);
+  await expect.poll(paneWidth).toBe(316);
   await tab("Plant list").click();
   await expect.poll(paneWidth, long).toBeGreaterThan(400);
   // How wide the pane is beside a panel, in a smaller and a larger window.
   for (const width of [1280, 1600]) {
     await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 900), width);
-    await expect.poll(paneWidth, long).toBe(Math.round(Math.min(640, Math.max(360, width * 0.38))));
+    await expect.poll(paneWidth).toBe(Math.round(Math.min(680, Math.max(380, width * 0.4))));
     await shot("02-table-" + width + "-light");
   }
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
@@ -297,10 +299,10 @@ try {
   await expect(pane()).toHaveCount(0);
 
   // ---- A new panel while closed waits as a tab: a dot on the header button, and on its tab.
-  await app.evaluate((_, { main, screen }) => {
-    const chat = globalThis.__live().chats.find((c) => c.id === main);
+  await app.evaluate(async (_, { main, screen }) => {
+    const chat = (await globalThis.__live()).chats.find((c) => c.id === main);
     chat.pane.panels.push({ ...screen, unseen: true });
-    globalThis.__push();
+    await globalThis.__push();
   }, { main, screen });
   await expect(toggle().locator(".pane-dot")).toBeVisible(long);
   await clearCalls();
@@ -368,7 +370,7 @@ try {
   const eight = Array.from({ length: 8 }, (_, i) => ({ ...table, id: randomUUID(), title: ["Plant list", "Watering", "Seed costs", "Tool shed", "Volunteers", "Harvest log", "Compost", "Bed map"][i], botId: ["pip", "scout", "patch"][i % 3] }));
   await setPane(main, { panels: eight, active: eight[7].id, ask: ask(5, eight[7].id) });
   await expect(tab("Bed map")).toHaveAttribute("aria-selected", "true", long);
-  await expect(page.getByRole("tab")).toHaveCount(10);
+  await expect(pane().getByRole("tab")).toHaveCount(13);
   const strip = await page.getByRole("tablist", { name: "Side pane tabs" }).evaluate((el) => ({ scrolls: el.scrollWidth > el.clientWidth, inView: (() => { const t = el.querySelector('[aria-selected="true"]').getBoundingClientRect(), s = el.getBoundingClientRect(); return t.right <= s.right + 1 && t.left >= s.left - 1; })() }));
   assert.deepEqual(strip, { scrolls: true, inView: true });
   await clearCalls();
@@ -407,17 +409,17 @@ try {
   // ---- A group chat: its side-pane button is present before bot panels, which follow Artifacts.
   await openChat(group);
   await expect(toggle()).toHaveCount(1);
-  await expect(toggle()).toHaveAccessibleName("Side pane");
+  await expect(toggle()).toHaveAccessibleName("Chat views");
   await setPane(group, { panels: [{ ...table, botId: "scout" }], active: table.id, ask: { seq: 1, panelId: table.id, runId: turn, botId: "scout", at: Date.now() } });
   await expect(pane()).toBeVisible(long);
-  await expect(tab("Details")).toHaveCount(0);
+  await expect(tab("Thread")).toHaveCount(0);
   assert.deepEqual(
     await page.getByRole("tab").evaluateAll((tabs) => tabs.map((tab) => tab.querySelector(".pane-tab-title")?.textContent)),
-    ["Artifacts", "Plant list"],
+    ["Plan", "Files", "Activity", "Artifacts", "Plant list"],
     "the group pane tab precedes bot panels",
   );
   await expect(page.locator(".pane-meta")).toContainText("Opened by Scout");
-  await expect(page.getByRole("button", { name: "Side pane", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Chat views", exact: true })).toBeVisible();
   await shot("08-group-light");
 
   // ---- A narrow window: a drawer over the conversation, with a scrim and a close button.

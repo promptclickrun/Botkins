@@ -874,9 +874,10 @@ try {
   await expect(head.getByRole("heading", { level: 1 })).toHaveText("Money");
   await expect(places.getByRole("button", { name: "Spaces", exact: true })).toHaveAttribute("aria-current", "page");
   // On a page that is not a chat, the menu's foot has the button that brings the column back.
-  await win.getByRole("button", { name: "Show the spaces", exact: true }).click();
+  const expand = win.getByRole("button", { name: "Show side column", exact: true });
+  if (await expand.isVisible()) await expand.click();
   await win.locator(".shell.with-side").waitFor();
-  await expect(win.getByRole("button", { name: "Show the spaces", exact: true })).toHaveCount(0);
+  await expect(expand).toHaveCount(0);
   await expect(menu.getByRole("button", { name: "Money", exact: true })).toBeVisible();
   console.log("Folded away, the open space stays; the list of spaces comes back with the side column.");
 

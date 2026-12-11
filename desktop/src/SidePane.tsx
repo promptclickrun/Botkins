@@ -1,4 +1,4 @@
-// The pane beside a chat (docs/SIDE_PANE.md). A one-bot chat's own Details come first; then one tab
+// The pane beside a chat (docs/SIDE_PANE.md). The thread's own views come first; then one tab
 // for each panel a bot opened there: a page it wrote (in the sandboxed frame of an html block), a
 // table, a website in the app's own viewer, or the Screen panel. The tabs live in the chat's state,
 // so a phone sees the same ones; what the person does with them goes back through sidePane().
@@ -8,6 +8,8 @@ import { AppWindow, ArrowLeft, ArrowRight, ExternalLink, GitFork, File, FileAudi
 import { BotAvatar, type AvatarState } from "./Avatar";
 import { PullRequestPanel } from "./PullRequestPanel";
 import ChatSide, { type CardComputer, type ChatDetails } from "./ChatSide";
+import { TodoItems } from "./ChatActivity";
+import { memberTeam } from "./teamAccess";
 import ComputerPanel from "./ComputerPanel";
 import DeviceSimulatorPanel from "./DeviceSimulatorPanel";
 import { talk } from "./ComposerVoice";
@@ -130,6 +132,7 @@ export function useNarrow(beside = false) {
 const KIND_ICONS = { rich_ui: AppWindow, table: Table2, web: Globe, screen: MonitorUp, device: Smartphone } as const;
 const KIND_NAMES = { rich_ui: "View", table: "Table", web: "Website", screen: "Screen", device: "Simulator" } as const;
 const DETAILS = "details";
+const PLAN = "plan";
 const ARTIFACTS = "artifacts";
 // A chat's workspace files (FilesPanel.tsx): a tab of the pane's own, there when the computer has them.
 const FILES = "files";
@@ -261,31 +264,34 @@ export default function SidePane({
     setPicked(ARTIFACTS);
   }, [preview?.item.id, preview?.local]);
   const showFiles = filesOffered(state);
-  // A tab that is gone shows Details instead, or in a group chat the newest panel.
+  // A missing selection falls back to the thread, or the newest group panel.
   const shownPanel = panels.find((p) => p.id === wanted) ?? (group ? panels.filter(p => p.kind !== "screen").at(-1) : undefined);
-  const front =
-    wanted === "pull" && pull ? "pull" : wanted === ARTIFACTS ? ARTIFACTS : wanted === FILES && showFiles ? FILES : wanted === COMPUTER && computerTab ? COMPUTER : wanted === WORKER && workerRow ? WORKER : wanted === ACTIVITY && hasActivity ? ACTIVITY : wanted === CREW && crew ? CREW : wanted === ROUTE && routeRun ? ROUTE : shownPanel?.id ?? (group ? ARTIFACTS : DETAILS);
-  const inspecting = front === ACTIVITY || front === CREW || front === ROUTE || front === WORKER;
   const tabs: { id: string; panel?: PanePanel }[] = [
     ...(group ? [] : [{ id: DETAILS }]),
+    { id: PLAN },
+    ...(showFiles ? [{ id: FILES }] : []),
+    { id: ACTIVITY },
+    { id: ARTIFACTS },
     ...(workerRow ? [{ id: WORKER }] : []),
-    ...(hasActivity ? [{ id: ACTIVITY }] : []),
     ...(crew ? [{ id: CREW }] : []),
     ...(routeRun ? [{ id: ROUTE }] : []),
-    { id: ARTIFACTS },
-    ...(showFiles ? [{ id: FILES }] : []),
     ...(computerTab ? [{ id: COMPUTER }] : []),
     ...(pull ? [{ id: "pull" }] : []),
     ...panels.map((panel) => ({ id: panel.id, panel })),
   ];
+  const front = wanted && tabs.some((t) => t.id === wanted) ? wanted : shownPanel?.id ?? (group ? ARTIFACTS : DETAILS);
+  const inspecting = front === ACTIVITY || front === CREW || front === ROUTE || front === WORKER;
+  const project = front === PLAN && chat.projectId && !memberTeam(state) && !state.remote?.using?.member
+    ? state.projects?.find((p) => p.id === chat.projectId)
+    : undefined;
   const showTabs = true;
   const botOf = (id: string) => state.bots.find((b) => b.id === id);
 
   const select = (id: string) => {
-    if (id === ARTIFACTS || id === FILES || id === "pull" || id === ACTIVITY || id === CREW || id === ROUTE || id === WORKER || id === COMPUTER) { setPicked(id); return; }
+    if (id !== DETAILS && !panels.some((panel) => panel.id === id)) { setPicked(id); return; }
     const panelId = id === DETAILS ? null : id;
     setPicked(panelId);
-    paneAction(chat.id, "select", panelId);
+    if (active !== panelId) paneAction(chat.id, "select", panelId);
   };
   const remove = (panel: PanePanel) => paneAction(chat.id, "remove", panel.id);
   const pin = (panel: PanePanel) => paneAction(chat.id, panel.pinned ? "unpin" : "pin", panel.id);
@@ -375,7 +381,7 @@ export default function SidePane({
           return;
         }
         // Esc in the full-screen panel is that dialog's own.
-        if (drawer && e.key === "Escape" && !e.defaultPrevented && !(e.target instanceof Element && e.target.closest("dialog"))) {
+        if (e.key === "Escape" && !e.defaultPrevented && !(e.target instanceof Element && e.target.closest("dialog, input, textarea, [role=menu]"))) {
           e.preventDefault();
           close();
         }
@@ -399,7 +405,7 @@ export default function SidePane({
                 const selected = id === front;
                 const who = panel ? botOf(panel.botId) : undefined;
                 const Icon = panel ? KIND_ICONS[panel.kind] : id === ARTIFACTS ? File : id === FILES ? FolderTree : id === COMPUTER ? Monitor : id === WORKER ? Users : id === ACTIVITY ? ListTree : id === CREW ? Users : id === ROUTE ? GitFork : Info;
-                const title = panel ? panel.title : id === "pull" ? "Pull request" : id === ARTIFACTS ? "Artifacts" : id === FILES ? "Files" : id === COMPUTER ? "Computer" : id === WORKER ? "Agents" : id === ACTIVITY ? "Activity" : id === CREW ? "Crew" : id === ROUTE ? "Route" : "Details";
+                const title = panel ? panel.title : id === "pull" ? "Pull request" : id === PLAN ? "Plan" : id === ARTIFACTS ? "Artifacts" : id === FILES ? "Files" : id === COMPUTER ? "Computer" : id === WORKER ? "Agents" : id === ACTIVITY ? "Activity" : id === CREW ? "Crew" : id === ROUTE ? "Route" : "Thread";
                 const name = title + (panel ? ", " + KIND_NAMES[panel.kind].toLowerCase() + " from " + (who?.name ?? "a removed bot") : "") + (panel?.pinned ? ", pinned" : "") + (panel?.unseen && !selected ? ", new" : "");
                 return (
                   <div key={id} className={"pane-tab" + (selected ? " selected" : "") + (panel?.pinned ? " pinned" : "")}>
@@ -414,7 +420,7 @@ export default function SidePane({
                       tabIndex={selected ? 0 : -1}
                       onClick={() => select(id)}
                     >
-                      <Icon size={14} aria-hidden="true" className="pane-kind" />
+                      {(panel || ![DETAILS, PLAN, FILES, ACTIVITY].includes(id)) && <Icon size={14} aria-hidden="true" className="pane-kind" />}
                       <span className="pane-tab-title">{title}</span>
                       {id === CREW && crew && <span className="pane-count" aria-hidden="true">{crew.members.length}</span>}
                       {who && <BotAvatar bot={who} size={16} badge={false} />}
@@ -470,6 +476,25 @@ export default function SidePane({
         </div>
       )}
       <div className="pane-bodies">
+        {front === PLAN && (
+          <Body chatId={chat.id} id={PLAN} tabs={showTabs} className="plan">
+            {details?.todos.length ? (
+              <section aria-label="Thread plan">
+                <h3 className="group-label">Thread plan</h3>
+                <TodoItems todos={details.todos} />
+              </section>
+            ) : !project && <p className="muted">No plan in this thread yet.</p>}
+            {project && (
+              <section aria-label="Project plan">
+                <h3 className="group-label">{project.name}</h3>
+                {project.description && <p>{project.description}</p>}
+                {project.todos.length ? (
+                  <TodoItems todos={project.todos.map((t) => ({ id: t.id, title: t.text, status: t.done ? "done" : "pending" }))} />
+                ) : <p className="muted">No project to-dos yet.</p>}
+              </section>
+            )}
+          </Body>
+        )}
         {!group && front === DETAILS && (
           <Body chatId={chat.id} id={DETAILS} tabs={showTabs}>
             <ChatSide
@@ -505,7 +530,10 @@ export default function SidePane({
             <WorkerInspectorPanel state={state} rows={chatWorkers} selectedId={selectedWorkerId} select={setSelectedWorkerId} />
           </Body>
         )}
-        {front === ACTIVITY && filteredActivityRun && (
+        {front === ACTIVITY && !hasActivity && (
+          <Body chatId={chat.id} id={ACTIVITY} tabs={showTabs} className="plan"><p className="muted">No activity to show for this turn.</p></Body>
+        )}
+        {front === ACTIVITY && hasActivity && filteredActivityRun && (
           <Body chatId={chat.id} id={ACTIVITY} tabs={showTabs} className="inspect">
             <ActivityPanel
               key={filteredActivityRun.id}

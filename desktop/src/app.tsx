@@ -13,14 +13,12 @@ import { detectClientTimeZone } from "./shared/timezones";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  ArrowRight,
+  Inbox as InboxIcon,
   BrainCircuit,
   SlidersHorizontal,
   ChevronRight,
-  CircleAlert,
   MailOpen,
   PanelLeftOpen,
-  Plus,
   Search,
   SquarePen,
   Store,
@@ -28,7 +26,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import CommandPalette from "./CommandPalette";
-import { NeedsYou } from "./NeedsYou";
+import Inbox, { inboxCount } from "./Inbox";
 import type { PaletteItem, PaletteSource } from "./shared/commandPalette";
 import { MOD, menuPlaces, placeLabel, placeOrder, type Arranged, type Place } from "./places";
 import { PlaceIcon } from "./PlaceIcon";
@@ -75,7 +73,7 @@ import { ProfileSetupInline } from "./ProfileSettings";
 import RequestPanel from "./RequestPanel";
 import { ProfileMigrationPrompt, useMigrationPrompt } from "./ProfileSettings";
 import type { Attachment, BoardItem, Bot, Chat, MarketAgentTemplate, MentionInput, Message, MessageAgent, ModelChoice, Project, State } from "./types";
-import ProjectWorkspace, { AgentPicker } from "./ProjectWorkspace";
+import ProjectWorkspace, { AgentPicker, type StudioTab } from "./ProjectWorkspace";
 import { hasCoordinator } from "./ProjectCoordinator";
 import { nextAgent } from "./shared/projectCoordinator";
 import { canUseProject } from "./access";
@@ -121,7 +119,7 @@ function readSavedSideWidth(): number | null {
 // Work is three pages with tabs between them (Routines, Projects, Tasks); Activity and Usage open from its top.
 // With Spaces ("spaces-v1"), a space's page and All spaces take the Today page's place (src/SpacePage.tsx).
 // All is the side menu's last place: every place as a tile (src/AllPage.tsx).
-type Page = "Home" | "Today" | "Chats" | "Wiki" | "Market" | WorkTab | "Activity" | "Usage" | "Space" | "AllSpaces" | "All";
+type Page = "Home" | "Inbox" | "Today" | "Chats" | "Wiki" | "Market" | WorkTab | "Activity" | "Usage" | "Space" | "AllSpaces" | "All";
 const WORK_PAGES: Page[] = [...WORK_TABS, "Activity", "Usage"];
 type Modal = "" | "bot" | "chat" | "account" | "settings" | "model";
 const personalChat = (chat: Chat) =>
@@ -439,6 +437,8 @@ function App() {
   const [routineTarget, setRoutineTarget] = useState<{ id?: string; botId?: string; create?: boolean; n: number }>({ n: 0 });
   // Where Projects opens; `n` remounts the page for each visit (src/Projects.tsx).
   const [projectTarget, setProjectTarget] = useState<ProjectsTarget>({ n: 0 });
+  // A deferred chat handoff can unmount the workspace for a loading frame.
+  const [studioView, setStudioView] = useState<{ projectId: string; tab: StudioTab }>();
   // Where Tasks opens: an optional task/epic id or project filter (src/Tasks.tsx).
   const [taskTarget, setTaskTarget] = useState<TasksTarget>({ n: 0 });
   // Where the Wiki opens: a page's path, or its home (src/Wiki.tsx).
@@ -479,6 +479,10 @@ function App() {
   const compactedRef = useRef(false);
   const toggleSidebarRef = useRef(() => {});
   toggleSidebarRef.current = () => {
+    if (compactedRef.current) {
+      setSideKept(true);
+      return;
+    }
     const next = !collapsedRef.current;
     setCollapsedNow(next);
     api.setPreferences({ sidebar: { collapsed: next } } as Parameters<typeof api.setPreferences>[0]).catch((e) => {
@@ -617,6 +621,7 @@ function App() {
   }, [onScreen]);
   function nav(p: Page) {
     leave(() => {
+      if (p !== "Projects") setStudioView(undefined);
       setPage(p);
       setChatId("");
       setProfileId("");
@@ -701,6 +706,7 @@ function App() {
     open(id, undefined, "Projects");
   }
   function projects(target: Omit<ProjectsTarget, "n"> = {}) {
+    setStudioView(undefined);
     leave(() => {
       nav("Projects");
       setProjectTarget((t) => ({ ...target, n: t.n + 1 }));
@@ -1260,7 +1266,6 @@ function App() {
   const stream = state.streams[chatId];
   const chatIds = chatIdsOf(state.chats);
   const hostRequests = state.requests.filter((r) => r.nodeJob || !chatIds.has(r.chatId));
-  const elsewhere = state.requests.find((r) => r.chatId !== chatId && !r.nodeJob && chatIds.has(r.chatId));
   const profileBot = state.bots.find((b) => b.id === profileId);
   const deferredChat = chatSwitching ? switchHold.shown : (targetChatDeferred ?? targetChatNow);
   const deferredBot = deferredChat ? state.bots.find((b) => b.id === deferredChat.botId) : undefined;
@@ -1302,6 +1307,8 @@ function App() {
   // the menu; its section of spaces is drawn under them.
   // All keeps one order, so a tile is where it was after it is pinned or moved on the menu.
   const allowedPlaces = placeOrder(state.settings.sidebar?.order).filter(placeAllowed);
+  const canInbox = canChat || placeAllowed("Work");
+  const waiting = canInbox ? inboxCount(state) : 0;
   const menuRows = menuPlaces(state.settings.sidebar).filter(placeAllowed);
   // What the command palette searches. Only built while it is open, so a closed palette costs nothing.
   const paletteSource: PaletteSource | null = palette
@@ -1309,7 +1316,7 @@ function App() {
         bots: canViewAgents ? state.bots : [],
         chats: state.chats.map((c) => ({ id: c.id, title: c.title, botId: c.botId, archived: c.archived, time: c.time, routine: isRoutineChat(c), messages: c.messages })),
         projects: memberHost ? [] : state.projects?.map((p) => ({ id: p.id, name: p.name })),
-        places: [...allowedPlaces.map((p) => ({ id: p, title: placeLabel(p) })), { id: "All", title: "All" }],
+        places: [...(canInbox ? [{ id: "Inbox", title: "Inbox" }] : []), ...allowedPlaces.map((p) => ({ id: p, title: placeLabel(p) })), { id: "All", title: "All" }],
         // The sections a team member may not open are left to Settings itself, which says so there.
         settings: memberHost ? [] : Object.entries(SECTION_TEXT).map(([id, section]) => ({ tab: id, title: section.label, words: section.about + " " + (section.words ?? "") })),
       }
@@ -1321,7 +1328,7 @@ function App() {
       const b = state.bots.find((x) => x.id === item.target);
       if (b) botChat(b);
     } else if (item.kind === "project") projects({ projectId: item.target });
-    else if (item.kind === "place") goPlace(item.target as Place | "All");
+    else if (item.kind === "place") goPlace(item.target as Place | "All" | "Inbox");
     else if (item.kind === "setting") settings(item.target);
   };
   // "@bot prompt" in the palette: a new thread with that bot, the prompt sent at once.
@@ -1339,12 +1346,14 @@ function App() {
     else nav("Home");
   };
   wikiRef.current = () => wiki();
-  const goPlace = (p: Place | "All") =>
+  const goPlace = (p: Place | "All" | "Inbox") =>
     p === "Home" ? goMain() : p === "Work" ? openWork() : p === "Wiki" ? wiki() : p === "Projects" ? projects() : p === "Routines" ? routines() : p === "Spaces" ? nav("AllSpaces") : nav(p);
   const arrange = (next: Arranged, said: string) => {
     setArranged(said);
     void api.setPreferences({ sidebar: next } as Parameters<typeof api.setPreferences>[0]).catch(fail);
   };
+  const compacted = !collapsed && autoCompactSide(paneBeside, viewportWidth, sideKept);
+  const sideShown = !collapsed && !compacted;
   // Which of Work's pages is open, as its side list names them.
   const workAt: WorkPlace | "" =
     page === "Routines" ? (routineSection === "workflows" ? "Workflows" : "Routines") : page === "Projects" || page === "Tasks" || page === "Activity" || page === "Usage" ? page : "";
@@ -1356,7 +1365,7 @@ function App() {
       if (tab === "Routines") setRoutineSection("routines");
       workPage(tab);
     },
-    side: !collapsed && !!workAt && !chat,
+    side: sideShown && !!workAt && !chat,
     section: routineSection,
     setSection: setRoutineSection,
     activity: () => nav("Activity"),
@@ -1382,29 +1391,26 @@ function App() {
     return (workerLinks.current.column = { open: workerOpen, selected });
   };
   // Asked for while the column is folded for the pane: it comes back for as long as that pane stays open.
-  const foldSide = () => (compactedRef.current ? setSideKept(true) : toggleSidebarRef.current());
+  const foldSide = () => toggleSidebarRef.current();
   const mainLens = page === "Home";
-  // The column between the menu and the page: what it lists follows the place (src/SideColumn.tsx).
-  // `what` is how the buttons that fold it away and bring it back name it.
-  const sideContent: { label: string; what: string; node: ReactNode } | null =
+  // The list below the pinned destinations follows the current workspace.
+  const sideContent: { label: string; node: ReactNode } | null =
     hostDown || profileBot ? null
-    : chat && bot && mainLens && canViewAgents ? {
+    : canViewAgents && ((chat && (mainLens || workspaceProject)) || page === "Inbox" || page === "All" || page === "Wiki" || page === "Market" || page === "Today") ? {
         label: "Your bots",
-        what: "your bots",
         node: (
           <BotsSection
             state={state}
             actions={actions}
             className="bots-col"
-            selected={bot.id}
-            column={{ collapse: <FoldSide fold={foldSide} what="your bots" />, canAdd: teamCan(state, "agents", "create") }}
+            selected={chat ? bot?.id : undefined}
+            column={{ collapse: null, canAdd: teamCan(state, "agents", "create") }}
           />
         ),
       }
-    : chat && bot ? { label: "Threads", what: "threads", node: <ChatListColumn state={state} actions={actions} selectedChatId={openWorkerRow ? undefined : chat.id} workers={columnWorkers(openWorkerRow?.id)} fold={<FoldSide fold={foldSide} what="threads" />} /> }
+    : chat && bot ? { label: "Threads", node: <ChatListColumn state={state} actions={actions} selectedChatId={openWorkerRow ? undefined : chat.id} workers={columnWorkers(openWorkerRow?.id)} fold={null} /> }
     : workAt ? {
         label: "Work",
-        what: "Work's list",
         node: (
           <WorkColumn
             work={work}
@@ -1418,19 +1424,17 @@ function App() {
               Workflows: (state.workflows ?? []).length,
               Projects: (state.projects ?? []).length,
             }}
-            fold={foldSide}
           />
         ),
       }
     : (page === "Space" || page === "AllSpaces") && placeAllowed("Spaces") ? {
         label: "Spaces",
-        what: "the spaces",
         node: (
           <>
             <SidebarSpaces
               state={state}
               collapsed={false}
-              fold={<FoldSide fold={foldSide} what="the spaces" />}
+              fold={null}
               selected={page === "Space" ? spaceId : "all"}
               openSpace={openSpace}
               openAll={() => nav("AllSpaces")}
@@ -1441,8 +1445,6 @@ function App() {
       }
     : null;
   // A side pane open beside the chat folds the column to the rail on a medium window; it comes back when the pane closes.
-  const compacted = !collapsed && !!sideContent && autoCompactSide(paneBeside, viewportWidth, sideKept);
-  const sideShown = !collapsed && !!sideContent && !compacted;
   const sideWidth = clampSideColumnWidth(savedSideWidth, viewportWidth);
   compactedRef.current = compacted;
   const sideResize: SideColumnResize = {
@@ -1471,40 +1473,40 @@ function App() {
   return (
     <AvatarAnimations enabled={state.settings.appearance.avatarAnimations !== false}>
     <BackdropLayer backdrop={backdropOf(state.settings.appearance.backdrop)} />
-    <div className={"shell collapsed" + (sideShown ? " with-side" : "") + (resizingSide ? " resizing-side" : "")} style={shellStyle} inert={modal === "settings"}>
+    <div className={"shell collapsed team-shell" + (sideShown ? " with-side" : "") + (resizingSide ? " resizing-side" : "")} style={shellStyle} inert={modal === "settings"}>
       <aside aria-label="Side menu">
-        {/* The menu: New chat (the phone's +), the places the person keeps on it in their order, then All. */}
-        {canChat && (
-          <button type="button" className="newchat" aria-label="New chat" title="New chat" onClick={() => setModal("chat")}>
-            <Plus size={19} />
+        <div className="team-head">
+          {sideShown ? <FoldSide fold={foldSide} what="side column" /> : (
+            <button type="button" className="icon-btn" aria-label="Show side column" title={"Show side column (" + MOD + "B)"} onClick={foldSide}><PanelLeftOpen size={18} /></button>
+          )}
+          {canChat && <button type="button" className="icon-btn newchat" aria-label="New chat" title="New chat" onClick={() => setModal("chat")}><SquarePen size={19} /></button>}
+        </div>
+        <button type="button" className="team-search" aria-label="Search" title={"Search (" + MOD + "K)"} onClick={() => setPalette(true)}>
+          <Search size={17} />{sideShown && <>Search<kbd>{MOD}K</kbd></>}
+        </button>
+        {canInbox && (
+          <button type="button" className="team-inbox" aria-label={waiting ? `Inbox, ${waiting} need you` : "Inbox"} title="Inbox" aria-current={page === "Inbox" ? "page" : undefined} onClick={() => nav("Inbox")}>
+            <InboxIcon size={19} /><span>Inbox</span>{waiting > 0 && <span className="count-badge waiting">{waiting}</span>}
           </button>
         )}
-        {/* What bots wait on the person for, at the top: inline Allow and Deny for an ordinary approval (NeedsYou.tsx). */}
-        {canChat && <NeedsYou requests={state.requests ?? []} bots={state.bots} open={(id) => open(id)} fail={fail} />}
         <MenuPlaces
           rows={menuRows}
           sidebar={state.settings.sidebar}
-          collapsed
+          collapsed={!sideShown}
           selected={menuSelected}
           go={goPlace}
           arrange={arrange}
           notes={(p) => {
             const working = p === "Work" && Object.keys(state.streams).length > 0;
             const unreadChats = p === "Chats" ? unreadCountOf(state.chats) : 0;
-            const waiting = p === "Work" ? work.waiting + (state.requests?.length ?? 0) : 0;
             return {
-              described: [working && "Bots are working", unreadChats > 0 && unreadChats + " unread", waiting > 0 && waiting + " need you"].filter(Boolean).join(", ") || undefined,
+              described: [working && "Bots are working", unreadChats > 0 && unreadChats + " unread"].filter(Boolean).join(", ") || undefined,
               after: (
                 <>
-                  {working && !waiting && <i />}
+                  {working && <i />}
                   {unreadChats > 0 && (
                     <span className="count-badge" aria-hidden="true">
                       {unreadChats}
-                    </span>
-                  )}
-                  {waiting > 0 && (
-                    <span className="count-badge waiting" aria-hidden="true">
-                      {waiting}
                     </span>
                   )}
                 </>
@@ -1518,18 +1520,11 @@ function App() {
             {arranged}
           </span>
         )}
-        {/* At the foot: the computer in use (its menu switches computers and opens the model
-            providers and Admin mode) and Settings. */}
+        {sideShown && <SideColumn label={sideContent?.label ?? "Side menu"} resize={sideResize}>{sideContent?.node}</SideColumn>}
         <div className="sidebar-foot">
-          {/* A folded side column comes back from here on a page that has no button of its own for it (a chat's header has one). */}
-          {sideContent && collapsed && !chat && (
-            <button type="button" className="settings-link side-unfold" aria-label={"Show " + sideContent.what} title={"Show " + sideContent.what + " (" + MOD + "B)"} onClick={foldSide}>
-              <PanelLeftOpen size={19} />
-            </button>
-          )}
           <HostSwitcher
             state={state}
-            collapsed
+            collapsed={!sideShown}
             connect={() => settings("Computers")}
             admin={() => settings("Team")}
             models={{
@@ -1544,16 +1539,12 @@ function App() {
               open: () => settings("Account"),
             }}
           />
-          <button type="button" className="settings-link" aria-label="Search" title={"Search (" + MOD + "K)"} onClick={() => setPalette(true)}>
-            <Search size={19} />
-          </button>
           <button className="settings-link" aria-label="Settings" title={"Settings (" + MOD + ",)"} onClick={() => settings("General")}>
             <SlidersHorizontal size={19} />
             {settingsBadge > 0 && <span className="settings-badge" aria-hidden="true">{settingsBadge}</span>}
           </button>
         </div>
       </aside>
-      {sideShown && <SideColumn label={sideContent.label} resize={sideResize}>{sideContent.node}</SideColumn>}
       <main>
         {!hostDown && <HostBanner state={state} pairAgain={() => settings("Computers")} />}
         {hostRequests.length > 0 && (
@@ -1565,16 +1556,6 @@ function App() {
               bot={hostRequests[0].sourceBotName || state.nodeHost?.name || "Node host"}
             />
           </div>
-        )}
-        {elsewhere && (
-          <button
-            className="request-banner"
-            onClick={() => open(elsewhere.chatId)}
-          >
-            <CircleAlert size={16} />
-            {state.bots.find((b) => b.id === elsewhere.botId)?.name} needs your
-            input <ArrowRight size={14} />
-          </button>
         )}
         {error && (
           <div role="alert" className="error">
@@ -1590,15 +1571,21 @@ function App() {
           <div className="content">
             <LoadingGrid label="Loading" />
           </div>
+        ) : deferredPage === "Inbox" && canInbox ? (
+          <Inbox state={state} openChat={(id) => open(id)} openTask={(task) => openTask(task.id, task.projectId)} openProject={(id) => projects({ projectId: id })} fail={fail} />
         ) : deferredChat && deferredBot && openWorkerRow?.chatId === deferredChat.id ? (
           <div className="chat-with-list">
             <WorkerThread key={openWorkerRow.id} state={state} row={openWorkerRow} back={() => open(openWorkerRow.chatId)} />
           </div>
         ) : deferredChat && deferredBot && workspaceProject ? (
           <ProjectWorkspace
+            key={workspaceProject.id}
             state={state}
             project={workspaceProject}
             chat={deferredChat}
+            tab={studioView?.projectId === workspaceProject.id ? studioView.tab : "plan"}
+            selectTab={(tab) => setStudioView({ projectId: workspaceProject.id, tab })}
+            openProject={(id) => projects({ projectId: id })}
             openChat={(id) => open(id, undefined, "Projects")}
             openProjectChat={() => void openProjectChat(workspaceProject.id).catch(fail)}
             newThread={canChat ? () => { setChatProject(workspaceProject.id); setModal("chat"); } : undefined}
@@ -1607,14 +1594,7 @@ function App() {
           >
           <ChatView
             paneAsDrawer
-            listShown={!collapsed}
-            toggleList={foldSide}
-            listName={deferredPage === "Home" ? "your bots" : "threads"}
-            row={
-              deferredPage === "Home" && collapsed && canViewAgents && (deferredChat.botIds?.length ?? 0) <= 1 ? (
-                <BotRow state={state} bot={deferredBot} face={botActivity(state, deferredBot.id)} actions={actions} canAdd={teamCan(state, "agents", "create")} />
-              ) : undefined
-            }
+            listShown={sideShown}
             updates={updates}
             completions={completionByHost.get(host)!}
             onScreen={onScreen === deferredChat.id}
@@ -1655,9 +1635,7 @@ function App() {
           <div className="chat-with-list">
           <ChatView
             listShown={!collapsed && !compacted}
-            toggleList={foldSide}
             onPaneBeside={setPaneBeside}
-            listName={deferredPage === "Home" ? "your bots" : "threads"}
             row={
               deferredPage === "Home" && collapsed && canViewAgents && (deferredChat.botIds?.length ?? 0) <= 1 ? (
                 <BotRow state={state} bot={deferredBot} face={botActivity(state, deferredBot.id)} actions={actions} canAdd={teamCan(state, "agents", "create")} />

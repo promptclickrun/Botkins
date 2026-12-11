@@ -82,12 +82,9 @@ export type ProjectWorkspaceProps = {
   newThread?: () => void;
   details: (section?: ProjectDetailsSection) => void;
   openTasks: (taskId?: string, filter?: TaskFilter) => void;
-  /** Optional shell hook to switch projects; falls back to window.botkins.projectChat + openChat. */
-  openProject?: (projectId: string) => void;
-  /** Optional initial/deep-linked Studio tab (defaults to "plan"). */
-  initialTab?: StudioTab;
-  /** Optional callback when the active Studio tab changes. */
-  onTabChange?: (tab: StudioTab) => void;
+  openProject: (projectId: string) => void;
+  tab: StudioTab;
+  selectTab: (tab: StudioTab) => void;
 };
 
 const TAB_ICONS: Record<StudioTab, typeof BookOpen> = {
@@ -109,15 +106,14 @@ export default function ProjectWorkspace({
   details,
   openTasks,
   openProject,
-  initialTab = "plan",
-  onTabChange,
+  tab,
+  selectTab,
 }: ProjectWorkspaceProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const [width, setWidth] = useState(() => (typeof window !== "undefined" ? window.innerWidth : 1280));
   const narrow = width <= STUDIO_DRAWER_WIDTH;
 
-  const [tab, setTab] = useState<StudioTab>(initialTab);
   const [desktopChatOpen, setDesktopChatOpen] = useState(true);
   const [drawerChatOpen, setDrawerChatOpen] = useState(false);
   const [threadFilter, setThreadFilter] = useState<ThreadFilter>("all");
@@ -134,15 +130,6 @@ export default function ProjectWorkspace({
   const coordinated = hasCoordinator(state);
   const hasArtifactsCap = hasProjectArtifacts(state);
   const spacesOn = hasSpaces(state);
-
-  useEffect(() => setTab(initialTab), [initialTab, project.id]);
-  useEffect(() => {
-    setThreadFilter("all");
-    setTaskFilter("all");
-    setActivityLimit(30);
-    setMenu("");
-    setError("");
-  }, [project.id]);
 
   useEffect(() => {
     const el = rootRef.current;
@@ -162,7 +149,6 @@ export default function ProjectWorkspace({
   const setChatVisible = useCallback((next: boolean) => (narrow ? setDrawerChatOpen(next) : setDesktopChatOpen(next)), [narrow]);
   const openInDock = useCallback((id: string) => { openChat(id); if (!chatVisible) setChatVisible(true); }, [openChat, chatVisible, setChatVisible]);
   const openOwnInDock = useCallback(() => { openProjectChat(); if (!chatVisible) setChatVisible(true); }, [openProjectChat, chatVisible, setChatVisible]);
-  const selectTab = (next: StudioTab) => { setTab(next); onTabChange?.(next); };
 
   useEffect(() => {
     if (!narrow || !chatVisible || menu) return;
@@ -215,8 +201,7 @@ export default function ProjectWorkspace({
   const switchProject = (id: string) => {
     setMenu("");
     if (id === project.id) return;
-    if (openProject) openProject(id);
-    else api?.projectChat?.(id).then(openChat, (e) => setError(clean(e)));
+    openProject(id);
   };
 
   const addTodoNow = async (e: React.FormEvent) => {

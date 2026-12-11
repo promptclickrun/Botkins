@@ -76,7 +76,7 @@ try {
 
   // The side pane, on its Files tab.
   const pane = page.getByRole("complementary", { name: "Side pane" });
-  if (!(await pane.count())) await page.getByRole("button", { name: "Details", exact: true }).click();
+  if (!(await pane.count())) await page.getByRole("button", { name: "Chat views", exact: true }).click();
   await pane.waitFor();
   await pane.getByRole("tab", { name: "Files", exact: true }).click();
   const files = pane.getByRole("region", { name: "Files" });
