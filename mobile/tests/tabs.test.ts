@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BAR_MAX, barFromOrder, barOf, barTabs, botTabLabel, USUAL_BAR, withoutPin, withPin, withPinMoved } from "../src/state/tabs";
+import { BAR_MAX, barFromOrder, barFromSidebar, barOf, barTabs, botTabLabel, USUAL_BAR, withoutPin, withPin, withPinMoved } from "../src/state/tabs";
+
+test("a phone-only Projects pin survives the desktop default and a full custom menu", () => {
+  assert.deepEqual(barFromSidebar(USUAL_BAR, ["chats", "work"]), ["chats", "projects"]);
+  assert.deepEqual(barFromSidebar(["chats", "projects", "market"], ["spaces", "market", "work"]), ["spaces", "projects", "market"]);
+  assert.deepEqual(barFromSidebar(["chats"], ["work", "spaces"]), ["work", "spaces"]);
+});
 
 test("a saved bar is made whole: unknown names dropped, each tab once, three at most", () => {
   assert.deepEqual(barOf(undefined), USUAL_BAR);
@@ -10,15 +16,17 @@ test("a saved bar is made whole: unknown names dropped, each tab once, three at 
   assert.deepEqual(barOf(["market", "work", "spaces", "chats"]), ["market", "work", "spaces"]);
   // Home was a tab to pin once. It is the first tab's other look now (prefs.mainChat): a bar that
   // names it loses it, and the bar every phone started with then becomes the usual one.
-  assert.deepEqual(USUAL_BAR, ["chats", "work"], "Main, Threads, Work, All");
+  assert.deepEqual(barOf(["chats", "work"]), ["chats", "work"], "an existing phone keeps Work on its bar");
   assert.deepEqual(barOf(["home", "work"]), USUAL_BAR);
   assert.deepEqual(barOf(["market", "home", "spaces"]), ["market", "spaces"]);
   assert.deepEqual(barOf(["home"]), []);
 });
 
-test("the bar always starts with the bot and ends with All", () => {
+test("the brief sits beside Threads without displacing a custom leading tab", () => {
   assert.deepEqual(barTabs([]), ["index", "all"]);
-  assert.deepEqual(barTabs(USUAL_BAR), ["index", "chats", "work", "all"]);
+  assert.deepEqual(barTabs(USUAL_BAR, true), ["chats", "index", "projects", "all"]);
+  assert.deepEqual(barTabs(["market", "chats"], true), ["index", "market", "chats", "all"]);
+  assert.deepEqual(barTabs(["chats", "work"]), ["index", "chats", "work", "all"]);
   assert.equal(barTabs(["spaces", "chats", "work"]).length, BAR_MAX + 2);
 });
 

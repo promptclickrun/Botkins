@@ -163,6 +163,7 @@ test("hidden Work tab does not re-render its body when chats change on another t
   let taskRowDraws = 0;
   const iconProxy = new Proxy({}, { get: (_, k) => String(k) });
   const WorkMod = phoneModule("../src/features/work/Work", {
+    "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", { "@/state/link": {} }),
     "expo-router": { router: { push() {} } },
     "@react-native-menu/menu": { MenuView: (p: { children?: unknown }) => el("MenuView", null, p.children as never) },
     "lucide-react-native": iconProxy,

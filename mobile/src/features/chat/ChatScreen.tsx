@@ -7,7 +7,8 @@ import { triggerCompaction, useCompactionPill } from "./compactionStore";
 import { randomUUID } from "expo-crypto";
 import { MenuView } from "@react-native-menu/menu";
 import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
-import { ChevronRight, Ellipsis, PanelLeft, Repeat, X } from "lucide-react-native";
+import { ChevronRight, Ellipsis, PanelLeft, PanelsTopLeft, Repeat, X } from "lucide-react-native";
+import { ChatViews } from "./ChatViews";
 import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Platform, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
 import Svg, { Circle } from "react-native-svg";
@@ -150,7 +151,7 @@ function ChatTitle({ chat, bot, bots, state, model, room, docked }: { chat: Chat
   const group = !!chat.botIds && chat.botIds.length > 1;
   // A project's own chat is named for its project, whoever answers ("project-chat-v1").
   const name = group || chat.projectChat ? chat.title || "Group chat" : (bot?.name ?? chat.title);
-  const status = chat.projectChat ? projectChatStatus(chat, [...bots.values()]) : [chat.main && "Main chat", model].filter(Boolean).join(" · ");
+  const status = chat.projectChat ? projectChatStatus(chat, [...bots.values()]) : chat.main ? "Main chat" : (!group && chat.title) || model;
   const body = (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, maxWidth: width - room }}>
       {/* The face of the agent you're with moves (avatarMotion.tsx); the rest of the chat holds still. */}
@@ -777,6 +778,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     }
   }, [requestedPin, chat, destinationPin, finishJump, phonePinsLoaded]);
   const focused = useIsFocused();
+  const [viewsOpen, setViewsOpen] = useState(false);
+  const chatFiles = useFilesMenu(chatId);
+  useEffect(() => { if (!focused) setViewsOpen(false); }, [focused]);
   const view = useWatchedChat(chatId, focused);
   const pending = useSyncExternalStore(pendingSends.subscribe, () => pendingSends.rows(chatId));
   const bot = useBot(chat?.botId);
@@ -1242,12 +1246,18 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const measured = context && context.limit > 0 ? context : undefined;
   // The first tab's bar has no meter of its own: its menu button wears the context ring.
   const meter = measured ? <ContextMeter chatId={chat.id} context={measured} /> : null;
+  const viewsButton = (
+    <IconButton icon={PanelsTopLeft} size={44} label="Chat views" accessibilityState={{ expanded: viewsOpen }}
+      variant={bar ? "glass" : viewsOpen ? "soft" : "plain"} color={viewsOpen ? colors.accent : colors.ink}
+      onPress={() => setViewsOpen((open) => !open)} />
+  );
   // A device simulator open in the side pane: the menu offers it only then.
   const simulator = view?.pane?.panels.find((panel) => panel.kind === "device");
   const menu = <ChatMenu simulatorOpen={simulator ? () => pane.show(simulator.id) : undefined} round={bar ? STRIP.button : undefined} context={bar ? measured : undefined} chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} working={working} projects={projects} settings={settings} onArchive={() => void archive()} onRestore={() => void restore()} panes={pane.tabs} onPane={() => pane.show()} onOpen={paneId ? openChat : undefined} />;
   const barEnd = (
     <View style={{ flexDirection: "row", alignItems: "center" }}>
       {meter}
+      {viewsButton}
       {menu}
     </View>
   );
@@ -1259,7 +1269,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     <View pointerEvents={bar ? "box-none" : "auto"} onLayout={(event) => setPaneBar(Math.round(event.nativeEvent.layout.height))} style={[{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 2, paddingTop: bar ? rowTop(insets.top) : insets.top + space.xs, paddingBottom: space.xs }, !bar && { backgroundColor: colors.canvas, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }]}>
       {bar ? (
         // The first tab draws the whole bar: its row of bots is the chat's title there.
-        bar({ menu, tucked, onOpen: viewport.latest.openCarousel })
+        bar({
+          menu: <View style={{ alignItems: "center", flexDirection: screenWidth > screenHeight ? "row" : "column-reverse", gap: space.xs }}>{viewsButton}{menu}</View>,
+          tucked, onOpen: viewport.latest.openCarousel,
+        })
       ) : (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: onList ? space.sm : space.lg, paddingRight: space.sm }}>
           {threadsButton}
@@ -1273,7 +1286,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   ) : (
     <Stack.Screen
       options={{
-        headerTitle: () => <ChatTitle chat={chat} bot={bot} bots={bots} state={headerAvatarState} model={model.name} room={measured ? 206 : 150} docked={docked} />,
+        headerTitle: () => <ChatTitle chat={chat} bot={bot} bots={bots} state={headerAvatarState} model={model.name} room={measured ? 250 : 194} docked={docked} />,
         headerRight: () => barEnd,
         headerTransparent: false,
         headerStyle: { backgroundColor: colors.canvas },
@@ -1350,6 +1363,16 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         {paneId && !!bar && <Frost edge="top" whole={topFrost.whole} end={topFrost.end} duration={TUCK.ms} />}
         {paneId && header}
         <View onLayout={(event) => setBanners(Math.round(event.nativeEvent.layout.height))} style={{ position: "absolute", top: topBar, left: 0, right: 0 }}>
+          {viewsOpen && (
+            <ChatViews
+              onClose={() => setViewsOpen(false)}
+              onPlan={project
+                ? () => router.push({ pathname: "/projects/[id]", params: { id: project.id } })
+                : canChat ? () => openTodoSheet({ chatId, send: sendText }) : undefined}
+              onFiles={chatFiles.actions.length ? () => chatFiles.run("files") : undefined}
+              onActivity={newest ? () => router.push({ pathname: "/chat/activity", params: { chatId, runId: newest.id } }) : undefined}
+            />
+          )}
           <RoutineBanner chat={chat} />
           <ChatFindBar chatId={chatId} />
           <View style={{ paddingHorizontal: space.lg }}>

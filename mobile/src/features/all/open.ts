@@ -6,7 +6,7 @@ import { usePrefs } from "@/state/prefs";
 import type { PinId } from "@/state/tabs";
 import { isPin, type PlaceId, placeRoute } from "./places";
 
-const TAB_ROUTES: Record<PinId, string> = { chats: "/chats", spaces: "/spaces", work: "/work", market: "/market" };
+const TAB_ROUTES: Record<PinId, string> = { chats: "/chats", projects: "/studio", spaces: "/spaces", work: "/work", market: "/market" };
 
 /** Whether a tab is on the bar now. */
 export const onBar = (id: PinId) => usePrefs.getState().bar.includes(id);
@@ -18,6 +18,7 @@ export function openPlace(id: PlaceId) {
     return;
   }
   if (onBar(id)) router.navigate(TAB_ROUTES[id] as Href);
+  else if (id === "projects") router.push("/projects");
   else router.push({ pathname: "/place/[id]", params: { id } } as unknown as Href);
 }
 

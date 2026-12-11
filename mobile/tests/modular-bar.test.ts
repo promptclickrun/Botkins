@@ -14,9 +14,10 @@ import { useApp } from "../src/state/store";
 import { USUAL_BAR } from "../src/state/tabs";
 import { mount, phoneModule } from "./render-phone";
 
-const START = { carouselOrders: {} as Record<string, string[]>, bar: USUAL_BAR, allOrder: [] as string[], allHidden: [] as string[], homeBot: null as string | null, nameTag: true, backdrop: "clean" };
+const START = { carouselOrders: {} as Record<string, string[]>, bar: ["chats", "work"] as typeof USUAL_BAR, allOrder: [] as string[], allHidden: [] as string[], homeBot: null as string | null, nameTag: true, backdrop: "clean", mainChat: "carousel" };
 const usePrefs = create(() => ({ ...START }));
 const prefs = { usePrefs, setPrefs: (patch: object) => usePrefs.setState(patch) };
+const workAccess = phoneModule("../src/features/home/useWorkAccess", { "@/state/link": {} });
 const hooks = phoneModule("../src/state/hooks", { "@/ui/useOnShow": {}, "./useAppActive": {}, "./link": {}, "./sessionActivity": activity });
 const insets = { top: 0, bottom: 0, right: 0, left: 0, tabRoom: 0 };
 const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24 };
@@ -60,6 +61,7 @@ test("the bar shows the bot, the person's tabs and All; what waits off the bar i
   let segments = ["(tabs)", "all"];
   const tabs = Object.assign((props: object) => el("Tabs", props), { Trigger: Object.assign((props: object) => el("Trigger", props), { Badge: "Badge", Label: "Label", Icon: "Icon" }) });
   const { default: Layout } = phoneModule("../src/app/(tabs)/_layout", {
+    "@/features/home/useWorkAccess": workAccess,
     "expo-router": { router: { navigate: (to: string) => void left.push(to) }, useSegments: () => segments },
     "react-native": { ...native, Platform: { OS: "ios", isPad: false } }, "react-native-safe-area-context": safeArea,
     "expo-symbols": { SymbolView: "Symbol" },
@@ -68,6 +70,7 @@ test("the bar shows the bot, the person's tabs and All; what waits off the bar i
     "@/features/chat/unread": { isChatsPageUnread: (chat: { unread?: boolean }) => !!chat.unread },
   });
   usePrefs.setState({ ...START });
+  useApp.setState({ synced: true, link: "online" });
   useApp.setState({ parts: { bots: [{ id: "a", name: "Chief of Staff" }, { id: "b", name: "Glory" }], chats: [{ id: "1", unread: true }, { id: "2", unread: true }], tasks: [{ status: "review" }] } } as never);
   const screen = await mount(el(Layout));
   t.after(screen.unmount);
@@ -75,9 +78,9 @@ test("the bar shows the bot, the person's tabs and All; what waits off the bar i
     name: node.props.name as string, hidden: !!node.props.hidden,
     label: node.findByType("Label").props.children as string, badge: node.findAllByType("Badge")[0]?.props.children as string | undefined,
   }));
-  // The bar a phone starts with: Main, Threads, Work, All. Home is no tab: it is the first tab's other look.
+  // A saved carousel with Work still opens the bot's Main chat.
   assert.deepEqual(triggers().filter((tab) => !tab.hidden).map((tab) => tab.name), ["index", "chats", "work", "all"]);
-  assert.deepEqual(triggers().filter((tab) => tab.hidden).map((tab) => tab.name).sort(), ["market", "spaces"]);
+  assert.deepEqual(triggers().filter((tab) => tab.hidden).map((tab) => tab.name).sort(), ["market", "spaces", "studio"]);
   assert.equal(triggers().find((tab) => tab.name === "chats")!.label, "Threads");
   assert.equal(triggers()[0].label, "Chief", "the first tab is named for the primary bot");
   assert.equal(triggers().find((tab) => tab.name === "work")!.badge, "1");
@@ -99,10 +102,15 @@ test("the bar shows the bot, the person's tabs and All; what waits off the bar i
   segments = ["(tabs)", "chats"];
   await act(async () => usePrefs.setState({ bar: [] }));
   assert.deepEqual(left, ["/"], "the tab on show was taken off the bar: the person lands on their bot");
+  await act(async () => usePrefs.setState({ mainChat: "brief", bar: USUAL_BAR }));
+  assert.deepEqual(triggers().filter((tab) => !tab.hidden).map((tab) => tab.name), ["chats", "index", "studio", "all"]);
+  assert.equal(triggers()[1].label, "Needs you");
+  assert.equal(triggers()[1].badge, "1");
 });
 
 test("iPad presents the same ordered tabs and badges at the bottom of the window", async (t) => {
   const { default: Layout } = phoneModule("../src/app/(tabs)/_layout", {
+    "@/features/home/useWorkAccess": workAccess,
     "expo-router": { Tabs: Object.assign((p: object) => el("BottomTabs", p), { Screen: "Screen" }), useSegments: () => ["(tabs)", "index"], router: {} },
     "expo-router/native-tabs": { NativeTabs: Object.assign((p: object) => el("NativeTabs", p), { Trigger: Object.assign((p: object) => el("Trigger", p), { Label: "Label", Icon: "Icon", Badge: "Badge" }) }) },
     "expo-symbols": { SymbolView: "Symbol" },
@@ -126,6 +134,7 @@ test("iPad presents the same ordered tabs and badges at the bottom of the window
 
 test("a wide iPhone window (the Duo opened) keeps the native tabs; the tablet bar goes by isTablet", async (t) => {
   const { default: Layout } = phoneModule("../src/app/(tabs)/_layout", {
+    "@/features/home/useWorkAccess": workAccess,
     "expo-router": { Tabs: Object.assign((p: object) => el("BottomTabs", p), { Screen: "Screen" }), useSegments: () => ["(tabs)", "index"], router: {} },
     "expo-router/native-tabs": { NativeTabs: Object.assign((p: object) => el("NativeTabs", p), { Trigger: Object.assign((p: object) => el("Trigger", p), { Label: "Label", Icon: "Icon", Badge: "Badge" }) }) },
     "expo-symbols": { SymbolView: "Symbol" },
@@ -150,6 +159,7 @@ const { TileGrid } = phoneModule("../src/features/all/TileGrid", {
   "react-native-worklets": { scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) }, "@/ui": ui,
 });
 const All = phoneModule("../src/features/all/All", {
+  "@/features/home/useWorkAccess": workAccess,
   "expo-router": { useScrollToTop() {}, router: { navigate: (to: string) => void went.push(to) } }, "lucide-react-native": { Search: "SearchIcon" }, "react-native": native, "react-native-reanimated": animated,
   "react-native-safe-area-context": safeArea, "@/features/home/Home": { SettingsButton: "SettingsButton" }, "@/features/home/Search": { openSearch() {} },
   "@/features/spaces/data": { useSpaces: () => [], useSpacesOn: () => true }, "@/state/hooks": hooks, "@/state/prefs": prefs, "@/ui": ui,
@@ -249,6 +259,7 @@ test("a tile's menu makes the same moves, and offers only the ones that can be m
   const pick = (title: string, id: string) => act(async () => menu(title).props.onPressAction({ nativeEvent: { event: id } }));
   assert.deepEqual(ids("Threads"), ["unpin", "later", "hide"]);
   assert.deepEqual(ids("Spaces"), ["pin", "later", "hide"]);
+  assert.ok(ids("Projects").includes("pin"));
   assert.deepEqual(ids("Wiki"), ["earlier", "later", "hide"], "no pin for a place that is no tab");
   assert.deepEqual(menu("Wiki").findByType("Tap").props.accessibilityActions.map((action: { name: string }) => action.name), ids("Wiki"));
   await pick("Spaces", "pin");
@@ -286,6 +297,7 @@ test("the first tab is the row of bots or the list of bots, as the person chose,
   let bots = [{ id: "a", name: "Pip" }];
   let canChat = true;
   const Main = phoneModule("../src/features/home/Main", {
+    "./Brief": { __esModule: true, default: "TeamBrief" },
     "@/features/all/open": { openOtherMain: (now: string) => other.push(now) },
     "@/state/hooks": { useBots: () => bots, useCan: () => canChat },
     "@/state/prefs": { usePrefs },
@@ -303,6 +315,8 @@ test("the first tab is the row of bots or the list of bots, as the person chose,
   screen.root.root.findByType("List").props.onMain();
   assert.deepEqual(other, ["list"]);
   assert.equal(usePrefs.getState().mainChat, "list");
+  await act(async () => usePrefs.setState({ mainChat: "brief" }));
+  assert.equal(screen.root.root.findAllByType("TeamBrief").length, 1);
   // No bot to show, or no right to chat: the row would only be this list again, so the list offers no way to it.
   const again = async () => {
     await act(async () => usePrefs.setState({ mainChat: "carousel" } as never));

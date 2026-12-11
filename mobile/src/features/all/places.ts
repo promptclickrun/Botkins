@@ -6,7 +6,7 @@
 import { BAR_MAX, PINNABLE, type PinId } from "@/state/tabs";
 import { type GridCap, type GridItem, keysIn } from "./grid";
 
-export type PlaceId = PinId | "projects" | "tasks" | "routines" | "activity" | "files" | "wiki" | "usage";
+export type PlaceId = PinId | "tasks" | "routines" | "activity" | "files" | "wiki" | "usage";
 
 /** Every place, in the usual order. `route` is the page a place opens; a tab opens as its tab while it is on the bar. */
 export const PLACES: readonly { id: PlaceId; title: string; route?: string }[] = [
@@ -14,7 +14,7 @@ export const PLACES: readonly { id: PlaceId; title: string; route?: string }[] =
   { id: "work", title: "Work" },
   { id: "spaces", title: "Spaces" },
   { id: "market", title: "Market" },
-  { id: "projects", title: "Projects", route: "/projects" },
+  { id: "projects", title: "Projects" },
   { id: "tasks", title: "Tasks", route: "/work/tasks" },
   { id: "routines", title: "Routines", route: "/work/routines" },
   { id: "activity", title: "Activity", route: "/work/activity" },

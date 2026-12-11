@@ -1,10 +1,6 @@
-// The drawer from the first tab's top-left button (route /drawer, over the tab, see-through): Home,
-// the bot on show and All; what waits on the person (Allow and Deny right there for an ordinary
-// approval); pinned threads and the latest ones in one flat list; and at its foot New, Search,
-// Settings and the computer in use (a tap opens it, a hold switches). Settings and the computer stay
-// one tap away while the first tab shows its row of bots. The lists are drawerModel.ts and needsYou.ts.
+// Carousel shortcuts, the shared Needs you count, pinned and recent threads, and computer controls.
 import { type Href, router } from "expo-router";
-import { House, LayoutGrid, Search as SearchIcon, Settings, SquarePen, X } from "lucide-react-native";
+import { House, Inbox, LayoutGrid, Search as SearchIcon, Settings, SquarePen, X } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { I18nManager, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
@@ -43,9 +39,8 @@ import {
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { runComputerChoice } from "./computers";
 import { computerLine, drawerThreads } from "./drawerModel";
-import { NeedsYou } from "./Home";
+import { useWaitingCount } from "./useWorkAccess";
 import { homeBots, pickHomeBot } from "./homeBot";
-import { needsYouList, needsYouTitle } from "./needsYou";
 
 /** The drawer's width: most of a phone, never so wide the chat behind can't be tapped to close it. */
 const drawerWidth = (width: number) => Math.min(360, Math.round(width * 0.86));
@@ -64,8 +59,7 @@ export default function Drawer() {
   const canChat = useCan("agents", "chat");
   const saved = usePrefs((prefs) => prefs.homeBot);
   const bot = pickHomeBot(homeBots(bots), saved);
-  const requests = useApp((state) => state.parts.live?.requests);
-  const waiting = useMemo(() => needsYouList(requests, 3), [requests]);
+  const waiting = useWaitingCount();
   const threads = useMemo(() => drawerThreads(chats.map((chat) => ({ id: chat.id, title: chat.title, botId: chat.botId, time: chat.time, pinned: chat.pinned, archived: chat.archived, routine: isRoutineChat(chat) }))), [chats]);
   const unread = useMemo(() => new Set(chats.filter(isUnreadChat).map((chat) => chat.id)), [chats]);
   const unified = useApp((state) => state.unified);
@@ -206,26 +200,11 @@ export default function Drawer() {
         </View>
         <ScrollView contentContainerStyle={{ paddingHorizontal: space.md, paddingBottom: space.xl, gap: space.lg }} showsVerticalScrollIndicator={false}>
           <Group>
-            <Row leading={<House size={20} color={colors.ink} />} title="Home" subtitle="All your bots" onPress={go(() => openOtherMain("carousel"))} />
+            <Row leading={<House size={20} color={colors.ink} />} title="All bots" onPress={go(() => openOtherMain("carousel"))} />
+            <Row leading={<Inbox size={20} color={colors.ink} />} title="Needs you" subtitle={waiting ? `${waiting} waiting` : undefined} chevron onPress={go(() => router.push("/brief"))} />
             {bot && <Row leading={<BotAvatar bot={bot} size={28} badge={false} />} title={bot.name} subtitle="On show" onPress={close} />}
-            <Row leading={<LayoutGrid size={20} color={colors.ink} />} title="More" subtitle="Spaces, projects, work and files" onPress={go(() => router.navigate("/all" as Href))} />
+            <Row leading={<LayoutGrid size={20} color={colors.ink} />} title="All" subtitle="Spaces, projects, work and files" onPress={go(() => router.navigate("/all" as Href))} />
           </Group>
-
-          {waiting.total > 0 && (
-            <View>
-              <Label>{needsYouTitle(waiting.total)}</Label>
-              <Group inset={space.lg + 40 + space.md}>
-                {waiting.rows.map(({ request }) => (
-                  <NeedsYou key={request.id} request={request} bot={botName(request.botId)} />
-                ))}
-              </Group>
-              {waiting.more > 0 && (
-                <T variant="footnote" color="muted" style={{ marginTop: space.xs, marginLeft: space.lg }}>
-                  {waiting.more + " more in Work"}
-                </T>
-              )}
-            </View>
-          )}
 
           {threads.pinned.length > 0 && (
             <View>
@@ -293,4 +272,3 @@ export default function Drawer() {
 
 /** Opens the drawer, from the first tab's top-left button. */
 export const openDrawer = () => router.push("/drawer" as Href);
-

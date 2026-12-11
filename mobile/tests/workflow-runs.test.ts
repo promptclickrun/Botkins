@@ -1,7 +1,7 @@
 // RunsView mounts with React Compiler enabled, including runs without pendingApproval.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, createElement as el } from "react";
+import { act, createContext, createElement as el } from "react";
 import type { Workflow, WorkflowNode, WorkflowRun } from "../src/link/types";
 import { mount, phoneModule } from "./render-phone";
 
@@ -66,7 +66,7 @@ function loadRuns(
       useShape: () => ({ wide: false }),
       useTheme: () => ({ colors: { muted: "#888", warningSoft: "#320", warning: "#fa0", dangerSoft: "#300", line: "#444" } }),
     },
-  }) as { RunsView: (props: { workflow: Workflow; runs: WorkflowRun[]; nodes: WorkflowNode[]; canUse: boolean; isOwner?: boolean }) => ReturnType<typeof el> };
+  }) as typeof import("../src/features/workflows/Runs");
 }
 
 const nodes: WorkflowNode[] = [
@@ -161,6 +161,49 @@ test("RunsView renders realistic completed, failed, and waiting_approval runs wi
   assert.ok(retryButton, "Retry button is rendered when failed run is expanded");
   await act(async () => retryButton.props.onPress());
   assert.deepEqual(apiCalls.retry, [["run-failed", "a1"]]);
+});
+
+test("a workflow link with a run id opens Runs, not Design, with the member's actual rights", async (t) => {
+  const run = makeRun({ id: "older", status: "waiting_approval", pendingApproval: { nodeId: "ap1", label: "Release", message: "Ship?" } });
+  const parts = { meta: { you: { kind: "member", memberId: "m" } }, team: { me: { role: { perms: { today: ["view", "use"] } } } } };
+  const { WorkflowDesigner } = phoneModule("../src/features/workflows/Designer", {
+    "expo-router": { Stack: { Screen: "Screen" }, useLocalSearchParams: () => ({ runId: run.id }), usePreventRemove() {} },
+    "expo-router/react-navigation": { HeaderHeightContext: createContext(0) }, "expo-screen-orientation": {},
+    "react-native": { Platform: { OS: "ios" }, useWindowDimensions: () => ({ height: 800, width: 390 }), View: "View", Modal: "Modal" },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ left: 0, right: 0, bottom: 0 }) },
+    "lucide-react-native": { KeyRound: "KeyRound" }, "@react-native-menu/menu": {}, "@/features/chat/navigate": {},
+    "@/state/hooks": { useWorkflows: () => [workflow], useWorkflowRuns: () => [run], useBots: () => [], useCapability: () => false },
+    "@/state/link": {}, "@/state/store": { useApp: (pick) => pick({ parts, synced: true, link: "online" }) },
+    "@/state/prefs": { usePrefs: () => "clean" },
+    "@/ui": { useTheme: () => ({ colors: {} }), useShape: () => ({}), useTextPrompt: () => ({}), space: {}, T: "T", Group: "Group", Sheet: "Sheet", Row: "Row", Segmented: "Segmented", Loading: "Loading" },
+    "./parts": { useKindColor: () => () => "", iconFor: () => "Icon" }, "./Canvas": {}, "./StepSheet": { StepSheet: "StepSheet" }, "./Runs": { RunsView: "RunsView" },
+  });
+  const screen = await mount(el(WorkflowDesigner, { id: workflow.id }));
+  t.after(screen.unmount);
+  const props = screen.root.root.findByType("RunsView" as never).props;
+  assert.equal(props.runId, "older");
+  assert.equal(props.canUse, true);
+  assert.equal(props.canManage, false);
+  assert.equal(props.isOwner, false);
+});
+
+test("an approval opens only the requested run, even past the recent cut, and never substitutes another", async (t) => {
+  const apiCalls = { approve: [] as unknown[][], retry: [] as unknown[][], cancel: [] as unknown[][] };
+  const { RunsView } = loadRuns(apiCalls);
+  const approval = (id: string) => makeRun({ id, status: "waiting_approval", pendingApproval: { nodeId: "ap1", label: id, message: "Ship?" } });
+  const others = [approval("newer"), ...Array.from({ length: 30 }, (_, i) => makeRun({ id: String(i) }))];
+  const view = (runs: WorkflowRun[]) => el(RunsView, { workflow, runs, nodes, canUse: true, runId: "target" });
+  const screen = await mount(view([...others, approval("target")]));
+  t.after(screen.unmount);
+  const approve = () => screen.root.root.findAllByType("Button" as never).filter((b) => b.props.title === "Approve");
+  assert.equal(approve().length, 1);
+  assert.ok(screen.root.root.findByType("Tap" as never).props.accessibilityState.expanded);
+  assert.deepEqual(apiCalls.approve, []);
+  await act(async () => approve()[0].props.onPress());
+  assert.deepEqual(apiCalls.approve, [["target", "ap1", "approved", undefined]]);
+  await act(async () => screen.root.update(view(others)));
+  assert.equal(approve().length, 0);
+  assert.equal(screen.root.root.findByType("EmptyState" as never).props.title, "Run no longer available");
 });
 
 test("RunsView caps rendered cards at 30 and renders EmptyState when runs is empty", async (t) => {

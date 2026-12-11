@@ -1,21 +1,26 @@
 // The Work tab: one overview, top to bottom. What needs the person; their projects as cards to swipe,
 // each with its to-dos' progress and its bots; tasks under three chips (Active, Later, Done) with the
 // first few shown; and the routines that run next. Each part has "See all": Projects (`/projects`),
-// Tasks (`/work/tasks`, TasksPage.tsx) and Routines (`/work/routines`). A team member's Work has no
-// projects or tasks. Activity is a page of its own, opened by the icon beside the plus.
+// Tasks (`/work/tasks`, TasksPage.tsx) and Routines (`/work/routines`). Members can open tasks they
+// have a role on, but don't get project or task creation, or the owner's task shortcuts.
 import { type Href, router } from "expo-router";
 import { MenuView } from "@react-native-menu/menu";
 import { Activity as ActivityIcon, CircleDashed, FolderClosed, Plus, Trash2, Workflow as WorkflowIcon } from "lucide-react-native";
 import { type ComponentRef, createContext, memo, useContext, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, ScrollView, StyleSheet, Switch, useWindowDimensions, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
+import { type AccessFor, waitingItems } from "@/features/home/briefActivity";
+import { useWorkAccess } from "@/features/home/useWorkAccess";
 import { projectColor } from "@/features/projects/colors";
 import type { Bot, BotTask, ChatSchedule, ChatSummary, Panel, Project, Workflow, WorkflowRun } from "@/link/types";
 import { type RoutineEntry, useBots, useCan, useChats, useMember, usePart, useRoutines, useWorkflowRuns, useWorkflows, useReady } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { type AutomationsView, setPrefs, usePrefs } from "@/state/prefs";
+import { routeForPendingRequest } from "@/state/pushRouting";
 import { showToast, useApp } from "@/state/store";
 import { ago, clockTime, upcoming } from "@/state/time";
+import { hostOfId } from "@/state/unified";
+import { memberCanAccessTask } from "../../../link-host/task-roles.mjs";
 import { BotAvatar, Button, Chip, Dot, EmptyState, Glass, Group, haptic, HoldMenu, IconButton, IconTile, Label, LiquidSegmented, Loading, Mascot, Page, radius, Row, Skeleton, space, switchColors, T, Tap, tint, useFrozenWhenHidden, useTabReady, useTheme } from "@/ui";
 import type { PageProps } from "@/ui/Screen";
 import { isFinished, routineName, routineSubtitle, SplitRow, taskSubtitle } from "./bits";
@@ -27,12 +32,13 @@ import { findPipeline, stageChip } from "./pipelines";
 
 export const openTask = (id: string) => router.push({ pathname: "/task/[id]", params: { id } });
 const openRoutine = (id: string) => router.push({ pathname: "/routine/[id]", params: { id } });
-const openProject = (id: string) => router.push({ pathname: "/projects/[id]", params: { id } });
+export const openProject = (id: string) => router.push({ pathname: "/projects/[id]", params: { id } });
 const openWorkflow = (id: string) => router.push({ pathname: "/workflow/[id]", params: { id } });
+const openRuns = (id: string, runId?: string) => router.push({ pathname: "/workflow/[id]", params: runId ? { id, runId } : { id, tab: "runs" } });
 
 // Needs you
 
-type Need = { key: string; bot?: Bot; title: string; caption: string; onPress: () => void };
+type Need = { key: string; bot?: Bot; chatId?: string; workflow?: boolean; title: string; caption: string; onPress: () => void };
 
 export function NeedsYou({ needs }: { needs: Need[] }) {
   const { colors } = useTheme();
@@ -44,7 +50,7 @@ export function NeedsYou({ needs }: { needs: Need[] }) {
         {needs.map((need) => (
           <Row
             key={need.key}
-            leading={need.bot ? <BotAvatar bot={need.bot} state="waiting" size={40} /> : <IconTile icon={CircleDashed} color={colors.warning} size={40} />}
+            leading={need.bot ? <BotAvatar bot={need.bot} still size={40} /> : <IconTile icon={need.workflow ? WorkflowIcon : CircleDashed} color={colors.warning} size={40} />}
             title={need.title}
             subtitle={need.caption}
             trailing={<Dot tone="warning" />}
@@ -145,7 +151,7 @@ function WorkflowRow({ workflow, latestRun }: { workflow: Workflow; latestRun?: 
       ]}
       onPressAction={({ nativeEvent }) => {
         if (nativeEvent.event === "run") void attempt(api.workflowRun(workflow.id), "Running " + workflow.name);
-        else if (nativeEvent.event === "open") openWorkflow(workflow.id);
+        else if (nativeEvent.event === "open") openRuns(workflow.id);
       }}
     >
       <SplitRow
@@ -153,7 +159,7 @@ function WorkflowRow({ workflow, latestRun }: { workflow: Workflow; latestRun?: 
         title={workflow.name}
         subtitle={sub}
         muted={!workflow.enabled}
-        hint="Tap for runs · long press to run"
+        hint="Tap to open · long press for runs"
         onPress={() => openWorkflow(workflow.id)}
         accessory={
           canManage ? (
@@ -317,10 +323,17 @@ export function TaskRow({
 }) {
   const { colors } = useTheme();
   const workflows = useWorkflows();
+  const editable = useApp((state) => {
+    if (!state.synced || state.link !== "online") return false;
+    if (!state.unified) return state.parts.meta?.you?.kind !== "member";
+    const id = hostOfId(task.id, state.pairing?.serverId ?? null);
+    const host = state.unifiedHosts.find((entry) => entry.id === id);
+    return host?.state === "online" && !host.member && !host.memberId;
+  });
   const chip = task.pipelineId ? stageChip(task, findPipeline(workflows, task.pipelineId)) : null;
   const subtitle = taskSubtitle(task, bot, reviewer, { projectName, epicTitle, orchestrator, ...(chip && { stage: chip.label }) });
   const action =
-    task.status === "review" && task.gate ? (
+    !editable ? undefined : task.status === "review" && task.gate ? (
       // A pipeline gate: approving passes it ("task-pipelines-v1"); the detail page has send back.
       <Button title={task.gate.reason === "bring_in" ? "Bring in" : "Approve"} variant="ghost" size="sm" onPress={() => void attempt(api.taskStageGate(task.id, "approve"), "Approved")} accessibilityLabel={"Approve " + task.title} />
     ) : task.status === "review" ? (
@@ -466,6 +479,7 @@ function ProjectShelf({ chats, bots }: { chats: ChatSummary[]; bots: Map<string,
 
 /** Tasks on the overview: the chips, then the first three of the chosen one. */
 const TaskPart = memo(function TaskPart({ tasks, bots }: { tasks: BotTask[]; bots: Map<string, Bot> }) {
+  const member = useMember();
   const [view, pick] = useState<TaskView>(lastView);
   const deferredView = useDeferredValue(view);
   const setView = useCallback((next: TaskView) => {
@@ -477,10 +491,13 @@ const TaskPart = memo(function TaskPart({ tasks, bots }: { tasks: BotTask[]; bot
   const total = counts.active + counts.later + counts.done;
   const empty = deferredView === "active" ? "Nothing in progress" : deferredView === "later" ? "Nothing put off" : "Nothing done yet";
   const pending = deferredView !== view;
+  if (member && !tasks.length) return null;
   return (
     <View>
-      <PartHead title="Tasks" more={total ? "See all " + total : undefined} onMore={() => router.push("/work/tasks" as Href)} />
-      {total === 0 ? (
+      <PartHead title="Tasks" more={total ? "See all " + total : member ? "See all" : undefined} onMore={() => router.push("/work/tasks" as Href)} />
+      {total === 0 && member ? (
+        <Row title="Epics" chevron onPress={() => router.push("/work/tasks" as Href)} />
+      ) : total === 0 ? (
         <Group>
           <Row leading={<IconTile icon={CircleDashed} />} title="New task" subtitle="Hand a bot something to do" chevron onPress={() => openTask("new")} />
         </Group>
@@ -568,33 +585,39 @@ function RoutinePart({ routines }: { routines: RoutineEntry[] }) {
   );
 }
 
-/** What needs the person across Work: a bot's question or approval, and tasks to review or unblock. */
-export function useNeeds(tasks: BotTask[], bots: Map<string, Bot>): Need[] {
-  const requests = useApp((state) => state.parts.live?.requests);
-  const workflowRuns = useWorkflowRuns();
+/** Open a decision by request ID, not just chat ID. Node jobs retain their own approval flow. */
+export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, access: AccessFor): Need[] {
+  const requests = useFrozenWhenHidden(useApp((state) => state.parts.live?.requests));
+  const workflowRuns = useFrozenWhenHidden(useWorkflowRuns());
   return useMemo(() => {
-    const out: Need[] = [];
-    for (const request of requests ?? []) {
-      const bot = bots.get(request.botId);
-      out.push({ key: "r" + request.id, bot, title: request.title, caption: (bot?.name ?? "A bot") + " is asking", onPress: () => openChat(request.chatId) });
-    }
-    for (const run of workflowRuns) {
-      if (run.status === "waiting_approval" && run.pendingApproval) {
-        out.push({
-          key: "wf" + run.id,
-          title: run.workflowName,
-          caption: "Approval needed · " + run.pendingApproval.label,
-          onPress: () => openWorkflow(run.workflowId),
-        });
+    const items = waitingItems({ live: requests && { requests }, tasks, workflowRuns }, access);
+    return items.map((item): Need => {
+      if ("request" in item) {
+        const { request } = item;
+        const bot = bots.get(request.botId);
+        const target = routeForPendingRequest(request);
+        const choices = request.kind === "question" ? request.choices ?? request.options?.map((option) => option.label) : undefined;
+        const detail = request.kind === "permission" ? "Approval needed" : request.kind === "secure" ? "Secure input"
+          : choices?.length === 2 ? choices.join(" or ") : "Waiting for your answer";
+        const caption = [request.sourceBotName ?? bot?.name, request.sourceHostName ?? request.hostName, detail].filter(Boolean).join(" · ");
+        return {
+          key: "r" + request.id, chatId: request.chatId, bot, title: request.title, caption,
+          onPress: () => {
+            if (typeof target !== "object" || target.pathname !== "/chat/[id]") return router.push(target);
+            router.push({ pathname: "/chat/request", params: { id: request.id, chatId: target.params.id } });
+          },
+        };
       }
-    }
-    for (const task of tasks)
-      if (task.status === "blocked" || (task.status === "review" && !task.reviewerBotId)) {
-        const bot = task.botId ? bots.get(task.botId) : undefined;
-        out.push({ key: "t" + task.id, bot, title: task.title, caption: task.status === "review" ? "Ready for review" : "Blocked", onPress: () => openTask(task.id) });
+      if ("run" in item) {
+        const { run, label } = item;
+        return { key: "wf" + run.id, workflow: true, title: run.workflowName, caption: ["Approval needed", label, ago(run.startedAt)].filter(Boolean).join(" · "), onPress: () => openRuns(run.workflowId, run.id) };
       }
-    return out;
-  }, [requests, workflowRuns, tasks, bots]);
+      const { task } = item;
+      const bot = task.botId ? bots.get(task.botId) : undefined;
+      const caption = [bot?.name, task.status === "review" ? "Ready for review" : "Blocked"].filter(Boolean).join(" · ");
+      return { key: "t" + task.id, bot, title: task.title, caption, onPress: () => openTask(task.id) };
+    });
+  }, [requests, workflowRuns, tasks, bots, access]);
 }
 
 /** The plus at the top: New project, New task, New routine, as the person may. */
@@ -613,7 +636,7 @@ function NewMenu({ member, canRoutine }: { member: boolean; canRoutine: boolean 
   };
   return (
     <MenuView title="New" actions={actions} onPressAction={({ nativeEvent }) => run(nativeEvent.event)}>
-      <View accessible accessibilityRole="button" accessibilityLabel="New project, task, routine or workflow" style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" }}>
+      <View accessible accessibilityRole="button" accessibilityLabel={member ? "New routine or workflow" : "New project, task, routine or workflow"} style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" }}>
         <Plus size={22} color={colors.onAccent} strokeWidth={2.2} />
       </View>
     </MenuView>
@@ -637,15 +660,19 @@ const WorkContent = memo(function WorkContent({
   canToday: boolean;
   member: boolean;
 }) {
-  const bots = useMemo(() => new Map(allBots.map((bot) => [bot.id, bot])), [allBots]);
-  const tasks = useMemo(() => (allTasks ?? []).filter((task) => task.status !== "archived"), [allTasks]);
-  const needs = useNeeds(tasks, bots);
+  const access = useWorkAccess();
+  const bots = useMemo(() => new Map(allBots.filter((bot) => access(bot.id)?.view).map((bot) => [bot.id, bot])), [allBots, access]);
+  const tasks = useMemo(() => (allTasks ?? []).filter((task) => {
+    const viewer = access(task.id);
+    return task.status !== "archived" && viewer && memberCanAccessTask(task, viewer.personId);
+  }), [allTasks, access]);
+  const needs = useNeeds(tasks, bots, access);
   if (!synced) return <Loading />;
   return (
     <>
       <NeedsYou needs={needs} />
       {!member && <ProjectShelf chats={chats} bots={bots} />}
-      {!member && <TaskPart tasks={tasks} bots={bots} />}
+      <TaskPart tasks={tasks} bots={bots} />
       {canToday && <RoutinePart routines={routines} />}
     </>
   );

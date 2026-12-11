@@ -42,7 +42,7 @@ export type Prefs = {
   /** What the Marketplace tab showed last: apps (Composio) or plugins. */
   /** Notices shown one time and closed (a plugin the computer switched off): one key for each computer, plugin and place. */
   toldNotices: string[];
-  /** The tabs a person keeps on the bar between their bot and All, in order (All, and Settings › Tabs). Three at most. */
+  /** Up to three ordered pins in addition to the start screen and All. */
   bar: PinId[];
   /** The order of All's tiles, by a place's id. A place it doesn't name follows in the usual order. */
   allOrder: string[];
@@ -54,8 +54,8 @@ export type Prefs = {
   carouselOrders: Record<string, string[]>;
   /** The name under the bot on the first tab stays on show. Off, it shows while the person changes bots there and fades soon after (Settings › Appearance). */
   nameTag: boolean;
-  /** What the first tab is: the row of bots over the chat with the one on show ("carousel"), or the list of bots ("list"). The other is one tap away from either. */
-  mainChat: "carousel" | "list";
+  /** The chosen start screen, stored under the original Main chat key. */
+  mainChat: "brief" | "carousel" | "list";
   /** The spaces whose panels show open on the space's page. Every other space shows them as cards. */
   openSpaces: string[];
   /** The panels pinned to Home, in the order they were pinned. A panel of another computer is kept and not shown. */
@@ -89,7 +89,7 @@ export type Prefs = {
 };
 export type AutomationsView = "routines" | "workflows";
 export type PanelPin = { spaceId: string; panelId: string };
-const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], bar: USUAL_BAR, allOrder: [], allHidden: [], homeBot: null, carouselOrders: {}, nameTag: true, mainChat: "carousel", openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, automationsDefault: "routines", watchPrimary: {} };
+const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], bar: USUAL_BAR, allOrder: [], allHidden: [], homeBot: null, carouselOrders: {}, nameTag: true, mainChat: "brief", openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, automationsDefault: "routines", watchPrimary: {} };
 
 export const usePrefs = create<Prefs>(() => defaults);
 
@@ -140,7 +140,7 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
       : {},
     homeBot: isId(saved.homeBot) ? saved.homeBot : null,
     nameTag: typeof saved.nameTag === "boolean" ? saved.nameTag : defaults.nameTag,
-    mainChat: saved.mainChat === "list" ? "list" : defaults.mainChat,
+    mainChat: saved.mainChat === "list" || saved.mainChat === "carousel" ? saved.mainChat : defaults.mainChat,
     openSpaces: ids(saved.openSpaces),
     computerOrder: ids(saved.computerOrder),
     chatChipOrder: ids(saved.chatChipOrder),

@@ -24,6 +24,7 @@ function loadAutomationsPage(initialDefault: AutomationsView = "routines") {
     { get: (o, k) => (k in o ? o[k as keyof typeof o] : typeof k === "string" ? k : undefined) },
   );
   const { RoutinesPage } = phoneModule("../src/features/work/Work", {
+    "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", { "@/state/link": {} }),
     "expo-router": { router: { push: (route: unknown) => routes.push(route) } },
     "@react-native-menu/menu": { MenuView: "Menu" },
     "lucide-react-native": { Plus: "Plus" },
