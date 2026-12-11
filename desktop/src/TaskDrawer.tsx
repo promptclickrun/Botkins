@@ -48,7 +48,7 @@ import {
   taskShortKey,
   type PersonOption,
 } from "./shared/taskViews";
-import { findPipeline, pipelineIdOf } from "./shared/taskPipelines";
+import { canOfferEnableBypassAndRetry, findPipeline, pipelineIdOf } from "./shared/taskPipelines";
 import { PipelinePicker, TaskPipelinePanel } from "./TaskPipeline";
 
 const api = window.botkins;
@@ -163,6 +163,9 @@ export function TaskDrawer({
   const [updateFeedback, setUpdateFeedback] = useState<string | null>(null);
   // A pipeline for a new task (empty: its Epic's or project's, if any) or an Epic's bound pipeline ("task-pipelines-v1").
   const [pipelineId, setPipelineId] = useState("");
+  const [shipBypass, setShipBypass] = useState<"inherit" | "bypass" | "require">("inherit");
+  const [retryingBypass, setRetryingBypass] = useState(false);
+  const isOwner = state.remote?.using?.member !== true && !(state.team && "me" in state.team);
 
   const editKey = current ? current.id : editing ? "new:" + (editing.kind ?? "task") + ":" + (editing.parentId ?? "") + ":" + (editing.projectId ?? "") : "";
 
@@ -190,6 +193,7 @@ export function TaskDrawer({
       setTargetDate(current.targetDate ?? "");
       setAttachments(current.attachments ? [...current.attachments] : []);
       setPipelineId(current.pipelineId ?? "");
+      setShipBypass(current.shipBypassRules === true ? "bypass" : current.shipBypassRules === false ? "require" : "inherit");
     } else if (!("id" in editing)) {
       const k: TaskKind = editing.kind ?? "task";
       const parentEpic = editing.parentId ? epicMap.get(editing.parentId) : undefined;
@@ -209,6 +213,7 @@ export function TaskDrawer({
       setTargetDate("");
       setAttachments([]);
       setPipelineId("");
+      setShipBypass("inherit");
     }
   }, [editKey, initialAskChanges]);
 
@@ -260,6 +265,15 @@ export function TaskDrawer({
     [current, state.tasks],
   );
 
+  const selectedProject = useMemo(() => (projectId ? projects.find((p) => p.id === projectId) : undefined), [projectId, projects]);
+  const currentProject = useMemo(() => (current?.projectId ? projects.find((p) => p.id === current.projectId) : undefined), [current?.projectId, projects]);
+  const showShipMergeRules = useMemo(() => {
+    if (kind === "epic") return false;
+    if (selectedProject && (selectedProject.folder || selectedProject.folders?.length || selectedProject.defaultPipelineId || selectedProject.shipBypassRules)) return true;
+    const effPipe = pipelineId || pipelineIdOf({ id: current?.id ?? "new", status: current?.status ?? "later", parentId: parentId || undefined, projectId: projectId || undefined, pipelineId: current?.pipelineId }, { tasks: state.tasks ?? [], projects });
+    return Boolean(effPipe || current?.branch || current?.prUrl || typeof current?.shipBypassRules === "boolean");
+  }, [kind, selectedProject, pipelineId, current, parentId, projectId, state.tasks, projects]);
+
   if (!editing) return null;
 
   async function runAction(fn: () => Promise<unknown>, closeAfter = false) {
@@ -268,6 +282,29 @@ export function TaskDrawer({
       if (closeAfter) onClose();
     } catch (e) {
       fail(e);
+    }
+  }
+
+  async function enableBypassAndRetry(t: BotTask) {
+    if (retryingBypass) return;
+    setRetryingBypass(true);
+    try {
+      await api.saveTask({
+        id: t.id,
+        title: t.title,
+        body: t.body ?? "",
+        priority: t.priority,
+        botId: t.botId,
+        ...(t.assignee !== undefined && { assignee: t.assignee }),
+        shipBypassRules: true,
+      });
+      setShipBypass("bypass");
+      await api.moveTask(t.id, "ready");
+      onClose();
+    } catch (e) {
+      fail(e);
+    } finally {
+      setRetryingBypass(false);
     }
   }
 
@@ -284,6 +321,8 @@ export function TaskDrawer({
         : hasBotReviewer && !hasPersonReviewer
           ? "bot"
           : "person";
+      const nextShipBypass = shipBypass === "bypass" ? true : shipBypass === "require" ? false : null;
+      const prevShipBypass = typeof current?.shipBypassRules === "boolean" ? current.shipBypassRules : null;
       await api.saveTask({
         id: current?.id,
         kind,
@@ -301,6 +340,7 @@ export function TaskDrawer({
         parentId: isEpic ? null : (parentId || null),
         priority,
         attachments,
+        ...(!isEpic && nextShipBypass !== prevShipBypass ? { shipBypassRules: nextShipBypass } : {}),
         // An Epic binds its pipeline here; a new task may pick one (else it follows its Epic or project).
         ...(api.setTaskPipeline && (isEpic || isNew) && (pipelineId || current?.pipelineId) && pipelineId !== (current?.pipelineId ?? "") ? { pipelineId: pipelineId || null } : {}),
         ...(isNew ? { status: isEpic ? "later" : (status === "ready" ? "ready" : "later") } : {}),
@@ -372,9 +412,29 @@ export function TaskDrawer({
         <form className="task-drawer-body" onSubmit={(e) => void handleSubmit(e)}>
           {/* Banners for blocked / review state */}
           {current?.status === "blocked" && (
-            <p className="task-drawer-alert" role="alert">
-              Blocked: {current.problem || "Needs attention"}
-            </p>
+            <div className="task-drawer-alert" role="alert">
+              <p>Blocked: {current.problem || "Needs attention"}</p>
+              {isOwner && canOfferEnableBypassAndRetry(current, currentProject) && (
+                <div className="task-drawer-alert-actions">
+                  <button
+                    type="button"
+                    className="btn primary small"
+                    disabled={retryingBypass}
+                    onClick={() => void enableBypassAndRetry(current)}
+                  >
+                    <RotateCcw size={13} aria-hidden="true" /> {retryingBypass ? "Retrying…" : "Enable bypass & Retry"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn soft small"
+                    disabled={retryingBypass}
+                    onClick={() => void runAction(() => api.moveTask(current.id, "ready"), true)}
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+            </div>
           )}
           {current && current.kind !== "epic" && current.stageId && findPipeline(state.workflows, current.pipelineId) && (
             <TaskPipelinePanel task={current} pipeline={findPipeline(state.workflows, current.pipelineId)!} state={state} people={people} openChat={openChat} fail={fail} />
@@ -801,6 +861,41 @@ export function TaskDrawer({
               </label>
             )}
           </div>
+
+          {showShipMergeRules && isOwner && (
+            <div className="task-ship-bypass">
+              <span className="task-ship-bypass-label">Ship merge rules</span>
+              <div className="task-ship-bypass-group" role="group" aria-label="Ship merge rules">
+                {(
+                  [
+                    ["inherit", `Inherit (${selectedProject?.shipBypassRules ? "On" : "Off"})`],
+                    ["bypass", "Bypass rules"],
+                    ["require", "Require rules"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={"btn small " + (shipBypass === value ? "primary" : "soft")}
+                    aria-pressed={shipBypass === value}
+                    disabled={saving}
+                    onClick={() => setShipBypass(value)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <small className="task-ship-bypass-note">
+                {shipBypass === "bypass"
+                  ? "Allows Ship to bypass branch rules once required checks pass."
+                  : shipBypass === "require"
+                    ? "Requires normal branch rules on Ship, even if the project enables bypass."
+                    : selectedProject?.shipBypassRules
+                      ? "Inherits project setting: bypass branch rules when required checks pass."
+                      : "Inherits project setting: normal branch rules apply on Ship."}
+              </small>
+            </div>
+          )}
 
           {/* Attachments */}
           <div className="task-attachments-box">

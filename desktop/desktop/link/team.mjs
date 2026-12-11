@@ -238,6 +238,7 @@ const POLICY = {
   saveTaskPipeline: "owner",
   deleteTaskPipeline: "owner",
   setProjectPipeline: "owner",
+  setProjectShipBypassRules: "owner",
   setTaskPipeline: "owner",
   startTask: "owner",
   deleteTask: "owner",

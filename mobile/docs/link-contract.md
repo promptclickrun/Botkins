@@ -715,7 +715,7 @@ A project can have a Coordinator: a built-in role that any bot with access to th
 Allows the owner, task creator, orchestrator, and reviewers to send live updates or corrections into a Task Board job and edit safe fields on a running task.
 
 - `interjectTask(id, text, options?)` → `{ id, update, delivery, deliveryNote? }`. `text` is 1 to 4,000 characters; `options.kind` is `"update"` (default) or `"correction"`. Persists `BotTask.updates[]` (`{ id, seq, at, by, byName, byRole, roleDesc?, text, kind, delivery, deliveryNote? }`) and appends to `BotTask.history[]`.
-- `saveTask` on a running task updates `title`, `body` (sending a short line diff), `priority`, `attachments`, `targetDate`, and `reviewers`/`orchestrator`/`verifier`, while still refusing `assignee`, `model`, `kind`, `pipelineId`, or link changes.
+- `saveTask` on a running task updates `title`, `body` (sending a short line diff), `priority`, `attachments`, `targetDate`, `shipBypassRules`, and `reviewers`/`orchestrator`/`verifier`, while still refusing `assignee`, `model`, `kind`, `pipelineId`, or link changes.
 - Active turns on steerable harnesses (Botkins, Copilot, native ChatGPT) receive `[Task update from <name>, <time>: <text>]` live at the next tool boundary, rate-limited to at most one steer every 10 seconds per task with bursts coalesced into one. Idle runs, pipeline gates, send-backs, and harnesses without live steering (`delivery: "next_turn"`, `deliveryNote: "Delivered at the next turn."`) queue via the persisted `BotTask.seenUpdateId` cursor into the top Updates section of the next turn or stage prompt.
 
 ### Task pipelines ("task-pipelines-v1")
@@ -730,6 +730,7 @@ A stage is `{ id, name, mappedStatus, entryAction: { kind: "none" | "run" | "rev
 | `saveTaskPipeline({ id?, name, description?, projectId?, stages })` | The pipeline as saved. A built-in id saves a copy. The owner's |
 | `deleteTaskPipeline(id)` | Nothing. Bound projects and Epics fall back to none; its tasks keep their history on the plain lanes. The owner's |
 | `setProjectPipeline(projectId, pipelineId \| null)` | The project's `defaultPipelineId`, or null. The owner's |
+| `setProjectShipBypassRules(projectId, enabled)` | Whether the project opts into autonomous Ship branch-rule bypass (`boolean`). Tasks may override via `shipBypassRules` (`true`, `false`, or `null` to inherit). The owner's |
 | `setTaskPipeline(taskId, pipelineId \| null)` | The task's id. A task enters the first stage (or leaves); an Epic binds its new child tasks. The owner's |
 | `moveTaskStage(taskId, stageId \| "done", note?)` | The task's id. The stage's entry action runs. A member may on a task they have a role on |
 | `taskStageGate(taskId, "approve" \| "send_back" \| "ship", note?)` | The task's id. `send_back` returns it to an earlier stage with the note; a Bring in gate brings the branch in. A member may when the gate waits on them |

@@ -4931,6 +4931,9 @@ export class MockBackend {
     },
     // Tasks
     saveTask(data) {
+      if (data.shipBypassRules !== undefined && data.shipBypassRules !== null && typeof data.shipBypassRules !== "boolean") {
+        throw new Error("Use true, false, or null for shipBypassRules.");
+      }
       if (data.id) {
         const task = this.state.tasks.find((t) => t.id === data.id);
         Object.assign(task, {
@@ -4946,6 +4949,12 @@ export class MockBackend {
           updatedAt: now(),
           ...(data.status && { status: data.status }),
         });
+        if (task.kind === "epic") {
+          delete task.shipBypassRules;
+        } else if (data.shipBypassRules !== undefined) {
+          if (data.shipBypassRules === null) delete task.shipBypassRules;
+          else task.shipBypassRules = data.shipBypassRules;
+        }
         return task.id;
       }
       const assignee = data.assignee ?? (data.botId ? { kind: "bot", id: data.botId } : null);
@@ -4966,6 +4975,7 @@ export class MockBackend {
         ...(data.projectId && { projectId: data.projectId }),
         ...(data.parentId && { parentId: data.parentId }),
         ...(data.kind === "epic" && data.pipelineId && { pipelineId: data.pipelineId }),
+        ...(data.kind !== "epic" && typeof data.shipBypassRules === "boolean" && { shipBypassRules: data.shipBypassRules }),
         createdAt: now(),
         updatedAt: now(),
       };
@@ -5000,6 +5010,14 @@ export class MockBackend {
         project.defaultPipelineId = pipelineId;
       } else delete project.defaultPipelineId;
       return project.defaultPipelineId ?? null;
+    },
+    setProjectShipBypassRules(projectId, enabled) {
+      if (typeof enabled !== "boolean") throw new Error("Use true or false for shipBypassRules.");
+      const project = this.state.projects.find((p) => p.id === projectId);
+      if (!project) throw new Error("This project no longer exists.");
+      if (enabled) project.shipBypassRules = true;
+      else delete project.shipBypassRules;
+      return Boolean(project.shipBypassRules);
     },
     setTaskPipeline(taskId, pipelineId) {
       const task = this.state.tasks.find((t) => t.id === taskId);
@@ -5726,8 +5744,9 @@ export class MockBackend {
     updateProject(id, patch) {
       const project = this.state.projects.find((p) => p.id === id);
       if (!project) throw new Error("This project no longer exists.");
-      const { folder, mode, ...rest } = patch;
+      const { folder, mode, shipBypassRules, ...rest } = patch;
       if (mode != null && !["default", "plan", "yolo"].includes(mode)) throw new Error("Choose Default, Plan or YOLO.");
+      if (shipBypassRules !== undefined && typeof shipBypassRules !== "boolean") throw new Error("Use true or false for shipBypassRules.");
       if (folder !== undefined) {
         if (folder) chosenFolder(folder);
         const siblings = project.folders.slice(1).filter((f) => f !== folder);
@@ -5735,6 +5754,10 @@ export class MockBackend {
       }
       if (mode === "default") delete project.mode;
       else if (mode) project.mode = mode;
+      if (shipBypassRules !== undefined) {
+        if (shipBypassRules) project.shipBypassRules = true;
+        else delete project.shipBypassRules;
+      }
       Object.assign(project, rest);
     },
     editProjectFolder(id, action, path) {

@@ -10,7 +10,7 @@
 // so the dispatcher, the phone and the command line keep working with tasks in a pipeline.
 
 export const TASK_PIPELINES_CAPABILITY = "task-pipelines-v1";
-export const PIPELINE_CALLS = ["taskPipelines", "saveTaskPipeline", "deleteTaskPipeline", "setProjectPipeline", "setTaskPipeline", "moveTaskStage", "taskStageGate"];
+export const PIPELINE_CALLS = ["taskPipelines", "saveTaskPipeline", "deleteTaskPipeline", "setProjectPipeline", "setProjectShipBypassRules", "setTaskPipeline", "moveTaskStage", "taskStageGate"];
 export const STAGE_STATUSES = ["later", "ready", "working", "review", "done"];
 export const EXIT_GATES = ["auto", "person_approval", "reviewers_all", "reviewers_any", "checks_pass", "merged"];
 /** What a stage does when a task enters it. `run` gives the task to a bot; `review` asks its reviewers; `ship` brings it in. */

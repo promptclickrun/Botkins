@@ -239,6 +239,7 @@ for (const name of [
   "saveTaskPipeline",
   "deleteTaskPipeline",
   "setProjectPipeline",
+  "setProjectShipBypassRules",
   "setTaskPipeline",
   "moveTaskStage",
   "taskStageGate",

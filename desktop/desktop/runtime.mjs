@@ -1245,6 +1245,11 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     saveTaskPipeline: (data) => workspace.pipelines.save(data, { by: "owner" }),
     deleteTaskPipeline: (id) => workspace.pipelines.remove(id),
     setProjectPipeline: (projectId, pipelineId) => workspace.pipelines.setProject(projectId, pipelineId ?? null),
+    setProjectShipBypassRules: (projectId, enabled) => {
+      if (typeof enabled !== "boolean") throw new Error("Use true or false for shipBypassRules.");
+      workspace.projects.update(projectId, { shipBypassRules: enabled });
+      return Boolean(workspace.projects.get(projectId).shipBypassRules);
+    },
     setTaskPipeline: (taskId, pipelineId) => workspace.pipelines.setTask(taskId, pipelineId ?? null, "person").id,
     moveTaskStage: (taskId, stageId, note = "", person = "owner") => workspace.pipelines.moveTo(taskId, stageId, { by: person === "owner" ? "person" : person, note: note ?? "" }).id,
     taskStageGate: async (taskId, decision, note = "", person = "owner") => (await workspace.pipelines.decide(taskId, decision, { actor: { kind: "person", id: person || "owner" }, note: note ?? "" })).id,

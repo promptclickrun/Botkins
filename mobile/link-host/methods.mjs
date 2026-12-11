@@ -87,7 +87,7 @@ export const DECISION_METHODS = ["decisionModels", "testProjectRouting"];
 /** Botkins Router ("model-router-v1"; desktop/router.mjs), the owner's alone (team.mjs): its settings and pool, and changing them. `routerArgs` cuts each to its shape. */
 export const ROUTER_METHODS = ["routerStatus", "setRouter"];
 /** Task pipelines ("task-pipelines-v1"; desktop/pipelines.mjs). Reading, moving a task's stage and deciding a gate are a person's on a task they may act on (team.mjs); the rest the owner's. `pipelineArgs` cuts each to its shape. */
-export const PIPELINE_METHODS = ["taskPipelines", "saveTaskPipeline", "deleteTaskPipeline", "setProjectPipeline", "setTaskPipeline", "moveTaskStage", "taskStageGate"];
+export const PIPELINE_METHODS = ["taskPipelines", "saveTaskPipeline", "deleteTaskPipeline", "setProjectPipeline", "setProjectShipBypassRules", "setTaskPipeline", "moveTaskStage", "taskStageGate"];
 export const JOB_METHODS = new Set(["projectJobSetup", "approveJobSetup", "startProjectJob", "projectJobStatus", "bringInJob", "catchUpJob", "removeJobWorktree", "startJobTurn"]);
 export const CLAUDE_ARTIFACT_METHODS = ["claudeArtifacts.status", "claudeArtifacts.setModel", "claudeArtifacts.setBotApproval", "claudeArtifacts.revokeBotApproval"];
 /**
@@ -1091,28 +1091,34 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
     }
     return [id, text, ...(opts.kind ? [{ kind: opts.kind }] : [{}])];
   }
-  if (method === "saveTask" && args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) && args[0].attachments !== undefined) {
+  if (method === "saveTask" && args[0] && typeof args[0] === "object" && !Array.isArray(args[0])) {
     const data = args[0];
-    if (!Array.isArray(data.attachments)) throw new Error("Attachments must be a list.");
-    const kept = [];
-    const existing = data.id ? (state?.tasks ?? []).find((t) => t.id === data.id) : null;
-    const existingByPath = new Map((existing?.attachments ?? []).map((a) => [a.path, a]));
-    for (const item of data.attachments) {
-      if (kept.length >= MAX_ATTACHMENTS) break;
-      const rawPath = typeof item === "string" ? item : item?.path;
-      if (typeof rawPath !== "string" || !rawPath) continue;
-      // Preserve attachments already on this task/epic, or accept new files uploaded by this device.
-      const prev = existingByPath.get(rawPath);
-      if (prev) {
-        if (!kept.some((a) => a.path === prev.path)) kept.push(prev);
-        continue;
-      }
-      const ownPath = uploads?.ownFile(deviceId, rawPath);
-      if (ownPath && !kept.some((a) => a.path === ownPath)) {
-        kept.push({ name: typeof item?.name === "string" && item.name.trim() ? safeName(item.name) : basename(ownPath), path: ownPath, kind: "file" });
-      }
+    if (data.shipBypassRules !== undefined && data.shipBypassRules !== null && typeof data.shipBypassRules !== "boolean") {
+      throw new Error("Use true, false, or null for shipBypassRules.");
     }
-    return [{ ...data, attachments: kept }];
+    if (data.attachments !== undefined) {
+      if (!Array.isArray(data.attachments)) throw new Error("Attachments must be a list.");
+      const kept = [];
+      const existing = data.id ? (state?.tasks ?? []).find((t) => t.id === data.id) : null;
+      const existingByPath = new Map((existing?.attachments ?? []).map((a) => [a.path, a]));
+      for (const item of data.attachments) {
+        if (kept.length >= MAX_ATTACHMENTS) break;
+        const rawPath = typeof item === "string" ? item : item?.path;
+        if (typeof rawPath !== "string" || !rawPath) continue;
+        // Preserve attachments already on this task/epic, or accept new files uploaded by this device.
+        const prev = existingByPath.get(rawPath);
+        if (prev) {
+          if (!kept.some((a) => a.path === prev.path)) kept.push(prev);
+          continue;
+        }
+        const ownPath = uploads?.ownFile(deviceId, rawPath);
+        if (ownPath && !kept.some((a) => a.path === ownPath)) {
+          kept.push({ name: typeof item?.name === "string" && item.name.trim() ? safeName(item.name) : basename(ownPath), path: ownPath, kind: "file" });
+        }
+      }
+      return [{ ...data, attachments: kept }];
+    }
+    return [data];
   }
   if (method === "addBot" && args[0]?.bundle !== undefined) {
     args = [{ ...args[0], bundle: templateBundle(args[0].bundle) }];
@@ -2228,6 +2234,10 @@ export function pipelineArgs(method, args) {
   if (method === "taskPipelines") return [optId(args[0], "project")];
   if (method === "deleteTaskPipeline") return [id(args[0], "pipeline")];
   if (method === "setProjectPipeline") return [id(args[0], "project"), optId(args[1], "pipeline")];
+  if (method === "setProjectShipBypassRules") {
+    if (typeof args[1] !== "boolean") throw new Error("Use true or false for shipBypassRules.");
+    return [id(args[0], "project"), args[1]];
+  }
   if (method === "setTaskPipeline") return [id(args[0], "task"), optId(args[1], "pipeline")];
   if (method === "moveTaskStage") return [id(args[0], "task"), id(args[1], "stage"), note(args[2])];
   if (method === "taskStageGate") {

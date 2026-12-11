@@ -66,6 +66,15 @@ async function wordsOrFile(context, skip, what) {
   return words;
 }
 
+const parseShipBypass = (value) => {
+  if (value === undefined) return undefined;
+  const v = String(value).trim().toLowerCase();
+  if (v === "on") return true;
+  if (v === "off") return false;
+  if (v === "inherit") return null;
+  throw usage("Use inherit, on or off for --ship-bypass.");
+};
+
 // ── How a project, a to-do and a task are shown ──
 const todoCount = (todos) => todos.open + " open" + (todos.done ? ", " + todos.done + " done" : "");
 const projectText = (p) =>
@@ -91,6 +100,7 @@ const taskText = (t) =>
     t.progress ? "Progress: " + t.progress.done + "/" + t.progress.total + " done" + (t.progress.review ? ", " + t.progress.review + " in review" : "") + (t.progress.working ? ", " + t.progress.working + " working" : "") + (t.progress.blocked ? ", " + t.progress.blocked + " blocked" : "") + "." : null,
     t.project ? "Project: " + safe(t.project.name) : null,
     t.pipeline ? "Pipeline: " + safe(t.pipeline.name ?? t.pipeline.id) + (t.stage ? ". Stage: " + safe(t.stage.name) : "") + (t.gate ? ". Waiting on: " + t.gate.waitingOn.map((a) => safe(a.name)).join(", ") : "") + (t.branch ? ". Branch: " + safe(t.branch) : "") : null,
+    typeof t.shipBypassRules === "boolean" ? "Ship merge rules: " + (t.shipBypassRules ? "bypass rules" : "require rules") : null,
     t.stageHistory?.length ? "Stages: " + t.stageHistory.map((h) => safe(h.name) + (h.outcome ? " (" + h.outcome.replace("_", " ") + ")" : " (now)")).join(" → ") : null,
     t.parent ? "Part of: " + safe(t.parent.title) + " (" + t.parent.status + ")" : null,
     t.dependsOn?.length ? "Waits on: " + t.dependsOn.map((other) => safe(other.title) + " (" + other.status + ")").join(", ") + (t.waitingOn?.length ? "" : ". All of them are finished.") : null,
@@ -760,7 +770,7 @@ export const projectsCommands = {
       },
       add: {
         summary: "Add a task or epic",
-        usage: "botkins tasks add <title>… [--kind <task|epic>] [--details <text>] [--details-file <path>] [--attach <path>]… [--bot <bot>] [--assignee <actor>] [--orchestrator <actor>] [--reviewer <actor>]… [--review-rule <all|any>] [--target-date <YYYY-MM-DD>] [--review <mode>] [--priority <priority>] [--status <lane>] [--project <project>] [--parent <task>] [--after <task>]… [--pipeline <pipeline>] [--verifier <actor>] [--yes]",
+        usage: "botkins tasks add <title>… [--kind <task|epic>] [--details <text>] [--details-file <path>] [--attach <path>]… [--bot <bot>] [--assignee <actor>] [--orchestrator <actor>] [--reviewer <actor>]… [--review-rule <all|any>] [--target-date <YYYY-MM-DD>] [--review <mode>] [--priority <priority>] [--status <lane>] [--project <project>] [--parent <task>] [--after <task>]… [--pipeline <pipeline>] [--verifier <actor>] [--ship-bypass <inherit|on|off>] [--yes]",
         options: {
           ...YES,
           ...TIES,
@@ -779,6 +789,7 @@ export const projectsCommands = {
           status: { type: "string", value: "lane", about: "later (the default) or ready" },
           pipeline: { type: "string", value: "pipeline", about: "A task pipeline (name or id, such as Software). On an epic its new child tasks move through it. none: the plain lanes" },
           verifier: { type: "string", value: "actor", about: "Who runs a pipeline's Verify stage (defaults to the assignee)" },
+          "ship-bypass": { type: "string", value: "mode", about: "Ship branch-rule bypass override: inherit (default), on, or off" },
         },
         arguments: [{ name: "title", required: true, many: true }],
         details: "A task with --status ready and a bot starts by itself when the bot is free: a turn of the bot's model, in a chat of its own. Without --status, it waits in Later. With --kind epic it groups child tasks under one effort and shares project and orchestrator defaults with them. With --orchestrator <bot> reviews route to a dedicated orchestration chat so the bot's main chat does not block review. With --after it starts only when each task it waits on is Done, and its message then carries their results. With --project its bot reads and writes that project's working notes (`botkins notes`); the task's chat does not work in the project's folder. A task whose details (else its title) are `/name words` of a script command runs that script with no model: the command, its words and its script are shown and you are asked first (with no terminal it needs --yes).",
@@ -787,6 +798,7 @@ export const projectsCommands = {
           if (!title) throw usage("Give the task a title.");
           const o = context.options;
           const details = await longText(context, "details", "details");
+          const shipBypassRules = parseShipBypass(o["ship-bypass"]);
           const data = {
             title,
             ...(o.kind !== undefined && { kind: o.kind }),
@@ -806,6 +818,7 @@ export const projectsCommands = {
             ...(o.after !== undefined && { after: o.after }),
             ...(o.pipeline !== undefined && { pipeline: o.pipeline }),
             ...(o.verifier !== undefined && { verifier: o.verifier }),
+            ...(shipBypassRules !== undefined && { shipBypassRules }),
           };
           const added = await withScriptYes(context, (marks) => context.client.call("tasks.add", data, ...marks));
           if (added === undefined) return EXIT.failed;
@@ -814,7 +827,7 @@ export const projectsCommands = {
       },
       edit: {
         summary: "Change a task or epic's title, kind, details, roles, priority, target date, or links",
-        usage: "botkins tasks edit <task> [--kind <task|epic>] [--title <text>] [--details <text>] [--details-file <path>] [--attach <path>]… [--no-attach] [--bot <bot>] [--no-bot] [--assignee <actor>] [--no-assignee] [--orchestrator <actor>] [--no-orchestrator] [--reviewer <actor>]… [--no-reviewers] [--review-rule <all|any>] [--target-date <YYYY-MM-DD>] [--no-target-date] [--review <mode>] [--priority <priority>] [--project <project>] [--no-project] [--parent <task>] [--no-parent] [--after <task>]… [--no-after] [--yes]",
+        usage: "botkins tasks edit <task> [--kind <task|epic>] [--title <text>] [--details <text>] [--details-file <path>] [--attach <path>]… [--no-attach] [--bot <bot>] [--no-bot] [--assignee <actor>] [--no-assignee] [--orchestrator <actor>] [--no-orchestrator] [--reviewer <actor>]… [--no-reviewers] [--review-rule <all|any>] [--target-date <YYYY-MM-DD>] [--no-target-date] [--review <mode>] [--priority <priority>] [--project <project>] [--no-project] [--parent <task>] [--no-parent] [--after <task>]… [--no-after] [--ship-bypass <inherit|on|off>] [--yes]",
         options: {
           ...YES,
           ...TIES,
@@ -840,8 +853,9 @@ export const projectsCommands = {
           "no-target-date": { type: "boolean", about: "Clear the target date" },
           review: { type: "string", value: "mode", about: "person, creator, bot, or auto" },
           priority: { type: "string", value: "priority", about: PRIORITIES.replaceAll(" or ", ", ") },
+          "ship-bypass": { type: "string", value: "mode", about: "Ship branch-rule bypass override: inherit, on, or off" },
         },
-        details: "Only what you name changes. A running task can still have its title, details, priority, attachments, target date, and reviewers updated (a live update or diff is sent to the working agent); changing its assignee, type, or links waits until it stops. Giving a Ready task a bot makes it start by itself when the bot is free. --after replaces the list of tasks it waits on with the ones you give. A task that is a script command (`/name words`) asks first, as `tasks add` does.",
+        details: "Only what you name changes. A running task can still have its title, details, priority, attachments, target date, reviewers, and ship bypass override updated (a live update or diff is sent to the working agent for task content edits); changing its assignee, type, or links waits until it stops. Giving a Ready task a bot makes it start by itself when the bot is free. --after replaces the list of tasks it waits on with the ones you give. A task that is a script command (`/name words`) asks first, as `tasks add` does.",
         async run(context) {
           const ref = one(context, "Name the task (its title or id).");
           const o = context.options;
@@ -853,6 +867,7 @@ export const projectsCommands = {
           for (const name of ["project", "parent", "after"]) if (o[name] !== undefined && o["no-" + name]) throw usage("Give --" + name + " or --no-" + name + ", not both.");
           if (o.attach !== undefined && o["no-attach"]) throw usage("Give --attach or --no-attach, not both.");
           const details = await longText(context, "details", "details");
+          const shipBypassRules = parseShipBypass(o["ship-bypass"]);
           const patch = {
             ...(o.kind !== undefined && { kind: o.kind }),
             ...(o.title !== undefined && { title: o.title }),
@@ -878,8 +893,9 @@ export const projectsCommands = {
             ...(o["no-parent"] && { parent: null }),
             ...(o.after !== undefined && { after: o.after }),
             ...(o["no-after"] && { after: [] }),
+            ...(shipBypassRules !== undefined && { shipBypassRules }),
           };
-          if (!Object.keys(patch).length) throw usage("Give what to change: --kind, --title, --details, --attach, --no-attach, --bot, --no-bot, --assignee, --no-assignee, --orchestrator, --no-orchestrator, --reviewer, --no-reviewers, --review-rule, --target-date, --review, --priority, --project, --parent or --after.");
+          if (!Object.keys(patch).length) throw usage("Give what to change: --kind, --title, --details, --attach, --no-attach, --bot, --no-bot, --assignee, --no-assignee, --orchestrator, --no-orchestrator, --reviewer, --no-reviewers, --review-rule, --target-date, --review, --priority, --project, --parent, --after or --ship-bypass.");
           const changed = await withScriptYes(context, (marks) => context.client.call("tasks.edit", ref, patch, ...marks));
           if (changed === undefined) return EXIT.failed;
           context.print(changed, (t) => "Changed the " + (t.kind === "epic" ? "epic " : "task ") + safe(t.title) + "." + (t.kind !== "epic" && t.status === "ready" && t.bot && t.waitingOn?.length ? waits(t) : t.kind !== "epic" && t.status === "ready" && t.bot ? " It is Ready, so it starts by itself when " + safe(t.bot) + " is free." : ""));

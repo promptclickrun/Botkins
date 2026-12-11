@@ -186,6 +186,7 @@ export function mergeMethodFlag(info) {
 }
 
 const mergeMethodName = (flag) => (flag === "--squash" ? "squash" : flag === "--rebase" ? "rebase" : "merge");
+const encodeBranchRef = (branch) => String(branch ?? "").split("/").map(encodeURIComponent).join("/");
 
 /** Whether a `gh pr merge` error looks like a branch protection or ruleset refusal (not a merge conflict). */
 export function isBranchRuleRefusal(detail) {
@@ -219,7 +220,7 @@ export function parseMergedPrList(stdout) {
   return parseMergedPrs(stdout)[0] ?? null;
 }
 
-/** Parses `gh pr view --json state,url,mergeCommit,headRefOid` output into `{ state, url?, mergeCommit?, headRefOid? }` or null. */
+/** Parses `gh pr view --json state,url,mergeCommit,headRefOid,headRefName,isCrossRepository` output. */
 export function parsePrView(stdout) {
   try {
     const data = JSON.parse(String(stdout ?? ""));
@@ -228,7 +229,16 @@ export function parsePrView(stdout) {
     const url = pullRequestUrlOf(data.url);
     const mergeCommit = commitOidOf(data.mergeCommit);
     const headRefOid = typeof data.headRefOid === "string" && data.headRefOid.trim() ? data.headRefOid.trim() : null;
-    return { ...(state && { state }), ...(url && { url }), ...(mergeCommit && { mergeCommit }), ...(headRefOid && { headRefOid }) };
+    const headRefName = typeof data.headRefName === "string" && data.headRefName.trim() ? data.headRefName.trim() : null;
+    const isCrossRepository = data.isCrossRepository === true;
+    return {
+      ...(state && { state }),
+      ...(url && { url }),
+      ...(mergeCommit && { mergeCommit }),
+      ...(headRefOid && { headRefOid }),
+      ...(headRefName && { headRefName }),
+      ...(isCrossRepository && { isCrossRepository: true }),
+    };
   } catch {
     return null;
   }
@@ -659,13 +669,13 @@ export class Jobs {
     const auth = await this.gh(["auth", "status", "--hostname", "github.com"], { cwd: job.root });
     return auth.code === 0 ? { repo } : null;
   }
-  /** Reads the repository's default branch and normal merge method from GitHub (`gh repo view`). */
+  /** Reads the repository's default branch, normal merge method, and delete-branch-on-merge flag from GitHub (`gh repo view`). */
   async repoMergeInfo(repo, cwd) {
     const res = await this.gh(
-      ["repo", "view", repo, "--json", "defaultBranchRef,mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed,viewerDefaultMergeMethod"],
+      ["repo", "view", repo, "--json", "defaultBranchRef,mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed,viewerDefaultMergeMethod,deleteBranchOnMerge"],
       { cwd },
     );
-    if (res.code !== 0) return { defaultBranch: null, mergeFlag: "--merge" };
+    if (res.code !== 0) return { defaultBranch: null, mergeFlag: "--merge", deleteBranchOnMerge: false };
     const raw = String(res.stdout ?? "").trim();
     try {
       const parsed = JSON.parse(raw);
@@ -673,12 +683,13 @@ export class Jobs {
         return {
           defaultBranch: parsed.defaultBranchRef?.name || null,
           mergeFlag: mergeMethodFlag(parsed),
+          deleteBranchOnMerge: parsed.deleteBranchOnMerge === true,
         };
       }
     } catch {
-      if (raw && !raw.includes("\n")) return { defaultBranch: raw, mergeFlag: "--merge" };
+      if (raw && !raw.includes("\n")) return { defaultBranch: raw, mergeFlag: "--merge", deleteBranchOnMerge: false };
     }
-    return { defaultBranch: null, mergeFlag: "--merge" };
+    return { defaultBranch: null, mergeFlag: "--merge", deleteBranchOnMerge: false };
   }
   /** The repository's default branch name on `origin`, from git symbolic-ref, GitHub, or the job's base. */
   async defaultBranchOf(job, target, cwd) {
@@ -854,11 +865,21 @@ export class Jobs {
     );
     return parsePullRequestChecks(res);
   }
+  /** Best-effort remote head branch cleanup after a bypass merge when the repository does not auto-delete branches on merge. */
+  async deleteRemoteHeadBranch(repo, branch, { cwd, defaultBranch, deleteBranchOnMerge, isCrossRepository } = {}) {
+    if (deleteBranchOnMerge || isCrossRepository) return;
+    const name = String(branch ?? "").trim();
+    if (!name || (defaultBranch && name === defaultBranch)) return;
+    try {
+      await this.gh(["api", "-X", "DELETE", "repos/" + repo + "/git/refs/heads/" + encodeBranchRef(name)], { cwd });
+    } catch {}
+  }
   /**
    * Merges an open pull request on GitHub using the repository's normal merge method (no local checkout merge).
-   * When `bypassRules` is true (opt-in per project) and branch rules refuse the merge after required checks passed,
-   * retries once as a ruleset bypass actor via `gh api -X PUT repos/<repo>/pulls/<n>/merge`. Records `mergeCommit` on
-   * the job and drops the worktree once merged.
+   * When `bypassRules` is true (opt-in per project or task) and branch rules refuse the merge after required checks
+   * passed, tries REST `PUT repos/<repo>/pulls/<n>/merge` first and falls back once to `gh pr merge --admin` for
+   * classic branch protection repos, cleaning up the remote head branch best-effort when `deleteBranchOnMerge` is off.
+   * Records `mergeCommit` on the job and drops the worktree once merged.
    */
   mergePullRequest(chatId, { url, repo, bypassRules = false } = {}) {
     const chat = this.job(chatId);
@@ -872,16 +893,21 @@ export class Jobs {
     const prRef = url || job.prUrl;
     if (!prRef) return { ok: false, reason: "No pull request URL to merge." };
     const info = await this.repoMergeInfo(target.repo, cwd);
+    const viewPr = async () => {
+      const viewed = await this.gh(
+        ["pr", "view", prRef, "--repo", target.repo, "--json", "state,url,mergeCommit,headRefName,isCrossRepository"],
+        { cwd },
+      );
+      return viewed.code === 0 ? parsePrView(viewed.stdout) : null;
+    };
     const merged = await this.gh(["pr", "merge", prRef, "--repo", target.repo, info.mergeFlag], { cwd });
-    let viewed = await this.gh(["pr", "view", prRef, "--repo", target.repo, "--json", "state,url,mergeCommit"], { cwd });
-    let pr = viewed.code === 0 ? parsePrView(viewed.stdout) : null;
+    let pr = await viewPr();
     if (merged.code === 0 && pr?.state === "OPEN") {
       await new Promise((resolve) => {
         const timer = setTimeout(resolve, Math.min(this.checkPollMs, 1000));
         timer.unref?.();
       });
-      viewed = await this.gh(["pr", "view", prRef, "--repo", target.repo, "--json", "state,url,mergeCommit"], { cwd });
-      pr = viewed.code === 0 ? parsePrView(viewed.stdout) : null;
+      pr = await viewPr();
     }
     if (merged.code !== 0) {
       if (pr?.state === "MERGED") {
@@ -891,6 +917,15 @@ export class Jobs {
       const firstError = (merged.stderr || merged.stdout || "").trim() || "Pull request merge was refused.";
       if (bypassRules && isBranchRuleRefusal(firstError)) {
         const prNumber = pullRequestNumberOf(pr?.url || prRef);
+        const cleanupHeadBranch = (prInfo) =>
+          this.deleteRemoteHeadBranch(target.repo, prInfo?.headRefName || pr?.headRefName || job.branch, {
+            cwd,
+            defaultBranch: info.defaultBranch,
+            deleteBranchOnMerge: info.deleteBranchOnMerge,
+            isCrossRepository: prInfo?.isCrossRepository || pr?.isCrossRepository,
+          });
+        let restError = null;
+        let afterPr = pr;
         if (prNumber) {
           const method = mergeMethodName(info.mergeFlag);
           const retried = await this.gh(
@@ -906,21 +941,51 @@ export class Jobs {
               const finalUrl = pr?.url || prRef;
               let commit = typeof apiData?.sha === "string" && apiData.sha.trim() ? apiData.sha.trim() : null;
               if (!commit) {
-                const afterView = await this.gh(["pr", "view", prRef, "--repo", target.repo, "--json", "state,url,mergeCommit"], { cwd });
-                commit = afterView.code === 0 ? parsePrView(afterView.stdout)?.mergeCommit || null : null;
+                const afterView = await viewPr();
+                commit = afterView?.mergeCommit || null;
+                if (afterView) afterPr = afterView;
               }
+              await cleanupHeadBranch(afterPr);
               await this.markMergedHeld(job, { url: finalUrl, repo: target.repo, mergeCommit: commit });
-              return { ok: true, bypassed: true, url: finalUrl, ...(commit && { mergeCommit: commit }) };
+              return { ok: true, bypassed: true, via: "rest", url: finalUrl, ...(commit && { mergeCommit: commit }) };
             }
           }
-          const afterView = await this.gh(["pr", "view", prRef, "--repo", target.repo, "--json", "state,url,mergeCommit"], { cwd });
-          const afterPr = afterView.code === 0 ? parsePrView(afterView.stdout) : null;
+          afterPr = (await viewPr()) ?? afterPr;
           if (afterPr?.state === "MERGED") {
+            await cleanupHeadBranch(afterPr);
             await this.markMergedHeld(job, { url: afterPr.url || prRef, repo: target.repo, mergeCommit: afterPr.mergeCommit });
             return { ok: true, alreadyMerged: true, url: afterPr.url || prRef, ...(afterPr.mergeCommit && { mergeCommit: afterPr.mergeCommit }) };
           }
-          const retryError = (retried.stderr || retried.stdout || "").trim() || "Ruleset bypass merge was refused.";
-          return { ok: false, reason: firstError + "\nRuleset bypass retry also failed: " + retryError };
+          restError = (retried.stderr || retried.stdout || "").trim() || "Ruleset bypass merge was refused.";
+        }
+        // Classic branch protection fallback: when REST merge fails and the PR is still open, try `gh pr merge --admin` once.
+        if (!afterPr?.state || afterPr.state === "OPEN") {
+          const adminMerged = await this.gh(["pr", "merge", prRef, "--repo", target.repo, info.mergeFlag, "--admin"], { cwd });
+          let adminPr = await viewPr();
+          if (adminMerged.code === 0 && adminPr?.state === "OPEN") {
+            await new Promise((resolve) => {
+              const timer = setTimeout(resolve, Math.min(this.checkPollMs, 1000));
+              timer.unref?.();
+            });
+            adminPr = await viewPr();
+          }
+          if ((adminMerged.code === 0 && (!adminPr?.state || adminPr.state === "MERGED")) || adminPr?.state === "MERGED") {
+            const finalUrl = adminPr?.url || afterPr?.url || prRef;
+            const commit = adminPr?.mergeCommit || null;
+            await cleanupHeadBranch(adminPr ?? afterPr);
+            await this.markMergedHeld(job, { url: finalUrl, repo: target.repo, mergeCommit: commit });
+            return { ok: true, bypassed: true, via: "admin", url: finalUrl, ...(commit && { mergeCommit: commit }) };
+          }
+          const adminError =
+            (adminMerged.stderr || adminMerged.stdout || "").trim() ||
+            (adminPr?.state ? "Pull request did not merge (state: " + adminPr.state + ")." : "Admin merge fallback was refused.");
+          const lines = [firstError];
+          if (restError) lines.push("Ruleset bypass retry also failed: " + restError);
+          lines.push("Admin merge fallback also failed: " + adminError);
+          return { ok: false, reason: lines.join("\n") };
+        }
+        if (restError) {
+          return { ok: false, reason: firstError + "\nRuleset bypass retry also failed: " + restError };
         }
       }
       return { ok: false, reason: firstError };

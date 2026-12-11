@@ -26,6 +26,7 @@ export type PipelineTask = {
   stageId?: string;
   stageHistory?: StageHistoryEntry[];
   gate?: TaskGate;
+  shipBypassRules?: boolean;
 };
 export type Tone = "positive" | "warning" | "negative" | "accent" | "neutral";
 
@@ -254,4 +255,29 @@ export function actionChoice(action: StageEntryAction | undefined): string {
   if (action.kind === "review") return "review";
   if (action.kind === "ship") return "ship:" + (action.mode ?? "bring_in");
   return "run:" + (action.actor ?? "assignee") + ":" + (action.where ?? "chat");
+}
+
+/** Whether a Ship merge refusal looks like a branch protection or ruleset refusal (never a merge conflict). */
+export function isBranchRuleRefusal(detail: string | null | undefined): boolean {
+  const text = String(detail ?? "");
+  if (/merge conflict|cannot be cleanly/i.test(text)) return false;
+  return /policy prohibits|rule violation|ruleset|branch protection|protected branch|approving review|review is required|required review|code ?owner|pull_request rule/i.test(text);
+}
+
+/** Effective Ship branch-rule bypass for a task: an explicit task boolean wins, otherwise inherits its project (default false). */
+export function effectiveShipBypassRules(
+  task: { shipBypassRules?: boolean } | null | undefined,
+  project: { shipBypassRules?: boolean } | null | undefined,
+): boolean {
+  return typeof task?.shipBypassRules === "boolean" ? task.shipBypassRules : Boolean(project?.shipBypassRules);
+}
+
+/** Whether a blocked task should offer the owner-only "Enable bypass & Retry" quick action. */
+export function canOfferEnableBypassAndRetry(
+  task: { kind?: string; status?: string; problem?: string; shipBypassRules?: boolean } | null | undefined,
+  project: { shipBypassRules?: boolean } | null | undefined,
+): boolean {
+  if (!task || task.kind === "epic" || task.status !== "blocked") return false;
+  if (effectiveShipBypassRules(task, project)) return false;
+  return isBranchRuleRefusal(task.problem);
 }

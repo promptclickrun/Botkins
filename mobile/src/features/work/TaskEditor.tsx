@@ -70,7 +70,7 @@ import {
   taskShortKey,
   type PersonOption,
 } from "./taskViews";
-import { findPipeline, pipelineIdOf } from "./pipelines";
+import { canOfferEnableBypassAndRetry, findPipeline, pipelineIdOf } from "./pipelines";
 import { PipelineChips, TaskPipelinePanel } from "./TaskPipeline";
 
 const KINDS: { value: TaskKind; label: string }[] = [
@@ -309,6 +309,9 @@ function Editor({
   const [start, setStart] = useState<"later" | "ready">("ready");
   // A new task's own pipeline (null: its Epic's or project's, if any), or an Epic's pipeline for its tasks ("task-pipelines-v1").
   const [pipelineId, setPipelineId] = useState<string | null>(task?.pipelineId ?? null);
+  const [shipBypass, setShipBypass] = useState<"inherit" | "bypass" | "require">(
+    task?.shipBypassRules === true ? "bypass" : task?.shipBypassRules === false ? "require" : "inherit",
+  );
   const canPipelines = useCapability("task-pipelines-v1");
   const workflows = useWorkflows();
   const taskPipeline = task?.pipelineId && task.stageId ? findPipeline(workflows, task.pipelineId) : null;
@@ -361,6 +364,14 @@ function Editor({
     [allTasks, task],
   );
   const revState = useMemo(() => (task ? reviewProgress(task, currentParentEpic) : null), [task, currentParentEpic]);
+  const selectedProject = useMemo(() => (projectId ? allProjects.find((p) => p.id === projectId) : undefined), [projectId, allProjects]);
+  const taskProject = useMemo(() => (task?.projectId ? allProjects.find((p) => p.id === task.projectId) : undefined), [task?.projectId, allProjects]);
+  const showShipMergeRules = useMemo(() => {
+    if (isEpic) return false;
+    if (selectedProject && (selectedProject.folder || selectedProject.folders?.length || selectedProject.defaultPipelineId || selectedProject.shipBypassRules)) return true;
+    const effPipe = pipelineId || pipelineIdOf({ id: task?.id ?? "new", status: task?.status ?? "later", parentId: parentId ?? undefined, projectId: projectId ?? undefined, pipelineId: task?.pipelineId }, { tasks: allTasks, projects: allProjects });
+    return Boolean(effPipe || task?.branch || task?.prUrl || typeof task?.shipBypassRules === "boolean");
+  }, [isEpic, selectedProject, pipelineId, task, parentId, projectId, allTasks, allProjects]);
 
   const pickFiles = async () => {
     if (!canUpload) {
@@ -439,6 +450,8 @@ function Editor({
     const readyAttachments = attachments
       .filter((f): f is TaskFile & { path: string } => f.status === "done" && !!f.path)
       .map((f) => ({ name: f.name, path: f.path, ...(f.kind ? { kind: f.kind } : {}) }));
+    const nextShipBypass = shipBypass === "bypass" ? true : shipBypass === "require" ? false : null;
+    const prevShipBypass = typeof task?.shipBypassRules === "boolean" ? task.shipBypassRules : null;
     const fields = {
       kind,
       title: title.trim(),
@@ -455,6 +468,7 @@ function Editor({
       priority,
       review: isEpic ? undefined : derivedReview,
       attachments: readyAttachments,
+      ...(!isEpic && nextShipBypass !== prevShipBypass ? { shipBypassRules: nextShipBypass } : {}),
       ...(canPipelines && (isEpic || !task) && pipelineId !== (task?.pipelineId ?? null) ? { pipelineId } : {}),
     };
     const saved = await attempt(
@@ -535,7 +549,14 @@ function Editor({
         </View>
       )}
 
-      {task && !task.gate && <StatusActions task={task} canReviewApi={canTaskRoles} />}
+      {task && !task.gate && (
+        <StatusActions
+          task={task}
+          canReviewApi={canTaskRoles}
+          canEnableBypass={!readOnly && canOfferEnableBypassAndRetry(task, taskProject)}
+          onBypassEnabled={() => setShipBypass("bypass")}
+        />
+      )}
 
       {task && (mayInterject || !!task.updates?.length) && (
         <View style={{ gap: space.sm }}>
@@ -757,6 +778,30 @@ function Editor({
         </View>
       )}
 
+      {showShipMergeRules && !readOnly && (
+        <View style={{ gap: space.xs }}>
+          <Label>Ship merge rules</Label>
+          <Segmented
+            options={[
+              { value: "inherit" as const, label: `Inherit (${selectedProject?.shipBypassRules ? "On" : "Off"})` },
+              { value: "bypass" as const, label: "Bypass rules" },
+              { value: "require" as const, label: "Require rules" },
+            ]}
+            value={shipBypass}
+            onChange={setShipBypass}
+          />
+          <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
+            {shipBypass === "bypass"
+              ? "Allows Ship to bypass branch rules once required checks pass."
+              : shipBypass === "require"
+                ? "Requires normal branch rules on Ship, even if the project enables bypass."
+                : selectedProject?.shipBypassRules
+                  ? "Inherits project setting: bypass branch rules when required checks pass."
+                  : "Inherits project setting: normal branch rules apply on Ship."}
+          </T>
+        </View>
+      )}
+
       <View style={{ opacity: locked ? 0.5 : 1 }} pointerEvents={locked ? "none" : "auto"}>
         <Label>Priority</Label>
         <Segmented options={PRIORITIES} value={priority} onChange={setPriority} />
@@ -847,11 +892,42 @@ function Editor({
 }
 
 /** What the person can do next, for the task's state. */
-function StatusActions({ task, canReviewApi }: { task: BotTask; canReviewApi: boolean }) {
+function StatusActions({
+  task,
+  canReviewApi,
+  canEnableBypass,
+  onBypassEnabled,
+}: {
+  task: BotTask;
+  canReviewApi: boolean;
+  canEnableBypass?: boolean;
+  onBypassEnabled?: () => void;
+}) {
   const [askingNote, setAskingNote] = useState(false);
   const [note, setNote] = useState("");
+  const [retryingBypass, setRetryingBypass] = useState(false);
   const move = (status: "done" | "ready" | "later", done: string, options?: { note?: string }) =>
     void attempt(api.moveTask(task.id, status, options), done);
+  const enableBypassAndRetry = async () => {
+    if (retryingBypass) return;
+    setRetryingBypass(true);
+    const saved = await attempt(
+      api.saveTask({
+        id: task.id,
+        title: task.title,
+        body: task.body ?? "",
+        priority: task.priority,
+        botId: task.botId,
+        ...(task.assignee !== undefined && { assignee: task.assignee }),
+        shipBypassRules: true,
+      }),
+    );
+    if (saved) {
+      onBypassEnabled?.();
+      await attempt(api.moveTask(task.id, "ready"), "Bypass enabled & sent back");
+    }
+    setRetryingBypass(false);
+  };
   const submitReview = (decision: "approved" | "changes_requested", done: string, feedback = "") =>
     void attempt<unknown>(
       canReviewApi
@@ -899,7 +975,17 @@ function StatusActions({ task, canReviewApi }: { task: BotTask; canReviewApi: bo
       </View>
     );
   if (task.status === "done") return <Button title="Reopen" variant="secondary" wide onPress={() => move("ready", "Reopened")} />;
-  if (task.status === "blocked") return <Button title="Retry" wide onPress={() => move("ready", "Sent back")} />;
+  if (task.status === "blocked") {
+    if (canEnableBypass) {
+      return (
+        <View style={{ gap: space.sm }}>
+          <Button title="Enable bypass & Retry" wide loading={retryingBypass} disabled={retryingBypass} onPress={() => void enableBypassAndRetry()} />
+          <Button title="Retry" variant="secondary" wide disabled={retryingBypass} onPress={() => move("ready", "Sent back")} />
+        </View>
+      );
+    }
+    return <Button title="Retry" wide onPress={() => move("ready", "Sent back")} />;
+  }
   const assignee = effectiveAssignee(task);
   if ((task.status === "later" || task.status === "ready") && assignee?.kind === "bot")
     return <Button title="Start now" wide onPress={() => void attempt(api.startTask(task.id), "Started")} />;

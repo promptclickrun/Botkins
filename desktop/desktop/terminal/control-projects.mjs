@@ -225,11 +225,19 @@ export function projectsApi({ workspace, handlers, bot }) {
       ...(t.mergeCommit && { mergeCommit: t.mergeCommit }),
       ...(t.mergedSha && { mergedSha: t.mergedSha }),
       ...(t.verifier && { verifier: actorView(t.verifier) }),
+      ...(typeof t.shipBypassRules === "boolean" && { shipBypassRules: t.shipBypassRules }),
       createdAt: iso(t.createdAt),
       updatedAt: iso(t.updatedAt),
     };
   };
   const safeName = (value) => String(value ?? "").slice(0, 160);
+  const shipBypassField = (value) => {
+    if (value === undefined) return undefined;
+    if (value === null || value === "inherit") return null;
+    if (value === true || value === "on") return true;
+    if (value === false || value === "off") return false;
+    throw new ControlError("Use inherit, on or off for shipBypassRules.", "BAD_ARGUMENT");
+  };
   /** A pipeline by name or id ("none" or null for none). */
   const pipelineRef = (ref, projectId = null) => {
     if (ref === null || ref === undefined) return null;
@@ -710,15 +718,16 @@ export function projectsApi({ workspace, handlers, bot }) {
         ...(data.attachments !== undefined && { attachments: data.attachments }),
         ...(data.pipeline !== undefined && { pipelineId: pipelineRef(data.pipeline) }),
         ...(data.verifier !== undefined && { verifier: resolveActor(data.verifier, "verifier") }),
+        ...(data.shipBypassRules !== undefined && { shipBypassRules: shipBypassField(data.shipBypassRules) }),
         ...ties(data),
       });
       return taskView(task(id));
     },
-    /** Changes { title?, kind?, details?, bot?, assignee?, orchestrator?, reviewers?, reviewRule?, review?, targetDate?, priority?, project?, parent?, after? }. */
+    /** Changes { title?, kind?, details?, bot?, assignee?, orchestrator?, reviewers?, reviewRule?, review?, targetDate?, priority?, project?, parent?, after?, shipBypassRules? }. */
     async "tasks.edit"([ref, patch = {}, mark]) {
       const found = task(ref);
       if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new ControlError("Give what to change.", "BAD_ARGUMENT");
-      if (!["title", "kind", "details", "bot", "assignee", "orchestrator", "reviewer", "reviewers", "reviewRule", "review", "targetDate", "priority", "project", "parent", "after", "attachments"].some((key) => patch[key] !== undefined)) throw new ControlError("Give what to change.", "BAD_ARGUMENT");
+      if (!["title", "kind", "details", "bot", "assignee", "orchestrator", "reviewer", "reviewers", "reviewRule", "review", "targetDate", "priority", "project", "parent", "after", "attachments", "shipBypassRules"].some((key) => patch[key] !== undefined)) throw new ControlError("Give what to change.", "BAD_ARGUMENT");
       const after = { title: patch.title ?? found.title, body: patch.details ?? found.body };
       needsScriptYes(workspace, (typeof after.body === "string" && after.body.trim()) || after.title, mark, "This task");
       const assigneeProvided = patch.assignee !== undefined || patch.bot !== undefined;
@@ -748,6 +757,7 @@ export function projectsApi({ workspace, handlers, bot }) {
         ...(patch.review !== undefined && { review: oneOf(REVIEW_MODES, patch.review, "A review mode") }),
         priority: patch.priority === undefined ? found.priority : oneOf(PRIORITIES, patch.priority, "A priority"),
         ...(patch.attachments !== undefined && { attachments: patch.attachments }),
+        ...(patch.shipBypassRules !== undefined && { shipBypassRules: shipBypassField(patch.shipBypassRules) }),
         ...ties(patch),
       });
       return taskView(task(found.id));
@@ -827,7 +837,7 @@ export function projectsApi({ workspace, handlers, bot }) {
       if (value !== undefined) {
         const flag = typeof value === "boolean" ? value : value === "on" || value === "true" ? true : value === "off" || value === "false" ? false : null;
         if (flag === null) throw new ControlError("Use on or off.", "BAD_ARGUMENT");
-        await handlers.updateProject(found.id, { shipBypassRules: flag });
+        await handlers.setProjectShipBypassRules(found.id, flag);
       }
       return { project: named(found), shipBypassRules: Boolean(project(found.id).shipBypassRules) };
     },
