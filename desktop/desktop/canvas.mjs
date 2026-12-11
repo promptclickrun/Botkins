@@ -3,6 +3,7 @@ import { reasoningPreview } from "./link/reasoning-preview.mjs";
 import { isStepCoveredByRail } from "./link/activityModel.mjs";
 import { toolKind } from "./tool-kind.mjs";
 import { addRequest, billingOf, BILLING, recordedModel, requestRow, speedLedger } from "./pricing/index.mjs";
+import { resolveContextBreakdown } from "./tool-schema-size.mjs";
 // Chat canvas helpers: reasoning, usage, context, todos, background helpers,
 // attachments, fork context and the plain-language work summary.
 import { statSync } from "node:fs";
@@ -140,18 +141,44 @@ export function recordCanvas(run, chat, task, { type, data, agentId }) {
       // The window's makeup, for the context details popup.
       const n = (v) => (Number.isFinite(v) && v >= 0 ? v : undefined);
       const count = (v) => (Number.isInteger(v) && v >= 0 ? v : undefined);
+      const current = n(data.currentTokens) ?? 0;
+      const rawSystem = n(data.systemTokens);
+      const rawTools = n(data.toolDefinitionsTokens);
+      const rawSubagents = n(data.subagentDefinitionsTokens);
+      const rawConversation = n(data.conversationTokens);
       chat.context = {
-        current: data.currentTokens || 0,
+        current,
         limit: data.tokenLimit,
-        ...(n(data.systemTokens) !== undefined && { system: data.systemTokens }),
-        ...(n(data.toolDefinitionsTokens) !== undefined && { tools: data.toolDefinitionsTokens }),
-        ...(n(data.subagentDefinitionsTokens) !== undefined && { subagents: data.subagentDefinitionsTokens }),
-        ...(n(data.conversationTokens) !== undefined && { conversation: data.conversationTokens }),
+        ...(rawSystem !== undefined && { system: rawSystem }),
+        ...(rawTools !== undefined && { tools: rawTools }),
+        ...(rawSubagents !== undefined && { subagents: rawSubagents }),
+        ...(rawConversation !== undefined && { conversation: rawConversation }),
         ...(count(data.toolCount) !== undefined && { toolCount: data.toolCount }),
         ...(count(data.subagentCount) !== undefined && { subagentCount: data.subagentCount }),
         ...(n(data.messagesLength) !== undefined && { messages: data.messagesLength }),
         updatedAt: Date.now(),
       };
+      // Persist the 4-part context snapshot on the active run whenever a 4-part breakdown is reported
+      // (non-negative integers clamped to match Option B's contextBudget math).
+      if (run && rawSubagents !== undefined && (rawSystem !== undefined || rawTools !== undefined || rawConversation !== undefined || current > 0)) {
+        const total = current > 0
+          ? Math.round(current)
+          : Math.round((rawSystem ?? 0) + (rawTools ?? 0) + rawSubagents + (rawConversation ?? 0));
+        if (total > 0) {
+          const resolved = resolveContextBreakdown({
+            currentTokens: total,
+            system: rawSystem ?? 0,
+            tools: rawTools ?? 0,
+            subagents: rawSubagents,
+          });
+          run.contextBreakdown = {
+            system: resolved.system,
+            tools: resolved.tools,
+            subagents: resolved.subagents,
+            conversation: resolved.conversation,
+          };
+        }
+      }
       return true;
     }
     case "subagent.started": {

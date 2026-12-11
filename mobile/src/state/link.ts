@@ -1146,14 +1146,25 @@ export async function loadUnifiedUsage(
   filter?: import("@/link/types").UsageFilter,
   hostId?: string | "all",
 ): Promise<{ report: import("@/link/types").UsageReport; failedHosts: string[]; hostCount: number }> {
-  const args = filter ? [days, filter] : [days];
   const primaryId = currentOf(kept)?.serverId ?? [...pool.keys()][0];
+  const filterForHost = (targetHostId: string): import("@/link/types").UsageFilter | undefined => {
+    if (!filter) return undefined;
+    if (!filter.botId) return filter;
+    const parsed = parseScopedId(filter.botId);
+    const botHostId = parsed ? parsed.hostId : primaryId;
+    const rawBotId = parsed ? parsed.rawId : filter.botId;
+    return { ...filter, botId: botHostId === targetHostId ? rawBotId : "__other_host__" };
+  };
+  const callArgsFor = (targetHostId: string) => {
+    const f = filterForHost(targetHostId);
+    return f ? [days, f] : [days];
+  };
   // Always resolve an explicit named host first so an offline/missing computer never silently returns another computer's report.
   if (hostId && hostId !== "all") {
     if (pool.size > 0) {
       const entry = pool.get(hostId);
       if (!entry) throw new LinkError("offline", "That computer is offline.");
-      const raw = await entry.client.call<import("@/link/types").UsageReport>("usage", ...args);
+      const raw = await entry.client.call<import("@/link/types").UsageReport>("usage", ...callArgsFor(hostId));
       const report =
         hostId === primaryId
           ? raw
@@ -1184,7 +1195,7 @@ export async function loadUnifiedUsage(
       hostId: entry.pairing.serverId,
       hostName: entry.pairing.name,
       isPrimary: entry.pairing.serverId === primaryId,
-      report: await entry.client.call<import("@/link/types").UsageReport>("usage", ...args),
+      report: await entry.client.call<import("@/link/types").UsageReport>("usage", ...callArgsFor(entry.pairing.serverId)),
       scopeId: (id: string) => scopeId(entry.pairing.serverId, id),
     })),
   );

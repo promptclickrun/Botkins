@@ -151,6 +151,7 @@ export default function Settings({
   runCount = 0,
   close,
   createBot,
+  openChat,
 }: {
   state: State;
   bots: Bot[];
@@ -163,6 +164,7 @@ export default function Settings({
   close?: () => void;
   /** Opens Create a bot filled in from an agent template (Marketplace › Agents). */
   createBot?: (template: MarketAgentTemplate) => void;
+  openChat?: (chatId: string) => void;
 }) {
   const [start] = useState<{ section: SectionId; teamView?: TeamView }>(() => {
     const key = initialTab.trim().toLowerCase();
@@ -655,6 +657,7 @@ export default function Settings({
               costReports={!state.remote?.using || state.remote.using.capabilities.includes("usage-cost-v2")}
               views={preferences.usageViews ?? []}
               saveViews={(usageViews) => changePreferences({ usageViews })}
+              openChat={openChat}
             />
           )}
           {section === "storage" && (

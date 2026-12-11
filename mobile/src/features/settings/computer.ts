@@ -209,6 +209,18 @@ export function harnessChips(report: Pick<UsageReport, "harnesses" | "byHarness"
   return [{ id: "", label: "All harnesses" }, ...list];
 }
 
+/**
+ * The chips of Usage's bot picker: "All bots" first, then each bot of the report, and the one
+ * picked when this range has none of its turns. None when the computer doesn't report bots.
+ */
+export function botChips(report: Pick<UsageReport, "bots" | "byBot"> | undefined, picked: string): { id: string; label: string }[] {
+  if (!report?.bots) return [];
+  const list = report.bots.map((item) => ({ id: item.id, label: item.name }));
+  if (picked && !list.some((item) => item.id === picked)) list.push({ id: picked, label: report.byBot?.find((item) => item.botId === picked)?.name ?? picked });
+  if (!list.length) return [];
+  return [{ id: "", label: "All bots" }, ...list];
+}
+
 const DAY = 86_400_000;
 const keyOf = (time: number) => new Date(time).toISOString().slice(0, 10);
 const timeOf = (key: string) => Date.parse(key + "T00:00:00Z");

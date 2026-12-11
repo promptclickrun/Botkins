@@ -18,7 +18,7 @@ import { MAC_LEVELS, MAC_TOOLS } from "../mactools.mjs";
 import { defaultProactive } from "../proactive-settings.mjs";
 import { normalizeTimeZone, timezonesField } from "../time-location.mjs";
 import { TASK_LIMITS, taskLimits } from "../task-limits.mjs";
-import { BILLING_KINDS, USAGE_GROUPS, usageCsv } from "../usage.mjs";
+import { BILLING_KINDS, USAGE_GROUPS, usageCsv, withoutSamples } from "../usage.mjs";
 import { defaultWorkspacePrune, MAX_KEEP_DAYS, MIN_KEEP_DAYS, PRUNE_MODES, workspacePruneField } from "../workspace-prune.mjs";
 import { TOOL_LOADING_VALUES, toolLoadingField } from "../tool-defer.mjs";
 import { CHAT_BOT_TAPS, CHAT_BUSY_DELIVERIES, CHAT_COMPLETION_POSITIONS, CHAT_STEPS, CHAT_THINKING, CHAT_USAGE_LINES, CHAT_WORK, carouselOrderField, chatChipOrderField, chatDisplayField, usageViewsField } from "../link/settings-sync.mjs";
@@ -408,7 +408,7 @@ export function prefsApi({ workspace, handlers }) {
      * `filters` (optional, "usage-cost-v2"): { botId?, chatId?, billing?, group? }. The answer adds the series by
      * `group`, the ten most expensive chats and the rule-based tips (desktop/usage.mjs).
      */
-    "usage.report": ([period, harness, filters]) => handlers.usage(days(period), { ...harnessOption(harness), ...reportFilters(filters) }),
+    "usage.report": ([period, harness, filters]) => withoutSamples(handlers.usage(days(period), { ...harnessOption(harness), ...reportFilters(filters) })),
     /** The per-turn ledger, newest first: [{ chatId?, botId?, limit? }]. */
     "usage.turns": ([options]) => {
       const o = options && typeof options === "object" ? options : {};

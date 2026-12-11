@@ -8,11 +8,17 @@ import {
   brandColor,
   markOf,
   chartBars,
+  chatSplitSegments,
   COMPARE_CHARTS,
   COMPARE_COLUMNS,
   compareRows,
+  contextDataStatus,
+  contextSplitRows,
+  contextSplitSegments,
   count,
   duration,
+  formatContextTokens,
+  formatTtft,
   type Grouping,
   harnessShares,
   hourLabel,
@@ -22,9 +28,11 @@ import {
   quietColor,
   rangeLabel,
   bucketLabel,
+  sortChatContextRows,
   SOURCE_COLORS,
   tabLabel,
   tokens,
+  ttftSeries,
   type CompareRow,
   type Report,
   type UsageExportRequest,
@@ -57,9 +65,27 @@ const num = (value: number | null | undefined) => (typeof value === "number" ? v
 const totalsCells = (t: Report["totals"]) => [t.turns, t.input, t.output, t.cacheRead, t.cacheWrite ?? "", num(t.cacheHitRate), t.priced ? t.cost : "", t.aiCredits || "", num(t.performance?.medianMs), num(t.performance?.firstTokenMs), num(t.performance?.firstPromptTokens), num(t.performance?.toolSchemaTokens), num(t.performance?.toolsPerTurn), t.performance?.finished ?? "", t.performance?.failed ?? "", t.performance?.stopped ?? "", t.performance?.interrupted ?? ""];
 const TOTALS_HEAD = ["turns", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cache_hit_rate", "cost_usd", "ai_credits", "median_turn_ms", "median_first_token_ms", "median_first_prompt_tokens", "median_tool_schema_tokens", "tools_per_turn", "finished", "failed", "stopped", "interrupted"];
 
-/** The table a tab shows, as CSV: Overview is its days, a breakdown its rows, Activity its sources and hours, limits each limit. */
+/** The table a tab shows, as CSV: Overview is its days, Context its chats, a breakdown its rows, Activity its sources and hours, limits each limit. */
 export function tabCsv(report: Report, tab: UsageTab, limits: LimitsCard[] = []) {
   if (tab === "overview") return csvOf([["date", ...TOTALS_HEAD.slice(0, 8)], ...report.byDay.map((d) => [d.date, ...totalsCells(d).slice(0, 8)])]);
+  if (tab === "context")
+    return csvOf([
+      ["chat", "bot", "turns", "avg_context_tokens", "peak_context_tokens", "system_tokens", "tools_tokens", "subagents_tokens", "conversation_tokens", "overhead_pct", "avg_ttft_ms", "p50_ttft_ms"],
+      ...sortChatContextRows(report.byChatContext ?? [], "context").map((row) => [
+        row.title,
+        row.botName,
+        row.turns,
+        num(row.avgContext),
+        num(row.peakContext),
+        num(row.system),
+        num(row.tools),
+        num(row.subagents),
+        num(row.conversation),
+        num(row.overheadPct),
+        num(row.avgFirstTokenMs),
+        num(row.p50FirstTokenMs),
+      ]),
+    ]);
   if (tab === "harnesses") return csvOf([["harness", "label", ...TOTALS_HEAD], ...(report.byHarness ?? []).map((r) => [r.harness, r.label, ...totalsCells(r)])]);
   if (tab === "models") return csvOf([["model", "provider", ...TOTALS_HEAD], ...report.byModel.map((r) => [r.model, r.provider ?? "", ...totalsCells(r)])]);
   if (tab === "bots") return csvOf([["bot", ...TOTALS_HEAD], ...report.byBot.map((r) => [r.name, ...totalsCells(r)])]);
@@ -169,15 +195,77 @@ function limitsTab(limits: LimitsCard[]) {
 const markColor = (provider: string) => brandColor(provider);
 const markId = (provider: string) => markOf(provider);
 
+function contextTab(report: Report, shape: Shape) {
+  const status = contextDataStatus(report);
+  if (status.isLegacyHost) return `<section class="card"><div class="empty">Update this computer to see cross-chat context and TTFT metrics.</div></section>`;
+  if (!status.hasAny) return `<section class="card"><div class="empty">No context or TTFT measurements in this range yet.</div></section>`;
+  const ctx = report.context!;
+  const kpis = [
+    { label: "Avg context / turn", value: ctx.avgContext !== null ? formatContextTokens(ctx.avgContext) : "–", note: ctx.peakContext !== null ? "peak " + formatContextTokens(ctx.peakContext) : "Not measured" },
+    { label: "Fixed overhead", value: ctx.overheadPct !== null ? ctx.overheadPct + "%" : "–", note: ctx.overheadTokens !== null ? formatContextTokens(ctx.overheadTokens) + " / turn" : "Not measured" },
+    { label: "Avg TTFT", value: formatTtft(ctx.avgFirstTokenMs), note: ctx.ttftTurns > 0 ? "p50 " + formatTtft(ctx.p50FirstTokenMs) + " · p95 " + formatTtft(ctx.p95FirstTokenMs) : "Not measured" },
+    { label: "Measured chats", value: count(ctx.measuredChats), note: count(ctx.measuredTurns) + (ctx.measuredTurns === 1 ? " turn" : " turns") },
+  ];
+  const kpiHtml = `<div class="metrics ctx-metrics ${shape}">${kpis
+    .map((m) => `<div class="metric"><small>${esc(m.label)}</small><b>${esc(m.value)}</b><i>${esc(m.note)}</i></div>`)
+    .join("")}</div>`;
+
+  const segs = contextSplitSegments(ctx);
+  const splitRows = contextSplitRows(ctx);
+  const splitHtml = status.hasContext
+    ? `<div class="ctx-bar">${segs.map((s) => `<i class="tone-${s.tone}" style="flex:${Math.max(0.001, s.share)}"></i>`).join("")}</div>` +
+      splitRows
+        .map(
+          (r) =>
+            `<div class="ctx-row"><div class="ctx-row-head"><span class="who"><b class="dot tone-${r.tone}"></b>${esc(r.label)}</span><span class="ctx-val"><b>${esc(formatContextTokens(r.tokens))}</b> <small>${r.percent}%</small></span></div><span class="track ctx-track"><i class="tone-${r.tone}" style="width:${Math.max(r.tokens > 0 ? 1.5 : 0, r.share * 100)}%"></i></span></div>`,
+        )
+        .join("")
+    : `<div class="empty">No 4-part context breakdowns in this range yet.</div>`;
+
+  const series = ttftSeries(report);
+  const hourly = report.bucket === "hour";
+  const ttftHtml = series.hasData
+    ? `<div class="ttft-wrap"><div class="ttft-avg" style="bottom:${Math.round(series.avgShare * 100)}%"></div><div class="ttft-bars">${series.buckets
+        .map((b) => `<span title="${esc(b.label + ": " + (b.hasData ? formatTtft(b.avgMs) : "no samples"))}"><i class="${b.isLatest ? "latest" : b.hasData ? "bar" : "none"}" style="height:${b.hasData ? Math.max(6, Math.round(b.share * 100)) : 4}%"></i></span>`)
+        .join("")}</div></div><div class="axis"><small>${esc(series.buckets[0]?.label ?? "")}</small><small>avg ${esc(formatTtft(series.avgMs))}</small><small>${esc(report.range ? series.buckets[series.buckets.length - 1]?.label ?? "" : "Today")}</small></div>${
+        ctx.fastestChat
+          ? `<div class="ttft-foot"><span>Fastest: ${esc(ctx.fastestChat.title)} (${esc(formatTtft(ctx.fastestChat.avgFirstTokenMs))})</span>${ctx.slowestChat ? `<span>Slowest: ${esc(ctx.slowestChat.title)} (${esc(formatTtft(ctx.slowestChat.avgFirstTokenMs))})</span>` : ""}</div>`
+          : ""
+      }`
+    : `<div class="empty">No TTFT measurements in this range yet.</div>`;
+
+  const rows = sortChatContextRows(report.byChatContext ?? [], "context");
+  const chatsHtml = !rows.length
+    ? `<section class="card"><h3>Breakdown by chat</h3><div class="empty">No chats measured in this range.</div></section>`
+    : shape === "portrait"
+      ? `<section><h4 class="label">By chat</h4><div class="group">${rows
+          .map((row) => {
+            const mini = chatSplitSegments(row);
+            const bar = mini.length ? `<div class="ctx-mini">${mini.map((s) => `<i class="tone-${s.tone}" style="flex:${Math.max(0.001, s.share)}"></i>`).join("")}</div>` : "";
+            return `<div class="row ctx-crow"><div class="body"><b>${esc(row.title)} · ${esc(row.botName)}</b><small>${esc((row.avgContext !== null ? formatContextTokens(row.avgContext) : "–") + " · " + formatTtft(row.avgFirstTokenMs))}</small>${bar}</div></div>`;
+          })
+          .join("")}</div></section>`
+      : `<section class="card"><h3>Breakdown by chat</h3><table><tr><th>Chat</th><th>Context split (Sys / Tools / Sub / Convo)</th><th class="n">Avg ctx</th><th class="n">Overhead</th><th class="n">Avg TTFT</th></tr>${rows
+          .map((row) => {
+            const mini = chatSplitSegments(row);
+            const bar = mini.length ? `<div class="ctx-mini">${mini.map((s) => `<i class="tone-${s.tone}" style="flex:${Math.max(0.001, s.share)}"></i>`).join("")}</div>` : "–";
+            return `<tr><td><b>${esc(row.title)}</b><div class="sub">${esc(row.botName)} · ${count(row.turns)} ${row.turns === 1 ? "turn" : "turns"}</div></td><td>${bar}</td><td class="n">${esc(row.avgContext !== null ? formatContextTokens(row.avgContext) : "–")}</td><td class="n">${esc(row.overheadPct !== null ? row.overheadPct + "%" : "–")}</td><td class="n">${esc(formatTtft(row.avgFirstTokenMs))}</td></tr>`;
+          })
+          .join("")}</table></section>`;
+
+  return `${kpiHtml}<div class="grid"><section class="card"><h3>Context split across chats</h3>${splitHtml}</section><section class="card"><h3>${hourly ? "Average TTFT by hour" : "Average TTFT by day"}</h3>${ttftHtml}</section></div>${chatsHtml}`;
+}
+
 function tabHtml(page: Page, tab: UsageTab, report: Report, shape: Shape) {
   if (tab === "overview") return `${metricsHtml(report, shape)}<section class="card"><h3>Tokens by day</h3>${dayChart(report)}</section>${shape === "landscape" ? `<div class="grid">${COMPARE_CHARTS.slice(0, 2).map((chart) => { const column = COMPARE_COLUMNS.find((c) => c.id === chart.id)!; return `<section class="card"><h3>${esc(chart.title)} by harness</h3>${barsHtml(chartBars(compareRows(report, "harnesses"), column.measure!, column.value))}</section>`; }).join("")}</div>` : ""}`;
+  if (tab === "context") return contextTab(report, shape);
   if (tab === "harnesses" || tab === "models" || tab === "bots") return breakdownTab(report, tab, shape, page.modelName);
   if (tab === "activity") return activityTab(report);
   return limitsTab(page.limits);
 }
 
 const STYLE = (shape: Shape, dark: boolean) => `
-:root{--canvas:${dark ? "#000" : "#fff"};--surface:${dark ? "#131313" : "#f5f5f3"};--sunken:${dark ? "#1a1a1a" : "#ededea"};--ink:${dark ? "#fff" : "#000"};--muted:${dark ? "#a8a8a8" : "#595959"};--line:${dark ? "#242424" : "#e7e7e4"};--track:${dark ? "#2b2b2b" : "#e6e6e3"}}
+:root{--canvas:${dark ? "#000" : "#fff"};--surface:${dark ? "#131313" : "#f5f5f3"};--sunken:${dark ? "#1a1a1a" : "#ededea"};--ink:${dark ? "#fff" : "#000"};--muted:${dark ? "#a8a8a8" : "#595959"};--line:${dark ? "#242424" : "#e7e7e4"};--track:${dark ? "#2b2b2b" : "#e6e6e3"};--info:${dark ? "#7bb8e0" : "#3a7ca5"};--warning:${dark ? "#e0a960" : "#c77a24"};--success:${dark ? "#6cc07e" : "#2f8548"};--accent:${dark ? "#f0f0ee" : "#1a1a1a"}}
 *{box-sizing:border-box}html,body{margin:0;background:var(--canvas);color:var(--ink)}
 body{font:${shape === "portrait" ? "15px" : "13px"}/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","Open Sans",system-ui,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .page{width:${shape === "portrait" ? "390px" : "1120px"};margin:0 auto;padding:${shape === "portrait" ? "20px 16px 32px" : "32px 40px 40px"}}
@@ -187,7 +275,7 @@ h1{font-size:${shape === "portrait" ? "30px" : "26px"};margin:0;font-weight:700;
 .filters{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}.pill{border:1px solid var(--line);border-radius:99px;padding:4px 11px;font-weight:600;font-size:12px}.pill.on{background:var(--ink);color:var(--canvas);border-color:var(--ink)}
 .tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin-bottom:16px}.tabs span{padding:8px 12px;color:var(--muted);font-weight:600}.tabs .on{color:var(--ink);box-shadow:inset 0 -2px 0 var(--ink)}
 .menu{display:inline-flex;align-items:center;gap:6px;background:var(--surface);border-radius:10px;padding:8px 12px;font-weight:600;margin-bottom:14px}
-.metrics{display:grid;gap:10px;margin-bottom:14px}.metrics.landscape{grid-template-columns:repeat(5,1fr)}.metrics.portrait{grid-template-columns:1fr 1fr}.metrics.portrait .metric:last-child{grid-column:span 2}
+.metrics{display:grid;gap:10px;margin-bottom:14px}.metrics.landscape{grid-template-columns:repeat(5,1fr)}.metrics.ctx-metrics.landscape{grid-template-columns:repeat(4,1fr)}.metrics.portrait{grid-template-columns:1fr 1fr}.metrics.portrait .metric:last-child{grid-column:span 2}.metrics.ctx-metrics.portrait .metric:last-child{grid-column:span 1}
 .metric{background:var(--surface);border-radius:${shape === "portrait" ? "14px" : "12px"};padding:12px 14px}.metric small{color:var(--muted)}.metric b{display:block;font-size:${shape === "portrait" ? "22px" : "24px"};margin:2px 0}.metric i{font-style:normal;color:var(--muted);font-size:11px}
 .card{background:var(--surface);border-radius:${shape === "portrait" ? "14px" : "12px"};padding:14px;margin-bottom:12px;break-inside:avoid}.card h3{margin:0 0 10px;font-size:13px}
 .grid{display:grid;grid-template-columns:${shape === "portrait" ? "1fr" : "1fr 1fr"};gap:12px;margin-bottom:0}.grid .card{margin-bottom:12px}
@@ -206,6 +294,13 @@ table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th{t
 .group{background:var(--surface);border-radius:14px;overflow:hidden}.row{display:flex;align-items:center;gap:12px;padding:11px 14px;border-bottom:1px solid var(--line)}.row:last-child{border-bottom:0}.row .body{flex:1;min-width:0}.row b{display:block;font-weight:600}.row small{color:var(--muted);font-size:12px}.row .val{color:var(--muted);font-variant-numeric:tabular-nums}
 .limit{margin:10px 0}.lrow{display:flex;justify-content:space-between;margin-bottom:5px}.limit small{color:var(--muted);display:block;margin-top:4px}
 .note{color:var(--muted);font-size:11px;margin:8px 0 0}.empty{color:var(--muted);padding:12px 0}
+.tone-info{background:var(--info)}.tone-warning{background:var(--warning)}.tone-success{background:var(--success)}.tone-accent{background:var(--accent)}
+.ctx-bar{display:flex;gap:2px;height:10px;border-radius:999px;overflow:hidden;background:var(--track);margin-bottom:12px}.ctx-bar i{display:block;height:100%}
+.ctx-row{margin:8px 0}.ctx-row-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;font-size:12px}.ctx-val{font-variant-numeric:tabular-nums}.ctx-val small{color:var(--muted)}
+.ctx-track{height:5px}
+.ctx-mini{display:flex;gap:1.5px;height:6px;width:100%;max-width:220px;border-radius:999px;overflow:hidden;background:var(--track);margin-top:4px}.ctx-mini i{display:block;height:100%}
+.ttft-wrap{position:relative;height:110px}.ttft-avg{position:absolute;left:0;right:0;border-top:1px dashed var(--muted);z-index:1}.ttft-bars{display:flex;align-items:flex-end;gap:4px;height:100%}.ttft-bars span{flex:1;height:100%;display:flex;align-items:flex-end}.ttft-bars i{display:block;width:100%;border-radius:3px 3px 0 0}.ttft-bars i.bar{background:var(--muted);opacity:.45}.ttft-bars i.latest{background:var(--info)}.ttft-bars i.none{background:var(--track)}
+.ttft-foot{display:flex;justify-content:space-between;gap:12px;margin-top:10px;font-size:11px;color:var(--muted)}
 footer{color:var(--muted);font-size:11px;margin-top:20px;border-top:1px solid var(--line);padding-top:10px}
 .section{break-before:page}.section:first-of-type{break-before:auto}
 `;

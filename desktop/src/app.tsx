@@ -1823,7 +1823,7 @@ function App() {
               <div className="page work-page usage-page">
                 <WorkBack back={openWork} side={work.side} />
                 <h1 className="page-title">Usage</h1>
-                <Usage runCount={state.runs.length} />
+                <Usage runCount={state.runs.length} openChat={open} />
               </div>
             )}
           </div>
@@ -1944,6 +1944,10 @@ function App() {
           runCount={state.runs.length}
           initialJoin={teamJoinUrl}
           createBot={createBot}
+          openChat={(id) => {
+            setModal("");
+            open(id);
+          }}
         />
       </div>
     )}

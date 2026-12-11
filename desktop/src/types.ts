@@ -741,6 +741,8 @@ export type Run = {
   time: number;
   /** Milliseconds from send until the first visible token, thought, or tool call of this turn. */
   firstTokenMs?: number;
+  /** Persisted 4-part context breakdown snapshot for this turn (system, tools, subagents, conversation). */
+  contextBreakdown?: { system: number; tools: number; subagents: number; conversation: number };
   status: string;
   detail: string;
   model?: ModelChoice;
@@ -1952,7 +1954,7 @@ export type UsageTotals = {
 export type UsageReport = {
   days: number;
   totals: UsageTotals;
-  byDay: (UsageTotals & { date: string; harnessTokens?: Record<string, number> })[];
+  byDay: (UsageTotals & { date: string; harnessTokens?: Record<string, number>; avgFirstTokenMs?: number | null; ttftSamples?: number; ttftSumMs?: number })[];
   /** `provider` is the model's provider id, for turns made since a run records it. */
   byModel: (UsageTotals & { model: string; provider?: string })[];
   byBot: (UsageTotals & { botId: string; name: string })[];
@@ -1964,12 +1966,14 @@ export type UsageReport = {
   byHour?: { hour: number; turns: number; tokens: number }[];
   /** Every harness with turns in the range, whatever the filter, for the picker. An older computer leaves it out. */
   harnesses?: { id: string; label: string }[];
+  /** Every bot with turns in the range, whatever the filter, for the picker. An older computer leaves it out. */
+  bots?: { id: string; name: string }[];
   /** The harness the report was narrowed to, when one was. */
   harness?: string;
   /** The custom range the report covers, and whether its chart is by hour or by day. */
   range?: { from: number; to: number };
   bucket?: "hour" | "day";
-} & Pick<import("./shared/usageView").Report, "group" | "byGroup" | "topChats" | "tips" | "botId" | "chatId" | "billing" | "decisions">;
+} & Pick<import("./shared/usageView").Report, "group" | "byGroup" | "topChats" | "tips" | "botId" | "chatId" | "billing" | "decisions" | "context" | "byChatContext">;
 /** What a usage report or its export is narrowed to, and how its series is grouped ("usage-cost-v2"). */
 export type UsageFilter = { harness?: string; botId?: string; chatId?: string; billing?: import("./shared/usageView").BillingKind; group?: import("./shared/usageView").UsageGroup; /** A custom range ("usage-range-v1"): ms since 1970. */ range?: { from: number; to: number } };
 export type UsageExportRequest = import("./shared/usageView").UsageExportRequest;

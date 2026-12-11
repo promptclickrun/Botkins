@@ -9,7 +9,15 @@ import {
   billingMetrics,
   decisionMetrics,
   botCostRows,
+  chatSplitSegments,
   checkOverride,
+  CONTEXT_SORTS,
+  type ContextSortKey,
+  contextDataStatus,
+  contextSplitRows,
+  contextSplitSegments,
+  formatContextTokens,
+  formatTtft,
   GROUPS,
   groupBars,
   groupTitle,
@@ -19,7 +27,9 @@ import {
   type PriceInfo,
   priceSource,
   RANGES as RANGE_CHOICES,
+  sortChatContextRows,
   TIP_TITLES,
+  ttftSeries,
   type UsageGroup,
   chartBars,
   COMPARE_CHARTS,
@@ -60,10 +70,12 @@ import "./usage.css";
 const api = window.botkins;
 /** The ranges of a computer from before the cost reports: no Today. */
 const OLD_RANGES = [7, 30, 90];
-/** The harness and tab picked on Usage, kept while the app is open. */
+/** The harness, bot, tab, and sort picked on Usage, kept while the app is open. */
 let pickedHarness = "";
+let pickedBot = "";
 let pickedTab: UsageTab = "overview";
 let pickedRange: TimeRange | null = null;
+let pickedContextSort: ContextSortKey = "context";
 /** A `<input type="datetime-local">` value for an instant, in this computer's time. */
 const toLocalInput = (t: number) => {
   const d = new Date(t - new Date(t).getTimezoneOffset() * 60_000);
@@ -74,6 +86,11 @@ const fromLocalInput = (value: string) => (value ? new Date(value).getTime() : N
 const harnessOptions = (report: UsageReport | undefined, picked: string) => {
   const list = report?.harnesses ?? [];
   return picked && !list.some((h) => h.id === picked) ? [...list, { id: picked, label: report?.byHarness?.find((h) => h.harness === picked)?.label ?? picked }] : list;
+};
+/** The bots to offer: the report's, plus the one picked when this range has none of its turns. */
+const botOptions = (report: UsageReport | undefined, picked: string) => {
+  const list = report?.bots ?? [];
+  return picked && !list.some((b) => b.id === picked) ? [...list, { id: picked, name: report?.byBot?.find((b) => b.botId === picked)?.name ?? picked }] : list;
 };
 const dayLabel = (date: string, opts: Intl.DateTimeFormatOptions) => new Date(date + "T12:00").toLocaleDateString(undefined, opts);
 const asReport = (report: UsageReport) => report as unknown as Report;
@@ -880,11 +897,275 @@ function ExportDialog({ days, range, harness, tab, close, done }: { days: number
   );
 }
 
+/** Cross-chat Context & TTFT tab (Option 2): 4-up KPIs, 4-part context split, daily/hourly Avg TTFT chart, and sortable per-chat table. */
+function ContextTab({ report, days, openChat }: { report: UsageReport; days: number; openChat?: (chatId: string) => void }) {
+  const [sort, setSortState] = useState<ContextSortKey>(pickedContextSort);
+  const [focusedBucket, setFocusedBucket] = useState<number | null>(null);
+  const setSort = (next: ContextSortKey) => {
+    pickedContextSort = next;
+    setSortState(next);
+  };
+  const shared = asReport(report);
+  const status = contextDataStatus(shared);
+  if (status.isLegacyHost) {
+    return (
+      <section className="usage-card">
+        <p className="usage-empty">Update this computer to see cross-chat context and TTFT metrics.</p>
+      </section>
+    );
+  }
+  if (!status.hasAny) {
+    return (
+      <section className="usage-card">
+        <p className="usage-empty">No context or TTFT measurements in this range yet. Measurements appear after turns complete.</p>
+      </section>
+    );
+  }
+  const ctx = shared.context!;
+  const splitSegments = contextSplitSegments(ctx);
+  const splitRows = contextSplitRows(ctx);
+  const series = ttftSeries(shared);
+  const hourly = report.bucket === "hour";
+  const rows = sortChatContextRows(shared.byChatContext ?? [], sort);
+  const activeBucket = focusedBucket !== null ? series.buckets[focusedBucket] ?? null : null;
+  const avgTag = report.range ? "range avg" : days === 1 ? "today avg" : days + "d avg";
+
+  return (
+    <>
+      <div className="usage-metrics usage-ctx-kpis">
+        <div className="usage-metric">
+          <small>Avg context / turn</small>
+          <strong>{ctx.avgContext !== null ? formatContextTokens(ctx.avgContext) : "–"}</strong>
+          <small>{ctx.peakContext !== null ? "peak " + formatContextTokens(ctx.peakContext) : "Not measured"}</small>
+        </div>
+        <div className="usage-metric" title="System prompt, tool definitions, and subagent definitions">
+          <small>Fixed overhead</small>
+          <strong>{ctx.overheadPct !== null ? ctx.overheadPct + "%" : "–"}</strong>
+          <small>{ctx.overheadTokens !== null ? formatContextTokens(ctx.overheadTokens) + " / turn" : "Not measured"}</small>
+        </div>
+        <div className="usage-metric">
+          <small>Avg TTFT</small>
+          <strong>{formatTtft(ctx.avgFirstTokenMs)}</strong>
+          <small>{ctx.ttftTurns > 0 ? "p50 " + formatTtft(ctx.p50FirstTokenMs) + " · p95 " + formatTtft(ctx.p95FirstTokenMs) : "Not measured"}</small>
+        </div>
+        <div className="usage-metric">
+          <small>Measured chats</small>
+          <strong>{count(ctx.measuredChats)}</strong>
+          <small>{count(ctx.measuredTurns) + (ctx.measuredTurns === 1 ? " turn" : " turns")}</small>
+        </div>
+      </div>
+
+      <div className="usage-grid">
+        <section className="usage-card">
+          <div className="usage-ctx-card-head">
+            <h3>Context split across chats</h3>
+            <span className="usage-ctx-head-meta">100% of prompt</span>
+          </div>
+          {status.hasContext ? (
+            <>
+              <div className="usage-ctx-bar" aria-label="Context split across chats">
+                {splitSegments.map((seg) => (
+                  <i
+                    key={seg.key}
+                    className={"usage-ctx-tone-" + seg.tone}
+                    style={{ flexGrow: Math.max(0.001, seg.share) }}
+                    title={seg.label + ": " + formatContextTokens(seg.tokens) + " (" + seg.percent + "%)"}
+                  />
+                ))}
+              </div>
+              <div className="usage-ctx-rows">
+                {splitRows.map((row) => (
+                  <div className="usage-ctx-row" key={row.key}>
+                    <div className="usage-ctx-row-head">
+                      <span className="usage-ctx-row-label">
+                        <i className={"usage-ctx-swatch usage-ctx-tone-" + row.tone} />
+                        {row.label}
+                      </span>
+                      <span className="usage-ctx-row-val">
+                        <strong>{formatContextTokens(row.tokens)}</strong>
+                        <span>{row.percent}%</span>
+                      </span>
+                    </div>
+                    <div className="usage-ctx-row-track">
+                      <i className={"usage-ctx-tone-" + row.tone} style={{ width: Math.max(row.tokens > 0 ? 1.5 : 0, row.share * 100) + "%" }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : (
+            <p className="usage-empty">No 4-part context breakdowns in this range yet.</p>
+          )}
+        </section>
+
+        <section className="usage-card usage-ctx-ttft-card">
+          <div className="usage-ctx-card-head">
+            <h3>{hourly ? "Average TTFT by hour" : "Average TTFT by day"}</h3>
+            {series.hasData && series.avgMs !== null && <span className="usage-ctx-ttft-pill">{formatTtft(series.avgMs)} avg</span>}
+          </div>
+          {series.hasData ? (
+            <>
+              <div className="usage-ctx-ttft-wrap" onMouseLeave={() => setFocusedBucket(null)}>
+                <div
+                  className="usage-ctx-ttft-avg-line"
+                  style={{ bottom: Math.max(4, Math.min(96, Math.round(series.avgShare * 100))) + "%" }}
+                  aria-hidden="true"
+                />
+                <div className="usage-ctx-ttft-bars" role="img" aria-label={(hourly ? "Average TTFT by hour" : "Average TTFT by day") + ", average " + formatTtft(series.avgMs)}>
+                  {series.buckets.map((bucket, idx) => {
+                    const heightPct = bucket.hasData ? Math.max(8, Math.round(bucket.share * 100)) : 4;
+                    const tip = bucket.label + ": " + (bucket.hasData ? formatTtft(bucket.avgMs) : "no TTFT samples");
+                    return (
+                      <button
+                        type="button"
+                        key={bucket.date}
+                        className={"usage-ctx-ttft-col" + (bucket.isLatest ? " latest" : bucket.hasData ? " measured" : " empty")}
+                        aria-label={tip}
+                        title={tip}
+                        onMouseEnter={() => setFocusedBucket(idx)}
+                        onFocus={() => setFocusedBucket(idx)}
+                        onBlur={() => setFocusedBucket((cur) => (cur === idx ? null : cur))}
+                      >
+                        <i style={{ height: heightPct + "%" }} />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="usage-axis">
+                <small>{series.buckets[0]?.label ?? ""}</small>
+                <small>
+                  {activeBucket
+                    ? activeBucket.label + ": " + (activeBucket.hasData ? formatTtft(activeBucket.avgMs) : "no samples")
+                    : "dashed line = " + avgTag + " (" + formatTtft(series.avgMs) + ")"}
+                </small>
+                <small>{report.range ? (series.buckets[series.buckets.length - 1]?.label ?? "") : "Today"}</small>
+              </div>
+              {ctx.fastestChat && (
+                <div className="usage-ctx-ttft-foot">
+                  <span>
+                    Fastest: <strong>{ctx.fastestChat.title}</strong> ({formatTtft(ctx.fastestChat.avgFirstTokenMs)})
+                  </span>
+                  {ctx.slowestChat && (
+                    <span>
+                      Slowest: <strong>{ctx.slowestChat.title}</strong> ({formatTtft(ctx.slowestChat.avgFirstTokenMs)})
+                    </span>
+                  )}
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="usage-empty">No TTFT measurements in this range yet.</p>
+          )}
+        </section>
+      </div>
+
+      <section className="usage-card">
+        <div className="usage-ctx-table-head">
+          <h3>Breakdown by chat</h3>
+          <div className="chip-row" role="group" aria-label="Sort chats by">
+            {CONTEXT_SORTS.map((opt) => (
+              <button type="button" className="chip" key={opt.id} aria-pressed={sort === opt.id} onClick={() => setSort(opt.id)}>
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {rows.length ? (
+          <div className="usage-table-wrap">
+            <table className="usage-table usage-ctx-table">
+              <thead>
+                <tr>
+                  <th>Chat</th>
+                  <th>Context split (Sys / Tools / Sub / Convo)</th>
+                  <th>Avg ctx</th>
+                  <th>Overhead</th>
+                  <th>Avg TTFT</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => {
+                  const mini = chatSplitSegments(row);
+                  const splitTitle = mini.length
+                    ? mini.map((s) => s.label + " " + formatContextTokens(s.tokens) + " (" + s.percent + "%)").join(" · ")
+                    : "No 4-part context breakdown";
+                  return (
+                    <tr
+                      key={row.chatId}
+                      className={openChat ? "usage-ctx-clickable" : undefined}
+                      onClick={openChat ? () => openChat(row.chatId) : undefined}
+                    >
+                      <td>
+                        {openChat ? (
+                          <button
+                            type="button"
+                            className="usage-ctx-chat-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openChat(row.chatId);
+                            }}
+                          >
+                            <span className="usage-ctx-chat-name">{row.title}</span>
+                            <small className="usage-ctx-chat-sub">
+                              {row.botName} · {count(row.turns)} {row.turns === 1 ? "turn" : "turns"}
+                            </small>
+                          </button>
+                        ) : (
+                          <div className="usage-ctx-chat-static">
+                            <span className="usage-ctx-chat-name">{row.title}</span>
+                            <small className="usage-ctx-chat-sub">
+                              {row.botName} · {count(row.turns)} {row.turns === 1 ? "turn" : "turns"}
+                            </small>
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        {mini.length ? (
+                          <div className="usage-ctx-mini-bar" title={splitTitle} aria-label={splitTitle}>
+                            {mini.map((seg) => (
+                              <i key={seg.key} className={"usage-ctx-tone-" + seg.tone} style={{ flexGrow: Math.max(0.001, seg.share) }} />
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="usage-ctx-muted">–</span>
+                        )}
+                      </td>
+                      <td className={sort === "context" ? "usage-ctx-em" : undefined}>{row.avgContext !== null ? formatContextTokens(row.avgContext) : "–"}</td>
+                      <td className={sort === "overhead" || (row.overheadPct !== null && row.overheadPct >= 40) ? "usage-ctx-em" : undefined}>
+                        {row.overheadPct !== null ? row.overheadPct + "%" : "–"}
+                      </td>
+                      <td className={sort === "ttft" ? "usage-ctx-em" : undefined}>{formatTtft(row.avgFirstTokenMs)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="usage-empty">No chats measured in this range.</p>
+        )}
+      </section>
+    </>
+  );
+}
+
 /**
- * Usage in tabs: Overview, a comparison of harnesses, models and bots, Activity, and the providers'
- * plans and limits. The range and a harness picked above narrow every tab, and the export.
+ * Usage in tabs: Overview, Context, a comparison of harnesses, models and bots, Activity, and the providers'
+ * plans and limits. The range, harness, and bot picked above narrow every tab, and the export.
  */
-export default function Usage({ runCount, costReports: hostCostReports = true, views = [], saveViews }: { runCount: number; costReports?: boolean; views?: UsageView[]; saveViews?: (views: UsageView[]) => Promise<void> | void }) {
+export default function Usage({
+  runCount,
+  costReports: hostCostReports = true,
+  views = [],
+  saveViews,
+  openChat,
+}: {
+  runCount: number;
+  costReports?: boolean;
+  views?: UsageView[];
+  saveViews?: (views: UsageView[]) => Promise<void> | void;
+  openChat?: (chatId: string) => void;
+}) {
   const [days, setDaysState] = useState(30);
   // A custom range in place of the days, and the span it was picked as ("Last 6 hours"), if one.
   const [range, setRangeState] = useState<TimeRange | null>(pickedRange);
@@ -905,6 +1186,7 @@ export default function Usage({ runCount, costReports: hostCostReports = true, v
   const [group, setGroup] = useState<UsageGroup>("day");
   const [prices, setPrices] = useState(false);
   const [harness, setHarness] = useState(pickedHarness);
+  const [botId, setBotId] = useState(pickedBot);
   const [tab, setTabState] = useState<UsageTab>(pickedTab);
   const [report, setReport] = useState<UsageReport>();
   const [error, setError] = useState("");
@@ -913,10 +1195,18 @@ export default function Usage({ runCount, costReports: hostCostReports = true, v
   // A computer from before the cost reports takes only a harness and a range, and only 7, 30 or 90 days.
   const costReports = hostCostReports && typeof api.usagePrices === "function";
   const grouped = costReports && group !== "day";
-  const filter: UsageFilter | undefined = harness || range || grouped ? { ...(harness && { harness }), ...(range && { range }), ...(grouped && { group }) } : undefined;
+  const activeBot = costReports && botId ? botId : "";
+  const filter: UsageFilter | undefined =
+    harness || activeBot || range || grouped
+      ? { ...(harness && { harness }), ...(activeBot && { botId: activeBot }), ...(range && { range }), ...(grouped && { group }) }
+      : undefined;
   const pick = (id: string) => {
     pickedHarness = id;
     setHarness(id);
+  };
+  const pickBot = (id: string) => {
+    pickedBot = id;
+    setBotId(id);
   };
   const setTab = (next: UsageTab) => {
     pickedTab = next;
@@ -931,6 +1221,7 @@ export default function Usage({ runCount, costReports: hostCostReports = true, v
         if (!live) return;
         // A computer from before the harness filter answers for every harness: the choice goes.
         if (harness && !r.harnesses) pick("");
+        if (activeBot && !r.bots && !r.botId) pickBot("");
         // One from before custom ranges answers for the days: the range goes.
         if (range && !r.range) setDays(days);
         setReport(r);
@@ -939,7 +1230,7 @@ export default function Usage({ runCount, costReports: hostCostReports = true, v
     return () => {
       live = false;
     };
-  }, [days, harness, group, range?.from, range?.to, runCount]);
+  }, [days, harness, activeBot, group, range?.from, range?.to, runCount]);
   // What is open now, as a saved view would keep it.
   const currentView: Omit<UsageView, "id" | "name"> = { tab, ...(harness && { harness }), range: range ? (span ? { last: span } : range) : ({ days } as ViewRange) };
   const openView = (view: UsageView) => {
@@ -950,6 +1241,7 @@ export default function Usage({ runCount, costReports: hostCostReports = true, v
     else setDays((view.range as { days: number }).days);
   };
   const harnesses = harnessOptions(report, harness);
+  const bots = botOptions(report, activeBot);
   // A computer from before the export menu only makes the old CSV.
   const canExport = typeof api.saveUsageExport === "function";
   return (
@@ -999,6 +1291,16 @@ export default function Usage({ runCount, costReports: hostCostReports = true, v
                   ))}
                 </select>
               )}
+              {costReports && report?.bots && (bots.length > 0 || activeBot) && (
+                <select className="usage-harness usage-bot" aria-label="Bot" value={activeBot} onChange={(e) => pickBot(e.target.value)}>
+                  <option value="">All bots</option>
+                  {bots.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
             <div className="usage-actions">
             {saveViews && (
@@ -1027,6 +1329,7 @@ export default function Usage({ runCount, costReports: hostCostReports = true, v
           {report && (
             <div role="tabpanel" aria-label={USAGE_TABS.find((t) => t.id === tab)!.label}>
               {tab === "overview" && <Overview report={report} days={days} openPrices={costReports ? () => setPrices(true) : undefined} />}
+              {tab === "context" && <ContextTab report={report} days={days} openChat={openChat} />}
               {(tab === "harnesses" || tab === "models" || tab === "bots") && <Breakdown report={report} grouping={tab} />}
               {tab === "activity" && <Activity report={report} />}
             </div>

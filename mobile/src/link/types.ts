@@ -1101,6 +1101,8 @@ export type RunSummary = {
 };
 export type Run = RunSummary & {
   model?: ModelChoice;
+  /** Persisted 4-part context breakdown snapshot for this turn (system, tools, subagents, conversation). */
+  contextBreakdown?: { system: number; tools: number; subagents: number; conversation: number };
   /** Botkins Router ("model-router-v1"): what it decided and ran for this turn. */
   router?: RouterRun;
   /** Every handoff of this turn in order: router decisions and workers, a judge's verdict, failovers. */
@@ -2388,7 +2390,7 @@ export type UsageTotals = { turns: number; input: number; output: number; cacheR
 export type UsageReport = {
   days: number;
   totals: UsageTotals;
-  byDay: (UsageTotals & { date: string; harnessTokens?: Record<string, number> })[];
+  byDay: (UsageTotals & { date: string; harnessTokens?: Record<string, number>; avgFirstTokenMs?: number | null; ttftSamples?: number; ttftSumMs?: number })[];
   byModel: (UsageTotals & { model: string; provider?: string })[];
   byBot: (UsageTotals & { botId: string; name: string })[];
   /** Turns by the harness they ran in (`harness` is its id, "unknown" when a turn didn't record it). An older computer leaves it out. */
@@ -2399,12 +2401,14 @@ export type UsageReport = {
   byHour?: { hour: number; turns: number; tokens: number }[];
   /** Every harness with turns in the range, whatever the filter, for the picker. An older computer leaves it out. */
   harnesses?: { id: string; label: string }[];
+  /** Every bot with turns in the range, whatever the filter, for the picker. An older computer leaves it out. */
+  bots?: { id: string; name: string }[];
   /** The harness the report was narrowed to, when one was. */
   harness?: string;
   /** The custom range the report covers, and whether its chart is by hour or by day. */
   range?: { from: number; to: number };
   bucket?: "hour" | "day";
-} & Pick<import("../features/usage/view").Report, "group" | "byGroup" | "topChats" | "tips" | "botId" | "chatId" | "billing" | "decisions">;
+} & Pick<import("../features/usage/view").Report, "group" | "byGroup" | "topChats" | "tips" | "botId" | "chatId" | "billing" | "decisions" | "context" | "byChatContext">;
 /** What a usage report or its export is narrowed to, and its grouping ("usage-cost-v2": more than a harness). */
 export type UsageFilter = { harness?: string; botId?: string; chatId?: string; billing?: import("../features/usage/view").BillingKind; group?: import("../features/usage/view").UsageGroup; /** A custom range ("usage-range-v1"): ms since 1970. */ range?: { from: number; to: number } };
 /** One turn of the ledger ("usage-cost-v2", desktop/usage.mjs turnRow). `apiCost` null is unpriced. */
@@ -2412,7 +2416,7 @@ export type UsageTurn = { runId: string; chatId: string; title?: string; botId?:
 /** One chat's usage ("usage-cost-v2"): the /cost data. */
 export type ChatUsage = { chatId: string; title: string; botId: string; botName: string; totals: UsageTotals; latest: UsageTurn | null; turns: UsageTurn[] };
 /** The Usage screen's export ("usage-export-v1"): this view or the full report, as CSV, PNG or HTML, portrait or landscape. */
-export type UsageExportRequest = { days: number; harness?: string; range?: { from: number; to: number }; tab: "overview" | "harnesses" | "models" | "bots" | "activity" | "limits"; scope: "view" | "full"; format: "csv" | "png" | "html"; orientation?: "portrait" | "landscape"; dark?: boolean };
+export type UsageExportRequest = { days: number; harness?: string; range?: { from: number; to: number }; tab: "overview" | "context" | "harnesses" | "models" | "bots" | "activity" | "limits"; scope: "view" | "full"; format: "csv" | "png" | "html"; orientation?: "portrait" | "landscape"; dark?: boolean };
 
 /**
  * `capabilities` names what this computer's link can do beyond the basics: "credentials-v1",

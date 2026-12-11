@@ -1,6 +1,6 @@
 import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
-import { Bookmark, CalendarRange, ChartColumn, ChevronDown, Download, Monitor } from "lucide-react-native";
+import { Bookmark, CalendarRange, ChartColumn, ChevronDown, ChevronRight, Download, Monitor } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { ScrollView, View } from "react-native";
 import type { UsageReport } from "@/link/types";
@@ -10,17 +10,25 @@ import { BillingFigures, CostBreakdown, DecisionFigures, PriceChart } from "@/fe
 import { api, attempt, callHost, loadUnifiedUsage } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
-import { BotAvatar, Button, Chip, EmptyState, Group, Label, Loading, Page, ProviderIcon, Row, Segmented, space, T, useTextPrompt, useTheme } from "@/ui";
+import { BotAvatar, Button, Chip, EmptyState, Group, Label, Loading, Page, ProviderIcon, Row, Segmented, space, T, Tap, useTextPrompt, useTheme } from "@/ui";
 import { Alert } from "react-native";
 import { useUsageRange } from "@/features/usage/rangeStore";
 import { useProviderUsage } from "@/state/providerUsage";
 import {
   chartBars,
+  chatSplitSegments,
   COMPARE_CHARTS,
   COMPARE_COLUMNS,
   compareSubtitle,
   compareRows,
+  CONTEXT_SORTS,
+  type ContextSortKey,
+  contextDataStatus,
+  contextSplitRows,
+  contextSplitSegments,
   count,
+  formatContextTokens,
+  formatTtft,
   GROUPS,
   hasCost,
   type UsageGroup,
@@ -30,8 +38,10 @@ import {
   plainMetrics,
   quietColor,
   type Report,
+  sortChatContextRows,
   SOURCE_COLORS,
   tabLabel,
+  ttftSeries,
   USAGE_TABS,
   type UsageTab,
   bucketLabel,
@@ -44,7 +54,7 @@ import {
   viewRangeLabel,
 } from "@/features/usage/view";
 import { Limits } from "./Limits";
-import { harnessChips, tokens, type UsageDay, usageDays } from "./computer";
+import { botChips, harnessChips, tokens, type UsageDay, usageDays } from "./computer";
 import { Card } from "./shared";
 
 type Range = "1" | "7" | "30" | "90";
@@ -55,10 +65,311 @@ const RANGES: { value: Range; label: string }[] = [
   { value: "90", label: "90 days" },
 ];
 
-/** The harness, tab and host filter picked on Usage, kept while the app is open. */
+/** The harness, bot, tab and host filter picked on Usage, kept while the app is open. */
 let pickedHarness = "";
+let pickedBot = "";
 let pickedTab: UsageTab = "overview";
 let pickedHost: string = "all";
+let pickedContextSort: ContextSortKey = "context";
+
+const TTFT_CHART_HEIGHT = 76;
+
+/** Cross-chat Context & TTFT tab (Option 2): 2-up KPIs, stacked 4-part split and Avg TTFT cards, sort picker, and Channels-style chat rows. */
+export function ContextTab({ report, days }: { report: UsageReport; days: number }) {
+  const { colors } = useTheme();
+  const [sort, setSortState] = useState<ContextSortKey>(pickedContextSort);
+  const [pickedBucket, setPickedBucket] = useState<number | null>(null);
+  const setSort = (next: ContextSortKey) => {
+    pickedContextSort = next;
+    setSortState(next);
+  };
+  const toneColor = (tone: "accent" | "info" | "warning" | "success") => {
+    if (tone === "info") return colors.info;
+    if (tone === "warning") return colors.warning;
+    if (tone === "success") return colors.success;
+    return colors.accent;
+  };
+  const shared = asReport(report);
+  const status = contextDataStatus(shared);
+  if (status.isLegacyHost) {
+    return (
+      <EmptyState
+        icon={ChartColumn}
+        title="Update your computer"
+        text="Update the app on your computer to see cross-chat context and TTFT metrics."
+      />
+    );
+  }
+  if (!status.hasAny) {
+    return (
+      <EmptyState
+        icon={ChartColumn}
+        title="No context data yet"
+        text="Context breakdown and TTFT metrics appear after turns complete in this range."
+      />
+    );
+  }
+  const ctx = shared.context!;
+  const splitSegments = contextSplitSegments(ctx);
+  const splitRows = contextSplitRows(ctx);
+  const series = ttftSeries(shared);
+  const hourly = report.bucket === "hour";
+  const rows = sortChatContextRows(shared.byChatContext ?? [], sort);
+  const currentSort = CONTEXT_SORTS.find((opt) => opt.id === sort) ?? CONTEXT_SORTS[0];
+  const activeBucket = pickedBucket !== null ? series.buckets[pickedBucket] ?? null : null;
+  const avgLineBottom = Math.max(4, Math.min(TTFT_CHART_HEIGHT - 4, Math.round(series.avgShare * TTFT_CHART_HEIGHT)));
+  const avgTag = report.range ? "range avg" : days === 1 ? "today avg" : days + "d avg";
+  const tabular = { fontVariant: ["tabular-nums"] as ("tabular-nums")[] };
+
+  return (
+    <View style={{ gap: space.lg }}>
+      <View style={{ gap: space.sm }}>
+        <View style={{ flexDirection: "row", gap: space.sm }}>
+          <Metric
+            label="Avg context / turn"
+            value={ctx.avgContext !== null ? formatContextTokens(ctx.avgContext) : "–"}
+            note={ctx.peakContext !== null ? "peak " + formatContextTokens(ctx.peakContext) : "Not measured"}
+          />
+          <Metric
+            label="Fixed overhead"
+            value={ctx.overheadPct !== null ? ctx.overheadPct + "%" : "–"}
+            note={ctx.overheadTokens !== null ? formatContextTokens(ctx.overheadTokens) + " / turn" : "Not measured"}
+          />
+        </View>
+        <View style={{ flexDirection: "row", gap: space.sm }}>
+          <Metric
+            label="Avg TTFT"
+            value={formatTtft(ctx.avgFirstTokenMs)}
+            note={ctx.ttftTurns > 0 ? "p50 " + formatTtft(ctx.p50FirstTokenMs) + " · p95 " + formatTtft(ctx.p95FirstTokenMs) : "Not measured"}
+          />
+          <Metric
+            label="Measured chats"
+            value={count(ctx.measuredChats)}
+            note={count(ctx.measuredTurns) + (ctx.measuredTurns === 1 ? " turn" : " turns")}
+          />
+        </View>
+      </View>
+
+      <Card style={{ gap: space.md }}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
+          <T variant="subhead" weight="600">
+            Across {count(ctx.measuredChats)} {ctx.measuredChats === 1 ? "chat" : "chats"}
+          </T>
+          <T variant="caption" color="muted" style={tabular}>
+            {count(ctx.contextTurns)} {ctx.contextTurns === 1 ? "turn" : "turns"}
+          </T>
+        </View>
+        {status.hasContext ? (
+          <>
+            <View
+              style={{ flexDirection: "row", gap: 2, height: 10, borderRadius: 999, overflow: "hidden", backgroundColor: colors.sunken }}
+              accessibilityLabel="Context split across chats"
+            >
+              {splitSegments.map((seg) => (
+                <View key={seg.key} style={{ flex: Math.max(0.001, seg.share), height: "100%", backgroundColor: toneColor(seg.tone) }} />
+              ))}
+            </View>
+            <View style={{ gap: space.sm }}>
+              {splitRows.map((row) => (
+                <View key={row.key} style={{ gap: 5 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 7, flex: 1 }}>
+                      <View style={{ width: 8, height: 8, borderRadius: 2, backgroundColor: toneColor(row.tone) }} />
+                      <T variant="footnote" numberOfLines={1} style={{ flexShrink: 1 }}>
+                        {row.label}
+                      </T>
+                    </View>
+                    <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6 }}>
+                      <T variant="footnote" weight="600" style={tabular}>
+                        {formatContextTokens(row.tokens)}
+                      </T>
+                      <T variant="caption" color="muted" style={[tabular, { minWidth: 30, textAlign: "right" }]}>
+                        {row.percent}%
+                      </T>
+                    </View>
+                  </View>
+                  <View style={{ height: 4, borderRadius: 999, overflow: "hidden", backgroundColor: colors.line }}>
+                    <View
+                      style={{
+                        width: `${row.tokens > 0 ? Math.max(2, Math.round(row.share * 100)) : 0}%`,
+                        height: "100%",
+                        borderRadius: 999,
+                        backgroundColor: toneColor(row.tone),
+                      }}
+                    />
+                  </View>
+                </View>
+              ))}
+            </View>
+          </>
+        ) : (
+          <T variant="footnote" color="muted">
+            No 4-part context breakdowns in this range yet.
+          </T>
+        )}
+      </Card>
+
+      <Card style={{ gap: space.sm }}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
+          <T variant="subhead" weight="600">
+            {hourly ? "Avg TTFT by hour" : "Avg TTFT by day"}
+          </T>
+          {ctx.p95FirstTokenMs !== null && (
+            <T variant="caption" color="muted" style={tabular}>
+              p95 {formatTtft(ctx.p95FirstTokenMs)}
+            </T>
+          )}
+        </View>
+        {series.hasData ? (
+          <>
+            <View style={{ position: "relative", height: TTFT_CHART_HEIGHT, marginTop: 4 }}>
+              <View
+                pointerEvents="none"
+                style={{ position: "absolute", left: 0, right: 0, bottom: avgLineBottom, borderTopWidth: 1, borderStyle: "dashed", borderColor: colors.muted, zIndex: 1 }}
+              />
+              <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 3, height: TTFT_CHART_HEIGHT }}>
+                {series.buckets.map((bucket, idx) => {
+                  const selected = pickedBucket === idx;
+                  const barHeight = bucket.hasData ? Math.max(6, Math.round(bucket.share * TTFT_CHART_HEIGHT)) : 3;
+                  const bg = bucket.isLatest ? colors.info : bucket.hasData ? (selected ? colors.ink : colors.muted) : colors.line;
+                  const opacity = bucket.isLatest ? 1 : bucket.hasData ? (selected ? 0.85 : 0.4) : 0.55;
+                  return (
+                    <Tap
+                      key={bucket.date}
+                      style={{ flex: 1, height: "100%", justifyContent: "flex-end" }}
+                      hitSlop={4}
+                      accessibilityRole="button"
+                      accessibilityLabel={bucket.label + ": " + (bucket.hasData ? formatTtft(bucket.avgMs) : "no TTFT samples")}
+                      onPress={() => setPickedBucket((cur) => (cur === idx ? null : idx))}
+                    >
+                      <View style={{ width: "100%", height: barHeight, borderTopLeftRadius: 3, borderTopRightRadius: 3, backgroundColor: bg, opacity }} />
+                    </Tap>
+                  );
+                })}
+              </View>
+            </View>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", gap: space.sm }}>
+              <T variant="caption" color="muted">
+                {series.buckets[0]?.label ?? ""}
+              </T>
+              <T variant="caption" color="muted" style={tabular}>
+                {activeBucket
+                  ? activeBucket.label + ": " + (activeBucket.hasData ? formatTtft(activeBucket.avgMs) : "no samples")
+                  : avgTag + " " + formatTtft(series.avgMs)}
+              </T>
+              <T variant="caption" color="muted">
+                {report.range ? (series.buckets[series.buckets.length - 1]?.label ?? "") : "Today"}
+              </T>
+            </View>
+            {ctx.fastestChat && (
+              <View style={{ flexDirection: "row", justifyContent: "space-between", gap: space.md, paddingTop: space.sm, borderTopWidth: 1, borderTopColor: colors.line }}>
+                <T variant="caption" color="muted" numberOfLines={1} style={[tabular, { flex: 1 }]}>
+                  Fastest: {ctx.fastestChat.title} ({formatTtft(ctx.fastestChat.avgFirstTokenMs)})
+                </T>
+                {ctx.slowestChat && (
+                  <T variant="caption" color="muted" numberOfLines={1} style={[tabular, { flex: 1, textAlign: "right" }]}>
+                    Slowest: {ctx.slowestChat.title} ({formatTtft(ctx.slowestChat.avgFirstTokenMs)})
+                  </T>
+                )}
+              </View>
+            )}
+          </>
+        ) : (
+          <T variant="footnote" color="muted">
+            No TTFT measurements in this range yet.
+          </T>
+        )}
+      </Card>
+
+      <View>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingRight: space.xs }}>
+          <Label>By chat</Label>
+          <MenuView
+            title="Sort by"
+            actions={CONTEXT_SORTS.map((opt) => ({
+              id: opt.id,
+              title: opt.label,
+              state: opt.id === sort ? ("on" as const) : ("off" as const),
+            }))}
+            onPressAction={({ nativeEvent }) => {
+              const next = nativeEvent.event as ContextSortKey;
+              if (CONTEXT_SORTS.some((opt) => opt.id === next)) setSort(next);
+            }}
+            shouldOpenOnLongPress={false}
+          >
+            <View
+              accessible
+              accessibilityRole="button"
+              accessibilityLabel={"Sort chats by " + currentSort.label}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              style={{ flexDirection: "row", alignItems: "center", gap: 3, paddingVertical: 6, minHeight: 32 }}
+            >
+              <T variant="caption" color="muted" weight="600">
+                SORT: {currentSort.shortLabel.toUpperCase()}
+              </T>
+              <ChevronDown size={14} color={colors.muted} />
+            </View>
+          </MenuView>
+        </View>
+        {rows.length > 0 ? (
+          <Group>
+            {rows.map((row, index) => {
+              const mini = chatSplitSegments(row);
+              const metricSummary = (row.avgContext !== null ? formatContextTokens(row.avgContext) : "–") + " · " + formatTtft(row.avgFirstTokenMs);
+              const subDetail =
+                count(row.turns) +
+                (row.turns === 1 ? " turn" : " turns") +
+                (row.overheadPct !== null ? " · " + row.overheadPct + "% overhead" : "");
+              return (
+                <Tap
+                  key={row.chatId}
+                  accessibilityRole="button"
+                  accessibilityLabel={row.title + ", " + row.botName + ", " + metricSummary + ", " + subDetail}
+                  onPress={() => router.push({ pathname: "/chat/[id]", params: { id: row.chatId } })}
+                  style={[
+                    { paddingHorizontal: space.lg, paddingVertical: space.md, gap: 6, minHeight: 64 },
+                    index > 0 && { borderTopWidth: 1, borderTopColor: colors.line },
+                  ]}
+                >
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
+                    <T variant="subhead" weight="600" numberOfLines={1} style={{ flex: 1 }}>
+                      {row.title}
+                      <T variant="subhead" color="muted">
+                        {" · " + row.botName}
+                      </T>
+                    </T>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                      <T variant="footnote" color={sort === "ttft" || sort === "context" ? "ink" : "muted"} style={tabular}>
+                        {metricSummary}
+                      </T>
+                      <ChevronRight size={16} color={colors.muted} />
+                    </View>
+                  </View>
+                  {mini.length > 0 ? (
+                    <View style={{ flexDirection: "row", gap: 1.5, height: 5, borderRadius: 999, overflow: "hidden", backgroundColor: colors.sunken }}>
+                      {mini.map((seg) => (
+                        <View key={seg.key} style={{ flex: Math.max(0.001, seg.share), height: "100%", backgroundColor: toneColor(seg.tone) }} />
+                      ))}
+                    </View>
+                  ) : null}
+                  <T variant="caption" color="muted" style={tabular}>
+                    {subDetail}
+                  </T>
+                </Tap>
+              );
+            })}
+          </Group>
+        ) : (
+          <Card>
+            <T variant="footnote" color="muted">
+              No chats measured in this range.
+            </T>
+          </Card>
+        )}
+      </View>
+    </View>
+  );
+}
 
 const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 const localToday = () => {
@@ -452,6 +763,10 @@ export default function Usage() {
   const pickHost = (next: string) => {
     pickedHost = next;
     setHostFilterState(next);
+    if (pickedBot) {
+      pickedBot = "";
+      setBotId("");
+    }
   };
   // Keep hostFilter valid if computers are paired/removed/excluded while open.
   const effectiveHostFilter = !multiHost ? "all" : hostFilter === "all" || unifiedHosts.some((h) => h.id === hostFilter) ? hostFilter : "all";
@@ -472,10 +787,15 @@ export default function Usage() {
   const modelName = (id: string, provider?: string) => (models?.find((m) => m.id === id && (!provider || m.provider === provider)) ?? models?.find((m) => m.resolvedModel === id && (!provider || m.provider === provider)))?.name ?? id;
   const [measure, setMeasure] = useState<Measure>("turns");
   const [harness, setHarness] = useState(pickedHarness);
+  const [botId, setBotId] = useState(pickedBot);
   const [tab, setTabState] = useState<UsageTab>(pickedTab);
   const pick = (id: string) => {
     pickedHarness = id;
     setHarness(id);
+  };
+  const pickBot = (id: string) => {
+    pickedBot = id;
+    setBotId(id);
   };
   const setTab = (next: UsageTab) => {
     pickedTab = next;
@@ -485,7 +805,11 @@ export default function Usage() {
   const { range: custom, last: span, set: setCustom } = useUsageRange();
   const canRange = useCapability("usage-range-v1");
   const grouped = costReports && group !== "day";
-  const filter = harness || custom || grouped ? { ...(harness && { harness }), ...(custom && { range: custom }), ...(grouped && { group }) } : undefined;
+  const activeBot = costReports && botId ? botId : "";
+  const filter =
+    harness || activeBot || custom || grouped
+      ? { ...(harness && { harness }), ...(activeBot && { botId: activeBot }), ...(custom && { range: custom }), ...(grouped && { group }) }
+      : undefined;
   const settings = useSettings();
   const views: UsageView[] = (settings?.usageViews as UsageView[] | undefined) ?? [];
   const prompt = useTextPrompt();
@@ -507,7 +831,7 @@ export default function Usage() {
   const days = Number(range);
   const ranges = costReports ? RANGES : RANGES.filter((r) => r.value !== "1");
   const poolSig = multiHost ? unifiedHosts.map((h) => h.id + ":" + (h.online ? "1" : "0")).join(",") : (currentPairing?.serverId ?? "");
-  const key = (custom ? custom.from + "-" + custom.to : range) + ":" + harness + ":" + group + ":" + effectiveHostFilter + ":" + poolSig + ":" + tries;
+  const key = (custom ? custom.from + "-" + custom.to : range) + ":" + harness + ":" + activeBot + ":" + group + ":" + effectiveHostFilter + ":" + poolSig + ":" + tries;
   const limits = useProviderUsage(limitsHost);
   const [pulling, setPulling] = useState(false);
   // The export menu ("usage-export-v1"); an older computer only hands over the CSV of every turn.
@@ -563,6 +887,7 @@ export default function Usage() {
       const report = loadedUsage?.report;
       // A computer from before the harness filter answers for every harness: the choice goes.
       if (harness && report && !report.harnesses) pick("");
+      if (activeBot && report && !report.bots && !report.botId) pickBot("");
       // One from before custom ranges answers for the days: the range goes.
       if (custom && report && !report.range) setCustom(null);
       setResult({ key, report, failedHosts: loadedUsage?.failedHosts });
@@ -577,8 +902,9 @@ export default function Usage() {
   const report = loaded?.report;
   const failedHosts = loaded?.failedHosts ?? [];
   const totals = report?.totals;
-  // The last report's harnesses stay while the next one loads, so the chips don't jump.
+  // The last report's harnesses and bots stay while the next one loads, so the chips don't jump.
   const chips = harnessChips(report ?? last, harness);
+  const botFilterChips = costReports ? botChips(report ?? last, activeBot) : [];
   const exportButton = (
     <View style={{ gap: space.sm }}>
       <Button title={canExportMore ? "Export…" : "Export CSV"} icon={Download} variant="secondary" loading={exporting} disabled={!canExport || !online || days === 1 || (tab !== "limits" && !totals?.turns)} onPress={() => void exportFile()} />
@@ -664,6 +990,13 @@ export default function Usage() {
               ))}
             </ScrollView>
           )}
+          {botFilterChips.length > 0 && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityLabel="Bot" contentContainerStyle={{ gap: space.sm }}>
+              {botFilterChips.map((chip) => (
+                <Chip key={chip.id || "all"} label={chip.label} selected={chip.id === activeBot} onPress={() => pickBot(chip.id)} />
+              ))}
+            </ScrollView>
+          )}
           {!loaded ? (
             <Loading />
           ) : !report || !totals ? (
@@ -688,6 +1021,7 @@ export default function Usage() {
                   })()}
                 </>
               )}
+              {tab === "context" && <ContextTab report={report} days={days} />}
               {(tab === "harnesses" || tab === "models" || tab === "bots") && <Breakdown report={report} grouping={tab} />}
               {tab === "activity" && <Activity report={report} />}
               {exportButton}
