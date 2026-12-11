@@ -755,10 +755,11 @@ export class Pipelines {
       return { done: true };
     }
     const project = task.projectId ? this.ws.state.projects?.find((p) => p.id === task.projectId) : null;
+    const bypassRules = typeof task.shipBypassRules === "boolean" ? task.shipBypassRules : Boolean(project?.shipBypassRules);
     const merged = await this.ws.jobs.mergePullRequest(task.threadChatId, {
       url,
       repo: target.repo,
-      bypassRules: Boolean(project?.shipBypassRules),
+      bypassRules,
     });
     if (!current()) return { done: true };
     if (!merged.ok) {

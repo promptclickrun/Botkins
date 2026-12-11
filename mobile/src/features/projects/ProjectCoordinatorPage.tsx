@@ -117,6 +117,7 @@ export function CoordinatorContent({ project }: { project: Project }) {
 /** A project's default task pipeline ("task-pipelines-v1"): new tasks in it move through its stages. The owner's, as on the computer. */
 function ProjectPipelineSection({ project }: { project: Project }) {
   const on = useCapability("task-pipelines-v1");
+  const member = useMember();
   const workflows = useWorkflows();
   const [busy, setBusy] = useState(false);
   if (!on) return null;
@@ -124,6 +125,11 @@ function ProjectPipelineSection({ project }: { project: Project }) {
   const set = async (id: string | null) => {
     setBusy(true);
     await attempt(api.setProjectPipeline(project.id, id), id ? "Pipeline set" : "Pipeline cleared");
+    setBusy(false);
+  };
+  const setBypass = async (enabled: boolean) => {
+    setBusy(true);
+    await attempt(api.setProjectShipBypassRules(project.id, enabled), enabled ? "Ship bypass enabled" : "Ship bypass disabled");
     setBusy(false);
   };
   return (
@@ -139,6 +145,18 @@ function ProjectPipelineSection({ project }: { project: Project }) {
         <Group>
           <Row title="Use the Software pipeline" subtitle="Pauses for approval on Spec and Ship" chevron disabled={busy} onPress={() => void set(SOFTWARE_PIPELINE_ID)} />
           <Row title="Use Software (Autonomous)" subtitle="No human approval on Spec or Ship" chevron disabled={busy} onPress={() => void set(SOFTWARE_AUTONOMOUS_PIPELINE_ID)} />
+        </Group>
+      )}
+      {!member && (
+        <Group>
+          <Row
+            title="Bypass branch rules on Ship"
+            subtitle="When required checks pass, Ship merges even if branch rules ask for another review."
+            subtitleLines={3}
+            toggled={!!project.shipBypassRules}
+            disabled={busy}
+            onToggle={(next) => void setBypass(next)}
+          />
         </Group>
       )}
     </View>

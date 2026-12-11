@@ -725,3 +725,30 @@ test("projects ship-bypass toggles opt-in ruleset bypass on and off and logs the
     ["projects.shipBypass", "projects.shipBypass Launch", "projects.shipBypass", "projects.shipBypass Launch"],
   );
 });
+
+test("tasks add and tasks edit support --ship-bypass inherit|on|off and surface shipBypassRules", { skip }, async (t) => {
+  const { botkins } = await service(t);
+  await botkins(["projects", "add", "--name", "Launch"]);
+
+  // Add with --ship-bypass on
+  const added = await botkins(["tasks", "add", "Bypass task", "--project", "Launch", "--ship-bypass", "on", "--json"]);
+  assert.equal(added.exit, 0, added.err);
+  assert.equal(added.json().shipBypassRules, true);
+  assert.match((await botkins(["tasks", "show", "Bypass task"])).out, /Ship merge rules: bypass rules/);
+
+  // Edit to --ship-bypass off
+  const req = await botkins(["tasks", "edit", "Bypass task", "--ship-bypass", "off", "--json"]);
+  assert.equal(req.exit, 0, req.err);
+  assert.equal(req.json().shipBypassRules, false);
+  assert.match((await botkins(["tasks", "show", "Bypass task"])).out, /Ship merge rules: require rules/);
+
+  // Edit to --ship-bypass inherit clears override
+  const inherited = await botkins(["tasks", "edit", "Bypass task", "--ship-bypass", "inherit", "--json"]);
+  assert.equal(inherited.exit, 0, inherited.err);
+  assert.equal("shipBypassRules" in inherited.json(), false);
+  assert.doesNotMatch((await botkins(["tasks", "show", "Bypass task"])).out, /Ship merge rules:/);
+
+  // Invalid values fail with exit code 2
+  assert.equal((await botkins(["tasks", "add", "Bad bypass", "--ship-bypass", "maybe"])).exit, 2);
+  assert.equal((await botkins(["tasks", "edit", "Bypass task", "--ship-bypass", "always"])).exit, 2);
+});

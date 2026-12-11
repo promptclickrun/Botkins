@@ -2290,7 +2290,7 @@ declare global {
       chatProjectFolder(id: string): Promise<string | null>;
       setChatFolder(id: string, path: string | null): Promise<void>;
       cloneProjectRepository(repository: string, parent?: string, id?: string, data?: { name?: string; description?: string }): Promise<string>;
-      updateProject(id: string, patch: Partial<Omit<ProjectInput, "folder">> & { folder?: string | null; mode?: ChatMode }): Promise<void>;
+      updateProject(id: string, patch: Partial<Omit<ProjectInput, "folder">> & { folder?: string | null; mode?: ChatMode; shipBypassRules?: boolean }): Promise<void>;
       /** Asks for a folder and gives it to the project. Null when cancelled. */
       chooseProjectFolder(id: string, append?: boolean): Promise<string | null>;
       /** A new chat in a project with one bot, or 2 to 6 for a group. Every bot needs access. */
@@ -2342,6 +2342,7 @@ declare global {
       saveTaskPipeline?(pipeline: { id?: string; name: string; description?: string; projectId?: string | null; stages: PipelineStage[] }): Promise<TaskPipeline>;
       deleteTaskPipeline?(id: string): Promise<void>;
       setProjectPipeline?(projectId: string, pipelineId: string | null): Promise<string | null>;
+      setProjectShipBypassRules?(projectId: string, enabled: boolean): Promise<boolean>;
       setTaskPipeline?(taskId: string, pipelineId: string | null): Promise<string>;
       moveTaskStage?(taskId: string, stageId: string, note?: string): Promise<string>;
       taskStageGate?(taskId: string, decision: "approve" | "send_back" | "ship", note?: string): Promise<string>;
@@ -5062,6 +5063,8 @@ export type BotTask = {
   /** The pull request Ship opened or reused for its branch (a GitHub link). */
   prUrl?: string;
   verifier?: TaskActor;
+  /** Per-task override for autonomous Ship branch-rule bypass (`undefined` inherits the project's setting). */
+  shipBypassRules?: boolean;
   /** Live updates, corrections, field diffs, gate events, and send-back notes on this task. */
   updates?: TaskUpdate[];
   /** Persisted cursor of the last update already delivered into a turn or stage prompt. */
@@ -5088,6 +5091,8 @@ export type TaskInput = {
   attachments?: Attachment[];
   pipelineId?: string | null;
   verifier?: TaskActor | null;
+  /** Per-task override for Ship branch-rule bypass: `true` bypasses, `false` requires rules, `null` inherits the project setting. */
+  shipBypassRules?: boolean | null;
 };
 
 export type LinkPreview = { url: string; title: string; description: string; site: string; image?: string };

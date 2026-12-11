@@ -1,8 +1,9 @@
 // A task's pipeline in the window ("task-pipelines-v1"): the stage strip and stage history in the Task Drawer, the
 // gate's approve / send back controls, and the pipeline picker used by the drawer, the project's settings and Epics.
 // The plain logic is shared with the phone in src/shared/taskPipelines.ts.
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Check, CircleDot, GitMerge, RotateCcw, Send, Workflow } from "lucide-react";
+import { Switch } from "glisse";
 const api = window.botkins;
 import type { BotTask, State } from "./types";
 import {
@@ -25,6 +26,7 @@ import {
   type TaskPipeline,
 } from "./shared/taskPipelines";
 import { actorDisplayName, type PersonOption } from "./shared/taskViews";
+import "./tasks.css";
 
 /** The pipeline picker: none, the built-in Software pipeline, and the computer's own (a project's own only for it). */
 export function PipelinePicker({
@@ -190,14 +192,27 @@ export const hasPipelines = (state: State) => !!api.setProjectPipeline && (!stat
  * A project's default pipeline (its settings' Pipeline card): pick one, use the built-in Software pipeline in one
  * click, or make and edit the project's own pipeline of stages.
  */
-export function ProjectPipelineSettings({ state, project, fail }: { state: State; project: { id: string; name: string; defaultPipelineId?: string }; fail: (e: unknown) => void }) {
+export function ProjectPipelineSettings({ state, project, fail }: { state: State; project: { id: string; name: string; defaultPipelineId?: string; shipBypassRules?: boolean }; fail: (e: unknown) => void }) {
+  const bypassId = useId();
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<TaskPipeline | null>(null);
+  const isOwner = state.remote?.using?.member !== true && !(state.team && "me" in state.team);
   const current = project.defaultPipelineId ? pipelinesFor(state.workflows, project.id).find((p) => p.id === project.defaultPipelineId) : undefined;
   const set = async (id: string | null) => {
     setBusy(true);
     try {
       await api.setProjectPipeline!(project.id, id);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const setBypass = async (enabled: boolean) => {
+    setBusy(true);
+    try {
+      if (api.setProjectShipBypassRules) await api.setProjectShipBypassRules(project.id, enabled);
+      else await api.updateProject(project.id, { shipBypassRules: enabled });
     } catch (e) {
       fail(e);
     } finally {
@@ -235,6 +250,21 @@ export function ProjectPipelineSettings({ state, project, fail }: { state: State
           New pipeline…
         </button>
       </div>
+      {isOwner && (
+        <div className="pipeline-bypass-row">
+          <label htmlFor={bypassId}>
+            <strong>Bypass branch rules on Ship</strong>
+            <small>When required checks pass, Ship merges even if branch rules ask for another review.</small>
+          </label>
+          <Switch
+            id={bypassId}
+            aria-label="Bypass branch rules on Ship"
+            checked={Boolean(project.shipBypassRules)}
+            disabled={busy}
+            onCheckedChange={(on) => void setBypass(on)}
+          />
+        </div>
+      )}
       {editing && (
         <PipelineEditor
           initial={editing}

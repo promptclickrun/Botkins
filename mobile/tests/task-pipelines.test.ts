@@ -48,3 +48,45 @@ test("the demo computer binds a pipeline and moves a task through its gates", as
   call("setTaskPipeline", id, null);
   assert.equal(task.pipelineId, undefined);
 });
+
+test("shipBypassRules link calls, validation, owner ACL, and shared refusal helpers", async () => {
+  const { remoteArgs, REMOTE_METHODS } = await import("../link-host/methods.mjs");
+  const { TEAM_METHODS } = await import("../link-host/team.mjs");
+  assert.ok(REMOTE_METHODS.has("setProjectShipBypassRules"));
+  assert.equal(TEAM_METHODS.setProjectShipBypassRules, "owner");
+
+  assert.deepEqual(remoteArgs("setProjectShipBypassRules", ["p1", true]), ["p1", true]);
+  assert.throws(() => remoteArgs("setProjectShipBypassRules", ["p1", "on"]), /Use true or false/);
+  assert.throws(() => remoteArgs("saveTask", [{ id: "t1", title: "T", shipBypassRules: "on" }]), /Use true, false, or null/);
+
+  const backend = new MockBackend();
+  const call = (name: string, ...args: unknown[]) => (backend as unknown as { handlers: Record<string, (...a: unknown[]) => unknown> }).handlers[name].call(backend, ...args);
+  const project = backend.state.projects[0]!;
+  assert.equal(call("setProjectShipBypassRules", project.id, true), true);
+  assert.equal(project.shipBypassRules, true);
+  assert.equal(call("setProjectShipBypassRules", project.id, false), false);
+  assert.equal(project.shipBypassRules, undefined);
+  call("updateProject", project.id, { shipBypassRules: true });
+  assert.equal(project.shipBypassRules, true);
+
+  const taskId = call("saveTask", { title: "Bypass mobile", projectId: project.id, shipBypassRules: false }) as string;
+  const savedTask = backend.state.tasks.find((t: { id: string }) => t.id === taskId)!;
+  assert.equal(savedTask.shipBypassRules, false);
+  call("saveTask", { id: taskId, title: "Bypass mobile", body: "", shipBypassRules: true });
+  assert.equal(savedTask.shipBypassRules, true);
+  call("saveTask", { id: taskId, title: "Bypass mobile", body: "", shipBypassRules: null });
+  assert.equal(savedTask.shipBypassRules, undefined);
+
+  assert.equal(shared.isBranchRuleRefusal("the base branch policy prohibits the merge"), true);
+  assert.equal(shared.isBranchRuleRefusal("merge conflict in app.ts"), false);
+  assert.equal(shared.effectiveShipBypassRules({ shipBypassRules: undefined }, { shipBypassRules: true }), true);
+  assert.equal(shared.effectiveShipBypassRules({ shipBypassRules: false }, { shipBypassRules: true }), false);
+  assert.equal(
+    shared.canOfferEnableBypassAndRetry({ status: "blocked", problem: "Base branch policy prohibits the merge" }, { shipBypassRules: false }),
+    true,
+  );
+  assert.equal(
+    shared.canOfferEnableBypassAndRetry({ status: "blocked", problem: "Base branch policy prohibits the merge", shipBypassRules: true }, { shipBypassRules: false }),
+    false,
+  );
+});

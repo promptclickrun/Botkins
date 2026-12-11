@@ -1166,6 +1166,7 @@ export class Tasks {
     verifier,
     model,
     routerPolicy,
+    shipBypassRules,
   }, createdBy = "person") {
     if (botId != null) this.ws.bot(botId);
     if (orchestratorBotId != null) this.ws.bot(orchestratorBotId);
@@ -1181,6 +1182,9 @@ export class Tasks {
     if (!PRIORITIES.includes(priority)) throw new Error("Use low, normal, high or urgent.");
     if (review !== undefined && !REVIEW_MODES.includes(review)) throw new Error("Use person, creator, bot or auto for review.");
     if (kind !== undefined && !KINDS.includes(kind)) throw new Error("Use task or epic for kind.");
+    if (shipBypassRules !== undefined && shipBypassRules !== null && typeof shipBypassRules !== "boolean") {
+      throw new Error("Use true, false, or null for shipBypassRules.");
+    }
     const checkedAttachments = attachments !== undefined ? validateAttachments(attachments) : undefined;
     // Who runs a pipeline's Verify stage when it names no bot ("task-pipelines-v1"): a bot or a person.
     const checkedVerifier = verifier !== undefined ? this.checkActor(verifier, "verifier") : undefined;
@@ -1255,6 +1259,12 @@ export class Tasks {
       if (checkedModel !== undefined) {
         if (checkedModel) task.model = checkedModel;
         else delete task.model;
+      }
+      if (nextKind === "epic") {
+        delete task.shipBypassRules;
+      } else if (shipBypassRules !== undefined) {
+        if (shipBypassRules === null) delete task.shipBypassRules;
+        else task.shipBypassRules = shipBypassRules;
       }
       if (checkedOrchestrator !== undefined) {
         if (checkedOrchestrator === null) {
@@ -1396,6 +1406,7 @@ export class Tasks {
       ...(checkedAttachments?.length && { attachments: checkedAttachments }),
       ...(checkedVerifier && { verifier: checkedVerifier }),
       ...(effectiveKind !== "epic" && checkedModel && { model: checkedModel }),
+      ...(effectiveKind !== "epic" && typeof shipBypassRules === "boolean" && { shipBypassRules }),
       ...(checkedPolicy && { routerPolicy: checkedPolicy }),
       ...(effectiveKind === "epic" && pipelineId && { pipelineId }),
       createdAt: now,

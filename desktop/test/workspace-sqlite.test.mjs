@@ -696,6 +696,64 @@ test("messages_fts backfills pre-FTS databases, tracks edits/deletes incremental
   assert.deepEqual(reopened.searchMessagesFts(["post-vacuum rewritten"]), [{ chatId: "c1", seq: 1 }]);
 });
 
+test("project and task shipBypassRules round-trip cleanly in workspace-file and SQLite stores", async (t) => {
+  const { WorkspaceWriter, readWorkspace } = await import("../desktop/workspace-file.mjs");
+  const dir = tempDir(t);
+  const state = {
+    bots: [{ id: "pip", name: "Pip", role: "Helper", instructions: "Help.", face: "idle" }],
+    chats: [],
+    runs: [],
+    settings: {},
+    projects: [
+      { id: "p_on", name: "On", shipBypassRules: true },
+      { id: "p_off", name: "Off" },
+    ],
+    tasks: [
+      { id: "t_true", title: "Allow", body: "", priority: "normal", status: "later", createdBy: "person", projectId: "p_off", shipBypassRules: true, createdAt: 1, updatedAt: 1 },
+      { id: "t_false", title: "Require", body: "", priority: "normal", status: "later", createdBy: "person", projectId: "p_on", shipBypassRules: false, createdAt: 1, updatedAt: 1 },
+      { id: "t_inherit", title: "Inherit", body: "", priority: "normal", status: "later", createdBy: "person", projectId: "p_on", createdAt: 1, updatedAt: 1 },
+    ],
+  };
+
+  // JSON workspace-file round-trip
+  const jsonFile = join(dir, "workspace.json");
+  const writer = new WorkspaceWriter(jsonFile);
+  writer.save(state, new Map());
+  const fromJson = readWorkspace(jsonFile);
+  assert.equal(fromJson.projects.find((p) => p.id === "p_on").shipBypassRules, true);
+  assert.equal(fromJson.projects.find((p) => p.id === "p_off").shipBypassRules, undefined);
+  assert.equal(fromJson.tasks.find((task) => task.id === "t_true").shipBypassRules, true);
+  assert.equal(fromJson.tasks.find((task) => task.id === "t_false").shipBypassRules, false);
+  assert.equal(fromJson.tasks.find((task) => task.id === "t_inherit").shipBypassRules, undefined);
+
+  // SQLite round-trip (initial save + update/clear + reload)
+  const dbPath = join(dir, WORKSPACE_DB_FILENAME);
+  const store = new SqliteWorkspaceStore(dbPath);
+  store.save(state, new Map());
+  store.close();
+
+  const reloaded = new SqliteWorkspaceStore(dbPath);
+  const loaded = reloaded.load();
+  assert.equal(loaded.projects.find((p) => p.id === "p_on").shipBypassRules, true);
+  assert.equal(loaded.projects.find((p) => p.id === "p_off").shipBypassRules, undefined);
+  assert.equal(loaded.tasks.find((task) => task.id === "t_true").shipBypassRules, true);
+  assert.equal(loaded.tasks.find((task) => task.id === "t_false").shipBypassRules, false);
+  assert.equal(loaded.tasks.find((task) => task.id === "t_inherit").shipBypassRules, undefined);
+
+  // Clear shipBypassRules back to undefined and reload again
+  delete loaded.projects.find((p) => p.id === "p_on").shipBypassRules;
+  delete loaded.tasks.find((task) => task.id === "t_true").shipBypassRules;
+  reloaded.save(loaded, new Map());
+  reloaded.close();
+
+  const reloaded2 = new SqliteWorkspaceStore(dbPath);
+  t.after(() => reloaded2.close());
+  const afterClear = reloaded2.load();
+  assert.equal(afterClear.projects.find((p) => p.id === "p_on").shipBypassRules, undefined);
+  assert.equal(afterClear.tasks.find((task) => task.id === "t_true").shipBypassRules, undefined);
+  assert.equal(afterClear.tasks.find((task) => task.id === "t_false").shipBypassRules, false);
+});
+
 
 test("mcp catalog migration idempotent and untouched by rebuildToolCatalog", (t) => {
   const dir = tempDir(t);

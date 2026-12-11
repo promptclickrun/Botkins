@@ -1962,6 +1962,8 @@ export type BotTask = {
   /** The pull request Ship opened or reused for its branch (a GitHub link). */
   prUrl?: string;
   verifier?: TaskActor;
+  /** Per-task override for autonomous Ship branch-rule bypass (`undefined` inherits the project's setting). */
+  shipBypassRules?: boolean;
 };
 export type TaskInput = {
   id?: string;
@@ -1984,6 +1986,8 @@ export type TaskInput = {
   attachments?: { name: string; path: string; kind?: "file" | "directory" }[];
   pipelineId?: string | null;
   verifier?: TaskActor | null;
+  /** Per-task override for Ship branch-rule bypass: `true` bypasses, `false` requires rules, `null` inherits the project setting. */
+  shipBypassRules?: boolean | null;
 };
 export type ProjectTodo = { id: string; text: string; done: boolean; createdAt: number; doneAt?: number };
 export type ProjectColor = "coral" | "amber" | "green" | "teal" | "blue" | "violet" | "pink" | "gray";
@@ -3928,6 +3932,7 @@ export type Calls = {
   saveTaskPipeline(pipeline: { id?: string; name: string; description?: string; projectId?: string | null; stages: PipelineStage[] }): TaskPipeline;
   deleteTaskPipeline(id: string): void;
   setProjectPipeline(projectId: string, pipelineId: string | null): string | null;
+  setProjectShipBypassRules(projectId: string, enabled: boolean): boolean;
   setTaskPipeline(taskId: string, pipelineId: string | null): string;
   moveTaskStage(taskId: string, stageId: string, note?: string): string;
   taskStageGate(taskId: string, decision: "approve" | "send_back" | "ship", note?: string): string;
@@ -4022,7 +4027,7 @@ export type Calls = {
   setChatFolder(id: string, path: string | null): void;
   cloneProjectRepository(repository: string, parent?: string, id?: string, data?: { name?: string; description?: string }): string;
   /** `folder: null` unlinks the project's folder (the folder itself is left alone). */
-  updateProject(id: string, patch: { name?: string; description?: string; color?: ProjectColor | null; folder?: string | null; mode?: ChatMode }): void;
+  updateProject(id: string, patch: { name?: string; description?: string; color?: ProjectColor | null; folder?: string | null; mode?: ChatMode; shipBypassRules?: boolean }): void;
   /** The folders inside `path`, or inside the home folder. Needs "folders-v1". */
   listFolders(path?: string): FolderList;
   /** A project for a folder chosen in the folder browser (or the one it already has); answers its id. Needs "folders-v1". */

@@ -328,6 +328,7 @@ export const WORKSPACE = {
   saveTaskPipeline: cmd("workflows pipeline-save"),
   deleteTaskPipeline: cmd("workflows pipeline-delete"),
   setProjectPipeline: cmd("projects pipeline"),
+  setProjectShipBypassRules: cmd("projects ship-bypass"),
   setTaskPipeline: cmd("tasks pipeline"),
   moveTaskStage: cmd("tasks stage"),
   taskStageGate: cmd("tasks gate"),

@@ -615,8 +615,8 @@ function shipSetup(t, { gh } = {}) {
     calls.push(args);
     return gh(args, opts, calls);
   };
-  const add = (title) => ws.tasks.get(ws.tasks.save({ title, assignee: { kind: "bot", id: bots(ws)[0] }, status: "ready", projectId, pipelineId: pipe.id }));
-  return { ...ctx, folder, projectId, calls, add };
+  const add = (title, extra = {}) => ws.tasks.get(ws.tasks.save({ title, assignee: { kind: "bot", id: bots(ws)[0] }, status: "ready", projectId, pipelineId: pipe.id, ...extra }));
+  return { ...ctx, folder, projectId, pipe, calls, add };
 }
 /** Points origin at github.com for reading, and pushes go to a local bare repository. */
 function fakeGithubRemote(dir, folder) {
@@ -1325,4 +1325,279 @@ test("buildTaskInbox surfaces person pipeline gates even when task.reviewers are
   assert.equal(inbox[0].summary, "Waiting for your approval");
   assert.equal(inbox[1].summary, "Ready to bring in");
   assert.deepEqual(buildTaskInbox([specTask, shipTask], "m_other", []), []);
+});
+
+test("task.shipBypassRules inherits from project, overrides true/false, edits on running/blocked tasks, and stays off bot tools", async (t) => {
+  // 1) Task override `true` wins when project.shipBypassRules is off; `false` wins when project.shipBypassRules is on.
+  const calls = [];
+  let prCounter = 40;
+  const { ws, dir, folder, projectId, add } = shipSetup(t, {
+    gh: (args) => {
+      calls.push(args);
+      if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+      if (args[0] === "repo") return { code: 0, stdout: repoJson("SQUASH"), stderr: "" };
+      if (args[0] === "pr" && args[1] === "list") return { code: 0, stdout: args.includes("merged") ? "[]" : "\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "create") return { code: 0, stdout: "https://github.com/acme/app/pull/" + (++prCounter) + "\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "checks") return { code: 0, stdout: JSON.stringify([{ name: "CI", state: "SUCCESS", bucket: "pass" }]), stderr: "" };
+      if (args[0] === "pr" && args[1] === "merge") {
+        return { code: 1, stdout: "", stderr: "GraphQL: Base branch policy prohibits the merge (At least 1 approving review is required)" };
+      }
+      if (args[0] === "api" && args.includes("PUT")) {
+        return { code: 0, stdout: JSON.stringify({ sha: "override-sha", merged: true }), stderr: "" };
+      }
+      if (args[0] === "api" && args.includes("DELETE")) {
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      if (args[0] === "pr" && args[1] === "view") {
+        return { code: 0, stdout: JSON.stringify({ state: "OPEN", url: args[2], mergeCommit: null }), stderr: "" };
+      }
+      return { code: 1, stdout: "", stderr: "unexpected" };
+    },
+  });
+  fakeGithubRemote(dir, folder);
+  const proj = ws.projects.get(projectId);
+  assert.equal(Boolean(proj.shipBypassRules), false);
+  const [builder] = bots(ws);
+
+  // Validation: rejects invalid values, clears with null, strips on epics.
+  assert.throws(() => ws.tasks.save({ title: "Bad", shipBypassRules: "on" }), /Use true, false, or null/);
+  const epicId = ws.tasks.save({ kind: "epic", title: "Epic", projectId, shipBypassRules: true });
+  assert.equal(ws.tasks.get(epicId).shipBypassRules, undefined, "epics never keep shipBypassRules");
+
+  // Bot tools must not expose shipBypassRules.
+  const tools = ws.tasks.tools(builder);
+  const createTool = tools.find((tool) => tool.name === "task_create");
+  const updateTool = tools.find((tool) => tool.name === "task_update");
+  assert.equal(createTool.parameters.properties.shipBypassRules, undefined);
+  assert.equal(updateTool.parameters.properties.shipBypassRules, undefined);
+
+  // Override true when project is false -> bypass succeeds.
+  const overrideOn = add("Override on", { shipBypassRules: true });
+  await waitFor(ws, () => overrideOn.status === "done", "task.shipBypassRules=true to bypass even when project is off");
+  assert.equal(overrideOn.mergeCommit, "override-sha");
+
+  // Override false when project is true -> refuses without calling REST PUT or --admin.
+  ws.projects.update(projectId, { shipBypassRules: true });
+  calls.length = 0;
+  const overrideOff = add("Override off", { shipBypassRules: false });
+  const overrideOffId = overrideOff.id;
+  await waitFor(ws, () => overrideOff.status === "blocked", "task.shipBypassRules=false to block even when project is on");
+  assert.equal(calls.some((a) => a[0] === "api" && a.includes("PUT")), false, "never bypassed when task requires rules");
+  assert.equal(calls.some((a) => a.includes("--admin")), false, "never used --admin when task requires rules");
+
+  // Editing shipBypassRules on a blocked task and clearing with null works cleanly.
+  ws.tasks.save({ id: overrideOffId, title: overrideOff.title, body: overrideOff.body, priority: overrideOff.priority, botId: overrideOff.botId, shipBypassRules: null });
+  assert.equal(ws.tasks.get(overrideOffId).shipBypassRules, undefined, "null clears back to inherit");
+
+  // Editing shipBypassRules on a running task works without stopping it.
+  const runningId = ws.tasks.save({ title: "Running task", assignee: { kind: "bot", id: builder }, status: "later", projectId });
+  const runningTask = ws.tasks.get(runningId);
+  runningTask.status = "working";
+  delete runningTask.stoppedAt;
+  ws.tasks.save({ id: runningId, title: runningTask.title, body: runningTask.body, priority: runningTask.priority, botId: runningTask.botId, shipBypassRules: true });
+  assert.equal(ws.tasks.get(runningId).shipBypassRules, true, "running task accepts shipBypassRules update");
+  assert.equal(ws.tasks.get(runningId).status, "working");
+  runningTask.status = "done";
+});
+
+test("hardened mergePullRequestHeld: branch cleanup respects deleteBranchOnMerge, falls back once to --admin, and skips merge conflicts", async (t) => {
+  // Path A: REST bypass deletes remote head branch when deleteBranchOnMerge is false, and skips DELETE when true.
+  for (const deleteBranchOnMerge of [false, true]) {
+    const calls = [];
+    const { ws, dir, folder, projectId, add } = shipSetup(t, {
+      gh: (args) => {
+        calls.push(args);
+        if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+        if (args[0] === "repo") {
+          return {
+            code: 0,
+            stdout: JSON.stringify({
+              defaultBranchRef: { name: "main" },
+              mergeCommitAllowed: true,
+              squashMergeAllowed: true,
+              rebaseMergeAllowed: true,
+              viewerDefaultMergeMethod: "SQUASH",
+              deleteBranchOnMerge,
+            }),
+            stderr: "",
+          };
+        }
+        if (args[0] === "pr" && args[1] === "list") return { code: 0, stdout: args.includes("merged") ? "[]" : "\n", stderr: "" };
+        if (args[0] === "pr" && args[1] === "create") return { code: 0, stdout: "https://github.com/acme/app/pull/51\n", stderr: "" };
+        if (args[0] === "pr" && args[1] === "checks") return { code: 0, stdout: JSON.stringify([{ name: "CI", state: "SUCCESS", bucket: "pass" }]), stderr: "" };
+        if (args[0] === "pr" && args[1] === "merge") {
+          return { code: 1, stdout: "", stderr: "GraphQL: Base branch policy prohibits the merge (approving review required)" };
+        }
+        if (args[0] === "pr" && args[1] === "view") {
+          return { code: 0, stdout: JSON.stringify({ state: "OPEN", url: "https://github.com/acme/app/pull/51", headRefName: "botkins/cleanup-branch", mergeCommit: null }), stderr: "" };
+        }
+        if (args[0] === "api" && args.includes("PUT")) {
+          return { code: 0, stdout: JSON.stringify({ sha: "rest51sha", merged: true }), stderr: "" };
+        }
+        if (args[0] === "api" && args.includes("DELETE")) {
+          return { code: 0, stdout: "", stderr: "" };
+        }
+        return { code: 1, stdout: "", stderr: "unexpected" };
+      },
+    });
+    fakeGithubRemote(dir, folder);
+    ws.projects.update(projectId, { shipBypassRules: true });
+    const task = add("Cleanup " + deleteBranchOnMerge);
+    await waitFor(ws, () => task.status === "done", "REST bypass merge to complete");
+    const deleteCall = calls.find((a) => a[0] === "api" && a.includes("DELETE"));
+    if (deleteBranchOnMerge) {
+      assert.equal(deleteCall, undefined, "skips remote branch DELETE when deleteBranchOnMerge is true");
+    } else {
+      assert.deepEqual(deleteCall, ["api", "-X", "DELETE", "repos/acme/app/git/refs/heads/botkins/cleanup-branch"]);
+    }
+  }
+
+  // Path B: Classic branch protection repo where REST PUT fails -> falls back once to `gh pr merge --admin` -> merges & deletes remote branch.
+  {
+    const calls = [];
+    let adminMerged = false;
+    const { ws, dir, folder, projectId, add } = shipSetup(t, {
+      gh: (args) => {
+        calls.push(args);
+        if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+        if (args[0] === "repo") return { code: 0, stdout: repoJson("SQUASH"), stderr: "" };
+        if (args[0] === "pr" && args[1] === "list") return { code: 0, stdout: args.includes("merged") ? "[]" : "\n", stderr: "" };
+        if (args[0] === "pr" && args[1] === "create") return { code: 0, stdout: "https://github.com/acme/app/pull/52\n", stderr: "" };
+        if (args[0] === "pr" && args[1] === "checks") return { code: 0, stdout: JSON.stringify([{ name: "CI", state: "SUCCESS", bucket: "pass" }]), stderr: "" };
+        if (args[0] === "pr" && args[1] === "merge") {
+          if (args.includes("--admin")) {
+            adminMerged = true;
+            return { code: 0, stdout: "", stderr: "" };
+          }
+          return { code: 1, stdout: "", stderr: "GraphQL: Base branch policy prohibits the merge (protected branch)" };
+        }
+        if (args[0] === "api" && args.includes("PUT")) {
+          return { code: 1, stdout: "", stderr: "gh: Required status check or classic branch protection blocked REST (HTTP 405)" };
+        }
+        if (args[0] === "api" && args.includes("DELETE")) {
+          return { code: 0, stdout: "", stderr: "" };
+        }
+        if (args[0] === "pr" && args[1] === "view") {
+          return {
+            code: 0,
+            stdout: JSON.stringify({
+              state: adminMerged ? "MERGED" : "OPEN",
+              url: "https://github.com/acme/app/pull/52",
+              headRefName: "botkins/classic-branch",
+              mergeCommit: adminMerged ? { oid: "admin52sha" } : null,
+            }),
+            stderr: "",
+          };
+        }
+        return { code: 1, stdout: "", stderr: "unexpected" };
+      },
+    });
+    fakeGithubRemote(dir, folder);
+    ws.projects.update(projectId, { shipBypassRules: true });
+    const task = add("Classic fallback");
+    await waitFor(ws, () => task.status === "done", "classic --admin fallback to merge");
+    assert.equal(task.mergeCommit, "admin52sha");
+    const adminCalls = calls.filter((a) => a[0] === "pr" && a[1] === "merge" && a.includes("--admin"));
+    assert.equal(adminCalls.length, 1);
+    assert.deepEqual(adminCalls[0], ["pr", "merge", "https://github.com/acme/app/pull/52", "--repo", "acme/app", "--squash", "--admin"]);
+    assert.ok(calls.some((a) => a[0] === "api" && a.includes("DELETE") && a.includes("repos/acme/app/git/refs/heads/botkins/classic-branch")));
+  }
+
+  // Path C: Both REST and --admin fail -> blocks with combined error details.
+  {
+    const { ws, dir, folder, projectId, add } = shipSetup(t, {
+      gh: (args) => {
+        if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+        if (args[0] === "repo") return { code: 0, stdout: repoJson("SQUASH"), stderr: "" };
+        if (args[0] === "pr" && args[1] === "list") return { code: 0, stdout: args.includes("merged") ? "[]" : "\n", stderr: "" };
+        if (args[0] === "pr" && args[1] === "create") return { code: 0, stdout: "https://github.com/acme/app/pull/53\n", stderr: "" };
+        if (args[0] === "pr" && args[1] === "checks") return { code: 0, stdout: JSON.stringify([{ name: "CI", state: "SUCCESS", bucket: "pass" }]), stderr: "" };
+        if (args[0] === "pr" && args[1] === "merge") {
+          if (args.includes("--admin")) return { code: 1, stdout: "", stderr: "GraphQL: You are not an administrator" };
+          return { code: 1, stdout: "", stderr: "GraphQL: Base branch policy prohibits the merge" };
+        }
+        if (args[0] === "api" && args.includes("PUT")) return { code: 1, stdout: "", stderr: "gh: HTTP 403 bypass denied" };
+        if (args[0] === "pr" && args[1] === "view") return { code: 0, stdout: JSON.stringify({ state: "OPEN", url: "https://github.com/acme/app/pull/53", mergeCommit: null }), stderr: "" };
+        return { code: 1, stdout: "", stderr: "unexpected" };
+      },
+    });
+    fakeGithubRemote(dir, folder);
+    ws.projects.update(projectId, { shipBypassRules: true });
+    const task = add("Both fail");
+    await waitFor(ws, () => task.status === "blocked", "block when both REST and admin fail");
+    assert.match(task.problem, /Base branch policy prohibits the merge/);
+    assert.match(task.problem, /HTTP 403 bypass denied/);
+    assert.match(task.problem, /You are not an administrator/);
+  }
+
+  // Path D: Merge conflicts never trigger bypass even when bypassRules is true.
+  {
+    const calls = [];
+    const { ws, dir, folder, projectId, add } = shipSetup(t, {
+      gh: (args) => {
+        calls.push(args);
+        if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+        if (args[0] === "repo") return { code: 0, stdout: repoJson("SQUASH"), stderr: "" };
+        if (args[0] === "pr" && args[1] === "list") return { code: 0, stdout: args.includes("merged") ? "[]" : "\n", stderr: "" };
+        if (args[0] === "pr" && args[1] === "create") return { code: 0, stdout: "https://github.com/acme/app/pull/54\n", stderr: "" };
+        if (args[0] === "pr" && args[1] === "checks") return { code: 0, stdout: JSON.stringify([{ name: "CI", state: "SUCCESS", bucket: "pass" }]), stderr: "" };
+        if (args[0] === "pr" && args[1] === "merge") return { code: 1, stdout: "", stderr: "Pull request is not mergeable: merge conflict in README.md" };
+        if (args[0] === "pr" && args[1] === "view") return { code: 0, stdout: JSON.stringify({ state: "OPEN", url: "https://github.com/acme/app/pull/54", mergeCommit: null }), stderr: "" };
+        return { code: 1, stdout: "", stderr: "unexpected" };
+      },
+    });
+    fakeGithubRemote(dir, folder);
+    ws.projects.update(projectId, { shipBypassRules: true });
+    const task = add("Conflict guard");
+    await waitFor(ws, () => task.status === "blocked", "merge conflict blocks without bypass");
+    assert.equal(calls.some((a) => a[0] === "api"), false, "no REST merge attempt on merge conflict");
+    assert.equal(calls.some((a) => a.includes("--admin")), false, "no --admin attempt on merge conflict");
+  }
+});
+
+test("link setProjectShipBypassRules and saveTask.shipBypassRules validation, owner ACL, and shared refusal detector", async () => {
+  const { remoteArgs, REMOTE_METHODS } = await import("../desktop/link/methods.mjs");
+  const { TEAM_METHODS } = await import("../desktop/link/team.mjs");
+  const shared = await import("../src/shared/taskPipelines.ts");
+
+  assert.ok(REMOTE_METHODS.has("setProjectShipBypassRules"));
+  assert.equal(TEAM_METHODS.setProjectShipBypassRules, "owner");
+  assert.deepEqual(remoteArgs("setProjectShipBypassRules", ["proj_1", true]), ["proj_1", true]);
+  assert.deepEqual(remoteArgs("setProjectShipBypassRules", ["proj_1", false]), ["proj_1", false]);
+  assert.throws(() => remoteArgs("setProjectShipBypassRules", ["proj_1", "on"]), /Use true or false/);
+  assert.throws(() => remoteArgs("setProjectShipBypassRules", ["", true]), /Unknown project/);
+
+  assert.deepEqual(remoteArgs("saveTask", [{ id: "t1", title: "T", shipBypassRules: true }]), [{ id: "t1", title: "T", shipBypassRules: true }]);
+  assert.deepEqual(remoteArgs("saveTask", [{ id: "t1", title: "T", shipBypassRules: false }]), [{ id: "t1", title: "T", shipBypassRules: false }]);
+  assert.deepEqual(remoteArgs("saveTask", [{ id: "t1", title: "T", shipBypassRules: null }]), [{ id: "t1", title: "T", shipBypassRules: null }]);
+  assert.throws(() => remoteArgs("saveTask", [{ id: "t1", title: "T", shipBypassRules: "yes" }]), /Use true, false, or null/);
+
+  assert.equal(shared.isBranchRuleRefusal("GraphQL: Base branch policy prohibits the merge (approving review required)"), true);
+  assert.equal(shared.isBranchRuleRefusal("Pull request cannot be cleanly merged due to merge conflict"), false);
+  assert.equal(shared.effectiveShipBypassRules({ shipBypassRules: undefined }, { shipBypassRules: true }), true);
+  assert.equal(shared.effectiveShipBypassRules({ shipBypassRules: false }, { shipBypassRules: true }), false);
+  assert.equal(shared.effectiveShipBypassRules({ shipBypassRules: true }, { shipBypassRules: false }), true);
+  assert.equal(
+    shared.canOfferEnableBypassAndRetry(
+      { status: "blocked", problem: "Base branch policy prohibits the merge" },
+      { shipBypassRules: false },
+    ),
+    true,
+  );
+  assert.equal(
+    shared.canOfferEnableBypassAndRetry(
+      { status: "blocked", problem: "Base branch policy prohibits the merge", shipBypassRules: true },
+      { shipBypassRules: false },
+    ),
+    false,
+    "never offered when effective bypass is already on",
+  );
+  assert.equal(
+    shared.canOfferEnableBypassAndRetry(
+      { status: "blocked", problem: "merge conflict in src/app.ts" },
+      { shipBypassRules: false },
+    ),
+    false,
+    "never offered for merge conflicts",
+  );
 });

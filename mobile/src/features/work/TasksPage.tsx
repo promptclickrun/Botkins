@@ -18,7 +18,7 @@ import {
 import { Fragment, type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, ScrollView, StyleSheet, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
-import type { Bot, BotTask, TaskActor } from "@/link/types";
+import type { Bot, BotTask, Project, TaskActor } from "@/link/types";
 import { useBots, useCapability, useMember, usePart, useReady, useWorkflows } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { setPrefs, usePrefs } from "@/state/prefs";
@@ -46,7 +46,7 @@ import {
   useTheme,
 } from "@/ui";
 import { PRIORITY_LABEL, STAGE_TONE, STATUS_LABEL, STATUS_TONE } from "./bits";
-import { boardPipelineId, findPipeline, gateActions, pipelineLanes, stageChip, type TaskPipeline } from "./pipelines";
+import { boardPipelineId, canOfferEnableBypassAndRetry, findPipeline, gateActions, pipelineLanes, stageChip, type TaskPipeline } from "./pipelines";
 import { firstStage, partitionEpics, pipeline, STAGES, type TaskStage } from "./overview";
 import {
   actorDisplayName,
@@ -96,11 +96,15 @@ function ActorLeading({ actor, bots, state }: { actor: TaskActor | null; bots: M
 /** A task waiting on the person (review, blocked, or human-assigned) with direct review/retry actions. */
 function NeedCard({
   task,
+  project,
+  member,
   bots,
   people,
   canReviewApi,
 }: {
   task: BotTask;
+  project?: Project;
+  member: boolean;
   bots: Map<string, Bot>;
   people: readonly PersonOption[];
   canReviewApi: boolean;
@@ -111,6 +115,7 @@ function NeedCard({
   const review = task.status === "review";
   const rev = reviewProgress(task);
   const said = review ? task.result : task.problem;
+  const offerBypass = !member && canOfferEnableBypassAndRetry(task, project);
 
   const gate = task.gate ? gateActions(task) : null;
   const approve = async () => {
@@ -124,6 +129,23 @@ function NeedCard({
     if (busy) return;
     setBusy(to);
     await attempt(api.moveTask(task.id, to), label);
+    setBusy(null);
+  };
+  const enableBypassAndRetry = async () => {
+    if (busy) return;
+    setBusy("bypass");
+    const saved = await attempt(
+      api.saveTask({
+        id: task.id,
+        title: task.title,
+        body: task.body ?? "",
+        priority: task.priority,
+        botId: task.botId,
+        ...(task.assignee !== undefined && { assignee: task.assignee }),
+        shipBypassRules: true,
+      }),
+    );
+    if (saved) await attempt(api.moveTask(task.id, "ready"), "Bypass enabled & sent back");
     setBusy(null);
   };
 
@@ -166,7 +188,7 @@ function NeedCard({
           </T>
         </View>
       )}
-      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space.sm }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: space.sm }}>
         {review ? (
           <>
             <Button title={gate?.sendBack ?? "Request changes"} variant="secondary" size="sm" disabled={!!busy} onPress={() => openTask(task.id)} />
@@ -175,7 +197,10 @@ function NeedCard({
         ) : task.status === "blocked" ? (
           <>
             {!!task.chatId && <Button title="Open chat" variant="secondary" size="sm" disabled={!!busy} onPress={() => openChat(task.chatId!)} />}
-            <Button title="Retry" size="sm" loading={busy === "ready"} disabled={!!busy} onPress={() => void move("ready", "Sent back")} />
+            {offerBypass && (
+              <Button title="Enable bypass & Retry" size="sm" loading={busy === "bypass"} disabled={!!busy} onPress={() => void enableBypassAndRetry()} />
+            )}
+            <Button title="Retry" variant={offerBypass ? "secondary" : "primary"} size="sm" loading={busy === "ready"} disabled={!!busy} onPress={() => void move("ready", "Sent back")} />
           </>
         ) : (
           <Button title="Mark done" size="sm" loading={busy === "done"} disabled={!!busy} onPress={() => void move("done", "Marked done")} />
@@ -550,7 +575,7 @@ export default function TasksPage() {
                   <Label>{"Needs you · " + needs.length}</Label>
                   <Group inset={0}>
                     {needs.map((task) => (
-                      <NeedCard key={task.id} task={task} bots={bots} people={people} canReviewApi={canReviewApi} />
+                      <NeedCard key={task.id} task={task} project={task.projectId ? projectMap.get(task.projectId) : undefined} member={member} bots={bots} people={people} canReviewApi={canReviewApi} />
                     ))}
                   </Group>
                 </View>
@@ -568,7 +593,7 @@ export default function TasksPage() {
                       lane.tasks,
                       (task) =>
                         task.gate ? (
-                          <NeedCard key={task.id} task={task} bots={bots} people={people} canReviewApi={canReviewApi} />
+                          <NeedCard key={task.id} task={task} project={task.projectId ? projectMap.get(task.projectId) : undefined} member={member} bots={bots} people={people} canReviewApi={canReviewApi} />
                         ) : (
                           <TaskRow
                             key={task.id}
@@ -590,7 +615,7 @@ export default function TasksPage() {
                   {STAGES.find((item) => item.id === deferredStage)!.empty}
                 </T>
               ) : deferredStage === "reviewing" ? (
-                laneRows(shown, (task) => <NeedCard key={task.id} task={task} bots={bots} people={people} canReviewApi={canReviewApi} />, 0)
+                laneRows(shown, (task) => <NeedCard key={task.id} task={task} project={task.projectId ? projectMap.get(task.projectId) : undefined} member={member} bots={bots} people={people} canReviewApi={canReviewApi} />, 0)
               ) : (
                 laneRows(
                   shown,
@@ -833,7 +858,7 @@ export default function TasksPage() {
                         />
                       );
                     }
-                    return <NeedCard key={item.id} task={item.task!} bots={bots} people={people} canReviewApi={canReviewApi} />;
+                    return <NeedCard key={item.id} task={item.task!} project={item.task!.projectId ? projectMap.get(item.task!.projectId) : undefined} member={member} bots={bots} people={people} canReviewApi={canReviewApi} />;
                   })}
                 </Group>
               )}

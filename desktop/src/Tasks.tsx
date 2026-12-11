@@ -41,7 +41,7 @@ import {
   type PersonOption,
   type TasksViewMode,
 } from "./shared/taskViews";
-import { boardPipelineId, findPipeline, gateBadge, pipelineLanes, stageChip } from "./shared/taskPipelines";
+import { boardPipelineId, canOfferEnableBypassAndRetry, findPipeline, gateBadge, pipelineLanes, stageChip } from "./shared/taskPipelines";
 import { inSwimlane, matchesTaskFilter, NO_LANE, swimlanePatch, swimlanesOf, type TaskFilter } from "./shared/taskFactory";
 import { SavedFiltersBar, SwimlanePicker, useSwimlanes } from "./TaskFactory";
 import "./tasks.css";
@@ -237,6 +237,22 @@ export default function TasksPage({
   }
 
   const isRunning = (t?: BotTask | null) => Boolean(t && t.status === "working" && !t.stoppedAt);
+  const isOwner = state.remote?.using?.member !== true && !(state.team && "me" in state.team);
+
+  async function enableBypassAndRetry(t: BotTask) {
+    await act(async () => {
+      await api.saveTask({
+        id: t.id,
+        title: t.title,
+        body: t.body ?? "",
+        priority: t.priority,
+        botId: t.botId,
+        ...(t.assignee !== undefined && { assignee: t.assignee }),
+        shipBypassRules: true,
+      });
+      await api.moveTask(t.id, "ready");
+    });
+  }
 
   // Inline List edits
   async function inlinePatch(t: BotTask, patch: { status?: TaskStatus; priority?: TaskPriority; assignee?: TaskActor | null }) {
@@ -431,6 +447,15 @@ export default function TasksPage({
               onClick={() => void act(() => (t.gate && api.taskStageGate ? api.taskStageGate(t.id, "approve") : api.reviewTask ? api.reviewTask(t.id, "approved") : api.moveTask(t.id, "done")))}
             >
               {t.gate?.reason === "bring_in" ? "Bring in" : "Approve"}
+            </button>
+          </div>
+        ) : t.status === "blocked" && isOwner && canOfferEnableBypassAndRetry(t, project) ? (
+          <div className="task-tile-actions">
+            <button type="button" className="btn primary small" aria-label={"Enable bypass and retry " + t.title} onClick={() => void enableBypassAndRetry(t)}>
+              Enable bypass &amp; Retry
+            </button>
+            <button type="button" className="btn soft small" aria-label={"Retry " + t.title} onClick={() => void act(() => api.moveTask(t.id, "ready"))}>
+              Retry
             </button>
           </div>
         ) : null}
@@ -1341,7 +1366,16 @@ export default function TasksPage({
                               <MessageCircle size={13} aria-hidden="true" /> Open chat
                             </button>
                           )}
-                          <button type="button" className="btn primary small" onClick={() => void act(() => api.moveTask(t.id, "ready"))}>
+                          {isOwner && canOfferEnableBypassAndRetry(t, proj) && (
+                            <button type="button" className="btn primary small" onClick={() => void enableBypassAndRetry(t)}>
+                              <RotateCcw size={13} aria-hidden="true" /> Enable bypass &amp; Retry
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className={"btn small " + (isOwner && canOfferEnableBypassAndRetry(t, proj) ? "soft" : "primary")}
+                            onClick={() => void act(() => api.moveTask(t.id, "ready"))}
+                          >
                             <RotateCcw size={13} aria-hidden="true" /> Retry
                           </button>
                         </>
