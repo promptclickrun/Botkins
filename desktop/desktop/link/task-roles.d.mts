@@ -1,4 +1,7 @@
 export declare const TASK_ROLES_CAPABILITY: "task-roles-v1";
+export declare const TASK_INTERJECT_CAPABILITY: "task-interject-v1";
+export declare const TASK_UPDATE_KINDS: readonly ["update", "correction", "details", "priority", "title", "attachments", "target_date", "reviewers", "gate", "send_back"];
+export declare const MAX_TASK_UPDATE_CHARS: 4000;
 export declare const ACTOR_KINDS: readonly ["bot", "person"];
 export declare const REVIEW_RULES: readonly ["all", "any"];
 
@@ -53,5 +56,6 @@ export declare function isAssignedToPerson(task: TaskLikeForRoles | null | undef
 export declare function isReviewerPerson(task: TaskLikeForRoles | null | undefined, personId: string, opts?: { epic?: TaskLikeForRoles | null; project?: { createdBy?: string } | null; isBot?: ((id: string) => boolean) | null }): boolean;
 export declare function isOrchestratorPerson(task: TaskLikeForRoles | null | undefined, personId: string): boolean;
 export declare function memberCanAccessTask(task: TaskLikeForRoles | null | undefined, memberId: string, opts?: { epic?: TaskLikeForRoles | null; project?: { createdBy?: string } | null; isBot?: ((id: string) => boolean) | null }): boolean;
+export declare function memberCanInterjectTask(task: TaskLikeForRoles | null | undefined, memberId: string, opts?: { epic?: TaskLikeForRoles | null; project?: { createdBy?: string } | null; isBot?: ((id: string) => boolean) | null }): boolean;
 export declare function taskNeedsSpecificPerson(task: TaskLikeForRoles | null | undefined, personId?: string, opts?: { epic?: TaskLikeForRoles | null; project?: { createdBy?: string } | null; isBot?: ((id: string) => boolean) | null }): boolean;
 export declare function taskShortKey(task: { id?: string; kind?: string } | null | undefined): string;

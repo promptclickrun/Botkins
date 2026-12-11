@@ -234,6 +234,7 @@ for (const name of [
   "saveTask",
   "moveTask",
   "reviewTask",
+  "interjectTask",
   "taskPipelines",
   "saveTaskPipeline",
   "deleteTaskPipeline",

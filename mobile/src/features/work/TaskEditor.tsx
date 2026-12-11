@@ -9,6 +9,7 @@ import {
   MessageCircle,
   Paperclip,
   Plus,
+  Send,
   StickyNote,
   Trash2,
   User,
@@ -228,6 +229,7 @@ function Editor({
   const team = usePart("team");
   const member = useMember();
   const canTaskRoles = useCapability("task-roles-v1");
+  const canInterject = useCapability("task-interject-v1");
   const canUpload = useCapability("uploads-v1");
 
   const people = useMemo<PersonOption[]>(() => {
@@ -295,6 +297,9 @@ function Editor({
   const taskPipeline = task?.pipelineId && task.stageId ? findPipeline(workflows, task.pipelineId) : null;
   const [saving, setSaving] = useState(false);
   const [notes, setNotes] = useState<TaskWorkingNote[]>([]);
+  const [updateText, setUpdateText] = useState("");
+  const [updateKind, setUpdateKind] = useState<"update" | "correction">("update");
+  const [sendingUpdate, setSendingUpdate] = useState(false);
 
   type TaskFile = { key: string; name: string; path?: string; kind?: "file" | "directory"; status: "done" | "uploading" | "failed"; progress: number; error?: string };
   const [attachments, setAttachments] = useState<TaskFile[]>(() =>
@@ -329,7 +334,9 @@ function Editor({
   const isEpic = kind === "epic";
   const readOnly = Boolean(member);
   const working = task?.status === "working" && !task?.stoppedAt;
-  const locked = working || readOnly;
+  // Safe fields (title, details, priority, target date, attachments, reviewers) can be edited while running.
+  const locked = readOnly;
+  const structureLocked = working || readOnly;
   const uploading = attachments.some((file) => file.status === "uploading");
   const ready = !!title.trim() && !locked && !uploading;
   const children = useMemo(
@@ -384,6 +391,26 @@ function Editor({
   const removeAttachment = (key: string) => {
     removedKeys.current.add(key);
     setAttachments((prev) => prev.filter((f) => f.key !== key));
+  };
+
+  const sendUpdate = async () => {
+    if (!task || !updateText.trim() || sendingUpdate) return;
+    setSendingUpdate(true);
+    const res = await attempt(api.interjectTask(task.id, updateText.trim(), { kind: updateKind }));
+    setSendingUpdate(false);
+    if (res) {
+      setUpdateText("");
+      showToast(
+        res.deliveryNote
+          ? res.deliveryNote
+          : res.delivery === "steered"
+            ? "Steered live into the active turn."
+            : res.delivery === "coalescing"
+              ? "Queued to steer with recent updates."
+              : "Queued for the next turn or stage.",
+        "info",
+      );
+    }
   };
 
   const save = async () => {
@@ -493,7 +520,60 @@ function Editor({
 
       {task && !task.gate && <StatusActions task={task} canReviewApi={canTaskRoles} />}
 
-      <View style={{ opacity: locked ? 0.5 : 1 }} pointerEvents={locked ? "none" : "auto"}>
+      {task && (
+        <View style={{ gap: space.sm }}>
+          <Label>{"Add an update" + (task.updates?.length ? " · " + task.updates.length : "")}</Label>
+          {canInterject ? (
+            <View style={{ gap: space.sm }}>
+              <Segmented
+                options={[
+                  { value: "update" as const, label: "Update" },
+                  { value: "correction" as const, label: "Correction" },
+                ]}
+                value={updateKind}
+                onChange={setUpdateKind}
+              />
+              <Field
+                label="Update"
+                placeholder={working ? "Steer the working agent with an update…" : "Queue an update for the next turn or stage…"}
+                value={updateText}
+                onChangeText={setUpdateText}
+                maxLength={4000}
+                area
+              />
+              <Button
+                title={sendingUpdate ? "Sending…" : "Send update"}
+                icon={Send}
+                disabled={sendingUpdate || !updateText.trim()}
+                onPress={() => void sendUpdate()}
+              />
+            </View>
+          ) : (
+            <T variant="footnote" color="muted">
+              Update the app on your computer to send live task updates.
+            </T>
+          )}
+          {!!task.updates?.length && (
+            <Group>
+              {task.updates.slice(-8).reverse().map((u) => (
+                <Row
+                  key={u.id}
+                  title={u.text}
+                  subtitle={`${u.byName} · ${u.kind.replace("_", " ")} · ${ago(u.at)}${u.deliveryNote ? " · " + u.deliveryNote : ""}`}
+                  trailing={
+                    <Badge
+                      label={u.deliveryNote ? "Next turn" : u.delivery === "steered" ? "Steered" : u.delivery === "coalescing" ? "Coalescing" : "Queued"}
+                      tone={u.delivery === "steered" ? "success" : u.deliveryNote || u.delivery === "coalescing" ? "warning" : "neutral"}
+                    />
+                  }
+                />
+              ))}
+            </Group>
+          )}
+        </View>
+      )}
+
+      <View style={{ opacity: structureLocked ? 0.5 : 1 }} pointerEvents={structureLocked ? "none" : "auto"}>
         <Label>Type</Label>
         <Segmented
           options={KINDS}
@@ -516,7 +596,7 @@ function Editor({
       {!isEpic && (
         <View>
           <Label>Assignee</Label>
-          <ActorChips bots={shownBots} people={people} value={assignee} onChange={setAssignee} none="Unassigned" disabled={locked} />
+          <ActorChips bots={shownBots} people={people} value={assignee} onChange={setAssignee} none="Unassigned" disabled={structureLocked} />
         </View>
       )}
 
@@ -587,7 +667,7 @@ function Editor({
       </View>
 
       {projects.length > 0 && (
-        <View style={{ opacity: locked ? 0.5 : 1 }} pointerEvents={locked ? "none" : "auto"}>
+        <View style={{ opacity: structureLocked ? 0.5 : 1 }} pointerEvents={structureLocked ? "none" : "auto"}>
           <Label>Project</Label>
           <ScrollView
             horizontal
@@ -605,7 +685,7 @@ function Editor({
       )}
 
       {!isEpic && selectableEpics.length > 0 && (
-        <View style={{ opacity: locked ? 0.5 : 1 }} pointerEvents={locked ? "none" : "auto"}>
+        <View style={{ opacity: structureLocked ? 0.5 : 1 }} pointerEvents={structureLocked ? "none" : "auto"}>
           <Label>Epic</Label>
           <ScrollView
             horizontal
@@ -636,12 +716,12 @@ function Editor({
       )}
 
       {canPipelines && (isEpic || !task || !task.stageId) && (
-        <View style={{ opacity: locked ? 0.5 : 1 }} pointerEvents={locked ? "none" : "auto"}>
+        <View style={{ opacity: structureLocked ? 0.5 : 1 }} pointerEvents={structureLocked ? "none" : "auto"}>
           <Label>{isEpic ? "Pipeline for its tasks" : "Pipeline"}</Label>
           <PipelineChips
             projectId={projectId}
             value={pipelineId}
-            disabled={locked}
+            disabled={structureLocked}
             none={
               isEpic
                 ? "None"

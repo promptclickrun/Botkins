@@ -5,7 +5,7 @@ import { isRoutineChat } from "./routine-chat.mjs";
 import { isGeofenceRoutineChat, isGeofenceWorkflow, sanitizeMessageForMember } from "./parts.mjs";
 import { carouselOrderField, chatChipOrderField, chatDisplayField } from "./settings-sync.mjs";
 import { taskFiltersField } from "./task-factory.mjs";
-import { memberCanAccessTask } from "./task-roles.mjs";
+import { memberCanAccessTask, memberCanInterjectTask } from "./task-roles.mjs";
 
 export const SCOPE_ACTIONS = Object.freeze({
   agents: Object.freeze(["view", "chat", "create", "manage", "delete"]),
@@ -228,6 +228,7 @@ const POLICY = {
   saveTask: "owner",
   moveTask: ["today", "view"],
   reviewTask: ["today", "view"],
+  interjectTask: ["today", "view"],
   taskNotes: ["today", "view"],
   // Task pipelines ("task-pipelines-v1"): reading them, moving a task's stage and deciding its gate are a person's on a
   // task they may act on (checked below); making, removing and binding pipelines are the owner's.
@@ -1664,6 +1665,13 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     const targetTask = typeof args[0] === "string" ? lookup("task", args[0], lookups) : null;
     if (!targetTask || !memberCanAccessTask(targetTask, principal.memberId)) {
       return "Only the owner or a person assigned to or reviewing this task can do that.";
+    }
+  }
+  // Task interject ("task-interject-v1"): only owner, creator, orchestrator, or reviewer may interject.
+  if (method === "interjectTask") {
+    const targetTask = typeof args[0] === "string" ? lookup("task", args[0], lookups) : null;
+    if (!targetTask || !memberCanInterjectTask(targetTask, principal.memberId)) {
+      return "Only the owner, creator, orchestrator or a reviewer can interject on this task.";
     }
   }
   const chatId = chatIdOf(method, args, lookups);

@@ -249,7 +249,7 @@ export const REMOTE_METHODS = new Set([
   ...CHANNEL_METHODS,
   // Link Agent Wallet & payments ("payments-v1"): strictly owner-only.
   ...PAYMENT_METHODS,
-  "saveTask", "moveTask", "startTask", "deleteTask", "reviewTask", "taskNotes",
+  "saveTask", "moveTask", "startTask", "deleteTask", "reviewTask", "interjectTask", "taskNotes",
   // Today
   "refreshPanel", "changePanel", "routine", "boardAct", "feedBrief", "setFeedBrief", ...GOAL_METHODS,
   // Spaces ("spaces-v1", docs/spaces.md): pages of panels, private or shared. Each is cut to its shape (spaceArgs).
@@ -1077,6 +1077,19 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
       if (Object.keys(loc).length > 0) location = loc;
     }
     return [args[0], args[1], { ...options, ...(tz && { tz }), ...(location && { location }), ...(own.length && { attachments: own }), ...(said.length && { mentions: said }) }];
+  }
+  if (method === "interjectTask") {
+    const id = typeof args[0] === "string" ? args[0].trim() : "";
+    if (!id || id.length > 120) throw new Error("Name a task.");
+    if (typeof args[1] !== "string") throw new Error("Write an update first.");
+    const text = args[1].trim();
+    if (!text) throw new Error("Write an update first.");
+    if (text.length > 4000) throw new Error("Use up to 4,000 characters for a task update.");
+    const opts = args[2] && typeof args[2] === "object" && !Array.isArray(args[2]) ? args[2] : {};
+    if (opts.kind !== undefined && opts.kind !== "update" && opts.kind !== "correction") {
+      throw new Error('Use "update" or "correction" for kind.');
+    }
+    return [id, text, ...(opts.kind ? [{ kind: opts.kind }] : [{}])];
   }
   if (method === "saveTask" && args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) && args[0].attachments !== undefined) {
     const data = args[0];

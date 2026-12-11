@@ -102,6 +102,7 @@ const taskText = (t) =>
     t.chatId ? "Chat: " + t.chatId : null,
     t.orchestrationChatId ? "Orchestration chat: " + t.orchestrationChatId : null,
     t.reviewChatId ? "Review chat: " + t.reviewChatId : null,
+    ...(t.updates?.length ? ["Updates:", ...t.updates.slice(-10).map((u) => "  [" + safe(u.kind) + "] " + safe(u.byName ?? u.by) + ": " + safe(u.text) + (u.deliveryNote ? " (" + safe(u.deliveryNote) + ")" : u.delivery ? " (" + u.delivery + ")" : ""))] : []),
     ...(t.history?.length ? ["History:", ...t.history.slice(-10).map((h) => "  " + h.from + " → " + h.to + " (" + safe(h.byName ?? h.by) + ")" + (h.note ? ": " + safe(h.note) : ""))] : []),
   ]
     .filter((line) => line !== null)
@@ -840,7 +841,7 @@ export const projectsCommands = {
           review: { type: "string", value: "mode", about: "person, creator, bot, or auto" },
           priority: { type: "string", value: "priority", about: PRIORITIES.replaceAll(" or ", ", ") },
         },
-        details: "Only what you name changes. A task that is working cannot be changed: wait until it stops. Giving a Ready task a bot makes it start by itself when the bot is free. --after replaces the list of tasks it waits on with the ones you give. A task that is a script command (`/name words`) asks first, as `tasks add` does.",
+        details: "Only what you name changes. A running task can still have its title, details, priority, attachments, target date, and reviewers updated (a live update or diff is sent to the working agent); changing its assignee, type, or links waits until it stops. Giving a Ready task a bot makes it start by itself when the bot is free. --after replaces the list of tasks it waits on with the ones you give. A task that is a script command (`/name words`) asks first, as `tasks add` does.",
         async run(context) {
           const ref = one(context, "Name the task (its title or id).");
           const o = context.options;
@@ -882,6 +883,37 @@ export const projectsCommands = {
           const changed = await withScriptYes(context, (marks) => context.client.call("tasks.edit", ref, patch, ...marks));
           if (changed === undefined) return EXIT.failed;
           context.print(changed, (t) => "Changed the " + (t.kind === "epic" ? "epic " : "task ") + safe(t.title) + "." + (t.kind !== "epic" && t.status === "ready" && t.bot && t.waitingOn?.length ? waits(t) : t.kind !== "epic" && t.status === "ready" && t.bot ? " It is Ready, so it starts by itself when " + safe(t.bot) + " is free." : ""));
+        },
+      },
+      interject: {
+        summary: "Send a live update or correction to a task's working agent",
+        usage: "botkins tasks interject <task> [<text>…] [--file <path>] [--kind <update|correction>] [--as <actor>]",
+        options: {
+          file: { type: "string", value: "path", about: "The update text from a file (\"-\" reads standard input)" },
+          kind: { type: "string", value: "kind", about: "update (default) or correction" },
+          as: { type: "string", value: "actor", about: "Author actor (defaults to owner; must be owner, creator, orchestrator, or reviewer)" },
+        },
+        arguments: [{ name: "task", required: true }, { name: "text", required: false, many: true }],
+        details: "Records an update on the task (up to 4,000 characters) and steers it live into the assignee's active turn on harnesses that support steering (Botkins, Copilot, native ChatGPT), coalescing bursts to at most once every 10 seconds. When idle, between stages, waiting at a gate, or on a harness without live steering, it queues for the next turn or stage.",
+        async run(context) {
+          if (!context.args.length) throw usage("Name the task (its title or id), then give the update.");
+          const words = await wordsOrFile(context, 1, "update");
+          if (!words) throw usage("Give the update text, or --file <path>.");
+          const o = context.options;
+          const res = await context.client.call("tasks.interject", context.args[0], words, {
+            ...(o.kind !== undefined && { kind: o.kind }),
+            ...(o.as !== undefined && { as: o.as }),
+          });
+          context.print(res, (r) => {
+            const note = r.deliveryNote
+              ? " " + r.deliveryNote
+              : r.delivery === "steered"
+                ? " Steered live into the active turn."
+                : r.delivery === "coalescing"
+                  ? " Queued to steer with recent updates."
+                  : " Queued for the next turn or stage.";
+            return "Added " + (r.update?.kind === "correction" ? "correction" : "update") + " to " + safe(r.title) + "." + note;
+          });
         },
       },
       review: {

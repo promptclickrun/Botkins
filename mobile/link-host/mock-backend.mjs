@@ -24,6 +24,7 @@ import { hasAction, roleOfMember } from "./team.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
 import { ROUTINE_RUNS, routineRunDetail, routineRuns } from "./routine-runs.mjs";
 import { TASK_PIPELINES_CAPABILITY, findPipeline, nextStage, normalizeStages, pipelineIdOf, pipelinesFor, sendBackStage } from "./task-pipelines.mjs";
+import { TASK_INTERJECT_CAPABILITY } from "./task-roles.mjs";
 import { proactiveChats, proactivePatch, proactiveSees, proactiveStart } from "./proactive-rules.mjs";
 import { findMainChat, makeMainChat, migrateMainChats, changeMainContext, visibleChat } from "./main-chat.mjs";
 import { Failure } from "./tools.mjs";
@@ -1670,6 +1671,7 @@ export class MockBackend {
     if (process.env.BOTKINS_DEV_PROJECT_CHAT !== "off" && process.env.BOTKINS_DEV_COORDINATOR !== "off" && process.env.BOTKINS_DEV_DECISIONS !== "off") this.capabilities.push("decision-routing-v1");
     // "task-pipelines-v1": stages and gates for tasks bound to a project's or an Epic's pipeline. BOTKINS_DEV_PIPELINES=off is an older computer.
     if (process.env.BOTKINS_DEV_PIPELINES !== "off") this.capabilities.push(TASK_PIPELINES_CAPABILITY, TASK_FACTORY_CAPABILITY);
+    if (process.env.BOTKINS_DEV_TASK_INTERJECT !== "off") this.capabilities.push(TASK_INTERJECT_CAPABILITY);
     if (this.timeline) this.capabilities.push("turn-timeline-v1");
     // "bot-voice-v1": a bot may have a voice of its own. BOTKINS_DEV_BOT_VOICE=off is an older computer.
     this.botVoice = process.env.BOTKINS_DEV_BOT_VOICE !== "off";
@@ -5037,6 +5039,33 @@ export class MockBackend {
       }
       task.updatedAt = ts;
       return task;
+    },
+    interjectTask(id, text, options = {}) {
+      const task = this.state.tasks.find((t) => t.id === id);
+      if (!task) throw new Error("This task no longer exists.");
+      const clean = String(text ?? "").trim();
+      if (!clean) throw new Error("Write an update first.");
+      if (clean.length > 4000) throw new Error("Use up to 4,000 characters for a task update.");
+      const ts = now();
+      const kind = options?.kind === "correction" ? "correction" : "update";
+      const delivery = task.status === "working" ? "steered" : "queued";
+      const update = {
+        id: randomUUID(),
+        seq: (task.updates?.length ?? 0) + 1,
+        at: ts,
+        by: this.caller?.id && this.caller.id !== "owner" ? this.caller.id : "person",
+        byName: this.caller?.name || "Owner",
+        byRole: this.caller?.id && this.caller.id !== "owner" ? "member" : "owner",
+        text: clean,
+        kind,
+        delivery,
+      };
+      task.updates = [...(task.updates ?? []), update];
+      if (delivery === "steered") task.seenUpdateId = update.id;
+      task.history ??= [];
+      task.history.push({ at: ts, by: update.by, byName: update.byName, from: task.status, to: task.status, note: (kind === "correction" ? "Correction: " : "Update: ") + clean });
+      task.updatedAt = ts;
+      return { id: task.id, update, delivery };
     },
     taskNotes() {
       return [];

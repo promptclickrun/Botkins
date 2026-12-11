@@ -1880,6 +1880,22 @@ export type TaskHistoryEntry = {
   to: TaskStatus | "archived";
   note?: string;
 };
+export type TaskUpdateKind = "update" | "correction" | "details" | "priority" | "title" | "attachments" | "target_date" | "reviewers" | "gate" | "send_back";
+export type TaskUpdateDelivery = "steered" | "queued" | "coalescing" | "next_turn";
+export type TaskUpdate = {
+  id: string;
+  seq?: number;
+  at: number;
+  by: string;
+  byName: string;
+  byRole?: "owner" | "member" | "bot" | "system";
+  roleDesc?: string;
+  text: string;
+  kind: TaskUpdateKind;
+  delivery?: TaskUpdateDelivery;
+  deliveryNote?: string;
+};
+
 export type BotTask = {
   id: string;
   kind?: TaskKind;
@@ -1916,6 +1932,8 @@ export type BotTask = {
   problem?: string;
   pendingNote?: { text: string; by: string; byName?: string; from: TaskStatus | "archived"; at: number };
   history?: TaskHistoryEntry[];
+  updates?: TaskUpdate[];
+  seenUpdateId?: string;
   hostId?: string;
   hostName?: string;
   /** Its task pipeline ("task-pipelines-v1"), the stage it is in, every stage it entered, and an open gate. */
@@ -3883,6 +3901,7 @@ export type Calls = {
   saveTask(task: TaskInput): string;
   moveTask(id: string, status: TaskStatus | "archived", options?: { note?: string }): void;
   reviewTask(id: string, decision: "approved" | "changes_requested", note?: string): BotTask;
+  interjectTask(id: string, text: string, options?: { kind?: "update" | "correction" }): { id: string; update: TaskUpdate; delivery: TaskUpdateDelivery; deliveryNote?: string };
   /** Task pipelines ("task-pipelines-v1"). */
   taskPipelines(projectId?: string | null): TaskPipeline[];
   saveTaskPipeline(pipeline: { id?: string; name: string; description?: string; projectId?: string | null; stages: PipelineStage[] }): TaskPipeline;

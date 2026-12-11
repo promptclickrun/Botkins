@@ -1037,6 +1037,7 @@ export class Workspace {
     }
     this.feedUpkeep?.stop();
     this.pipelines?.close();
+    this.tasks?.close?.();
     for (const [id, { chat }] of this.childWork.live) this.childWork.stop(chat.id, id);
     for (const task of this.active.values()) clearTimeout(task.forceStopTimer);
     for (const entry of this.emotes.values()) clearTimeout(entry.timer);
@@ -2464,6 +2465,54 @@ export class Workspace {
     };
     task.steering = deliver().finally(() => { delete task.steering; });
     return task.steering;
+  }
+
+  /** Whether an active turn supports live mid-turn steering for task updates (Botkins, Copilot, native ChatGPT/Codex). */
+  canSteerTaskTurn(active) {
+    if (!active || active.stopped || active.ended) return false;
+    if (active.session?.interruptsForSteering) return false;
+    const harness = active.route?.via ?? active.route?.runner ?? active.run?.model?.harness ?? null;
+    if (harness && harness !== "botkins" && harness !== "copilot" && harness !== "codex") return false;
+    return typeof active.deliverSteer === "function";
+  }
+
+  /**
+   * Steers a formatted task update into an active turn at the next tool boundary using the
+   * existing `deliverSteer` channel, serialized behind any in-flight steering on that chat.
+   */
+  async steerTaskUpdate(chatId, text, { taskId } = {}) {
+    const chat = this.state.chats.find((c) => c.id === chatId);
+    const active = this.active.get(chatId);
+    if (!chat || !active || !this.canSteerTaskTurn(active)) return { steered: false, reason: "not_steerable" };
+    if (taskId && active.run?.taskId !== taskId && active.run?.chatTaskId !== taskId) return { steered: false, reason: "wrong_task" };
+    const runSteer = async () => {
+      if (this.active.get(chatId) !== active || !this.canSteerTaskTurn(active)) return { steered: false, reason: "ended" };
+      try {
+        const accepted = await active.deliverSteer({ prompt: text, attachments: [] });
+        if (!accepted) return { steered: false, reason: "rejected" };
+        if (active.routerHold) holdInterim(active);
+        else commitInterim(chat, active.run, active);
+        addUserMessage(chat, {
+          role: "user",
+          text,
+          steeredRunId: active.run.id,
+          time: Date.now(),
+          taskUpdate: true,
+        });
+        this.save();
+        return { steered: true, chatId };
+      } catch (error) {
+        console.warn("Could not steer task update:", error?.message ?? error);
+        return { steered: false, reason: "error" };
+      }
+    };
+    const prev = active.steering;
+    const next = (prev ? prev.catch(() => {}) : Promise.resolve()).then(runSteer);
+    const chain = next.finally(() => {
+      if (active.steering === chain) delete active.steering;
+    });
+    active.steering = chain;
+    return next;
   }
 
   async sendNow(chatId, itemId, options = {}) {
@@ -6024,6 +6073,7 @@ export class Workspace {
       task.deliverSteer = deliver;
       this.notify();
       void this.flushSteering(chat);
+      void this.tasks?.onTurnSteerable?.(chat.id, task);
     } : undefined;
     try {
       return await this.sendOrRecover(session, run, task, bot, input, onReady);

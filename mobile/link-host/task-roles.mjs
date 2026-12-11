@@ -2,6 +2,9 @@
 // Platform-neutral: used by desktop, mobile, and link-host (mirrored via link:sync).
 
 export const TASK_ROLES_CAPABILITY = "task-roles-v1";
+export const TASK_INTERJECT_CAPABILITY = "task-interject-v1";
+export const TASK_UPDATE_KINDS = ["update", "correction", "details", "priority", "title", "attachments", "target_date", "reviewers", "gate", "send_back"];
+export const MAX_TASK_UPDATE_CHARS = 4000;
 export const ACTOR_KINDS = ["bot", "person"];
 export const REVIEW_RULES = ["all", "any"];
 
@@ -177,12 +180,24 @@ export function isOrchestratorPerson(task, personId) {
   return Boolean(orch && orch.kind === "person" && orch.id === personId);
 }
 
-/** Whether a team member `memberId` has a direct role on `task` (assignee, reviewer, or orchestrator). */
+/** Whether a team member `memberId` has a direct role on `task` (creator, assignee, reviewer, or orchestrator). */
 export function memberCanAccessTask(task, memberId, opts = {}) {
   if (!task || !memberId || memberId === "owner") return Boolean(memberId === "owner");
-  return isAssignedToPerson(task, memberId) || isReviewerPerson(task, memberId, opts) || isOrchestratorPerson(task, memberId) ||
+  return task.createdBy === memberId || task.createdByPerson === memberId || isAssignedToPerson(task, memberId) || isReviewerPerson(task, memberId, opts) || isOrchestratorPerson(task, memberId) ||
     // A task pipeline's gate that waits on this member ("task-pipelines-v1").
     (Array.isArray(task.gate?.waitingOn) && task.gate.waitingOn.some((a) => a?.kind === "person" && a.id === memberId));
+}
+
+/** Whether a team member `memberId` may interject on `task` (owner, creator, orchestrator, or reviewer only). */
+export function memberCanInterjectTask(task, memberId, opts = {}) {
+  if (!task || !memberId) return false;
+  if (memberId === "owner") return true;
+  if (task.createdBy === memberId || task.createdByPerson === memberId) return true;
+  if (isOrchestratorPerson(task, memberId)) return true;
+  if (opts.epic && (opts.epic.createdBy === memberId || opts.epic.createdByPerson === memberId || isOrchestratorPerson(opts.epic, memberId))) return true;
+  if (isReviewerPerson(task, memberId, opts)) return true;
+  if (Array.isArray(task.reviewers) && task.reviewers.some((r) => r?.kind === "person" && r.id === memberId)) return true;
+  return false;
 }
 
 /**

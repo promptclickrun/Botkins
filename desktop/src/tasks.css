@@ -1786,3 +1786,106 @@
 .task-col-head .task-gate-badge {
   flex: 0 0 auto;
 }
+
+/* ── Live task updates ("task-interject-v1") ────────────────────────────────────────── */
+.task-updates-card {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.task-update-kind-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.task-update-compose {
+  display: grid;
+  gap: 8px;
+}
+.task-update-compose textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: calc(13px * var(--text-scale));
+}
+.task-update-compose-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.task-update-hint {
+  color: var(--muted);
+  font-size: calc(11.5px * var(--text-scale));
+}
+.task-updates-list {
+  margin: 0;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+.task-update-item {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  font-size: calc(12.5px * var(--text-scale));
+}
+.task-update-item p {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ink);
+}
+.task-update-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: calc(11.5px * var(--text-scale));
+}
+.task-update-kind-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  text-transform: capitalize;
+}
+.task-update-delivery {
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-weight: 600;
+  background: var(--surface);
+  color: var(--muted);
+}
+.task-update-delivery.delivery-steered {
+  background: var(--success-soft);
+  color: var(--success);
+}
+.task-update-delivery.delivery-next_turn,
+.task-update-delivery.delivery-coalescing {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+.task-update-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: calc(11px * var(--text-scale));
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent-text);
+}

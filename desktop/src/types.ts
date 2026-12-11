@@ -2323,6 +2323,7 @@ declare global {
       saveTask(data: TaskInput): Promise<string>;
       moveTask(id: string, status: TaskStatus | "archived", options?: { note?: string }): Promise<void>;
       reviewTask(id: string, decision: "approved" | "changes_requested", note?: string): Promise<BotTask>;
+      interjectTask?(id: string, text: string, options?: { kind?: "update" | "correction" }): Promise<{ id: string; update: TaskUpdate; delivery: TaskUpdateDelivery; deliveryNote?: string }>;
       /** Task pipelines ("task-pipelines-v1"). */
       taskPipelines?(projectId?: string | null): Promise<TaskPipeline[]>;
       saveTaskPipeline?(pipeline: { id?: string; name: string; description?: string; projectId?: string | null; stages: PipelineStage[] }): Promise<TaskPipeline>;
@@ -4967,6 +4968,22 @@ export type TaskHistoryEntry = {
   to: TaskStatus | "archived";
   note?: string;
 };
+export type TaskUpdateKind = "update" | "correction" | "details" | "priority" | "title" | "attachments" | "target_date" | "reviewers" | "gate" | "send_back";
+export type TaskUpdateDelivery = "steered" | "queued" | "coalescing" | "next_turn";
+export type TaskUpdate = {
+  id: string;
+  seq?: number;
+  at: number;
+  by: string;
+  byName: string;
+  byRole?: "owner" | "member" | "bot" | "system";
+  roleDesc?: string;
+  text: string;
+  kind: TaskUpdateKind;
+  delivery?: TaskUpdateDelivery;
+  deliveryNote?: string;
+};
+
 export type BotTask = {
   id: string;
   kind?: TaskKind;
@@ -5020,6 +5037,10 @@ export type BotTask = {
   /** The pull request Ship opened or reused for its branch (a GitHub link). */
   prUrl?: string;
   verifier?: TaskActor;
+  /** Live updates, corrections, field diffs, gate events, and send-back notes on this task. */
+  updates?: TaskUpdate[];
+  /** Persisted cursor of the last update already delivered into a turn or stage prompt. */
+  seenUpdateId?: string;
 };
 export type TaskInput = {
   id?: string;

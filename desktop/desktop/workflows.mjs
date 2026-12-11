@@ -4062,12 +4062,16 @@ export class Workflows {
       return { outputs: { taskId: task.id }, summary: `Moved ${task.title} to ${status}` };
     }
     if (action === "assign") {
-      if (task.status === "working") throw new Error("That task is running. Assign it when it stops.");
       const patch = {};
       if (cfg.assignee !== undefined) patch.assignee = actor(cfg.assignee);
       if (cfg.orchestrator !== undefined) patch.orchestrator = actor(cfg.orchestrator);
       if (Array.isArray(cfg.reviewers)) patch.reviewers = normalizeActorList(cfg.reviewers.map(actor).filter(Boolean));
       if (cfg.verifier !== undefined) patch.verifier = actor(cfg.verifier);
+      if (task.status === "working" && !tasks.isStoppedIdle(task) && patch.assignee !== undefined) {
+        const cur = task.assignee ?? (task.botId ? { kind: "bot", id: task.botId } : null);
+        const changed = (cur?.kind ?? null) !== (patch.assignee?.kind ?? null) || (cur?.id ?? null) !== (patch.assignee?.id ?? null);
+        if (changed) throw new Error("That task is running. Assign it when it stops.");
+      }
       tasks.save({ id: task.id, title: task.title, body: task.body, priority: task.priority, ...patch }, "system");
       return { outputs: { taskId: task.id }, summary: `Changed the roles of ${task.title}` };
     }

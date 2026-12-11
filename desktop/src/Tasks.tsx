@@ -400,6 +400,16 @@ export default function TasksPage({
                 {t.attachments.length}
               </span>
             )}
+            {!!t.updates?.length && (
+              <span
+                className="task-update-badge"
+                title={t.updates[t.updates.length - 1]?.deliveryNote || `${t.updates.length} update${t.updates.length === 1 ? "" : "s"}`}
+              >
+                {t.updates[t.updates.length - 1]?.deliveryNote === "Delivered at the next turn."
+                  ? "Next turn"
+                  : `${t.updates.length} update${t.updates.length === 1 ? "" : "s"}`}
+              </span>
+            )}
             {t.priority !== "normal" && <em>{t.priority}</em>}
           </span>
         </button>

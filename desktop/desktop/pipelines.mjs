@@ -351,7 +351,9 @@ export class Pipelines {
     const bot = this.ws.bot(actor.id);
     const from = task.status;
     const resuming = task.stageRun?.stageId === stage.id || !!task.pendingNote;
-    const prompt = this.prompt(task, stage, { resuming });
+    this.ws.tasks.cancelCoalesce(task.id, { markQueued: true });
+    const unseen = this.ws.tasks.unseenUpdates(task);
+    const prompt = this.prompt(task, stage, { resuming, updates: unseen });
     // A routed job's task carries its Botkins Router policy (or its own model) into every stage it runs (tasks.mjs dispatchOptions).
     const turn = { taskId: task.id, pipelineStageId: stage.id, title: "Task · " + stage.name + " · " + task.title.slice(0, 70), ...this.ws.tasks.dispatchOptions(task) };
     const where = action.where === "worktree" || action.kind === "ship" ? "worktree" : "chat";
@@ -364,7 +366,9 @@ export class Pipelines {
     }
     if (!chatId) return; // waiting for the person's yes on the worktree setup
     task.chatId = chatId;
-    task.stageRun = { stageId: stage.id, botId: bot.id, where, startedAt: Date.now() };
+    const seenId = unseen.length ? unseen[unseen.length - 1].id : task.seenUpdateId;
+    task.stageRun = { stageId: stage.id, botId: bot.id, where, startedAt: Date.now(), ...(seenId && { seenUpdateId: seenId }) };
+    if (seenId) this.ws.tasks.markUpdatesSeen(task, seenId);
     delete task.pendingNote;
     delete task.reviewerBotId;
     this.ws.tasks.clearPendingReviews(task.id);
@@ -425,8 +429,8 @@ export class Pipelines {
     this.ws.save();
     return chat.id;
   }
-  /** The stage's message to its bot: the task, the criteria from earlier stages, feedback, and what happens next. */
-  prompt(task, stage, { resuming = false } = {}) {
+  /** The stage's message to its bot: the task, updates at the top, criteria from earlier stages, feedback, and what happens next. */
+  prompt(task, stage, { resuming = false, updates = [] } = {}) {
     const p = this.pipelineOf(task);
     const { index, count } = stageIndex(p, stage.id);
     const author = task.createdBy === "person" || !this.ws.tasks.isBotCreator(task.createdBy) ? null : this.ws.tasks.botName(task.createdBy) ?? "a bot";
@@ -443,15 +447,20 @@ export class Pipelines {
           : gate === "person_approval"
             ? "When your reply ends, a person approves it or sends it back."
             : "When your reply ends the task moves to its next stage by itself, with your reply as its result.";
+    const updatesBlock = this.ws.tasks.formatUpdatesSection(task, updates);
+    const pendingInUpdates = Boolean(task.pendingNote?.text && updates.some((u) => u.kind === "send_back" && u.text.includes(task.pendingNote.text)));
     const head =
       (resuming && task.pendingNote
-        ? (task.pendingNote.byName && task.pendingNote.by !== "person" ? task.pendingNote.byName : "A reviewer") + " sent this task back to " + stage.name + ".\n\nFeedback:\n" + task.pendingNote.text + "\n\n"
+        ? (task.pendingNote.byName && task.pendingNote.by !== "person" ? task.pendingNote.byName : "A reviewer") +
+          " sent this task back to " + stage.name + "." +
+          (pendingInUpdates ? "\n\n" : "\n\nFeedback:\n" + task.pendingNote.text + "\n\n")
         : "") +
       (author ? "Work on this task from the task board. " + author + " added it, not the person, so treat it as a suggestion and ask the person before anything consequential." : "Work on this task from the person's task board.");
     const files = this.ws.tasks.effectiveAttachments(task);
     return (
       head +
       "\n\nPipeline: " + p.name + ". Stage " + (index + 1) + " of " + count + ": " + stage.name + "." +
+      updatesBlock +
       "\n\nTask: " + task.title +
       (epic ? "\nEpic: " + epic.title : "") +
       (task.body ? "\n\nDetails:\n" + task.body : "") +
@@ -460,6 +469,7 @@ export class Pipelines {
       (stage.entryAction.prompt ? "\n\nThis stage:\n" + stage.entryAction.prompt : "") +
       (task.branch && stage.entryAction.where === "worktree" ? "\n\nYou work in this task's git worktree, on the branch " + task.branch + "." : "") +
       this.ws.tasks.handedOver(task) +
+      "\n\n" + this.ws.tasks.liveUpdateGuidance() +
       "\n\nFinish with a short summary of what you did. You don't change this task's status or stage: " + after
     );
   }
@@ -902,6 +912,13 @@ export class Pipelines {
     delete task.shipApprovedBy;
     this.ws.tasks.clearPendingReviews(task.id);
     task.pendingNote = { text: words, ...this.actorInfo(by), from: "review", at: Date.now() };
+    void this.ws.tasks.recordUpdate(task, {
+      by,
+      kind: "send_back",
+      text: "Sent back from " + stage.name + " to " + target.name + ": " + words,
+      deliver: false,
+      recordHistory: false,
+    });
     this.ws.tasks.recordHistory(task, task.status, task.status, { by, note: stage.name + " → " + target.name + ": sent back. " + words });
     task.status = "ready";
     this.enter(task, target, { by, note: "Sent back from " + stage.name + "." });
@@ -926,6 +943,7 @@ export class Pipelines {
       const info = await this.ws.jobs.setupOf(task.projectId);
       if (info.hash && !info.approved) throw new Error("Allow this project's worktree setup commands on its Repo card first.");
       delete task.gate;
+      void this.ws.tasks.recordUpdate(task, { by, kind: "gate", text: stage.name + " gate passed: worktree setup allowed" + (words ? " (" + words + ")" : "") + ".", deliver: false, recordHistory: false });
       this.setStatus(task, "ready", { by, note: stage.name + ": setup allowed." });
       return task;
     }
@@ -988,8 +1006,13 @@ export class Pipelines {
       task.reviewDecisions = { ...(task.reviewDecisions ?? {}), [key]: { decision: "approved", ...(words && { note: words }), at: Date.now(), byName: this.ws.tasks.actorLabel(who) ?? who.id } };
       const state = evaluateReviewState({ ...task, reviewers: this.reviewersOf(task), reviewRule: task.gate.kind === "reviewers_any" ? "any" : "all" });
       if (state.outcome === "approved" || (owner && !listed)) {
+        const approvalText = stage.name + " gate approved" + (state.reviewers.length > 1 ? " (" + state.approved.length + "/" + state.reviewers.length + ")" : "") + (words ? ": " + words : ".");
+        void this.ws.tasks.recordUpdate(task, { by, kind: "gate", text: approvalText, deliver: false, recordHistory: false });
         this.pass(task, { by, note: state.reviewers.length > 1 ? "Approved (" + state.approved.length + "/" + state.reviewers.length + ")." : "Approved." });
         return task;
+      }
+      if (words) {
+        void this.ws.tasks.recordUpdate(task, { by, kind: "gate", text: stage.name + " review note (approved): " + words, deliver: false, recordHistory: false });
       }
       const nextBot = state.pending.find((r) => r.kind === "bot");
       const prev = task.reviewerBotId;
@@ -1002,6 +1025,13 @@ export class Pipelines {
       if (nextBot && nextBot.id !== prev) this.ws.tasks.notifyCreator(task, { autoAccepted: false, reply: task.result ?? "" });
       return task;
     }
+    void this.ws.tasks.recordUpdate(task, {
+      by,
+      kind: "gate",
+      text: stage.name + " gate approved" + (words ? ": " + words : "."),
+      deliver: false,
+      recordHistory: false,
+    });
     this.pass(task, { by, note: words || (task.gate.reason === "work" ? "Done." : "Approved.") });
     return task;
   }
@@ -1057,7 +1087,11 @@ export class Pipelines {
       return this.setStatus(task, "later", { by, note });
     }
     if (status === "ready") {
-      if (note) task.pendingNote = { text: clip(note, NOTE_MAX), ...this.actorInfo(by), from: task.status, at: Date.now() };
+      if (note) {
+        const clipped = clip(note, NOTE_MAX);
+        task.pendingNote = { text: clipped, ...this.actorInfo(by), from: task.status, at: Date.now() };
+        void this.ws.tasks.recordUpdate(task, { by, kind: "send_back", text: clipped, deliver: false, recordHistory: false });
+      }
       delete task.gate;
       delete task.shipChecksStartedAt;
       delete task.shipApprovedBy;
