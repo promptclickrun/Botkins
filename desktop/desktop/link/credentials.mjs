@@ -328,6 +328,15 @@ function places(method, args) {
 }
 const at = (root, path) => path.reduce((value, key) => (value !== null && typeof value === "object" && Object.hasOwn(value, key) ? value[key] : undefined), root);
 
+const SCRUB_CACHE_MAX = 16;
+const SCRUB_REGEX_MAX_CHARS = 200_000;
+const REGEX_META = /[.*+?^${}()|[\]\\]/g;
+const escapeRegex = (s) => s.replace(REGEX_META, "\\$&");
+const IDENTITY_SCRUBBER = { id: 0, replace: (text) => text };
+let nextScrubberId = 1;
+// Small MRU cache keyed by the exact sequence of secret strings (handles both reused arrays and fresh copies).
+const scrubberCache = [];
+
 /** How a secret may be written when it is echoed: as it is, inside JSON, URL-encoded, and base64-encoded. Longest first. */
 function forms(secrets) {
   const out = new Set();
@@ -348,12 +357,82 @@ function forms(secrets) {
   return [...out].sort((a, b) => b.length - a.length);
 }
 
+/** Compiles one matcher for all encoded forms of `secrets`: a single regex pass per string in the common case. */
+function buildReplacer(list) {
+  if (!list.length) return null;
+  const minLen = list[list.length - 1].length;
+  const patterns = [];
+  let chunk = [];
+  let chunkLen = 0;
+  for (const form of list) {
+    const escaped = escapeRegex(form);
+    if (chunk.length && chunkLen + escaped.length + 1 > SCRUB_REGEX_MAX_CHARS) {
+      patterns.push(chunk.join("|"));
+      chunk = [];
+      chunkLen = 0;
+    }
+    chunk.push(escaped);
+    chunkLen += escaped.length + 1;
+  }
+  if (chunk.length) patterns.push(chunk.join("|"));
+  try {
+    const regexes = patterns.map((p) => new RegExp(p, "g"));
+    if (regexes.length === 1) {
+      const re = regexes[0];
+      return (text) => (text.length < minLen ? text : text.replace(re, "•••"));
+    }
+    return (text) => {
+      if (text.length < minLen) return text;
+      let out = text;
+      for (const re of regexes) out = out.replace(re, "•••");
+      return out;
+    };
+  } catch {
+    return (text) => (text.length < minLen ? text : list.reduce((acc, form) => acc.split(form).join("•••"), text));
+  }
+}
+
+function sameItems(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+/** Memoized `{ id, replace }` matcher for a secret list. `id` changes whenever the secret set changes. */
+export function scrubberFor(secrets) {
+  const list = Array.isArray(secrets) ? secrets : secrets ? [...secrets] : [];
+  if (!list.length) return IDENTITY_SCRUBBER;
+  for (let i = 0; i < scrubberCache.length; i++) {
+    const entry = scrubberCache[i];
+    if (sameItems(entry.raw, list)) {
+      if (i > 0) {
+        scrubberCache.splice(i, 1);
+        scrubberCache.unshift(entry);
+      }
+      return entry.scrubber;
+    }
+  }
+  const encoded = forms(list);
+  const replace = buildReplacer(encoded);
+  const scrubber = replace ? { id: nextScrubberId++, replace } : IDENTITY_SCRUBBER;
+  scrubberCache.unshift({ raw: list.slice(), scrubber });
+  if (scrubberCache.length > SCRUB_CACHE_MAX) scrubberCache.pop();
+  return scrubber;
+}
+
+function scrubWith(value, replace, depth) {
+  if (typeof value === "string") return replace(value);
+  if (depth > MAX_DEPTH || value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((inner) => scrubWith(inner, replace, depth + 1));
+  return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, scrubWith(inner, replace, depth + 1)]));
+}
+
 /** `value` with every secret in any of its strings replaced by "•••" (an answer or an error on its way to a phone). */
 export function scrub(value, secrets, depth = 0) {
-  if (typeof value === "string") return forms(secrets).reduce((text, secret) => text.split(secret).join("•••"), value);
+  if (typeof value === "string") return scrubberFor(secrets).replace(value);
   if (depth > MAX_DEPTH || value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map((inner) => scrub(inner, secrets, depth + 1));
-  return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, scrub(inner, secrets, depth + 1)]));
+  const { replace } = scrubberFor(secrets);
+  return scrubWith(value, replace, depth);
 }
 
 export class Credentials {

@@ -24,9 +24,11 @@ export class Artifacts {
     this.file = join(workspace.dir, "artifacts.json");
     this.revision = 0;
     this.rows = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : [];
+    this._knownCache = null;
   }
 
   save() {
+    this._knownCache = null;
     if (this.collecting) { this.changed = true; return; }
     writeAtomic(this.file, JSON.stringify(this.rows));
     this.revision++;
@@ -172,15 +174,35 @@ export class Artifacts {
   /**
    * A test for whether an id still names something in the index: (id) => boolean. It reads no
    * file, so it is cheap enough for every snapshot; `entry` is the check that looks at the disk.
+   * Cached until `rows` or `revision` changes.
    */
   known() {
-    const ids = new Set(this.rows.map((row) => row.id));
-    return (id) => {
+    const rows = this.rows;
+    const len = rows.length;
+    const first = len ? rows[0]?.id : undefined;
+    const last = len ? rows[len - 1]?.id : undefined;
+    const cached = this._knownCache;
+    if (
+      cached &&
+      !this.collecting &&
+      cached.rows === rows &&
+      cached.len === len &&
+      cached.first === first &&
+      cached.last === last &&
+      cached.revision === this.revision
+    ) {
+      return cached.fn;
+    }
+    const ids = new Set();
+    for (let i = 0; i < len; i++) ids.add(rows[i].id);
+    const fn = (id) => {
       if (typeof id !== "string") return false;
       if (!id.startsWith("child:")) return ids.has(id);
       try { return ids.has(fromKey(id.slice(6))[0]); }
       catch { return false; }
     };
+    if (!this.collecting) this._knownCache = { rows, len, first, last, revision: this.revision, fn };
+    return fn;
   }
 
   list({ botId, chatId, kind, folder, cursor } = {}) {

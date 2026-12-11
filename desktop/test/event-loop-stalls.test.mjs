@@ -4,11 +4,13 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { monitorEventLoopDelay } from "node:perf_hooks";
+import { monitorEventLoopDelay, performance } from "node:perf_hooks";
 import { gunzipSync } from "node:zlib";
 import { Workspace } from "../desktop/workspace.mjs";
 import { compactStore, whenIdle, workspaceIdle } from "../desktop/workspace-prune.mjs";
 import { describeWorkspace, inFlight, overlapping, stallLine, startStallWatch, track, tracked } from "../desktop/stall-watch.mjs";
+import { scrub, scrubberFor } from "../desktop/link/credentials.mjs";
+import { LinkHost } from "../desktop/link/server.mjs";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NOW = Date.parse("2026-12-06T12:00:00Z");
@@ -232,4 +234,188 @@ test("with stack samples on, a stall names the function that held the loop", { t
   stop();
   assert.equal(lines.length, 1);
   assert.match(lines[0], /stack: holdTheLoop \S*:\d+/);
+});
+
+test("scrub memoizes secret forms and redacts raw, JSON, URL, base64, base64url and regex metacharacters", () => {
+  const regexSecret = "tok.^$*+?()[]{}|\\end";
+  const shortSecret = "secret1234";
+  const longSecret = "prefix-secret1234-suffix";
+  const a = scrubberFor([regexSecret, shortSecret, longSecret]);
+  const b = scrubberFor([regexSecret, shortSecret, longSecret]);
+  assert.equal(a.id, b.id, "identical secret lists reuse the compiled matcher");
+
+  const mutated = [regexSecret, shortSecret];
+  const m1 = scrubberFor(mutated);
+  mutated.push("brand-new-secret-9999");
+  const m2 = scrubberFor(mutated);
+  assert.notEqual(m1.id, m2.id, "mutating a secrets array invalidates the matcher");
+
+  const payload = {
+    raw: `a=${regexSecret} b=${longSecret} c=${shortSecret}`,
+    json: JSON.stringify(regexSecret).slice(1, -1),
+    url: encodeURIComponent(regexSecret),
+    b64: Buffer.from(regexSecret, "utf8").toString("base64"),
+    b64u: Buffer.from(regexSecret, "utf8").toString("base64url"),
+    safe: "hello world",
+  };
+  const out = scrub(payload, [regexSecret, shortSecret, longSecret]);
+  assert.equal(out.raw, "a=••• b=••• c=•••");
+  assert.equal(out.json, "•••");
+  assert.equal(out.url, "•••");
+  assert.equal(out.b64, "•••");
+  assert.equal(out.b64u, "•••");
+  assert.equal(out.safe, "hello world");
+  assert.equal(scrub("contains brand-new-secret-9999", mutated), "contains •••");
+});
+
+test("snapshot with 4,000 runs, 150 handoffs, 4,000 artifacts and 10 active secrets stays under 50 ms and keeps idle Link polls stall-free", async (t) => {
+  const { dir, ws } = makeWorkspace(t);
+  const now = Date.now();
+  const botId = ws.state.bots[0]?.id ?? "perf-bot";
+  if (!ws.state.bots.length) ws.state.bots.push({ id: botId, name: "PerfBot" });
+  const secrets = Array.from({ length: 10 }, (_, i) => `sk-live-botkins-secret-${i}-a.*(b)[c]+/=123456`);
+  let active = [...secrets];
+  ws.activeSecrets = () => [...active];
+
+  const chats = [];
+  for (let i = 0; i < 100; i++) {
+    const id = `perf-chat-${i}`;
+    ws.state.chats.push({ id, title: `Chat ${i}`, botId, messages: [], time: now - i * 1000 });
+    chats.push(id);
+  }
+  const tasks = [];
+  for (let i = 0; i < 150; i++) {
+    const taskId = `perf-task-${i}`;
+    const taskChatId = `perf-tchat-${i}`;
+    const taskRunId = `perf-trun-${i}`;
+    ws.state.chats.push({ id: taskChatId, title: `Task ${i}`, botId, taskId, messages: [], time: now - i * 5000 });
+    const done = i >= 5;
+    ws.state.tasks.push({
+      id: taskId,
+      title: i === 6 ? `Task with secret ${secrets[0]}` : `Implement slice #${i}`,
+      body: `Details for task ${i}`,
+      botId,
+      chatId: taskChatId,
+      runId: taskRunId,
+      status: done ? "done" : "working",
+      result: done ? (i === 7 ? "Late secret token-added-later-8888" : `Completed slice #${i}`) : undefined,
+      createdAt: now - (i + 1) * 60_000,
+      updatedAt: now - i * 10_000,
+    });
+    tasks.push({ taskId, taskChatId, taskRunId, done });
+  }
+  for (let i = 0; i < 3850; i++) {
+    const recent = i < 200;
+    const at = recent ? now - i * 60_000 : now - 3 * DAY_MS - i * 60_000;
+    const run = {
+      id: `perf-run-${i}`,
+      chatId: chats[i % chats.length],
+      time: at,
+      finished: at + 5000,
+      status: "Completed",
+      steps: [{ id: `ps-${i}`, name: "read", label: `Read file-${i}.mjs`, status: "Done", started: at, finished: at + 50 }],
+    };
+    if (i < 150) {
+      const tk = tasks[i];
+      run.taskHandoffs = [{ id: `perf-h-${i}`, taskId: tk.taskId, botId, started: at, ...(tk.done && { finished: at + 4000 }) }];
+    }
+    if (i < 150) {
+      run.agents = [
+        { id: `perf-ag-${i}`, childWork: true, name: `Worker ${i}`, status: "Done", started: at, finished: at + 1000, result: i === 8 ? "Agent saw token-added-later-8888" : `Done ${i}` },
+      ];
+      run.steps.push({ id: `pas-${i}`, agentId: `perf-ag-${i}`, name: "grep", source: "desktop", label: i === 9 ? `Hit ${secrets[1]}` : `Search ${i}`, status: "Done", started: at + 10, finished: at + 100 });
+    }
+    ws.state.runs.push(run);
+  }
+  for (let i = 0; i < 150; i++) {
+    const tk = tasks[i];
+    const at = now - i * 60_000;
+    ws.state.runs.push({
+      id: tk.taskRunId,
+      chatId: tk.taskChatId,
+      taskId: tk.taskId,
+      time: at,
+      finished: tk.done ? at + 4000 : undefined,
+      status: tk.done ? "Completed" : "Working",
+      steps: Array.from({ length: 10 }, (_, s) => ({
+        id: `pts-${i}-${s}`,
+        name: "edit",
+        source: "desktop",
+        label: `Step ${s} for task ${i}`,
+        status: "Done",
+        started: at + s * 50,
+        finished: at + s * 50 + 25,
+      })),
+    });
+  }
+  for (let i = 0; i < 4000; i++) {
+    ws.artifacts.rows.push({ id: `perf-art-${i}`, botId, chatId: chats[0], path: `/tmp/perf-${i}.txt`, kind: "file", time: now - i });
+  }
+  ws.state.projects.push({ id: "perf-proj", name: "Perf", artifacts: ["perf-art-0", "perf-art-1"] });
+
+  // Artifacts.known() caches across calls and invalidates on row changes.
+  const known1 = ws.artifacts.known();
+  const known2 = ws.artifacts.known();
+  assert.equal(known1, known2, "artifacts.known() reuses cached predicate when rows are unchanged");
+  assert.equal(known1("perf-art-0"), true);
+  ws.artifacts.rows.push({ id: "perf-art-extra", botId, chatId: chats[0], path: "/tmp/extra.txt", kind: "file", time: now });
+  const known3 = ws.artifacts.known();
+  assert.notEqual(known3, known1, "artifacts.known() invalidates when rows change");
+  assert.equal(known3("perf-art-extra"), true);
+
+  // First snapshot (cold) scrubs secrets and builds rows; subsequent warm snapshots stay under 50 ms.
+  const firstSnap = ws.snapshot();
+  assert.ok(!JSON.stringify(firstSnap.childWork).includes(secrets[0]), "handoff title secret must be scrubbed");
+  assert.ok(!JSON.stringify(firstSnap.childWork).includes(secrets[1]), "agent step secret must be scrubbed");
+
+  const warmTimes = [];
+  for (let i = 0; i < 5; i++) {
+    const t0 = performance.now();
+    ws.snapshot();
+    warmTimes.push(performance.now() - t0);
+  }
+  const maxWarm = Math.max(...warmTimes);
+  assert.ok(maxWarm < 50, `expected warm snapshot under 50 ms, got ${maxWarm.toFixed(1)} ms (${warmTimes.map((x) => x.toFixed(1)).join(", ")})`);
+
+  // Adding a new active secret invalidates cached finished rows immediately.
+  active = [...secrets, "token-added-later-8888"];
+  const afterSecret = ws.snapshot();
+  assert.ok(!JSON.stringify(afterSecret.childWork).includes("token-added-later-8888"), "newly added secret must redact cached finished rows");
+
+  // Mutating a finished task invalidates its cached handoff row immediately.
+  const editedTask = ws.state.tasks.find((item) => item.id === "perf-task-6");
+  editedTask.title = "Renamed finished task";
+  editedTask.updatedAt = now + 1000;
+  const afterEdit = ws.snapshot();
+  assert.equal(afterEdit.childWork.find((r) => r.id === "perf-h-6")?.label, "Renamed finished task");
+
+  // Idle LinkHost sync polls do not rebuild snapshots or trip the stall watchdog.
+  let snapshotCalls = 0;
+  const link = new LinkHost({
+    dir: join(dir, "link"),
+    port: 0,
+    relay: false,
+    backend: {
+      info: () => ({ app: "botkins", version: "0.17.66", platform: process.platform }),
+      snapshot: () => { snapshotCalls++; return ws.snapshot(); },
+      call: async () => null,
+      subscribe: () => () => {},
+      spaces: { ensure: async () => ({}) },
+    },
+  });
+  t.after(() => link.spaces.dispose());
+  const session = { id: "perf-s1", principal: { kind: "owner" }, seen: new Set(), max: 0, used: Date.now() };
+  // First poll initializes spacesMoved / ensured and builds initial parts.
+  await link.dispatch(session, { m: "link.sync", a: [{ epoch: link.epoch, have: {}, watch: [], wait: 0 }] }, new Promise(() => {}), "http");
+  snapshotCalls = 0;
+
+  const stalls = [];
+  const stopWatch = startStallWatch({ thresholdMs: 150, beatMs: 20, log: (line) => stalls.push(line) });
+  t.after(() => stopWatch());
+  for (let i = 0; i < 10; i++) {
+    await link.dispatch(session, { m: "link.sync", a: [{ epoch: link.epoch, have: {}, watch: [], wait: 0 }] }, new Promise(() => {}), "http");
+  }
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(snapshotCalls, 0, "idle link.sync polls should not rebuild backend.snapshot()");
+  assert.equal(stalls.length, 0, `expected zero stalls when idle, got: ${stalls.join("; ")}`);
 });

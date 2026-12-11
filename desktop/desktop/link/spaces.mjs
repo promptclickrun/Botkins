@@ -251,7 +251,7 @@ export class Spaces {
 
   /** A person's four built-in spaces, asked of the app the first time their device is sent parts. Safe to repeat. */
   async ensure(person) {
-    if (!this.on || this.ensured.has(person) || typeof this.app()?.ensure !== "function") return;
+    if (this.ensured.has(person) || typeof this.app()?.ensure !== "function" || !this.on) return;
     if (person !== OWNER && !hasAction(this.role(person)?.perms, "today", "view")) return;
     this.ensured.add(person);
     try {
@@ -266,7 +266,7 @@ export class Spaces {
    */
   moveOnce() {
     const team = this.team();
-    if (!this.on || team.spacesMoved) return;
+    if (team.spacesMoved || !this.on) return;
     const spaces = { ...(team.spaces ?? {}) };
     if ((team.members ?? []).length) {
       for (const space of this.records()) if (space.builtin && makerOf(space) === OWNER && !spaces[space.id]) spaces[space.id] = { access: "team", grants: [], teamCan: "edit" };
