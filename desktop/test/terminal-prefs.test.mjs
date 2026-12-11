@@ -685,3 +685,21 @@ test("preferences: toolLoading defaults to auto and switches between auto, alway
   assert.notEqual(removed.exit, 0);
 });
 
+test("preferences: harnessEngine defaults to next, records explicit pick on set, and help describes next as default", { skip }, async (t) => {
+  const { botkins, workspace } = await service(t);
+  assert.deepEqual((await botkins(["preferences", "show", "harnessEngine", "--json"])).json(), { harnessEngine: "next" });
+  assert.equal(workspace.state.settings.harnessEnginePicked, false);
+  const help = await botkins(["help", "preferences", "set"]);
+  assert.equal(help.exit, 0, help.err);
+  assert.match(help.out, /harnessEngine\s+.*next \(the default\) or standard/);
+  assert.doesNotMatch(help.out.split("\n").filter((l) => l.includes("harnessEngine")).join("\n"), /opencode/i);
+  assert.equal((await botkins(["preferences", "set", "harnessEngine", "standard"])).exit, 0);
+  assert.equal(workspace.state.settings.harnessEngine, "standard");
+  assert.equal(workspace.state.settings.harnessEnginePicked, true);
+  assert.equal((await botkins(["preferences", "set", "harnessEngine", "next"])).exit, 0);
+  assert.equal(workspace.state.settings.harnessEngine, "next");
+  assert.equal(workspace.state.settings.harnessEnginePicked, true);
+  const bad = await botkins(["preferences", "set", "harnessEngine", "legacy"]);
+  assert.notEqual(bad.exit, 0);
+});
+

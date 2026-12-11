@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { backgroundField } from "./startup.mjs";
 import { defaultQuickChat, quickChatField } from "./quick-chat.mjs";
 import { defaultHoldDictate, holdDictateField } from "./hold-dictate.mjs";
-import { DEFAULT_HARNESS, HARNESSES } from "./harness/index.mjs";
+import { DEFAULT_HARNESS, EARLIER_DEFAULT_HARNESS, HARNESSES, harnessField } from "./harness/index.mjs";
 import { AUTO_SUMMARIZE_DEFAULT, autoSummarizeField } from "./summaries.mjs";
 import { maxChangesField } from "./hill-climber.mjs";
 import { defaultProactive, proactiveField } from "./proactive-settings.mjs";
@@ -24,8 +24,135 @@ export { DEFAULT_TOOL_LOADING, TOOL_LOADING_VALUES, toolLoadingField };
 export const MODEL_METER_VALUES = ["auto", "on", "off"];
 /** Continuity prompt-part injection kill switch (spec §5.3 / §11). */
 export const CONTINUITY_PARTS_VALUES = ["on", "off"];
-/** The Botkins harness's engines (Settings › Harness): "standard" (Pi's libraries, the default) or "next" (providers/botkins/next). */
-export const HARNESS_ENGINE_VALUES = ["standard", "next"];
+/** The Botkins harness's engines (Settings › Harness): "next" (the default, providers/botkins/next) or "standard" (Pi's libraries). */
+export const DEFAULT_HARNESS_ENGINE = "next";
+/** The engine default before Next became the default: what an unmigrated workspace without a saved engine ran. */
+export const EARLIER_DEFAULT_HARNESS_ENGINE = "standard";
+export const HARNESS_ENGINE_VALUES = ["next", "standard"];
+/** Version of the one-time harness/engine default migration (v1 moves defaulted workspaces to Botkins + Next). */
+export const HARNESS_DEFAULTS_VERSION = 1;
+/** Settings notice shown after a defaulted workspace moves onto the Next engine. */
+export const HARNESS_MIGRATION_NOTICE = "Botkins now runs on Next by default. You can switch back in Settings > Harness.";
+
+/** Validates a saved harness migration notice object; returns undefined when absent or malformed. */
+export function validHarnessMigrationNotice(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  if (!Number.isInteger(value.version) || value.version <= 0) return undefined;
+  return {
+    version: value.version,
+    ...(typeof value.fromHarness === "string" && { fromHarness: value.fromHarness }),
+    ...(typeof value.fromEngine === "string" && { fromEngine: value.fromEngine }),
+    ...(typeof value.toHarness === "string" && { toHarness: value.toHarness }),
+    ...(typeof value.toEngine === "string" && { toEngine: value.toEngine }),
+    ...(typeof value.at === "number" && Number.isFinite(value.at) && { at: value.at }),
+  };
+}
+
+/**
+ * Normalizes a workspace's harness and engine settings on load before the defaults migration runs.
+ * - New workspaces start on Botkins + Next with both pick flags false, current defaults version, and no notice.
+ * - Existing workspaces infer legacy pick flags cleanly:
+ *   - harnessPicked: explicit boolean, else any saved harness other than legacy "copilot" counts as picked.
+ *   - harnessEnginePicked: explicit boolean, else a saved "next" counts as picked while "standard" or absent counts as defaulted.
+ */
+export function resolveLoadedHarnessSettings(saved = {}, { isNew = false } = {}) {
+  if (isNew) {
+    return {
+      harness: DEFAULT_HARNESS,
+      harnessPicked: false,
+      harnessEngine: DEFAULT_HARNESS_ENGINE,
+      harnessEnginePicked: false,
+      harnessDefaultsVersion: HARNESS_DEFAULTS_VERSION,
+      harnessMigrationNotice: undefined,
+    };
+  }
+  const savedVersion = Number.isInteger(saved?.harnessDefaultsVersion) && saved.harnessDefaultsVersion >= 0
+    ? saved.harnessDefaultsVersion
+    : 0;
+  const savedHarness = saved?.harness;
+  const harnessPicked =
+    typeof saved?.harnessPicked === "boolean"
+      ? saved.harnessPicked
+      : HARNESSES.includes(savedHarness) && savedHarness !== "copilot";
+  const harness = harnessPicked
+    ? harnessField(savedHarness)
+    : HARNESSES.includes(savedHarness) && savedHarness !== "copilot"
+      ? savedHarness
+      : EARLIER_DEFAULT_HARNESS;
+
+  const savedEngine = HARNESS_ENGINE_VALUES.includes(saved?.harnessEngine) ? saved.harnessEngine : null;
+  const harnessEnginePicked =
+    typeof saved?.harnessEnginePicked === "boolean"
+      ? saved.harnessEnginePicked
+      : savedEngine === "next";
+
+  // Deliberate non-Botkins workspaces keep whatever engine they saved, or resolve missing engine to the new default.
+  // Pre-migration Botkins or unpicked workspaces without a saved engine ran on "standard" until migration moves them.
+  const keepEarlierEngineFallback =
+    savedVersion < HARNESS_DEFAULTS_VERSION && !(harnessPicked && harness !== DEFAULT_HARNESS);
+  const harnessEngine =
+    savedEngine ?? (keepEarlierEngineFallback ? EARLIER_DEFAULT_HARNESS_ENGINE : DEFAULT_HARNESS_ENGINE);
+
+  const harnessMigrationNotice = validHarnessMigrationNotice(saved?.harnessMigrationNotice);
+  return {
+    harness,
+    harnessPicked,
+    harnessEngine,
+    harnessEnginePicked,
+    harnessDefaultsVersion: savedVersion,
+    harnessMigrationNotice,
+  };
+}
+
+/**
+ * Decides what the v1 harness/engine defaults migration should do for normalized settings:
+ *   "done"    already at or beyond HARNESS_DEFAULTS_VERSION
+ *   "stamp"   deliberate choice or already on Botkins + Next; advance version without moving or showing a notice
+ *   "migrate" defaulted workspace eligible to move to Botkins + Next once Next is available on this platform
+ */
+export function harnessDefaultsMigrationState(settings) {
+  const version = Number.isInteger(settings?.harnessDefaultsVersion) ? settings.harnessDefaultsVersion : 0;
+  if (version >= HARNESS_DEFAULTS_VERSION) return "done";
+  const harness = harnessField(settings?.harness);
+  const harnessPicked = settings?.harnessPicked === true;
+  const engine = HARNESS_ENGINE_VALUES.includes(settings?.harnessEngine)
+    ? settings.harnessEngine
+    : EARLIER_DEFAULT_HARNESS_ENGINE;
+  const enginePicked = settings?.harnessEnginePicked === true;
+
+  if (harnessPicked && harness !== DEFAULT_HARNESS) return "stamp";
+  if (harness === DEFAULT_HARNESS) {
+    if (engine === DEFAULT_HARNESS_ENGINE || enginePicked) return "stamp";
+    return "migrate";
+  }
+  return "migrate";
+}
+
+/**
+ * Applies the one-time v1 defaults migration in place on settings once Next availability is confirmed.
+ * Records harnessMigrationNotice only when the workspace actually moved onto Botkins + Next.
+ */
+export function applyHarnessDefaultsMigration(settings, { now = Date.now() } = {}) {
+  const fromHarness = settings.harness;
+  const fromEngine = settings.harnessEngine;
+  settings.harness = DEFAULT_HARNESS;
+  if (settings.harnessEnginePicked !== true) {
+    settings.harnessEngine = DEFAULT_HARNESS_ENGINE;
+  }
+  settings.harnessDefaultsVersion = HARNESS_DEFAULTS_VERSION;
+  const moved = fromHarness !== settings.harness || fromEngine !== settings.harnessEngine;
+  if (moved && settings.harness === DEFAULT_HARNESS && settings.harnessEngine === DEFAULT_HARNESS_ENGINE) {
+    settings.harnessMigrationNotice = {
+      version: HARNESS_DEFAULTS_VERSION,
+      fromHarness,
+      fromEngine,
+      toHarness: settings.harness,
+      toEngine: settings.harnessEngine,
+      at: now,
+    };
+  }
+  return moved;
+}
 
 // The app's themes, each in light and dark, and the fonts a person can read it in
 // (desktop/themes.json, written by scripts/build-themes.mjs; the same as the phone app's). The
@@ -362,9 +489,9 @@ export const defaultSettings = {
   // the last tool result of each round (providers/botkins/capabilities/meter.capability.mjs). "auto" (the
   // default) is on for frontier models (those with an xhigh or max thinking level), "on" or "off".
   modelMeter: "auto",
-  // The engine that runs the Botkins harness: "standard" (the default) or "next" (providers/botkins/next).
+  // The engine that runs the Botkins harness: "next" (the default, providers/botkins/next) or "standard" (Pi's libraries).
   // Both keep the provider id `botkins`; a change takes effect on the chat's next turn.
-  harnessEngine: "standard",
+  harnessEngine: DEFAULT_HARNESS_ENGINE,
   clarify: ["missing"],
   clarificationInstructions: "",
   notifications: {
@@ -659,6 +786,7 @@ export function changeSettings(settings, patch) {
         next.harness = value;
         // From now on it is the person's own choice, kept when the default changes (desktop/harness).
         next.harnessPicked = true;
+        delete next.harnessMigrationNotice;
         break;
       case "background":
         next.background = backgroundField(value, backgroundField(settings.background));
@@ -713,8 +841,14 @@ export function changeSettings(settings, patch) {
         next.continuityParts = value;
         break;
       case "harnessEngine":
-        if (!HARNESS_ENGINE_VALUES.includes(value)) throw new Error("Choose standard or next for the Botkins harness engine.");
+        if (!HARNESS_ENGINE_VALUES.includes(value)) throw new Error("Choose next or standard for the Botkins harness engine.");
         next.harnessEngine = value;
+        next.harnessEnginePicked = true;
+        delete next.harnessMigrationNotice;
+        break;
+      case "harnessMigrationNotice":
+        if (value !== null && value !== false) throw new Error("Invalid harness migration notice.");
+        delete next.harnessMigrationNotice;
         break;
       case "toolLoading":
         if (!TOOL_LOADING_VALUES.includes(value))

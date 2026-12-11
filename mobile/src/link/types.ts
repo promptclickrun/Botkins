@@ -2228,8 +2228,12 @@ export type Preferences = {
   toolLoading?: "auto" | "always" | "deferred";
   /** The Botkins harness's model meter ("usage-cost-v2"): auto (frontier models), on or off. */
   modelMeter?: "auto" | "on" | "off";
-  /** The engine that runs the Botkins harness: standard (the default) or next. Missing on an older computer. */
-  harnessEngine?: "standard" | "next";
+  /** The engine that runs the Botkins harness: next (the default) or standard. Missing on an older computer. */
+  harnessEngine?: import("../../../desktop/src/shared/harnessEngine").HarnessEngine;
+  harnessPicked?: boolean;
+  harnessEnginePicked?: boolean;
+  harnessDefaultsVersion?: number;
+  harnessMigrationNotice?: import("../../../desktop/src/shared/harnessEngine").HarnessMigrationNotice | null;
   /** Per-model price overrides, USD per 1M tokens ("usage-cost-v2"). */
   pricing?: { overrides?: Record<string, { input: number; output: number; cacheRead?: number; cacheWrite?: number }> };
   /** Tools that run in Botkins on a Mac, switched there only: iMessage and Mail. Missing on an older computer or one that isn't a Mac. */

@@ -4,7 +4,7 @@
 // `host` (desktop/host/index.mjs): Electron's in the desktop app (desktop/main.mjs builds it), a
 // headless one in the terminal host (`botkins serve`). A host without something says so with
 // `unavailable`, and the call fails with that sentence instead of a crash.
-import { validateSelection } from "./preferences.mjs";
+import { DEFAULT_HARNESS_ENGINE, validateSelection } from "./preferences.mjs";
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -391,12 +391,12 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     ...keyedProviders({ dataDir: join(dataDir, "keyed"), vault: () => workspace?.vault }),
     // Pi-compatible harnesses for the other providers' models (desktop/harness), not model providers.
     pi,
-    // The Botkins harness: Pi's libraries in one harness host process, with Pi's reviewed packages (desktop/providers/botkins).
-    // Its engine is the person's choice (Settings › Harness › Harness engine): Standard, or Next (providers/botkins/next).
+    // The Botkins harness: Next engine by default (providers/botkins/next), or Standard (Pi's libraries in one host process).
+    // Its engine is the person's choice (Settings › Harness › Harness engine).
     new BotkinsHarnessProvider({
       dataDir: join(dataDir, "botkins-harness"),
       packages: pi.packages,
-      engine: () => workspace?.state?.settings?.harnessEngine ?? "standard",
+      engine: () => workspace?.state?.settings?.harnessEngine ?? DEFAULT_HARNESS_ENGINE,
       next: new NextEngine({ dataDir: join(dataDir, "botkins-harness"), bridge }),
     }),
     new OmpProvider({ dataDir: join(dataDir, "omp"), bridge, packages: pi.packages }),

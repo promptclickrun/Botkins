@@ -11,7 +11,7 @@
 //    person gives the mark itself.
 import { MAX_CHANGES } from "../hill-climber.mjs";
 import { backgroundField } from "../startup.mjs";
-import { AGENT_MESSAGE_MODES, AUTO_COMPACT_PERCENT_MAX, AUTO_COMPACT_PERCENT_MIN, COMPACT_KEEP_PERCENT_MAX, COMPACT_KEEP_PERCENT_MIN, CONTINUITY_PARTS_VALUES, MODEL_METER_VALUES, HARNESS_ENGINE_VALUES, appearanceField, BACKDROPS, clarificationPrompts, COMPACT_ON_RESUME_MAX, COMPACT_ON_RESUME_MIN, defaultSettings, FONT_IDS, sidebarField, SIDEBAR, TEXT_SIZES, THEME_IDS, TOOL_CALL_TIMEOUT_MAX } from "../preferences.mjs";
+import { AGENT_MESSAGE_MODES, AUTO_COMPACT_PERCENT_MAX, AUTO_COMPACT_PERCENT_MIN, COMPACT_KEEP_PERCENT_MAX, COMPACT_KEEP_PERCENT_MIN, CONTINUITY_PARTS_VALUES, DEFAULT_HARNESS_ENGINE, MODEL_METER_VALUES, HARNESS_ENGINE_VALUES, appearanceField, BACKDROPS, clarificationPrompts, COMPACT_ON_RESUME_MAX, COMPACT_ON_RESUME_MIN, defaultSettings, FONT_IDS, sidebarField, SIDEBAR, TEXT_SIZES, THEME_IDS, TOOL_CALL_TIMEOUT_MAX } from "../preferences.mjs";
 import { HARNESSES } from "../harness/index.mjs";
 import { AUTO_SUMMARIZE_MAX, AUTO_SUMMARIZE_MIN } from "../summaries.mjs";
 import { MAC_LEVELS, MAC_TOOLS } from "../mactools.mjs";
@@ -93,7 +93,7 @@ export const PREFERENCES = {
   "notifications.bots.ids": { type: "ids", about: "Bot IDs to notify for when notifications.bots.mode is only, comma-separated or none" },
   "notifications.mutedBots": { type: "ids", about: "Bot IDs muted from reply/routine notifications, comma-separated or none" },
   "access.allBots": switches("Every bot can use every project"),
-  harness: choice(HARNESSES, "What runs a bot's turn: botkins (built into Botkins, the default for a new install), provider (each provider's own tool), copilot (one for every plan), pi (Pi) or omp (OMP). An existing install keeps the one it runs"),
+  harness: choice(HARNESSES, "What runs a bot's turn: botkins (built into Botkins, the default), provider (each provider's own tool), copilot (one for every plan), pi (Pi) or omp (OMP). Deliberate choices stay when defaults update"),
   "background.keepRunning": switches("The desktop app keeps running when its window closes (for the app's window; this host runs as a service)"),
   "background.runAtStartup": switches("The desktop app starts with the computer (for the app's window; this host starts with `botkins service install`)"),
   "sidebar.order": { type: "list", values: SIDEBAR, about: "The order of the places on the side menu: " + SIDEBAR.join(", ") },
@@ -122,7 +122,7 @@ export const PREFERENCES = {
   "workspacePrune.keepDays": { type: "int", min: MIN_KEEP_DAYS, max: MAX_KEEP_DAYS, about: "Days of run history to keep before auto-pruning (1 to 3650)" },
   "workspacePrune.mode": choice(PRUNE_MODES, "How auto-pruning compacts old runs: trim (drop tool inputs/outputs) or delete (remove old runs)"),
   modelMeter: choice(MODEL_METER_VALUES, "The Botkins harness's model meter, a line about context, tokens and API price after each tool round: auto (on for frontier models, the default), on or off"),
-  harnessEngine: choice(HARNESS_ENGINE_VALUES, "The engine that runs the Botkins harness: standard (the default) or next. A chat's next turn uses the new one"),
+  harnessEngine: choice(HARNESS_ENGINE_VALUES, "The engine that runs the Botkins harness: next (the default) or standard. A chat's next turn uses the new one"),
   toolLoading: choice(TOOL_LOADING_VALUES, "How tools load on a turn: auto (the default: on demand behind tool_search on the Botkins harness, all up front on other harnesses), always (all allowed tools up front on every harness) or deferred (on-demand tools behind tool_search on every harness)"),
   "timezones.home": { type: "timezone", about: "Owner home IANA time zone (for example America/Chicago, or clear)" },
   "timezones.work": { type: "timezone", about: "Optional owner work IANA time zone (for example America/New_York, or clear)" },
@@ -131,7 +131,7 @@ export const PREFERENCES = {
 export const HARNESS_ABOUT = {
   copilot: "One harness runs every chat, and each plan answers its own model requests",
   provider: "Each provider's own tool runs its chats",
-  botkins: "Botkins runs the chats itself, every model and plan, with nothing to install (the default)",
+  botkins: "Botkins runs the chats itself on the Next engine, every model and plan (the default)",
   pi: "The Pi program runs the chats of GitHub Copilot, ChatGPT, Claude, OpenCode and key-provider models",
   omp: "The OMP program runs the chats of GitHub Copilot, ChatGPT, Claude, OpenCode and key-provider models with Pi-compatible tools and OMP improvements",
 };
@@ -181,7 +181,7 @@ function wholeSettings(settings = {}) {
     modelMeter: MODEL_METER_VALUES.includes(settings.modelMeter) ? settings.modelMeter : "auto",
     continuityShare: ["off", "people", "all"].includes(settings.continuityShare) ? settings.continuityShare : "off",
     continuityParts: CONTINUITY_PARTS_VALUES.includes(settings.continuityParts) ? settings.continuityParts : "on",
-    harnessEngine: HARNESS_ENGINE_VALUES.includes(settings.harnessEngine) ? settings.harnessEngine : "standard",
+    harnessEngine: HARNESS_ENGINE_VALUES.includes(settings.harnessEngine) ? settings.harnessEngine : DEFAULT_HARNESS_ENGINE,
     // The limits in force: the person's setting, else the environment's, else unlimited (0).
     tasksMax: taskLimits(settings).tasksMax,
     tasksPerBot: taskLimits(settings).tasksPerBot,

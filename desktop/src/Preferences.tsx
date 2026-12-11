@@ -1,5 +1,6 @@
 import { saveChatDisplay } from "./chatDisplay";
 import { pairOfWork, type WorkInChat } from "./shared/workStory";
+import { HARNESS_ENGINE_CHOICES, HARNESS_ENGINE_HELP } from "./shared/harnessEngine";
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Check } from "lucide-react";
 import { Button, Slider } from "glisse";
@@ -32,7 +33,7 @@ const HARNESS_HELP: Record<HarnessId, string> = {
   copilot: "Runs every model on the Copilot SDK with shared tools and skills.",
   provider: "Each model uses its provider's own CLI (Codex, Claude Code, Copilot SDK, OpenCode).",
   pi: "Pi runs every model on its own plan (Copilot Auto uses Copilot SDK).",
-  botkins: "Botkins' own harness for every model and plan, built in (Copilot Auto uses Copilot SDK).",
+  botkins: "Botkins' default harness for every model and plan, powered by the Next engine (Copilot Auto uses Copilot SDK).",
   omp: "OMP runs every model with Pi-compatible tools (Copilot Auto uses Copilot SDK).",
 };
 
@@ -143,14 +144,7 @@ const TOOL_LOADING_HELP: Record<NonNullable<Values["toolLoading"]>, string> = {
   deferred: "Loads extra tools only when a bot searches for them.",
 };
 
-const HARNESS_ENGINE_CHOICES: { id: NonNullable<Values["harnessEngine"]>; name: string }[] = [
-  { id: "standard", name: "Standard" },
-  { id: "next", name: "Next" },
-];
-const HARNESS_ENGINE_HELP: Record<NonNullable<Values["harnessEngine"]>, string> = {
-  standard: "The Botkins harness runs on its standard engine.",
-  next: "Preview: the Botkins harness runs on its next engine, installed on first use. A chat's next reply uses it.",
-};
+export { HARNESS_ENGINE_CHOICES, HARNESS_ENGINE_HELP };
 
 const MODEL_METER_CHOICES: { id: NonNullable<Values["modelMeter"]>; name: string }[] = [
   { id: "auto", name: "Auto" },

@@ -1,22 +1,27 @@
 # The Botkins harness
 
-The Botkins harness is Botkins' own harness and the default for a new install (`settings.harness = "botkins"`).
-An install that already exists keeps the harness it runs; Settings offers Botkins first. It
-runs every model and plan on the Pi libraries Botkins ships (`@earendil-works/pi-coding-agent`,
-`pi-agent-core`, `pi-ai`, `pi-mcp`). It has full parity with the Pi harness. It is built so a new
-Botkins feature that needs harness support is one capability module.
+The Botkins harness is Botkins' own harness and the default for new installs and defaulted workspaces
+(`settings.harness = "botkins"`, `settings.harnessEngine = "next"`). Deliberate harness or engine
+choices (`harnessPicked`, `harnessEnginePicked`) stay intact, and defaulted workspaces migrate once
+(`settings.harnessDefaultsVersion`) when the Next engine is available on the host. Settings offers
+Botkins first, with the Next engine listed first as the default. The Standard engine runs every model
+and plan on the Pi libraries Botkins ships (`@earendil-works/pi-coding-agent`, `pi-agent-core`,
+`pi-ai`, `pi-mcp`), with capability modules so a new Botkins feature that needs harness support is
+one module.
 
 ## Engines
 
-Settings › Harness › Harness engine (`settings.harnessEngine`, `botkins preferences set harnessEngine standard|next`)
+Settings › Harness › Harness engine (`settings.harnessEngine`, `botkins preferences set harnessEngine next|standard`)
 chooses what runs the Botkins harness. Both keep the provider id `botkins`, so chats, usage rows and the
 model picker say Botkins harness. A change applies on a chat's next turn: the conversation the other
 engine ran is told again from Botkins' own transcript (`engines.json` remembers which engine ran each).
 Going back to Standard deletes Standard's own copy of the conversation, which is missing the Next turns.
 
-- **Standard** (the default): the Pi libraries in the harness host process, described below.
-- **Next** (`providers/botkins/next`): OpenCode's server, MIT licensed (THIRD-PARTY-NOTICES.txt), reusing
+- **Next** (the default, `providers/botkins/next`): OpenCode's server, MIT licensed (THIRD-PARTY-NOTICES.txt), reusing
   `providers/opencode` for sessions, events, approvals, the tool bridge, usage, stop and compaction.
+- **Standard**: the Pi libraries in the harness host process, described below.
+
+### Next engine details
   - *Install.* The pinned release (`next/install.mjs` `ENGINE`, with each archive's SHA-256) is used from
     `botkins-harness/next/bin/<version>` first, then from PATH only when it is exactly that version,
     else downloaded there and checked. Any other version, prerelease or custom build is refused; PATH
