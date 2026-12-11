@@ -1266,6 +1266,30 @@ test("diagnostics plain logic formats OSStatus, detects mismatches, flags mispla
     "widget: no key",
   );
   assert.equal(
+    diagnosticVerdict({
+      ...baseReport,
+      native: {
+        ...baseReport.native,
+        activities: [
+          { key: "all", card: "all", activityState: "active", hasPushToken: true, phase: "working", chatCount: 2, sealedLength: 0, appSealedOutcome: "no sealed" as const },
+        ],
+      },
+    }).value,
+    "activity: no sealed",
+  );
+  assert.equal(
+    diagnosticVerdict({
+      ...baseReport,
+      native: {
+        ...baseReport.native,
+        activities: [
+          { key: "all", card: "all", activityState: "active", hasPushToken: true, phase: "working", chatCount: 2, sealedLength: 240, appSealedOutcome: "ok" as const, decodedChatCount: 2, matchedChatCount: 2 },
+        ],
+      },
+    }).value,
+    "ok",
+  );
+  assert.equal(
     diagnosticVerdict({ ...baseReport, hostProbe: { ...baseReport.hostProbe, hostDeviceId: "dev-other" } }).value,
     "deviceId mismatch",
   );

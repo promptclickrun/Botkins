@@ -54,9 +54,30 @@ private let keyAccount = "key"
 private let shareKeyService = "app.botkins.share"
 private let shareAccountPrefix = "pairing:"
 private let widgetSealedDefaultsKey = "botkins.widget.sealedOpen.v1"
+private let widgetSealedDiagFileName = "widget-sealed-diag.json"
 private let fallbackAppGroup = "group.app.botkins.mobile"
 /// What a card's sealed part is authenticated as (link-host/cards.mjs, CARD_AAD).
 private let cardAAD = Data("botkins-card-v1".utf8)
+
+/// Minimal CardDetail shape used by diagnostics to verify live activity sealed blobs without exposing plaintext.
+private struct CardDetailProbe: Decodable {
+  let c: [Chat]
+  struct Chat: Decodable {
+    let id: String
+    let t: String
+    let l: String
+  }
+}
+
+private func activityStateLabel(_ state: ActivityState) -> String {
+  switch state {
+  case .active: return "active"
+  case .stale: return "stale"
+  case .ended: return "ended"
+  case .dismissed: return "dismissed"
+  default: return "unknown"
+  }
+}
 
 private func keyFingerprint(_ data: Data) -> String {
   SHA256.hash(data: data).prefix(4).map { String(format: "%02x", $0) }.joined()
@@ -485,6 +506,7 @@ public final class BotkinsActivityModule: Module {
     }
 
     var accounts: [[String: Any]] = []
+    var validKeys: [(account: String, host: String?, key: Data, fingerprint: String)] = []
     var validKeyCount = 0
     var matchedAccount: String?
     var matchedHost: String?
@@ -507,6 +529,7 @@ public final class BotkinsActivityModule: Module {
       var probeValid = false
       if let key = data, key.count == 32, (host != nil || account == keyAccount) {
         validKeyCount += 1
+        validKeys.append((account, host, key, fp))
         if let box = probeBox, let plain = try? ChaChaPoly.open(box, using: SymmetricKey(data: key), authenticating: aadData) {
           opened = true
           if let obj = (try? JSONSerialization.jsonObject(with: plain)) as? [String: Any],
@@ -593,6 +616,58 @@ public final class BotkinsActivityModule: Module {
     }
 
     let appGroup = (Bundle.main.object(forInfoDictionaryKey: "BotkinsAppGroup") as? String).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackAppGroup
+    let groupFolder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
+    let widgetFileExists = groupFolder.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("widgets.json").path) } ?? false
+
+    let activities: [[String: Any]] = Activity<BotkinActivityAttributes>.activities.map { activity in
+      let state = activity.content.state
+      let chats = state.chats ?? []
+      let chatIds = chats.map(\.id)
+      let sealed = state.sealed
+      var row: [String: Any] = [
+        "key": activity.attributes.key,
+        "activityState": activityStateLabel(activity.activityState),
+        "hasPushToken": activity.pushToken != nil,
+        "phase": state.phase,
+        "chatCount": chats.count,
+        "sealedLength": sealed?.count ?? 0,
+      ]
+      if let card = activity.attributes.card { row["card"] = card }
+      if !chatIds.isEmpty { row["chatIds"] = chatIds }
+      if let sealed, !sealed.isEmpty {
+        if let raw = Data(base64Encoded: sealed), raw.count > 28, let box = try? ChaChaPoly.SealedBox(combined: raw) {
+          if validKeys.isEmpty {
+            row["appSealedOutcome"] = "no key"
+          } else {
+            var outcome = "decrypt failed"
+            for entry in validKeys {
+              guard let plain = try? ChaChaPoly.open(box, using: SymmetricKey(data: entry.key), authenticating: cardAAD) else { continue }
+              if let detail = try? JSONDecoder().decode(CardDetailProbe.self, from: plain) {
+                let decodedIds = Set(detail.c.map(\.id))
+                outcome = "ok"
+                row["decodedChatCount"] = detail.c.count
+                row["matchedChatCount"] = chatIds.filter { decodedIds.contains($0) }.count
+                row["matchedAccount"] = entry.account
+                row["matchedFingerprint"] = entry.fingerprint
+                break
+              } else {
+                outcome = "decode failed"
+                row["matchedAccount"] = entry.account
+                row["matchedFingerprint"] = entry.fingerprint
+                break
+              }
+            }
+            row["appSealedOutcome"] = outcome
+          }
+        } else {
+          row["appSealedOutcome"] = "malformed box"
+        }
+      } else {
+        row["appSealedOutcome"] = "no sealed"
+      }
+      return row
+    }
+
     var result: [String: Any] = [
       "service": keyService,
       "keychainGroup": group,
@@ -602,12 +677,26 @@ public final class BotkinsActivityModule: Module {
       "unscopedAccounts": unscopedAccounts,
       "probe": probeResult,
       "appGroup": appGroup,
+      "appGroupFolderExists": groupFolder != nil,
+      "widgetFileExists": widgetFileExists,
+      "activities": activities,
     ]
-    if let defaults = UserDefaults(suiteName: appGroup),
-       let json = defaults.string(forKey: widgetSealedDefaultsKey),
-       let data = json.data(using: .utf8),
+    if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String, !version.isEmpty {
+      result["bundleVersion"] = version
+    }
+    if let folder = groupFolder,
+       let data = try? Data(contentsOf: folder.appendingPathComponent(widgetSealedDiagFileName)),
        let widget = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
       result["widget"] = widget
+      result["widgetSource"] = "file"
+    } else if let defaults = UserDefaults(suiteName: appGroup),
+              let json = defaults.string(forKey: widgetSealedDefaultsKey),
+              let data = json.data(using: .utf8),
+              let widget = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+      result["widget"] = widget
+      result["widgetSource"] = "userDefaults"
+    } else {
+      result["widgetSource"] = "none"
     }
     return result
   }

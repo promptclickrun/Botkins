@@ -312,13 +312,22 @@ export default function Diagnostics() {
           <View>
             <Label>Widget extension (Sealed.open)</Label>
             <Group>
-              <Row title="App Group" subtitle={native?.appGroup ?? "group.app.botkins.mobile"} />
+              <Row
+                title="App Group"
+                subtitle={
+                  `${native?.appGroup ?? "group.app.botkins.mobile"}` +
+                  (native?.widgetSource ? ` · source=${native.widgetSource}` : "") +
+                  (native?.bundleVersion ? ` · build ${native.bundleVersion}` : "")
+                }
+                subtitleLines={2}
+              />
               {widget ? (
                 <>
                   <Row
                     title="Last outcome"
                     subtitle={
                       (widget.detail ? widget.detail + " · " : "") +
+                      (widget.matchedChatCount !== undefined && widget.chatCount !== undefined ? `${widget.matchedChatCount}/${widget.chatCount} chats matched · ` : "") +
                       `recorded ${new Date(widget.at).toLocaleTimeString()}`
                     }
                     subtitleLines={2}
@@ -328,9 +337,11 @@ export default function Diagnostics() {
                     title="Widget keychain read"
                     subtitle={
                       `group ${widget.keychainGroup || "(missing)"}` +
+                      (widget.usedFallback ? " · unscoped fallback" : "") +
+                      (widget.unscopedStatus !== undefined ? ` · unscoped=${osStatusLabel(widget.unscopedStatus)}` : "") +
                       (widget.rawItemCount !== undefined && widget.rawItemCount !== widget.keyCount ? ` · ${widget.rawItemCount} raw items` : "")
                     }
-                    subtitleLines={2}
+                    subtitleLines={3}
                     value={`${widget.keyCount} key${widget.keyCount === 1 ? "" : "s"} · ${osStatusLabel(widget.status)}`}
                   />
                   {!!widget.matchedAccount && (
@@ -349,6 +360,31 @@ export default function Diagnostics() {
               )}
             </Group>
           </View>
+
+          {!!native?.activities && (
+            <View>
+              <Label>Active Live Activities</Label>
+              <Group>
+                {native.activities.length ? (
+                  native.activities.map((item, index) => (
+                    <Row
+                      key={item.key + ":" + index}
+                      title={`${item.key} (${item.activityState})`}
+                      subtitle={
+                        `card=${item.card ?? "chat"} · chats=${item.chatCount} · sealed=${item.sealedLength} chars` +
+                        (item.matchedChatCount !== undefined ? ` · matched=${item.matchedChatCount}/${item.chatCount}` : "") +
+                        ` · token=${item.hasPushToken ? "yes" : "no"}`
+                      }
+                      subtitleLines={3}
+                      value={item.appSealedOutcome}
+                    />
+                  ))
+                ) : (
+                  <Row title="No Live Activities" subtitle="ActivityKit currently has no Botkins activities." />
+                )}
+              </Group>
+            </View>
+          )}
         </>
       )}
 

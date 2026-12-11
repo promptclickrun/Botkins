@@ -182,6 +182,16 @@ export function diagnosticVerdict(report: PushDiagnosticReport): { value: string
       ok: false,
     };
   }
+  const badActivity = (native.activities ?? []).find(
+    (entry) => (entry.activityState === "active" || entry.activityState === "stale") && (entry.card === "all" || entry.card === "bot") && entry.appSealedOutcome !== "ok",
+  );
+  if (badActivity) {
+    return {
+      value: "activity: " + badActivity.appSealedOutcome,
+      note: `Live Activity (${badActivity.key}, ${badActivity.activityState}) has sealedLength=${badActivity.sealedLength} and app open returned ${badActivity.appSealedOutcome}.`,
+      ok: false,
+    };
+  }
   return {
     value: "ok",
     note: widget

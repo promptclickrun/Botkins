@@ -38,19 +38,44 @@ export type PushKeyProbeResult = {
   matchedFingerprint?: string;
 };
 
-/** Last Sealed.open outcome recorded by BotkinsWidgets.appex in App Group UserDefaults. */
+/** Last Sealed.open outcome recorded by BotkinsWidgets.appex in the App Group container. */
 export type WidgetSealedOutcome = {
   outcome: "ok" | "no key" | "decrypt failed" | "decode failed" | "no sealed";
   detail?: string;
   keyCount: number;
   rawItemCount?: number;
   status: number;
+  unscopedStatus?: number;
+  unscopedCount?: number;
+  usedFallback?: boolean;
   keychainGroup: string;
   accounts?: { account: string; host?: string; fingerprint: string }[];
   matchedAccount?: string;
   matchedFingerprint?: string;
   sealedLength?: number;
+  card?: string;
+  chatCount?: number;
+  decodedChatCount?: number;
+  matchedChatCount?: number;
+  bundleVersion?: string;
   at: number;
+};
+
+/** Snapshot of one ActivityKit Live Activity currently held by iOS (never contains raw keys or plaintext). */
+export type LiveActivityDiagnostic = {
+  key: string;
+  card?: string;
+  activityState: string;
+  hasPushToken: boolean;
+  phase: string;
+  chatCount: number;
+  chatIds?: string[];
+  sealedLength: number;
+  appSealedOutcome: "ok" | "no sealed" | "malformed box" | "no key" | "decode failed" | "decrypt failed";
+  decodedChatCount?: number;
+  matchedChatCount?: number;
+  matchedAccount?: string;
+  matchedFingerprint?: string;
 };
 
 export type PushKeyDiagnostics = {
@@ -62,6 +87,11 @@ export type PushKeyDiagnostics = {
   unscopedAccounts: PushKeyDiagnosticAccount[];
   probe: PushKeyProbeResult;
   appGroup: string;
+  appGroupFolderExists?: boolean;
+  widgetFileExists?: boolean;
+  bundleVersion?: string;
+  widgetSource?: "file" | "userDefaults" | "none";
+  activities?: LiveActivityDiagnostic[];
   widget?: WidgetSealedOutcome;
 };
 
