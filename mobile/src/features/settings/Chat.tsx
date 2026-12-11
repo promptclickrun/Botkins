@@ -22,11 +22,11 @@ const BUSY_DELIVERY: { value: ChatPrefs["busyDelivery"]; label: string; subtitle
   { value: "queue", label: "Queue", subtitle: "Waits and sends after the current reply finishes" },
   { value: "interrupt", label: "Interrupt & send", subtitle: "Stops the current reply and sends right away" },
 ];
-// Work in chat (src/features/chat/fold.ts; the words are the desktop app's too). It replaced Steps and Thinking.
+// Work in chat (src/features/chat/fold.ts; the words are the desktop app's too). Controls how finished work folds.
 const WORK: { value: ChatPrefs["work"]; label: string; subtitle: string }[] = [
-  { value: "off", label: "Off", subtitle: "No line under a reply. Hold a reply to see its work" },
-  { value: "lines", label: "Lines", subtitle: "One quiet line under a reply. Tap it for the steps" },
-  { value: "full", label: "Full", subtitle: "That line opened, with thoughts and steps" },
+  { value: "off", label: "Off", subtitle: "No finished-work line under a reply. Hold a reply to see its work" },
+  { value: "lines", label: "Lines", subtitle: "One quiet line under a finished reply. Tap it to expand" },
+  { value: "full", label: "Full", subtitle: "That finished-work line starts open" },
 ];
 const THREADS_MENU_MODES: { value: Prefs["threadsMenuMode"]; label: string; subtitle: string }[] = [
   { value: "auto-close", label: "Auto-close", subtitle: "Closes when you pick a chat" },
@@ -65,8 +65,6 @@ export default function Chat() {
   const prefs = useChatPrefs();
   const threadsMenuMode = usePrefs((state) => state.threadsMenuMode);
   const settings = useSettings();
-  // The settings that live on the computer, under its own name, apart from this phone's.
-  const computerLabel = "On " + (usePart("meta")?.name?.trim() || "your computer");
   const owner = usePart("meta")?.you?.kind !== "member";
   const chatMode = usePart("proactive")?.chatMode;
   // Every bot has a Main chat on a computer that keeps them; the Proactive setting doesn't decide that.
@@ -85,8 +83,10 @@ export default function Chat() {
       <View>
         <Label>What a reply shows</Label>
         <Group>
-          <ChoiceMenu title="Work in chat" subtitle={choiceLine(WORK, prefs.work, "A bot's steps and thinking")} value={prefs.work} options={WORK} onChange={(work) => setChatPrefs({ work })} />
-          <Row title="Updates" subtitle="Interim messages land in the chat" toggled={prefs.updates} onToggle={(updates) => setChatPrefs({ updates })} />
+          <ChoiceMenu title="Work in chat" subtitle={choiceLine(WORK, prefs.work, "How finished work folds under a reply")} value={prefs.work} options={WORK} onChange={(work) => setChatPrefs({ work })} />
+          <Row title="Updates" subtitle="Interim assistant messages in the chat" toggled={prefs.updates} onToggle={(updates) => setChatPrefs({ updates })} />
+          <Row title="Thinking" subtitle="Chain of thought and reasoning in the chat" toggled={prefs.showThinking} onToggle={(showThinking) => setChatPrefs({ showThinking })} />
+          <Row title="Tool calls" subtitle="Tool calls and code steps in the chat" toggled={prefs.tools} onToggle={(tools) => setChatPrefs({ tools })} />
           <Row title="Text streaming" subtitle="Show the reply as it's written" toggled={prefs.textStreaming} onToggle={(textStreaming) => setChatPrefs({ textStreaming })} />
           <Row title="Rich cards" subtitle="Charts, tables and suggested replies" toggled={prefs.richCards} onToggle={(richCards) => setChatPrefs({ richCards })} />
           <Row title="Timestamps" toggled={prefs.timestamps} onToggle={(timestamps) => setChatPrefs({ timestamps })} />
@@ -265,40 +265,6 @@ export default function Chat() {
           </T>
         </View>
       )}
-
-      <View>
-        <Label>{computerLabel}</Label>
-        <Group>
-          <Row
-            title="Show thinking"
-            subtitle="In the app on that computer"
-            toggled={settings?.showThinking ?? true}
-            disabled={!settings || !online || !canManage}
-            onToggle={(showThinking) => void attempt(api.setPreferences({ showThinking }))}
-          />
-          <Row
-            title="Fold thinking"
-            subtitle="In the app on that computer. Off keeps it open inline"
-            toggled={settings?.foldThinking ?? true}
-            disabled={!settings || !online || !canManage || settings.showThinking === false}
-            onToggle={(foldThinking) => void attempt(api.setPreferences({ foldThinking }))}
-          />
-          <Row
-            title="Show updates"
-            subtitle="In the app on that computer"
-            toggled={settings?.showUpdates ?? true}
-            disabled={!settings || !online || !canManage}
-            onToggle={(showUpdates) => void attempt(api.setPreferences({ showUpdates }))}
-          />
-          <Row
-            title="Fold tool calls"
-            subtitle="In its app; off keeps work groups open inline"
-            toggled={settings?.foldTools ?? true}
-            disabled={!settings || !online || !canManage}
-            onToggle={(foldTools) => void attempt(api.setPreferences({ foldTools }))}
-          />
-        </Group>
-      </View>
     </Page>
   );
 }

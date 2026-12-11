@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chatDisplayEntries, isVoiceTranscriptInterim, latestActiveInterimKey, orderedRunEvents } from "../src/chatTimeline.ts";
+import { chatDisplayEntries, filterRunEvents, isVoiceTranscriptInterim, latestActiveInterimKey, orderedRunEvents } from "../src/chatTimeline.ts";
 import { collectReplyMediaAndSurfaces, interimCanvasPayload } from "../src/interimMedia.ts";
 
 const run = {
@@ -262,4 +262,42 @@ test("model-switch dividers stay standalone, in order, between the turns they ca
   assert.equal(chatDisplayEntries(messages.filter((m) => !m.modelSwitch), new Map([["r1", r1], ["r2", r2]])).length, 4);
   // A side with no label still names its model.
   assert.equal(modelSwitchLine({ modelSwitch: { from: { model: "mid-1", label: "" }, to: side("big-1", "Big") } }), "mid-1 → Big");
+});
+
+test("each Settings > Chat switch hides only its own kind in orderedRunEvents and filterRunEvents", () => {
+  const messages = [
+    { role: "user", text: "Ship it", runId: "run-1", time: 100 },
+    { role: "assistant", text: "Checking config first.", runId: "run-1", time: 125, interim: true },
+    { role: "user", text: "Use staging", steeredRunId: "run-1", time: 130 },
+    { role: "command", text: "Compacted", runId: "run-1", time: 135 },
+    { role: "assistant", text: "Done.", runId: "run-1", time: 150 },
+  ];
+  const kinds = (events) => events.map((event) => event.kind);
+  const all = orderedRunEvents(run, messages, { includeReplies: true });
+  assert.deepEqual(kinds(all), ["reasoning", "interim", "person", "command", "step", "reply"]);
+
+  // Updates off hides only interim messages.
+  assert.deepEqual(
+    kinds(orderedRunEvents(run, messages, { includeReplies: true, updates: false })),
+    ["reasoning", "person", "command", "step", "reply"],
+  );
+  // Thinking off hides only reasoning.
+  assert.deepEqual(
+    kinds(orderedRunEvents(run, messages, { includeReplies: true, thinking: false })),
+    ["interim", "person", "command", "step", "reply"],
+  );
+  // Tool calls off hides only steps.
+  assert.deepEqual(
+    kinds(orderedRunEvents(run, messages, { includeReplies: true, tools: false })),
+    ["reasoning", "interim", "person", "command", "reply"],
+  );
+  // All three off hides interim, reasoning, and steps while keeping person steers, commands, and replies.
+  assert.deepEqual(
+    kinds(orderedRunEvents(run, messages, { includeReplies: true, updates: false, thinking: false, tools: false })),
+    ["person", "command", "reply"],
+  );
+  assert.deepEqual(
+    kinds(filterRunEvents(all, { updates: true, thinking: false, tools: false })),
+    ["interim", "person", "command", "reply"],
+  );
 });

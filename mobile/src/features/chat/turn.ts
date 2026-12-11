@@ -21,7 +21,7 @@ import type { Message, PanePanel, Reasoning, Run, Step, Subagent } from "@/link/
 import type { RouteStep } from "@/features/models/modelRouter";
 import { isBridgeWrapperTool, isLookupStep, isStepCoveredByRail, stepHeadline } from "./activityModel";
 import { crewOf, finishedCrewLine } from "./activityStory";
-import { workLine, type WorkInChat } from "../../../../desktop/src/shared/workStory";
+import { latestThoughtParagraph, workLine, type WorkInChat } from "../../../../desktop/src/shared/workStory";
 import { isAnswerReceipt } from "./agentRailModel";
 import { callDividers, type CallDivider } from "./agentCalls";
 import { filterRunForWorkerLedger } from "./childWork";
@@ -33,10 +33,14 @@ import { keptLine, openLine } from "./keep";
 export const TIMELINE_V1 = "turn-timeline-v1";
 
 export type TurnPrefs = {
-  /** Settings › Chat › Work in chat. Off: no line under a reply and no thinking while a turn runs. */
+  /** Settings › Chat › Work in chat: how finished work folds after a turn ends (off, lines, full). */
   work: WorkInChat;
-  /** Interim messages while a bot works (Updates). Left out, they show. */
+  /** Interim assistant messages in the chat (Updates). Left out, they show. */
   updates?: boolean;
+  /** Chain of thought / reasoning in the chat (Thinking). Left out, follows `work !== "off"`. */
+  showThinking?: boolean;
+  /** Tool calls and code steps in the chat (Tool calls). Left out, follows `work !== "off"`. */
+  tools?: boolean;
 };
 
 /** How a turn ended without finishing: a short label in the desktop app's words, and its detail. */
@@ -233,8 +237,7 @@ export function resolveLiveBody(item: Extract<Item, { kind: "live" }>, body: Liv
 export function liveRowVisible(item: Extract<Item, { kind: "live" }>, body: LiveBody, run: MaybeRun, prefs: TurnPrefs): boolean {
   if (!item.run) return true;
   if (body && (item.bodyMode === "raw" ? !!body.stream : /\S/.test(body.stream.slice(item.liveFrom ?? 0)))) return true;
-  // With Work in chat Off the conversation shows nothing until the reply: the rail says what is happening.
-  if (prefs.work === "off") return false;
+  if (!(prefs.showThinking ?? prefs.work !== "off")) return false;
   if (item.reasoningIds && run?.id === item.run.id) {
     const ids = item.reasoningIds;
     const last = run.reasoning?.at(-1);
@@ -479,13 +482,14 @@ export function chatTimeline(input: TimelineInput): Item[] {
     };
   };
   const showUpdates = prefs.updates ?? true;
-  // While a turn runs the conversation shows its newest thought (not with Off) and its text; once it ended, one line (not with Off).
-  const liveThinking = prefs.work !== "off";
+  const showThinking = prefs.showThinking ?? prefs.work !== "off";
+  const showTools = prefs.tools ?? prefs.work !== "off";
+  const liveThinking = showThinking;
   const folds = prefs.work !== "off";
   /** The newest part of the turn under way. With a run, nothing to draw means no row: the rail's live segment says what it is doing. */
   const live = (run: Run | undefined, thinking: string, text: string, liveFrom = 0, reasoningIds?: string[], bodyMode: "raw" | "segment" = "segment"): Item[] => {
     if (run && !text && !thinking && !input.livePlaceholder) return [];
-    return [{ kind: "live", key: "live", run, thinking, reasoningIds, text, liveFrom, bodyMode, ...(folds && { reserve: true as const }) }];
+    return [{ kind: "live", key: "live", run, thinking, reasoningIds, text, liveFrom, bodyMode, ...(folds && (showThinking || showTools || showUpdates) && { reserve: true as const }) }];
   };
   /** The turn's own steps: not a helper's in the Agents sheet, not one a rail card draws, not quiet bookkeeping. */
   const visibleRunSteps = (run: Run) =>
@@ -585,7 +589,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
     for (const entry of entries) {
       if (entry.kind === "step" || entry.kind === "thought") {
         textUpTo(entry.key);
-        if (entry.kind === "thought") thought = entry.thought;
+        if (entry.kind === "thought" && /\S/.test(entry.thought.text)) thought = entry.thought;
         continue;
       }
       if (entry.kind === "message") {
@@ -621,7 +625,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
     const rest = text.slice(offset);
     // The newest part goes with the text being written, at the bottom: the newest thought, as it grows
     // (an older computer sends it as live text before it lists any thought).
-    const thinking = !liveThinking ? "" : thought ? thought.text.trim() : !run.reasoning?.length ? (input.live?.thinking ?? "") : "";
+    const thinking = !liveThinking ? "" : thought ? latestThoughtParagraph(thought.text) : !run.reasoning?.length ? latestThoughtParagraph(input.live?.thinking ?? "") : "";
     const ids = liveThinking && thought ? [thought.id] : run.reasoning?.length ? [] : undefined;
     items.push(...kept(), ...live(run, thinking, group ? rest : rest.replace(/^\s+/, ""), offset, ids, group ? "raw" : "segment"));
   };
@@ -671,11 +675,11 @@ export function chatTimeline(input: TimelineInput): Item[] {
     for (const entry of entries) {
       if (entry.kind === "step") {
         textUpTo(entry.key);
-        fold.push({ kind: "step", key: entry.key, step: entry.step });
+        if (showTools) fold.push({ kind: "step", key: entry.key, step: entry.step });
       } else if (entry.kind === "thought") {
         textUpTo(entry.key);
         const said = entry.thought.text.trim();
-        if (said) fold.push({ kind: "thought", key: entry.key, text: said });
+        if (showThinking && said) fold.push({ kind: "thought", key: entry.key, text: said });
       } else if (entry.kind === "screen") shown.push({ kind: "screen", key: "s" + entry.panel.id, panel: entry.panel });
       // Image generation mount: a picture stays in the chat when the work folds, as a screen card does.
       else if (entry.kind === "image") {
@@ -733,13 +737,15 @@ export function chatTimeline(input: TimelineInput): Item[] {
     if (group) items.push(...kept());
     const inlineRun = inlineRunOf(run);
     // Helpers and background commands are the rail's Agents; a finished crew is said in the line.
-    const crew = crewOf(inlineRun);
+    const crew = showTools ? crewOf(inlineRun) : null;
     const extra = crew && crew.running === 0 ? finishedCrewLine(crew) : "";
-    const lined = folds && (fold.some((entry) => entry.kind !== "person") || !!inlineRun.agents?.length || !!run.todos?.length || !!run.summary || !!crew);
+    const shownOwn = showTools ? own : [];
+    const hasVisibleTools = showTools && (shownOwn.length > 0 || !!inlineRun.agents?.length || !!run.todos?.length || !!run.summary || !!crew);
+    const lined = folds && (fold.some((entry) => entry.kind !== "person") || hasVisibleTools);
     if (lined) {
       const took = run.finished ? run.finished - run.time : run.usage?.durationMs;
-      const onlyThinking = fold.length > 0 && fold.every((entry) => entry.kind === "thought") && !extra;
-      const said = workLine({ took, steps: own.length, failed: own.filter((step) => step.status === "Failed").length, ending: ending?.kind, onlyThinking, extra });
+      const onlyThinking = fold.length > 0 && fold.every((entry) => entry.kind === "thought") && !extra && !shownOwn.length;
+      const said = workLine({ took, steps: shownOwn.length, failed: shownOwn.filter((step) => step.status === "Failed").length, ending: ending?.kind, onlyThinking, extra });
       items.push({
         kind: "fold",
         key: "f:" + run.id,
@@ -830,7 +836,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
   // The turn under way: always after any standalone messages (such as live voice) that happened while it ran.
   if (!ends) return items;
   if (current && !done.has(current.id)) block(current.id);
-  else if (streaming && !current) items.push(...live(undefined, liveThinking ? (input.live?.thinking ?? "") : "", input.live?.stream ?? "", 0, undefined, "raw"));
+  else if (streaming && !current) items.push(...live(undefined, liveThinking ? latestThoughtParagraph(input.live?.thinking ?? "") : "", input.live?.stream ?? "", 0, undefined, "raw"));
 
   // A screen shown outside any turn sits by its time.
   for (const panel of screens) {

@@ -11,6 +11,7 @@ import { useChatPrefs } from "@/state/chatPrefs";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { BotAvatar, Markdown, space, T, useTheme } from "@/ui";
+import { latestThoughtParagraph } from "../../../../desktop/src/shared/workStory";
 import { bubbleFitsContent, resolveAgentBubble } from "./agentBubble";
 import { Aside } from "./Aside";
 import { WORK_LINE } from "./fold";
@@ -34,6 +35,7 @@ export function LiveTurn({ chatId, bot, group, bots, item }: { chatId: string; b
   const intent = useApp((state) => state.parts.live?.intents[chatId]);
   const speakerId = useApp((state) => state.parts.live?.speakers[chatId]);
   const work = useChatPrefs((prefs) => prefs.work);
+  const showThinking = useChatPrefs((prefs) => prefs.showThinking);
   const showUpdates = useChatPrefs((prefs) => prefs.updates);
   const markdown = useChatPrefs((prefs) => prefs.markdown);
   const agentMessages = usePrefs((prefs) => prefs.agentMessages);
@@ -64,10 +66,10 @@ export function LiveTurn({ chatId, bot, group, bots, item }: { chatId: string; b
   const body = useApp((state) => state.texts[chatId]);
   const latestRun = useApp((state) => state.running[chatId]);
   const resolved = resolveLiveBody(item, body, latestRun);
-  const visible = liveTurnDisplay({ stream: resolved.text, thinking: resolved.thinking, intent, work, showUpdates });
+  const visible = liveTurnDisplay({ stream: resolved.text, thinking: resolved.thinking, intent, work, showThinking, showUpdates });
   const stream = visible.stream;
   // The thought gives way to the reply: once text comes, it is the reply's place.
-  const thinking = !stream ? (visible.thinking ?? "").trim() : "";
+  const thinking = !stream ? latestThoughtParagraph(visible.thinking) : "";
   return (
     <View style={{ gap: space.sm + 2 }}>
       {group && !!stream && (

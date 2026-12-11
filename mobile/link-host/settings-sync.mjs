@@ -30,6 +30,8 @@ export const CHAT_BUSY_DELIVERIES = ["steer", "queue", "interrupt"];
  */
 export const CHAT_WORK = ["off", "lines", "full"];
 export const WORK_IN_CHAT_CAP = "work-in-chat-v1";
+/** Independent Settings › Chat visibility switches (`showThinking`, `tools`, alongside `updates`). */
+export const CHAT_DISPLAY_SWITCHES_CAP = "chat-display-switches-v1";
 export const WORK_PAIRS = Object.freeze({
   off: Object.freeze({ steps: "folded", thinking: "hidden" }),
   lines: Object.freeze({ steps: "folded", thinking: "folded" }),
@@ -96,6 +98,8 @@ export function chatDisplayField(value, current = DEFAULT_CHAT_DISPLAY) {
         if (!CHAT_WORK.includes(entry)) throw new Error("Choose off, lines, or full for work in chat");
         break;
       case "updates":
+      case "showThinking":
+      case "tools":
       case "foldFinishedSteps":
       case "richCards":
       case "markdown":
@@ -110,13 +114,34 @@ export function chatDisplayField(value, current = DEFAULT_CHAT_DISPLAY) {
         throw new Error("Unknown chat display setting: " + key);
     }
   }
-  // Work in chat sets the pair an older device reads; a pair from an older device that no longer
-  // matches the saved `work` clears it, so each device then reads the pair.
-  if (CHAT_WORK.includes(value.work)) {
+  // Work in chat and the independent Thinking / Tool calls switches stay in sync with the legacy
+  // pair an older device reads; a legacy pair sent alone by an older device clears `work` if it no
+  // longer matches and updates explicit `showThinking` when `thinking` was changed.
+  const hasWork = CHAT_WORK.includes(value.work);
+  const hasSwitch = typeof value.showThinking === "boolean" || typeof value.tools === "boolean";
+  const legacyPairSent = (value.steps !== undefined || value.thinking !== undefined) && !hasWork && !hasSwitch;
+
+  if (hasWork) {
     next.work = value.work;
     next.steps = WORK_PAIRS[value.work].steps;
     next.thinking = WORK_PAIRS[value.work].thinking;
-  } else if (next.work !== undefined && (!CHAT_WORK.includes(next.work) || next.steps !== WORK_PAIRS[next.work].steps || next.thinking !== WORK_PAIRS[next.work].thinking)) {
+  }
+  if (typeof next.showThinking === "boolean") {
+    next.thinking = next.showThinking
+      ? (next.work === "full" ? "open" : next.work ? "folded" : next.thinking === "hidden" ? "folded" : next.thinking)
+      : "hidden";
+  }
+  if (typeof next.tools === "boolean" && !next.tools) {
+    next.steps = "folded";
+  }
+  if (legacyPairSent) {
+    if (next.work !== undefined && (!CHAT_WORK.includes(next.work) || next.steps !== WORK_PAIRS[next.work].steps || next.thinking !== WORK_PAIRS[next.work].thinking)) {
+      delete next.work;
+    }
+    if (value.thinking !== undefined && typeof next.showThinking === "boolean") {
+      next.showThinking = next.thinking !== "hidden";
+    }
+  } else if (!hasWork && !hasSwitch && next.work !== undefined && !CHAT_WORK.includes(next.work)) {
     delete next.work;
   }
   return next;
@@ -139,7 +164,7 @@ export function cleanChatDisplay(value) {
   if (CHAT_BUSY_DELIVERIES.includes(value.busyDelivery)) out.busyDelivery = value.busyDelivery;
   if (CHAT_USAGE_LINES.includes(value.usageLineShows)) out.usageLineShows = value.usageLineShows;
   if (CHAT_WORK.includes(value.work)) out.work = value.work;
-  for (const key of ["updates", "foldFinishedSteps", "richCards", "markdown", "highlight", "wrapCode", "timestamps", "usageLine"]) {
+  for (const key of ["updates", "showThinking", "tools", "foldFinishedSteps", "richCards", "markdown", "highlight", "wrapCode", "timestamps", "usageLine"]) {
     if (typeof value[key] === "boolean") out[key] = value[key];
   }
   return Object.keys(out).length ? out : null;

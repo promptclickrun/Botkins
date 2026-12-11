@@ -99,7 +99,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   people: { label: "People", about: "People and groups your bots know about.", words: "people groups relationships aliases closeness contacts family" },
   appearance: { label: "Appearance", about: "Theme, color, font, and backdrop.", words: "theme dark light mode color backdrop font text size avatar animations motion" },
   sidebar: { label: "Side menu", about: "Sidebar places and order.", words: "places order hide show sidebar" },
-  chats: { label: "Chat", about: "Chat display, titles, questions, and learning.", words: "thinking tool calls summary approvals clarification completion bubble questions self improvement learning upkeep" },
+  chats: { label: "Chat", about: "Chat display, titles, questions, and learning.", words: "work in chat updates thinking tool calls summary approvals clarification completion bubble questions self improvement learning upkeep" },
   notifications: { label: "Notifications", about: "Alerts and quiet hours.", words: "replies routines questions reminders quiet hours test" },
   channels: { label: "Channels", about: "Slack, Telegram, Discord, and iMessage.", words: "channel hooks slack telegram discord imessage pairing allowlist publish" },
   github: { label: "GitHub", about: "Botkins Agent installations and repos.", words: "github app botkins-agent mention repo install webhook pull request issue" },

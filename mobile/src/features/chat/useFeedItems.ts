@@ -32,10 +32,12 @@ export function useFeedItems({ chatId, view, runPart, streaming, group, pending 
     Object.entries(all).filter(([id]) => id === runPart?.id || Object.hasOwn(view.runs, id)).map(([id, held]) => [id, held.marks]),
   )));
   // One read of the chat's display choices for the whole list.
-  const { work, updates } = useChatPrefs(useShallow((all) => ({ work: all.work, updates: all.updates })));
+  const { work, updates, showThinking, tools } = useChatPrefs(
+    useShallow((all) => ({ work: all.work, updates: all.updates, showThinking: all.showThinking, tools: all.tools })),
+  );
   const streamOpen = useApp((state) => streaming && typeof state.texts[chatId]?.stream === "string");
   const ownership = useMemo(() => indexMessageOwnership(view.messages), [view.messages]);
-  const prefs = useMemo<TurnPrefs>(() => ({ work, updates }), [work, updates]);
+  const prefs = useMemo<TurnPrefs>(() => ({ work, updates, showThinking, tools }), [work, updates, showThinking, tools]);
   const chatWorkers = useChatWorkers(chatId);
   const ledgerWorkerIds = useMemo(() => new Set(chatWorkers.map((worker) => worker.id)), [chatWorkers]);
   // The names in the agent-call dividers ("Alfie called Glory").
@@ -56,7 +58,7 @@ export function useFeedItems({ chatId, view, runPart, streaming, group, pending 
       marks, timeline, group, prefs, ownership,
       screens: panesOn ? panels?.filter((panel) => panel.kind === "screen") : undefined,
       // Whole-reply mode can receive reasoning before it receives any reply text.
-      livePlaceholder: streamOpen || (!!underWay(runPart) && prefs.work !== "off"),
+      livePlaceholder: streamOpen || (!!underWay(runPart) && prefs.showThinking !== false),
       ledgerWorkerIds,
       bots,
     });

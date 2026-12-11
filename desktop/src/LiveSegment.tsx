@@ -68,7 +68,7 @@ registerRailSegment("live", (chat) => {
     {
       since: run?.time ?? now,
       steps: run ? storySteps(run.steps ?? [], run).length : 0,
-      doing: liveDoing(run, said, (state.settings.work ?? "lines") !== "off"),
+      doing: liveDoing(run, said, state.settings.showThinking !== false),
       waiting,
       who: state.bots.find((bot) => bot.id === speakerId)?.name,
     },

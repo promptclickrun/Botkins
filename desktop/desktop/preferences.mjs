@@ -835,8 +835,8 @@ export function changeSettings(settings, patch) {
         next.chatDisplay = chatDisplayField(value, settings.chatDisplay);
         // Keep legacy top-level flags in sync so older clients also reflect the latest updates/thinking choices.
         if (value && typeof value === "object" && "updates" in value) next.showUpdates = next.chatDisplay.updates;
-        // Work in chat sets the pair too (link/settings-sync.mjs), so it moves the older flag as Thinking does.
-        if (value && typeof value === "object" && ("thinking" in value || "work" in value)) next.showThinking = next.chatDisplay.thinking !== "hidden";
+        // Work in chat and the Thinking switch keep the legacy flag in step for older devices.
+        if (value && typeof value === "object" && ("thinking" in value || "work" in value || "showThinking" in value)) next.showThinking = next.chatDisplay.thinking !== "hidden";
         if (value && typeof value === "object" && "foldFinishedSteps" in value) next.foldTools = next.chatDisplay.foldFinishedSteps;
         break;
       case "carouselOrder":

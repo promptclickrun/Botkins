@@ -4159,8 +4159,10 @@ export type Preferences = {
   botTap?: import("./chatDisplay").ChatDisplay["botTap"];
   /** Default action when sending a message while a reply is running: steer (default), queue, or interrupt. */
   busyDelivery?: import("./chatDisplay").ChatDisplay["busyDelivery"];
-  /** Settings › Chat › Work in chat (chatDisplay.ts): how a turn's work shows in the conversation. */
+  /** Settings › Chat › Work in chat (chatDisplay.ts): how finished work folds after a turn ends. */
   work?: import("./shared/workStory").WorkInChat;
+  /** Settings › Chat › Tool calls (chatDisplay.ts): show tool calls and code steps in the chat. */
+  tools?: boolean;
   steps?: "folded" | "open" | "failed";
   thinking?: "open" | "folded" | "hidden";
   /** Collapse finished work to one expandable elapsed-time/count line on this computer. */

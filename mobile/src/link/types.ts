@@ -2172,6 +2172,10 @@ export type Preferences = {
     /** Settings › Chat › Work in chat ("work-in-chat-v1"). Absent when only the old pair was ever saved. */
     work?: "off" | "lines" | "full";
     updates?: boolean;
+    /** Settings › Chat › Thinking ("chat-display-switches-v1"). Absent until set, migrating from `work`. */
+    showThinking?: boolean;
+    /** Settings › Chat › Tool calls ("chat-display-switches-v1"). Absent until set, migrating from `work`. */
+    tools?: boolean;
     foldFinishedSteps?: boolean;
     completionPosition?: "latest" | "beginning";
     botTap?: "main" | "latest" | "new";

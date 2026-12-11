@@ -112,6 +112,32 @@ export function chatDisplayEntries(
   return entries;
 }
 
+export type RunTimelineVisibility = {
+  /** Show interim assistant messages (default true). */
+  updates?: boolean;
+  /** Show chain of thought / reasoning (default true). */
+  thinking?: boolean;
+  /** Show tool calls and code steps (default true). */
+  tools?: boolean;
+};
+
+/** Filters timeline events by the three independent Settings › Chat switches without touching replies, steers, or commands. */
+export function filterRunEvents(
+  events: readonly RunTimelineEvent[],
+  visibility: RunTimelineVisibility = {},
+): RunTimelineEvent[] {
+  const showUpdates = visibility.updates !== false;
+  const showThinking = visibility.thinking !== false;
+  const showTools = visibility.tools !== false;
+  if (showUpdates && showThinking && showTools) return [...events];
+  return events.filter((event) => {
+    if (event.kind === "interim") return showUpdates;
+    if (event.kind === "reasoning") return showThinking;
+    if (event.kind === "step") return showTools;
+    return true;
+  });
+}
+
 /**
  * Events in the order a turn happened. The backend timestamps every timeline message, step and
  * reasoning segment. The order number keeps equal timestamps deterministic and places a person's
@@ -120,14 +146,19 @@ export function chatDisplayEntries(
 export function orderedRunEvents(
   run: Run,
   messages: Message[],
-  options: { includeReplies?: boolean; includeHelperSteps?: boolean } = {},
+  options: { includeReplies?: boolean; includeHelperSteps?: boolean } & RunTimelineVisibility = {},
 ): RunTimelineEvent[] {
+  const showUpdates = options.updates !== false;
+  const showThinking = options.thinking !== false;
+  const showTools = options.tools !== false;
   const events: RunTimelineEvent[] = [];
   messages.forEach((message, index) => {
     const belongs = messageTimelineOwner(message) === run.id;
     if (!belongs || isSilentMessage(message)) return;
     if (message.interim) {
-      events.push({ kind: "interim", at: message.time ?? Number.POSITIVE_INFINITY, order: 2, sequence: index, key: "interim-" + index, value: message, index });
+      if (showUpdates) {
+        events.push({ kind: "interim", at: message.time ?? Number.POSITIVE_INFINITY, order: 2, sequence: index, key: "interim-" + index, value: message, index });
+      }
       return;
     }
     if (message.role === "command" && message.runId === run.id) {
@@ -142,9 +173,13 @@ export function orderedRunEvents(
       events.push({ kind: "person", at: message.time ?? Number.POSITIVE_INFINITY, order: 3, sequence: index, key: "person-" + index, value: message, index });
     }
   });
-  for (const [index, reasoning] of (run.reasoning ?? []).entries()) events.push({ kind: "reasoning", at: reasoning.started, order: 1, sequence: messages.length + index, key: "reason-" + reasoning.id, value: reasoning });
-  for (const [index, step] of (run.steps ?? []).entries()) {
-    if (!step.agentId || options.includeHelperSteps) events.push({ kind: "step", at: step.started, order: 4, sequence: messages.length + (run.reasoning?.length ?? 0) + index, key: "step-" + step.id, value: step });
+  if (showThinking) {
+    for (const [index, reasoning] of (run.reasoning ?? []).entries()) events.push({ kind: "reasoning", at: reasoning.started, order: 1, sequence: messages.length + index, key: "reason-" + reasoning.id, value: reasoning });
+  }
+  if (showTools) {
+    for (const [index, step] of (run.steps ?? []).entries()) {
+      if (!step.agentId || options.includeHelperSteps) events.push({ kind: "step", at: step.started, order: 4, sequence: messages.length + (run.reasoning?.length ?? 0) + index, key: "step-" + step.id, value: step });
+    }
   }
   return events.sort((a, b) => {
     const byTime = a.at - b.at;

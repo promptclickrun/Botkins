@@ -7,7 +7,7 @@ import { PendingSends } from "../desktop/link/pending-sends";
 import { CompletionScroll } from "./completionScroll";
 import { resolveSwitchHold, SWITCH_HOLD_MS } from "./transcriptViewport";
 import { chatDisplayEvent, readChatDisplay, settleChatDisplay } from "./chatDisplay";
-import { syncedWork } from "./shared/workStory";
+import { syncedSwitches, syncedWork } from "./shared/workStory";
 import { detectClientTimeZone } from "./shared/timezones";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -212,11 +212,20 @@ function App() {
     if (!incoming || hostChatDisplayJson === lastHostChatDisplay.current) return;
     lastHostChatDisplay.current = hostChatDisplayJson;
     const saved = readChatDisplay();
-    // Work in chat: the computer's own, or an older device's pair (this window's own choice echoed back is kept).
-    const work = syncedWork(incoming, settleChatDisplay(saved).work);
+    const currentSettled = settleChatDisplay(saved, snapshot?.settings?.showThinking);
+    // Work in chat and the independent switches: the computer's own, or an older device's pair.
+    const work = syncedWork(incoming, currentSettled.work);
+    const switches = syncedSwitches(incoming, {
+      work: currentSettled.work,
+      showThinking: currentSettled.showThinking,
+      tools: currentSettled.tools,
+      updates: snapshot?.settings?.showUpdates !== false,
+    });
     const merged = {
       ...saved,
       ...(work && { work }),
+      ...(switches.showThinking !== undefined && { showThinking: switches.showThinking }),
+      ...(switches.tools !== undefined && { tools: switches.tools }),
       steps: incoming.steps,
       stepsPicked: true,
       thinking: incoming.thinking,

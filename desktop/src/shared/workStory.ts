@@ -11,6 +11,9 @@
 // beside it (Node runs the desktop's tests on this file as it is). Each app classifies a step and
 // says a run of steps of one kind in its own words (activityModel's), and draws the lines.
 
+export const WORK_IN_CHAT_CAP = "work-in-chat-v1" as const;
+export const CHAT_DISPLAY_SWITCHES_CAP = "chat-display-switches-v1" as const;
+
 /** What the story reads of a step. The app fills in `kind` and `headline` with its own words. */
 export type StoryWorkStep = {
   id: string;
@@ -246,6 +249,87 @@ export function workFromPair(steps: unknown, thinking: unknown): WorkInChat {
 export function pairOfWork(work: WorkInChat): { steps: "open" | "folded"; thinking: "open" | "folded" | "hidden" } {
   if (work === "full") return { steps: "open", thinking: "open" };
   return { steps: "folded", thinking: work === "off" ? "hidden" : "folded" };
+}
+
+/**
+ * The newest non-empty paragraph of a streaming thought: splits on blank lines so a newly
+ * streaming paragraph replaces the prior one in full with no height clamp or truncation ellipsis.
+ */
+export function latestThoughtParagraph(text: string | undefined): string {
+  if (!text) return "";
+  const blocks = text.split(/\r?\n[ \t]*\r?\n+/);
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const block = blocks[i].trim();
+    if (block) return block;
+  }
+  return "";
+}
+
+/** The newest non-empty thought paragraph across a turn's reasoning items, or a legacy live string. */
+export function activeThoughtParagraph(
+  reasoning: readonly { text: string }[] | undefined,
+  fallback?: string,
+): string {
+  if (reasoning?.length) {
+    for (let i = reasoning.length - 1; i >= 0; i--) {
+      const paragraph = latestThoughtParagraph(reasoning[i].text);
+      if (paragraph) return paragraph;
+    }
+    return "";
+  }
+  return latestThoughtParagraph(fallback);
+}
+
+/**
+ * The three independent Chat visibility switches (Updates, Thinking, Tool calls), settled from a
+ * saved record. Existing users migrate from their Work in chat choice (off turns Thinking and Tool
+ * calls off; lines/full keeps both on) while preserving their saved Updates choice. New users get
+ * all three on.
+ */
+export function settleWorkSwitches(
+  saved: { work?: unknown; showThinking?: unknown; tools?: unknown; thinking?: unknown; updates?: unknown } | null | undefined,
+  legacyShowThinking?: boolean,
+): { updates: boolean; showThinking: boolean; tools: boolean } {
+  const work = isWorkInChat(saved?.work) ? saved.work : undefined;
+  const updates = typeof saved?.updates === "boolean" ? saved.updates : true;
+  const showThinking = typeof saved?.showThinking === "boolean"
+    ? saved.showThinking
+    : work !== undefined
+      ? work !== "off"
+      : saved?.thinking === "hidden" || saved?.thinking === "hide" || legacyShowThinking === false
+        ? false
+        : true;
+  const tools = typeof saved?.tools === "boolean"
+    ? saved.tools
+    : work !== "off";
+  return { updates, showThinking, tools };
+}
+
+/**
+ * Reconciles incoming synced `chatDisplay` switches against this device's current choices.
+ * Explicit `showThinking` / `tools` booleans from a newer host always apply; an older host's
+ * `thinking` choice applies unless it is merely echoing this device's own `work: "off"` pair.
+ */
+export function syncedSwitches(
+  received: { work?: unknown; showThinking?: unknown; tools?: unknown; thinking?: unknown; updates?: unknown },
+  current: { work: WorkInChat; showThinking: boolean; tools: boolean; updates: boolean },
+): Partial<{ updates: boolean; showThinking: boolean; tools: boolean }> {
+  const patch: Partial<{ updates: boolean; showThinking: boolean; tools: boolean }> = {};
+  if (typeof received.updates === "boolean" && received.updates !== current.updates) {
+    patch.updates = received.updates;
+  }
+  if (typeof received.showThinking === "boolean") {
+    if (received.showThinking !== current.showThinking) patch.showThinking = received.showThinking;
+  } else if (received.thinking !== undefined) {
+    const norm = received.thinking === "hide" ? "hidden" : received.thinking;
+    const incoming = norm !== "hidden";
+    const echoedOwnOff = received.work === undefined && current.work === "off" && norm === "hidden";
+    if (!echoedOwnOff && incoming !== current.showThinking) patch.showThinking = incoming;
+  }
+  if (typeof received.tools === "boolean" && received.tools !== current.tools) {
+    patch.tools = received.tools;
+  }
+  return patch;
 }
 
 /**

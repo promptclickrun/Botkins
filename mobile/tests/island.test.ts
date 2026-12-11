@@ -170,3 +170,92 @@ test("the live segment's words: the running step, else the newest thought's head
   assert.equal(liveDoing(undefined, "", true), undefined);
   assert.equal(liveDoing(run({ steps: [step("h", 1, { status: "Running", finished: undefined, agentId: "x" })] }), "Coding…", true), "Coding…", "a helper's step is the Agents segment's");
 });
+
+test("phone LiveThought renders the whole active paragraph with no clamp, fade mask, or ellipsis and switches on new paragraphs", async () => {
+  const { createElement: el } = await import("react");
+  const { mount, phoneModule } = await import("./render-phone");
+  const native = { View: "View", Text: "Text" };
+  const T = (props: Record<string, unknown>) => el("T", props);
+  const { LiveThought } = phoneModule("../src/features/chat/LiveThought", {
+    "react-native": native,
+    "@/ui": { T },
+    "./bits": { workWidth: { maxWidth: 600 } },
+  }) as { LiveThought: (props: { text: string }) => unknown };
+
+  const paraOne = "First reasoning paragraph exploring the repo.";
+  const paraTwo = "Second reasoning paragraph with multiple long lines.\nLine two keeps explaining the design.\nLine three verifies there is no 2-line or 4-line clamp.\nLine four finishes cleanly without truncation.";
+  const tree = await mount(el(LiveThought, { text: paraOne + "\n\n" + paraTwo }));
+  try {
+    const textNode = tree.root.root.findByType("T" as never);
+    assert.equal(textNode.props.children, paraTwo, "renders the entire newest paragraph");
+    assert.equal(textNode.props.numberOfLines, undefined, "no line clamp");
+    assert.equal(textNode.props.ellipsizeMode, undefined, "no truncation ellipsis");
+    for (const view of tree.root.root.findAllByType("View" as never)) {
+      const style = view.props.style as Record<string, unknown> | undefined;
+      assert.equal(style?.maxHeight, undefined, "no maxHeight clamp");
+      assert.equal(style?.overflow, undefined, "no overflow hidden clipping");
+    }
+    assert.equal(tree.root.root.findAll((node) => String(node.type).includes("Mask") || String(node.type).includes("Svg")).length, 0, "no fade mask");
+  } finally {
+    await tree.unmount();
+  }
+});
+
+test("phone turn timeline filters Updates, Thinking, and Tool calls independently while preserving replies and Activity", () => {
+  const mixed = run({
+    status: "Completed",
+    finished: at(42),
+    steps: [step("a", 4), step("b", 12)],
+    reasoning: [thought("t1", 2, "Checking route configuration.")],
+  });
+  const reply: Message = { role: "assistant", text: "Route updated.", runId: "r1", time: at(42) };
+  const base = { messages: [ask, update, reply], runs: { r1: mixed } };
+
+  // Thinking off hides only thoughts in the finished fold.
+  const noThink = chatTimeline(input({ ...base, prefs: { work: "lines", updates: true, showThinking: false, tools: true } }));
+  const foldNoThink = noThink.find((item) => item.kind === "fold");
+  assert.ok(foldNoThink?.kind === "fold");
+  assert.equal(foldNoThink.entries.some((e) => e.kind === "thought"), false);
+  assert.equal(foldNoThink.entries.some((e) => e.kind === "step"), true);
+  assert.equal(foldNoThink.entries.some((e) => e.kind === "text"), true);
+
+  // Tool calls off hides only steps and step counts; thoughts still render as Thought for 42s.
+  const noTools = chatTimeline(input({ ...base, prefs: { work: "lines", updates: false, showThinking: true, tools: false } }));
+  const foldNoTools = noTools.find((item) => item.kind === "fold");
+  assert.ok(foldNoTools?.kind === "fold");
+  assert.equal(foldNoTools.line, "Thought for 42s");
+  assert.equal(foldNoTools.entries.some((e) => e.kind === "step"), false);
+  assert.equal(foldNoTools.entries.some((e) => e.kind === "thought"), true);
+  assert.equal(foldNoTools.entries.some((e) => e.kind === "text"), false);
+
+  // When a turn only had tool calls and Tool calls is off, no empty fold row appears while the reply stays.
+  const toolsOnly = run({ status: "Completed", finished: at(10), steps: [step("a", 2)] });
+  const hiddenTools = chatTimeline(input({ messages: [ask, reply], runs: { r1: toolsOnly }, prefs: { work: "lines", updates: true, showThinking: true, tools: false } }));
+  assert.deepEqual(shape(hiddenTools), ["user:" + ask.text, "assistant:" + reply.text]);
+
+  // Work in chat Off with Thinking On still shows live thinking while streaming, and omits the finished fold.
+  const liveRun = run({ reasoning: [thought("t1", 1, "Para one.\n\nPara two streaming whole")] });
+  const liveItems = chatTimeline(input({ messages: [ask], running: liveRun, live: { stream: "" }, prefs: { work: "off", updates: true, showThinking: true, tools: false } }));
+  assert.deepEqual(shape(liveItems), ["user:" + ask.text, "live:+thinking:Para two streaming whole"]);
+
+  // Thinking off hides live thinking even when Work in chat is Lines.
+  const noLiveThink = chatTimeline(input({ messages: [ask], running: liveRun, live: { stream: "" }, prefs: { work: "lines", updates: true, showThinking: false, tools: true } }));
+  assert.deepEqual(shape(noLiveThink), ["user:" + ask.text]);
+});
+
+test("phone RunActivity still shows interim updates, thoughts, and tool calls when all three chat switches are off", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { storyChapters } = await import("../src/features/chat/activityStory");
+  const source = readFileSync(new URL("../src/features/chat/RunActivity.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /!showUpdates/, "RunActivity never gates updates on the Updates switch");
+  const r = run({
+    status: "Completed",
+    finished: at(30),
+    reasoning: [thought("t1", 2, "Checking logs.")],
+    steps: [step("a", 5)],
+  });
+  const chapters = storyChapters(r, [{ key: "u1", at: 10, text: "Found the cause." }]);
+  assert.ok(chapters.some((chapter) => chapter.thought?.text === "Checking logs."));
+  assert.ok(chapters.some((chapter) => chapter.steps.length === 1));
+  assert.ok(chapters.some((chapter) => chapter.items.some((item) => item.kind === "update" && item.update.text === "Found the cause.")));
+});
