@@ -54,6 +54,7 @@ import {
   type DesktopIndexRow,
   type DesktopIndexRowKey,
 } from "./projectLogic";
+import { projectAttention } from "./projectWorkspaceLogic";
 const api = window.botkins;
 const COLORS: ProjectColor[] = ["coral", "amber", "green", "teal", "blue", "violet", "pink", "gray"];
 const clean = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
@@ -173,7 +174,10 @@ function ProjectRow({ state, project: p, open }: { state: State; project: Projec
   const todo = p.todos.filter((t) => !t.done).length;
   // As the project's own page counts them: an archived chat is not listed there.
   const chats = state.chats.filter((c) => c.projectId === p.id && !c.archived && !c.projectChat).length;
+  const openTasks = (state.tasks ?? []).filter((t) => t.projectId === p.id && t.kind !== "epic" && t.status !== "archived" && t.status !== "done").length;
   const panels = state.panels.filter((x) => x.projectId === p.id).length;
+  const attention = projectAttention(state, p.id);
+  const blocked = attention.some((item) => item.tone === "negative");
   return (
     <button className="record-row" onClick={open}>
       <span className={"project-tile project-color " + (p.color ?? "")} aria-hidden="true">
@@ -182,11 +186,22 @@ function ProjectRow({ state, project: p, open }: { state: State; project: Projec
       <span className="row-main">
         <span className="row-title">{p.name}</span>
         <span className="row-sub">
-          {[p.folder ? p.folder.split(/[\\/]/).pop() : p.description?.split("\n")[0], plural(chats, "chat"), plural(todo, "open to-do"), panels ? plural(panels, "panel") : ""]
+          {[
+            p.folder ? p.folder.split(/[\\/]/).pop() : p.description?.split("\n")[0],
+            plural(chats, "chat"),
+            openTasks ? plural(openTasks, "open task") : "",
+            plural(todo, "open to-do"),
+            panels ? plural(panels, "panel") : "",
+          ]
             .filter(Boolean)
             .join(" · ")}
         </span>
       </span>
+      {attention.length > 0 && (
+        <span className={"pw-status " + (blocked ? "negative" : "needs-you")}>
+          {attention.length === 1 ? attention[0].badge : attention.length + " need you"}
+        </span>
+      )}
       {p.lastUsed > 0 && (
         <time className="row-value" title="Last used">
           {dateLabel(p.lastUsed)}
