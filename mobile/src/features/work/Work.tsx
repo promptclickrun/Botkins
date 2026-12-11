@@ -6,8 +6,8 @@
 import { type Href, router } from "expo-router";
 import { MenuView } from "@react-native-menu/menu";
 import { Activity as ActivityIcon, CircleDashed, FolderClosed, Plus, Trash2, Workflow as WorkflowIcon } from "lucide-react-native";
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, ScrollView, StyleSheet, Switch, View } from "react-native";
+import { type ComponentRef, createContext, memo, useContext, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { Alert, ScrollView, StyleSheet, Switch, useWindowDimensions, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
 import { projectColor } from "@/features/projects/colors";
 import type { Bot, BotTask, ChatSchedule, ChatSummary, Panel, Project, Workflow, WorkflowRun } from "@/link/types";
@@ -17,6 +17,7 @@ import { type AutomationsView, setPrefs, usePrefs } from "@/state/prefs";
 import { showToast, useApp } from "@/state/store";
 import { ago, clockTime, upcoming } from "@/state/time";
 import { BotAvatar, Button, Chip, Dot, EmptyState, Glass, Group, haptic, HoldMenu, IconButton, IconTile, Label, LiquidSegmented, Loading, Mascot, Page, radius, Row, Skeleton, space, switchColors, T, Tap, tint, useFrozenWhenHidden, useTabReady, useTheme } from "@/ui";
+import type { PageProps } from "@/ui/Screen";
 import { isFinished, routineName, routineSubtitle, SplitRow, taskSubtitle } from "./bits";
 import { buildNotifyTargetView } from "./notifyTargets";
 import { workflowGithubRevokedLabel } from "@/features/workflows/github";
@@ -264,6 +265,41 @@ function ScheduleRow({ chat, entry, bot }: { chat: ChatSummary; entry: ChatSched
 
 // Tasks
 
+// These pages use a ScrollView. Only working avatars need visibility checks.
+const TaskViewport = createContext<Set<() => void> | null>(null);
+
+export function TaskPage(props: PageProps) {
+  const [checks] = useState(() => new Set<() => void>());
+  const check = useCallback(() => checks.forEach((measure) => measure()), [checks]);
+  return (
+    <TaskViewport.Provider value={checks}>
+      <Page {...props} onViewportChange={check} />
+    </TaskViewport.Provider>
+  );
+}
+
+export function WorkingFace({ bot }: { bot: Bot }) {
+  const checks = useContext(TaskViewport);
+  const ref = useRef<ComponentRef<typeof View>>(null);
+  const { height } = useWindowDimensions();
+  const [still, setStill] = useState(false);
+  const measure = useCallback(() => {
+    ref.current?.measureInWindow((_x, y, _width, h) => {
+      if (h > 0) setStill(y + h <= 0 || y >= height);
+    });
+  }, [height]);
+  useEffect(() => {
+    checks?.add(measure);
+    measure();
+    return () => { checks?.delete(measure); };
+  }, [checks, measure]);
+  return (
+    <View ref={ref} collapsable={false} onLayout={measure}>
+      <BotAvatar bot={bot} size={40} state="working" still={still} />
+    </View>
+  );
+}
+
 export function TaskRow({
   task,
   bot,
@@ -298,7 +334,7 @@ export function TaskRow({
     ) : undefined;
   return (
     <SplitRow
-      leading={bot ? <BotAvatar bot={bot} size={40} state={task.status === "working" ? "working" : "idle"} /> : <IconTile icon={CircleDashed} color={colors.faint} size={40} />}
+      leading={bot ? (task.status === "working" ? <WorkingFace bot={bot} /> : <BotAvatar bot={bot} size={40} />) : <IconTile icon={CircleDashed} color={colors.faint} size={40} />}
       title={task.title}
       subtitle={subtitle}
       muted={task.status === "done"}
@@ -635,7 +671,7 @@ export default function Work() {
     allTasks: rawTasks,
   });
   return (
-    <Page
+    <TaskPage
       tab
       title="Work"
       actions={
@@ -658,7 +694,7 @@ export default function Work() {
           member={member}
         />
       )}
-    </Page>
+    </TaskPage>
   );
 }
 

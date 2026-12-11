@@ -1,3 +1,4 @@
+import { readProjectChanges } from "./useChangeCounts";
 import { FolderChoice } from "../projects/ProjectFolders";
 // A project's changes (the desktop's Project Changes, src/ProjectChanges.tsx): the branch, the
 // changed files with what was added and removed, one file's changes as text, and Commit all.
@@ -129,7 +130,7 @@ function ChangesBody({ id, inline, folder, choice }: ChangesProps & { folder?: s
     setBusy(true);
     setError("");
     try {
-      setChanges(await api.projectChanges(id, folder));
+      setChanges(await readProjectChanges(id, folder));
     } catch (e) {
       setError(messageOf(e));
     } finally {

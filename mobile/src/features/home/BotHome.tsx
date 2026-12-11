@@ -74,7 +74,7 @@ type RowDrag = {
  * is with); the others hold still, with a dot when they have something unread. A hold opens the
  * bot's page; a hold and then a slide carries the face along the row to a new place (rowDrag.ts).
  */
-function RowBot({ bot, index, size, drag, edge, on, voiceSource, unread, movable, onPick, onPage, onStep }: { bot: Bot; index: number; size: number; drag: RowDrag; /** Where the first slot starts in the row's content. */ edge: number; on: boolean; voiceSource: boolean; unread: boolean; /** Whether this face can be carried to a new place. */ movable: boolean; onPick: () => void; /** A hold on the face: the bot's page. */ onPage: () => void; /** One place left or right (VoiceOver). */ onStep: (by: -1 | 1) => void }) {
+function RowBot({ bot, index, size, drag, edge, on, still, voiceSource, unread, movable, onPick, onPage, onStep }: { bot: Bot; index: number; size: number; drag: RowDrag; /** Where the first slot starts in the row's content. */ edge: number; on: boolean; still: boolean; voiceSource: boolean; unread: boolean; /** Whether this face can be carried to a new place. */ movable: boolean; onPick: () => void; /** A hold on the face: the bot's page. */ onPage: () => void; /** One place left or right (VoiceOver). */ onStep: (by: -1 | 1) => void }) {
   const state = useBotActivity(bot.id);
   const status = activityLabel(state);
   const id = bot.id;
@@ -159,7 +159,7 @@ function RowBot({ bot, index, size, drag, edge, on, voiceSource, unread, movable
       {/* The large face is wider than its slot: it is drawn over the space the others left for it. */}
       <Animated.View style={[{ width: size, height: size }, face]}>
         <VoiceAvatarAnchor place={voiceSource ? "home" : undefined} size={size}>
-          <BotAvatar bot={bot} state={state} size={size} animated={on} />
+          <BotAvatar bot={bot} state={state} size={size} animated={on} still={still} />
         </VoiceAvatarAnchor>
       </Animated.View>
       {unread && !on && (
@@ -453,11 +453,19 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, fr
 
   // Tucked away and back: one short move on the native driver (Design rule 9). The row keeps its
   // place in the layout the whole time, so the chat under it does not shift when it goes.
+  const [hidden, setHidden] = useState(tucked);
   const tuck = useAnimatedValue(tucked ? 1 : 0);
   useEffect(() => {
     const run = RNAnimated.timing(tuck, { toValue: tucked ? 1 : 0, duration: TUCK.ms, easing: Easing.out(Easing.cubic), useNativeDriver: true });
-    run.start();
-    return () => run.stop();
+    if (!tucked) setHidden(false);
+    let current = true;
+    run.start(({ finished }) => {
+      if (current && finished && tucked) setHidden(true);
+    });
+    return () => {
+      current = false;
+      run.stop();
+    };
   }, [tucked, tuck]);
   const away = { opacity: tuck.interpolate({ inputRange: [0, 0.7, 1], outputRange: [1, 0, 0] }), transform: [{ translateY: tuck.interpolate({ inputRange: [0, 1], outputRange: [0, -TUCK.lift] }) }] };
   const small = { opacity: tuck.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 0, 1] }), transform: [{ translateY: tuck.interpolate({ inputRange: [0, 1], outputRange: [TUCK.lift / 2, 0] }) }] };
@@ -516,6 +524,7 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, fr
                   drag={drag}
                   edge={edgeRoom(width)}
                   on={i === at}
+                  still={(tucked && hidden) || (!dragging && !faceShown(i - at))}
                   voiceSource={!tucked && bot.id === chosen}
                   unread={unread.has(bot.id)}
                   // The primary bot stays first, except in unified view.

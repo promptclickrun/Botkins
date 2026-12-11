@@ -1,6 +1,7 @@
 // The chat's context window, opened from the meter in the chat's header: how full it is and what
 // fills it, the replies' tokens, the model's window, what is loaded for the chat, and Compact. It
 // shows what the desktop's panel shows (src/ContextDetails.tsx), plus what the phone also knows.
+import { useCacheClock, useCacheVisible } from "./useCacheClock";
 import { router, useLocalSearchParams } from "expo-router";
 import { CircleHelp } from "lucide-react-native";
 import { useEffect, useState } from "react";
@@ -19,7 +20,6 @@ import { defaultProviderOf } from "../models/shared";
 import {
   type BudgetPartTone,
   cacheBreakLabel,
-  cacheNeedsTick,
   cacheTone,
   type ChatCacheState,
   chatRuns,
@@ -270,17 +270,7 @@ export default function ContextSheet() {
 /** Prompt cache window details: live countdown, requested vs observed TTL, break reason, and 1h->5m mismatch notice. */
 function CacheSection({ cache }: { cache?: ChatCacheState | null }) {
   const { colors } = useTheme();
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!cacheNeedsTick(cache, Date.now())) return;
-    setNow(Date.now());
-    const id = setInterval(() => {
-      const t = Date.now();
-      setNow(t);
-      if (!cacheNeedsTick(cache, t)) clearInterval(id);
-    }, 30_000);
-    return () => clearInterval(id);
-  }, [cache]);
+  const now = useCacheClock(cache, useCacheVisible());
   if (!cache) return null;
   const resolved = resolveCacheState(cache, now);
   const label = formatCacheStatus(cache, now);

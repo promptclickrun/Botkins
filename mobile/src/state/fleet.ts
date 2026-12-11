@@ -17,7 +17,16 @@ const setUpdate = (id: string, update: AppUpdate | undefined) => useFleet.setSta
 const setResult = (id: string, result: FleetResult | undefined) => useFleet.setState((state) => ({ results: { ...state.results, [id]: result } }));
 
 /** Reads one computer's update; a computer that can't answer keeps what was read before. */
-export async function readHostUpdate(id: string): Promise<AppUpdate | undefined> {
+const pending = new Map<string, Promise<AppUpdate | undefined>>();
+export function readHostUpdate(id: string): Promise<AppUpdate | undefined> {
+  const current = pending.get(id);
+  if (current) return current;
+  const read = readUpdate(id).finally(() => pending.delete(id));
+  pending.set(id, read);
+  return read;
+}
+
+async function readUpdate(id: string): Promise<AppUpdate | undefined> {
   try {
     const update = await callHost<AppUpdate>(id, "appUpdateStatus");
     setUpdate(id, update);

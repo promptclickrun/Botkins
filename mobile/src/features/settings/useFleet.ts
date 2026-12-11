@@ -69,21 +69,27 @@ export function useHostMetas(): Record<string, Meta | undefined> {
 export function useFleetUpdates(hosts: readonly FleetHost[]) {
   const visible = useAppActive(useOnShow());
   const results = useFleet((state) => state.results);
-  const busy = hosts.filter((host) => {
+  const busy = new Set<string>();
+  const idle = new Set<string>();
+  for (const host of hosts) {
     const kind = results[host.id]?.kind;
-    return kind === "installing" || kind === "restarting";
-  });
-  const ids = [...new Set([...hosts.filter((host) => host.state === "online" && !host.member).map((host) => host.id), ...busy.map((host) => host.id)])].join("\n");
-  const fast = busy.length > 0;
+    if (kind === "installing" || kind === "restarting") busy.add(host.id);
+    else if (host.state === "online" && !host.member) idle.add(host.id);
+  }
+  useUpdatePoll(visible ? [...busy].join("\n") : "", 3000);
+  useUpdatePoll(visible ? [...idle].join("\n") : "", 30_000);
+  return { updates: useFleet((state) => state.updates), results };
+}
+
+function useUpdatePoll(ids: string, interval: number) {
   useEffect(() => {
-    if (!visible || !ids) return;
+    if (!ids) return;
     const list = ids.split("\n");
     const read = () => {
       for (const id of list) void readHostUpdate(id);
     };
     read();
-    const timer = setInterval(read, fast ? 3000 : 30_000);
+    const timer = setInterval(read, interval);
     return () => clearInterval(timer);
-  }, [visible, ids, fast]);
-  return { updates: useFleet((state) => state.updates), results };
+  }, [ids, interval]);
 }

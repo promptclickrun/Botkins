@@ -1,27 +1,17 @@
 // The context meter in a chat's header: a ring that fills with the share of the window in use,
 // tinted by how full it is, and the percent (plus live prompt cache countdown when tracked). A tap opens the context sheet.
+import { useCacheClock, useCacheVisible } from "./useCacheClock";
 import { router } from "expo-router";
-import { useEffect, useState } from "react";
 import { View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import type { ChatContext } from "@/link/types";
 import { T, Tap, useTheme } from "@/ui";
-import { cacheNeedsTick, cacheTone, contextPercent, contextTone, formatCacheStatus } from "./contextMath";
+import { cacheTone, contextPercent, contextTone, formatCacheStatus } from "./contextMath";
 
 export function ContextMeter({ chatId, context }: { chatId: string; context: ChatContext }) {
   const { colors } = useTheme();
-  const [cacheNow, setCacheNow] = useState(() => Date.now());
   const cache = context.cache;
-  useEffect(() => {
-    if (!cacheNeedsTick(cache, Date.now())) return;
-    setCacheNow(Date.now());
-    const id = setInterval(() => {
-      const now = Date.now();
-      setCacheNow(now);
-      if (!cacheNeedsTick(cache, now)) clearInterval(id);
-    }, 30_000);
-    return () => clearInterval(id);
-  }, [cache]);
+  const cacheNow = useCacheClock(cache, useCacheVisible());
   const percent = contextPercent(context);
   const tone = contextTone(percent);
   const cacheLabel = cache ? formatCacheStatus(cache, cacheNow) : null;

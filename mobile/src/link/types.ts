@@ -4124,7 +4124,7 @@ export type Calls = {
   addSkillFolderAt(path: string): { kind: "skill" | "plugin" | "folder"; name: string; count?: number; id?: string; enabled?: boolean };
   renameProject(id: string, name: string): void;
   /** What changed in a project's folder, one file's changes as text, and committing all of it. */
-  projectChanges(id: string, folder?: string): ProjectChanges;
+  projectChanges(id: string, folder?: string, detail?: "counts"): ProjectChanges;
   projectDiff(id: string, file: string, folder?: string): { text: string; truncated: boolean };
   projectCommit(id: string, message: string, folder?: string): string;
   moveTodo(projectId: string, todoId: string, delta: -1 | 1): void;

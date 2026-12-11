@@ -387,8 +387,13 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
   // Reading back up the chat, the chat screen tucks the row away: the row and its buttons take no
   // touches and are not read out, the small pill does both, and a tap on it asks for the row back.
   let asks = 0;
-  const tuckedBar = await mount(el("View", null, screen.root.root.findByType("ChatPane").props.bar({ menu: el("ChatMenu"), tucked: true, onOpen: () => void asks++ })));
+  const tuckFrame = (tucked: boolean) => el("View", null, screen.root.root.findByType("ChatPane").props.bar({ menu: el("ChatMenu"), tucked, onOpen: () => void asks++ }));
+  let finish: (state: { finished: boolean }) => void;
+  t.mock.method(native.Animated, "timing", () => ({ start(done) { finish = done; }, stop() {} }));
+  const tuckedBar = await mount(tuckFrame(true));
   t.after(tuckedBar.unmount);
+  const tuckedFaces = tuckedBar.root.root.findAllByType("Avatar").filter((face) => face.props.size === STRIP.face);
+  assert.deepEqual(tuckedFaces.map((face) => face.props.still), [true, true], "the hidden row pauses the head and every set of dots");
   const layers = tuckedBar.root.root.findAll((node) => node.type === "View" && typeof node.props.accessibilityElementsHidden === "boolean");
   assert.deepEqual(layers.map((layer) => [layer.props.pointerEvents, layer.props.accessibilityElementsHidden]), [["box-none", false], ["none", true]], "the pill, then the row");
   tuckedBar.root.root.findAllByType("Tap").find((tap) => /show your bots$/.test(tap.props.accessibilityLabel ?? ""))!.props.onPress();
@@ -396,6 +401,19 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
   // Nothing of the row is a panel: the view that holds both layers takes no touch itself, so the chat
   // under a tucked row scrolls and taps right up to the top of the screen.
   assert.equal(layers[0]!.parent!.props.pointerEvents, "box-none");
+  const tuckRow = (tucked: boolean) => act(async () => tuckedBar.root.update(tuckFrame(tucked)));
+  const stillFaces = () => tuckedBar.root.root.findAllByType("Avatar").filter((face) => face.props.size === STRIP.face && face.props.still).length;
+  await tuckRow(false);
+  assert.equal(stillFaces(), 0, "resume before revealing the row");
+  await tuckRow(true);
+  assert.equal(stillFaces(), 0, "keep moving until the tuck is finished");
+  const interrupted = finish!;
+  await tuckRow(false);
+  await act(async () => interrupted({ finished: true }));
+  await tuckRow(true);
+  assert.equal(stillFaces(), 0, "an interrupted tuck cannot freeze a later animation");
+  await act(async () => finish({ finished: true }));
+  assert.equal(stillFaces(), 2);
   assert.deepEqual(row.findAll((node) => node.type === "View" && typeof node.props.accessibilityElementsHidden === "boolean").map((layer) => layer.props.pointerEvents), ["none", "box-none"], "at the latest message it is the other way round");
 
   // The name tag: the bot's name and what it is for, a way to its page.
