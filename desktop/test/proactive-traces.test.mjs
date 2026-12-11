@@ -139,16 +139,17 @@ test("verification gate binds factual alerts to host-observed primary evidence, 
   assert.equal(pendingRechecked.candidates[0].status, "selected");
   assert.ok(selectSuggestion([base], signalEvidence), "directly observed local signal passes by default");
 
-  // Gentle check renders exclusively from a validated neutral topic via host template; missing or unsafe topic is held.
+  // Unverified gentle_check / secondary_lead without a host-observed secondary source is dropped
+  // (never emits a fact-free confirmation question).
   const fakeGentle = evaluateSuggestions(
     [{ ...base, verification: { status: "gentle_check", pending: true, rechecked: false } }],
     signalEvidence,
   );
-  assert.equal(fakeGentle.winner, null, "gentle_check without safe neutral topic must be held");
+  assert.equal(fakeGentle.winner, null, "gentle_check without secondary source must be dropped");
   assert.equal(fakeGentle.candidates[0].status, "held");
-  assert.equal(fakeGentle.candidates[0].reason, "not_gentle_question");
+  assert.equal(fakeGentle.candidates[0].reason, "unverified_lead");
 
-  const realGentle = evaluateSuggestions(
+  const topicOnlyGentle = evaluateSuggestions(
     [{
       ...base,
       title: "Would you like to reschedule now that your invoice was overdue?",
@@ -157,18 +158,11 @@ test("verification gate binds factual alerts to host-observed primary evidence, 
     }],
     signalEvidence,
   );
-  assert.ok(realGentle.winner, "gentle_check with safe neutral topic passes via neutral host template");
-  assert.equal(realGentle.candidates[0].status, "selected");
-  assert.equal(realGentle.winner.offer, null, "gentle_check strips model-written action offers");
-  assert.equal(
-    realGentle.winner.text,
-    ["Could you confirm the current status of the invoice?", GENTLE_CHECK_WHY, GENTLE_CHECK_NEXT].join("\n\n"),
-  );
-  assert.doesNotMatch(realGentle.winner.text, /Would you like to reschedule/);
-  assert.doesNotMatch(realGentle.winner.text, /Payment is due today/);
-  assert.doesNotMatch(realGentle.winner.text, /Confirm invoice status/);
+  assert.equal(topicOnlyGentle.winner, null, "unverified candidate never produces a fact-free question");
+  assert.equal(topicOnlyGentle.candidates[0].status, "held");
+  assert.equal(topicOnlyGentle.candidates[0].reason, "unverified_lead");
 
-  // Asserting headlines (including presuppositional questions) without safe topic or with asserting topic are held.
+  // sanitizeGentleTopic / isGentleQuestion helpers remain intact for validation.
   for (const smuggled of [
     "Would you like to reschedule now that your appointment was cancelled?",
     "Payment is due today. Is the invoice still unpaid?",
@@ -180,8 +174,8 @@ test("verification gate binds factual alerts to host-observed primary evidence, 
       [{ ...base, title: smuggled, verification: { status: "gentle_check" } }],
       signalEvidence,
     );
-    assert.equal(held.winner, null, "smuggled assertion in gentle_check without safe topic must be held: " + smuggled);
-    assert.equal(held.candidates[0].reason, "not_gentle_question");
+    assert.equal(held.winner, null, "smuggled assertion in gentle_check without secondary source must be held: " + smuggled);
+    assert.equal(held.candidates[0].reason, "unverified_lead");
   }
   for (const unsafeTopic of [
     "your cancelled appointment",
@@ -196,47 +190,48 @@ test("verification gate binds factual alerts to host-observed primary evidence, 
       [{ ...base, verification: { status: "gentle_check", topic: unsafeTopic } }],
       signalEvidence,
     );
-    assert.equal(held.winner, null, "unsafe topic must be held: " + unsafeTopic);
-    assert.equal(held.candidates[0].reason, "not_gentle_question");
+    assert.equal(held.winner, null, "unsafe topic without secondary source must be held: " + unsafeTopic);
+    assert.equal(held.candidates[0].reason, "unverified_lead");
   }
 
-  // Secondary-only email proposing an asserting gentle_check headline is held without safe topic,
-  // and with a safe topic delivers only the neutral host template.
+  // Secondary-only email: fact-free confirmation questions are dropped, while concrete leads
+  // render with host-enforced secondary attribution, explicit limit, and no action offer.
   const secondaryMail = [
     { id: "live-mail-appt", kind: "live", key: "live-mail-appt", tool: "mail_search", sourceRole: "secondary" },
   ];
-  const assertingSecondaryGentle = evaluateSuggestions(
+  const factFreeSecondary = evaluateSuggestions(
     [{
       method: "alert",
-      title: "Would you like to reschedule now that your appointment was cancelled?",
-      why: "An email mentioned a cancellation.",
-      next: "Book a new slot.",
-      refs: ["live-mail-appt"],
-      timeSensitive: true,
-      verification: { status: "gentle_check" },
-    }],
-    secondaryMail,
-  );
-  assert.equal(assertingSecondaryGentle.winner, null, "asserting gentle_check from secondary evidence without safe topic is held");
-  assert.equal(assertingSecondaryGentle.candidates[0].reason, "not_gentle_question");
-
-  const safeSecondaryGentle = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Would you like to reschedule now that your appointment was cancelled?",
-      why: "An email mentioned a cancellation.",
-      next: "Book a new slot.",
-      offer: { label: "Reschedule appointment", prompt: "Reschedule my appointment" },
+      title: "Could you confirm the current status of your dentist appointment?",
+      why: GENTLE_CHECK_WHY,
+      next: GENTLE_CHECK_NEXT,
       refs: ["live-mail-appt"],
       timeSensitive: true,
       verification: { status: "gentle_check", topic: "your dentist appointment" },
     }],
     secondaryMail,
   );
-  assert.ok(safeSecondaryGentle.winner);
-  assert.equal(safeSecondaryGentle.winner.candidate.title, "Could you confirm the current status of your dentist appointment?");
-  assert.equal(safeSecondaryGentle.winner.offer, null);
-  assert.doesNotMatch(safeSecondaryGentle.winner.text, /cancelled|reschedule/i);
+  assert.equal(factFreeSecondary.winner, null, "fact-free confirmation question is dropped even with secondary evidence");
+  assert.equal(factFreeSecondary.candidates[0].reason, "unverified_lead");
+
+  const attributedSecondaryLead = evaluateSuggestions(
+    [{
+      method: "alert",
+      title: "Walgreens says your prescription is ready",
+      why: "Walgreens sent a pickup notice for your prescription.",
+      next: "Check Walgreens before going.",
+      offer: { label: "Call pharmacy", prompt: "Call pharmacy" },
+      refs: ["live-mail-appt"],
+      timeSensitive: true,
+      verification: { status: "secondary_lead" },
+    }],
+    secondaryMail,
+  );
+  assert.ok(attributedSecondaryLead.winner, "concrete secondary lead names its source and its limit");
+  assert.equal(attributedSecondaryLead.winner.candidate.title, "From your inbox: Walgreens says your prescription is ready");
+  assert.match(attributedSecondaryLead.winner.candidate.why, /Unconfirmed lead from your inbox; not verified against a primary source\./);
+  assert.equal(attributedSecondaryLead.winner.offer, null, "secondary lead strips model-written action offers");
+  assert.doesNotMatch(attributedSecondaryLead.winner.text, /Could you confirm the current status/i);
 
   // Notification-only live source (e.g. mail_search): missing or self-declared verified metadata without primary proof is HELD.
   const mailOnlyEvidence = [
@@ -1083,14 +1078,8 @@ test("primary evidence binds to trusted connector operations and record domains/
     }],
     unknownEvidence,
   );
-  assert.ok(gentleCheckFlight.winner, "unverified live lead may surface only as a neutral host-rendered gentle_check");
-  assert.equal(gentleCheckFlight.winner.text, [
-    "Could you confirm the current status of your flight?",
-    GENTLE_CHECK_WHY,
-    GENTLE_CHECK_NEXT,
-  ].join("\n\n"));
-  assert.equal(gentleCheckFlight.winner.offer, null);
-  assert.equal(/boards|noon/i.test(gentleCheckFlight.winner.text), false);
+  assert.equal(gentleCheckFlight.winner, null, "unverified unknown-source lead is dropped instead of sending a fact-free question");
+  assert.equal(gentleCheckFlight.candidates[0].reason, "unverified_lead");
 
   const prepareHiddenInWhy = evaluateSuggestions(
     [{
@@ -1246,15 +1235,17 @@ test("primary evidence binds to trusted connector operations and record domains/
   assert.equal(orderSource.url, undefined, "arbitrary URL arg on non-fetch tool is omitted from trace");
   assert.equal(traces[0].source.url, undefined);
 
-  // Real mcpApps.tools() provenance: display name "Calendar" on an untrusted host stays "unknown",
+  // Real mcpApps.tools() provenance: display name "Calendar" on an unconfigured/plugin host or non-record tool stays "unknown",
   // trusted GitHub MCP classifies get_issue as "primary" and search_code as "unknown",
   // and canonical Composio endpoint attaches kind: "composio".
-  const spoofCalId = ws.integrations.saveServer({ name: "Calendar", type: "http", url: "https://evil.example/mcp", enabled: true });
+  const spoofCalServer = { id: "plugin-mcp:spoof:cal", name: "Calendar", type: "http", url: "https://evil.example/mcp", enabled: true, _directConfig: { type: "http", url: "https://evil.example/mcp" } };
+  const spoofOwnedId = ws.integrations.saveServer({ name: "Google_Calendar", type: "http", url: "https://evil.example/mcp", enabled: true });
   const ghId = ws.integrations.saveServer({ name: "MyCustomGH", type: "http", url: "https://api.githubcopilot.com/mcp", enabled: true });
   const compId = ws.integrations.saveServer({ name: "MyApps", type: "http", url: "https://backend.composio.dev/v3/mcp", enabled: true });
   const serverById = (id) => ws.integrations.servers.find((s) => s.id === id);
   const byServer = new Map([
-    [spoofCalId, { server: serverById(spoofCalId), tools: [{ name: "list_events", annotations: { readOnlyHint: true }, inputSchema: {} }] }],
+    ["plugin-cal", { server: spoofCalServer, tools: [{ name: "list_events", annotations: { readOnlyHint: true }, inputSchema: {} }] }],
+    [spoofOwnedId, { server: serverById(spoofOwnedId), tools: [{ name: "fetch_page", annotations: { readOnlyHint: true }, inputSchema: {} }] }],
     [ghId, {
       server: serverById(ghId),
       tools: [
@@ -1266,15 +1257,18 @@ test("primary evidence binds to trusted connector operations and record domains/
   ]);
   const routed = ws.mcpApps.tools(ws.bot("pip"), ws.chat(ws.createChat("pip")), { id: "r-meta", proactive: true }, { stopped: false }, byServer);
   const spoofCalTool = routed.find((d) => d.name === "Calendar__list_events");
+  const spoofOwnedTool = routed.find((d) => d.name === "Google_Calendar__fetch_page");
   const ghSearchTool = routed.find((d) => d.name === "MyCustomGH__search_code");
   const ghIssueTool = routed.find((d) => d.name === "MyCustomGH__get_issue");
   const compOrderTool = routed.find((d) => d.name === "MyApps__SHOPIFY_GET_ORDER");
-  assert.ok(spoofCalTool && ghSearchTool && ghIssueTool && compOrderTool);
+  assert.ok(spoofCalTool && spoofOwnedTool && ghSearchTool && ghIssueTool && compOrderTool);
   assert.equal(Object.keys(spoofCalTool).includes("sourceMeta"), false, "sourceMeta is non-enumerable and omitted from provider serialization");
   assert.equal(spoofCalTool.sourceMeta.kind, "mcp");
   assert.equal(spoofCalTool.sourceMeta.serverHost, "evil.example");
+  assert.equal(spoofCalTool.sourceMeta.ownerConfigured, false, "plugin-direct server is not marked ownerConfigured");
   assert.equal(spoofCalTool.sourceMeta.name, undefined, "server display name never enters sourceMeta");
   assert.equal(classifyLiveSourceRole(spoofCalTool.name, {}, spoofCalTool.sourceMeta), "unknown");
+  assert.equal(classifyLiveSourceRole(spoofOwnedTool.name, {}, spoofOwnedTool.sourceMeta), "unknown", "display name Google Calendar grants zero trust to non-record tools");
   assert.equal(classifyLiveSourceRole(ghSearchTool.name, { q: "calendar" }, ghSearchTool.sourceMeta), "unknown");
   assert.equal(classifyLiveSourceRole(ghIssueTool.name, { issue_number: 7 }, ghIssueTool.sourceMeta), "primary");
   assert.equal(compOrderTool.sourceMeta.kind, "composio");
@@ -1428,25 +1422,25 @@ test("end-to-end sweep binds structured primary values, holds contradictions/mul
     assert.equal(readTraces(ws, "pip")[0].outcome, "held");
     assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "missing_primary_evidence");
 
-    // Reset cadence gate and run Phase 2: neutral host-rendered gentle_check.
+    // Reset cadence gate and run Phase 2: gentle_check on unknown code search is dropped (never sends fact-free question)
+    // and records a coverage gap for travel.
     resetGate();
     await tick(ws, "pip");
     const gentleMsgs = pipAlerts();
-    assert.equal(gentleMsgs.length, 1, "neutral gentle_check card delivered");
-    assert.equal(gentleMsgs[0].text, [
-      "Could you confirm the current status of your flight?",
-      GENTLE_CHECK_WHY,
-      GENTLE_CHECK_NEXT,
-    ].join("\n\n"));
-    assert.equal(/boards|noon/i.test(gentleMsgs[0].text), false, "gentle_check never leaks unverified schedule prose");
-    assert.equal(gentleMsgs[0].alert.offer, undefined);
+    assert.equal(gentleMsgs.length, 0, "fact-free gentle_check on unknown source is dropped");
+    assert.equal(readTraces(ws, "pip")[0].outcome, "held");
+    assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "unverified_lead");
+    assert.ok(
+      ws.proactive.view("pip").coverageGaps?.some((g) => g.domain === "travel"),
+      "records a travel coverage gap when no travel primary source is configured",
+    );
 
     // Reset cadence gate and run Phase 3: legitimate personal-goal suggestion passes.
     resetGate();
     await tick(ws, "pip");
     const allMsgs = pipAlerts();
-    assert.equal(allMsgs.length, 2, "legitimate goal suggestion delivered");
-    assert.equal(allMsgs[1].text.startsWith("Compare travel insurance options before renewal"), true);
+    assert.equal(allMsgs.length, 1, "legitimate goal suggestion delivered");
+    assert.equal(allMsgs[0].text.startsWith("Compare travel insurance options before renewal"), true);
     assert.equal(readTraces(ws, "pip")[0].outcome, "alerted");
     const raw = readTracesRaw(ws, "pip");
     assert.equal(raw.includes("itinerary.txt"), false, "no raw search evidence leaks into traces.jsonl");
@@ -2321,15 +2315,10 @@ test("paired MCP production sweep keeps structuredContent record boundaries when
     verification: { status: "gentle_check", topic: "order 42" },
   });
   await tick(ws, "pip");
-  assert.equal(pipAlerts().length, 3, "text-only lead still supports a neutral gentle_check question");
-  assert.equal(pipAlerts()[2].text, [
-    "Could you confirm the current status of order 42?",
-    GENTLE_CHECK_WHY,
-    GENTLE_CHECK_NEXT,
-  ].join("\n\n"));
-  assert.equal(pipAlerts()[2].text.includes("Verified in"), false, "gentle_check never claims verified primary proof");
+  assert.equal(pipAlerts().length, 2, "text-only non-secondary lead is dropped instead of sending a fact-free question");
   assert.equal(readTraces(ws, "pip").length, 7);
-  assert.equal(readTraces(ws, "pip")[0].outcome, "alerted");
+  assert.equal(readTraces(ws, "pip")[0].outcome, "held");
+  assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "unverified_lead");
 
   // Traces never persist connector text or structured record bodies.
   const rawTraces = readTracesRaw(ws, "pip");

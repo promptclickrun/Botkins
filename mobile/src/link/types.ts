@@ -2005,12 +2005,16 @@ export type BackgroundSyncSettings = {
   mac?: { imessage?: BackgroundSyncSetting; mail?: BackgroundSyncSetting };
   composio?: Record<string, BackgroundSyncSetting>;
 };
+export type SourceRecordType = "calendar" | "task" | "order" | "billing" | "home" | "travel" | "issue";
+export type ProactiveCoverageGap = { domain: SourceRecordType; message: string; firstSeenAt: number; lastSeenAt: number; count: number };
 export type McpServer = {
   id: string;
   name: string;
   type: "stdio" | "http" | "sse";
   enabled: boolean;
   backgroundSync?: BackgroundSyncSetting;
+  recordTypes?: SourceRecordType[];
+  inferredRecordTypes?: SourceRecordType[];
   command?: string;
   args?: string[];
   /** Names only, never values. */
@@ -2027,6 +2031,7 @@ export type McpServerInput = {
   type: "stdio" | "http" | "sse";
   enabled?: boolean;
   backgroundSync?: BackgroundSyncSetting;
+  recordTypes?: SourceRecordType[] | null;
   command?: string;
   args?: string[];
   /** null keeps the stored value. */
@@ -2547,6 +2552,7 @@ export type ProactiveBot = Partial<ProactiveBotSettings> & {
   day?: string;
   log?: ProactiveLog[];
   nextReviewAt?: number;
+  coverageGaps?: ProactiveCoverageGap[];
   learning?: { rated: number; preferred: string[]; retired: string[];
     evaluation?: { trained: number; tested: number; baseline: number; previous: number; challenger: number; promoted: boolean };
   };
@@ -3701,6 +3707,8 @@ export type Calls = {
   proactiveAct(botId: string, runId: string, action: "take" | "later"): { chatId?: string; until?: number };
   /** Sets per-connector Background Sync ("background-sync-v1", owner only). */
   setBackgroundSync(kind: "mcp" | "mac" | "composio", target: string, setting: BackgroundSyncSetting): void;
+  /** Sets or resets per-connection proactive verification record types (owner only). */
+  setSourceRecordTypes(kind: "mcp" | "composio", target: string, recordTypes: SourceRecordType[] | null): void;
   /** Queries proactive run traces for a bot ("proactive-traces-v1", owner only). */
   proactiveTraces(botId: string, query?: ProactiveTraceQuery): ProactiveTrace[];
   /** Looks up one proactive run trace by runId or trace id ("proactive-traces-v1", owner only). */

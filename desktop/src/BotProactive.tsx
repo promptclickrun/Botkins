@@ -285,6 +285,16 @@ export default function BotProactive({ state, bot, setUpNow }: { state: State; b
         </button>
       )}
       {p.nextReviewAt && <p className="muted">Planned follow-up · {new Date(p.nextReviewAt).toLocaleString()}</p>}
+      {owner && !!p.coverageGaps?.length && (
+        <>
+          <h3>Verification coverage</h3>
+          <ul className="muted">
+            {p.coverageGaps.map((gap) => (
+              <li key={gap.domain}>{gap.message}.</li>
+            ))}
+          </ul>
+        </>
+      )}
       {p.learning && p.learning.rated > 0 && (
         <>
           <h3>What helped</h3>

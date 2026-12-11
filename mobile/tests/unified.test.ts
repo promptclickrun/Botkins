@@ -938,6 +938,16 @@ test("routeMobileCall routes proactiveTraces, proactiveTrace, and setBackgroundS
     hostId: "host-cloud",
     args: ["composio", "gmail", "deny"],
   });
+  assert.deepEqual(routeMobileCall("setSourceRecordTypes", ["mcp", remoteMcp, ["calendar"]], ctx), {
+    kind: "single",
+    hostId: "host-cloud",
+    args: ["mcp", "mcp-bank", ["calendar"]],
+  });
+  assert.deepEqual(routeMobileCall("setSourceRecordTypes", ["composio", "customcal", ["calendar"]], ctx), {
+    kind: "single",
+    hostId: "host-cloud",
+    args: ["composio", "customcal", ["calendar"]],
+  });
 });
 
 test("mergeUsageReports combines multi-host Usage reports with billing separation, decision savings, and scoped bot IDs", () => {

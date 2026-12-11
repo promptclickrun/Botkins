@@ -5596,6 +5596,28 @@ export class MockBackend {
       }
       throw new Error("Choose mcp, mac, or composio.");
     },
+    setSourceRecordTypes(kind, target, recordTypes) {
+      const allowed = ["calendar", "task", "order", "billing", "home", "travel", "issue"];
+      const normalized = recordTypes === null || recordTypes === undefined
+        ? null
+        : allowed.filter((t) => Array.isArray(recordTypes) && recordTypes.includes(t));
+      if (kind === "mcp") {
+        const srv = this.server(target);
+        if (normalized === null) delete srv.recordTypes;
+        else srv.recordTypes = normalized;
+        return { kind: "mcp", id: srv.id, recordTypes: normalized };
+      }
+      if (kind === "composio") {
+        const slug = String(target ?? "").trim().toLowerCase();
+        if (!slug) throw new Error("Choose a Composio toolkit.");
+        this.state.settings.sourceRecordTypes ??= { composio: {} };
+        this.state.settings.sourceRecordTypes.composio ??= {};
+        if (normalized === null) delete this.state.settings.sourceRecordTypes.composio[slug];
+        else this.state.settings.sourceRecordTypes.composio[slug] = normalized;
+        return { kind: "composio", id: slug, slug, recordTypes: normalized };
+      }
+      throw new Error("Choose mcp or composio.");
+    },
     removeMcpServer(id) {
       this.server(id);
       this.state.mcpServers = this.state.mcpServers.filter((s) => s.id !== id);

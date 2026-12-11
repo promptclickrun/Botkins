@@ -921,6 +921,7 @@ const SETTINGS_HOST_METHODS = new Set([
   "deleteMcpServer",
   "toggleMcpServer",
   "setBackgroundSync",
+  "setSourceRecordTypes",
   "saveSkill",
   "deleteSkill",
   "toggleSkill",

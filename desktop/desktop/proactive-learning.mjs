@@ -2,6 +2,13 @@
 // Recipes contain only known operations and source types. Feedback can change which
 // ones the bot tries, without writing to its profile, installed skills or permissions.
 import { createHash } from "node:crypto";
+import {
+  SOURCE_RECORD_TYPES,
+  applyOwnerRecordTypes,
+  classifyToolCapability,
+  isSecondaryMessagingTool,
+  normalizeOperationName,
+} from "./source-record-types.mjs";
 
 export const METHODS = {
   prepare: "Work back from a commitment to something the person can prepare ahead of time.",
@@ -22,7 +29,7 @@ export const SKILL_STEPS = {
 };
 const SOURCES = { goal: "open goals", memory: "saved memory", chat: "past conversations", signal: "Botkins activity", live: "a connected source" };
 const METHOD_LABELS = { prepare: "Preparation", connect: "Connections", discover: "Discovery", unblock: "Unblocking work", alert: "Alerts" };
-export const VERIFICATION_STATUSES = Object.freeze(["verified", "gentle_check", "secondary_only", "unverified", "failed"]);
+export const VERIFICATION_STATUSES = Object.freeze(["verified", "secondary_lead", "gentle_check", "secondary_only", "unverified", "failed"]);
 export const VERIFICATION_REASON_CODES = Object.freeze([
   "secondary_only",
   "unverified",
@@ -31,6 +38,7 @@ export const VERIFICATION_REASON_CODES = Object.freeze([
   "missing_primary_evidence",
   "mismatched_primary_evidence",
   "not_gentle_question",
+  "unverified_lead",
 ]);
 const SECONDARY_CONNECTORS = new Set([
   "mac_mail", "mac_imessage", "gmail", "outlook_mail", "imap", "mail", "email",
@@ -39,7 +47,7 @@ const SECONDARY_CONNECTORS = new Set([
   "helpscout", "twitter", "x", "reddit", "linkedin", "facebook", "instagram",
   "rss", "news",
 ]);
-const SECONDARY_OP_RE = /(?:^|_)(?:mail|email|emails|gmail|imap|inbox|mailbox|imessage|sms|mms|message|messages|messaging|text|texts|chat|chats|channel_history|conversation|conversations|notification|notifications|notify|digest|newsletter|newsletters|mention|mentions)(?:$|_)/;
+const SECONDARY_OP_RE = /(?:^|_)(?:mail|email|emails|gmail|imap|inbox|mailbox|imessage|sms|mms|message|messages|messaging|text_message|text_messages|chat|chats|channel_history|conversation|conversations|notification|notifications|notify|digest|newsletter|newsletters|mention|mentions)(?:$|_)/;
 const NON_PRIMARY_OP_RE = /(?:^|_)(?:search|query|grep|browse|scrape|crawl|crawler|web|http|curl|file|files|file_contents|directory|repo|repositories|wiki|wikipedia|docs|pages|create|update|patch|edit|delete|remove|post|send|reply|close|merge|cancel|archive|comment|add|set|put|trigger|run|execute|manage_connections)(?:$|_)/;
 
 // Positively allowlisted authoritative read operations per trusted connector, mapped to record types.
@@ -129,7 +137,7 @@ const ALL_KNOWN_TRUSTED_CONNECTORS = new Set(
 const CANDIDATE_DOMAIN_PATTERNS = {
   calendar: /\b(?:calendar|meeting|meetings|appointment|appointments|event|events|standup|dentist|doctor|interview|reschedule|rescheduled|calendar\s+invite|moved\s+to\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d))\b/i,
   order: /\b(?:order|orders|package|packages|parcel|parcels|shipment|shipments|shipped|delivery|deliveries|delivered|carrier|tracking|fulfillment|backorder|backordered|return\s+label|out\s+for\s+delivery)\b/i,
-  billing: /\b(?:invoice|invoices|bill|bills|billing|payment|payments|charge|charged|card\s+declined|overdue|unpaid|past[\s-]due|balance|overdrawn|subscription|renewed|refund|refunded|payout|bank\s+account)\b/i,
+  billing: /\b(?:invoice|invoices|bill|bills|billing|payment|payments|charge|charged|card\s+declined|unpaid|balance|overdrawn|subscription|renewed|refund|refunded|payout|bank\s+account)\b/i,
   travel: /\b(?:flight|flights|airline|boarding|gate\s+[a-z0-9]|terminal\s+[a-z0-9]|train|rail|itinerary|hotel|check-?in|booking|reservation|departs|departed|departure|layover)\b/i,
   issue: /\b(?:issue|issues|pull\s+request|\bpr\b|merge\s+request|commit|commits|branch|workflow|ci\b|build|deploy|deployment|release|ticket|tickets|incident|outage|monitor|sentry|github|gitlab|linear|jira|pagerduty|datadog)\b/i,
   task: /\b(?:task|tasks|todo|to-do|milestone|sprint|todoist|asana|trello|clickup)\b/i,
@@ -152,12 +160,13 @@ const SOURCE_ID_KEYS = new Set([
 const RECORD_COLLECTION_KEYS = [
   "items", "orders", "events", "issues", "pulls", "pull_requests", "invoices",
   "payments", "charges", "transactions", "subscriptions", "flights", "bookings",
-  "reservations", "tasks", "tickets", "shipments", "fulfillments", "deliveries",
-  "packages", "entities", "states", "records", "results", "value", "data", "response_data",
+  "reservations", "tasks", "todos", "todo_items", "reminders", "appointments",
+  "tickets", "shipments", "fulfillments", "deliveries",
+  "packages", "entities", "devices", "sensors", "repairs", "states", "records", "results", "value", "data", "response_data",
 ];
 const SINGLE_RECORD_WRAPPER_KEYS = [
   "order", "event", "invoice", "issue", "pull_request", "ticket", "flight",
-  "booking", "reservation", "task", "shipment", "package", "entity", "state",
+  "booking", "reservation", "task", "todo", "reminder", "appointment", "shipment", "package", "entity", "device", "sensor", "state",
   "payment", "subscription", "charge", "item", "record", "result", "response", "data", "response_data",
 ];
 const RECORD_STATUS_KEYS = new Set([
@@ -174,6 +183,8 @@ const RECORD_BOOL_STATUS_KEYS = {
   canceled: ["cancelled", null],
   paid: ["paid", "unpaid"],
   closed: ["closed", "open"],
+  completed: ["closed", "open"],
+  done: ["closed", "open"],
   overdue: ["overdue", null],
   delayed: ["delayed", null],
   locked: ["locked", "unlocked"],
@@ -337,7 +348,7 @@ const CANONICAL_STATUS_RULES = [
   },
   {
     key: "pending",
-    valueRe: /\b(?:pending|processing|unfulfilled|queued|awaiting|in[\s_-]*progress)\b/i,
+    valueRe: /\b(?:pending|processing|unfulfilled|queued|awaiting|in[\s_-]*progress|needs[\s_-]*action)\b/i,
     claimRe: /\b(?:pending|processing|unfulfilled|awaiting)\b/i,
   },
   {
@@ -387,8 +398,8 @@ const CANONICAL_STATUS_RULES = [
   },
   {
     key: "open",
-    valueRe: /\b(?:open|opened|reopened)\b/i,
-    claimRe: /\b(?:(?:is|are|was|were|still|remains?|left|status[:\s]+)\s+open|reopened|open\s+(?:issue|pr|pull\s+request|ticket|invoice|incident))\b/i,
+    valueRe: /\b(?:open|opened|reopened|needs[\s_-]*action|incomplete|todo)\b/i,
+    claimRe: /\b(?:(?:is|are|was|were|still|remains?|left|status[:\s]+)\s+open|reopened|open\s+(?:issue|pr|pull\s+request|ticket|invoice|incident|task|todo))\b/i,
   },
   {
     key: "locked",
@@ -580,7 +591,7 @@ function extractClockTimeTokens(text) {
 function extractDateAndWeekdayTokens(text) {
   if (typeof text !== "string" || !text) return [];
   const out = new Set();
-  for (const m of text.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) {
+  for (const m of text.matchAll(/\b(\d{4})-(\d{2})-(\d{2})(?=\b|[Tt]\d)/g)) {
     const y = Number(m[1]);
     const mo = Number(m[2]);
     const d = Number(m[3]);
@@ -661,7 +672,7 @@ function extractRoleTaggedDateClaims(text) {
     seen.add(key);
     out.push({ token, kind: "date", role });
   };
-  for (const m of text.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) {
+  for (const m of text.matchAll(/\b(\d{4})-(\d{2})-(\d{2})(?=\b|[Tt]\d)/g)) {
     const mo = Number(m[2]);
     const d = Number(m[3]);
     if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
@@ -1307,6 +1318,10 @@ function parseComposioSlug(rawSlug) {
       return { connector: prefix, operation: lower.slice(prefix.length + 1) };
     }
   }
+  const idx = lower.indexOf("_");
+  if (idx > 0 && idx < lower.length - 1) {
+    return { connector: lower.slice(0, idx), operation: lower.slice(idx + 1), inferredConnector: true };
+  }
   return { connector: "", operation: lower };
 }
 
@@ -1323,15 +1338,17 @@ function matchAuthoritativeRule(connector, operation) {
 }
 
 /**
- * Classifies a host-observed live tool read using trusted connector provenance (`sourceMeta`) and
- * the concrete operation name, never an untrusted MCP server display name.
+ * Classifies a host-observed live tool read using host-recorded provenance (`sourceMeta`) and
+ * capability/metadata (readOnlyHint, outputSchema, Composio action metadata, with operation-name
+ * heuristics as fallback). Static vendor/host allowlists serve only as a fast path, and user-editable
+ * MCP server display names are never consulted.
  *
- * Returns `{ role: "primary" | "secondary" | "unknown", connector, operation, recordTypes, recordIds }`.
- * - "secondary": email, messaging, chat, notifications, digests (never primary proof).
- * - "primary": ONLY a trusted connector executing an allowlisted authoritative record-read operation,
- *   bound to concrete `recordTypes` and extracted `recordIds`.
- * - "unknown": default closed (generic search, code search, file reads, untrusted/spoofed proxies,
- *   mixed Composio batches). Usable as leads for nonfactual suggestions, never primary proof.
+ * Returns `{ role: "primary" | "secondary" | "unknown", connector, operation, recordTypes, recordIds, records }`.
+ * - "secondary": email, messaging, chat, notifications, digests (always secondary, never primary proof).
+ * - "primary": an owner-configured or verified Composio/trusted-host connection executing a read-only
+ *   structured record read, bound to concrete `recordTypes`, `recordIds`, and observed `records`.
+ * - "unknown": default closed (web search/fetch, code search, file reads, write tools, untrusted or
+ *   unconfigured proxies, display-name spoofs, mixed Composio batches).
  */
 export function classifyLiveSource(toolName, args, sourceMeta = null, result = null) {
   const empty = { role: "unknown", connector: "", operation: "", recordTypes: [], recordIds: [], records: [] };
@@ -1343,6 +1360,8 @@ export function classifyLiveSource(toolName, args, sourceMeta = null, result = n
   const rawOp = typeof sourceMeta?.operation === "string" && sourceMeta.operation.trim()
     ? sourceMeta.operation.trim().toLowerCase()
     : baseTool;
+  const hasResult = result !== null && result !== undefined;
+  const isTextOnlyResult = () => hasResult && resolvePrimaryPayload(result).kind === "text";
 
   // 1. Mac Mail / iMessage are always secondary.
   if (sourceMeta?.kind === "mac") {
@@ -1370,11 +1389,21 @@ export function classifyLiveSource(toolName, args, sourceMeta = null, result = n
     if (entries.length === 0 || entries.some((e) => !e.slug)) {
       return { ...empty, connector: "composio", operation: rawOp };
     }
-    const items = entries.map((entry) =>
-      classifyLiveSource(entry.slug, entry.args, { kind: "composio", operation: entry.slug }, null),
-    );
+    const items = entries.map((entry) => {
+      const parsed = parseComposioSlug(entry.slug);
+      const override = parsed.connector && Array.isArray(sourceMeta?.composioRecordTypes?.[parsed.connector])
+        ? sourceMeta.composioRecordTypes[parsed.connector]
+        : undefined;
+      return classifyLiveSource(
+        entry.slug,
+        entry.args,
+        { kind: "composio", operation: entry.slug, ...(override !== undefined && { ownerRecordTypes: override }) },
+        null,
+      );
+    });
     if (items.every((item) => item.role === "secondary")) {
-      return { role: "secondary", connector: "composio", operation: rawOp, recordTypes: [], recordIds: [], records: [] };
+      const connectors = [...new Set(items.map((item) => item.connector).filter(Boolean))];
+      return { role: "secondary", connector: connectors.length === 1 ? connectors[0] : "composio", operation: rawOp, recordTypes: [], recordIds: [], records: [] };
     }
     if (items.every((item) => item.role === "primary")) {
       const recordTypes = [...new Set(items.flatMap((item) => item.recordTypes))];
@@ -1398,19 +1427,59 @@ export function classifyLiveSource(toolName, args, sourceMeta = null, result = n
   // 4. Trusted Composio single-tool execution (or direct canonical Composio slug without untrusted proxy prefix).
   const isCanonicalComposioSlug = !sourceMeta && (!proxyPrefix || proxyPrefix === "composio");
   if (sourceMeta?.kind === "composio" || isCanonicalComposioSlug) {
-    const { connector, operation } = parseComposioSlug(rawOp);
-    if (SECONDARY_CONNECTORS.has(connector) || SECONDARY_OP_RE.test(rawOp) || SECONDARY_OP_RE.test(operation)) {
+    const { connector, operation, inferredConnector } = parseComposioSlug(rawOp);
+    if (
+      SECONDARY_CONNECTORS.has(connector) ||
+      SECONDARY_OP_RE.test(rawOp) ||
+      SECONDARY_OP_RE.test(operation) ||
+      isSecondaryMessagingTool(operation || rawOp, { outputSchema: sourceMeta?.outputSchema, connector })
+    ) {
       return { role: "secondary", connector, operation: operation || rawOp, recordTypes: [], recordIds: [], records: [] };
     }
-    const rule = matchAuthoritativeRule(connector, operation);
-    if (rule) {
+    // Fast path: static authoritative rule.
+    if (!inferredConnector) {
+      const rule = matchAuthoritativeRule(connector, operation);
+      if (rule) {
+        const recordTypes = applyOwnerRecordTypes([...rule.recordTypes], sourceMeta?.ownerRecordTypes);
+        if (recordTypes.length === 0) return { ...empty, connector, operation: operation || rawOp };
+        return {
+          role: "primary",
+          connector,
+          operation,
+          recordTypes,
+          recordIds: extractSourceRecordIds(args, result),
+          records: extractPrimaryRecords(args, result, { connector, recordTypes }),
+        };
+      }
+    }
+    // Capability + metadata path for any Composio connector/action (including unlisted toolkits).
+    const cap = classifyToolCapability(
+      {
+        name: operation || rawOp,
+        readOnly: sourceMeta?.readOnly,
+        destructive: sourceMeta?.destructive,
+        outputSchema: sourceMeta?.outputSchema,
+        inputSchema: sourceMeta?.inputSchema,
+        title: sourceMeta?.title,
+        description: sourceMeta?.description,
+      },
+      {
+        ownerRecordTypes: sourceMeta?.ownerRecordTypes,
+        connector,
+        requireReadOnlyAnnotation: false,
+      },
+    );
+    if (cap.role === "secondary") {
+      return { role: "secondary", connector, operation: operation || rawOp, recordTypes: [], recordIds: [], records: [] };
+    }
+    if (cap.role === "primary" && (sourceMeta?.outputSchema || !isTextOnlyResult())) {
       return {
         role: "primary",
-        connector,
-        operation,
-        recordTypes: [...rule.recordTypes],
+        connector: connector || "composio",
+        operation: operation || rawOp,
+        recordTypes: cap.recordTypes,
         recordIds: extractSourceRecordIds(args, result),
-        records: extractPrimaryRecords(args, result, { connector, recordTypes: rule.recordTypes }),
+        records: extractPrimaryRecords(args, result, { connector: connector || "composio", recordTypes: cap.recordTypes }),
       };
     }
     return { ...empty, connector, operation: operation || rawOp };
@@ -1418,32 +1487,72 @@ export function classifyLiveSource(toolName, args, sourceMeta = null, result = n
 
   // 5. MCP server tools with host-supplied provenance (never trusts server.name / proxyPrefix).
   if (sourceMeta?.kind === "mcp") {
-    if (SECONDARY_OP_RE.test(rawOp)) {
-      return { role: "secondary", connector: "", operation: rawOp, recordTypes: [], recordIds: [], records: [] };
+    const trustedConnector = resolveTrustedMcpConnector(sourceMeta);
+    if (
+      SECONDARY_CONNECTORS.has(trustedConnector) ||
+      SECONDARY_OP_RE.test(rawOp) ||
+      isSecondaryMessagingTool(rawOp, { outputSchema: sourceMeta.outputSchema, connector: trustedConnector })
+    ) {
+      return { role: "secondary", connector: trustedConnector, operation: rawOp, recordTypes: [], recordIds: [], records: [] };
     }
-    const connector = resolveTrustedMcpConnector(sourceMeta);
-    if (!connector) return { ...empty, operation: rawOp };
-    if (SECONDARY_CONNECTORS.has(connector)) {
-      return { role: "secondary", connector, operation: rawOp, recordTypes: [], recordIds: [], records: [] };
+    // Fast path: static trusted vendor host or official stdio package.
+    if (trustedConnector) {
+      const strippedOp = rawOp.startsWith(trustedConnector + "_") ? rawOp.slice(trustedConnector.length + 1) : rawOp;
+      const rule = matchAuthoritativeRule(trustedConnector, strippedOp) ?? matchAuthoritativeRule(trustedConnector, rawOp);
+      if (rule) {
+        const recordTypes = applyOwnerRecordTypes([...rule.recordTypes], sourceMeta.ownerRecordTypes);
+        if (recordTypes.length === 0) return { ...empty, connector: trustedConnector, operation: rawOp };
+        return {
+          role: "primary",
+          connector: trustedConnector,
+          operation: strippedOp,
+          recordTypes,
+          recordIds: extractSourceRecordIds(args, result),
+          records: extractPrimaryRecords(args, result, { connector: trustedConnector, recordTypes }),
+        };
+      }
     }
-    const strippedOp = rawOp.startsWith(connector + "_") ? rawOp.slice(connector.length + 1) : rawOp;
-    const rule = matchAuthoritativeRule(connector, strippedOp) ?? matchAuthoritativeRule(connector, rawOp);
-    if (rule) {
-      return {
-        role: "primary",
-        connector,
-        operation: strippedOp,
-        recordTypes: [...rule.recordTypes],
-        recordIds: extractSourceRecordIds(args, result),
-        records: extractPrimaryRecords(args, result, { connector, recordTypes: rule.recordTypes }),
-      };
+    // General provenance + capability path: any connection the owner configured in Settings
+    // (from host-recorded provenance, never the display name) can be primary for read-only
+    // structured record reads.
+    if (sourceMeta.ownerConfigured === true) {
+      const cap = classifyToolCapability(
+        {
+          name: rawOp,
+          readOnly: sourceMeta.readOnly,
+          destructive: sourceMeta.destructive,
+          outputSchema: sourceMeta.outputSchema,
+          inputSchema: sourceMeta.inputSchema,
+          title: sourceMeta.title,
+          description: sourceMeta.description,
+        },
+        {
+          ownerRecordTypes: sourceMeta.ownerRecordTypes,
+          connector: trustedConnector,
+          requireReadOnlyAnnotation: true,
+        },
+      );
+      if (cap.role === "secondary") {
+        return { role: "secondary", connector: trustedConnector, operation: rawOp, recordTypes: [], recordIds: [], records: [] };
+      }
+      if (cap.role === "primary" && (sourceMeta.outputSchema || !isTextOnlyResult())) {
+        const effConnector = trustedConnector || "mcp";
+        return {
+          role: "primary",
+          connector: effConnector,
+          operation: rawOp,
+          recordTypes: cap.recordTypes,
+          recordIds: extractSourceRecordIds(args, result),
+          records: extractPrimaryRecords(args, result, { connector: effConnector, recordTypes: cap.recordTypes }),
+        };
+      }
     }
-    return { ...empty, connector, operation: rawOp };
+    return { ...empty, connector: trustedConnector, operation: rawOp };
   }
 
   // 6. Untrusted/unknown provenance (including bare "<DisplayName>__<op>" without trusted sourceMeta):
   // still flag secondary mail/messaging operations, but never grant primary status.
-  if (SECONDARY_OP_RE.test(rawOp) || SECONDARY_CONNECTORS.has(proxyPrefix)) {
+  if (SECONDARY_OP_RE.test(rawOp) || SECONDARY_CONNECTORS.has(proxyPrefix) || isSecondaryMessagingTool(rawOp, { connector: proxyPrefix })) {
     return { role: "secondary", connector: "", operation: rawOp, recordTypes: [], recordIds: [], records: [] };
   }
   return { ...empty, operation: rawOp };
@@ -1801,13 +1910,15 @@ const DOMAIN_NOUNS = {
   shipping: "Shipment",
   calendar: "Event",
   flight: "Flight",
+  travel: "Trip",
+  home: "Device",
   issue: "Issue",
   task: "Task",
 };
 
 function connectorDisplayName(connector) {
   const key = String(connector ?? "").trim().toLowerCase();
-  if (!key) return "the primary source";
+  if (!key || key === "mcp") return "your connected source";
   if (CONNECTOR_DISPLAY_NAMES[key]) return CONNECTOR_DISPLAY_NAMES[key];
   return key.charAt(0).toUpperCase() + key.slice(1);
 }
@@ -2320,9 +2431,65 @@ function signalSupportsCandidate(sigFact, candidate) {
   return true;
 }
 
+function secondarySourceLabel(fact) {
+  const connector = String(fact?.sourceConnector ?? "").trim().toLowerCase();
+  const op = normalizeOperationName(fact?.sourceOperation || fact?.tool || "");
+  if (
+    connector === "mac_mail" ||
+    connector === "gmail" ||
+    connector === "outlook_mail" ||
+    connector === "imap" ||
+    connector === "mail" ||
+    connector === "email" ||
+    /(?:^|_)(?:mail|email|emails|gmail|imap|inbox|mailbox)(?:$|_)/.test(op)
+  ) {
+    return "your inbox";
+  }
+  if (
+    connector === "mac_imessage" ||
+    connector === "sms" ||
+    connector === "slack" ||
+    connector === "discord" ||
+    connector === "telegram" ||
+    connector === "whatsapp" ||
+    connector === "teams" ||
+    connector === "microsoft_teams" ||
+    /(?:^|_)(?:imessage|sms|mms|message|messages|dm|dms|chat|chats|slack|teams)(?:$|_)/.test(op)
+  ) {
+    return "your messages";
+  }
+  return "a notification";
+}
+
+/**
+ * Renders an unconfirmed lead strictly from a host-observed secondary source (inbox or messages),
+ * naming its source and its limit. Returns null for fact-free questions or missing secondary evidence.
+ */
+export function renderSecondaryLead({ title = "", why = "", next = "" } = {}, secondaryFacts = []) {
+  const source = Array.isArray(secondaryFacts) ? secondaryFacts.find((f) => liveSourceRole(f) === "secondary") : null;
+  if (!source) return null;
+  const cleanTitle = shortText(title, 120);
+  const cleanWhy = shortText(why, 480);
+  const cleanNext = shortText(next, 300) || "Check the primary source to confirm.";
+  if (!cleanTitle || cleanTitle.includes("\n") || !cleanWhy) return null;
+  // Never deliver a fact-free confirmation question.
+  if (/^could\s+you\s+confirm\s+(?:the\s+current\s+status\s+of|whether)\b/i.test(cleanTitle)) return null;
+  if (isGentleQuestion({ title: cleanTitle }) && /not\s+been\s+confirmed\s+against\s+the\s+primary\s+source/i.test(cleanWhy)) return null;
+  const sourceLabel = secondarySourceLabel(source);
+  const prefix = `From ${sourceLabel}: `;
+  const attributedTitle = cleanTitle.toLowerCase().startsWith(prefix.toLowerCase())
+    ? cleanTitle.slice(0, 120)
+    : (prefix + cleanTitle).slice(0, 120);
+  const limitNote = `Unconfirmed lead from ${sourceLabel}; not verified against a primary source.`;
+  const attributedWhy = cleanWhy.toLowerCase().includes("not verified against a primary source")
+    ? cleanWhy.slice(0, 600)
+    : `${cleanWhy}${/[.!?]$/.test(cleanWhy) ? " " : ". "}${limitNote}`.slice(0, 600);
+  return { title: attributedTitle, why: attributedWhy, next: cleanNext, offer: null };
+}
+
 function verifyCandidate(
   verification,
-  { method, facts = [], byId = null, title = "", why = "", next = "", offer = null, timeSensitive = false } = {},
+  { method, facts = [], byId = null, title = "", why = "", next = "", offer = null, timeSensitive = false, availablePrimaryDomains = null } = {},
 ) {
   const hasFactsContext = Array.isArray(facts) && facts.length > 0;
   const factIds = new Set(facts.map((e) => e.id));
@@ -2338,17 +2505,25 @@ function verifyCandidate(
     if (verification.status === "secondary_only") return { error: "secondary_only", rendered: null };
     if (verification.status === "unverified") return { error: "unverified", rendered: null };
     if (verification.status === "failed") return { error: "failed", rendered: null };
-    if (verification.pending === true && verification.rechecked !== true && verification.status !== "gentle_check") {
+    const isLeadStatus = verification.status === "secondary_lead" || verification.status === "gentle_check";
+    if (verification.pending === true && verification.rechecked !== true && !isLeadStatus) {
       return { error: "pending_unrechecked", rendered: null };
     }
-    if (verification.status === "gentle_check") {
-      if (verification.topic !== undefined && !sanitizeGentleTopic(verification.topic)) {
-        return { error: "not_gentle_question", rendered: null };
+    if (isLeadStatus) {
+      // Never deliver a fact-free confirmation question. Drop unless backed by a host-observed
+      // secondary source with concrete facts, and only when no primary source covers that domain.
+      if (!hasFactsContext || secondaryLiveFacts.length === 0) {
+        return { error: "unverified_lead", rendered: null };
       }
-      if (hasFactsContext && !isGentleQuestion({ title })) {
-        return { error: "not_gentle_question", rendered: null };
+      if (availablePrimaryDomains && availablePrimaryDomains.size > 0) {
+        const domains = inferCandidateRecordTypes(finalCandidate).filter((d) => SOURCE_RECORD_TYPES.includes(d));
+        if (domains.length > 0 && domains.every((d) => availablePrimaryDomains.has(d))) {
+          return { error: "missing_primary_evidence", rendered: null };
+        }
       }
-      return { error: "", rendered: null };
+      const rendered = renderSecondaryLead({ title, why, next }, secondaryLiveFacts);
+      if (!rendered) return { error: "unverified_lead", rendered: null };
+      return { error: "", rendered };
     }
     if (verification.evidenceId && hasFactsContext) {
       const target = (byId ? byId.get(verification.evidenceId) : null) ?? facts.find((e) => e.id === verification.evidenceId);
@@ -2369,8 +2544,8 @@ function verifyCandidate(
 
   if (!hasFactsContext) return { error: "", rendered: null };
 
-  // Any non-gentle_check candidate referencing live external tool reads must verify against a bound
-  // host-observed primary record; unverified live leads must use a neutral host-rendered gentle_check.
+  // Any candidate referencing live external tool reads must verify against a bound
+  // host-observed primary record (or surface as an attributed secondary lead when no primary source exists).
   if (hasLive) {
     const id = verification?.evidenceId;
     if (verification?.status !== "verified" || !id) {
@@ -2436,14 +2611,20 @@ export function verificationFailure(verification, options = {}) {
  * codes only, never evidence text) and enforces the primary-source verification gate alongside dedupe
  * and recipe filtering.
  */
-export function evaluateSuggestions(proposals, evidence, learning, recent = []) {
+export function evaluateSuggestions(proposals, evidence, learning, recent = [], options = {}) {
   const byId = new Map(evidence.map((e) => [e.id, e]));
   const history = learning?.history ?? [];
   const catalog = new Map(skillCatalog(history).map((r) => [r.key, r]));
+  const availablePrimaryDomains = options?.availablePrimaryDomains instanceof Set
+    ? options.availablePrimaryDomains
+    : Array.isArray(options?.availablePrimaryDomains)
+      ? new Set(options.availablePrimaryDomains)
+      : null;
   let winner = null;
   let winnerIndex = -1;
   const candidates = [];
   const counts = { verificationHeld: 0, deduped: 0, retired: 0, weak: 0, invalid: 0 };
+  const unverifiedDomains = new Set();
   let firstHoldReason = "";
 
   const list = Array.isArray(proposals) ? proposals : [];
@@ -2501,25 +2682,19 @@ export function evaluateSuggestions(proposals, evidence, learning, recent = []) 
       traceEntry.filter = "retired_recipe";
       continue;
     }
-    const isGentle = verification?.status === "gentle_check";
-    let title = isGentle ? renderGentleCheckTitle(verification?.topic) : shortText(proposal.title, 120);
-    let why = isGentle ? GENTLE_CHECK_WHY : shortText(proposal.why, 600);
-    let next = isGentle ? GENTLE_CHECK_NEXT : shortText(proposal.next, 300);
-    // Unverified gentle checks never carry model-written text or action offers.
-    let offer = isGentle ? null : offerFrom(proposal.offer);
-    if (isGentle && !title) {
-      counts.verificationHeld++;
-      if (!firstHoldReason) firstHoldReason = "not_gentle_question";
-      traceEntry.status = "held";
-      traceEntry.filter = "verification";
-      traceEntry.reason = "not_gentle_question";
-      continue;
-    }
+    const isLead = verification?.status === "secondary_lead" || verification?.status === "gentle_check";
+    let title = shortText(proposal.title, 120);
+    let why = shortText(proposal.why, 600);
+    let next = shortText(proposal.next, 300);
+    // Unverified secondary leads never carry model-written action offers.
+    let offer = isLead ? null : offerFrom(proposal.offer);
     if (!title || !why || !next || title.includes("\n")) {
       counts.invalid++;
       traceEntry.filter = "invalid";
       continue;
     }
+    const candidateDomains = inferCandidateRecordTypes({ title, why, next, offer })
+      .filter((d) => SOURCE_RECORD_TYPES.includes(d));
     const verified = verifyCandidate(verification, {
       method,
       facts,
@@ -2529,16 +2704,21 @@ export function evaluateSuggestions(proposals, evidence, learning, recent = []) 
       next,
       offer,
       timeSensitive: proposal.timeSensitive === true,
+      availablePrimaryDomains,
     });
     if (verified.error) {
       counts.verificationHeld++;
       if (!firstHoldReason) firstHoldReason = verified.error;
+      for (const dom of candidateDomains) unverifiedDomains.add(dom);
       traceEntry.status = "held";
       traceEntry.filter = "verification";
       traceEntry.reason = verified.error;
       continue;
     }
-    // Host-render verified external primary-record facts strictly from observed fields.
+    if (isLead) {
+      for (const dom of candidateDomains) unverifiedDomains.add(dom);
+    }
+    // Host-render verified external primary-record facts or attributed secondary leads.
     if (verified.rendered) {
       title = verified.rendered.title;
       why = verified.rendered.why;
@@ -2577,8 +2757,8 @@ export function evaluateSuggestions(proposals, evidence, learning, recent = []) 
     }
     winnerIndex = i;
     traceEntry.status = "selected";
-    const rationale = isGentle ? "" : shortText(proposal.rationale, 400);
-    const rawDeadline = isGentle
+    const rationale = isLead ? "" : shortText(proposal.rationale, 400);
+    const rawDeadline = isLead
       ? undefined
       : (typeof proposal.deadlineAt === "number"
           ? proposal.deadlineAt
@@ -2589,7 +2769,7 @@ export function evaluateSuggestions(proposals, evidence, learning, recent = []) 
       priority, text: [title, why, next].join("\n\n"), refs, offer,
       ...(verification && {
         verification: {
-          status: verification.status,
+          status: isLead ? "secondary_lead" : verification.status,
           ...(validEvidenceId && { evidenceId: validEvidenceId }),
           ...(verification.pending && { pending: true }),
           ...(verification.rechecked && { rechecked: true }),
@@ -2624,13 +2804,19 @@ export function evaluateSuggestions(proposals, evidence, learning, recent = []) 
     ? { count: counts.verificationHeld, reason: firstHoldReason }
     : null;
 
-  return { winner, candidates, filters, held };
+  return {
+    winner,
+    candidates,
+    filters,
+    held,
+    unverifiedDomains: SOURCE_RECORD_TYPES.filter((d) => unverifiedDomains.has(d)),
+  };
 }
 
 /** Select at most one grounded suggestion. The model supplies the ideas, never the score,
  * votes or source types. Unknown evidence, weak candidates, unverified facts and repeats cannot reach delivery. */
-export function selectSuggestion(proposals, evidence, learning, recent = []) {
-  return evaluateSuggestions(proposals, evidence, learning, recent).winner;
+export function selectSuggestion(proposals, evidence, learning, recent = [], options = {}) {
+  return evaluateSuggestions(proposals, evidence, learning, recent, options).winner;
 }
 
 export function rememberSuggestion(gate, runId, example) {

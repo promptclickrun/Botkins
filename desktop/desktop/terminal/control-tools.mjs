@@ -92,6 +92,8 @@ export function toolsApi({ workspace, handlers, bot, signIns, log }) {
     enabled: server.enabled !== false,
     ...(server.exposure && { exposure: server.exposure }),
     ...(server.backgroundSync && { backgroundSync: server.backgroundSync }),
+    ...(Array.isArray(server.recordTypes) && { recordTypes: server.recordTypes }),
+    ...(Array.isArray(server.inferredRecordTypes) && server.inferredRecordTypes.length && { inferredRecordTypes: server.inferredRecordTypes }),
     ...(runs(server) ? { command: server.command, args: server.args ?? [], ...(server.cwd && { cwd: server.cwd }), runs: runs(server) } : { url: server.url }),
     env: server.env ?? [],
     headers: server.headers ?? [],
@@ -226,6 +228,12 @@ export function toolsApi({ workspace, handlers, bot, signIns, log }) {
       const kind = target.kind ?? "mcp";
       const id = kind === "mcp" ? tool(target.id).id : target.id;
       return handlers.setBackgroundSync(kind, id, target.setting);
+    },
+    async "tools.recordTypes"([target = {}]) {
+      if (!target || typeof target !== "object" || Array.isArray(target)) throw new ControlError("Give { kind, id, recordTypes } for record types.", "BAD_ARGUMENT");
+      const kind = target.kind ?? "mcp";
+      const id = kind === "mcp" ? tool(target.id).id : target.id;
+      return handlers.setSourceRecordTypes(kind, id, target.recordTypes);
     },
     /** Connects the tool once and lists what it offers. A tool that is a command is started for it; one that is switched off needs `options.agreed: true`. */
     async "tools.test"([ref, options]) {

@@ -173,6 +173,16 @@ export default function BotProactive() {
         </View>
       )}
       {!!p.nextReviewAt && <Row title="Planned follow-up" value={new Date(p.nextReviewAt).toLocaleString()} />}
+      {rules.all && !!p.coverageGaps?.length && (
+        <View>
+          <Label>Verification coverage</Label>
+          <Group>
+            {p.coverageGaps.map((gap) => (
+              <Row key={gap.domain} title={gap.message} />
+            ))}
+          </Group>
+        </View>
+      )}
       {!!p.learning?.rated && (
         <View>
           <Label>What helped</Label>

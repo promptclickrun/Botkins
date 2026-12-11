@@ -327,17 +327,24 @@ test("through the link: the owner sets anyone, a member only their own entry, ea
       await assert.rejects(sam.client.call("proactiveTraces", "bot-mira", {}), /Only the owner|can't do that/);
       await assert.rejects(sam.client.call("proactiveTrace", "bot-mira", ownersRun), /Only the owner|can't do that/);
       await assert.rejects(sam.client.call("setBackgroundSync", "composio", "gmail", "deny"), /Only the owner|can't do that/);
+      await assert.rejects(sam.client.call("setSourceRecordTypes", "composio", "customcal", ["calendar"]), /Only the owner|can't do that/);
 
       const mcpId = ownerParts.mcp?.[0]?.id;
       if (mcpId) {
         assert.deepEqual(await owner.call("setBackgroundSync", "mcp", mcpId, "deny"), { kind: "mcp", id: mcpId, setting: "deny" });
         await until(() => ownerParts.mcp?.find((s: any) => s.id === mcpId)?.backgroundSync === "deny", "mcp backgroundSync deny");
+        assert.deepEqual(await owner.call("setSourceRecordTypes", "mcp", mcpId, ["calendar", "task"]), { kind: "mcp", id: mcpId, recordTypes: ["calendar", "task"] });
+        await until(() => JSON.stringify(ownerParts.mcp?.find((s: any) => s.id === mcpId)?.recordTypes) === JSON.stringify(["calendar", "task"]), "mcp recordTypes override");
+        assert.deepEqual(await owner.call("setSourceRecordTypes", "mcp", mcpId, null), { kind: "mcp", id: mcpId, recordTypes: null });
+        await until(() => ownerParts.mcp?.find((s: any) => s.id === mcpId)?.recordTypes === undefined, "mcp recordTypes auto reset");
       }
       assert.deepEqual(await owner.call("setBackgroundSync", "mac", "imessage", "deny"), { kind: "mac", id: "imessage", setting: "deny" });
       assert.deepEqual(await owner.call("setBackgroundSync", "composio", "gmail", "deny"), { kind: "composio", id: "gmail", setting: "deny" });
+      assert.deepEqual(await owner.call("setSourceRecordTypes", "composio", "customcal", ["calendar"]), { kind: "composio", id: "customcal", slug: "customcal", recordTypes: ["calendar"] });
       await until(() => ownerParts.settings?.backgroundSync?.composio?.gmail === "deny", "composio backgroundSync deny");
       assert.equal(ownerParts.settings?.backgroundSync?.mac?.imessage, "deny");
       assert.equal("backgroundSync" in (sam.parts.settings ?? {}), false, "member parts redact settings.backgroundSync");
+      assert.equal("sourceRecordTypes" in (sam.parts.settings ?? {}), false, "member parts redact settings.sourceRecordTypes");
     });
 
     // A member's null takes only that member out; the owner's forgets everything.

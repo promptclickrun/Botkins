@@ -6,6 +6,25 @@ import { OWNER, proactiveEligible } from "./proactive-rules.mjs";
 export const PROACTIVE_TEAM = "proactive-team-v1";
 export const PROACTIVE_TRACES = "proactive-traces-v1";
 export const BACKGROUND_SYNC = "background-sync-v1";
+export const SOURCE_RECORD_TYPES = ["calendar", "task", "order", "billing", "home", "travel", "issue"];
+export const SOURCE_RECORD_TYPE_LABELS = {
+  calendar: "Calendar",
+  task: "Tasks",
+  order: "Orders",
+  billing: "Billing",
+  home: "Smart home",
+  travel: "Travel",
+  issue: "Issues",
+};
+export const COVERAGE_GAP_MESSAGES = {
+  calendar: "No calendar source that can confirm alerts",
+  task: "No task source that can confirm alerts",
+  order: "No order source that can confirm alerts",
+  billing: "No billing source that can confirm alerts",
+  home: "No smart home source that can confirm alerts",
+  travel: "No travel source that can confirm alerts",
+  issue: "No issue tracker source that can confirm alerts",
+};
 
 /** The setup steps, in order. Each has a title and one short line. */
 export const WIZARD_STEPS = ["people", "notify", "matters", "often"];
@@ -73,7 +92,9 @@ export const TRACE_FILTER_REASON = {
   pending_unrechecked: "Pending record not rechecked",
   missing_primary_evidence: "No primary source evidence in this run",
   mismatched_primary_evidence: "Verification evidence did not match this run",
-  not_gentle_question: "Gentle check must ask a question",
+  not_gentle_question: "Fact-free verification question dropped",
+  unverified_lead: "Unverified lead without a secondary source",
+  no_primary_source: "No primary source configured for this domain",
   missing_text: "Missing headline, reason, or next step",
   missing_refs: "No matching evidence in this run",
   invalid_method: "Unsupported suggestion type",
