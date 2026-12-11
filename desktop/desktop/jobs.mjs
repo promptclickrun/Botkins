@@ -155,6 +155,13 @@ export function githubRepoOf(url) {
 export function pullRequestUrlOf(text) {
   return /https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+/.exec(String(text ?? ""))?.[0] ?? null;
 }
+/** Extracts a pull request number from a GitHub PR URL or plain numeric ref, or null. */
+export function pullRequestNumberOf(ref) {
+  const text = String(ref ?? "").trim();
+  const urlMatch = /https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/(\d+)/.exec(text);
+  if (urlMatch) return urlMatch[1];
+  return /^\d+$/.test(text) ? text : null;
+}
 
 const commitOidOf = (value) => {
   if (!value) return null;
@@ -178,23 +185,41 @@ export function mergeMethodFlag(info) {
   return "--merge";
 }
 
-/** Parses `gh pr list --state merged --json url,mergeCommit,mergedAt` output into `{ url, mergeCommit? }` or null. */
-export function parseMergedPrList(stdout) {
+const mergeMethodName = (flag) => (flag === "--squash" ? "squash" : flag === "--rebase" ? "rebase" : "merge");
+
+/** Whether a `gh pr merge` error looks like a branch protection or ruleset refusal (not a merge conflict). */
+export function isBranchRuleRefusal(detail) {
+  const text = String(detail ?? "");
+  if (/merge conflict|cannot be cleanly/i.test(text)) return false;
+  return /policy prohibits|rule violation|ruleset|branch protection|protected branch|approving review|review is required|required review|code ?owner|pull_request rule/i.test(text);
+}
+
+/** Parses `gh pr list --state merged --json url,mergeCommit,headRefOid,mergedAt` into newest-first entries. */
+export function parseMergedPrs(stdout) {
   try {
     const list = JSON.parse(String(stdout ?? ""));
-    if (!Array.isArray(list) || !list.length) return null;
+    if (!Array.isArray(list) || !list.length) return [];
     const sorted = [...list].sort((a, b) => Date.parse(b?.mergedAt || "") - Date.parse(a?.mergedAt || ""));
-    const first = sorted[0];
-    const url = pullRequestUrlOf(first?.url);
-    const mergeCommit = commitOidOf(first?.mergeCommit);
-    if (!url && !mergeCommit) return null;
-    return { ...(url && { url }), ...(mergeCommit && { mergeCommit }) };
+    const out = [];
+    for (const item of sorted) {
+      const url = pullRequestUrlOf(item?.url);
+      const mergeCommit = commitOidOf(item?.mergeCommit);
+      const headRefOid = typeof item?.headRefOid === "string" && item.headRefOid.trim() ? item.headRefOid.trim() : null;
+      if (!url && !mergeCommit) continue;
+      out.push({ ...(url && { url }), ...(mergeCommit && { mergeCommit }), ...(headRefOid && { headRefOid }) });
+    }
+    return out;
   } catch {
-    return null;
+    return [];
   }
 }
 
-/** Parses `gh pr view --json state,url,mergeCommit` output into `{ state, url?, mergeCommit? }` or null. */
+/** Parses `gh pr list --state merged` output into the newest `{ url, mergeCommit?, headRefOid? }` or null. */
+export function parseMergedPrList(stdout) {
+  return parseMergedPrs(stdout)[0] ?? null;
+}
+
+/** Parses `gh pr view --json state,url,mergeCommit,headRefOid` output into `{ state, url?, mergeCommit?, headRefOid? }` or null. */
 export function parsePrView(stdout) {
   try {
     const data = JSON.parse(String(stdout ?? ""));
@@ -202,7 +227,8 @@ export function parsePrView(stdout) {
     const state = typeof data.state === "string" ? data.state.trim().toUpperCase() : "";
     const url = pullRequestUrlOf(data.url);
     const mergeCommit = commitOidOf(data.mergeCommit);
-    return { ...(state && { state }), ...(url && { url }), ...(mergeCommit && { mergeCommit }) };
+    const headRefOid = typeof data.headRefOid === "string" && data.headRefOid.trim() ? data.headRefOid.trim() : null;
+    return { ...(state && { state }), ...(url && { url }), ...(mergeCommit && { mergeCommit }), ...(headRefOid && { headRefOid }) };
   } catch {
     return null;
   }
@@ -251,7 +277,10 @@ export function parsePullRequestChecks(res) {
         const failed = checks.filter((c) => checkBucket(c) === "fail");
         if (failed.length) return { state: "failed", checks, failed, summary: formatFailedChecks(failed) };
         const pending = checks.filter((c) => checkBucket(c) === "pending");
-        if (pending.length || res?.code === 8) return { state: "pending", checks };
+        if (pending.length || res?.code === 8) {
+          const pendingNames = pending.map((c) => String(c?.name || "").trim()).filter(Boolean);
+          return { state: "pending", checks, pending, pendingNames };
+        }
         return { state: "passed", checks, required: true };
       }
     } catch {}
@@ -330,6 +359,8 @@ export class Jobs {
     this.gh = ghCli;
     /** Interval between `gh pr checks` polls while required checks are pending. Tests lower this. */
     this.checkPollMs = 15_000;
+    /** Maximum time to wait for pending required checks before blocking the task (2 hours). Tests lower this. */
+    this.checkMaxWaitMs = 2 * 60 * 60_000;
     // A setup can't still be running after a restart: it was cut off.
     for (const chat of ws.state.chats ?? []) {
       if (chat.job?.setup === "running") Object.assign(chat.job, { setup: "failed", setupError: SETUP_INTERRUPTED });
@@ -666,7 +697,8 @@ export class Jobs {
   }
   /**
    * Whether a job's branch is already merged: its PR is merged on GitHub (`gh pr list --state merged` or
-   * `gh pr view`), or its head commit is already an ancestor of `origin/<default>`. Never touches the local checkout.
+   * `gh pr view`, matching the branch's head commit against `headRefOid`), or its head commit is already an
+   * ancestor of `origin/<default>`. Never touches the local checkout.
    */
   async branchMerged(chatId, { target, prUrl } = {}) {
     const chat = this.ws.state.chats.find((c) => c.id === chatId);
@@ -680,24 +712,38 @@ export class Jobs {
     const hasUncommitted = hasWorktree ? (await changedPaths(job.path)).some((path) => !setupOnly(job, path)) : false;
     if (hasUncommitted) return { merged: false };
     const cwd = hasWorktree ? job.path : job.root;
+    const head =
+      (await git(job.root, ["rev-parse", "-q", "--verify", "refs/heads/" + job.branch], { allowFail: true }))?.trim() ||
+      (hasWorktree ? (await git(job.path, ["rev-parse", "-q", "--verify", "HEAD"], { allowFail: true }))?.trim() : null) ||
+      null;
+    const prCoversHead = async (headRefOid) => {
+      if (!head) return true;
+      if (!headRefOid) return false;
+      if (head === headRefOid) return true;
+      return (await gitCode(job.root, ["merge-base", "--is-ancestor", head, headRefOid])).code === 0;
+    };
     const resolvedTarget = target !== undefined ? target : await this.pullRequestTarget(chatId).catch(() => null);
     const knownUrl = prUrl || job.prUrl || null;
     if (resolvedTarget) {
       const listed = await this.gh(
-        ["pr", "list", "--repo", resolvedTarget.repo, "--head", job.branch, "--state", "merged", "--limit", "1", "--json", "url,mergeCommit,mergedAt"],
+        ["pr", "list", "--repo", resolvedTarget.repo, "--head", job.branch, "--state", "merged", "--limit", "10", "--json", "url,mergeCommit,headRefOid,mergedAt"],
         { cwd },
       );
-      const mergedPr = listed.code === 0 ? parseMergedPrList(listed.stdout) : null;
-      if (mergedPr) return { merged: true, via: "pr", ...mergedPr };
+      if (listed.code === 0) {
+        for (const mergedPr of parseMergedPrs(listed.stdout)) {
+          if (await prCoversHead(mergedPr.headRefOid)) {
+            return { merged: true, via: "pr", ...(mergedPr.url && { url: mergedPr.url }), ...(mergedPr.mergeCommit && { mergeCommit: mergedPr.mergeCommit }) };
+          }
+        }
+      }
       if (knownUrl) {
-        const viewed = await this.gh(["pr", "view", knownUrl, "--repo", resolvedTarget.repo, "--json", "state,url,mergeCommit"], { cwd });
+        const viewed = await this.gh(["pr", "view", knownUrl, "--repo", resolvedTarget.repo, "--json", "state,url,mergeCommit,headRefOid"], { cwd });
         const info = viewed.code === 0 ? parsePrView(viewed.stdout) : null;
-        if (info?.state === "MERGED") {
+        if (info?.state === "MERGED" && (await prCoversHead(info.headRefOid))) {
           return { merged: true, via: "pr", ...(info.url && { url: info.url }), ...(info.mergeCommit && { mergeCommit: info.mergeCommit }) };
         }
       }
     }
-    const head = (await git(job.root, ["rev-parse", "-q", "--verify", "refs/heads/" + job.branch], { allowFail: true }))?.trim();
     if (!head || (job.baseSha && head === job.baseSha)) return { merged: false };
     const originUrl = (await git(job.root, ["remote", "get-url", "origin"], { allowFail: true }))?.trim();
     if (!originUrl) return { merged: false };
@@ -809,14 +855,16 @@ export class Jobs {
     return parsePullRequestChecks(res);
   }
   /**
-   * Merges an open pull request on GitHub using the repository's normal merge method (no `--admin` bypass, no local
-   * checkout merge). Records `mergeCommit` on the job and drops the worktree once merged.
+   * Merges an open pull request on GitHub using the repository's normal merge method (no local checkout merge).
+   * When `bypassRules` is true (opt-in per project) and branch rules refuse the merge after required checks passed,
+   * retries once as a ruleset bypass actor via `gh api -X PUT repos/<repo>/pulls/<n>/merge`. Records `mergeCommit` on
+   * the job and drops the worktree once merged.
    */
-  mergePullRequest(chatId, { url, repo } = {}) {
+  mergePullRequest(chatId, { url, repo, bypassRules = false } = {}) {
     const chat = this.job(chatId);
-    return this.holding(chat, () => this.mergePullRequestHeld(chat, { url, repo }));
+    return this.holding(chat, () => this.mergePullRequestHeld(chat, { url, repo, bypassRules }));
   }
-  async mergePullRequestHeld(chat, { url, repo }) {
+  async mergePullRequestHeld(chat, { url, repo, bypassRules = false }) {
     const job = chat.job;
     const cwd = (job.path && existsSync(job.path) ? job.path : job.root) || process.cwd();
     const target = repo ? { repo } : await this.pullRequestTarget(chat.id);
@@ -840,8 +888,42 @@ export class Jobs {
         await this.markMergedHeld(job, { url: pr.url || prRef, repo: target.repo, mergeCommit: pr.mergeCommit });
         return { ok: true, alreadyMerged: true, url: pr.url || prRef, ...(pr.mergeCommit && { mergeCommit: pr.mergeCommit }) };
       }
-      const detail = (merged.stderr || merged.stdout || "").trim() || "Pull request merge was refused.";
-      return { ok: false, reason: detail };
+      const firstError = (merged.stderr || merged.stdout || "").trim() || "Pull request merge was refused.";
+      if (bypassRules && isBranchRuleRefusal(firstError)) {
+        const prNumber = pullRequestNumberOf(pr?.url || prRef);
+        if (prNumber) {
+          const method = mergeMethodName(info.mergeFlag);
+          const retried = await this.gh(
+            ["api", "-X", "PUT", "repos/" + target.repo + "/pulls/" + prNumber + "/merge", "-f", "merge_method=" + method],
+            { cwd },
+          );
+          if (retried.code === 0) {
+            let apiData = null;
+            try {
+              apiData = JSON.parse(String(retried.stdout ?? ""));
+            } catch {}
+            if (apiData?.merged !== false) {
+              const finalUrl = pr?.url || prRef;
+              let commit = typeof apiData?.sha === "string" && apiData.sha.trim() ? apiData.sha.trim() : null;
+              if (!commit) {
+                const afterView = await this.gh(["pr", "view", prRef, "--repo", target.repo, "--json", "state,url,mergeCommit"], { cwd });
+                commit = afterView.code === 0 ? parsePrView(afterView.stdout)?.mergeCommit || null : null;
+              }
+              await this.markMergedHeld(job, { url: finalUrl, repo: target.repo, mergeCommit: commit });
+              return { ok: true, bypassed: true, url: finalUrl, ...(commit && { mergeCommit: commit }) };
+            }
+          }
+          const afterView = await this.gh(["pr", "view", prRef, "--repo", target.repo, "--json", "state,url,mergeCommit"], { cwd });
+          const afterPr = afterView.code === 0 ? parsePrView(afterView.stdout) : null;
+          if (afterPr?.state === "MERGED") {
+            await this.markMergedHeld(job, { url: afterPr.url || prRef, repo: target.repo, mergeCommit: afterPr.mergeCommit });
+            return { ok: true, alreadyMerged: true, url: afterPr.url || prRef, ...(afterPr.mergeCommit && { mergeCommit: afterPr.mergeCommit }) };
+          }
+          const retryError = (retried.stderr || retried.stdout || "").trim() || "Ruleset bypass merge was refused.";
+          return { ok: false, reason: firstError + "\nRuleset bypass retry also failed: " + retryError };
+        }
+      }
+      return { ok: false, reason: firstError };
     }
     if (pr?.state && pr.state !== "MERGED") {
       return { ok: false, reason: "Pull request did not merge (state: " + pr.state + ")." };

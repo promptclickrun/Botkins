@@ -337,9 +337,10 @@ function childRow(ws, run, agent) {
   const open = [...(live ? ws.interactions.openFor(live.task) : []), ...nestedOpen];
   const rawStatus = STATUS[agent.status] ?? "running";
   const runEnded = run.status !== "Working" && ws.active?.get(run.chatId)?.run !== run;
+  const backgroundRunning = Boolean(agent.childWork && !agent.finished && (live || nestedLive || agent.stoppable));
   const status = open.length
     ? "waiting"
-    : rawStatus === "running" && !live && !nestedLive && runEnded
+    : rawStatus === "running" && !live && !nestedLive && !backgroundRunning && runEnded
       ? run.status === "Stopped" ? "stopped" : run.status === "Needs you" || run.status === "Failed" ? "failed" : "done"
       : rawStatus;
   const ended = status !== "running" && status !== "waiting";

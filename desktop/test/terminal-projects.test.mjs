@@ -708,3 +708,20 @@ test("tasks are tied from the command line, and a bot's working notes are read a
   assert.deepEqual(lines, ["notes.remove " + note.id]);
   assert.equal(everything().split("\n").filter((line) => line.includes("Changed from the command line")).join("\n").includes("API key"), false);
 });
+
+test("projects ship-bypass toggles opt-in ruleset bypass on and off and logs the change", { skip }, async (t) => {
+  const { botkins, changes } = await service(t);
+  await botkins(["projects", "add", "--name", "Launch"]);
+  const initial = (await botkins(["projects", "ship-bypass", "Launch", "--json"])).json();
+  assert.equal(initial.shipBypassRules, false);
+  const enabled = (await botkins(["projects", "ship-bypass", "Launch", "on", "--json"])).json();
+  assert.equal(enabled.shipBypassRules, true);
+  assert.match((await botkins(["projects", "ship-bypass", "Launch"])).out, /allows Ship to bypass branch rulesets/);
+  const disabled = (await botkins(["projects", "ship-bypass", "Launch", "off", "--json"])).json();
+  assert.equal(disabled.shipBypassRules, false);
+  assert.equal((await botkins(["projects", "ship-bypass", "Launch", "maybe"])).exit, 2);
+  assert.deepEqual(
+    (await changes()).filter((line) => line.startsWith("projects.shipBypass")),
+    ["projects.shipBypass", "projects.shipBypass Launch", "projects.shipBypass", "projects.shipBypass Launch"],
+  );
+});

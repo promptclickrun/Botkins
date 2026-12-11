@@ -816,8 +816,8 @@ test("autonomous Ship sends back to Build when a required check fails and merges
   assert.ok(log.sent.some((s) => s.prompt.includes("Desktop tests") && s.prompt.includes("2 assertions failed")), "Build received the failing check output");
 });
 
-test("autonomous Ship moves to blocked with the reason when branch rules refuse the merge", async (t) => {
-  const { ws, dir, folder, add } = shipSetup(t, {
+test("autonomous Ship moves to blocked with the reason when branch rules refuse the merge (default off)", async (t) => {
+  const { ws, dir, folder, calls, add } = shipSetup(t, {
     gh: (args) => {
       if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
       if (args[0] === "repo") return { code: 0, stdout: repoJson("SQUASH"), stderr: "" };
@@ -840,16 +840,84 @@ test("autonomous Ship moves to blocked with the reason when branch rules refuse 
   assert.equal(task.prUrl, "https://github.com/acme/app/pull/15");
   assert.equal(task.mergeCommit, undefined, "not marked merged when merge was refused");
   assert.match(task.problem, /Base branch policy prohibits the merge/);
+  assert.equal(calls.some((a) => a[0] === "api"), false, "ruleset bypass is off by default");
 });
 
-test("Ship skips already-merged GitHub PR branches without touching the local checkout or reporting clashes", async (t) => {
+test("opt-in project.shipBypassRules retries once via gh api after required checks pass, and blocks with both errors if retry fails", async (t) => {
+  let retryFails = false;
+  const { ws, dir, folder, projectId, calls, add } = shipSetup(t, {
+    gh: (args) => {
+      if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+      if (args[0] === "repo") return { code: 0, stdout: repoJson("SQUASH"), stderr: "" };
+      if (args[0] === "pr" && args[1] === "list") return { code: 0, stdout: args.includes("merged") ? "[]" : "\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "create") return { code: 0, stdout: "https://github.com/acme/app/pull/18\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "checks") return { code: 0, stdout: JSON.stringify([{ name: "CI", state: "SUCCESS", bucket: "pass" }]), stderr: "" };
+      if (args[0] === "pr" && args[1] === "merge") {
+        return { code: 1, stdout: "", stderr: "GraphQL: Base branch policy prohibits the merge (At least 1 approving review is required)" };
+      }
+      if (args[0] === "api") {
+        if (retryFails) return { code: 1, stdout: "", stderr: "gh: Resource not accessible by integration (HTTP 403)" };
+        return { code: 0, stdout: JSON.stringify({ sha: "bypass18sha", merged: true, message: "Pull Request successfully merged" }), stderr: "" };
+      }
+      if (args[0] === "pr" && args[1] === "view") {
+        return { code: 0, stdout: JSON.stringify({ state: "OPEN", url: "https://github.com/acme/app/pull/18", mergeCommit: null }), stderr: "" };
+      }
+      return { code: 1, stdout: "", stderr: "unexpected: " + args.join(" ") };
+    },
+  });
+  fakeGithubRemote(dir, folder);
+  ws.projects.update(projectId, { shipBypassRules: true });
+  assert.equal(ws.projects.get(projectId).shipBypassRules, true);
+
+  // Path 1: ruleset bypass retry succeeds after required checks passed.
+  const okTask = add("Bypass merge succeeds");
+  await waitFor(ws, () => okTask.status === "done", "ruleset bypass retry to merge PR");
+  assert.equal(okTask.mergeCommit, "bypass18sha");
+  assert.equal(okTask.mergedSha, "bypass18sha");
+  const apiCall = calls.find((a) => a[0] === "api");
+  assert.deepEqual(apiCall, ["api", "-X", "PUT", "repos/acme/app/pulls/18/merge", "-f", "merge_method=squash"]);
+
+  // Path 2: bypass retry also fails -> blocks with BOTH errors.
+  retryFails = true;
+  const failTask = add("Bypass merge refused");
+  await waitFor(ws, () => failTask.status === "blocked", "failed bypass retry to block task");
+  assert.equal(failTask.mergeCommit, undefined);
+  assert.match(failTask.problem, /Base branch policy prohibits the merge/);
+  assert.match(failTask.problem, /Resource not accessible by integration/);
+});
+
+test("Ship skips already-merged GitHub PR branches when headRefOid matches, and never skips when a different head used the same branch name", async (t) => {
+  let prHeadOid = null;
+  let mergedNew = false;
   const { ws, dir, folder, calls, add } = shipSetup(t, {
     gh: (args) => {
       if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+      if (args[0] === "repo") return { code: 0, stdout: repoJson("SQUASH"), stderr: "" };
       if (args[0] === "pr" && args[1] === "list" && args.includes("merged")) {
+        const branch = args[args.indexOf("--head") + 1];
+        const head = prHeadOid ?? git(folder, "rev-parse", branch);
         return {
           code: 0,
-          stdout: JSON.stringify([{ url: "https://github.com/acme/app/pull/21", mergeCommit: { oid: "merged21sha" }, mergedAt: "2026-12-10T20:00:00Z" }]),
+          stdout: JSON.stringify([{ url: "https://github.com/acme/app/pull/21", mergeCommit: { oid: "merged21sha" }, headRefOid: head, mergedAt: "2026-12-10T20:00:00Z" }]),
+          stderr: "",
+        };
+      }
+      if (args[0] === "pr" && args[1] === "list") return { code: 0, stdout: "\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "create") return { code: 0, stdout: "https://github.com/acme/app/pull/22\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "checks") return { code: 0, stdout: JSON.stringify([{ name: "CI", state: "SUCCESS", bucket: "pass" }]), stderr: "" };
+      if (args[0] === "pr" && args[1] === "merge") {
+        mergedNew = true;
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      if (args[0] === "pr" && args[1] === "view") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            state: mergedNew ? "MERGED" : "OPEN",
+            url: "https://github.com/acme/app/pull/22",
+            headRefOid: "0000000000000000000000000000000000000000",
+            mergeCommit: mergedNew ? { oid: "new22sha" } : null,
+          }),
           stderr: "",
         };
       }
@@ -863,6 +931,7 @@ test("Ship skips already-merged GitHub PR branches without touching the local ch
   git(folder, "commit", "-q", "-m", "local main moved on");
   const headBefore = git(folder, "rev-parse", "HEAD");
 
+  // Matching headRefOid -> passes as Merged without opening/merging a PR or touching local checkout.
   const task = add("Already merged PR");
   await waitFor(ws, () => task.status === "done", "already-merged PR to pass Ship");
   assert.equal(task.prUrl, "https://github.com/acme/app/pull/21");
@@ -872,6 +941,172 @@ test("Ship skips already-merged GitHub PR branches without touching the local ch
   assert.equal(task.problem, undefined, "no checkout clash reported");
   assert.match(task.stageHistory.at(-1).note, /^Merged/);
   assert.equal(calls.some((a) => a[0] === "pr" && (a[1] === "create" || a[1] === "merge")), false, "did not open or re-merge a PR");
+
+  // Same branch name, DIFFERENT headRefOid (old merged PR) -> branchMerged returns false, Ship opens & merges new PR.
+  prHeadOid = headBefore; // an unrelated commit (not equal to new branch head, and new head is not its ancestor)
+  const fresh = add("Fresh work same branch");
+  await waitFor(ws, () => fresh.status === "done", "new branch with same name as old merged PR to open and merge its own PR");
+  assert.equal(fresh.prUrl, "https://github.com/acme/app/pull/22", "opened a fresh PR instead of matching the old merged PR");
+  assert.equal(fresh.mergeCommit, "new22sha");
+  assert.ok(calls.some((a) => a[0] === "pr" && a[1] === "create"), "created PR for new work");
+
+  // Direct unit check: branchMerged returns merged:false when knownUrl points to a merged PR with an older headRefOid
+  // (branch has additional commits after the merged PR's head).
+  const chatId = fresh.threadChatId;
+  const chat = ws.chat(chatId);
+  chat.job.state = "open";
+  const oldHead = git(folder, "rev-parse", fresh.branch + "~1");
+  ws.jobs.gh = async (args) => {
+    if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+    if (args[0] === "pr" && args[1] === "list" && args.includes("merged")) {
+      return { code: 0, stdout: JSON.stringify([{ url: "https://github.com/acme/app/pull/21", mergeCommit: { oid: "oldsha" }, headRefOid: oldHead, mergedAt: "2026-12-10T20:00:00Z" }]), stderr: "" };
+    }
+    if (args[0] === "pr" && args[1] === "view") {
+      return { code: 0, stdout: JSON.stringify({ state: "MERGED", url: "https://github.com/acme/app/pull/21", mergeCommit: { oid: "oldsha" }, headRefOid: oldHead }), stderr: "" };
+    }
+    return { code: 1, stdout: "", stderr: "unexpected" };
+  };
+  const check = await ws.jobs.branchMerged(chatId, { prUrl: "https://github.com/acme/app/pull/21" });
+  assert.equal(check.merged, false, "commits after a merged PR's headRefOid are not treated as merged");
+});
+
+test("Ship blocks after checkMaxWaitMs when required checks stay pending forever", async (t) => {
+  const { ws, dir, folder, add } = shipSetup(t, {
+    gh: (args) => {
+      if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+      if (args[0] === "repo") return { code: 0, stdout: repoJson("SQUASH"), stderr: "" };
+      if (args[0] === "pr" && args[1] === "list") return { code: 0, stdout: args.includes("merged") ? "[]" : "\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "create") return { code: 0, stdout: "https://github.com/acme/app/pull/25\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "checks") {
+        return {
+          code: 8,
+          stdout: JSON.stringify([
+            { name: "Build", state: "SUCCESS", bucket: "pass" },
+            { name: "Expected CI", state: "EXPECTED", bucket: "pending" },
+            { name: "Lint", state: "IN_PROGRESS", bucket: "pending" },
+          ]),
+          stderr: "",
+        };
+      }
+      return { code: 1, stdout: "", stderr: "unexpected" };
+    },
+  });
+  fakeGithubRemote(dir, folder);
+  ws.jobs.checkPollMs = 5;
+  ws.jobs.checkMaxWaitMs = 25;
+  const task = add("Stuck check task");
+  await waitFor(ws, () => task.status === "blocked", "pending check timeout to block task");
+  assert.equal(task.stageId, "ship");
+  assert.match(task.problem, /^Required checks still pending after 25ms: Expected CI, Lint$/);
+
+  // With the default 2h window and a persisted shipChecksStartedAt older than 2h, message formats as "after 2h: ...".
+  ws.jobs.checkMaxWaitMs = 2 * 60 * 60_000;
+  ws.tasks.move(task.id, "ready");
+  task.shipChecksStartedAt = Date.now() - 2 * 60 * 60_000 - 1000;
+  await waitFor(ws, () => task.status === "blocked", "2h persisted pending timeout to block task");
+  assert.equal(task.problem, "Required checks still pending after 2h: Expected CI, Lint");
+});
+
+test("startup resumes working auto Ship and person-approved Ship tasks across a service restart", async (t) => {
+  let allowMerge = false;
+  let mergedAuto = false;
+  let mergedApproved = false;
+  const { ws, dir, folder, projectId, add } = shipSetup(t, {
+    gh: (args) => {
+      if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+      if (args[0] === "repo") return { code: 0, stdout: repoJson("SQUASH"), stderr: "" };
+      if (args[0] === "pr" && args[1] === "list") return { code: 0, stdout: args.includes("merged") ? "[]" : "\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "create") return { code: 0, stdout: "https://github.com/acme/app/pull/40\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "checks") {
+        return { code: 8, stdout: JSON.stringify([{ name: "Tests", state: "IN_PROGRESS", bucket: "pending" }]), stderr: "" };
+      }
+      return { code: 1, stdout: "", stderr: "unexpected" };
+    },
+  });
+  fakeGithubRemote(dir, folder);
+  ws.projects.update(projectId, { shipBypassRules: true });
+  ws.jobs.checkPollMs = 60_000;
+
+  // 1) Auto Ship task parked waiting on pending checks.
+  const autoTask = add("Resume auto ship");
+  await waitFor(ws, () => autoTask.stageId === "ship" && autoTask.status === "working" && autoTask.prUrl === "https://github.com/acme/app/pull/40", "auto Ship to open PR and wait on checks");
+
+  // 2) Human-gated Ship task approved by owner while checks are pending.
+  const gatedPipe = ws.pipelines.save({
+    name: "Gated Resume",
+    projectId,
+    stages: [
+      { name: "Build", mappedStatus: "working", entryAction: { kind: "run", actor: "assignee", where: "worktree" }, exitGate: { kind: "auto" } },
+      { name: "Ship", mappedStatus: "review", entryAction: { kind: "ship", mode: "bring_in" }, exitGate: { kind: "merged", sendBackTo: "build" } },
+    ],
+  });
+  const gatedId = ws.tasks.save({ title: "Resume approved ship", assignee: { kind: "bot", id: bots(ws)[0] }, status: "ready", projectId, pipelineId: gatedPipe.id });
+  const gatedTask = ws.tasks.get(gatedId);
+  await waitFor(ws, () => gatedTask.stageId === "ship" && gatedTask.status === "review", "gated Ship to reach gate");
+  // Mock PR #41 for gatedTask when owner approves.
+  ws.jobs.gh = async (args) => {
+    if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+    if (args[0] === "repo") return { code: 0, stdout: repoJson("SQUASH"), stderr: "" };
+    if (args[0] === "pr" && args[1] === "list") return { code: 0, stdout: args.includes("merged") ? "[]" : "\n", stderr: "" };
+    if (args[0] === "pr" && args[1] === "create") return { code: 0, stdout: "https://github.com/acme/app/pull/41\n", stderr: "" };
+    if (args[0] === "pr" && args[1] === "checks") return { code: 8, stdout: JSON.stringify([{ name: "Tests", state: "IN_PROGRESS", bucket: "pending" }]), stderr: "" };
+    return { code: 1, stdout: "", stderr: "unexpected" };
+  };
+  await ws.pipelines.decide(gatedId, "approve", { actor: { kind: "person", id: "owner" } });
+  assert.equal(gatedTask.status, "working");
+  assert.equal(gatedTask.prUrl, "https://github.com/acme/app/pull/41");
+
+  // Simulate a service restart: close workspace and create a fresh Workspace from disk.
+  ws.close();
+  allowMerge = true;
+  const restarted = new Workspace(join(dir, "data"), async () => ({ listModels: async () => models }), () => {});
+  t.after(() => restarted.close());
+  // Both Ship tasks must survive startup in "working" (not marked "Botkins closed before this task finished.") and project.shipBypassRules persists.
+  assert.equal(restarted.projects.get(projectId).shipBypassRules, true, "shipBypassRules persisted across restart");
+  const rAuto = restarted.tasks.get(autoTask.id);
+  const rGated = restarted.tasks.get(gatedId);
+  assert.equal(rAuto.status, "working");
+  assert.equal(rGated.status, "working");
+
+  restarted.jobs.checkPollMs = 5;
+  restarted.jobs.gh = async (args) => {
+    if (args[0] === "auth") return { code: 0, stdout: "", stderr: "" };
+    if (args[0] === "repo") return { code: 0, stdout: repoJson("SQUASH"), stderr: "" };
+    if (args[0] === "pr" && args[1] === "list") {
+      if (args.includes("merged")) return { code: 0, stdout: "[]", stderr: "" };
+      const head = args[args.indexOf("--head") + 1];
+      return { code: 0, stdout: head === rAuto.branch ? "https://github.com/acme/app/pull/40\n" : "https://github.com/acme/app/pull/41\n", stderr: "" };
+    }
+    if (args[0] === "pr" && args[1] === "checks") {
+      return allowMerge
+        ? { code: 0, stdout: JSON.stringify([{ name: "Tests", state: "SUCCESS", bucket: "pass" }]), stderr: "" }
+        : { code: 8, stdout: JSON.stringify([{ name: "Tests", state: "IN_PROGRESS", bucket: "pending" }]), stderr: "" };
+    }
+    if (args[0] === "pr" && args[1] === "merge") {
+      if (args.includes("https://github.com/acme/app/pull/40")) mergedAuto = true;
+      if (args.includes("https://github.com/acme/app/pull/41")) mergedApproved = true;
+      return { code: 0, stdout: "", stderr: "" };
+    }
+    if (args[0] === "pr" && args[1] === "view") {
+      const is40 = args.includes("https://github.com/acme/app/pull/40");
+      const done = is40 ? mergedAuto : mergedApproved;
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          state: done ? "MERGED" : "OPEN",
+          url: is40 ? "https://github.com/acme/app/pull/40" : "https://github.com/acme/app/pull/41",
+          headRefOid: "0000000000000000000000000000000000000000",
+          mergeCommit: done ? { oid: is40 ? "resumed40sha" : "resumed41sha" } : null,
+        }),
+        stderr: "",
+      };
+    }
+    return { code: 1, stdout: "", stderr: "unexpected: " + args.join(" ") };
+  };
+
+  await waitFor(restarted, () => rAuto.status === "done" && rGated.status === "done", "both Ship tasks to resume and merge after restart");
+  assert.equal(rAuto.mergeCommit, "resumed40sha");
+  assert.equal(rGated.mergeCommit, "resumed41sha");
 });
 
 test("Ship passes when the branch head is already an ancestor of origin/<default>, skipping local merge and clashes", async (t) => {

@@ -4815,6 +4815,8 @@ export type Project = {
   brief?: ProjectBrief;
   /** The task pipeline new tasks in the project move through ("task-pipelines-v1"). */
   defaultPipelineId?: string;
+  /** Opt-in: allow Ship to retry once via GitHub's merge API as a ruleset bypass actor after required checks pass. */
+  shipBypassRules?: boolean;
   folders?: string[];
   mode?: ChatMode;
   id: string;

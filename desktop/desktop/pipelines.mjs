@@ -57,14 +57,64 @@ const waitPoll = (ms) =>
     const timer = setTimeout(resolve, Math.max(0, ms));
     timer.unref?.();
   });
+function formatCheckWait(ms) {
+  if (ms >= 3_600_000 && ms % 3_600_000 === 0) return ms / 3_600_000 + "h";
+  if (ms >= 60_000 && ms % 60_000 === 0) return ms / 60_000 + "m";
+  if (ms >= 1_000 && ms % 1_000 === 0) return ms / 1_000 + "s";
+  return Math.max(0, Math.round(ms)) + "ms";
+}
 
 export class Pipelines {
   constructor(ws) {
     this.ws = ws;
     // A Bring in done from the Repo card or the thread passes a Ship gate that waits on it.
     ws.events?.on("job.broughtIn", ({ chat }) => this.broughtIn(chat));
-    /** Tasks whose stage is starting (a worktree being made): the dispatcher doesn't start them twice. */
+    /** Tasks whose stage is starting (a worktree being made) or shipping: never started twice. */
     this.starting = new Set();
+    this.resumeTimer = null;
+    this.closed = false;
+  }
+  close() {
+    this.closed = true;
+    if (this.resumeTimer) {
+      clearTimeout(this.resumeTimer);
+      this.resumeTimer = null;
+    }
+  }
+  /** Whether a working task sitting in a Ship stage should be resumed across a restart instead of blocked. */
+  canResumeShip(task) {
+    if (!task || task.status !== "working" || task.stoppedAt != null || !task.threadChatId || !this.owns(task)) return false;
+    const stage = this.stageOfTask(task);
+    if (stage?.entryAction?.kind !== "ship") return false;
+    if (stage.exitGate.kind === "auto") {
+      if (stage.entryAction.mode === "pr") return Boolean(task.prUrl || task.stageResults?.[stage.id]);
+      return true;
+    }
+    return !task.gate && Boolean(task.prUrl || task.shipApprovedBy);
+  }
+  /** Schedules resuming in-flight Ship tasks once startup finishes (next tick so callers and tests finish setup). */
+  scheduleResume() {
+    if (this.closed || this.resumeTimer) return;
+    if (!(this.ws.state.tasks ?? []).some((t) => this.canResumeShip(t))) return;
+    this.resumeTimer = setTimeout(() => {
+      this.resumeTimer = null;
+      if (!this.closed && !this.ws.closing) this.resumeShips();
+    }, 0);
+    this.resumeTimer.unref?.();
+  }
+  /** Resumes every working Ship task that survived a service restart. */
+  resumeShips() {
+    if (this.closed || this.ws.closing) return;
+    for (const task of this.ws.state.tasks ?? []) {
+      if (!this.canResumeShip(task)) continue;
+      const stage = this.stageOfTask(task);
+      if (!stage) continue;
+      if (stage.exitGate.kind === "auto") {
+        this.autoShip(task, stage, { by: "system", localFallback: stage.entryAction.mode !== "pr" });
+      } else {
+        this.watchPullRequestShip(task, stage, null, task.prUrl || null, { by: task.shipApprovedBy || "person" });
+      }
+    }
   }
 
   // ── Pipelines ──────────────────────────────────────────────────────────────────────────────
@@ -274,6 +324,8 @@ export class Pipelines {
   }
   block(task, problem, by = "system") {
     delete task.gate;
+    delete task.shipChecksStartedAt;
+    delete task.shipApprovedBy;
     this.setStatus(task, "blocked", { by, note: problem, problem });
   }
 
@@ -640,17 +692,31 @@ export class Pipelines {
     this.ws.save();
     return this.finishPullRequestShip(task, stage, target, pr.url, { by, waitInline, current });
   }
-  /** Waits for required checks on `url` and merges once green, sending back on check failure or blocking on merge errors. */
+  /** Waits for required checks on `url` and merges once green, sending back on check failure or blocking on merge errors or timeout. */
   async finishPullRequestShip(task, stage, target, url, { by = "system", waitInline = true, current } = {}) {
+    const maxWaitMs = this.ws.jobs.checkMaxWaitMs ?? 2 * 60 * 60_000;
     let checks = await this.ws.jobs.pullRequestChecks(task.threadChatId, { url, repo: target.repo });
     while (checks.state === "pending") {
       if (!current()) return { done: true };
+      if (!task.shipChecksStartedAt) {
+        task.shipChecksStartedAt = Date.now();
+        this.ws.save();
+      }
       if (!waitInline) return { pending: true, url, repo: target.repo };
-      await waitPoll(this.ws.jobs.checkPollMs ?? 15_000);
+      const elapsed = Date.now() - task.shipChecksStartedAt;
+      if (elapsed >= maxWaitMs) {
+        const names = checks.pendingNames?.length ? checks.pendingNames : (checks.checks ?? []).map((c) => c?.name).filter(Boolean);
+        const label = formatCheckWait(maxWaitMs);
+        this.block(task, "Required checks still pending after " + label + (names.length ? ": " + names.join(", ") : "."), "system");
+        return { done: true };
+      }
+      const remaining = maxWaitMs - elapsed;
+      await waitPoll(Math.min(this.ws.jobs.checkPollMs ?? 15_000, remaining));
       if (!current()) return { done: true };
       checks = await this.ws.jobs.pullRequestChecks(task.threadChatId, { url, repo: target.repo });
     }
     if (!current()) return { done: true };
+    delete task.shipChecksStartedAt;
     if (checks.state === "failed") {
       const feedback = "Required pull request checks failed on " + url + (checks.summary ? ":\n" + checks.summary : ".");
       this.sendBackFromShip(task, stage, feedback, { by: "system" });
@@ -666,7 +732,12 @@ export class Pipelines {
       this.block(task, checks.message || "Couldn't read required pull request checks.", "system");
       return { done: true };
     }
-    const merged = await this.ws.jobs.mergePullRequest(task.threadChatId, { url, repo: target.repo });
+    const project = task.projectId ? this.ws.state.projects?.find((p) => p.id === task.projectId) : null;
+    const merged = await this.ws.jobs.mergePullRequest(task.threadChatId, {
+      url,
+      repo: target.repo,
+      bypassRules: Boolean(project?.shipBypassRules),
+    });
     if (!current()) return { done: true };
     if (!merged.ok) {
       this.block(task, merged.reason || "Couldn't merge pull request.", "system");
@@ -680,7 +751,7 @@ export class Pipelines {
     this.pass(task, { by, note });
     return { done: true };
   }
-  /** Continues waiting on pending PR checks in the background after a human-approved GitHub Ship decision. */
+  /** Continues waiting on pending PR checks (or resumes an approved Ship handoff after restart) in the background. */
   watchPullRequestShip(task, stage, target, url, { by = "system" } = {}) {
     if (this.starting.has(task.id)) return;
     this.starting.add(task.id);
@@ -692,9 +763,29 @@ export class Pipelines {
       task.status !== "blocked" &&
       task.status !== "archived" &&
       task.stoppedAt == null &&
+      !this.closed &&
       !this.ws.closing;
     Promise.resolve()
-      .then(() => this.finishPullRequestShip(task, stage, target, url, { by, waitInline: true, current }))
+      .then(async () => {
+        const resolved = target ?? (await this.ws.jobs.pullRequestTarget(task.threadChatId).catch(() => null));
+        if (!current()) return;
+        const already = await this.ws.jobs.branchMerged(task.threadChatId, { target: resolved, prUrl: url ?? task.prUrl }).catch(() => ({ merged: false }));
+        if (!current()) return;
+        if (already.merged) {
+          await this.passAlreadyMerged(task, already, { by, target: resolved });
+          return;
+        }
+        if (!resolved) {
+          this.block(task, "This repository has no GitHub remote, or the GitHub CLI isn't signed in.", "system");
+          return;
+        }
+        const prUrl = url || task.prUrl || null;
+        if (prUrl) {
+          await this.finishPullRequestShip(task, stage, resolved, prUrl, { by, waitInline: true, current });
+        } else {
+          await this.shipViaPullRequest(task, stage, resolved, { by, waitInline: true, current, skipMergedCheck: true });
+        }
+      })
       .catch((error) => {
         if (!current()) return;
         this.block(task, error?.message || "Couldn't ship the branch.", "system");
@@ -721,6 +812,7 @@ export class Pipelines {
       task.status !== "blocked" &&
       task.status !== "archived" &&
       task.stoppedAt == null &&
+      !this.closed &&
       !this.ws.closing;
     if (task.status !== "working") this.setStatus(task, "working", { by, note: stage.name + ": shipping the branch." });
     Promise.resolve()
@@ -783,6 +875,8 @@ export class Pipelines {
     delete task.gate;
     delete task.reviewDecisions;
     delete task.reviewerBotId;
+    delete task.shipChecksStartedAt;
+    delete task.shipApprovedBy;
     this.ws.tasks.clearPendingReviews(task.id);
     const next = nextStage(p, stage.id);
     if (!next) {
@@ -804,6 +898,8 @@ export class Pipelines {
     delete task.gate;
     delete task.reviewDecisions;
     delete task.reviewerBotId;
+    delete task.shipChecksStartedAt;
+    delete task.shipApprovedBy;
     this.ws.tasks.clearPendingReviews(task.id);
     task.pendingNote = { text: words, ...this.actorInfo(by), from: "review", at: Date.now() };
     this.ws.tasks.recordHistory(task, task.status, task.status, { by, note: stage.name + " → " + target.name + ": sent back. " + words });
@@ -852,6 +948,7 @@ export class Pipelines {
           }
           if (target) {
             delete task.gate;
+            task.shipApprovedBy = by;
             this.setStatus(task, "working", { by, note: stage.name + ": shipping via pull request." });
             const expectedStageId = stage.id;
             const current = () =>
@@ -926,6 +1023,8 @@ export class Pipelines {
     delete task.gate;
     delete task.reviewDecisions;
     delete task.reviewerBotId;
+    delete task.shipChecksStartedAt;
+    delete task.shipApprovedBy;
     this.ws.tasks.clearPendingReviews(task.id);
     delete task.stoppedAt;
     if (task.status !== "later") task.status = "ready";
@@ -947,15 +1046,21 @@ export class Pipelines {
     if (status === "done" || status === "archived") {
       this.closeStage(task, { outcome: status === "done" ? "passed" : "skipped", by, note });
       delete task.gate;
+      delete task.shipChecksStartedAt;
+      delete task.shipApprovedBy;
       return this.setStatus(task, status, { by, note });
     }
     if (status === "later") {
       delete task.gate;
+      delete task.shipChecksStartedAt;
+      delete task.shipApprovedBy;
       return this.setStatus(task, "later", { by, note });
     }
     if (status === "ready") {
       if (note) task.pendingNote = { text: clip(note, NOTE_MAX), ...this.actorInfo(by), from: task.status, at: Date.now() };
       delete task.gate;
+      delete task.shipChecksStartedAt;
+      delete task.shipApprovedBy;
       const fromStatus = task.status;
       task.status = "ready";
       this.ws.tasks.recordHistory(task, fromStatus, "ready", { by, note });

@@ -247,7 +247,10 @@ export class Projects {
         if (!MODES.includes(value)) throw new Error("Use default, plan or yolo.");
         next.mode = value === "default" ? undefined : value;
       } else if (key === "folder") next.folder = folderField(value);
-      else throw new Error("Unknown project field");
+      else if (key === "shipBypassRules") {
+        if (typeof value !== "boolean") throw new Error("Use true or false for shipBypassRules.");
+        next.shipBypassRules = value ? true : undefined;
+      } else throw new Error("Unknown project field");
     }
     if ("folder" in next) {
       const rest = p.folders.slice(1).filter((f) => f !== next.folder);

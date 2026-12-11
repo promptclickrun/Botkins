@@ -20,6 +20,7 @@ const projectFields = new Set([
   "folders", "mode", "jobSetup",
   "coordinator", "brief", // "project-coordinator-v1" (desktop/coordinator.mjs)
   "defaultPipelineId", // "task-pipelines-v1" (desktop/pipelines.mjs)
+  "shipBypassRules", // opt-in ruleset bypass fallback for autonomous Ship PR merges
   "coordinatorBotId", // migrateCoordinator reads an early coordinator from this field.
   "path", // migrateProject reads the folder from this field in early files.
 ]);
