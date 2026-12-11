@@ -239,11 +239,18 @@ test("Mobile Limits and ProviderPage show banked resets, confirm with Alert, sho
       Alert: { alert: (title: string, body?: string, buttons?: Array<{ text: string; onPress?: () => void }>) => alerts.push({ title, body, buttons }) },
     },
     "@/state/hooks": {
+      MODELS_REFRESH_CAPABILITY: "models-refresh-v1",
+      PROVIDER_CLI_UPDATE_CAPABILITY: "provider-cli-update-v1",
       refresh: async () => {},
+      refreshModels: async () => [],
+      updateProviderCli: async () => ({ id: "codex", name: "ChatGPT", state: "idle" }),
       useCapability: () => true,
+      useHostCapability: () => true,
+      useHostMember: () => false,
       useListHostMeta: () => ({ name: "Mac", disconnected: false }),
       useMember: () => false,
       useModels: () => [],
+      useOnline: () => true,
       useProvidersFor: () => ({
         value: [{ id: "codex", name: "ChatGPT", enabled: true, installed: true, connected: true, signIn: "browser", signOut: true, plan: "ChatGPT Pro" }],
         loading: false,
@@ -273,7 +280,7 @@ test("Mobile Limits and ProviderPage show banked resets, confirm with Alert, sho
     "./KeyedSettings": { KeyedKey: "KeyedKey", KeyedSettings: "KeyedSettings" },
     "./Services": { Services: "Services" },
     "./signin": { SIGNIN_CAPABILITY: "provider-signin-v1", providerAction: () => ({ kind: "none" }) },
-    "./status": { providerBadge: () => ({ label: "Connected", tone: "success" }) },
+    "./status": { cliUpdateLine: () => null, providerBadge: () => ({ label: "Connected", tone: "success" }) },
     "./resetCredits": resetCredits,
   }) as { default: () => unknown };
 
@@ -381,11 +388,18 @@ test("Mobile Limits and ProviderPage keep outcome feedback rendered when refresh
       Alert: { alert: (_title: string, _body?: string, buttons?: Array<{ text: string; onPress?: () => void }>) => alerts.push({ buttons }) },
     },
     "@/state/hooks": {
+      MODELS_REFRESH_CAPABILITY: "models-refresh-v1",
+      PROVIDER_CLI_UPDATE_CAPABILITY: "provider-cli-update-v1",
       refresh: async () => {},
+      refreshModels: async () => [],
+      updateProviderCli: async () => ({ id: "codex", name: "ChatGPT", state: "idle" }),
       useCapability: () => true,
+      useHostCapability: () => true,
+      useHostMember: () => false,
       useListHostMeta: () => ({ name: "Mac", disconnected: false }),
       useMember: () => false,
       useModels: () => [],
+      useOnline: () => true,
       useProvidersFor: () => ({
         value: [{ id: "codex", name: "ChatGPT", enabled: true, installed: true, connected: true, signIn: "browser", signOut: true, plan: "ChatGPT Pro" }],
         loading: false,
@@ -415,7 +429,7 @@ test("Mobile Limits and ProviderPage keep outcome feedback rendered when refresh
     "./KeyedSettings": { KeyedKey: "KeyedKey", KeyedSettings: "KeyedSettings" },
     "./Services": { Services: "Services" },
     "./signin": { SIGNIN_CAPABILITY: "provider-signin-v1", providerAction: () => ({ kind: "none" }) },
-    "./status": { providerBadge: () => ({ label: "Connected", tone: "success" }) },
+    "./status": { cliUpdateLine: () => null, providerBadge: () => ({ label: "Connected", tone: "success" }) },
     "./resetCredits": resetCredits,
   }) as { default: () => unknown };
 

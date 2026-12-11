@@ -5,12 +5,12 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import { botActivity, chatActivity, type AvatarState } from "./sessionActivity";
 import { isWorkingState, STATE_META } from "@/ui/avatarEngine";
 import { IDLE_SLEEP_MS } from "../../link-host/avatar-activity.mjs";
-import type { Bot, ChatSchedule, ChatSummary, ModelInfo, ProviderStatus, Scope, SkillInfo, Workflow, WorkflowRun } from "@/link/types";
+import type { Bot, ChatSchedule, ChatSummary, ModelInfo, ProviderCliUpdateResult, ProviderStatus, Scope, SkillInfo, Workflow, WorkflowRun } from "@/link/types";
 import { byId } from "./byId";
-import { api, callHost, watchChat } from "./link";
+import { api, callHost, hostView, watchChat } from "./link";
 import { type ChatView, onComputerChange, type PhoneParts, useApp } from "./store";
 import { can } from "./team";
-import { activeSettingsHostId, itemListHost, shouldCommitHostList } from "./unified";
+import { activeSettingsHostId, itemListHost, resolveHostCapability, resolveHostMember, shouldCommitHostList } from "./unified";
 import { createHostLists, type HostListEntry, hostListsWatch } from "./hostLists";
 import { resolveListHostMeta } from "./hostListError";
 import { isReady } from "./bootCacheLogic";
@@ -51,8 +51,45 @@ export const useCanArrange = () =>
     if (member && state.parts.meta?.capabilities.includes("team-people-v1")) return can(state.parts, "agents", "view");
     return can(state.parts, "agents", "manage");
   });
+export const MODELS_REFRESH_CAPABILITY = "models-refresh-v1";
+export const PROVIDER_CLI_UPDATE_CAPABILITY = "provider-cli-update-v1";
+
 /** Whether the computer's app names a capability (`meta.capabilities`). False until the computer has answered. */
 export const useCapability = (name: string) => useApp((state) => state.parts.meta?.capabilities.includes(name) ?? false);
+/** Whether a specific host (or the active Settings host when null/undefined) names a capability. Never leaks primary capabilities onto a secondary unified host. */
+export function useHostCapability(name: string, hostId?: string | null): boolean {
+  const activeCaps = useApp((state) => state.parts.meta?.capabilities);
+  const unified = useApp((state) => state.unified);
+  const primaryHostId = useApp((state) => state.pairing?.serverId ?? null);
+  const settingsHost = useApp((state) => state.settingsHostId);
+  // Subscribe to unifiedHosts changes so hostView refreshes when capabilities arrive.
+  useApp((state) => state.unifiedHosts);
+  return resolveHostCapability({
+    name,
+    hostId,
+    unified,
+    primaryHostId,
+    settingsHost,
+    activeCaps,
+    capsForHost: (id) => hostView(id).parts.meta?.capabilities,
+  });
+}
+/** Whether the person is a team member on a specific host (or the active Settings host when null/undefined). */
+export function useHostMember(hostId?: string | null): boolean {
+  const activeMember = useApp((state) => state.parts.meta?.you?.kind === "member");
+  const unified = useApp((state) => state.unified);
+  const primaryHostId = useApp((state) => state.pairing?.serverId ?? null);
+  const settingsHost = useApp((state) => state.settingsHostId);
+  useApp((state) => state.unifiedHosts);
+  return resolveHostMember({
+    hostId,
+    unified,
+    primaryHostId,
+    settingsHost,
+    activeMember,
+    metaForHost: (id) => hostView(id).parts.meta,
+  });
+}
 
 export { activityLabel, botActivity, chatActivity, type AvatarState } from "./sessionActivity";
 export function useBotActivity(botId: string): AvatarState {
@@ -295,6 +332,69 @@ export function useModels(): ModelInfo[] | undefined {
 export function useProviders(): ProviderStatus[] | undefined {
   const revision = useApp((state) => state.parts.revs?.providers);
   return useAskedState("providers", revision, loadProviders).value;
+}
+
+/**
+ * Refreshes model lists on demand (`models({ refresh: true, provider? })`) on the Settings computer
+ * or a specific `hostId`, commits the returned catalog into the shared store and per-host cache
+ * immediately, and returns the fresh catalog.
+ */
+export async function refreshModels(options?: { provider?: string; hostId?: string | null }): Promise<ModelInfo[]> {
+  const { unified } = useApp.getState();
+  const targetHostId = options?.hostId !== undefined ? options.hostId : currentAskedHostId();
+  const args: { refresh: true; provider?: string } = {
+    refresh: true,
+    ...(options?.provider ? { provider: options.provider } : {}),
+  };
+  const seq = ++askedSeq.models;
+  const isCurrent = targetHostId === currentAskedHostId();
+  if (isCurrent) {
+    const prev = askedMeta.models;
+    setAskedMeta("models", { hostId: targetHostId, error: prev.hostId === targetHostId ? prev.error : undefined, loading: true });
+  }
+  try {
+    const result = unified && targetHostId ? await callHost<ModelInfo[]>(targetHostId, "models", args) : await api.models(args);
+    if (
+      shouldCommitHostList({
+        requestHostId: targetHostId,
+        currentHostId: currentAskedHostId(),
+        requestSeq: seq,
+        latestSeq: askedSeq.models,
+      })
+    ) {
+      useApp.setState({ models: result, modelsHostId: targetHostId });
+      setAskedMeta("models", { hostId: targetHostId, error: undefined, loading: false });
+    }
+    if (targetHostId && hostModels.get(targetHostId).value !== undefined) {
+      hostModels.replace(targetHostId, result);
+    }
+    return result;
+  } catch (e) {
+    if (
+      shouldCommitHostList({
+        requestHostId: targetHostId,
+        currentHostId: currentAskedHostId(),
+        requestSeq: seq,
+        latestSeq: askedSeq.models,
+      })
+    ) {
+      const prev = askedMeta.models;
+      setAskedMeta("models", { hostId: targetHostId, error: prev.hostId === targetHostId ? prev.error : undefined, loading: false });
+    }
+    throw e;
+  }
+}
+
+/**
+ * Starts a wait-for-idle CLI update for a CLI-backed model provider on the Settings computer
+ * (or bound to `hostId`), then refreshes provider statuses so live progress appears immediately.
+ */
+export async function updateProviderCli(providerId: string, hostId?: string | null): Promise<ProviderCliUpdateResult> {
+  const { unified } = useApp.getState();
+  const targetHostId = hostId !== undefined ? hostId : currentAskedHostId();
+  const result = unified && targetHostId ? await callHost<ProviderCliUpdateResult>(targetHostId, "updateProviderCli", providerId) : await api.updateProviderCli(providerId);
+  void refresh("providers", targetHostId).catch(() => undefined);
+  return result;
 }
 // The models and providers of one computer of the unified view, kept apart for each computer. A picker
 // for a bot, chat, routine or task on another computer than the one Settings applies to lists that

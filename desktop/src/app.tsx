@@ -1279,6 +1279,8 @@ function App() {
         ? "Starting…"
         : "Sign in";
   const teamRequests = !state.remote?.using && state.team && "requests" in state.team ? state.team.requests.length : 0;
+  const providerCliUpdates = !state.remote?.using ? (state.providers?.cliUpdates?.filter((u) => u.updateAvailable).length ?? 0) : 0;
+  const settingsBadge = teamRequests + providerCliUpdates;
   const member = memberTeam(state);
   const memberHost = !!member || state.remote?.using?.member === true;
   const canViewAgents = teamCan(state, "agents");
@@ -1547,7 +1549,7 @@ function App() {
           </button>
           <button className="settings-link" aria-label="Settings" title={"Settings (" + MOD + ",)"} onClick={() => settings("General")}>
             <SlidersHorizontal size={19} />
-            {teamRequests > 0 && <span className="settings-badge" aria-hidden="true">{teamRequests}</span>}
+            {settingsBadge > 0 && <span className="settings-badge" aria-hidden="true">{settingsBadge}</span>}
           </button>
         </div>
       </aside>

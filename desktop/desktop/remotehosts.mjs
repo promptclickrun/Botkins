@@ -1323,6 +1323,28 @@ export class RemoteHosts {
     name = LINK_NAMES[name] ?? name;
     if (!name.startsWith("link.") && !REMOTE_METHODS.has(name)) throw new Error(blockedSentence(name, host));
     if (state === "revoked") throw new Error(host.name + " no longer knows this computer. Pair again to use it.");
+    if (name === "models" && args.length > 0) {
+      const raw = args[0];
+      if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+        const { hostId: _ignored, ...rest } = raw;
+        const hasOpts = Object.keys(rest).length > 0;
+        const caps = parts.meta?.capabilities;
+        if (hasOpts && Array.isArray(caps) && !caps.includes("models-refresh-v1")) {
+          if (rest.refresh === true) throw new Error(updateHost(host.name));
+          args = [];
+        } else {
+          args = hasOpts ? [rest] : [];
+        }
+      } else {
+        args = [];
+      }
+    }
+    if (name === "updateProviderCli") {
+      const caps = parts.meta?.capabilities;
+      if (Array.isArray(caps) && !caps.includes("provider-cli-update-v1")) {
+        throw new Error(updateHost(host.name));
+      }
+    }
     if (name === "markChatsRead") {
       const ids = Array.isArray(args[0]) ? [...new Set(args[0].filter((id) => typeof id === "string" && id))] : [];
       if (ids.length === 0) return null;

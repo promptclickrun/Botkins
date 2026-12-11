@@ -1652,7 +1652,7 @@ export class MockBackend {
     // What this stand-in app supports itself, beyond the link's own list.
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
-    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, CHAT_DISPLAY_SWITCHES_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "upkeep-v1", "continuity-v1", ...(process.env.BOTKINS_DEV_MEMORY_IMPORT === "off" ? [] : ["memory-import-v1"]), ...(process.env.BOTKINS_DEV_TIMEZONES === "off" ? [] : ["timezones-v1"]), "people-graph-v1", "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "goal-workspaces-v1", "models-v2", "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1", "chatgpt-banked-resets-v1"])];
+    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, CHAT_DISPLAY_SWITCHES_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "upkeep-v1", "continuity-v1", ...(process.env.BOTKINS_DEV_MEMORY_IMPORT === "off" ? [] : ["memory-import-v1"]), ...(process.env.BOTKINS_DEV_TIMEZONES === "off" ? [] : ["timezones-v1"]), "people-graph-v1", "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "goal-workspaces-v1", "models-v2", ...(process.env.BOTKINS_DEV_MODELS_REFRESH === "off" ? [] : ["models-refresh-v1"]), ...(process.env.BOTKINS_DEV_PROVIDER_CLI_UPDATE === "off" ? [] : ["provider-cli-update-v1"]), "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1", "chatgpt-banked-resets-v1"])];
     if (process.env.BOTKINS_DEV_GEOFENCES !== "off") {
       this.geofenceEvents = [];
       this.onGeofence = (payload, meta) => {
@@ -4651,7 +4651,13 @@ export class MockBackend {
       return this.wiki.restore(path, id);
     },
     // Models
-    models() {
+    models(options) {
+      const opts = options && typeof options === "object" && !Array.isArray(options) ? options : {};
+      if (opts.provider !== undefined && opts.provider !== null) {
+        if (typeof opts.provider !== "string" || !PROVIDERS.some((p) => p.id === opts.provider)) {
+          throw new Error("Unknown model provider");
+        }
+      }
       const on = this.state.settings.providers;
       // Made-up details ("models-v2") for a few models, so the phone's model page has something to
       // show. A model without an entry shows only what it has: nothing is guessed.
@@ -4665,7 +4671,21 @@ export class MockBackend {
       const keyed = Object.keys(KEYED)
         .filter((id) => on[id]?.enabled && keyedNeeds(this, id) === null)
         .flatMap((id) => keyedModels(this, id));
+      if (opts.refresh === true) {
+        this.state.providers.revision++;
+        this.changed();
+      }
       return [...MODELS.filter((m) => on[m.provider]?.enabled), ...keyed].map((m) => ({ ...m, ...details[m.provider + "/" + m.id] }));
+    },
+    updateProviderCli(id) {
+      const target = PROVIDERS.find((p) => p.id === id);
+      if (!target) throw new Error("Unknown model provider");
+      if (KEYED[id]) throw new Error(target.name + " doesn't use a separate CLI tool.");
+      this.cliUpdated ??= new Set();
+      this.cliUpdated.add(id);
+      this.state.providers.revision++;
+      this.changed();
+      return { id: target.id, name: target.name, state: "idle", version: "0.177.1" };
     },
     providerConfigure(id, config) {
       const spec = KEYED[id];

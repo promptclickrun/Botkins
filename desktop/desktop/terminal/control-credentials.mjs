@@ -319,6 +319,51 @@ export function credentialsApi({ workspace, handlers, signIns }) {
     "providers.install.read": ([session, after], { signal }) => signIns.read(String(session), { after: Number(after) || 0, signal }),
     "providers.install.input": ([session, line]) => void signIns.input(String(session), line),
     "providers.install.cancel": ([session]) => signIns.cancel(String(session)),
+    /** The update plan for one CLI-backed provider or all outdated CLI-backed providers. Nothing runs. */
+    async "providers.updatePlan"([ref]) {
+      if (ref === undefined || ref === null || ref === "all") {
+        await workspace.cliUpdates?.checkAll({ force: true }).catch(() => {});
+        const plans = [];
+        for (const p of providers.list) {
+          if (!providers.isEnabled(p)) continue;
+          const snap = workspace.cliUpdates?.snapshot(p.id);
+          if (!snap || !snap.updateAvailable) continue;
+          const plan = await workspace.providerCliUpdatePlan(p.id).catch(() => null);
+          if (plan) plans.push(plan);
+        }
+        return { all: true, plans };
+      }
+      const found = provider(ref);
+      try {
+        return { all: false, plans: [await workspace.providerCliUpdatePlan(found.id)] };
+      } catch (error) {
+        throw new ControlError(String(error?.message ?? error), "BAD_ARGUMENT");
+      }
+    },
+    /** Updates one CLI-backed provider (or all outdated ones) for the copy in use, waiting for idle. */
+    async "providers.update"([ref, options = {}]) {
+      if (!agreedBy(options)) throw needsYes("Updating a provider CLI", "botkins providers update");
+      if (ref === "all") {
+        await workspace.cliUpdates?.checkAll({ force: true }).catch(() => {});
+        const targets = providers.list.filter((p) => {
+          if (!providers.isEnabled(p)) return false;
+          const snap = workspace.cliUpdates?.snapshot(p.id);
+          return Boolean(snap?.updateAvailable && snap?.canUpdate);
+        });
+        const results = [];
+        for (const target of targets) {
+          try {
+            results.push({ ok: true, ...(await workspace.updateProviderCli(target.id, { wait: true })) });
+          } catch (error) {
+            results.push({ ok: false, id: target.id, name: target.name, error: String(error?.message ?? error) });
+          }
+        }
+        return { all: true, results };
+      }
+      const found = provider(ref);
+      const result = await workspace.updateProviderCli(found.id, { wait: true });
+      return { all: false, results: [{ ok: true, ...result }] };
+    },
     /** Takes a model service (OpenCode's) away: its key or sign-in is removed. By the service's id, or by its name. */
     async "providers.disconnectService"([ref, serviceRef, options]) {
       const found = provider(ref);

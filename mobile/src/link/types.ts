@@ -140,6 +140,32 @@ export type KeyedProvider = {
   /** Where to get a key. */
   keyUrl?: string;
 };
+export type ProviderCliUpdate = {
+  installedVersion?: string;
+  latestVersion?: string;
+  updateAvailable: boolean;
+  binaryPath?: string;
+  realPath?: string;
+  binarySource: "npm" | "homebrew" | "native" | "bundled" | "unknown";
+  canUpdate: boolean;
+  checkedAt?: number;
+  state?: "idle" | "waiting-for-idle" | "updating" | "restarting" | "error";
+  message?: string;
+  error?: string;
+  updatedAt?: number;
+};
+export type ProviderCliUpdateResult = {
+  id: string;
+  name: string;
+  state: "idle" | "waiting-for-idle" | "updating" | "restarting" | "error";
+  message?: string;
+  version?: string | null;
+  previousVersion?: string | null;
+  binaryPath?: string | null;
+  binarySource?: string;
+  modelsRefreshed?: boolean;
+  modelCount?: number;
+};
 export type ProviderStatus = {
   id: string;
   name: string;
@@ -166,6 +192,8 @@ export type ProviderStatus = {
   signInWays?: { guided: boolean; token: boolean };
   /** For a provider whose signIn is "key" (OpenRouter, Azure Foundry, an OpenAI endpoint): its settings and what is missing ("keyed-providers-v1"). */
   keyed?: KeyedProvider;
+  /** Version check and wait-for-idle update state for CLI-backed providers ("provider-cli-update-v1"). */
+  cliUpdate?: ProviderCliUpdate;
 };
 /**
  * What a sign-in or an install run on the computer says, in order ("provider-signin-v1"): a page
@@ -2473,7 +2501,9 @@ export type UsageExportRequest = { days: number; harness?: string; botId?: strin
  * "adoptMcpSignIn", and what the computer's app supports itself: "looks-v2" (eyes and custom colors),
  * "botkin-heads-v2" and "botkin-heads-v3" (the 23- and 30-character catalogs in Bot Studio),
  * "routine-delivery-v1" (where a routine's result lands, and whether it notifies), "models-v2"
- * (context window and other model details), "files-v1" (a file out or in without a dialog on the
+ * (context window and other model details), "models-refresh-v1" (manual model list refresh via
+ * `models({ refresh, provider })`), "provider-cli-update-v1" (CLI version check and wait-for-idle
+ * update via `updateProviderCli`), "files-v1" (a file out or in without a dialog on the
  * computer: a template, the usage table, a wiki export), "folders-v1" (the folder browser, and
  * choosing a folder from it), the link's own "maintenance-v1" (clear the cache, and the
  * computer's own test notification), and "screen-grant-v1" (a headless host: a phone may set what
@@ -3887,7 +3917,7 @@ export type Calls = {
   /** A value (or a form field's value) may be a CredentialRef: the computer fills the secret in. */
   respond(requestId: string, answer: RequestAnswer): void;
   clearApprovals(chatId?: string): void;
-  models(): ModelInfo[];
+  models(options?: { refresh?: boolean; provider?: string }): ModelInfo[];
   /** "routines" is the Default routines model ("routine-models-v1"), "subagents" the Default subagents model ("subagent-models-v1"), "compaction" the Default compaction model ("compaction-models-v1"), "upkeep" the Default upkeep model ("upkeep-v1"), "backup" the Backup model and "botBackup" a bot's own ("model-failover-v1"); null clears them. */
   setModel(scope: "global" | "routines" | "subagents" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat" | "decision", id: string | null, value: ModelChoice | DecisionModel | null, fastMode?: FastMode | null): void;
   /** Models and providers on hold for a quota or a sign-out ("model-failover-v1"), soonest to end first. */
@@ -3947,6 +3977,7 @@ export type Calls = {
   providerConfigure(providerId: string, config: KeyedConfig): ProviderStatus;
   /** Installs a provider's command-line tool with the command the computer names for it (`install.command`). Read it like a sign-in. */
   installProvider(providerId: string): { session: string };
+  updateProviderCli(providerId: string): ProviderCliUpdateResult;
   providerServices(id: string, query?: string): ProviderService[];
   connectProviderService(id: string, serviceId: string, how: { key: string } | { method: string }): { done?: boolean; instructions?: string; code?: { attempt: string; instructions: string } };
   disconnectProviderService(id: string, serviceId: string): void;

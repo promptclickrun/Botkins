@@ -591,6 +591,7 @@ for (const name of [
   "providerSignInCancel",
   "providerUseToken",
   "installProvider",
+  "updateProviderCli",
   "appInfo",
   "telemetryStatus",
   "setTelemetry",

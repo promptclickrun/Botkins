@@ -270,6 +270,16 @@ export class ModelProvider {
   async models() {
     return [];
   }
+  /** Clears any adapter-level model list cache so the next models() reads fresh data without disturbing active turns. */
+  async refreshModels() {}
+  /** True while this provider has an active turn or in-flight request (blocks CLI replacement until idle). */
+  isBusy() {
+    return false;
+  }
+  /** Declarative CLI metadata for external CLI-backed providers; null for API/keyed providers. */
+  cliInfo() {
+    return null;
+  }
   /**
    * Agents the person already set up with this backend, for Botkins to offer as bots:
    * [{ name, title, description, instructions, model?, modelName?, missingModel?, file?, ownTools? }].

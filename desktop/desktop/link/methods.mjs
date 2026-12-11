@@ -240,7 +240,7 @@ export const REMOTE_METHODS = new Set([
   "providerServices", "connectProviderService", "finishProviderService", "cancelProviderService", "disconnectProviderService",
   // Signing in and installing from a phone ("provider-signin-v1"): the computer runs the provider's
   // own sign-in or install command; the phone only names the provider.
-  "providerSignInStart", "providerSignInRead", "providerSignInInput", "providerSignInCancel", "providerUseToken", "installProvider",
+  "providerSignInStart", "providerSignInRead", "providerSignInInput", "providerSignInCancel", "providerUseToken", "installProvider", "updateProviderCli",
   // Routines and tasks
   "createRoutine", "updateRoutine", "setRoutineEnabled", "deleteRoutine", "runRoutine", "duplicateRoutine", "routineRuns", "routineRunDetail",
   "previewCadence", "changeSchedule",
@@ -1175,6 +1175,27 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
       next[at] = patched;
       return next;
     }
+  }
+  if (method === "models") {
+    if (args.length === 0 || (args.length === 1 && (args[0] === undefined || args[0] === null))) return [];
+    if (args.length !== 1 || !plain(args[0]) || !within(args[0], ["refresh", "provider"])) {
+      throw new Error("Invalid model list options.");
+    }
+    const opts = args[0];
+    const out = {};
+    if (opts.refresh !== undefined) {
+      if (typeof opts.refresh !== "boolean") throw new Error("Choose whether to refresh models.");
+      if (opts.refresh) out.refresh = true;
+    }
+    if (opts.provider !== undefined) {
+      if (typeof opts.provider !== "string") throw new Error("Choose a valid model provider.");
+      const provider = opts.provider.trim();
+      if (!provider || provider.length > PROVIDER_LIMITS.id || /[\u0000-\u001f\u007f]/.test(provider)) {
+        throw new Error("Choose a valid model provider.");
+      }
+      out.provider = provider;
+    }
+    return Object.keys(out).length ? [out] : [];
   }
   if (method === "setBackgroundSync") {
     const kind = args[0];
@@ -2359,6 +2380,14 @@ function providerArgs(method, args) {
     }
     case "installProvider":
       return [id()];
+    case "updateProviderCli": {
+      if (args.length !== 1 || typeof args[0] !== "string") throw new Error("Choose a valid model provider.");
+      const provider = args[0].trim();
+      if (!provider || provider.length > PROVIDER_LIMITS.id || /[\u0000-\u001f\u007f]/.test(provider)) {
+        throw new Error("Choose a valid model provider.");
+      }
+      return [provider];
+    }
     case "providerConfigure":
       // The settings of a key provider ("keyed-providers-v1"), cut to their shape. The computer checks every value.
       return [id(), keyedConfig(args[1])];

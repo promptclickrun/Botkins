@@ -566,6 +566,7 @@ export function controlApi(service) {
         ...(entry.message && { message: entry.message }),
         ...(entry.error && { error: entry.error }),
         ...(entry.install && { install: entry.install }),
+        ...(entry.cliUpdate && { cliUpdate: entry.cliUpdate }),
         ...(entry.default && { default: true }),
         ...(signIns.token(entry.id) && { token: "kept by Botkins" }),
         // A provider that answers on a key: what it takes, whether it has one, and what it is still missing. Never the key.
@@ -613,7 +614,33 @@ export function controlApi(service) {
       if (mark?.agreed !== true) throw new ControlError("Signing " + String(id) + " out removes the token that Botkins keeps for it and the provider's own sign-in, and neither can be got back. That needs a yes. Show that to the person, and give `{ \"agreed\": true }` as the last argument (on the command line, `botkins providers logout " + String(id) + " --yes`).", "NEEDS_YES");
       return signIns.signOut(String(id));
     },
-    models: async () => (await workspace.models()).map((model) => ({ ref: model.provider + "/" + model.id, name: model.name, provider: model.provider, providerName: model.providerName, ...(model.group && { group: model.group }), available: model.available !== false, ...(model.recommended && { recommended: true }), ...(model.fastModes && { fastModes: Object.keys(model.fastModes) }), efforts: model.efforts ?? [] })),
+    models: async ([options] = []) => {
+      const opts = options && typeof options === "object" && !Array.isArray(options) ? options : {};
+      const refresh = opts.refresh === true;
+      const provider = typeof opts.provider === "string" && opts.provider.trim() ? opts.provider.trim() : undefined;
+      if (opts.provider !== undefined && !provider) throw new ControlError("Choose a valid model provider.", "BAD_ARGUMENT");
+      let list;
+      try {
+        list = await workspace.models(refresh || provider ? { ...(refresh && { refresh: true }), ...(provider && { provider }) } : undefined);
+      } catch (error) {
+        if (provider && /Unknown model provider/i.test(String(error?.message ?? ""))) {
+          throw new ControlError("Unknown model provider: " + provider + ".", "BAD_ARGUMENT");
+        }
+        throw error;
+      }
+      const filtered = provider ? list.filter((model) => model.provider === provider) : list;
+      return filtered.map((model) => ({
+        ref: model.provider + "/" + model.id,
+        name: model.name,
+        provider: model.provider,
+        providerName: model.providerName,
+        ...(model.group && { group: model.group }),
+        available: model.available !== false,
+        ...(model.recommended && { recommended: true }),
+        ...(model.fastModes && { fastModes: Object.keys(model.fastModes) }),
+        efforts: model.efforts ?? [],
+      }));
+    },
     "models.speed": async ([scope, ref, speed]) => {
       if (!["chat", "bot", "global"].includes(scope) || !["inherit", "off", "fast", "ultrafast"].includes(speed) || (scope === "global" && speed === "inherit"))
         throw new ControlError("Choose a valid scope and fast mode.", "BAD_ARGUMENT");

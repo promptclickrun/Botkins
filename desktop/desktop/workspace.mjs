@@ -61,6 +61,7 @@ import { Panels, textField } from "./panels.mjs";
 import { isSilent, mayBeSilent, visibleStream } from "./link/silent-reply.mjs";
 import { resolveRoutineTargets as resolveRoutineNotifyTargets } from "./link/notify-targets.mjs";
 import { defineTool, Providers } from "./providers/index.mjs";
+import { ProviderCliUpdates } from "./providers/cli-updates.mjs";
 import { CopilotProvider } from "./providers/copilot/index.mjs";
 import { Integrations } from "./integrations.mjs";
 import { Plugins } from "./plugins.mjs";
@@ -822,6 +823,25 @@ export class Workspace {
         this.notify();
       },
     });
+    this.cliUpdateAutoCheck = options?.cliUpdateAutoCheck !== false;
+    this.cliUpdates =
+      options?.cliUpdates instanceof ProviderCliUpdates
+        ? options.cliUpdates
+        : new ProviderCliUpdates({
+            providers: this.providers,
+            dataDir: dir,
+            fetchImpl: options?.cliUpdateFetch ?? options?.fetch ?? globalThis.fetch,
+            isBusy: (providerId) => this.isProviderBusy(providerId),
+            onIdleSubscribe: (fn) => {
+              this.events.on("turn", fn);
+              return () => this.events.off("turn", fn);
+            },
+            afterUpdate: (providerId) => this.models({ refresh: true, provider: providerId }),
+            onChange: () => {
+              this.providerRevision++;
+              this.notify();
+            },
+          });
     // Skills and MCP servers for every bot, each bot's memory, bot-to-bot help and message mentions
     // (desktop/integrations.mjs, memory.mjs, teamwork.mjs, mentions.mjs)
     this.integrations = new Integrations(this);
@@ -1076,6 +1096,7 @@ export class Workspace {
     this.voiceContext?.close();
     this.upkeep?.close();
     this.memoryImport?.close();
+    this.cliUpdates?.stop();
     this.flushSave();
     // MCP connections close and no list starts after this. The drain is kept as `mcpClosed`: a caller that
     // removes the folder afterwards awaits it, so no program it started still writes there.
@@ -1343,7 +1364,13 @@ export class Workspace {
       wiki: { revision: this.wiki.revision },
       artifacts: { revision: this.artifacts.revision },
       // The same for the model providers and their models.
-      providers: { revision: this.providerRevision },
+      providers: {
+        revision: this.providerRevision,
+        ...((() => {
+          const updates = this.cliUpdates?.summary?.() ?? [];
+          return updates.length ? { cliUpdates: updates } : {};
+        })()),
+      },
       // Whether iMessage and Mail tools exist here at all (they need a Mac); the choice is in settings.macTools.
       macTools: this.mac.summary(),
       requests: this.interactions.snapshot(),
@@ -1410,8 +1437,40 @@ export class Workspace {
     return chat;
   }
   /** The models of every provider that is on and connected, in one list. Each entry names its provider. */
-  models() {
-    return this.providers.models().then((catalog) => (routerReady(this.state.settings) ? [...catalog, this.routerEntry(catalog)] : catalog));
+  models(options) {
+    return this.providers.models(options).then((catalog) => (routerReady(this.state.settings) ? [...catalog, this.routerEntry(catalog)] : catalog));
+  }
+  /** True while a turn, worker, or background upkeep/hill-climber job is actively using `providerId` (blocks CLI replacement). */
+  isProviderBusy(providerId) {
+    const provider = this.providers.byId.get(providerId);
+    if (provider?.isBusy?.()) return true;
+    const usesRouter = (ref) =>
+      ref === "botkins-router" ||
+      (typeof ref === "string" && ref.startsWith("botkins-router/")) ||
+      (ref && typeof ref === "object" && ref.provider === "botkins-router");
+    for (const [chatId, task] of this.active) {
+      const run = task?.run;
+      if (!run || run.status !== "Working") continue;
+      if (run.provider === providerId || usesRouter(run.provider)) return true;
+      const chat = this.state.chats.find((c) => c.id === chatId);
+      const modelRef = run.model ?? chat?.model ?? this.state.settings.model;
+      if (usesRouter(modelRef)) return true;
+      if (modelRef && this.providers.for(modelRef)?.id === providerId) return true;
+    }
+    if (this.childWork?.live?.size > 0) {
+      for (const entry of this.childWork.live.values()) {
+        const modelRef = entry?.model ?? entry?.run?.model;
+        if (!modelRef || usesRouter(modelRef) || this.providers.for(modelRef)?.id === providerId) return true;
+      }
+    }
+    if (
+      (this.upkeep?.activeRuns?.size ?? 0) > 0 ||
+      (this.upkeep?.runningBots?.size ?? 0) > 0 ||
+      (this.hillClimber?.running?.size ?? 0) > 0
+    ) {
+      return true;
+    }
+    return false;
   }
   /** The Botkins Router as a catalog entry ("model-router-v1"): last, never recommended, its levels as its efforts. */
   routerEntry(catalog = []) {
@@ -1423,7 +1482,33 @@ export class Workspace {
     const statuses = await this.providers.statuses({ refresh });
     // A default model whose provider can't answer would make every new chat fail.
     if (await this.adoptDefaultModel(statuses)) this.save();
-    return statuses;
+    if (this.cliUpdates) {
+      if (refresh) {
+        let timer;
+        await Promise.race([
+          this.cliUpdates.checkAll({ force: true }).catch(() => {}),
+          new Promise((resolve) => {
+            timer = setTimeout(resolve, 4000);
+            timer.unref?.();
+          }),
+        ]).finally(() => clearTimeout(timer));
+      } else if (this.cliUpdateAutoCheck) {
+        const needsCheck = statuses.some((s) => s.enabled && s.installed && !this.cliUpdates.snapshot(s.id));
+        if (needsCheck) void this.cliUpdates.checkAll({ force: false }).catch(() => {});
+      }
+    }
+    return statuses.map((status) => {
+      const cliUpdate = this.cliUpdates?.snapshot(status.id);
+      return cliUpdate ? { ...status, cliUpdate } : status;
+    });
+  }
+  /** Returns the update plan for a CLI-backed provider without running anything (CLI confirmation). */
+  providerCliUpdatePlan(id) {
+    return this.cliUpdates.plan(String(id));
+  }
+  /** Updates a CLI-backed provider for the binary copy in use, waiting for idle before replacing. */
+  updateProviderCli(id, options) {
+    return this.cliUpdates.update(String(id), options);
   }
   /** Switches a provider on or off. At least one stays on. */
   async setProviderEnabled(id, enabled) {

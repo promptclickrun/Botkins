@@ -303,6 +303,7 @@ class ClaudeSession extends ProviderSession {
         timer.unref?.();
       }
       let result;
+      provider.activeTurns++;
       const q = (turn.query = query({ prompt: input, options }));
       try {
         this.emit("user.message", {}, turn.userId);
@@ -321,6 +322,7 @@ class ClaudeSession extends ProviderSession {
         if (turn.timeout) throw turn.timeout;
         if (!turn.stopped) throw new Error(turn.failure || this.problem(error, turn.stderr));
       } finally {
+        provider.activeTurns = Math.max(0, provider.activeTurns - 1);
         clearTimeout(timer);
         release();
         if (!turn.stopped) this.settleBackground(turn);
@@ -761,6 +763,14 @@ export function claudeRequests(streamed = [], modelUsage = {}) {
   return total > 0 ? whole.filter((row) => tokens(row) > 0) : [];
 }
 
+const CLAUDE_INSTALL = {
+  url: "https://code.claude.com/docs/en/setup",
+  command: "curl -fsSL https://claude.ai/install.sh | bash",
+  npmPackage: "@anthropic-ai/claude-code",
+  selfUpdateArgs: ["update"],
+  channel: { kind: "npm", package: "@anthropic-ai/claude-code" },
+};
+
 export class ClaudeProvider extends ModelProvider {
   id = "claude";
   name = "Claude";
@@ -781,6 +791,24 @@ export class ClaudeProvider extends ModelProvider {
     this.catalog = null;
     this.login = null;
     this.metered = false;
+    this.activeTurns = 0;
+  }
+  isBusy() {
+    return this.activeTurns > 0;
+  }
+  cliInfo() {
+    return {
+      command: "claude",
+      install: CLAUDE_INSTALL,
+      binary: async () => {
+        const info = await this.locatedInfo();
+        if (!info?.file) return null;
+        return { file: info.file, bundled: info.bundled === true };
+      },
+      resetLocate: () => {
+        this.located = null;
+      },
+    };
   }
   sdk() {
     this.module ??= this.fakeSdk ? Promise.resolve(this.fakeSdk) : import("@anthropic-ai/claude-agent-sdk");
@@ -806,18 +834,24 @@ export class ClaudeProvider extends ModelProvider {
       } catch {
         // The SDK's own copy isn't part of this build.
       }
-      if (!installed) return bundled ? { file: bundled, current: true } : null;
+      if (!installed) return bundled ? { file: bundled, current: true, bundled: true } : null;
       const version = await run(installed, ["--version"], { env: await this.env(), timeoutMs: 15000 }).then(({ stdout }) => versionOf(stdout), () => "");
       // An older Claude Code can't take MCP servers on its input (see sendsServersOnInput).
       const current = !!wanted && !older(version, wanted);
-      if (!current && bundled && !override) return { file: bundled, current: true };
+      if (!current && bundled && !override) return { file: bundled, current: true, bundled: true };
       // A version that couldn't be read is asked for again next time, not remembered.
-      return { file: installed, current, retry: !version };
+      return { file: installed, current, retry: !version, bundled: false };
     })();
     const found = await this.located;
     // Not found is looked up again next time: the person may have just installed it.
     if (!found || found.retry) this.located = null;
     return found?.file ?? null;
+  }
+  async locatedInfo() {
+    const file = await this.locate();
+    if (!file) return null;
+    const found = this.located ? await this.located : null;
+    return found ?? { file, bundled: false };
   }
   /**
    * A Claude Code at least as new as the one the SDK ships with reads MCP servers from the SDK's
@@ -861,7 +895,7 @@ export class ClaudeProvider extends ModelProvider {
         signIn: "browser",
         signOut: false,
         message: "Install Claude Code to use your Claude plan.",
-        install: { url: "https://code.claude.com/docs/en/setup", command: "curl -fsSL https://claude.ai/install.sh | bash" },
+        install: { url: CLAUDE_INSTALL.url, command: CLAUDE_INSTALL.command },
       };
     const [{ stdout }, version] = await Promise.all([this.cli(["auth", "status", "--json"]), this.cli(["--version"]).catch(() => ({ stdout: "" }))]);
     let info;
@@ -996,6 +1030,9 @@ export class ClaudeProvider extends ModelProvider {
         // Already closed.
       }
     }
+  }
+  refreshModels() {
+    this.catalog = null;
   }
   async models() {
     const { models = [] } = await this.capabilities();

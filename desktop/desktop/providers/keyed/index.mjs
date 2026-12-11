@@ -197,6 +197,10 @@ export class KeyedProvider extends ModelProvider {
   async signOut() {
     this.listed = null;
   }
+  refreshModels() {
+    this.listed = null;
+    this.decisions = null;
+  }
   async models() {
     if (this.id === "openrouter") return this.openRouterModels();
     const config = this.config();

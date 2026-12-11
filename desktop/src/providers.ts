@@ -8,7 +8,7 @@
 // another one: while one loads the picker shows its loading grid.
 import { friendlyModel } from "../desktop/modelnames.mjs";
 import { useEffect, useSyncExternalStore } from "react";
-import type { ModelChoice, ModelInfo, ProviderStatus, ProviderUsage, ResetCreditOutcome, State } from "./types";
+import type { ModelChoice, ModelInfo, ProviderCliUpdateResult, ProviderStatus, ProviderUsage, ResetCreditOutcome, State } from "./types";
 import { createHostLists, hostListKey, hostListsWatch, listHost, type HostListSignal } from "./shared/hostLists";
 import { CHATGPT_BANKED_RESETS_CAP } from "./shared/resetCredits";
 
@@ -66,6 +66,30 @@ function apply(signal: HostListSignal) {
   statuses.reloadIfUsed(signal.key);
   // A provider that was signed in, out or switched has other limits (or none).
   if (limits.get(signal.key).value) void limits.reload(signal.key);
+}
+
+/**
+ * Refreshes model lists on demand (all enabled connected providers, or one named provider),
+ * updates the shared `catalogs` store immediately so every open ModelPicker reflects new models
+ * right away, and returns the refreshed catalog (throws on failure for inline UI feedback).
+ */
+export async function refreshModels(options?: { provider?: string; hostId?: string }): Promise<ModelInfo[]> {
+  const key = hostListKey(options?.hostId);
+  const args = {
+    refresh: true as const,
+    ...(options?.provider ? { provider: options.provider } : {}),
+    ...(options?.hostId ? { hostId: options.hostId } : {}),
+  };
+  return catalogs.update(key, () => api().models(args));
+}
+
+/**
+ * Starts a wait-for-idle CLI update for a CLI-backed model provider and reloads provider statuses.
+ */
+export async function updateProviderCli(providerId: string): Promise<ProviderCliUpdateResult> {
+  const result = await api().updateProviderCli(providerId);
+  void statuses.reload(hostListKey(undefined), false).catch(() => {});
+  return result;
 }
 
 /** Ask both lists again now (after an action that changes them, in case no revision arrives). */

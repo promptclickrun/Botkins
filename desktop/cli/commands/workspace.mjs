@@ -396,8 +396,31 @@ export const workspace = {
         usage: "botkins providers list [--refresh]",
         options: { refresh: { type: "boolean", about: "Ask each provider again instead of using what was learned a moment ago" } },
         async run(context) {
+          const updateCell = (entry) => {
+            const u = entry.cliUpdate;
+            if (!u) return "";
+            if (u.state === "waiting-for-idle") return "updating when idle";
+            if (u.state === "updating") return "updating";
+            if (u.state === "restarting") return "restarting";
+            if (u.state === "error") return "error";
+            if (u.updateAvailable && u.installedVersion && u.latestVersion) return `${u.installedVersion} -> ${u.latestVersion}`;
+            if (u.updateAvailable && u.latestVersion) return `-> ${u.latestVersion}`;
+            if (u.installedVersion && u.latestVersion) return "up to date";
+            return "";
+          };
           context.print(await context.client.call("providers.list", context.options.refresh === true), (list) =>
-            table(["ID", "NAME", "STATE", "ACCOUNT", "NOTE"], list.map((entry) => [entry.id, entry.name, !entry.enabled ? "off" : !entry.installed ? "not installed" : entry.connected ? "signed in" : entry.error ? "error" : "signed out", [entry.account, entry.plan].filter(Boolean).join(", "), entry.error ?? (entry.connected ? (entry.token ?? "") : entry.message ?? "")])),
+            table(
+              ["ID", "NAME", "STATE", "VERSION", "UPDATE", "ACCOUNT", "NOTE"],
+              list.map((entry) => [
+                entry.id,
+                entry.name,
+                !entry.enabled ? "off" : !entry.installed ? "not installed" : entry.connected ? "signed in" : entry.error ? "error" : "signed out",
+                entry.cliUpdate?.installedVersion ?? entry.version ?? "",
+                updateCell(entry),
+                [entry.account, entry.plan].filter(Boolean).join(", "),
+                entry.cliUpdate?.error ?? entry.error ?? (entry.connected ? (entry.token ?? "") : entry.message ?? ""),
+              ]),
+            ),
           );
         },
       },
@@ -589,8 +612,10 @@ export const workspace = {
   },
   models: {
     summary: "List the models the signed-in providers offer",
-    usage: "botkins models [--default <provider/model>] [--routines <provider/model|none>] [--subagents <provider/model|none>] [--compaction <provider/model|none>] [--upkeep <provider/model|none>] [--backup <provider/model|none> [--bot <bot>]] [--decision <provider/model|none> [--sensitivity <conservative|balanced>]] [--effort <level>] [--speed <off|fast|ultrafast|inherit> [--bot <bot> | --chat <id>]] [--chat <id> --model <provider/model|inherit>] | botkins models holds [--clear <hold> [--yes]] | botkins models decisions | botkins models router [--on | --off] [--add <provider/model>]... [--remove <provider/model>]... [--role <provider/model>=<role>[,<role>...]]... [--tier <provider/model>=<role>]... [--prefer-plan <yes|no>]",
+    usage: "botkins models [--refresh] [--provider <id>] [--default <provider/model>] [--routines <provider/model|none>] [--subagents <provider/model|none>] [--compaction <provider/model|none>] [--upkeep <provider/model|none>] [--backup <provider/model|none> [--bot <bot>]] [--decision <provider/model|none> [--sensitivity <conservative|balanced>]] [--effort <level>] [--speed <off|fast|ultrafast|inherit> [--bot <bot> | --chat <id>]] [--chat <id> --model <provider/model|inherit>] | botkins models holds [--clear <hold> [--yes]] | botkins models decisions | botkins models router [--on | --off] [--add <provider/model>]... [--remove <provider/model>]... [--role <provider/model>=<role>[,<role>...]]... [--tier <provider/model>=<role>]... [--prefer-plan <yes|no>]",
     options: {
+      refresh: { type: "boolean", about: "Ask configured providers for fresh model lists now instead of using cached lists" },
+      provider: { type: "string", value: "id", about: "Filter listing (or target --refresh) to one provider id, such as codex, claude, copilot or openrouter" },
       model: { type: "string", value: "provider/model|inherit", about: "Set the model of the chat named by --chat" },
       speed: { type: "string", value: "mode", about: "Set fast mode. Fast and Ultrafast use your plan allowance much faster" },
       bot: { type: "string", value: "bot", about: "Set speed for this bot" },
@@ -618,6 +643,36 @@ export const workspace = {
     async run(context) {
       const o = context.options;
       if (context.args.length && !["holds", "decisions", "router"].includes(context.args[0])) throw usage("`botkins models` takes options, `holds`, `decisions` or `router`.");
+      if (o.refresh || o.provider !== undefined) {
+        if (context.args.length) throw usage("--refresh and --provider list models on their own; don't combine them with subcommands.");
+        if (
+          o.model !== undefined ||
+          o.speed !== undefined ||
+          o.bot ||
+          o.chat ||
+          o.default !== undefined ||
+          o.routines !== undefined ||
+          o.subagents !== undefined ||
+          o.compaction !== undefined ||
+          o.upkeep !== undefined ||
+          o.backup !== undefined ||
+          o.effort !== undefined ||
+          o.decision !== undefined ||
+          o.sensitivity !== undefined ||
+          o.on ||
+          o.off ||
+          o.add ||
+          o.remove ||
+          o.role ||
+          o.tier ||
+          o["prefer-plan"] !== undefined ||
+          o.clear !== undefined ||
+          o.yes
+        ) {
+          throw usage("--refresh and --provider list models on their own; don't combine them with other options.");
+        }
+        if (o.provider !== undefined && !String(o.provider).trim()) throw usage("Give a provider id after --provider.");
+      }
       if (context.args[0] !== "router" && (o.on || o.off || o.add || o.remove || o.role || o.tier || o["prefer-plan"] !== undefined)) throw usage("--on, --off, --add, --remove, --role, --tier and --prefer-plan go with `botkins models router`.");
       if (context.args[0] === "router") {
         if (o.on && o.off) throw usage("Choose --on or --off.");
@@ -710,7 +765,26 @@ export const workspace = {
         );
       }
       if (o.default !== undefined) return void context.print(await context.client.call("models.default", o.default, o.effort), (model) => "The default model is " + (model.provider === "botkins-router" ? "Botkins Router (" + (model.reasoningEffort ?? "balanced") + ")" : (model.provider ? model.provider + "/" : "") + model.model) + ".");
-      context.print(await context.client.call("models"), (models) => (models.length ? table(["MODEL", "NAME", "PROVIDER", ""], models.map((model) => [model.ref, model.name, model.providerName + (model.group ? " › " + model.group : ""), [model.recommended && "recommended", !model.available && "unavailable"].filter(Boolean).join(", ")])) : "No provider is signed in, so there are no models. See `botkins providers list`."));
+      const listOptions =
+        o.refresh || o.provider !== undefined
+          ? { ...(o.refresh && { refresh: true }), ...(o.provider !== undefined && { provider: String(o.provider).trim() }) }
+          : undefined;
+      const models = listOptions ? await context.client.call("models", listOptions) : await context.client.call("models");
+      context.print(models, (rows) =>
+        rows.length
+          ? table(
+              ["MODEL", "NAME", "PROVIDER", ""],
+              rows.map((model) => [
+                model.ref,
+                model.name,
+                model.providerName + (model.group ? " › " + model.group : ""),
+                [model.recommended && "recommended", !model.available && "unavailable"].filter(Boolean).join(", "),
+              ]),
+            )
+          : o.provider
+            ? "No models from " + String(o.provider).trim() + ". Check `botkins providers list`."
+            : "No provider is signed in, so there are no models. See `botkins providers list`.",
+      );
     },
   },
   chat: {
