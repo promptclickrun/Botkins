@@ -52,7 +52,9 @@ export function NeedsYou({ needs }: { needs: Need[] }) {
             key={need.key}
             leading={need.bot ? <BotAvatar bot={need.bot} still size={40} /> : <IconTile icon={need.workflow ? WorkflowIcon : CircleDashed} color={colors.warning} size={40} />}
             title={need.title}
+            titleLines={2}
             subtitle={need.caption}
+            subtitleLines={2}
             trailing={<Dot tone="warning" />}
             chevron
             onPress={need.onPress}

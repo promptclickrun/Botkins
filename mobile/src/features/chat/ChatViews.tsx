@@ -21,7 +21,7 @@ export function ChatViews({ onClose, onPlan, onFiles, onActivity }: Props) {
           const current = label === "Thread";
           return (
             <Tap key={label} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: current }}
-              onPress={() => { onClose(); if (!current) action(); }} feel="select"
+              onPress={current ? onClose : () => { onClose(); action(); }} feel="select" hitSlop={0}
               style={{ minHeight: Math.max(44, control.icon), minWidth: 44, justifyContent: "center", alignItems: "center", paddingHorizontal: space.sm, borderBottomWidth: 2, borderBottomColor: current ? colors.accent : "transparent" }}>
               <T variant="subhead" weight={current ? "700" : "500"} color={current ? "accentText" : "muted"}>{label}</T>
             </Tap>

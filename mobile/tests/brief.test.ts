@@ -12,6 +12,46 @@ const pending = {
   pendingApproval: { nodeId: "check", label: "Review changes", message: "Ship?" },
 } as const;
 const request = { id: "ask", botId: "pip", chatId: "chat", kind: "question", title: "Which day?" } as const;
+
+test("a request sheet never replaces an answered question with another one in its thread", async (t) => {
+  let closed = 0;
+  const Sheet = phoneModule("../src/features/chat/RequestSheet", {
+    "expo-router": { router: { back: () => closed++ }, useIsFocused: () => true, useLocalSearchParams: () => ({ id: "ask", chatId: "chat" }) },
+    "react-native": { useWindowDimensions: () => ({ height: 820 }) },
+    "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", { "@/state/link": {} }),
+    "@/state/hooks": { useBot: () => undefined, useChat: () => undefined, useOnline: () => useApp((s) => s.link === "online") },
+    "@/ui": { Sheet: "Sheet", EmptyState: "EmptyState", LinkBanner: "LinkBanner" },
+    "./RequestPanel": { RequestPanel: "RequestPanel" },
+  }).default;
+  const other = { ...request, id: "other" };
+  const live = { requests: [other, request] };
+  useApp.setState({ link: "online", synced: true, parts: { live } });
+  const screen = await mount(el(Sheet));
+  t.after(() => screen.unmount());
+  const panels = () => screen.root.root.findAllByType("RequestPanel");
+  assert.equal(panels()[0].props.request.id, "ask");
+  await act(async () => useApp.setState({ link: "offline", synced: false, parts: {} }));
+  assert.equal(panels().length, 0);
+  assert.equal(closed, 0);
+  await act(async () => useApp.setState({ link: "online", synced: true, parts: { live: { requests: [other] } } }));
+  assert.equal(panels().length, 0);
+  assert.equal(closed, 1);
+});
+
+test("chat views only offers available destinations and closes before opening one", async (t) => {
+  const events: string[] = [];
+  const { ChatViews } = phoneModule("../src/features/chat/ChatViews", {
+    "react-native": { View: "View", ScrollView: "ScrollView", StyleSheet: { hairlineWidth: 1 } },
+    "@/ui": { T: "T", Tap: "Tap", space: { sm: 8 }, useTheme: () => ({ colors: {}, control: { icon: 40 } }) },
+  });
+  const screen = await mount(el(ChatViews, { onClose: () => events.push("close"), onPlan: () => events.push("plan") }));
+  t.after(() => screen.unmount());
+  const taps = screen.root.root.findAllByType("Tap");
+  assert.deepEqual(taps.map((tap) => tap.props.accessibilityLabel), ["Thread", "Plan"]);
+  taps[0].props.onPress();
+  taps[1].props.onPress();
+  assert.deepEqual(events, ["close", "close", "plan"]);
+});
 const member = {
   meta: { you: { kind: "member", memberId: "m_1" } },
   team: { me: { memberId: "m_1", role: { perms: { agents: ["view"], today: ["view"] } } } },

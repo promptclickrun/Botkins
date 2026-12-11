@@ -9,7 +9,6 @@ import { api, attempt } from "@/state/link";
 import { ago } from "@/state/time";
 import { parseScopedId, scopeId } from "@/state/unified";
 import { BotAvatar, Glass, LoadingGrid, radius, space, T, Tap, useShape, useTheme } from "@/ui";
-import { folderLabel } from "./logic";
 import { StudioCover } from "./StudioCover";
 
 const VIEWS = ["Plan", "Threads", "Tasks", "Files", "Activity"] as const;
@@ -57,7 +56,7 @@ export function StudioHeader({ project, crew, onCrew, onFolders }: { project: Pr
         {folders.length > 0 && (
           <Tap onPress={onFolders} accessibilityLabel={"Folders: " + folders[0]} hitSlop={0} style={{ minHeight: 44, minWidth: 44, maxWidth: "100%", flexShrink: 1, flexDirection: "row", gap: space.xs, alignItems: "center" }}>
             <FolderOpen size={16} color={colors.accentText} />
-            <T variant="footnote" weight="500" color="accentText" numberOfLines={1} ellipsizeMode="middle" style={{ flexShrink: 1 }}>{folderLabel(folders[0].split(/[\\/]/).filter(Boolean).at(-1) || folders[0])}</T>
+            <T variant="footnote" weight="500" color="accentText" numberOfLines={1} ellipsizeMode="middle" style={{ flexShrink: 1 }}>{folders[0].split(/[\\/]/).filter(Boolean).at(-1) || folders[0]}</T>
             {folders.length > 1 && <T variant="footnote" color="accentText">{"+" + (folders.length - 1)}</T>}
           </Tap>
         )}

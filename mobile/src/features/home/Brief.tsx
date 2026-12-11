@@ -123,6 +123,7 @@ const BriefContent = memo(function BriefContent({ allBots, chats, tasks, project
                 title={need.title}
                 titleLines={2}
                 subtitle={need.caption}
+                subtitleLines={2}
                 chevron
                 onPress={need.onPress}
               />
