@@ -305,7 +305,7 @@ import { memberCanSpaces, narrower, personName, speakerContext, speakerPrompt, t
 import { Spaces } from "./spaces.mjs";
 import { a2uiTools, attachRunA2uiSurfaces, handleChatA2uiAction, handleChatA2uiFunction, handleChatA2uiPatchData, hasPendingRunA2uiSurfaces } from "./a2ui-host.mjs";
 import { PAIR_COMMAND, buildPairA2uiSurface, parsePairCommand } from "./pair-command.mjs";
-import { toolSchemaField } from "./tool-schema-size.mjs";
+import { enrichUsageBreakdown, specContextBreakdown, toolSchemaField } from "./tool-schema-size.mjs";
 import { ordered, turnClock, writeTiming } from "./turn-timing.mjs";
 import { backfillChatTimes } from "./chat-times.mjs";
 import { PriceRefresh } from "./pricing/refresh.mjs";
@@ -4760,7 +4760,7 @@ export class Workspace {
       // A model on hold (a quota, a sign-out) isn't asked again before its hold ends when a backup can stand in.
       if (!previous) await this.holdGate(bot, choice, task);
     }
-    const session = await provider.openSession({
+    const sessionSpec = {
       sessionId: providerSessionId,
       established: providerEstablished,
       // While Botkins still has the conversation to tell the session (tellSession), the provider
@@ -4817,7 +4817,12 @@ export class Workspace {
       history: () => chat.helper ? (chat.helperMessages ?? []) : (chat.compacted ? chat.messages.slice(chat.compacted.through) : chat.messages ?? []).filter((m) => !isModelSwitch(m)),
       nativeDialogs: !!run && !chat.helper && !run.scheduleId && !run.taskId && !run.panelId && !run.reaction,
       handlers: handlers || null,
-    });
+    };
+    if (task) {
+      task.contextEstimate = specContextBreakdown(sessionSpec);
+      task.providerId = provider.id;
+    }
+    const session = await provider.openSession(sessionSpec);
     // For group members, openSession must not pre-populate `through` with chat.messages.length
     // because catchUp() reads `through` to determine which group messages this harness hasn't seen yet.
     if (!chat.temporary) {
@@ -6288,11 +6293,25 @@ export class Workspace {
    * model up reports whatever it assumes. The harness's number is kept only for a model whose
    * provider states none.
    */
-  metered(event, selection, claudeSessionKey = null) {
+  metered(event, selection, claudeSessionKey = null, task = null) {
     if (event?.type !== "session.usage_info" || event.agentId || !event.data) return event;
     let data = event.data;
     const toolUsage = claudeSessionKey ? this.harness?.gateway?.getClaudeToolUsage?.(claudeSessionKey) : null;
     if (toolUsage?.active) data = adjustContextToolTokens(data, toolUsage);
+    // Harnesses that report only currentTokens/tokenLimit (Claude CLI, Codex, standalone Pi/OpenCode/ACP)
+    // get a 4-way breakdown from the turn's assembled instructions and active tools.
+    if (
+      task?.contextEstimate &&
+      task.providerId &&
+      task.providerId !== "copilot" &&
+      data.systemTokens === undefined &&
+      data.toolDefinitionsTokens === undefined &&
+      data.subagentDefinitionsTokens === undefined &&
+      Number.isFinite(data.currentTokens) &&
+      data.currentTokens > 0
+    ) {
+      data = enrichUsageBreakdown(data, task.contextEstimate);
+    }
     const limit = meterLimit(this.providers.known(selection));
     if (limit) data = { ...data, tokenLimit: limit };
     return data === event.data ? event : { ...event, data };
@@ -6812,7 +6831,7 @@ export class Workspace {
       unsubscribe = this.listen(session, run, (event) => {
         this.compacted(session, event);
         if (event.type === "session.usage_info" || event.type === "assistant.usage") {
-          if (recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen, task.claudeSessionKey))) this.notify();
+          if (recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen, task.claudeSessionKey, task))) this.notify();
         }
       });
       if (typeof session.compact === "function") {
@@ -6963,7 +6982,10 @@ export class Workspace {
           run.recovery.eventId = event.id;
           this.save();
         }
-        if ((type === "assistant.message_delta" || type === "assistant.reasoning_delta" || type === "tool.execution_start") && !agentId) task.clock?.mark("firstToken");
+        if ((type === "assistant.message_delta" || type === "assistant.reasoning_delta" || type === "tool.execution_start" || type === "assistant.message") && !agentId) {
+          if (task.sentAt && run.firstTokenMs === undefined) run.firstTokenMs = Date.now() - task.sentAt;
+          task.clock?.mark("firstToken");
+        }
         if (type === "assistant.message_delta") {
           if (agentId) return;
           this.streamDelta(run, task, data);
@@ -6978,7 +7000,7 @@ export class Workspace {
           if (type === "session.usage_info" && !agentId && data) {
             task.lastUsageInfo = { event, selection: run.model ?? chosen };
           }
-          if (recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen, task.claudeSessionKey))) {
+          if (recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen, task.claudeSessionKey, task))) {
             // Tag this member's reasoning, and show only its own while it thinks.
             if (type.startsWith("assistant.reasoning")) {
               const entry = run.reasoning?.find((r) => r.id === data?.reasoningId);
@@ -7218,7 +7240,7 @@ export class Workspace {
         // Proposals and tool results stay out of the conversation. Only the host's
         // selection below becomes a message. A restarted read-only check can run afresh.
         unsubscribe = session.on((event) => {
-          if (event.type === "assistant.usage" || event.type === "session.usage_info") recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen, task.claudeSessionKey));
+          if (event.type === "assistant.usage" || event.type === "session.usage_info") recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen, task.claudeSessionKey, task));
         });
         if (!task.stopped && !this.closing && this.proactive.current(chat, check.person)) {
           check.live = [];
@@ -7260,7 +7282,7 @@ export class Workspace {
           }
         }
         this.artifactEvents.tool(chat, bot.id, run, event);
-        if ((event.type === "assistant.message_delta" || event.type === "assistant.reasoning_delta" || event.type === "tool.execution_start") && !event.agentId && task.sentAt && run.firstTokenMs === undefined) {
+        if ((event.type === "assistant.message_delta" || event.type === "assistant.reasoning_delta" || event.type === "tool.execution_start" || event.type === "assistant.message") && !event.agentId && task.sentAt && run.firstTokenMs === undefined) {
           // The first text, thought, or tool call of the run's first send: what a person waits for.
           run.firstTokenMs = Date.now() - task.sentAt;
           task.clock?.mark("firstToken");
@@ -7290,7 +7312,7 @@ export class Workspace {
           if (event.type === "session.usage_info" && !event.agentId && event.data) {
             task.lastUsageInfo = { event, selection: run.model ?? chosen };
           }
-          if (recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen, task.claudeSessionKey))) this.notify();
+          if (recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen, task.claudeSessionKey, task))) this.notify();
           else recordActivity(run, event, () => {
             if (event.type === "tool.execution_start" || event.type === "tool.execution_complete") this.saveSoon(run);
             else this.notify({ kind: "tool-step", runId: run.id, stepId: event.data.toolCallId });
@@ -7302,7 +7324,7 @@ export class Workspace {
       const unsubToolUsage = task.claudeSessionKey
         ? this.harness?.gateway?.onClaudeToolUsage?.((sessionKey) => {
             if (sessionKey !== task.claudeSessionKey || !task.lastUsageInfo) return;
-            if (recordCanvas(run, chat, task, this.metered(task.lastUsageInfo.event, task.lastUsageInfo.selection, task.claudeSessionKey))) this.notify();
+            if (recordCanvas(run, chat, task, this.metered(task.lastUsageInfo.event, task.lastUsageInfo.selection, task.claudeSessionKey, task))) this.notify();
           })
         : null;
       // A Claude request through the gateway is measured as the gateway sends it, after the message went.

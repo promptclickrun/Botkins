@@ -841,7 +841,18 @@ export type RoutineInput = {
   lightContext?: boolean;
   model?: ModelChoice | null;
 };
-export type ChatContext = { current: number; limit: number; system?: number; tools?: number; conversation?: number; messages?: number; updatedAt?: number };
+export type ChatContext = {
+  current: number;
+  limit: number;
+  system?: number;
+  tools?: number;
+  subagents?: number;
+  conversation?: number;
+  messages?: number;
+  toolCount?: number;
+  subagentCount?: number;
+  updatedAt?: number;
+};
 /** A person's saved message pin in a chat ("message-pins-v1"). */
 export type MessagePin = { index: number; preview: string; time?: number; fork?: string; pinnedAt: number };
 /** A chat as lists show it. Its messages arrive in a ChatDetail when the chat is open. */
@@ -1072,6 +1083,8 @@ export type RunSummary = {
   chatId: string;
   title: string;
   time: number;
+  /** Milliseconds from send until the first visible token, thought, or tool call of this turn. */
+  firstTokenMs?: number;
   /** "Working", "Completed", "Needs you" (failed), "Stopped" or "Interrupted". */
   status: string;
   detail?: string;

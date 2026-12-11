@@ -122,6 +122,9 @@ export function recordCanvas(run, chat, task, { type, data, agentId }) {
         else u.cost = charged;
       }
       if (data.duration) u.durationMs = (u.durationMs || 0) + data.duration;
+      if (!agentId && run.firstTokenMs === undefined && Number.isFinite(data.firstTokenMs) && data.firstTokenMs >= 0) {
+        run.firstTokenMs = Math.round(data.firstTokenMs);
+      }
       // Recorded as the model itself, never a family alias that a later generation would take over (desktop/model-ids.mjs).
       if (!agentId && data.model) u.model = recordedModel({ model: data.model, resolvedModel: answered });
       // A helper's own tokens, for the turn's route: only what its model reported.
@@ -136,12 +139,16 @@ export function recordCanvas(run, chat, task, { type, data, agentId }) {
       if (agentId || !chat || !data?.tokenLimit) return false;
       // The window's makeup, for the context details popup.
       const n = (v) => (Number.isFinite(v) && v >= 0 ? v : undefined);
+      const count = (v) => (Number.isInteger(v) && v >= 0 ? v : undefined);
       chat.context = {
         current: data.currentTokens || 0,
         limit: data.tokenLimit,
         ...(n(data.systemTokens) !== undefined && { system: data.systemTokens }),
         ...(n(data.toolDefinitionsTokens) !== undefined && { tools: data.toolDefinitionsTokens }),
+        ...(n(data.subagentDefinitionsTokens) !== undefined && { subagents: data.subagentDefinitionsTokens }),
         ...(n(data.conversationTokens) !== undefined && { conversation: data.conversationTokens }),
+        ...(count(data.toolCount) !== undefined && { toolCount: data.toolCount }),
+        ...(count(data.subagentCount) !== undefined && { subagentCount: data.subagentCount }),
         ...(n(data.messagesLength) !== undefined && { messages: data.messagesLength }),
         updatedAt: Date.now(),
       };

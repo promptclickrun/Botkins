@@ -1,5 +1,6 @@
 import { defineCapability } from './index.mjs';
 import { usageData } from '../../provider.mjs';
+import { resolveContextBreakdown } from '../../../tool-schema-size.mjs';
 // One message_end is one model request: pricing/index.mjs prices each, with its 1-hour cache writes and the model that answered.
 export function usageEvents(usage, session, message = {}) {
   const turn = session.turn;
@@ -8,6 +9,20 @@ export function usageEvents(usage, session, message = {}) {
   turn.reportedUsage = true;
   const currentTokens = usage.contextTokens ?? data.inputTokens + data.outputTokens + data.cacheReadTokens + data.cacheWriteTokens;
   const tokenLimit = session.agentSession.model?.contextWindow;
-  return [{type:'assistant.usage',data}, ...(tokenLimit ? [{type:'session.usage_info',data:{currentTokens,tokenLimit}}] : [])];
+  const breakdown = turn.contextBreakdown ? resolveContextBreakdown({ currentTokens, ...turn.contextBreakdown }) : null;
+  const contextData = {
+    currentTokens,
+    tokenLimit,
+    ...(breakdown && {
+      systemTokens: breakdown.system,
+      toolDefinitionsTokens: breakdown.tools,
+      subagentDefinitionsTokens: breakdown.subagents,
+      conversationTokens: breakdown.conversation,
+      ...(breakdown.toolCount !== undefined && { toolCount: breakdown.toolCount }),
+      ...(breakdown.subagentCount !== undefined && { subagentCount: breakdown.subagentCount }),
+      ...(breakdown.messagesLength !== undefined && { messagesLength: breakdown.messagesLength }),
+    }),
+  };
+  return [{type:'assistant.usage',data}, ...(tokenLimit ? [{type:'session.usage_info',data:contextData}] : [])];
 }
 export default defineCapability({id:'usage', events:{message_end:(e,ctx) => ctx.session.turn && e.message.role === 'assistant' && e.message.usage ? usageEvents(e.message.usage,ctx.session,e.message) : []}});

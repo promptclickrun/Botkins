@@ -6,7 +6,7 @@ import { createChatViewport, FOLLOW_LATEST_SLOP, latestMessageKeys, restingDockH
 import { test } from "node:test";
 import type { BoardItem, Bot, ModelInfo, RunSummary } from "../src/link/types";
 import { arrived, boardMessage, boardQuote, findSlashParent, findSlashSubcommand, findTrigger, insertSlashTag, joinDictation, matchCommandOptions, mentionKey, queuedActionLabel, resolveCommandOptions, segmentSlashTags, stripSlashRange, stripTrigger, teammates, toInput, waitingCopies, withBoardQuote } from "../src/features/chat/compose";
-import { chatRuns, contextParts, contextPercent, contextTone, tokens, usageSummary } from "../src/features/chat/contextMath";
+import { chatRuns, chatTtft, contextBudget, contextParts, contextPercent, contextTone, formatContextTokens, formatTtft, tokens, usageSummary } from "../src/features/chat/contextMath";
 import { contextFact, effortRows, modelFacts } from "../src/features/models/facts";
 import { completeUpTo } from "../link-host/parts.mjs";
 
@@ -359,4 +359,37 @@ test("restingDockHeight keeps the list inset stable without the scroll-up status
   assert.equal(restingDockHeight({ composerDock: 52, slotDock: 100, hasSlot: false, pad: 4 }), 56);
   // Active request/queue slot adds its measured height plus inter-item gap.
   assert.equal(restingDockHeight({ composerDock: 52, slotDock: 100, hasSlot: true, pad: 4 }), 160);
+});
+
+test("mobile contextMath re-exports Option B 4-way budget and TTFT stats, and chatRuns keeps firstTokenMs", () => {
+  const b = contextBudget({
+    current: 84_000,
+    limit: 200_000,
+    system: 12_000,
+    tools: 30_000,
+    subagents: 2_000,
+    conversation: 40_000,
+    messages: 1,
+    toolCount: 1,
+    subagentCount: 1,
+  });
+  assert.equal(b.hasBreakdown, true);
+  assert.equal(b.rows[0].subcount, "1 msg");
+  assert.equal(b.rows[2].subcount, "1 tool");
+  assert.equal(b.rows[3].subcount, "1 agent");
+  assert.equal(formatContextTokens(b.free), "116k");
+
+  const recent: RunSummary[] = [
+    { id: "r1", chatId: "c1", title: "First", time: 100, status: "Completed", firstTokenMs: 1800 },
+    { id: "r2", chatId: "c1", title: "Second", time: 200, status: "Completed", firstTokenMs: 1200 },
+  ];
+  const loaded: Record<string, RunSummary> = {
+    r2: { id: "r2", chatId: "c1", title: "Second", time: 200, status: "Completed" },
+  };
+  const merged = chatRuns("c1", recent, loaded);
+  const ttft = chatTtft(merged);
+  assert.equal(ttft.count, 2);
+  assert.equal(formatTtft(ttft.avgMs), "1.5s");
+  assert.equal(formatTtft(ttft.p50Ms), "1.5s");
+  assert.equal(formatTtft(ttft.latestMs), "1.2s");
 });

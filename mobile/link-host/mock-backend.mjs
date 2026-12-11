@@ -333,7 +333,7 @@ function crewRun(t) {
   const reader = "task-reader";
   return {
     id: "run-crew", chatId: "chat-crew", title: "Why do coupons double-discount at checkout?", time: start, status: "Completed", detail: "",
-    finished: s(134), summary: "Worked for 2m 14s · 14 steps",
+    finished: s(134), firstTokenMs: 1680, summary: "Worked for 2m 14s · 14 steps",
     usage: { input: 18_400, output: 2_100, model: "claude-fable-5-2" },
     reasoning: [
       { id: "think-1", text: "**Finding where coupons apply**\nThe checkout route calls applyCoupon before tax. Read it first, and let helpers look at the rest in parallel.", started: s(2), finished: s(6) },
@@ -383,7 +383,7 @@ export function seed() {
     {
       id: "chat-launch", botId: "bot-mira", title: "Launch week plan", time: t - 12 * MIN, pinned: true, unread: true,
       // What fills the model's context, as the real app measures it after each turn.
-      context: { current: 84_000, limit: 200_000, system: 12_000, tools: 30_000, conversation: 40_000, messages: 14, updatedAt: t - 12 * MIN },
+      context: { current: 84_000, limit: 200_000, system: 12_000, tools: 30_000, subagents: 2_000, conversation: 40_000, toolCount: 29, subagentCount: 4, messages: 14, updatedAt: t - 12 * MIN },
       messages: [
         message("user", "What's left before the launch?", 14, { runId: "run-launch" }),
         message("assistant", "Three things are still open:\n\n- **Pricing page** copy needs a final pass\n- The **changelog** is drafted but not reviewed\n- Support macros aren't written yet\n\nWant me to add them to the board?", 12, { runId: "run-launch" }),
@@ -460,6 +460,7 @@ export function seed() {
   const run = (id, chatId, title, minutesAgo, extra = {}) => ({ id, chatId, title, time: t - minutesAgo * MIN, status: "Completed", detail: "", finished: t - minutesAgo * MIN + 9000, summary: "Worked for 9s · 2 steps", ...extra });
   const runs = [
     run("run-launch", "chat-launch", "What's left before the launch?", 14, {
+      firstTokenMs: 1420,
       steps: [
         { id: "s1", name: "wiki_search", label: "Searched the wiki for launch", status: "Done", started: t - 14 * MIN, finished: t - 14 * MIN + 1200, input: '{"query":"launch"}', output: "3 pages" },
         { id: "s2", name: "task_list", label: "Read the task board", status: "Done", started: t - 14 * MIN + 1500, finished: t - 14 * MIN + 2100 },
