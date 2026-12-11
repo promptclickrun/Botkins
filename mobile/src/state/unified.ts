@@ -941,6 +941,7 @@ const SETTINGS_HOST_METHODS = new Set([
   "exportUsageText",
   "exportUsageFile",
   "link.push.setPrefs",
+  "link.push.sealTest",
   "link.devices.list",
   "link.devices.rename",
   "link.devices.remove",

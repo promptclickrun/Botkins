@@ -57,33 +57,74 @@ struct CardDetail: Decodable {
 enum Sealed {
   private static let aad = Data("botkins-card-v1".utf8)
   private static let log = OSLog(subsystem: "app.botkins.mobile.widgets", category: "sealed")
+  private static let defaultsKey = "botkins.widget.sealedOpen.v1"
+  private static let fallbackAppGroup = "group.app.botkins.mobile"
+
+  private struct LoadedKey {
+    let account: String
+    let host: String?
+    let key: Data
+    let fingerprint: String
+  }
+
+  private struct LoadedKeys {
+    let keys: [LoadedKey]
+    let rawCount: Int
+    let status: OSStatus
+    let group: String
+  }
 
   /// The detail, and the id of the computer whose key opened it.
   static func open(_ sealed: String?) -> (detail: CardDetail, host: String?)? {
-    guard let sealed else { return nil }
+    let loaded = keys()
+    guard let sealed else {
+      recordDiagnostic(outcome: "no sealed", detail: "state.sealed is nil", loaded: loaded, sealedLength: 0, matched: nil)
+      return nil
+    }
     guard let data = Data(base64Encoded: sealed), data.count > 28, let box = try? ChaChaPoly.SealedBox(combined: data) else {
       os_log("Sealed.open: decrypt failed (malformed box, chars=%{public}d)", log: log, type: .debug, sealed.count)
+      recordDiagnostic(outcome: "decrypt failed", detail: "malformed box", loaded: loaded, sealedLength: sealed.count, matched: nil)
       return nil
     }
-    let loaded = keys()
     guard !loaded.keys.isEmpty else {
       os_log("Sealed.open: no key (status=%{public}d)", log: log, type: .debug, Int32(loaded.status))
+      recordDiagnostic(outcome: "no key", detail: nil, loaded: loaded, sealedLength: sealed.count, matched: nil)
       return nil
     }
-    for (host, key) in loaded.keys {
-      guard let plain = try? ChaChaPoly.open(box, using: SymmetricKey(data: key), authenticating: aad) else { continue }
+    for entry in loaded.keys {
+      guard let plain = try? ChaChaPoly.open(box, using: SymmetricKey(data: entry.key), authenticating: aad) else { continue }
       guard let detail = try? JSONDecoder().decode(CardDetail.self, from: plain) else {
         os_log("Sealed.open: decode failed (bytes=%{public}d)", log: log, type: .debug, plain.count)
+        recordDiagnostic(outcome: "decode failed", detail: "bytes=\(plain.count)", loaded: loaded, sealedLength: sealed.count, matched: entry)
         return nil
       }
-      return (detail, host)
+      recordDiagnostic(outcome: "ok", detail: nil, loaded: loaded, sealedLength: sealed.count, matched: entry)
+      return (detail, entry.host)
     }
     os_log("Sealed.open: decrypt failed (keys=%{public}d)", log: log, type: .debug, loaded.keys.count)
+    recordDiagnostic(outcome: "decrypt failed", detail: "no matching key", loaded: loaded, sealedLength: sealed.count, matched: nil)
     return nil
   }
 
-  /// Every push key the app keeps: one for each paired computer ("key:<id>"), or the single "key" of an older build.
-  private static func keys() -> (keys: [(String?, Data)], status: OSStatus) {
+  /// First 4 bytes of SHA-256 of `data` as 8 lowercase hex characters (never the raw key).
+  private static func fingerprint(_ data: Data) -> String {
+    SHA256.hash(data: data).prefix(4).map { String(format: "%02x", $0) }.joined()
+  }
+
+  /// Extracts `<serverId>` from `"key:<serverId>"` or `"key:<serverId>:<deviceId>"`.
+  private static func hostFromAccount(_ account: String) -> String? {
+    guard account.hasPrefix("key:") else { return nil }
+    let rest = account.dropFirst(4)
+    guard !rest.isEmpty else { return nil }
+    if let sep = rest.firstIndex(of: ":") {
+      let host = rest[..<sep]
+      return host.isEmpty ? nil : String(host)
+    }
+    return String(rest)
+  }
+
+  /// Every push key the app keeps: `"key:<serverId>"`, `"key:<serverId>:<deviceId>"`, or legacy `"key"`.
+  private static func keys() -> LoadedKeys {
     var query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: "app.botkins.push",
@@ -91,18 +132,51 @@ enum Sealed {
       kSecReturnData as String: true,
       kSecMatchLimit as String: kSecMatchLimitAll,
     ]
-    if let group = Bundle.main.object(forInfoDictionaryKey: "BotkinsKeychainGroup") as? String, !group.isEmpty {
+    let group = (Bundle.main.object(forInfoDictionaryKey: "BotkinsKeychainGroup") as? String) ?? ""
+    if !group.isEmpty {
       query[kSecAttrAccessGroup as String] = group
     }
     var found: CFTypeRef?
     let status = SecItemCopyMatching(query as CFDictionary, &found)
-    guard status == errSecSuccess, let items = found as? [[String: Any]] else { return ([], status) }
-    var keys: [(String?, Data)] = []
+    guard status == errSecSuccess, let items = found as? [[String: Any]] else {
+      return LoadedKeys(keys: [], rawCount: 0, status: status, group: group)
+    }
+    var loaded: [LoadedKey] = []
     for item in items {
       guard let key = item[kSecValueData as String] as? Data, key.count == 32, let account = item[kSecAttrAccount as String] as? String else { continue }
-      if account.hasPrefix("key:") { keys.append((String(account.dropFirst(4)), key)) }
-      else if account == "key" { keys.append((nil, key)) }
+      if let host = hostFromAccount(account) {
+        loaded.append(LoadedKey(account: account, host: host, key: key, fingerprint: fingerprint(key)))
+      } else if account == "key" {
+        loaded.append(LoadedKey(account: account, host: nil, key: key, fingerprint: fingerprint(key)))
+      }
     }
-    return (keys, status)
+    return LoadedKeys(keys: loaded, rawCount: items.count, status: status, group: group)
+  }
+
+  /// Writes the last Sealed.open outcome (never keys or plaintext) to App Group UserDefaults for Diagnostics.
+  private static func recordDiagnostic(outcome: String, detail: String?, loaded: LoadedKeys, sealedLength: Int, matched: LoadedKey?) {
+    let appGroup = (Bundle.main.object(forInfoDictionaryKey: "BotkinsAppGroup") as? String).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackAppGroup
+    guard let defaults = UserDefaults(suiteName: appGroup) else { return }
+    var payload: [String: Any] = [
+      "outcome": outcome,
+      "keyCount": loaded.keys.count,
+      "rawItemCount": loaded.rawCount,
+      "status": Int(loaded.status),
+      "keychainGroup": loaded.group,
+      "accounts": loaded.keys.map { entry -> [String: Any] in
+        var row: [String: Any] = ["account": entry.account, "fingerprint": entry.fingerprint]
+        if let host = entry.host { row["host"] = host }
+        return row
+      },
+      "sealedLength": sealedLength,
+      "at": Int64(Date().timeIntervalSince1970 * 1000),
+    ]
+    if let detail, !detail.isEmpty { payload["detail"] = detail }
+    if let matched {
+      payload["matchedAccount"] = matched.account
+      payload["matchedFingerprint"] = matched.fingerprint
+    }
+    guard let data = try? JSONSerialization.data(withJSONObject: payload), let json = String(data: data, encoding: .utf8) else { return }
+    defaults.set(json, forKey: defaultsKey)
   }
 }

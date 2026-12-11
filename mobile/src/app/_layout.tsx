@@ -327,6 +327,7 @@ export default function RootLayout() {
               <Stack.Screen name="settings/usage-range" options={tall} />
               <Stack.Screen name="settings/usage-prices" />
               <Stack.Screen name="settings/about" />
+              <Stack.Screen name="settings/diagnostics" />
               <Stack.Screen name="settings/energy" />
               <Stack.Screen name="settings/feedback" />
               <Stack.Screen name="settings/chat" />

@@ -3,7 +3,7 @@ import Constants from "expo-constants";
 import { Image } from "expo-image";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import type { Calls } from "@/link/types";
 import { useCapability, useMember, useOnline, usePart } from "@/state/hooks";
 import * as Clipboard from "expo-clipboard";
@@ -74,9 +74,15 @@ export default function About() {
         <MascotPair size={128} />
         <Image source={dark ? WORDMARK_DARK : WORDMARK} style={{ width: 200, height: 60 }} contentFit="contain" accessibilityLabel="Botkins" accessible />
         {!!version && (
-          <T variant="subhead" color="muted" center selectable>
-            {"Version " + version + (build && build !== version ? " (" + build + ")" : "")}
-          </T>
+          <Pressable
+            onLongPress={() => router.push("/settings/diagnostics")}
+            accessibilityRole="button"
+            accessibilityHint="Hold to open Diagnostics"
+          >
+            <T variant="subhead" color="muted" center>
+              {"Version " + version + (build && build !== version ? " (" + build + ")" : "")}
+            </T>
+          </Pressable>
         )}
       </View>
       {meta && (
@@ -109,6 +115,7 @@ export default function About() {
       )}
       <Group>
         <Row title="Energy readout" subtitle="What the app spends battery on" value={energyOn ? "On" : "Off"} chevron onPress={() => router.push("/settings/energy")} />
+        <Row title="Diagnostics" subtitle="Push keys and Live Activity decryption" chevron onPress={() => router.push("/settings/diagnostics")} />
       </Group>
       {crash && (
         <>

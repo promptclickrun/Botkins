@@ -27,7 +27,7 @@ import { ALL_CARD, cardOver } from "../../link-host/cards.mjs";
 import { botsWithWork, hasWork, MAX_CARDS, phoneCard } from "./cards";
 import { answerPendingAsks } from "./device";
 import { api, attempt, callHost, chatOnScreen, holdBackgroundLink, isSavedStorageLocked, isUnifiedActive, onChatOnScreen, pooledEntries, restIfAway, switchComputer, syncForPush, tellOthers, wakeForNotification } from "./link";
-import { buildPushKeyEntries, collectPushPairings, hasPushKeyMaterial, onProfilePairingsChanged, readProfilePairings } from "./pushKeys";
+import { buildPushKeyDiagnostics, buildPushKeyEntries, collectPushPairings, hasPushKeyMaterial, onProfilePairingsChanged, type PushKeyDiagnosticExpected, readProfilePairings } from "./pushKeys";
 import { hostPushRecords, mergePushPrefs, planBotMuteUpdate, planPushPrefsUpdate, PUSH_DEFAULTS } from "./pushPrefs";
 import { routeForNotification } from "./pushRouting";
 import { hostOfId, idForHost, unscopeId } from "./unified";
@@ -58,8 +58,12 @@ type PushStore = {
   status: PushStatus;
   /** One plain sentence when setting up failed. */
   problem: string | null;
+  /** Native error from the most recent push-key keychain write, if any. */
+  lastKeySyncError: string | null;
+  /** Timestamp (ms) of the most recent push-key keychain write attempt. */
+  lastKeySyncAt: number | null;
 };
-export const usePush = create<PushStore>(() => ({ wanted: false, status: native ? "off" : "unsupported", problem: null }));
+export const usePush = create<PushStore>(() => ({ wanted: false, status: native ? "off" : "unsupported", problem: null, lastKeySyncError: null, lastKeySyncAt: null }));
 
 export const pushDefaults: PushPrefs = PUSH_DEFAULTS;
 /** This phone's choices as the computer(s) hold them, or null while notifications are off. */
@@ -166,6 +170,22 @@ function within<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
 }
 
 let startToken: string | undefined;
+let wantedLocked = false;
+
+async function loadWanted(): Promise<boolean> {
+  try {
+    const saved = await readKept(KEY);
+    wantedLocked = false;
+    if (saved && (JSON.parse(saved) as { wanted?: boolean }).wanted) {
+      usePush.setState({ wanted: true });
+      return true;
+    }
+    return usePush.getState().wanted;
+  } catch {
+    wantedLocked = true;
+    return false;
+  }
+}
 
 /**
  * Tells the computer where Apple delivers for this phone. Quiet when nothing changed. A token that
@@ -174,6 +194,9 @@ let startToken: string | undefined;
  */
 const registrar = createRegistrar({
   async prepare() {
+    if (wantedLocked) await loadWanted();
+    // Never unregister a phone simply because protected storage was locked at background launch.
+    if (wantedLocked) return false;
     const { pairing, link, parts } = useApp.getState();
     // A computer that still holds this phone's address after notifications were turned off (the phone
     // was using another computer then) is told now.
@@ -300,7 +323,26 @@ async function saveKeys(pairings: Pairing[]): Promise<boolean> {
   }
   savedKeyMap.clear();
   for (const entry of entries) savedKeyMap.set(entry.host, entry.key);
+  usePush.setState({ lastKeySyncError: null, lastKeySyncAt: Date.now() });
   return true;
+}
+
+/** Non-secret list of the push key accounts this phone expects in BotkinsKeychainGroup. */
+export function expectedPushKeys(): PushKeyDiagnosticExpected[] {
+  return buildPushKeyDiagnostics(currentPushPairings());
+}
+
+/** Forces an immediate keychain sync of current push keys and reports any native error. */
+export async function syncPushKeysNow(): Promise<{ ok: boolean; error: string | null }> {
+  if (!Activities) return { ok: false, error: "Native Live Activity module is unavailable." };
+  try {
+    const ok = await saveKeys(currentPushPairings());
+    return { ok, error: ok ? null : "No paired computer has key material yet." };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    usePush.setState({ lastKeySyncError: message, lastKeySyncAt: Date.now() });
+    return { ok: false, error: message };
+  }
 }
 
 /** Serialized push-key sync across local, pooled, and profile pairings. */
@@ -318,8 +360,9 @@ async function syncKeys(notify = true): Promise<boolean> {
       keySyncQueued = false;
       try {
         ok = await saveKeys(currentPushPairings());
-      } catch {
+      } catch (error) {
         ok = false;
+        usePush.setState({ lastKeySyncError: error instanceof Error ? error.message : String(error), lastKeySyncAt: Date.now() });
       }
     } while (keySyncQueued && usePush.getState().wanted);
     return ok;
@@ -333,6 +376,22 @@ async function syncKeys(notify = true): Promise<boolean> {
     void followActivities();
   }
   return result;
+}
+
+/** Re-syncs push keys when the in-memory set or shared keychain disagrees with current pairings. */
+async function syncKeysIfNeeded(): Promise<boolean> {
+  if (!Activities || !usePush.getState().wanted) return false;
+  const state = useApp.getState();
+  if (!state.booted || isSavedStorageLocked()) return false;
+  const expected = buildPushKeyEntries(currentPushPairings());
+  const mismatch =
+    expected.length !== savedKeyMap.size ||
+    expected.some((entry) => savedKeyMap.get(entry.host) !== entry.key);
+  const activeHost = state.pairing?.serverId ?? null;
+  if (mismatch || (activeHost && (await hasNativePushKey(activeHost)) === false)) {
+    return syncKeys();
+  }
+  return true;
 }
 
 // ── Presence: the computer says nothing about a chat that is on screen ──────────────────────────
@@ -936,12 +995,7 @@ export async function startPush() {
   if (started || !native) return;
   started = true;
   const { Notifications } = native;
-  try {
-    const saved = await readKept(KEY);
-    if (saved && (JSON.parse(saved) as { wanted?: boolean }).wanted) usePush.setState({ wanted: true });
-  } catch {
-    // Unreadable: notifications stay off until the person turns them on.
-  }
+  await loadWanted();
 
   // In front, the banner shows for other chats; the chat on screen already shows what arrived.
   Notifications.setNotificationHandler({
@@ -1008,14 +1062,14 @@ export async function startPush() {
   void import("./profile").catch(() => {});
   if (usePush.getState().wanted && booted) void syncKeys();
   useApp.subscribe((state, before) => {
-    if (state.parts === before.parts && state.texts !== before.texts && state.running === before.running && state.chats === before.chats && state.unifiedHosts === before.unifiedHosts) return;
-    // A computer was paired, unpaired, booted, or switched (including profile pairings): keep keys in sync.
+    // Check pairing and boot changes before any streaming early-return so key sync is never skipped.
     if (state.booted !== booted || state.pairings !== pairings || state.pairing !== pairing) {
       booted = state.booted;
       pairings = state.pairings;
       pairing = state.pairing;
       if (usePush.getState().wanted) void syncKeys();
     }
+    if (state.parts === before.parts && state.texts !== before.texts && state.running === before.running && state.chats === before.chats && state.unifiedHosts === before.unifiedHosts) return;
     const nextUnifiedSig = state.unified
       ? state.unifiedHosts
           .filter((h) => h.included)
@@ -1032,6 +1086,7 @@ export async function startPush() {
       if (link === "online") {
         if (came || poolChanged) {
           presence = "";
+          if (usePush.getState().wanted) void syncKeys();
           if (came) {
             // The computer may have restarted, or never got an address: every card's is passed on again.
             told.clear();
@@ -1051,10 +1106,20 @@ export async function startPush() {
   AppState.addEventListener("change", (next) => {
     tellPresence();
     if (next === "active") {
-      if (usePush.getState().wanted && unsealed.size > 0) {
-        sealRetryAttempt = 0;
-        clearSealRetry();
-        void syncKeys();
+      if (wantedLocked) {
+        void loadWanted().then((wanted) => {
+          if (!wanted) return;
+          void syncKeys();
+          void register();
+        });
+      } else if (usePush.getState().wanted) {
+        if (unsealed.size > 0) {
+          sealRetryAttempt = 0;
+          clearSealRetry();
+          void syncKeys();
+        } else {
+          void syncKeysIfNeeded();
+        }
       }
       void syncActivities();
       void sendAnswers();

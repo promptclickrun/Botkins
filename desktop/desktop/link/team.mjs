@@ -445,6 +445,7 @@ const POLICY = {
   "link.push.unregister": ["settings", "view"],
   "link.push.presence": ["settings", "view"],
   "link.push.activity": ["settings", "view"],
+  "link.push.sealTest": ["settings", "view"],
   "link.chat.typing": ["agents", "chat"],
   "link.push.test": "owner",
   // Anyone on the team may report a bug or ask for a feature; the relay limits each computer.
@@ -731,6 +732,7 @@ const SELF_METHODS = new Set([
   "link.push.unregister",
   "link.push.presence",
   "link.push.activity",
+  "link.push.sealTest",
   // A legacy owner/member connection may bind only its own existing profile principal.
   "link.profile.bind",
   // Explicitly unbinds only that principal's host grant and its profile-backed devices.

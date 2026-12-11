@@ -390,6 +390,7 @@ export class LinkHost extends EventEmitter {
       "link.push.presence": async (session, a) => this.push.setPresence(session.deviceId, a[0], a[1]),
       "link.push.activity": async (session, a) => this.push.setActivity(session.deviceId, a[0], a[1]),
       "link.push.test": (session) => this.push.test(session.deviceId),
+      "link.push.sealTest": (session) => this.push.sealTest(session.deviceId),
       // A bug report or feature request becomes an issue on the Botkins repo ("feedback-v1"), signed with this computer's relay key.
       "link.feedback.send": async (_session, a) => this.sendFeedback(a[0]),
       "link.voice.set": async (_session, a) => this.voice.set(a[0]),

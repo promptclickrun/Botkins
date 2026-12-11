@@ -813,7 +813,7 @@ test("an answer from a card or a notification is one call to the computer", () =
   assert.equal(answerCall({ ...base, action: "launch" as any }), undefined, "a kind this build doesn't know");
 });
 
-test("push key collection merges local, pooled, and profile pairings with active pairing winning per host", () => {
+test("push key collection merges local, pooled, and profile pairings, keeping active first and preserving distinct deviceIds per host", () => {
   const mkPairing = (serverId: string, deviceId: string) => {
     const server = newKeyPair();
     const phone = newKeyPair();
@@ -841,13 +841,18 @@ test("push key collection merges local, pooled, and profile pairings with active
     [
       ["host-a", "dev-profile-a"],
       ["host-b", "dev-local-b"],
+      ["host-a", "dev-local-a"],
       ["host-c", "dev-profile-c"],
     ],
   );
   const entries = buildPushKeyEntries(collected);
-  assert.equal(entries.length, 3);
-  const expectedA = Buffer.from(pushKeyOf(profileA)).toString("base64");
+  assert.equal(entries.length, 4);
+  const expectedProfileA = Buffer.from(pushKeyOf(profileA)).toString("base64");
+  const expectedLocalA = Buffer.from(pushKeyOf(localA)).toString("base64");
+  const expectedB = Buffer.from(pushKeyOf(localB)).toString("base64");
   const expectedC = Buffer.from(pushKeyOf(profileC)).toString("base64");
-  assert.equal(entries.find((e) => e.host === "host-a")?.key, expectedA);
+  assert.equal(entries.find((e) => e.host === "host-a")?.key, expectedProfileA);
+  assert.equal(entries.find((e) => e.host === "host-a:dev-local-a")?.key, expectedLocalA);
+  assert.equal(entries.find((e) => e.host === "host-b")?.key, expectedB);
   assert.equal(entries.find((e) => e.host === "host-c")?.key, expectedC);
 });

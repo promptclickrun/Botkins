@@ -1,0 +1,137 @@
+// Plain logic for Settings › About › Diagnostics (push key keychain and Live Activity seal check).
+// No React Native imports so Node tests run it directly. Never carries raw key bytes.
+import type { PushKeyDiagnostics, PushKeyDiagnosticAccount, WidgetSealedOutcome } from "../../../modules/botkins-activity";
+import type { PushKeyDiagnosticExpected } from "@/state/pushKeys";
+
+export type HostSealProbe = {
+  hostName: string;
+  phoneServerId: string | null;
+  phoneDeviceId: string | null;
+  phoneFingerprint: string | null;
+  hostServerId: string | null;
+  hostDeviceId: string | null;
+  hostFingerprint: string | null;
+  aad: string | null;
+  error: string | null;
+};
+
+export type PushDiagnosticReport = {
+  ranAt: number;
+  pushState: {
+    wanted: boolean;
+    status: string;
+    problem: string | null;
+    booted: boolean;
+    storageLocked: boolean;
+    lastKeySyncError: string | null;
+    lastKeySyncAt: number | null;
+  };
+  hostProbe: HostSealProbe;
+  native: PushKeyDiagnostics | null;
+  expected: PushKeyDiagnosticExpected[];
+};
+
+const OS_STATUS_NAMES: Record<number, string> = {
+  0: "errSecSuccess",
+  [-4]: "errSecUnimplemented",
+  [-50]: "errSecParam",
+  [-25291]: "errSecNotAvailable",
+  [-25299]: "errSecDuplicateItem",
+  [-25300]: "errSecItemNotFound",
+  [-25308]: "errSecInteractionNotAllowed",
+  [-34018]: "errSecMissingEntitlement",
+};
+
+/** Human-readable OSStatus label such as "0 (errSecSuccess)" or "-25300 (errSecItemNotFound)". */
+export function osStatusLabel(status: number | null | undefined): string {
+  if (typeof status !== "number" || !Number.isFinite(status)) return "unknown";
+  const name = OS_STATUS_NAMES[status];
+  return name ? `${status} (${name})` : String(status);
+}
+
+/** Keychain items under "app.botkins.push" stored outside the configured BotkinsKeychainGroup. */
+export function misplacedPushAccounts(native: PushKeyDiagnostics | null): PushKeyDiagnosticAccount[] {
+  if (!native || !native.keychainGroup) return [];
+  return (native.unscopedAccounts ?? []).filter(
+    (entry) => entry.accessGroup && entry.accessGroup !== native.keychainGroup,
+  );
+}
+
+/** Compares an expected pairing key against what is actually stored in BotkinsKeychainGroup. */
+export function expectedKeyPresence(
+  expected: PushKeyDiagnosticExpected,
+  accounts: readonly PushKeyDiagnosticAccount[],
+): "in keychain" | "stale fp" | "missing" {
+  const found = accounts.find((entry) => entry.account === expected.account);
+  if (!found) return "missing";
+  return found.fingerprint === expected.fingerprint ? "in keychain" : "stale fp";
+}
+
+/** Overall readout verdict ("ok" or a specific short problem description). */
+export function diagnosticVerdict(report: PushDiagnosticReport): { value: string; note: string; ok: boolean } {
+  const { hostProbe, native, pushState } = report;
+  if (!native) {
+    return {
+      value: "unavailable",
+      note: "Native keychain diagnostics need an iOS build with diagnosePushKeys.",
+      ok: false,
+    };
+  }
+  if (hostProbe.error) {
+    return {
+      value: "host probe failed",
+      note: hostProbe.error,
+      ok: false,
+    };
+  }
+  if (hostProbe.hostDeviceId && hostProbe.phoneDeviceId && hostProbe.hostDeviceId !== hostProbe.phoneDeviceId) {
+    return {
+      value: "deviceId mismatch",
+      note: `Host saw ${hostProbe.hostDeviceId}, phone pairing has ${hostProbe.phoneDeviceId}.`,
+      ok: false,
+    };
+  }
+  if (hostProbe.hostServerId && hostProbe.phoneServerId && hostProbe.hostServerId !== hostProbe.phoneServerId) {
+    return {
+      value: "serverId mismatch",
+      note: `Host id is ${hostProbe.hostServerId}, phone pairing has ${hostProbe.phoneServerId}.`,
+      ok: false,
+    };
+  }
+  if (hostProbe.hostFingerprint && hostProbe.phoneFingerprint && hostProbe.hostFingerprint !== hostProbe.phoneFingerprint) {
+    return {
+      value: "key mismatch",
+      note: `Host key ${hostProbe.hostFingerprint} disagrees with phone derived ${hostProbe.phoneFingerprint}.`,
+      ok: false,
+    };
+  }
+  const probeOutcome = native.probe.outcome;
+  if (probeOutcome !== "ok") {
+    const extra = !pushState.wanted ? " Notifications are off on this phone." : "";
+    return {
+      value: probeOutcome,
+      note: `App probe in ${native.keychainGroup || "default group"} returned ${probeOutcome} (${osStatusLabel(native.status)}).${extra}`,
+      ok: false,
+    };
+  }
+  const widget: WidgetSealedOutcome | undefined = native.widget;
+  if (widget && widget.outcome !== "ok") {
+    return {
+      value: "widget: " + widget.outcome,
+      note: `App opened probe, but widget Sealed.open recorded ${widget.outcome} (keys=${widget.keyCount}, status=${osStatusLabel(widget.status)}).`,
+      ok: false,
+    };
+  }
+  return {
+    value: "ok",
+    note: widget
+      ? `App probe and widget Sealed.open both succeeded with ${native.probe.matchedAccount ?? "stored key"} (${native.probe.matchedFingerprint ?? ""}).`
+      : `App opened host probe with ${native.probe.matchedAccount ?? "stored key"} (${native.probe.matchedFingerprint ?? ""}). Trigger a Live Activity to confirm the widget readout.`,
+    ok: true,
+  };
+}
+
+/** Redacted JSON export of a diagnostic run (never includes raw keys or sealed blobs). */
+export function serializePushDiagnosticReport(report: PushDiagnosticReport): string {
+  return JSON.stringify(report, null, 2);
+}
