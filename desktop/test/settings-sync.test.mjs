@@ -17,7 +17,9 @@ import {
   applyCanonicalCarouselOrder,
   canonicalBotRef,
   carouselOrderField,
+  CHAT_DISPLAY_SWITCHES_CAP,
   chatDisplayField,
+  DEFAULT_CHAT_DISPLAY,
   hostAppearanceToMobilePrefs,
   missingDownloadedFaceIds,
   mobileMenuToSidebar,
@@ -35,10 +37,25 @@ import { fakeClient, tempDir } from "./fake-copilot.mjs";
 
 test("sync-settings-v1 is advertised and preferences validate chatDisplay and carouselOrder", (t) => {
   assert.ok(linkCapabilities().includes(SYNC_SETTINGS_CAP));
+  assert.ok(linkCapabilities().includes(CHAT_DISPLAY_SWITCHES_CAP));
   assert.ok("chatDisplay.steps" in PREFERENCES);
   assert.ok("chatDisplay.thinking" in PREFERENCES);
+  assert.ok("chatDisplay.showThinking" in PREFERENCES);
+  assert.ok("chatDisplay.tools" in PREFERENCES);
   assert.ok("chatDisplay.botTap" in PREFERENCES);
   assert.ok("carouselOrder" in PREFERENCES);
+
+  const switchesNext = changeSettings(defaultSettings, {
+    chatDisplay: { work: "full", updates: false, showThinking: false, tools: true },
+  });
+  assert.equal(switchesNext.chatDisplay.work, "full");
+  assert.equal(switchesNext.chatDisplay.updates, false);
+  assert.equal(switchesNext.chatDisplay.showThinking, false);
+  assert.equal(switchesNext.chatDisplay.tools, true);
+  assert.equal(switchesNext.showUpdates, false);
+  assert.equal(switchesNext.showThinking, false);
+  assert.throws(() => changeSettings(defaultSettings, { chatDisplay: { showThinking: "nope" } }), /showThinking/);
+  assert.throws(() => changeSettings(defaultSettings, { chatDisplay: { tools: "nope" } }), /tools/);
 
   const next = changeSettings(defaultSettings, {
     chatDisplay: { steps: "folded", thinking: "hidden", updates: false, completionPosition: "beginning", botTap: "latest", timestamps: true },
@@ -67,6 +84,13 @@ test("sync-settings-v1 is advertised and preferences validate chatDisplay and ca
   assert.equal(reloaded.state.settings.chatDisplay.steps, "failed");
   assert.equal(reloaded.state.settings.chatDisplay.botTap, "new");
   assert.deepEqual(reloaded.state.settings.carouselOrder, ["a", "b"]);
+
+  ws.setPreferences({ chatDisplay: { work: "lines", updates: false, showThinking: false, tools: true } });
+  const reloadedSwitches = new Workspace(dir, fakeClient().client, () => {});
+  assert.equal(reloadedSwitches.state.settings.chatDisplay.work, "lines");
+  assert.equal(reloadedSwitches.state.settings.chatDisplay.updates, false);
+  assert.equal(reloadedSwitches.state.settings.chatDisplay.showThinking, false);
+  assert.equal(reloadedSwitches.state.settings.chatDisplay.tools, true);
 });
 
 test("splitPreferences sends synced settings to both local and remote, while keeping local-only settings local", () => {
@@ -270,4 +294,16 @@ test("downloadedFaces.ensure auto-installs missing face IDs referenced by synced
   await store.ensure([key]);
   assert.equal(catalogFetches, 1);
   assert.deepEqual(missingDownloadedFaceIds(bots, new Set([key])), []);
+});
+
+test("Tool calls off then on gives back the steps Work in chat set, so Full stays open", () => {
+  let s = chatDisplayField({ work: "full" }, DEFAULT_CHAT_DISPLAY);
+  s = chatDisplayField({ tools: false }, s);
+  assert.equal(s.steps, "folded");
+  s = chatDisplayField({ tools: true }, s);
+  assert.equal(s.work, "full");
+  assert.equal(s.steps, "open");
+  s = chatDisplayField({ work: "lines" }, s);
+  s = chatDisplayField({ tools: true }, s);
+  assert.equal(s.steps, "folded");
 });

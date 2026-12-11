@@ -208,6 +208,51 @@ test("mobile settingsSync reconciles incoming host settings, auto-downloads miss
   useApp.setState({ parts: { ...useApp.getState().parts, settings: { ...now, chatDisplay: { ...(now.chatDisplay as object), work: "lines", steps: "folded", thinking: "folded" } } } } as never);
   assert.equal(chatStore.getState().work, "lines", "another device chose Lines");
   assert.equal(pushed.length, 3, "applying it sends nothing back");
+
+  // Older host (work-in-chat-v1 only, no chat-display-switches-v1): toggling Tool calls never sends an unknown key.
+  chatStub.setChatPrefs({ tools: false });
+  assert.equal(pushed.length, 3, "older host without chat-display-switches-v1 is not sent chatDisplay.tools");
+
+  // Newer host with chat-display-switches-v1 round-trips showThinking and tools alongside work without echo loops.
+  useApp.setState({ parts: { ...useApp.getState().parts, meta: { capabilities: [SYNC_SETTINGS_CAP, "work-in-chat-v1", "chat-display-switches-v1"], you: { kind: "owner" } } } } as never);
+  chatStub.setChatPrefs({ showThinking: false });
+  assert.deepEqual(pushed[3], { chatDisplay: { showThinking: false }, showThinking: false });
+  chatStub.setChatPrefs({ tools: true });
+  assert.deepEqual(pushed[4], { chatDisplay: { tools: true } });
+  const withSwitches = (useApp.getState().parts as { settings: Record<string, unknown> }).settings;
+  useApp.setState({
+    parts: {
+      ...useApp.getState().parts,
+      settings: {
+        ...withSwitches,
+        chatDisplay: { ...(withSwitches.chatDisplay as object), work: "full", updates: false, showThinking: true, tools: false },
+      },
+    },
+  } as never);
+  assert.equal(chatStore.getState().work, "full");
+  assert.equal(chatStore.getState().updates, false);
+  assert.equal(chatStore.getState().showThinking, true);
+  assert.equal(chatStore.getState().tools, false);
+  assert.equal(pushed.length, 5, "applying synced switches sends nothing back");
+});
+
+test("mobile loadChatPrefs defaults new users to all three switches on and migrates from each Work in chat value", async () => {
+  const loadWith = async (saved: Record<string, unknown> | null) => {
+    const mod = phoneModule("../src/state/chatPrefs", {
+      "react-native": { Platform: { OS: "ios" } },
+      "@/state/keep": { readKept: async () => (saved ? JSON.stringify(saved) : null), keep: async () => {} },
+    }) as typeof import("../src/state/chatPrefs");
+    await mod.loadChatPrefs();
+    return mod.useChatPrefs.getState();
+  };
+  const fresh = await loadWith(null);
+  assert.deepEqual([fresh.work, fresh.updates, fresh.showThinking, fresh.tools], ["lines", true, true, true]);
+  const off = await loadWith({ work: "off", updates: false });
+  assert.deepEqual([off.work, off.updates, off.showThinking, off.tools], ["off", false, false, false]);
+  const lines = await loadWith({ work: "lines", updates: true });
+  assert.deepEqual([lines.work, lines.updates, lines.showThinking, lines.tools], ["lines", true, true, true]);
+  const full = await loadWith({ work: "full", updates: false });
+  assert.deepEqual([full.work, full.updates, full.showThinking, full.tools], ["full", false, true, true]);
 });
 
 test("mobile ensureFaces downloads missing faces once and works offline afterward", async (t) => {

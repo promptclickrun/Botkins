@@ -52,7 +52,7 @@ export function useLiveSegment(chatId: string): RailSegment | null {
   const run = useApp((state) => underWay(state.running[chatId]));
   const streaming = useApp((state) => Object.hasOwn(state.parts.live?.streams ?? {}, chatId));
   const state = useChatActivity(chatId);
-  const thoughts = useChatPrefs((prefs) => prefs.work !== "off");
+  const thoughts = useChatPrefs((prefs) => prefs.showThinking);
   const botId = useChat(chatId)?.botId;
   const who = useApp((state) => {
     const speaker = state.parts.live?.speakers[chatId] ?? botId;

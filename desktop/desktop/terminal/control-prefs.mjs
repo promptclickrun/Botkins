@@ -103,6 +103,8 @@ export const PREFERENCES = {
   "chatDisplay.steps": choice(CHAT_STEPS, "The older pair, which Work in chat replaced: how tool steps show in chat on an older device: open, folded, or failed"),
   "chatDisplay.thinking": choice(CHAT_THINKING, "The older pair, which Work in chat replaced: how thinking shows in chat on an older device: open, folded, or hidden"),
   "chatDisplay.updates": switches("Show interim messages and status updates in chat"),
+  "chatDisplay.showThinking": switches("Show chain of thought and reasoning in chat"),
+  "chatDisplay.tools": switches("Show tool calls and code steps in chat"),
   "chatDisplay.foldFinishedSteps": switches("Collapse finished work into one expandable line"),
   "chatDisplay.completionPosition": choice(CHAT_COMPLETION_POSITIONS, "Where a chat scrolls once a reply finishes: latest or beginning"),
   "chatDisplay.botTap": choice(CHAT_BOT_TAPS, "What selecting a bot opens: main, latest, or new"),
@@ -195,6 +197,14 @@ const lookup = (settings, key) => {
   if (key === "chatDisplay.work" && value === undefined) {
     const { steps, thinking } = settings?.chatDisplay ?? {};
     return steps === "open" || thinking === "open" ? "full" : "lines";
+  }
+  if (key === "chatDisplay.showThinking" && value === undefined) {
+    const cd = settings?.chatDisplay ?? {};
+    if (cd.work !== undefined) return cd.work !== "off";
+    return cd.thinking !== "hidden" && settings?.showThinking !== false;
+  }
+  if (key === "chatDisplay.tools" && value === undefined) {
+    return settings?.chatDisplay?.work !== "off";
   }
   return value;
 };

@@ -841,25 +841,64 @@ const approvalHelp: Record<Values["approval"], string> = {
 
 /** What each Work in chat choice does (the phone's words too: mobile/src/features/settings/Chat.tsx). */
 const WORK_HELP: Record<WorkInChat, string> = {
-  off: "Off: no line under a reply. Right-click a reply to see its work",
-  lines: "Lines: one quiet line under a reply. Click it for the steps",
-  full: "Full: that line opened, with thoughts and steps",
+  off: "Off: no finished-work line under a reply. Right-click a reply to see its work.",
+  lines: "Lines: one quiet line under a finished reply. Click it to expand.",
+  full: "Full: that finished-work line starts open.",
 };
 
-export function ChatDisplaySettings({ settings, change, chatMode, mainChats = true, fail }: Pick<Props, "settings" | "change" | "fail"> & { chatMode?: "main" | "new"; mainChats?: boolean }) {
+export function ChatDisplaySettings({
+  settings,
+  change,
+  chatMode,
+  mainChats = true,
+  workSync = true,
+  switchSync = true,
+  owner = true,
+  fail,
+}: Pick<Props, "settings" | "change" | "fail"> & {
+  chatMode?: "main" | "new";
+  mainChats?: boolean;
+  workSync?: boolean;
+  switchSync?: boolean;
+  owner?: boolean;
+}) {
   const syncDisplay = (localPatch: Parameters<typeof saveChatDisplay>[0], hostPatch: NonNullable<Patch["chatDisplay"]>) => {
     saveChatDisplay(localPatch);
     void change({ chatDisplay: hostPatch }).catch(() => {});
   };
-  // Work in chat replaced Steps and Thinking. The computer gets the old pair first, which an older
-  // one keeps, then the one choice, which an older one refuses and a newer one keeps with the pair.
-  const syncWork = (work: WorkInChat) => {
-    saveChatDisplay({ work, ...pairOfWork(work), stepsPicked: true, thinkingPicked: true });
-    void change({ chatDisplay: pairOfWork(work) })
-      .then(() => change({ chatDisplay: { work } }))
-      .catch(() => {});
-  };
   const work = settings.work ?? "lines";
+  const updatesOn = settings.showUpdates !== false;
+  const thinkingOn = settings.showThinking !== false;
+  const toolsOn = settings.tools !== false;
+  // Work in chat controls how finished work folds after a turn ends; Updates, Thinking, and Tool
+  // calls independently control whether each kind shows at all. Gate newer keys by host capability.
+  const syncWork = (nextWork: WorkInChat) => {
+    saveChatDisplay({ work: nextWork, showThinking: thinkingOn, tools: toolsOn, ...pairOfWork(nextWork), stepsPicked: true, thinkingPicked: true });
+    if (switchSync) {
+      void change({ chatDisplay: { work: nextWork, showThinking: thinkingOn, tools: toolsOn } }).catch(fail);
+    } else if (workSync) {
+      void change({ chatDisplay: { work: nextWork } }).catch(() => {});
+    } else {
+      void change({ chatDisplay: pairOfWork(nextWork) }).catch(() => {});
+    }
+  };
+  const syncThinking = (on: boolean) => {
+    const legacyThinking = on ? (work === "full" ? "open" : "folded") : "hidden";
+    saveChatDisplay({ showThinking: on, thinking: legacyThinking, thinkingPicked: true });
+    if (switchSync) {
+      void change({ ...(owner ? { showThinking: on } : {}), chatDisplay: { showThinking: on } }).catch(fail);
+    } else if (workSync) {
+      if (owner) void change({ showThinking: on }).catch(() => {});
+    } else {
+      void change({ ...(owner ? { showThinking: on } : {}), chatDisplay: { thinking: legacyThinking } }).catch(() => {});
+    }
+  };
+  const syncTools = (on: boolean) => {
+    saveChatDisplay({ tools: on });
+    if (switchSync) {
+      void change({ chatDisplay: { tools: on } }).catch(fail);
+    }
+  };
   return (
     <Group title="Chat">
       <Row label="Work in chat" help={WORK_HELP[work]}>
@@ -869,9 +908,21 @@ export function ChatDisplaySettings({ settings, change, chatMode, mainChats = tr
       </Row>
       <SwitchRow
         label="Updates"
-        help="Interim messages land in the chat, whatever Work in chat is set to."
-        checked={settings.showUpdates !== false}
-        onChange={(on) => void change({ showUpdates: on, chatDisplay: { updates: on } }).catch(fail)}
+        help="Interim assistant messages in the chat."
+        checked={updatesOn}
+        onChange={(on) => void change({ ...(owner ? { showUpdates: on } : {}), chatDisplay: { updates: on } }).catch(fail)}
+      />
+      <SwitchRow
+        label="Thinking"
+        help="Chain of thought and reasoning in the chat."
+        checked={thinkingOn}
+        onChange={syncThinking}
+      />
+      <SwitchRow
+        label="Tool calls"
+        help="Tool calls and code steps in the chat."
+        checked={toolsOn}
+        onChange={syncTools}
       />
       <SwitchRow
         label="Show routine chats"

@@ -74,6 +74,7 @@ import { UpdateHost } from "./UpdateHost";
 import { detectClientTimeZone, listIanaTimeZones } from "./shared/timezones";
 import { botViewFor, pageFor, pagesOf, parentOf, SECTION_TEXT, sectionFor, type BotView, type SectionId } from "./settingsLayout";
 import { hasModelRouter, RouterRow, RouterSettings } from "./RouterSettings";
+import { CHAT_DISPLAY_SWITCHES_CAP, WORK_IN_CHAT_CAP } from "./shared/workStory";
 import { GROUPS } from "./settingsLayout";
 import "./settings.css";
 
@@ -584,7 +585,16 @@ export default function Settings({
           )}
           {section === "sidebar" && <SidebarSettings settings={state.settings} spaces={hasSpaces(state)} fail={fail} />}
           {section === "chats" && <>
-            <ChatDisplaySettings settings={{ ...settings, showUpdates: preferences.showUpdates, showRoutineChats: preferences.showRoutineChats, chatDisplay: preferences.chatDisplay }} change={changePreferences} chatMode={state.proactive?.chatMode} mainChats={!state.remote?.using || state.remote.using.capabilities.includes("main-chat-v1")} fail={fail} />
+            <ChatDisplaySettings
+              settings={{ ...settings, showUpdates: preferences.showUpdates, showRoutineChats: preferences.showRoutineChats, chatDisplay: preferences.chatDisplay }}
+              change={changePreferences}
+              chatMode={state.proactive?.chatMode}
+              mainChats={!state.remote?.using || state.remote.using.capabilities.includes("main-chat-v1")}
+              workSync={!state.remote?.using || state.remote.using.capabilities.includes(WORK_IN_CHAT_CAP)}
+              switchSync={!state.remote?.using || state.remote.using.capabilities.includes(CHAT_DISPLAY_SWITCHES_CAP)}
+              owner={!memberHost}
+              fail={fail}
+            />
             {(!memberHost || teamCan(state, "settings", "manage")) && <>
               <SummarySettings settings={preferences} change={changePreferences} fail={fail} />
               <SelfImprovementSettings settings={preferences} change={changePreferences} fail={fail} />

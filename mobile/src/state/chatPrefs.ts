@@ -2,6 +2,7 @@
 // typing and reading aloud. These choices stay on this phone when it connects to another computer.
 import { type CompletionPosition, completionPositionOf } from "@/features/chat/completion";
 import { settleWork, type WorkInChat } from "@/features/chat/fold";
+import { isWorkInChat, settleWorkSwitches } from "../../../desktop/src/shared/workStory";
 import { type BotTap, botTapOf } from "@/features/chat/habits";
 import { keep, readKept } from "@/state/keep";
 import { isTablet } from "@/ui/shape";
@@ -13,14 +14,17 @@ const KEY = "botkins.chatPrefs.v1";
 
 export type ChatPrefs = {
   /**
-   * Work in chat: how a turn's steps and thinking show in the conversation. Off: no line under a
-   * reply; Lines (the default): one quiet line a tap opens; Full: that line open. The activity has
-   * every step either way. It replaced Steps, Thinking and Fold finished steps (settleWork in
-   * src/features/chat/fold.ts reads what an older phone saved).
+   * Work in chat: how finished work folds under a reply after a turn ends. Off: no line under a
+   * reply; Lines (the default): one quiet line a tap opens; Full: that line open by default.
+   * The activity sheet has every step and thought either way.
    */
   work: WorkInChat;
-  /** Interim messages and status updates while a bot works. */
+  /** Interim assistant messages in the chat. */
   updates: boolean;
+  /** Chain of thought / reasoning in the chat. */
+  showThinking: boolean;
+  /** Tool calls and code steps in the chat. */
+  tools: boolean;
   /** Cards, charts, tables and suggested replies a bot attaches. Off keeps only a card's title. */
   richCards: boolean;
   /** Off shows replies as plain text. */
@@ -74,6 +78,8 @@ export const chatPrefDefaults: ChatPrefs = {
   // One quiet line per turn (settleWork says how an older saved choice is read).
   work: "lines",
   updates: true,
+  showThinking: true,
+  tools: true,
   richCards: true,
   markdown: true,
   highlight: true,
@@ -105,10 +111,19 @@ export function loadChatPrefs(): Promise<void> {
         const read = JSON.parse(saved) as Partial<ChatPrefs> & Record<string, unknown>;
         // The old pair (and Fold finished steps) became Work in chat: read once, then saved no more.
         const { steps: _steps, stepsPicked: _stepsPicked, thinking: _thinking, thinkingPicked: _thinkingPicked, foldFinishedSteps: _fold, ...rest } = read;
+        const switches = settleWorkSwitches({
+          work: isWorkInChat(read.work) ? read.work : undefined,
+          showThinking: read.showThinking,
+          tools: read.tools,
+          thinking: read.thinking,
+          updates: read.updates,
+        });
         useChatPrefs.setState({
           ...chatPrefDefaults, ...rest,
           work: settleWork(read),
-          updates: typeof read.updates === "boolean" ? read.updates : chatPrefDefaults.updates,
+          updates: switches.updates,
+          showThinking: switches.showThinking,
+          tools: switches.tools,
           completionPosition: completionPositionOf(read.completionPosition),
           botTap: botTapOf(read.botTap),
           busyDelivery: read.busyDelivery === "queue" || read.busyDelivery === "interrupt" ? read.busyDelivery : "steer",

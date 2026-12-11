@@ -8,6 +8,7 @@ import { IncomingAgentMessage } from "./IncomingAgentMessage";
 import AlertActions, { hasProactiveTeam, hasProactiveTraces } from "./AlertActions";
 import { helloLine, starterPrompts } from "./shared/starterPrompts";
 import { detectClientTimeZone } from "./shared/timezones";
+import { activeThoughtParagraph } from "./shared/workStory";
 import WorkflowActionCard from "./WorkflowActionCard";
 import A2uiSurface from "./A2uiSurface";
 import {
@@ -500,11 +501,12 @@ function ChatViewBody({
   // settles them (chatDisplay.ts), so `thinking` already carries an older `showThinking: false`.
   const thinkingMode = state.settings.thinking ?? (state.settings.showThinking === false ? "hidden" : state.settings.foldThinking === false ? "open" : "folded");
   const stepsMode = state.settings.steps ?? (state.settings.foldTools ? "folded" : "open");
-  // Updates are their own switch: they land in the chat whatever Thinking is set to.
-  // Work display: one choice, Work in chat (chatDisplay.ts). Off: no line under a reply and no thinking while a turn runs.
+  // Work in chat controls how finished work folds after a turn ends; Updates, Thinking, and Tool calls
+  // independently control whether each kind shows in the chat at all.
   const work = state.settings.work ?? "lines";
+  const showTools = state.settings.tools !== false;
   const { showThinking, showUpdates, liveThinking, liveStream, liveIntent } = liveTurnDisplay({
-    settings: { showThinking: work !== "off", showUpdates: state.settings.showUpdates },
+    settings: { showThinking: state.settings.showThinking !== false, showUpdates: state.settings.showUpdates },
     stream: state.streams[chat.id],
     thinking,
     intent: state.intents[chat.id],
@@ -1026,8 +1028,12 @@ function ChatViewBody({
   // New output chases smoothly via rAF only while follow FSM is in "following" mode.
   const liveSteps =
     latest?.status === "Working"
-      ? (latest.steps?.length ?? 0) + (showThinking ? (latest.reasoning?.length ?? 0) : 0)
+      ? (showTools ? (latest.steps?.length ?? 0) : 0) + (showThinking ? (latest.reasoning?.length ?? 0) : 0)
       : 0;
+  const liveThoughtText =
+    latest?.status === "Working" && showThinking
+      ? activeThoughtParagraph(latest.reasoning, liveThinking)
+      : "";
   const follow = useCallback(() => {
     const el = scroller.current;
     followState.current = transitionFollow(followState.current, { type: "content-growth" });
@@ -1036,7 +1042,7 @@ function ChatViewBody({
   useLayoutEffect(() => {
     follow();
     // A turn that ends, and a teammate row that appears, add rows below the last message too.
-  }, [follow, chat.messages.length, hasText, liveStream, liveThinking, liveSteps, requests.length, side?.answer, latest?.status, latest?.teamwork?.length, latest?.taskHandoffs?.length]);
+  }, [follow, chat.messages.length, hasText, liveStream, liveThinking, liveThoughtText, liveSteps, requests.length, side?.answer, latest?.status, latest?.teamwork?.length, latest?.taskHandoffs?.length]);
   // Rows also change size without any of the above changing: a reply streams in, a card loads, a
   // row or the task list is opened. The column's size is watched (read once a frame, after layout).
   // While the view follows the latest, growth is chased smoothly, except just after the person
@@ -1592,8 +1598,38 @@ function ChatViewBody({
     // the same as from the whole chat, without reading all of it for every turn.
     const placed: Message[] = new Array(chat.messages.length);
     for (const { message, index } of related) placed[index] = message;
-    const timelineEvents = orderedRunEvents(orderedRun, placed, { includeReplies: group, includeHelperSteps: true });
+    const timelineEvents = orderedRunEvents(orderedRun, placed, {
+      includeReplies: group,
+      includeHelperSteps: true,
+      updates: showUpdates,
+      thinking: showThinking,
+      tools: showTools,
+    });
     const lastActiveInterimKey = latestActiveInterimKey(timelineEvents, live);
+    const pushInterimCanvas = (message: Message, index: number, at: number, order: number, hasInlineUpdate: boolean) => {
+      const payload = interimCanvasPayload(message, seenInterimMedia, seenInterimSurfaces, {
+        includeMedia: !hasInlineUpdate,
+      });
+      if (!payload) return;
+      const surfaced: Message = {
+        ...message,
+        interim: undefined,
+        text: payload.mediaText,
+        a2uiSurfaces: payload.a2uiSurfaces.length ? payload.a2uiSurfaces : undefined,
+        actionCard: payload.actionCard,
+        textFromCards: !payload.mediaText && payload.a2uiSurfaces.length > 0 ? true : undefined,
+      };
+      const body = timelineMessage(surfaced, index, undefined, entryIndex);
+      events.push({
+        kind: "interim-canvas",
+        at,
+        order: order + 0.5,
+        key: "interim-canvas-" + index,
+        body,
+        fold: null,
+        details: null,
+      });
+    };
     for (const event of timelineEvents) {
       if (event.kind === "interim" || event.kind === "reasoning") {
         const isReasoning = event.kind === "reasoning";
@@ -1615,29 +1651,7 @@ function ChatViewBody({
           });
         }
         if (!isReasoning) {
-          const payload = interimCanvasPayload(event.value, seenInterimMedia, seenInterimSurfaces, {
-            includeMedia: !(hasTextContent && interimUpdateOnCanvas),
-          });
-          if (payload) {
-            const surfaced: Message = {
-              ...event.value,
-              interim: undefined,
-              text: payload.mediaText,
-              a2uiSurfaces: payload.a2uiSurfaces.length ? payload.a2uiSurfaces : undefined,
-              actionCard: payload.actionCard,
-              textFromCards: !payload.mediaText && payload.a2uiSurfaces.length > 0 ? true : undefined,
-            };
-            const body = timelineMessage(surfaced, event.index, undefined, entryIndex);
-            events.push({
-              kind: "interim-canvas",
-              at: event.at,
-              order: event.order + 0.5,
-              key: "interim-canvas-" + event.index,
-              body,
-              fold: null,
-              details: null,
-            });
-          }
+          pushInterimCanvas(event.value, event.index, event.at, event.order, hasTextContent && interimUpdateOnCanvas);
         }
       } else if (event.kind === "reply") {
         const body = timelineMessage(event.value, event.index, undefined, entryIndex);
@@ -1651,6 +1665,15 @@ function ChatViewBody({
         const body = <WorkSteps steps={[event.value]} live={onIt} onOpen={(step) => routeNow.current(run.id, "step-" + step.id)} />;
         events.push({ kind: event.kind, at: event.at, order: event.order, key: event.key, body: showStep(event.value) ? body : null, fold: body, details: body });
       }
+    }
+    // Even with Updates off, surface MEDIA: attachments, A2UI surfaces, and action cards attached to interim messages.
+    if (!showUpdates) {
+      for (const { message, index } of related) {
+        if (message.interim && !isVoiceTranscriptInterim(message) && !isSilentMessage(message)) {
+          pushInterimCanvas(message, index, message.time ?? Number.POSITIVE_INFINITY, 2, false);
+        }
+      }
+      events.sort((a, b) => a.at - b.at || a.order - b.order);
     }
     const crewInfo = crewCardProps(inlineRun);
     const crewRunning = !!crewInfo && crewInfo.crew.running > 0;
@@ -1714,7 +1737,19 @@ function ChatViewBody({
     // work is then in the message's menu and the rail.
     const persons: StoryNote[] = [];
     for (const event of timelineEvents) if (event.kind === "person") persons.push({ key: event.key, at: event.at, text: (event.value.answer?.title ? event.value.answer.title + ": " : "") + event.value.text });
-    const showLine = !live && work !== "off" && (hasActivity || storySteps(allSteps, run).length > 0 || receiptUpdates.length > 0 || !!run.reasoning?.some((thought) => /\S/.test(thought.text)));
+    const visibleSteps = showTools ? storySteps(allSteps, run).length : 0;
+    const visibleOlderWork = showTools ? olderWork : null;
+    const visibleCrewFinished = showTools ? receiptExtra : undefined;
+    const visibleThoughts = showThinking && !!run.reasoning?.some((thought) => /\S/.test(thought.text));
+    const visibleUpdates = showUpdates && receiptUpdates.length > 0;
+    const showLine = !live && work !== "off" && (
+      visibleSteps > 0 ||
+      visibleThoughts ||
+      visibleUpdates ||
+      !!visibleOlderWork ||
+      !!visibleCrewFinished ||
+      (showTools && (!!inlineRun.agents?.length || !!run.todos?.length))
+    );
     const canInlineFold = showLine && lastReplyIndex !== undefined;
     const storyLine = (actions?: ReactNode) => (
       <WorkStory
@@ -1724,12 +1759,15 @@ function ChatViewBody({
         persons={persons}
         open={openerFor(run.id)}
         byDefault={work === "full"}
-        extra={receiptExtra}
+        showThinking={showThinking}
+        showTools={showTools}
+        extra={visibleCrewFinished}
         onToggle={disclosed}
         actions={actions}
-        more={olderWork}
+        more={visibleOlderWork}
       />
     );
+    const liveThought = live && !hasText && showThinking ? activeThoughtParagraph(orderedRun.reasoning, liveThinking) : "";
     const fold = showLine ? storyLine() : null;
     const replyFooterFor = (message: Message, index: number): ReactNode => {
       if (index !== lastReplyIndex || !canInlineFold) return undefined;
@@ -1747,7 +1785,7 @@ function ChatViewBody({
       : null;
     return (
       <Fragment key={`timeline-${run.id}`}>
-        {(live || !folded) && stepsMode === "open" && olderWork}
+        {(live || !folded) && stepsMode === "open" && visibleOlderWork}
         {group ? groupTranscript : (live || !folded || islandMode) ? events.map((event) => <Fragment key={event.key}>{event.body}</Fragment>) : personBody}
         {/* Work display: a reply-less finished turn keeps its line on its own; a turn with a reply has it under the reply. */}
         {!group && !canInlineFold && fold}
@@ -1765,10 +1803,10 @@ function ChatViewBody({
             {renderAssistantBody(currentBot ?? bot, <LiveReply updates={updates} files={files} follow={follow} />)}
           </article>
         )}
-        {/* Work display: while the turn runs, its newest thought streams here (muted, its last lines), until the reply starts. */}
-        {live && !hasText && work !== "off" && !!orderedRun.reasoning?.at(-1)?.text.trim() && (
+        {/* While the turn runs, its newest thought paragraph streams whole until the reply starts. */}
+        {!!liveThought && (
           <div className="live-thought" aria-live="polite">
-            <p>{orderedRun.reasoning!.at(-1)!.text.trim()}</p>
+            <p>{liveThought}</p>
           </div>
         )}
         {group && !canInlineFold && fold}
@@ -1816,7 +1854,7 @@ function ChatViewBody({
   const proactiveTeam = hasProactiveTeam(state);
   const rowShared = useMemo(
     () => ({}),
-    [state.bots, state.team, state.tasks, state.projects, state.spaces, state.settings, state.remote?.using, proactiveTeam, files, mentions, chatPeopleList, viewer, models, defaultProvider, group, bot, chat.id, chat.botId, chat.projectChat, loadedFrom, thinkingMode, stepsMode, showThinking, showUpdates, foldFinishedSteps, islandMode, usageLine, chatApiByRun, reading.key, busy, canManageAgents, canStop, chatWorkerIds, openChat, openTask, openWiki, openToday, openProject, openSpace, prefill, pickModel],
+    [state.bots, state.team, state.tasks, state.projects, state.spaces, state.settings, state.remote?.using, proactiveTeam, files, mentions, chatPeopleList, viewer, models, defaultProvider, group, bot, chat.id, chat.botId, chat.projectChat, loadedFrom, work, thinkingMode, stepsMode, showThinking, showUpdates, showTools, foldFinishedSteps, islandMode, usageLine, chatApiByRun, reading.key, busy, canManageAgents, canStop, chatWorkerIds, openChat, openTask, openWiki, openToday, openProject, openSpace, prefill, pickModel],
   );
   // One message that is not part of a turn's row (a turn's first message, a voice line, a command).
   const renderMessage = (rawM: Message, i: number, entryIndex: number) => {
@@ -1826,7 +1864,7 @@ function ChatViewBody({
     const rawInterim = !!rawM.interim && !isVoiceTranscriptInterim(rawM);
     let m = rawM;
     let interim = rawInterim;
-    if (rawInterim && thinkingMode !== "open") {
+    if (rawInterim && (!showUpdates || thinkingMode !== "open")) {
       const payload = interimCanvasPayload(rawM, seenStandalone.mediaPaths, seenStandalone.surfaceIds, { includeMedia: true });
       if (!payload) return null;
       interim = false;

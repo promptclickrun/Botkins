@@ -566,8 +566,8 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
   // stretch at a time, so a row that didn't change is the same object and isn't drawn again (useFeedItems.ts).
   const rowsOf = useFeedItems({ chatId, view, runPart, streaming, group, pending });
   const data = rowsOf.items;
-  // Work display: the newest thought streams in the chat unless Work in chat is Off.
-  const liveThinking = rowsOf.prefs.work !== "off";
+  // The newest thought paragraph streams in the chat whenever the Thinking switch is on.
+  const liveThinking = rowsOf.prefs.showThinking !== false;
   // What every row needs from the chat's settings and the chat itself, read once here (feedLook.ts).
   const chatLook = useChatPrefs(useShallow((prefs) => ({ rich: prefs.richCards, markdown: prefs.markdown, timestamps: prefs.timestamps, highlight: prefs.highlight, wrapCode: prefs.wrapCode, usageLine: prefs.usageLine })));
   const agentMessages = usePrefs((prefs) => prefs.agentMessages);

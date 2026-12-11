@@ -22,6 +22,7 @@ import { useApp } from "@/state/store";
 import { unscopeId } from "@/state/unified";
 import {
   canonicalBotRef,
+  CHAT_DISPLAY_SWITCHES_CAP,
   cleanCarouselOrder,
   cleanChatChipOrder,
   cleanChatDisplay,
@@ -34,7 +35,7 @@ import {
   SYNC_SETTINGS_CAP,
   WORK_IN_CHAT_CAP,
 } from "../../link-host/settings-sync.mjs";
-import { pairOfWork, syncedWork } from "../../../desktop/src/shared/workStory";
+import { pairOfWork, syncedSwitches, syncedWork } from "../../../desktop/src/shared/workStory";
 import { barOf } from "@/state/tabs";
 import { placeOrder } from "@/features/all/places";
 
@@ -110,12 +111,31 @@ export function pushMobilePrefsPatch(patch: Partial<Prefs>, before: Prefs) {
 export function pushMobileChatPrefsPatch(patch: Partial<ChatPrefs>) {
   if (applyingRemote || !canSyncToHost() || !hostSupportsSync()) return;
   const display: NonNullable<Preferences["chatDisplay"]> = {};
+  const hasSwitches = hostHasCapability(CHAT_DISPLAY_SWITCHES_CAP);
+  const hasWork = hostHasCapability(WORK_IN_CHAT_CAP);
   // A computer from before Work in chat refuses the field: it gets the old pair, which it shows its own way.
   if (patch.work !== undefined) {
-    if (hostHasCapability(WORK_IN_CHAT_CAP)) display.work = patch.work;
-    else Object.assign(display, pairOfWork(patch.work));
+    if (hasWork) {
+      display.work = patch.work;
+      if (hasSwitches) {
+        const cur = useChatPrefs.getState();
+        display.showThinking = patch.showThinking ?? cur.showThinking;
+        display.tools = patch.tools ?? cur.tools;
+      }
+    } else {
+      Object.assign(display, pairOfWork(patch.work));
+    }
   }
   if (patch.updates !== undefined) display.updates = patch.updates;
+  if (patch.showThinking !== undefined) {
+    if (hasSwitches) {
+      display.showThinking = patch.showThinking;
+    } else if (!hasWork) {
+      const work = patch.work ?? useChatPrefs.getState().work;
+      display.thinking = patch.showThinking ? (work === "full" ? "open" : "folded") : "hidden";
+    }
+  }
+  if (patch.tools !== undefined && hasSwitches) display.tools = patch.tools;
   if (patch.completionPosition !== undefined) display.completionPosition = patch.completionPosition;
   if (patch.botTap !== undefined) display.botTap = patch.botTap;
   if (patch.busyDelivery !== undefined) display.busyDelivery = patch.busyDelivery;
@@ -126,9 +146,11 @@ export function pushMobileChatPrefsPatch(patch: Partial<ChatPrefs>) {
   if (patch.timestamps !== undefined) display.timestamps = patch.timestamps;
   if (patch.usageLine !== undefined) display.usageLine = patch.usageLine;
   if (patch.usageLineShows !== undefined) display.usageLineShows = patch.usageLineShows;
-  if (!Object.keys(display).length) return;
-  const out: Parameters<typeof api.setPreferences>[0] = { chatDisplay: display };
+  const out: Parameters<typeof api.setPreferences>[0] = {};
+  if (Object.keys(display).length) out.chatDisplay = display;
   if (canWriteOwnerSettings() && patch.updates !== undefined) out.showUpdates = patch.updates;
+  if (canWriteOwnerSettings() && patch.showThinking !== undefined) out.showThinking = patch.showThinking;
+  if (!Object.keys(out).length) return;
   pushSyncedPreferences(out);
 }
 
@@ -302,7 +324,15 @@ export function applyHostSettingsSync(state: ReturnType<typeof useApp.getState>)
       // Its own `work`, or an older device's pair (this phone's own choice echoed back is kept).
       const work = syncedWork(clean, cur.work);
       if (work) diff.work = work;
-      if (typeof clean.updates === "boolean" && cur.updates !== clean.updates) diff.updates = clean.updates;
+      const switches = syncedSwitches(clean, {
+        work: cur.work,
+        showThinking: cur.showThinking,
+        tools: cur.tools,
+        updates: cur.updates,
+      });
+      if (switches.updates !== undefined) diff.updates = switches.updates;
+      if (switches.showThinking !== undefined) diff.showThinking = switches.showThinking;
+      if (switches.tools !== undefined) diff.tools = switches.tools;
       if (clean.completionPosition !== undefined && cur.completionPosition !== clean.completionPosition) diff.completionPosition = clean.completionPosition;
       if (clean.botTap !== undefined && cur.botTap !== clean.botTap) diff.botTap = clean.botTap;
       if (clean.busyDelivery !== undefined && cur.busyDelivery !== clean.busyDelivery) diff.busyDelivery = clean.busyDelivery;

@@ -17,7 +17,7 @@ const outFile = join(new URL(".", import.meta.url).pathname, `.msg-footer-bundle
 const srcDir = new URL("../src/", import.meta.url).pathname;
 
 await build({
-  stdin: { contents: `export { MessageFooter } from "./ChatActivity"; export { WorkStory } from "./WorkStory";`, resolveDir: srcDir, loader: "ts" },
+  stdin: { contents: `export { MessageFooter } from "./ChatActivity"; export { WorkStory } from "./WorkStory"; export { ChatDisplaySettings } from "./Preferences"; export { activeThoughtParagraph } from "./shared/workStory";`, resolveDir: srcDir, loader: "ts" },
   outfile: outFile,
   bundle: true,
   format: "esm",
@@ -29,10 +29,11 @@ await build({
       name: "test-stubs",
       setup(b) {
         b.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }));
-        b.onResolve({ filter: /^\.\/(A2uiSurface|ConnectCard|McpAppCard|RichText|Today)$/ }, (args) => ({ path: args.path, namespace: "stub-ui" }));
+        b.onResolve({ filter: /^\.\/(A2uiSurface|ConnectCard|McpAppCard|RichText|Today|Backdrop|GlisseUI|ProviderSetup)$/ }, (args) => ({ path: args.path, namespace: "stub-ui" }));
         b.onLoad({ filter: /.*/, namespace: "stub-ui" }, () => ({
           contents: `export default function Stub() { return null; }
-export const ConnectCard = Stub; export const McpAppCard = Stub; export const RichText = Stub; export const Block = Stub;`,
+export const ConnectCard = Stub; export const McpAppCard = Stub; export const RichText = Stub; export const Block = Stub;
+export const BackdropPreview = Stub; export const GlassSegmented = Stub; export const tabWidthCss = () => ({}); export const ProviderInstall = Stub;`,
           loader: "js",
         }));
       },
@@ -46,7 +47,7 @@ try {
 } finally {
   try { unlinkSync(outFile); } catch {}
 }
-const { MessageFooter, WorkStory } = mod;
+const { MessageFooter, WorkStory, ChatDisplaySettings, activeThoughtParagraph } = mod;
 
 const actions = React.createElement("div", { className: "msg-actions", role: "toolbar" }, React.createElement("button", null, "Copy"));
 const run = { id: "r1", chatId: "c1", time: 0, finished: 42_000, status: "Completed", steps: [{ id: "s1", name: "bash", label: "npm test", status: "Done", started: 1000, finished: 2000 }] };
@@ -111,4 +112,55 @@ test("hover and focus-within both mask the row's end, and Reduce Motion drops th
   assert.match(hover ?? "", /linear-gradient/);
   assert.equal(focus, hover, "the keyboard twin masks the same way");
   assert.equal(decls(canvas, ".msg-actions", "prefers-reduced-motion").transition, "none");
+});
+
+test("desktop .live-thought renders the entire active paragraph without height cap, line clamp, fade mask, or ellipsis", () => {
+  const chatCss = rules("chat.css");
+  const liveBox = decls(chatCss, ".live-thought");
+  const liveText = decls(chatCss, ".live-thought p");
+  assert.equal(liveBox["max-height"], undefined, "no height clamp on .live-thought");
+  assert.equal(liveBox.overflow, undefined, "no hidden overflow clipping .live-thought");
+  assert.equal(liveBox["-webkit-line-clamp"], undefined, "no line clamp on .live-thought");
+  assert.equal(liveBox["mask-image"], undefined, "no top fade mask on .live-thought");
+  assert.equal(liveBox["-webkit-mask-image"], undefined, "no webkit fade mask on .live-thought");
+  assert.equal(liveText["-webkit-line-clamp"], undefined, "no line clamp on .live-thought p");
+  assert.equal(liveText["text-overflow"], undefined, "no ellipsis on .live-thought p");
+
+  const paraOne = "First paragraph checking the settings file.";
+  const paraTwo = "Second paragraph has five sentences to verify that nothing gets truncated at two or four lines. Sentence two checks desktop CSS. Sentence three checks mobile LiveThought. Sentence four checks scroll follow. Sentence five confirms the whole paragraph appears intact.";
+  const shown = activeThoughtParagraph([{ text: paraOne + "\n\n" + paraTwo }]);
+  const html = renderToStaticMarkup(React.createElement("div", { className: "live-thought", "aria-live": "polite" }, React.createElement("p", null, shown)));
+  assert.ok(html.includes(paraTwo), "the whole newest paragraph renders");
+  assert.ok(!html.includes(paraOne), "the previous paragraph is replaced when a new paragraph starts");
+});
+
+test("WorkStory hides only thoughts or tool calls when their switch is off, and ChatDisplaySettings renders all four controls", () => {
+  const richRun = {
+    ...run,
+    reasoning: [{ id: "r1", text: "Comparing two implementation approaches.", started: 500 }],
+  };
+  const updates = [{ key: "u1", at: 1500, text: "Running verification now." }];
+
+  const noThinking = line({ run: richRun, updates, byDefault: true, showThinking: false, showTools: true });
+  assert.doesNotMatch(noThinking, /Comparing two implementation approaches/);
+  assert.match(noThinking, /Ran a command/);
+  assert.match(noThinking, /Running verification now/);
+
+  const noTools = line({ run: richRun, updates: [], byDefault: true, showThinking: true, showTools: false });
+  assert.match(noTools, /Thought for 42s/);
+  assert.match(noTools, /Comparing two implementation approaches/);
+  assert.doesNotMatch(noTools, /Ran a command/);
+  assert.doesNotMatch(noTools, /1 step/);
+
+  const settingsHtml = renderToStaticMarkup(
+    React.createElement(ChatDisplaySettings, {
+      settings: { work: "lines", showUpdates: true, showThinking: true, tools: true, completionPosition: "latest", botTap: "main", busyDelivery: "steer" },
+      change: async () => {},
+      fail: () => {},
+    }),
+  );
+  assert.match(settingsHtml, /Work in chat/);
+  assert.match(settingsHtml, />Updates</);
+  assert.match(settingsHtml, />Thinking</);
+  assert.match(settingsHtml, />Tool calls</);
 });

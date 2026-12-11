@@ -316,10 +316,9 @@ export default function RunActivity() {
   const saved = useApp((state) => state.chats[chatId]?.runs[runId]);
   const running = useApp((state) => state.running[chatId]);
   const run = running?.id === runId ? running : saved;
-  const showUpdates = useChatPrefs((prefs) => prefs.updates);
   const markdown = useChatPrefs((prefs) => prefs.markdown);
   const live = running?.id === runId && running?.status === "Working";
-  // The activity is the whole log: its thoughts show whatever Work in chat is set to.
+  // The activity is the whole log: thoughts, tool calls, and updates always show regardless of chat switches.
   const thinking = true;
   // A turn under way sends its thoughts' text only to a screen that watches them.
   useWatchedReasoning(chatId, live && thinking);
@@ -329,10 +328,10 @@ export default function RunActivity() {
   // What the bot wrote before it moved on (interim messages, "turn-timeline-v1").
   const updates = useMemo(
     (): StoryUpdate[] =>
-      !showUpdates || !run
+      !run
         ? []
         : (messages ?? []).flatMap((message, i) => (message.interim && !isVoiceTranscriptInterim(message) && message.runId === runId && message.text.trim() ? [{ key: (message.time ?? 0) + ":" + i, at: message.time ?? run.time, text: message.text.trim() }] : [])),
-    [messages, runId, showUpdates, run],
+    [messages, runId, run],
   );
   const chapters = useMemo(() => (run ? storyChapters(run, updates) : []), [run, updates]);
   const crew = useMemo(() => (run ? crewOf(run) : null), [run]);

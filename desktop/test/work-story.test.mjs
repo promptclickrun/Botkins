@@ -4,8 +4,8 @@
 // choices (Steps and Thinking). The phone runs these same cases (mobile/tests/work-story.test.ts).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { errorExcerpt, pairOfWork, spokenTime, storyLines, syncedWork, workFromPair, workLine, workTime, plainNote } from "../src/shared/workStory.ts";
-import { CHAT_WORK, WORK_PAIRS, chatDisplayField, cleanChatDisplay } from "../desktop/link/settings-sync.mjs";
+import { activeThoughtParagraph, errorExcerpt, latestThoughtParagraph, pairOfWork, plainNote, settleWorkSwitches, spokenTime, storyLines, syncedSwitches, syncedWork, workFromPair, workLine, workTime } from "../src/shared/workStory.ts";
+import { CHAT_DISPLAY_SWITCHES_CAP, CHAT_WORK, WORK_PAIRS, chatDisplayField, cleanChatDisplay } from "../desktop/link/settings-sync.mjs";
 
 const T0 = 1_700_000_000_000;
 const at = (s) => T0 + s * 1000;
@@ -205,4 +205,71 @@ test("a thought's line is plain words: its Markdown marks go, its words and line
   assert.equal(plainNote("2 * 3 * 4 is 24, and snake_case_names stay"), "2 * 3 * 4 is 24, and snake_case_names stay", "a lone star or an underscore inside a word is not a mark");
   assert.equal(plainNote("```ts\nconst a = 1;\n```\n\n\n\nthen ~~this~~ that  "), "const a = 1;\n\nthen this that");
   assert.equal(plainNote(""), "");
+});
+
+test("latestThoughtParagraph and activeThoughtParagraph return the full newest non-empty paragraph", () => {
+  const longPara = "First sentence of a long thought paragraph. Second sentence checking several files in detail.\nThird line inside the same paragraph without a blank line.\nFourth line continuing the exact same thought.\nFifth line finishing the paragraph in full.";
+  assert.equal(latestThoughtParagraph(longPara), longPara, "a single multi-line paragraph is returned whole");
+  assert.equal(latestThoughtParagraph("First paragraph.\n\n" + longPara), longPara, "a new paragraph replaces the previous one in full");
+  assert.equal(latestThoughtParagraph("First paragraph.\r\n \t \r\nSecond paragraph.\n\n   \n"), "Second paragraph.", "trailing blank lines keep the newest non-empty paragraph");
+  assert.equal(latestThoughtParagraph("   \n\n  "), "");
+  assert.equal(
+    activeThoughtParagraph([
+      { text: "Older thought paragraph one.\n\nOlder thought paragraph two." },
+      { text: "Newest thought para A.\n\nNewest thought para B still streaming" },
+      { text: "   " },
+    ]),
+    "Newest thought para B still streaming",
+  );
+  assert.equal(activeThoughtParagraph(undefined, "Legacy para one.\n\nLegacy para two"), "Legacy para two");
+});
+
+test("settleWorkSwitches defaults new users to all three on and migrates from each Work in chat choice", () => {
+  assert.deepEqual(settleWorkSwitches({}), { updates: true, showThinking: true, tools: true });
+  assert.deepEqual(settleWorkSwitches({ work: "off", updates: true }), { updates: true, showThinking: false, tools: false });
+  assert.deepEqual(settleWorkSwitches({ work: "off", updates: false }), { updates: false, showThinking: false, tools: false });
+  assert.deepEqual(settleWorkSwitches({ work: "lines", updates: false }), { updates: false, showThinking: true, tools: true });
+  assert.deepEqual(settleWorkSwitches({ work: "full", updates: true }), { updates: true, showThinking: true, tools: true });
+  // Explicit switch choices override Work in chat and stay independent.
+  assert.deepEqual(settleWorkSwitches({ work: "off", showThinking: true, tools: false, updates: true }), { updates: true, showThinking: true, tools: false });
+  assert.deepEqual(settleWorkSwitches({ work: "full", showThinking: false, tools: true, updates: false }), { updates: false, showThinking: false, tools: true });
+  // Legacy record without `work` respects hidden thinking while keeping tools on.
+  assert.deepEqual(settleWorkSwitches({ thinking: "hidden" }), { updates: true, showThinking: false, tools: true });
+  assert.deepEqual(settleWorkSwitches({}, false), { updates: true, showThinking: false, tools: true });
+});
+
+test("chatDisplayField and cleanChatDisplay validate and round-trip showThinking and tools alongside Work in chat", () => {
+  assert.equal(CHAT_DISPLAY_SWITCHES_CAP, "chat-display-switches-v1");
+  const fullNoThink = chatDisplayField({ work: "full", showThinking: false, tools: true, updates: false });
+  assert.deepEqual([fullNoThink.work, fullNoThink.showThinking, fullNoThink.tools, fullNoThink.updates], ["full", false, true, false]);
+  assert.deepEqual([fullNoThink.steps, fullNoThink.thinking], ["open", "hidden"], "older devices see hidden thinking with open steps");
+
+  const flipTools = chatDisplayField({ tools: false }, fullNoThink);
+  assert.deepEqual([flipTools.work, flipTools.showThinking, flipTools.tools, flipTools.updates], ["full", false, false, false], "toggling tools keeps work, showThinking, and updates intact");
+  assert.equal(flipTools.steps, "folded");
+
+  const flipThinkOn = chatDisplayField({ showThinking: true }, flipTools);
+  assert.deepEqual([flipThinkOn.work, flipThinkOn.showThinking, flipThinkOn.tools, flipThinkOn.thinking], ["full", true, false, "open"]);
+
+  const offWithLiveThinking = chatDisplayField({ work: "off", showThinking: true, tools: false });
+  assert.deepEqual([offWithLiveThinking.work, offWithLiveThinking.showThinking, offWithLiveThinking.tools], ["off", true, false]);
+
+  // Invalid switch values are rejected strictly by chatDisplayField and ignored leniently by cleanChatDisplay.
+  assert.throws(() => chatDisplayField({ showThinking: "yes" }), /Choose on or off for showThinking/);
+  assert.throws(() => chatDisplayField({ tools: 1 }), /Choose on or off for tools/);
+  assert.deepEqual(cleanChatDisplay({ work: "lines", showThinking: false, tools: true, updates: false }), { work: "lines", showThinking: false, tools: true, updates: false });
+  assert.deepEqual(cleanChatDisplay({ showThinking: "nope", tools: "nope", updates: true }), { updates: true });
+
+  // Older-host payloads without showThinking/tools/work load cleanly and reconcile via syncedSwitches.
+  const olderPayload = cleanChatDisplay({ steps: "folded", thinking: "folded", updates: false });
+  assert.deepEqual(olderPayload, { steps: "folded", thinking: "folded", updates: false });
+  assert.deepEqual(
+    syncedSwitches(olderPayload, { work: "lines", showThinking: true, tools: true, updates: true }),
+    { updates: false },
+  );
+  // Echoed legacy work:"off" pair from an older host does not overwrite an explicit local Thinking=on.
+  assert.deepEqual(
+    syncedSwitches({ steps: "folded", thinking: "hidden" }, { work: "off", showThinking: true, tools: false, updates: true }),
+    {},
+  );
 });

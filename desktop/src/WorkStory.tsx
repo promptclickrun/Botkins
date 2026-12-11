@@ -63,18 +63,31 @@ export function storyStep(step: Step): StoryWorkStep {
  * A finished turn's story lines: its thoughts, its updates, where the person steered or answered,
  * and its own steps (not a helper's or a background command's: those are the rail's Agents) by time.
  * `exclude` leaves out steps the chat shows elsewhere (a worker in the rail's Agents).
+ * `visibility` filters thoughts and tool steps independently for Settings › Chat switches.
  */
-export function turnStory(run: Run, updates: readonly StoryNote[], persons: readonly StoryNote[], exclude?: (step: Step) => boolean): { lines: StoryLine[]; steps: Step[] } {
-  const steps = storySteps(run.steps ?? [], run).filter((step) => !exclude?.(step));
+export function turnStory(
+  run: Run,
+  updates: readonly StoryNote[],
+  persons: readonly StoryNote[],
+  exclude?: (step: Step) => boolean,
+  visibility: { thinking?: boolean; tools?: boolean } = {},
+): { lines: StoryLine[]; steps: Step[] } {
+  const showThinking = visibility.thinking !== false;
+  const showTools = visibility.tools !== false;
+  const steps = showTools ? storySteps(run.steps ?? [], run).filter((step) => !exclude?.(step)) : [];
   const timed: { at: number; order: number; entry: StoryEntry }[] = [];
-  for (const thought of run.reasoning ?? []) if (/\S/.test(thought.text)) timed.push({ at: thought.started, order: 0, entry: { kind: "thought", key: "r:" + thought.id, text: thought.text.trim() } });
+  if (showThinking) {
+    for (const thought of run.reasoning ?? []) if (/\S/.test(thought.text)) timed.push({ at: thought.started, order: 0, entry: { kind: "thought", key: "r:" + thought.id, text: thought.text.trim() } });
+  }
   for (const update of updates) {
     // Its attachments are in the chat on their own (interimCanvasPayload): the line keeps the words.
     const words = update.text.split("\n").filter((line) => !/^\s*MEDIA:/.test(line)).join("\n").trim();
     if (words) timed.push({ at: update.at, order: 1, entry: { kind: "said", key: "u:" + update.key, text: words } });
   }
-  for (const person of persons) timed.push({ at: person.at, order: 1, entry: { kind: "person", key: "p:" + person.key, text: person.text } });
   steps.forEach((step) => timed.push({ at: step.started, order: 2, entry: { kind: "step", key: "s:" + step.id, step: storyStep(step) } }));
+  if (timed.length) {
+    for (const person of persons) timed.push({ at: person.at, order: 1, entry: { kind: "person", key: "p:" + person.key, text: person.text } });
+  }
   timed.sort((a, b) => a.at - b.at || a.order - b.order);
   const byId = new Map(steps.map((step) => [step.id, step]));
   const lines = storyLines(timed.map((item) => item.entry), (group) => summarizeSteps(group.map((step) => byId.get(step.id)).filter((step): step is Step => !!step)) || "Used a tool");
@@ -139,6 +152,8 @@ export function WorkStory({
   persons,
   open,
   byDefault = false,
+  showThinking = true,
+  showTools = true,
   extra,
   exclude,
   onToggle,
@@ -153,6 +168,10 @@ export function WorkStory({
   open: (key?: string) => void;
   /** Work in chat Full: open until the person closes it. */
   byDefault?: boolean;
+  /** Settings › Chat › Thinking switch. */
+  showThinking?: boolean;
+  /** Settings › Chat › Tool calls switch. */
+  showTools?: boolean;
   extra?: string;
   exclude?: (step: Step) => boolean;
   /** The line opened or closed in place (the chat keeps its place). */
@@ -165,7 +184,7 @@ export function WorkStory({
   more?: React.ReactNode;
 }) {
   const [shown, flip] = useLineOpen(chatId + ":" + run.id, byDefault);
-  const story = useMemo(() => turnStory(run, updates, persons, exclude), [run, updates, persons, exclude]);
+  const story = useMemo(() => turnStory(run, updates, persons, exclude, { thinking: showThinking, tools: showTools }), [run, updates, persons, exclude, showThinking, showTools]);
   const own = story.steps;
   const ending = runEnding(run);
   const took = run.finished !== undefined ? run.finished - run.time : run.usage?.durationMs;
