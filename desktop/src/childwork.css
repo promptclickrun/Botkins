@@ -65,7 +65,9 @@
 .cw-kid:hover,
 .cw-kid:focus-visible { background: var(--accent-soft); }
 .cw-kid.selected { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
-.cw-kid-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-kid-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.cw-kid-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-kid-reason { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(11.5px * var(--text-scale)); color: var(--warning); }
 .cw-kid-time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .cw-more { color: var(--muted); font-weight: 600; }
 .cw-more::before { display: none; }

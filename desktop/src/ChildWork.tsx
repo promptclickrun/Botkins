@@ -31,6 +31,7 @@ import {
   statusTone,
   statusWords,
   stepDurationWords,
+  waitingReasonWords,
   workerHistory,
   workerSpecWords,
   workerStatusWords,
@@ -111,16 +112,29 @@ export const ThreadWorkers = memo(function ThreadWorkers({ rows, bots, selected,
   const shown = unfolded ? rows : working;
   return (
     <ul className="cw-thread-kids" aria-label={chatWorkersLine(rows)}>
-      {shown.map((row) => (
-        <li key={row.id}>
-          <button type="button" className={"cw-kid" + (row.id === selected ? " selected" : "")} aria-current={row.id === selected ? "true" : undefined} onClick={() => open(row)}>
-            <Dot row={row} />
-            <WorkerMark row={row} bots={bots} size={18} />
-            <span className="cw-kid-name">{row.label}</span>
-            {row.status === "waiting" ? <span className="badge cw-badge tone-warning">Needs you</span> : <span className="cw-kid-time">{elapsedWords(row)}</span>}
-          </button>
-        </li>
-      ))}
+      {shown.map((row) => {
+        const reason = waitingReasonWords(row);
+        return (
+          <li key={row.id}>
+            <button
+              type="button"
+              className={"cw-kid" + (row.id === selected ? " selected" : "")}
+              aria-current={row.id === selected ? "true" : undefined}
+              aria-label={[row.label, statusWords[row.status], reason].filter(Boolean).join(", ")}
+              title={reason ? row.label + " · " + reason : undefined}
+              onClick={() => open(row)}
+            >
+              <Dot row={row} />
+              <WorkerMark row={row} bots={bots} size={18} />
+              <span className="cw-kid-text">
+                <span className="cw-kid-name">{row.label}</span>
+                {reason && <span className="cw-kid-reason">{reason}</span>}
+              </span>
+              {row.status === "waiting" ? <span className="badge cw-badge tone-warning">{statusWords.waiting}</span> : <span className="cw-kid-time">{elapsedWords(row)}</span>}
+            </button>
+          </li>
+        );
+      })}
       {finished.length > 0 && (
         <li>
           <button type="button" className="cw-kid cw-more" aria-expanded={unfolded} onClick={() => setUnfolded((v) => !v)}>
@@ -689,7 +703,7 @@ function WorkerDetailBody({
             ))}
             {detail && working && !requests.length && (
               <li className="cw-ev live" aria-live="polite">
-                <i className="cw-dot running" aria-hidden="true" />
+                <i className={"cw-dot " + row.status} aria-hidden="true" />
                 <span className="cw-ev-text">{previewWords(row)}</span>
               </li>
             )}

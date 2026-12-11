@@ -142,10 +142,10 @@ export function childWorkList(ws, now = Date.now()) {
     const chat = chatById.get(run.chatId);
     if (chat?.main && run.forkId !== chat.activeFork) continue;
     const old = (run.finished ?? run.time) < now - CHILD_WORK_KEEP_MS && run.status !== "Working" && !liveRuns.has(run.id);
-    // A task handed to another bot outlives the turn that made it: its row stays while the task works.
+    // A task handed to another bot outlives the turn that made it: its row stays while the task works or waits on you.
     for (const handoff of run.taskHandoffs ?? []) {
       const row = handoffRow(ws, run, handoff);
-      if (row && (!old || row.status === "running")) place(row);
+      if (row && (!old || row.status === "running" || row.status === "waiting")) place(row);
     }
     if (old) continue;
     for (const call of run.calls ?? []) place(callRow(ws, run, call));
@@ -165,6 +165,40 @@ const scrubber = (ws) => (value) => (typeof value === "string" && value && typeo
 const CALL_STATUS = { running: "running", done: "done", failed: "failed", stopped: "stopped" };
 /** A task's board status as a worker's: still on it, answered, or ended without an answer. */
 const TASK_STATUS = { later: "running", ready: "running", working: "running", review: "running", blocked: "failed", done: "done", archived: "stopped" };
+const GATE_REASON_WORDS = {
+  bring_in: "Ready to bring in",
+  merged: "Waiting for merge confirmation",
+  setup: "Worktree setup needs approval",
+  work: "Assigned to you",
+  verdict: "Checks need your verdict",
+  review: "Ready for your review",
+  person_approval: "Waiting for your approval",
+};
+
+/** Returns `{ reason, text }` when `task` is waiting on a person at a gate or human review, else null. */
+function personGateOf(task) {
+  if (!task) return null;
+  if (task.gate && Array.isArray(task.gate.waitingOn)) {
+    const isReviewGate = task.gate.kind === "reviewers_all" || task.gate.kind === "reviewers_any";
+    const waitsOnPerson = task.gate.waitingOn.some((actor) => {
+      if (actor?.kind !== "person") return false;
+      if (isReviewGate && task.reviewDecisions?.["person:" + actor.id]?.decision === "approved") return false;
+      return true;
+    });
+    if (waitsOnPerson) {
+      const reason = task.gate.reason || task.gate.kind || "review";
+      const text = GATE_REASON_WORDS[reason] ?? (task.gate.kind === "person_approval" ? GATE_REASON_WORDS.person_approval : "Waiting on you");
+      return { reason, text };
+    }
+  }
+  if (!task.gate && task.status === "review" && !task.reviewerBotId && task.review !== "auto") {
+    return { reason: "review", text: GATE_REASON_WORDS.review };
+  }
+  if (task.assignee?.kind === "person" && (task.status === "ready" || task.status === "working" || task.status === "later")) {
+    return { reason: "work", text: GATE_REASON_WORDS.work };
+  }
+  return null;
+}
 
 /** A member's steps and thinking in a group or project turn: the ones it made (desktop/workspace.mjs memberTurn tags them). */
 const callSteps = (run, call) => (run.steps ?? []).filter((step) => step.botId === call.botId && !step.agentId);
@@ -182,6 +216,8 @@ function callRow(ws, run, call) {
   const live = call.status === "running" && active?.run === run;
   const waiting = live && active.speaker === call.botId && ws.interactions.openFor(active).length > 0;
   const status = waiting ? "waiting" : live ? "running" : CALL_STATUS[call.status] === "running" ? "stopped" : CALL_STATUS[call.status] ?? "done";
+  const ended = status !== "running" && status !== "waiting";
+  const finished = call.finished ?? (ended ? run.finished ?? call.started : undefined);
   const failure = run.failures?.find((f) => f.botId === call.botId)?.detail;
   const intent = live && active.speaker === call.botId ? clip(scrub(active.intent), 200) : undefined;
   return {
@@ -197,7 +233,7 @@ function callRow(ws, run, call) {
     ...(call.reasoningEffort && { reasoningEffort: call.reasoningEffort }),
     status,
     started: call.started,
-    ...(call.finished && { finished: call.finished }),
+    ...(finished && { finished }),
     ...(intent && { intent }),
     ...(last && { latest: stepView(last, scrub) }),
     steps: steps.length,
@@ -209,7 +245,11 @@ function callRow(ws, run, call) {
 }
 
 /** The newest run of a task's own chat: the work the called bot does for it. */
-const taskRun = (ws, task) => (task?.chatId ? ws.state.runs.find((r) => r.chatId === task.chatId) : undefined);
+const taskRun = (ws, task) =>
+  (task?.runId && ws.state.runs.find((r) => r.id === task.runId)) ||
+  (task?.chatId && ws.state.runs.find((r) => r.chatId === task.chatId)) ||
+  (task?.threadChatId && ws.state.runs.find((r) => r.chatId === task.threadChatId)) ||
+  undefined;
 
 /** The task a handoff gave, or undefined once it was deleted. Never throws, unlike `Tasks.get`. */
 const handedTask = (ws, handoff) => ws.state.tasks?.find((t) => t.id === handoff.taskId);
@@ -225,10 +265,37 @@ function handoffRow(ws, run, handoff) {
   const steps = work?.steps ?? [];
   const last = steps.at(-1);
   const chat = ws.state.chats.find((entry) => entry.id === run.chatId);
+  const thread = task.threadChatId ? ws.state.chats.find((entry) => entry.id === task.threadChatId) : undefined;
   const working = !!task.chatId && ws.active?.get(task.chatId)?.run === work && work?.status === "Working";
+  const shipActive = Boolean(ws.pipelines?.starting?.has(task.id));
+  const merged =
+    task.status === "done" ||
+    task.prMerged === true ||
+    String(task.prState ?? "").toUpperCase() === "MERGED" ||
+    ((Boolean(task.mergeCommit) || Boolean(task.mergedSha) || thread?.job?.state === "brought-in") && !working && !shipActive);
+  const gate = !merged ? personGateOf(task) : null;
   // A stopped task reads stopped on the row that handed it off, in the grace period and after it.
-  const status = handoff.stopped || taskStopped(task) ? "stopped" : TASK_STATUS[task.status] ?? "running";
-  const ended = status !== "running";
+  // A merged or finished task reads done; a person gate reads waiting with its reason.
+  let status;
+  if (handoff.stopped || taskStopped(task)) status = "stopped";
+  else if (merged) status = "done";
+  else if (task.status === "archived") status = "stopped";
+  else if (task.status === "blocked") status = "failed";
+  else if (gate) status = "waiting";
+  else if (task.status === "working" && !working && !shipActive && work && work.status !== "Working") {
+    status = work.status === "Stopped" ? "stopped" : work.status === "Needs you" || work.status === "Failed" ? "failed" : "done";
+  } else {
+    status = TASK_STATUS[task.status] ?? "running";
+  }
+  const ended = status !== "running" && status !== "waiting";
+  const finished = ended ? handoff.finished ?? work?.finished ?? task.updatedAt ?? handoff.started : undefined;
+  const detail =
+    status === "waiting" && gate
+      ? gate.text
+      : status === "failed" && task.problem
+        ? clip(scrub(task.problem), 300)
+        : undefined;
+  const resultPreview = status === "done" && task.result ? clip(scrub(task.result).trim(), 200) : undefined;
   return {
     id: handoff.id,
     kind: "task",
@@ -243,11 +310,13 @@ function handoffRow(ws, run, handoff) {
     ...(work?.model?.reasoningEffort && { reasoningEffort: work.model.reasoningEffort }),
     status,
     started: handoff.started,
-    ...(ended && { finished: handoff.finished ?? task.updatedAt ?? handoff.started }),
+    ...(finished !== undefined && { finished }),
     ...(last && { latest: stepView(last, scrub) }),
     steps: steps.length,
-    ...(status === "failed" && task.problem && { detail: clip(scrub(task.problem), 300) }),
+    ...(detail && { detail }),
+    ...(status === "waiting" && gate && { gateReason: gate.reason }),
     ...(working && { stoppable: true }),
+    ...(resultPreview && { resultPreview }),
   };
 }
 
@@ -260,12 +329,21 @@ function childRow(ws, run, agent) {
   const nestedSteps = nestedIds ? (run.steps ?? []).filter((step) => nestedIds.has(step.agentId)) : [];
   const steps = nestedSteps.length ? [...nestedSteps, ...ownSteps].sort((a, b) => (a.started ?? 0) - (b.started ?? 0)) : ownSteps;
   const live = ws.childWork.live.get(agent.id);
+  const nestedLive = nested.some((entry) => ws.childWork.live.has(entry.id));
   const nestedOpen = nested.flatMap((entry) => {
     const childLive = ws.childWork.live.get(entry.id);
     return childLive ? ws.interactions.openFor(childLive.task) : [];
   });
   const open = [...(live ? ws.interactions.openFor(live.task) : []), ...nestedOpen];
-  const status = open.length ? "waiting" : STATUS[agent.status] ?? "running";
+  const rawStatus = STATUS[agent.status] ?? "running";
+  const runEnded = run.status !== "Working" && ws.active?.get(run.chatId)?.run !== run;
+  const status = open.length
+    ? "waiting"
+    : rawStatus === "running" && !live && !nestedLive && runEnded
+      ? run.status === "Stopped" ? "stopped" : run.status === "Needs you" || run.status === "Failed" ? "failed" : "done"
+      : rawStatus;
+  const ended = status !== "running" && status !== "waiting";
+  const finished = agent.finished ?? (ended ? run.finished ?? agent.started : undefined);
   const last = steps.at(-1);
   const activeNested = nested.findLast((entry) => (STATUS[entry.status] ?? "running") === "running");
   const detail = status === "failed" || status === "stopped" ? clip(agent.detail ?? ask?.error, 300) : undefined;
@@ -290,12 +368,12 @@ function childRow(ws, run, agent) {
     ...(agent.reasoningEffort && { reasoningEffort: agent.reasoningEffort }),
     status,
     started: agent.started,
-    ...(agent.finished && { finished: agent.finished }),
+    ...(finished && { finished }),
     ...(intent && { intent }),
     ...(last && { latest: stepView(last, scrub) }),
     steps: steps.length,
     ...(detail && { detail: scrub(detail) }),
-    ...(agent.stoppable && { stoppable: true }),
+    ...(agent.stoppable && !ended && { stoppable: true }),
     // The requests it waits on, by id: the worker's view shows them where it answers them.
     ...(open.length && { requests: open.map((view) => view.id) }),
     // The worker that started it. Router workers under a listed parent roll up into it (childWorkList),

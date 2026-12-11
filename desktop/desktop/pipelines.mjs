@@ -20,10 +20,14 @@
 //           The thread is `task.threadChatId` and its branch `task.branch`, so Bring in, the diff and the cards tie up.
 //   review  the task's reviewers review (bots get a review turn as before, people see it in their Inbox).
 //   ship    Bring in the worktree's branch (waits for a person when its gate is `merged` or `person_approval`), or a
-//           bot opens a pull request (waits for a person when gated). When the gate is `auto` and the repository's
-//           origin is on GitHub with the GitHub CLI signed in, Ship pushes the branch and opens a pull request itself
-//           (`task.prUrl`); the task is Done only once that link exists. With no GitHub remote it brings the branch in
-//           locally as before.
+//           bot opens a pull request (waits for a person when gated). Before opening a PR, pausing at a Ship gate, or
+//           bringing in, Ship checks whether the branch's PR is already merged on GitHub or its head is an ancestor of
+//           `origin/<default>`, and skips straight to Done when it is. On a GitHub repository with signed-in `gh`,
+//           Ship uses the pull request flow rather than merging into the local checkout: autonomous Ship (`exitGate`
+//           `auto`) opens or reuses the PR, waits for required checks (`gh pr checks`), sends back to Build on check
+//           failure, and merges with the repository's normal merge method (recording `task.mergeCommit` and
+//           `task.mergedSha`), blocking with the reason if merge rules refuse. With no GitHub remote it keeps local
+//           bring-in behavior.
 // Exit gates: auto, person_approval, reviewers_all, reviewers_any, checks_pass (the verifier's "Verdict: pass"), merged.
 import { canUseProject } from "./access.mjs";
 import { pullRequestUrlOf } from "./jobs.mjs";
@@ -48,6 +52,11 @@ export { PIPELINE_CALLS, TASK_PIPELINES_CAPABILITY };
 const RESULT_KEPT = 4000;
 const NOTE_MAX = 4000;
 const clip = (value, max) => (typeof value === "string" && value.length > max ? value.slice(0, max - 1) + "…" : value ?? "");
+const waitPoll = (ms) =>
+  new Promise((resolve) => {
+    const timer = setTimeout(resolve, Math.max(0, ms));
+    timer.unref?.();
+  });
 
 export class Pipelines {
   constructor(ws) {
@@ -427,9 +436,10 @@ export class Pipelines {
     if (stage.entryAction.kind === "ship") {
       const said = pullRequestUrlOf(kept);
       if (said && !task.prUrl) task.prUrl = said;
-      // An autonomous PR stage is Done only with a pull request: the engine opens it when the bot's turn didn't.
+      // Autonomous PR Ship waits for required checks and merges on GitHub; non-GitHub repos pass directly.
       if (stage.exitGate.kind === "auto") return task.threadChatId ? this.autoShip(task, stage, { localFallback: false }) : this.pass(task, { by: "system", note: "Shipped." });
       if (stage.exitGate.kind === "reviewers_all" || stage.exitGate.kind === "reviewers_any") return this.openReview(task, stage, { by: "system" });
+      if (task.threadChatId) return this.prepareShipGate(task, stage, { by: "system", reason: "merged" });
       return this.openGate(task, stage, { waitingOn: this.approvers(task), reason: "merged" });
     }
     this.gateAfter(task, stage, { reply: kept });
@@ -479,45 +489,253 @@ export class Pipelines {
     const project = task.projectId ? this.ws.state.projects?.find((p) => p.id === task.projectId) ?? null : null;
     return taskReviewers(task, { epic, project, isBot: (id) => this.ws.state.bots.some((b) => b.id === id) });
   }
+  /** Records the merge commit SHA on both `mergeCommit` and `mergedSha` for existing callers. */
+  recordMergeCommit(task, sha) {
+    if (!sha) return;
+    task.mergeCommit = sha;
+    task.mergedSha = sha;
+  }
+  /** Passes Ship when the branch is already merged (by GitHub PR or ancestor of `origin/<default>`), skipping any local merge. */
+  async passAlreadyMerged(task, merged, { by = "system", target = null } = {}) {
+    if (merged.url && !task.prUrl) task.prUrl = merged.url;
+    if (merged.mergeCommit) this.recordMergeCommit(task, merged.mergeCommit);
+    if (task.threadChatId) {
+      await this.ws.jobs
+        .markMerged(task.threadChatId, {
+          url: merged.url ?? task.prUrl,
+          repo: target?.repo,
+          mergeCommit: merged.mergeCommit,
+        })
+        .catch(() => {});
+    }
+    const suffix = [merged.url, merged.mergeCommit ? "as " + merged.mergeCommit : ""].filter(Boolean).join(" ");
+    this.pass(task, { by, note: suffix ? "Merged (" + suffix + ")." : "Merged." });
+  }
+  /** Sends a task back from Ship to Build (preferring the gate's `sendBackTo`, else an earlier assignee/worktree run stage). */
+  sendBackFromShip(task, stage, reason, { by = "system" } = {}) {
+    const p = this.pipelineOf(task);
+    const { index } = stageIndex(p, stage.id);
+    let targetId = stage.exitGate?.sendBackTo;
+    if (!targetId && p && index > 0) {
+      const earlier = p.stages.slice(0, index);
+      const buildStage =
+        [...earlier].reverse().find((s) => s.entryAction?.kind === "run" && s.entryAction.actor === "assignee") ||
+        [...earlier].reverse().find((s) => s.entryAction?.kind === "run" && s.entryAction.where === "worktree" && s.entryAction.actor !== "verifier") ||
+        sendBackStage(p, stage.id);
+      targetId = buildStage?.id;
+    }
+    const target = targetId && p ? p.stages.find((s) => s.id === targetId) : null;
+    if (!target) {
+      this.block(task, reason, by);
+      return;
+    }
+    this.sendBack(task, { by, note: reason, to: target.id });
+  }
   /**
    * A ship stage:
-   * - `mode: "pr"` runs the assignee in the worktree thread to open a pull request; when the gate is `auto` it passes
-   *   after the turn ends instead of waiting for a person.
-   * - `mode: "bring_in"` with gate `auto` brings the worktree branch in automatically (or passes directly when there is
-   *   no worktree thread); conflicts or merge errors block the task so nothing is lost.
-   * - Otherwise Bring in waits for a person at its gate.
+   * - Checks whether the branch is already merged before running PR mode or pausing at a human Ship gate.
+   * - `mode: "pr"` runs the assignee in the worktree thread to open a pull request.
+   * - `mode: "bring_in"` with gate `auto` runs autonomous Ship (open/reuse PR, wait for checks, merge on GitHub,
+   *   or local bring-in for non-GitHub repositories).
+   * - Otherwise Bring in waits for a person at its gate once verified not already merged.
    */
   openShip(task, stage, { by = "system" } = {}) {
-    if (stage.entryAction.mode === "pr" && taskAssignee(task)?.kind === "bot") return this.setStatus(task, "ready", { by, note: stage.name + ": the assignee opens a pull request." });
+    if (stage.entryAction.mode === "pr" && taskAssignee(task)?.kind === "bot") {
+      if (!task.threadChatId) return this.setStatus(task, "ready", { by, note: stage.name + ": the assignee opens a pull request." });
+      this.prepareShipPrTurn(task, stage, { by });
+      return;
+    }
     if (stage.exitGate.kind === "auto") {
       if (!task.threadChatId) return this.pass(task, { by, note: "Shipped." });
       this.autoShip(task, stage, { by });
       return;
     }
-    this.openGate(task, stage, { waitingOn: this.approvers(task), reason: task.threadChatId ? "bring_in" : "merged" });
+    if (!task.threadChatId) {
+      this.openGate(task, stage, { waitingOn: this.approvers(task), reason: "merged" });
+      return;
+    }
+    this.prepareShipGate(task, stage, { by, reason: "bring_in" });
+  }
+  /** Checks whether a branch is already merged before dispatching a `mode: "pr"` bot turn. */
+  prepareShipPrTurn(task, stage, { by = "system" } = {}) {
+    if (this.starting.has(task.id)) return;
+    this.starting.add(task.id);
+    const expectedStageId = stage.id;
+    const current = () => this.owns(task) && task.stageId === expectedStageId && task.status !== "done" && task.status !== "blocked" && task.status !== "archived" && !this.ws.closing;
+    let shouldTick = false;
+    Promise.resolve()
+      .then(async () => {
+        const target = await this.ws.jobs.pullRequestTarget(task.threadChatId).catch(() => null);
+        if (!current()) return;
+        const already = await this.ws.jobs.branchMerged(task.threadChatId, { target, prUrl: task.prUrl }).catch(() => ({ merged: false }));
+        if (!current()) return;
+        if (already.merged) {
+          await this.passAlreadyMerged(task, already, { by: "system", target });
+          return;
+        }
+        this.setStatus(task, "ready", { by, note: stage.name + ": the assignee opens a pull request." });
+        shouldTick = true;
+      })
+      .catch(() => {
+        if (!current()) return;
+        this.setStatus(task, "ready", { by, note: stage.name + ": the assignee opens a pull request." });
+        shouldTick = true;
+      })
+      .finally(() => {
+        this.starting.delete(task.id);
+        if (shouldTick) this.ws.tasks.tick();
+      });
+  }
+  /** Checks whether a branch is already merged before pausing at a human-gated Ship stage. */
+  prepareShipGate(task, stage, { by = "system", reason = "bring_in" } = {}) {
+    if (this.starting.has(task.id)) return;
+    this.starting.add(task.id);
+    const expectedStageId = stage.id;
+    const current = () => this.owns(task) && task.stageId === expectedStageId && task.status !== "done" && task.status !== "blocked" && task.status !== "archived" && !task.gate && !this.ws.closing;
+    Promise.resolve()
+      .then(async () => {
+        const target = await this.ws.jobs.pullRequestTarget(task.threadChatId).catch(() => null);
+        if (!current()) return;
+        const already = await this.ws.jobs.branchMerged(task.threadChatId, { target, prUrl: task.prUrl }).catch(() => ({ merged: false }));
+        if (!current()) return;
+        if (already.merged) {
+          await this.passAlreadyMerged(task, already, { by: "system", target });
+          return;
+        }
+        this.openGate(task, stage, { waitingOn: this.approvers(task), reason });
+      })
+      .catch(() => {
+        if (!current()) return;
+        this.openGate(task, stage, { waitingOn: this.approvers(task), reason });
+      })
+      .finally(() => {
+        this.starting.delete(task.id);
+      });
   }
   /**
-   * An autonomous Ship stage (`exitGate.kind === "auto"`) for a task with a worktree thread. When the repository's
-   * origin is on GitHub and the GitHub CLI is signed in, it pushes the branch and opens a pull request, and the task
-   * stays in Ship (blocked on a failure) until the pull request's link exists. Otherwise it brings the branch in
-   * locally (`localFallback`), or simply passes (a bot's PR stage, which never touches the checkout).
+   * Ships a branch through GitHub's pull request flow: checks already-merged (unless skipped), opens or reuses the PR,
+   * waits for required checks (`gh pr checks`), sends back to Build on check failure, and merges with the repository's
+   * normal merge method. When `waitInline` is false and checks are pending, returns `{ pending: true, url, repo }`.
+   */
+  async shipViaPullRequest(task, stage, target, { by = "system", waitInline = true, current, skipMergedCheck = false } = {}) {
+    if (!skipMergedCheck) {
+      const already = await this.ws.jobs.branchMerged(task.threadChatId, { target, prUrl: task.prUrl }).catch(() => ({ merged: false }));
+      if (!current()) return { done: true };
+      if (already.merged) {
+        await this.passAlreadyMerged(task, already, { by, target });
+        return { done: true };
+      }
+    }
+    const pr = await this.ws.jobs.openPullRequest(task.threadChatId, {
+      title: task.title,
+      body: this.pullRequestBody(task),
+      prUrl: task.prUrl,
+    });
+    if (!current()) return { done: true };
+    if (pr.empty) {
+      this.pass(task, { by, note: "Nothing to ship: the branch has no changes." });
+      return { done: true };
+    }
+    task.prUrl = pr.url;
+    this.ws.save();
+    return this.finishPullRequestShip(task, stage, target, pr.url, { by, waitInline, current });
+  }
+  /** Waits for required checks on `url` and merges once green, sending back on check failure or blocking on merge errors. */
+  async finishPullRequestShip(task, stage, target, url, { by = "system", waitInline = true, current } = {}) {
+    let checks = await this.ws.jobs.pullRequestChecks(task.threadChatId, { url, repo: target.repo });
+    while (checks.state === "pending") {
+      if (!current()) return { done: true };
+      if (!waitInline) return { pending: true, url, repo: target.repo };
+      await waitPoll(this.ws.jobs.checkPollMs ?? 15_000);
+      if (!current()) return { done: true };
+      checks = await this.ws.jobs.pullRequestChecks(task.threadChatId, { url, repo: target.repo });
+    }
+    if (!current()) return { done: true };
+    if (checks.state === "failed") {
+      const feedback = "Required pull request checks failed on " + url + (checks.summary ? ":\n" + checks.summary : ".");
+      this.sendBackFromShip(task, stage, feedback, { by: "system" });
+      return { done: true };
+    }
+    if (checks.state === "error") {
+      const already = await this.ws.jobs.branchMerged(task.threadChatId, { target, prUrl: url }).catch(() => ({ merged: false }));
+      if (!current()) return { done: true };
+      if (already.merged) {
+        await this.passAlreadyMerged(task, already, { by, target });
+        return { done: true };
+      }
+      this.block(task, checks.message || "Couldn't read required pull request checks.", "system");
+      return { done: true };
+    }
+    const merged = await this.ws.jobs.mergePullRequest(task.threadChatId, { url, repo: target.repo });
+    if (!current()) return { done: true };
+    if (!merged.ok) {
+      this.block(task, merged.reason || "Couldn't merge pull request.", "system");
+      return { done: true };
+    }
+    if (merged.url) task.prUrl = merged.url;
+    this.recordMergeCommit(task, merged.mergeCommit);
+    const note = merged.alreadyMerged
+      ? "Merged" + (merged.mergeCommit ? " (" + merged.mergeCommit + ")" : "") + "."
+      : "Merged pull request: " + (merged.url || url) + (merged.mergeCommit ? " (" + merged.mergeCommit + ")" : "") + ".";
+    this.pass(task, { by, note });
+    return { done: true };
+  }
+  /** Continues waiting on pending PR checks in the background after a human-approved GitHub Ship decision. */
+  watchPullRequestShip(task, stage, target, url, { by = "system" } = {}) {
+    if (this.starting.has(task.id)) return;
+    this.starting.add(task.id);
+    const expectedStageId = stage.id;
+    const current = () =>
+      this.owns(task) &&
+      task.stageId === expectedStageId &&
+      task.status !== "done" &&
+      task.status !== "blocked" &&
+      task.status !== "archived" &&
+      task.stoppedAt == null &&
+      !this.ws.closing;
+    Promise.resolve()
+      .then(() => this.finishPullRequestShip(task, stage, target, url, { by, waitInline: true, current }))
+      .catch((error) => {
+        if (!current()) return;
+        this.block(task, error?.message || "Couldn't ship the branch.", "system");
+      })
+      .finally(() => {
+        this.starting.delete(task.id);
+      });
+  }
+  /**
+   * An autonomous Ship stage (`exitGate.kind === "auto"`) for a task with a worktree thread. First checks whether the
+   * branch is already merged (merged PR or ancestor of `origin/<default>`). On a GitHub repository with signed-in `gh`,
+   * opens or reuses the PR, waits for required checks, sends back to Build on check failure, and merges with the
+   * repository's normal merge method. Without a GitHub remote, brings the branch in locally (`localFallback`), or
+   * passes directly for a PR-mode stage.
    */
   autoShip(task, stage, { by = "system", localFallback = true } = {}) {
     if (this.starting.has(task.id)) return;
     this.starting.add(task.id);
     const expectedStageId = stage.id;
-    const current = () => this.owns(task) && task.stageId === expectedStageId && task.status !== "done";
+    const current = () =>
+      this.owns(task) &&
+      task.stageId === expectedStageId &&
+      task.status !== "done" &&
+      task.status !== "blocked" &&
+      task.status !== "archived" &&
+      task.stoppedAt == null &&
+      !this.ws.closing;
     if (task.status !== "working") this.setStatus(task, "working", { by, note: stage.name + ": shipping the branch." });
     Promise.resolve()
       .then(() => this.ws.jobs.pullRequestTarget(task.threadChatId).catch(() => null))
       .then(async (target) => {
         if (!current()) return;
+        const already = await this.ws.jobs.branchMerged(task.threadChatId, { target, prUrl: task.prUrl }).catch(() => ({ merged: false }));
+        if (!current()) return;
+        if (already.merged) {
+          await this.passAlreadyMerged(task, already, { by: "system", target });
+          return;
+        }
         if (target) {
-          const result = await this.ws.jobs.openPullRequest(task.threadChatId, { title: task.title, body: this.pullRequestBody(task) });
-          if (!current()) return;
-          if (result.empty) return this.pass(task, { by: "system", note: "Nothing to ship: the branch has no changes." });
-          task.prUrl = result.url;
-          return this.pass(task, { by: "system", note: "Pull request opened: " + result.url });
+          await this.shipViaPullRequest(task, stage, target, { by: "system", waitInline: true, current, skipMergedCheck: true });
+          return;
         }
         if (!localFallback) return this.pass(task, { by: "system", note: task.prUrl ? "Pull request: " + task.prUrl : "Shipped." });
         const result = await this.ws.jobs.bringIn(task.threadChatId);
@@ -528,7 +746,7 @@ export class Pipelines {
         }
         // job.broughtIn usually already passed the gate; guard in case the event didn't fire.
         if (task.stageId === expectedStageId && task.status !== "done") {
-          if (result.commit) task.mergedSha = result.commit;
+          if (result.commit) this.recordMergeCommit(task, result.commit);
           this.pass(task, { by: "system", note: "Brought in" + (result.commit ? " as " + result.commit : "") + "." });
         }
       })
@@ -621,11 +839,51 @@ export class Pipelines {
       return task;
     }
     if (decision === "ship" || task.gate.reason === "bring_in") {
-      if (task.gate.reason === "bring_in" && task.threadChatId) {
-        const result = await this.ws.jobs.bringIn(task.threadChatId, words || undefined);
-        if (!result.ok) throw new Error("It clashes with your checkout in " + result.conflicts.join(", ") + ". Ask the bot to catch up first.");
-        // job.broughtIn passed the gate.
-        return task;
+      if ((decision === "ship" || task.gate.reason === "bring_in") && task.threadChatId) {
+        if (this.starting.has(task.id)) throw new Error("Ship is already running for this task.");
+        this.starting.add(task.id);
+        let handoff = null;
+        try {
+          const target = await this.ws.jobs.pullRequestTarget(task.threadChatId).catch(() => null);
+          const already = await this.ws.jobs.branchMerged(task.threadChatId, { target, prUrl: task.prUrl }).catch(() => ({ merged: false }));
+          if (already.merged) {
+            await this.passAlreadyMerged(task, already, { by, target });
+            return task;
+          }
+          if (target) {
+            delete task.gate;
+            this.setStatus(task, "working", { by, note: stage.name + ": shipping via pull request." });
+            const expectedStageId = stage.id;
+            const current = () =>
+              this.owns(task) &&
+              task.stageId === expectedStageId &&
+              task.status !== "done" &&
+              task.status !== "blocked" &&
+              task.status !== "archived" &&
+              task.stoppedAt == null &&
+              !this.ws.closing;
+            const outcome = await this.shipViaPullRequest(task, stage, target, {
+              by,
+              waitInline: false,
+              current,
+              skipMergedCheck: true,
+            }).catch((error) => {
+              if (current()) this.block(task, error?.message || "Couldn't ship the branch.", "system");
+              return { done: true };
+            });
+            if (outcome?.pending && current()) {
+              handoff = { target, url: outcome.url };
+            }
+            return task;
+          }
+          const result = await this.ws.jobs.bringIn(task.threadChatId, words || undefined);
+          if (!result.ok) throw new Error("It clashes with your checkout in " + result.conflicts.join(", ") + ". Ask the bot to catch up first.");
+          // job.broughtIn passed the gate.
+          return task;
+        } finally {
+          this.starting.delete(task.id);
+          if (handoff) this.watchPullRequestShip(task, stage, handoff.target, handoff.url, { by });
+        }
       }
     }
     if (task.gate.kind === "reviewers_all" || task.gate.kind === "reviewers_any") {
@@ -711,7 +969,7 @@ export class Pipelines {
     if (!task) return;
     const stage = this.stageOfTask(task);
     if (stage?.exitGate.kind !== "merged" && stage?.entryAction.kind !== "ship") return;
-    if (chat.job?.mergedSha) task.mergedSha = chat.job.mergedSha;
+    if (chat.job?.mergedSha) this.recordMergeCommit(task, chat.job.mergedSha);
     this.pass(task, { by: "system", note: "Brought in" + (chat.job?.mergedSha ? " as " + chat.job.mergedSha : "") + "." });
   }
 
@@ -739,6 +997,7 @@ export class Pipelines {
       ...(task.branch && { branch: task.branch }),
       ...(task.threadChatId && { threadChatId: task.threadChatId }),
       ...(task.prUrl && { prUrl: task.prUrl }),
+      ...(task.mergeCommit && { mergeCommit: task.mergeCommit }),
     };
   }
 }

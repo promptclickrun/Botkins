@@ -18,7 +18,7 @@ const outFile = join(new URL(".", import.meta.url).pathname, `.workers-notch-bun
 const srcDir = new URL("../src/", import.meta.url).pathname;
 
 await build({
-  stdin: { contents: `export { WorkerLedger, AGENTS_LIST } from "./ChildWork"; export { workersNotch } from "./shared/childWork";`, resolveDir: srcDir, loader: "ts" },
+  stdin: { contents: `export { WorkerLedger, ThreadWorkers, AGENTS_LIST } from "./ChildWork"; export { workersNotch } from "./shared/childWork";`, resolveDir: srcDir, loader: "ts" },
   outfile: outFile,
   bundle: true,
   format: "esm",
@@ -50,7 +50,7 @@ try {
 } finally {
   try { unlinkSync(outFile); } catch {}
 }
-const { WorkerLedger, AGENTS_LIST, workersNotch } = mod;
+const { WorkerLedger, ThreadWorkers, AGENTS_LIST, workersNotch } = mod;
 
 const row = (id, status, runId = "r1") => ({ id, kind: "subagent", label: id, chatId: "c1", runId, botId: "alfie", status, started: 1, steps: 1 });
 const render = (rows, activeRunId) => renderToStaticMarkup(React.createElement(WorkerLedger, { rows, bots: [], activeRunId, open: () => {} }));
@@ -122,4 +122,19 @@ test("the composer keeps room for the rail, the capsule sits centred over it, an
   assert.match(reduced, /\.cw-rail-capsule \{ transition: none; \}/);
   assert.match(reduced, /\.cw-rail-seg, \.cw-rail-seg\.leaving, \.cw-rail-icon\.busy \{ animation: none; \}/);
   assert.match(rule(".cw-rail-icon.busy"), /animation-play-state:\s*var\(--visible-animation-state, paused\)/, "it breathes only while on screen");
+});
+
+test("ThreadWorkers shows person-gated task rows as Waiting on you with their gate reason", () => {
+  const html = renderToStaticMarkup(
+    React.createElement(ThreadWorkers, {
+      rows: [
+        { ...row("t-ship", "waiting"), kind: "task", label: "Ship PR", gateReason: "bring_in", detail: "Ready to bring in" },
+      ],
+      bots: [],
+      open: () => {},
+    }),
+  );
+  assert.match(html, /Waiting on you/);
+  assert.match(html, /Ready to bring in/);
+  assert.match(html, /cw-kid-reason/);
 });

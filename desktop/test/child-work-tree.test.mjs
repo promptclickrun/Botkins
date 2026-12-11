@@ -128,6 +128,8 @@ test("the preview line: latest step or intent while working, a short result or w
   assert.equal(previewWords(row({ id: "b", intent: "Reading the docs" })), "Reading the docs");
   assert.equal(previewWords(row({ id: "c" })), "Starting");
   assert.equal(previewWords(row({ id: "w", status: "waiting" })), "Waiting on you");
+  assert.equal(previewWords(row({ id: "w-gate", status: "waiting", gateReason: "bring_in", detail: "Ready to bring in", latest: { id: "s", label: "Ran tests" } })), "Ready to bring in");
+  assert.equal(previewWords(row({ id: "w-key", status: "waiting", gateReason: "person_approval", latest: { id: "s", label: "Drafted spec" } })), "Waiting for your approval");
   assert.equal(previewWords(row({ id: "d", status: "done", resultPreview: "Two places: **cart.ts:88** and `subscription.ts`.\nMore below.", latest: { id: "s", label: "Read" } })), "Two places: cart.ts:88 and subscription.ts.");
   assert.equal(previewWords(row({ id: "e", status: "done", latest: { id: "s", label: "Ran the tests" }, steps: 4 })), "Ran the tests");
   assert.equal(previewWords(row({ id: "f", status: "done", steps: 1 })), "1 step");

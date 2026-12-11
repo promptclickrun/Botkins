@@ -69,7 +69,7 @@ export const SOFTWARE_PIPELINE = Object.freeze({
       name: "Ship",
       mappedStatus: "review",
       entryAction: { kind: "ship", mode: "bring_in" },
-      exitGate: { kind: "merged" },
+      exitGate: { kind: "merged", sendBackTo: "build" },
     },
   ],
 });
@@ -115,7 +115,7 @@ export const SOFTWARE_AUTONOMOUS_PIPELINE = Object.freeze({
       name: "Ship",
       mappedStatus: "working",
       entryAction: { kind: "ship", mode: "bring_in" },
-      exitGate: { kind: "auto" },
+      exitGate: { kind: "auto", sendBackTo: "build" },
     },
   ],
 });

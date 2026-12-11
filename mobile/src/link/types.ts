@@ -1926,8 +1926,9 @@ export type BotTask = {
   /** Its worktree thread from a pipeline's Build stage, and that thread's branch. */
   threadChatId?: string;
   branch?: string;
+  mergeCommit?: string;
   mergedSha?: string;
-  /** The pull request an autonomous Ship opened for its branch (a GitHub link). */
+  /** The pull request Ship opened or reused for its branch (a GitHub link). */
   prUrl?: string;
   verifier?: TaskActor;
 };

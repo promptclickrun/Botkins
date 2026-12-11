@@ -37,6 +37,8 @@ export type ChildWorkRow = {
   latest?: ChildWorkStepView;
   steps: number;
   detail?: string;
+  /** The pipeline gate reason when a task row waits on a person (`status` "waiting"). */
+  gateReason?: string;
   stoppable?: boolean;
   /** The ids of the requests it waits on (`status` "waiting"): they are among the chat's requests. */
   requests?: string[];
@@ -172,9 +174,29 @@ export function elapsedWords(row: Pick<ChildWorkRow, "started" | "finished">, no
   return Math.floor(seconds / 3600) + "h " + Math.floor((seconds % 3600) / 60) + "m";
 }
 
+const GATE_REASON_WORDS: Record<string, string> = {
+  bring_in: "Ready to bring in",
+  merged: "Waiting for merge confirmation",
+  setup: "Worktree setup needs approval",
+  work: "Assigned to you",
+  verdict: "Checks need your verdict",
+  review: "Ready for your review",
+  person_approval: "Waiting for your approval",
+};
+
+/** Why a waiting worker needs the person (its gate reason or detail), or undefined when none was reported. */
+export function waitingReasonWords(row: Pick<ChildWorkRow, "status" | "detail" | "gateReason">): string | undefined {
+  if (row.status !== "waiting") return undefined;
+  const detail = row.detail?.trim();
+  if (detail) return detail;
+  const key = row.gateReason?.trim();
+  return key ? GATE_REASON_WORDS[key] ?? key : undefined;
+}
+
 /** The line under a worker's name: its latest step, what it is doing, or why it ended. */
 export function latestWords(row: ChildWorkRow): string {
   if (row.status === "failed" || row.status === "stopped") return row.detail ?? statusWords[row.status];
+  if (row.status === "waiting") return waitingReasonWords(row) ?? row.latest?.label ?? row.intent ?? statusWords.waiting;
   return row.latest?.label ?? row.intent ?? (isWorking(row) ? "Starting" : row.steps + (row.steps === 1 ? " step" : " steps"));
 }
 
@@ -375,7 +397,7 @@ export function plainLine(text: string, max = PREVIEW_MAX): string {
  */
 export function previewWords(row: ChildWorkRow): string {
   if (row.status === "failed" || row.status === "stopped") return plainLine(row.detail ?? statusWords[row.status]);
-  if (row.status === "waiting") return plainLine(row.latest?.label ?? row.intent ?? statusWords.waiting);
+  if (row.status === "waiting") return plainLine(waitingReasonWords(row) ?? row.latest?.label ?? row.intent ?? statusWords.waiting);
   if (row.status === "running") return plainLine(row.latest?.label ?? row.intent ?? "Starting");
   const result = row.resultPreview ? plainLine(row.resultPreview) : "";
   return result || plainLine(row.latest?.label ?? row.steps + (row.steps === 1 ? " step" : " steps"));
