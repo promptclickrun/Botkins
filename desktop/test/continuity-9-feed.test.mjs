@@ -829,7 +829,7 @@ test("feed-taste.md stays within 1 KiB, omits transcript text and sensitive entr
     });
   }
 
-  const runNow = Date.UTC(2026, 11, 10, 12, 0, 0);
+  const runNow = Date.now();
   const passRes = feedTastePass.run({ ws, botId: "pip", now: runNow });
   assert.equal(passRes.written, true);
   assert.ok(passRes.bytes > 0 && passRes.bytes <= FEED_TASTE_MAX_BYTES);
