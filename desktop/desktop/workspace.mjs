@@ -331,7 +331,7 @@ import { backfillRunPrices } from "./pricing/backfill.mjs";
 import { costText, firstPromptTokens, runApiCost } from "./usage.mjs";
 import { meterOn } from "./providers/botkins/capabilities/meter.capability.mjs";
 import { usageTools } from "./usage-tool.mjs";
-import { CacheWindowTracker, toolSetHash } from "./cache-windows.mjs";
+import { CacheWindowTracker, isSameModelFamily, toolSetHash } from "./cache-windows.mjs";
 
 // This identifier only correlates a local bubble with its echo. The host still owns every queue and run ID.
 const clientMessageTag = id => typeof id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(id) ? { clientMessageId: id } : {};
@@ -4700,8 +4700,10 @@ export class Workspace {
       }
       if (chat.sessionId) chat.restartSession = false;
       else delete chat.restartSession;
-      if (!chat.temporary && !chat.helper) {
-        this.recordCacheBreak(chat, chat.compacted ? "compaction" : "new_session", {
+      // Compaction paths already record a `"compaction"` break (and recordBreak also suppresses a
+      // redundant `"new_session"` right after `"compaction"`). Only non-compaction restarts record `"new_session"`.
+      if (!chat.temporary && !chat.helper && !chat.compacted) {
+        this.recordCacheBreak(chat, "new_session", {
           runId: run?.id ?? "",
           provider: provider?.id,
           model: (hosted?.model ?? choice)?.model,
@@ -5272,7 +5274,7 @@ export class Workspace {
       }
     }
   }
-  /** Records one `assistant.usage` event (each request row) into `cache_windows` and updates `chat.context.cache`. */
+  /** Records one `assistant.usage` event (each request row) into `cache_windows` and updates `chat.context.cache` for main-agent rows only. */
   recordCacheUsage(chat, run, task, event) {
     if (!this.cacheWindows || !chat || chat.temporary || chat.helper) return null;
     if (event?.type !== "assistant.usage" || event.agentId || !event.data) return null;
@@ -5284,36 +5286,42 @@ export class Workspace {
     const api = task?.cacheApi ?? "";
     const sessionId = task?.cacheSessionId ?? chat.sessionId ?? chat.id;
     const hash = task?.toolSetHash ?? null;
+    const selectedModel = selection?.model && selection.model !== "auto" && selection.model !== "default" ? selection.model : null;
+    const primaryModel = selectedModel ?? data.resolvedModel ?? data.model ?? null;
     const rows = Array.isArray(data.requests) && data.requests.length ? data.requests : [data];
-    let lastState = null;
+    let lastMainState = null;
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
       if (!row || typeof row !== "object") continue;
+      const rowModel = row.resolvedModel ?? row.model ?? data.resolvedModel ?? data.model ?? selection?.model ?? "unknown";
+      const isAux = Boolean(row.agentId || row.agent || (primaryModel && !isSameModelFamily(rowModel, primaryModel)));
       const reqRunId = rows.length > 1 ? String(run?.id ?? "req") + "#" + i : String(run?.id ?? "req");
       const res = this.cacheWindows.recordRequest({
         chatId: chat.id,
         sessionId,
         runId: reqRunId,
         provider,
-        model: row.resolvedModel ?? row.model ?? data.resolvedModel ?? data.model ?? selection?.model ?? "unknown",
+        model: rowModel,
         harness,
         api,
         at: Number.isFinite(row.at) ? row.at : Number.isFinite(data.at) ? data.at : Date.now(),
-        cacheRetention,
-        ttlRequestedMs: row.ttlRequestedMs ?? data.ttlRequestedMs,
+        scope: isAux ? "aux" : "main",
+        primaryModel,
+        cacheRetention: isAux ? null : cacheRetention,
+        ttlRequestedMs: row.ttlRequestedMs ?? (isAux ? undefined : data.ttlRequestedMs),
         writeTokens: row.cacheWriteTokens ?? 0,
         write1hTokens: row.cacheWrite1hTokens ?? 0,
         write5mTokens: row.cacheWrite5mTokens ?? 0,
         readTokens: row.cacheReadTokens ?? 0,
         inputTokens: row.inputTokens ?? 0,
-        toolSetHash: hash,
+        toolSetHash: isAux ? null : hash,
       });
-      if (res?.state) lastState = res.state;
+      if (!isAux && res?.state) lastMainState = res.state;
     }
-    if (lastState && chat.context) {
-      chat.context = { ...chat.context, cache: lastState, updatedAt: Date.now() };
+    if (lastMainState && chat.context) {
+      chat.context = { ...chat.context, cache: lastMainState, updatedAt: Date.now() };
     }
-    return lastState;
+    return lastMainState;
   }
   /** Records a prefix-breaking event (compaction, model_switch, tool_set_change, new_session) for a chat. */
   recordCacheBreak(chat, reason, extra = {}) {
@@ -7629,7 +7637,6 @@ export class Workspace {
           unsubscribe = session.on(event => {
             if (event.type === "assistant.usage") {
               recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen));
-              this.recordCacheUsage(chat, run, task, event);
             }
           });
           const result = await session.send({ prompt: transcript });

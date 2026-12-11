@@ -385,7 +385,7 @@ class ClaudeSession extends ProviderSession {
         // Each model request, the helpers' too, as Anthropic reports it: the model that answered,
         // its speed and its tokens, so each is priced on its own (pricing/index.mjs).
         if (e.type === "message_start" && e.message) {
-          const request = { model: e.message.model, usage: { ...e.message.usage }, at: Date.now() };
+          const request = { model: e.message.model, usage: { ...e.message.usage }, at: Date.now(), ...(agentId && { agentId }) };
           turn.open.set(agentId ?? "", request);
           if (turn.requests.length < 1000) turn.requests.push(request);
         } else if (e.type === "message_delta" && e.usage) {
@@ -731,7 +731,7 @@ export function claudeModelName(m) {
 export function claudeRequests(streamed = [], modelUsage = {}) {
   const used = Object.entries(modelUsage && typeof modelUsage === "object" ? modelUsage : {});
   const tokens = (row) => row.inputTokens + row.outputTokens + row.cacheReadTokens + row.cacheWriteTokens;
-  const rows = streamed.map(({ model, usage = {}, at }) => ({
+  const rows = streamed.map(({ model, usage = {}, at, agentId }) => ({
       model,
       inputTokens: usage.input_tokens || 0,
       outputTokens: usage.output_tokens || 0,
@@ -741,6 +741,7 @@ export function claudeRequests(streamed = [], modelUsage = {}) {
       ...(usage.cache_creation?.ephemeral_5m_input_tokens > 0 && { cacheWrite5mTokens: usage.cache_creation.ephemeral_5m_input_tokens }),
       ...(usage.speed === "fast" && { speed: "fast" }),
       ...(Number.isFinite(at) && { at }),
+      ...(agentId && { agentId }),
     }));
   const whole = used.map(([model, use]) => ({
     model: use?.canonicalModel || model,

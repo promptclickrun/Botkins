@@ -43,6 +43,7 @@ export type CacheWindowEntry = {
   coldMiss: boolean;
   ttlMismatch: boolean;
   estimated: boolean;
+  scope?: "main" | "aux";
 };
 
 /** Full per-chat cache window report returned over Link (`chatCache`) and CLI (`botkins usage cache <chat>`). */

@@ -18,9 +18,11 @@ import {
   CacheWindowTracker,
   TTL_1H_MS,
   TTL_5M_MS,
+  isSameModelFamily,
   meterCacheText,
   toolSetHash,
 } from "../desktop/cache-windows.mjs";
+import { Workspace } from "../desktop/workspace.mjs";
 import { meterLine, advanceMeterCache } from "../desktop/providers/botkins/capabilities/meter.capability.mjs";
 import { usageReport } from "../desktop/usage.mjs";
 import { nativeUsage } from "../desktop/providers/opencode/index.mjs";
@@ -614,4 +616,167 @@ test("Link chatCache and CLI `botkins usage cache <chat>` return structured JSON
   assert.equal(printed.data.chatId, "chat-1");
   assert.match(printed.text, /cache 52m left/);
   assert.match(printed.text, /cold misses 1/);
+});
+
+test("mixed opus + haiku turn keeps opus 1h window warm with 0 breaks and no mismatch", () => {
+  assert.equal(isSameModelFamily("claude-opus-5-5-20260501", "claude-opus-5-5"), true);
+  assert.equal(isSameModelFamily("claude-opus-5-5", "opus"), true);
+  assert.equal(isSameModelFamily("claude-haiku-4-5", "claude-opus-5-5"), false);
+
+  withStore((store) => {
+    const warnings = [];
+    const tracker = new CacheWindowTracker({ sqlite: store, log: (m) => warnings.push(m) });
+    const t0 = 1_700_000_000_000;
+
+    // Bare tracker repro: opus 1h write at T0, haiku 5m write at T0+1s, opus read at T0+2s.
+    const r0 = tracker.recordRequest({
+      chatId: "c-mix",
+      sessionId: "s1",
+      runId: "r1#0",
+      provider: "claude",
+      model: "claude-opus-5-5",
+      primaryModel: "claude-opus-5-5",
+      harness: "claude",
+      api: "anthropic-messages",
+      cacheRetention: "long",
+      at: t0,
+      writeTokens: 12_000,
+      write1hTokens: 12_000,
+      readTokens: 0,
+      inputTokens: 300,
+    });
+    assert.equal(r0.breakRow, null);
+    assert.equal(r0.row.ttl_observed, "1h");
+
+    const r1 = tracker.recordRequest({
+      chatId: "c-mix",
+      sessionId: "s1",
+      runId: "r1#1",
+      provider: "claude",
+      model: "claude-haiku-4-5",
+      primaryModel: "claude-opus-5-5",
+      harness: "claude",
+      api: "anthropic-messages",
+      cacheRetention: "long",
+      at: t0 + 1000,
+      writeTokens: 2_500,
+      write1hTokens: 0,
+      readTokens: 0,
+      inputTokens: 200,
+    });
+    assert.equal(r1.scope, "aux");
+    assert.equal(r1.breakRow, null);
+    assert.equal(r1.ttlMismatch, false);
+    // Main window remains warm 1h Opus even immediately after the Haiku helper write.
+    assert.equal(r1.state.status, "warm");
+    assert.equal(r1.state.model, "claude-opus-5-5");
+    assert.equal(r1.state.ttlObserved, "1h");
+    assert.equal(r1.state.expiresAt, t0 + TTL_1H_MS);
+
+    const r2 = tracker.recordRequest({
+      chatId: "c-mix",
+      sessionId: "s1",
+      runId: "r1#2",
+      provider: "claude",
+      model: "claude-opus-5-5",
+      primaryModel: "claude-opus-5-5",
+      harness: "claude",
+      api: "anthropic-messages",
+      cacheRetention: "long",
+      at: t0 + 2000,
+      writeTokens: 0,
+      write1hTokens: 0,
+      readTokens: 12_000,
+      inputTokens: 250,
+    });
+    assert.equal(r2.scope, "main");
+    assert.equal(r2.breakRow, null);
+    assert.equal(r2.ttlMismatch, false);
+    assert.equal(r2.row.ttl_observed, "1h");
+    assert.equal(r2.row.expires_at, t0 + 2000 + TTL_1H_MS);
+
+    const report = tracker.chatReport("c-mix", { title: "Mixed turn", botId: "b1", botName: "Alfie", now: t0 + 8 * MIN });
+    assert.equal(report.breaks, 0);
+    assert.equal(report.ttlMismatch, false);
+    assert.equal(report.coldMisses, 0);
+    assert.equal(report.current.status, "warm");
+    assert.equal(report.current.ttlObserved, "1h");
+    assert.equal(report.current.model, "claude-opus-5-5");
+    assert.equal(warnings.length, 0);
+
+    // End-to-end Workspace.recordCacheUsage with multi-model data.requests + subagent agentId row.
+    const chat = { id: "c-ws", sessionId: "s-ws", context: { current: 50_000, limit: 200_000 } };
+    const fakeWs = {
+      cacheWindows: tracker,
+      state: { settings: { longPromptCache: true } },
+      effectiveModel: () => ({ provider: "claude", model: "claude-opus-5-5", harness: "claude" }),
+    };
+    Workspace.prototype.recordCacheUsage.call(
+      fakeWs,
+      chat,
+      { id: "run-1", model: { provider: "claude", model: "claude-opus-5-5", harness: "claude" } },
+      { cacheRetention: "long", cacheApi: "anthropic-messages", cacheSessionId: "s-ws" },
+      {
+        type: "assistant.usage",
+        data: {
+          model: "claude-opus-5-5",
+          requests: [
+            { model: "claude-opus-5-5", at: t0, inputTokens: 300, outputTokens: 100, cacheWriteTokens: 15_000, cacheWrite1hTokens: 15_000, cacheReadTokens: 0 },
+            { model: "claude-haiku-4-5", at: t0 + 1000, inputTokens: 200, outputTokens: 50, cacheWriteTokens: 3_000, cacheReadTokens: 0 },
+            { model: "claude-opus-5-5", agentId: "sub-1", at: t0 + 1500, inputTokens: 200, outputTokens: 50, cacheWriteTokens: 4_000, cacheReadTokens: 0 },
+            { model: "claude-opus-5-5", at: t0 + 2000, inputTokens: 250, outputTokens: 120, cacheWriteTokens: 0, cacheReadTokens: 15_000 },
+          ],
+        },
+      },
+    );
+    assert.equal(chat.context.cache.status, "warm");
+    assert.equal(chat.context.cache.ttlObserved, "1h");
+    assert.equal(chat.context.cache.expiresAt, t0 + 2000 + TTL_1H_MS);
+    assert.equal(chat.context.cache.ttlMismatch, undefined);
+    const wsReport = tracker.chatReport("c-ws", { title: "WS mixed", botId: "b1", botName: "Alfie", now: t0 + 3000 });
+    assert.equal(wsReport.breaks, 0);
+    assert.equal(wsReport.ttlMismatch, false);
+    assert.equal(wsReport.rows.filter((r) => r.scope === "aux").length, 2);
+    assert.equal(wsReport.rows.filter((r) => r.scope === "main").length, 2);
+
+    // Usage summary also ignores aux rows (no false mismatch, active window stays warm 1h Opus).
+    const summary = tracker.usageSummary({ fromMs: t0 - MIN, toMs: t0 + 10 * MIN, now: t0 + 3000 });
+    assert.equal(summary.ttlMismatchSessions, 0);
+    assert.equal(summary.byChat.get("c-ws").cache.ttlObserved, "1h");
+    assert.equal(summary.byChat.get("c-ws").breaks, 0);
+  });
+});
+
+test("compaction followed by session restart records only one compaction break", () => {
+  withStore((store) => {
+    const tracker = new CacheWindowTracker({ sqlite: store });
+    const t0 = 1_700_000_000_000;
+
+    tracker.recordRequest({
+      chatId: "c-cmp",
+      sessionId: "s1",
+      runId: "r1",
+      provider: "claude",
+      model: "claude-opus-5-5",
+      harness: "botkins",
+      api: "anthropic-messages",
+      cacheRetention: "long",
+      at: t0,
+      writeTokens: 10_000,
+      write1hTokens: 10_000,
+      readTokens: 0,
+      inputTokens: 300,
+    });
+
+    // Compaction fires, then session.compaction_complete or restartSession fires right after before any request.
+    tracker.recordBreak({ chatId: "c-cmp", reason: "compaction", at: t0 + 1000 });
+    tracker.recordBreak({ chatId: "c-cmp", reason: "compaction", at: t0 + 2000 });
+    tracker.recordBreak({ chatId: "c-cmp", reason: "new_session", at: t0 + 3000 });
+
+    const report = tracker.chatReport("c-cmp", { title: "Compacted chat", botId: "b1", botName: "Alfie", now: t0 + 4000 });
+    assert.equal(report.breaks, 1);
+    assert.equal(report.current.status, "broken");
+    assert.equal(report.current.brokenReason, "compaction");
+    assert.equal(report.rows.filter((r) => r.eventKind === "break").length, 1);
+  });
 });

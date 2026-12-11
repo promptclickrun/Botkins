@@ -302,9 +302,11 @@ CREATE TABLE IF NOT EXISTS cache_windows (
   ttl_mismatch INTEGER NOT NULL DEFAULT 0,
   estimated INTEGER NOT NULL DEFAULT 0,
   tool_set_hash TEXT,
+  scope TEXT NOT NULL DEFAULT 'main',
   PRIMARY KEY (chat_id, at, run_id)
 );
 CREATE INDEX IF NOT EXISTS idx_cache_windows_chat ON cache_windows(chat_id, at DESC);
+CREATE INDEX IF NOT EXISTS idx_cache_windows_prefix ON cache_windows(chat_id, scope, provider, model, at DESC);
 CREATE INDEX IF NOT EXISTS idx_cache_windows_at ON cache_windows(at DESC);
 `;
 
@@ -316,6 +318,7 @@ const CACHE_WINDOWS_COLUMNS = [
   ["cache_windows", "ttl_mismatch", "INTEGER NOT NULL DEFAULT 0"],
   ["cache_windows", "estimated", "INTEGER NOT NULL DEFAULT 0"],
   ["cache_windows", "tool_set_hash", "TEXT"],
+  ["cache_windows", "scope", "TEXT NOT NULL DEFAULT 'main'"],
 ];
 
 function addMissingColumns(db, columns) {
@@ -3400,11 +3403,17 @@ export class SqliteWorkspaceStore {
            chat_id, session_id, run_id, provider, model, harness, at,
            ttl_requested_ms, ttl_observed, write_tokens, write_1h_tokens,
            read_tokens, input_tokens, expires_at, event_kind, break_reason,
-           cold_miss, ttl_mismatch, estimated, tool_set_hash
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           cold_miss, ttl_mismatch, estimated, tool_set_hash, scope
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ),
       selectLatestCacheWindow: db.prepare(
-        "SELECT * FROM cache_windows WHERE chat_id = ? ORDER BY at DESC, rowid DESC LIMIT 1",
+        "SELECT * FROM cache_windows WHERE chat_id = ? AND scope = 'main' ORDER BY at DESC, rowid DESC LIMIT 1",
+      ),
+      selectLatestPrefixCacheWindow: db.prepare(
+        "SELECT * FROM cache_windows WHERE chat_id = ? AND provider = ? AND model = ? AND scope = ? AND event_kind = 'request' ORDER BY at DESC, rowid DESC LIMIT 1",
+      ),
+      selectLatestBreakCacheWindow: db.prepare(
+        "SELECT * FROM cache_windows WHERE chat_id = ? AND scope = 'main' AND event_kind = 'break' ORDER BY at DESC, rowid DESC LIMIT 1",
       ),
       selectCacheWindowsForChat: db.prepare(
         "SELECT * FROM cache_windows WHERE chat_id = ? ORDER BY at DESC, rowid DESC LIMIT ?",
@@ -3413,7 +3422,7 @@ export class SqliteWorkspaceStore {
         "SELECT * FROM cache_windows WHERE at >= ? AND at <= ? ORDER BY at ASC, rowid ASC",
       ),
       selectSessionTtlMismatch: db.prepare(
-        "SELECT 1 AS hit FROM cache_windows WHERE chat_id = ? AND COALESCE(session_id, '') = COALESCE(?, '') AND ttl_mismatch = 1 LIMIT 1",
+        "SELECT 1 AS hit FROM cache_windows WHERE chat_id = ? AND COALESCE(session_id, '') = COALESCE(?, '') AND scope = 'main' AND ttl_mismatch = 1 LIMIT 1",
       ),
       pruneCacheWindowsBefore: db.prepare("DELETE FROM cache_windows WHERE at < ?"),
     });
@@ -3443,13 +3452,31 @@ export class SqliteWorkspaceStore {
       row.ttl_mismatch ? 1 : 0,
       row.estimated ? 1 : 0,
       row.tool_set_hash != null ? String(row.tool_set_hash) : null,
+      row.scope === "aux" ? "aux" : "main",
     );
   }
 
-  /** Latest `cache_windows` row for a chat, or null. */
+  /** Latest main-window `cache_windows` row for a chat, or null. */
   latestCacheWindow(chatId) {
     if (this.closed || !chatId) return null;
     return this._stmt.selectLatestCacheWindow.get(String(chatId)) ?? null;
+  }
+
+  /** Latest request row for a specific `(chatId, provider, model, scope)` prefix, or null. */
+  latestPrefixCacheWindow(chatId, provider, model, scope = "main") {
+    if (this.closed || !chatId) return null;
+    return this._stmt.selectLatestPrefixCacheWindow.get(
+      String(chatId),
+      String(provider ?? "unknown"),
+      String(model ?? "unknown"),
+      scope === "aux" ? "aux" : "main",
+    ) ?? null;
+  }
+
+  /** Latest main-window break event for a chat, or null. */
+  latestBreakCacheWindow(chatId) {
+    if (this.closed || !chatId) return null;
+    return this._stmt.selectLatestBreakCacheWindow.get(String(chatId)) ?? null;
   }
 
   /** Recent `cache_windows` rows for a chat, newest first. */

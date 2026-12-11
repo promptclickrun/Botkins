@@ -18,6 +18,24 @@ export const BREAK_REASONS = new Set(["compaction", "model_switch", "tool_set_ch
 
 const nonNegInt = (v) => (Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
 
+/**
+ * True when `rowModel` belongs to the same model (or resolved version / Claude alias) as `primaryModel`.
+ * Used to distinguish main-agent requests from helper/sub-model calls (for example Haiku alongside Opus).
+ */
+export function isSameModelFamily(rowModel, primaryModel) {
+  const norm = (value) => String(value ?? "").trim().toLowerCase().split("/").at(-1) ?? "";
+  const row = norm(rowModel);
+  const primary = norm(primaryModel);
+  if (!row || !primary || primary === "auto" || primary === "default") return true;
+  if (row === primary) return true;
+  const startsWithDelim = (a, b) => a.startsWith(b) && /^[-:@.]/.test(a.slice(b.length));
+  if (startsWithDelim(row, primary) || startsWithDelim(primary, row)) return true;
+  if ((primary === "opus" || primary === "sonnet" || primary === "haiku") && (row.includes("claude-" + primary) || row.includes("-" + primary + "-") || row.endsWith("-" + primary))) {
+    return true;
+  }
+  return false;
+}
+
 /** True when provider/model speaks Anthropic explicit ephemeral caching (5m / 1h TTL). */
 function isAnthropicCacheTarget({ provider, model, api }) {
   if (api === "anthropic-messages") return true;
@@ -113,7 +131,7 @@ export function toolSetHash({ tools, mcpServers, skills } = {}) {
 }
 
 /**
- * Pure transition for one model request against the chat's previous row.
+ * Pure transition for one model request against its prefix's previous row (or a newer chat-level break).
  * Returns `{ breakRow: object | null, row: object, priorExpired: boolean, coldMiss: boolean, ttlMismatch: boolean, isFirstSessionMismatch: boolean }`.
  */
 export function computeCacheWindowRow(input, prevRow = null, { hasSessionMismatch = false } = {}) {
@@ -123,6 +141,7 @@ export function computeCacheWindowRow(input, prevRow = null, { hasSessionMismatc
   const provider = String(input.provider ?? "unknown");
   const model = String(input.model ?? "unknown");
   const harness = input.harness ? String(input.harness) : null;
+  const scope = input.scope === "aux" ? "aux" : "main";
   const at = Number.isFinite(input.at) ? Math.floor(input.at) : Date.now();
   const writeTokens = nonNegInt(input.writeTokens);
   const write1hTokens = Math.min(writeTokens, nonNegInt(input.write1hTokens));
@@ -130,26 +149,25 @@ export function computeCacheWindowRow(input, prevRow = null, { hasSessionMismatc
   const inputTokens = nonNegInt(input.inputTokens);
   const toolHash = input.toolSetHash ? String(input.toolSetHash) : null;
 
+  // Auxiliary/helper requests (such as a Haiku side-call during an Opus turn) never inherit the main
+  // agent's long cache retention assumption unless they explicitly requested a TTL of their own.
   const policy = classifyProviderCache({
     provider,
     model,
     harness,
     api: input.api,
-    cacheRetention: input.cacheRetention,
+    cacheRetention: scope === "aux" ? null : input.cacheRetention,
     ttlRequestedMs: input.ttlRequestedMs,
   });
 
-  // Detect implicit prefix breaks when the previous row was an unbroken active window.
+  // Detect implicit prefix breaks (new session or tool-set change) on the main prefix only.
+  // Model switches are recorded explicitly via `recordBreak({ reason: "model_switch" })` on real switches,
+  // never inferred from multi-model requests inside a turn.
   let implicitBreakReason = null;
   const prevWasRequest = prevRow && prevRow.event_kind !== "break";
-  if (prevWasRequest && prevRow.expires_at != null && at < prevRow.expires_at) {
+  if (scope === "main" && prevWasRequest && prevRow.expires_at != null && at < prevRow.expires_at) {
     if (prevRow.session_id && sessionId && prevRow.session_id !== sessionId) {
       implicitBreakReason = "new_session";
-    } else if (
-      (prevRow.provider && provider && prevRow.provider !== provider) ||
-      (prevRow.model && model && prevRow.model !== model)
-    ) {
-      implicitBreakReason = "model_switch";
     } else if (prevRow.tool_set_hash && toolHash && prevRow.tool_set_hash !== toolHash) {
       implicitBreakReason = "tool_set_change";
     }
@@ -177,13 +195,14 @@ export function computeCacheWindowRow(input, prevRow = null, { hasSessionMismatc
         ttl_mismatch: 0,
         estimated: 0,
         tool_set_hash: toolHash,
+        scope: "main",
       }
     : null;
 
   const effectivePrev = breakRow ?? prevRow;
   const prevActive = effectivePrev && effectivePrev.event_kind !== "break" ? effectivePrev : null;
   const priorExpired = Boolean(prevActive && prevActive.expires_at != null && at >= prevActive.expires_at);
-  const coldMiss = Boolean(priorExpired && readTokens === 0);
+  const coldMiss = Boolean(scope === "main" && priorExpired && readTokens === 0);
 
   let mode = policy.mode;
   let estTtlMs = policy.estTtlMs;
@@ -207,9 +226,9 @@ export function computeCacheWindowRow(input, prevRow = null, { hasSessionMismatc
     } else if (writeTokens > 0) {
       ttlObserved = "5m";
       expiresAt = at + TTL_5M_MS;
-      if (policy.ttlRequestedMs === TTL_1H_MS) ttlMismatch = true;
+      if (scope === "main" && policy.ttlRequestedMs === TTL_1H_MS) ttlMismatch = true;
     } else if (readTokens > 0) {
-      // Cache hit refreshes the timer using the TTL currently in effect.
+      // Cache hit refreshes the timer using the TTL currently in effect for this prefix.
       const inherited =
         !priorExpired && prevActive && (prevActive.ttl_observed === "1h" || prevActive.ttl_observed === "5m")
           ? prevActive.ttl_observed
@@ -264,6 +283,7 @@ export function computeCacheWindowRow(input, prevRow = null, { hasSessionMismatc
     ttl_mismatch: ttlMismatch ? 1 : 0,
     estimated: estimated ? 1 : 0,
     tool_set_hash: toolHash,
+    scope,
   };
 
   return {
@@ -272,7 +292,7 @@ export function computeCacheWindowRow(input, prevRow = null, { hasSessionMismatc
     priorExpired,
     coldMiss,
     ttlMismatch,
-    isFirstSessionMismatch: Boolean(ttlMismatch && !hasSessionMismatch),
+    isFirstSessionMismatch: Boolean(scope === "main" && ttlMismatch && !hasSessionMismatch),
   };
 }
 
@@ -299,6 +319,7 @@ export function formatCacheRow(row) {
     coldMiss: Boolean(row.cold_miss),
     ttlMismatch: Boolean(row.ttl_mismatch),
     estimated: Boolean(row.estimated),
+    scope: row.scope === "aux" ? "aux" : "main",
   };
 }
 
@@ -395,10 +416,44 @@ export class CacheWindowTracker {
     return String(chatId ?? "") + "\0" + String(sessionId ?? "");
   }
 
-  _latestRaw(chatId) {
+  _latestMainRaw(chatId) {
     if (this.sqlite?.latestCacheWindow) return this.sqlite.latestCacheWindow(chatId);
-    const list = this.memory.get(chatId);
-    return list?.length ? list[list.length - 1] : null;
+    const list = this.memory.get(chatId) ?? [];
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list[i].scope !== "aux") return list[i];
+    }
+    return null;
+  }
+
+  _prevForPrefix({ chatId, provider, model, scope }) {
+    let prefixRow = null;
+    if (this.sqlite?.latestPrefixCacheWindow) {
+      prefixRow = this.sqlite.latestPrefixCacheWindow(chatId, provider, model, scope);
+    } else {
+      const list = this.memory.get(chatId) ?? [];
+      for (let i = list.length - 1; i >= 0; i--) {
+        const r = list[i];
+        if (r.event_kind === "request" && (r.scope === "aux" ? "aux" : "main") === scope && r.provider === provider && r.model === model) {
+          prefixRow = r;
+          break;
+        }
+      }
+    }
+    if (scope === "aux") return prefixRow;
+    let breakRow = null;
+    if (this.sqlite?.latestBreakCacheWindow) {
+      breakRow = this.sqlite.latestBreakCacheWindow(chatId);
+    } else {
+      const list = this.memory.get(chatId) ?? [];
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (list[i].event_kind === "break" && list[i].scope !== "aux") {
+          breakRow = list[i];
+          break;
+        }
+      }
+    }
+    if (breakRow && (!prefixRow || breakRow.at >= prefixRow.at)) return breakRow;
+    return prefixRow;
   }
 
   _hasSessionMismatch(chatId, sessionId) {
@@ -410,7 +465,7 @@ export class CacheWindowTracker {
       return found;
     }
     const list = this.memory.get(chatId) ?? [];
-    const found = list.some((r) => (r.session_id ?? "") === (sessionId ?? "") && r.ttl_mismatch === 1);
+    const found = list.some((r) => r.scope !== "aux" && (r.session_id ?? "") === (sessionId ?? "") && r.ttl_mismatch === 1);
     if (found) this.flaggedSessions.add(key);
     return found;
   }
@@ -448,16 +503,27 @@ export class CacheWindowTracker {
   }
 
   /**
-   * Records one model request into `cache_windows` (plus an implicit break event if model,
-   * session, or tool set changed mid-window). Logs a 1h->5m TTL downgrade at most once per session.
+   * Records one model request into `cache_windows`, keyed by `(chat, provider, model, scope)`.
+   * Auxiliary/helper rows (`scope: "aux"`, or non-primary models when `primaryModel` is given) are stored
+   * for telemetry without creating breaks, firing false TTL mismatches, or replacing the chat's active window.
    */
   recordRequest(input) {
     if (!input?.chatId) return null;
     const chatId = String(input.chatId);
     const sessionId = input.sessionId ? String(input.sessionId) : null;
-    const prev = this._latestRaw(chatId);
-    const alreadyFlagged = this._hasSessionMismatch(chatId, sessionId);
-    const computed = computeCacheWindowRow(input, prev, { hasSessionMismatch: alreadyFlagged });
+    const provider = String(input.provider ?? "unknown");
+    const model = String(input.model ?? "unknown");
+    const scope =
+      input.scope === "aux" || input.agentId || input.helper
+        ? "aux"
+        : input.scope === "main"
+          ? "main"
+          : input.primaryModel && !isSameModelFamily(model, input.primaryModel)
+            ? "aux"
+            : "main";
+    const prev = this._prevForPrefix({ chatId, provider, model, scope });
+    const alreadyFlagged = scope === "main" ? this._hasSessionMismatch(chatId, sessionId) : false;
+    const computed = computeCacheWindowRow({ ...input, scope }, prev, { hasSessionMismatch: alreadyFlagged });
     if (computed.breakRow) this._insertRaw(computed.breakRow);
     this._insertRaw(computed.row);
     if (computed.isFirstSessionMismatch) {
@@ -469,28 +535,34 @@ export class CacheWindowTracker {
       } catch {}
     }
     const coldMisses = this._coldMissCount(chatId);
-    const state = stateFromRow(computed.row, {
-      now: computed.row.at,
-      coldMisses,
-      sessionMismatch: Boolean(computed.ttlMismatch || alreadyFlagged),
-    });
+    const state =
+      scope === "aux"
+        ? this.chatState(chatId, computed.row.at)
+        : stateFromRow(computed.row, {
+            now: computed.row.at,
+            coldMisses,
+            sessionMismatch: Boolean(computed.ttlMismatch || alreadyFlagged),
+          });
     return {
       ...computed,
+      scope,
       state,
     };
   }
 
   /**
    * Records an explicit prefix-breaking event (compaction, model_switch, tool_set_change, new_session).
-   * The chat's window becomes `broken` with no countdown until a later request warms a fresh cache.
+   * The chat's main window becomes `broken` with no countdown until a later main request warms a fresh cache.
    */
   recordBreak({ chatId, sessionId = null, runId = "", provider = "unknown", model = "unknown", harness = null, reason, at = Date.now(), toolSetHash: hash = null }) {
     if (!chatId || !BREAK_REASONS.has(reason)) return null;
     const id = String(chatId);
-    const prev = this._latestRaw(id);
-    // Avoid duplicate consecutive identical breaks when no request occurred in between.
-    if (prev && prev.event_kind === "break" && prev.break_reason === reason) {
-      return stateFromRow(prev, { now: at, coldMisses: this._coldMissCount(id) });
+    const prev = this._latestMainRaw(id);
+    // Avoid duplicate consecutive breaks (and never add a second `new_session` break right after `compaction`).
+    if (prev && prev.event_kind === "break") {
+      if (prev.break_reason === reason || (prev.break_reason === "compaction" && reason === "new_session")) {
+        return stateFromRow(prev, { now: at, coldMisses: this._coldMissCount(id) });
+      }
     }
     const ts = Number.isFinite(at) ? Math.floor(at) : Date.now();
     const resolvedProvider = provider !== "unknown" ? String(provider) : prev?.provider ?? "unknown";
@@ -516,6 +588,7 @@ export class CacheWindowTracker {
       ttl_mismatch: 0,
       estimated: 0,
       tool_set_hash: hash ? String(hash) : null,
+      scope: "main",
     };
     this._insertRaw(row);
     return stateFromRow(row, { now: ts, coldMisses: this._coldMissCount(id) });
@@ -524,13 +597,13 @@ export class CacheWindowTracker {
   _coldMissCount(chatId) {
     const rows = this._listRaw(chatId, 500);
     let count = 0;
-    for (const r of rows) if (r.cold_miss) count++;
+    for (const r of rows) if (r.scope !== "aux" && r.cold_miss) count++;
     return count;
   }
 
-  /** Returns the live `ChatCacheState` for a chat at wall-clock `now`. */
+  /** Returns the live `ChatCacheState` for a chat's main prompt window at wall-clock `now`. */
   chatState(chatId, now = Date.now()) {
-    const latest = this._latestRaw(chatId);
+    const latest = this._latestMainRaw(chatId);
     if (!latest) return stateFromRow(null, { now });
     const sessionMismatch = latest.event_kind !== "break" && this._hasSessionMismatch(chatId, latest.session_id);
     return stateFromRow(latest, { now, coldMisses: this._coldMissCount(chatId), sessionMismatch });
@@ -544,15 +617,19 @@ export class CacheWindowTracker {
     let breaks = 0;
     let ttlMismatchCount = 0;
     let requests = 0;
+    let latestMain = null;
     for (const r of allRows) {
-      if (r.event_kind === "break") breaks++;
-      else requests++;
-      if (r.cold_miss) coldMisses++;
-      if (r.ttl_mismatch) ttlMismatchCount++;
+      if (r.scope !== "aux" && !latestMain) latestMain = r;
+      if (r.event_kind === "break") {
+        if (r.scope !== "aux") breaks++;
+      } else {
+        requests++;
+      }
+      if (r.scope !== "aux" && r.cold_miss) coldMisses++;
+      if (r.scope !== "aux" && r.ttl_mismatch) ttlMismatchCount++;
     }
-    const latest = allRows[0] ?? null;
-    const sessionMismatch = latest && latest.event_kind !== "break" ? this._hasSessionMismatch(chatId, latest.session_id) : false;
-    const current = stateFromRow(latest, { now, coldMisses, sessionMismatch });
+    const sessionMismatch = latestMain && latestMain.event_kind !== "break" ? this._hasSessionMismatch(chatId, latestMain.session_id) : false;
+    const current = stateFromRow(latestMain, { now, coldMisses, sessionMismatch });
     return {
       chatId,
       title,
@@ -581,6 +658,7 @@ export class CacheWindowTracker {
     let totalColdMisses = 0;
 
     for (const r of rows) {
+      if (r.scope === "aux") continue;
       if (chatIds && !chatIds.has(r.chat_id)) continue;
       if (harness !== undefined && r.harness && r.harness !== harness) continue;
       let acc = byChat.get(r.chat_id);
@@ -622,7 +700,7 @@ export class CacheWindowTracker {
 
     const outByChat = new Map();
     for (const [chatId, acc] of byChat) {
-      const latestGlobal = this._latestRaw(chatId) ?? acc.latest;
+      const latestGlobal = this._latestMainRaw(chatId) ?? acc.latest;
       const latestSessionMismatch =
         latestGlobal && latestGlobal.event_kind !== "break"
           ? this._hasSessionMismatch(chatId, latestGlobal.session_id)
