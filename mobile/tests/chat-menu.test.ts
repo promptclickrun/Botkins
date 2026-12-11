@@ -1,0 +1,222 @@
+// In-chat ⋯ menu (Archive/Restore, never Delete) and Threads long-press menu (keeps both Archive and Delete).
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { test } from "node:test";
+import { act } from "react";
+import {
+  archiveChatFromMenu,
+  chatArchiveMenuAction,
+  inChatManageActions,
+  restoreChatFromMenu,
+} from "../src/features/chat/chatMenu";
+import { makeChat, threadsScreen } from "./threads-screen";
+
+const regen = { id: "regen", title: "Regenerate title", image: "sparkles" };
+
+test("in-chat menu offers Archive/Restore and never Delete for Main Chats and regular chats", () => {
+  const ownerMain = makeChat({ id: "m1", botId: "b1", title: "Main chat", main: true });
+  const mainActions = inChatManageActions({ chat: ownerMain, person: "owner", canChat: true, canRegenerate: true, regenerateAction: regen });
+  assert.deepEqual(
+    mainActions.map((a) => a.id),
+    ["pin", "compact", "reset", "archive"],
+  );
+  assert.deepEqual(mainActions.at(-1), { id: "archive", title: "Archive", image: "archivebox" });
+  assert.equal(mainActions.some((a) => a.id === "delete" || a.attributes?.destructive), false);
+
+  const regular = makeChat({ id: "c1", botId: "b1", title: "Trip ideas" });
+  const regularActions = inChatManageActions({ chat: regular, person: "owner", canChat: true, canRegenerate: true, regenerateAction: regen });
+  assert.deepEqual(
+    regularActions.map((a) => a.id),
+    ["pin", "rename", "regen", "compact", "archive"],
+  );
+  assert.deepEqual(regularActions.at(-1), { id: "archive", title: "Archive", image: "archivebox" });
+  assert.equal(regularActions.some((a) => a.id === "delete"), false);
+
+  const archived = makeChat({ id: "c2", botId: "b1", title: "Old chat", archived: true });
+  const archivedActions = inChatManageActions({ chat: archived, person: "owner", canChat: true });
+  assert.deepEqual(archivedActions.at(-1), { id: "restore", title: "Restore", image: "tray.and.arrow.up" });
+  assert.equal(archivedActions.some((a) => a.id === "delete"), false);
+
+  // Member's own Main chat and own regular chat get Archive/Restore; invited member, view-only member, and owner viewing a member's Main chat do not.
+  const memberMain = makeChat({ id: "mm1", botId: "b1", title: "Main chat", main: true, createdBy: "m_1" });
+  assert.deepEqual(chatArchiveMenuAction(memberMain, "m_1", true), { id: "archive", title: "Archive", image: "archivebox" });
+  assert.equal(chatArchiveMenuAction(memberMain, "owner", true), null);
+  assert.equal(chatArchiveMenuAction(memberMain, "m_1", false), null);
+
+  const shared = makeChat({ id: "s1", botId: "b1", title: "Shared", createdBy: "owner", invited: ["m_1"] });
+  assert.equal(chatArchiveMenuAction(shared, "m_1", true), null);
+  assert.deepEqual(chatArchiveMenuAction(shared, "owner", true), { id: "archive", title: "Archive", image: "archivebox" });
+
+  // ChatScreen.tsx has no Delete action or deleteChat call left in the in-chat menu.
+  const chatScreenSrc = readFileSync(resolve(__dirname, "../src/features/chat/ChatScreen.tsx"), "utf8");
+  assert.doesNotMatch(chatScreenSrc, /deleteChat\(/);
+  assert.doesNotMatch(chatScreenSrc, /Delete this chat\?/);
+  assert.doesNotMatch(chatScreenSrc, /id:\s*"delete"/);
+});
+
+test("archiving a Main Chat from in-chat retires it and switches in place to the fresh Main Chat", async () => {
+  const mainChat = makeChat({ id: "main-old", botId: "bot-1", title: "Main chat", main: true });
+
+  // 1. Standalone /chat/[id] route uses router.replace with the fresh Main chat id.
+  const routeCalls: string[] = [];
+  const toasts: [string, string][] = [];
+  let left = 0;
+  const routeOk = await archiveChatFromMenu(mainChat, {
+    setChatFlags: async (id, flags) => void routeCalls.push(`flags:${id}:${JSON.stringify(flags)}`),
+    mainChat: async (botId) => {
+      routeCalls.push(`mainChat:${botId}`);
+      return "main-fresh";
+    },
+    primeChat: (id) => void routeCalls.push(`prime:${id}`),
+    notify: (msg, tone) => void toasts.push([msg, tone]),
+    leave: () => void left++,
+    target: { kind: "route", replace: (id) => void routeCalls.push(`replace:${id}`) },
+  });
+  assert.equal(routeOk, true);
+  assert.deepEqual(routeCalls, [
+    'flags:main-old:{"archived":true}',
+    "mainChat:bot-1",
+    "prime:main-fresh",
+    "replace:main-fresh",
+  ]);
+  assert.deepEqual(toasts, [["Archived", "success"]]);
+  assert.equal(left, 0);
+
+  // 2. Split pane opens the fresh Main chat in place.
+  const paneOpened: string[] = [];
+  await archiveChatFromMenu(mainChat, {
+    setChatFlags: async () => {},
+    mainChat: async () => "main-pane-fresh",
+    notify: () => {},
+    leave: () => void left++,
+    target: { kind: "pane", open: (id) => void paneOpened.push(id) },
+  });
+  assert.deepEqual(paneOpened, ["main-pane-fresh"]);
+  assert.equal(left, 0);
+
+  // 3. BotHome stays in place without pushing or replacing routes.
+  const homeCalls: string[] = [];
+  await archiveChatFromMenu(mainChat, {
+    setChatFlags: async () => void homeCalls.push("archived"),
+    mainChat: async (botId) => {
+      homeCalls.push("mainChat:" + botId);
+      return "main-home-fresh";
+    },
+    primeChat: (id) => void homeCalls.push("prime:" + id),
+    notify: () => {},
+    leave: () => void left++,
+    target: { kind: "home" },
+  });
+  assert.deepEqual(homeCalls, ["archived", "mainChat:bot-1", "prime:main-home-fresh"]);
+  assert.equal(left, 0);
+});
+
+test("in-chat archive errors stay on the chat; regular archive leaves; restore stays and toasts", async () => {
+  const mainChat = makeChat({ id: "main-busy", botId: "bot-1", title: "Main chat", main: true });
+  const toasts: [string, string][] = [];
+  let mainChatCalls = 0;
+  let left = 0;
+  let replaced = 0;
+
+  const busyOk = await archiveChatFromMenu(mainChat, {
+    setChatFlags: async () => {
+      throw new Error("Stop the running chat first.");
+    },
+    mainChat: async () => {
+      mainChatCalls++;
+      return "never";
+    },
+    notify: (msg, tone) => void toasts.push([msg, tone]),
+    leave: () => void left++,
+    target: { kind: "route", replace: () => void replaced++ },
+  });
+  assert.equal(busyOk, false);
+  assert.equal(mainChatCalls, 0);
+  assert.equal(left, 0);
+  assert.equal(replaced, 0);
+  assert.deepEqual(toasts, [["Stop the running chat first.", "error"]]);
+
+  // Regular chat archive calls setChatFlags, toasts "Archived", and leaves cleanly.
+  const regular = makeChat({ id: "c-reg", botId: "bot-1", title: "Side thread" });
+  const flags: unknown[] = [];
+  toasts.length = 0;
+  const regOk = await archiveChatFromMenu(regular, {
+    setChatFlags: async (id, patch) => void flags.push([id, patch]),
+    mainChat: async () => {
+      mainChatCalls++;
+      return "never";
+    },
+    notify: (msg, tone) => void toasts.push([msg, tone]),
+    leave: () => void left++,
+    target: { kind: "route", replace: () => void replaced++ },
+  });
+  assert.equal(regOk, true);
+  assert.deepEqual(flags, [["c-reg", { archived: true }]]);
+  assert.deepEqual(toasts, [["Archived", "success"]]);
+  assert.equal(left, 1);
+  assert.equal(mainChatCalls, 0);
+
+  // Restore clears archived and shows "Restored".
+  flags.length = 0;
+  toasts.length = 0;
+  const restored = await restoreChatFromMenu(regular, {
+    setChatFlags: async (id, patch) => void flags.push([id, patch]),
+    notify: (msg, tone) => void toasts.push([msg, tone]),
+  });
+  assert.equal(restored, true);
+  assert.deepEqual(flags, [["c-reg", { archived: false }]]);
+  assert.deepEqual(toasts, [["Restored", "success"]]);
+});
+
+test("Threads long-press menu in ChatBoard keeps both Archive/Restore and Delete with confirmation", async (t) => {
+  const main = makeChat({ id: "c-main", botId: "b1", title: "Main chat", main: true, time: 3000 });
+  const regular = makeChat({ id: "c-reg", botId: "b1", title: "Design review", time: 2000 });
+  const archived = makeChat({ id: "c-arch", botId: "b1", title: "Archived thread", archived: true, time: 1000 });
+  const ctx = threadsScreen({ chats: [main, regular, archived] });
+  const view = await ctx.show();
+  t.after(view.unmount);
+
+  const holdMenuFor = (title: string) => {
+    const touchNode = view.touchable(title);
+    return touchNode.findByType("HoldMenu" as never);
+  };
+
+  // Active Main chat row keeps both Archive and destructive Delete.
+  await view.touch("Main chat");
+  const mainMenu = holdMenuFor("Main chat");
+  const mainIds = (mainMenu.props.actions as { id: string; attributes?: { destructive?: boolean } }[]).map((a) => a.id);
+  assert.ok(mainIds.includes("archive"), "Threads Main chat menu keeps Archive");
+  assert.ok(mainIds.includes("delete"), "Threads Main chat menu keeps Delete");
+
+  // Active regular chat row keeps both Archive and Delete with confirmation Alert.
+  await view.touch("Design review");
+  const regMenu = holdMenuFor("Design review");
+  const regActions = regMenu.props.actions as { id: string; attributes?: { destructive?: boolean } }[];
+  assert.ok(regActions.some((a) => a.id === "archive"), "Threads regular chat menu keeps Archive");
+  const del = regActions.find((a) => a.id === "delete");
+  assert.ok(del?.attributes?.destructive, "Threads Delete stays destructive");
+
+  // Triggering Archive calls setChatFlags({ archived: true }).
+  await act(async () => void regMenu.props.onPressAction({ nativeEvent: { event: "archive" } }));
+  assert.deepEqual(ctx.flagCalls, [{ id: "c-reg", flags: { archived: true } }]);
+
+  // Triggering Delete shows confirmation Alert first, and only deletes after confirming.
+  await act(async () => void regMenu.props.onPressAction({ nativeEvent: { event: "delete" } }));
+  assert.equal(ctx.alerts.length, 1);
+  assert.equal(ctx.alerts[0].title, "Delete this chat?");
+  assert.equal(ctx.deleteCalls.length, 0);
+  const confirmBtn = ctx.alerts[0].buttons?.find((b) => b.style === "destructive");
+  assert.ok(confirmBtn?.onPress);
+  await act(async () => void confirmBtn.onPress!());
+  assert.deepEqual(ctx.deleteCalls, ["c-reg"]);
+
+  // Open Archived section and verify archived chat keeps both Restore and Delete.
+  const archivedToggle = view.root().findAll((n) => n.type === ("Tap" as never) && String(n.props.accessibilityLabel ?? "").startsWith("Archived"))[0];
+  assert.ok(archivedToggle, "Archived toggle row exists");
+  await act(async () => void archivedToggle.props.onPress());
+  await view.touch("Archived thread");
+  const archIds = (holdMenuFor("Archived thread").props.actions as { id: string }[]).map((a) => a.id);
+  assert.ok(archIds.includes("restore"), "Threads archived chat menu keeps Restore");
+  assert.ok(archIds.includes("delete"), "Threads archived chat menu keeps Delete");
+});

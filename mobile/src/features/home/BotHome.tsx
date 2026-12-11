@@ -633,6 +633,12 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   // The row's width outlives the chat under it: a chat's bar is drawn again for each bot.
   const [rowWidth, setRowWidth] = useState(0);
   useEffect(() => {
+    if (botId && chatId) {
+      asked.current.delete(botId);
+      setFailed((current) => (current === botId ? null : current));
+    }
+  }, [botId, chatId]);
+  useEffect(() => {
     if (!botId || make !== "main" || !online || asked.current.has(botId)) return;
     asked.current.add(botId);
     api.mainChat(botId).catch(() => {

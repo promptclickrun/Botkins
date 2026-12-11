@@ -1623,6 +1623,7 @@ function App() {
               deferredChat.projectChat ? "Message the project…" : (deferredChat.botIds?.length ?? 0) > 1 ? "Message the group… Type @ to ask one bot" : "Message " + deferredBot.name + "…",
             ) : null}
             openChat={(id, index) => open(id, index, "Projects")}
+            openFreshChat={(id) => openNew(id, "Home")}
             messageTarget={messageTarget?.chatId === deferredChat.id ? messageTarget : undefined}
             openProject={(projectId) => projects({ projectId })}
             openTask={(taskId) => openTask(taskId)}
@@ -1670,6 +1671,7 @@ function App() {
               (deferredChat.botIds?.length ?? 0) > 1 ? "Message the group… Type @ to ask one bot" : "Message " + deferredBot.name + "…",
             ) : null}
             openChat={open}
+            openFreshChat={(id) => openNew(id, deferredPage === "Home" ? "Home" : "Chats")}
             messageTarget={messageTarget?.chatId === deferredChat.id ? messageTarget : undefined}
             openProject={(projectId) => projects({ projectId })}
             openTask={(taskId) => openTask(taskId)}

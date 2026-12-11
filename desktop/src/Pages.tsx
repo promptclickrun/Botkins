@@ -1263,7 +1263,7 @@ function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskF
 }
 
 /** The ⋯ menu of a chat row: everything a chatting person can do with it, else Mark read. */
-function rowMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskFn, openSection: OpenSection): MenuItem[] {
+export function rowMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskFn, openSection: OpenSection): MenuItem[] {
   return teamCan(state, "agents", "chat")
     ? chatMenuItems(state, chat, actions, ask, openSection)
     : [{ label: "Mark read", icon: MailOpen, run: () => run(actions, api().setChatFlags(chat.id, { unread: false })) }];

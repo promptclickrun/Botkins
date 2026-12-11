@@ -62,6 +62,8 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
   const mounts: string[] = [];
   const unmounts: string[] = [];
   const flagCalls: { id: string; flags: Record<string, unknown> }[] = [];
+  const deleteCalls: string[] = [];
+  const alerts: { title: string; message?: string; buttons?: { text?: string; style?: string; onPress?: () => void }[] }[] = [];
   const sectionCalls: { id: string; sectionId: string | null }[] = [];
   const opened: string[] = [];
   const failedTags: number[] = [];
@@ -85,7 +87,11 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
   const node = (frame: () => number[]) => ({ measureInWindow: (done: (x: number, y: number, w: number, h: number) => void) => done(...(frame() as [number, number, number, number])) });
   const iconProxy = new Proxy({}, { get: (_, name) => String(name) });
   const rn = {
-    Alert: { alert() {} },
+    Alert: {
+      alert(title: string, message?: string, buttons?: { text?: string; style?: string; onPress?: () => void }[]) {
+        alerts.push({ title, message, buttons });
+      },
+    },
     Platform: { OS: "ios", isPad: false },
     StyleSheet: { hairlineWidth: 0.5, absoluteFill: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0 } },
     Text: "Text",
@@ -192,6 +198,7 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
   const link = {
     api: {
       setChatFlags: async (id: string, flags: Record<string, unknown>) => void flagCalls.push({ id, flags }),
+      deleteChat: async (id: string) => void deleteCalls.push(id),
       "link.chats.setSection": async (id: string, sectionId: string | null) => void sectionCalls.push({ id, sectionId }),
       setPreferences: async () => {},
     },
@@ -348,6 +355,8 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     mounts,
     unmounts,
     flagCalls,
+    deleteCalls,
+    alerts,
     sectionCalls,
     opened,
     failedTags,
