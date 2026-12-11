@@ -6148,8 +6148,63 @@ export class MockBackend {
         totals: { ...cost, turns, input: sum("input"), output: sum("output"), cacheRead: sum("cacheRead"), cacheWrite: sum("cacheWrite"), cost: sum("cost"), priced: sum("priced"), aiCredits: sum("aiCredits"), cacheHitRate: sum("cacheRead") / (sum("input") + sum("cacheRead") + sum("cacheWrite") || 1), performance: perf(34_000, 2_900, 3.3, Math.round(178 * share), Math.round(3 * share), Math.round(3 * share)) },
         byDay: Array.from({ length: bucketCount }, (_, i) => {
           const tokens = Object.fromEntries(shown.map((row, j) => [row.harness, Math.round((row.input + row.output) / bucketCount * (0.6 + ((i * (j + 3)) % 7) / 8))]));
-          return { date: bucketKey(i), turns: Math.max(0, Math.round((6 + ((i * 7) % 11)) * share * (range ? 7 / Math.max(1, bucketCount) : 1))), input: Object.values(tokens).reduce((a, b) => a + b, 0), output: 6000, cacheRead: 30_000, cost: 0.7, priced: 6, harnessTokens: tokens };
+          const avgFirstTokenMs = Math.round(1150 + ((i * 370) % 1300));
+          const ttftSamples = Math.max(1, Math.round(4 * share));
+          return { date: bucketKey(i), turns: Math.max(0, Math.round((6 + ((i * 7) % 11)) * share * (range ? 7 / Math.max(1, bucketCount) : 1))), input: Object.values(tokens).reduce((a, b) => a + b, 0), output: 6000, cacheRead: 30_000, cost: 0.7, priced: 6, harnessTokens: tokens, avgFirstTokenMs, ttftSamples, ttftSumMs: avgFirstTokenMs * ttftSamples };
         }),
+        bots: this.state.bots.map((bot) => ({ id: bot.id, name: bot.name })),
+        context: {
+          measuredChats: Math.min(this.state.chats.length, 4),
+          measuredTurns: Math.max(1, Math.round(120 * share)),
+          contextTurns: Math.max(1, Math.round(120 * share)),
+          avgContext: 118_000,
+          peakContext: 274_000,
+          system: 14_200,
+          tools: 11_800,
+          subagents: 4_700,
+          conversation: 87_300,
+          shares: { system: 14_200 / 118_000, tools: 11_800 / 118_000, subagents: 4_700 / 118_000, conversation: 87_300 / 118_000 },
+          overheadPct: 26,
+          overheadTokens: 30_700,
+          ttftTurns: Math.max(1, Math.round(120 * share)),
+          avgFirstTokenMs: 1_600,
+          p50FirstTokenMs: 1_300,
+          p95FirstTokenMs: 3_800,
+          fastestChat: this.state.chats[0] ? { chatId: this.state.chats[0].id, title: this.state.chats[0].title, botId: this.state.chats[0].botId, botName: this.state.bots.find((b) => b.id === this.state.chats[0].botId)?.name ?? "Bot", avgFirstTokenMs: 1_100, ttftTurns: 19 } : null,
+          slowestChat: this.state.chats[1] ? { chatId: this.state.chats[1].id, title: this.state.chats[1].title, botId: this.state.chats[1].botId, botName: this.state.bots.find((b) => b.id === this.state.chats[1].botId)?.name ?? "Bot", avgFirstTokenMs: 2_400, ttftTurns: 22 } : null,
+          sums: { system: 14_200 * Math.max(1, Math.round(120 * share)), tools: 11_800 * Math.max(1, Math.round(120 * share)), subagents: 4_700 * Math.max(1, Math.round(120 * share)), conversation: 87_300 * Math.max(1, Math.round(120 * share)), ttftMs: 1_600 * Math.max(1, Math.round(120 * share)) },
+        },
+        byChatContext: this.state.chats
+          .filter((chat) => !filter?.botId || chat.botId === filter.botId)
+          .slice(0, 4)
+          .map((chat, i) => {
+            const sys = 14_000 - i * 1_500;
+            const tools = 12_000 - i * 1_000;
+            const subs = 4_800 - i * 400;
+            const convo = 160_000 - i * 35_000;
+            const avg = sys + tools + subs + convo;
+            const turnsCount = Math.max(1, Math.round((40 - i * 8) * share));
+            const ttft = 1_100 + i * 450;
+            return {
+              chatId: chat.id,
+              title: chat.title,
+              botId: chat.botId,
+              botName: this.state.bots.find((b) => b.id === chat.botId)?.name ?? "Deleted bot",
+              turns: turnsCount,
+              contextTurns: turnsCount,
+              avgContext: avg,
+              peakContext: Math.round(avg * 1.25),
+              system: sys,
+              tools,
+              subagents: subs,
+              conversation: convo,
+              overheadPct: Math.round(((sys + tools + subs) / avg) * 100),
+              ttftTurns: turnsCount,
+              avgFirstTokenMs: ttft,
+              p50FirstTokenMs: Math.round(ttft * 0.9),
+              sums: { system: sys * turnsCount, tools: tools * turnsCount, subagents: subs * turnsCount, conversation: convo * turnsCount, ttftMs: ttft * turnsCount },
+            };
+          }),
         byModel: [
           { model: "Claude Fable 5.2", provider: "claude", turns: 80, input: 230_000, output: 50_000, cacheRead: 3_100_000, cacheWrite: 140_000, cost: 8.1, priced: 80, cacheHitRate: 0.89, performance: perf(32_000, 2_600, 3.6, 78, 1, 1), apiCost: 129.6, apiPriced: 80, fastTurns: 5, fastApiCost: 16.8, billing: { plan: kind(80, 129.6) } },
           { model: "GPT-5.5 Codex", provider: "codex", turns: 64, input: 210_000, output: 30_000, cacheRead: 1_900_000, cacheWrite: 30_000, cost: 4.3, priced: 40, cacheHitRate: 0.88, performance: perf(37_000, 3_900, 2.9, 62, 1, 1), apiCost: 46.7, apiPriced: 64, billing: { plan: kind(64, 46.7) } },

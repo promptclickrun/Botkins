@@ -303,11 +303,21 @@ const decisionText = (d) => {
     table(["WHERE", "CALLS", "AVOIDED", "EST. TOKENS SAVED", "EST. USD SAVED", "CALL API PRICE"], [row("Coordinator", d.bySurface.coordinator), row("Workflows", d.bySurface.workflow)]),
   ];
 };
+const contextText = (ctx) => {
+  if (!ctx || !(ctx.contextTurns > 0 || ctx.ttftTurns > 0)) return [];
+  const k = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M" : n >= 1e3 ? (n / 1e3).toFixed(1).replace(/\.0$/, "") + "k" : String(Math.round(n)));
+  const sec = (ms) => (ms === null || ms === undefined ? "-" : ms < 1000 ? Math.round(ms) + "ms" : (ms / 1000).toFixed(1) + "s");
+  const parts = [];
+  if (ctx.avgContext !== null) parts.push("avg " + k(ctx.avgContext) + " / turn (peak " + k(ctx.peakContext) + "), overhead " + ctx.overheadPct + "% (" + k(ctx.overheadTokens) + " / turn)");
+  if (ctx.avgFirstTokenMs !== null) parts.push("avg TTFT " + sec(ctx.avgFirstTokenMs) + " (p50 " + sec(ctx.p50FirstTokenMs) + ", p95 " + sec(ctx.p95FirstTokenMs) + ")");
+  return ["Context: " + parts.join(", ") + " across " + count(ctx.measuredChats, "chat", "chats") + " (" + count(ctx.measuredTurns, "turn", "turns") + ")."];
+};
 const usageText = (report) =>
   [
     (report.days === 1 ? "Today" : "The last " + report.days + " days") + (report.harness ? ", " + (report.harnesses?.find((item) => item.id === report.harness)?.label ?? safe(report.harness)) + " only" : "") + (report.botId ? ", bot " + safe(report.botId) : "") + (report.chatId ? ", chat " + safe(report.chatId) : "") + (report.billing ? ", " + (LABELS[report.billing] ?? report.billing) + " only" : "") + ": " + count(report.totals.turns, "turn", "turns") + ".",
     ...(report.totals.billing ? ["API price of all turns " + apiPrice(report.totals) + (report.totals.apiPriced && report.totals.apiPriced < report.totals.turns ? " (priced for " + report.totals.apiPriced + " of the " + report.totals.turns + " turns)" : "") + ". By billing, never added together:", ...billingText(report.totals)] : []),
     "Tokens in " + number(report.totals.input) + ", out " + number(report.totals.output) + ", read from the cache " + number(report.totals.cacheRead) + (report.totals.cacheWrite ? ", written to the cache " + number(report.totals.cacheWrite) : "") + ". Cache hit rate " + cached(report.totals) + ". Cost " + cost(report.totals) + (report.totals.priced && report.totals.priced < report.totals.turns ? " (priced for " + report.totals.priced + " of the " + report.totals.turns + " turns)" : "") + ".",
+    ...contextText(report.context),
     ...(report.decisions ? decisionText(report.decisions) : []),
     ...(report.byModel.length ? ["", "By model:", table(["MODEL", "PROVIDER", "TURNS", "IN", "OUT", "CACHED", "COST"], report.byModel.map((row) => [safe(row.model), safe(row.provider ?? ""), row.turns, number(row.input), number(row.output), cached(row), cost(row)]))] : []),
     ...(report.byHarness?.length ? ["", "By harness:", table(["HARNESS", "TURNS", "IN", "OUT", "CACHED", "COST"], report.byHarness.map((row) => [safe(row.label), row.turns, number(row.input), number(row.output), cached(row), cost(row)]))] : []),
@@ -441,7 +451,7 @@ const usageGroup = {
         ...DAYS,
         ...HARNESS,
         format: { type: "string", value: "csv|png|html", about: "The kind of file. Without --format, --tab or --scope it is one CSV row for each turn" },
-        tab: { type: "string", value: "overview|harnesses|models|bots|activity|limits", about: "The Usage tab to export (the default is overview)" },
+        tab: { type: "string", value: "overview|context|harnesses|models|bots|activity|limits", about: "The Usage tab to export (the default is overview)" },
         scope: { type: "string", value: "view|full", about: "view: the tab with --days and --harness. full: every tab, every harness" },
         orientation: { type: "string", value: "portrait|landscape", about: "For PNG and HTML: as the phone shows it (portrait) or as the computer does (landscape, the default)" },
         output: { type: "string", value: "path", about: "Write the file here. Without it a CSV or HTML goes to standard output; a PNG needs --output" },
@@ -454,7 +464,7 @@ const usageGroup = {
         if (format !== undefined && !["csv", "png", "html"].includes(format)) throw usage("--format is csv, png or html.");
         if (scope !== undefined && !["view", "full"].includes(scope)) throw usage("--scope is view or full.");
         if (orientation !== undefined && !["portrait", "landscape"].includes(orientation)) throw usage("--orientation is portrait or landscape.");
-        if (tab !== undefined && !["overview", "harnesses", "models", "bots", "activity", "limits"].includes(tab)) throw usage("--tab is overview, harnesses, models, bots, activity or limits.");
+        if (tab !== undefined && !["overview", "context", "harnesses", "models", "bots", "activity", "limits"].includes(tab)) throw usage("--tab is overview, context, harnesses, models, bots, activity or limits.");
         const path = context.options.output;
         if (format === "png" && path === undefined && !context.json) throw usage("A PNG needs --output <path>.");
         const args = usageArgs(context);

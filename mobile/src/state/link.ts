@@ -36,6 +36,7 @@ import {
   scopeId,
   scopePartsForHost,
   unscopeId,
+  usageFilterForHost,
 } from "./unified";
 import { createFollowing, RETURN_GRACE_MS } from "./following";
 import { createPartsBatcher } from "./partsBatch";
@@ -1146,14 +1147,23 @@ export async function loadUnifiedUsage(
   filter?: import("@/link/types").UsageFilter,
   hostId?: string | "all",
 ): Promise<{ report: import("@/link/types").UsageReport; failedHosts: string[]; hostCount: number }> {
-  const args = filter ? [days, filter] : [days];
-  const primaryId = currentOf(kept)?.serverId ?? [...pool.keys()][0];
+  const primaryId = currentOf(kept)?.serverId ?? [...pool.keys()][0] ?? useApp.getState().pairing?.serverId;
+  const singleHostId = currentOf(kept)?.serverId ?? [...pool.keys()][0] ?? useApp.getState().pairing?.serverId;
+  const singleSupportsCostV2 =
+    pool.size === 1
+      ? !![...pool.values()][0].parts.meta?.capabilities?.includes("usage-cost-v2")
+      : !!useApp.getState().parts.meta?.capabilities?.includes("usage-cost-v2");
+  const callArgsFor = (targetHostId: string | undefined, supportsCostV2: boolean) => {
+    const f = usageFilterForHost(filter, { targetHostId, primaryId, supportsCostV2 });
+    return f ? ([days, f] as const) : ([days] as const);
+  };
   // Always resolve an explicit named host first so an offline/missing computer never silently returns another computer's report.
   if (hostId && hostId !== "all") {
     if (pool.size > 0) {
       const entry = pool.get(hostId);
       if (!entry) throw new LinkError("offline", "That computer is offline.");
-      const raw = await entry.client.call<import("@/link/types").UsageReport>("usage", ...args);
+      const supportsCostV2 = !!entry.parts.meta?.capabilities?.includes("usage-cost-v2");
+      const raw = await entry.client.call<import("@/link/types").UsageReport>("usage", ...callArgsFor(hostId, supportsCostV2));
       const report =
         hostId === primaryId
           ? raw
@@ -1170,23 +1180,40 @@ export async function loadUnifiedUsage(
     }
     const activeId = useApp.getState().pairing?.serverId;
     if (!client || activeId !== hostId) throw new LinkError("offline", "That computer is offline.");
-    const report = filter ? await api.usage(days, filter) : await api.usage(days);
+    const f = usageFilterForHost(filter, { targetHostId: singleHostId, primaryId: singleHostId, supportsCostV2: singleSupportsCostV2 });
+    const report = f ? await api.usage(days, f) : await api.usage(days);
     return { report, failedHosts: [], hostCount: 1 };
   }
-  // Non-unified or single-host ("all" / default): use the normal api.usage path directly.
+  // Non-unified or single-host ("all" / default): use the normal api.usage path with host-safe filter shaping.
   if (pool.size <= 1) {
-    const report = filter ? await api.usage(days, filter) : await api.usage(days);
+    const f = usageFilterForHost(filter, { targetHostId: singleHostId, primaryId: singleHostId, supportsCostV2: singleSupportsCostV2 });
+    const report = f ? await api.usage(days, f) : await api.usage(days);
     return { report, failedHosts: [], hostCount: 1 };
   }
-  const entries = [...pool.values()];
+  const allEntries = [...pool.values()];
+  const parsedFilterBot = filter?.botId ? parseScopedId(filter.botId) : null;
+  const botOwnerHostId = filter?.botId ? (parsedFilterBot ? parsedFilterBot.hostId : primaryId) : undefined;
+  // When filtering by a bot, skip online pre-usage-cost-v2 hosts that do not own the bot so they
+  // neither fail with "Choose a harness." nor pollute the selected bot's metrics with unfiltered turns.
+  const entries = filter?.botId
+    ? (() => {
+        const eligible = allEntries.filter(
+          (entry) => entry.parts.meta?.capabilities?.includes("usage-cost-v2") || entry.pairing.serverId === botOwnerHostId,
+        );
+        return eligible.length ? eligible : allEntries;
+      })()
+    : allEntries;
   const settled = await Promise.allSettled(
-    entries.map(async (entry) => ({
-      hostId: entry.pairing.serverId,
-      hostName: entry.pairing.name,
-      isPrimary: entry.pairing.serverId === primaryId,
-      report: await entry.client.call<import("@/link/types").UsageReport>("usage", ...args),
-      scopeId: (id: string) => scopeId(entry.pairing.serverId, id),
-    })),
+    entries.map(async (entry) => {
+      const supportsCostV2 = !!entry.parts.meta?.capabilities?.includes("usage-cost-v2");
+      return {
+        hostId: entry.pairing.serverId,
+        hostName: entry.pairing.name,
+        isPrimary: entry.pairing.serverId === primaryId,
+        report: await entry.client.call<import("@/link/types").UsageReport>("usage", ...callArgsFor(entry.pairing.serverId, supportsCostV2)),
+        scopeId: (id: string) => scopeId(entry.pairing.serverId, id),
+      };
+    }),
   );
   const ok: import("@/features/usage/view").HostTaggedReport<import("@/link/types").UsageReport>[] = [];
   const failedHosts: string[] = [];

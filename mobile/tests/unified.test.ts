@@ -7,6 +7,7 @@ import type { Parts } from "../src/link/types";
 import {
   buildUnifiedHostsStatus,
   combineMergedSpaceContent,
+  exportBotIdForHost,
   idForHost,
   isMergeableBuiltinSpace,
   isMergedBuiltinSpaceId,
@@ -25,6 +26,7 @@ import {
   scopePartsForHost,
   unscopeId,
   unscopeValueForHost,
+  usageFilterForHost,
   type PooledHostSnapshot,
 } from "../src/state/unified";
 
@@ -1178,5 +1180,42 @@ test("rescopeMobileResult rescopes spaceId and subgoal IDs for goalCreate, goalR
   assert.equal(responded.goal.spaceId, scopeId("host-b", "sp-1"));
   assert.equal(responded.goal.parentGoalId, scopeId("host-b", "g-1"));
 });
+
+test("usageFilterForHost and exportBotIdForHost safely handle scoped botIds on single-host, multi-host, and older hosts", () => {
+  const scopedSecondary = scopeId("host-b", "pip");
+  const scopedPrimary = scopeId("host-a", "alfie");
+
+  // Single-host mode with a stale foreign scoped botId never sends "~" (maps to valid sentinel).
+  assert.deepEqual(
+    usageFilterForHost({ harness: "botkins", botId: scopedSecondary }, { targetHostId: "host-a", primaryId: "host-a", supportsCostV2: true }),
+    { harness: "botkins", botId: "__other_host__" },
+  );
+  // Matching scoped botId unscopes to raw ID for that host.
+  assert.deepEqual(
+    usageFilterForHost({ botId: scopedPrimary }, { targetHostId: "host-a", primaryId: "host-a", supportsCostV2: true }),
+    { botId: "alfie" },
+  );
+  assert.deepEqual(
+    usageFilterForHost({ botId: scopedSecondary }, { targetHostId: "host-b", primaryId: "host-a", supportsCostV2: true }),
+    { botId: "pip" },
+  );
+  // Pre-usage-cost-v2 host strips botId and group while keeping harness and range.
+  const range = { from: 1000, to: 2000 };
+  assert.deepEqual(
+    usageFilterForHost({ harness: "botkins", botId: scopedSecondary, group: "week", range }, { targetHostId: "host-old", primaryId: "host-a", supportsCostV2: false }),
+    { harness: "botkins", range },
+  );
+  assert.equal(
+    usageFilterForHost({ botId: "alfie", group: "week" }, { targetHostId: "host-old", primaryId: "host-a", supportsCostV2: false }),
+    undefined,
+  );
+
+  // Export botId resolves raw ID only when the selected bot belongs to exportHostId.
+  assert.equal(exportBotIdForHost(scopedSecondary, { exportHostId: "host-b", primaryId: "host-a" }), "pip");
+  assert.equal(exportBotIdForHost(scopedSecondary, { exportHostId: "host-a", primaryId: "host-a" }), "");
+  assert.equal(exportBotIdForHost("alfie", { exportHostId: "host-b", primaryId: "host-a" }), "");
+  assert.equal(exportBotIdForHost("alfie", { exportHostId: undefined, primaryId: "host-a" }), "alfie");
+});
+
 
 

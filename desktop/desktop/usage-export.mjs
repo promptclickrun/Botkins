@@ -38,8 +38,8 @@ export async function usageExportFile(request, { state, timeZone, limits = async
   const checked = doc.checkExportRequest(request);
   if (typeof checked === "string") throw new Error(checked);
   const name = doc.exportName(checked);
-  const reportOf = (harness) => usageReport(state, { days: checked.days, now, timeZone, ...(harness && { harness }), ...(checked.range && { range: checked.range }) });
-  const report = reportOf(checked.harness);
+  const reportOf = (harness, botId) => usageReport(state, { days: checked.days, now, timeZone, ...(harness && { harness }), ...(botId && { botId }), ...(checked.range && { range: checked.range }) });
+  const report = reportOf(checked.harness, checked.botId);
   const needsLimits = checked.scope === "full" || checked.tab === "limits";
   const cards = needsLimits ? limitsCards(await limits().catch(() => [])) : [];
   const answer = (data) => (maxBytes === Infinity ? (typeof data === "string" ? { name, text: data } : { name, base64: Buffer.from(data).toString("base64") }) : fileAnswer(name, data));
@@ -49,7 +49,7 @@ export async function usageExportFile(request, { state, timeZone, limits = async
     if (checked.scope === "full") return answer(usageCsv(state, { days: checked.days, now, timeZone, ...(checked.range && { range: checked.range }) }));
     return answer(doc.tabCsv(report, checked.tab, cards));
   }
-  const full = checked.scope === "full" ? report : reportOf(undefined);
+  const full = checked.scope === "full" ? report : reportOf(undefined, undefined);
   const html = doc.usageHtml({ report, full, limits: cards, request: checked, made: new Date(now), modelName });
   if (checked.format === "html") return answer(html);
   if (typeof snapshot !== "function") throw new Error("This computer can't make a picture. Export HTML or CSV instead.");

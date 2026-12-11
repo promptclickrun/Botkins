@@ -201,7 +201,7 @@ export function carouselOrderField(value) {
 // ({ last: <ms> }, "the last 6 hours"), or fixed ({ from, to }, ms since 1970).
 
 export const MAX_USAGE_VIEWS = 30;
-const USAGE_TABS = ["overview", "harnesses", "models", "bots", "activity", "limits"];
+const USAGE_TABS = ["overview", "context", "harnesses", "models", "bots", "activity", "limits"];
 const USAGE_MAX_MS = 90 * 86_400_000;
 
 /** Validates the list of saved Usage views; throws a sentence for one that isn't right. */

@@ -1,6 +1,109 @@
 // What the Usage screen shows, as plain data and words, for the window (src/Usage.tsx), the phone
 // (mobile/src/features/settings/Usage.tsx) and the usage export (src/shared/usageExport.ts).
-// Pure: no React, DOM or native code.
+// Pure and self-contained: no React, DOM, native code, or cross-file imports.
+
+export type ContextPartTone = "accent" | "info" | "warning" | "success";
+export type ContextPartTotals = {
+  system: number;
+  tools: number;
+  subagents: number;
+  conversation: number;
+};
+export type ContextPartKey = keyof ContextPartTotals;
+export type ContextChatExtreme = {
+  chatId: string;
+  title: string;
+  botId: string;
+  botName: string;
+  avgFirstTokenMs: number;
+  ttftTurns: number;
+};
+export type ContextSummary = {
+  measuredChats: number;
+  measuredTurns: number;
+  contextTurns: number;
+  avgContext: number | null;
+  peakContext: number | null;
+  system: number | null;
+  tools: number | null;
+  subagents: number | null;
+  conversation: number | null;
+  shares: { system: number; tools: number; subagents: number; conversation: number } | null;
+  overheadPct: number | null;
+  overheadTokens: number | null;
+  ttftTurns: number;
+  avgFirstTokenMs: number | null;
+  p50FirstTokenMs: number | null;
+  p95FirstTokenMs: number | null;
+  fastestChat: ContextChatExtreme | null;
+  slowestChat: ContextChatExtreme | null;
+  sums?: ContextPartTotals & { ttftMs: number };
+  samples?: { firstTokenMs: number[] };
+};
+export type ChatContextRow = {
+  chatId: string;
+  title: string;
+  botId: string;
+  botName: string;
+  turns: number;
+  contextTurns: number;
+  avgContext: number | null;
+  peakContext: number | null;
+  system: number | null;
+  tools: number | null;
+  subagents: number | null;
+  conversation: number | null;
+  overheadPct: number | null;
+  ttftTurns: number;
+  avgFirstTokenMs: number | null;
+  p50FirstTokenMs: number | null;
+  sums?: ContextPartTotals & { ttftMs: number };
+  samples?: { firstTokenMs: number[] };
+};
+export type ContextSortKey = "context" | "overhead" | "ttft";
+export const CONTEXT_SORTS = [
+  { id: "context", label: "Largest context", shortLabel: "Context" },
+  { id: "overhead", label: "Highest overhead", shortLabel: "Overhead" },
+  { id: "ttft", label: "Slowest TTFT", shortLabel: "TTFT" },
+] as const;
+export type ContextSplitPart = {
+  key: ContextPartKey;
+  label: string;
+  tone: ContextPartTone;
+  tokens: number;
+  share: number;
+  percent: number;
+};
+export type TtftBucket = {
+  date: string;
+  label: string;
+  avgMs: number | null;
+  share: number;
+  isLatest: boolean;
+  hasData: boolean;
+};
+
+/** Compact token format matching Option B: "950", "6.7k", "19.2k", "274.1k", "983k", "1M". */
+export function formatContextTokens(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0";
+  const rounded = Math.round(value);
+  if (rounded < 1000) return String(rounded);
+  if (rounded < 999_950) return (rounded / 1000).toFixed(1).replace(/\.0$/, "") + "k";
+  return (rounded / 1_000_000).toFixed(1).replace(/\.0$/, "") + "M";
+}
+
+/** Human-readable TTFT duration matching Option B: "420ms", "1.6s", "12.4s", "1m 12s". */
+export function formatTtft(ms: number | null | undefined): string {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "–";
+  const rounded = Math.round(ms);
+  if (rounded < 1000) return `${rounded}ms`;
+  if (rounded < 9950) return `${(rounded / 1000).toFixed(1)}s`;
+  if (rounded < 59_950) return `${(rounded / 1000).toFixed(1).replace(/\.0$/, "")}s`;
+  const totalSec = Math.round(rounded / 1000);
+  const minutes = Math.floor(totalSec / 60);
+  const seconds = totalSec % 60;
+  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
+}
 
 /** A usage report's totals, as desktop/usage.mjs makes them. */
 export type Totals = {
@@ -59,13 +162,14 @@ export type Report = {
   range?: TimeRange;
   bucket?: "hour" | "day";
   totals: Totals;
-  byDay: (Totals & { date: string; harnessTokens?: Record<string, number> })[];
+  byDay: (Totals & { date: string; harnessTokens?: Record<string, number>; avgFirstTokenMs?: number | null; ttftSamples?: number; ttftSumMs?: number })[];
   byModel: (Totals & { model: string; provider?: string })[];
   byBot: (Totals & { botId: string; name: string })[];
   byHarness?: (Totals & { harness: string; label: string })[];
   bySource?: (Totals & { source: string; label: string })[];
   byHour?: { hour: number; turns: number; tokens: number }[];
   harnesses?: { id: string; label: string }[];
+  bots?: { id: string; name: string }[];
   harness?: string;
   /** "usage-cost-v2": the series by `group`, the ten most expensive chats and the tips. */
   group?: UsageGroup;
@@ -77,6 +181,10 @@ export type Report = {
   billing?: BillingKind;
   /** Decision-model calls and their estimated savings ("decision-savings-v1"). Absent with none, or from an older computer. */
   decisions?: DecisionSummary | null;
+  /** Cross-chat context breakdown and TTFT summary. Absent from an older computer. */
+  context?: ContextSummary;
+  /** Per-chat context breakdown and TTFT rows. Absent from an older computer. */
+  byChatContext?: ChatContextRow[];
 };
 
 /** One side of the decision-routing figures: calls, their spend at API price, and what they saved (estimated). */
@@ -161,6 +269,7 @@ export function decisionMetrics(report: Report) {
 /** The tabs of Usage, in order. The phone shows them as a menu. */
 export const USAGE_TABS = [
   { id: "overview", label: "Overview" },
+  { id: "context", label: "Context" },
   { id: "harnesses", label: "Harnesses" },
   { id: "models", label: "Models" },
   { id: "bots", label: "Bots" },
@@ -473,7 +582,7 @@ export type ExportFormat = "csv" | "png" | "html";
 export type ExportScope = "view" | "full";
 export type ExportOrientation = "portrait" | "landscape";
 /** What a usage export is asked for. `view` is this tab with these filters; `full` is every tab, every harness. */
-export type UsageExportRequest = { days: number; harness?: string; range?: TimeRange; tab: UsageTab; scope: ExportScope; format: ExportFormat; orientation?: ExportOrientation; dark?: boolean };
+export type UsageExportRequest = { days: number; harness?: string; botId?: string; range?: TimeRange; tab: UsageTab; scope: ExportScope; format: ExportFormat; orientation?: ExportOrientation; dark?: boolean };
 export const EXPORT_FORMATS: { id: ExportFormat; label: string; note: string }[] = [
   { id: "csv", label: "CSV", note: "A table for a spreadsheet" },
   { id: "png", label: "PNG", note: "A picture of the report" },
@@ -496,6 +605,7 @@ export function checkExportRequest(value: unknown): UsageExportRequest | string 
   if (v.scope !== "view" && v.scope !== "full") return "Choose this view or the full report.";
   if (!EXPORT_FORMATS.some((f) => f.id === v.format)) return "Choose CSV, PNG or HTML.";
   if (v.harness !== undefined && v.harness !== null && v.harness !== "" && (typeof v.harness !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(v.harness))) return "Choose a harness.";
+  if (v.botId !== undefined && v.botId !== null && v.botId !== "" && (typeof v.botId !== "string" || !/^[\w.:-]{1,200}$/.test(v.botId))) return "Choose a bot.";
   if (v.orientation !== undefined && v.orientation !== "portrait" && v.orientation !== "landscape") return "Choose portrait or landscape.";
   const r = v.range as Record<string, unknown> | undefined | null;
   if (r !== undefined && r !== null && (typeof r !== "object" || !Number.isFinite(r.from) || !Number.isFinite(r.to) || (r.to as number) <= (r.from as number))) return "Choose a start and an end.";
@@ -506,6 +616,7 @@ export function checkExportRequest(value: unknown): UsageExportRequest | string 
     scope: v.scope,
     format: v.format as ExportFormat,
     ...(typeof v.harness === "string" && v.harness && v.scope === "view" && { harness: v.harness }),
+    ...(typeof v.botId === "string" && v.botId && v.scope === "view" && { botId: v.botId }),
     ...(v.format !== "csv" && { orientation: (v.orientation as ExportOrientation) ?? "landscape" }),
     ...(v.dark === true && { dark: true }),
   };
@@ -602,6 +713,135 @@ function medianOf(list: number[]): number | null {
   const sorted = [...list].sort((a, b) => a - b);
   const mid = sorted.length >> 1;
   return sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+}
+
+/** Nearest-rank percentile on a sorted ascending array of numbers, or null when empty. */
+export function percentileSorted(sorted: readonly number[], p: number): number | null {
+  if (!sorted.length) return null;
+  if (sorted.length === 1) return Math.round(sorted[0]);
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
+  return Math.round(sorted[index]);
+}
+
+// ── Cross-chat Context & TTFT view helpers (Option 2) ─────────────────────────────────────────
+const CONTEXT_PART_META: Record<ContextPartKey, { label: string; tone: ContextPartTone }> = {
+  conversation: { label: "Conversation", tone: "accent" },
+  system: { label: "System prompt", tone: "info" },
+  tools: { label: "Tool definitions", tone: "warning" },
+  subagents: { label: "Subagent definitions", tone: "success" },
+};
+const CONTEXT_ROW_ORDER: readonly ContextPartKey[] = ["conversation", "system", "tools", "subagents"];
+const CONTEXT_SEGMENT_ORDER: readonly ContextPartKey[] = ["system", "tools", "subagents", "conversation"];
+
+/** Inspects whether a report has context breakdown, TTFT, or comes from a legacy host without these fields. */
+export function contextDataStatus(report: Report) {
+  const isLegacyHost = report.context === undefined && report.byChatContext === undefined;
+  const hasContext = (report.context?.contextTurns ?? 0) > 0 && typeof report.context?.avgContext === "number" && report.context.avgContext > 0;
+  const hasTtft = (report.context?.ttftTurns ?? 0) > 0 && typeof report.context?.avgFirstTokenMs === "number";
+  return { isLegacyHost, hasContext, hasTtft, hasAny: hasContext || hasTtft };
+}
+
+/** Top-to-bottom proportional rows for the cross-chat context split card (Conversation, System, Tools, Subagents). */
+export function contextSplitRows(summary: ContextSummary | undefined): ContextSplitPart[] {
+  if (!summary || !(summary.contextTurns > 0) || !summary.shares) return [];
+  return CONTEXT_ROW_ORDER.map((key) => {
+    const share = Math.max(0, Math.min(1, summary.shares![key] ?? 0));
+    return {
+      key,
+      label: CONTEXT_PART_META[key].label,
+      tone: CONTEXT_PART_META[key].tone,
+      tokens: summary[key] ?? 0,
+      share,
+      percent: Math.round(share * 100),
+    };
+  });
+}
+
+/** Left-to-right segments for the 100%-normalized cross-chat stacked bar (System, Tools, Subagents, Conversation). */
+export function contextSplitSegments(summary: ContextSummary | undefined): ContextSplitPart[] {
+  if (!summary || !(summary.contextTurns > 0) || !summary.shares) return [];
+  return CONTEXT_SEGMENT_ORDER.map((key) => {
+    const share = Math.max(0, Math.min(1, summary.shares![key] ?? 0));
+    return {
+      key,
+      label: CONTEXT_PART_META[key].label,
+      tone: CONTEXT_PART_META[key].tone,
+      tokens: summary[key] ?? 0,
+      share,
+      percent: Math.round(share * 100),
+    };
+  });
+}
+
+/** Left-to-right segments for a single chat's 4-color mini split bar (System, Tools, Subagents, Conversation). */
+export function chatSplitSegments(row: ChatContextRow): ContextSplitPart[] {
+  if (!(row.contextTurns > 0)) return [];
+  const total = (row.system ?? 0) + (row.tools ?? 0) + (row.subagents ?? 0) + (row.conversation ?? 0);
+  if (!(total > 0)) return [];
+  return CONTEXT_SEGMENT_ORDER.map((key) => {
+    const value = row[key] ?? 0;
+    const share = Math.max(0, Math.min(1, value / total));
+    return {
+      key,
+      label: CONTEXT_PART_META[key].label,
+      tone: CONTEXT_PART_META[key].tone,
+      tokens: value,
+      share,
+      percent: Math.round(share * 100),
+    };
+  });
+}
+
+/** Sorts per-chat context rows by Largest context (default), Highest overhead, or Slowest TTFT. */
+export function sortChatContextRows(rows: readonly ChatContextRow[], sort: ContextSortKey): ChatContextRow[] {
+  const num = (value: number | null | undefined) => (typeof value === "number" && Number.isFinite(value) ? value : -1);
+  return [...rows].sort((a, b) => {
+    if (sort === "overhead") {
+      return num(b.overheadPct) - num(a.overheadPct) || num(b.avgContext) - num(a.avgContext) || b.turns - a.turns || a.title.localeCompare(b.title) || a.chatId.localeCompare(b.chatId);
+    }
+    if (sort === "ttft") {
+      return num(b.avgFirstTokenMs) - num(a.avgFirstTokenMs) || num(b.p50FirstTokenMs) - num(a.p50FirstTokenMs) || b.turns - a.turns || a.title.localeCompare(b.title) || a.chatId.localeCompare(b.chatId);
+    }
+    return num(b.avgContext) - num(a.avgContext) || num(b.peakContext) - num(a.peakContext) || b.turns - a.turns || a.title.localeCompare(b.title) || a.chatId.localeCompare(b.chatId);
+  });
+}
+
+/** Daily or hourly average TTFT chart series with range-average dashed line share and latest-bucket highlight. */
+export function ttftSeries(report: Report): { buckets: TtftBucket[]; avgMs: number | null; maxMs: number; avgShare: number; hasData: boolean } {
+  const days = report.byDay ?? [];
+  const validValues = days
+    .map((d) => (typeof d.avgFirstTokenMs === "number" && Number.isFinite(d.avgFirstTokenMs) && d.avgFirstTokenMs >= 0 ? d.avgFirstTokenMs : null))
+    .filter((v): v is number => v !== null);
+  const avgMs = typeof report.context?.avgFirstTokenMs === "number" && Number.isFinite(report.context.avgFirstTokenMs)
+    ? report.context.avgFirstTokenMs
+    : validValues.length
+      ? Math.round(validValues.reduce((s, v) => s + v, 0) / validValues.length)
+      : null;
+  if (!validValues.length && avgMs === null) {
+    return { buckets: [], avgMs: null, maxMs: 0, avgShare: 0, hasData: false };
+  }
+  const maxMs = Math.max(1, avgMs ?? 0, ...validValues);
+  const avgShare = avgMs !== null ? Math.max(0, Math.min(1, avgMs / maxMs)) : 0;
+  let latestIndex = -1;
+  for (let i = days.length - 1; i >= 0; i--) {
+    const v = days[i]?.avgFirstTokenMs;
+    if (typeof v === "number" && Number.isFinite(v) && v >= 0) {
+      latestIndex = i;
+      break;
+    }
+  }
+  const buckets: TtftBucket[] = days.map((d, i) => {
+    const avg = typeof d.avgFirstTokenMs === "number" && Number.isFinite(d.avgFirstTokenMs) && d.avgFirstTokenMs >= 0 ? Math.round(d.avgFirstTokenMs) : null;
+    return {
+      date: d.date,
+      label: bucketLabel(d.date),
+      avgMs: avg,
+      share: avg !== null ? Math.max(0, Math.min(1, avg / maxMs)) : 0,
+      isLatest: i === latestIndex,
+      hasData: avg !== null,
+    };
+  });
+  return { buckets, avgMs, maxMs, avgShare, hasData: validValues.length > 0 };
 }
 
 function mergeNumber(a: number | undefined, b: number | undefined): number {
@@ -866,26 +1106,70 @@ export function mergeUsageReports<R extends Report>(entries: HostTaggedReport<R>
   if (!entries.length) return undefined;
   if (entries.length === 1) {
     const only = entries[0];
-    if (!only.scopeId || only.isPrimary) return only.report;
+    if (!only.scopeId || only.isPrimary) {
+      if (only.report.botId === "__other_host__") {
+        const { botId: _drop, ...rest } = only.report;
+        return rest as R;
+      }
+      return only.report;
+    }
     const scope = only.scopeId;
+    const { botId: onlyBotId, ...restOnly } = only.report;
     return {
-      ...only.report,
+      ...restOnly,
+      ...(onlyBotId && onlyBotId !== "__other_host__" ? { botId: scope(onlyBotId) } : {}),
+      ...(only.report.bots ? { bots: only.report.bots.map((b) => ({ ...b, id: scope(b.id) })) } : {}),
       byBot: only.report.byBot.map((b) => ({ ...b, botId: scope(b.botId) })),
       ...(only.report.topChats && { topChats: only.report.topChats.map((c) => ({ ...c, chatId: scope(c.chatId), botId: scope(c.botId) })) }),
-    };
+      ...(only.report.byChatContext && {
+        byChatContext: only.report.byChatContext.map((c) => ({
+          ...c,
+          chatId: scope(c.chatId),
+          botId: c.botId ? scope(c.botId) : c.botId,
+        })),
+      }),
+      ...(only.report.context && {
+        context: {
+          ...only.report.context,
+          fastestChat: only.report.context.fastestChat
+            ? {
+                ...only.report.context.fastestChat,
+                chatId: scope(only.report.context.fastestChat.chatId),
+                botId: only.report.context.fastestChat.botId ? scope(only.report.context.fastestChat.botId) : only.report.context.fastestChat.botId,
+              }
+            : null,
+          slowestChat: only.report.context.slowestChat
+            ? {
+                ...only.report.context.slowestChat,
+                chatId: scope(only.report.context.slowestChat.chatId),
+                botId: only.report.context.slowestChat.botId ? scope(only.report.context.slowestChat.botId) : only.report.context.slowestChat.botId,
+              }
+            : null,
+        },
+      }),
+    } as R;
   }
   const first = entries[0].report;
   const order = (a: Totals, b: Totals) => b.input + b.output - (a.input + a.output) || b.turns - a.turns;
 
-  // byDay
-  const dayMap = new Map<string, { totals: Totals[]; harnessTokens: Record<string, number> }>();
+  // byDay (including weighted per-bucket TTFT sums/counts)
+  const dayMap = new Map<string, { totals: Totals[]; harnessTokens: Record<string, number>; anyDayTtft: boolean; ttftSumMs: number; ttftSamples: number }>();
   for (const { report } of entries) {
     for (const d of report.byDay ?? []) {
-      const bucket = dayMap.get(d.date) ?? { totals: [], harnessTokens: {} };
+      const bucket = dayMap.get(d.date) ?? { totals: [], harnessTokens: {}, anyDayTtft: false, ttftSumMs: 0, ttftSamples: 0 };
       bucket.totals.push(d);
       if (d.harnessTokens) {
         for (const [h, tok] of Object.entries(d.harnessTokens)) {
           bucket.harnessTokens[h] = mergeNumber(bucket.harnessTokens[h], tok);
+        }
+      }
+      if (d.avgFirstTokenMs !== undefined) {
+        bucket.anyDayTtft = true;
+        if (typeof d.avgFirstTokenMs === "number" && Number.isFinite(d.avgFirstTokenMs) && d.avgFirstTokenMs >= 0) {
+          const sampleCount = typeof d.ttftSamples === "number" && d.ttftSamples > 0 ? d.ttftSamples : Math.max(1, d.turns || 1);
+          const sumMs = typeof d.ttftSumMs === "number" && Number.isFinite(d.ttftSumMs) ? d.ttftSumMs : d.avgFirstTokenMs * sampleCount;
+          bucket.ttftSumMs += sumMs;
+          bucket.ttftSamples += sampleCount;
         }
       }
       dayMap.set(d.date, bucket);
@@ -897,6 +1181,12 @@ export function mergeUsageReports<R extends Report>(entries: HostTaggedReport<R>
       date,
       ...mergeTotals(b.totals),
       ...(Object.keys(b.harnessTokens).length ? { harnessTokens: b.harnessTokens } : {}),
+      ...(b.anyDayTtft
+        ? {
+            avgFirstTokenMs: b.ttftSamples > 0 ? Math.round(b.ttftSumMs / b.ttftSamples) : null,
+            ...(b.ttftSamples > 0 ? { ttftSamples: b.ttftSamples, ttftSumMs: b.ttftSumMs } : {}),
+          }
+        : {}),
     }));
 
   // byGroup
@@ -928,20 +1218,25 @@ export function mergeUsageReports<R extends Report>(entries: HostTaggedReport<R>
 
   // byBot (scoped by host so two bots with the same id/name on different hosts stay distinct; suffix name on collision)
   const botNameHosts = new Map<string, Set<string>>();
+  const noteBotName = (hostId: string, name: string | undefined) => {
+    if (!name) return;
+    const key = name.toLowerCase();
+    const set = botNameHosts.get(key) ?? new Set<string>();
+    set.add(hostId);
+    botNameHosts.set(key, set);
+  };
   for (const { hostId, report } of entries) {
-    for (const b of report.byBot ?? []) {
-      const key = b.name.toLowerCase();
-      const set = botNameHosts.get(key) ?? new Set<string>();
-      set.add(hostId);
-      botNameHosts.set(key, set);
-    }
+    for (const b of report.byBot ?? []) noteBotName(hostId, b.name);
+    for (const b of report.bots ?? []) noteBotName(hostId, b.name);
+    for (const c of report.byChatContext ?? []) noteBotName(hostId, c.botName);
   }
+  const displayBotName = (name: string, hostName: string) =>
+    (botNameHosts.get(name.toLowerCase())?.size ?? 0) > 1 ? name + " · " + hostName : name;
   const botMap = new Map<string, { botId: string; name: string; rows: Totals[] }>();
-  for (const { hostId, hostName, isPrimary, report, scopeId } of entries) {
+  for (const { hostName, isPrimary, report, scopeId } of entries) {
     for (const b of report.byBot ?? []) {
       const scopedBotId = !isPrimary && scopeId ? scopeId(b.botId) : b.botId;
-      const dupName = (botNameHosts.get(b.name.toLowerCase())?.size ?? 0) > 1;
-      const displayName = dupName ? b.name + " · " + hostName : b.name;
+      const displayName = displayBotName(b.name, hostName);
       const cur = botMap.get(scopedBotId) ?? { botId: scopedBotId, name: displayName, rows: [] };
       cur.rows.push(b);
       botMap.set(scopedBotId, cur);
@@ -950,6 +1245,21 @@ export function mergeUsageReports<R extends Report>(entries: HostTaggedReport<R>
   const byBot = [...botMap.values()]
     .map(({ botId, name, rows }) => ({ botId, name, ...mergeTotals(rows) }))
     .sort(order);
+
+  // bots picker options (across all hosts, scoped for non-primary hosts)
+  const pickerBotsMap = new Map<string, string>();
+  let anyPickerBots = false;
+  for (const { hostName, isPrimary, report, scopeId } of entries) {
+    if (!report.bots) continue;
+    anyPickerBots = true;
+    for (const b of report.bots) {
+      const scopedBotId = !isPrimary && scopeId ? scopeId(b.id) : b.id;
+      pickerBotsMap.set(scopedBotId, displayBotName(b.name, hostName));
+    }
+  }
+  const bots = anyPickerBots
+    ? [...pickerBotsMap.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+    : undefined;
 
   // byHarness
   const harnessMap = new Map<string, { harness: string; label: string; rows: Totals[] }>();
@@ -1040,8 +1350,258 @@ export function mergeUsageReports<R extends Report>(entries: HostTaggedReport<R>
 
   const decisions = mergeDecisions(entries.map((e) => e.report.decisions));
 
+  // Cross-chat context breakdown & TTFT: combine raw sums, turn counts, max peak, and pooled sorted TTFT samples.
+  const anyContext = entries.some((e) => e.report.context !== undefined || e.report.byChatContext !== undefined);
+  let mergedByChatContext: ChatContextRow[] | undefined;
+  let mergedContext: ContextSummary | undefined;
+  if (anyContext) {
+    type ChatAcc = {
+      chatId: string;
+      title: string;
+      botId: string;
+      botName: string;
+      turns: number;
+      contextTurns: number;
+      peakContext: number;
+      system: number;
+      tools: number;
+      subagents: number;
+      conversation: number;
+      ttftTurns: number;
+      ttftSumMs: number;
+      ttftPool: number[];
+      allTtftSamples: boolean;
+      p50Weighted: number;
+      p50Weight: number;
+    };
+    const chatCtxMap = new Map<string, ChatAcc>();
+    let anyChatCtx = false;
+    for (const { hostName, isPrimary, report, scopeId } of entries) {
+      if (!report.byChatContext) continue;
+      anyChatCtx = true;
+      for (const row of report.byChatContext) {
+        const scopedChatId = !isPrimary && scopeId ? scopeId(row.chatId) : row.chatId;
+        const scopedBotId = !isPrimary && scopeId && row.botId ? scopeId(row.botId) : row.botId;
+        const botName = displayBotName(row.botName, hostName);
+        const acc = chatCtxMap.get(scopedChatId) ?? {
+          chatId: scopedChatId,
+          title: row.title,
+          botId: scopedBotId,
+          botName,
+          turns: 0,
+          contextTurns: 0,
+          peakContext: 0,
+          system: 0,
+          tools: 0,
+          subagents: 0,
+          conversation: 0,
+          ttftTurns: 0,
+          ttftSumMs: 0,
+          ttftPool: [],
+          allTtftSamples: true,
+          p50Weighted: 0,
+          p50Weight: 0,
+        };
+        acc.turns += row.turns || 0;
+        const cTurns = row.contextTurns || 0;
+        if (cTurns > 0) {
+          acc.contextTurns += cTurns;
+          acc.system += row.sums ? row.sums.system : (row.system ?? 0) * cTurns;
+          acc.tools += row.sums ? row.sums.tools : (row.tools ?? 0) * cTurns;
+          acc.subagents += row.sums ? row.sums.subagents : (row.subagents ?? 0) * cTurns;
+          acc.conversation += row.sums ? row.sums.conversation : (row.conversation ?? 0) * cTurns;
+          if (typeof row.peakContext === "number" && row.peakContext > acc.peakContext) acc.peakContext = row.peakContext;
+        }
+        const tTurns = row.ttftTurns || 0;
+        if (tTurns > 0) {
+          acc.ttftTurns += tTurns;
+          acc.ttftSumMs += row.sums ? row.sums.ttftMs : (row.avgFirstTokenMs ?? 0) * tTurns;
+          const samples = row.samples?.firstTokenMs;
+          if (Array.isArray(samples) && samples.length === tTurns) {
+            acc.ttftPool.push(...samples);
+          } else {
+            acc.allTtftSamples = false;
+          }
+          if (typeof row.p50FirstTokenMs === "number" && Number.isFinite(row.p50FirstTokenMs)) {
+            acc.p50Weighted += row.p50FirstTokenMs * tTurns;
+            acc.p50Weight += tTurns;
+          }
+        }
+        chatCtxMap.set(scopedChatId, acc);
+      }
+    }
+    if (anyChatCtx) {
+      mergedByChatContext = sortChatContextRows(
+        [...chatCtxMap.values()].map((acc) => {
+          const totalSum = acc.system + acc.tools + acc.subagents + acc.conversation;
+          const hasCtx = acc.contextTurns > 0 && totalSum > 0;
+          const sortedPool = acc.allTtftSamples && acc.ttftPool.length ? [...acc.ttftPool].sort((a, b) => a - b) : null;
+          return {
+            chatId: acc.chatId,
+            title: acc.title,
+            botId: acc.botId,
+            botName: acc.botName,
+            turns: acc.turns,
+            contextTurns: acc.contextTurns,
+            avgContext: hasCtx ? Math.round(totalSum / acc.contextTurns) : null,
+            peakContext: hasCtx ? acc.peakContext : null,
+            system: hasCtx ? Math.round(acc.system / acc.contextTurns) : null,
+            tools: hasCtx ? Math.round(acc.tools / acc.contextTurns) : null,
+            subagents: hasCtx ? Math.round(acc.subagents / acc.contextTurns) : null,
+            conversation: hasCtx ? Math.round(acc.conversation / acc.contextTurns) : null,
+            overheadPct: hasCtx ? Math.round(((acc.system + acc.tools + acc.subagents) / totalSum) * 100) : null,
+            ttftTurns: acc.ttftTurns,
+            avgFirstTokenMs: acc.ttftTurns > 0 ? Math.round(acc.ttftSumMs / acc.ttftTurns) : null,
+            p50FirstTokenMs: acc.ttftTurns > 0 ? (sortedPool ? medianOf(sortedPool) : (acc.p50Weight > 0 ? Math.round(acc.p50Weighted / acc.p50Weight) : null)) : null,
+            sums: {
+              system: acc.system,
+              tools: acc.tools,
+              subagents: acc.subagents,
+              conversation: acc.conversation,
+              ttftMs: acc.ttftSumMs,
+            },
+            ...(sortedPool ? { samples: { firstTokenMs: sortedPool } } : {}),
+          };
+        }),
+        "context",
+      );
+    }
+
+    let measuredTurns = 0;
+    let contextTurns = 0;
+    let peakContext = 0;
+    let sysSum = 0;
+    let toolsSum = 0;
+    let subSum = 0;
+    let convSum = 0;
+    let ttftTurns = 0;
+    let ttftSumMs = 0;
+    let fallbackChats = 0;
+    const ttftPool: number[] = [];
+    let allTtftSamples = true;
+    let p50Weighted = 0;
+    let p50Weight = 0;
+    let p95Weighted = 0;
+    let p95Weight = 0;
+    const fallbackExtremes: ContextChatExtreme[] = [];
+
+    for (const { hostName, isPrimary, report, scopeId } of entries) {
+      const c = report.context;
+      if (!c) continue;
+      measuredTurns += c.measuredTurns || 0;
+      const cTurns = c.contextTurns || 0;
+      if (cTurns > 0) {
+        contextTurns += cTurns;
+        sysSum += c.sums ? c.sums.system : (c.system ?? 0) * cTurns;
+        toolsSum += c.sums ? c.sums.tools : (c.tools ?? 0) * cTurns;
+        subSum += c.sums ? c.sums.subagents : (c.subagents ?? 0) * cTurns;
+        convSum += c.sums ? c.sums.conversation : (c.conversation ?? 0) * cTurns;
+        if (typeof c.peakContext === "number" && c.peakContext > peakContext) peakContext = c.peakContext;
+      }
+      const tTurns = c.ttftTurns || 0;
+      if (tTurns > 0) {
+        ttftTurns += tTurns;
+        ttftSumMs += c.sums ? c.sums.ttftMs : (c.avgFirstTokenMs ?? 0) * tTurns;
+        const samples = c.samples?.firstTokenMs;
+        if (Array.isArray(samples) && samples.length === tTurns) {
+          ttftPool.push(...samples);
+        } else {
+          allTtftSamples = false;
+        }
+        if (typeof c.p50FirstTokenMs === "number" && Number.isFinite(c.p50FirstTokenMs)) {
+          p50Weighted += c.p50FirstTokenMs * tTurns;
+          p50Weight += tTurns;
+        }
+        if (typeof c.p95FirstTokenMs === "number" && Number.isFinite(c.p95FirstTokenMs)) {
+          p95Weighted += c.p95FirstTokenMs * tTurns;
+          p95Weight += tTurns;
+        }
+      }
+      if (!report.byChatContext) {
+        fallbackChats += c.measuredChats || 0;
+        for (const extreme of [c.fastestChat, c.slowestChat]) {
+          if (!extreme) continue;
+          fallbackExtremes.push({
+            ...extreme,
+            chatId: !isPrimary && scopeId ? scopeId(extreme.chatId) : extreme.chatId,
+            botId: !isPrimary && scopeId && extreme.botId ? scopeId(extreme.botId) : extreme.botId,
+            botName: displayBotName(extreme.botName, hostName),
+          });
+        }
+      }
+    }
+
+    const totalSum = sysSum + toolsSum + subSum + convSum;
+    const hasCtx = contextTurns > 0 && totalSum > 0;
+    const sortedTtft = allTtftSamples && ttftPool.length ? [...ttftPool].sort((a, b) => a - b) : null;
+    const extremeMap = new Map<string, ContextChatExtreme>();
+    for (const row of mergedByChatContext ?? []) {
+      if (row.avgFirstTokenMs !== null) {
+        extremeMap.set(row.chatId, {
+          chatId: row.chatId,
+          title: row.title,
+          botId: row.botId,
+          botName: row.botName,
+          avgFirstTokenMs: row.avgFirstTokenMs,
+          ttftTurns: row.ttftTurns,
+        });
+      }
+    }
+    for (const ex of fallbackExtremes) {
+      if (!extremeMap.has(ex.chatId)) extremeMap.set(ex.chatId, ex);
+    }
+    const sortedExtremes = [...extremeMap.values()].sort(
+      (a, b) => a.avgFirstTokenMs - b.avgFirstTokenMs || a.title.localeCompare(b.title) || a.chatId.localeCompare(b.chatId),
+    );
+    mergedContext = {
+      measuredChats: (mergedByChatContext?.length ?? 0) + fallbackChats,
+      measuredTurns,
+      contextTurns,
+      avgContext: hasCtx ? Math.round(totalSum / contextTurns) : null,
+      peakContext: hasCtx ? peakContext : null,
+      system: hasCtx ? Math.round(sysSum / contextTurns) : null,
+      tools: hasCtx ? Math.round(toolsSum / contextTurns) : null,
+      subagents: hasCtx ? Math.round(subSum / contextTurns) : null,
+      conversation: hasCtx ? Math.round(convSum / contextTurns) : null,
+      shares: hasCtx
+        ? {
+            system: sysSum / totalSum,
+            tools: toolsSum / totalSum,
+            subagents: subSum / totalSum,
+            conversation: convSum / totalSum,
+          }
+        : null,
+      overheadPct: hasCtx ? Math.round(((sysSum + toolsSum + subSum) / totalSum) * 100) : null,
+      overheadTokens: hasCtx ? Math.round((sysSum + toolsSum + subSum) / contextTurns) : null,
+      ttftTurns,
+      avgFirstTokenMs: ttftTurns > 0 ? Math.round(ttftSumMs / ttftTurns) : null,
+      p50FirstTokenMs: ttftTurns > 0 ? (sortedTtft ? medianOf(sortedTtft) : (p50Weight > 0 ? Math.round(p50Weighted / p50Weight) : null)) : null,
+      p95FirstTokenMs: ttftTurns > 0 ? (sortedTtft ? percentileSorted(sortedTtft, 95) : (p95Weight > 0 ? Math.round(p95Weighted / p95Weight) : null)) : null,
+      fastestChat: sortedExtremes[0] ?? null,
+      slowestChat: sortedExtremes.length > 1 ? sortedExtremes[sortedExtremes.length - 1] : null,
+      sums: {
+        system: sysSum,
+        tools: toolsSum,
+        subagents: subSum,
+        conversation: convSum,
+        ttftMs: ttftSumMs,
+      },
+      ...(sortedTtft ? { samples: { firstTokenMs: sortedTtft } } : {}),
+    };
+  }
+
+  let mergedBotId: string | undefined;
+  for (const { isPrimary, report, scopeId } of entries) {
+    if (report.botId && report.botId !== "__other_host__") {
+      mergedBotId = !isPrimary && scopeId ? scopeId(report.botId) : report.botId;
+      break;
+    }
+  }
+  const { botId: _firstBotId, ...baseFirst } = first;
+
   return {
-    ...first,
+    ...baseFirst,
+    ...(mergedBotId ? { botId: mergedBotId } : {}),
     totals: mergeTotals(entries.map((e) => e.report.totals)),
     byDay,
     ...(byGroup ? { byGroup } : {}),
@@ -1051,8 +1611,11 @@ export function mergeUsageReports<R extends Report>(entries: HostTaggedReport<R>
     ...(bySource ? { bySource } : {}),
     ...(hasHour ? { byHour } : {}),
     ...(harnesses ? { harnesses } : {}),
+    ...(bots ? { bots } : {}),
     ...(topChats ? { topChats } : {}),
     ...(anyTips ? { tips } : {}),
     ...(decisions ? { decisions } : { decisions: undefined }),
-  };
+    ...(mergedContext ? { context: mergedContext } : {}),
+    ...(mergedByChatContext ? { byChatContext: mergedByChatContext } : {}),
+  } as R;
 }

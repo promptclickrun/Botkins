@@ -74,6 +74,27 @@ const median = (list) => {
   const mid = sorted.length >> 1;
   return sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
 };
+/** Nearest-rank percentile on a pre-sorted ascending array of numbers, or null when empty. */
+export function percentileSorted(sorted, p) {
+  if (!sorted.length) return null;
+  if (sorted.length === 1) return Math.round(sorted[0]);
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
+  return Math.round(sorted[index]);
+}
+/** Extracts a valid 4-part context breakdown snapshot from a run, or null when absent or empty. */
+export function runContextBreakdown(run) {
+  const b = run?.contextBreakdown;
+  if (!b || typeof b !== "object") return null;
+  const part = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : null);
+  const system = part(b.system);
+  const tools = part(b.tools);
+  const subagents = part(b.subagents);
+  const conversation = part(b.conversation);
+  if (system === null || tools === null || subagents === null || conversation === null) return null;
+  const total = system + tools + subagents + conversation;
+  if (total <= 0) return null;
+  return { system, tools, subagents, conversation, total };
+}
 // The samples behind each row's performance, kept apart while a report is made.
 const SAMPLES = Symbol("samples");
 function measure(total, run) {
@@ -467,27 +488,101 @@ export function usageReport(state, { days = 30, now = Date.now(), timeZone, harn
   else for (let i = days - 1; i >= 0; i--) byDay.set(dayKey(now - i * DAY, timeZone), { date: dayKey(now - i * DAY, timeZone), ...blank() });
   const byModel = new Map(),
     byBot = new Map(),
-    byHarness = new Map();
+    byHarness = new Map(),
+    byChatCtx = new Map(),
+    dayTtft = new Map();
+  const ctxTotals = {
+    measuredTurns: 0,
+    contextTurns: 0,
+    peakContext: 0,
+    system: 0,
+    tools: 0,
+    subagents: 0,
+    conversation: 0,
+    ttftSamples: [],
+    ttftSumMs: 0,
+  };
+  const chatOfId = new Map(state.chats.map((c) => [c.id, c]));
+  const botNameOfId = new Map(state.bots.map((b) => [b.id, b.name]));
   const botOf = new Map(state.chats.map((c) => [c.id, c.botId]));
   for (const run of runs) {
     add(totals, run);
     measure(totals, run);
-    const day = byDay.get(bucketOf(run.time)) ?? byDay.set(bucketOf(run.time), { date: bucketOf(run.time), ...blank() }).get(bucketOf(run.time));
+    const dayKeyStr = bucketOf(run.time);
+    const day = byDay.get(dayKeyStr) ?? byDay.set(dayKeyStr, { date: dayKeyStr, ...blank() }).get(dayKeyStr);
     add(day, run);
     const period = groupKey(day.date, group);
     if (!byGroup.has(period)) byGroup.set(period, { key: period, ...blank() });
     add(byGroup.get(period), run);
     if (run.chatId) {
       if (!byChat.has(run.chatId)) {
-        const chat = state.chats.find((c) => c.id === run.chatId);
+        const chat = chatOfId.get(run.chatId);
         byChat.set(run.chatId, { chatId: run.chatId, title: chat?.title || "Deleted chat", botId: chat?.botId ?? "", ...blank() });
       }
       add(byChat.get(run.chatId), run);
     }
     const runBotId = botIdOf(run, botOfChat);
+    const ctx = runContextBreakdown(run);
+    const hasTtft = typeof run.firstTokenMs === "number" && Number.isFinite(run.firstTokenMs) && run.firstTokenMs >= 0;
+    const ttftMs = hasTtft ? Math.round(run.firstTokenMs) : null;
+    if (ctx || ttftMs !== null) {
+      ctxTotals.measuredTurns++;
+      if (ctx) {
+        ctxTotals.contextTurns++;
+        ctxTotals.system += ctx.system;
+        ctxTotals.tools += ctx.tools;
+        ctxTotals.subagents += ctx.subagents;
+        ctxTotals.conversation += ctx.conversation;
+        if (ctx.total > ctxTotals.peakContext) ctxTotals.peakContext = ctx.total;
+      }
+      if (ttftMs !== null) {
+        ctxTotals.ttftSamples.push(ttftMs);
+        ctxTotals.ttftSumMs += ttftMs;
+        const bucket = dayTtft.get(dayKeyStr) ?? { sum: 0, count: 0 };
+        bucket.sum += ttftMs;
+        bucket.count++;
+        dayTtft.set(dayKeyStr, bucket);
+      }
+      if (run.chatId) {
+        let entry = byChatCtx.get(run.chatId);
+        if (!entry) {
+          const chat = chatOfId.get(run.chatId);
+          const cidBotId = chat?.botId ?? runBotId;
+          entry = {
+            chatId: run.chatId,
+            title: chat?.title || "Deleted chat",
+            botId: cidBotId,
+            botName: botNameOfId.get(cidBotId) ?? "Deleted bot",
+            turns: 0,
+            contextTurns: 0,
+            peakContext: 0,
+            system: 0,
+            tools: 0,
+            subagents: 0,
+            conversation: 0,
+            ttftSamples: [],
+            ttftSumMs: 0,
+          };
+          byChatCtx.set(run.chatId, entry);
+        }
+        entry.turns++;
+        if (ctx) {
+          entry.contextTurns++;
+          entry.system += ctx.system;
+          entry.tools += ctx.tools;
+          entry.subagents += ctx.subagents;
+          entry.conversation += ctx.conversation;
+          if (ctx.total > entry.peakContext) entry.peakContext = ctx.total;
+        }
+        if (ttftMs !== null) {
+          entry.ttftSamples.push(ttftMs);
+          entry.ttftSumMs += ttftMs;
+        }
+      }
+    }
     const pair = runBotId + "\n" + modelOf(run);
     if (!byBotModel.has(pair)) {
-      byBotModel.set(pair, { botId: runBotId, name: state.bots.find((b) => b.id === runBotId)?.name ?? "Deleted bot", model: modelOf(run), ...blank() });
+      byBotModel.set(pair, { botId: runBotId, name: botNameOfId.get(runBotId) ?? "Deleted bot", model: modelOf(run), ...blank() });
     }
     add(byBotModel.get(pair), run);
     // Each day's tokens by harness, for the share-over-time chart.
@@ -509,7 +604,7 @@ export function usageReport(state, { days = 30, now = Date.now(), timeZone, harn
     measure(byModel.get(key), run);
     const botId = botIdOf(run, botOf);
     if (!byBot.has(botId))
-      byBot.set(botId, { botId, name: state.bots.find((b) => b.id === botId)?.name ?? "Deleted bot", ...blank() });
+      byBot.set(botId, { botId, name: botNameOfId.get(botId) ?? "Deleted bot", ...blank() });
     add(byBot.get(botId), run);
     measure(byBot.get(botId), run);
     const id = harnessOf(run);
@@ -524,13 +619,106 @@ export function usageReport(state, { days = 30, now = Date.now(), timeZone, harn
   for (const day of byDay.values()) {
     const period = groupKey(day.date, group);
     if (!byGroup.has(period)) byGroup.set(period, { key: period, ...blank() });
+    const bucketTtft = dayTtft.get(day.date);
+    day.avgFirstTokenMs = bucketTtft && bucketTtft.count > 0 ? Math.round(bucketTtft.sum / bucketTtft.count) : null;
+    if (bucketTtft && bucketTtft.count > 0) {
+      day.ttftSamples = bucketTtft.count;
+      day.ttftSumMs = bucketTtft.sum;
+    }
   }
+  const byChatContext = [...byChatCtx.values()]
+    .map((entry) => {
+      const totalSum = entry.system + entry.tools + entry.subagents + entry.conversation;
+      const hasCtx = entry.contextTurns > 0 && totalSum > 0;
+      const sortedTtft = entry.ttftSamples.toSorted((a, b) => a - b);
+      const ttftTurns = sortedTtft.length;
+      return {
+        chatId: entry.chatId,
+        title: entry.title,
+        botId: entry.botId,
+        botName: entry.botName,
+        turns: entry.turns,
+        contextTurns: entry.contextTurns,
+        avgContext: hasCtx ? Math.round(totalSum / entry.contextTurns) : null,
+        peakContext: hasCtx ? entry.peakContext : null,
+        system: hasCtx ? Math.round(entry.system / entry.contextTurns) : null,
+        tools: hasCtx ? Math.round(entry.tools / entry.contextTurns) : null,
+        subagents: hasCtx ? Math.round(entry.subagents / entry.contextTurns) : null,
+        conversation: hasCtx ? Math.round(entry.conversation / entry.contextTurns) : null,
+        overheadPct: hasCtx ? Math.round(((entry.system + entry.tools + entry.subagents) / totalSum) * 100) : null,
+        ttftTurns,
+        avgFirstTokenMs: ttftTurns > 0 ? Math.round(entry.ttftSumMs / ttftTurns) : null,
+        p50FirstTokenMs: median(sortedTtft),
+        sums: {
+          system: entry.system,
+          tools: entry.tools,
+          subagents: entry.subagents,
+          conversation: entry.conversation,
+          ttftMs: entry.ttftSumMs,
+        },
+        samples: { firstTokenMs: sortedTtft },
+      };
+    })
+    .sort((a, b) => (b.avgContext ?? -1) - (a.avgContext ?? -1) || (b.avgFirstTokenMs ?? -1) - (a.avgFirstTokenMs ?? -1) || b.turns - a.turns || a.title.localeCompare(b.title));
+  const ttftChats = byChatContext
+    .filter((row) => row.avgFirstTokenMs !== null)
+    .toSorted((a, b) => a.avgFirstTokenMs - b.avgFirstTokenMs || a.title.localeCompare(b.title) || a.chatId.localeCompare(b.chatId));
+  const toExtreme = (row) => ({
+    chatId: row.chatId,
+    title: row.title,
+    botId: row.botId,
+    botName: row.botName,
+    avgFirstTokenMs: row.avgFirstTokenMs,
+    ttftTurns: row.ttftTurns,
+  });
+  const ctxTotalSum = ctxTotals.system + ctxTotals.tools + ctxTotals.subagents + ctxTotals.conversation;
+  const hasCtxTotals = ctxTotals.contextTurns > 0 && ctxTotalSum > 0;
+  const sortedAllTtft = ctxTotals.ttftSamples.toSorted((a, b) => a - b);
+  const allTtftTurns = sortedAllTtft.length;
+  const context = {
+    measuredChats: byChatContext.length,
+    measuredTurns: ctxTotals.measuredTurns,
+    contextTurns: ctxTotals.contextTurns,
+    avgContext: hasCtxTotals ? Math.round(ctxTotalSum / ctxTotals.contextTurns) : null,
+    peakContext: hasCtxTotals ? ctxTotals.peakContext : null,
+    system: hasCtxTotals ? Math.round(ctxTotals.system / ctxTotals.contextTurns) : null,
+    tools: hasCtxTotals ? Math.round(ctxTotals.tools / ctxTotals.contextTurns) : null,
+    subagents: hasCtxTotals ? Math.round(ctxTotals.subagents / ctxTotals.contextTurns) : null,
+    conversation: hasCtxTotals ? Math.round(ctxTotals.conversation / ctxTotals.contextTurns) : null,
+    shares: hasCtxTotals
+      ? {
+          system: ctxTotals.system / ctxTotalSum,
+          tools: ctxTotals.tools / ctxTotalSum,
+          subagents: ctxTotals.subagents / ctxTotalSum,
+          conversation: ctxTotals.conversation / ctxTotalSum,
+        }
+      : null,
+    overheadPct: hasCtxTotals ? Math.round(((ctxTotals.system + ctxTotals.tools + ctxTotals.subagents) / ctxTotalSum) * 100) : null,
+    overheadTokens: hasCtxTotals ? Math.round((ctxTotals.system + ctxTotals.tools + ctxTotals.subagents) / ctxTotals.contextTurns) : null,
+    ttftTurns: allTtftTurns,
+    avgFirstTokenMs: allTtftTurns > 0 ? Math.round(ctxTotals.ttftSumMs / allTtftTurns) : null,
+    p50FirstTokenMs: median(sortedAllTtft),
+    p95FirstTokenMs: percentileSorted(sortedAllTtft, 95),
+    fastestChat: ttftChats[0] ? toExtreme(ttftChats[0]) : null,
+    slowestChat: ttftChats.length > 1 ? toExtreme(ttftChats.at(-1)) : null,
+    sums: {
+      system: ctxTotals.system,
+      tools: ctxTotals.tools,
+      subagents: ctxTotals.subagents,
+      conversation: ctxTotals.conversation,
+      ttftMs: ctxTotals.ttftSumMs,
+    },
+    samples: { firstTokenMs: sortedAllTtft },
+  };
   const models = [...byModel.values()].map(settle).sort(order);
   const chats = [...byChat.values()]
     .filter((row) => row.apiPriced > 0)
     .sort((a, b) => b.apiCost - a.apiCost || b.turns - a.turns)
     .slice(0, 10)
-    .map((row) => ({ ...row, botName: state.bots.find((b) => b.id === row.botId)?.name ?? "Deleted bot" }));
+    .map((row) => ({ ...row, botName: botNameOfId.get(row.botId) ?? "Deleted bot" }));
+  const pickerBots = [...new Set(every.map((run) => botIdOf(run, botOfChat)).filter(Boolean))]
+    .map((id) => ({ id, name: botNameOfId.get(id) ?? "Deleted bot" }))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   return {
     days: custom ? Math.max(1, Math.round((custom.to - custom.from) / DAY)) : days,
     ...(custom && { range: custom, bucket: buckets.unit }),
@@ -554,9 +742,12 @@ export function usageReport(state, { days = 30, now = Date.now(), timeZone, harn
     byHarness: [...byHarness.values()].map(settle).sort(order),
     bySource: [...bySource.values()].sort((a, b) => b.turns - a.turns),
     byHour,
+    context,
+    byChatContext,
     ...(decisionCalls.length && { decisions: decisionSummary(decisionCalls) }),
     ...(only !== undefined && { harness: only }),
     harnesses: [...new Set(every.map(harnessOf))].map((id) => ({ id, label: harnessLabel(id) })).sort((a, b) => a.label.localeCompare(b.label)),
+    bots: pickerBots,
   };
 }
 

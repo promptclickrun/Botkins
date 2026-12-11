@@ -89,6 +89,52 @@ export type PooledHostSnapshot = {
   texts: Record<string, { stream: string; thinking: string } | undefined>;
 };
 
+/**
+ * Shapes a UsageFilter for a single target computer: unscopes a matching scoped botId, maps a
+ * foreign host's botId to the valid "__other_host__" sentinel so USAGE_ID never rejects "~", and
+ * strips botId/group when the target computer predates usage-cost-v2.
+ */
+export function usageFilterForHost(
+  filter: import("@/link/types").UsageFilter | undefined,
+  { targetHostId, primaryId, supportsCostV2 = true }: { targetHostId?: string; primaryId?: string; supportsCostV2?: boolean },
+): import("@/link/types").UsageFilter | undefined {
+  if (!filter) return undefined;
+  if (!supportsCostV2) {
+    const out: import("@/link/types").UsageFilter = {};
+    if (filter.harness) out.harness = filter.harness;
+    if (filter.range) out.range = filter.range;
+    return Object.keys(out).length ? out : undefined;
+  }
+  if (!filter.botId) return filter;
+  const parsed = parseScopedId(filter.botId);
+  const botHostId = parsed ? parsed.hostId : primaryId;
+  const rawBotId = parsed ? parsed.rawId : filter.botId;
+  if (parsed && (!targetHostId || botHostId !== targetHostId)) {
+    return { ...filter, botId: "__other_host__" };
+  }
+  if (!parsed && primaryId && targetHostId && botHostId !== targetHostId) {
+    return { ...filter, botId: "__other_host__" };
+  }
+  return { ...filter, botId: rawBotId };
+}
+
+/**
+ * Resolves the raw botId for a target export host, returning "" when the selected bot belongs to a
+ * different computer or no bot filter is active.
+ */
+export function exportBotIdForHost(
+  botId: string | undefined,
+  { exportHostId, primaryId }: { exportHostId?: string; primaryId?: string },
+): string {
+  if (!botId) return "";
+  const parsed = parseScopedId(botId);
+  const botHostId = parsed ? parsed.hostId : primaryId;
+  const target = exportHostId ?? primaryId;
+  if (parsed && (!target || botHostId !== target)) return "";
+  if (!parsed && target && botHostId && botHostId !== target) return "";
+  return parsed ? parsed.rawId : botId;
+}
+
 export function scopeId(hostId: string, rawId: string): string {
   if (!rawId || !hostId) return rawId;
   if (rawId.startsWith(SCOPED_PREFIX)) return rawId;

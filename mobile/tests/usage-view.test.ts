@@ -19,7 +19,8 @@ const report: Report = {
 };
 
 test("the sections of Usage, in the order the phone's menu lists them", () => {
-  assert.deepEqual(USAGE_TABS.map((t) => t.label), ["Overview", "Harnesses", "Models", "Bots", "Activity", "Plans & limits"]);
+  assert.deepEqual(USAGE_TABS.map((t) => t.label), ["Overview", "Context", "Harnesses", "Models", "Bots", "Activity", "Plans & limits"]);
+  assert.ok(isUsageTab("context"));
   assert.ok(isUsageTab("activity") && !isUsageTab("nope"));
 });
 
