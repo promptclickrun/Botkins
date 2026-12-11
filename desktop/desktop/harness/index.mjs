@@ -1,7 +1,7 @@
 // The harness: what runs a bot's turn (the loop, the tools, the approvals) around the model.
 //
-// Five choices (settings.harness). Settings shows Botkins first, then "Other harnesses": Provider
-//   default, Copilot, Pi, OMP (HARNESS_MENU). The order below (HARNESSES) is the fallback order.
+// Four choices (settings.harness). Settings shows Botkins first, then "Other harnesses": Provider
+//   default, Copilot, Pi (HARNESS_MENU). The order below (HARNESSES) is the fallback order.
 //   Botkins (on the Next engine) is the default for new workspaces and for defaulted workspaces
 //   that move once via settings.harnessDefaultsVersion when Next is available here (Workspace's
 //   loader). Deliberate harness or engine picks stay intact. While nobody chose, a harness whose
@@ -20,8 +20,6 @@
 //   "botkins"   Botkins built-in (desktop/providers/botkins) runs the same models inside the
 //               Botkins app itself using Pi's libraries, with no separate program to install,
 //               each answered through the same gateway.
-//   "omp"       OMP (omp.sh), the enhanced Pi harness, runs the same models through the same
-//               gateway and Botkins safety layer.
 //
 // How the gateway reaches each provider's models (no sign-in ever reaches a harness):
 //   ChatGPT   the person's ChatGPT plan, with Codex's sign-in (chatgpt.mjs)
@@ -33,9 +31,9 @@
 //             OpenCode keeps its sign-ins.
 //
 // OpenRouter, Azure Foundry and an OpenAI endpoint (desktop/providers/keyed) are model endpoints
-// with no program of their own, so a harness always runs their turns: Pi, Botkins built-in, or
-// OMP when one of those is chosen, Pi (else OMP) when "provider" is chosen, the Copilot runtime
-// when "copilot" is. The person's key stays in the gateway (gateway.mjs, /key/<provider>).
+// with no program of their own, so a harness always runs their turns: Pi or Botkins built-in when
+// one of those is chosen, Pi when "provider" is chosen, the Copilot runtime when "copilot" is. The
+// person's key stays in the gateway (gateway.mjs, /key/<provider>).
 //
 // The ACP agents (desktop/providers/acp) are whole agents with no model endpoint of their own:
 // the Agent Client Protocol carries prompts and tool calls of the agent's own loop, never one
@@ -48,15 +46,15 @@ import { friendlyModel } from "../modelnames.mjs";
 import { KEYED, KEYED_IDS } from "../providers/keyed/config.mjs";
 import { copilotApi } from "../providers/copilot/relay.mjs";
 
-export const HARNESSES = ["botkins", "pi", "provider", "copilot", "omp"];
+export const HARNESSES = ["botkins", "pi", "provider", "copilot"];
 export const DEFAULT_HARNESS = "botkins";
 /** The default before Botkins: what an existing workspace that never chose a harness runs. */
 export const EARLIER_DEFAULT_HARNESS = "pi";
 /** The program harnesses: each needs its program on this computer. */
-const PROGRAMS = ["pi", "omp"];
+const PROGRAMS = ["pi"];
 /** How long whether a program is on this computer is believed before it is looked for again. */
 const PROGRAM_CHECK_MS = 60_000;
-/** A saved choice made whole: anything unknown is the usual one. */
+/** A saved choice made whole: anything unknown (including retired "omp") is the usual one. */
 export const harnessField = (value) => (HARNESSES.includes(value) ? value : DEFAULT_HARNESS);
 
 /** The provider whose runtime is the one harness. */
@@ -65,9 +63,7 @@ export const HOST = "copilot";
 export const PI = "pi";
 /** The built-in Botkins harness (desktop/providers/botkins). */
 export const BOTKINS = "botkins";
-/** The enhanced Pi harness OMP (desktop/providers/omp). */
-export const OMP = "omp";
-const PI_COMPATIBLE = new Set([PI, BOTKINS, OMP]);
+const PI_COMPATIBLE = new Set([PI, BOTKINS]);
 /**
  * The plans the Copilot runtime can use for model requests, by the provider whose plan it is:
  * the name the runtime knows the connection by, and the format it speaks to the gateway.
@@ -134,7 +130,7 @@ export const PI_PLANS = {
   opencode: { name: "botkins-opencode", title: "OpenCode", api: "openai-completions", path: "/opencode", compat: { supportsDeveloperRole: false, supportsStore: false, promptCacheKeyMode: "enabled" } },
 };
 /**
- * GitHub Copilot's connections for Pi and OMP: one for each API Copilot's models speak, since a
+ * GitHub Copilot's connections for Pi: one for each API Copilot's models speak, since a
  * connection has one (copilotApi in providers/copilot/relay.mjs says which a model speaks).
  */
 export const COPILOT_CONNECTIONS = {
@@ -188,7 +184,7 @@ const keyCompat = (id) => ({ supportsDeveloperRole: false, supportsLongCacheRete
 export class Harness {
   /**
    * @param options.providers  The registry (desktop/providers/index.mjs).
-   * @param options.choice     () => "copilot" | "provider" | "pi" | "botkins" | "omp", the person's setting.
+   * @param options.choice     () => "copilot" | "provider" | "pi" | "botkins", the person's setting.
    * @param options.dir        The data folder, for Claude Code's working folder.
    * @param options.bridge     The local tool server, which lists the runtime's tools to Claude Code.
    * @param options.version    Botkins' version.
@@ -243,10 +239,6 @@ export class Harness {
   get botkins() {
     return this.providers.byId.get(BOTKINS) ?? null;
   }
-  /** OMP, when this app has it. */
-  get omp() {
-    return this.providers.byId.get(OMP) ?? null;
-  }
   /**
    * The harness that runs turns: the person's choice, or while nobody chose, the default, or the
    * next in the order when the default's program isn't on this computer (as far as `checkPrograms`
@@ -274,9 +266,9 @@ export class Harness {
   }
   /**
    * Which harness runs a selection's turns when it isn't the model's own provider: "copilot" (the
-   * Copilot runtime), "pi", "botkins", "omp", or null (the provider runs them itself).
+   * Copilot runtime), "pi", "botkins", or null (the provider runs them itself).
    *   ChatGPT, Claude, OpenCode  the chosen harness; "provider" leaves each to its own program
-   *   GitHub Copilot             Pi, Botkins built-in, or OMP when chosen; its own runtime
+   *   GitHub Copilot             Pi or Botkins built-in when chosen; its own runtime
    *                              otherwise (that is the "copilot" harness), and always for its
    *                              "auto" model
    *   a key provider             always a harness (keyedVia)
@@ -292,22 +284,22 @@ export class Harness {
     if (PI_COMPATIBLE.has(choice) && this.providers.byId.has(choice)) return choice;
     return null;
   }
-  /** GitHub Copilot's models go to Pi or OMP when one is chosen and the runtime can lend its sign-in. */
+  /** GitHub Copilot's models go to Pi or Botkins built-in when one is chosen and the runtime can lend its sign-in. */
   copilotVia(choice, selection) {
     if (!PI_COMPATIBLE.has(choice) || !this.providers.byId.has(choice)) return null;
     if (selection.model === COPILOT_AUTO || typeof this.host?.relay !== "function" || !this.host.relay()) return null;
     return choice;
   }
   /**
-   * The route of a key provider's turns. They have no program, so every choice has one: Pi or OMP
-   * as chosen; for "provider", Pi, else OMP, while their program is on this computer; the Copilot
+   * The route of a key provider's turns. They have no program, so every choice has one: Pi or
+   * Botkins built-in as chosen; for "provider", Pi while it is registered; the Copilot
    * runtime for "copilot". Null when none can run them (the provider then says why).
    */
   keyedVia(choice) {
     const here = (id) => this.providers.byId.has(id);
     if (PI_COMPATIBLE.has(choice)) return here(choice) ? choice : null;
     if (choice === "copilot") return this.host ? HOST : null;
-    return [PI, OMP].find((id) => here(id) && !this.missing.has(id)) ?? (here(PI) ? PI : null);
+    return here(PI) ? PI : null;
   }
   /** The provider that runs a selection's turns (`route` as via() says, when known). */
   runner(selection, route = this.via(selection)) {
@@ -361,7 +353,7 @@ export class Harness {
       const copilotModels = copilot ? listed(HOST).filter((model) => model.id !== COPILOT_AUTO) : [];
       const apis = copilotModels.length ? await this.copilotApis(owner.id === HOST ? selection.model : null) : new Map();
       const apiOf = (id) => apis.get(id) ?? copilotApi(id);
-      // Pi and OMP are given a connection for each plan that has models, with those models.
+      // Pi and Botkins built-in are given a connection for each plan that has models, with those models.
       const providers = [
         ...Object.entries(PI_PLANS)
           .map(([id, each]) => ({ id, each, models: listed(id) }))

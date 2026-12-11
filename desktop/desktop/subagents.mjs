@@ -1,4 +1,4 @@
-// Host-level subagents: any bot on any harness (Pi, OMP, Copilot, Claude, Codex, OpenCode) can
+// Host-level subagents: any bot on any harness (Botkins, Pi, Copilot, Claude, Codex, OpenCode) can
 // spawn focused child runs through Botkins' own provider/gateway pipeline.
 //
 // Why host-level:

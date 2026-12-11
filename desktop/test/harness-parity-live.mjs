@@ -4,7 +4,7 @@ import { requireHarnessBinary, withRuntime } from "./fixtures/parity-runtime.mjs
 import { boundaryCases } from "./fixtures/parity-boundaries.mjs";
 
 const harness = process.argv[2];
-assert.ok(["copilot", "pi", "omp", "botkins"].includes(harness), "Specify one required lane: copilot, pi, omp or botkins");
+assert.ok(["copilot", "pi", "botkins"].includes(harness), "Specify one required lane: copilot, pi or botkins");
 
 // Inspect the declarations at the model endpoint, not the registry used to build them.
 function offered(tools, name) {

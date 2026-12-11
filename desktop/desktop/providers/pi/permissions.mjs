@@ -47,10 +47,6 @@ export function describeToolCall(call, { name, server, configured }) {
     const command = (workdir ? "# in " + workdir + "\n" : "") + String(input.command ?? "");
     return permissionRequest({ ...common, kind: "shell", label: "Shell command", title: "Run this command?", preview: command, remember: call.native === true && input.command ? ["this exact command", command] : null });
   }
-  // OMP's hashline patch may change, delete or move multiple files. Show exactly what OMP
-  // received; neither an apparent path nor the first file header defines a reusable scope.
-  if (call.native === true && name === "edit" && typeof input.input === "string")
-    return permissionRequest({ ...common, kind: "write", label: "File change", preview: input.input });
   if (call.native === true && WRITES.has(name))
     return permissionRequest({ ...common, kind: "write", ...fileWritePermission(path, writePreview(name, input)) });
   if (call.native === true && READS.has(name))

@@ -1,4 +1,4 @@
-// GitHub Copilot's models behind the gateway, for Pi and OMP (gateway.mjs, /copilot).
+// GitHub Copilot's models behind the gateway, for Botkins and Pi (gateway.mjs, /copilot).
 //
 // The harness writes its request in the API the model speaks (Copilot lists which: Anthropic's
 // Messages API for Claude, OpenAI's Responses API for GPT, Chat Completions for the rest). The

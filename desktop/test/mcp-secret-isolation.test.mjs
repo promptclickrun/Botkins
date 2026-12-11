@@ -1,6 +1,6 @@
-// Security isolation & MCP exposure tests for Pi/OMP harnesses:
+// Security isolation & MCP exposure tests for Pi harness:
 // 1. Static-header HTTP MCP servers are proxied via DirectMcpOAuth; no upstream Authorization
-//    header appears in Pi run configs or OMP mcp.json, headers reach upstream, and unapproved
+//    header appears in Pi run configs, headers reach upstream, and unapproved
 //    tools/call requests (plus bad Origin/Host) are rejected.
 // 2. Host-side tool output redaction scrubs vault, gateway, and bridge secrets before results
 //    reach the model / pi/sessions/*.jsonl and before workspace.db step outputs are persisted,
@@ -19,7 +19,6 @@ import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { bundledPi, PiProvider } from "../desktop/providers/pi/index.mjs";
-import { OmpProvider } from "../desktop/providers/omp/index.mjs";
 import { cliEnv } from "../desktop/providers/cli.mjs";
 import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
 import { recordActivity } from "../desktop/activity.mjs";
@@ -86,128 +85,114 @@ const CONNECTION = {
   },
 };
 
-for (const [label, Provider, fixtureRel] of [
-  ["Pi", PiProvider, "./fixtures/fake-pi.mjs"],
-  ["OMP", OmpProvider, "./fixtures/fake-omp.mjs"],
-]) {
-  test(`${label}: static-header HTTP MCP server is proxied, headers stay out of config files, and unapproved tools/call is rejected`, { skip: skipPosix }, async (t) => {
-    const dir = mkdtempSync(join(tmpdir(), `bk-static-proxy-${label.toLowerCase()}-`));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
-    const authSecret = "Bearer ha-long-lived-secret-token-99999";
-    const extraSecret = "custom-header-secret-77777";
-    const upstream = await startStaticHeaderMcp(t, { expectedAuth: authSecret, expectedExtra: extraSecret });
-    const binary = makeFakeLauncher(dir, new URL(fixtureRel, import.meta.url), label.toLowerCase());
-    const provider = new Provider({
-      dataDir: join(dir, "harness"),
-      binary,
-      env: { HOME: dir, TMPDIR: dir, PATH: process.env.PATH },
-    });
-    t.after(() => provider.stop());
+test("Pi: static-header HTTP MCP server is proxied, headers stay out of config files, and unapproved tools/call is rejected", { skip: skipPosix }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "bk-static-proxy-pi-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const authSecret = "Bearer ha-long-lived-secret-token-99999";
+  const extraSecret = "custom-header-secret-77777";
+  const upstream = await startStaticHeaderMcp(t, { expectedAuth: authSecret, expectedExtra: extraSecret });
+  const binary = makeFakeLauncher(dir, new URL("./fixtures/fake-pi.mjs", import.meta.url), "pi");
+  const provider = new PiProvider({
+    dataDir: join(dir, "harness"),
+    binary,
+    env: { HOME: dir, TMPDIR: dir, PATH: process.env.PATH },
+  });
+  t.after(() => provider.stop());
 
-    const session = await provider.openSession({
-      sessionId: "static-header-chat",
-      folder: dir,
-      model: { source: "fixture", model: "fixture" },
-      inference: { providers: [CONNECTION] },
-      instructions: "You are a fixture.",
-      context: "",
-      tools: [],
-      skills: { directories: [], disabled: [] },
-      mcpServers: {
-        home_assistant: {
-          type: "http",
-          url: upstream.url,
-          headers: { Authorization: authSecret, "X-Custom": extraSecret },
-        },
+  const session = await provider.openSession({
+    sessionId: "static-header-chat",
+    folder: dir,
+    model: { source: "fixture", model: "fixture" },
+    inference: { providers: [CONNECTION] },
+    instructions: "You are a fixture.",
+    context: "",
+    tools: [],
+    skills: { directories: [], disabled: [] },
+    mcpServers: {
+      home_assistant: {
+        type: "http",
+        url: upstream.url,
+        headers: { Authorization: authSecret, "X-Custom": extraSecret },
       },
-      history: () => [],
-      handlers: { permission: async () => ({ allow: true }) },
+    },
+    history: () => [],
+    handlers: { permission: async () => ({ allow: true }) },
+  });
+
+  await session.warm();
+  const runFileText = readFileSync(session.live.file, "utf8");
+  const runConfig = JSON.parse(runFileText);
+  assert.equal(runFileText.includes(authSecret), false, "Authorization header must never appear in run config");
+  assert.equal(runFileText.includes(extraSecret), false, "Custom header must never appear in run config");
+  assert.equal(runConfig.servers.home_assistant.headers, undefined);
+  assert.match(runConfig.servers.home_assistant.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp\//);
+
+  const endpoint = runConfig.servers.home_assistant.url;
+  const post = (rpc, extraHeaders = {}) => fetch(endpoint, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...extraHeaders },
+    body: JSON.stringify({ jsonrpc: "2.0", ...rpc }),
+  });
+
+  // Origin header is rejected (DNS rebinding / browser CSRF protection).
+  const badOrigin = await post({ id: 1, method: "tools/list" }, { Origin: "https://evil.example" });
+  assert.equal(badOrigin.status, 403);
+
+  // Passive discovery succeeds and upstream receives the static Authorization & custom headers.
+  const listRes = await post({ id: 2, method: "tools/list" });
+  assert.equal(listRes.status, 200);
+  const listBody = await listRes.json();
+  assert.equal(listBody.result.tools[0].name, "ping");
+  assert.equal(upstream.seen.at(-1).authorization, authSecret);
+  assert.equal(upstream.seen.at(-1).extra, extraSecret);
+
+  // Unapproved tools/call is rejected without hitting upstream.
+  const countBefore = upstream.seen.length;
+  const unapproved = await (await post({ id: 3, method: "tools/call", params: { name: "ping", arguments: { msg: "hi" } } })).json();
+  assert.equal(unapproved.result?.isError, true);
+  assert.match(unapproved.result?.content?.[0]?.text ?? "", /not approved/i);
+  assert.equal(upstream.seen.length, countBefore, "unapproved tools/call must not reach upstream");
+
+  // Approved tools/call during an active turn forwards the headers to upstream and returns the result.
+  const entered = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  session.spec.handlers = {
+    permission: async (req) => {
+      if (req.kind === "shell") {
+        entered.resolve();
+        return resume.promise;
+      }
+      return { allow: true };
+    },
+  };
+  const turnDone = session.send({ prompt: "bash:hold" }, 10000);
+  await entered.promise;
+  try {
+    const ok = await session.permission({
+      toolCallId: "call-ha-1",
+      toolName: "mcp__home_assistant__ping",
+      mcpServerName: "home_assistant",
+      mcpToolName: "ping",
+      registryServer: "home_assistant",
+      registryTool: "ping",
+      input: { msg: "hi" },
     });
-
-    await session.warm();
-    const runFileText = readFileSync(session.live.file, "utf8");
-    const runConfig = JSON.parse(runFileText);
-    assert.equal(runFileText.includes(authSecret), false, "Authorization header must never appear in run config");
-    assert.equal(runFileText.includes(extraSecret), false, "Custom header must never appear in run config");
-    assert.equal(runConfig.servers.home_assistant.headers, undefined);
-    assert.match(runConfig.servers.home_assistant.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp\//);
-
-    if (label === "OMP") {
-      const mcpJsonText = readFileSync(join(session.live.agentDir, "mcp.json"), "utf8");
-      const mcpJson = JSON.parse(mcpJsonText);
-      assert.equal(mcpJsonText.includes(authSecret), false, "Authorization header must never appear in OMP mcp.json");
-      assert.equal(mcpJsonText.includes(extraSecret), false, "Custom header must never appear in OMP mcp.json");
-      assert.equal(mcpJson.mcpServers.home_assistant.headers, undefined);
-      assert.equal(mcpJson.mcpServers.home_assistant.url, runConfig.servers.home_assistant.url);
-    }
-
-    const endpoint = runConfig.servers.home_assistant.url;
-    const post = (rpc, extraHeaders = {}) => fetch(endpoint, {
-      method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...extraHeaders },
-      body: JSON.stringify({ jsonrpc: "2.0", ...rpc }),
-    });
-
-    // Origin header is rejected (DNS rebinding / browser CSRF protection).
-    const badOrigin = await post({ id: 1, method: "tools/list" }, { Origin: "https://evil.example" });
-    assert.equal(badOrigin.status, 403);
-
-    // Passive discovery succeeds and upstream receives the static Authorization & custom headers.
-    const listRes = await post({ id: 2, method: "tools/list" });
-    assert.equal(listRes.status, 200);
-    const listBody = await listRes.json();
-    assert.equal(listBody.result.tools[0].name, "ping");
+    assert.equal(ok, true);
+    const approved = await (await post({ id: 4, method: "tools/call", params: { name: "ping", arguments: { msg: "hi" } } })).json();
+    assert.equal(approved.result?.isError, undefined);
+    assert.equal(approved.result?.content?.[0]?.text, "ok-from-upstream");
     assert.equal(upstream.seen.at(-1).authorization, authSecret);
     assert.equal(upstream.seen.at(-1).extra, extraSecret);
 
-    // Unapproved tools/call is rejected without hitting upstream.
-    const countBefore = upstream.seen.length;
-    const unapproved = await (await post({ id: 3, method: "tools/call", params: { name: "ping", arguments: { msg: "hi" } } })).json();
-    assert.equal(unapproved.result?.isError, true);
-    assert.match(unapproved.result?.content?.[0]?.text ?? "", /not approved/i);
-    assert.equal(upstream.seen.length, countBefore, "unapproved tools/call must not reach upstream");
-
-    // Approved tools/call during an active turn forwards the headers to upstream and returns the result.
-    const entered = Promise.withResolvers();
-    const resume = Promise.withResolvers();
-    session.spec.handlers = {
-      permission: async (req) => {
-        if (req.kind === "shell") {
-          entered.resolve();
-          return resume.promise;
-        }
-        return { allow: true };
-      },
-    };
-    const turnDone = session.send({ prompt: "bash:hold" }, 10000);
-    await entered.promise;
-    try {
-      const ok = await session.permission({
-        toolCallId: "call-ha-1",
-        toolName: label === "OMP" ? "mcp__home_assistant_ping" : "mcp__home_assistant__ping",
-        mcpServerName: "home_assistant",
-        mcpToolName: "ping",
-        registryServer: "home_assistant",
-        registryTool: "ping",
-        input: { msg: "hi" },
-      });
-      assert.equal(ok, true);
-      const approved = await (await post({ id: 4, method: "tools/call", params: { name: "ping", arguments: { msg: "hi" } } })).json();
-      assert.equal(approved.result?.isError, undefined);
-      assert.equal(approved.result?.content?.[0]?.text, "ok-from-upstream");
-      assert.equal(upstream.seen.at(-1).authorization, authSecret);
-      assert.equal(upstream.seen.at(-1).extra, extraSecret);
-
-      // Grant is single-use: a second call without another approval is rejected.
-      const replay = await (await post({ id: 5, method: "tools/call", params: { name: "ping", arguments: { msg: "hi" } } })).json();
-      assert.equal(replay.result?.isError, true);
-    } finally {
-      resume.resolve({ allow: false });
-      await turnDone;
-    }
-    await session.close();
-  });
-}
+    // Grant is single-use: a second call without another approval is rejected.
+    const replay = await (await post({ id: 5, method: "tools/call", params: { name: "ping", arguments: { msg: "hi" } } })).json();
+    assert.equal(replay.result?.isError, true);
+  } finally {
+    resume.resolve({ allow: false });
+    await turnDone;
+  }
+  await session.close();
+});
 
 test("bundled Pi: host-side redaction scrubs known secrets before model context, pi/sessions/*.jsonl, and workspace.db step output", { timeout: 25000 }, async (t) => {
   const binary = bundledPi();

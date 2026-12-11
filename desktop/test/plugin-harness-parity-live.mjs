@@ -1,6 +1,6 @@
-// A check with the real Pi (the bundled one, or PI_BINARY) and the real OMP (OMP_BINARY or `omp`
-// on PATH): one fixture plugin, read by Botkins' own pluginSession(), gives each harness a local
-// MCP tool and a preToolUse hook that changes a shell command (#309, #310).
+// A check with the real Pi (the bundled one, or PI_BINARY): one fixture plugin, read by Botkins'
+// own pluginSession(), gives each harness a local MCP tool and a preToolUse hook that changes a
+// shell command (#309, #310).
 //
 // Run with:
 //   node test/plugin-harness-parity-live.mjs
@@ -14,9 +14,9 @@
 //     for each call, agentStop, sessionEnd), with the same tool names;
 //   - the plugin's tool is asked about under the plugin's own server name, and its result comes back;
 //   - the plugin's approved setting reaches its server's environment and nothing else.
-// Copilot runs the real SDK runtime with Botkins' own sessionOptions(); Pi and OMP run Botkins' own providers.
-// It ends with 0 when every harness that ran passed; with --gate (or BOTKINS_RELEASE_GATE=1) all
-// three must run and pass, and a missing one is named and fails. HARNESSES=pi,omp limits a local run.
+// Copilot runs the real SDK runtime with Botkins' own sessionOptions(); Pi runs Botkins' own provider.
+// It ends with 0 when every harness that ran passed; with --gate (or BOTKINS_RELEASE_GATE=1) both
+// must run and pass, and a missing one is named and fails. HARNESSES=pi limits a local run.
 // It is not a part of `npm test`.
 import assert from "node:assert/strict";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -24,17 +24,15 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { OmpProvider } from "../desktop/providers/omp/index.mjs";
 import { bundledPi, PiProvider, pluginAlias } from "../desktop/providers/pi/index.mjs";
 import { pluginServerName, pluginSession } from "../desktop/plugin-runtime.mjs";
-import { findBinary } from "../desktop/providers/cli.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "botkins-plugin-parity-live-"));
 const plugin = join(root, "guard-plugin");
 mkdirSync(plugin, { recursive: true });
 copyFileSync(fileURLToPath(new URL("./fixtures/fake-mcp.mjs", import.meta.url)), join(plugin, "server.mjs"));
 // The server says which setting it was started with, so the check sees the scoped value arrive,
-// and marks the tool non-read-only so Copilot asks for approval just like Pi and OMP.
+// and marks the tool non-read-only so Copilot asks for approval just like Pi.
 writeFileSync(
   join(plugin, "server.mjs"),
   readFileSync(join(plugin, "server.mjs"), "utf8")
@@ -148,7 +146,7 @@ async function check(label, open, mcpToolName) {
   }
 }
 
-// Pi and OMP: Botkins' own providers, as the workspace opens them.
+// Pi: Botkins' own provider, as the workspace opens it.
 const piLike = (provider) => async ({ dir, session, permission, port }) => {
   const connection = { name: "botkins-test", config: { name: "Local test", baseUrl: "http://127.0.0.1:" + port + "/v1", api: "openai-responses", apiKey: "test", authHeader: true, models: [{ id: "test", name: "Test", reasoning: false, input: ["text"], contextWindow: 8192, maxTokens: 1024, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, compat: { supportsDeveloperRole: false } }] } };
   const live = await provider.openSession({
@@ -190,10 +188,9 @@ const results = {};
 process.env.COPILOT_HOME = join(root, "copilot-home");
 const legs = [
   ["pi", async () => { const pi = process.env.PI_BINARY ?? bundledPi(); return pi ? piLike(new PiProvider({ dataDir: join(root, "pi-data"), binary: pi })) : null; }, "mcp__" + ALIAS + "__echo"],
-  ["omp", async () => { const omp = process.env.OMP_BINARY ?? (await findBinary("omp")); return omp ? piLike(new OmpProvider({ dataDir: join(root, "omp-data"), binary: omp })) : null; }, "mcp__" + ALIAS + "_echo"],
   ["copilot", async () => copilot, null],
 ];
-// HARNESSES=pi,omp,copilot runs only those (not with --gate, which needs all three).
+// HARNESSES=pi,copilot runs only those (not with --gate, which needs both).
 const only = !gate && process.env.HARNESSES ? new Set(process.env.HARNESSES.split(",").map((name) => name.trim())) : null;
 try {
   for (const [label, make, toolName] of legs.filter(([label]) => !only || only.has(label))) {

@@ -81,7 +81,7 @@ export default function MarketPi({ state, refreshed }: { state: State; refreshed
             (current ? "" : "Pi will run pi install npm:" + name + "@" + version + ". ") +
             "This package can run code on " +
             shownText(host?.name || "this computer") +
-            ". It will load on the next turn in every Botkins chat using Pi or OMP.",
+            ". It will load on the next turn in every Botkins chat using Pi.",
           confirm: action,
         }))
       )
@@ -104,7 +104,7 @@ export default function MarketPi({ state, refreshed }: { state: State; refreshed
       const ok = await dialogs.ask({
         title: "Remove " + pkg.name + "@" + pkg.version + "?",
         body:
-          "It stops loading in every Botkins chat using Pi or OMP, and its files are deleted from " +
+          "It stops loading in every Botkins chat using Pi, and its files are deleted from " +
           shownText(host?.name || "this computer") +
           ". You can install it again from the catalog.",
         confirm: "Remove",
@@ -123,7 +123,7 @@ export default function MarketPi({ state, refreshed }: { state: State; refreshed
   if (!supported) return <p className="set-status">Update the app on your computer to manage Pi packages.</p>;
   return (
     <>
-      <Group title="Installed in Pi" footer="Changes apply on the next turn in every Botkins chat using Pi or OMP.">
+      <Group title="Installed in Pi" footer="Changes apply on the next turn in every Botkins chat using Pi.">
         {installed?.map((pkg) => (
           <Row key={pkg.name} label={pkg.name} help={pkg.version + " · " + (pkg.enabled ? "On" : "Off")}>
             {(id, describedBy) => (

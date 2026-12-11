@@ -95,7 +95,7 @@ function Packages({ host, hostName }: { host: string; hostName: string }) {
             (current ? "" : "Pi will run pi install npm:" + shownText(name + "@" + version) + ". ") +
               "This package can run code on " +
               shownText(hostName) +
-              ". It will load on the next turn in every Botkins chat using Pi or OMP.",
+              ". It will load on the next turn in every Botkins chat using Pi.",
             [
               { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
               { text: action, onPress: () => resolve(true) },
@@ -119,7 +119,7 @@ function Packages({ host, hostName }: { host: string; hostName: string }) {
     const yes = await new Promise<boolean>((resolve) =>
       Alert.alert(
         "Remove " + source + "?",
-        "It stops loading in every Botkins chat using Pi or OMP, and its files are deleted from " +
+        "It stops loading in every Botkins chat using Pi, and its files are deleted from " +
           shownText(hostName) +
           ". You can install it again from the catalog.",
         [
@@ -184,7 +184,7 @@ function Packages({ host, hostName }: { host: string; hostName: string }) {
         </T>
       )}
       <T variant="footnote" color="muted">
-        Changes apply on the next turn in every Botkins chat using Pi or OMP.
+        Changes apply on the next turn in every Botkins chat using Pi.
       </T>
       {!!error && <T color="danger">{shownText(error)}</T>}
       <SearchField

@@ -1,5 +1,5 @@
-// Live runtime verification for #317: compares PiSession.inventory() against real bundled Pi
-// and real OMP across connected, 0-tool connected, pending, failed, needs-auth, unavailable,
+// Live runtime verification for #317: checks PiSession.inventory() against real bundled Pi
+// across connected, 0-tool connected, pending, failed, needs-auth, unavailable,
 // unobservable, direct vs indirect exposure, cold and warm reuse, changed access, active turns,
 // and slash commands.
 import assert from "node:assert/strict";
@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
-import { PiProvider, PI_ID, OMP_ID } from "../desktop/providers/pi/index.mjs";
+import { PiProvider, PI_ID } from "../desktop/providers/pi/index.mjs";
 
 function jsonRpcMcpServer({ tools = [], status = 200, headers = {}, hang = false } = {}) {
   let releaseHang = () => {};
@@ -210,13 +210,8 @@ async function runSuite(runtime) {
     assert.ok(!changed.servers.some((s) => s.name === "ok_srv"), `${runtime} removed ok_srv absent`);
     assert.ok(!changed.choices.some((c) => c.source === "ok_srv" || c.name === "ping"), `${runtime} stale ping tool absent`);
     assert.ok(!changed.choices.some((c) => c.source === "Botkins" && c.name === "beta_note"), `${runtime} removed Botkins tool absent`);
-    if (runtime === OMP_ID) {
-      assert.equal(byName(changed).ok2_srv, "connected", "omp restarted cleanly for new server");
-      assert.ok(changed.choices.some((c) => c.source === "ok2_srv" && c.name === "pong"), "omp new server tool visible");
-    } else {
-      assert.equal(byName(changed).ok2_srv, "configured", "warm pi reports newly added unregistered server as configured");
-      assert.ok(!changed.choices.some((c) => c.source === "ok2_srv"), "warm pi does not claim unregistered server tools are callable");
-    }
+    assert.equal(byName(changed).ok2_srv, "configured", "warm pi reports newly added unregistered server as configured");
+    assert.ok(!changed.choices.some((c) => c.source === "ok2_srv"), "warm pi does not claim unregistered server tools are callable");
     await assert.rejects(() => sessionA.resolvePrompt("/tool:ping", {}, {}, {}), /unavailable/i);
 
     // 4. Active turn must NEVER restart the process even when packages/servers change.
@@ -226,17 +221,6 @@ async function runSuite(runtime) {
     const duringTurn = await sessionA.inventory();
     assert.equal(sessionA.live, liveDuringTurn, `${runtime} active turn does not restart process`);
     assert.ok(!liveDuringTurn.rpc.closed, `${runtime} active turn process remains open`);
-    if (runtime === OMP_ID) {
-      // On OMP during an active turn, an unprobed 0-tool server cannot be probed safely and reports unobservable, distinct from unavailable.
-      sessionA.spec = makeSpec("s-cold-warm", {
-        ghost_srv: { type: "http", url: empty.url },
-        unavail_srv: { type: "http" },
-      });
-      const activeStates = Object.fromEntries((await sessionA.inventory()).servers.map((s) => [s.name, s.status]));
-      assert.equal(activeStates.unavail_srv, "unavailable", "omp active turn distinguishes unavailable");
-      assert.equal(activeStates.ghost_srv, "unobservable", "omp active turn distinguishes unobservable");
-      assert.equal(sessionA.live, liveDuringTurn, "omp active turn still did not restart");
-    }
     sessionA.turn = null;
     provider.packages.activePaths = origActive;
     await sessionA.close({ discard: true });
@@ -264,5 +248,4 @@ async function runSuite(runtime) {
 }
 
 await runSuite(PI_ID);
-await runSuite(OMP_ID);
 process.exit(0);

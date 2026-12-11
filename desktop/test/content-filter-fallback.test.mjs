@@ -44,7 +44,7 @@ function setup(t, a, b) {
 
 test("every path that reports a content filter is recognized, and nothing else is", () => {
   for (const message of [
-    "Provider finish_reason: content_filter", // pi-ai openai-completions (Pi, OMP, Botkins harness)
+    "Provider finish_reason: content_filter", // pi-ai openai-completions (Pi, Botkins harness)
     "Provider stopped with: sensitive", // pi-ai anthropic-messages
     "The model refused to complete the request", // pi-ai anthropic-messages refusal
     "Provider stopped with: SAFETY", // pi-ai google

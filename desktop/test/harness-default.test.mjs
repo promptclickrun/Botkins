@@ -75,8 +75,8 @@ function openWithNext(
   return { ws, botkins, next, install, providers };
 }
 
-test("the order is Botkins, Pi, each provider's own, Copilot, OMP; Botkins + Next is the default", async () => {
-  assert.deepEqual(HARNESSES, ["botkins", "pi", "provider", "copilot", "omp"]);
+test("the order is Botkins, Pi, each provider's own, Copilot; Botkins + Next is the default", async () => {
+  assert.deepEqual(HARNESSES, ["botkins", "pi", "provider", "copilot"]);
   assert.equal(DEFAULT_HARNESS, "botkins");
   assert.equal(DEFAULT_HARNESS_ENGINE, "next");
   assert.equal(defaultSettings.harnessEngine, "next");
@@ -110,11 +110,14 @@ test("when Next is not wired, an existing defaulted workspace keeps the harness 
   assert.equal(onBotkins.state.settings.harnessEngine, "standard");
   assert.equal(onBotkins.state.settings.harnessEnginePicked, false);
   assert.equal(onBotkins.state.settings.harnessDefaultsVersion, undefined);
-  for (const chosen of ["botkins", "provider", "omp", "pi"]) {
+  for (const chosen of ["botkins", "provider", "pi"]) {
     const ws = open(t, { harness: chosen });
     assert.equal(ws.state.settings.harness, chosen);
     assert.equal(ws.state.settings.harnessPicked, true);
   }
+  const migrated = open(t, { harness: "omp" });
+  assert.equal(migrated.state.settings.harness, DEFAULT_HARNESS);
+  assert.equal(migrated.state.settings.ompMigrated, true);
   const kept = open(t, { harness: "copilot", harnessPicked: true });
   assert.equal(kept.state.settings.harness, "copilot", "Copilot picked on purpose stays");
 });
@@ -165,8 +168,6 @@ test("deliberate harness and engine picks stay intact with no migration notice",
     ["picked copilot", { harness: "copilot", harnessPicked: true }, "copilot", "next"],
     ["picked pi", { harness: "pi", harnessPicked: true }, "pi", "next"],
     ["legacy unflagged pi", { harness: "pi" }, "pi", "next"],
-    ["picked omp", { harness: "omp", harnessPicked: true }, "omp", "next"],
-    ["legacy unflagged omp", { harness: "omp" }, "omp", "next"],
     ["picked standard on picked botkins", { harness: "botkins", harnessPicked: true, harnessEngine: "standard", harnessEnginePicked: true }, "botkins", "standard"],
     ["picked standard on unpicked botkins", { harness: "botkins", harnessPicked: false, harnessEngine: "standard", harnessEnginePicked: true }, "botkins", "standard"],
     ["pre-flag saved next counts as picked", { harness: "botkins", harnessPicked: false, harnessEngine: "next" }, "botkins", "next"],

@@ -32,11 +32,11 @@ let model = (args[args.indexOf("--model") + 1] ?? "").split("/");
 let thinking = args.includes("--thinking") ? args[args.indexOf("--thinking") + 1] : "medium";
 const dialogs = new Map();
 let next = 1;
-const ask = (title) =>
+const ask = (title, method = "select") =>
   new Promise((resolve) => {
     const id = "ui-" + next++;
     dialogs.set(id, resolve);
-    send({ type: "extension_ui_request", id, method: "select", title, options: ["allow", "deny"] });
+    send({ type: "extension_ui_request", id, method, title, ...(method === "select" && { options: ["allow", "deny", "more"] }) });
   });
 let aborted = false;
 const steers = [];
@@ -46,8 +46,10 @@ async function turn(text) {
   send({ type: "agent_start" });
   send({ type: "message_start", message: { role: "user" } });
   send({ type: "message_end", message: { role: "user", content: [{ type: "text", text }] } });
-  if (text.includes("slow")) await new Promise((resolve) => setTimeout(resolve, 200));
+  if (/\bslow\b/.test(text)) await new Promise((resolve) => setTimeout(resolve, 200));
   const bash = /bash:(\S+)/.exec(text);
+  const mcp = /mcp:([a-z0-9_-]+):([a-z0-9_-]+)/.exec(text);
+  const own = /own:([a-z0-9_-]+)/.exec(text);
   const toolcall = (assistantMessageEvent) => send({ type: "message_update", assistantMessageEvent });
   if (text.includes("dangle")) toolcall({ type: "toolcall_start", contentIndex: 0, id: "call-9", toolName: "write" });
   if (bash && text.includes("early")) {
@@ -56,13 +58,46 @@ async function turn(text) {
     toolcall({ type: "toolcall_end", contentIndex: 0, toolCall: { type: "toolCall", id: "call-1", name: "bash", arguments: { command: bash[1] } } });
     send({ type: "message_end", message: { role: "assistant", content: [], stopReason: "toolUse" } });
   }
-  if (bash) {
-    const call = { toolCallId: "call-1", toolName: "bash", native: true, input: { command: bash[1] } };
-    send({ type: "tool_execution_start", toolCallId: call.toolCallId, toolName: "bash", args: call.input });
+  if (bash || mcp || own) {
+    const toolCallId = "call-1";
+    const toolName = bash ? "bash" : mcp ? `mcp__${mcp[1]}__${mcp[2]}` : `mcp__botkins__${own[1]}`;
+    const input = bash ? { command: bash[1] } : mcp ? { id: "x" } : { id: "bot" };
+    const server = bash ? undefined : mcp?.[1] ?? "botkins";
+    const remoteName = mcp?.[2] ?? own?.[1];
+    const call = {
+      toolCallId,
+      toolName,
+      input,
+      ...(bash && { native: true }),
+      ...(server && { mcpServerName: server, mcpToolName: remoteName, registryServer: server, registryTool: remoteName }),
+    };
     const answer = await ask("botkins:permission " + JSON.stringify(call));
     log({ answer });
-    const allowed = answer.value === "allow";
-    send({ type: "tool_execution_end", toolCallId: call.toolCallId, toolName: "bash", isError: !allowed, result: { content: [{ type: "text", text: allowed ? "ran " + bash[1] : "The person didn't allow this." }] } });
+    let allowed = answer.value === "allow";
+    let ran = input;
+    let refused = "The person didn't allow this.";
+    if (answer.value === "more") {
+      const detail = await ask("botkins:detail " + JSON.stringify(toolCallId), "input");
+      log({ detail });
+      const parsed = detail.cancelled ? null : JSON.parse(detail.value);
+      if (parsed?.input) [allowed, ran] = [true, parsed.input];
+      else if (parsed?.deny) refused = parsed.reason;
+    }
+    log({ ran: allowed ? { toolName, input: ran } : null });
+    send({ type: "tool_execution_start", toolCallId, toolName, args: ran });
+    if (text.includes("slowtool")) await new Promise((resolve) => setTimeout(resolve, 300));
+    const failed = allowed && text.includes("badtool");
+    let result = {
+      text: !allowed ? refused : failed ? "tool broke" : bash && !text.includes("run bash:") ? "ran " + (ran.command ?? bash[1]) : "ran",
+      isError: !allowed || failed,
+    };
+    const now = JSON.parse(readFileSync(process.env.BOTKINS_PI_SESSION, "utf8"));
+    if (now.postToolUse && !aborted) {
+      const post = await ask("botkins:result " + JSON.stringify({ toolCallId, toolName, input: ran, isError: result.isError, text: result.text, ...(server && { mcpServerName: server, mcpToolName: remoteName }) }), "input");
+      if (!post.cancelled) result = { ...result, ...JSON.parse(post.value) };
+    }
+    log({ result });
+    send({ type: "tool_execution_end", toolCallId, toolName, isError: result.isError, result: { content: [{ type: "text", text: result.text }] } });
   }
   if (aborted) {
     send({ type: "agent_settled", aborted: true });
@@ -74,7 +109,8 @@ async function turn(text) {
       send({ type: "message_end", message: { role: "user", content: [{ type: "text", text: steer }] } });
       said += " | steer: " + steer;
     }
-  const reply = text.includes("fail") || text.includes("extra") ? "" : "echo: " + said;
+  const reply = (text.includes("fail") && !text.includes("failonce")) || text.includes("extra") ? "" : "echo: " + said;
+  if (text.includes("failonce")) send({ type: "message_end", message: { role: "assistant", content: [], stopReason: "error", errorMessage: '502 {"error":{"message":"flaky"}}' } });
   // Pi's own words for a refused request: the status, then the provider's error as JSON.
   const error = text.includes("extra")
     ? '402 {"type":"error","error":{"type":"billing_error","message":"API Error: 400 You\'re out of extra usage. Add more at claude.ai/settings/usage and keep going."}}'

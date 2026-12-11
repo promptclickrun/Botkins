@@ -89,7 +89,7 @@ export type ModelInfo = {
   /** The provider's own price or speed class. */
   tier?: string;
 };
-/** A harness that is a program of its own (Pi or OMP), as harnesses() reports it. */
+/** A harness that is a program of its own (Pi), as harnesses() reports it. */
 export type HarnessStatus = {
   id: string;
   name: string;
@@ -1193,10 +1193,12 @@ export type Preferences = {
   /**
    * What runs a bot's turn around the model. "copilot": one harness (the Copilot SDK) for every plan.
    * "provider": each provider's own tool (Codex for ChatGPT, Claude Code for Claude). "botkins":
-   * built into Botkins, running every model and plan with no extra program. "pi" and "omp" run
-   * ChatGPT and Claude plans (harnesses() says whether each is installed). Missing on an older computer.
+   * built into Botkins, running every model and plan with no extra program. "pi" runs
+   * ChatGPT and Claude plans (harnesses() says whether it is installed). Missing on an older computer.
    */
-  harness?: "botkins" | "copilot" | "provider" | "pi" | "omp";
+  harness?: "botkins" | "copilot" | "provider" | "pi";
+  /** Set once when a saved workspace, bot, or chat migrated off retired OMP onto the default harness. */
+  ompMigrated?: boolean | null;
   /** Keep prompt cache longer: on (the default), a chat's prompt cache is kept for about an hour instead of five minutes where the provider supports it. Missing on an older computer. */
   longPromptCache?: boolean;
   /** Tools that run in Botkins on a Mac, switched there only: iMessage and Mail. Missing on an older computer or one that isn't a Mac. */
@@ -1971,7 +1973,7 @@ export type Calls = {
   /** "routines" is the Default routines model ("routine-models-v1"); null clears it. */
   setModel(scope: "global" | "routines" | "bot" | "chat", id: string | null, value: ModelChoice | null, fastMode?: FastMode | null): void;
   providers(refresh?: boolean): ProviderStatus[];
-  /** The program harnesses (Pi and OMP): installed, version, and how to install. Unknown on an older computer. */
+  /** The program harnesses (Pi): installed, version, and how to install. Unknown on an older computer. */
   harnesses(): HarnessStatus[];
   "claudeArtifacts.status"(refresh?: boolean): { available: boolean; installed: boolean; signedIn: boolean; subscription: boolean; version?: string; account?: string; plan?: string; reason?: string; model: "haiku" | "sonnet" | "opus"; models: ("haiku" | "sonnet" | "opus")[]; grants: { botId: string; botName: string; grantedAt: number }[] };
   "claudeArtifacts.setModel"(model: "haiku" | "sonnet" | "opus"): { available: boolean; installed: boolean; signedIn: boolean; subscription: boolean; version?: string; account?: string; plan?: string; reason?: string; model: "haiku" | "sonnet" | "opus"; models: ("haiku" | "sonnet" | "opus")[]; grants: { botId: string; botName: string; grantedAt: number }[] };

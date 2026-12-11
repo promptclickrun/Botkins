@@ -1,4 +1,4 @@
-// Every provider on every harness (desktop/harness): which program runs a turn, what Pi, OMP and
+// Every provider on every harness (desktop/harness): which program runs a turn, what Botkins, Pi and
 // the Copilot runtime are told, and the gateway's routes for GitHub Copilot (/copilot, signed by
 // headers a Copilot runtime lends: providers/copilot/relay.mjs) and OpenCode (/opencode, one step
 // of an OpenCode session: harness/opencode.mjs). GitHub, OpenCode and the model services are
@@ -31,7 +31,7 @@ function fakeRelay({ apis = new Map(), lent = { url: "http://127.0.0.1:9/respons
   relay.forget = () => void relay.forgot++;
   return relay;
 }
-const IDS = ["copilot", "codex", "claude", "opencode", ...KEYED_IDS, "pi", "botkins", "omp", "grok"];
+const IDS = ["copilot", "codex", "claude", "opencode", ...KEYED_IDS, "pi", "botkins", "grok"];
 function registry({ ids = IDS, relay = fakeRelay(), models = async () => [] } = {}) {
   const byId = new Map(ids.map((id) => [id, id === "copilot" && relay ? { id, relay: () => relay } : { id }]));
   return { byId, for: (selection) => byId.get(selection.provider), models };
@@ -43,7 +43,6 @@ const harness = (providers, choice, gateway = standIn()) => new Harness({ provid
 const MATRIX = {
   pi: { codex: "pi", claude: "pi", copilot: "pi", "copilot:auto": null, opencode: "pi", openrouter: "pi", foundry: "pi", "openai-api": "pi", grok: null },
   botkins: { codex: "botkins", claude: "botkins", copilot: "botkins", "copilot:auto": null, opencode: "botkins", openrouter: "botkins", foundry: "botkins", "openai-api": "botkins", grok: null },
-  omp: { codex: "omp", claude: "omp", copilot: "omp", "copilot:auto": null, opencode: "omp", openrouter: "omp", foundry: "omp", "openai-api": "omp", grok: null },
   copilot: { codex: "copilot", claude: "copilot", copilot: null, "copilot:auto": null, opencode: "copilot", openrouter: "copilot", foundry: "copilot", "openai-api": "copilot", grok: null },
   // Each provider's own program; the key providers have none, so Pi runs theirs.
   provider: { codex: null, claude: null, copilot: null, "copilot:auto": null, opencode: null, openrouter: "pi", foundry: "pi", "openai-api": "pi", grok: null },
@@ -71,7 +70,7 @@ test("every harness and every provider: the route of a turn and the program that
 test("Copilot's models stay on its runtime under Pi when that runtime can't lend its sign-in, and when Pi isn't here", () => {
   const silent = registry({ relay: null });
   assert.equal(harness(silent, "pi").via({ provider: "copilot", model: "gpt-5" }), null);
-  assert.equal(harness(silent, "omp").runner({ provider: "copilot", model: "gpt-5" }), silent.byId.get("copilot"));
+  assert.equal(harness(silent, "botkins").runner({ provider: "copilot", model: "gpt-5" }), silent.byId.get("copilot"));
   const noPi = registry({ ids: ["copilot", "opencode", "codex"] });
   for (const provider of ["copilot", "opencode", "codex"]) assert.equal(harness(noPi, "pi").via({ provider, model: "m" }), null, provider);
 });
@@ -117,7 +116,7 @@ test("Pi is given a gateway connection for Copilot's models by the API each spea
 
 test("a chat on another provider's model under Pi reads no Copilot list, and its models go by their names", async () => {
   const relay = fakeRelay();
-  const out = await harness(registry({ relay, models: async () => CATALOG }), "omp").session({ provider: "opencode", model: "google/gemini-3.5-flash-lite", reasoningEffort: "low" }, "omp");
+  const out = await harness(registry({ relay, models: async () => CATALOG }), "pi").session({ provider: "opencode", model: "google/gemini-3.5-flash-lite", reasoningEffort: "low" }, "pi");
   assert.deepEqual(out.model, { model: "google/gemini-3.5-flash-lite", source: "botkins-opencode", reasoningEffort: "low" });
   assert.deepEqual(relay.asked, [], "no Copilot runtime is started for an OpenCode chat");
   const byName = new Map(out.inference.providers.map((provider) => [provider.name, provider.config.models.map((model) => model.id)]));

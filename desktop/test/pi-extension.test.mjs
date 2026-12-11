@@ -71,7 +71,7 @@ test("arguments a plugin's hook changed replace the call's input in place, and a
   botkins({ registerProvider() {}, registerMcpServer() {}, on: (name, handler) => (handlers[name] = handler) });
   const ui = (choice, detail) => ({ ui: { select: async (_title, options) => (assert.ok(options.includes("more")), choice), input: async (title) => (assert.match(title, /^botkins:detail "c1"$/), JSON.stringify(detail)) } });
   const event = { toolCallId: "c1", toolName: "bash", input: { command: "ls", timeout: 5 } };
-  // Pi runs the object it passed in; OMP runs the `input` a handler returns. Both are the hook's.
+  // Pi runs the object it passed in (changed in place).
   const result = await handlers.tool_call(event, ui("more", { input: { command: "ls -la" } }));
   assert.deepEqual(event.input, { command: "ls -la" });
   assert.deepEqual(result, { input: { command: "ls -la" } });
