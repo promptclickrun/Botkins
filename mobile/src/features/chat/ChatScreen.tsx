@@ -5,7 +5,7 @@ import { MenuView } from "@react-native-menu/menu";
 import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
 import { ChevronRight, Ellipsis, PanelLeft, Repeat, X } from "lucide-react-native";
 import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Alert, Platform, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { Platform, ScrollView, type StyleProp, StyleSheet, type TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { useKeyboardState, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { FadeIn, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from "react-native-reanimated";
@@ -15,7 +15,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Bot, ChatContext, ChatSummary, Message, MessagePin, Preferences, Project, QueuedMessage, Run } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { type AvatarState, useBot, useBots, useCan, useCapability, useChat, useChatActivity, useChatAvatarState, useModelsFor, usePart, useSettings, useWatchedChat } from "@/state/hooks";
-import { api, attempt, hostView, loadEarlier, reactToMessage } from "@/state/link";
+import { api, attempt, hostView, loadEarlier, primeChat, reactToMessage } from "@/state/link";
 import { parseScopedId } from "@/state/unified";
 import { detectClientTimeZone } from "@/state/timezones";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
@@ -56,6 +56,7 @@ import { useMessagePins } from "./useMessagePins";
 import { keptUnread } from "./unread";
 import { ChatPeopleLook } from "./ChatPeopleLook";
 import { openChat as openChatRoute } from "./navigate";
+import { archiveChatFromMenu, inChatManageActions, restoreChatFromMenu, type InChatArchiveTarget } from "./chatMenu";
 import { regenerateTitle, regenerateTitleAction, useCanRegenerateTitle } from "./titleActions";
 import { ChatFindBar } from "./ChatFindBar";
 import { clampMatch, closeChatFind, followMatch, findMatches, openChatFind, useChatFind } from "./find";
@@ -170,17 +171,17 @@ function ChatTitle({ chat, bot, bots, state, model, room, docked }: { chat: Chat
   );
 }
 
-function ChatMenu({ chat, bot, bots, started, projects, settings, onDelete, panes = 0, onPane, simulatorOpen, onOpen, round, context }: { /** The button as a round one of this size, like the bar's other round buttons (the first tab's bar). */ round?: number; /** With `round`: the chat's context window, drawn as the button's edge and named in the menu's first line. */ context?: ChatContext; /** How many tabs the chat's side pane has, and opening it. */ panes?: number; onPane?: () => void; /** A device simulator is one of the side pane's tabs: the menu brings it forward. */ simulatorOpen?: () => void; /** Opens another chat in the same place (beside the list); else it replaces this page. */ onOpen?: (id: string) => void; chat: ChatSummary; bot?: Bot; bots: Map<string, Bot>; /** The chat has messages: its project and mode are settled. */ started: boolean; projects?: Project[]; settings?: Preferences; onDelete: () => void }) {
+function ChatMenu({ chat, bot, bots, started, projects, settings, onArchive, onRestore, panes = 0, onPane, simulatorOpen, onOpen, round, context }: { /** The button as a round one of this size, like the bar's other round buttons (the first tab's bar). */ round?: number; /** With `round`: the chat's context window, drawn as the button's edge and named in the menu's first line. */ context?: ChatContext; /** How many tabs the chat's side pane has, and opening it. */ panes?: number; onPane?: () => void; /** A device simulator is one of the side pane's tabs: the menu brings it forward. */ simulatorOpen?: () => void; /** Opens another chat in the same place (beside the list); else it replaces this page. */ onOpen?: (id: string) => void; chat: ChatSummary; bot?: Bot; bots: Map<string, Bot>; /** The chat has messages: its project and mode are settled. */ started: boolean; projects?: Project[]; settings?: Preferences; onArchive: () => void; onRestore: () => void }) {
   const { colors } = useTheme();
   const project = projects?.find((p) => p.id === chat.projectId);
   // The people in a chat ("team-people-v1"). Someone invited takes part; renaming, compacting,
-  // deleting and the chat's model, project and people are its starter's (and the owner's).
+  // archiving and the chat's model, project and people are its starter's (and the owner's).
   const multiple = useCapability("project-folders-v1");
   const savesMode = useCapability("project-mode-v1");
   const canShare = useCapability("team-people-v1") && !chat.hostDispatch;
+  const canChat = useCan("agents", "chat");
   const teamSize = usePart("team")?.people?.length ?? 0;
   const person = myself(usePart("meta"));
-  const ownMain = chat.main && (chat.createdBy ?? "owner") === person;
   const place = myPlace(chat, person);
   const mine = place === "manages";
   const canRegenerate = useCanRegenerateTitle(chat, mine);
@@ -202,14 +203,7 @@ function ChatMenu({ chat, bot, bots, started, projects, settings, onDelete, pane
     ...files.actions, // Files mount
     ...(simulatorOpen ? [{ id: "simulator", title: "Device simulator", image: "iphone" }] : []),
     ...(started ? [{ id: "find", title: "Find in chat", image: "magnifyingglass" }] : []),
-    { id: "pin", title: chat.pinned ? "Unpin" : "Pin", image: chat.pinned ? "pin.slash" : "pin" },
-    ...(mine && !chat.main ? [{ id: "rename", title: "Rename", image: "pencil" }] : []),
-    ...(canRegenerate && !chat.main ? [regenerateTitleAction] : []),
-    ...(mine ? [{ id: "compact", title: "Compact", image: "arrow.down.right.and.arrow.up.left" }] : []),
-    ...(ownMain ? [
-      { id: "reset", title: "Reset context", image: "arrow.counterclockwise" },
-      { id: "delete", title: "Delete", image: "trash", attributes: { destructive: true } },
-    ] : mine ? [{ id: "delete", title: "Delete", image: "trash", attributes: { destructive: true } }] : []),
+    ...inChatManageActions({ chat, person, canChat, canRegenerate, regenerateAction: regenerateTitleAction }),
   ];
   return (
     <>
@@ -233,11 +227,8 @@ function ChatMenu({ chat, bot, bots, started, projects, settings, onDelete, pane
         else if (action === regenerateTitleAction.id) regenerateTitle(chat.id);
         else if (action === "reset") void attempt(api.changeMainFork(chat.id, "reset", undefined, chat.activeFork));
         else if (action === "compact") void attempt(api.compact(chat.id), "Compacting");
-        else if (action === "delete")
-          Alert.alert("Delete this chat?", "Its messages are deleted too.", [
-            { text: "Cancel", style: "cancel" },
-            { text: "Delete", style: "destructive", onPress: onDelete },
-          ]);
+        else if (action === "archive") onArchive();
+        else if (action === "restore") onRestore();
       }}
     >
       {round ? (
@@ -860,9 +851,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     setPinnedId(undefined);
     if (board) router.setParams({ board: undefined });
   };
-  const [leaving, setLeaving] = useState(false);
-  // Only while the chat isn't in the list: it is loading until the computer says it's gone, and blank on a page being left.
-  const missing = useChatScreenState(chatId, leaving || !focused);
+  // Only while the chat isn't in the list: it is loading until the computer says it's gone, and blank on an unfocused page.
+  const missing = useChatScreenState(chatId, !focused);
   // A message being replied to (Reply in its menu): it goes with the next message as a quote.
   const [quote, setQuote] = useState(() => drafts.get(chatId)?.quote ?? "");
   useEffect(() => {
@@ -1070,7 +1060,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const openAgentsRef = useRef<(() => void) | null>(null);
   const [hasAgentsRail, setHasAgentsRail] = useState(false);
   useEdgePaneRegistration({
-    active: focused && !leaving && (pane.tabs > 0 || hasAgentsRail),
+    active: focused && (pane.tabs > 0 || hasAgentsRail),
     trailing:
       pane.tabs > 0
         ? { open: () => pane.show(), label: "Side pane" }
@@ -1140,11 +1130,45 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     setText(starter);
     input.current?.focus();
   };
-  const remove = async () => {
-    setLeaving(true);
-    const done = await attempt(api.deleteChat(chatId).then(() => true));
-    if (done) leave();
-    else setLeaving(false);
+  const archiving = useRef(false);
+  const archiveTarget: InChatArchiveTarget = bar
+    ? { kind: "home" }
+    : paneId
+      ? {
+          kind: "pane",
+          open: (id) => (onOpen ? onOpen(id) : useChatSplit.setState({ id, pin: undefined })),
+        }
+      : {
+          kind: "route",
+          replace: (id) => router.replace({ pathname: "/chat/[id]", params: { id } }),
+        };
+  const archive = async () => {
+    if (!chat || archiving.current) return;
+    archiving.current = true;
+    try {
+      await archiveChatFromMenu(chat, {
+        setChatFlags: (id, flags) => api.setChatFlags(id, flags),
+        mainChat: (botId) => api.mainChat(botId),
+        primeChat: (id) => primeChat(id, { withReply: true }),
+        notify: showToast,
+        leave,
+        target: archiveTarget,
+      });
+    } finally {
+      archiving.current = false;
+    }
+  };
+  const restore = async () => {
+    if (!chat || archiving.current) return;
+    archiving.current = true;
+    try {
+      await restoreChatFromMenu(chat, {
+        setChatFlags: (id, flags) => api.setChatFlags(id, flags),
+        notify: showToast,
+      });
+    } finally {
+      archiving.current = false;
+    }
   };
 
   // With "Read replies aloud" on, each reply that arrives while the chat is open is read, in order.
@@ -1201,12 +1225,6 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const topFrost = tucked ? frost.tucked : frost.expanded;
   const threadsButton = onList && <ThreadsToggleButton onList={onList} listShown={listShown} />;
 
-  if (leaving)
-    return (
-      <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
-        {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
-      </View>
-    );
   if (!chat)
     return (
       <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas, justifyContent: "center" }}>
@@ -1222,7 +1240,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const meter = measured ? <ContextMeter chatId={chat.id} context={measured} /> : null;
   // A device simulator open in the side pane: the menu offers it only then.
   const simulator = view?.pane?.panels.find((panel) => panel.kind === "device");
-  const menu = <ChatMenu simulatorOpen={simulator ? () => pane.show(simulator.id) : undefined} round={bar ? STRIP.button : undefined} context={bar ? measured : undefined} chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} projects={projects} settings={settings} onDelete={() => void remove()} panes={pane.tabs} onPane={() => pane.show()} onOpen={paneId ? openChat : undefined} />;
+  const menu = <ChatMenu simulatorOpen={simulator ? () => pane.show(simulator.id) : undefined} round={bar ? STRIP.button : undefined} context={bar ? measured : undefined} chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} projects={projects} settings={settings} onArchive={() => void archive()} onRestore={() => void restore()} panes={pane.tabs} onPane={() => pane.show()} onOpen={paneId ? openChat : undefined} />;
   const barEnd = (
     <View style={{ flexDirection: "row", alignItems: "center" }}>
       {meter}

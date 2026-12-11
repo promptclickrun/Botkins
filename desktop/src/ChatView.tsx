@@ -25,6 +25,8 @@ import {
   type ReactNode,
 } from "react";
 import {
+  Archive,
+  ArchiveRestore,
   ArrowDown,
   ArrowLeft,
   BrainCircuit,
@@ -48,6 +50,7 @@ import {
 } from "lucide-react";
 import { Button, Glass, Menu as GlisseMenu, type MenuEntry } from "glisse";
 import { CHAT_EXPORT_FORMATS, canExportChat, exportChat } from "./chatExport";
+import { chatArchiveOption, runChatArchive, runChatRestore } from "./chatOptions";
 import { type CompletionScroll, finalReplyIndex } from "./completionScroll";
 import { isSilentMessage } from "../desktop/link/silent-reply.mjs";
 import { collectReplyMediaAndSurfaces, interimCanvasPayload } from "./interimMedia";
@@ -230,10 +233,10 @@ function ReactionList({ message, state }: { message: Message; state: State }) {
 }
 
 /**
- * The chat's ⋯ menu: Regenerate title, and what moved out of the header (model and thinking,
- * Invite, Bot settings). Details in the side pane has the same, for when the pane is open.
+ * The chat's ⋯ menu: Regenerate title, what moved out of the header (model and thinking,
+ * Invite, Bot settings), transcript export, and Archive/Restore (never Delete).
  */
-function ChatOptions({
+export function ChatOptions({
   state,
   chat,
   fail,
@@ -242,6 +245,8 @@ function ChatOptions({
   botSettings,
   exportMarkdown,
   saved,
+  onArchive,
+  onRestore,
 }: {
   state: State;
   chat: Chat;
@@ -252,6 +257,10 @@ function ChatOptions({
   exportMarkdown?: () => void;
   /** Says where an export was saved. */
   saved?: (path: string) => void;
+  /** Archives this chat from the in-chat menu. */
+  onArchive?: () => void;
+  /** Restores this archived chat from the in-chat menu. */
+  onRestore?: () => void;
 }) {
   const item = regenerateTitleItem(state, chat, fail);
   const items: MenuEntry[] = [];
@@ -280,8 +289,21 @@ function ChatOptions({
         ? [{ label: "Export as Markdown…", icon: <FileDown size={14} aria-hidden="true" />, onSelect: exportMarkdown }]
         : []),
   ];
+  const archiveOption = chatArchiveOption(state, chat);
+  const archiveEntry: MenuEntry | undefined =
+    archiveOption && (archiveOption.kind === "restore" ? onRestore : onArchive)
+      ? {
+          label: archiveOption.label,
+          icon: archiveOption.kind === "restore" ? <ArchiveRestore size={14} aria-hidden="true" /> : <Archive size={14} aria-hidden="true" />,
+          onSelect: archiveOption.kind === "restore" ? onRestore! : onArchive!,
+        }
+      : undefined;
   if (items.length && more.length) items.push("separator");
   items.push(...more);
+  if (archiveEntry) {
+    if (items.length) items.push("separator");
+    items.push(archiveEntry);
+  }
   if (!items.length) return null;
   // Open pointer menus immediately on pointerdown while preserving click/keyboard activation.
   return (
@@ -340,6 +362,7 @@ function ChatViewBody({
   dismissSide,
   composer,
   openChat,
+  openFreshChat,
   messageTarget,
   openProject,
   openTask,
@@ -371,6 +394,8 @@ function ChatViewBody({
   dismissSide: () => void;
   composer: ReactNode;
   openChat?: (id: string, messageIndex?: number) => void;
+  /** Opens a freshly created chat (such as a replacement Main chat) once its snapshot is loaded. */
+  openFreshChat?: (id: string) => Promise<void> | void;
   messageTarget?: { chatId: string; index: number };
   openProject?: (id: string) => void;
   openTask?: (id: string) => void;
@@ -1351,6 +1376,32 @@ function ChatViewBody({
   // The context actions the header used to carry; now in the context popover and in Details.
   const compactNow = () => void window.botkins.compact(chat.id).catch((e) => setNotice(e.message));
   const resetContext = () => void window.botkins.changeMainFork(chat.id, "reset", undefined, chat.activeFork).catch((e) => setNotice(e.message));
+  const archiving = useRef(false);
+  const archiveNow = () => {
+    if (archiving.current) return;
+    archiving.current = true;
+    void runChatArchive(chat, {
+      setChatFlags: (id, flags) => window.botkins.setChatFlags(id, flags),
+      mainChat: (botId) => window.botkins.mainChat(botId),
+      openFreshMainChat: (id) => (openFreshChat ? openFreshChat(id) : openChat?.(id)),
+      leave: back,
+      notice: setNotice,
+      fail: (error) => setNotice(error instanceof Error ? error.message : String(error)),
+    }).finally(() => {
+      archiving.current = false;
+    });
+  };
+  const restoreNow = () => {
+    if (archiving.current) return;
+    archiving.current = true;
+    void runChatRestore(chat, {
+      setChatFlags: (id, flags) => window.botkins.setChatFlags(id, flags),
+      notice: setNotice,
+      fail: (error) => setNotice(error instanceof Error ? error.message : String(error)),
+    }).finally(() => {
+      archiving.current = false;
+    });
+  };
   // What Details in the side pane offers for this chat (ChatSide.tsx).
   const chatDetails: ChatDetails = {
     model: !group && canManageAgents ? { label: modelLabel(model, models, defaultProvider), badge: <ModelBadge choice={model} models={models} hostId={chatHost} />, change: pickModel } : undefined,
@@ -2138,6 +2189,8 @@ function ChatViewBody({
             botSettings={canManageAgents ? botSettings : undefined}
             exportMarkdown={chat.messages.length ? exportMarkdown : undefined}
             saved={() => setNotice("Exported")}
+            onArchive={archiveNow}
+            onRestore={restoreNow}
           />
         </div>
       </div>
