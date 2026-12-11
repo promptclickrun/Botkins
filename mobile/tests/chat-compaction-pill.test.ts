@@ -6,7 +6,7 @@ import {
   isCompactCommand,
   isPriorHostEntry,
   reconcileCompaction,
-} from "../src/features/chat/compactionPill";
+} from "../src/features/chat/compactionModel";
 import {
   acknowledgeCompactionHost,
   dismissCompaction,

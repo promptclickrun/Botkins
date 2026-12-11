@@ -10,7 +10,7 @@ import {
   type CompactionEntry,
   type CompactionPillView,
   type LocalCompaction,
-} from "./compactionPill";
+} from "./compactionModel";
 
 type Entry = {
   local?: LocalCompaction;
