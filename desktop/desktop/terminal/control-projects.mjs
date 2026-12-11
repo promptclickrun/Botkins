@@ -211,6 +211,8 @@ export function projectsApi({ workspace, handlers, bot }) {
       ...(t.chatId && { chatId: t.chatId }),
       ...(t.orchestrationChatId && { orchestrationChatId: t.orchestrationChatId }),
       ...(t.reviewChatId && { reviewChatId: t.reviewChatId }),
+      ...(t.updates?.length && { updates: t.updates }),
+      ...(t.seenUpdateId && { seenUpdateId: t.seenUpdateId }),
       ...(t.history?.length && { history: t.history }),
       // Its pipeline ("task-pipelines-v1"): the stage it is in, what its gate waits on, its history of stages and its worktree branch.
       ...(t.pipelineId && { pipeline: { id: t.pipelineId, name: workspace.pipelines?.find(t.pipelineId)?.name ?? null } }),
@@ -738,7 +740,7 @@ export function projectsApi({ workspace, handlers, bot }) {
         body: patch.details ?? found.body,
         ...(assigneeProvided
           ? { assignee: assigneeActor, botId: assigneeActor?.kind === "bot" ? assigneeActor.id : null }
-          : { botId: found.botId }),
+          : (found.assignee ? { assignee: found.assignee } : { botId: found.botId })),
         ...(orchProvided && { orchestrator: orchActor }),
         ...(reviewerActors !== undefined && { reviewers: reviewerActors }),
         ...(patch.reviewRule !== undefined && { reviewRule: oneOf(REVIEW_RULES, patch.reviewRule, "A review rule") }),
@@ -761,6 +763,26 @@ export function projectsApi({ workspace, handlers, bot }) {
         workspace.tasks.review(found.id, checkedDecision, { actor, note });
       }
       return taskView(task(found.id));
+    },
+    /** Interjects a live update or correction into a task (`botkins tasks interject`). */
+    async "tasks.interject"([ref, textArg, options = {}]) {
+      const found = task(ref);
+      const cleanText = text(textArg, 4000, "the update");
+      const kind = options?.kind !== undefined ? oneOf(["update", "correction"], options.kind, "A kind") : "update";
+      const actor = options?.as ? resolveActor(options.as, "actor") : { kind: "person", id: "owner" };
+      let res;
+      if (actor.kind === "person") {
+        res = await handlers.interjectTask(found.id, cleanText, { kind }, actor.id);
+      } else {
+        const out = await workspace.tasks.interject(found.id, cleanText, { by: actor, kind });
+        res = { id: out.task.id, update: out.update, delivery: out.delivery, ...(out.deliveryNote && { deliveryNote: out.deliveryNote }) };
+      }
+      return {
+        ...taskView(task(found.id)),
+        update: res.update,
+        delivery: res.delivery,
+        ...(res.deliveryNote && { deliveryNote: res.deliveryNote }),
+      };
     },
     "tasks.notes": ([ref]) => handlers.taskNotes(task(ref).id),
     // ── Task pipelines ("task-pipelines-v1", desktop/pipelines.mjs) ──

@@ -780,6 +780,9 @@ export function rescopeResult(name, hostId, result) {
       ...(hasText(result.projectId) && { projectId: s(result.projectId) }),
     };
   }
+  if (name === "interjectTask" && result && typeof result === "object" && hasText(result.id)) {
+    return { ...result, id: s(result.id) };
+  }
   if (name === "forkChat" && typeof result === "string") return s(result);
   // Artifacts keep their host's IDs scoped, so a later read, thumbnail or copy goes back to it.
   const scopeArtifact = (item) => item && typeof item === "object" ? {

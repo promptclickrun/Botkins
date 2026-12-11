@@ -130,6 +130,53 @@ export function effectiveReviewRule(task: Pick<TaskViewTask, "reviewRule">): Tas
   return task.reviewRule === "any" ? "any" : "all";
 }
 
+/** Walks `parentId` links (cycle-guarded) to find a task's nearest ancestor Epic. */
+export function ancestorEpicOf<T extends Pick<TaskViewTask, "id" | "kind" | "parentId">>(
+  task: T | null | undefined,
+  allTasks: readonly T[],
+): T | null {
+  if (!task?.parentId) return null;
+  const byId = new Map(allTasks.map((t) => [t.id, t]));
+  const seen = new Set<string>([task.id]);
+  let cur: string | undefined = task.parentId;
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    const parent = byId.get(cur);
+    if (!parent) return null;
+    if (parent.kind === "epic") return parent;
+    cur = parent.parentId;
+  }
+  return null;
+}
+
+/** Whether a team member may interject updates on `task` (owner, creator, orchestrator, or reviewer only). */
+export function memberCanInterjectTask(
+  task: Pick<TaskViewTask, "kind" | "createdBy" | "createdByPerson" | "orchestrator" | "orchestratorBotId" | "reviewers" | "reviewerBotId" | "review"> | null | undefined,
+  memberId: string | null | undefined,
+  opts: {
+    epic?: Pick<TaskViewTask, "createdBy" | "createdByPerson" | "orchestrator" | "orchestratorBotId"> | null;
+    isBot?: ((id: string) => boolean) | null;
+  } = {},
+): boolean {
+  if (!task || !memberId) return false;
+  if (memberId === "owner") return true;
+  if (task.createdBy === memberId || task.createdByPerson === memberId) return true;
+  const orch = effectiveOrchestrator(task);
+  if (orch?.kind === "person" && orch.id === memberId) return true;
+  if (opts.epic) {
+    if (opts.epic.createdBy === memberId || opts.epic.createdByPerson === memberId) return true;
+    const epicOrch = effectiveOrchestrator(opts.epic);
+    if (epicOrch?.kind === "person" && epicOrch.id === memberId) return true;
+  }
+  if (Array.isArray(task.reviewers) && task.reviewers.some((r) => r.kind === "person" && r.id === memberId)) return true;
+  const derived = effectiveReviewers(task, opts.epic);
+  return derived.some((r) => {
+    if (r.kind === "person" && r.id === memberId) return true;
+    if (r.kind === "bot" && opts.isBot && !opts.isBot(r.id) && r.id === memberId) return true;
+    return false;
+  });
+}
+
 export function reviewProgress<T extends Pick<TaskViewTask, "kind" | "reviewers" | "reviewerBotId" | "review" | "orchestrator" | "orchestratorBotId" | "createdBy" | "createdByPerson" | "reviewRule" | "reviewDecisions">>(
   task: T,
   epic?: Pick<TaskViewTask, "orchestrator" | "orchestratorBotId" | "createdBy" | "createdByPerson"> | null,

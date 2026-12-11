@@ -322,6 +322,7 @@ export const WORKSPACE = {
   saveTask: cmd("tasks add"), // and `tasks edit`
   moveTask: cmd("tasks move"),
   reviewTask: cmd("tasks review"),
+  interjectTask: cmd("tasks interject"),
   taskPipelines: cmd("workflows pipelines"),
   saveTaskPipeline: cmd("workflows pipeline-save"),
   deleteTaskPipeline: cmd("workflows pipeline-delete"),
@@ -856,6 +857,7 @@ export const CHANGES = {
   "tasks.edit": (args, value) => value?.title ?? args?.[0],
   "tasks.move": (args, value) => value?.title ?? args?.[0],
   "tasks.review": (args, value) => value?.title ?? args?.[0],
+  "tasks.interject": (args, value) => value?.title ?? args?.[0],
   // A saved task filter ("task-factory-v1") is in the log by its name, never its conditions.
   "tasks.filterSave": (args, value) => value?.name ?? args?.[0]?.name,
   "tasks.filterRename": (args, value) => value?.name ?? args?.[0],

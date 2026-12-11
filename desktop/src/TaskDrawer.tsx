@@ -157,6 +157,10 @@ export function TaskDrawer({
   const [loadingNotes, setLoadingNotes] = useState(false);
   const [reviewerPicker, setReviewerPicker] = useState("");
   const [saving, setSaving] = useState(false);
+  const [updateText, setUpdateText] = useState("");
+  const [updateKind, setUpdateKind] = useState<"update" | "correction">("update");
+  const [sendingUpdate, setSendingUpdate] = useState(false);
+  const [updateFeedback, setUpdateFeedback] = useState<string | null>(null);
   // A pipeline for a new task (empty: its Epic's or project's, if any) or an Epic's bound pipeline ("task-pipelines-v1").
   const [pipelineId, setPipelineId] = useState("");
 
@@ -167,6 +171,9 @@ export function TaskDrawer({
     setConfirmDelete(false);
     setChanging(initialAskChanges);
     setChangeNote("");
+    setUpdateText("");
+    setUpdateKind("update");
+    setUpdateFeedback(null);
     if (current) {
       const parentEpic = current.parentId ? epicMap.get(current.parentId) : undefined;
       setKind(current.kind === "epic" ? "epic" : "task");
@@ -317,6 +324,29 @@ export function TaskDrawer({
     setReviewers((prev) => prev.filter((r) => !sameActor(r, target)));
   };
 
+  async function sendUpdate() {
+    if (!current || !api.interjectTask || !updateText.trim() || sendingUpdate) return;
+    setSendingUpdate(true);
+    setUpdateFeedback(null);
+    try {
+      const res = await api.interjectTask(current.id, updateText.trim(), { kind: updateKind });
+      setUpdateText("");
+      setUpdateFeedback(
+        res?.deliveryNote
+          ? res.deliveryNote
+          : res?.delivery === "steered"
+            ? "Steered live into the active turn."
+            : res?.delivery === "coalescing"
+              ? "Queued to steer with recent updates."
+              : "Queued for the next turn or stage.",
+      );
+    } catch (err) {
+      fail(err);
+    } finally {
+      setSendingUpdate(false);
+    }
+  }
+
   const recentMessages = linkedChat?.messages?.filter((m) => m.text?.trim()).slice(-4) ?? [];
 
   return (
@@ -422,6 +452,73 @@ export function TaskDrawer({
             </div>
           )}
 
+          {/* Live updates / Add an update box */}
+          {current && api.interjectTask && (
+            <div className="task-updates-card">
+              <div className="task-drawer-card-head">
+                <span>
+                  <Send size={14} aria-hidden="true" /> Add an update
+                  {current.updates?.length ? ` (${current.updates.length})` : ""}
+                </span>
+                <div className="task-update-kind-group" role="group" aria-label="Update kind">
+                  <button
+                    type="button"
+                    className={"btn small " + (updateKind === "update" ? "primary" : "soft")}
+                    onClick={() => setUpdateKind("update")}
+                  >
+                    Update
+                  </button>
+                  <button
+                    type="button"
+                    className={"btn small " + (updateKind === "correction" ? "primary" : "soft")}
+                    onClick={() => setUpdateKind("correction")}
+                  >
+                    Correction
+                  </button>
+                </div>
+              </div>
+              <div className="task-update-compose">
+                <textarea
+                  rows={2}
+                  maxLength={4000}
+                  aria-label="Add an update"
+                  placeholder={currentRunning ? "Steer the working agent with a live update or correction…" : "Queue an update for the next turn or stage…"}
+                  value={updateText}
+                  onChange={(e) => setUpdateText(e.target.value)}
+                />
+                <div className="task-update-compose-foot">
+                  <small className="task-update-hint">
+                    {updateFeedback ?? (currentRunning ? "Steers live on Botkins, Copilot, and ChatGPT; queues on other harnesses." : "Included at the top of the next turn or stage prompt.")}
+                  </small>
+                  <button
+                    type="button"
+                    className="btn primary small"
+                    disabled={sendingUpdate || !updateText.trim()}
+                    onClick={() => void sendUpdate()}
+                  >
+                    <Send size={13} aria-hidden="true" /> {sendingUpdate ? "Sending…" : "Send update"}
+                  </button>
+                </div>
+              </div>
+              {!!current.updates?.length && (
+                <ul className="task-updates-list">
+                  {current.updates.slice(-8).reverse().map((u) => (
+                    <li key={u.id} className="task-update-item">
+                      <div className="task-update-meta">
+                        <strong>{u.byName}</strong>
+                        <span className="task-update-kind-tag">{u.kind.replace("_", " ")}</span>
+                        <span className={"task-update-delivery delivery-" + (u.delivery ?? "queued")}>
+                          {u.deliveryNote || (u.delivery === "steered" ? "Steered live" : u.delivery === "coalescing" ? "Coalescing" : "Queued")}
+                        </span>
+                      </div>
+                      <p>{u.text}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
           {/* Core fields */}
           <label>
             Title
@@ -432,7 +529,6 @@ export function TaskDrawer({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               autoFocus={isNew}
-              disabled={currentRunning}
             />
           </label>
 
@@ -457,7 +553,7 @@ export function TaskDrawer({
             </label>
             <label>
               Priority
-              <select value={priority} disabled={currentRunning} onChange={(e) => setPriority(e.target.value as TaskPriority)}>
+              <select value={priority} onChange={(e) => setPriority(e.target.value as TaskPriority)}>
                 {priorities.map((p) => (
                   <option key={p} value={p}>
                     {p[0].toUpperCase() + p.slice(1)}
@@ -516,7 +612,6 @@ export function TaskDrawer({
               value={body}
               onChange={(e) => setBody(e.target.value)}
               placeholder="Acceptance criteria, context, links, or specs"
-              disabled={currentRunning}
             />
           </label>
 
@@ -547,13 +642,13 @@ export function TaskDrawer({
           )}
 
           {/* Actor roles section */}
-          <fieldset className="task-roles-fieldset" disabled={currentRunning}>
+          <fieldset className="task-roles-fieldset">
             <legend>Roles</legend>
             <div className="task-drawer-grid two">
               {kind !== "epic" && (
                 <label>
                   Assignee
-                  <select value={encodeActor(assignee)} onChange={(e) => setAssignee(decodeActor(e.target.value))}>
+                  <select value={encodeActor(assignee)} disabled={currentRunning} onChange={(e) => setAssignee(decodeActor(e.target.value))}>
                     <option value="">Unassigned</option>
                     <optgroup label="Bots">
                       {state.bots.map((b) => (
@@ -616,43 +711,39 @@ export function TaskDrawer({
                       <span key={actorKey(r)} className={"task-actor-chip kind-" + r.kind}>
                         {r.kind === "bot" ? <BotIcon size={12} aria-hidden="true" /> : <User size={12} aria-hidden="true" />}
                         <span>{actorDisplayName(r, state.bots, people)}</span>
-                        {!currentRunning && (
-                          <button
-                            type="button"
-                            className="task-chip-remove"
-                            aria-label={"Remove reviewer " + actorDisplayName(r, state.bots, people)}
-                            onClick={() => removeReviewer(r)}
-                          >
-                            <X size={11} aria-hidden="true" />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          className="task-chip-remove"
+                          aria-label={"Remove reviewer " + actorDisplayName(r, state.bots, people)}
+                          onClick={() => removeReviewer(r)}
+                        >
+                          <X size={11} aria-hidden="true" />
+                        </button>
                       </span>
                     ))
                   )}
                 </div>
-                {!currentRunning && (
-                  <select
-                    aria-label="Add reviewer"
-                    value={reviewerPicker}
-                    onChange={(e) => addReviewer(e.target.value)}
-                  >
-                    <option value="">+ Add reviewer (bot or person)…</option>
-                    <optgroup label="People">
-                      {people.map((p) => (
-                        <option key={"person:" + p.id} value={"person:" + p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="Bots">
-                      {state.bots.map((b) => (
-                        <option key={"bot:" + b.id} value={"bot:" + b.id}>
-                          {b.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  </select>
-                )}
+                <select
+                  aria-label="Add reviewer"
+                  value={reviewerPicker}
+                  onChange={(e) => addReviewer(e.target.value)}
+                >
+                  <option value="">+ Add reviewer (bot or person)…</option>
+                  <optgroup label="People">
+                    {people.map((p) => (
+                      <option key={"person:" + p.id} value={"person:" + p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Bots">
+                    {state.bots.map((b) => (
+                      <option key={"bot:" + b.id} value={"bot:" + b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                </select>
               </div>
             )}
           </fieldset>
@@ -705,7 +796,6 @@ export function TaskDrawer({
                 <input
                   type="date"
                   value={targetDate}
-                  disabled={currentRunning}
                   onChange={(e) => setTargetDate(e.target.value)}
                 />
               </label>
@@ -716,33 +806,31 @@ export function TaskDrawer({
           <div className="task-attachments-box">
             <div className="task-attachments-head">
               <small>Attachments{attachments.length ? ` (${attachments.length})` : ""}</small>
-              {!currentRunning && (
-                <button
-                  type="button"
-                  className="btn soft small"
-                  disabled={attachments.length >= 10}
-                  onClick={() =>
-                    void api
-                      .chooseFiles()
-                      .then((picked) => {
-                        if (!picked?.length) return;
-                        setAttachments((prev) => {
-                          const seen = new Set(prev.map((a) => a.path));
-                          const merged = [...prev];
-                          for (const file of picked) {
-                            if (merged.length >= 10 || seen.has(file.path)) continue;
-                            seen.add(file.path);
-                            merged.push(file);
-                          }
-                          return merged;
-                        });
-                      })
-                      .catch(fail)
-                  }
-                >
-                  <Paperclip size={13} aria-hidden="true" /> Attach files
-                </button>
-              )}
+              <button
+                type="button"
+                className="btn soft small"
+                disabled={attachments.length >= 10}
+                onClick={() =>
+                  void api
+                    .chooseFiles()
+                    .then((picked) => {
+                      if (!picked?.length) return;
+                      setAttachments((prev) => {
+                        const seen = new Set(prev.map((a) => a.path));
+                        const merged = [...prev];
+                        for (const file of picked) {
+                          if (merged.length >= 10 || seen.has(file.path)) continue;
+                          seen.add(file.path);
+                          merged.push(file);
+                        }
+                        return merged;
+                      });
+                    })
+                    .catch(fail)
+                }
+              >
+                <Paperclip size={13} aria-hidden="true" /> Attach files
+              </button>
             </div>
             {attachments.length > 0 && (
               <ul className="task-attachments-list">
@@ -750,15 +838,13 @@ export function TaskDrawer({
                   <li key={file.path} className="task-attachment-chip">
                     <FileText size={13} aria-hidden="true" />
                     <span title={file.path}>{file.name}</span>
-                    {!currentRunning && (
-                      <button
-                        type="button"
-                        aria-label={"Remove " + file.name}
-                        onClick={() => setAttachments((prev) => prev.filter((item) => item.path !== file.path))}
-                      >
-                        <X size={12} aria-hidden="true" />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      aria-label={"Remove " + file.name}
+                      onClick={() => setAttachments((prev) => prev.filter((item) => item.path !== file.path))}
+                    >
+                      <X size={12} aria-hidden="true" />
+                    </button>
                   </li>
                 ))}
               </ul>
@@ -930,11 +1016,9 @@ export function TaskDrawer({
                 </Button>
               )}
             </div>
-            {!currentRunning && (
-              <Button type="submit" variant="filled" className="lg-compact" disabled={saving || !title.trim()}>
-                {current ? "Save" : kind === "epic" ? "Add epic" : "Add task"}
-              </Button>
-            )}
+            <Button type="submit" variant="filled" className="lg-compact" disabled={saving || !title.trim()}>
+              {current ? (currentRunning ? "Save & update" : "Save") : kind === "epic" ? "Add epic" : "Add task"}
+            </Button>
           </footer>
         </form>
       </aside>

@@ -228,7 +228,7 @@ export function intentFromToolStep(toolName, label) {
   if (/\b(edit|create|bash|node_exec|node_write_file|node_move_file|node_delete_file|node_mkdir|git|gh|run_command|shell|terminal|script_command\w*)\b/.test(raw)) {
     return "Coding and running commands";
   }
-  if (/\b(task_create|task_update|task_list|routine_\w+|workflow_\w+|today_routine|sql|update_plan|todo|schedule|calendar_create|calendar_update)\b/.test(raw)) {
+  if (/\b(task_create|task_update|task_interject|task_list|routine_\w+|workflow_\w+|today_routine|sql|update_plan|todo|schedule|calendar_create|calendar_update)\b/.test(raw)) {
     return "Planning tasks";
   }
   return "Working";

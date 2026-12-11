@@ -282,6 +282,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["task_create", "tasks"],
   ["task_list", "tasks"],
   ["task_update", "tasks"],
+  ["task_interject", "tasks"],
   // teamwork
   ["ask_teammate", "teamwork"],
   ["list_host_teammates", "teamwork"],

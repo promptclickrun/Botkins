@@ -1679,7 +1679,7 @@ export function rescopeMobileResult<T>(method: string, result: T, hostId: string
   }
   const obj = result as Record<string, unknown>;
   const out: Record<string, unknown> = { ...obj };
-  if (typeof obj.id === "string" && (method === "addBot" || method === "newChat" || method === "forkChat" || method === "addProject" || method === "saveTask" || method === "spaces.create" || method === "saveSection" || method === "saveChatSection")) {
+  if (typeof obj.id === "string" && (method === "addBot" || method === "newChat" || method === "forkChat" || method === "addProject" || method === "saveTask" || method === "interjectTask" || method === "spaces.create" || method === "saveSection" || method === "saveChatSection")) {
     out.id = s(obj.id);
   }
   if (typeof obj.chatId === "string") out.chatId = s(obj.chatId);

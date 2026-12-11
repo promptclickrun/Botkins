@@ -197,8 +197,14 @@
     {
      "id": "what-is-the-task-board",
      "question": "What is the task board?",
-     "answer": "The desktop board shows the pipeline: Later, Ready, Working, Review and Done. Requests waiting for you, including blocked tasks and tasks that need your review, appear under Needs you. Put a task in Ready with a bot and it starts in its own chat. If you are its reviewer, you can approve the result or send it back. By default two tasks run at once, one per bot. Settings raise that to 16 and 8.\n A checklist in a chat is different. It shows which steps the bot has finished, including when you use Botkins or Pi. A checklist doesn't create a task or start another job.",
+     "answer": "The desktop board shows the pipeline: Later, Ready, Working, Review and Done. Requests waiting for you, including blocked tasks and tasks that need your review, appear under Needs you. Put a task in Ready with a bot and it starts in its own chat. While a task is running, you (or its creator, orchestrator, or reviewers) can edit its title, details, priority, attachments, target date, or reviewers, or post a live update from the task card, CLI (`botkins tasks interject`), or `task_interject` tool. If you are its reviewer, you can approve the result or send it back. By default two tasks run at once, one per bot. Settings raise that to 16 and 8.\n A checklist in a chat is different. It shows which steps the bot has finished, including when you use Botkins or Pi. A checklist doesn't create a task or start another job.",
      "url": "https://botkins.app/faq#what-is-the-task-board"
+    },
+    {
+     "id": "can-i-update-a-running-task",
+     "question": "Can I edit or send updates to a running task?",
+     "answer": "Yes. Open the task on desktop or phone and use Add an update, run `botkins tasks interject <task> \"<text>\"`, or let an orchestrator or reviewer bot call `task_interject`. You can also edit a running task's details, title, priority, attachments, target date, or reviewers directly (changing its assignee or model still waits until it stops). Details edits send a short diff instead of repeating the whole body.\n On harnesses that support live steering (Botkins, Copilot, and native ChatGPT), updates steer into the assignee's active turn at the next tool boundary, coalescing bursts to at most one steer every 10 seconds. On harnesses without live steering, between pipeline stages, or at a gate, updates queue onto the task (marking non-steer runs \"Delivered at the next turn.\") and appear once in the top Updates section of the next turn or stage prompt. Only the owner, creator, orchestrator, and reviewers can send updates, and non-owner updates are clearly framed as task content.",
+     "url": "https://botkins.app/faq#can-i-update-a-running-task"
     },
     {
      "id": "what-is-a-routine",
