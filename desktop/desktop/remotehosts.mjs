@@ -266,6 +266,7 @@ export function snapshotOf(parts, own = {}) {
     thinking: live.thinking ?? {},
     speakers: live.speakers ?? {},
     typing: live.typing ?? {},
+    compactions: live.compactions ?? {},
     queued: live.queued ?? {},
     requests: live.requests ?? [],
     // Subagents and teammate workers ("child-work-v1"). A host without the list sends none.

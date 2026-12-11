@@ -74,7 +74,7 @@ export class Agents {
     return this.state.chats.filter((c) => c.botId === botId);
   }
   assertIdle(chats, what) {
-    if (chats.some((c) => this.ws.active.has(c.id)))
+    if (chats.some((c) => this.ws.active.has(c.id) || this.ws.isCompacting?.(c.id)))
       throw new Error("Stop the running reply before deleting this " + what + ".");
   }
   /**
@@ -347,6 +347,7 @@ export class Agents {
     this.ws.jobs?.forget(chat);
     // A question left waiting in the chat goes with it.
     this.ws.interactions.cancel(id, { detached: true });
+    this.ws.clearCompaction?.(id, { notify: false });
     this.ws.mcpApps?.removeChats([id]);
     this.state.runs = this.state.runs.filter((r) => r.chatId !== id);
     for (const panel of this.state.panels) if (panel.refreshChatId === id) delete panel.refreshChatId;

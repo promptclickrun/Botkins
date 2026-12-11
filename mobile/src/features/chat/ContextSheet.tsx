@@ -8,11 +8,12 @@ import { Pressable, View } from "react-native";
 import type { Catalog } from "@/link/types";
 import { useBot, useChat, useModelsFor, usePart, useProvidersFor, useSettings, useWatchedChat } from "@/state/hooks";
 import { myPlace, myself } from "./people";
-import { api, attempt } from "@/state/link";
+import { api } from "@/state/link";
 import { effectiveModel, findModel, modelName } from "@/state/models";
 import { chatContext, useApp } from "@/state/store";
 import { ago } from "@/state/time";
 import { Badge, Button, EmptyState, Group, Label, Loading, ProviderIcon, radius, Row, Sheet, space, T, useTheme } from "@/ui";
+import { triggerCompaction, useCompactionPill } from "./compactionStore";
 import { BILLING_LABELS, BILLING_TONES, billingNote, chatCost, type CostRun, deltaText, kindRow, percentText, pointText, tokensShort, usd } from "./costMeter";
 import { defaultProviderOf } from "../models/shared";
 import {
@@ -63,7 +64,8 @@ export default function ContextSheet() {
   const { value: models } = useModelsFor(chat?.hostId);
   const { value: providers } = useProvidersFor(chat?.hostId);
   const loaded = useLoaded(chat?.botId, chatId);
-  const [compacting, setCompacting] = useState(false);
+  const compactionPill = useCompactionPill(chatId);
+  const compacting = compactionPill?.status === "compacting";
 
   if (!chat)
     return (
@@ -80,11 +82,10 @@ export default function ContextSheet() {
   const budgetColor = (partTone: BudgetPartTone) => (partTone === "faint" ? colors.lineStrong : colors[partTone]);
 
   const mine = !chat || myPlace(chat, myself(meta)) === "manages";
-  const compact = async () => {
-    setCompacting(true);
-    const done = await attempt(api.compact(chatId).then(() => true), "Compacting");
-    setCompacting(false);
-    if (done) router.back();
+  const compact = () => {
+    if (working || compacting) return;
+    void triggerCompaction(chatId, () => api.compact(chatId), { busy: working });
+    router.back();
   };
 
   const budget = context ? contextBudget(context) : null;
@@ -251,7 +252,7 @@ export default function ContextSheet() {
           <T variant="footnote" color="muted">
             Compact summarizes earlier turns to free room. The chat stays.
           </T>
-          <Button title={working ? "Compact after this turn" : "Compact"} onPress={() => void compact()} loading={compacting} disabled={working || compacting} wide />
+          <Button title={compacting ? "Compacting…" : working ? "Compact after this turn" : "Compact"} onPress={compact} loading={compacting} disabled={working || compacting} wide />
         </View>
       )}
     </Sheet>

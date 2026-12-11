@@ -24,6 +24,24 @@ const RELOAD_TOOLS = /^\/reload-tools\s*$/i;
 const COST_COMMAND = /^\/cost(?:\s+(\S+))?\s*$/i;
 /** "/compact" typed in a chat compacts the session(s) instead of sending "/compact" as a prompt. */
 const COMPACT_COMMAND = /^\/compact(?:\s|$)/i;
+/** Default transient compaction pill lifetimes and execution timeout (ms). */
+const COMPACTION_DONE_TTL_MS = 3_500;
+const COMPACTION_FAILED_TTL_MS = 6_000;
+const COMPACTION_TIMEOUT_MS = 120_000;
+
+function withTimeout(promise, ms, message) {
+  if (!Number.isFinite(ms) || ms <= 0) return promise;
+  let timer = null;
+  return Promise.race([
+    Promise.resolve(promise),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), ms);
+      timer.unref?.();
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
 import { isRoutineChat } from "./link/routine-chat.mjs";
 import { findHumanMentions } from "./human-mentions.mjs";
 import { stripVTControlCharacters } from "node:util";
@@ -557,6 +575,9 @@ export class Workspace {
     /** Ephemeral avatar emotes by chat id: { state, botId, at, seq, ttlMs, timer }. */
     this.emotes = new Map();
     this.emoteSeq = 0;
+    /** Runtime-only compaction status by chat id: { status, startedAt, finishedAt?, error?, seq, timer, promise }. */
+    this.compactions = new Map();
+    this.compactionSeq = 0;
     this.locks = new Map();
     this.catalogs = new Map();
     /** By chat: the conversation last handed the chat's checklist, and which rows (todoHandoff), so it is offered once. */
@@ -1048,6 +1069,8 @@ export class Workspace {
     for (const task of this.active.values()) clearTimeout(task.forceStopTimer);
     for (const entry of this.emotes.values()) clearTimeout(entry.timer);
     this.emotes.clear();
+    for (const entry of this.compactions.values()) clearTimeout(entry.timer);
+    this.compactions.clear();
     this.voiceContext?.close();
     this.upkeep?.close();
     this.memoryImport?.close();
@@ -1106,6 +1129,79 @@ export class Workspace {
       };
     }
     return out;
+  }
+  /** Whether a chat currently has a compaction running. */
+  isCompacting(chatId) {
+    return this.compactions.get(chatId)?.status === "compacting";
+  }
+  /** Clears a chat's transient compaction status and cancels any auto-clear timer. */
+  clearCompaction(chatId, { notify = true } = {}) {
+    const prev = this.compactions.get(chatId);
+    if (!prev) return;
+    if (prev.timer) clearTimeout(prev.timer);
+    this.compactions.delete(chatId);
+    if (notify && !this.closing) this.notify();
+  }
+  /** Sets transient compaction state for a chat and schedules auto-clear for terminal states. */
+  setCompaction(chatId, status, { startedAt, finishedAt, error, promise } = {}) {
+    const prev = this.compactions.get(chatId);
+    if (prev?.timer) clearTimeout(prev.timer);
+    const seq = ++this.compactionSeq;
+    const entry = {
+      status,
+      startedAt: startedAt ?? prev?.startedAt ?? Date.now(),
+      ...(finishedAt !== undefined && { finishedAt }),
+      ...(error ? { error: String(error).slice(0, 300) } : {}),
+      seq,
+      timer: null,
+      promise: status === "compacting" ? (promise ?? null) : null,
+    };
+    if (status === "compacted" || status === "failed") {
+      const defaultTtl = status === "compacted" ? COMPACTION_DONE_TTL_MS : COMPACTION_FAILED_TTL_MS;
+      const customTtl = status === "compacted" ? this.compactionDoneTtlMs : this.compactionFailedTtlMs;
+      const ttlMs = Number.isFinite(customTtl) && customTtl > 0 ? customTtl : defaultTtl;
+      entry.timer = setTimeout(() => {
+        const current = this.compactions.get(chatId);
+        if (current && current.seq === seq) {
+          this.compactions.delete(chatId);
+          if (!this.closing) this.notify();
+        }
+      }, ttlMs);
+      entry.timer.unref?.();
+    }
+    this.compactions.set(chatId, entry);
+    if (!this.closing) this.notify();
+    return entry;
+  }
+  compactionsSnapshot() {
+    const out = {};
+    for (const [chatId, entry] of this.compactions) {
+      out[chatId] = {
+        status: entry.status,
+        startedAt: entry.startedAt,
+        ...(entry.finishedAt !== undefined && { finishedAt: entry.finishedAt }),
+        ...(entry.error && { error: entry.error }),
+      };
+    }
+    return out;
+  }
+  /** Marks all cached session prompts for a chat stale after compaction. */
+  markChatSessionPromptsStale(chat) {
+    if (chat.sessions) {
+      const defaultSessionId = chat.sessionId ?? chat.id;
+      for (const [pid, entry] of Object.entries(chat.sessions)) {
+        this.sessionPrompts.stale(pid + ":" + (entry?.ref || defaultSessionId));
+      }
+    } else if (chat.sessionProvider) {
+      this.sessionPrompts.stale(chat.sessionProvider + ":" + (chat.sessionId ?? chat.id));
+    }
+    this.sessionPrompts.staleWhere?.((r) => r.chatId === chat.id);
+  }
+  /** Refuses compaction from an invited member who does not manage this chat. */
+  assertCanCompact(chat, author) {
+    if (author?.memberId && chat.createdBy !== author.memberId) {
+      throw new Error("Only the person who started this chat can do that.");
+    }
   }
   /**
    * Derives the active intent string for a running turn from explicit intent events,
@@ -1264,6 +1360,7 @@ export class Workspace {
           .map(([id, task]) => [id, task.speaker]),
       ),
       emotes: this.emotesSnapshot(),
+      compactions: this.compactionsSnapshot(),
       thinking: Object.fromEntries(
         this.shownTurns()
           .filter(([, task]) => task.thinking)
@@ -2005,8 +2102,16 @@ export class Workspace {
         proactiveCheck,
       });
     }
+    if (chat && COMPACT_COMMAND.test(prompt.trim())) {
+      this.assertCanCompact(chat, author);
+      if (chat.hostDispatch) throw new Error("Start a new chat to send this teammate a message.");
+      const existing = this.compactions.get(chat.id);
+      if (existing?.status === "compacting" && existing.promise) return existing.promise;
+      if (this.active.has(chatId)) throw new Error("Chat unavailable or already working");
+      return this.runCompaction(chat, prompt.trim(), { ...context, author, agent: rawAgent });
+    }
     if (chat?.hostDispatch) throw new Error("Start a new chat to send this teammate a message.");
-    if (!chat || this.active.has(chatId))
+    if (!chat || this.active.has(chatId) || this.isCompacting(chatId))
       throw new Error("Chat unavailable or already working");
     // Reactions waiting for their turn are seen with this message's turn instead.
     this.reactionTurns?.forget(chatId);
@@ -2379,8 +2484,11 @@ export class Workspace {
     if (typeof text === "string" && RELOAD_TOOLS.test(text.trim())) return this.reloadTools(chat.id);
     if (typeof text === "string" && COST_COMMAND.test(text.trim())) return this.costCommand(chat.id, text, options);
     if (typeof text === "string" && PAIR_COMMAND.test(text.trim())) return this.runPairCommand(chat.id, text, options);
+    if (typeof text === "string" && COMPACT_COMMAND.test(text.trim())) {
+      return this.compact(chat.id, { ...options, prompt: text.trim() });
+    }
     const { delivery, ...messageOptions } = options;
-    if (!this.active.has(chat.id)) return this.send(chat.id, text, messageOptions);
+    if (!this.active.has(chat.id) && !this.isCompacting(chat.id)) return this.send(chat.id, text, messageOptions);
     if (isGroup(chat) && !chat.projectChat && options.attachments?.length)
       throw new Error("Group chats take text only. Send files in a chat with one bot.");
     const defaultDelivery = this.state.settings.chatDisplay?.busyDelivery ?? "steer";
@@ -2422,9 +2530,11 @@ export class Workspace {
     // A pure emoji-reaction turn that hasn't replied or started tool work gives way to the person: their message goes next.
     // Never silently abort a turn that is already revealed (doing tool work or replying), or a child-result / coordinator-wake turn.
     const activeRun = this.active.get(chat.id)?.run;
-    if (effectiveDelivery === "interrupt") void this.stop(chat.id, { releaseQueueItemId: item.id });
-    else if (hiddenRun(activeRun) && !activeRun?.childOf && !activeRun?.coordinatorWake) void this.stop(chat.id);
-    else if (item.steer) void this.flushSteering(chat);
+    if (this.active.has(chat.id)) {
+      if (effectiveDelivery === "interrupt") void this.stop(chat.id, { releaseQueueItemId: item.id });
+      else if (hiddenRun(activeRun) && !activeRun?.childOf && !activeRun?.coordinatorWake) void this.stop(chat.id);
+      else if (item.steer) void this.flushSteering(chat);
+    }
     return null;
   }
   unqueue(chatId, itemId) {
@@ -2598,7 +2708,7 @@ export class Workspace {
   }
   /** Sends the next queued message once a chat is free. */
   drain(chatId) {
-    if (this.closing || this.active.has(chatId)) return;
+    if (this.closing || this.active.has(chatId) || this.isCompacting(chatId)) return;
     const list = this.queues.get(chatId);
     const chat = this.state.chats.find((c) => c.id === chatId);
     // Messages from one person that wait together are read in one turn; someone else's keeps its own turn, in order.
@@ -2641,6 +2751,12 @@ export class Workspace {
       console.error("Queued message:", err.message);
       // The messages that were to be read with it still go out, after it.
       if (rest.length) this.queues.set(chatId, [...rest, ...(this.queues.get(chatId) ?? [])]);
+      if (COMPACT_COMMAND.test(String(next.text ?? "").trim())) {
+        const now = Date.now();
+        this.setCompaction(chatId, "failed", { startedAt: now, finishedAt: now, error: err.message });
+        if (this.queues.has(chatId)) setImmediate(() => this.drain(chatId));
+        return;
+      }
       try {
         const chat = this.state.chats.find((c) => c.id === chatId);
         if (chat && !this.closing) {
@@ -2729,9 +2845,187 @@ export class Workspace {
       ...(allowScript === true && run.allowScript === true && { allowScript: true }),
     });
   }
-  /** Runs Copilot's native /compact in this chat. */
-  compact(chatId) {
-    return this.submit(chatId, "/compact");
+  /** Compacts a chat's conversation without adding a chat bubble or visible turn. */
+  compact(chatId, options = {}) {
+    const chat = this.chat(chatId);
+    if (this.closing) throw new Error("Botkins is closing");
+    if (chat.hostDispatch) throw new Error("Start a new chat to send this teammate a message.");
+    this.assertCanCompact(chat, options.author);
+    this.access.assertChat(chat, this.projects.botsOf(chat));
+    if (this.jobs?.busy.has(chat.id)) throw new Error("This job is setting up or changing its worktree. Wait for that to finish.");
+    const existing = this.compactions.get(chat.id);
+    if (existing?.status === "compacting" && existing.promise) return existing.promise;
+    const prompt = typeof options.prompt === "string" && COMPACT_COMMAND.test(options.prompt.trim())
+      ? options.prompt.trim()
+      : "/compact";
+    if (this.active.has(chat.id)) return this.queueCompaction(chat, prompt, options);
+    return this.runCompaction(chat, prompt, options);
+  }
+  /** Queues /compact behind an active turn without aborting, duplicating, or merging into ordinary prompts. */
+  queueCompaction(chat, prompt, options = {}) {
+    const agent = chat.projectChat && options.agent ? projectAgentChoice(options.agent) : undefined;
+    if (agent && !this.coordinator.authorCanUseBot(options.author, agent.botId)) {
+      throw new Error("Your team role can't use that bot.");
+    }
+    const list = this.queues.get(chat.id) ?? [];
+    if (list.some((q) => COMPACT_COMMAND.test(String(q.text ?? "").trim()))) return null;
+    if (list.filter((q) => !q.taskReviewId).length >= 20) throw new Error("Up to 20 messages can wait at once.");
+    const item = {
+      id: randomUUID(),
+      steer: false,
+      text: prompt,
+      attachments: [],
+      ...(options.author && { author: options.author }),
+      ...(agent && { agent }),
+    };
+    list.push(item);
+    this.queues.set(chat.id, list);
+    this.save();
+    return null;
+  }
+  /**
+   * Executes chat compaction out-of-band from the message stream across all harnesses and chat types.
+   * Updates runtime-only `this.compactions` state ("compacting" -> "compacted" | "failed") without
+   * appending user/command bubbles or visible runs.
+   */
+  runCompaction(chat, prompt = "/compact", options = {}) {
+    let agent;
+    if (isGroup(chat) && chat.projectChat) {
+      const rawCoordinatorId = !options.agent ? this.coordinator.botOf(this.projects.projectOf(chat))?.id : undefined;
+      const coordinatorId = rawCoordinatorId && this.coordinator.authorCanUseBot(options.author, rawCoordinatorId) ? rawCoordinatorId : undefined;
+      agent = projectAgentChoice(options.agent ?? (coordinatorId && { botId: coordinatorId }));
+      if (agent) {
+        if (!this.coordinator.authorCanUseBot(options.author, agent.botId)) throw new Error("Your team role can't use that bot.");
+        this.projects.projectAgent(chat, agent.botId);
+      } else {
+        const fallback = this.speakersOf(chat, prompt, null, options.author);
+        if (!fallback.length) throw new Error("Your team role can't use any bot in this project chat.");
+      }
+    }
+    const startedAt = Date.now();
+    const timeoutMs = Number.isFinite(this.compactionTimeoutMs) && this.compactionTimeoutMs > 0
+      ? this.compactionTimeoutMs
+      : COMPACTION_TIMEOUT_MS;
+    const work = this.locked(chat.id, async () => {
+      if (this.closing) return { ok: false, status: "failed", error: "Botkins is closing" };
+      const prevContext = chat.context ? { ...chat.context } : undefined;
+      const prevCompacted = chat.compacted ? { ...chat.compacted } : undefined;
+      const prevRestartSession = chat.restartSession;
+      let contextUpdated = false;
+      try {
+        if (isGroup(chat)) {
+          const members = chat.botIds.map((id) => this.state.bots.find((b) => b.id === id)).filter(Boolean);
+          const run = { id: randomUUID(), chatId: chat.id, command: "compact", ...(agent && { agent }) };
+          const order = this.speakersOf(chat, prompt, run, options.author);
+          if (!order.length) throw new Error(chat.projectChat ? "Your team role can't use any bot in this project chat." : "Nothing to compact yet.");
+          let compactedAny = false;
+          for (const bot of order) {
+            if (this.closing) return { ok: false, status: "failed", error: "Botkins is closing" };
+            const task = { compactRequested: true, author: options.author, reads: [], opened: () => {}, run };
+            const res = await this.compactGroupMember(chat, bot, members, run, task, {
+              timeoutMs,
+              onContext: () => { contextUpdated = true; },
+            });
+            if (res?.compacted) {
+              markSeen(chat, bot.id);
+              compactedAny = true;
+            }
+          }
+          if (!compactedAny) throw new Error("Nothing to compact yet.");
+          if (!contextUpdated) delete chat.context;
+          this.save();
+        } else {
+          const bot = this.state.bots.find((b) => b.id === chat.botId);
+          if (!bot) throw new Error("Bot not found for this chat.");
+          const hasConversation = Boolean(
+            chat.established ||
+            chat.messages.some((m) => (m.role === "user" || m.role === "assistant") && typeof m.text === "string" && m.text.trim()),
+          );
+          if (!hasConversation) throw new Error("Nothing to compact yet.");
+          const run = { id: randomUUID(), chatId: chat.id, ...(chat.main && { forkId: chat.activeFork }), command: "compact" };
+          const task = { compactRequested: true, author: options.author, reads: [], opened: () => {}, run };
+          let session = null;
+          let unsubscribe = null;
+          let failed = false;
+          try {
+            session = await withTimeout(this.openSession(chat, bot, run, task), timeoutMs, "Compaction timed out.");
+            if (this.closing) return { ok: false, status: "failed", error: "Botkins is closing" };
+            const chosen = task.route?.choice;
+            if (task.summarizing) {
+              const chatRuns = this.state.runs.filter((r) => r.chatId === chat.id);
+              const transcript = compactionTranscript(chat, bot.name, { end: chat.messages.length, runs: chatRuns });
+              if (!transcript) throw new Error("Nothing to compact yet.");
+              const result = await withTimeout(session.send({ prompt: transcript }, timeoutMs), timeoutMs, "Compaction timed out.");
+              if (this.closing) return { ok: false, status: "failed", error: "Botkins is closing" };
+              const summary = result?.text?.trim();
+              if (!summary) throw new Error("The model returned an empty summary. Your context was kept.");
+              chat.compacted = { text: summary.slice(0, 12000), through: chat.messages.length };
+              chat.restartSession = true;
+              delete chat.context;
+              this.markChatSessionPromptsStale(chat);
+              this.save();
+            } else {
+              unsubscribe = this.listen(session, run, (event) => {
+                this.compacted(session, event);
+                if (event.type === "session.usage_info" && !event.agentId && event.data) {
+                  if (recordCanvas(run, chat, task, this.metered(event, chosen, task.claudeSessionKey, task))) {
+                    contextUpdated = true;
+                  }
+                }
+              });
+              if (typeof session.compact === "function") {
+                const compactResult = await withTimeout(session.compact(), timeoutMs, "Compaction timed out.");
+                if (compactResult && typeof compactResult === "object" && compactResult.success === false) {
+                  throw new Error(compactResult.error || "Compaction could not be completed.");
+                }
+              } else if (typeof session.resolvePrompt === "function") {
+                const effect = await withTimeout(session.resolvePrompt("/compact", run, chat, this), timeoutMs, "Compaction timed out.");
+                if (effect?.kind === "agent-prompt") {
+                  throw new Error("This model provider can't compact a conversation.");
+                }
+              } else {
+                throw new Error("This model provider can't compact a conversation.");
+              }
+              if (this.closing) return { ok: false, status: "failed", error: "Botkins is closing" };
+              if (session.promptKey) this.sessionPrompts.stale(session.promptKey);
+              this.markChatSessionPromptsStale(chat);
+              if (session?.providerId && chat.sessions?.[session.providerId]) {
+                chat.sessions[session.providerId].through = chat.messages.length;
+              }
+              if (!contextUpdated) delete chat.context;
+              this.save();
+            }
+          } catch (error) {
+            failed = true;
+            if (session) await session.abort().catch(() => {});
+            throw error;
+          } finally {
+            unsubscribe?.();
+            if (session) await session.close({ discard: Boolean(task.summarizing || failed) }).catch(() => {});
+            if (task.temporaryFolder) rmSync(task.temporaryFolder, { recursive: true, force: true });
+          }
+        }
+        if (this.closing) return { ok: false, status: "failed", error: "Botkins is closing" };
+        this.setCompaction(chat.id, "compacted", { startedAt, finishedAt: Date.now() });
+        return { ok: true, status: "compacted" };
+      } catch (error) {
+        if (prevCompacted !== undefined) chat.compacted = prevCompacted;
+        else delete chat.compacted;
+        if (prevRestartSession !== undefined) chat.restartSession = prevRestartSession;
+        else delete chat.restartSession;
+        if (prevContext !== undefined) chat.context = prevContext;
+        else delete chat.context;
+        const message = error instanceof Error ? error.message : String(error || "Compaction could not be completed.");
+        if (!this.closing) {
+          this.setCompaction(chat.id, "failed", { startedAt, finishedAt: Date.now(), error: message });
+        }
+        return { ok: false, status: "failed", error: message };
+      } finally {
+        if (!this.closing && this.queues.has(chat.id)) setImmediate(() => this.drain(chat.id));
+      }
+    });
+    this.setCompaction(chat.id, "compacting", { startedAt, promise: work });
+    return work;
   }
   reactToMessage(chatId, index, time, emoji, actor = "owner") {
     const chat = this.chat(chatId);
@@ -4306,9 +4600,9 @@ export class Workspace {
       // `runner` is the program the turn goes through, for Work and Usage (usage.mjs harnessOf).
       task.route = { choice, hosted: !!hosted, via: hosted ? via : null, runner: provider.id };
     }
-    // An ACP model can summarize a Main chat in a disposable session. It gets only the
+    // An ACP model can summarize a 1-bot chat in a disposable session. It gets only the
     // active transcript, with the same empty folder and tool isolation as a proactive check.
-    const summarize = task?.compactRequested && provider.nativeCompact === false;
+    const summarize = Boolean(task?.compactRequested && !chat.group && provider.nativeCompact === false);
     if (check || summarize) {
       task.summarizing = summarize;
       const prefix = summarize ? "compact-" : "proactive-";
@@ -4379,12 +4673,14 @@ export class Workspace {
       }
       entry = undefined;
       chat.established = false;
-      const beforeEnd = chat.main
-        ? (run ? chat.messages.findIndex(m => m.role === "user" && m.runId === run.id) : -1)
-        : (run ? (() => {
-            const at = chat.messages.findIndex(m => m.role === "user" && m.runId === run.id);
-            return at < 0 ? (chat.messages?.length ?? 0) - 1 : at;
-          })() : (chat.messages?.length ?? 0));
+      const beforeEnd = task?.compactRequested
+        ? (chat.messages?.length ?? 0)
+        : chat.main
+          ? (run ? chat.messages.findIndex(m => m.role === "user" && m.runId === run.id) : -1)
+          : (run ? (() => {
+              const at = chat.messages.findIndex(m => m.role === "user" && m.runId === run.id);
+              return at < 0 ? (chat.messages?.length ?? 0) - 1 : at;
+            })() : (chat.messages?.length ?? 0));
       if (chat.main || chat.compacted) {
         chat.forkContext = mainTranscript(chat, bot.name, beforeEnd < 0 ? undefined : beforeEnd);
       } else {
@@ -4405,16 +4701,18 @@ export class Workspace {
     const switchedProvider = !chat.temporary && !!chat.established && this.sessionProvider(chat) !== provider;
     // Compute the turns this harness hasn't seen yet (full transcript on first switch, or only
     // the delta since `entry.through` when switching back to a harness with an existing native session).
-    const priorEnd = chat.main
-      ? (() => {
-          const at = run ? chat.messages.findIndex(m => m.role === "user" && m.runId === run.id) : -1;
-          return at < 0 ? (chat.messages?.length ?? 0) : at;
-        })()
-      : (run && !chat.group && !chat.helper ? (() => {
-          // Up to the turn's own message: Botkins' lines after it (a model switch) are not history.
-          const at = chat.messages.findIndex(m => m.role === "user" && m.runId === run.id);
-          return at < 0 ? Math.max(0, (chat.messages?.length ?? 0) - 1) : at;
-        })() : (chat.messages?.length ?? 0));
+    const priorEnd = task?.compactRequested
+      ? (chat.messages?.length ?? 0)
+      : chat.main
+        ? (() => {
+            const at = run ? chat.messages.findIndex(m => m.role === "user" && m.runId === run.id) : -1;
+            return at < 0 ? (chat.messages?.length ?? 0) : at;
+          })()
+        : (run && !chat.group && !chat.helper ? (() => {
+            // Up to the turn's own message: Botkins' lines after it (a model switch) are not history.
+            const at = chat.messages.findIndex(m => m.role === "user" && m.runId === run.id);
+            return at < 0 ? Math.max(0, (chat.messages?.length ?? 0) - 1) : at;
+          })() : (chat.messages?.length ?? 0));
     // Only a chat whose OMP session was retired (providers/sessions.mjs) catches up without a switch.
     const missedTurns = !!chat.ompCatchUp && !chat.temporary && providerEstablished && typeof entry.through === "number" && (
       chat.helper
@@ -6400,18 +6698,8 @@ export class Workspace {
         this.notify();
         try {
           if (compacting) {
-            const commandText = await this.compactGroupMember(chat, bot, members, run, task);
+            await this.compactGroupMember(chat, bot, members, run, task);
             if (task.stopped || this.closing || task.retry) break;
-            if (commandText) {
-              chat.messages.push({
-                role: "command",
-                plain: true,
-                time: Date.now(),
-                runId: run.id,
-                botId: bot.id,
-                text: commandText,
-              });
-            }
             markSeen(chat, bot.id);
             this.save();
             continue;
@@ -6768,7 +7056,7 @@ export class Workspace {
    * `session.compact()` (or `resolvePrompt("/compact", ...)` when a session only exposes slash
    * resolution), never forwarding `/compact` as a conversational prompt to the model.
    */
-  async compactGroupMember(chat, bot, members, run, task) {
+  async compactGroupMember(chat, bot, members, run, task, { timeoutMs = COMPACTION_TIMEOUT_MS, onContext } = {}) {
     chat.members ??= {};
     const member = (chat.members[bot.id] ??= { seen: 0, established: false });
     if (member.established && !member.sessions) {
@@ -6813,16 +7101,16 @@ export class Workspace {
     };
     const wasEstablished = !!member.established;
     if (!wasEstablished) {
-      return chat.projectChat ? "Nothing to compact yet." : bot.name + ": Nothing to compact yet.";
+      return { compacted: false };
     }
     let session, unsubscribe;
     let failed = false;
     try {
-      session = await this.openSession(view, bot, run, task);
+      session = await withTimeout(this.openSession(view, bot, run, task), timeoutMs, "Compaction timed out.");
       task.clock?.mark("opened");
       task.firstMember ??= { harness: task.route?.via ?? (task.route?.hosted ? "copilot" : session.providerId ?? null), model: task.route?.choice?.model ?? null, resumed: session.resumed ?? null };
       task.session = session;
-      if (task.stopped) return "";
+      if (task.stopped || this.closing) return { compacted: false };
       const current = await session.currentModel();
       const chosen = task.route?.choice;
       if (task.route?.hosted && chosen) {
@@ -6835,34 +7123,32 @@ export class Workspace {
       unsubscribe = this.listen(session, run, (event) => {
         this.compacted(session, event);
         if (event.type === "session.usage_info" || event.type === "assistant.usage") {
-          if (recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen, task.claudeSessionKey, task))) this.notify();
+          if (recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen, task.claudeSessionKey, task))) {
+            if (event.type === "session.usage_info") onContext?.();
+            this.notify();
+          }
         }
       });
       if (typeof session.compact === "function") {
-        await session.compact();
+        const compactResult = await withTimeout(session.compact(), timeoutMs, "Compaction timed out.");
+        if (compactResult && typeof compactResult === "object" && compactResult.success === false) {
+          throw new Error(compactResult.error || "Compaction could not be completed.");
+        }
       } else if (typeof session.resolvePrompt === "function") {
-        const effect = await session.resolvePrompt("/compact", run, chat, this);
+        const effect = await withTimeout(session.resolvePrompt("/compact", run, chat, this), timeoutMs, "Compaction timed out.");
         if (effect?.kind === "agent-prompt") {
           throw new Error("This model provider can't compact a conversation.");
         }
-        if (session.promptKey) this.sessionPrompts.stale(session.promptKey);
-        const text = stripVTControlCharacters(String(effect?.text ?? effect?.message ?? "The conversation so far was summarized.")).trim();
-        const memberProviderId = session.providerId ?? member.sessionProvider;
-        if (memberProviderId && member.sessions?.[memberProviderId]) {
-          member.sessions[memberProviderId].through = chat.messages.length;
-        }
-        return chat.projectChat
-          ? (text || "The conversation so far was summarized.")
-          : bot.name + ": " + (text || "The conversation so far was summarized.");
       } else {
         throw new Error("This model provider can't compact a conversation.");
       }
       if (session.promptKey) this.sessionPrompts.stale(session.promptKey);
+      this.markChatSessionPromptsStale(view);
       const memberProviderId = session.providerId ?? member.sessionProvider;
       if (memberProviderId && member.sessions?.[memberProviderId]) {
         member.sessions[memberProviderId].through = chat.messages.length;
       }
-      return chat.projectChat ? "The conversation so far was summarized." : bot.name + ": The conversation so far was summarized.";
+      return { compacted: true };
     } catch (error) {
       failed = true;
       if (session) await session.abort().catch(() => {});
@@ -6870,7 +7156,8 @@ export class Workspace {
     } finally {
       unsubscribe?.();
       this.artifactEvents.end(run.id);
-      if (session) await session.close({ discard: failed && !task.stopped });
+      if (session) await session.close({ discard: failed && !task.stopped }).catch(() => {});
+      if (task.temporaryFolder) rmSync(task.temporaryFolder, { recursive: true, force: true });
       if (task.session === session) task.session = undefined;
     }
   }

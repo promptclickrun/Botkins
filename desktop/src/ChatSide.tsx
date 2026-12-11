@@ -18,6 +18,7 @@ export type ChatDetails = {
   model?: { label: string; badge: ReactNode; change: () => void };
   context?: { current: number; limit: number; percent: number };
   busy: boolean;
+  compacting?: boolean;
   compact?: () => void;
   reset?: () => void;
   todos: Todo[];
@@ -191,8 +192,8 @@ export default function ChatSide({
                 {(d.compact || d.reset) && (
                   <div className="chat-side-context-actions">
                     {d.compact && (
-                      <button type="button" className="btn small" disabled={d.busy} title="Summarize earlier turns to free up context" onClick={d.compact}>
-                        Compact
+                      <button type="button" className="btn small" disabled={d.busy || d.compacting} title="Summarize earlier turns to free up context" onClick={d.compact}>
+                        {d.compacting ? "Compacting…" : "Compact"}
                       </button>
                     )}
                     {d.reset && (

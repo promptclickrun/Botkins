@@ -20,6 +20,7 @@ import { chatMentionPeople, myPlace, myself } from "./people";
 import { drafts, keepDraft } from "./split";
 import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
+import { triggerCompaction, useCompactionPill } from "./compactionStore";
 import { MessageLink } from "@/ui/LinkHold";
 import { brand, Glass, haptic, HoldMenu, ProviderIcon, radius, space, T, Tap, tint, useTheme } from "@/ui";
 import { endTalk, startChatVoice, useLiveVoiceReady, useTalk, useTalkReady } from "../voice/api";
@@ -498,6 +499,8 @@ export function Composer({
   keyboardProgress: SharedValue<number>;
 }) {
   const canManage = useCan("agents", "manage");
+  const compactionPill = useCompactionPill(chatId);
+  const compacting = compactionPill?.status === "compacting";
   const { colors, dark, type, control } = useTheme();
   const chrome = composerChrome((Platform.OS === "ios" && Platform.isPad) || control?.size === "large");
   const enterSends = useChatPrefs((prefs) => prefs.enterSends);
@@ -700,7 +703,9 @@ export function Composer({
       if (option.action === "model") {
         if (onModel) onModel();
         else if (canManage && mine) router.push({ pathname: "/chat/model", params: { scope: "chat", id: chatId } });
-      } else void attempt(api.compact(chatId), "Compacting");
+      } else if (!compacting) {
+        void triggerCompaction(chatId, () => api.compact(chatId), { busy: working });
+      }
       return;
     }
     if (option.slashCommand) {

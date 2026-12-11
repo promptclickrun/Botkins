@@ -140,6 +140,8 @@ export function chatViewMark(view) {
     view.count,
     view.messages.length,
     view.working,
+    view.compaction?.status ?? "",
+    view.compaction?.startedAt ?? "",
     view.request?.id ?? "",
     view.run?.id ?? "",
     view.run?.status ?? "",
@@ -521,9 +523,11 @@ export function createRemoteControl({ service, workspace, link }) {
       // `link.messages` omits Working runs from `page.runs`; if our user message already has a `runId`
       // with neither a run record nor a final assistant reply yet, the run is still active or syncing.
       const awaitingRunSync = Boolean(pending && heardRunId && !run && !hasFinalReply);
+      const compaction = snap.compactions?.[rawId];
+      const compacting = compaction?.status === "compacting";
       const turnWorking = heardRunId ? (run ? run.status === "Working" : streamWorking || awaitingRunSync) : (streamWorking || !!activeRun);
-      const waitingForPage = Boolean(!turnWorking && !queuedForMe && pageStale);
-      const working = awaitingSendSync || awaitingRunSync || queuedForMe || turnWorking || waitingForPage || entry.host.state === "connecting";
+      const waitingForPage = Boolean(!turnWorking && !compacting && !queuedForMe && pageStale);
+      const working = awaitingSendSync || awaitingRunSync || queuedForMe || turnWorking || compacting || waitingForPage || entry.host.state === "connecting";
 
       const mapped = rawMessages
         .map((message, i) => ({
@@ -554,6 +558,7 @@ export function createRemoteControl({ service, workspace, link }) {
         working,
         stream,
         ...(intent && { intent }),
+        ...(compaction && { compaction }),
         messages,
         count,
         ...(request && {

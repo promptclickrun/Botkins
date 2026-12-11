@@ -29,7 +29,7 @@ export function adminModeStore(file) {
 /** Whether the link copy has Admin mode at all. Without it the window shows everything, and no switch. */
 export const hasAdminMode = (link) => typeof link?.ownerParts === "function";
 
-const LIVE = ["streams", "intents", "thinking", "speakers", "queued", "steerable", "typing"];
+const LIVE = ["streams", "intents", "thinking", "speakers", "queued", "steerable", "typing", "compactions"];
 
 /**
  * The app's own snapshot as the owner's window is shown it: `spaces` is the owner's view of them

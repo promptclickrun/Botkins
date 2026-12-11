@@ -1830,8 +1830,16 @@ export type State = {
   emotes?: Record<string, { state: string; botId?: string; at: number; seq: number; ttlMs?: number }>;
   /** People currently typing in a chat, per chat ("chat-typing-v1"). */
   typing?: Record<string, { id: string; name: string }[]>;
+  /** Transient chat compaction status per chat (never persisted). */
+  compactions?: Record<string, CompactionState>;
   /** The number this whole state was sent under (desktop/window-push.mjs); the small updates name the one they apply to. */
   seq?: number;
+};
+export type CompactionState = {
+  status: "compacting" | "compacted" | "failed";
+  startedAt: number;
+  finishedAt?: number;
+  error?: string;
 };
 export type QueuedMessage = {
   clientMessageId?: string;

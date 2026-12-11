@@ -138,6 +138,7 @@ async function turn(context, chatId, message, { live, typed = false }) {
       return { reply: "", status: "Declined" };
     }
   }
+  const isCompact = /^\/compact(?:\s|$)/i.test(String(message ?? "").trim());
   const sent = await client.call("chat.send", chatId, message, ...(script ? [{ agreed: true }] : []));
   let printed = "";
   let seen;
@@ -177,6 +178,15 @@ async function turn(context, chatId, message, { live, typed = false }) {
       continue;
     }
     if (!view.working) {
+      if (isCompact) {
+        if (view.compaction?.status === "failed") {
+          const detail = view.compaction.error || "Compaction could not be completed.";
+          if (live) context.note(color.red("Compaction could not be completed: " + detail));
+          return { reply: "", status: "Needs you", detail };
+        }
+        if (live) stdout.write("Compacted!\n");
+        return { reply: "", status: "Completed" };
+      }
       const replies = view.messages.filter((entry) => (entry.role === "assistant" || entry.role === "command") && entry.text);
       const reply = replies.map((entry) => entry.text).join("\n\n");
       const status = view.run?.status ?? "Completed";

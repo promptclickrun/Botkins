@@ -11,6 +11,8 @@ import { detectClientTimeZone } from "./shared/timezones";
 import { activeThoughtParagraph } from "./shared/workStory";
 import WorkflowActionCard from "./WorkflowActionCard";
 import A2uiSurface from "./A2uiSurface";
+import { CompactionPill } from "./CompactionPill";
+import { dismissCompaction, triggerCompaction, useCompactionPill } from "./compactionStore";
 import {
   Fragment,
   memo,
@@ -1379,8 +1381,13 @@ function ChatViewBody({
   const context = chat.context;
   const percent = context ? Math.min(100, Math.round((context.current / context.limit) * 100)) : 0;
   const [contextOpen, setContextOpen] = useState(false);
+  const compactionPill = useCompactionPill(chat.id, state.compactions?.[chat.id]);
+  const compacting = compactionPill?.status === "compacting";
   // The context actions the header used to carry; now in the context popover and in Details.
-  const compactNow = () => void window.botkins.compact(chat.id).catch((e) => setNotice(e.message));
+  const compactNow = () => {
+    if (busy || compacting) return;
+    void triggerCompaction(chat.id, () => window.botkins.compact(chat.id), { busy });
+  };
   const resetContext = () => void window.botkins.changeMainFork(chat.id, "reset", undefined, chat.activeFork).catch((e) => setNotice(e.message));
   const archiving = useRef(false);
   const archiveNow = () => {
@@ -1413,6 +1420,7 @@ function ChatViewBody({
     model: !group && canManageAgents ? { label: modelLabel(model, models, defaultProvider), badge: <ModelBadge choice={model} models={models} hostId={chatHost} />, change: pickModel } : undefined,
     context: context && context.limit > 0 ? { current: context.current, limit: context.limit, percent } : undefined,
     busy,
+    compacting,
     compact: (context && context.limit > 0) || ownMain ? compactNow : undefined,
     reset: ownMain ? resetContext : undefined,
     todos,
@@ -2190,6 +2198,7 @@ function ChatViewBody({
                   runs={state.runs.filter((r) => r.chatId === chat.id)}
                   fallbackModel={model}
                   busy={busy}
+                  compacting={compacting}
                   close={() => setContextOpen(false)}
                   compact={() => {
                     setContextOpen(false);
@@ -2647,6 +2656,11 @@ function ChatViewBody({
             </div>
           );
         })()}
+        {compactionPill && (
+          <div className="compaction-pill-wrap">
+            <CompactionPill pill={compactionPill} onDismiss={(key) => dismissCompaction(chat.id, key)} />
+          </div>
+        )}
         {/* Work display: the turn under way is the rail's live segment (LiveSegment.tsx), not a line of its own here. */}
         {/* The rail over the message box: always there, and it draws nothing while no segment shows
             (a side pane, pull requests or files can be attached to a chat that has no agents). */}

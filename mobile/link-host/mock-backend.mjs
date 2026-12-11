@@ -4328,6 +4328,16 @@ export class MockBackend {
     send(id, value, options) {
       const chat = this.chat(id);
       const prompt = text(value, 32000, "message");
+      if (/^\/compact(?:\s|$)/i.test(prompt.trim())) {
+        if (options?.author?.memberId && chat.createdBy !== options.author.memberId) {
+          throw new Error("Only the person who started this chat can do that.");
+        }
+        if (this.turns.has(id)) {
+          (this.state.queued[id] ??= []).push({ id: randomUUID(), text: prompt.trim(), ...(options?.author && { author: options.author }) });
+          return;
+        }
+        return this.handlers.compact.call(this, id);
+      }
       // "project-chat-v1": the agent the person picked answers, and joins the chat the first time.
       // "project-coordinator-v1": with no agent picked, the project's coordinator answers.
       const coordinatorId = chat.projectChat && !options?.agent ? this.state.projects.find((p) => p.id === chat.projectId)?.coordinator?.botId : undefined;
@@ -4487,7 +4497,41 @@ export class MockBackend {
       this.handlers.stop.call(this, chatId);
     },
     retry() {},
-    compact() {},
+    compact(id) {
+      const chat = this.chat(id);
+      this.state.compactions ??= {};
+      if (this.state.compactions[id]?.status === "compacting") return;
+      const startedAt = now();
+      this.state.compactions[id] = { status: "compacting", startedAt };
+      this.changed();
+      const runTimer = setTimeout(() => {
+        if (chat.messages.length === 0) {
+          this.state.compactions[id] = { status: "failed", startedAt, finishedAt: now(), error: "Nothing to compact yet." };
+          this.changed();
+          const clearFail = setTimeout(() => {
+            if (this.state.compactions?.[id]?.startedAt === startedAt) {
+              delete this.state.compactions[id];
+              this.changed();
+            }
+          }, 6000);
+          clearFail.unref?.();
+          return;
+        }
+        if (chat.context) {
+          chat.context = { ...chat.context, current: Math.max(1000, Math.round(chat.context.current * 0.25)), updatedAt: now() };
+        }
+        this.state.compactions[id] = { status: "compacted", startedAt, finishedAt: now() };
+        this.changed();
+        const clearDone = setTimeout(() => {
+          if (this.state.compactions?.[id]?.startedAt === startedAt) {
+            delete this.state.compactions[id];
+            this.changed();
+          }
+        }, 3500);
+        clearDone.unref?.();
+      }, 250);
+      runTimer.unref?.();
+    },
     sideQuestion: async (_id, question) => "Short answer to “" + question + "”: yes, that fits the plan.",
     respond(requestId, answer) {
       const asked = this.state.requests.find((r) => r.id === requestId);
