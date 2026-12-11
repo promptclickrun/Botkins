@@ -6297,7 +6297,11 @@ export class Workspace {
     if (event?.type !== "session.usage_info" || event.agentId || !event.data) return event;
     let data = event.data;
     const toolUsage = claudeSessionKey ? this.harness?.gateway?.getClaudeToolUsage?.(claudeSessionKey) : null;
-    if (toolUsage?.active) data = adjustContextToolTokens(data, toolUsage);
+    if (toolUsage?.active) {
+      data = adjustContextToolTokens(data, toolUsage, {
+        currentIsPostDeferral: Boolean(task?.providerId && task.providerId !== "copilot"),
+      });
+    }
     // Harnesses that report only currentTokens/tokenLimit (Claude CLI, Codex, standalone Pi/OpenCode/ACP)
     // get a 4-way breakdown from the turn's assembled instructions and active tools.
     if (

@@ -212,13 +212,70 @@ test("Next engine reportContext emits 4-way split and ClaudeDeferralRegistry upd
   });
   assert.equal(prepared.active, true);
   assert.ok(prepared.toolUsage.breakdown);
-  const adjusted = adjustContextToolTokens(info, prepared.toolUsage);
+  const adjusted = adjustContextToolTokens(info, prepared.toolUsage, { currentIsPostDeferral: true });
   assert.equal(adjusted.currentTokens, info.currentTokens, "real post-deferral currentTokens stays unchanged");
   assert.equal(
     adjusted.systemTokens + adjusted.toolDefinitionsTokens + adjusted.subagentDefinitionsTokens + adjusted.conversationTokens,
     info.currentTokens,
   );
   assert.equal(adjusted.toolCount, prepared.toolUsage.breakdown.toolCount);
+});
+
+test("Copilot-enriched 4-way session.usage_info + Claude deferral shrinks currentTokens by omitted tools without inflating conversationTokens", () => {
+  const estimate = requestContextBreakdown({
+    system: SAMPLE_PROMPT,
+    tools: [makeTool("read", "Read"), makeTool("subagent_run", "Run")],
+  });
+  const copilotPreDeferral = enrichUsageBreakdown(
+    {
+      currentTokens: 70_000,
+      tokenLimit: 1_000_000,
+      systemTokens: 16_200,
+      toolDefinitionsTokens: 53_500,
+      conversationTokens: 300,
+    },
+    estimate,
+  );
+  assert.ok(copilotPreDeferral.subagentDefinitionsTokens > 0);
+  assert.equal(copilotPreDeferral.conversationTokens, 300);
+
+  const registry = new ClaudeDeferralRegistry({ enabled: true, minTools: 2 });
+  const prepared = registry.prepareRequest("copilot-s1", {
+    system: SAMPLE_PROMPT,
+    tools: [
+      makeTool("tool_search", "Search tools"),
+      makeTool("read", "Read files"),
+      makeTool("subagent_run", "Run subagents"),
+      makeTool("Home_Assistant-turn_on", "Turn on " + "z".repeat(1200)),
+      makeTool("routine_create", "Create routine " + "w".repeat(1200)),
+    ],
+    customAgents: [
+      { name: "researcher", instructions: "Research deeply" },
+      { name: "reviewer", instructions: "Review diffs" },
+    ],
+    messages: [{ role: "user", content: "hi" }],
+  });
+  assert.equal(prepared.active, true);
+  assert.ok(prepared.toolUsage.ratio < 1);
+  assert.ok(prepared.toolUsage.breakdown);
+  assert.equal(prepared.toolUsage.breakdown.subagentCount, 2);
+
+  // Default currentIsPostDeferral=false (Copilot): shrink toolDefinitionsTokens & currentTokens by omitted.
+  const adjusted = adjustContextToolTokens(copilotPreDeferral, prepared.toolUsage);
+  const expectedTools = Math.round(copilotPreDeferral.toolDefinitionsTokens * prepared.toolUsage.ratio);
+  const omitted = copilotPreDeferral.toolDefinitionsTokens - expectedTools;
+  assert.ok(omitted > 0);
+  assert.equal(adjusted.toolDefinitionsTokens, expectedTools);
+  assert.equal(adjusted.currentTokens, copilotPreDeferral.currentTokens - omitted);
+  assert.equal(adjusted.systemTokens, copilotPreDeferral.systemTokens);
+  assert.equal(adjusted.subagentDefinitionsTokens, copilotPreDeferral.subagentDefinitionsTokens);
+  assert.equal(adjusted.conversationTokens, 300, "omitted tools must not be dumped into conversationTokens");
+  assert.equal(adjusted.toolCount, prepared.toolUsage.breakdown.toolCount);
+  assert.equal(adjusted.subagentCount, 2);
+  assert.equal(
+    adjusted.systemTokens + adjusted.toolDefinitionsTokens + adjusted.subagentDefinitionsTokens + adjusted.conversationTokens,
+    adjusted.currentTokens,
+  );
 });
 
 test("enrichUsageBreakdown carves subagents from provider-reported system/tools without double-counting", () => {

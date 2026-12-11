@@ -146,7 +146,11 @@ function TtftSection({ ttft }: { ttft: ChatTtft }) {
           </span>
         </div>
         <div className="cd-ttft-spark-wrap">
-          <div className="cd-ttft-avg-line" aria-hidden="true" style={{ bottom: ttft.avgShare * 100 + "%" }} />
+          <div
+            className="cd-ttft-avg-line"
+            aria-hidden="true"
+            style={{ bottom: Math.min(41, Math.max(0, Math.round(ttft.avgShare * 42))) + "px" }}
+          />
           <div
             className="cd-spark cd-ttft-spark"
             role="group"

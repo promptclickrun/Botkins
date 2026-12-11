@@ -195,11 +195,11 @@ export function collectLoadedDeferredTools(messages, deferredNames) {
  * Adjusts a harness's `session.usage_info` payload so `toolDefinitionsTokens` (and `currentTokens`)
  * count only the tool schemas actually sent to the model rather than the full deferred catalog.
  */
-export function adjustContextToolTokens(data, toolUsage) {
+export function adjustContextToolTokens(data, toolUsage, { currentIsPostDeferral = false } = {}) {
   if (!data || !toolUsage?.active) return data;
-  // Next and Standard report real post-deferral currentTokens and 4-way buckets; apply exact
-  // post-deferral breakdown without subtracting from currentTokens again.
-  if (data.subagentDefinitionsTokens !== undefined && toolUsage.breakdown) {
+  // Next and Standard report real post-deferral currentTokens; apply exact post-deferral
+  // breakdown without subtracting omitted tool tokens from currentTokens again.
+  if (currentIsPostDeferral && toolUsage.breakdown) {
     const resolved = resolveContextBreakdown({
       currentTokens: data.currentTokens,
       ...toolUsage.breakdown,
@@ -230,6 +230,9 @@ export function adjustContextToolTokens(data, toolUsage) {
   }
   if (toolUsage.breakdown?.toolCount !== undefined) {
     next.toolCount = toolUsage.breakdown.toolCount;
+  }
+  if (toolUsage.breakdown?.subagentCount !== undefined) {
+    next.subagentCount = toolUsage.breakdown.subagentCount;
   }
   return next;
 }

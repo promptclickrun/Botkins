@@ -2059,7 +2059,8 @@ article:focus-within .msg-actions {
   outline-offset: 1px;
 }
 @media (hover: hover) {
-  .cd-spark button:hover {
+  .cd-spark button:hover,
+  .cd-spark.cd-ttft-spark button.latest:hover {
     background: var(--accent);
   }
 }
