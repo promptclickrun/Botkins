@@ -203,14 +203,14 @@ test("fork, group chats, projects and compact", { skip }, async (t) => {
   assert.match((await botkins(["chats", "project", "Plan", "--mode", "wild"])).err, /A mode is default, plan or yolo\./);
   for (const bad of [[], ["Website", "--none"]]) assert.equal((await botkins(["chats", "project", "Plan", ...bad])).exit, 2);
 
-  // Compact starts a turn of the model: the call answers at once, and the turn runs on its own.
-  let sent = null;
-  const submit = workspace.submit.bind(workspace);
-  workspace.submit = (id, text) => ((sent = [id, text]), null);
+  // Compact starts compaction out-of-band: the call answers at once without appending a chat message.
+  let compacted = null;
+  const origCompact = workspace.compact.bind(workspace);
+  workspace.compact = (id) => ((compacted = id), null);
   const compact = await botkins(["chats", "compact", "Plan", "--json"]);
-  workspace.submit = submit;
+  workspace.compact = origCompact;
   assert.equal(compact.exit, 0, compact.err);
-  assert.deepEqual(sent, [source, "/compact"]);
+  assert.equal(compacted, source);
   assert.equal(compact.json().started, true);
 
   // Each change is in the log by a chat's id.

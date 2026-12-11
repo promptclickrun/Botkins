@@ -1239,8 +1239,9 @@ export function ownerParts(parts, team, extra = {}) {
   const live = parts.live;
   if (live) {
     const byChat = (value) => Object.fromEntries(Object.entries(value ?? {}).filter(([id]) => ids.has(id)));
-    const { typing: rawTyping, ...restLive } = live;
+    const { typing: rawTyping, compactions: rawCompactions, ...restLive } = live;
     const filteredTyping = rawTyping ? byChat(rawTyping) : null;
+    const filteredCompactions = rawCompactions ? byChat(rawCompactions) : null;
     out.live = {
       ...restLive,
       streams: byChat(live.streams),
@@ -1251,6 +1252,7 @@ export function ownerParts(parts, team, extra = {}) {
       queued: byChat(live.queued),
       ...(live.steerable && { steerable: byChat(live.steerable) }),
       ...(filteredTyping && Object.keys(filteredTyping).length > 0 && { typing: filteredTyping }),
+      ...(filteredCompactions && Object.keys(filteredCompactions).length > 0 && { compactions: filteredCompactions }),
       requests: (live.requests ?? []).filter((request) => ids.has(request.chatId) || request.nodeJob === true),
       active: (live.active ?? []).filter((id) => ids.has(id)),
     };
@@ -1706,6 +1708,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
       // Someone invited may leave, never remove another; and may not do what only the chat's starter does.
       if (method === "link.team.removeFromChat") return args[1] === principal.memberId ? "" : "Only the person who started this chat can do that.";
       if (CREATOR_METHODS.has(method)) return "Only the person who started this chat can do that.";
+      if (method === "send" && typeof args[1] === "string" && /^\/compact(?:\s|$)/i.test(args[1].trim())) return "Only the person who started this chat can do that.";
     }
     // An invite never widens a role: the chat's bot has to be one the role may use.
     if (!visible(role, chat.botId)) return "That chat's bot isn't available to your team role.";
@@ -1932,8 +1935,9 @@ export function filterParts(parts, principal, team, extra = {}) {
   if ("chatSections" in parts) out.chatSections = sections.list;
   const live = parts.live ?? {};
   const byChat = (value) => Object.fromEntries(Object.entries(value ?? {}).filter(([id]) => ownChats.has(id)));
-  const { typing: rawTyping, ...restLive } = live;
+  const { typing: rawTyping, compactions: rawCompactions, ...restLive } = live;
   const filteredTyping = rawTyping ? byChat(rawTyping) : null;
+  const filteredCompactions = rawCompactions ? byChat(rawCompactions) : null;
   out.live = {
     ...restLive,
     streams: byChat(live.streams),
@@ -1944,6 +1948,7 @@ export function filterParts(parts, principal, team, extra = {}) {
     queued: byChat(live.queued),
     ...(live.steerable && { steerable: byChat(live.steerable) }),
     ...(filteredTyping && Object.keys(filteredTyping).length > 0 && { typing: filteredTyping }),
+    ...(filteredCompactions && Object.keys(filteredCompactions).length > 0 && { compactions: filteredCompactions }),
     // No approval and no secure input reaches a member's device: see `authorize` ("The owner needs to approve that request.").
     requests: (live.requests ?? []).filter((request) => ownChats.has(request.chatId) && request.kind !== "permission" && request.kind !== "secure"),
     active: (live.active ?? []).filter((id) => ownChats.has(id)),

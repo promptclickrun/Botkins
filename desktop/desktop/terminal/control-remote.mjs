@@ -18,6 +18,7 @@ const MAIN_RESET_RE = /^\/(?:new|clear)\s*$/i;
 const RELOAD_TOOLS_RE = /^\/reload-tools\s*$/i;
 const COST_COMMAND_RE = /^\/cost(?:\s+(\S+))?\s*$/i;
 const PAIR_COMMAND_RE = /^\/pair(?:\s+[\s\S]*)?$/i;
+const COMPACT_COMMAND_RE = /^\/compact(?:\s|$)/i;
 
 /** Matches the exact slash commands that `workspace.mjs` handles without starting a model turn. */
 export function isNoRunSlashCommand(body, isMain = false) {
@@ -26,7 +27,8 @@ export function isNoRunSlashCommand(body, isMain = false) {
     (Boolean(isMain) && MAIN_RESET_RE.test(trimmed)) ||
     RELOAD_TOOLS_RE.test(trimmed) ||
     COST_COMMAND_RE.test(trimmed) ||
-    PAIR_COMMAND_RE.test(trimmed)
+    PAIR_COMMAND_RE.test(trimmed) ||
+    COMPACT_COMMAND_RE.test(trimmed)
   );
 }
 
@@ -36,6 +38,9 @@ export function remoteWorkingIds(snapshot) {
   if (!snapshot || typeof snapshot !== "object") return ids;
   for (const id of Object.keys(snapshot.streams ?? {})) ids.add(id);
   for (const id of Object.keys(snapshot.intents ?? {})) ids.add(id);
+  for (const [id, entry] of Object.entries(snapshot.compactions ?? {})) {
+    if (entry?.status === "compacting") ids.add(id);
+  }
   for (const run of snapshot.runs ?? []) {
     if (run?.chatId && run.status === "Working") ids.add(run.chatId);
   }
@@ -46,6 +51,7 @@ export function remoteWorkingIds(snapshot) {
 export function isRemoteChatWorking(snapshot, rawId) {
   if (!snapshot || !rawId) return false;
   if (Object.hasOwn(snapshot.streams ?? {}, rawId) || Object.hasOwn(snapshot.intents ?? {}, rawId)) return true;
+  if (snapshot.compactions?.[rawId]?.status === "compacting") return true;
   return (snapshot.runs ?? []).some((run) => run?.chatId === rawId && run.status === "Working");
 }
 
@@ -140,6 +146,8 @@ export function chatViewMark(view) {
     view.count,
     view.messages.length,
     view.working,
+    view.compaction?.status ?? "",
+    view.compaction?.startedAt ?? "",
     view.request?.id ?? "",
     view.run?.id ?? "",
     view.run?.status ?? "",
@@ -521,9 +529,11 @@ export function createRemoteControl({ service, workspace, link }) {
       // `link.messages` omits Working runs from `page.runs`; if our user message already has a `runId`
       // with neither a run record nor a final assistant reply yet, the run is still active or syncing.
       const awaitingRunSync = Boolean(pending && heardRunId && !run && !hasFinalReply);
+      const compaction = snap.compactions?.[rawId];
+      const compacting = compaction?.status === "compacting";
       const turnWorking = heardRunId ? (run ? run.status === "Working" : streamWorking || awaitingRunSync) : (streamWorking || !!activeRun);
-      const waitingForPage = Boolean(!turnWorking && !queuedForMe && pageStale);
-      const working = awaitingSendSync || awaitingRunSync || queuedForMe || turnWorking || waitingForPage || entry.host.state === "connecting";
+      const waitingForPage = Boolean(!turnWorking && !compacting && !queuedForMe && pageStale);
+      const working = awaitingSendSync || awaitingRunSync || queuedForMe || turnWorking || compacting || waitingForPage || entry.host.state === "connecting";
 
       const mapped = rawMessages
         .map((message, i) => ({
@@ -554,6 +564,7 @@ export function createRemoteControl({ service, workspace, link }) {
         working,
         stream,
         ...(intent && { intent }),
+        ...(compaction && { compaction }),
         messages,
         count,
         ...(request && {

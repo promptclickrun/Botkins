@@ -108,7 +108,7 @@ test("Main chat keeps its address through compact, provider changes, a fork, res
   await ws.send(id, "Answer that signal");
   assert.match(prompts.at(-1), /Since your last turn[\s\S]*Signal waiting for a reply/);
   assert.equal(ws.chat(id).posted, undefined);
-  assert.ok(ws.chat(id).messages.some(m => m.text === "/compact"));
+  assert.equal(ws.chat(id).messages.some(m => m.text === "/compact"), false, "compacting never appends a /compact user bubble");
   assert.equal(ws.state.chats.filter(c => c.main && c.botId === "pip").length, 1, "the fork never made a second Main chat");
 });
 

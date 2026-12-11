@@ -4,6 +4,7 @@ import { getFaces, setFaces } from "./downloadedFaces";
 import { resolveAccessibleSpace } from "../desktop/link/a2ui.mjs";
 import { missingDownloadedFaceIds } from "../desktop/link/settings-sync.mjs";
 import { PendingSends } from "../desktop/link/pending-sends";
+import { triggerCompaction } from "./compactionStore";
 import { CompletionScroll } from "./completionScroll";
 import { resolveSwitchHold, SWITCH_HOLD_MS } from "./transcriptViewport";
 import { chatDisplayEvent, readChatDisplay, settleChatDisplay } from "./chatDisplay";
@@ -971,6 +972,19 @@ function App() {
         if (shown) await api.copyText(shown);
         else await api.copyReply(id);
         clear();
+        return;
+      }
+      if (command === "compact") {
+        clear();
+        onDispatch?.();
+        const busyNow = id in (state?.streams ?? {});
+        const agent = key !== "home" && chat?.projectChat ? messageAgent(chat) : undefined;
+        const useSend = Boolean(args.trim() || agent);
+        void triggerCompaction(
+          id,
+          () => (useSend ? api.send(id, prompt, { ...(agent && { agent }) }) : api.compact(id)),
+          { busy: busyNow, priorHost: state?.compactions?.[id] },
+        );
         return;
       }
       const clientMessageId = crypto.randomUUID();

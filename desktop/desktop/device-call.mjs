@@ -66,7 +66,13 @@ export function deviceCall({ workspace, handlers, folders }) {
     // A member's message carries their name with it, wherever `send` puts it: in the chat now, in
     // the queue, or into the turn under way.
     // An answer to a question that outlived its turn becomes the answerer's next message, so it says who they are.
-    const callArgs = member && name === "send" ? [checked[0], checked[1], { ...(checked[2] ?? {}), author: member }] : name === "respond" ? [checked[0], checked[1], member?.memberId ?? "owner"] : checked;
+    const callArgs = member && name === "send"
+      ? [checked[0], checked[1], { ...(checked[2] ?? {}), author: member }]
+      : member && name === "compact"
+        ? [checked[0], { author: member }]
+        : name === "respond"
+          ? [checked[0], checked[1], member?.memberId ?? "owner"]
+          : checked;
     if (name === "recordVoiceLine") return handlers[name](checked[0], checked[1], checked[2], checked[3], member, checked[4]);
     // A script command is the owner's to remove, turn off or replace, whatever a member's role lets them do to a skill (desktop/script-commands.mjs).
     if (member) {

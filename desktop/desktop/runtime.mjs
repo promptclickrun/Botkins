@@ -1565,8 +1565,8 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     retry: (runId, options) => {
       workspace.retry(runId, { allowScript: options?.allowScript === true })?.catch((err) => console.error("Retry:", err.message));
     },
-    compact: (id) => {
-      workspace.compact(id)?.catch((err) => console.error("Compact:", err.message));
+    compact: (id, options) => {
+      workspace.compact(id, options)?.catch((err) => console.error("Compact:", err.message));
     },
     copyText: (text) => {
       if (typeof text !== "string" || text.length > 200000)

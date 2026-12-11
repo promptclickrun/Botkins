@@ -1450,6 +1450,12 @@ export type AgentRequest = {
   hostId?: string;
   hostName?: string;
 };
+export type CompactionState = {
+  status: "compacting" | "compacted" | "failed";
+  startedAt: number;
+  finishedAt?: number;
+  error?: string;
+};
 export type QueuedMessage = { clientMessageId?: string; id: string; text: string; steerFailed?: boolean };
 /** What is happening right now, per chat. */
 export type Live = {
@@ -1465,6 +1471,8 @@ export type Live = {
   emotes?: Record<string, { state: string; botId?: string; at: number; seq: number; ttlMs?: number }>;
   /** People currently typing in a chat, per chat ("chat-typing-v1"). */
   typing?: Record<string, { id: string; name: string }[]>;
+  /** Transient chat compaction status per chat (never persisted). */
+  compactions?: Record<string, CompactionState>;
   queued: Record<string, QueuedMessage[]>;
   requests: AgentRequest[];
   active: string[];

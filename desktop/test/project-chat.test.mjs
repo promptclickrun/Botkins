@@ -263,31 +263,29 @@ test("/compact in a project chat compacts the active bot's session instead of se
   const projectId = ws.projects.create({ name: "Site" });
   const id = ws.projects.projectChat(projectId, "pip");
 
-  // Before any turn, /compact reports nothing to compact without creating or messaging a session.
+  // Before any turn, /compact fails cleanly without creating or messaging a session or adding a bubble.
   await ws.send(id, "/compact", { agent: { botId: "pip" } });
   assert.equal(log.sent.length, 0, "/compact never forwards to send()");
   assert.equal(log.compacted.length, 0, "unestablished member has nothing to compact");
-  assert.equal(ws.chat(id).messages.at(-1).role, "command");
-  assert.match(ws.chat(id).messages.at(-1).text, /Nothing to compact yet/);
+  assert.equal(ws.chat(id).messages.length, 0, "no /compact or command bubble is added");
+  assert.equal(ws.snapshot().compactions[id]?.status, "failed");
 
-  // After a real turn, /compact compacts Pip's session and records a command receipt.
+  // After a real turn, /compact compacts Pip's session out-of-band without adding chat bubbles or runs.
   await ws.send(id, "Plan the launch", { agent: { botId: "pip" } });
   const sentBefore = log.sent.length;
+  const msgsBefore = ws.chat(id).messages.length;
+  const runsBefore = ws.state.runs.length;
   await ws.compact(id);
   const chat = ws.chat(id);
   const pipSession = memberSessionId(chat, "pip");
   assert.equal(log.sent.length, sentBefore, "/compact must not send '/compact' as a model prompt");
   assert.equal(log.compacted.length, 1);
   assert.equal(log.compacted[0][0], pipSession);
-  const receipt = chat.messages.at(-1);
-  assert.equal(receipt.role, "command");
-  assert.equal(receipt.botId, "pip");
-  assert.match(receipt.text, /summarized/i);
-  const compactRun = ws.state.runs.find((r) => r.id === receipt.runId);
-  assert.equal(compactRun.command, "compact");
-  assert.equal(compactRun.status, "Completed");
+  assert.equal(chat.messages.length, msgsBefore, "compacting adds zero bubbles");
+  assert.equal(ws.state.runs.length, runsBefore, "compacting adds zero visible runs");
+  assert.equal(ws.snapshot().compactions[id]?.status, "compacted");
 
-  // The next real turn does not replay the /compact command message to Pip.
+  // The next real turn does not replay any /compact command message to Pip.
   await ws.send(id, "Continue", { agent: { botId: "pip" } });
   const lastPrompt = log.sent.at(-1)[1];
   assert.doesNotMatch(lastPrompt, /\/compact/);
@@ -300,6 +298,7 @@ test("/compact in a multi-bot group chat compacts each established member sessio
 
   await ws.send(groupId, "Hello team");
   const sentBefore = log.sent.length;
+  const msgsBefore = ws.chat(groupId).messages.length;
   await ws.send(groupId, "/compact");
   const chat = ws.chat(groupId);
   assert.equal(log.sent.length, sentBefore, "/compact must not be sent as a prompt in a group chat");
@@ -307,16 +306,16 @@ test("/compact in a multi-bot group chat compacts each established member sessio
     log.compacted.map(([sid]) => sid).sort(),
     [memberSessionId(chat, "pip"), memberSessionId(chat, "scout")].sort(),
   );
-  const receipts = chat.messages.slice(-2);
-  assert.ok(receipts.every((m) => m.role === "command"));
-  assert.match(receipts.map((m) => m.text).join("\n"), /Pip:.*summarized/i);
-  assert.match(receipts.map((m) => m.text).join("\n"), /Scout:.*summarized/i);
+  assert.equal(chat.messages.length, msgsBefore, "group compaction adds zero bubbles");
+  assert.equal(ws.snapshot().compactions[groupId]?.status, "compacted");
 
-  // @Mentioning a single bot with /compact compacts only that bot.
+  // @Mentioning a single bot with /compact compacts only that bot with zero bubbles.
   log.compacted.length = 0;
   await ws.send(groupId, "/compact @Scout");
   assert.equal(log.sent.length, sentBefore);
   assert.deepEqual(log.compacted.map(([sid]) => sid), [memberSessionId(chat, "scout")]);
+  assert.equal(chat.messages.length, msgsBefore);
+  assert.equal(ws.snapshot().compactions[groupId]?.status, "compacted");
 });
 
 // ── Botkins Router in project and group chats ────────────────────────────────────────────────────────────────────────
@@ -544,16 +543,16 @@ test("/compact in a routed project chat compacts without a router decision, a wo
   await routerSettle(ws);
   const decided = calls.length;
   const sent = log.sent.length;
+  const msgsBefore = ws.chat(id).messages.length;
+  const runsBefore = ws.state.runs.length;
   await ws.send(id, "/compact", { agent: { botId: "pip" } });
   await routerSettle(ws);
   assert.equal(calls.length, decided, "no decision call");
   assert.equal(log.sent.length, sent, "no prompt and no worker");
   assert.equal(log.compacted.length, 1, "the session was compacted");
-  const compactRun = ws.state.runs.find((r) => r.chatId === id); // newest first
-  assert.equal(compactRun.command, "compact");
-  assert.equal(compactRun.router, undefined);
-  assert.equal(compactRun.routers, undefined);
-  assert.equal(compactRun.route, undefined, "no route step either");
+  assert.equal(ws.chat(id).messages.length, msgsBefore, "no /compact or command bubble added");
+  assert.equal(ws.state.runs.length, runsBefore, "no visible run added");
+  assert.equal(ws.snapshot().compactions[id]?.status, "compacted");
 });
 
 test("a routed group or Project speaker's sticky switch: one divider naming that speaker's real models, kept on its own record", async (t) => {

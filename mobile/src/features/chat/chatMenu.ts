@@ -39,12 +39,16 @@ export function inChatManageActions({
   canChat = true,
   canRegenerate = false,
   regenerateAction,
+  working = false,
+  compacting = false,
 }: {
   chat: Pick<ChatSummary, "main" | "archived" | "pinned" | "createdBy" | "invited">;
   person: string;
   canChat?: boolean;
   canRegenerate?: boolean;
   regenerateAction?: InChatMenuAction;
+  working?: boolean;
+  compacting?: boolean;
 }): InChatMenuAction[] {
   const ownMain = !!chat.main && (chat.createdBy ?? OWNER) === person;
   const mine = myPlace(chat, person) === "manages";
@@ -53,7 +57,14 @@ export function inChatManageActions({
     { id: "pin", title: chat.pinned ? "Unpin" : "Pin", image: chat.pinned ? "pin.slash" : "pin" },
     ...(mine && !chat.main ? [{ id: "rename", title: "Rename", image: "pencil" }] : []),
     ...(canRegenerate && !chat.main && regenerateAction ? [regenerateAction] : []),
-    ...(mine ? [{ id: "compact", title: "Compact", image: "arrow.down.right.and.arrow.up.left" }] : []),
+    ...(mine
+      ? [{
+          id: "compact",
+          title: compacting ? "Compacting…" : "Compact",
+          image: "arrow.down.right.and.arrow.up.left",
+          ...(working || compacting ? { attributes: { disabled: true } } : {}),
+        }]
+      : []),
     ...(ownMain ? [{ id: "reset", title: "Reset context", image: "arrow.counterclockwise" }] : []),
     ...(archiveAction ? [archiveAction] : []),
   ];

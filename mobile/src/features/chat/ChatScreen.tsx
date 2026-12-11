@@ -1,5 +1,8 @@
 import { WorkerLedger } from "./workers";
 import { ComposerSlot } from "./ComposerSlot";
+import { CompactionPill } from "./CompactionPill";
+import { isCompactCommand } from "./compactionPill";
+import { triggerCompaction, useCompactionPill } from "./compactionStore";
 import { randomUUID } from "expo-crypto";
 import { MenuView } from "@react-native-menu/menu";
 import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
@@ -171,9 +174,11 @@ function ChatTitle({ chat, bot, bots, state, model, room, docked }: { chat: Chat
   );
 }
 
-function ChatMenu({ chat, bot, bots, started, projects, settings, onArchive, onRestore, panes = 0, onPane, simulatorOpen, onOpen, round, context }: { /** The button as a round one of this size, like the bar's other round buttons (the first tab's bar). */ round?: number; /** With `round`: the chat's context window, drawn as the button's edge and named in the menu's first line. */ context?: ChatContext; /** How many tabs the chat's side pane has, and opening it. */ panes?: number; onPane?: () => void; /** A device simulator is one of the side pane's tabs: the menu brings it forward. */ simulatorOpen?: () => void; /** Opens another chat in the same place (beside the list); else it replaces this page. */ onOpen?: (id: string) => void; chat: ChatSummary; bot?: Bot; bots: Map<string, Bot>; /** The chat has messages: its project and mode are settled. */ started: boolean; projects?: Project[]; settings?: Preferences; onArchive: () => void; onRestore: () => void }) {
+function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArchive, onRestore, panes = 0, onPane, simulatorOpen, onOpen, round, context }: { /** The button as a round one of this size, like the bar's other round buttons (the first tab's bar). */ round?: number; /** With `round`: the chat's context window, drawn as the button's edge and named in the menu's first line. */ context?: ChatContext; /** How many tabs the chat's side pane has, and opening it. */ panes?: number; onPane?: () => void; /** A device simulator is one of the side pane's tabs: the menu brings it forward. */ simulatorOpen?: () => void; /** Opens another chat in the same place (beside the list); else it replaces this page. */ onOpen?: (id: string) => void; chat: ChatSummary; bot?: Bot; bots: Map<string, Bot>; /** The chat has messages: its project and mode are settled. */ started: boolean; working?: boolean; projects?: Project[]; settings?: Preferences; onArchive: () => void; onRestore: () => void }) {
   const { colors } = useTheme();
   const project = projects?.find((p) => p.id === chat.projectId);
+  const compactionPill = useCompactionPill(chat.id);
+  const compacting = compactionPill?.status === "compacting";
   // The people in a chat ("team-people-v1"). Someone invited takes part; renaming, compacting,
   // archiving and the chat's model, project and people are its starter's (and the owner's).
   const multiple = useCapability("project-folders-v1");
@@ -203,7 +208,7 @@ function ChatMenu({ chat, bot, bots, started, projects, settings, onArchive, onR
     ...files.actions, // Files mount
     ...(simulatorOpen ? [{ id: "simulator", title: "Device simulator", image: "iphone" }] : []),
     ...(started ? [{ id: "find", title: "Find in chat", image: "magnifyingglass" }] : []),
-    ...inChatManageActions({ chat, person, canChat, canRegenerate, regenerateAction: regenerateTitleAction }),
+    ...inChatManageActions({ chat, person, canChat, canRegenerate, regenerateAction: regenerateTitleAction, working: !!working, compacting }),
   ];
   return (
     <>
@@ -226,7 +231,10 @@ function ChatMenu({ chat, bot, bots, started, projects, settings, onArchive, onR
         else if (action === "rename") rename();
         else if (action === regenerateTitleAction.id) regenerateTitle(chat.id);
         else if (action === "reset") void attempt(api.changeMainFork(chat.id, "reset", undefined, chat.activeFork));
-        else if (action === "compact") void attempt(api.compact(chat.id), "Compacting");
+        else if (action === "compact") {
+          if (working || compacting) return;
+          void triggerCompaction(chat.id, () => api.compact(chat.id), { busy: !!working });
+        }
         else if (action === "archive") onArchive();
         else if (action === "restore") onRestore();
       }}
@@ -969,6 +977,18 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         return !!id;
       });
     }
+    // "/compact" runs compaction out-of-band without appending a chat message bubble.
+    if (fromComposer && chatId && isCompactCommand(composed)) {
+      clearSentDraft(true);
+      const trimmed = composed.trim();
+      const agent = projectChat ? messageAgent(agentBot?.id, agentPick) : undefined;
+      const useSend = trimmed.toLowerCase() !== "/compact" || !!agent;
+      return triggerCompaction(
+        chatId,
+        () => (useSend ? api.send(chatId, trimmed, { ...(agent && { agent }) }) : api.compact(chatId)),
+        { busy: working },
+      );
+    }
     const card = fromComposer ? pinned : undefined;
     const quoted = fromComposer ? quote : "";
     const files = options?.attachments?.length ?? 0;
@@ -1240,7 +1260,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const meter = measured ? <ContextMeter chatId={chat.id} context={measured} /> : null;
   // A device simulator open in the side pane: the menu offers it only then.
   const simulator = view?.pane?.panels.find((panel) => panel.kind === "device");
-  const menu = <ChatMenu simulatorOpen={simulator ? () => pane.show(simulator.id) : undefined} round={bar ? STRIP.button : undefined} context={bar ? measured : undefined} chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} projects={projects} settings={settings} onArchive={() => void archive()} onRestore={() => void restore()} panes={pane.tabs} onPane={() => pane.show()} onOpen={paneId ? openChat : undefined} />;
+  const menu = <ChatMenu simulatorOpen={simulator ? () => pane.show(simulator.id) : undefined} round={bar ? STRIP.button : undefined} context={bar ? measured : undefined} chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} working={working} projects={projects} settings={settings} onArchive={() => void archive()} onRestore={() => void restore()} panes={pane.tabs} onPane={() => pane.show()} onOpen={paneId ? openChat : undefined} />;
   const barEnd = (
     <View style={{ flexDirection: "row", alignItems: "center" }}>
       {meter}
@@ -1390,6 +1410,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                 <View hitSlop={{ bottom: 12 }} style={{ paddingHorizontal: space.md, gap: space.sm }}>
                   <TalkBar chatId={chatId} botId={chat?.botId} />
                   <VoiceDock chatId={chatId} hero={!!bar} />
+                  {!docked && <CompactionPill chatId={chatId} />}
                   {!docked && !!typingLabel && <TypingRow label={typingLabel} />}
                   {!docked && <Composer
                     chatId={chatId}

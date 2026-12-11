@@ -24,7 +24,7 @@
 // was added; the comparison catches the rest within a moment.
 
 /** The top-level fields of the state that change with every word of a reply. */
-export const HOT_FIELDS = ["streams", "thinking", "intents", "speakers", "emotes", "steerable", "queued", "requests", "typing"];
+export const HOT_FIELDS = ["streams", "thinking", "intents", "speakers", "emotes", "steerable", "queued", "requests", "typing", "compactions"];
 
 const BODY_FIELDS = ["streams", "thinking"];
 const OTHER_FIELDS = HOT_FIELDS.filter(name => !BODY_FIELDS.includes(name));

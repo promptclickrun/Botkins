@@ -203,14 +203,24 @@ export function controlApi(service) {
   const pairingView = (pairing) => (pairing ? { code: pairing.code, url: pairing.url, expiresAt: new Date(pairing.expiresAt).toISOString(), qr: qrText(pairing.url) } : null);
   const chatView = (chat, after = 0) => {
     const task = workspace.active.get(chat.id);
+    const compactionEntry = workspace.compactions?.get(chat.id);
+    const compaction = compactionEntry
+      ? {
+          status: compactionEntry.status,
+          startedAt: compactionEntry.startedAt,
+          ...(compactionEntry.finishedAt !== undefined && { finishedAt: compactionEntry.finishedAt }),
+          ...(compactionEntry.error && { error: compactionEntry.error }),
+        }
+      : undefined;
     if (!workspace.inChat(chat.id, "owner")) chat = withoutProactiveAlerts(chat);
     const messages = chat.messages.map((message, index) => ({ index, role: message.role, text: message.text ?? "", ...(message.interim && { interim: true }) })).filter((message) => message.index >= after && !message.interim && !isSilentMessage(message));
     const request = workspace.interactions.snapshot().find((entry) => entry.chatId === chat.id);
     return {
       chatId: chat.id,
-      working: !!task,
+      working: !!task || compaction?.status === "compacting",
       stream: visibleStream(task?.stream),
       ...(task?.intent && { intent: task.intent }),
+      ...(compaction && { compaction }),
       messages,
       count: chat.messages.length,
       ...(request && { request: { id: request.id, kind: request.kind, title: request.title, ...(request.dispatch && { dispatch: true }), ...(request.review && { review: true }), ...((request.dispatch || request.review) && { detail: request.detail, label: request.label }) } }),

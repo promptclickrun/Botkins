@@ -265,6 +265,8 @@ export function baseParts(state, info, looks = {}, link = {}) {
       ...(state.steerable && typeof state.steerable === "object" && { steerable: state.steerable }),
       // People currently typing in each shared chat ("chat-typing-v1"): only ids and display names, never draft text.
       ...(link.typing && typeof link.typing === "object" && Object.keys(link.typing).length > 0 && { typing: link.typing }),
+      // Transient chat compaction status ("compacting" | "compacted" | "failed"), never persisted.
+      ...(state.compactions && typeof state.compactions === "object" && Object.keys(state.compactions).length > 0 && { compactions: state.compactions }),
     },
     runs: (state.runs ?? []).slice(0, RUN_LIST).map(runSummary),
     // Subagents and teammate workers that run now or ended lately ("child-work-v1"). An app without the list sends none.

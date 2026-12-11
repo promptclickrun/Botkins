@@ -194,6 +194,7 @@ export default function ContextDetails({
   runs,
   fallbackModel,
   busy,
+  compacting,
   close,
   compact,
   reset,
@@ -206,6 +207,7 @@ export default function ContextDetails({
   /** Effective chat/bot model when no run has recorded one yet. */
   fallbackModel?: ModelChoice;
   busy: boolean;
+  compacting?: boolean;
   close: () => void;
   compact: () => void;
   /** Clears the Main chat's context in place: the messages stay on screen, the next reply starts fresh. */
@@ -352,8 +354,8 @@ export default function ContextDetails({
               Reset context
             </button>
           )}
-          <button className="btn small" disabled={busy} onClick={compact}>
-            Compact
+          <button className="btn small" disabled={busy || compacting} onClick={compact}>
+            {compacting ? "Compacting…" : "Compact"}
           </button>
         </span>
       </div>
