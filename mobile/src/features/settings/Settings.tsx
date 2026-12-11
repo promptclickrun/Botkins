@@ -42,17 +42,18 @@ import { type ReactNode, useState } from "react";
 import { Alert, Platform, ScrollView, TextInput, View } from "react-native";
 import type { Preferences } from "@/link/types";
 import { usePart, useProviders, useSettings, useSkills } from "@/state/hooks";
-import { setSettingsHost, unpair } from "@/state/link";
+import { api, attempt, setSettingsHost, unpair } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useGeofencePrefs } from "@/state/geofencePrefs";
 import { locationSettingSummary } from "@/device/geofencesLogic";
 import { useApp } from "@/state/store";
 import { useProfile } from "@/state/profile";
 import { can } from "@/state/team";
-import { Badge, backdropById, brand, Chip, Dot, Glass, Group, IconTile, Label, Page, radius, Row, space, T, Tap, tint, useTheme } from "@/ui";
+import { Badge, backdropById, brand, Button, Chip, Dot, Glass, Group, IconTile, Label, Page, radius, Row, space, T, Tap, tint, useTheme } from "@/ui";
 import { themeById } from "@/ui/themes";
 import { HostChips } from "./FleetRows";
 import { fleetSummary } from "./fleet";
+import { HARNESS_MIGRATION_NOTICE_TEXT, hasHarnessMigrationNotice } from "./harnessChoices";
 import { findSettings } from "./search";
 import { useFleetHosts, useFleetUpdates } from "./useFleet";
 
@@ -96,7 +97,7 @@ type Section = { key: string; label?: string; rows: Item[] };
 
 /** What a search for the computers' own settings finds: the fleet card, as a row. */
 /** What a search for Advanced finds: the runtime plumbing that lives there. */
-export const ADVANCED_WORDS = "advanced harness botkins pi omp copilot sdk provider cli codex claude code opencode tool loading deferred always on demand prompt cache keep longer tool timeout claude artifacts built-in browser native browser headless node host";
+export const ADVANCED_WORDS = "advanced harness botkins next standard engine pi omp copilot sdk provider cli codex claude code opencode tool loading deferred always on demand prompt cache keep longer tool timeout claude artifacts built-in browser native browser headless node host";
 
 export const COMPUTERS_WORDS = "computers hosts teams pair connect join switch unified update updates version storage cache background running startup control screen remote devices phones gadgets forget unpair";
 
@@ -386,6 +387,23 @@ export default function Settings() {
             ))}
           </ScrollView>
         </View>
+      )}
+
+      {!searching && owner && hasHarnessMigrationNotice(settings) && (
+        <Group>
+          <View style={{ padding: space.lg, gap: space.md }}>
+            <T variant="subhead">{HARNESS_MIGRATION_NOTICE_TEXT}</T>
+            <View style={{ flexDirection: "row", gap: space.sm }}>
+              <Button title="Harness" variant="secondary" size="sm" onPress={go("/settings/harness")} />
+              <Button
+                title="Dismiss"
+                variant="ghost"
+                size="sm"
+                onPress={() => void attempt(api.setPreferences({ harnessMigrationNotice: null }))}
+              />
+            </View>
+          </View>
+        </Group>
       )}
 
       {found.map((section) => (

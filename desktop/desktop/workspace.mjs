@@ -143,6 +143,7 @@ import { createNodeChannelBridge } from "./channels/adapters/imessage.mjs";
 import {
   defaultSettings,
   appearanceField,
+  applyHarnessDefaultsMigration,
   changeSettings,
   clarificationMessage,
   AUTONOMY_GUIDANCE,
@@ -150,7 +151,10 @@ import {
   COMPACT_ON_RESUME_DEFAULT,
   AUTO_COMPACT_PERCENT_DEFAULT,
   COMPACT_KEEP_PERCENT_DEFAULT,
+  harnessDefaultsMigrationState,
+  HARNESS_DEFAULTS_VERSION,
   resolveCompactionPercents,
+  resolveLoadedHarnessSettings,
   sidebarField,
   toolCallTimeoutField,
   TOOL_CALL_TIMEOUT_DEFAULT,
@@ -163,7 +167,7 @@ import { taskFiltersField } from "./link/task-factory.mjs";
 import { backgroundField } from "./startup.mjs";
 import { defaultQuickChat, quickChatField } from "./quick-chat.mjs";
 import { defaultHoldDictate, holdDictateField } from "./hold-dictate.mjs";
-import { DEFAULT_HARNESS, EARLIER_DEFAULT_HARNESS, HARNESSES, Harness, harnessField } from "./harness/index.mjs";
+import { BOTKINS, Harness } from "./harness/index.mjs";
 import { adjustContextToolTokens } from "./harness/claude-defer.mjs";
 import { friendlyModel } from "./modelnames.mjs";
 import { isModelSwitch, modelSwitchMessage } from "./model-switch.mjs";
@@ -582,9 +586,9 @@ export class Workspace {
     // Pages of html blocks in panels and cards (desktop/frames.mjs)
     this.frames = new Frames(this);
     // What this workspace's file said, before the defaults fill in (the harness's migration below).
-    const savedHarness = this.state.settings?.harness;
-    const savedNativeBrowser = this.state.settings?.nativeBrowser;
-    const savedNativeBrowserPicked = this.state.settings?.nativeBrowserPicked;
+    const savedSettings = this.state.settings ? { ...this.state.settings } : {};
+    const savedNativeBrowser = savedSettings.nativeBrowser;
+    const savedNativeBrowserPicked = savedSettings.nativeBrowserPicked;
     this.state.settings = {
       ...structuredClone(defaultSettings),
       ...this.state.settings,
@@ -599,20 +603,37 @@ export class Workspace {
     // A new workspace has no default model yet: it becomes the recommended model of the provider
     // the person connects first (firstDefaultModel). A workspace that already exists keeps its own.
     if (isNew) this.state.settings.modelUnset = true;
-    // The harness: one the person chose stays. One saved without `harnessPicked` was the default of
-    // its time, not a choice: "copilot" was the only default before Pi (2026-11-23), so any other
-    // saved one was chosen. Only a new workspace starts on the default (Botkins, 2026-12-04). One
-    // that already exists keeps the harness it runs, even one it only had as the default: an update
-    // never moves anyone's bots to another harness. Settings offers Botkins first instead.
-    if (typeof this.state.settings.harnessPicked !== "boolean")
-      this.state.settings.harnessPicked = HARNESSES.includes(savedHarness) && savedHarness !== "copilot";
-    this.state.settings.harness = this.state.settings.harnessPicked
-      ? harnessField(savedHarness)
-      : isNew
-        ? DEFAULT_HARNESS
-        : HARNESSES.includes(savedHarness) && savedHarness !== "copilot"
-          ? savedHarness
-          : EARLIER_DEFAULT_HARNESS;
+    // Harness and engine defaults: new workspaces start on Botkins + Next. Deliberate harness or
+    // engine picks stay untouched. Defaulted existing workspaces move once to Botkins + Next when
+    // the Next engine is available on this platform, gated by settings.harnessDefaultsVersion.
+    const harnessLoaded = resolveLoadedHarnessSettings(savedSettings, { isNew });
+    this.state.settings.harness = harnessLoaded.harness;
+    this.state.settings.harnessPicked = harnessLoaded.harnessPicked;
+    this.state.settings.harnessEngine = harnessLoaded.harnessEngine;
+    this.state.settings.harnessEnginePicked = harnessLoaded.harnessEnginePicked;
+    if (harnessLoaded.harnessDefaultsVersion > 0) {
+      this.state.settings.harnessDefaultsVersion = harnessLoaded.harnessDefaultsVersion;
+    } else {
+      delete this.state.settings.harnessDefaultsVersion;
+    }
+    if (harnessLoaded.harnessMigrationNotice) {
+      this.state.settings.harnessMigrationNotice = harnessLoaded.harnessMigrationNotice;
+    } else {
+      delete this.state.settings.harnessMigrationNotice;
+    }
+    this.harnessMigrationPending = false;
+    this.harnessMigrationCheck = null;
+    const migrationState = harnessDefaultsMigrationState(this.state.settings);
+    if (migrationState === "stamp") {
+      this.state.settings.harnessDefaultsVersion = HARNESS_DEFAULTS_VERSION;
+    } else if (migrationState === "migrate") {
+      if (this.nextCanDownload()) {
+        applyHarnessDefaultsMigration(this.state.settings);
+      } else if (this.providers.byId.get(BOTKINS)?.next) {
+        // Next is wired without downloads (or on an unbundled platform): check for a verified local copy asynchronously.
+        this.harnessMigrationPending = true;
+      }
+    }
     // Staying on: a workspace from before the choice has the usual one, and a damaged one too.
     try {
       this.state.settings.background = backgroundField(this.state.settings.background);
@@ -5100,6 +5121,10 @@ export class Workspace {
       choice = this.router.resolve(choice);
       if (!choice) throw new Error("Botkins Router has no model to run on. Choose its models in Settings › Models, or pick another model for this chat.");
     }
+    // Check for a verified local Next binary before picking a harness when async migration is pending.
+    if (this.harnessMigrationPending && via === undefined) {
+      await this.migrateHarnessDefaults().catch(() => {});
+    }
     // Whether the default harness's program is here decides which harness runs, while nobody chose one.
     await this.harness.checkPrograms();
     via ??= this.harness.via(choice);
@@ -5154,12 +5179,49 @@ export class Workspace {
       // The turn reports whatever is wrong.
     }
   }
+  /** Whether the Botkins Next engine is wired and downloadable on this platform/arch. */
+  nextCanDownload() {
+    return !!this.providers.byId.get(BOTKINS)?.nextCanDownload?.();
+  }
+  /** Whether the Botkins Next engine is wired and either verified locally or downloadable here. */
+  async isNextAvailable() {
+    const botkins = this.providers.byId.get(BOTKINS);
+    if (!botkins) return false;
+    if (typeof botkins.nextAvailable === "function") return !!(await botkins.nextAvailable());
+    return false;
+  }
+  /**
+   * Completes a pending one-time harness defaults migration asynchronously once a local verified
+   * Next engine binary is found. Leaves active turns untouched (takes effect on the next turn).
+   */
+  async migrateHarnessDefaults() {
+    if (harnessDefaultsMigrationState(this.state.settings) !== "migrate") {
+      this.harnessMigrationPending = false;
+      return false;
+    }
+    this.harnessMigrationCheck ??= (async () => {
+      try {
+        const available = await this.isNextAvailable();
+        if (!available) return false;
+        // Re-check after awaiting: a deliberate user change may have landed while checking.
+        if (harnessDefaultsMigrationState(this.state.settings) !== "migrate") return false;
+        applyHarnessDefaultsMigration(this.state.settings);
+        this.save();
+        return true;
+      } finally {
+        this.harnessMigrationPending = false;
+        this.harnessMigrationCheck = null;
+      }
+    })();
+    return this.harnessMigrationCheck;
+  }
   /**
    * At launch, starts the runtime of the default model's harness in the background, so the first
    * message of the day doesn't wait for it.
    */
   async warmUp() {
     if (this.closing) return;
+    await this.migrateHarnessDefaults().catch(() => {});
     this.mcpApps.warm({ routeAll: toolLoadingFor(this.state.settings, this.harness?.effective?.() ?? "") === "deferred" });
     try {
       // Whether the default harness's program is here: Settings then shows the one that runs.

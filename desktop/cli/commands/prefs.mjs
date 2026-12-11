@@ -109,7 +109,7 @@ const KEYS = [
   ["workspacePrune.keepDays", "1 to 3650", "Days of run history to keep before auto-pruning"],
   ["workspacePrune.mode", "trim | delete", "How auto-pruning compacts old runs: trim or delete"],
   ["modelMeter", "auto | on | off", "The Botkins harness's model meter after each tool round: auto (on for frontier models, the default), on or off"],
-  ["harnessEngine", "standard | next", "The engine that runs the Botkins harness: standard (the default) or next. A chat's next turn uses the new one"],
+  ["harnessEngine", "next | standard", "The engine that runs the Botkins harness: next (the default) or standard. A chat's next turn uses the new one"],
   ["toolLoading", "auto | always | deferred", "How tools load on a turn: auto (default: on demand on the Botkins harness, up front elsewhere), always or deferred on every harness"],
   ["timezones.home", "IANA zone | none", "Owner home IANA time zone (used as fallback for routines, quiet hours, and upkeep; none falls back to the computer's zone)"],
   ["timezones.work", "IANA zone | none", "Owner work IANA time zone (optional; none clears it)"],

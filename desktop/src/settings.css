@@ -2055,6 +2055,29 @@ p.phone-note {
   }
 }
 /* Settings › Harness: Botkins first, the others folded under "Other harnesses". */
+.set-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 14px;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.set-notice p {
+  margin: 0;
+  color: var(--ink);
+  font-size: calc(13px * var(--text-scale));
+  line-height: 1.4;
+}
+.set-notice-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
 .harness-list {
   display: grid;
   gap: 4px;

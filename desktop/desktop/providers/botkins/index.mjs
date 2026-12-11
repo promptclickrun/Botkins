@@ -38,19 +38,19 @@ function contextWindowOf(spec) {
 }
 
 /** The Botkins harness's engines (Settings › Harness › Harness engine). */
-export const ENGINES = ['standard','next'];
+export const ENGINES = ['next','standard'];
 
 // One host owns SDK sessions. The main process owns every handler and approval.
 // The "next" engine (./next) runs the same provider id, chosen each time a session opens.
 export class BotkinsHarnessProvider extends SessionPool {
   /**
-   * @param options.engine  () => "standard" | "next": the engine the person chose (settings.harnessEngine).
+   * @param options.engine  () => "next" | "standard": the engine the person chose (settings.harnessEngine).
    * @param options.next    The Next engine (next/index.mjs NextEngine), when this app has it.
    */
   constructor(options) {
     super({...options,store:'plans.json'});
     this.options = options;
-    this.engine = options.engine ?? (() => 'standard');
+    this.engine = options.engine ?? (() => 'next');
     this.next = options.next ?? null;
     // Each Next session's settings the gateway fits its requests by, and what it changed in them
     // (harness/next-context.mjs). The app's own registry keeps each chat's in the data folder, so
@@ -74,6 +74,16 @@ export class BotkinsHarnessProvider extends SessionPool {
     if (!this.warnedPackages) console.warn('Botkins harness: Marketplace Pi packages are switched on, so sessions run on the Standard engine instead of Next.');
     this.warnedPackages = true;
     return 'standard';
+  }
+  /** Whether the Next engine is wired and downloadable on this platform/arch (sync check). */
+  nextCanDownload() {
+    return !!this.next?.canDownload?.();
+  }
+  /** Whether the Next engine is wired and either already verified locally or downloadable here. */
+  async nextAvailable() {
+    if (!this.next) return false;
+    if (typeof this.next.isAvailable === 'function') return !!(await this.next.isAvailable().catch(() => false));
+    return false;
   }
   createSession(spec) { return new BotkinsHarnessSession(this,spec); }
   /**

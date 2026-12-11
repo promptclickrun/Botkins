@@ -112,6 +112,15 @@ export class EngineInstall {
     const onPath = await this.usable(await this.onPath());
     return onPath?.ok ? onPath : null;
   }
+  /** Whether this platform has a release asset and downloads are enabled. */
+  canDownload() {
+    return Boolean(this.download) && assetFor(this.platform, this.arch) !== null;
+  }
+  /** Whether the verified engine is already installed locally or downloadable on this platform. */
+  async available() {
+    if (this.canDownload()) return true;
+    return (await this.findInstalled().catch(() => null)) !== null;
+  }
   /** The program to run: { file, version }. Throws EngineError when none can run. */
   async locate() {
     if (existsSync(this.managed)) {
