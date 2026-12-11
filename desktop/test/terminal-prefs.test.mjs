@@ -163,6 +163,15 @@ test("preferences harnesses: the choices, the one that is set, and whether a har
   assert.equal((await botkins(["preferences", "set", "harness", "pi"])).exit, 0);
   assert.equal((await client.call("preferences.harnesses")).chosen, "pi");
   assert.match((await botkins(["preferences", "harnesses"])).out, /^pi +yes +The Pi program/m);
+  // Older CLI/remote clients sending retired "omp" map cleanly to the default instead of failing.
+  const legacyOmp = await botkins(["preferences", "set", "harness", "omp", "--json"]);
+  assert.equal(legacyOmp.exit, 0, legacyOmp.err);
+  assert.deepEqual(legacyOmp.json(), { key: "harness", value: "botkins" });
+  assert.equal((await client.call("preferences.harnesses")).chosen, "botkins");
+  assert.equal(running.runtime.workspace.state.settings.harnessPicked, false);
+  assert.equal(running.runtime.workspace.state.settings.ompMigrated, true);
+  // Unknown harness names still fail validation.
+  assert.equal((await botkins(["preferences", "set", "harness", "bogus"])).exit, 1);
   assert.equal((await botkins(["preferences", "harnesses", "extra"])).exit, 2);
   // Every program is a read: it leaves no line in the log.
   assert.deepEqual((await client.call("logs.read", { tail: 400 })).entries.map((entry) => entry.text).filter((text) => text.includes("harnesses")), []);

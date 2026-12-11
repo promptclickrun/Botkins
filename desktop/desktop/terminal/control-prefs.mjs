@@ -216,6 +216,7 @@ function parsePreference(key, spec, value) {
     }
     case "choice": {
       const word = typeof value === "string" ? value.trim().toLowerCase() : "";
+      if (key === "harness" && word === "omp") return "omp";
       const found = spec.values.find((item) => item.toLowerCase() === word);
       if (!found) throw refuse("one of " + spec.values.join(", "));
       return found;

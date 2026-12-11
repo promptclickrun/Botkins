@@ -74,7 +74,15 @@ test("mock backend omits omp from harnesses and maps incoming omp preferences to
   assert.deepEqual(harnesses.map((program) => program.id), ["pi"]);
   await backend.call("setPreferences", [{ harness: "omp" }]);
   assert.equal(backend.state.settings.harness, "botkins");
+  assert.equal(backend.state.settings.harnessPicked, false);
   assert.equal(backend.state.settings.harnessEngine, "next");
+  assert.notEqual(backend.state.settings.harnessEnginePicked, true);
+  assert.equal(backend.state.settings.ompMigrated, true);
+  await backend.call("setPreferences", [{ harnessEngine: "standard" }]);
+  assert.equal(backend.state.settings.harnessEngine, "standard");
+  assert.equal(backend.state.settings.harnessEnginePicked, true);
+  assert.equal(backend.state.settings.ompMigrated, undefined);
+  await backend.call("setPreferences", [{ harness: "omp" }]);
   assert.equal(backend.state.settings.ompMigrated, true);
   await backend.call("setPreferences", [{ ompMigrated: null }]);
   assert.equal(backend.state.settings.ompMigrated, undefined);

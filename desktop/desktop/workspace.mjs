@@ -152,6 +152,7 @@ import {
   AUTO_COMPACT_PERCENT_DEFAULT,
   COMPACT_KEEP_PERCENT_DEFAULT,
   harnessDefaultsMigrationState,
+  DEFAULT_HARNESS_ENGINE,
   HARNESS_DEFAULTS_VERSION,
   resolveCompactionPercents,
   resolveLoadedHarnessSettings,
@@ -1395,6 +1396,24 @@ export class Workspace {
   }
   setPreferences(patch) {
     this.state.settings = changeSettings(this.state.settings, patch);
+    if (patch && patch.harness === "omp") {
+      const needsNext = this.state.settings.harnessEnginePicked !== true && this.state.settings.harnessEngine !== DEFAULT_HARNESS_ENGINE;
+      if (needsNext) {
+        if (this.nextCanDownload()) {
+          this.state.settings.harnessEngine = DEFAULT_HARNESS_ENGINE;
+          this.state.settings.harnessDefaultsVersion = HARNESS_DEFAULTS_VERSION;
+          delete this.state.settings.harnessMigrationNotice;
+        } else {
+          delete this.state.settings.harnessDefaultsVersion;
+          if (this.providers.byId.get(BOTKINS)?.next) {
+            this.harnessMigrationPending = true;
+            void this.migrateHarnessDefaults().catch(() => {});
+          }
+        }
+      } else if (harnessDefaultsMigrationState(this.state.settings) === "stamp") {
+        this.state.settings.harnessDefaultsVersion = HARNESS_DEFAULTS_VERSION;
+      }
+    }
     if (patch && Object.hasOwn(patch, "pricing")) this.prices.apply(this.state.settings.pricing?.overrides);
     if (patch && Object.hasOwn(patch, "proactive")) this.proactive.sync();
     if (patch && Object.hasOwn(patch, "tasksCreatorReviewExisting") && patch.tasksCreatorReviewExisting === true) {
@@ -5249,6 +5268,7 @@ export class Workspace {
         // Re-check after awaiting: a deliberate user change may have landed while checking.
         if (harnessDefaultsMigrationState(this.state.settings) !== "migrate") return false;
         applyHarnessDefaultsMigration(this.state.settings);
+        if (this.state.settings.ompMigrated) delete this.state.settings.harnessMigrationNotice;
         this.save();
         return true;
       } finally {

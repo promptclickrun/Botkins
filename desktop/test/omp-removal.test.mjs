@@ -7,8 +7,12 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_HARNESS, HARNESSES, harnessField } from "../desktop/harness/index.mjs";
-import { changeSettings, defaultSettings } from "../desktop/preferences.mjs";
+import { changeSettings, DEFAULT_HARNESS_ENGINE, defaultSettings, HARNESS_DEFAULTS_VERSION } from "../desktop/preferences.mjs";
 import { Providers } from "../desktop/providers/index.mjs";
+import { BotkinsHarnessProvider } from "../desktop/providers/botkins/index.mjs";
+import { NextEngine } from "../desktop/providers/botkins/next/index.mjs";
+import { ENGINE, EngineInstall } from "../desktop/providers/botkins/next/install.mjs";
+import { CopilotProvider } from "../desktop/providers/copilot/index.mjs";
 import { ModelProvider, ProviderSession } from "../desktop/providers/provider.mjs";
 import { migrateChatSessions } from "../desktop/providers/sessions.mjs";
 import { createRuntime } from "../desktop/runtime.mjs";
@@ -57,24 +61,66 @@ class CaptureProvider extends ModelProvider {
   }
 }
 
-test("workspace saved with omp migrates to DEFAULT_HARNESS whether picked or unpicked, and sets ompMigrated", (t) => {
+function openWithNext(
+  dir,
+  settings,
+  {
+    platform = "linux",
+    arch = "x64",
+    download = true,
+    onPath = async () => null,
+    versionOf = async () => "",
+    extraState = {},
+  } = {},
+) {
+  if (settings !== undefined) {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "workspace.json"),
+      JSON.stringify({ bots: [], chats: [], runs: [], ...extraState, settings }),
+    );
+  }
+  let ws;
+  const install = new EngineInstall({
+    dir: join(dir, "botkins-harness", "next", "bin"),
+    platform,
+    arch,
+    download,
+    onPath,
+    versionOf,
+  });
+  const next = new NextEngine({ dataDir: join(dir, "botkins-harness"), install });
+  const botkins = new BotkinsHarnessProvider({
+    dataDir: join(dir, "botkins-harness"),
+    engine: () => ws?.state?.settings?.harnessEngine ?? DEFAULT_HARNESS_ENGINE,
+    next,
+  });
+  const copilot = new CopilotProvider({ connect: fakeClient().client });
+  const codex = new CaptureProvider("codex");
+  const providers = new Providers([copilot, codex, botkins]);
+  ws = new Workspace(dir, providers, () => {});
+  return { ws, botkins, next, install, providers };
+}
+
+test("workspace saved with omp migrates to botkins+next when Next is downloadable, with only ompMigrated", (t) => {
   for (const [label, settings] of [
     ["picked true", { harness: "omp", harnessPicked: true }],
     ["picked false", { harness: "omp", harnessPicked: false }],
     ["picked omitted", { harness: "omp" }],
   ]) {
     const dir = folder(t);
-    writeFileSync(join(dir, "workspace.json"), JSON.stringify({ bots: [], chats: [], runs: [], settings }));
-    const ws = new Workspace(dir, fakeClient().client, () => {});
+    const { ws } = openWithNext(dir, settings, { download: true });
     assert.equal(ws.state.settings.harness, DEFAULT_HARNESS, label + ": harness migrates to default");
     assert.equal(ws.state.settings.harnessEngine, "next", label + ": migrated OMP workspace gets Next engine default");
+    assert.equal(ws.state.settings.harnessDefaultsVersion, HARNESS_DEFAULTS_VERSION, label + ": version stamped");
     assert.equal(ws.state.settings.ompMigrated, true, label + ": ompMigrated notice flag is set");
     assert.equal(ws.state.settings.harnessMigrationNotice, undefined, label + ": only one Settings notice is shown");
     // Reloading after migration keeps the notice flag and default harness.
-    const reloaded = new Workspace(dir, fakeClient().client, () => {});
+    const { ws: reloaded } = openWithNext(dir, undefined, { download: true });
     assert.equal(reloaded.state.settings.harness, DEFAULT_HARNESS, label + ": stays on default after reload");
     assert.equal(reloaded.state.settings.harnessEngine, "next", label + ": stays on Next engine after reload");
     assert.equal(reloaded.state.settings.ompMigrated, true, label + ": notice persists after reload");
+    assert.equal(reloaded.state.settings.harnessMigrationNotice, undefined, label + ": no second notice after reload");
   }
 
   // Workspaces not on OMP never show the migration notice.
@@ -84,6 +130,61 @@ test("workspace saved with omp migrates to DEFAULT_HARNESS whether picked or unp
     const ws = new Workspace(dir, fakeClient().client, () => {});
     assert.equal(ws.state.settings.ompMigrated, undefined, "non-OMP workspace does not set ompMigrated");
   }
+});
+
+test("OMP workspace with Next unavailable moves to botkins+standard (unstamped), runs turns, and upgrades later with no second notice", async (t) => {
+  const dir = folder(t);
+  let localBin = null;
+  const { ws, botkins } = openWithNext(
+    dir,
+    { harness: "omp", harnessPicked: true, model: { provider: "codex", model: "m1" } },
+    {
+      download: false,
+      onPath: async () => localBin,
+      versionOf: async () => (localBin ? ENGINE.version : ""),
+      extraState: {
+        bots: starterBots.slice(0, 1),
+        chats: [{ id: "c-std", botId: starterBots[0].id, title: "Std", time: 1, messages: [] }],
+      },
+    },
+  );
+  t.after(() => botkins.stop());
+  assert.equal(ws.state.settings.harness, DEFAULT_HARNESS);
+  assert.equal(ws.state.settings.harnessEngine, "standard");
+  assert.equal(ws.state.settings.harnessDefaultsVersion, undefined, "unstamped until Next is available");
+  assert.equal(ws.state.settings.ompMigrated, true);
+  assert.equal(ws.state.settings.harnessMigrationNotice, undefined);
+
+  // Turns run cleanly on the Standard engine while Next is unavailable.
+  const enginesUsed = [];
+  botkins.openSession = async (spec) => {
+    enginesUsed.push(ws.state.settings.harnessEngine);
+    return new class extends ProviderSession {
+      async send() { return { text: "standard:ok" }; }
+      async currentModel() { return { model: spec.model.model }; }
+    }();
+  };
+  ws.harness.session = async (selection) => ({ model: { model: selection.model, source: "codex" }, inference: { providers: [] } });
+  await ws.send("c-std", "Hello on standard");
+  assert.equal(ws.state.runs.at(-1)?.status, "Completed", ws.state.runs.at(-1)?.error);
+  assert.ok(enginesUsed.length >= 1 && enginesUsed.every((engine) => engine === "standard"), "turns ran on standard engine");
+
+  // Later, a verified local Next binary appears: async migration upgrades to Next with no second notice.
+  localBin = join(dir, "fake-next-bin");
+  writeFileSync(localBin, "#!/bin/sh\necho 1.0.0\n");
+  ws.harnessMigrationPending = true;
+  ws.harnessMigrationCheck = null;
+  const upgraded = await ws.migrateHarnessDefaults();
+  assert.equal(upgraded, true);
+  assert.equal(ws.state.settings.harness, DEFAULT_HARNESS);
+  assert.equal(ws.state.settings.harnessEngine, "next");
+  assert.equal(ws.state.settings.harnessDefaultsVersion, HARNESS_DEFAULTS_VERSION);
+  assert.equal(ws.state.settings.ompMigrated, true);
+  assert.equal(ws.state.settings.harnessMigrationNotice, undefined, "no second notice queued behind ompMigrated");
+  // Dismissing the OMP notice leaves no hidden second notice.
+  ws.setPreferences({ ompMigrated: null });
+  assert.equal(ws.state.settings.ompMigrated, undefined);
+  assert.equal(ws.state.settings.harnessMigrationNotice, undefined);
 });
 
 test("saved bots and chats with harness omp (picked or unpicked) migrate to DEFAULT_HARNESS", (t) => {
@@ -145,10 +246,12 @@ test("OMP session and resume records are dropped across chats, forks, group memb
           title: "Botkins Then OMP",
           time: 2000,
           established: true,
+          sessionId: "multi-harness-sid",
           sessionProvider: "omp",
+          sessionFolder: "/tmp/old-omp-folder",
           sessions: {
-            botkins: { ref: "bk-ref-1", through: 2 },
-            omp: { ref: "omp-resume-id-2", through: 4 },
+            botkins: { through: 2 },
+            omp: { ref: "omp-resume-id-2", folder: "/tmp/old-omp-folder", through: 4 },
           },
           messages: [
             { role: "user", text: "Turn 1 on Botkins" },
@@ -156,6 +259,21 @@ test("OMP session and resume records are dropped across chats, forks, group memb
             { role: "user", text: "Turn 2 on OMP: emerald" },
             { role: "assistant", text: "Reply 2 on OMP: emerald" },
           ],
+        },
+        {
+          id: "botkins-folder-then-omp",
+          botId: starterBots[0].id,
+          title: "Botkins Folder Then OMP",
+          time: 2500,
+          established: true,
+          sessionId: "multi-folder-sid",
+          sessionProvider: "omp",
+          sessionFolder: "/tmp/old-omp-folder",
+          sessions: {
+            botkins: { folder: "/work/botkins-folder", through: 2 },
+            omp: { ref: "omp-resume-id-3", folder: "/tmp/old-omp-folder", through: 4 },
+          },
+          messages: [],
         },
         {
           id: "main-chat",
@@ -253,14 +371,23 @@ test("OMP session and resume records are dropped across chats, forks, group memb
 
   const both = ws.chat("botkins-then-omp");
   assert.equal(both.sessions?.omp, undefined);
-  assert.deepEqual(both.sessions?.botkins, { ref: "bk-ref-1", through: 2 });
+  assert.deepEqual(both.sessions?.botkins, { through: 2 });
+  assert.equal(both.sessionId, "multi-harness-sid", "shared sessionId is kept when another harness remains");
+  assert.equal(both.sessionFolder, undefined, "stale omp sessionFolder is cleared when remaining provider has no folder");
   assert.equal(both.sessionProvider, "botkins");
   assert.equal(both.established, true);
+
+  const withFolder = ws.chat("botkins-folder-then-omp");
+  assert.equal(withFolder.sessions?.omp, undefined);
+  assert.equal(withFolder.sessionId, "multi-folder-sid", "sessionId kept on folder-backed multi-harness holder");
+  assert.equal(withFolder.sessionFolder, "/work/botkins-folder", "sessionFolder restored from remaining provider");
+  assert.equal(withFolder.sessionProvider, "botkins");
+  assert.equal(withFolder.established, true);
 
   const mainChat = ws.chat("main-chat");
   assert.equal(mainChat.sessions, undefined);
   assert.equal(mainChat.savedForks.f1.sessionProvider, undefined);
-  assert.equal(mainChat.savedForks.f1.sessionId, undefined);
+  assert.equal(mainChat.savedForks.f1.sessionId, "omp-fork-ref", "Main chat fork sessionId stays isolated from chat.id");
   assert.equal(mainChat.savedForks.f1.sessions, undefined);
   assert.equal(mainChat.helpers[starterBots[1].id].sessionProvider, undefined);
   assert.equal(mainChat.helpers[starterBots[1].id].sessions, undefined);
@@ -361,25 +488,54 @@ test("wire compatibility: harnessField and setPreferences/changeSettings map omp
   assert.equal(mapped.harnessPicked, false);
   assert.equal(mapped.ompMigrated, true);
 
-  // Explicit choice of another harness clears the migration notice.
+  // Explicit choice of another harness or harnessEngine clears the migration notice.
   const switched = changeSettings(mapped, { harness: "pi" });
   assert.equal(switched.harness, "pi");
   assert.equal(switched.harnessPicked, true);
   assert.equal(switched.ompMigrated, undefined);
+  const switchedEngine = changeSettings(mapped, { harnessEngine: "standard" });
+  assert.equal(switchedEngine.harnessEngine, "standard");
+  assert.equal(switchedEngine.harnessEnginePicked, true);
+  assert.equal(switchedEngine.ompMigrated, undefined);
+
+  // On pre-v1 settings, changeSettings("omp") does not force Next or stamp version unconditionally.
+  const preV1 = changeSettings({ ...defaultSettings, harness: "pi", harnessPicked: true, harnessEngine: "standard", harnessDefaultsVersion: undefined }, { harness: "omp" });
+  assert.equal(preV1.harness, DEFAULT_HARNESS);
+  assert.equal(preV1.harnessPicked, false);
+  assert.equal(preV1.harnessEngine, "standard");
+  assert.equal(preV1.harnessDefaultsVersion, undefined);
+  assert.equal(preV1.ompMigrated, true);
 
   // Other unknown harness strings still fail validation.
   for (const bad of ["bogus", "opencode", "", "OMP", 42]) {
     assert.throws(() => changeSettings(defaultSettings, { harness: bad }), /Choose a harness/);
   }
 
-  // Workspace.setPreferences also maps incoming "omp" cleanly without interrupting an active turn.
+  // Workspace.setPreferences maps incoming "omp" cleanly without interrupting an active turn,
+  // and promotes to Next only when Next is available on this host.
   const dir = folder(t);
-  const ws = new Workspace(dir, fakeClient().client, () => {});
+  const { ws } = openWithNext(dir, { harness: "pi", harnessPicked: true, harnessEngine: "standard" }, { download: true });
   ws.active.set("in-flight-chat", { abort() { assert.fail("setPreferences must not interrupt an active turn"); } });
   ws.setPreferences({ harness: "omp" });
   assert.equal(ws.state.settings.harness, DEFAULT_HARNESS);
+  assert.equal(ws.state.settings.harnessEngine, "next");
+  assert.equal(ws.state.settings.harnessDefaultsVersion, HARNESS_DEFAULTS_VERSION);
   assert.equal(ws.state.settings.ompMigrated, true);
+  assert.equal(ws.state.settings.harnessMigrationNotice, undefined);
   ws.active.delete("in-flight-chat");
+
+  const unavailableDir = folder(t);
+  const { ws: wsNoNext, botkins: botkinsNoNext } = openWithNext(
+    unavailableDir,
+    { harness: "pi", harnessPicked: true, harnessEngine: "standard" },
+    { download: false },
+  );
+  t.after(() => botkinsNoNext.stop());
+  wsNoNext.setPreferences({ harness: "omp" });
+  assert.equal(wsNoNext.state.settings.harness, DEFAULT_HARNESS);
+  assert.equal(wsNoNext.state.settings.harnessEngine, "standard");
+  assert.equal(wsNoNext.state.settings.harnessDefaultsVersion, undefined);
+  assert.equal(wsNoNext.state.settings.ompMigrated, true);
 });
 
 test("older host reporting omp is hidden by shared desktop/phone harness helpers", async () => {
@@ -434,6 +590,7 @@ test("repo-wide grep guard: no user-facing string mentions OMP outside the migra
     if (
       (rel === "desktop/src/shared/harness.ts" ||
         rel === "mobile/src/features/settings/harnessChoices.ts" ||
+        rel === "desktop/desktop/terminal/control-prefs.mjs" ||
         rel === "desktop/src/types.ts" ||
         rel === "mobile/src/link/types.ts") &&
       (line.includes('!== "omp"') || line.includes('=== "omp"') || /^\s*(\/\/|\/?\*)/.test(line))

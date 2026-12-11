@@ -76,13 +76,18 @@ export function resolveLoadedHarnessSettings(saved = {}, { isNew = false } = {})
       ? saved.harnessEnginePicked
       : savedEngine === "next";
   if (savedHarness === "omp") {
-    // Retired OMP moves to the default harness (Botkins + Next) with one OMP notice.
+    // Retired OMP moves to DEFAULT_HARNESS ("botkins"), leaving engine promotion to workspace.mjs's
+    // Next availability guard so hosts without Next run cleanly on Standard and upgrade later.
     return {
       harness: DEFAULT_HARNESS,
       harnessPicked: false,
-      harnessEngine: harnessEnginePicked && savedEngine ? savedEngine : DEFAULT_HARNESS_ENGINE,
+      harnessEngine: harnessEnginePicked && savedEngine
+        ? savedEngine
+        : savedVersion < HARNESS_DEFAULTS_VERSION
+          ? EARLIER_DEFAULT_HARNESS_ENGINE
+          : DEFAULT_HARNESS_ENGINE,
       harnessEnginePicked,
-      harnessDefaultsVersion: HARNESS_DEFAULTS_VERSION,
+      harnessDefaultsVersion: savedVersion,
       harnessMigrationNotice: undefined,
       ompMigrated: true,
     };
@@ -802,8 +807,6 @@ export function changeSettings(settings, patch) {
         delete next.harnessMigrationNotice;
         if (value === "omp") {
           next.ompMigrated = true;
-          if (next.harnessEnginePicked !== true) next.harnessEngine = DEFAULT_HARNESS_ENGINE;
-          next.harnessDefaultsVersion = HARNESS_DEFAULTS_VERSION;
         } else {
           delete next.ompMigrated;
         }
@@ -866,6 +869,7 @@ export function changeSettings(settings, patch) {
         next.harnessEngine = value;
         next.harnessEnginePicked = true;
         delete next.harnessMigrationNotice;
+        delete next.ompMigrated;
         break;
       case "harnessMigrationNotice":
         if (value !== null && value !== false) throw new Error("Invalid harness migration notice.");
