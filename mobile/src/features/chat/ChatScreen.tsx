@@ -16,6 +16,7 @@ import Animated, { FadeIn, ReduceMotion, useAnimatedStyle, useReducedMotion, use
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ScrollToTopGuard } from "react-native-screens/experimental";
 import type { Bot, ChatContext, ChatSummary, Message, MessagePin, Preferences, Project, QueuedMessage, Run } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { type AvatarState, useBot, useBots, useCan, useCapability, useChat, useChatActivity, useChatAvatarState, useModelsFor, usePart, useSettings, useWatchedChat } from "@/state/hooks";
@@ -1274,7 +1275,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     <Stack.Screen
       options={{
         headerTitle: () => <ChatTitle chat={chat} bot={bot} bots={bots} state={headerAvatarState} model={model.name} room={measured ? 206 : 150} docked={docked} />,
-        headerRight: () => barEnd,
+        // Keep Context and menu taps out of the iOS navigation bar's scroll-to-top gesture.
+        headerRight: () => <ScrollToTopGuard>{barEnd}</ScrollToTopGuard>,
         headerTransparent: false,
         headerStyle: { backgroundColor: colors.canvas },
         headerShadowVisible: false,
