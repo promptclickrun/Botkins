@@ -4,6 +4,15 @@ import { X } from "lucide-react";
 import type { Chat, ModelChoice, Run } from "./types";
 import { BILLING_LABELS, BILLING_TONES, billingNote, chatCost, deltaText, kindRow, percentText, pointText, tokensShort, usd } from "./shared/costMeter";
 import { chatTtft, contextBudget, formatContextTokens, formatTtft, ttftPointText, type ChatTtft } from "./shared/contextBudget";
+import {
+  cacheBreakLabel,
+  cacheNeedsTick,
+  cacheTone,
+  formatCacheStatus,
+  formatCacheTtl,
+  resolveCacheState,
+  type ChatCacheState,
+} from "./shared/cacheWindow";
 
 const n = (v?: number) => (v ?? 0).toLocaleString();
 const ago = (t?: number) => {
@@ -184,6 +193,54 @@ function TtftSection({ ttft }: { ttft: ChatTtft }) {
   );
 }
 
+/** Live prompt cache window status, requested vs observed TTL, break reason, and 1h->5m mismatch warning. */
+function CacheSection({ cache }: { cache?: ChatCacheState | null }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!cacheNeedsTick(cache, Date.now())) return;
+    setNow(Date.now());
+    const id = window.setInterval(() => {
+      const t = Date.now();
+      setNow(t);
+      if (!cacheNeedsTick(cache, t)) window.clearInterval(id);
+    }, 30_000);
+    return () => window.clearInterval(id);
+  }, [cache]);
+  if (!cache) return null;
+  const resolved = resolveCacheState(cache, now);
+  const label = formatCacheStatus(cache, now);
+  const tone = cacheTone(cache, now);
+  const badgeClass = tone === "success" ? "good" : tone === "warning" ? "warn" : "neutral";
+  const detailParts: string[] = [];
+  if (resolved.status === "broken") {
+    detailParts.push("Broken by " + cacheBreakLabel(resolved.brokenReason).toLowerCase());
+  } else if (resolved.estimated) {
+    detailParts.push("Estimated (automatic server-side cache)");
+  } else if (resolved.ttlObserved === "1h" || resolved.ttlObserved === "5m") {
+    detailParts.push("Observed " + resolved.ttlObserved);
+    if (resolved.ttlRequestedMs) detailParts.push("Requested " + formatCacheTtl(resolved.ttlRequestedMs));
+  } else {
+    detailParts.push("Not reported by this provider");
+  }
+  if (resolved.coldMisses > 0) {
+    detailParts.push(resolved.coldMisses + (resolved.coldMisses === 1 ? " cold miss" : " cold misses"));
+  }
+  return (
+    <section className="cd-cache" aria-label="Prompt cache window">
+      <div className="cd-sec">
+        <span>Prompt cache</span>
+        <span className={"cd-badge " + badgeClass}>{label}</span>
+      </div>
+      <small className="cd-sub">{detailParts.join(" · ")}</small>
+      {resolved.ttlMismatch && (
+        <p className="cd-cache-warn" role="status">
+          1h cache was requested, but only 5m writes were observed in this session.
+        </p>
+      )}
+    </section>
+  );
+}
+
 /**
  * The context window's makeup and this chat's token use, opened from the header's context ring.
  * The ring is the header's only context control, so what to do about the context is here too:
@@ -330,6 +387,7 @@ export default function ContextDetails({
           )}
         </dl>
       )}
+      <CacheSection cache={c.cache} />
       <TtftSection ttft={ttft} />
       {model && facts.length > 0 && (
         <dl className="cd-parts">

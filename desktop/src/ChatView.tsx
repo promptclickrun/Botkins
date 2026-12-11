@@ -9,6 +9,7 @@ import AlertActions, { hasProactiveTeam, hasProactiveTraces } from "./AlertActio
 import { helloLine, starterPrompts } from "./shared/starterPrompts";
 import { detectClientTimeZone } from "./shared/timezones";
 import { activeThoughtParagraph } from "./shared/workStory";
+import { cacheNeedsTick, cacheTone, formatCacheStatus } from "./shared/cacheWindow";
 import WorkflowActionCard from "./WorkflowActionCard";
 import A2uiSurface from "./A2uiSurface";
 import { CompactionPill } from "./CompactionPill";
@@ -1379,7 +1380,21 @@ function ChatViewBody({
     };
   }, [chat.id]);
   const context = chat.context;
+  const [cacheNow, setCacheNow] = useState(() => Date.now());
+  useEffect(() => {
+    const cache = context?.cache;
+    if (!cacheNeedsTick(cache, Date.now())) return;
+    setCacheNow(Date.now());
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setCacheNow(now);
+      if (!cacheNeedsTick(cache, now)) window.clearInterval(id);
+    }, 30_000);
+    return () => window.clearInterval(id);
+  }, [context?.cache]);
   const percent = context ? Math.min(100, Math.round((context.current / context.limit) * 100)) : 0;
+  const cacheLabel = context?.cache ? formatCacheStatus(context.cache, cacheNow) : null;
+  const cacheToneClass = context?.cache ? cacheTone(context.cache, cacheNow) : "muted";
   const [contextOpen, setContextOpen] = useState(false);
   const compactionPill = useCompactionPill(chat.id, state.compactions?.[chat.id]);
   const compacting = compactionPill?.status === "compacting";
@@ -2184,12 +2199,13 @@ function ChatViewBody({
                 className="context-open context-ring"
                 aria-haspopup="dialog"
                 aria-expanded={contextOpen}
-                aria-label={"Context window: " + percent + "% used. Show details"}
-                title="Context window"
+                aria-label={"Context window: " + percent + "% used" + (cacheLabel ? ", " + cacheLabel : "") + ". Show details"}
+                title={cacheLabel ? "Context window · " + cacheLabel : "Context window"}
                 onClick={() => setContextOpen(!contextOpen)}
               >
                 <ContextRing percent={percent} />
                 <small>{percent}%</small>
+                {cacheLabel && <small className={"context-cache-tag tone-" + cacheToneClass}>· {cacheLabel}</small>}
               </button>
               {contextOpen && (
                 <ContextDetails

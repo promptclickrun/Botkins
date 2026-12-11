@@ -540,7 +540,7 @@ class CodexSession extends ProviderSession {
           turn.baseline = Object.fromEntries(Object.keys(usage.total).map((k) => [k, (usage.total[k] ?? 0) - (usage.last[k] ?? 0)]));
         this.usage = usage;
         // Each report's `last` is one model request: kept so each is priced at its own context tier.
-        if (turn && usage.last) (turn.requests ??= []).length < 1000 && turn.requests.push(usage.last);
+        if (turn && usage.last) (turn.requests ??= []).length < 1000 && turn.requests.push({ ...usage.last, at: Date.now() });
         if (usage.modelContextWindow) {
           this.emit("session.usage_info", { currentTokens: usage.last?.totalTokens ?? 0, tokenLimit: usage.modelContextWindow });
           // Kept for the model list: it is the only place the window of a model outside Codex's catalog is said.
@@ -561,7 +561,7 @@ class CodexSession extends ProviderSession {
         if (total) {
           const spent = (key) => Math.max(0, (total[key] ?? 0) - (turn.baseline?.[key] ?? 0));
           // Codex's inputTokens holds the cached input too (its own "non-cached input" is the difference).
-          const requests = (turn.requests ?? []).map((last) => ({ ...usageData({ input: last.inputTokens, output: last.outputTokens, cacheRead: last.cachedInputTokens, includesCache: true }), model: this.model.model, ...(turn.speed && { speed: turn.speed }) }));
+          const requests = (turn.requests ?? []).map((last) => ({ ...usageData({ input: last.inputTokens, output: last.outputTokens, cacheRead: last.cachedInputTokens, includesCache: true }), model: this.model.model, ...(turn.speed && { speed: turn.speed }), ...(Number.isFinite(last.at) && { at: last.at }) }));
           this.emit("assistant.usage", usageData({
             input: spent("inputTokens"),
             output: spent("outputTokens"),

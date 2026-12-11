@@ -427,6 +427,11 @@ export function prefsApi({ workspace, handlers }) {
       if (typeof chatId !== "string" || !chatId) throw bad("Name the chat by its id (`botkins chats list` shows them).");
       return handlers.chatUsage(chatId, options?.limit ? { limit: options.limit } : undefined);
     },
+    /** One chat's prompt cache window status and recent request rows: [chatId, { limit? }]. */
+    "usage.cache": ([chatId, options]) => {
+      if (typeof chatId !== "string" || !chatId) throw bad("Name the chat by its id (`botkins chats list` shows them).");
+      return handlers.chatCache(chatId, options?.limit ? { limit: options.limit } : undefined);
+    },
     /** The Prices view: the source and its date, the overrides, and with a model its price. */
     "usage.prices": ([model]) => handlers.usagePrices(typeof model === "string" && model ? model : undefined),
     /** Sets a model's price override, USD per 1M tokens: [model, { input, output, cacheRead?, cacheWrite? }]. */

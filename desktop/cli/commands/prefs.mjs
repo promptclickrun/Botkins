@@ -346,6 +346,48 @@ const chatText = (chat) =>
     ...billingText(chat.totals),
     ...(chat.turns.length ? ["", turnsTable(chat.turns)] : []),
   ].join("\n");
+const usageCacheText = (report) => {
+  const cur = report.current ?? {};
+  const remain =
+    cur.status === "warm" && Number.isFinite(cur.expiresAt)
+      ? (() => {
+          const ms = Math.max(0, cur.expiresAt - (report.now ?? Date.now()));
+          return (ms < 60_000 ? "<1m" : Math.round(ms / 60_000) + "m") + " left";
+        })()
+      : cur.status === "estimated"
+        ? "est."
+        : cur.status === "broken"
+          ? "broken" + (cur.brokenReason ? " (" + cur.brokenReason + ")" : "")
+          : cur.status === "expired"
+            ? "expired"
+            : "n/a";
+  const ttlReq = cur.ttlRequestedMs === 3_600_000 ? "1h" : cur.ttlRequestedMs === 300_000 ? "5m" : cur.ttlRequestedMs === 86_400_000 ? "24h" : "n/a";
+  return [
+    safe(report.title || report.chatId) + " (" + safe(report.botName) + "): cache " + remain + ", observed TTL " + (cur.ttlObserved ?? "unknown") + ", requested TTL " + ttlReq + ".",
+    "Requests " + number(report.requests) + ", cold misses " + number(report.coldMisses) + ", breaks " + number(report.breaks) + ".",
+    ...(report.ttlMismatch ? ["Warning: 1h cache was requested, but only 5m writes were observed (" + count(report.ttlMismatchCount, "request", "requests") + ")."] : []),
+    ...(report.rows?.length
+      ? [
+          "",
+          table(
+            ["WHEN", "KIND", "MODEL", "TTL", "WRITE", "WRITE 1H", "READ", "NOTE"],
+            report.rows.map((r) => [
+              new Date(r.at).toISOString().slice(0, 19).replace("T", " "),
+              r.eventKind === "break" ? "break" : "req",
+              safe(r.model),
+              r.eventKind === "break" ? "-" : (r.ttlObserved ?? "unknown") + (r.estimated ? " (est.)" : ""),
+              r.eventKind === "break" ? "-" : number(r.writeTokens),
+              r.eventKind === "break" ? "-" : number(r.write1hTokens),
+              r.eventKind === "break" ? "-" : number(r.readTokens),
+              r.eventKind === "break"
+                ? safe(r.breakReason ?? "broken")
+                : [r.coldMiss ? "cold miss" : "", r.ttlMismatch ? "1h->5m mismatch" : ""].filter(Boolean).join(", ") || "-",
+            ]),
+          ),
+        ]
+      : []),
+  ].join("\n");
+};
 const perMillion = (value) => (value === null || value === undefined ? "-" : "$" + value);
 const pricesText = (info) =>
   [
@@ -403,6 +445,17 @@ const usageGroup = {
         const n = context.options.limit === undefined ? undefined : Number(context.options.limit);
         if (n !== undefined && (!Number.isInteger(n) || n < 1 || n > 500)) throw usage("--limit is a whole number from 1 to 500.");
         context.print(await context.client.call("usage.chat", context.args[0], ...(n ? [{ limit: n }] : [])), chatText);
+      },
+    },
+    cache: {
+      summary: "Prompt cache window status and recent request rows for one chat",
+      usage: "botkins usage cache <chat> [--limit <n>]",
+      options: { limit: { type: "string", value: "n", about: "How many rows, 1 to 500 (the default is 100)" } },
+      async run(context) {
+        if (context.args.length !== 1) throw usage("Name the chat by its id (`botkins chats list` shows them).");
+        const n = context.options.limit === undefined ? undefined : Number(context.options.limit);
+        if (n !== undefined && (!Number.isInteger(n) || n < 1 || n > 500)) throw usage("--limit is a whole number from 1 to 500.");
+        context.print(await context.client.call("usage.cache", context.args[0], ...(n ? [{ limit: n }] : [])), usageCacheText);
       },
     },
     job: {

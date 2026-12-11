@@ -629,8 +629,43 @@
 .usage-ctx-table th:nth-child(2),
 .usage-ctx-table td:nth-child(2) {
   text-align: left;
-  width: 34%;
-  min-width: 160px;
+  width: 28%;
+  min-width: 140px;
+}
+.usage-ctx-cache-banner {
+  border-color: var(--warning);
+  display: grid;
+  gap: 4px;
+}
+.usage-ctx-cache-banner p {
+  margin: 0;
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+}
+.usage-ctx-cache-cell {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.usage-ctx-cache-val {
+  font-weight: 600;
+  color: var(--muted);
+}
+.usage-ctx-cache-val.tone-success {
+  color: var(--success);
+}
+.usage-ctx-cache-val.tone-warning {
+  color: var(--warning);
+}
+.usage-ctx-cache-flag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--sunken);
+  border: 1px solid var(--warning);
+  color: var(--ink);
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 600;
 }
 .usage-ctx-clickable {
   cursor: pointer;

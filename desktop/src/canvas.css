@@ -1823,6 +1823,20 @@ article:focus-within .msg-actions {
   height: 100%;
   border-radius: 999px;
 }
+.cd-cache {
+  display: grid;
+  gap: 5px;
+}
+.cd-cache-warn {
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--sunken);
+  border: 1px solid var(--warning);
+  color: var(--ink);
+  font-size: calc(12px * var(--text-scale));
+  line-height: 1.35;
+}
 .cd-ttft {
   display: grid;
   gap: 8px;

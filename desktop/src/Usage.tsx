@@ -4,6 +4,7 @@ import type { UsageFilter, UsageReport } from "./types";
 import ProviderIcon from "./ProviderIcon";
 import { useModelCatalog, friendlyModel } from "./providers";
 import ProviderLimits from "./ProviderLimits";
+import { cacheNeedsTick, cacheTone, formatCacheShort } from "./shared/cacheWindow";
 import {
   apiPrice,
   billingMetrics,
@@ -920,11 +921,19 @@ function ExportDialog({ days, range, harness, botId, botLabel, tab, close, done 
 function ContextTab({ report, days, openChat }: { report: UsageReport; days: number; openChat?: (chatId: string) => void }) {
   const [sort, setSortState] = useState<ContextSortKey>(pickedContextSort);
   const [focusedBucket, setFocusedBucket] = useState<number | null>(null);
+  const [cacheNow, setCacheNow] = useState(() => Date.now());
   const setSort = (next: ContextSortKey) => {
     pickedContextSort = next;
     setSortState(next);
   };
   const shared = asReport(report);
+  const rawRows = shared.byChatContext ?? [];
+  const needsTick = rawRows.some((r) => cacheNeedsTick(r.cache, cacheNow));
+  useEffect(() => {
+    if (!needsTick) return;
+    const id = window.setInterval(() => setCacheNow(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, [needsTick]);
   const status = contextDataStatus(shared);
   if (status.isLegacyHost) {
     return (
@@ -949,8 +958,20 @@ function ContextTab({ report, days, openChat }: { report: UsageReport; days: num
   const activeBucket = focusedBucket !== null ? series.buckets[focusedBucket] ?? null : null;
   const avgTag = report.range ? "range avg" : days === 1 ? "today avg" : days + "d avg";
 
+  const hasCacheStats = typeof ctx.coldMisses === "number" || rows.some((r) => r.cache !== undefined || typeof r.coldMisses === "number");
+  const mismatchSessions = ctx.ttlMismatchSessions ?? 0;
+
   return (
     <>
+      {mismatchSessions > 0 && (
+        <section className="usage-card usage-ctx-cache-banner" role="status">
+          <strong>1h prompt cache downgrade detected</strong>
+          <p>
+            {count(mismatchSessions)} {mismatchSessions === 1 ? "session requested" : "sessions requested"} a 1h prompt cache, but only 5m writes were observed
+            {ctx.ttlMismatches?.length ? " (" + ctx.ttlMismatches.slice(0, 3).map((m) => m.model).join(", ") + ")" : ""}.
+          </p>
+        </section>
+      )}
       <div className="usage-metrics usage-ctx-kpis">
         <div className="usage-metric">
           <small>Avg context / turn</small>
@@ -966,6 +987,17 @@ function ContextTab({ report, days, openChat }: { report: UsageReport; days: num
           <small>Avg TTFT</small>
           <strong>{formatTtft(ctx.avgFirstTokenMs)}</strong>
           <small>{ctx.ttftTurns > 0 ? "p50 " + formatTtft(ctx.p50FirstTokenMs) + " · p95 " + formatTtft(ctx.p95FirstTokenMs) : "Not measured"}</small>
+        </div>
+        <div className="usage-metric">
+          <small>Cold misses</small>
+          <strong>{typeof ctx.coldMisses === "number" ? count(ctx.coldMisses) : "–"}</strong>
+          <small>
+            {mismatchSessions > 0
+              ? count(mismatchSessions) + (mismatchSessions === 1 ? " TTL mismatch" : " TTL mismatches")
+              : hasCacheStats
+                ? "After TTL expiry"
+                : "Not measured"}
+          </small>
         </div>
         <div className="usage-metric">
           <small>Measured chats</small>
@@ -1100,6 +1132,8 @@ function ContextTab({ report, days, openChat }: { report: UsageReport; days: num
                   <th>Avg ctx</th>
                   <th>Overhead</th>
                   <th>Avg TTFT</th>
+                  <th>Cache</th>
+                  <th>Cold misses</th>
                 </tr>
               </thead>
               <tbody>
@@ -1154,6 +1188,19 @@ function ContextTab({ report, days, openChat }: { report: UsageReport; days: num
                         {row.overheadPct !== null ? row.overheadPct + "%" : "–"}
                       </td>
                       <td className={sort === "ttft" ? "usage-ctx-em" : undefined}>{formatTtft(row.avgFirstTokenMs)}</td>
+                      <td className="usage-ctx-cache-cell">
+                        <span className={"usage-ctx-cache-val tone-" + cacheTone(row.cache, cacheNow)}>
+                          {row.cache ? formatCacheShort(row.cache, cacheNow) : "n/a"}
+                        </span>
+                        {row.ttlMismatch && (
+                          <span className="usage-ctx-cache-flag" title="1h cache requested, 5m writes observed">
+                            5m only
+                          </span>
+                        )}
+                      </td>
+                      <td className={sort === "coldMisses" || (row.coldMisses ?? 0) > 0 ? "usage-ctx-em" : undefined}>
+                        {typeof row.coldMisses === "number" ? count(row.coldMisses) : "–"}
+                      </td>
                     </tr>
                   );
                 })}

@@ -2,6 +2,8 @@
 // (mobile/src/features/settings/Usage.tsx) and the usage export (src/shared/usageExport.ts).
 // Pure and self-contained: no React, DOM, native code, or cross-file imports.
 
+import type { CacheTtlMismatchInfo, ChatCacheState } from "./cacheWindow";
+
 export type ContextPartTone = "accent" | "info" | "warning" | "success";
 export type ContextPartTotals = {
   system: number;
@@ -37,6 +39,9 @@ export type ContextSummary = {
   p95FirstTokenMs: number | null;
   fastestChat: ContextChatExtreme | null;
   slowestChat: ContextChatExtreme | null;
+  coldMisses?: number;
+  ttlMismatchSessions?: number;
+  ttlMismatches?: CacheTtlMismatchInfo[];
   sums?: ContextPartTotals & { ttftMs: number };
   samples?: { firstTokenMs: number[] };
 };
@@ -57,14 +62,19 @@ export type ChatContextRow = {
   ttftTurns: number;
   avgFirstTokenMs: number | null;
   p50FirstTokenMs: number | null;
+  cache?: ChatCacheState | null;
+  coldMisses?: number;
+  ttlMismatch?: boolean;
+  ttlMismatchCount?: number;
   sums?: ContextPartTotals & { ttftMs: number };
   samples?: { firstTokenMs: number[] };
 };
-export type ContextSortKey = "context" | "overhead" | "ttft";
+export type ContextSortKey = "context" | "overhead" | "ttft" | "coldMisses";
 export const CONTEXT_SORTS = [
   { id: "context", label: "Largest context", shortLabel: "Context" },
   { id: "overhead", label: "Highest overhead", shortLabel: "Overhead" },
   { id: "ttft", label: "Slowest TTFT", shortLabel: "TTFT" },
+  { id: "coldMisses", label: "Most cold misses", shortLabel: "Cold misses" },
 ] as const;
 export type ContextSplitPart = {
   key: ContextPartKey;
@@ -738,7 +748,11 @@ export function contextDataStatus(report: Report) {
   const isLegacyHost = report.context === undefined && report.byChatContext === undefined;
   const hasContext = (report.context?.contextTurns ?? 0) > 0 && typeof report.context?.avgContext === "number" && report.context.avgContext > 0;
   const hasTtft = (report.context?.ttftTurns ?? 0) > 0 && typeof report.context?.avgFirstTokenMs === "number";
-  return { isLegacyHost, hasContext, hasTtft, hasAny: hasContext || hasTtft };
+  const hasCache =
+    (report.context?.coldMisses ?? 0) > 0 ||
+    (report.context?.ttlMismatchSessions ?? 0) > 0 ||
+    (report.byChatContext ?? []).some((row) => !!row.cache || (row.coldMisses ?? 0) > 0);
+  return { isLegacyHost, hasContext, hasTtft, hasCache, hasAny: hasContext || hasTtft || hasCache };
 }
 
 /** Top-to-bottom proportional rows for the cross-chat context split card (Conversation, System, Tools, Subagents). */
@@ -801,6 +815,9 @@ export function sortChatContextRows(rows: readonly ChatContextRow[], sort: Conte
     }
     if (sort === "ttft") {
       return num(b.avgFirstTokenMs) - num(a.avgFirstTokenMs) || num(b.p50FirstTokenMs) - num(a.p50FirstTokenMs) || b.turns - a.turns || a.title.localeCompare(b.title) || a.chatId.localeCompare(b.chatId);
+    }
+    if (sort === "coldMisses") {
+      return num(b.coldMisses) - num(a.coldMisses) || num(b.avgContext) - num(a.avgContext) || b.turns - a.turns || a.title.localeCompare(b.title) || a.chatId.localeCompare(b.chatId);
     }
     return num(b.avgContext) - num(a.avgContext) || num(b.peakContext) - num(a.peakContext) || b.turns - a.turns || a.title.localeCompare(b.title) || a.chatId.localeCompare(b.chatId);
   });
@@ -1131,6 +1148,9 @@ export function mergeUsageReports<R extends Report>(entries: HostTaggedReport<R>
       ...(only.report.context && {
         context: {
           ...only.report.context,
+          ...(only.report.context.ttlMismatches && {
+            ttlMismatches: only.report.context.ttlMismatches.map((m) => ({ ...m, chatId: scope(m.chatId) })),
+          }),
           fastestChat: only.report.context.fastestChat
             ? {
                 ...only.report.context.fastestChat,
@@ -1373,6 +1393,11 @@ export function mergeUsageReports<R extends Report>(entries: HostTaggedReport<R>
       allTtftSamples: boolean;
       p50Weighted: number;
       p50Weight: number;
+      cache?: ChatCacheState | null;
+      hasCache: boolean;
+      coldMisses: number;
+      ttlMismatch: boolean;
+      ttlMismatchCount: number;
     };
     const chatCtxMap = new Map<string, ChatAcc>();
     let anyChatCtx = false;
@@ -1401,8 +1426,20 @@ export function mergeUsageReports<R extends Report>(entries: HostTaggedReport<R>
           allTtftSamples: true,
           p50Weighted: 0,
           p50Weight: 0,
+          cache: undefined,
+          hasCache: false,
+          coldMisses: 0,
+          ttlMismatch: false,
+          ttlMismatchCount: 0,
         };
         acc.turns += row.turns || 0;
+        if (row.cache !== undefined || typeof row.coldMisses === "number") {
+          acc.hasCache = true;
+          if (row.cache && (!acc.cache || (row.cache.lastAt ?? 0) >= (acc.cache.lastAt ?? 0))) acc.cache = row.cache;
+          acc.coldMisses += row.coldMisses || 0;
+          if (row.ttlMismatch) acc.ttlMismatch = true;
+          acc.ttlMismatchCount += row.ttlMismatchCount || 0;
+        }
         const cTurns = row.contextTurns || 0;
         if (cTurns > 0) {
           acc.contextTurns += cTurns;
@@ -1453,6 +1490,13 @@ export function mergeUsageReports<R extends Report>(entries: HostTaggedReport<R>
             ttftTurns: acc.ttftTurns,
             avgFirstTokenMs: acc.ttftTurns > 0 ? Math.round(acc.ttftSumMs / acc.ttftTurns) : null,
             p50FirstTokenMs: acc.ttftTurns > 0 ? (sortedPool ? medianOf(sortedPool) : (acc.p50Weight > 0 ? Math.round(acc.p50Weighted / acc.p50Weight) : null)) : null,
+            ...(acc.hasCache
+              ? {
+                  cache: acc.cache ?? null,
+                  coldMisses: acc.coldMisses,
+                  ...(acc.ttlMismatch && { ttlMismatch: true, ttlMismatchCount: acc.ttlMismatchCount }),
+                }
+              : {}),
             sums: {
               system: acc.system,
               tools: acc.tools,
@@ -1483,11 +1527,26 @@ export function mergeUsageReports<R extends Report>(entries: HostTaggedReport<R>
     let p50Weight = 0;
     let p95Weighted = 0;
     let p95Weight = 0;
+    let anyCacheMetrics = false;
+    let totalColdMisses = 0;
+    let totalMismatchSessions = 0;
+    const mergedMismatches: CacheTtlMismatchInfo[] = [];
     const fallbackExtremes: ContextChatExtreme[] = [];
 
     for (const { hostName, isPrimary, report, scopeId } of entries) {
       const c = report.context;
       if (!c) continue;
+      if (typeof c.coldMisses === "number" || typeof c.ttlMismatchSessions === "number") {
+        anyCacheMetrics = true;
+        totalColdMisses += c.coldMisses || 0;
+        totalMismatchSessions += c.ttlMismatchSessions || 0;
+        for (const m of c.ttlMismatches ?? []) {
+          mergedMismatches.push({
+            ...m,
+            chatId: !isPrimary && scopeId ? scopeId(m.chatId) : m.chatId,
+          });
+        }
+      }
       measuredTurns += c.measuredTurns || 0;
       const cTurns = c.contextTurns || 0;
       if (cTurns > 0) {
@@ -1579,6 +1638,13 @@ export function mergeUsageReports<R extends Report>(entries: HostTaggedReport<R>
       p95FirstTokenMs: ttftTurns > 0 ? (sortedTtft ? percentileSorted(sortedTtft, 95) : (p95Weight > 0 ? Math.round(p95Weighted / p95Weight) : null)) : null,
       fastestChat: sortedExtremes[0] ?? null,
       slowestChat: sortedExtremes.length > 1 ? sortedExtremes[sortedExtremes.length - 1] : null,
+      ...(anyCacheMetrics
+        ? {
+            coldMisses: totalColdMisses,
+            ttlMismatchSessions: totalMismatchSessions,
+            ...(mergedMismatches.length ? { ttlMismatches: mergedMismatches } : {}),
+          }
+        : {}),
       sums: {
         system: sysSum,
         tools: toolsSum,

@@ -279,7 +279,7 @@ export const REMOTE_METHODS = new Set([
   "wikiTree", "wikiPage", "saveWikiPage", "createWikiPage", "createWikiPageFor", "createWikiFolder", "moveWiki",
   "deleteWiki", "searchWiki", "wikiHistory", "wikiVersion", "restoreWikiVersion", "wikiExportPlan", "exportWikiFile",
   // Usage and storage. "testNotification" shows a notification on the computer, which is what its button is for.
-  "usage", "usageTurns", "chatUsage", "usagePrices", "exportUsageText", "exportUsageFile", "cacheInfo", "clearCache", "clearNativeBrowserProfile", "workspaceStats", "workspacePrune", "providerUsage", "testNotification",
+  "usage", "usageTurns", "chatUsage", "chatCache", "usagePrices", "exportUsageText", "exportUsageFile", "cacheInfo", "clearCache", "clearNativeBrowserProfile", "workspaceStats", "workspacePrune", "providerUsage", "testNotification",
   // The computer's folders, by name only, and the two calls that take one a person chose there
   "listFolders", "addProjectFolder", "addSkillFolderAt",
   // What a bot made or was given ("artifacts-v1"): the app keeps an index, and these read only what is in it
@@ -798,7 +798,7 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
     if (options.limit !== undefined && (!Number.isInteger(options.limit) || options.limit < 1 || options.limit > 500)) refuse("Choose 1 to 500 turns.");
     return [options];
   }
-  if (method === "chatUsage") {
+  if (method === "chatUsage" || method === "chatCache") {
     if (args.length < 1 || args.length > 2 || typeof args[0] !== "string" || !USAGE_ID.test(args[0])) refuse("Choose a chat.");
     const limit = args[1]?.limit;
     if (args[1] !== undefined && (typeof args[1] !== "object" || args[1] === null || !within(args[1], ["limit"]) || (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 500)))) refuse("Choose 1 to 500 turns.");

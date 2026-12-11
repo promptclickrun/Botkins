@@ -15,6 +15,7 @@ import { BotAvatar, Button, Chip, EmptyState, Group, Label, Loading, Page, Provi
 import { Alert } from "react-native";
 import { useUsageRange } from "@/features/usage/rangeStore";
 import { useProviderUsage } from "@/state/providerUsage";
+import { cacheNeedsTick, cacheTone, formatCacheShort } from "@/features/chat/cacheWindow";
 import {
   chartBars,
   chatSplitSegments,
@@ -80,6 +81,7 @@ export function ContextTab({ report, days }: { report: UsageReport; days: number
   const { colors } = useTheme();
   const [sort, setSortState] = useState<ContextSortKey>(pickedContextSort);
   const [pickedBucket, setPickedBucket] = useState<number | null>(null);
+  const [cacheNow, setCacheNow] = useState(() => Date.now());
   const setSort = (next: ContextSortKey) => {
     pickedContextSort = next;
     setSortState(next);
@@ -91,6 +93,13 @@ export function ContextTab({ report, days }: { report: UsageReport; days: number
     return colors.accent;
   };
   const shared = asReport(report);
+  const rawRows = shared.byChatContext ?? [];
+  const needsTick = rawRows.some((r) => cacheNeedsTick(r.cache, cacheNow));
+  useEffect(() => {
+    if (!needsTick) return;
+    const id = setInterval(() => setCacheNow(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, [needsTick]);
   const status = contextDataStatus(shared);
   if (status.isLegacyHost) {
     return (
@@ -121,9 +130,21 @@ export function ContextTab({ report, days }: { report: UsageReport; days: number
   const avgLineBottom = Math.max(4, Math.min(TTFT_CHART_HEIGHT - 4, Math.round(series.avgShare * TTFT_CHART_HEIGHT)));
   const avgTag = report.range ? "range avg" : days === 1 ? "today avg" : days + "d avg";
   const tabular = { fontVariant: ["tabular-nums"] as ("tabular-nums")[] };
+  const mismatchSessions = ctx.ttlMismatchSessions ?? 0;
 
   return (
     <View style={{ gap: space.lg }}>
+      {mismatchSessions > 0 && (
+        <Card style={{ gap: 4, borderWidth: 1, borderColor: colors.warning }}>
+          <T variant="subhead" weight="600">
+            1h prompt cache downgrade detected
+          </T>
+          <T variant="footnote" color="muted">
+            {count(mismatchSessions)} {mismatchSessions === 1 ? "session requested" : "sessions requested"} a 1h prompt cache, but only 5m writes were observed
+            {ctx.ttlMismatches?.length ? " (" + ctx.ttlMismatches.slice(0, 3).map((m) => m.model).join(", ") + ")" : ""}.
+          </T>
+        </Card>
+      )}
       <View style={{ gap: space.sm }}>
         <View style={{ flexDirection: "row", gap: space.sm }}>
           <Metric
@@ -144,9 +165,13 @@ export function ContextTab({ report, days }: { report: UsageReport; days: number
             note={ctx.ttftTurns > 0 ? "p50 " + formatTtft(ctx.p50FirstTokenMs) + " · p95 " + formatTtft(ctx.p95FirstTokenMs) : "Not measured"}
           />
           <Metric
-            label="Measured chats"
-            value={count(ctx.measuredChats)}
-            note={count(ctx.measuredTurns) + (ctx.measuredTurns === 1 ? " turn" : " turns")}
+            label="Cold misses"
+            value={typeof ctx.coldMisses === "number" ? count(ctx.coldMisses) : "–"}
+            note={
+              mismatchSessions > 0
+                ? count(mismatchSessions) + (mismatchSessions === 1 ? " TTL mismatch" : " TTL mismatches")
+                : count(ctx.measuredChats) + (ctx.measuredChats === 1 ? " chat" : " chats")
+            }
           />
         </View>
       </View>
@@ -317,15 +342,19 @@ export function ContextTab({ report, days }: { report: UsageReport; days: number
             {rows.map((row, index) => {
               const mini = chatSplitSegments(row);
               const metricSummary = (row.avgContext !== null ? formatContextTokens(row.avgContext) : "–") + " · " + formatTtft(row.avgFirstTokenMs);
+              const cacheLabel = row.cache ? formatCacheShort(row.cache, cacheNow) : "n/a";
+              const cTone = cacheTone(row.cache, cacheNow);
+              const cacheColor = cTone === "success" ? "success" : cTone === "warning" ? "warning" : "muted";
               const subDetail =
                 count(row.turns) +
                 (row.turns === 1 ? " turn" : " turns") +
-                (row.overheadPct !== null ? " · " + row.overheadPct + "% overhead" : "");
+                (row.overheadPct !== null ? " · " + row.overheadPct + "% overhead" : "") +
+                (typeof row.coldMisses === "number" ? " · " + count(row.coldMisses) + (row.coldMisses === 1 ? " cold miss" : " cold misses") : "");
               return (
                 <Tap
                   key={row.chatId}
                   accessibilityRole="button"
-                  accessibilityLabel={row.title + ", " + row.botName + ", " + metricSummary + ", " + subDetail}
+                  accessibilityLabel={row.title + ", " + row.botName + ", " + metricSummary + ", cache " + cacheLabel + ", " + subDetail}
                   onPress={() => router.push({ pathname: "/chat/[id]", params: { id: row.chatId } })}
                   style={[
                     { paddingHorizontal: space.lg, paddingVertical: space.md, gap: 6, minHeight: 64 },
@@ -353,9 +382,14 @@ export function ContextTab({ report, days }: { report: UsageReport; days: number
                       ))}
                     </View>
                   ) : null}
-                  <T variant="caption" color="muted" style={tabular}>
-                    {subDetail}
-                  </T>
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
+                    <T variant="caption" color="muted" numberOfLines={1} style={[tabular, { flex: 1 }]}>
+                      {subDetail}
+                    </T>
+                    <T variant="caption" color={cacheColor} weight="600" style={tabular}>
+                      {"cache: " + cacheLabel + (row.ttlMismatch ? " · 5m only" : "")}
+                    </T>
+                  </View>
                 </Tap>
               );
             })}

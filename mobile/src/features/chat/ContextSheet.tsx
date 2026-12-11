@@ -18,13 +18,20 @@ import { BILLING_LABELS, BILLING_TONES, billingNote, chatCost, type CostRun, del
 import { defaultProviderOf } from "../models/shared";
 import {
   type BudgetPartTone,
+  cacheBreakLabel,
+  cacheNeedsTick,
+  cacheTone,
+  type ChatCacheState,
   chatRuns,
   type ChatTtft,
   chatTtft,
   contextBudget,
   contextTone,
+  formatCacheStatus,
+  formatCacheTtl,
   formatContextTokens,
   formatTtft,
+  resolveCacheState,
   tokens,
   ttftPointText,
 } from "./contextMath";
@@ -196,6 +203,7 @@ export default function ContextSheet() {
         </T>
       )}
 
+      <CacheSection cache={context?.cache} />
       <TtftSection ttft={ttft} />
 
       {model && (
@@ -256,6 +264,53 @@ export default function ContextSheet() {
         </View>
       )}
     </Sheet>
+  );
+}
+
+/** Prompt cache window details: live countdown, requested vs observed TTL, break reason, and 1h->5m mismatch notice. */
+function CacheSection({ cache }: { cache?: ChatCacheState | null }) {
+  const { colors } = useTheme();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!cacheNeedsTick(cache, Date.now())) return;
+    setNow(Date.now());
+    const id = setInterval(() => {
+      const t = Date.now();
+      setNow(t);
+      if (!cacheNeedsTick(cache, t)) clearInterval(id);
+    }, 30_000);
+    return () => clearInterval(id);
+  }, [cache]);
+  if (!cache) return null;
+  const resolved = resolveCacheState(cache, now);
+  const label = formatCacheStatus(cache, now);
+  const tone = cacheTone(cache, now);
+  const badgeTone = tone === "success" ? "success" : tone === "warning" ? "warning" : "neutral";
+  const detail =
+    resolved.status === "broken"
+      ? "Broken by " + cacheBreakLabel(resolved.brokenReason).toLowerCase()
+      : resolved.estimated
+        ? "Estimated (automatic server-side cache)"
+        : resolved.ttlObserved === "1h" || resolved.ttlObserved === "5m"
+          ? "Observed " + resolved.ttlObserved + (resolved.ttlRequestedMs ? " · Requested " + formatCacheTtl(resolved.ttlRequestedMs) : "")
+          : "Not reported by this provider";
+  return (
+    <View style={{ gap: space.sm }}>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+        <Label>Prompt cache</Label>
+        <Badge label={label} tone={badgeTone} />
+      </View>
+      <Group>
+        <Row title="Window" subtitle={detail} value={resolved.coldMisses > 0 ? resolved.coldMisses + (resolved.coldMisses === 1 ? " cold miss" : " cold misses") : undefined} />
+        {resolved.ttlMismatch && (
+          <View style={{ paddingHorizontal: space.md, paddingVertical: space.sm, borderTopWidth: 1, borderTopColor: colors.warning }}>
+            <T variant="footnote" color="warning">
+              1h cache was requested, but only 5m writes were observed in this session.
+            </T>
+          </View>
+        )}
+      </Group>
+    </View>
   );
 }
 

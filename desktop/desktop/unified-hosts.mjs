@@ -1082,6 +1082,7 @@ const HOST_SCOPED_CALLS = new Set([
   "usage",
   "usageTurns",
   "chatUsage",
+  "chatCache",
   "usagePrices",
   "harnesses",
   "phoneLink",

@@ -6236,6 +6236,27 @@ export class MockBackend {
       const turns = this.state.runs.filter((run) => run.chatId === chatId && run.usage);
       return { chatId, title: chat.title, botId: chat.botId, botName: this.state.bots.find((b) => b.id === chat.botId)?.name ?? "Deleted bot", totals: { turns: turns.length, input: 0, output: 0, cacheRead: 0, cost: 0, priced: 0 }, latest: null, turns: [] };
     },
+    chatCache: (chatId, options) => {
+      const chat = this.state.chats.find((c) => c.id === chatId);
+      if (!chat) throw new Error("There is no chat with that id.");
+      const limit = Math.max(1, Math.min(500, Number(options?.limit) || 100));
+      const ts = now();
+      const cache = chat.context?.cache ?? { status: "unknown", ttlObserved: "unknown", expiresAt: null };
+      return {
+        chatId,
+        title: chat.title,
+        botId: chat.botId,
+        botName: this.state.bots.find((b) => b.id === chat.botId)?.name ?? "Deleted bot",
+        now: ts,
+        current: cache,
+        coldMisses: cache.coldMisses ?? 0,
+        breaks: 0,
+        ttlMismatch: !!cache.ttlMismatch,
+        ttlMismatchCount: cache.ttlMismatch ? 1 : 0,
+        requests: cache.status === "unknown" ? 0 : 1,
+        rows: cache.status === "unknown" ? [] : [{ chatId, sessionId: chatId, runId: "demo-1", provider: cache.provider ?? "claude", model: cache.model ?? "claude-fable-5-2", at: cache.lastAt ?? ts - 480_000, ttlRequestedMs: cache.ttlRequestedMs ?? 3_600_000, ttlObserved: cache.ttlObserved, writeTokens: 12000, write1hTokens: cache.ttlObserved === "1h" ? 12000 : 0, readTokens: 48000, inputTokens: 800, expiresAt: cache.expiresAt ?? null, eventKind: "request", breakReason: null, coldMiss: false, ttlMismatch: !!cache.ttlMismatch, estimated: !!cache.estimated }].slice(0, limit),
+      };
+    },
     usagePrices: (model) => {
       const overrides = Object.entries(this.state.settings.pricing?.overrides ?? {}).map(([id, prices]) => ({ model: id, ...prices }));
       const known = { "claude-fable-5-2": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }, "gpt-5.5-codex": { input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 1.25 } };

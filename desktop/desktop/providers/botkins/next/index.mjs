@@ -14,7 +14,7 @@ import { STABLE_BRIDGE } from "../../../harness/next-names.mjs";
 import { abortBridgeTools, agentStopHook, cancelBridgeTool, errorOccurredHook, hasPreToolHook, hookAskCard, hookedTool, postToolUse, preToolUse, sessionEndHook, sessionStartHook, userPromptHook } from "./hooks.mjs";
 import { holdFor, scrubDetails, scrubText } from "../gate.mjs";
 import { contentFilterError, isContentFilterError } from "../../content-filter.mjs";
-import { meterLine, priceOf } from "../capabilities/meter.capability.mjs";
+import { advanceMeterCache, meterLine, priceOf } from "../capabilities/meter.capability.mjs";
 import { capNextRead, capNextShell } from "../output-caps.mjs";
 import { resultFilters } from "../../../harness/next-results.mjs";
 import { nextTimings } from "../../../harness/next-timing.mjs";
@@ -333,6 +333,19 @@ export class NextSession extends OpenCodeSession {
     else m.apiCost += cost;
     const limit = spec?.contextLimit || this.contextLimit();
     if (limit) m.context = { current: input + cacheRead + cacheWrite + output, limit };
+    const providerEntry = (this.spec.inference?.providers ?? []).find((p) => p?.name === this.model?.source);
+    advanceMeterCache(m, {
+      provider: spec?.provider ?? this.model?.provider ?? this.model?.source,
+      model: this.model?.model,
+      harness: "botkins",
+      api: providerEntry?.config?.api,
+      cacheRetention: this.spec?.cacheRetention ?? spec?.cacheRetention ?? null,
+      input,
+      cacheRead,
+      cacheWrite,
+      cacheWrite1h,
+      seed: spec?.cache,
+    });
   }
   markTiming(phase, at = Date.now()) {
     if (!this.sending || !this.sendTiming || this.sendTiming.has(phase)) return;

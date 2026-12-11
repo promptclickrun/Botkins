@@ -90,6 +90,16 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+.chathead .context-ring .context-cache-tag {
+  font-weight: 500;
+  color: var(--muted);
+}
+.chathead .context-ring .context-cache-tag.tone-success {
+  color: var(--success);
+}
+.chathead .context-ring .context-cache-tag.tone-warning {
+  color: var(--warning);
+}
 .context-ring-mark {
   flex: none;
 }

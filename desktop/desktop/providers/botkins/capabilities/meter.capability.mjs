@@ -2,6 +2,7 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { defineCapability } from './index.mjs';
 import { Pricer, parseRateTable, shippedTable } from '../../../pricing/index.mjs';
+import { computeCacheWindowRow, meterCacheText, stateFromRow } from '../../../cache-windows.mjs';
 
 // The model meter (Botkins harness only): after each tool round the model reads one line about the
 // turn at the end of the newest tool result it is sent:
@@ -75,12 +76,14 @@ export function meterOn(setting, model) {
 
 /**
  * The meter's line from what the turn has used so far. `turn` = { requests, input, cacheRead,
- * cacheWrite, output, apiCost, priced, startedAt, context? }; `chat` = { apiCost, priced } before this turn.
+ * cacheWrite, output, apiCost, priced, startedAt, context?, cache? }; `chat` = { apiCost, priced } before this turn.
  */
-export function meterLine({ turn, chat, now = Date.now() }) {
+export function meterLine({ turn, chat, cache, now = Date.now() }) {
   const parts = [];
   const context = turn.context;
   if (context?.limit > 0) parts.push('context ' + k(context.current) + '/' + k(context.limit) + ' (' + Math.round((context.current / context.limit) * 100) + '%)');
+  const cacheState = cache ?? turn.cache;
+  if (cacheState) parts.push(meterCacheText(cacheState, now));
   parts.push('turn ' + turn.requests + (turn.requests === 1 ? ' request' : ' requests'));
   const input = turn.input + turn.cacheRead + turn.cacheWrite;
   parts.push(k(input) + ' in' + (input > 0 ? ' (' + Math.round((turn.cacheRead / input) * 100) + '% cached)' : ''));
@@ -89,6 +92,45 @@ export function meterLine({ turn, chat, now = Date.now() }) {
   if (chat && chat.priced !== false && turn.priced !== false) parts.push('chat ' + usd((chat.apiCost || 0) + turn.apiCost));
   parts.push(time(now - turn.startedAt));
   return '[meter] ' + parts.join(' · ');
+}
+
+/** Updates the live in-turn cache window state on `meter` after one model step finishes. */
+export function advanceMeterCache(meter, { provider, model, harness, api, cacheRetention, ttlRequestedMs, input, cacheRead, cacheWrite, cacheWrite1h, seed, now = Date.now() }) {
+  if (!meter) return null;
+  if (!meter._prevCacheRow && seed && typeof seed === 'object' && seed.status && seed.status !== 'unknown') {
+    meter._prevCacheRow = {
+      event_kind: seed.status === 'broken' ? 'break' : 'request',
+      break_reason: seed.brokenReason ?? null,
+      provider: seed.provider ?? provider ?? 'unknown',
+      model: seed.model ?? model ?? 'unknown',
+      ttl_observed: seed.ttlObserved ?? 'unknown',
+      ttl_requested_ms: seed.ttlRequestedMs ?? null,
+      expires_at: seed.expiresAt ?? null,
+      estimated: seed.estimated ? 1 : 0,
+      ttl_mismatch: seed.ttlMismatch ? 1 : 0,
+    };
+  }
+  const computed = computeCacheWindowRow(
+    {
+      chatId: 'meter',
+      runId: 'step-' + meter.requests,
+      provider: provider ?? 'unknown',
+      model: model ?? 'unknown',
+      harness: harness ?? 'botkins',
+      api: api ?? '',
+      at: now,
+      cacheRetention: cacheRetention ?? null,
+      ttlRequestedMs,
+      inputTokens: input || 0,
+      readTokens: cacheRead || 0,
+      writeTokens: cacheWrite || 0,
+      write1hTokens: cacheWrite1h || 0,
+    },
+    meter._prevCacheRow ?? null,
+  );
+  meter._prevCacheRow = computed.row;
+  meter.cache = stateFromRow(computed.row, { now });
+  return meter.cache;
 }
 
 /** A tool result with the line at its end, as a new message: the given one is not changed. */
@@ -172,6 +214,19 @@ export function meterHooks(pi, session) {
     else m.apiCost += cost;
     const limit = spec?.contextLimit || session.agentSession?.model?.contextWindow;
     if (limit) m.context = { current: u.contextTokens ?? (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0) + (u.output || 0), limit };
+    const agentModel = session.agentSession?.model;
+    advanceMeterCache(m, {
+      provider: spec?.provider ?? session.model?.provider ?? agentModel?.provider,
+      model: session.model?.model ?? agentModel?.id,
+      harness: 'botkins',
+      api: agentModel?.api,
+      cacheRetention: session.spec?.cacheRetention ?? spec?.cacheRetention ?? null,
+      input: u.input || 0,
+      cacheRead: u.cacheRead || 0,
+      cacheWrite: u.cacheWrite || 0,
+      cacheWrite1h: u.cacheWrite1h || 0,
+      seed: spec?.cache,
+    });
   });
   let timer = null;
   const write = () => {

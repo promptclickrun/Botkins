@@ -460,7 +460,7 @@ export function savingTips({ byBotModel, byModel, totals, toolSchemas = [] }) {
  * rows (largest first). With `harness`, every one of them counts only that harness's turns;
  * `harnesses` names every harness of the range all the same, for the picker.
  */
-export function usageReport(state, { days = 30, now = Date.now(), timeZone, harness, botId, chatId, billing, group = "day", range } = {}) {
+export function usageReport(state, { days = 30, now = Date.now(), timeZone, harness, botId, chatId, billing, group = "day", range, cacheWindows } = {}) {
   // A custom range ({ from, to }) takes the place of the days; the chart is then by hour or by day.
   const custom = range === undefined || range === null ? null : rangeField(range, now);
   if (typeof custom === "string") throw new Error(custom);
@@ -626,12 +626,61 @@ export function usageReport(state, { days = 30, now = Date.now(), timeZone, harn
       day.ttftSumMs = bucketTtft.sum;
     }
   }
+  const cacheChatTitles = new Map(state.chats.map((c) => [c.id, c.title || "Chat"]));
+  let cacheAllowedChats = null;
+  if (filters.chatId !== undefined || filters.botId !== undefined) {
+    cacheAllowedChats = new Set();
+    for (const c of state.chats) {
+      if (filters.chatId !== undefined && c.id !== filters.chatId) continue;
+      if (filters.botId !== undefined && c.botId !== filters.botId) continue;
+      cacheAllowedChats.add(c.id);
+    }
+    if (filters.chatId !== undefined) cacheAllowedChats.add(filters.chatId);
+  }
+  const cacheRangeFrom = custom ? custom.from : now - days * DAY;
+  const cacheRangeTo = custom ? custom.to : now;
+  const cacheSummary =
+    cacheWindows && typeof cacheWindows.usageSummary === "function"
+      ? cacheWindows.usageSummary({
+          fromMs: cacheRangeFrom,
+          toMs: cacheRangeTo,
+          chatIds: cacheAllowedChats,
+          harness: only,
+          chatTitles: cacheChatTitles,
+          now,
+        })
+      : null;
+
+  if (cacheSummary) {
+    for (const [cid] of cacheSummary.byChat) {
+      if (byChatCtx.has(cid)) continue;
+      const chat = state.chats.find((c) => c.id === cid);
+      const runBotId = chat?.botId ?? "deleted";
+      byChatCtx.set(cid, {
+        chatId: cid,
+        title: chat?.title || "Deleted chat",
+        botId: runBotId,
+        botName: botNameOfId.get(runBotId) ?? "Deleted bot",
+        turns: 0,
+        contextTurns: 0,
+        peakContext: 0,
+        system: 0,
+        tools: 0,
+        subagents: 0,
+        conversation: 0,
+        ttftSamples: [],
+        ttftSumMs: 0,
+      });
+    }
+  }
+
   const byChatContext = [...byChatCtx.values()]
     .map((entry) => {
       const totalSum = entry.system + entry.tools + entry.subagents + entry.conversation;
       const hasCtx = entry.contextTurns > 0 && totalSum > 0;
       const sortedTtft = entry.ttftSamples.toSorted((a, b) => a - b);
       const ttftTurns = sortedTtft.length;
+      const chatCache = cacheSummary?.byChat.get(entry.chatId) ?? null;
       return {
         chatId: entry.chatId,
         title: entry.title,
@@ -649,6 +698,15 @@ export function usageReport(state, { days = 30, now = Date.now(), timeZone, harn
         ttftTurns,
         avgFirstTokenMs: ttftTurns > 0 ? Math.round(entry.ttftSumMs / ttftTurns) : null,
         p50FirstTokenMs: median(sortedTtft),
+        ...(chatCache
+          ? {
+              cache: chatCache.cache,
+              coldMisses: chatCache.coldMisses,
+              ...(chatCache.ttlMismatch && { ttlMismatch: true, ttlMismatchCount: chatCache.ttlMismatchCount }),
+            }
+          : cacheSummary
+            ? { cache: null, coldMisses: 0 }
+            : {}),
         sums: {
           system: entry.system,
           tools: entry.tools,
@@ -701,6 +759,13 @@ export function usageReport(state, { days = 30, now = Date.now(), timeZone, harn
     p95FirstTokenMs: percentileSorted(sortedAllTtft, 95),
     fastestChat: ttftChats[0] ? toExtreme(ttftChats[0]) : null,
     slowestChat: ttftChats.length > 1 ? toExtreme(ttftChats.at(-1)) : null,
+    ...(cacheSummary
+      ? {
+          coldMisses: cacheSummary.coldMisses,
+          ttlMismatchSessions: cacheSummary.ttlMismatchSessions,
+          ...(cacheSummary.ttlMismatches.length && { ttlMismatches: cacheSummary.ttlMismatches }),
+        }
+      : {}),
     sums: {
       system: ctxTotals.system,
       tools: ctxTotals.tools,
@@ -728,13 +793,26 @@ export function usageReport(state, { days = 30, now = Date.now(), timeZone, harn
     ...(filters.billing !== undefined && { billing: filters.billing }),
     byGroup: [...byGroup.values()].sort((a, b) => a.key.localeCompare(b.key)),
     topChats: chats,
-    tips: savingTips({
-      byBotModel: [...byBotModel.values()],
-      byModel: models,
-      totals,
-      // What each turn's tool definitions weighed and how they were loaded (workspace.mjs recordToolSchema).
-      toolSchemas: runs.filter((run) => toolSchemaTokens(run) !== null).map((run) => ({ tools: run.toolSchema.tools, tokens: run.toolSchema.tokens, loading: run.toolSchema.loading ?? run.toolLoading, time: run.time })),
-    }),
+    tips: [
+      ...(cacheSummary?.ttlMismatchSessions > 0
+        ? [{
+            kind: "cache",
+            text:
+              cacheSummary.ttlMismatchSessions +
+              (cacheSummary.ttlMismatchSessions === 1 ? " session requested" : " sessions requested") +
+              " a 1h prompt cache, but the provider only wrote 5m entries (" +
+              cacheSummary.ttlMismatches.slice(0, 3).map((m) => m.model).join(", ") +
+              ").",
+          }]
+        : []),
+      ...savingTips({
+        byBotModel: [...byBotModel.values()],
+        byModel: models,
+        totals,
+        // What each turn's tool definitions weighed and how they were loaded (workspace.mjs recordToolSchema).
+        toolSchemas: runs.filter((run) => toolSchemaTokens(run) !== null).map((run) => ({ tools: run.toolSchema.tools, tokens: run.toolSchema.tokens, loading: run.toolSchema.loading ?? run.toolLoading, time: run.time })),
+      }),
+    ],
     totals,
     byDay: [...byDay.values()],
     byModel: models,
