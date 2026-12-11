@@ -1,7 +1,7 @@
 import { WorkerLedger } from "./workers";
 import { ComposerSlot } from "./ComposerSlot";
 import { CompactionPill } from "./CompactionPill";
-import { isCompactCommand } from "./compactionPill";
+import { isCompactCommand } from "./compactionModel";
 import { triggerCompaction, useCompactionPill } from "./compactionStore";
 import { randomUUID } from "expo-crypto";
 import { MenuView } from "@react-native-menu/menu";
