@@ -45,6 +45,7 @@ import {
   projectMembers,
   projectTasksSummary,
   projectThreads,
+  gateReasonLabel,
   taskCounts,
   type ProjectThread,
   type StudioTab,
@@ -58,12 +59,12 @@ import { dateLabel, shortTime } from "./Pages";
 import { hasSpaces, spaceLine, spaceName } from "./spaces";
 import { memberTeam } from "./teamAccess";
 import { findPipeline, stageOf } from "./shared/taskPipelines";
+import { actorDisplayName, effectiveAssignee, type PersonOption } from "./shared/taskViews";
 import type { TaskFilter } from "./shared/taskFactory";
 import { THREAD_FILTERS, type ThreadFilter } from "./shared/projectCoordinator";
 import type { Artifact, Bot, BotTask, Chat, Project, ProjectChanges as RepoChanges, State } from "./types";
 import "./project-workspace.css";
 
-const api = window.botkins;
 const clean = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
 const plural = (n: number, one: string, many = one + "s") => n + " " + (n === 1 ? one : many);
 const STUDIO_DRAWER_WIDTH = 860;
@@ -127,6 +128,11 @@ export default function ProjectWorkspace({
   const [error, setError] = useState("");
 
   const canEdit = !memberTeam(state) && state.remote?.using?.member !== true;
+  const people = useMemo<PersonOption[]>(() => {
+    const raw = state.team?.people;
+    if (Array.isArray(raw) && raw.length) return raw;
+    return [{ id: "owner", name: "You" }, ...(state.team && "members" in state.team ? state.team.members.map((m) => ({ id: m.id, name: m.name })) : [])];
+  }, [state.team]);
   const coordinated = hasCoordinator(state);
   const hasArtifactsCap = hasProjectArtifacts(state);
   const spacesOn = hasSpaces(state);
@@ -166,7 +172,7 @@ export default function ProjectWorkspace({
   useEffect(() => {
     if (!hasArtifactsCap || !project.artifacts?.length) return setArtifacts([]);
     let live = true;
-    api?.projectArtifacts?.(project.id).then((r) => live && setArtifacts(r.items), () => live && setArtifacts([]));
+    window.botkins?.projectArtifacts?.(project.id).then((r) => live && setArtifacts(r.items), () => live && setArtifacts([]));
     return () => { live = false; };
   }, [project.id, artifactKey, hasArtifactsCap, state.artifacts?.revision]);
 
@@ -174,7 +180,7 @@ export default function ProjectWorkspace({
     setRepoChanges(null);
     if (!project.folder) return;
     let live = true;
-    api?.projectChanges?.(project.id).then((r) => live && setRepoChanges(r), () => live && setRepoChanges(null));
+    window.botkins?.projectChanges?.(project.id).then((r) => live && setRepoChanges(r), () => live && setRepoChanges(null));
     return () => { live = false; };
   }, [project.id, project.folder]);
 
@@ -196,7 +202,8 @@ export default function ProjectWorkspace({
   const folders = project.folders?.length ? project.folders : project.folder ? [project.folder] : [];
   const openTodos = project.todos.filter((t) => !t.done);
   const doneTodos = project.todos.filter((t) => t.done);
-  const filesCount = (artifacts.length || project.artifacts?.length || 0) + attachedSpaces.length + projectPanels.length;
+  const viewsCount = attachedSpaces.length + projectPanels.length;
+  const filesCount = (artifacts.length || project.artifacts?.length || 0) + viewsCount;
 
   const switchProject = (id: string) => {
     setMenu("");
@@ -209,10 +216,11 @@ export default function ProjectWorkspace({
     const text = newTodo.trim();
     if (!text || addingTodo || !canEdit) return;
     setAddingTodo(true);
-    try { await api.addTodo(project.id, text); setNewTodo(""); setError(""); } catch (err) { setError(clean(err)); } finally { setAddingTodo(false); }
+    try { await window.botkins.addTodo(project.id, text); setNewTodo(""); setError(""); } catch (err) { setError(clean(err)); } finally { setAddingTodo(false); }
   };
 
   const openArtifact = (item: Artifact) => {
+    const api = window.botkins;
     const work = item.url ? api.openLink(item.url) : state.remote?.using || item.id.startsWith("rh~") ? api.artifactCopy(item.id, "open") : api.openChatPath(item.path, "open");
     void work.then(() => setError(""), (e) => setError(clean(e)));
   };
@@ -230,7 +238,7 @@ export default function ProjectWorkspace({
 
   return (
     <div ref={rootRef} className={"chat-with-list project-workspace studio-workspace" + (narrow ? " is-narrow" : "")}>
-      <header className="studio-bar">
+      <div className="studio-bar">
         <div className="studio-bar-left">
           <StudioMenu
             open={menu === "projects"}
@@ -321,10 +329,10 @@ export default function ProjectWorkspace({
             </div>
           </StudioMenu>
         </div>
-      </header>
+      </div>
 
       <div className={"studio-body" + (chatVisible && !narrow ? " split" : "")}>
-        <main className="studio-stage" id={"studio-panel-" + tab} role="tabpanel" aria-labelledby={"studio-tab-" + tab}>
+        <div className="studio-stage" id={"studio-panel-" + tab} role="tabpanel" aria-labelledby={"studio-tab-" + tab}>
           {error && (
             <div className="studio-inline-error" role="alert">
               <span>{error}</span>
@@ -335,7 +343,7 @@ export default function ProjectWorkspace({
           <div className="studio-scroll">
             {tab === "plan" && (
               <div className="studio-paper">
-                <header className="studio-doc-head">
+                <div className="studio-doc-head">
                   <div className="studio-doc-title-row">
                     <div className="studio-doc-title-main">
                       <span className={"studio-doc-mark project-color " + (project.color ?? "")} aria-hidden="true">
@@ -381,7 +389,7 @@ export default function ProjectWorkspace({
                     </button>
                     {project.lastUsed > 0 && <span className="studio-meta-time">Active {shortTime(project.lastUsed)}</span>}
                   </div>
-                </header>
+                </div>
 
                 {attention.length > 0 && (
                   <section className="studio-section" aria-labelledby="studio-attn">
@@ -416,7 +424,7 @@ export default function ProjectWorkspace({
                 <section className="studio-section" aria-labelledby="studio-todos">
                   <div className="studio-section-head">
                     <h2 id="studio-todos">To-dos</h2>
-                    <span className="pw-muted studio-sub">{openTodos.length ? plural(openTodos.length, "open") : doneTodos.length ? "All done" : "None yet"}</span>
+                    <span className="pw-muted studio-sub">{openTodos.length ? openTodos.length + " open" : doneTodos.length ? "All done" : "None yet"}</span>
                     <button type="button" className="studio-link-btn" onClick={() => details("todos")}>Manage <ChevronRight size={14} aria-hidden="true" /></button>
                   </div>
                   {canEdit && (
@@ -429,7 +437,7 @@ export default function ProjectWorkspace({
                     <ul className="studio-todo-list" aria-label="Open to-dos">
                       {openTodos.map((t) => (
                         <li key={t.id} className="studio-todo-row">
-                          <input type="checkbox" checked={false} disabled={!canEdit} aria-label={"Check off " + t.text} onChange={(e) => void api.updateTodo(project.id, t.id, { done: e.target.checked }).catch((err) => setError(clean(err)))} />
+                          <input type="checkbox" checked={false} disabled={!canEdit} aria-label={"Check off " + t.text} onChange={(e) => void window.botkins.updateTodo(project.id, t.id, { done: e.target.checked }).catch((err) => setError(clean(err)))} />
                           <span>{t.text}</span>
                         </li>
                       ))}
@@ -463,7 +471,7 @@ export default function ProjectWorkspace({
                     <h2 id="studio-files-preview">Project files</h2>
                     <button type="button" className="studio-link-btn" onClick={() => selectTab("files")}>See all <ChevronRight size={14} aria-hidden="true" /></button>
                   </div>
-                  {artifacts.length > 0 || folders.length > 0 || attachedSpaces.length > 0 ? (
+                  {artifacts.length > 0 || folders.length > 0 || viewsCount > 0 ? (
                     <ul className="studio-row-list">
                       {artifacts.slice(0, 3).map((item) => (
                         <li key={item.id}>
@@ -483,6 +491,18 @@ export default function ProjectWorkspace({
                           </button>
                         </li>
                       )}
+                      {viewsCount > 0 && (
+                        <li>
+                          <button type="button" className="studio-list-row" onClick={() => details("panels")}>
+                            <LayoutDashboard size={16} className="studio-muted-icon" aria-hidden="true" />
+                            <span className="studio-row-main">
+                              <strong>{attachedSpaces[0] ? spaceName(attachedSpaces[0]) : projectPanels[0].title}</strong>
+                              <small>{[attachedSpaces.length ? plural(attachedSpaces.length, "space") : "", projectPanels.length ? plural(projectPanels.length, "panel") : ""].filter(Boolean).join(" · ")}</small>
+                            </span>
+                            <ChevronRight size={15} className="studio-muted-icon" aria-hidden="true" />
+                          </button>
+                        </li>
+                      )}
                     </ul>
                   ) : (
                     <p className="pw-text pw-muted">Nothing attached yet.</p>
@@ -493,10 +513,10 @@ export default function ProjectWorkspace({
 
             {tab === "threads" && (
               <div className="studio-directory">
-                <header className="studio-dir-head">
+                <div className="studio-dir-head">
                   <div><h1>Threads</h1><p className="pw-text pw-muted">{shown.all ? plural(shown.all, "thread") : "Project conversations"}</p></div>
                   {newThread && <button type="button" className="studio-btn-primary" onClick={newThread}><Plus size={15} aria-hidden="true" />New thread</button>}
-                </header>
+                </div>
                 <button type="button" className={"studio-list-row studio-pinned-chat" + (chat.projectChat ? " current" : "")} aria-current={chat.projectChat ? "page" : undefined} onClick={openOwnInDock}>
                   <MessagesSquare size={17} aria-hidden="true" />
                   <span className="studio-row-main"><strong>Project chat</strong><small>{coordinator ? coordinator.name + " coordinates" : "Pick any agent per message"}</small></span>
@@ -531,13 +551,13 @@ export default function ProjectWorkspace({
 
             {tab === "tasks" && (
               <div className="studio-directory">
-                <header className="studio-dir-head">
+                <div className="studio-dir-head">
                   <div className="studio-inline-head"><h1>Tasks</h1>{pipeline && <span className="pw-status neutral">{pipeline.name}</span>}</div>
                   <div className="studio-dir-actions">
                     {canEdit && <button type="button" className="studio-pill-btn" onClick={() => details("tasks")}><Plus size={14} aria-hidden="true" />Add / link</button>}
                     <button type="button" className="studio-btn-primary" onClick={() => openTasks()}><KanbanSquare size={15} aria-hidden="true" />Open Board</button>
                   </div>
-                </header>
+                </div>
                 <div className="pw-filters studio-filters" role="radiogroup" aria-label="Filter project tasks">
                   {(["all", ...(taskSummary.counts.blocked ? ["blocked" as const] : []), "working", "review", "ready", "later", "done"] as StudioTaskFilter[]).map((id) => (
                     <button key={id} type="button" role="radio" aria-checked={taskFilter === id} className="pw-filter" onClick={() => setTaskFilter(id)}>
@@ -560,8 +580,8 @@ export default function ProjectWorkspace({
                 {taskSummary.visible.length > 0 ? (
                   <ul className="studio-row-list">
                     {taskSummary.visible.map((t) => {
-                      const botId = t.assignee?.kind === "bot" ? t.assignee.id : t.botId;
-                      const b = botId ? state.bots.find((x) => x.id === botId) : undefined;
+                      const actor = effectiveAssignee(t);
+                      const b = actor?.kind === "bot" ? state.bots.find((x) => x.id === actor.id) : undefined;
                       const st = (t.status in TASK_STATUS_LABEL ? t.status : "later") as StudioTaskStatus;
                       const stage = pipeline ? stageOf(t, pipeline) : null;
                       return (
@@ -570,7 +590,7 @@ export default function ProjectWorkspace({
                             <span className={"pw-status " + laneTone(st)}>{stage ? stage.name : TASK_STATUS_LABEL[st]}</span>
                             <span className="studio-row-main">
                               <strong>{t.title}</strong>
-                              <small>{[b?.name ?? "Unassigned", t.problem || t.gate?.reason || t.branch].filter(Boolean).join(" · ")}</small>
+                              <small>{[actorDisplayName(actor, state.bots, people), t.problem || gateReasonLabel(t.gate) || t.branch].filter(Boolean).join(" · ")}</small>
                             </span>
                             {b && <BotAvatar bot={b} size={22} animated={false} />}
                             {t.updatedAt > 0 && <time className="studio-row-time">{shortTime(t.updatedAt)}</time>}
@@ -593,10 +613,10 @@ export default function ProjectWorkspace({
 
             {tab === "files" && (
               <div className="studio-directory">
-                <header className="studio-dir-head">
+                <div className="studio-dir-head">
                   <div><h1>Files</h1><p className="pw-text pw-muted">Artifacts, folders, and views for {project.name}.</p></div>
                   {project.folder && <button type="button" className="studio-pill-btn" onClick={() => details("changes")}><GitCompareArrows size={14} aria-hidden="true" />Repo changes</button>}
-                </header>
+                </div>
                 {hasArtifactsCap && <div className="studio-files-artifacts"><ProjectArtifacts state={state} project={project} openChat={(id) => openInDock(id)} /></div>}
                 <section className="studio-group" aria-label="Folders">
                   <div className="studio-section-head">
@@ -612,7 +632,7 @@ export default function ProjectWorkspace({
                             <strong className="pw-mono" title={path}>{folderLabel(path)}</strong>
                             <small>{idx === 0 && repoChanges?.repo ? [repoChanges.branch, repoChanges.files.length ? plural(repoChanges.files.length, "file") + " changed" : "Clean"].filter(Boolean).join(" · ") : path}</small>
                           </span>
-                          <button type="button" className="studio-pill-btn" onClick={() => void api.revealProject(project.id, path).catch((e) => setError(clean(e)))}><FolderOpen size={14} aria-hidden="true" />Reveal</button>
+                          <button type="button" className="studio-pill-btn" onClick={() => void window.botkins.revealProject(project.id, path).catch((e) => setError(clean(e)))}><FolderOpen size={14} aria-hidden="true" />Reveal</button>
                         </li>
                       ))}
                     </ul>
@@ -641,9 +661,9 @@ export default function ProjectWorkspace({
 
             {tab === "activity" && (
               <div className="studio-directory">
-                <header className="studio-dir-head">
+                <div className="studio-dir-head">
                   <div><h1>Activity</h1><p className="pw-text pw-muted">{activity.total ? plural(activity.total, "event") : "Runs, result cards, task updates, and plan changes."}</p></div>
-                </header>
+                </div>
                 {activity.items.length > 0 ? (
                   <>
                     <ul className="studio-row-list">
@@ -674,7 +694,7 @@ export default function ProjectWorkspace({
               </div>
             )}
           </div>
-        </main>
+        </div>
 
         {narrow && chatVisible && <div className="studio-drawer-scrim" aria-hidden="true" onClick={() => setChatVisible(false)} />}
 

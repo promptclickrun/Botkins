@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   STUDIO_TABS,
+  gateReasonLabel,
   projectActivity,
   projectAttention,
   projectDockLabel,
@@ -34,23 +35,41 @@ test("projectMembers respects global/project access, excludes hidden bots, puts 
   assert.deepEqual(projectMembers({ bots, settings: { access: { allBots: true } } }, { id: "p1", coordinator: { botId: "scout" } }).map((b) => b.id), ["scout", "alfie", "glory"]);
 });
 
-test("projectAttention ranks pending chat requests, blocked tasks, and review/approval tasks", () => {
+test("projectAttention matches the Tasks Inbox: only what waits on this person, never bot-reviewed tasks", () => {
+  const owner = { kind: "person", id: "owner" };
   const state = {
     bots: [bot("pip", "Pip"), bot("glory", "Glory")],
     chats: [chat("own", NOW - 3000, { projectChat: true }), chat("other", NOW - 1000, { projectId: "p2" })],
-    requests: [{ chatId: "own", botId: "pip", title: "Approve deploy" }, { chatId: "other", botId: "pip", title: "Ignore" }],
+    requests: [{ id: "r1", chatId: "own", botId: "pip", title: "Approve deploy", time: NOW - 100 }, { id: "r2", chatId: "other", botId: "pip", title: "Other project" }],
     tasks: [
-      task("t-review", "review", { title: "Review pricing", gate: { stageId: "spec", kind: "person_approval", waitingOn: [], since: NOW - 500 } }),
+      task("t-gate", "review", { title: "Ship it", gate: { stageId: "ship", kind: "merged", waitingOn: [owner], since: NOW - 500, reason: "bring_in" } }),
+      task("t-bot-review", "review", { title: "Bot reviews this", reviewerBotId: "pip" }),
+      task("t-bot-gate", "review", { title: "Waits on a bot", reviewers: [{ kind: "bot", id: "pip" }], gate: { stageId: "review", kind: "reviewers_all", waitingOn: [{ kind: "bot", id: "pip" }], since: NOW - 500 } }),
       task("t-blocked", "blocked", { title: "Fix build", problem: "Missing token" }),
+      task("t-mine", "ready", { title: "Write copy", botId: null, assignee: owner }),
       task("t-done", "done", { title: "Shipped" }),
-      task("e1", "review", { kind: "epic", title: "Epic ignored" }),
+      task("t-other", "blocked", { projectId: "p2" }),
     ],
   };
-  assert.deepEqual(projectAttention(state, "p1").map((i) => [i.id, i.badge, i.tone]), [
-    ["req:own", "Needs you", "warning"],
-    ["task:t-blocked", "Blocked", "negative"],
-    ["task:t-review", "Needs approval", "warning"],
+  const items = projectAttention(state, "p1");
+  assert.deepEqual(items.map((i) => [i.id, i.badge, i.tone]), [
+    ["req:r1", "Needs you", "warning"],
+    ["review:t-gate", "Review", "warning"],
+    ["blocked:t-blocked", "Blocked", "negative"],
+    ["assigned:t-mine", "Assigned to you", "warning"],
   ]);
+  assert.match(items[1].subtitle, /Ready to bring in/);
+  assert.doesNotMatch(items.map((i) => i.subtitle).join(" "), /bring_in|setup/);
+  // A team member sees only what waits on them.
+  const member = { ...state, team: { me: { memberId: "m1" } } };
+  assert.deepEqual(projectAttention(member, "p1").map((i) => i.id), []);
+});
+
+test("gateReasonLabel turns gate codes into words", () => {
+  assert.equal(gateReasonLabel({ reason: "bring_in", kind: "merged" }), "Ready to bring in");
+  assert.equal(gateReasonLabel({ reason: "setup", kind: "person_approval" }), "Worktree setup needs approval");
+  assert.equal(gateReasonLabel({ kind: "person_approval" }), "Waiting for approval");
+  assert.equal(gateReasonLabel(undefined), "");
 });
 
 test("projectTasksSummary separates epics with progress, sorts by priority, and filters statuses", () => {
@@ -81,11 +100,15 @@ test("projectActivity merges real cards, runs, tasks, todos, and brief updates c
       chat("own", NOW - 3000, { projectChat: true, messages: [{ role: "assistant", text: "Card", time: NOW - 3000, projectCard: { kind: "thread", state: "finished", title: "Audit CSS", chatId: "th1", botId: "glory", key: "thread:th1", at: NOW - 3000 } }] }),
       chat("th1", NOW - 4000, { title: "Audit CSS", botId: "glory" }),
     ],
-    runs: [{ id: "r1", chatId: "th1", title: "Audit CSS", summary: "Checked sheets", status: "Done", time: NOW - 4500, finished: NOW - 4000, speakers: ["glory"] }],
+    runs: [
+      { id: "r1", chatId: "th1", title: "Audit CSS", summary: "Checked sheets", status: "Done", time: NOW - 4500, finished: NOW - 4000, speakers: ["glory"] },
+      { id: "r2", chatId: "th1", title: "Crashed", status: "Needs you", ending: "failed", time: NOW - 6000, finished: NOW - 6000 },
+    ],
     tasks: [task("t1", "review", { title: "Build Studio", history: [{ at: NOW - 500, by: "glory", byName: "Glory", from: "working", to: "review" }] })],
   };
   const feed = projectActivity(state, project, 30, NOW);
-  assert.deepEqual(feed.items.map((i) => i.kind), ["task", "brief", "todo", "card", "run"]);
+  assert.deepEqual(feed.items.map((i) => i.kind), ["task", "brief", "todo", "card", "run", "run"]);
+  assert.equal(feed.items.find((i) => i.id === "run:r2").badge.label, "Failed", "a failed ending outranks a Needs you status");
   assert.deepEqual(projectActivity({ bots: [], chats: [], runs: [], tasks: [] }, { id: "empty", todos: [] }, 30, NOW).items, []);
 });
 
@@ -102,6 +125,10 @@ test("ProjectWorkspace keeps ChatView mounted, preserves exports, and honors sto
   assert.match(tsx, /export function AgentPicker\b/);
   assert.match(tsx, /export type ProjectDetailsSection\b/);
   assert.match(tsx, /<div className="studio-chat-body">\{children\}<\/div>/);
+  assert.doesNotMatch(tsx, /<header\b/, "style.css sizes every bare <header> as the app's 52px top bar");
+  assert.doesNotMatch(tsx, /<main\b/, "app.tsx already renders the page's <main>");
+  assert.doesNotMatch(tsx, /^const api = window\.botkins/m, "read window.botkins inside handlers");
+  assert.doesNotMatch(css, /@media \(max-width: 980px\)/, "container-measured narrow is the only split/drawer switch");
   assert.doesNotMatch(tsx, /Coast weekend|Gull Inn|Packing list/i);
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
   assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b/);
