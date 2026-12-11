@@ -59,10 +59,12 @@ import { STATUS_LABEL, STATUS_TONE } from "./bits";
 import {
   actorDisplayName,
   actorKey,
+  ancestorEpicOf,
   effectiveAssignee,
   effectiveOrchestrator,
   effectiveReviewRule,
   effectiveReviewers,
+  memberCanInterjectTask,
   reviewProgress,
   sameActor,
   taskShortKey,
@@ -227,10 +229,25 @@ function Editor({
   const allTasks = usePart("tasks") ?? [];
   const allProjects = usePart("projects") ?? [];
   const team = usePart("team");
+  const meta = usePart("meta");
   const member = useMember();
+  const memberId = meta?.you?.kind === "member" ? meta.you.memberId : null;
   const canTaskRoles = useCapability("task-roles-v1");
   const canInterject = useCapability("task-interject-v1");
   const canUpload = useCapability("uploads-v1");
+  const parentEpic = useMemo(() => (task ? ancestorEpicOf(task, allTasks) : null), [task, allTasks]);
+  const mayInterject = useMemo(
+    () =>
+      !task
+        ? false
+        : !member ||
+          (!!memberId &&
+            memberCanInterjectTask(task, memberId, {
+              epic: parentEpic,
+              isBot: (id) => bots.some((b) => b.id === id),
+            })),
+    [task, member, memberId, parentEpic, bots],
+  );
 
   const people = useMemo<PersonOption[]>(() => {
     const raw = team?.people;
@@ -520,39 +537,40 @@ function Editor({
 
       {task && !task.gate && <StatusActions task={task} canReviewApi={canTaskRoles} />}
 
-      {task && (
+      {task && (mayInterject || !!task.updates?.length) && (
         <View style={{ gap: space.sm }}>
-          <Label>{"Add an update" + (task.updates?.length ? " · " + task.updates.length : "")}</Label>
-          {canInterject ? (
-            <View style={{ gap: space.sm }}>
-              <Segmented
-                options={[
-                  { value: "update" as const, label: "Update" },
-                  { value: "correction" as const, label: "Correction" },
-                ]}
-                value={updateKind}
-                onChange={setUpdateKind}
-              />
-              <Field
-                label="Update"
-                placeholder={working ? "Steer the working agent with an update…" : "Queue an update for the next turn or stage…"}
-                value={updateText}
-                onChangeText={setUpdateText}
-                maxLength={4000}
-                area
-              />
-              <Button
-                title={sendingUpdate ? "Sending…" : "Send update"}
-                icon={Send}
-                disabled={sendingUpdate || !updateText.trim()}
-                onPress={() => void sendUpdate()}
-              />
-            </View>
-          ) : (
-            <T variant="footnote" color="muted">
-              Update the app on your computer to send live task updates.
-            </T>
-          )}
+          <Label>{(mayInterject ? "Add an update" : "Updates") + (task.updates?.length ? " · " + task.updates.length : "")}</Label>
+          {mayInterject &&
+            (canInterject ? (
+              <View style={{ gap: space.sm }}>
+                <Segmented
+                  options={[
+                    { value: "update" as const, label: "Update" },
+                    { value: "correction" as const, label: "Correction" },
+                  ]}
+                  value={updateKind}
+                  onChange={setUpdateKind}
+                />
+                <Field
+                  label="Update"
+                  placeholder={working ? "Steer the working agent with an update…" : "Queue an update for the next turn or stage…"}
+                  value={updateText}
+                  onChangeText={setUpdateText}
+                  maxLength={4000}
+                  area
+                />
+                <Button
+                  title={sendingUpdate ? "Sending…" : "Send update"}
+                  icon={Send}
+                  disabled={sendingUpdate || !updateText.trim()}
+                  onPress={() => void sendUpdate()}
+                />
+              </View>
+            ) : (
+              <T variant="footnote" color="muted">
+                Update the app on your computer to send live task updates.
+              </T>
+            ))}
           {!!task.updates?.length && (
             <Group>
               {task.updates.slice(-8).reverse().map((u) => (

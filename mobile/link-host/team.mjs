@@ -1670,7 +1670,24 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
   // Task interject ("task-interject-v1"): only owner, creator, orchestrator, or reviewer may interject.
   if (method === "interjectTask") {
     const targetTask = typeof args[0] === "string" ? lookup("task", args[0], lookups) : null;
-    if (!targetTask || !memberCanInterjectTask(targetTask, principal.memberId)) {
+    let epic = null;
+    if (targetTask?.parentId) {
+      const seen = new Set([targetTask.id]);
+      let cur = targetTask.parentId;
+      while (cur && !seen.has(cur)) {
+        seen.add(cur);
+        const parent = lookup("task", cur, lookups);
+        if (!parent) break;
+        if (parent.kind === "epic") {
+          epic = parent;
+          break;
+        }
+        cur = parent.parentId;
+      }
+    }
+    const project = targetTask?.projectId ? lookup("project", targetTask.projectId, lookups) : null;
+    const isBot = (id) => Boolean(lookup("bot", id, lookups));
+    if (!targetTask || !memberCanInterjectTask(targetTask, principal.memberId, { epic, project, isBot })) {
       return "Only the owner, creator, orchestrator or a reviewer can interject on this task.";
     }
   }

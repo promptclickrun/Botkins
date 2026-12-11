@@ -655,3 +655,221 @@ test("8. active pipeline worktree thread (threadChatId) receives live steer and 
   fake.sessions.at(-1).finishCurrent("Built cleanly.");
   await until("Build finished", () => task.stageId === "review");
 });
+
+test("9. failed steer u1 followed by successful steer u2 delivers both u1 and u2 without skipping u1", async (t) => {
+  const dir = makeTempDir(t);
+  const fake = makeSteerableClient();
+  const ws = new Workspace(dir, fake.client, () => {});
+  ws.tasks.steerCoalesceMs = 0;
+  t.after(() => ws.stop());
+  const pip = ws.state.bots[0].id;
+
+  const taskId = ws.tasks.save({ title: "Retry unseen steer", body: "Initial", botId: pip, status: "ready" });
+  ws.tasks.start(taskId);
+  const task = ws.tasks.get(taskId);
+  await until("steerable", () => !!ws.active.get(task.chatId)?.deliverSteer);
+
+  // First steer fails (returns false); second steer succeeds -> must deliver BOTH u1 and u2!
+  const active = ws.active.get(task.chatId);
+  const origDeliver = active.deliverSteer;
+  let attempts = 0;
+  active.deliverSteer = async (payload) => {
+    attempts++;
+    if (attempts === 1) return false;
+    return origDeliver(payload);
+  };
+
+  const r1 = await ws.tasks.interject(taskId, "First update that fails initial steer", { by: "person" });
+  assert.equal(r1.delivery, "next_turn");
+  assert.equal(r1.deliveryNote, "Delivered at the next turn.");
+  assert.equal(task.seenUpdateId, undefined);
+  assert.equal(fake.allSteers.length, 0);
+
+  const r2 = await ws.tasks.interject(taskId, "Second update that succeeds", { by: "person" });
+  assert.equal(r2.delivery, "steered");
+  assert.equal(fake.allSteers.length, 1);
+  assert.match(fake.allSteers[0].prompt, /First update that fails initial steer/);
+  assert.match(fake.allSteers[0].prompt, /Second update that succeeds/);
+  assert.equal(r1.update.delivery, "steered");
+  assert.equal(r1.update.deliveryNote, undefined);
+  assert.equal(r2.update.delivery, "steered");
+  assert.equal(task.seenUpdateId, r2.update.id);
+
+  fake.sessions[0].finishCurrent("Done");
+  await until("finished", () => task.status === "review");
+});
+
+test("10. Botkins Standard (interruptsForSteering: true) steers live, while standalone Pi queues with 'Delivered at the next turn.'", async (t) => {
+  const dir = makeTempDir(t);
+  const fake = makeSteerableClient();
+  const ws = new Workspace(dir, fake.client, () => {});
+  ws.tasks.steerCoalesceMs = 0;
+  t.after(() => ws.stop());
+  const pip = ws.state.bots[0].id;
+
+  const taskId = ws.tasks.save({ title: "Harness steer matrix", body: "Initial", botId: pip, status: "ready" });
+  ws.tasks.start(taskId);
+  const task = ws.tasks.get(taskId);
+  await until("steerable", () => !!ws.active.get(task.chatId)?.deliverSteer);
+
+  const active = ws.active.get(task.chatId);
+  // Botkins Standard sets `session.interruptsForSteering = true` and routes via "botkins": must STILL steer live.
+  active.route = { via: "botkins", runner: "botkins" };
+  active.session = { interruptsForSteering: true };
+  const botkinsRes = await ws.tasks.interject(taskId, "Botkins Standard live steer", { by: "person" });
+  assert.equal(botkinsRes.delivery, "steered");
+  assert.equal(fake.allSteers.length, 1);
+  assert.match(fake.allSteers[0].prompt, /Botkins Standard live steer/);
+
+  // Standalone Pi routes via "pi": must queue with "Delivered at the next turn.".
+  active.route = { via: null, runner: "pi" };
+  const piRes = await ws.tasks.interject(taskId, "Pi queued update", { by: "person" });
+  assert.equal(piRes.delivery, "next_turn");
+  assert.equal(piRes.deliveryNote, "Delivered at the next turn.");
+  assert.equal(fake.allSteers.length, 1, "standalone Pi does not receive live steer");
+
+  fake.sessions[0].finishCurrent("Done");
+  await until("finished", () => task.status === "review");
+});
+
+test("11. running-task tasks.save changing only orchestrator persists across Workspace restart", async (t) => {
+  const dir = makeTempDir(t);
+  const fake1 = makeSteerableClient();
+  const ws1 = new Workspace(dir, fake1.client, () => {});
+  const pip = ws1.state.bots[0].id;
+  const scout = ws1.state.bots[1].id;
+  const third = ws1.state.bots[2].id;
+
+  const taskId = ws1.tasks.save({
+    title: "Persist orchestrator edit",
+    body: "Keep running",
+    botId: pip,
+    orchestrator: { kind: "bot", id: scout },
+    status: "ready",
+  });
+  ws1.tasks.start(taskId);
+  const task = ws1.tasks.get(taskId);
+  await until("steerable", () => !!ws1.active.get(task.chatId)?.deliverSteer);
+
+  // Edit ONLY orchestrator on the running task (buildFieldUpdate returns null, so save() must still persist!).
+  ws1.tasks.save({
+    id: taskId,
+    title: task.title,
+    body: task.body,
+    botId: pip,
+    orchestrator: { kind: "bot", id: third },
+  });
+  assert.deepEqual(ws1.tasks.get(taskId).orchestrator, { kind: "bot", id: third });
+  ws1.stop();
+
+  const fake2 = makeSteerableClient();
+  const ws2 = new Workspace(dir, fake2.client, () => {});
+  t.after(() => ws2.stop());
+  const reloaded = ws2.tasks.get(taskId);
+  assert.deepEqual(reloaded.orchestrator, { kind: "bot", id: third }, "running-task orchestrator edit survived restart");
+  assert.equal(reloaded.orchestratorBotId, third);
+});
+
+test("12. running task_update with mixed valid + forbidden fields ({ details, model }) is atomic: leaves task unchanged with 0 steers", async (t) => {
+  const dir = makeTempDir(t);
+  const fake = makeSteerableClient();
+  const ws = new Workspace(dir, fake.client, () => {});
+  t.after(() => ws.stop());
+  const pip = ws.state.bots[0].id;
+  const scout = ws.state.bots[1].id;
+
+  const taskId = ws.tasks.save({
+    title: "Atomic edit guard",
+    body: "Original spec",
+    botId: pip,
+    orchestrator: { kind: "bot", id: scout },
+    status: "ready",
+  });
+  ws.tasks.start(taskId);
+  const task = ws.tasks.get(taskId);
+  await until("steerable", () => !!ws.active.get(task.chatId)?.deliverSteer);
+
+  const orchChatId = ws.createChat(scout, "Orch");
+  const orchActive = { stopped: false, run: { id: "r-atomic" } };
+  ws.active.set(orchChatId, orchActive);
+  const orchTools = Object.fromEntries(ws.tasks.tools(ws.bot(scout), ws.chat(orchChatId), { id: "r-atomic" }, orchActive).map((x) => [x.name, x]));
+
+  await assert.rejects(
+    () => orchTools.task_update.handler({ id: taskId, title: "Should not save", details: "Should not steer", model: "gpt-5" }),
+    /That task is running\. Change its model when it stops\./,
+  );
+  assert.equal(task.title, "Atomic edit guard", "title stayed unchanged on rejected mixed call");
+  assert.equal(task.body, "Original spec", "details stayed unchanged on rejected mixed call");
+  assert.equal(task.updates?.length ?? 0, 0, "no update recorded on rejected mixed call");
+  assert.equal(fake.allSteers.length, 0, "no steer sent on rejected mixed call");
+
+  fake.sessions[0].finishCurrent("Done");
+  await until("finished", () => task.status === "review");
+});
+
+test("13. Link ACL walks parentId to ancestor Epic (cycle-guarded) and startup interject before deliverSteer avoids false 'Delivered at the next turn.'", async (t) => {
+  const dir = makeTempDir(t);
+  const fake = makeSteerableClient();
+  const ws = new Workspace(dir, fake.client, () => {});
+  t.after(() => ws.stop());
+  const pip = ws.state.bots[0].id;
+
+  // 13a. Link ACL: Epic creator/orchestrator member may interject on a nested child task, and a cycle terminates safely.
+  const team = defaultTeam();
+  team.members.push(
+    { id: "m_epic_orch", name: "EpicOrch", groupId: "g_everyone", joinedAt: 1 },
+    { id: "m_epic_creator", name: "EpicCreator", groupId: "g_everyone", joinedAt: 1 },
+    { id: "m_stranger", name: "Stranger", groupId: "g_everyone", joinedAt: 1 },
+  );
+  const epic = {
+    id: "epic-1",
+    kind: "epic",
+    title: "Q4 Launch",
+    createdBy: "m_epic_creator",
+    orchestrator: { kind: "person", id: "m_epic_orch" },
+  };
+  const midTask = { id: "task-mid", kind: "task", title: "Mid", parentId: "epic-1", botId: pip };
+  const leafTask = { id: "task-leaf", kind: "task", title: "Leaf", parentId: "task-mid", botId: pip };
+  const cyclicA = { id: "cyc-a", kind: "task", title: "CycA", parentId: "cyc-b", botId: pip };
+  const cyclicB = { id: "cyc-b", kind: "task", title: "CycB", parentId: "cyc-a", botId: pip };
+  const byId = new Map([epic, midTask, leafTask, cyclicA, cyclicB].map((item) => [item.id, item]));
+  const lookups = {
+    task: (id) => byId.get(id) ?? null,
+    bot: (id) => (id === pip ? { id: pip } : null),
+  };
+  assert.equal(authorize({ kind: "member", memberId: "m_epic_orch", name: "EpicOrch", groupId: "g_everyone" }, team, "interjectTask", ["task-leaf", "Keep scope tight"], lookups), "");
+  assert.equal(authorize({ kind: "member", memberId: "m_epic_creator", name: "EpicCreator", groupId: "g_everyone" }, team, "interjectTask", ["task-leaf", "Add telemetry"], lookups), "");
+  assert.match(authorize({ kind: "member", memberId: "m_stranger", name: "Stranger", groupId: "g_everyone" }, team, "interjectTask", ["task-leaf", "Nope"], lookups), /Only the owner, creator, orchestrator or a reviewer/);
+  assert.match(authorize({ kind: "member", memberId: "m_stranger", name: "Stranger", groupId: "g_everyone" }, team, "interjectTask", ["cyc-a", "Cycle check"], lookups), /Only the owner, creator, orchestrator or a reviewer/);
+
+  // 13b. Startup race: interject lands on a steerable harness before `deliverSteer` attaches -> no false "Delivered at the next turn.",
+  // then `onTurnSteerable` flushes it live once `deliverSteer` attaches!
+  const taskId = ws.tasks.save({ title: "Startup race task", body: "Initial", botId: pip, status: "ready" });
+  ws.tasks.start(taskId);
+  const task = ws.tasks.get(taskId);
+  await until("steerable", () => !!ws.active.get(task.chatId)?.deliverSteer);
+
+  const active = ws.active.get(task.chatId);
+  const savedDeliver = active.deliverSteer;
+  // Simulate turn still starting up before `onReady` fires: no `deliverSteer` and `!hadSteer`, route is steerable ("copilot").
+  delete active.deliverSteer;
+  delete active.hadSteer;
+  active.route = { via: "copilot", runner: "copilot" };
+
+  const startupRes = await ws.tasks.interject(taskId, "Arrived during startup", { by: "person" });
+  assert.equal(startupRes.delivery, "queued", "startup update is queued, not falsely stamped next_turn");
+  assert.equal(startupRes.deliveryNote, undefined, "no false 'Delivered at the next turn.' note");
+  assert.ok(!task.history.some((h) => h.note?.includes("Delivered at the next turn.")), "history does not carry false next-turn stamp");
+
+  // Now `onReady` attaches `deliverSteer` -> `onTurnSteerable` flushes the startup update live!
+  active.hadSteer = true;
+  active.deliverSteer = savedDeliver;
+  await ws.tasks.onTurnSteerable(task.chatId, active);
+  assert.equal(fake.allSteers.length, 1);
+  assert.match(fake.allSteers[0].prompt, /Arrived during startup/);
+  assert.equal(startupRes.update.delivery, "steered");
+  assert.equal(task.seenUpdateId, startupRes.update.id);
+
+  fake.sessions[0].finishCurrent("Done");
+  await until("finished", () => task.status === "review");
+});

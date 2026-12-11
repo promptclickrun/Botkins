@@ -201,6 +201,7 @@ export class Tasks {
     this.stopIdleMs = stopIdleMs;
     this.steerCoalesceMs = steerCoalesceMs;
     this.steerState = new Map();
+    this.inFlightSteerIds = new Map();
     ws.state.tasks ??= [];
     // A working task follows its recovered run through the normal completion listener.
     // A task stopped by the person keeps its idle grace window across restart unless already expired.
@@ -230,6 +231,7 @@ export class Tasks {
       if (state.timer) clearTimeout(state.timer);
     }
     this.steerState.clear();
+    this.inFlightSteerIds.clear();
   }
   /** Known people on this computer: "owner" plus every team member. */
   people() {
@@ -667,6 +669,25 @@ export class Tasks {
     if (found && Number.isFinite(found.seq)) task.seenUpdateSeq = found.seq;
     if (task.stageRun) task.stageRun.seenUpdateId = lastId;
   }
+  /** Restores the persisted update cursor after a failed or deferred turn start. */
+  restoreUpdatesSeen(task, prevId, prevSeq) {
+    if (!task) return;
+    if (prevId !== undefined) task.seenUpdateId = prevId;
+    else delete task.seenUpdateId;
+    if (prevSeq !== undefined) task.seenUpdateSeq = prevSeq;
+    else delete task.seenUpdateSeq;
+    if (task.stageRun) {
+      if (prevId !== undefined) task.stageRun.seenUpdateId = prevId;
+      else delete task.stageRun.seenUpdateId;
+    }
+  }
+  /** Returns unseen updates on `task` not currently in-flight on a live steer call. */
+  deliverableUnseenUpdates(task) {
+    const unseen = this.unseenUpdates(task);
+    const inFlight = this.inFlightSteerIds.get(task.id);
+    if (!inFlight?.size) return unseen;
+    return unseen.filter((u) => !inFlight.has(u.id));
+  }
   /** Builds the top "Updates" context block prepended to task and pipeline stage prompts. */
   formatUpdatesSection(task, updates) {
     if (!Array.isArray(updates) || !updates.length) return "";
@@ -716,8 +737,20 @@ export class Tasks {
   /** Steers one or more updates into `chatId`, advancing `seenUpdateId` only on confirmed acceptance. */
   async steerEntries(task, chatId, entries) {
     if (!entries.length) return { delivery: "queued" };
+    let inFlight = this.inFlightSteerIds.get(task.id);
+    if (!inFlight) {
+      inFlight = new Set();
+      this.inFlightSteerIds.set(task.id, inFlight);
+    }
+    for (const u of entries) inFlight.add(u.id);
     const combined = entries.map((u) => this.formatTaskUpdate(task, u)).join("\n\n");
-    const res = await this.ws.steerTaskUpdate(chatId, combined, { taskId: task.id });
+    let res;
+    try {
+      res = await this.ws.steerTaskUpdate(chatId, combined, { taskId: task.id });
+    } finally {
+      for (const u of entries) inFlight.delete(u.id);
+      if (!inFlight.size) this.inFlightSteerIds.delete(task.id);
+    }
     if (res?.steered) {
       for (const u of entries) {
         u.delivery = "steered";
@@ -735,7 +768,7 @@ export class Tasks {
     this.ws.save();
     return { delivery: "next_turn", deliveryNote: note };
   }
-  /** Flushes coalesced updates for `taskId` once the rate-limit window elapses. */
+  /** Flushes all unseen updates for `taskId` once the rate-limit window elapses. */
   async flushCoalescedSteer(taskId) {
     const state = this.steerState.get(taskId);
     if (!state) return;
@@ -743,15 +776,12 @@ export class Tasks {
       clearTimeout(state.timer);
       state.timer = null;
     }
-    const pendingIds = state.pendingIds.splice(0);
-    if (!pendingIds.length || this.ws.closing) return;
+    state.pendingIds.splice(0);
+    if (this.ws.closing) return;
     const task = this.all.find((t) => t.id === taskId);
     if (!task) return;
-    const unseenIds = new Set(this.unseenUpdates(task).map((u) => u.id));
-    const entries = pendingIds
-      .filter((id) => unseenIds.has(id))
-      .map((id) => (task.updates ?? []).find((u) => u.id === id))
-      .filter(Boolean);
+    // Always steer ALL unseen updates together so linear `seenUpdateId` never jumps over an earlier update.
+    const entries = this.deliverableUnseenUpdates(task);
     if (!entries.length) return;
     const live = this.activeTaskChat(task);
     if (!live) {
@@ -760,6 +790,14 @@ export class Tasks {
       return;
     }
     if (!this.ws.canSteerTaskTurn(live.active)) {
+      if (this.ws.isTaskTurnStartingSteer?.(live.active)) {
+        for (const u of entries) {
+          u.delivery = "queued";
+          delete u.deliveryNote;
+        }
+        this.ws.save();
+        return;
+      }
       const note = "Delivered at the next turn.";
       for (const u of entries) {
         u.delivery = "next_turn";
@@ -771,15 +809,14 @@ export class Tasks {
     state.lastSteerAt = Date.now();
     await this.steerEntries(task, live.chatId, entries);
   }
-  /** Called by Workspace when a running turn attaches `deliverSteer`: flushes updates that arrived during turn startup. */
+  /** Called by Workspace when a running turn attaches `deliverSteer`: flushes all unseen updates cleanly. */
   async onTurnSteerable(chatId, active) {
     if (!chatId || !active || !this.ws.canSteerTaskTurn(active)) return;
     const taskId = active.run?.taskId ?? active.run?.chatTaskId;
     if (!taskId) return;
     const task = this.all.find((t) => t.id === taskId && t.status === "working");
     if (!task) return;
-    const startedAt = active.run?.time ?? 0;
-    const pending = this.unseenUpdates(task).filter((u) => u.at >= startedAt && u.delivery === "next_turn");
+    const pending = this.deliverableUnseenUpdates(task);
     if (!pending.length) return;
     const now = Date.now();
     let state = this.steerState.get(task.id);
@@ -787,7 +824,7 @@ export class Tasks {
       state = { lastSteerAt: 0, pendingIds: [], timer: null };
       this.steerState.set(task.id, state);
     }
-    if (now - state.lastSteerAt < this.steerCoalesceMs) {
+    if (state.lastSteerAt > 0 && now - state.lastSteerAt < this.steerCoalesceMs) {
       for (const u of pending) {
         if (!state.pendingIds.includes(u.id)) state.pendingIds.push(u.id);
         u.delivery = "coalescing";
@@ -801,6 +838,11 @@ export class Tasks {
       this.ws.save();
       return;
     }
+    if (state.timer) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    }
+    state.pendingIds = [];
     state.lastSteerAt = now;
     await this.steerEntries(task, chatId, pending);
   }
@@ -848,6 +890,20 @@ export class Tasks {
     }
 
     if (!this.ws.canSteerTaskTurn(live.active)) {
+      // Turn is still starting up on a steerable harness before `deliverSteer` attaches:
+      // keep it queued (no false-negative "Delivered at the next turn.") and let `onTurnSteerable` flush it.
+      if (this.ws.isTaskTurnStartingSteer?.(live.active)) {
+        if (recordHistory) {
+          this.recordHistory(task, task.status, task.status, {
+            by: author.by,
+            note: (cleanKind === "correction" ? "Correction: " : cleanKind === "update" ? "Update: " : "") + cleanText.slice(0, 600),
+            at: now,
+          });
+        }
+        this.ws.save();
+        this.ws.events?.emit("task.updated", { task, update: entry });
+        return Promise.resolve({ task, update: entry, delivery: "queued" });
+      }
       const deliveryNote = "Delivered at the next turn.";
       entry.delivery = "next_turn";
       entry.deliveryNote = deliveryNote;
@@ -870,7 +926,7 @@ export class Tasks {
     }
     if (state.lastSteerAt > 0 && now - state.lastSteerAt < this.steerCoalesceMs) {
       entry.delivery = "coalescing";
-      state.pendingIds.push(entry.id);
+      if (!state.pendingIds.includes(entry.id)) state.pendingIds.push(entry.id);
       if (!state.timer) {
         const delay = Math.max(0, state.lastSteerAt + this.steerCoalesceMs - now);
         state.timer = setTimeout(() => { void this.flushCoalescedSteer(task.id); }, delay);
@@ -888,6 +944,11 @@ export class Tasks {
       return Promise.resolve({ task, update: entry, delivery: "coalescing" });
     }
 
+    if (state.timer) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    }
+    state.pendingIds = [];
     state.lastSteerAt = now;
     if (recordHistory) {
       this.recordHistory(task, task.status, task.status, {
@@ -898,7 +959,9 @@ export class Tasks {
     }
     this.ws.save();
     this.ws.events?.emit("task.updated", { task, update: entry });
-    return this.steerEntries(task, live.chatId, [entry]).then((res) => ({
+    // Steer ALL unseen updates together so a previously failed or startup-queued update is never skipped.
+    const batch = this.deliverableUnseenUpdates(task);
+    return this.steerEntries(task, live.chatId, batch.length ? batch : [entry]).then((res) => ({
       task,
       update: entry,
       delivery: res.delivery,
@@ -1271,10 +1334,9 @@ export class Tasks {
           this.clearPendingReviews(task.id);
         }
       }
+      this.ws.save();
       if (beforeEdit) {
         void this.deliverFieldUpdate(task, beforeEdit, { by: createdBy });
-      } else {
-        this.ws.save();
       }
       return task.id;
     }
@@ -1690,10 +1752,14 @@ export class Tasks {
     const chatId = reuse ? task.chatId : this.ws.createChat(task.botId, "Task · " + task.title.slice(0, 80));
     this.cancelCoalesce(task.id, { markQueued: true });
     const unseen = this.unseenUpdates(task);
+    const prevSeenId = task.seenUpdateId;
+    const prevSeenSeq = task.seenUpdateSeq;
     let turn;
     const from = task.status;
     const invoked = this.invocation(task);
     const messageText = invoked?.text ?? this.prompt(task, { resuming: reuse, updates: unseen });
+    // Advance cursor as soon as send begins so `onTurnSteerable` never duplicates updates already in the prompt.
+    if (unseen.length && !invoked) this.markUpdatesSeen(task, unseen[unseen.length - 1].id);
     try {
       // A task another bot created arrives as a message from that bot, shown as a rail card.
       const sender = this.isBotCreator(task.createdBy)
@@ -1712,6 +1778,7 @@ export class Tasks {
       }
       turn = this.ws.send(chatId, messageText, { taskId: task.id, title: "Task · " + task.title.slice(0, 90), ...(sender && { from: sender }), ...(invoked && { allowScript: true }), ...(startAttachments.length && { attachments: startAttachments }), ...this.dispatchOptions(task) });
     } catch (error) {
+      if (unseen.length && !invoked) this.restoreUpdatesSeen(task, prevSeenId, prevSeenSeq);
       Object.assign(task, { chatId, status: "blocked", problem: error.message, updatedAt: Date.now() });
       this.recordHistory(task, from, "blocked", { by: "system", note: error.message });
       this.ws.save();
@@ -1719,7 +1786,6 @@ export class Tasks {
       throw error;
     }
     Object.assign(task, { chatId, status: "working", updatedAt: Date.now() });
-    if (unseen.length && !invoked) this.markUpdatesSeen(task, unseen[unseen.length - 1].id);
     delete task.stoppedAt;
     delete task.problem;
     delete task.pendingNote;
@@ -1730,6 +1796,11 @@ export class Tasks {
     this.recordHistory(task, from, "working", { by: "system" });
     this.ws.save();
     if (from !== "working") this.ws.events?.emit("task.status", { task, from, to: "working" });
+    // If an update arrived synchronously during startup and `deliverSteer` already attached, flush it now.
+    const activeNow = this.ws.active?.get(chatId);
+    if (activeNow && this.ws.canSteerTaskTurn(activeNow) && this.unseenUpdates(task).length) {
+      void this.onTurnSteerable(chatId, activeNow);
+    }
     turn.catch((error) => console.error("Task:", error.message));
   }
   /** Whether a queued creator/orchestrator review is still waiting on this chat (not resolved, overridden, or deleted). */
@@ -2542,25 +2613,71 @@ export class Tasks {
           const nextTargetDate = targetDate !== undefined ? targetDateField(targetDate) : undefined;
           const editingFields = title !== undefined || details !== undefined || priority !== undefined || kind !== undefined || review !== undefined || nextAssignee !== undefined || nextOrchestrator !== undefined || nextReviewers !== undefined || reviewRule !== undefined || nextTargetDate !== undefined || attachments !== undefined;
           const isRunning = t.status === "working" && t.id !== run.taskId && t.id !== run.chatTaskId && !this.isStoppedIdle(t);
+
+          // Pre-validate all running-task refusals and field checks atomically before mutating `t` or steering.
+          const checkedTitle = title !== undefined ? textField(title, 160, "task title") : undefined;
+          const checkedBody = details !== undefined ? body(details) : undefined;
+          const checkedFiles = attachments !== undefined ? validateAttachments(attachments) : undefined;
+          const nextVerifier = verifier !== undefined && t.id !== run.taskId
+            ? (verifier === "" || verifier === null ? null : actorByRef(verifier, "verifier"))
+            : undefined;
+          let nextLinks = null;
+          let changedLinks = false;
+          if (retie) {
+            nextLinks = this.links(t.id, nextBotId, { ...tiesFrom({ depends_on: waits, parent }), ...(nextProjectId !== undefined && { projectId: nextProjectId }) });
+            changedLinks =
+              (nextProjectId !== undefined && (nextLinks.projectId ?? null) !== (t.projectId ?? null)) ||
+              (parent !== undefined && (nextLinks.parentId ?? null) !== (t.parentId ?? null)) ||
+              (waits !== undefined && (nextLinks.dependsOn ?? []).join(",") !== (t.dependsOn ?? []).join(","));
+            if (changedLinks && t.status === "working" && t.id !== run.chatTaskId && !this.isStoppedIdle(t)) {
+              throw new Error("That task is running.");
+            }
+          }
+          let nextModel = null;
+          if ((model !== undefined || reasoning_effort !== undefined) && t.id !== run.taskId) {
+            if (t.kind === "epic") throw new Error("An Epic runs nothing itself: give its child tasks a model instead.");
+            if (t.status === "working" && !this.isStoppedIdle(t)) throw new Error("That task is running. Change its model when it stops.");
+            nextModel = await taskModel({ model, reasoning_effort }, nextBotId);
+          }
+          let nextPipelineId;
+          if (pipeline !== undefined && t.id !== run.taskId) {
+            nextPipelineId = pipelineRef(pipeline, nextProjectId !== undefined ? nextProjectId : t.projectId);
+            if (isRunning && (nextPipelineId ?? null) !== (t.pipelineId ?? null)) {
+              throw new Error("That task is running. Change its pipeline when it stops.");
+            }
+          }
+          let nextStageTarget = null;
+          if (stage !== undefined && t.id !== run.taskId) {
+            const p = this.ws.pipelines?.pipelineOf(t);
+            if (!p) throw new Error("That task isn't in a pipeline.");
+            const wanted = String(stage).trim().toLowerCase();
+            const found = wanted === "done" ? { id: "done" } : p.stages.find((s) => s.id === wanted || s.name.toLowerCase() === wanted);
+            if (!found) throw new Error("Its pipeline has no stage “" + stage + "”. Stages: " + p.stages.map((s) => s.name).join(", ") + ", done.");
+            if (t.status === "working" && !this.isStoppedIdle(t)) throw new Error("Stop the task's chat before moving it.");
+            nextStageTarget = found;
+          }
+          if (status && status !== t.status && t.id !== run.taskId && t.id !== run.chatTaskId && isRunning) {
+            throw new Error("Stop the task's chat before moving it.");
+          }
+          if ((editingFields || verifier !== undefined) && isRunning) {
+            if (!this.canInterject({ kind: "bot", id: bot.id }, t)) {
+              throw new Error("Only the owner, creator, orchestrator or a reviewer can update a running task.");
+            }
+            if (kind !== undefined && kind !== (t.kind ?? "task")) {
+              throw new Error("That task is running. Change its type when it stops.");
+            }
+            if (nextAssignee !== undefined && !sameActor(taskAssignee(t), nextAssignee)) {
+              throw new Error("That task is running. Change its assignee when it stops.");
+            }
+          }
+
           let liveDelivery = null;
           if (editingFields) {
-            if (isRunning) {
-              if (!this.canInterject({ kind: "bot", id: bot.id }, t)) {
-                throw new Error("Only the owner, creator, orchestrator or a reviewer can update a running task.");
-              }
-              if (kind !== undefined && kind !== (t.kind ?? "task")) {
-                throw new Error("That task is running. Change its type when it stops.");
-              }
-              if (nextAssignee !== undefined && !sameActor(taskAssignee(t), nextAssignee)) {
-                throw new Error("That task is running. Change its assignee when it stops.");
-              }
-            }
             const beforeEdit = isRunning ? this.snapshotEditableFields(t) : null;
             const prevReviewer = t.reviewerBotId ?? null;
-            const checkedFiles = attachments !== undefined ? validateAttachments(attachments) : undefined;
             Object.assign(t, {
-              ...(title !== undefined && { title: textField(title, 160, "task title") }),
-              ...(details !== undefined && { body: body(details) }),
+              ...(checkedTitle !== undefined && { title: checkedTitle }),
+              ...(checkedBody !== undefined && { body: checkedBody }),
               ...(priority !== undefined && { priority }),
               ...(kind !== undefined && { kind: kind === "epic" ? "epic" : undefined }),
               ...(review !== undefined && { review }),
@@ -2633,39 +2750,22 @@ export class Tasks {
               liveDelivery = await this.deliverFieldUpdate(t, beforeEdit, { by: bot.id });
             }
           }
-          if (retie) {
-            const nextLinks = this.links(t.id, t.botId, { ...tiesFrom({ depends_on: waits, parent }), ...(nextProjectId !== undefined && { projectId: nextProjectId }) });
-            const changedLinks =
-              (nextProjectId !== undefined && (nextLinks.projectId ?? null) !== (t.projectId ?? null)) ||
-              (parent !== undefined && (nextLinks.parentId ?? null) !== (t.parentId ?? null)) ||
-              (waits !== undefined && (nextLinks.dependsOn ?? []).join(",") !== (t.dependsOn ?? []).join(","));
-            if (changedLinks && t.status === "working" && t.id !== run.chatTaskId && !this.isStoppedIdle(t)) throw new Error("That task is running.");
-            if (changedLinks) {
-              this.tie(t, nextLinks, bot.id);
-              t.updatedAt = Date.now();
-            }
-          }
-          if ((model !== undefined || reasoning_effort !== undefined) && t.id !== run.taskId) {
-            if (t.kind === "epic") throw new Error("An Epic runs nothing itself: give its child tasks a model instead.");
-            if (t.status === "working" && !this.isStoppedIdle(t)) throw new Error("That task is running. Change its model when it stops.");
-            const next = await taskModel({ model, reasoning_effort }, t.botId);
-            if (next.clear) delete t.model;
-            else if (next.selection) t.model = next.selection;
+          if (retie && changedLinks && nextLinks) {
+            this.tie(t, nextLinks, bot.id);
             t.updatedAt = Date.now();
           }
-          if (verifier !== undefined && t.id !== run.taskId) {
-            const v = verifier === "" || verifier === null ? null : actorByRef(verifier, "verifier");
-            if (v) t.verifier = v;
+          if (nextModel) {
+            if (nextModel.clear) delete t.model;
+            else if (nextModel.selection) t.model = nextModel.selection;
+            t.updatedAt = Date.now();
+          }
+          if (nextVerifier !== undefined) {
+            if (nextVerifier) t.verifier = nextVerifier;
             else delete t.verifier;
           }
-          if (pipeline !== undefined && t.id !== run.taskId) this.ws.pipelines?.setTask(t.id, pipelineRef(pipeline, t.projectId), bot.id);
-          if (stage !== undefined && t.id !== run.taskId) {
-            const p = this.ws.pipelines?.pipelineOf(t);
-            if (!p) throw new Error("That task isn't in a pipeline.");
-            const wanted = String(stage).trim().toLowerCase();
-            const found = wanted === "done" ? { id: "done" } : p.stages.find((s) => s.id === wanted || s.name.toLowerCase() === wanted);
-            if (!found) throw new Error("Its pipeline has no stage “" + stage + "”. Stages: " + p.stages.map((s) => s.name).join(", ") + ", done.");
-            this.ws.pipelines.moveTo(t.id, found.id, { by: bot.id, note: note ?? "" });
+          if (pipeline !== undefined && t.id !== run.taskId) this.ws.pipelines?.setTask(t.id, nextPipelineId, bot.id);
+          if (nextStageTarget) {
+            this.ws.pipelines.moveTo(t.id, nextStageTarget.id, { by: bot.id, note: note ?? "" });
           }
           if (status && t.id !== run.taskId && this.ws.pipelines?.owns(t) && t.gate) {
             // A gate this bot reviews: done approves, ready (or later) sends it back with the note.

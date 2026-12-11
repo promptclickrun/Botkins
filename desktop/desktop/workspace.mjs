@@ -2467,13 +2467,24 @@ export class Workspace {
     return task.steering;
   }
 
-  /** Whether an active turn supports live mid-turn steering for task updates (Botkins, Copilot, native ChatGPT/Codex). */
-  canSteerTaskTurn(active) {
+  /** Whether an active turn's harness supports live mid-turn steering (Botkins, Copilot, native ChatGPT/Codex). */
+  taskHarnessSupportsSteer(active) {
     if (!active || active.stopped || active.ended) return false;
-    if (active.session?.interruptsForSteering) return false;
     const harness = active.route?.via ?? active.route?.runner ?? active.run?.model?.harness ?? null;
-    if (harness && harness !== "botkins" && harness !== "copilot" && harness !== "codex") return false;
-    return typeof active.deliverSteer === "function";
+    return !harness || harness === "botkins" || harness === "copilot" || harness === "codex";
+  }
+
+  /** Whether an active turn supports live mid-turn steering for task updates right now. */
+  canSteerTaskTurn(active) {
+    return this.taskHarnessSupportsSteer(active) && typeof active.deliverSteer === "function";
+  }
+
+  /**
+   * Whether an active turn on a steerable harness is still starting up before `deliverSteer` has attached,
+   * so incoming updates should wait for `onTurnSteerable` instead of being stamped "Delivered at the next turn.".
+   */
+  isTaskTurnStartingSteer(active) {
+    return this.taskHarnessSupportsSteer(active) && typeof active.deliverSteer !== "function" && !active.hadSteer;
   }
 
   /**
@@ -6070,6 +6081,7 @@ export class Workspace {
     const chat = this.chat(run.chatId);
     const allowSteer = !isGroup(chat) && run.scheduleId == null && !run.panelId;
     const onReady = allowSteer ? deliver => {
+      task.hadSteer = true;
       task.deliverSteer = deliver;
       this.notify();
       void this.flushSteering(chat);

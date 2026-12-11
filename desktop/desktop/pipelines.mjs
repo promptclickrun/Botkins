@@ -353,7 +353,11 @@ export class Pipelines {
     const resuming = task.stageRun?.stageId === stage.id || !!task.pendingNote;
     this.ws.tasks.cancelCoalesce(task.id, { markQueued: true });
     const unseen = this.ws.tasks.unseenUpdates(task);
+    const prevSeenId = task.seenUpdateId;
+    const prevSeenSeq = task.seenUpdateSeq;
     const prompt = this.prompt(task, stage, { resuming, updates: unseen });
+    // Advance cursor before starting the stage turn so `onTurnSteerable` never duplicates updates already in the prompt.
+    if (unseen.length) this.ws.tasks.markUpdatesSeen(task, unseen[unseen.length - 1].id);
     // A routed job's task carries its Botkins Router policy (or its own model) into every stage it runs (tasks.mjs dispatchOptions).
     const turn = { taskId: task.id, pipelineStageId: stage.id, title: "Task · " + stage.name + " · " + task.title.slice(0, 70), ...this.ws.tasks.dispatchOptions(task) };
     const where = action.where === "worktree" || action.kind === "ship" ? "worktree" : "chat";
@@ -361,19 +365,27 @@ export class Pipelines {
     try {
       chatId = where === "worktree" ? await this.worktreeChat(task, bot, prompt, turn) : this.plainChat(task, bot, prompt, turn);
     } catch (error) {
+      if (unseen.length) this.ws.tasks.restoreUpdatesSeen(task, prevSeenId, prevSeenSeq);
       this.block(task, error.message);
       throw error;
     }
-    if (!chatId) return; // waiting for the person's yes on the worktree setup
+    if (!chatId) {
+      if (unseen.length) this.ws.tasks.restoreUpdatesSeen(task, prevSeenId, prevSeenSeq);
+      return; // waiting for the person's yes on the worktree setup
+    }
     task.chatId = chatId;
-    const seenId = unseen.length ? unseen[unseen.length - 1].id : task.seenUpdateId;
+    const seenId = task.seenUpdateId;
     task.stageRun = { stageId: stage.id, botId: bot.id, where, startedAt: Date.now(), ...(seenId && { seenUpdateId: seenId }) };
-    if (seenId) this.ws.tasks.markUpdatesSeen(task, seenId);
     delete task.pendingNote;
     delete task.reviewerBotId;
     this.ws.tasks.clearPendingReviews(task.id);
     task.runId = this.ws.state.runs.find((r) => r.chatId === chatId && r.taskId === task.id)?.id ?? task.runId;
     this.setStatus(task, "working", { by: "system", note: from === "working" ? "" : stage.name + ": " + bot.name + " started." });
+    // Flush any updates that arrived during `worktreeChat()` setup if `deliverSteer` already attached.
+    const activeNow = this.ws.active?.get(chatId);
+    if (activeNow && this.ws.canSteerTaskTurn(activeNow) && this.ws.tasks.unseenUpdates(task).length) {
+      void this.ws.tasks.onTurnSteerable(chatId, activeNow);
+    }
   }
   /** A plain chat for a run stage: the task's chat when it is this bot's and free, else a new one. */
   plainChat(task, bot, prompt, turn) {
