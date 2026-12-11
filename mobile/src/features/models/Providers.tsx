@@ -4,7 +4,7 @@ import { type Href, router } from "expo-router";
 import { RefreshCw } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, View } from "react-native";
-import { MODELS_REFRESH_CAPABILITY, refresh, refreshModels, useCan, useCapability, useListHostMeta, useMember, useModelsFor, useOnline, usePart, useProvidersFor, useSettings } from "@/state/hooks";
+import { MODELS_REFRESH_CAPABILITY, refresh, refreshModels, useCan, useHostCapability, useHostMember, useListHostMeta, useModelsFor, useOnline, usePart, useProvidersFor, useProvidersHostId, useSettings } from "@/state/hooks";
 import { hostListErrorMessage } from "@/state/hostListError";
 import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
@@ -42,11 +42,12 @@ export default function Providers() {
   const hostMeta = useListHostMeta(null);
   const models = modelsState.value;
   const providers = providersState.value;
-  const member = useMember();
+  const providersHostId = useProvidersHostId();
+  const member = useHostMember(providersHostId);
   const online = useOnline();
   const canManage = useCan("agents", "manage");
   const canManageSettings = useCan("settings", "manage");
-  const canRefreshModels = useCapability(MODELS_REFRESH_CAPABILITY) && !member;
+  const canRefreshModels = useHostCapability(MODELS_REFRESH_CAPABILITY, providersHostId) && !member;
   const [refreshing, setRefreshing] = useState(false);
   const [refreshingModels, setRefreshingModels] = useState(false);
   const connectedCount = providers?.filter((p) => p.enabled && p.connected).length ?? 0;
@@ -54,19 +55,20 @@ export default function Providers() {
   // One-time non-nagging toast when an enabled provider CLI has an update available.
   useEffect(() => {
     if (member || !providers) return;
+    const hostKey = providersHostId ?? "primary";
     const outdated = providers.filter(
       (p) => p.enabled && p.cliUpdate?.updateAvailable && p.cliUpdate.latestVersion,
     );
-    const fresh = outdated.filter((p) => !seenCliUpdateNotices.has(`${p.id}@${p.cliUpdate!.latestVersion}`));
+    const fresh = outdated.filter((p) => !seenCliUpdateNotices.has(`${hostKey}:${p.id}@${p.cliUpdate!.latestVersion}`));
     if (!fresh.length) return;
-    for (const p of fresh) seenCliUpdateNotices.add(`${p.id}@${p.cliUpdate!.latestVersion}`);
+    for (const p of fresh) seenCliUpdateNotices.add(`${hostKey}:${p.id}@${p.cliUpdate!.latestVersion}`);
     const first = fresh[0];
     const message =
       fresh.length === 1
         ? `${first.name} update available: ${first.cliUpdate!.installedVersion ?? ""} -> ${first.cliUpdate!.latestVersion}`.replace("  ->", " ->")
         : `${fresh.length} provider CLI updates available`;
     showToast(message, "info");
-  }, [member, providers]);
+  }, [member, providers, providersHostId]);
   const fallback = describeChoice(settings?.model, models, defaultProviderOf(providers));
   // The Default routines model, on a computer that has one ("routine-models-v1"). Without it routines use the default model.
   const routineModels = !!usePart("meta")?.capabilities?.includes("routine-models-v1");
@@ -107,7 +109,7 @@ export default function Providers() {
       // Asks the computer to check each provider again, refreshes model lists if supported, then reads the fresh lists.
       await api.providers(true).catch(() => undefined);
       if (canRefreshModels) {
-        await refreshModels().catch(() => undefined);
+        await refreshModels({ hostId: providersHostId }).catch(() => undefined);
       }
       await refresh("providers");
     } finally {
@@ -119,7 +121,7 @@ export default function Providers() {
     if (refreshingModels || !canRefreshModels) return;
     setRefreshingModels(true);
     try {
-      const list = await attempt(refreshModels());
+      const list = await attempt(refreshModels({ hostId: providersHostId }));
       if (list) {
         const count = list.filter((m) => m.provider !== "botkins-router").length;
         showToast(`Refreshed · ${modelCountLabel(count)}`, "success");

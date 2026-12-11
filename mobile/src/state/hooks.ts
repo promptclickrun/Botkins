@@ -10,7 +10,7 @@ import { byId } from "./byId";
 import { api, callHost, hostView, watchChat } from "./link";
 import { type ChatView, onComputerChange, type PhoneParts, useApp } from "./store";
 import { can } from "./team";
-import { activeSettingsHostId, itemListHost, shouldCommitHostList } from "./unified";
+import { activeSettingsHostId, itemListHost, resolveHostCapability, resolveHostMember, shouldCommitHostList } from "./unified";
 import { createHostLists, type HostListEntry, hostListsWatch } from "./hostLists";
 import { resolveListHostMeta } from "./hostListError";
 import { isReady } from "./bootCacheLogic";
@@ -56,14 +56,39 @@ export const PROVIDER_CLI_UPDATE_CAPABILITY = "provider-cli-update-v1";
 
 /** Whether the computer's app names a capability (`meta.capabilities`). False until the computer has answered. */
 export const useCapability = (name: string) => useApp((state) => state.parts.meta?.capabilities.includes(name) ?? false);
-/** Whether a specific host (or the active Settings host when null/undefined) names a capability. */
+/** Whether a specific host (or the active Settings host when null/undefined) names a capability. Never leaks primary capabilities onto a secondary unified host. */
 export function useHostCapability(name: string, hostId?: string | null): boolean {
-  const activeCap = useApp((state) => state.parts.meta?.capabilities.includes(name) ?? false);
+  const activeCaps = useApp((state) => state.parts.meta?.capabilities);
   const unified = useApp((state) => state.unified);
+  const primaryHostId = useApp((state) => state.pairing?.serverId ?? null);
+  const settingsHost = useApp((state) => state.settingsHostId);
   // Subscribe to unifiedHosts changes so hostView refreshes when capabilities arrive.
   useApp((state) => state.unifiedHosts);
-  if (!unified || !hostId) return activeCap;
-  return hostView(hostId).parts.meta?.capabilities?.includes(name) ?? false;
+  return resolveHostCapability({
+    name,
+    hostId,
+    unified,
+    primaryHostId,
+    settingsHost,
+    activeCaps,
+    capsForHost: (id) => hostView(id).parts.meta?.capabilities,
+  });
+}
+/** Whether the person is a team member on a specific host (or the active Settings host when null/undefined). */
+export function useHostMember(hostId?: string | null): boolean {
+  const activeMember = useApp((state) => state.parts.meta?.you?.kind === "member");
+  const unified = useApp((state) => state.unified);
+  const primaryHostId = useApp((state) => state.pairing?.serverId ?? null);
+  const settingsHost = useApp((state) => state.settingsHostId);
+  useApp((state) => state.unifiedHosts);
+  return resolveHostMember({
+    hostId,
+    unified,
+    primaryHostId,
+    settingsHost,
+    activeMember,
+    metaForHost: (id) => hostView(id).parts.meta,
+  });
 }
 
 export { activityLabel, botActivity, chatActivity, type AvatarState } from "./sessionActivity";

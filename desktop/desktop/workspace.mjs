@@ -1440,25 +1440,36 @@ export class Workspace {
   models(options) {
     return this.providers.models(options).then((catalog) => (routerReady(this.state.settings) ? [...catalog, this.routerEntry(catalog)] : catalog));
   }
-  /** True while a turn, worker, or background upkeep job is actively using `providerId` (blocks CLI replacement). */
+  /** True while a turn, worker, or background upkeep/hill-climber job is actively using `providerId` (blocks CLI replacement). */
   isProviderBusy(providerId) {
     const provider = this.providers.byId.get(providerId);
     if (provider?.isBusy?.()) return true;
+    const usesRouter = (ref) =>
+      ref === "botkins-router" ||
+      (typeof ref === "string" && ref.startsWith("botkins-router/")) ||
+      (ref && typeof ref === "object" && ref.provider === "botkins-router");
     for (const [chatId, task] of this.active) {
       const run = task?.run;
       if (!run || run.status !== "Working") continue;
-      if (run.provider === providerId) return true;
+      if (run.provider === providerId || usesRouter(run.provider)) return true;
       const chat = this.state.chats.find((c) => c.id === chatId);
       const modelRef = run.model ?? chat?.model ?? this.state.settings.model;
+      if (usesRouter(modelRef)) return true;
       if (modelRef && this.providers.for(modelRef)?.id === providerId) return true;
     }
     if (this.childWork?.live?.size > 0) {
       for (const entry of this.childWork.live.values()) {
         const modelRef = entry?.model ?? entry?.run?.model;
-        if (!modelRef || this.providers.for(modelRef)?.id === providerId) return true;
+        if (!modelRef || usesRouter(modelRef) || this.providers.for(modelRef)?.id === providerId) return true;
       }
     }
-    if (this.upkeep?.running) return true;
+    if (
+      (this.upkeep?.activeRuns?.size ?? 0) > 0 ||
+      (this.upkeep?.runningBots?.size ?? 0) > 0 ||
+      (this.hillClimber?.running?.size ?? 0) > 0
+    ) {
+      return true;
+    }
     return false;
   }
   /** The Botkins Router as a catalog entry ("model-router-v1"): last, never recommended, its levels as its efforts. */

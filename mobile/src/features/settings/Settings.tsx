@@ -41,7 +41,7 @@ import {
 import { type ReactNode, useState } from "react";
 import { Alert, Platform, ScrollView, TextInput, View } from "react-native";
 import type { Preferences } from "@/link/types";
-import { usePart, useProviders, useSettings, useSkills } from "@/state/hooks";
+import { useHostMember, usePart, useProviders, useSettings, useSkills } from "@/state/hooks";
 import { api, attempt, setSettingsHost, unpair } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useGeofencePrefs } from "@/state/geofencePrefs";
@@ -192,7 +192,8 @@ export default function Settings() {
   const toolsOn = servers?.filter((server) => server.enabled).length;
   const skillsOn = skills?.filter((skill) => skill.enabled && !skillsOff?.includes(skill.name)).length;
   const signedIn = providers?.filter((provider) => provider.connected).length;
-  const cliUpdateCount = owner ? (providers?.filter((provider) => provider.enabled && provider.cliUpdate?.updateAvailable).length ?? 0) : 0;
+  const settingsMember = useHostMember(activeSettingsHost);
+  const cliUpdateCount = !settingsMember ? (providers?.filter((provider) => provider.enabled && provider.cliUpdate?.updateAvailable).length ?? 0) : 0;
   const count = (value: number | undefined, word: string) => (value === undefined ? undefined : value + " " + word);
   const go = (path: string) => () => router.push(path as Href);
   const row = (key: string, title: string, node: ReactNode, extra: { subtitle?: string; words?: string } = {}): Item => ({ key, title, ...extra, node });

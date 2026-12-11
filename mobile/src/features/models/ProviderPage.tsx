@@ -13,8 +13,8 @@ import {
   updateProviderCli,
   useCapability,
   useHostCapability,
+  useHostMember,
   useListHostMeta,
-  useMember,
   useModels,
   useOnline,
   useProvidersFor,
@@ -46,7 +46,7 @@ export default function ProviderPage() {
   const hostMeta = useListHostMeta(null);
   const providers = providersState.value;
   const providersHostId = useProvidersHostId();
-  const member = useMember();
+  const member = useHostMember(providersHostId);
   const provider = providers?.find((entry) => entry.id === id);
   if (member) return <Page><EmptyState title="Only the owner can manage providers" /></Page>;
   if (!providers) return (
@@ -84,8 +84,9 @@ function Detail({ provider, sourceHostId }: { provider: ProviderStatus; sourceHo
   const action = providerAction(provider, useCapability(SIGNIN_CAPABILITY));
   // "keyed-providers-v1": the computer takes a keyed provider's endpoint and models from here.
   const configurable = useCapability(KEYED_CAPABILITY);
-  const canRefreshModels = useHostCapability(MODELS_REFRESH_CAPABILITY, sourceHostId);
-  const canUpdateCli = useHostCapability(PROVIDER_CLI_UPDATE_CAPABILITY, sourceHostId);
+  const member = useHostMember(sourceHostId);
+  const canRefreshModels = useHostCapability(MODELS_REFRESH_CAPABILITY, sourceHostId) && !member;
+  const canUpdateCli = useHostCapability(PROVIDER_CLI_UPDATE_CAPABILITY, sourceHostId) && !member;
   const [refreshingModels, setRefreshingModels] = useState(false);
   const [startingUpdate, setStartingUpdate] = useState(false);
   const keyed = provider.signIn === "key" ? provider.keyed : undefined;

@@ -316,12 +316,12 @@ export default function Settings({
   const pages = kidsOf(entry);
   const focusable = shown.some((s) => s.id === entry) ? entry : shown[0]?.id;
   const requests = state.team && "requests" in state.team ? state.team.requests.length : 0;
-  const cliUpdates = !memberHost ? (state.providers?.cliUpdates?.filter((u) => u.updateAvailable).length ?? 0) : 0;
   const settingsRemote = state.remote?.unified
     ? state.remote.settingsHost && state.remote.settingsHost !== "local"
       ? state.remote.unifiedHosts?.find((h) => h.id === state.remote?.settingsHost)
       : null
     : state.remote?.using;
+  const cliUpdates = !memberHost && !settingsRemote ? (state.providers?.cliUpdates?.filter((u) => u.updateAvailable).length ?? 0) : 0;
   const remoteIsMember = !!(settingsRemote && "member" in settingsRemote && settingsRemote.member);
   const canRefreshModels = !memberHost && (!settingsRemote || (!remoteIsMember && !!settingsRemote.capabilities?.includes("models-refresh-v1")));
   const canUpdateCli = !memberHost && (!settingsRemote || (!remoteIsMember && !!settingsRemote.capabilities?.includes("provider-cli-update-v1")));

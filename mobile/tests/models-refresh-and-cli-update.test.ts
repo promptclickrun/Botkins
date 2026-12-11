@@ -158,3 +158,88 @@ test("Older host omits models-refresh-v1 and provider-cli-update-v1 capabilities
   assert.equal(demo.capabilities.includes("models-refresh-v1"), false);
   assert.equal(demo.capabilities.includes("provider-cli-update-v1"), false);
 });
+
+test("Unified secondary host never inherits primary host capabilities or owner role", async () => {
+  const { resolveHostCapability, resolveHostMember } = await import("../src/state/unified");
+  const capsByHost = new Map<string, string[]>([
+    ["host-primary", ["models-refresh-v1", "provider-cli-update-v1"]],
+    ["host-secondary", ["models-v2"]],
+  ]);
+  const metaByHost = new Map<string, { you?: { kind?: string } }>([
+    ["host-primary", { you: { kind: "owner" } }],
+    ["host-secondary", { you: { kind: "member" } }],
+  ]);
+
+  assert.equal(
+    resolveHostCapability({
+      name: "models-refresh-v1",
+      hostId: null,
+      unified: true,
+      primaryHostId: "host-primary",
+      settingsHost: "host-secondary",
+      activeCaps: ["models-refresh-v1", "provider-cli-update-v1"],
+      capsForHost: (id) => capsByHost.get(id),
+    }),
+    false,
+    "secondary host without capability must not inherit primary when hostId is null",
+  );
+  assert.equal(
+    resolveHostCapability({
+      name: "provider-cli-update-v1",
+      hostId: undefined,
+      unified: true,
+      primaryHostId: "host-primary",
+      settingsHost: "host-secondary",
+      activeCaps: ["models-refresh-v1", "provider-cli-update-v1"],
+      capsForHost: (id) => capsByHost.get(id),
+    }),
+    false,
+  );
+  assert.equal(
+    resolveHostCapability({
+      name: "models-refresh-v1",
+      hostId: "host-primary",
+      unified: true,
+      primaryHostId: "host-primary",
+      settingsHost: "host-secondary",
+      activeCaps: ["models-refresh-v1"],
+      capsForHost: (id) => capsByHost.get(id),
+    }),
+    true,
+  );
+  assert.equal(
+    resolveHostMember({
+      hostId: null,
+      unified: true,
+      primaryHostId: "host-primary",
+      settingsHost: "host-secondary",
+      activeMember: false,
+      metaForHost: (id) => metaByHost.get(id),
+    }),
+    true,
+    "member on secondary host must not inherit primary owner role",
+  );
+  assert.equal(
+    resolveHostMember({
+      hostId: "host-primary",
+      unified: true,
+      primaryHostId: "host-primary",
+      settingsHost: "host-secondary",
+      activeMember: false,
+      metaForHost: (id) => metaByHost.get(id),
+    }),
+    false,
+  );
+  assert.equal(
+    resolveHostMember({
+      hostId: "host-unloaded",
+      unified: true,
+      primaryHostId: "host-primary",
+      settingsHost: "host-secondary",
+      activeMember: false,
+      metaForHost: (id) => metaByHost.get(id),
+    }),
+    true,
+    "unloaded secondary host fails closed as member",
+  );
+});

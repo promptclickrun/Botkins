@@ -50,11 +50,22 @@ export function formatCliUpdateLine(installed, latest) {
   return installed && latest ? `Update available: ${installed} -> ${latest}` : "";
 }
 
+function parentDirOf(filePath) {
+  const idx = Math.max(filePath.lastIndexOf("/"), filePath.lastIndexOf("\\"));
+  return idx > 0 ? filePath.slice(0, idx) : idx === 0 ? filePath.slice(0, 1) : "";
+}
+
+function joinLike(base, ...parts) {
+  const sep = base.includes("\\") && !base.includes("/") ? "\\" : "/";
+  const trimmed = base.replace(/[/\\]+$/, "");
+  return [trimmed, ...parts.flatMap((p) => String(p).split(/[/\\]+/).filter(Boolean))].join(sep);
+}
+
 /**
  * Inspects a binary path to determine which installation copy is actually in use:
  * npm prefix + package, Homebrew formula, native binary, or SDK-bundled copy.
  */
-export function detectBinaryCopy(binaryPath, { bundled = false, fsOps } = {}) {
+export function detectBinaryCopy(binaryPath, { bundled = false, declaredPackage = "", fsOps } = {}) {
   const realpath = fsOps?.realpathSync ?? realpathSync;
   const exists = fsOps?.existsSync ?? existsSync;
   const readFile = fsOps?.readFileSync ?? readFileSync;
@@ -110,7 +121,7 @@ export function detectBinaryCopy(binaryPath, { bundled = false, fsOps } = {}) {
     let npmPackage = npmMatch[2].replace(/\\/g, "/");
     let packageVersion = "";
     const pkgBase = realPath.slice(0, npmMatch.index + npmMatch[0].length).replace(/[/\\]$/, "");
-    const pkgJsonPath = join(pkgBase, "package.json");
+    const pkgJsonPath = joinLike(pkgBase, "package.json");
     if (exists(pkgJsonPath)) {
       try {
         const pkg = JSON.parse(readFile(pkgJsonPath, "utf8"));
@@ -129,6 +140,45 @@ export function detectBinaryCopy(binaryPath, { bundled = false, fsOps } = {}) {
       homebrewFormula: null,
       packageVersion,
     };
+  }
+
+  // Windows npm global installs write non-symlink shims (<prefix>\codex.cmd / .ps1) beside <prefix>\node_modules\<pkg>\package.json.
+  const shimDir = parentDirOf(realPath);
+  if (shimDir) {
+    let shimPkg = "";
+    if (/\.(?:cmd|ps1|bat)$/i.test(realPath) && exists(realPath)) {
+      try {
+        const text = readFile(realPath, "utf8");
+        const targetMatch = /node_modules[/\\]((?:@[^/\\\s"']+[/\\])?[^/\\\s"']+)[/\\]/i.exec(text);
+        if (targetMatch) shimPkg = targetMatch[1].replace(/\\/g, "/");
+      } catch {
+        // Ignore unreadable shim text and fall back to declaredPackage sibling check.
+      }
+    }
+    const candidatePkg = shimPkg || (typeof declaredPackage === "string" ? declaredPackage.trim() : "");
+    if (candidatePkg) {
+      const pkgJsonPath = joinLike(shimDir, "node_modules", candidatePkg, "package.json");
+      if (exists(pkgJsonPath)) {
+        let npmPackage = candidatePkg;
+        let packageVersion = "";
+        try {
+          const pkg = JSON.parse(readFile(pkgJsonPath, "utf8"));
+          if (typeof pkg?.name === "string" && pkg.name.trim()) npmPackage = pkg.name.trim();
+          if (typeof pkg?.version === "string") packageVersion = parseVersion(pkg.version);
+        } catch {
+          // Keep candidate package name.
+        }
+        return {
+          binaryPath,
+          realPath,
+          binarySource: "npm",
+          npmPrefix: shimDir,
+          npmPackage,
+          homebrewFormula: null,
+          packageVersion,
+        };
+      }
+    }
   }
 
   return {
@@ -405,7 +455,11 @@ export class ProviderCliUpdates {
     const rawBin = typeof meta.binary === "function" ? await meta.binary().catch(() => null) : null;
     const binaryPath = typeof rawBin === "string" ? rawBin : rawBin?.file ?? null;
     const bundled = Boolean(meta.bundled || (rawBin && typeof rawBin === "object" && rawBin.bundled));
-    const copy = detectBinaryCopy(binaryPath, { bundled, fsOps: this.fsOps });
+    const declaredPackage =
+      meta.install?.npmPackage ||
+      npmPackageFromCommand(meta.install?.command) ||
+      (meta.install?.channel?.kind === "npm" ? meta.install.channel.package : "");
+    const copy = detectBinaryCopy(binaryPath, { bundled, declaredPackage, fsOps: this.fsOps });
 
     let installedVersion = "";
     if (!preferBinary && typeof meta.versionFromProcess === "function") {
@@ -739,10 +793,13 @@ export class ProviderCliUpdates {
 
     const runJob = (async () => {
       try {
-        if (this.providerBusy(provider)) {
-          this.setJobState(provider.id, { state: "waiting-for-idle", message: "Updating when idle...", error: undefined });
-          await this.awaitIdle(provider);
-        }
+        const waitIfBusy = async () => {
+          if (this.providerBusy(provider)) {
+            this.setJobState(provider.id, { state: "waiting-for-idle", message: "Updating when idle...", error: undefined });
+            await this.awaitIdle(provider);
+          }
+        };
+        await waitIfBusy();
 
         // Re-inspect right before installing in case the binary or channel changed while waiting.
         const current = (await this.inspectProvider(provider)) ?? inspected;
@@ -750,12 +807,18 @@ export class ProviderCliUpdates {
           ? (await this.resolveLatest(current.channel, { force: false })).latestVersion || cachedLatest
           : cachedLatest;
 
+        // Re-check idle after async re-inspect / registry fetch so a newly started turn is never disturbed.
+        await waitIfBusy();
+
         this.setJobState(provider.id, { state: "updating", message: `Updating ${provider.name}...`, error: undefined });
         try {
           await this.executePlan(current.plan, provider);
         } catch (error) {
           throw new Error(plainUpdateError(provider.name, current.plan.prefix || current.copy.binaryPath, error));
         }
+
+        // Re-check idle right before restarting so a turn that began during install finishes cleanly first.
+        await waitIfBusy();
 
         // Restart the provider process and clear cached binary location so the new copy takes over.
         this.setJobState(provider.id, { state: "restarting", message: `Restarting ${provider.name}...`, error: undefined });

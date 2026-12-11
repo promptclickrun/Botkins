@@ -198,7 +198,7 @@ export default function ProviderSettings({
       note(provider.id);
       setRefreshNotes((prev) => ({ ...prev, [provider.id]: "" }));
       try {
-        const list = await refreshModels({ provider: provider.id });
+        const list = await refreshModels({ provider: provider.id, ...(hostId ? { hostId } : {}) });
         const count = list.filter((m) => m.provider === provider.id && m.provider !== "botkins-router").length;
         setRefreshNotes((prev) => ({ ...prev, [provider.id]: "Refreshed · " + modelCountLabel(count) }));
       } catch (e) {
@@ -212,7 +212,7 @@ export default function ProviderSettings({
     setRefreshAllNote("");
     setRefreshAllError(false);
     try {
-      const list = await refreshModels();
+      const list = await refreshModels(hostId ? { hostId } : undefined);
       const count = list.filter((m) => m.provider !== "botkins-router").length;
       setRefreshAllNote("Refreshed · " + modelCountLabel(count));
     } catch (e) {

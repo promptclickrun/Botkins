@@ -689,3 +689,137 @@ test("CLI update reports EACCES permission failures and shadowed duplicate binar
   await assert.rejects(() => shadowUpdates.update("codex", { wait: true }), /still running 0\.171\.0.*duplicate copies on PATH/i);
   assert.equal(shadowUpdates.snapshot("codex")?.state, "error");
 });
+
+test("Windows npm .cmd shim detects npm prefix and package cleanly", (t) => {
+  // Test both real on-disk sibling structure and Windows-style backslash paths.
+  const winPrefix = "C:\\Users\\alice\\AppData\\Roaming\\npm";
+  const winShim = winPrefix + "\\codex.cmd";
+  const winPkgJson = winPrefix + "\\node_modules\\@openai\\codex\\package.json";
+  const fakeFs = {
+    realpathSync: (p) => p,
+    existsSync: (p) => p === winShim || p === winPkgJson,
+    readFileSync: (p) => {
+      if (p === winShim) return '@ECHO off\r\n"%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n';
+      if (p === winPkgJson) return JSON.stringify({ name: "@openai/codex", version: "0.171.0" });
+      throw new Error("ENOENT: " + p);
+    },
+  };
+  const winCopy = detectBinaryCopy(winShim, { declaredPackage: "@openai/codex", fsOps: fakeFs });
+  assert.equal(winCopy.binarySource, "npm");
+  assert.equal(winCopy.npmPrefix, winPrefix);
+  assert.equal(winCopy.npmPackage, "@openai/codex");
+  assert.equal(winCopy.packageVersion, "0.171.0");
+  const winPlan = buildUpdatePlan(winCopy, { install: { command: "npm install -g @openai/codex" } }, { platform: "win32" });
+  assert.equal(winPlan.canUpdate, true);
+  assert.equal(winPlan.kind, "npm");
+  assert.equal(winPlan.prefix, winPrefix);
+  assert.equal(winPlan.package, "@openai/codex");
+
+  // Also test sibling detection via declaredPackage when shim content is opaque.
+  const dir = tempDir(t);
+  const pkgDir = join(dir, "node_modules", "@openai", "codex");
+  mkdirSync(pkgDir, { recursive: true });
+  writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ name: "@openai/codex", version: "0.171.0" }));
+  const cmdFile = join(dir, "codex.cmd");
+  writeFileSync(cmdFile, "@ECHO off\n");
+  const siblingCopy = detectBinaryCopy(cmdFile, { declaredPackage: "@openai/codex" });
+  assert.equal(siblingCopy.binarySource, "npm");
+  assert.equal(siblingCopy.npmPrefix, dir);
+  assert.equal(siblingCopy.npmPackage, "@openai/codex");
+});
+
+test("wait-for-idle blocks on upkeep activeRuns/runningBots, hillClimber running, Botkins Router turns, and turns starting before install or restart", async (t) => {
+  const copilot = new FakeProvider("copilot", { name: "Copilot", models: [{ id: "gpt-5", name: "GPT-5" }] });
+  const codex = new FakeProvider("codex", {
+    name: "ChatGPT",
+    models: [{ id: "gpt-5.5", name: "GPT-5.5" }],
+    cli: (self) => ({
+      command: "codex",
+      install: { command: "npm install -g @openai/codex", npmPackage: "@openai/codex", channel: { kind: "npm", package: "@openai/codex" } },
+      binary: async () => "/fake/prefix/bin/codex",
+      version: async () => self.versionNow,
+    }),
+  });
+  codex.versionNow = "0.171.0";
+  const registry = new Providers([copilot, codex]);
+  const ws = new Workspace(tempDir(t), registry, () => {}, { cliUpdateAutoCheck: false });
+  t.after(() => ws.close());
+
+  assert.equal(ws.isProviderBusy("codex"), false);
+
+  // 1. Upkeep activeRuns blocks CLI replacement
+  ws.upkeep.activeRuns.set("bot-1", { runId: "u1" });
+  assert.equal(ws.isProviderBusy("codex"), true);
+  ws.upkeep.activeRuns.clear();
+  assert.equal(ws.isProviderBusy("codex"), false);
+
+  // 2. Upkeep runningBots blocks CLI replacement
+  ws.upkeep.runningBots.add("bot-1");
+  assert.equal(ws.isProviderBusy("codex"), true);
+  ws.upkeep.runningBots.clear();
+  assert.equal(ws.isProviderBusy("codex"), false);
+
+  // 3. HillClimber running blocks CLI replacement
+  ws.hillClimber = { running: new Map([["bot-1", Promise.resolve()]]) };
+  assert.equal(ws.isProviderBusy("codex"), true);
+  ws.hillClimber.running.clear();
+  assert.equal(ws.isProviderBusy("codex"), false);
+
+  // 4. Botkins Router active turn blocks CLI replacement for non-default provider (codex) instead of falling back to default (copilot)
+  ws.state.chats.push({ id: "c-router", model: { provider: "botkins-router", model: "router" } });
+  ws.active.set("c-router", { run: { status: "Working", model: { provider: "botkins-router", model: "router" } } });
+  assert.equal(ws.isProviderBusy("codex"), true, "Botkins Router turn must mark codex busy");
+  ws.active.set("c-router", { run: { status: "Working", model: "botkins-router/router" } });
+  assert.equal(ws.isProviderBusy("codex"), true, "string botkins-router ref must mark codex busy");
+  ws.active.delete("c-router");
+  assert.equal(ws.isProviderBusy("codex"), false);
+
+  // 5. Turn starting while executePlan runs blocks provider.stop() until that turn finishes
+  let busy = false;
+  let notifyIdle = null;
+  let installStartedResolve;
+  const installStarted = new Promise((r) => (installStartedResolve = r));
+  const events = [];
+  const origStop = codex.stop.bind(codex);
+  codex.stop = async () => {
+    events.push("stop");
+    await origStop();
+  };
+  const updates = new ProviderCliUpdates({
+    providers: registry,
+    dataDir: join(tempDir(t), "race"),
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ latest: "0.177.1" }) }),
+    isBusy: () => busy,
+    onIdleSubscribe: (fn) => {
+      notifyIdle = fn;
+      return () => {
+        if (notifyIdle === fn) notifyIdle = null;
+      };
+    },
+    runTool: async () => {
+      events.push("install");
+      // Simulate a new turn starting mid-install!
+      busy = true;
+      codex.versionNow = "0.177.1";
+      installStartedResolve();
+      return { code: 0, stdout: "ok", stderr: "" };
+    },
+    afterUpdate: () => registry.models({ refresh: true, provider: "codex" }),
+    idlePollMs: 40,
+  });
+  t.after(() => updates.stop());
+
+  await updates.checkOne("codex", { force: true });
+  const pending = updates.update("codex", { wait: true });
+  await installStarted;
+  await new Promise((r) => setTimeout(r, 90));
+  assert.deepEqual(events, ["install"], "stop() must wait while turn that started during install is still active");
+  assert.equal(updates.snapshot("codex")?.state, "waiting-for-idle");
+
+  // Finish the mid-install turn -> restart completes cleanly!
+  busy = false;
+  notifyIdle?.();
+  const res = await pending;
+  assert.equal(res.version, "0.177.1");
+  assert.deepEqual(events, ["install", "stop"]);
+});

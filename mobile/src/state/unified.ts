@@ -1166,6 +1166,51 @@ export function activeSettingsHostId(input: {
   return input.unified ? (input.settingsHost ?? input.primaryHostId) : input.primaryHostId;
 }
 
+/** Host-scoped capability resolution (never leaks primary capabilities onto a secondary unified host). */
+export function resolveHostCapability(input: {
+  name: string;
+  hostId?: string | null;
+  unified: boolean;
+  primaryHostId: string | null;
+  settingsHost: string | null;
+  activeCaps?: string[];
+  capsForHost: (id: string) => string[] | undefined;
+}): boolean {
+  const { name, hostId, unified, primaryHostId, settingsHost, activeCaps, capsForHost } = input;
+  if (!unified) return activeCaps?.includes(name) ?? false;
+  const targetHostId =
+    hostId !== undefined && hostId !== null
+      ? hostId
+      : activeSettingsHostId({ unified, settingsHost, primaryHostId });
+  if (!targetHostId) return false;
+  const hostCaps = capsForHost(targetHostId);
+  if (targetHostId === primaryHostId) {
+    return hostCaps ? hostCaps.includes(name) : (activeCaps?.includes(name) ?? false);
+  }
+  return hostCaps?.includes(name) ?? false;
+}
+
+/** Host-scoped member role resolution (never leaks primary owner role onto a secondary unified host). */
+export function resolveHostMember(input: {
+  hostId?: string | null;
+  unified: boolean;
+  primaryHostId: string | null;
+  settingsHost: string | null;
+  activeMember: boolean;
+  metaForHost: (id: string) => { you?: { kind?: string } } | undefined;
+}): boolean {
+  const { hostId, unified, primaryHostId, settingsHost, activeMember, metaForHost } = input;
+  if (!unified) return activeMember;
+  const targetHostId =
+    hostId !== undefined && hostId !== null
+      ? hostId
+      : activeSettingsHostId({ unified, settingsHost, primaryHostId });
+  if (!targetHostId) return activeMember;
+  const viewMeta = metaForHost(targetHostId);
+  if (viewMeta) return viewMeta.you?.kind === "member";
+  return targetHostId === primaryHostId ? activeMember : true;
+}
+
 const MEMORY_IMPORT_METHODS = new Set([
   "botMemoryImportConnectors",
   "botMemoryImportUploadChunk",
