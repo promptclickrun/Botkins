@@ -197,7 +197,7 @@ import {
   validateAttachments,
 } from "./canvas.mjs";
 import { holderSessions, migrateChatSessions, migrateSessionHolder } from "./providers/sessions.mjs";
-import { scrub } from "./link/credentials.mjs";
+import { scrub, scrubberFor } from "./link/credentials.mjs";
 import { Agents, bubbleColorField, instructionsField, migrateAgents, summaryField } from "./agents.mjs";
 import { linkLooks, lookField, migrateLooks, nextLook } from "./looks.mjs";
 import { starterById } from "./starters.mjs";
@@ -5430,13 +5430,42 @@ export class Workspace {
     return values;
   }
   activeSecrets() {
-    const out = new Set(this.vaultSecrets());
+    const vault = this.vaultSecrets();
+    const gw = this.harness?.gateway?.secret;
+    const bridge = this.harness?.bridge?.secrets?.() ?? null;
+    const c = this._activeSecretsCache;
+    if (c && c.vault === vault && c.gw === gw) {
+      if (bridge === null && c.bridge === null) return c.values;
+      if (Array.isArray(bridge) && Array.isArray(c.bridge) && bridge.length === c.bridge.length) {
+        let same = true;
+        for (let i = 0; i < bridge.length; i++) if (bridge[i] !== c.bridge[i]) { same = false; break; }
+        if (same) return c.values;
+      }
+    }
+    const out = new Set(vault);
     const add = (value) => {
       if (typeof value === "string" && value.length >= 6) out.add(value);
     };
-    add(this.harness?.gateway?.secret);
-    for (const s of this.harness?.bridge?.secrets?.() ?? []) add(s);
-    return [...out];
+    add(gw);
+    const bridgeList = bridge ? [...bridge] : null;
+    if (bridgeList) for (const s of bridgeList) add(s);
+    const values = [...out];
+    this._activeSecretsCache = { vault, gw, bridge: bridgeList, values };
+    return values;
+  }
+  /** Resolves active host secrets once for batch scrubbing (e.g. snapshots) and returns a cache key for the secret set. */
+  outputScrubber() {
+    const secrets = this.activeSecrets();
+    const compiled = scrubberFor(secrets);
+    const recentKey = this.secureInputs?.recentScrubKey?.() ?? 0;
+    const hasRecent = this.secureInputs?.hasRecentSecrets ? this.secureInputs.hasRecentSecrets() : Boolean(this.secureInputs?.scrubRecent);
+    const scrubFn = (text) => {
+      if (typeof text !== "string" || !text) return text;
+      let out = compiled.replace(text);
+      if (hasRecent) out = this.secureInputs.scrubRecent(out);
+      return out;
+    };
+    return { key: `${compiled.id}:${recentKey}`, scrub: scrubFn };
   }
   /** Redacts any active host secret or recent secure-input/OTP secret from `text` before persisting step output or returning to a model. */
   scrubOutput(text) {

@@ -121,6 +121,33 @@ export function recordChildReasoning(holder, { type, data } = {}, { scrubText } 
   return true;
 }
 
+const EMPTY_LIST = [];
+const FINISHED_CACHE_SWEEP = 1000;
+const finishedRowCache = new WeakMap();
+
+const stepSig = (step) => ({
+  lastStep: step,
+  lastStepId: step?.id,
+  lastStepStatus: step?.status,
+  lastStepName: step?.name,
+  lastStepSource: step?.source,
+  lastStepLabel: step?.label,
+  lastStepStarted: step?.started,
+  lastStepFinished: step?.finished,
+  lastStepMore: Boolean(step && (step.more || step.input || step.output)),
+});
+
+const stepMatches = (sig, step) =>
+  sig.lastStep === step &&
+  sig.lastStepId === step?.id &&
+  sig.lastStepStatus === step?.status &&
+  sig.lastStepName === step?.name &&
+  sig.lastStepSource === step?.source &&
+  sig.lastStepLabel === step?.label &&
+  sig.lastStepStarted === step?.started &&
+  sig.lastStepFinished === step?.finished &&
+  sig.lastStepMore === Boolean(step && (step.more || step.input || step.output));
+
 /**
  * Every subagent and teammate worker that runs now or ended lately, newest first, for Activity and
  * Threads ("child-work-v1"). It is read from the runs, so nothing new is saved: a child is the
@@ -130,32 +157,127 @@ export function recordChildReasoning(holder, { type, data } = {}, { scrubText } 
  * from another fork never bleed into the active fork or Threads/Activity.
  */
 export function childWorkList(ws, now = Date.now()) {
-  const liveRuns = new Set([...ws.childWork.live.values()].map(({ task }) => task.run?.id));
-  const chatById = new Map((ws.state.chats ?? []).map((chat) => [chat.id, chat]));
+  const liveRuns = new Set();
+  for (const { task } of ws.childWork.live.values()) {
+    if (task.run?.id !== undefined) liveRuns.add(task.run.id);
+  }
+  const chatsById = new Map();
+  for (const chat of ws.state.chats ?? EMPTY_LIST) {
+    if (!chatsById.has(chat.id)) chatsById.set(chat.id, chat);
+  }
+  const botsById = new Map();
+  for (const bot of ws.state.bots ?? EMPTY_LIST) {
+    if (!botsById.has(bot.id)) botsById.set(bot.id, bot);
+  }
+  let hIdx = null;
+  const handoffIndex = () => {
+    if (hIdx) return hIdx;
+    const runsById = new Map();
+    const runsByChatId = new Map();
+    for (const r of ws.state.runs ?? EMPTY_LIST) {
+      if (r?.id && !runsById.has(r.id)) runsById.set(r.id, r);
+      if (r?.chatId && !runsByChatId.has(r.chatId)) runsByChatId.set(r.chatId, r);
+    }
+    const tasksById = new Map();
+    for (const t of ws.state.tasks ?? EMPTY_LIST) {
+      if (t?.id && !tasksById.has(t.id)) tasksById.set(t.id, t);
+    }
+    hIdx = { runsById, runsByChatId, tasksById };
+    return hIdx;
+  };
+  const ownScrub = Object.hasOwn(ws, "scrubOutput");
+  const batch = !ownScrub && typeof ws.outputScrubber === "function" ? ws.outputScrubber() : null;
+  const scrub = batch ? batch.scrub : scrubber(ws);
+  const scrubKey = batch ? batch.key : null;
+  let cache = null;
+  if (scrubKey !== null) {
+    cache = finishedRowCache.get(ws);
+    if (!cache) {
+      cache = new Map();
+      finishedRowCache.set(ws, cache);
+    }
+  }
+  const seen = cache && cache.size > FINISHED_CACHE_SWEEP ? new Set() : null;
+  const ctx = { chatsById, botsById, handoffIndex, scrub, scrubKey, cache, seen };
   const running = [], finished = [];
+  const cutoff = now - CHILD_WORK_KEEP_MS;
   const place = (row) => {
     if (row.status === "running" || row.status === "waiting") running.push(row);
-    else if ((row.finished ?? row.started) >= now - CHILD_WORK_KEEP_MS) finished.push(row);
+    else if ((row.finished ?? row.started) >= cutoff) finished.push(row);
   };
   for (const run of ws.state.runs) {
-    if (!run.agents?.length && !run.calls?.length && !run.taskHandoffs?.length) continue;
-    const chat = chatById.get(run.chatId);
+    const hasAgents = run.agents?.length > 0;
+    const hasCalls = run.calls?.length > 0;
+    const hasHandoffs = run.taskHandoffs?.length > 0;
+    if (!hasAgents && !hasCalls && !hasHandoffs) continue;
+    const chat = chatsById.get(run.chatId);
     if (chat?.main && run.forkId !== chat.activeFork) continue;
-    const old = (run.finished ?? run.time) < now - CHILD_WORK_KEEP_MS && run.status !== "Working" && !liveRuns.has(run.id);
+    const old = (run.finished ?? run.time) < cutoff && run.status !== "Working" && !liveRuns.has(run.id);
     // A task handed to another bot outlives the turn that made it: its row stays while the task works or waits on you.
-    for (const handoff of run.taskHandoffs ?? []) {
-      const row = handoffRow(ws, run, handoff);
-      if (row && (!old || row.status === "running" || row.status === "waiting")) place(row);
+    if (hasHandoffs) {
+      for (const handoff of run.taskHandoffs) {
+        const row = handoffRow(ws, run, handoff, ctx);
+        if (row && (!old || row.status === "running" || row.status === "waiting")) place(row);
+      }
     }
     if (old) continue;
-    for (const call of run.calls ?? []) place(callRow(ws, run, call));
-    for (const agent of run.agents ?? []) {
-      // Nested Router pre-work workers (Draft/Review/Revise/Escalate) launched on behalf of a parent subagent
-      // or teammate ask roll up into that parent task's single row instead of showing duplicate rows (with the
-      // parent stuck on "Starting").
-      if (agent.parentAgentId && run.agents.some((parent) => parent.id === agent.parentAgentId)) continue;
-      place(childRow(ws, run, agent));
+    if (hasCalls) {
+      for (const call of run.calls) place(callRow(ws, run, call, ctx));
     }
+    if (hasAgents) {
+      let agentIds = null;
+      let nestedByParent = null;
+      if (run.agents.length > 1) {
+        agentIds = new Set();
+        for (const a of run.agents) {
+          agentIds.add(a.id);
+          if (a.parentAgentId) {
+            nestedByParent ??= new Map();
+            let list = nestedByParent.get(a.parentAgentId);
+            if (!list) {
+              list = [];
+              nestedByParent.set(a.parentAgentId, list);
+            }
+            list.push(a);
+          }
+        }
+      }
+      let teamworkById = null;
+      if (run.teamwork?.length) {
+        teamworkById = new Map();
+        for (const entry of run.teamwork) if (!teamworkById.has(entry.id)) teamworkById.set(entry.id, entry);
+      }
+      let stepsByAgentId = null;
+      const runIndex = {
+        teamworkById,
+        nestedByParent,
+        stepsFor(agentId) {
+          if (!stepsByAgentId) {
+            stepsByAgentId = new Map();
+            for (const step of run.steps ?? EMPTY_LIST) {
+              if (!step.agentId) continue;
+              let list = stepsByAgentId.get(step.agentId);
+              if (!list) {
+                list = [];
+                stepsByAgentId.set(step.agentId, list);
+              }
+              list.push(step);
+            }
+          }
+          return stepsByAgentId.get(agentId) ?? EMPTY_LIST;
+        },
+      };
+      for (const agent of run.agents) {
+        // Nested Router pre-work workers (Draft/Review/Revise/Escalate) launched on behalf of a parent subagent
+        // or teammate ask roll up into that parent task's single row instead of showing duplicate rows (with the
+        // parent stuck on "Starting").
+        if (agent.parentAgentId && (agentIds ? agentIds.has(agent.parentAgentId) : agent.parentAgentId === agent.id)) continue;
+        place(childRow(ws, run, agent, ctx, runIndex));
+      }
+    }
+  }
+  if (seen) {
+    for (const key of cache.keys()) if (!seen.has(key)) cache.delete(key);
   }
   const newest = (a, b) => (b.finished ?? b.started) - (a.finished ?? a.started);
   return [...running.sort((a, b) => b.started - a.started), ...finished.sort(newest).slice(0, CHILD_WORK_KEEP)];
@@ -207,23 +329,59 @@ const callSteps = (run, call) => (run.steps ?? []).filter((step) => step.botId =
  * A bot that answered a turn because it was called: an @mention, or a project chat handing the
  * turn to it (`run.calls`, desktop/workspace.mjs). It is a worker row like any other.
  */
-function callRow(ws, run, call) {
-  const scrub = scrubber(ws);
-  const steps = callSteps(run, call);
-  const last = steps.at(-1);
-  const chat = ws.state.chats.find((entry) => entry.id === run.chatId);
+function callRow(ws, run, call, ctx = null) {
+  const chat = ctx ? ctx.chatsById.get(run.chatId) : ws.state.chats.find((entry) => entry.id === run.chatId);
+  const botName = (ctx ? ctx.botsById.get(call.botId) : ws.state.bots.find((b) => b.id === call.botId))?.name;
   const active = ws.active?.get(run.chatId);
   const live = call.status === "running" && active?.run === run;
+  const runSteps = run.steps ?? EMPTY_LIST;
+  const runLastStep = runSteps.at(-1);
+  const failure = run.failures?.find((f) => f.botId === call.botId)?.detail;
+  const cacheKey = ctx?.cache ? `c:${run.id}:${call.id}` : null;
+  if (cacheKey && ctx.seen) ctx.seen.add(cacheKey);
+  if (cacheKey && !live) {
+    const hit = ctx.cache.get(cacheKey);
+    if (hit) {
+      const s = hit.sig;
+      if (
+        s.scrubKey === ctx.scrubKey &&
+        s.callStatus === call.status &&
+        s.callFinished === call.finished &&
+        s.callStarted === call.started &&
+        s.callBotId === call.botId &&
+        s.callModel === call.model &&
+        s.callReasoningEffort === call.reasoningEffort &&
+        s.runFinished === run.finished &&
+        s.runForkId === run.forkId &&
+        s.chatBotId === chat?.botId &&
+        s.botName === botName &&
+        s.failure === failure &&
+        s.runStepsLen === runSteps.length &&
+        s.runLastStep === runLastStep &&
+        stepMatches(s, s.lastStep)
+      ) {
+        return hit.row;
+      }
+    }
+  }
+  const scrub = ctx ? ctx.scrub : scrubber(ws);
+  let stepsCount = 0;
+  let last;
+  for (const step of runSteps) {
+    if (step.botId === call.botId && !step.agentId) {
+      stepsCount++;
+      last = step;
+    }
+  }
   const waiting = live && active.speaker === call.botId && ws.interactions.openFor(active).length > 0;
   const status = waiting ? "waiting" : live ? "running" : CALL_STATUS[call.status] === "running" ? "stopped" : CALL_STATUS[call.status] ?? "done";
   const ended = status !== "running" && status !== "waiting";
   const finished = call.finished ?? (ended ? run.finished ?? call.started : undefined);
-  const failure = run.failures?.find((f) => f.botId === call.botId)?.detail;
   const intent = live && active.speaker === call.botId ? clip(scrub(active.intent), 200) : undefined;
-  return {
+  const row = {
     id: call.id,
     kind: "agent",
-    label: clip(ws.state.bots.find((b) => b.id === call.botId)?.name, 80) ?? "Agent",
+    label: clip(botName, 80) ?? "Agent",
     chatId: run.chatId,
     runId: run.id,
     ...(run.forkId && { forkId: run.forkId }),
@@ -236,20 +394,55 @@ function callRow(ws, run, call) {
     ...(finished && { finished }),
     ...(intent && { intent }),
     ...(last && { latest: stepView(last, scrub) }),
-    steps: steps.length,
+    steps: stepsCount,
     ...(status === "failed" && failure && { detail: clip(scrub(failure), 300) }),
     // Stop ends the turn the call is part of: it is the person's turn, answered by this bot.
     ...(live && { stoppable: true }),
     ...(waiting && { requests: ws.interactions.openFor(active).map((view) => view.id) }),
   };
+  if (cacheKey && ended && !live) {
+    ctx.cache.set(cacheKey, {
+      sig: {
+        scrubKey: ctx.scrubKey,
+        callStatus: call.status,
+        callFinished: call.finished,
+        callStarted: call.started,
+        callBotId: call.botId,
+        callModel: call.model,
+        callReasoningEffort: call.reasoningEffort,
+        runFinished: run.finished,
+        runForkId: run.forkId,
+        chatBotId: chat?.botId,
+        botName,
+        failure,
+        runStepsLen: runSteps.length,
+        runLastStep,
+        ...stepSig(last),
+      },
+      row,
+    });
+  }
+  return row;
 }
 
 /** The newest run of a task's own chat: the work the called bot does for it. */
-const taskRun = (ws, task) =>
-  (task?.runId && ws.state.runs.find((r) => r.id === task.runId)) ||
-  (task?.chatId && ws.state.runs.find((r) => r.chatId === task.chatId)) ||
-  (task?.threadChatId && ws.state.runs.find((r) => r.chatId === task.threadChatId)) ||
-  undefined;
+const taskRun = (ws, task, hIdx = null) => {
+  if (!task) return undefined;
+  if (hIdx) {
+    return (
+      (task.runId && hIdx.runsById.get(task.runId)) ||
+      (task.chatId && hIdx.runsByChatId.get(task.chatId)) ||
+      (task.threadChatId && hIdx.runsByChatId.get(task.threadChatId)) ||
+      undefined
+    );
+  }
+  return (
+    (task.runId && ws.state.runs.find((r) => r.id === task.runId)) ||
+    (task.chatId && ws.state.runs.find((r) => r.chatId === task.chatId)) ||
+    (task.threadChatId && ws.state.runs.find((r) => r.chatId === task.threadChatId)) ||
+    undefined
+  );
+};
 
 /** The task a handoff gave, or undefined once it was deleted. Never throws, unlike `Tasks.get`. */
 const handedTask = (ws, handoff) => ws.state.tasks?.find((t) => t.id === handoff.taskId);
@@ -257,17 +450,62 @@ const handedTask = (ws, handoff) => ws.state.tasks?.find((t) => t.id === handoff
 export const taskStopped = (task) => (task.status === "working" && task.stoppedAt != null) || (task.status === "blocked" && task.problem === "Stopped");
 
 /** A task this chat's bot handed to another bot on the Task Board (`run.taskHandoffs`). Null when the task is gone. */
-function handoffRow(ws, run, handoff) {
-  const task = handedTask(ws, handoff);
+function handoffRow(ws, run, handoff, ctx = null) {
+  const hIdx = ctx ? ctx.handoffIndex() : null;
+  const task = hIdx ? hIdx.tasksById.get(handoff.taskId) : handedTask(ws, handoff);
   if (!task) return null;
-  const scrub = scrubber(ws);
-  const work = taskRun(ws, task);
-  const steps = work?.steps ?? [];
+  const work = taskRun(ws, task, hIdx);
+  const steps = work?.steps ?? EMPTY_LIST;
   const last = steps.at(-1);
-  const chat = ws.state.chats.find((entry) => entry.id === run.chatId);
-  const thread = task.threadChatId ? ws.state.chats.find((entry) => entry.id === task.threadChatId) : undefined;
+  const chat = ctx ? ctx.chatsById.get(run.chatId) : ws.state.chats.find((entry) => entry.id === run.chatId);
+  const thread = task.threadChatId ? (ctx ? ctx.chatsById.get(task.threadChatId) : ws.state.chats.find((entry) => entry.id === task.threadChatId)) : undefined;
   const working = !!task.chatId && ws.active?.get(task.chatId)?.run === work && work?.status === "Working";
   const shipActive = Boolean(ws.pipelines?.starting?.has(task.id));
+  const cacheKey = ctx?.cache ? `h:${run.id}:${handoff.id}` : null;
+  if (cacheKey && ctx.seen) ctx.seen.add(cacheKey);
+  if (cacheKey && !working && !shipActive) {
+    const hit = ctx.cache.get(cacheKey);
+    if (hit) {
+      const s = hit.sig;
+      if (
+        s.scrubKey === ctx.scrubKey &&
+        s.task === task &&
+        s.taskStatus === task.status &&
+        s.taskUpdatedAt === task.updatedAt &&
+        s.taskTitle === task.title &&
+        s.taskProblem === task.problem &&
+        s.taskResult === task.result &&
+        s.taskStoppedAt === task.stoppedAt &&
+        s.taskPrMerged === task.prMerged &&
+        s.taskPrState === task.prState &&
+        s.taskMergeCommit === task.mergeCommit &&
+        s.taskMergedSha === task.mergedSha &&
+        s.taskGate === task.gate &&
+        s.taskGateWaitLen === task.gate?.waitingOn?.length &&
+        s.taskAssigneeKind === task.assignee?.kind &&
+        s.taskReviewerBotId === task.reviewerBotId &&
+        s.taskReview === task.review &&
+        s.handoffStopped === handoff.stopped &&
+        s.handoffFinished === handoff.finished &&
+        s.handoffStarted === handoff.started &&
+        s.handoffBotId === handoff.botId &&
+        s.chatBotId === chat?.botId &&
+        s.runForkId === run.forkId &&
+        s.threadJobState === thread?.job?.state &&
+        s.work === work &&
+        s.workStatus === work?.status &&
+        s.workFinished === work?.finished &&
+        s.stepsLen === steps.length &&
+        s.modelProvider === work?.model?.provider &&
+        s.modelId === work?.model?.model &&
+        s.reasoningEffort === work?.model?.reasoningEffort &&
+        stepMatches(s, last)
+      ) {
+        return hit.row;
+      }
+    }
+  }
+  const scrub = ctx ? ctx.scrub : scrubber(ws);
   const merged =
     task.status === "done" ||
     task.prMerged === true ||
@@ -296,7 +534,7 @@ function handoffRow(ws, run, handoff) {
         ? clip(scrub(task.problem), 300)
         : undefined;
   const resultPreview = status === "done" && task.result ? clip(scrub(task.result).trim(), 200) : undefined;
-  return {
+  const row = {
     id: handoff.id,
     kind: "task",
     label: clip(scrub(task.title), 80) ?? "Task",
@@ -318,25 +556,127 @@ function handoffRow(ws, run, handoff) {
     ...(working && { stoppable: true }),
     ...(resultPreview && { resultPreview }),
   };
+  if (cacheKey && ended && !working && !shipActive) {
+    ctx.cache.set(cacheKey, {
+      sig: {
+        scrubKey: ctx.scrubKey,
+        task,
+        taskStatus: task.status,
+        taskUpdatedAt: task.updatedAt,
+        taskTitle: task.title,
+        taskProblem: task.problem,
+        taskResult: task.result,
+        taskStoppedAt: task.stoppedAt,
+        taskPrMerged: task.prMerged,
+        taskPrState: task.prState,
+        taskMergeCommit: task.mergeCommit,
+        taskMergedSha: task.mergedSha,
+        taskGate: task.gate,
+        taskGateWaitLen: task.gate?.waitingOn?.length,
+        taskAssigneeKind: task.assignee?.kind,
+        taskReviewerBotId: task.reviewerBotId,
+        taskReview: task.review,
+        handoffStopped: handoff.stopped,
+        handoffFinished: handoff.finished,
+        handoffStarted: handoff.started,
+        handoffBotId: handoff.botId,
+        chatBotId: chat?.botId,
+        runForkId: run.forkId,
+        threadJobState: thread?.job?.state,
+        work,
+        workStatus: work?.status,
+        workFinished: work?.finished,
+        stepsLen: steps.length,
+        modelProvider: work?.model?.provider,
+        modelId: work?.model?.model,
+        reasoningEffort: work?.model?.reasoningEffort,
+        ...stepSig(last),
+      },
+      row,
+    });
+  }
+  return row;
 }
 
 /** One child as the list shows it. `waiting` means it waits on a request the person has to answer. */
-function childRow(ws, run, agent) {
-  const ask = run.teamwork?.find((entry) => entry.id === agent.id);
-  const nested = (run.agents ?? []).filter((entry) => entry.parentAgentId === agent.id);
-  const nestedIds = nested.length ? new Set(nested.map((entry) => entry.id)) : null;
-  const ownSteps = ask ? ask.steps ?? [] : (run.steps ?? []).filter((step) => step.agentId === agent.id);
-  const nestedSteps = nestedIds ? (run.steps ?? []).filter((step) => nestedIds.has(step.agentId)) : [];
-  const steps = nestedSteps.length ? [...nestedSteps, ...ownSteps].sort((a, b) => (a.started ?? 0) - (b.started ?? 0)) : ownSteps;
+function childRow(ws, run, agent, ctx = null, runIndex = null) {
+  const ask = runIndex ? runIndex.teamworkById?.get(agent.id) : run.teamwork?.find((entry) => entry.id === agent.id);
+  const nested = runIndex ? (runIndex.nestedByParent?.get(agent.id) ?? EMPTY_LIST) : (run.agents ?? []).filter((entry) => entry.parentAgentId === agent.id);
   const live = ws.childWork.live.get(agent.id);
-  const nestedLive = nested.some((entry) => ws.childWork.live.has(entry.id));
-  const nestedOpen = nested.flatMap((entry) => {
-    const childLive = ws.childWork.live.get(entry.id);
-    return childLive ? ws.interactions.openFor(childLive.task) : [];
-  });
-  const open = [...(live ? ws.interactions.openFor(live.task) : []), ...nestedOpen];
-  const rawStatus = STATUS[agent.status] ?? "running";
+  const nestedLive = nested.length ? nested.some((entry) => ws.childWork.live.has(entry.id)) : false;
   const runEnded = run.status !== "Working" && ws.active?.get(run.chatId)?.run !== run;
+  const chat = ctx ? ctx.chatsById.get(run.chatId) : ws.state.chats.find((entry) => entry.id === run.chatId);
+  const runSteps = run.steps ?? EMPTY_LIST;
+  const runLastStep = runSteps.at(-1);
+  const askSteps = ask?.steps ?? EMPTY_LIST;
+  const askLastStep = askSteps.at(-1);
+  const nestedStamp = nested.length ? nested.map((e) => `${e.id}:${e.status}:${e.finished ?? ""}:${e.intent ?? ""}`).join("|") : "";
+  const cacheKey = ctx?.cache ? `a:${run.id}:${agent.id}` : null;
+  if (cacheKey && ctx.seen) ctx.seen.add(cacheKey);
+  if (cacheKey && runEnded && !live && !nestedLive) {
+    const hit = ctx.cache.get(cacheKey);
+    if (hit) {
+      const s = hit.sig;
+      if (
+        s.scrubKey === ctx.scrubKey &&
+        s.agentStatus === agent.status &&
+        s.agentFinished === agent.finished &&
+        s.agentStarted === agent.started &&
+        s.agentName === agent.name &&
+        s.agentDetail === agent.detail &&
+        s.agentIntent === agent.intent &&
+        s.agentResult === agent.result &&
+        s.agentModel === agent.model &&
+        s.agentReasoningEffort === agent.reasoningEffort &&
+        s.agentChildWork === agent.childWork &&
+        s.agentStoppable === agent.stoppable &&
+        s.agentParentAgentId === agent.parentAgentId &&
+        s.runStatus === run.status &&
+        s.runFinished === run.finished &&
+        s.runForkId === run.forkId &&
+        s.runTaskId === run.taskId &&
+        s.runStepsLen === runSteps.length &&
+        s.runLastStep === runLastStep &&
+        s.runAgentsLen === (run.agents?.length ?? 0) &&
+        s.chatBotId === chat?.botId &&
+        s.ask === ask &&
+        s.askReply === ask?.reply &&
+        s.askError === ask?.error &&
+        s.askIntent === ask?.intent &&
+        s.askBotId === ask?.botId &&
+        s.askHost === ask?.remote?.hostName &&
+        s.askStepsLen === askSteps.length &&
+        s.askLastStep === askLastStep &&
+        s.nestedStamp === nestedStamp &&
+        stepMatches(s, s.lastStep)
+      ) {
+        return hit.row;
+      }
+    }
+  }
+  const ownSteps = ask ? askSteps : (runIndex ? runIndex.stepsFor(agent.id) : runSteps.filter((step) => step.agentId === agent.id));
+  let steps = ownSteps;
+  if (nested.length) {
+    let nestedSteps;
+    if (runIndex) {
+      nestedSteps = [];
+      for (const entry of nested) {
+        for (const step of runIndex.stepsFor(entry.id)) nestedSteps.push(step);
+      }
+    } else {
+      const nestedIds = new Set(nested.map((entry) => entry.id));
+      nestedSteps = runSteps.filter((step) => nestedIds.has(step.agentId));
+    }
+    if (nestedSteps.length) steps = [...nestedSteps, ...ownSteps].sort((a, b) => (a.started ?? 0) - (b.started ?? 0));
+  }
+  const nestedOpen = nested.length
+    ? nested.flatMap((entry) => {
+        const childLive = ws.childWork.live.get(entry.id);
+        return childLive ? ws.interactions.openFor(childLive.task) : [];
+      })
+    : EMPTY_LIST;
+  const open = live || nestedOpen.length ? [...(live ? ws.interactions.openFor(live.task) : []), ...nestedOpen] : EMPTY_LIST;
+  const rawStatus = STATUS[agent.status] ?? "running";
   const backgroundRunning = Boolean(agent.childWork && !agent.finished && (live || nestedLive || agent.stoppable));
   const status = open.length
     ? "waiting"
@@ -346,15 +686,15 @@ function childRow(ws, run, agent) {
   const ended = status !== "running" && status !== "waiting";
   const finished = agent.finished ?? (ended ? run.finished ?? agent.started : undefined);
   const last = steps.at(-1);
-  const activeNested = nested.findLast((entry) => (STATUS[entry.status] ?? "running") === "running");
+  const activeNested = nested.length ? nested.findLast((entry) => (STATUS[entry.status] ?? "running") === "running") : undefined;
   const detail = status === "failed" || status === "stopped" ? clip(agent.detail ?? ask?.error, 300) : undefined;
-  const scrub = (value) => (typeof value === "string" && value && typeof ws.scrubOutput === "function" ? ws.scrubOutput(value) : value);
+  const scrub = ctx ? ctx.scrub : scrubber(ws);
   const intent =
     clip(scrub(agent.intent ?? ask?.intent), 200) ??
     (activeNested ? clip(scrub(activeNested.intent) ?? activeNested.name, 200) : undefined);
   // The start of its answer once it finished, for the row's one-line preview (childWorkDetail sends all of it).
   const resultPreview = status === "done" ? clip(scrub(ask?.reply ?? agent.result)?.trim(), 200) : undefined;
-  return {
+  const row = {
     id: agent.id,
     kind: ask ? "teammate" : agent.childWork ? "subagent" : "helper",
     label: clip(agent.name, 80) ?? "Helper",
@@ -362,7 +702,7 @@ function childRow(ws, run, agent) {
     runId: run.id,
     ...(run.forkId && { forkId: run.forkId }),
     ...(run.taskId && { taskId: run.taskId }),
-    botId: ws.state.chats.find((chat) => chat.id === run.chatId)?.botId,
+    botId: chat?.botId,
     ...(ask && { workerBotId: ask.botId }),
     ...(ask?.remote && { host: ask.remote.hostName }),
     ...(agent.model && { model: agent.model }),
@@ -382,6 +722,45 @@ function childRow(ws, run, agent) {
     ...(agent.parentAgentId && { parentAgentId: agent.parentAgentId }),
     ...(resultPreview && { resultPreview }),
   };
+  if (cacheKey && ended && runEnded && !live && !nestedLive && !open.length) {
+    ctx.cache.set(cacheKey, {
+      sig: {
+        scrubKey: ctx.scrubKey,
+        agentStatus: agent.status,
+        agentFinished: agent.finished,
+        agentStarted: agent.started,
+        agentName: agent.name,
+        agentDetail: agent.detail,
+        agentIntent: agent.intent,
+        agentResult: agent.result,
+        agentModel: agent.model,
+        agentReasoningEffort: agent.reasoningEffort,
+        agentChildWork: agent.childWork,
+        agentStoppable: agent.stoppable,
+        agentParentAgentId: agent.parentAgentId,
+        runStatus: run.status,
+        runFinished: run.finished,
+        runForkId: run.forkId,
+        runTaskId: run.taskId,
+        runStepsLen: runSteps.length,
+        runLastStep,
+        runAgentsLen: run.agents?.length ?? 0,
+        chatBotId: chat?.botId,
+        ask,
+        askReply: ask?.reply,
+        askError: ask?.error,
+        askIntent: ask?.intent,
+        askBotId: ask?.botId,
+        askHost: ask?.remote?.hostName,
+        askStepsLen: askSteps.length,
+        askLastStep,
+        nestedStamp,
+        ...stepSig(last),
+      },
+      row,
+    });
+  }
+  return row;
 }
 
 /** One child in full, for its Open view: the task it was given, every step (without tool text: `stepDetail` reads that), any captured reasoning, and its result. */

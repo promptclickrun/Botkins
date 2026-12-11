@@ -1079,6 +1079,7 @@ export class SecureInputs {
   #activeOtpCodes = new Map(); // active 4-8 digit OTP code -> expiresAt (targeted short-OTP redaction without blanking unrelated short numbers)
   #inFlight = new Map();
   #recentSecrets = new Map(); // secret -> expiresAt (TTL 10 min) for host-side browser tool scrubbing
+  #recentRev = 0;
 
   constructor(
     ws,
@@ -1350,7 +1351,10 @@ export class SecureInputs {
     for (const grant of this.#grants.values()) if (!chatId || grant.chatId === chatId) this.#forget(grant);
     for (const entry of [...this.#otpHandles.values()]) if (!chatId || entry.chatId === chatId) this.#forgetOtp(entry, { notify: false });
     for (const [controller, id] of this.#inFlight) if (!chatId || chatId === id) controller.abort();
-    if (!chatId) this.#recentSecrets.clear();
+    if (!chatId && this.#recentSecrets.size) {
+      this.#recentSecrets.clear();
+      this.#recentRev++;
+    }
   }
 
   #forgetOtp(entry, { notify = true } = {}) {
@@ -1764,32 +1768,76 @@ export class SecureInputs {
   rememberOtpCode(code, ttlMs = this.otpTtlMs) {
     if (typeof code !== "string" || !/^\d{4,8}$/.test(code)) return;
     const now = this.now();
+    let changed = !this.#activeOtpCodes.has(code);
     for (const [k, exp] of this.#activeOtpCodes) {
-      if (exp <= now) this.#activeOtpCodes.delete(k);
+      if (exp <= now) {
+        this.#activeOtpCodes.delete(k);
+        changed = true;
+      }
     }
     this.#activeOtpCodes.set(code, now + ttlMs);
     while (this.#activeOtpCodes.size > 32) {
       const oldest = this.#activeOtpCodes.keys().next().value;
       if (oldest === undefined) break;
       this.#activeOtpCodes.delete(oldest);
+      changed = true;
     }
+    if (changed) this.#recentRev++;
     if (code.length >= 6) this.rememberSecrets([code], ttlMs);
   }
 
   rememberSecrets(list, ttlMs = 10 * 60_000) {
     const now = Date.now();
+    let changed = false;
     for (const [k, exp] of this.#recentSecrets) {
-      if (exp <= now) this.#recentSecrets.delete(k);
+      if (exp <= now) {
+        this.#recentSecrets.delete(k);
+        changed = true;
+      }
     }
     for (const value of list ?? []) {
       if (typeof value !== "string" || value.length < 4) continue;
+      if (!this.#recentSecrets.has(value)) changed = true;
       this.#recentSecrets.set(value, now + ttlMs);
     }
     while (this.#recentSecrets.size > 64) {
       const oldest = this.#recentSecrets.keys().next().value;
       if (oldest === undefined) break;
       this.#recentSecrets.delete(oldest);
+      changed = true;
     }
+    if (changed) this.#recentRev++;
+  }
+
+  hasRecentSecrets() {
+    return this.#recentSecrets.size > 0 || this.#activeOtpCodes.size > 0;
+  }
+
+  /** Monotonic revision of active recent/OTP secrets for snapshot row caching. */
+  recentScrubKey() {
+    if (this.#recentSecrets.size) {
+      const now = Date.now();
+      let changed = false;
+      for (const [secret, exp] of this.#recentSecrets) {
+        if (exp <= now) {
+          this.#recentSecrets.delete(secret);
+          changed = true;
+        }
+      }
+      if (changed) this.#recentRev++;
+    }
+    if (this.#activeOtpCodes.size) {
+      const now = this.now();
+      let changed = false;
+      for (const [code, exp] of this.#activeOtpCodes) {
+        if (exp <= now) {
+          this.#activeOtpCodes.delete(code);
+          changed = true;
+        }
+      }
+      if (changed) this.#recentRev++;
+    }
+    return this.#recentRev;
   }
 
   scrubRecent(text) {
@@ -1798,19 +1846,27 @@ export class SecureInputs {
     if (this.#recentSecrets.size) {
       const now = Date.now();
       const active = [];
+      let changed = false;
       for (const [secret, exp] of this.#recentSecrets) {
-        if (exp <= now) this.#recentSecrets.delete(secret);
-        else active.push(secret);
+        if (exp <= now) {
+          this.#recentSecrets.delete(secret);
+          changed = true;
+        } else active.push(secret);
       }
+      if (changed) this.#recentRev++;
       if (active.length) out = scrub(out, active);
     }
     if (this.#activeOtpCodes.size) {
       const now = this.now();
       const activeOtps = [];
+      let changed = false;
       for (const [code, exp] of this.#activeOtpCodes) {
-        if (exp <= now) this.#activeOtpCodes.delete(code);
-        else activeOtps.push(code);
+        if (exp <= now) {
+          this.#activeOtpCodes.delete(code);
+          changed = true;
+        } else activeOtps.push(code);
       }
+      if (changed) this.#recentRev++;
       if (activeOtps.length) out = scrubActiveOtpCodes(out, activeOtps);
     }
     return out;

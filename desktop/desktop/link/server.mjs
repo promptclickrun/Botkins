@@ -2740,31 +2740,34 @@ export class LinkHost extends EventEmitter {
     const principal = session.deviceId === undefined ? { kind: "owner" } : this.principal(session.deviceId);
     if (!principal) throw new Failure("This device is no longer on the team.");
     session.principal = principal;
-    const state = this.backend.snapshot();
+    // Build the snapshot lazily so idle owner polls (link.sync/link.follow) do not rebuild state on every RPC.
+    let stateCache = null;
+    const getState = () => (stateCache ??= this.backend.snapshot());
     const isFollow = method === "link.follow";
     const cancel = method === "link.unfollow";
     const deviceKindOf = this.store.device(session.deviceId)?.kind;
     const refusal = authorize(principal, this.store.data.team, isFollow || cancel ? "link.sync" : method, args, {
-      bot: (id) => (state.bots ?? []).find((bot) => bot.id === id),
-      botBundle: (id) => currentBotBundle((state.bots ?? []).find(bot => bot.id === id), state.chats ?? [], personOf(principal)),
-      chat: (id) => (state.chats ?? []).find((chat) => chat.id === id),
+      bot: (id) => (getState().bots ?? []).find((bot) => bot.id === id),
+      botBundle: (id) => currentBotBundle((getState().bots ?? []).find(bot => bot.id === id), getState().chats ?? [], personOf(principal)),
+      chat: (id) => (getState().chats ?? []).find((chat) => chat.id === id),
       gadget: deviceKindOf === "gadget",
       browser: deviceKindOf === "browser",
-      request: (id) => (state.requests ?? []).find((request) => request.id === id),
+      request: (id) => (getState().requests ?? []).find((request) => request.id === id),
       // A script command that Botkins keeps: a member may not remove, turn off or replace it (team.mjs).
-      scriptCommand: (name) => Object.hasOwn(state.skills?.scripts ?? {}, name),
-      run: (id) => (state.runs ?? []).find((run) => run.id === id),
-      task: (id) => (state.tasks ?? []).find((task) => task.id === id),
-      workflow: (id) => (state.workflows ?? []).find((wf) => wf.id === id),
-      workflowRun: (id) => (state.workflowRuns ?? []).find((run) => run.id === id),
+      scriptCommand: (name) => Object.hasOwn(getState().skills?.scripts ?? {}, name),
+      run: (id) => (getState().runs ?? []).find((run) => run.id === id),
+      task: (id) => (getState().tasks ?? []).find((task) => task.id === id),
+      workflow: (id) => (getState().workflows ?? []).find((wf) => wf.id === id),
+      workflowRun: (id) => (getState().workflowRuns ?? []).find((run) => run.id === id),
       // The app says who made each routine once it names "routine-owner-v1".
       routineOwners: Array.isArray(this.backend.capabilities) && this.backend.capabilities.includes("routine-owner-v1"),
       // With spaces, a call also needs the space of the panel or card it names.
-      ...(Array.isArray(state.spaces) && {
-        space: (id) => state.spaces.find((space) => space.id === id),
-        panel: (id) => (state.panels ?? []).find((panel) => panel.id === id),
-        card: (id) => (state.board ?? []).find((item) => item.id === id),
-      }),
+      get space() {
+        const spaces = getState().spaces;
+        return Array.isArray(spaces) ? (id) => spaces.find((space) => space.id === id) : undefined;
+      },
+      panel: (id) => (getState().panels ?? []).find((panel) => panel.id === id),
+      card: (id) => (getState().board ?? []).find((item) => item.id === id),
     });
     if (refusal) throw new Failure(refusal);
     if (method === "link.profile.bind") {
@@ -2799,8 +2802,8 @@ export class LinkHost extends EventEmitter {
     if (principal.kind === "member") {
       // A member's own view: kept here, not in the workspace, so it is nobody else's.
       // Archiving their own Main chat retires it for everyone it belongs to (only them): the app does that.
-      const retiring = method === "setChatFlags" && args[1]?.archived === true && state.chats?.some(c => c.id === args[0] && c.main && c.createdBy === principal.memberId);
-      if (!retiring && (method === "setChatFlags" || method === "markChatsRead" || method === "reorderBots")) return this.memberView(principal, method, args, state);
+      const retiring = method === "setChatFlags" && args[1]?.archived === true && getState().chats?.some(c => c.id === args[0] && c.main && c.createdBy === principal.memberId);
+      if (!retiring && (method === "setChatFlags" || method === "markChatsRead" || method === "reorderBots")) return this.memberView(principal, method, args, getState());
       if (method === "setPreferences" && args[0] && typeof args[0] === "object" && !Array.isArray(args[0])) {
         const ownPatch = {};
         const rest = { ...args[0] };
@@ -2826,13 +2829,13 @@ export class LinkHost extends EventEmitter {
           delete rest.taskFilters;
         }
         if (Object.keys(ownPatch).length) {
-          this.memberView(principal, method, [ownPatch], state);
+          this.memberView(principal, method, [ownPatch], getState());
           if (!Object.keys(rest).length) return null;
           forApp = [rest];
         }
       }
       if (method === "setBotFlags") {
-        this.memberView(principal, method, args, state);
+        this.memberView(principal, method, args, getState());
         const shared = sharedBotFlags(args[1]);
         if (!Object.keys(shared).length) return null;
         forApp = [args[0], shared];
@@ -2842,6 +2845,7 @@ export class LinkHost extends EventEmitter {
         // A view on a panel follows its panel: the member's role must see the panel's bot, and with
         // spaces they must be able to open its space. The panel is found by its blocks, never by
         // searching what people wrote. Any other view is a chat's, and its people's.
+        const state = getState();
         const id = typeof args[0] === "string" ? args[0] : "";
         const panel = id ? panelOfFrame(state.panels, id) : undefined;
         if (panel) {
@@ -2869,16 +2873,16 @@ export class LinkHost extends EventEmitter {
       if (isFollow) for (const waiter of this.waiters) if (waiter.session === session) waiter.end();
       if (cancel) return null;
       // A person's four built-in spaces exist before their device is first sent its parts.
-      if (this.spaces.on) {
-        this.spaces.moveOnce();
-        await this.spaces.ensure(personOf(principal));
-      }
+      // Both checks short-circuit in O(1) once spaces are moved and ensured, avoiding snapshot() on idle polls.
+      this.spaces.moveOnce();
+      await this.spaces.ensure(personOf(principal));
       if (superseded() || (seq && !this.sessions.has(session.id))) {
         return { epoch: this.epoch, v: null, parts: {} };
       }
       return this.sync(session, args[0] ?? {}, gone, via, isFollow ? push : undefined);
     }
     if (method === "link.messages") {
+      const state = getState();
       const limit = Math.max(1, Math.min(Number(args[2]) || CHAT_PAGE, 200));
       const id = String(args[0]);
       const chat = (state.chats ?? []).find((item) => item.id === id);
@@ -2934,7 +2938,10 @@ export class LinkHost extends EventEmitter {
     }
     if (!REMOTE_METHODS.has(method)) throw new Error("That can't be done from a phone.");
     // A credential reference is filled in at a few fixed places of three calls, and refused everywhere else.
-    const { args: callArgs, secrets: resolvedSecrets } = await this.credentials.resolve(method, remoteArgs(method, forApp, { deviceId: session.deviceId, uploads: this.uploads, state }));
+    const { args: callArgs, secrets: resolvedSecrets } = await this.credentials.resolve(
+      method,
+      remoteArgs(method, forApp, { deviceId: session.deviceId, uploads: this.uploads, get state() { return getState(); } }),
+    );
     // Inline channel secrets (channelAdd/channelUpdate) are scrubbed from responses and errors too.
     const inlineSecrets =
       method === "channelAdd" || method === "channelUpdate"
@@ -2964,7 +2971,7 @@ export class LinkHost extends EventEmitter {
       // A space that was deleted takes its sharing along; its link's copy leaves the relay.
       if (method === "spaces.remove") this.spaces.removed(String(args[0]));
       // A space's content as this person is sent it, with when they last opened it.
-      if (method === "spaces.read") return this.spaceContent(principal, answer, state);
+      if (method === "spaces.read") return this.spaceContent(principal, answer, getState());
       // A chat that was deleted takes its invitations and everyone's marks on it along.
       if (method === "deleteChat") this.removeChatPeople(String(args[0]));
       if (method === "send") this.typing.clearPerson(String(args[0]), personOf(principal));
