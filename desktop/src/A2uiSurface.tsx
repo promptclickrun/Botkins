@@ -117,20 +117,7 @@ import type {
 } from "./types";
 import "./a2uiSurface.css";
 import "./a2uiEditorial.css";
-
-// Single active media element coordinator across all A2UI surfaces in the desktop window.
-let activeMediaElement: HTMLMediaElement | null = null;
-function claimActiveMedia(el: HTMLMediaElement | null) {
-  if (!el) return;
-  if (activeMediaElement && activeMediaElement !== el) {
-    try {
-      activeMediaElement.pause();
-    } catch {
-      // ignore pause errors on detached media elements
-    }
-  }
-  activeMediaElement = el;
-}
+import { claimActiveMedia, releaseActiveMedia } from "./activeMedia";
 
 const ICON_MAP: Record<string, LucideIcon> = {
   accountCircle: UserCircle,
@@ -380,9 +367,7 @@ function InlineMediaPlayer({
 
   useEffect(() => {
     return () => {
-      if (mediaRef.current && activeMediaElement === mediaRef.current) {
-        activeMediaElement = null;
-      }
+      releaseActiveMedia(mediaRef.current);
     };
   }, []);
 

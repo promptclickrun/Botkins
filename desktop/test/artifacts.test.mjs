@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
 import { Artifacts } from "../desktop/artifacts.mjs";
-import { openChatPath } from "../desktop/artifact-files.mjs";
+import { fileDetails, openChatPath, thumbnail } from "../desktop/artifact-files.mjs";
 import { ArtifactMedia } from "../desktop/artifact-media.mjs";
 import { Workspace } from "./starter.mjs";
 import { fakeClient } from "./fake-copilot.mjs";
@@ -40,6 +41,53 @@ test("media previews serve seek ranges and stop reading when closed", async () =
   assert.equal(media.response(request("bytes=3000000-")).status, 416);
   media.close(url);
   assert.equal(media.response(request("bytes=0-")).status, 404);
+});
+
+test("media previews normalize m4v/codec MIME types and preserve active handles via LRU up to 64 entries", async () => {
+  const media = new ArtifactMedia("botkins-app");
+  const size = 16;
+  const read = (offset, length) => ({ artifact: { size }, data: Buffer.alloc(length, 1).toString("base64"), offset });
+  const m4vUrl = media.add("video/x-m4v", size, read);
+  const m4vRes = media.response(new Request(m4vUrl, { method: "HEAD" }));
+  assert.equal(m4vRes.status, 200);
+  assert.equal(m4vRes.headers.get("content-type"), "video/mp4");
+
+  const codecUrl = media.add('video/mp4; codecs="avc1.42E01E"', size, read);
+  assert.equal(media.response(new Request(codecUrl, { method: "HEAD" })).headers.get("content-type"), "video/mp4");
+
+  // Fill to 64 handles while touching m4vUrl so it stays hottest in the LRU cache.
+  const extras = [];
+  for (let i = 0; i < 62; i++) extras.push(media.add("video/mp4", size, read));
+  assert.equal(media.response(new Request(m4vUrl, { method: "HEAD" })).status, 200);
+  // Adding one more evicts the oldest untouched handle (codecUrl), not the active m4vUrl.
+  media.add("video/webm", size, read);
+  assert.equal(media.response(new Request(codecUrl, { method: "HEAD" })).status, 404);
+  assert.equal(media.response(new Request(m4vUrl, { method: "HEAD" })).status, 200);
+});
+
+test("video thumbnail falls back to ffmpeg on headless/Linux hosts when nativeImage is absent", async (t) => {
+  const probe = spawnSync("ffmpeg", ["-version"], { stdio: "ignore" });
+  if (probe.error || probe.status !== 0) return t.skip("ffmpeg not installed");
+  const dir = mkdtempSync(join(tmpdir(), "bk-vid-thumb-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const mp4 = join(dir, "clip.mp4");
+  const gen = spawnSync("ffmpeg", [
+    "-v", "error",
+    "-f", "lavfi",
+    "-i", "color=c=blue:s=320x180:d=0.6",
+    "-c:v", "mpeg4",
+    "-pix_fmt", "yuv420p",
+    "-y", mp4,
+  ], { stdio: "ignore" });
+  if (gen.status !== 0) return t.skip("ffmpeg mpeg4 encoder unavailable");
+  const info = fileDetails(mp4);
+  assert.equal(info?.kind, "video");
+  const thumb = await thumbnail(info, 256, null);
+  assert.ok(thumb, "expected JPEG poster frame from ffmpeg fallback");
+  assert.equal(thumb.mime, "image/jpeg");
+  const jpeg = Buffer.from(thumb.data, "base64");
+  assert.equal(jpeg[0], 0xff);
+  assert.equal(jpeg[1], 0xd8);
 });
 
 test("artifact provenance survives a restart, filters by bot, chat and media, and prunes missing files", (t) => {

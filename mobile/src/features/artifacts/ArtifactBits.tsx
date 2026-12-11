@@ -1,14 +1,17 @@
 // The small pieces artifacts are drawn with: a type icon or a thumbnail, a row for a list,
 // inline media previews, swipeable carousels for 2+ photos/videos, and chips for other files.
 import { Image } from "expo-image";
-import { File, FileCode, FileText, Film, Folder, Image as ImageIcon, type LucideIcon, Music, Package, Play } from "lucide-react-native";
+import { CircleAlert, File, FileCode, FileText, Film, Folder, Image as ImageIcon, type LucideIcon, Maximize2, Music, Package, Play, Share } from "lucide-react-native";
 import { useCallback, useRef, useState } from "react";
 import { FlatList, type NativeScrollEvent, type NativeSyntheticEvent, View } from "react-native";
 import type { Artifact } from "@/link/types";
+import { shareLocalFile } from "@/state/files";
 import { useCapability } from "@/state/hooks";
 import { Group, IconTile, Label, radius, Row, space, T, Tap, useTheme } from "@/ui";
-import { openArtifact, openArtifactList, openMediaGallery, useArtifactList, useInlinePicture, useThumbnail } from "./data";
-import { isVisualMedia, type PreviewKind, previewKind, rowLine, sizeWords } from "./logic";
+import { stopActiveMobileMedia } from "./activeMedia";
+import { download, openArtifact, openArtifactList, openMediaGallery, stopDownload, useArtifactList, useDownloads, useInlinePicture, useThumbnail } from "./data";
+import { clampVideoRatio, isVisualMedia, type PreviewKind, previewKind, rowLine, sizeWords } from "./logic";
+import { NativeVideo } from "./NativeVideo";
 
 export const KIND_ICON: Record<PreviewKind, LucideIcon> = {
   image: ImageIcon,
@@ -50,140 +53,317 @@ function openVisual(artifact: Artifact, gallery?: readonly Artifact[]) {
   }
 }
 
-function VideoCard({ artifact, width, height, onPress }: { artifact: Artifact; width: number; height: number; onPress: () => void }) {
+function InlineVideoCard({
+  artifact,
+  width,
+  height,
+  active = true,
+  rounded = true,
+  expandPosition = "right",
+  onExpand,
+  onRatio,
+}: {
+  artifact: Artifact;
+  width: number;
+  height: number;
+  active?: boolean;
+  rounded?: boolean;
+  expandPosition?: "left" | "right";
+  onExpand: () => void;
+  onRatio?: (ratio: number) => void;
+}) {
   const { colors } = useTheme();
   const poster = useThumbnail(artifact, 512);
+  const state = useDownloads((all) => all[artifact.id]);
+  const [armed, setArmed] = useState(false);
+  const [playError, setPlayError] = useState("");
   const size = sizeWords(artifact.size);
-  return (
-    <Tap onPress={onPress} feel="select" sink={0.99} accessibilityRole="button" accessibilityLabel={"Play " + artifact.name}>
-      <View style={{ width, height, borderRadius: radius.md, overflow: "hidden", backgroundColor: colors.sunken, alignItems: "center", justifyContent: "center" }}>
-        {poster ? (
-          <Image source={{ uri: poster }} style={{ width, height }} contentFit="cover" transition={120} accessibilityIgnoresInvertColors />
-        ) : (
-          <Film size={28} color={colors.muted} strokeWidth={1.8} />
-        )}
-        <View
-          style={{
-            position: "absolute",
-            width: 46,
-            height: 46,
-            borderRadius: 23,
-            backgroundColor: "rgba(0,0,0,0.58)",
-            borderWidth: 1,
-            borderColor: "rgba(255,255,255,0.28)",
-            alignItems: "center",
-            justifyContent: "center",
-            paddingLeft: 2,
-          }}
-        >
-          <Play size={20} color="#fff" fill="#fff" />
-        </View>
-        <View
-          style={{
-            position: "absolute",
-            left: 8,
-            right: 8,
-            bottom: 8,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 6,
-            paddingHorizontal: 10,
-            paddingVertical: 4,
-            borderRadius: 8,
-            backgroundColor: "rgba(0,0,0,0.56)",
-          }}
-        >
-          <T variant="caption" weight="600" numberOfLines={1} style={{ color: "#fff", flex: 1 }}>
+  const cornerRadius = rounded ? radius.md : 0;
+
+  const startPlay = () => {
+    setPlayError("");
+    setArmed(true);
+    if (!state?.uri) {
+      void download(artifact).catch(() => {});
+    }
+  };
+
+  const expand = () => {
+    stopActiveMobileMedia();
+    setArmed(false);
+    onExpand();
+  };
+
+  const expandButton = (
+    <Tap
+      onPress={expand}
+      feel="select"
+      hitSlop={{ top: 6, right: 6, bottom: 6, left: 6 }}
+      accessibilityRole="button"
+      accessibilityLabel={"Open " + artifact.name + " in gallery"}
+      style={{
+        position: "absolute",
+        top: 8,
+        ...(expandPosition === "left" ? { left: 8 } : { right: 8 }),
+        width: 32,
+        height: 32,
+        borderRadius: 10,
+        backgroundColor: "rgba(0,0,0,0.58)",
+        borderWidth: 1,
+        borderColor: "rgba(255,255,255,0.24)",
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <Maximize2 size={15} color="#fff" strokeWidth={2.2} />
+    </Tap>
+  );
+
+  // Active native inline playback once the file is downloaded to cache.
+  if (armed && active && state?.uri && !playError) {
+    return (
+      <View style={{ width, height, borderRadius: cornerRadius, overflow: "hidden", backgroundColor: "#000" }}>
+        <NativeVideo
+          id={artifact.id}
+          uri={state.uri}
+          name={artifact.name}
+          active={active}
+          autoPlay
+          inline
+          contentFit="contain"
+          style={{ width, height }}
+          onAspectRatio={onRatio}
+          onError={(message) => setPlayError(message)}
+        />
+        {expandButton}
+      </View>
+    );
+  }
+
+  // Download or native codec error fallback with direct recovery actions.
+  if (armed && (state?.error || playError)) {
+    const failedMessage = playError || state?.error || "Couldn't play this video.";
+    return (
+      <View
+        style={{
+          width,
+          minHeight: Math.min(height, 148),
+          borderRadius: cornerRadius,
+          overflow: "hidden",
+          backgroundColor: colors.sunken,
+          borderWidth: 1,
+          borderColor: colors.line,
+          padding: space.md,
+          justifyContent: "center",
+          gap: space.sm,
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <CircleAlert size={16} color={colors.muted} strokeWidth={2} />
+          <T variant="footnote" weight="600" numberOfLines={1} style={{ flex: 1 }}>
             {artifact.name}
           </T>
           {!!size && (
-            <T variant="caption" style={{ color: "rgba(255,255,255,0.8)" }}>
+            <T variant="caption" color="muted">
               {size}
             </T>
           )}
         </View>
+        <T variant="caption" color="muted" numberOfLines={2}>
+          {failedMessage}
+        </T>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
+          {state?.uri ? (
+            <Tap
+              onPress={() => void shareLocalFile(state.uri!)}
+              feel="select"
+              accessibilityRole="button"
+              accessibilityLabel={"Share " + artifact.name}
+              style={{ flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.lineStrong }}
+            >
+              <Share size={13} color={colors.ink} strokeWidth={2.2} />
+              <T variant="caption" weight="600">
+                Open / Share
+              </T>
+            </Tap>
+          ) : (
+            <Tap
+              onPress={startPlay}
+              feel="select"
+              accessibilityRole="button"
+              accessibilityLabel={"Try again " + artifact.name}
+              style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.lineStrong }}
+            >
+              <T variant="caption" weight="600">
+                Try again
+              </T>
+            </Tap>
+          )}
+          <Tap
+            onPress={expand}
+            feel="select"
+            accessibilityRole="button"
+            accessibilityLabel={"Open " + artifact.name + " in gallery"}
+            style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.lineStrong }}
+          >
+            <T variant="caption" weight="600">
+              Gallery
+            </T>
+          </Tap>
+        </View>
       </View>
-    </Tap>
+    );
+  }
+
+  // Downloading inline with immediate progress feedback and cancel control.
+  if (armed && !state?.uri) {
+    const percent = Math.round((state?.progress ?? 0) * 100);
+    return (
+      <View style={{ width, height, borderRadius: cornerRadius, overflow: "hidden", backgroundColor: "#000", alignItems: "center", justifyContent: "center" }}>
+        {poster ? (
+          <Image source={{ uri: poster }} style={{ position: "absolute", width, height, opacity: 0.45 }} contentFit="cover" accessibilityIgnoresInvertColors />
+        ) : (
+          <Film size={28} color="rgba(255,255,255,0.45)" strokeWidth={1.8} />
+        )}
+        <View style={{ width: "68%", alignItems: "center", gap: 8 }}>
+          <View style={{ width: "100%", height: 4, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.24)", overflow: "hidden" }}>
+            <View style={{ width: `${Math.max(10, percent)}%`, height: 4, backgroundColor: "#fff" }} />
+          </View>
+          <T variant="caption" weight="600" style={{ color: "#fff" }}>
+            {percent > 0 ? `Downloading ${percent}%` : "Loading…"}
+          </T>
+          <Tap
+            onPress={() => {
+              stopDownload(artifact.id);
+              setArmed(false);
+            }}
+            feel="select"
+            accessibilityRole="button"
+            accessibilityLabel={"Cancel downloading " + artifact.name}
+            style={{ paddingHorizontal: 12, paddingVertical: 5, borderRadius: radius.pill, backgroundColor: "rgba(0,0,0,0.62)", borderWidth: 1, borderColor: "rgba(255,255,255,0.24)" }}
+          >
+            <T variant="caption" weight="600" style={{ color: "#fff" }}>
+              Cancel
+            </T>
+          </Tap>
+        </View>
+      </View>
+    );
+  }
+
+  // Idle poster state: tap anywhere to play inline; tap expand for fullscreen gallery/save/share.
+  return (
+    <View style={{ width, height, borderRadius: cornerRadius, overflow: "hidden", backgroundColor: colors.sunken }}>
+      <Tap onPress={startPlay} feel="select" sink={0.99} accessibilityRole="button" accessibilityLabel={"Play " + artifact.name}>
+        <View style={{ width, height, alignItems: "center", justifyContent: "center" }}>
+          {poster ? (
+            <Image source={{ uri: poster }} style={{ width, height }} contentFit="cover" transition={120} accessibilityIgnoresInvertColors />
+          ) : (
+            <Film size={28} color={colors.muted} strokeWidth={1.8} />
+          )}
+          <View
+            style={{
+              position: "absolute",
+              width: 48,
+              height: 48,
+              borderRadius: 24,
+              backgroundColor: "rgba(0,0,0,0.58)",
+              borderWidth: 1,
+              borderColor: "rgba(255,255,255,0.28)",
+              alignItems: "center",
+              justifyContent: "center",
+              paddingLeft: 2,
+            }}
+          >
+            <Play size={22} color="#fff" fill="#fff" />
+          </View>
+          <View
+            style={{
+              position: "absolute",
+              left: 8,
+              right: 8,
+              bottom: 8,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              paddingHorizontal: 10,
+              paddingVertical: 4,
+              borderRadius: 8,
+              backgroundColor: "rgba(0,0,0,0.56)",
+            }}
+          >
+            <T variant="caption" weight="600" numberOfLines={1} style={{ color: "#fff", flex: 1 }}>
+              {artifact.name}
+            </T>
+            {!!size && (
+              <T variant="caption" style={{ color: "rgba(255,255,255,0.8)" }}>
+                {size}
+              </T>
+            )}
+          </View>
+        </View>
+      </Tap>
+      {expandButton}
+    </View>
   );
 }
 
-function CarouselSlide({ artifact, width, height, onPress }: { artifact: Artifact; width: number; height: number; onPress: () => void }) {
+function CarouselSlide({
+  artifact,
+  width,
+  height,
+  active,
+  onPress,
+}: {
+  artifact: Artifact;
+  width: number;
+  height: number;
+  active: boolean;
+  onPress: () => void;
+}) {
   const { colors } = useTheme();
   const kind = previewKind(artifact);
   const isVideo = kind === "video";
   const picture = useInlinePicture(artifact);
-  const poster = useThumbnail(artifact, 512);
-  const uri = isVideo ? poster : picture.uri;
-  const size = sizeWords(artifact.size);
+
+  if (isVideo) {
+    return (
+      <InlineVideoCard
+        artifact={artifact}
+        width={width}
+        height={height}
+        active={active}
+        rounded={false}
+        expandPosition="left"
+        onExpand={onPress}
+      />
+    );
+  }
 
   return (
     <Tap
       onPress={onPress}
       feel="select"
       sink={0.995}
-      accessibilityRole={isVideo ? "button" : "imagebutton"}
-      accessibilityLabel={(isVideo ? "Play " : "Open ") + artifact.name}
+      accessibilityRole="imagebutton"
+      accessibilityLabel={"Open " + artifact.name}
     >
       <View style={{ width, height, backgroundColor: colors.sunken, alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
-        {uri ? (
+        {picture.uri ? (
           <Image
-            source={{ uri }}
+            source={{ uri: picture.uri }}
             style={{ width, height }}
-            contentFit={isVideo ? "cover" : "contain"}
+            contentFit="contain"
             transition={120}
             accessibilityIgnoresInvertColors
           />
         ) : (
           <View style={{ alignItems: "center", gap: 6, paddingHorizontal: 16 }}>
-            {isVideo ? <Film size={28} color={colors.muted} strokeWidth={1.8} /> : <ImageIcon size={26} color={colors.muted} strokeWidth={1.8} />}
+            <ImageIcon size={26} color={colors.muted} strokeWidth={1.8} />
             <T variant="caption" color="muted" numberOfLines={1}>
               {artifact.name}
             </T>
           </View>
-        )}
-        {isVideo && (
-          <>
-            <View
-              style={{
-                position: "absolute",
-                width: 48,
-                height: 48,
-                borderRadius: 24,
-                backgroundColor: "rgba(0,0,0,0.58)",
-                borderWidth: 1,
-                borderColor: "rgba(255,255,255,0.28)",
-                alignItems: "center",
-                justifyContent: "center",
-                paddingLeft: 2,
-              }}
-            >
-              <Play size={22} color="#fff" fill="#fff" />
-            </View>
-            <View
-              style={{
-                position: "absolute",
-                left: 10,
-                right: 10,
-                bottom: 10,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 6,
-                paddingHorizontal: 10,
-                paddingVertical: 4,
-                borderRadius: 8,
-                backgroundColor: "rgba(0,0,0,0.56)",
-              }}
-            >
-              <T variant="caption" weight="600" numberOfLines={1} style={{ color: "#fff", flex: 1 }}>
-                {artifact.name}
-              </T>
-              {!!size && (
-                <T variant="caption" style={{ color: "rgba(255,255,255,0.8)" }}>
-                  {size}
-                </T>
-              )}
-            </View>
-          </>
         )}
       </View>
     </Tap>
@@ -253,11 +433,12 @@ export function MediaCarousel({
           getItemLayout={(_, index) => ({ length: cardWidth, offset: cardWidth * index, index })}
           onMomentumScrollEnd={onScroll}
           onScrollEndDrag={onScroll}
-          renderItem={({ item }) => (
+          renderItem={({ item, index }) => (
             <CarouselSlide
               artifact={item}
               width={cardWidth}
               height={cardHeight}
+              active={index === active}
               onPress={() => openVisual(item, gallery)}
             />
           )}
@@ -360,12 +541,21 @@ export function InlineMedia({
   const [ratio, setRatio] = useState(4 / 3);
   const [broken, setBroken] = useState(false);
 
+  const [videoRatio, setVideoRatio] = useState(16 / 10);
+
   if (kind === "video") {
-    const wide = Math.max(200, Math.min(room || maxWidth, Math.min(maxWidth, 360)));
-    const height = Math.round((wide * 10) / 16);
+    const wide = Math.max(200, Math.min(room || maxWidth, Math.min(maxWidth, 380)));
+    const height = Math.round(Math.min(wide / videoRatio, INLINE.height));
+    const width = Math.round(Math.min(wide, height * videoRatio));
     return (
       <View style={{ width: "100%", alignItems: align }} onLayout={(event) => setRoom(event.nativeEvent.layout.width)}>
-        <VideoCard artifact={artifact} width={wide} height={height} onPress={() => openVisual(artifact, gallery)} />
+        <InlineVideoCard
+          artifact={artifact}
+          width={width}
+          height={height}
+          onExpand={() => openVisual(artifact, gallery)}
+          onRatio={(natural) => setVideoRatio(clampVideoRatio(natural, 1))}
+        />
       </View>
     );
   }

@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, Download, ExternalLink, FileImage, FileVideo, FolderOpen, Play, Share, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { MediaGalleryItem } from "./ChatFileLink";
+import { claimActiveMedia, releaseActiveMedia } from "./activeMedia";
 import { formatMediaSize, loadPictureUrl, loadThumbnailUrl } from "./ChatMedia";
 
 const LIGHTBOX_IMAGE_MAX = 32 * 1024 * 1024;
@@ -373,6 +374,8 @@ export function MediaLightbox({
                   controls
                   autoPlay
                   playsInline
+                  onPlay={(e) => claimActiveMedia(e.currentTarget)}
+                  onEnded={(e) => releaseActiveMedia(e.currentTarget)}
                 />
               ) : (
                 <img

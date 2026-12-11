@@ -23,6 +23,7 @@ import { CodeView } from "@/features/files/CodeView";
 import { cutNote } from "@/features/files/tree";
 import { download, folderHref, readArtifact, readPage, readText, remembered, saveToPhotos, stopDownload, useDownloads, useThumbnail } from "./data";
 import { canSaveToPhotos, isBig, isTextPreview, type PreviewKind, previewKind, rowLine, sizeWords, TEXT_LIMIT, textView } from "./logic";
+import { NativeVideo } from "./NativeVideo";
 
 const errorText = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
 
@@ -354,6 +355,9 @@ function FileViewer({ artifact, kind }: { artifact: Artifact; kind: PreviewKind 
     );
   if (!state?.uri) return <Fetching artifact={artifact} progress={state?.progress ?? 0} />;
   if (kind === "image") return <Zoomable uri={state.uri} name={artifact.name} />;
+  if (kind === "video") {
+    return <NativeVideo id={artifact.id} uri={state.uri} name={artifact.name} active autoPlay={false} inline={false} contentFit="contain" style={{ flex: 1, borderRadius: radius.md }} />;
+  }
   return <MediaFrame uri={state.uri} kind={kind} name={artifact.name} />;
 }
 

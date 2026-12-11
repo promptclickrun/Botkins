@@ -7867,7 +7867,7 @@ export function deliveryGuidance(folder, ownerChat = true) {
   return (
     "\n\n## Showing work\nTo give the person a file of any kind (picture, audio, video, PDF, HTML, spreadsheet, archive), put it on a line of its own as MEDIA: and its full absolute path, for example:\nMEDIA: " +
     join(folder, "report.pdf") +
-    "\nBotkins shows pictures inline and any other file as a card that opens it, on desktop and phone. Never send a bare path, a relative path, a Markdown link or a Markdown image instead. Save what you make in " +
+    "\nBotkins shows pictures and videos inline and any other file as a card that opens it, on desktop and phone. Never send a bare path, a relative path, a Markdown link or a Markdown image instead. Save what you make in " +
     folder +
     ". " +
     (ownerChat

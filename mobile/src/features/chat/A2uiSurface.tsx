@@ -100,20 +100,8 @@ import {
   setDataAtPointer,
   summarizeA2uiSurface,
 } from "../../../link-host/a2ui.mjs";
+import { claimMobileMedia, releaseMobileMedia } from "../artifacts/activeMedia";
 import { openChat, openSpace } from "./navigate";
-
-// Single active media coordinator across all A2UI surfaces on the phone.
-let activeMediaStop: (() => void) | null = null;
-function claimMobileMedia(stopFn: () => void) {
-  if (activeMediaStop && activeMediaStop !== stopFn) {
-    try {
-      activeMediaStop();
-    } catch {
-      // ignore stop errors on unmounted players
-    }
-  }
-  activeMediaStop = stopFn;
-}
 
 function loadWebView(): any | null {
   try {
@@ -471,7 +459,7 @@ function MobileInlineAudioPlayer({ url, description }: { url: string; descriptio
         // ignore
       }
       playerRef.current = null;
-      if (activeMediaStop === stopPlayer) activeMediaStop = null;
+      releaseMobileMedia(stopPlayer);
     };
   }, [url]);
 
@@ -574,7 +562,7 @@ function MobileInlineVideoPlayer({ url, posterUrl, description }: { url: string;
 
   useEffect(() => {
     return () => {
-      if (activeMediaStop === pauseVideo) activeMediaStop = null;
+      releaseMobileMedia(pauseVideo);
     };
   }, [url]);
 
