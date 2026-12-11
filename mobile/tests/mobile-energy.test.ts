@@ -23,6 +23,7 @@ test("a working task pauses when scrolled out of the window and resumes at parti
     return children;
   }
   const { TaskPage, WorkingFace } = phoneModule("../src/features/work/Work", {
+    "@/features/home/useWorkAccess": {},
     "expo-router": {}, "@react-native-menu/menu": {}, "lucide-react-native": {},
     "react-native": { View, useWindowDimensions: () => ({ height: 800 }) },
     "@/ui": { Page: "Page", BotAvatar: "Face" },
