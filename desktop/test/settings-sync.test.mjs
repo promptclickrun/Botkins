@@ -19,6 +19,7 @@ import {
   carouselOrderField,
   CHAT_DISPLAY_SWITCHES_CAP,
   chatDisplayField,
+  DEFAULT_CHAT_DISPLAY,
   hostAppearanceToMobilePrefs,
   missingDownloadedFaceIds,
   mobileMenuToSidebar,
@@ -293,4 +294,16 @@ test("downloadedFaces.ensure auto-installs missing face IDs referenced by synced
   await store.ensure([key]);
   assert.equal(catalogFetches, 1);
   assert.deepEqual(missingDownloadedFaceIds(bots, new Set([key])), []);
+});
+
+test("Tool calls off then on gives back the steps Work in chat set, so Full stays open", () => {
+  let s = chatDisplayField({ work: "full" }, DEFAULT_CHAT_DISPLAY);
+  s = chatDisplayField({ tools: false }, s);
+  assert.equal(s.steps, "folded");
+  s = chatDisplayField({ tools: true }, s);
+  assert.equal(s.work, "full");
+  assert.equal(s.steps, "open");
+  s = chatDisplayField({ work: "lines" }, s);
+  s = chatDisplayField({ tools: true }, s);
+  assert.equal(s.steps, "folded");
 });

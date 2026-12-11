@@ -131,8 +131,10 @@ export function chatDisplayField(value, current = DEFAULT_CHAT_DISPLAY) {
       ? (next.work === "full" ? "open" : next.work ? "folded" : next.thinking === "hidden" ? "folded" : next.thinking)
       : "hidden";
   }
-  if (typeof next.tools === "boolean" && !next.tools) {
-    next.steps = "folded";
+  if (typeof next.tools === "boolean") {
+    // Off folds the steps an older device reads; back on restores what Work in chat says.
+    if (!next.tools) next.steps = "folded";
+    else if (CHAT_WORK.includes(next.work)) next.steps = WORK_PAIRS[next.work].steps;
   }
   if (legacyPairSent) {
     if (next.work !== undefined && (!CHAT_WORK.includes(next.work) || next.steps !== WORK_PAIRS[next.work].steps || next.thinking !== WORK_PAIRS[next.work].thinking)) {
