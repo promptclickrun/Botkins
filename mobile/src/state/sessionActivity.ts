@@ -1,6 +1,7 @@
-import type { PhoneParts, QuietLive } from "./store";
+import type { QuietLive } from "./store";
 import type { BotkinState } from "@/data/botkinMotion";
 import type { ChatSummary } from "@/link/types";
+import { type AccessFor, waitingItems } from "@/features/home/briefActivity";
 import { byId } from "./byId";
 import { activeEmoteState, busyStateFromIntent, requestAvatarState } from "../../link-host/avatar-activity.mjs";
 
@@ -83,8 +84,8 @@ export function activityLabel(state: AvatarState): string {
   }
 }
 
-export function needsYou(parts: Partial<PhoneParts>) {
-  return (parts.live?.requests.length ?? 0) + (parts.tasks?.filter((task) => task.status === "blocked" || (task.status === "review" && !task.reviewerBotId)).length ?? 0);
+export function needsYou(parts: Parameters<typeof waitingItems>[0], accessFor?: AccessFor) {
+  return waitingItems(parts, accessFor).length;
 }
 
 export function panelRefreshing(streams: QuietLive["streams"] | undefined, chatId: string | undefined) {

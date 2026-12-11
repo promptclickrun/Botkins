@@ -1,15 +1,17 @@
-import { type Href, router, Stack, useLocalSearchParams } from "expo-router";
-import { FolderClosed, FolderPlus, Plus, X } from "lucide-react-native";
+import { router, Stack, useLocalSearchParams } from "expo-router";
+import { FolderPlus, Plus, X } from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { View } from "react-native";
-import Animated, { FadeIn } from "react-native-reanimated";
 import type { Project } from "@/link/types";
-import { useCapability, usePart } from "@/state/hooks";
+import { useCapability, useMember, usePart, useReady } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
-import { Button, EmptyState, Field, Group, IconButton, IconTile, Loading, Mascot, Page, Row, space, useTheme } from "@/ui";
+import { Button, EmptyState, Field, IconButton, Loading, Mascot, Page, Row, space, TwoUp, useTheme } from "@/ui";
 import { CloneForm } from "./ProjectFolders";
-import { projectColor } from "./colors";
+import { StudioCover } from "./StudioCover";
+import { StudioPages } from "./StudioPages";
+
+const PAGE_SIZE = 8;
 
 function subtitleOf(project: Project) {
   const open = project.todos.filter((todo) => !todo.done).length;
@@ -24,7 +26,7 @@ function NewProject({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const fromFolder = () => {
     onClose();
-    router.push({ pathname: "/folders", params: { use: "project-new" } } as unknown as Href);
+    router.push({ pathname: "/folders", params: { use: "project-new" } });
   };
   const add = async () => {
     const clean = name.trim();
@@ -58,54 +60,69 @@ function NewProject({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** The projects, newest used first, with the form for a new one above them while `adding`. Work's Projects tab draws it. */
+/** The most recently used projects first, with the same covers as their plans. */
 export function ProjectList({ adding, setAdding }: { adding: boolean; setAdding: (adding: boolean) => void }) {
-  const theme = useTheme();
   const projects = usePart("projects");
+  const synced = useApp((state) => state.synced);
+  const [query, setQuery] = useState("");
   const sorted = useMemo(() => [...(projects ?? [])].sort((a, b) => b.lastUsed - a.lastUsed), [projects]);
+  const words = query.trim().toLowerCase();
+  const matches = words ? sorted.filter((project) => project.name.toLowerCase().includes(words)) : sorted;
   return (
-    <View style={{ gap: space.lg }}>
-      {adding && <NewProject onClose={() => setAdding(false)} />}
-      {sorted.length === 0 ? (
-        !adding && <EmptyState art={<Mascot size={104} state="planning" />} title="No projects yet" action="New project" onAction={() => setAdding(true)} />
-      ) : (
-        <Group>
-          {sorted.map((project) => (
-            <Row
-              key={project.id}
-              leading={<IconTile icon={FolderClosed} color={projectColor(project.color, theme)} />}
-              title={project.name}
-              subtitle={subtitleOf(project)}
-              chevron
-              onPress={() => router.push({ pathname: "/projects/[id]", params: { id: project.id } })}
-            />
-          ))}
-        </Group>
+    <View style={{ gap: space.sm }}>
+      {synced && adding && <NewProject onClose={() => setAdding(false)} />}
+      {(sorted.length > PAGE_SIZE || !!query) && (
+        <Field accessibilityLabel="Search projects" placeholder="Search projects" value={query} onChangeText={setQuery} autoCorrect={false} clearButtonMode="while-editing" />
       )}
+      {matches.length ? (
+        <StudioPages items={matches} size={PAGE_SIZE} key={words}>
+          {(page) => (
+            <TwoUp>
+              {page.map((project) => (
+                <View key={project.id} style={{ marginHorizontal: -space.lg }}>
+                  <Row
+                    leading={<StudioCover project={project} thumbnail />}
+                    title={project.name}
+                    titleLines={2}
+                    subtitle={subtitleOf(project)}
+                    chevron
+                    onPress={() => router.push({ pathname: "/projects/[id]", params: { id: project.id } })}
+                  />
+                </View>
+              ))}
+            </TwoUp>
+          )}
+        </StudioPages>
+      ) : !synced ? <Loading /> : words ? (
+        <EmptyState title="No matching projects" action="Clear search" onAction={() => setQuery("")} />
+      ) : !adding && <EmptyState art={<Mascot size={104} state="planning" />} title="No projects yet" action="New project" onAction={() => setAdding(true)} />}
     </View>
   );
 }
 
-/** Every project on a page of its own (the route `/projects`, "See all" on Work). `new=1` opens with a new project's field ready. */
-export default function Projects() {
-  const theme = useTheme();
+function ProjectsScreen({ tab = false }: { tab?: boolean }) {
+  const { colors } = useTheme();
   const synced = useApp((state) => state.synced);
+  const ready = useReady();
+  const member = useMember();
   const { new: fresh } = useLocalSearchParams<{ new?: string }>();
   const [adding, setAdding] = useState(fresh === "1");
+  const action = synced && !member ? (
+    <IconButton icon={adding ? X : Plus} label={adding ? "Cancel new project" : "New project"} size={44} color={colors.accentText} variant={tab ? "glass" : "plain"} onPress={() => setAdding(!adding)} />
+  ) : null;
   return (
-    <Page title="Projects" keyboard>
-      <Stack.Screen
-        options={{
-          headerRight: () => <IconButton icon={adding ? X : Plus} label={adding ? "Cancel new project" : "New project"} size={44} color={theme.colors.accentText} onPress={() => setAdding(!adding)} />,
-        }}
-      />
-      {!synced ? (
-        <Loading />
-      ) : (
-        <Animated.View entering={FadeIn.duration(200)}>
-          <ProjectList adding={adding} setAdding={setAdding} />
-        </Animated.View>
-      )}
+    <Page title="Projects" tab={tab} actions={tab ? action : undefined} keyboard>
+      {!tab && <Stack.Screen options={{ headerRight: () => action }} />}
+      {!ready ? <Loading /> : member ? <EmptyState title="Only the owner can manage projects" /> : <ProjectList adding={adding} setAdding={setAdding} />}
     </Page>
   );
+}
+
+export function ProjectsTab() {
+  return <ProjectsScreen tab />;
+}
+
+/** Pushed from Work or All. `/projects?new=1` opens the form immediately. */
+export default function Projects() {
+  return <ProjectsScreen />;
 }

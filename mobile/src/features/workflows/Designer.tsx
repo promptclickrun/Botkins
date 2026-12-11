@@ -2,7 +2,7 @@
 // Design shows one column of steps on a phone held upright, and the canvas on a tablet or in landscape; Runs lists recent runs.
 // Edits stay in a draft until Save; leaving with changes asks first.
 import * as ScreenOrientation from "expo-screen-orientation";
-import { router, Stack, usePreventRemove } from "expo-router";
+import { router, Stack, useLocalSearchParams, usePreventRemove } from "expo-router";
 import { HeaderHeightContext } from "expo-router/react-navigation";
 import { MenuView } from "@react-native-menu/menu";
 import { CornerDownRight, Ellipsis, KeyRound, LayoutGrid, List, Play, Plus, TriangleAlert } from "lucide-react-native";
@@ -11,9 +11,12 @@ import { Alert, Modal, Platform, ScrollView, Switch, useWindowDimensions, View }
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { openChat } from "@/features/chat/navigate";
 import type { Workflow, WorkflowNode, WorkflowTriggerKind } from "@/link/types";
-import { useBots, useCan, useCapability, useMember, useWorkflowRuns, useWorkflows } from "@/state/hooks";
-import { api, attempt } from "@/state/link";
+import { useBots, useCan, useCapability, useWorkflowRuns, useWorkflows } from "@/state/hooks";
+import { api, attempt, hostView } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
+import { useApp } from "@/state/store";
+import { can } from "@/state/team";
+import { hostOfId } from "@/state/unified";
 import { BackdropLayer, Button, EmptyState, Group, haptic, IconButton, Label, Loading, radius, Row, Segmented, Sheet, space, switchColors, T, Tap, tint, useShape, useTheme, useTextPrompt } from "@/ui";
 import { Canvas } from "./Canvas";
 import { analyzeWorkflowFields } from "./fields";
@@ -84,16 +87,23 @@ function NewWorkflow() {
 }
 
 function Designer({ id }: { id: string }) {
+  const params = useLocalSearchParams<{ runId?: string; tab?: string }>();
   const { colors } = useTheme();
   const workflows = useWorkflows();
   const workflow = workflows.find((w) => w.id === id);
   const runs = useWorkflowRuns(id);
   const bots = useBots();
-  const canEdit = useCan("today", "manage");
-  const canCreate = useCan("today", "create");
-  const canDelete = useCan("today", "delete");
-  const canUse = useCan("today", "use");
-  const isOwner = !useMember();
+  // In unified view the Settings host's role may differ from the workflow's.
+  const host = useApp((state) => state.unified ? hostOfId(id, state.pairing?.serverId ?? null) : null);
+  const meta = useApp((state) => host ? hostView(host).parts.meta : state.parts.meta);
+  const team = useApp((state) => host ? hostView(host).parts.team : state.parts.team);
+  const online = useApp((state) => host ? hostView(host).link === "online" : state.synced && state.link === "online");
+  const canView = !!meta && can({ meta, team }, "today", "view");
+  const canEdit = online && can({ meta, team }, "today", "manage");
+  const canCreate = online && can({ meta, team }, "today", "create");
+  const canDelete = online && can({ meta, team }, "today", "delete");
+  const canUse = online && can({ meta, team }, "today", "use");
+  const isOwner = meta?.you?.kind !== "member";
   const shape = useShape();
   const { width, height } = useWindowDimensions();
   const landscape = width > height;
@@ -103,7 +113,8 @@ function Designer({ id }: { id: string }) {
   const hasBackdrop = backdrop !== "clean";
   const prompt = useTextPrompt();
 
-  const [tab, setTab] = useState<"design" | "runs">("design");
+  const [runId, focusRun] = useState(params.runId);
+  const [tab, setTab] = useState<"design" | "runs">(runId || params.tab === "runs" ? "runs" : "design");
   // A tablet, or any phone on its side, opens on the canvas; a phone held upright on the list.
   const roomy = shape.wide || landscape;
   const [chosen, setChosen] = useState<View_ | null>(null);
@@ -178,7 +189,7 @@ function Designer({ id }: { id: string }) {
     return out;
   }, [draft, analysis]);
 
-  if (!workflow) return <EmptyState title="Workflow not found" text="It may have been deleted on the computer." action="Back" onAction={() => router.back()} />;
+  if (!canView || !workflow) return <EmptyState title="Workflow not available" action="Back" onAction={() => router.back()} />;
   if (!draft) return <Loading />;
 
   const botName = (botId?: string, name?: string) => (botId ? bots.find((b) => b.id === botId)?.name : undefined) ?? name;
@@ -227,7 +238,7 @@ function Designer({ id }: { id: string }) {
   const more = [
     ...(canEdit ? [{ id: "rename", title: "Rename", image: "pencil" }] : []),
     ...(canCreate ? [{ id: "duplicate", title: "Duplicate", image: "plus.square.on.square" }] : []),
-    ...(bots.length ? [{ id: "ask", title: "Ask a bot to change it", image: "sparkles" }] : []),
+    ...(bots.length && online && can({ meta, team }, "agents", "chat") ? [{ id: "ask", title: "Ask a bot to change it", image: "sparkles" }] : []),
     ...(canDelete ? [{ id: "delete", title: "Delete", image: "trash", attributes: { destructive: true } }] : []),
   ];
   const onMore = (action: string) => {
@@ -296,7 +307,10 @@ function Designer({ id }: { id: string }) {
           />
         )}
       </View>
-      <Segmented options={[{ value: "design", label: "Design" }, { value: "runs", label: runs.length ? `Runs · ${runs.length}` : "Runs" }]} value={tab} onChange={setTab} />
+      <Segmented options={[{ value: "design", label: "Design" }, { value: "runs", label: runs.length ? `Runs · ${runs.length}` : "Runs" }]} value={tab} onChange={(next) => {
+        if (next === "design") focusRun(undefined);
+        setTab(next);
+      }} />
     </View>
   );
 
@@ -339,7 +353,7 @@ function Designer({ id }: { id: string }) {
       <Stack.Screen options={{ headerRight }} />
       {toolbar}
       {tab === "runs" ? (
-        <RunsView workflow={workflow} runs={runs} nodes={draft.nodes} canUse={canUse} isOwner={isOwner} />
+        <RunsView workflow={workflow} runs={runs} nodes={draft.nodes} canUse={canUse} canManage={canEdit} isOwner={isOwner} runId={runId} />
       ) : view === "canvas" ? (
         <Canvas
           graph={draft}
@@ -561,7 +575,7 @@ function AddSheet({
 }) {
   const kindColor = useKindColor();
   const { colors } = useTheme();
-  const canGeofence = isOwner && useCapability("geofences-v1");
+  const canGeofence = useCapability("geofences-v1") && isOwner;
   const trigger = !!adding && "trigger" in adding;
   const where = adding && !("trigger" in adding) && adding.branch !== "default" ? ` on ${BRANCH_LABEL[adding.branch]}` : "";
   return (

@@ -36,7 +36,7 @@ import {
   WORK_IN_CHAT_CAP,
 } from "../../link-host/settings-sync.mjs";
 import { pairOfWork, syncedSwitches, syncedWork } from "../../../desktop/src/shared/workStory";
-import { barOf } from "@/state/tabs";
+import { barFromSidebar } from "@/state/tabs";
 import { placeOrder } from "@/features/all/places";
 
 let applyingRemote = false;
@@ -256,7 +256,7 @@ export function applyHostSettingsSync(state: ReturnType<typeof useApp.getState>)
       const cur = usePrefs.getState();
       const mapped = sidebarToMobileMenu(settings.sidebar, { allOrder: cur.allOrder });
       if (mapped) {
-        const nextBar = barOf(mapped.bar);
+        const nextBar = barFromSidebar(cur.bar, mapped.bar);
         const nextOrder = placeOrder(mapped.allOrder);
         const diff: Partial<Prefs> = {};
         if (nextBar.join() !== cur.bar.join()) diff.bar = nextBar;

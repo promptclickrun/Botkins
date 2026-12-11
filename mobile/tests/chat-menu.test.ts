@@ -17,7 +17,7 @@ const regen = { id: "regen", title: "Regenerate title", image: "sparkles" };
 test("the native chat header guards Context and menu taps from scrolling the transcript to the top", () => {
   // UIKit recognizes this gesture outside React. Guard the controls, not the whole navigation bar.
   const screen = readFileSync(resolve(__dirname, "../src/features/chat/ChatScreen.tsx"), "utf8");
-  assert.match(screen, /const barEnd = \(\s*<View[^>]*>\s*\{meter\}\s*\{menu\}/);
+  assert.match(screen, /const barEnd = \(\s*<View[^>]*>\s*\{meter\}\s*\{viewsButton\}\s*\{menu\}/);
   assert.match(screen, /headerRight:\s*\(\) => <ScrollToTopGuard>\{barEnd\}<\/ScrollToTopGuard>/);
 });
 

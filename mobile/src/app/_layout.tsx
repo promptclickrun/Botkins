@@ -187,6 +187,7 @@ export default function RootLayout() {
               <Stack.Screen name="(tabs)" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, contentStyle: { backgroundColor: screenBg } }} />
               {/* A tab that is not on the bar, opened from All as a page (src/features/all/PlacePage.tsx). */}
               <Stack.Screen name="place/[id]" />
+              <Stack.Screen name="brief" />
               {/* The row of bots draws its own top, under the clock, as it does in its tab. */}
               <Stack.Screen name="main" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg } }} />
               <Stack.Screen name="chat/[id]" dangerouslySingular={chatRouteId} />
@@ -215,6 +216,7 @@ export default function RootLayout() {
               <Stack.Screen name="chat/files" />
               <Stack.Screen name="chat/command" options={tall} />
               <Stack.Screen name="chat/context" options={tall} />
+              <Stack.Screen name="chat/request" options={tall} />
               <Stack.Screen name="chat/people" options={half} />
               <Stack.Screen name="chat/changes" options={tall} />
               <Stack.Screen name="chat/pane" options={tall} />

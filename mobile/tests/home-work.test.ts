@@ -149,11 +149,14 @@ test("one hundred unrelated store changes leave the tab badges' chat and task co
     "expo-router/native-tabs": { NativeTabs: tabs }, "@/state/hooks": hooks, "@/ui": ui,
     "@/state/prefs": { usePrefs: (select) => select({ bar: ["chats", "work"], homeBot: null, backdrop: "clean" }) },
     "@/features/spaces/data": { useSpacesOn: () => true },
-    "@/state/sessionActivity": { ...activity, needsYou: (parts) => { taskCounts++; return activity.needsYou(parts); } },
+    "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", {
+      "@/state/link": {},
+      "@/state/sessionActivity": { ...activity, needsYou: (parts, access) => { taskCounts++; return activity.needsYou(parts, access); } },
+    }),
     "@/features/chat/unread": { isChatsPageUnread: (chat) => { chatChecks++; return !chat.archived && chat.unread; } },
   });
   const chats = Array.from({ length: 300 }, (_, i) => ({ id: String(i), unread: i === 0 }));
-  useApp.setState({ parts: { chats, tasks: [{ status: "review" }] } });
+  useApp.setState({ synced: true, link: "online", parts: { chats, tasks: [{ status: "review" }] } });
   const screen = await mount(el(Layout));
   t.after(screen.unmount);
   chatChecks = taskCounts = 0;

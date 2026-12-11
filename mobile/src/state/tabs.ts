@@ -1,12 +1,10 @@
-// The bar's tabs and which of them a person keeps on it. The bar always starts with Main (the bot
-// the person is with, or their list of bots: `prefs.mainChat`) and ends with All, where everything
-// is; up to three more sit between them, the person's own choice and order (`prefs.bar`, this
-// phone's). A tab that is not on the bar is a tile in All and opens as a page. No React Native imports, so tests/tabs.test.ts runs it.
+// Main and All stay on the bar. The brief sits just after Threads when Threads leads the saved pins.
 
-/** Every tab. `id` is the route's name in `src/app/(tabs)`; `label` is the one short word under its icon. */
+/** Projects uses the studio route so /projects still opens the standalone list. */
 export const TABS = [
   { id: "index", label: "Bot" },
   { id: "chats", label: "Threads" },
+  { id: "projects", label: "Projects" },
   { id: "spaces", label: "Spaces" },
   { id: "work", label: "Work" },
   { id: "market", label: "Market" },
@@ -16,11 +14,19 @@ export type TabId = (typeof TABS)[number]["id"];
 /** A tab a person can put on the bar or take off it. The first and the last always stay. */
 export type PinId = Exclude<TabId, "index" | "all">;
 
-export const PINNABLE: PinId[] = ["chats", "spaces", "work", "market"];
+export const PINNABLE: PinId[] = ["chats", "projects", "spaces", "work", "market"];
 /** iPhone shows five tabs: the bot, All, and three of the person's own. */
 export const BAR_MAX = 3;
-/** The bar a phone starts with (Main, Threads, Work, All): one place is left open. */
-export const USUAL_BAR: PinId[] = ["chats", "work"];
+export const USUAL_BAR: PinId[] = ["chats", "projects"];
+
+// Projects is a phone-only pin. Desktop sync must neither erase it nor replace the new default.
+export function barFromSidebar(saved: readonly PinId[], incoming: readonly PinId[]): PinId[] {
+  const index = saved.indexOf("projects");
+  if (index < 0) return barOf(incoming);
+  if (saved.join() === USUAL_BAR.join() && incoming.join() === "chats,work") return USUAL_BAR;
+  const next = barOf(incoming).filter((id) => id !== "projects").slice(0, BAR_MAX - 1);
+  return [...next.slice(0, index), "projects", ...next.slice(index)];
+}
 /**
  * The bar phones started with while Home was a tab of its own. Home is the first tab's other look
  * now (`prefs.mainChat`), so it is no longer a tab to pin: a phone still on this bar gets the usual one.
@@ -52,7 +58,10 @@ export function barFromOrder(saved: unknown): PinId[] {
 }
 
 /** The tabs the bar shows, in order. */
-export const barTabs = (bar: readonly PinId[]): TabId[] => ["index", ...bar, "all"];
+export function barTabs(bar: readonly PinId[], brief = false): TabId[] {
+  if (brief && bar[0] === "chats") return ["chats", "index", ...bar.slice(1), "all"];
+  return ["index", ...bar, "all"];
+}
 
 /**
  * The bar with `id` at place `index`. A full bar makes room: its last tab (never `id`) comes off,

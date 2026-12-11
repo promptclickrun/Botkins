@@ -39,9 +39,16 @@ function ordered(run: WorkflowRun, nodes: WorkflowNode[]): WorkflowStepRun[] {
   return Object.values(run.steps).sort((a, b) => (a.startedAt ?? Infinity) - (b.startedAt ?? Infinity) || (order.get(a.nodeId) ?? 99) - (order.get(b.nodeId) ?? 99));
 }
 
-export function RunsView({ workflow, runs, nodes, canUse, isOwner = true }: { workflow: Workflow; runs: WorkflowRun[]; nodes: WorkflowNode[]; canUse: boolean; isOwner?: boolean }) {
+export function RunsView({ workflow, runs, nodes, canUse, isOwner = true, canManage = isOwner && canUse, runId }: {
+  workflow: Workflow; runs: WorkflowRun[]; nodes: WorkflowNode[]; canUse: boolean; isOwner?: boolean; canManage?: boolean; runId?: string;
+}) {
   const shape = useShape();
-  const [open, setOpen] = useState<string | null>(runs[0]?.id ?? null);
+  const [showAll, setShowAll] = useState(false);
+  const [open, setOpen] = useState<string | null>(runId ?? runs[0]?.id ?? null);
+  // A review link must never substitute the latest approval if its run has dropped out of history.
+  const focused = !showAll && runId;
+  const visible = focused ? runs.filter((run) => run.id === focused) : runs.slice(0, 30);
+  if (focused && !visible.length) return <EmptyState title="Run no longer available" action="See all runs" onAction={() => setShowAll(true)} />;
   if (!runs.length)
     return (
       <View style={{ flex: 1, padding: space.lg }}>
@@ -50,14 +57,15 @@ export function RunsView({ workflow, runs, nodes, canUse, isOwner = true }: { wo
     );
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: space.lg, gap: space.md, maxWidth: shape.wide ? 760 : undefined, width: "100%", alignSelf: "center" }}>
-      {runs.slice(0, 30).map((run) => (
-        <RunCard key={run.id} run={run} nodes={nodes} canUse={canUse} isOwner={isOwner} open={open === run.id} onToggle={() => setOpen(open === run.id ? null : run.id)} />
+      {visible.map((run) => (
+        <RunCard key={run.id} run={run} nodes={nodes} canUse={canUse} canManage={canManage} isOwner={isOwner} open={open === run.id} onToggle={() => setOpen(open === run.id ? null : run.id)} />
       ))}
+      {!!focused && runs.length > 1 && <Button title="See all runs" variant="ghost" onPress={() => setShowAll(true)} />}
     </ScrollView>
   );
 }
 
-function RunCard({ run, nodes, canUse, isOwner, open, onToggle }: { run: WorkflowRun; nodes: WorkflowNode[]; canUse: boolean; isOwner: boolean; open: boolean; onToggle: () => void }) {
+function RunCard({ run, nodes, canUse, canManage, isOwner, open, onToggle }: { run: WorkflowRun; nodes: WorkflowNode[]; canUse: boolean; canManage: boolean; isOwner: boolean; open: boolean; onToggle: () => void }) {
   const { colors } = useTheme();
   const [note, setNote] = useState("");
   const Chevron = open ? ChevronDown : ChevronRight;
@@ -221,10 +229,10 @@ function RunCard({ run, nodes, canUse, isOwner, open, onToggle }: { run: Workflo
               </View>
             );
           })}
-          {canUse && (
+          {(canUse || canManage) && (
             <View style={{ flexDirection: "row", gap: space.sm, flexWrap: "wrap" }}>
-              {run.status === "failed" && <Button title={failed ? `Retry ${failed.label}` : "Retry"} size="sm" onPress={() => void attempt(api.workflowRetryRun(run.id, failed?.nodeId), "Retrying")} />}
-              {(run.status === "running" || run.status === "waiting_approval") && <Button title="Cancel run" variant="danger" size="sm" onPress={() => void attempt(api.workflowCancelRun(run.id), "Run cancelled")} />}
+              {canUse && run.status === "failed" && <Button title={failed ? `Retry ${failed.label}` : "Retry"} size="sm" onPress={() => void attempt(api.workflowRetryRun(run.id, failed?.nodeId), "Retrying")} />}
+              {canManage && (run.status === "running" || run.status === "waiting_approval") && <Button title="Cancel run" variant="danger" size="sm" onPress={() => void attempt(api.workflowCancelRun(run.id), "Run cancelled")} />}
             </View>
           )}
         </View>

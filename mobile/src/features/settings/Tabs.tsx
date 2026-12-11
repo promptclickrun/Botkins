@@ -1,31 +1,35 @@
-// Settings › Tabs: which tabs are on the bar, and in what order. The bar always starts with the
-// person's bot and ends with All; up to three more sit between them. Hold a tab, then move it:
+// Settings › Tabs: the start screen and All stay; pick up to three more. Hold a tab, then move it:
 // among the bar's tabs to put them in order, under "On your bar" to pin it, under "More" to take it
 // off. VoiceOver has the same moves as actions. All arranges the same bar with its tiles; the bar
 // is the phone's own and takes no drag, so its tabs are set in these two places. The choice is this
 // phone's (`prefs.bar`).
-import { GripHorizontal, Layers, type LucideIcon, MessagesSquare, Store, Zap } from "lucide-react-native";
+import { Folders, GripHorizontal, Layers, type LucideIcon, MessagesSquare, Store, Zap } from "lucide-react-native";
 import { StyleSheet, View } from "react-native";
 import Animated, { useAnimatedRef, useSharedValue } from "react-native-reanimated";
 import type { BoardScroll } from "@/features/home/BotBoard";
 import { SortArea, SortCell, SortHandle, type SortItem, useSorter } from "@/features/spaces/sortable";
 import { setPrefs, usePrefs } from "@/state/prefs";
+import { useMember } from "@/state/hooks";
 import { BAR_MAX, PINNABLE, type PinId, TABS, USUAL_BAR, withoutPin, withPin, withPinMoved } from "@/state/tabs";
 import { Button, Label, Page, radius, space, T, useTheme } from "@/ui";
 
-const ICONS: Record<PinId, LucideIcon> = { chats: MessagesSquare, spaces: Layers, work: Zap, market: Store };
+const ICONS: Record<PinId, LucideIcon> = { chats: MessagesSquare, projects: Folders, spaces: Layers, work: Zap, market: Store };
 const LABELS = Object.fromEntries(TABS.map((tab) => [tab.id, tab.label])) as Record<PinId, string>;
 type Zone = "bar" | "more";
 const HEADS: Record<Zone, string> = { bar: "On your bar", more: "More" };
 
 export default function Tabs() {
   const { colors, control } = useTheme();
-  const bar = usePrefs((prefs) => prefs.bar);
-  const rest = PINNABLE.filter((id) => !bar.includes(id));
+  const member = useMember();
+  const saved = usePrefs((prefs) => prefs.bar);
+  const visible = (id: PinId) => !member || id !== "projects";
+  const bar = saved.filter(visible);
+  const rest = PINNABLE.filter((id) => visible(id) && !bar.includes(id));
   // The page does not scroll, so nothing scrolls under a dragged tab: the list's edges are never reached.
   const scroll: BoardScroll = { ref: useAnimatedRef<Animated.ScrollView>(), offset: useSharedValue(0), max: useSharedValue(0), edges: useSharedValue({ top: -1e6, bottom: 1e6 }) };
-  const pin = (id: PinId, index: number) => setPrefs({ bar: withPin(bar, id, index).bar });
-  const unpin = (id: PinId) => setPrefs({ bar: withoutPin(bar, id) });
+  const save = (next: PinId[]) => setPrefs({ bar: [...next, ...saved.filter((id) => !visible(id))].slice(0, BAR_MAX) });
+  const pin = (id: PinId, index: number) => save(withPin(bar, id, index).bar);
+  const unpin = (id: PinId) => save(withoutPin(bar, id));
   const { sorter, items } = useSorter({
     build: () => [
       { key: "head:bar", kind: "head", zone: "bar" } as SortItem,
@@ -37,9 +41,9 @@ export default function Tabs() {
     // A fourth tab on the bar sends its last one back to More (withPin).
     onDrop: (key, zone, index) => (zone === "bar" ? pin(key as PinId, index) : unpin(key as PinId)),
   });
-  const usual = bar.join() === USUAL_BAR.join();
+  const usual = bar.join() === USUAL_BAR.filter(visible).join();
   return (
-    <Page title="Tabs" caption="Your bot and All always stay." scroll={false} quietLink>
+    <Page title="Tabs" caption="Your start screen and All always stay." scroll={false} quietLink>
       <SortArea sorter={sorter}>
         <View>
           {items.map((item, at) => {
@@ -72,8 +76,8 @@ export default function Tabs() {
                     accessibilityActions={actions}
                     onAccessibilityAction={(event) => {
                       const name = event.nativeEvent.actionName;
-                      if (name === "up" && up) setPrefs({ bar: up });
-                      else if (name === "down" && down) setPrefs({ bar: down });
+                      if (name === "up" && up) save(up);
+                      else if (name === "down" && down) save(down);
                       else if (name === "unpin") unpin(id);
                       else if (name === "pin") pin(id, bar.length);
                     }}

@@ -396,7 +396,8 @@ function FontMenu() {
   );
 }
 
-const MAIN_CHAT: { value: "carousel" | "list"; label: string }[] = [
+const MAIN_CHAT: { value: "brief" | "carousel" | "list"; label: string }[] = [
+  { value: "brief", label: "Brief" },
   { value: "carousel", label: "Carousel" },
   { value: "list", label: "List" },
 ];
@@ -597,10 +598,10 @@ export default function Appearance() {
         />
         <Row leading={<IconTile icon={Vibrate} color={brand.rose} />} title="Haptics" toggled={haptics} onToggle={(next) => setPrefs({ haptics: next })} />
         <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.sm }}>
-          <T variant="body">Main chat</T>
+          <T variant="body">Start screen</T>
           <Segmented options={MAIN_CHAT} value={mainChat} onChange={(next) => setPrefs({ mainChat: next })} />
           <T variant="footnote" color="muted">
-            {mainChat === "carousel" ? "Opens on a bot's chat, with your bots in a row above." : "Opens on your list of bots."} The button at its top left shows the other.
+            {mainChat === "brief" ? "Opens on Needs you with your team and current work." : mainChat === "carousel" ? "Opens on a bot's chat, with your bots in a row above." : "Opens on your list of bots."}
           </T>
         </View>
         <Row

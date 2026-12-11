@@ -5,7 +5,7 @@
 // actions. The phone's own bar takes no drag, so "On your bar" is where the bar is arranged.
 // The plain logic is places.ts and grid.ts.
 import { type Href, router, useScrollToTop } from "expo-router";
-import { Activity, ChartColumn, Search as SearchIcon, Clock, FolderClosed, Images, Layers, LibraryBig, ListChecks, type LucideIcon, MessagesSquare, Store, Zap } from "lucide-react-native";
+import { Activity, ChartColumn, Search as SearchIcon, Clock, FolderClosed, Images, Inbox, Layers, LibraryBig, ListChecks, type LucideIcon, MessagesSquare, Store, Zap } from "lucide-react-native";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
 import Animated, { useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
@@ -18,10 +18,10 @@ import { useSpaces, useSpacesOn } from "@/features/spaces/data";
 import { taskCounts } from "@/features/work/overview";
 import { useBots, useCan, useChats, useMember, usePart, useRoutines } from "@/state/hooks";
 import { setPrefs, usePrefs } from "@/state/prefs";
-import { needsYou } from "@/state/sessionActivity";
+import { useWaitingCount } from "@/features/home/useWorkAccess";
 import { useApp } from "@/state/store";
 import { BAR_MAX } from "@/state/tabs";
-import { BackdropLayer, brand, Glass, HoldMenu, IconTile, Label, LinkBanner, radius, space, T, Tap, tint, useShape, useTheme } from "@/ui";
+import { BackdropLayer, brand, Glass, HoldMenu, IconButton, IconTile, Label, LinkBanner, radius, space, T, Tap, tint, useShape, useTheme } from "@/ui";
 import { countIn, type GridItem, type GridMetrics, moved, stepped } from "./grid";
 import { openPlace } from "./open";
 import { allItems, type AllState, CAPS, isPin, type PlaceId, placeLines, type PlaceLine, placesFor, placeTitle, savedFrom, type Zone, ZONE_TITLES } from "./places";
@@ -130,6 +130,7 @@ function AllFrame({ children, scroll, scrollEnabled }: { children: ReactNode; sc
   useScrollToTop(scroll.ref);
   const { colors } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
+  const hasBrief = usePrefs((prefs) => prefs.mainChat === "brief");
   const hasBackdrop = backdrop !== "clean";
   const insets = useSafeAreaInsets();
   // Beside the side rail on iPhone Duo, and with no room for a tab bar that is in the rail.
@@ -173,7 +174,8 @@ function AllFrame({ children, scroll, scrollEnabled }: { children: ReactNode; sc
               All
             </T>
           </View>
-          <View style={{ paddingBottom: 3 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingBottom: 3 }}>
+            {!hasBrief && <IconButton icon={Inbox} label="Needs you" size={44} variant="glass" onPress={() => router.push("/brief")} />}
             <SettingsButton />
           </View>
         </View>
@@ -203,7 +205,7 @@ function useLines() {
   const projects = usePart("projects");
   const routines = useRoutines();
   const unread = useMemo(() => chats.filter(isChatsPageUnread).length, [chats]);
-  const waiting = requests + useMemo(() => needsYou({ tasks }), [tasks]);
+  const waiting = useWaitingCount();
   const activeTasks = useMemo(() => taskCounts(tasks ?? []).active, [tasks]);
   return placeLines({
     bots: bots.filter((bot) => !bot.hidden).length,

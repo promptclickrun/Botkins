@@ -209,6 +209,7 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, fr
   const { colors } = useTheme();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const faceSize = rowFaceSize(windowWidth, windowHeight);
+  const sideWidth = faceSize < STRIP.face && menu ? STRIP.side + 44 : STRIP.side;
   const lift = rowLift(rowTop(useSafeAreaInsets().top));
   const index = Math.max(0, bots.findIndex((bot) => bot.id === chosen));
   // The bot in the middle. It runs ahead of `chosen` while a tapped bot slides in or the row is swiped.
@@ -492,7 +493,7 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, fr
       </RNAnimated.View>
       <RNAnimated.View pointerEvents={tucked ? "none" : "box-none"} accessibilityElementsHidden={tucked} importantForAccessibility={tucked ? "no-hide-descendants" : "auto"} style={away}>
       <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.sm }}>
-        <View style={{ width: STRIP.side, alignItems: "flex-start" }}>
+        <View style={{ width: sideWidth, alignItems: "flex-start" }}>
           {/* The drawer: Home (all bots), Needs you, threads, New, Search, Settings and the computer, one tap away (Drawer.tsx). */}
           <IconButton icon={Menu} label="Menu" variant="soft" size={STRIP.button} onPress={onList} />
         </View>
@@ -541,7 +542,7 @@ function BotRow({ bots, chosen, unread, onPick, width, onWidth, menu, onMove, fr
             </Animated.ScrollView>
           )}
         </View>
-        <View style={{ width: STRIP.side, alignItems: "flex-end" }}>{menu}</View>
+        <View style={{ width: sideWidth, alignItems: "flex-end" }}>{menu}</View>
       </View>
       {/* The name of the bot on show, in the middle, tucked over the foot of its face. */}
       <Animated.View pointerEvents={keepTag ? "auto" : "none"} style={[{ minHeight: 32, marginTop: -STRIP.tuck, alignItems: "center", justifyContent: "center", paddingHorizontal: space.sm + STRIP.side }, tagStyle]}>
