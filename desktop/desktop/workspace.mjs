@@ -4325,12 +4325,13 @@ export class Workspace {
           const at = chat.messages.findIndex(m => m.role === "user" && m.runId === run.id);
           return at < 0 ? Math.max(0, (chat.messages?.length ?? 0) - 1) : at;
         })() : (chat.messages?.length ?? 0));
-    const missedTurns = !chat.temporary && providerEstablished && typeof entry.through === "number" && (
+    // Only a chat whose OMP session was retired (providers/sessions.mjs) catches up without a switch.
+    const missedTurns = !!chat.ompCatchUp && !chat.temporary && providerEstablished && typeof entry.through === "number" && (
       chat.helper
         ? entry.through < (chat.helperMessages?.length ?? 0)
         : (chat.messages ?? []).slice(entry.through, priorEnd).some((m) => m.role === "assistant")
     );
-    const needsHistory = !chat.temporary && !providerEstablished && (
+    const needsHistory = !!chat.ompCatchUp && !chat.temporary && !providerEstablished && (
       chat.helper
         ? (chat.helperMessages?.length ?? 0) > 0
         : (chat.messages ?? []).slice(0, priorEnd).some((m) => m.role === "assistant")
@@ -4360,6 +4361,7 @@ export class Workspace {
       }
     }
     if (catchUpContext) chat.forkContext = catchUpContext;
+    if (chat.ompCatchUp) delete chat.ompCatchUp;
     const channelRestricted = !!chat.channel && (this.channels?.toolProfileForChat(chat) ?? "restricted") === "restricted";
     const handlers = run && {
       cancelForSteer: () => this.interactions.cancel(chat.id),

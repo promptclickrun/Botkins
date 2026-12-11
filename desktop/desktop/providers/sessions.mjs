@@ -179,6 +179,8 @@ export function migrateSessionHolder(holder, defaultProviderId = "copilot", { ke
     changed = true;
   }
   if (hadOmpProvider || hadOmpSession) {
+    // The next turn hands the retired OMP session's turns over as history, once (workspace.mjs).
+    holder.ompCatchUp = true;
     const remaining = holder.sessions ? Object.keys(holder.sessions) : [];
     if (remaining.length === 0) {
       if (hadOmpProvider) {
