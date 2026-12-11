@@ -9,9 +9,11 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { LinkHost } from "../link-host/index.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
-import { type FetchLike, LinkClient, checkJoin, pair, startJoin, type Pairing } from "../src/link/client";
+import { type FetchLike, LinkClient, checkJoin, pair, pushKeyOf, startJoin, type Pairing } from "../src/link/client";
 import { agree, fromUtf8, hkdf, open, unb64u, utf8 } from "../src/link/crypto";
-import { defaultLook } from "../link-host/cards.mjs";
+import { CARD_AAD, defaultLook } from "../link-host/cards.mjs";
+import { buildPushKeyDiagnostics, buildPushKeyEntries, collectPushPairings, parsePushKeyHost, parseWantedFlag, planPushKeySync, pushKeyAccount, pushKeyFingerprint } from "../src/state/pushKeys";
+import { diagnosticVerdict, expectedKeyPresence, misplacedPushAccounts, osStatusLabel, resolveDiagnosticsHost, serializePushDiagnosticReport } from "../src/features/settings/pushDiagnostics";
 
 const fetcher = fetch as unknown as FetchLike;
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -1089,4 +1091,267 @@ test("routine notification targets route pushes to exact people and devices, sup
     for (const c of extraClients) c.stop();
     await done();
   }
+});
+
+test("host and phone HKDF push-key round trip matches link.push.sealTest across local, pooled, and profile account naming", async () => {
+  const hostA = await setup();
+  const hostB = await setup();
+  const hostC = await setup();
+  const extraClients: LinkClient[] = [];
+  try {
+    // Second pairing on Host A with its own deviceId (mirrors a host holding both a local and a profile pairing).
+    const profileA = await pair(fetcher, { hosts: ["127.0.0.1:" + hostA.link.port], code: hostA.link.startPairing().code }, { name: "iPhone Profile", platform: "ios" });
+    const profileAClient = new LinkClient(profileA, { fetch: fetcher, onParts() {}, onState() {} });
+    profileAClient.start();
+    extraClients.push(profileAClient);
+
+    // Collect keys the exact way push.ts does: active = local Host A, pooled = Host B, profile = profileA + Host C.
+    const collected = collectPushPairings({
+      active: hostA.paired,
+      pooled: [hostB.paired],
+      local: [hostA.paired, hostB.paired],
+      profile: [profileA, hostC.paired],
+    });
+    const entries = buildPushKeyEntries(collected);
+    const diagExpected = buildPushKeyDiagnostics(collected);
+
+    assert.deepEqual(
+      entries.map((entry) => pushKeyAccount(entry.host)),
+      [
+        "key:" + hostA.paired.serverId,
+        "key:" + hostB.paired.serverId,
+        "key:" + profileA.serverId + ":" + profileA.deviceId,
+        "key:" + hostC.paired.serverId,
+      ],
+    );
+    assert.deepEqual(
+      entries.map((entry) => parsePushKeyHost(pushKeyAccount(entry.host))),
+      [hostA.paired.serverId, hostB.paired.serverId, hostA.paired.serverId, hostC.paired.serverId],
+    );
+    assert.equal(diagExpected.length, entries.length);
+
+    // Simulate Sealed.swift iterating every stored keychain account in BotkinsKeychainGroup.
+    const storedKeychain = entries.map((entry) => {
+      const key = new Uint8Array(Buffer.from(entry.key, "base64"));
+      return {
+        account: pushKeyAccount(entry.host),
+        host: parsePushKeyHost(pushKeyAccount(entry.host)),
+        key,
+        fingerprint: pushKeyFingerprint(key),
+      };
+    });
+    const openLikeWidget = (sealed: string, aad: string) => {
+      const raw = new Uint8Array(Buffer.from(sealed, "base64"));
+      assert.ok(raw.length > 28);
+      for (const item of storedKeychain) {
+        try {
+          const plain = open(item.key, raw.subarray(0, 12), raw.subarray(12), aad);
+          return { parsed: JSON.parse(fromUtf8(plain)), account: item.account, host: item.host, fingerprint: item.fingerprint };
+        } catch {
+          // Try next stored key, matching Sealed.swift.
+        }
+      }
+      return null;
+    };
+
+    const cases: { label: string; pairing: Pairing; expectedAccount: string; probe: () => Promise<any>; host: LinkHost }[] = [
+      { label: "local", pairing: hostA.paired, expectedAccount: "key:" + hostA.paired.serverId, probe: () => hostA.call("link.push.sealTest"), host: hostA.link },
+      { label: "pooled", pairing: hostB.paired, expectedAccount: "key:" + hostB.paired.serverId, probe: () => hostB.call("link.push.sealTest"), host: hostB.link },
+      { label: "same-host profile", pairing: profileA, expectedAccount: "key:" + profileA.serverId + ":" + profileA.deviceId, probe: () => profileAClient.call("link.push.sealTest"), host: hostA.link },
+      { label: "profile", pairing: hostC.paired, expectedAccount: "key:" + hostC.paired.serverId, probe: () => hostC.call("link.push.sealTest"), host: hostC.link },
+    ];
+
+    for (const item of cases) {
+      const answer = await item.probe();
+      const rawKey = pushKeyOf(item.pairing);
+      const rawKeyBase64 = Buffer.from(rawKey).toString("base64");
+      const rawKeyHex = Buffer.from(rawKey).toString("hex");
+      const phoneFp = pushKeyFingerprint(rawKey);
+
+      assert.match(answer.fingerprint, /^[0-9a-f]{8}$/, item.label + ": 4-byte hex fingerprint");
+      assert.equal(answer.fingerprint, phoneFp, item.label + ": host and phone HKDF fingerprints agree");
+      assert.equal(answer.aad, CARD_AAD, item.label + ": uses CARD_AAD");
+      assert.equal(answer.deviceId, item.pairing.deviceId, item.label + ": deviceId matches");
+      assert.equal(answer.serverId, item.pairing.serverId, item.label + ": serverId matches");
+      assert.ok(!JSON.stringify(answer).includes(rawKeyBase64) && !JSON.stringify(answer).includes(rawKeyHex), item.label + ": raw key never returned");
+
+      const opened = openLikeWidget(answer.sealed, answer.aad);
+      assert.ok(opened, item.label + ": widget keychain loop opened probe");
+      assert.deepEqual(opened.parsed, { probe: 1 });
+      assert.equal(opened.account, item.expectedAccount);
+      assert.equal(opened.host, item.pairing.serverId);
+      assert.equal(opened.fingerprint, answer.fingerprint);
+
+      // Real CardDetail sealed by Push.seal with CARD_AAD opens with the same stored key.
+      const cardSealed = (item.host as any).push.seal(item.pairing.deviceId, { c: [{ id: "c1", t: "Main chat", l: "Thinking…" }] }, CARD_AAD);
+      const cardOpened = openLikeWidget(cardSealed, CARD_AAD);
+      assert.ok(cardOpened, item.label + ": real CardDetail opened");
+      assert.equal(cardOpened.parsed.c[0].t, "Main chat");
+      assert.equal(cardOpened.host, item.pairing.serverId);
+    }
+
+    // Team members may also probe their own pairing key via link.push.sealTest.
+    const invite = await hostA.call("link.team.createInvite", { groupId: "g_everyone", days: 7, maxUses: 1 });
+    const started = await startJoin(
+      fetcher,
+      {
+        hosts: ["127.0.0.1:" + hostA.link.port],
+        code: invite.code,
+        serverId: hostA.link.status().serverId,
+        serverKey: Buffer.from((hostA.link as any).store.data.keys.publicKey).toString("base64url"),
+        name: hostA.link.status().name,
+      },
+      { name: "Member iPhone", person: "Pat", platform: "ios", kind: "phone" },
+    );
+    if (started.result.status !== "pending") throw new Error("expected pending join");
+    await hostA.call("link.team.approve", started.result.requestId);
+    const checked = await checkJoin(fetcher, started.attempt);
+    if (checked.status !== "approved") throw new Error("expected approved join");
+    const memberClient = new LinkClient(checked.pairing, { fetch: fetcher, onParts() {}, onState() {} });
+    memberClient.start();
+    extraClients.push(memberClient);
+    const memberProbe = await memberClient.call("link.push.sealTest");
+    assert.equal(memberProbe.fingerprint, pushKeyFingerprint(pushKeyOf(checked.pairing)));
+    assert.equal(memberProbe.deviceId, checked.pairing.deviceId);
+  } finally {
+    for (const c of extraClients) c.stop();
+    await Promise.all([hostA.done(), hostB.done(), hostC.done()]);
+  }
+});
+
+test("diagnostics plain logic formats OSStatus, detects mismatches, flags misplaced groups, and reports ok", () => {
+  assert.equal(osStatusLabel(0), "0 (errSecSuccess)");
+  assert.equal(osStatusLabel(-25300), "-25300 (errSecItemNotFound)");
+  assert.equal(osStatusLabel(-34018), "-34018 (errSecMissingEntitlement)");
+
+  const baseReport = {
+    ranAt: 1_700_000_000_000,
+    pushState: { wanted: true, status: "on", problem: null, booted: true, storageLocked: false, lastKeySyncError: null, lastKeySyncAt: null },
+    hostProbe: {
+      hostName: "Cloud",
+      phoneServerId: "srv-1",
+      phoneDeviceId: "dev-1",
+      phoneFingerprint: "a1b2c3d4",
+      hostServerId: "srv-1",
+      hostDeviceId: "dev-1",
+      hostFingerprint: "a1b2c3d4",
+      aad: CARD_AAD,
+      error: null,
+    },
+    native: {
+      service: "app.botkins.push",
+      keychainGroup: "ZWDGY4GYX9.app.botkins.mobile.shared",
+      status: 0,
+      accounts: [{ account: "key:srv-1", host: "srv-1", accessGroup: "ZWDGY4GYX9.app.botkins.mobile.shared", accessible: "afterFirstUnlockThisDeviceOnly", byteCount: 32, fingerprint: "a1b2c3d4", matchesHostFingerprint: true, opened: true, probeValid: true }],
+      unscopedStatus: 0,
+      unscopedAccounts: [
+        { account: "key:srv-1", host: "srv-1", accessGroup: "ZWDGY4GYX9.app.botkins.mobile.shared", accessible: "afterFirstUnlockThisDeviceOnly", byteCount: 32, fingerprint: "a1b2c3d4" },
+        { account: "key:old", host: "old", accessGroup: "ZWDGY4GYX9.app.botkins.mobile", accessible: "afterFirstUnlockThisDeviceOnly", byteCount: 32, fingerprint: "deadbeef" },
+      ],
+      probe: { outcome: "ok" as const, aad: CARD_AAD, hostFingerprint: "a1b2c3d4", fingerprintMatches: true, matchedAccount: "key:srv-1", matchedHost: "srv-1", matchedFingerprint: "a1b2c3d4" },
+      appGroup: "group.app.botkins.mobile",
+      widget: { outcome: "ok" as const, keyCount: 1, status: 0, keychainGroup: "ZWDGY4GYX9.app.botkins.mobile.shared", matchedAccount: "key:srv-1", matchedFingerprint: "a1b2c3d4", at: 1_700_000_000_000 },
+    },
+    nativeError: null,
+    expected: [{ serverId: "srv-1", deviceId: "dev-1", host: "srv-1", account: "key:srv-1", fingerprint: "a1b2c3d4" }],
+  };
+
+  assert.equal(diagnosticVerdict(baseReport).value, "ok");
+  assert.equal(diagnosticVerdict(baseReport).ok, true);
+  assert.equal(expectedKeyPresence(baseReport.expected[0]!, baseReport.native.accounts), "in keychain");
+  assert.equal(misplacedPushAccounts(baseReport.native).length, 1);
+  assert.equal(misplacedPushAccounts(baseReport.native)[0]!.account, "key:old");
+  assert.equal(
+    diagnosticVerdict({ ...baseReport, native: { ...baseReport.native, widget: { ...baseReport.native.widget, outcome: "no key", keyCount: 0, status: -25300 } } }).value,
+    "widget: no key",
+  );
+  assert.equal(
+    diagnosticVerdict({ ...baseReport, hostProbe: { ...baseReport.hostProbe, hostDeviceId: "dev-other" } }).value,
+    "deviceId mismatch",
+  );
+  assert.equal(
+    diagnosticVerdict({ ...baseReport, native: null, nativeError: "Keychain read threw" }).value,
+    "keychain error",
+  );
+  assert.ok(serializePushDiagnosticReport(baseReport).includes("a1b2c3d4"));
+});
+
+test("diagnostics target-host resolution follows settingsHostId in Unified mode and falls back safely", () => {
+  const mkPairing = (serverId: string, deviceId: string, name: string): Pairing => ({
+    serverId,
+    serverKey: "k".repeat(43),
+    deviceId,
+    secretKey: "s".repeat(43),
+    hosts: ["127.0.0.1:47610"],
+    name,
+  });
+  const primary = mkPairing("srv-primary", "dev-primary", "Mac Studio");
+  const secondary = mkPairing("srv-secondary", "dev-secondary", "Cloud Host");
+  const pooled = [
+    { pairing: primary, link: "online" as const, parts: { meta: { name: "Mac Studio Live" } } },
+    { pairing: secondary, link: "offline" as const, parts: { meta: { name: "Cloud Live" } } },
+  ];
+
+  // Single-host mode ignores settingsHostId and probes primary via api.
+  const single = resolveDiagnosticsHost({
+    unified: false,
+    settingsHostId: secondary.serverId,
+    primaryPairing: primary,
+    primaryLink: "online",
+    primaryMetaName: "Mac Studio Live",
+    pooled,
+  });
+  assert.equal(single.pairing?.serverId, primary.serverId);
+  assert.equal(single.link, "online");
+  assert.equal(single.viaPool, false);
+
+  // Unified mode with secondary selected targets secondary's pairing, link state, and name via pool.
+  const unifiedSecondary = resolveDiagnosticsHost({
+    unified: true,
+    settingsHostId: secondary.serverId,
+    primaryPairing: primary,
+    primaryLink: "online",
+    primaryMetaName: "Mac Studio Live",
+    pooled,
+  });
+  assert.equal(unifiedSecondary.pairing?.serverId, secondary.serverId);
+  assert.equal(unifiedSecondary.pairing?.deviceId, secondary.deviceId);
+  assert.equal(unifiedSecondary.link, "offline");
+  assert.equal(unifiedSecondary.hostName, "Cloud Live");
+  assert.equal(unifiedSecondary.viaPool, true);
+
+  // Unified mode with an excluded settingsHostId falls back to primary.
+  const unifiedExcluded = resolveDiagnosticsHost({
+    unified: true,
+    settingsHostId: "srv-excluded",
+    primaryPairing: primary,
+    primaryLink: "online",
+    primaryMetaName: "Mac Studio Live",
+    pooled,
+  });
+  assert.equal(unifiedExcluded.pairing?.serverId, primary.serverId);
+  assert.equal(unifiedExcluded.viaPool, false);
+});
+
+test("push key sync planning refuses unbooted, locked, or empty manual writes and wanted parsing handles corrupt JSON", () => {
+  const validPairing: Pairing = {
+    serverId: "srv-1",
+    serverKey: Buffer.alloc(32, 1).toString("base64url"),
+    deviceId: "dev-1",
+    secretKey: Buffer.alloc(32, 2).toString("base64url"),
+    hosts: ["127.0.0.1:47610"],
+    name: "Cloud",
+  };
+  assert.equal(planPushKeySync({ booted: false, storageLocked: false, wanted: true, requireWanted: false, allowEmpty: false, pairings: [validPairing] }).run, false);
+  assert.equal(planPushKeySync({ booted: true, storageLocked: true, wanted: true, requireWanted: false, allowEmpty: false, pairings: [validPairing] }).run, false);
+  assert.equal(planPushKeySync({ booted: true, storageLocked: false, wanted: true, requireWanted: false, allowEmpty: false, pairings: [] }).run, false);
+  assert.equal(planPushKeySync({ booted: true, storageLocked: false, wanted: false, requireWanted: true, allowEmpty: true, pairings: [validPairing] }).run, false);
+  assert.equal(planPushKeySync({ booted: true, storageLocked: false, wanted: false, requireWanted: false, allowEmpty: false, pairings: [validPairing] }).run, true);
+  assert.equal(planPushKeySync({ booted: true, storageLocked: false, wanted: true, requireWanted: true, allowEmpty: true, pairings: [] }).run, true);
+
+  assert.equal(parseWantedFlag('{"wanted":true}'), true);
+  assert.equal(parseWantedFlag('{"wanted":false}'), false);
+  assert.equal(parseWantedFlag("null"), false);
+  assert.equal(parseWantedFlag("{corrupt json"), false);
+  assert.equal(parseWantedFlag(null), false);
 });

@@ -32,6 +32,7 @@
 //
 // Nothing here throws into the caller. A failed send is logged and forgotten: a notification that
 // is late is worse than one that is missing.
+import { createHash } from "node:crypto";
 import { ALL_CARD, askDetail, BOT_NAME_MAX, botCard, CARD_AAD, cardMarks, cardOver, CARD_STATUS_GAP_MS, clipText, defaultLook } from "./cards.mjs";
 import { b64u, hkdf, random, seal } from "./crypto.mjs";
 import { proactiveSees } from "./proactive-rules.mjs";
@@ -797,13 +798,37 @@ export class Push {
 
   // ── Building what is sent ───────────────────────────────────────────────────────────────────
 
-  /** Seals `content` for one phone. Null when the phone is gone. */
-  seal(deviceId, content, aad = PUSH_AAD) {
+  /** Derives the 32-byte push key for `deviceId`, or null when the device is gone. */
+  pushKey(deviceId) {
     const deviceKey = this.deviceKey(deviceId);
     if (!deviceKey) return null;
-    const key = hkdf(deviceKey, Buffer.from(deviceId, "utf8"), PUSH_INFO);
+    return hkdf(deviceKey, Buffer.from(deviceId, "utf8"), PUSH_INFO);
+  }
+
+  /** Seals `content` for one phone. Null when the phone is gone. */
+  seal(deviceId, content, aad = PUSH_AAD) {
+    const key = this.pushKey(deviceId);
+    if (!key) return null;
     const nonce = random(12);
     return Buffer.concat([nonce, seal(key, nonce, Buffer.from(JSON.stringify(content), "utf8"), aad)]).toString("base64");
+  }
+
+  /**
+   * Seals `{ probe: 1 }` with `CARD_AAD` for `deviceId` and returns the 4-byte SHA-256 fingerprint
+   * of the key used (lowercase hex, never the raw key), so phone diagnostics can check key agreement.
+   */
+  sealTest(deviceId) {
+    const key = this.pushKey(deviceId);
+    if (!key) throw new Failure("This device is not paired.");
+    const sealed = this.seal(deviceId, { probe: 1 }, CARD_AAD);
+    const fingerprint = createHash("sha256").update(key).digest().subarray(0, 4).toString("hex");
+    return {
+      sealed,
+      fingerprint,
+      aad: CARD_AAD,
+      deviceId,
+      serverId: this.store.data?.serverId ?? null,
+    };
   }
 
   alert(deviceId, record, content, { urgent = false, expiration = 900, collapse } = {}) {

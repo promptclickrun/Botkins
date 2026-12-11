@@ -53,8 +53,37 @@ private let keyService = "app.botkins.push"
 private let keyAccount = "key"
 private let shareKeyService = "app.botkins.share"
 private let shareAccountPrefix = "pairing:"
+private let widgetSealedDefaultsKey = "botkins.widget.sealedOpen.v1"
+private let fallbackAppGroup = "group.app.botkins.mobile"
 /// What a card's sealed part is authenticated as (link-host/cards.mjs, CARD_AAD).
 private let cardAAD = Data("botkins-card-v1".utf8)
+
+private func keyFingerprint(_ data: Data) -> String {
+  SHA256.hash(data: data).prefix(4).map { String(format: "%02x", $0) }.joined()
+}
+
+private func hostFromPushAccount(_ account: String) -> String? {
+  guard account.hasPrefix(keyAccount + ":") else { return nil }
+  let rest = account.dropFirst(keyAccount.count + 1)
+  guard !rest.isEmpty else { return nil }
+  if let sep = rest.firstIndex(of: ":") {
+    let host = rest[..<sep]
+    return host.isEmpty ? nil : String(host)
+  }
+  return String(rest)
+}
+
+private func accessibleLabel(_ raw: Any?) -> String {
+  guard let value = raw as? String else { return "" }
+  switch value {
+  case String(kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly): return "afterFirstUnlockThisDeviceOnly"
+  case String(kSecAttrAccessibleAfterFirstUnlock): return "afterFirstUnlock"
+  case String(kSecAttrAccessibleWhenUnlockedThisDeviceOnly): return "whenUnlockedThisDeviceOnly"
+  case String(kSecAttrAccessibleWhenUnlocked): return "whenUnlocked"
+  case String(kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly): return "whenPasscodeSetThisDeviceOnly"
+  default: return value
+  }
+}
 
 private func hex(_ data: Data) -> String {
   data.map { String(format: "%02x", $0) }.joined()
@@ -207,6 +236,10 @@ public final class BotkinsActivityModule: Module {
 
     AsyncFunction("hasPushKey") { (host: String?) -> Bool in
       pushKey(host) != nil
+    }
+
+    AsyncFunction("diagnosePushKeys") { (probeSealed: String?, probeAad: String?, hostFingerprint: String?) -> [String: Any] in
+      self.diagnosePushKeys(probeSealed: probeSealed, probeAad: probeAad, hostFingerprint: hostFingerprint)
     }
 
     // ── Answers given away from the app ────────────────────────────────────────────────────────
@@ -388,7 +421,15 @@ public final class BotkinsActivityModule: Module {
           throw Exception(name: "E_KEYCHAIN", description: "A notification key could not be saved (\(addStatus)).")
         }
       } else if updateStatus != errSecSuccess {
-        throw Exception(name: "E_KEYCHAIN", description: "A notification key could not be updated (\(updateStatus)).")
+        // Recover from legacy items whose attributes block in-place update by replacing just this account.
+        SecItemDelete(query as CFDictionary)
+        var addItem = query
+        addItem[kSecValueData as String] = key
+        addItem[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let addStatus = SecItemAdd(addItem as CFDictionary, nil)
+        if addStatus != errSecSuccess {
+          throw Exception(name: "E_KEYCHAIN", description: "A notification key could not be updated (\(updateStatus), re-add \(addStatus)).")
+        }
       }
       keepAccounts.insert(account)
     }
@@ -407,6 +448,168 @@ public final class BotkinsActivityModule: Module {
         SecItemDelete(deleteQuery as CFDictionary)
       }
     }
+  }
+
+  /// Runs the same keychain query as Sealed.swift, optionally tries opening a host probe blob with
+  /// every stored key, and reads the widget extension's last Sealed.open outcome from App Group UserDefaults.
+  /// Never returns raw key bytes.
+  private func diagnosePushKeys(probeSealed: String?, probeAad: String?, hostFingerprint: String?) -> [String: Any] {
+    keychainLock.lock()
+    defer { keychainLock.unlock() }
+    let group = (Bundle.main.object(forInfoDictionaryKey: "BotkinsKeychainGroup") as? String) ?? ""
+    var query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: keyService,
+      kSecReturnAttributes as String: true,
+      kSecReturnData as String: true,
+      kSecMatchLimit as String: kSecMatchLimitAll,
+    ]
+    if !group.isEmpty {
+      query[kSecAttrAccessGroup as String] = group
+    }
+    var found: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &found)
+    let rawItems = (status == errSecSuccess ? found as? [[String: Any]] : nil) ?? []
+
+    let aadString = (probeAad?.isEmpty == false) ? probeAad! : "botkins-card-v1"
+    let aadData = Data(aadString.utf8)
+    let normalizedHostFp = hostFingerprint?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    var probeBox: ChaChaPoly.SealedBox?
+    var probeMalformed = false
+    if let probeSealed, !probeSealed.isEmpty {
+      if let data = Data(base64Encoded: probeSealed), data.count > 28, let box = try? ChaChaPoly.SealedBox(combined: data) {
+        probeBox = box
+      } else {
+        probeMalformed = true
+      }
+    }
+
+    var accounts: [[String: Any]] = []
+    var validKeyCount = 0
+    var matchedAccount: String?
+    var matchedHost: String?
+    var matchedFingerprint: String?
+    var decodeFailedMatch: (account: String, host: String?, fingerprint: String)?
+    var fingerprintMatches = false
+
+    for item in rawItems {
+      let account = item[kSecAttrAccount as String] as? String ?? ""
+      let data = item[kSecValueData as String] as? Data
+      let byteCount = data?.count ?? 0
+      let fp = data.map(keyFingerprint) ?? ""
+      let host = hostFromPushAccount(account)
+      let accessGroup = item[kSecAttrAccessGroup as String] as? String ?? ""
+      let accessible = accessibleLabel(item[kSecAttrAccessible as String])
+      let fpMatch = (normalizedHostFp != nil && !normalizedHostFp!.isEmpty && fp == normalizedHostFp!)
+      if fpMatch { fingerprintMatches = true }
+
+      var opened = false
+      var probeValid = false
+      if let key = data, key.count == 32, (host != nil || account == keyAccount) {
+        validKeyCount += 1
+        if let box = probeBox, let plain = try? ChaChaPoly.open(box, using: SymmetricKey(data: key), authenticating: aadData) {
+          opened = true
+          if let obj = (try? JSONSerialization.jsonObject(with: plain)) as? [String: Any],
+             let probeVal = obj["probe"] as? NSNumber,
+             probeVal.intValue == 1 {
+            probeValid = true
+            if matchedAccount == nil {
+              matchedAccount = account
+              matchedHost = host
+              matchedFingerprint = fp
+            }
+          } else if decodeFailedMatch == nil {
+            decodeFailedMatch = (account, host, fp)
+          }
+        }
+      }
+
+      var row: [String: Any] = [
+        "account": account,
+        "accessGroup": accessGroup,
+        "accessible": accessible,
+        "byteCount": byteCount,
+        "fingerprint": fp,
+        "matchesHostFingerprint": fpMatch,
+        "opened": opened,
+        "probeValid": probeValid,
+      ]
+      if let host { row["host"] = host }
+      accounts.append(row)
+    }
+
+    // Also inspect all "app.botkins.push" items across any access group to detect misplaced keys.
+    let unscopedQuery: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: keyService,
+      kSecReturnAttributes as String: true,
+      kSecReturnData as String: true,
+      kSecMatchLimit as String: kSecMatchLimitAll,
+    ]
+    var unscopedFound: CFTypeRef?
+    let unscopedStatus = SecItemCopyMatching(unscopedQuery as CFDictionary, &unscopedFound)
+    let unscopedRaw = (unscopedStatus == errSecSuccess ? unscopedFound as? [[String: Any]] : nil) ?? []
+    let unscopedAccounts: [[String: Any]] = unscopedRaw.map { item in
+      let account = item[kSecAttrAccount as String] as? String ?? ""
+      let data = item[kSecValueData as String] as? Data
+      var row: [String: Any] = [
+        "account": account,
+        "accessGroup": item[kSecAttrAccessGroup as String] as? String ?? "",
+        "accessible": accessibleLabel(item[kSecAttrAccessible as String]),
+        "byteCount": data?.count ?? 0,
+        "fingerprint": data.map(keyFingerprint) ?? "",
+      ]
+      if let host = hostFromPushAccount(account) { row["host"] = host }
+      return row
+    }
+
+    var probeResult: [String: Any] = [
+      "aad": aadString,
+      "fingerprintMatches": fingerprintMatches,
+    ]
+    if let normalizedHostFp, !normalizedHostFp.isEmpty {
+      probeResult["hostFingerprint"] = normalizedHostFp
+    }
+    if probeSealed == nil || probeSealed!.isEmpty {
+      probeResult["outcome"] = "not run"
+    } else if probeMalformed {
+      probeResult["outcome"] = "decrypt failed"
+      probeResult["detail"] = "malformed box"
+    } else if validKeyCount == 0 {
+      probeResult["outcome"] = "no key"
+    } else if let matchedAccount {
+      probeResult["outcome"] = "ok"
+      probeResult["matchedAccount"] = matchedAccount
+      if let matchedHost { probeResult["matchedHost"] = matchedHost }
+      if let matchedFingerprint { probeResult["matchedFingerprint"] = matchedFingerprint }
+    } else if let failed = decodeFailedMatch {
+      probeResult["outcome"] = "decode failed"
+      probeResult["matchedAccount"] = failed.account
+      if let host = failed.host { probeResult["matchedHost"] = host }
+      probeResult["matchedFingerprint"] = failed.fingerprint
+    } else {
+      probeResult["outcome"] = "decrypt failed"
+      probeResult["detail"] = "no matching key"
+    }
+
+    let appGroup = (Bundle.main.object(forInfoDictionaryKey: "BotkinsAppGroup") as? String).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackAppGroup
+    var result: [String: Any] = [
+      "service": keyService,
+      "keychainGroup": group,
+      "status": Int(status),
+      "accounts": accounts,
+      "unscopedStatus": Int(unscopedStatus),
+      "unscopedAccounts": unscopedAccounts,
+      "probe": probeResult,
+      "appGroup": appGroup,
+    ]
+    if let defaults = UserDefaults(suiteName: appGroup),
+       let json = defaults.string(forKey: widgetSealedDefaultsKey),
+       let data = json.data(using: .utf8),
+       let widget = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+      result["widget"] = widget
+    }
+    return result
   }
 
   /// The key lives in a keychain group the notification extension shares (BotkinsKeychainGroup in Info.plist).
@@ -543,13 +746,17 @@ private func pushKey(_ host: String?) -> Data? {
   }
   var found: CFTypeRef?
   guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess, let items = found as? [[String: Any]] else { return nil }
+  var prefixed: Data?
   var single: Data?
   for item in items {
     guard let key = item[kSecValueData as String] as? Data, key.count == 32, let account = item[kSecAttrAccount as String] as? String else { continue }
-    if let host, account == keyAccount + ":" + host { return key }
+    if let host {
+      if account == keyAccount + ":" + host { return key }
+      if prefixed == nil && account.hasPrefix(keyAccount + ":" + host + ":") { prefixed = key }
+    }
     if account == keyAccount { single = key }
   }
-  return single
+  return prefixed ?? single
 }
 
 /// Shows on a card that an answer was given ("Sent: Allow once"), or with nil takes that back.

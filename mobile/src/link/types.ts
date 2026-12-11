@@ -4408,6 +4408,8 @@ export type Calls = {
   "link.push.activity"(chatId: string, token: string | null): void;
   /** Sends one notification to this phone, to see that it arrives. */
   "link.push.test"(): void;
+  /** Returns a sealed `{ probe: 1 }` card blob plus the 4-byte SHA-256 push-key fingerprint (never the raw key). */
+  "link.push.sealTest"(): { sealed: string; fingerprint: string; aad: string; deviceId: string; serverId: string | null };
   /** A bug report or feature request becomes an issue on the Botkins repo ("feedback-v1"). */
   /** With `diagnostics` (default true) the issue lists app, version, platform, Object ID and Device ID; false sends none of them. */
   "link.feedback.send"(report: { kind: "bug" | "feature"; title: string; body: string; app?: string; version?: string; platform?: string; diagnostics?: boolean; objectId?: string; deviceId?: string }): { number: number; url: string };

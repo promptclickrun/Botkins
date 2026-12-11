@@ -13,6 +13,58 @@ export type ActivityAbout = { chatId: string; botId: string; botName: string; he
 export type CardAbout = Omit<ActivityAbout, "chatId">;
 
 
+/** One keychain item seen under service "app.botkins.push" (never contains raw key bytes). */
+export type PushKeyDiagnosticAccount = {
+  account: string;
+  host?: string;
+  accessGroup: string;
+  accessible: string;
+  byteCount: number;
+  fingerprint: string;
+  matchesHostFingerprint?: boolean;
+  opened?: boolean;
+  probeValid?: boolean;
+};
+
+/** Result of opening the host `link.push.sealTest` blob against every stored key in BotkinsKeychainGroup. */
+export type PushKeyProbeResult = {
+  outcome: "ok" | "no key" | "decrypt failed" | "decode failed" | "not run";
+  detail?: string;
+  aad: string;
+  hostFingerprint?: string;
+  fingerprintMatches: boolean;
+  matchedAccount?: string;
+  matchedHost?: string;
+  matchedFingerprint?: string;
+};
+
+/** Last Sealed.open outcome recorded by BotkinsWidgets.appex in App Group UserDefaults. */
+export type WidgetSealedOutcome = {
+  outcome: "ok" | "no key" | "decrypt failed" | "decode failed" | "no sealed";
+  detail?: string;
+  keyCount: number;
+  rawItemCount?: number;
+  status: number;
+  keychainGroup: string;
+  accounts?: { account: string; host?: string; fingerprint: string }[];
+  matchedAccount?: string;
+  matchedFingerprint?: string;
+  sealedLength?: number;
+  at: number;
+};
+
+export type PushKeyDiagnostics = {
+  service: string;
+  keychainGroup: string;
+  status: number;
+  accounts: PushKeyDiagnosticAccount[];
+  unscopedStatus: number;
+  unscopedAccounts: PushKeyDiagnosticAccount[];
+  probe: PushKeyProbeResult;
+  appGroup: string;
+  widget?: WidgetSealedOutcome;
+};
+
 type Native = {
   /** Live Activities are allowed for this app in Settings. */
   enabled(): boolean;
@@ -40,6 +92,8 @@ type Native = {
   setPushKeys?(keys: { host: string; key: string }[]): Promise<void>;
   /** True when the shared keychain group holds a push key for `host` (or the legacy single key). */
   hasPushKey?(host: string | null): Promise<boolean>;
+  /** Lists "app.botkins.push" accounts (with 4-byte SHA-256 fingerprints), tests opening a host probe blob, and reads widget Sealed.open status. */
+  diagnosePushKeys?(probeSealed: string | null, probeAad: string | null, hostFingerprint: string | null): Promise<PushKeyDiagnostics>;
   /**
    * Starts a Botkin's card (the app must be in front) and resolves with its id. `state` is the
    * card's state as JSON (link-host/cards.d.mts, CardState); `detail` is the part only the phone may

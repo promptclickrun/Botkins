@@ -106,7 +106,11 @@ final class NotificationService: UNNotificationServiceExtension {
     var keys: [(String?, Data)] = []
     for item in items {
       guard let key = item[kSecValueData as String] as? Data, key.count == 32, let account = item[kSecAttrAccount as String] as? String else { continue }
-      if account.hasPrefix("key:") { keys.append((String(account.dropFirst(4)), key)) }
+      if account.hasPrefix("key:") {
+        let rest = account.dropFirst(4)
+        let host = rest.firstIndex(of: ":").map { String(rest[..<$0]) } ?? String(rest)
+        if !host.isEmpty { keys.append((host, key)) }
+      }
       else if account == "key" { keys.append((nil, key)) }
     }
     return keys
