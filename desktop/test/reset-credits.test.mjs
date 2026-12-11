@@ -227,3 +227,185 @@ test("Desktop ProviderLimits and ProviderSettings display banked resets and gate
   const limitsKey = renderToStaticMarkup(React.createElement(mod.ProviderLimits, { canRedeemResetCredits: true }));
   assert.doesNotMatch(limitsKey, /Banked resets/);
 });
+
+test("Desktop ProviderLimits and ProviderSettings keep outcome feedback visible when refreshed usage omits resetCredits", async () => {
+  const interactiveOut = join(new URL(".", import.meta.url).pathname, `.reset-credits-interactive-${process.pid}.mjs`);
+  const hookRuntime = `
+    let __hooks = [];
+    let __idx = 0;
+    export function __resetHooks() { __hooks = []; __idx = 0; }
+    export function __beginRender() { __idx = 0; }
+    export function useState(init) {
+      const slot = __idx++;
+      if (!(slot in __hooks)) __hooks[slot] = typeof init === "function" ? init() : init;
+      return [__hooks[slot], (next) => { __hooks[slot] = typeof next === "function" ? next(__hooks[slot]) : next; }];
+    }
+    export function useEffect() { __idx++; }
+    export function useRef(init) {
+      const slot = __idx++;
+      if (!(slot in __hooks)) __hooks[slot] = { current: init };
+      return __hooks[slot];
+    }
+    export function useMemo(fn) { __idx++; return fn(); }
+    export function useCallback(fn) { __idx++; return fn; }
+  `;
+  await build({
+    stdin: {
+      contents: `
+        export { default as ProviderLimits } from "./ProviderLimits";
+        export { default as ProviderSettings } from "./ProviderSettings";
+        export { __resetHooks, __beginRender } from "virtual-hooks";
+      `,
+      resolveDir: srcDir,
+      loader: "ts",
+    },
+    outfile: interactiveOut,
+    bundle: true,
+    format: "esm",
+    platform: "node",
+    jsx: "automatic",
+    external: ["lucide-react"],
+    plugins: [
+      {
+        name: "interactive-test-stubs",
+        setup(b) {
+          b.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }));
+          b.onResolve({ filter: /^virtual-hooks$/ }, () => ({ path: "virtual-hooks", namespace: "vh" }));
+          b.onLoad({ filter: /.*/, namespace: "vh" }, () => ({ contents: hookRuntime, loader: "js" }));
+          b.onResolve({ filter: /^react$/ }, () => ({ path: "react-shim", namespace: "rshim" }));
+          b.onLoad({ filter: /.*/, namespace: "rshim" }, () => ({
+            contents: `
+              import * as h from "virtual-hooks";
+              export const { useState, useEffect, useMemo, useRef, useCallback } = h;
+              export const createElement = (type, props, ...children) => ({ type, props: { ...(props ?? {}), children: children.length <= 1 ? children[0] : children } });
+              export const Fragment = Symbol.for("react.fragment");
+              export default { useState, useEffect, useMemo, useRef, useCallback, createElement, Fragment };
+            `,
+            loader: "js",
+          }));
+          b.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({ path: "jsx-shim", namespace: "jshim" }));
+          b.onLoad({ filter: /.*/, namespace: "jshim" }, () => ({
+            contents: `
+              export const Fragment = Symbol.for("react.fragment");
+              export const jsx = (type, props) => ({ type, props: props ?? {} });
+              export const jsxs = jsx;
+            `,
+            loader: "js",
+          }));
+          b.onResolve({ filter: /^\.\/providers$/ }, () => ({ path: "providers-stub", namespace: "providers-stub" }));
+          b.onLoad({ filter: /.*/, namespace: "providers-stub" }, () => ({
+            contents: `
+              export const useProviderUsage = () => ({ usage: globalThis.__TEST_USAGE__, loading: false, refreshing: false, error: undefined, refresh: async () => {} });
+              export const useProviders = () => ({ providers: globalThis.__TEST_PROVIDERS__, loading: false, error: undefined, reload: async () => {} });
+              export const describe = () => "ChatGPT models";
+              export const inSetupOrder = (list) => list;
+              export const plainError = (e) => String(e?.message ?? e);
+              export const redeemBankedReset = async (opts) => globalThis.__TEST_REDEEM__(opts);
+              export const reloadProviders = async () => {};
+              export const signInLabel = () => "Sign in";
+              export const toolName = () => "the Codex CLI";
+            `,
+            loader: "js",
+          }));
+          for (const name of ["Pages", "ProviderIcon", "ProviderSetup", "ProviderKeyed", "SettingsRows", "Welcome"]) {
+            b.onResolve({ filter: new RegExp(`^\\./${name}$`) }, () => ({ path: name, namespace: "stub" }));
+          }
+          b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
+            contents: `
+              export const useAsk = () => ({ ask: async () => true, node: null });
+              export default function ProviderIcon() { return null; }
+              export const ProviderInstall = () => null;
+              export const ProviderToken = () => null;
+              export const ProviderKeyed = () => null;
+              export const Group = ({ children }) => ({ type: "div", props: { children } });
+              export const ValueRow = ({ label, value }) => ({ type: "div", props: { children: [label, value] } });
+              export const COPILOT_PLANS = "https://github.com/features/copilot/plans";
+              export const GitHubMark = () => null;
+              export const useProviderSignIn = () => ({ waiting: "", problem: null, signIn: async () => {}, cancel: () => {} });
+            `,
+            loader: "js",
+          }));
+        },
+      },
+    ],
+  });
+
+  let imod;
+  try {
+    imod = await import(pathToFileURL(interactiveOut).href);
+  } finally {
+    try {
+      unlinkSync(interactiveOut);
+    } catch {}
+  }
+
+  const expand = (node) => {
+    if (node == null || typeof node === "boolean") return null;
+    if (typeof node === "string" || typeof node === "number") return node;
+    if (Array.isArray(node)) return node.map(expand);
+    if (typeof node.type === "function") return expand(node.type(node.props ?? {}));
+    return { ...node, props: { ...node.props, children: expand(node.props?.children) } };
+  };
+  const collectText = (node, out = []) => {
+    if (node == null || typeof node === "boolean") return out;
+    if (typeof node === "string" || typeof node === "number") {
+      out.push(String(node));
+      return out;
+    }
+    if (Array.isArray(node)) {
+      for (const child of node) collectText(child, out);
+      return out;
+    }
+    collectText(node.props?.children, out);
+    return out;
+  };
+  const findButton = (node, label) => {
+    if (!node || typeof node !== "object") return null;
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const hit = findButton(item, label);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (node.type === "button" && collectText(node).join("").includes(label)) return node;
+    return findButton(node.props?.children, label);
+  };
+
+  const withoutResetCredits = { ...sampleUsage, resetCredits: undefined };
+  globalThis.__TEST_PROVIDERS__ = [sampleProvider];
+
+  // 1. ProviderLimits: spending the last banked reset keeps "ChatGPT usage limits reset." visible when resetCredits becomes undefined.
+  globalThis.__TEST_USAGE__ = [{ ...sampleUsage, resetCredits: { availableCount: 1 } }];
+  globalThis.__TEST_REDEEM__ = async () => {
+    globalThis.__TEST_USAGE__ = [withoutResetCredits];
+    return { outcome: "reset", usage: withoutResetCredits };
+  };
+  imod.__resetHooks();
+  imod.__beginRender();
+  const limitsBefore = expand({ type: imod.ProviderLimits, props: { canRedeemResetCredits: true } });
+  const limitsBtn = findButton(limitsBefore, "Use banked reset");
+  assert.ok(limitsBtn, "ProviderLimits renders Use banked reset");
+  await limitsBtn.props.onClick();
+  await new Promise((r) => setTimeout(r, 0));
+  imod.__beginRender();
+  const limitsAfter = expand({ type: imod.ProviderLimits, props: { canRedeemResetCredits: true } });
+  const limitsAfterText = collectText(limitsAfter).join(" ");
+  assert.match(limitsAfterText, /ChatGPT usage limits reset\./);
+  assert.equal(findButton(limitsAfter, "Use banked reset"), null);
+
+  // 2. ProviderSettings: spending the last banked reset keeps "ChatGPT usage limits reset." visible when resetCredits becomes undefined.
+  globalThis.__TEST_USAGE__ = [{ ...sampleUsage, resetCredits: { availableCount: 1 } }];
+  imod.__resetHooks();
+  imod.__beginRender();
+  const settingsBefore = expand({ type: imod.ProviderSettings, props: { setup: true, windows: false, canRedeemResetCredits: true } });
+  const settingsBtn = findButton(settingsBefore, "Use banked reset");
+  assert.ok(settingsBtn, "ProviderSettings renders Use banked reset");
+  await settingsBtn.props.onClick();
+  await new Promise((r) => setTimeout(r, 0));
+  imod.__beginRender();
+  const settingsAfter = expand({ type: imod.ProviderSettings, props: { setup: true, windows: false, canRedeemResetCredits: true } });
+  const settingsAfterText = collectText(settingsAfter).join(" ");
+  assert.match(settingsAfterText, /ChatGPT usage limits reset\./);
+  assert.equal(findButton(settingsAfter, "Use banked reset"), null);
+});

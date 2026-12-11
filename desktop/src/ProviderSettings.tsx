@@ -260,15 +260,15 @@ export default function ProviderSettings({
                   (() => {
                     const codexUsage = usage?.find((entry) => entry.provider === "codex");
                     const resetCredits = codexUsage && codexUsage.account !== "api-key" ? codexUsage.resetCredits : undefined;
-                    if (!resetCredits) return null;
+                    if (!resetCredits && !resetFeedback && !resetError) return null;
                     const nextExpiry = nextResetCreditExpiry(resetCredits, now);
                     const expiryText = resetCreditExpiryText(nextExpiry, { now });
-                    const showButton = canRedeem && resetCredits.availableCount > 0;
+                    const showButton = canRedeem && !!resetCredits && resetCredits.availableCount > 0;
                     return (
                       <div className="set-row provider-reset-credits">
                         <div className="set-label">
-                          <span className="set-name">{bankedResetsLabel(resetCredits.availableCount)}</span>
-                          {expiryText && <small>{expiryText}</small>}
+                          <span className="set-name">{resetCredits ? bankedResetsLabel(resetCredits.availableCount) : "Banked resets"}</span>
+                          {resetCredits && expiryText && <small>{expiryText}</small>}
                           {resetFeedback && (
                             <small className={"provider-reset-status " + resetFeedback.tone} role="status">
                               {resetFeedback.message}
@@ -280,7 +280,7 @@ export default function ProviderSettings({
                             </small>
                           )}
                         </div>
-                        {showButton && (
+                        {showButton && resetCredits && (
                           <div className="set-control">
                             <button
                               type="button"

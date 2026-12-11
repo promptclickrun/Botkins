@@ -23,7 +23,12 @@ type State = {
 // (Named like a hook: the React Compiler treats a call as one only by its name, and would otherwise skip it on some renders.)
 const useUsageStore = create<State>(() => ({ loading: false }));
 // Plans and limits are one computer's accounts.
-onComputerChange(() => useUsageStore.setState({ loading: false }, true));
+onComputerChange(() => {
+  loadSeq++;
+  asking = null;
+  loadedHost = undefined;
+  useUsageStore.setState({ loading: false }, true);
+});
 
 /** An answer this fresh is not asked for again by a screen that opens. */
 const FRESH_MS = 60_000;
@@ -75,7 +80,7 @@ export async function consumeProviderResetCredit(
       return { items: nextItems, fetchedAt: Date.now(), error: undefined };
     });
   }
-  await loadProviderUsage(false, hostId).catch(() => {});
+  if (loadedHost === hostId) await loadProviderUsage(false, hostId).catch(() => {});
   return cleaned ? { outcome: result.outcome, usage: cleaned } : result;
 }
 
@@ -99,8 +104,8 @@ export function useProviderUsage(hostId?: string | null): ProviderUsageView {
   const settingsHost = usePrefs((s) => s.settingsHost);
   const effectiveHost = hostId === undefined ? settingsHost : hostId;
   const targetView = effectiveHost ? hostView(effectiveHost) : undefined;
-  const targetMeta = targetView?.parts.meta ?? defaultMeta;
-  const targetPairing = targetView?.pairing ?? defaultPairing;
+  const targetMeta = effectiveHost ? targetView?.parts.meta : defaultMeta;
+  const targetPairing = effectiveHost ? targetView?.pairing : defaultPairing;
   const capabilities = targetMeta?.capabilities;
   const supported = capabilities ? capabilities.includes("provider-usage-v1") : undefined;
   const isMember = targetMeta?.you?.kind === "member" || !!targetPairing?.member;
@@ -142,4 +147,9 @@ export const providerUsageNow = (): State => {
 export const watchProviderUsage = (listener: () => void) => useUsageStore.subscribe(listener);
 
 /** Forgets what was loaded (another computer was paired). */
-export const resetProviderUsage = () => useUsageStore.setState({ items: undefined, fetchedAt: undefined, loading: false, error: undefined }, true);
+export const resetProviderUsage = () => {
+  loadSeq++;
+  asking = null;
+  loadedHost = undefined;
+  useUsageStore.setState({ items: undefined, fetchedAt: undefined, loading: false, error: undefined }, true);
+};

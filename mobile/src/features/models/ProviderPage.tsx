@@ -220,21 +220,23 @@ function Detail({ provider, sourceHostId }: { provider: ProviderStatus; sourceHo
               </Group>
             </View>
           )}
-          {!!resetCredits && (
+          {!!(resetCredits || resetFeedback || resetError) && (
             <View>
               <Label>Banked resets</Label>
-              <Group>
-                <Row title={bankedResetsLabel(resetCredits.availableCount)} subtitle={expiryText} />
-                {canRedeemResets && (
-                  <Row
-                    leading={redeeming ? <ActivityIndicator size="small" color={colors.accentText} /> : <IconTile icon={RotateCcw} color={colors.accent} />}
-                    title={redeeming ? "Resetting…" : "Use banked reset"}
-                    tone="accent"
-                    disabled={redeeming}
-                    onPress={confirmRedeem}
-                  />
-                )}
-              </Group>
+              {!!resetCredits && (
+                <Group>
+                  <Row title={bankedResetsLabel(resetCredits.availableCount)} subtitle={expiryText} />
+                  {canRedeemResets && (
+                    <Row
+                      leading={redeeming ? <ActivityIndicator size="small" color={colors.accentText} /> : <IconTile icon={RotateCcw} color={colors.accent} />}
+                      title={redeeming ? "Resetting…" : "Use banked reset"}
+                      tone="accent"
+                      disabled={redeeming}
+                      onPress={confirmRedeem}
+                    />
+                  )}
+                </Group>
+              )}
               {!!resetFeedback && (
                 <T
                   variant="footnote"

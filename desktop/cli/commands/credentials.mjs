@@ -449,7 +449,7 @@ const providersCommands = {
         if (context.args.length > 1) throw usage(PROVIDER);
         const target = context.args[0] ?? "codex";
         const creditId = context.options.credit;
-        const idempotencyKey = context.options["idempotency-key"] || randomUUID();
+        const idempotencyKey = context.options["idempotency-key"] !== undefined ? context.options["idempotency-key"] : randomUUID();
         if (!(await confirm(context, "Use 1 banked reset credit for " + safe(target) + "? This resets the active usage limit window."))) {
           context.note("Not used.");
           return EXIT.failed;
@@ -457,7 +457,7 @@ const providersCommands = {
         const result = await context.client.call("providers.resetCredit", target, {
           agreed: true,
           idempotencyKey,
-          ...(creditId && { creditId }),
+          ...(creditId !== undefined && { creditId }),
         });
         context.print(result, (res) => {
           const headline = RESET_CREDIT_OUTCOME_TEXT[res.outcome] ?? ("Outcome: " + safe(res.outcome));

@@ -293,3 +293,257 @@ test("Mobile Limits and ProviderPage show banked resets, confirm with Alert, sho
   assert.equal(toasts.at(-1)?.text, "That banked reset was already used.");
   await providerPage.unmount();
 });
+
+test("Mobile Limits and ProviderPage keep outcome feedback rendered when refreshed usage omits resetCredits", async () => {
+  const alerts: Array<{ buttons?: Array<{ text: string; onPress?: () => void }> }> = [];
+  const ui = new Proxy(
+    {
+      space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 24 },
+      radius: { sm: 8, md: 10, lg: 14 },
+      slopFor: () => 0,
+      useTheme: () => ({
+        colors: { ink: "#111", ink2: "#333", muted: "#666", line: "#ddd", sunken: "#eee", accent: "#007aff", accentText: "#007aff", danger: "#d00", dangerSoft: "#fee", warning: "#b80", success: "#080", surface: "#fff" },
+        control: { button: { sm: 32 }, row: 44, size: "regular" },
+      }),
+    } as Record<string, unknown>,
+    { get: (target, key: string) => (key in target ? target[key] : stub(key)) },
+  );
+
+  const lastCreditUsage = {
+    provider: "codex",
+    name: "ChatGPT",
+    plan: "ChatGPT Pro",
+    account: "subscription" as const,
+    limits: [{ id: "weekly", label: "Weekly", percentRemaining: 10, percentUsed: 90, window: "week" as const }],
+    resetCredits: { availableCount: 1 },
+    updatedAt: Date.now(),
+    source: "Codex",
+  };
+  const clearedUsage = {
+    ...lastCreditUsage,
+    limits: [{ id: "weekly", label: "Weekly", percentRemaining: 100, percentUsed: 0, window: "week" as const }],
+    resetCredits: undefined,
+  };
+
+  // 1. Limits: spending the last credit when Codex returns rateLimitResetCredits: null keeps "ChatGPT usage limits reset." visible.
+  const { Limits } = phoneModule("../src/features/settings/Limits", {
+    "lucide-react-native": new Proxy({}, { get: (_t, key: string) => key }),
+    "react-native": {
+      ActivityIndicator: "ActivityIndicator",
+      View: "View",
+      StyleSheet: { hairlineWidth: 1 },
+      Alert: { alert: (_title: string, _body?: string, buttons?: Array<{ text: string; onPress?: () => void }>) => alerts.push({ buttons }) },
+    },
+    "@/state/hooks": { useProviders: () => [{ id: "codex", name: "ChatGPT", enabled: true, connected: true, plan: "ChatGPT Pro" }] },
+    "@/state/store": { showToast: () => {} },
+    "@/ui": ui,
+    "../models/limits": await import("../src/features/models/limits"),
+    "../models/resetCredits": resetCredits,
+  }) as { Limits: (props: { view: object }) => unknown };
+
+  const makeView = (usage: typeof lastCreditUsage | typeof clearedUsage) => ({
+    supported: true,
+    canRedeemResetCredits: true,
+    loading: false,
+    items: [usage],
+    refresh: async () => {},
+    consumeResetCredit: async () => ({ outcome: "reset" as const, usage: clearedUsage }),
+    of: (id: string) => (id === "codex" ? usage : undefined),
+  });
+
+  const limits = await mount(el(Limits as never, { view: makeView(lastCreditUsage) }));
+  const btn = limits.root.root.find((n) => (n.type as unknown) === "Tap" && n.props.accessibilityLabel === "Use banked reset");
+  act(() => {
+    btn.props.onPress();
+  });
+  await act(async () => {
+    await alerts.at(-1)?.buttons?.[1]?.onPress?.();
+  });
+  act(() => {
+    limits.root.update(el(Limits as never, { view: makeView(clearedUsage) }));
+  });
+  const limitsText = limits.root.root.findAll((n) => (n.type as unknown) === "T").map((n) => String(n.props.children ?? "")).join(" | ");
+  assert.match(limitsText, /ChatGPT usage limits reset\./);
+  assert.doesNotMatch(limitsText, /Use banked reset/);
+  await limits.unmount();
+
+  // 2. ProviderPage: spending the last credit keeps "ChatGPT usage limits reset." visible even after resetCredits becomes undefined.
+  let currentUsage: typeof lastCreditUsage | typeof clearedUsage = lastCreditUsage;
+  const { default: ProviderPage } = phoneModule("../src/features/models/ProviderPage", {
+    "expo-clipboard": { setStringAsync: async () => {} },
+    "expo-router": { router: { push() {} }, useLocalSearchParams: () => ({ id: "codex" }) },
+    "expo-web-browser": { openBrowserAsync: async () => {} },
+    "lucide-react-native": new Proxy({}, { get: (_t, key: string) => key }),
+    "react-native": {
+      ActivityIndicator: "ActivityIndicator",
+      View: "View",
+      StyleSheet: { hairlineWidth: 1 },
+      Alert: { alert: (_title: string, _body?: string, buttons?: Array<{ text: string; onPress?: () => void }>) => alerts.push({ buttons }) },
+    },
+    "@/state/hooks": {
+      refresh: async () => {},
+      useCapability: () => true,
+      useListHostMeta: () => ({ name: "Mac", disconnected: false }),
+      useMember: () => false,
+      useModels: () => [],
+      useProvidersFor: () => ({
+        value: [{ id: "codex", name: "ChatGPT", enabled: true, installed: true, connected: true, signIn: "browser", signOut: true, plan: "ChatGPT Pro" }],
+        loading: false,
+        reload: async () => {},
+      }),
+      useProvidersHostId: () => null,
+    },
+    "@/state/hostListError": { hostListErrorMessage: () => ({ title: "Offline" }) },
+    "@/state/link": { api: {}, attempt: (p: unknown) => p },
+    "@/state/providerUsage": {
+      useProviderUsage: () => ({
+        supported: true,
+        canRedeemResetCredits: true,
+        loading: false,
+        items: [currentUsage],
+        refresh: async () => {},
+        consumeResetCredit: async () => {
+          currentUsage = clearedUsage;
+          return { outcome: "reset" as const, usage: clearedUsage };
+        },
+        of: (id: string) => (id === "codex" ? currentUsage : undefined),
+      }),
+    },
+    "@/state/store": { showToast: () => {} },
+    "@/ui": ui,
+    "./keyed": { KEYED_CAPABILITY: "keyed-providers-v1", keyedParts: () => ({ any: false }) },
+    "./KeyedSettings": { KeyedKey: "KeyedKey", KeyedSettings: "KeyedSettings" },
+    "./Services": { Services: "Services" },
+    "./signin": { SIGNIN_CAPABILITY: "provider-signin-v1", providerAction: () => ({ kind: "none" }) },
+    "./status": { providerBadge: () => ({ label: "Connected", tone: "success" }) },
+    "./resetCredits": resetCredits,
+  }) as { default: () => unknown };
+
+  const page = await mount(el(ProviderPage as never));
+  const row = page.root.root.find((n) => (n.type as unknown) === "Row" && n.props.title === "Use banked reset");
+  act(() => {
+    row.props.onPress();
+  });
+  await act(async () => {
+    await alerts.at(-1)?.buttons?.[1]?.onPress?.();
+  });
+  const pageText = page.root.root.findAll((n) => (n.type as unknown) === "T").map((n) => String(n.props.children ?? "")).join(" | ");
+  assert.match(pageText, /ChatGPT usage limits reset\./);
+  assert.equal(page.root.root.findAll((n) => (n.type as unknown) === "Row" && n.props.title === "Use banked reset").length, 0);
+  await page.unmount();
+});
+
+test("useProviderUsage isolates secondary hosts from primary meta/pairing and avoids host-switch clobber during redemption", async () => {
+  const hostCalls: Array<{ hostId: string; method: string; args: unknown[] }> = [];
+  let resolveConsume!: (v: unknown) => void;
+  const views: Record<string, { parts: { meta?: { capabilities: string[]; you?: { kind: string } } }; pairing?: { serverId: string; member?: boolean } }> = {
+    "host-primary": {
+      parts: { meta: { capabilities: ["provider-usage-v1", "chatgpt-banked-resets-v1"], you: { kind: "owner" } } },
+      pairing: { serverId: "host-primary", member: false },
+    },
+    "host-offline": {
+      parts: {},
+      pairing: undefined,
+    },
+    "host-member": {
+      parts: { meta: { capabilities: ["provider-usage-v1", "chatgpt-banked-resets-v1"], you: { kind: "member" } } },
+      pairing: { serverId: "host-member", member: true },
+    },
+    "host-a": {
+      parts: { meta: { capabilities: ["provider-usage-v1", "chatgpt-banked-resets-v1"], you: { kind: "owner" } } },
+      pairing: { serverId: "host-a", member: false },
+    },
+    "host-b": {
+      parts: { meta: { capabilities: ["provider-usage-v1", "chatgpt-banked-resets-v1"], you: { kind: "owner" } } },
+      pairing: { serverId: "host-b", member: false },
+    },
+  };
+
+  let activeSettingsHost: string | null = "host-b";
+  const mod = phoneModule("../src/state/providerUsage", {
+    "@/features/models/limits": await import("../src/features/models/limits"),
+    "@/features/models/resetCredits": resetCredits,
+    "./store": {
+      onComputerChange: () => {},
+      useApp: (selector: (s: unknown) => unknown) =>
+        selector({ pairing: views["host-primary"].pairing, unifiedHosts: {} }),
+    },
+    "./hooks": {
+      usePart: () => views["host-primary"].parts.meta,
+    },
+    "./prefs": {
+      usePrefs: Object.assign(
+        (selector: (s: { settingsHost: string | null }) => unknown) => selector({ settingsHost: activeSettingsHost }),
+        { getState: () => ({ settingsHost: activeSettingsHost }) },
+      ),
+    },
+    "./link": {
+      hostView: (id: string) => views[id],
+      api: {
+        providerUsage: async () => [],
+        consumeProviderResetCredit: async () => ({ outcome: "reset" }),
+      },
+      callHost: (hostId: string, method: string, ...args: unknown[]) => {
+        hostCalls.push({ hostId, method, args });
+        if (method === "consumeProviderResetCredit") {
+          return new Promise((resolve) => {
+            resolveConsume = resolve;
+          });
+        }
+        return Promise.resolve([
+          {
+            provider: "codex",
+            name: "ChatGPT",
+            plan: hostId === "host-b" ? "Host B Plan" : "Host A Plan",
+            account: "subscription",
+            limits: [{ id: "weekly", label: "Weekly", percentRemaining: hostId === "host-b" ? 77 : 20, window: "week" }],
+            resetCredits: { availableCount: hostId === "host-b" ? 3 : 1 },
+          },
+        ]);
+      },
+    },
+  }) as typeof import("../src/state/providerUsage");
+
+  // 1. Secondary host without meta does NOT inherit primary's supported / canRedeemResetCredits.
+  let seen: import("../src/state/providerUsage").ProviderUsageView | undefined;
+  const Probe = ({ hostId }: { hostId?: string | null }) => {
+    seen = mod.useProviderUsage(hostId);
+    return null;
+  };
+  const offline = await mount(el(Probe, { hostId: "host-offline" }));
+  assert.equal(seen?.supported, undefined, "offline secondary host does not inherit primary supported");
+  assert.equal(seen?.canRedeemResetCredits, false, "offline secondary host does not inherit primary capability/owner");
+  await offline.unmount();
+
+  const member = await mount(el(Probe, { hostId: "host-member" }));
+  assert.equal(seen?.supported, true);
+  assert.equal(seen?.canRedeemResetCredits, false, "member secondary host cannot redeem");
+  await member.unmount();
+
+  const primary = await mount(el(Probe, { hostId: null }));
+  assert.equal(seen?.supported, true);
+  assert.equal(seen?.canRedeemResetCredits, true, "primary owner host can redeem");
+  await primary.unmount();
+
+  // 2. Switching hosts while consumeProviderResetCredit is in flight does not clobber loadedHost or host-b's limits.
+  mod.resetProviderUsage();
+  hostCalls.length = 0;
+  await mod.loadProviderUsage(false, "host-a");
+  const inFlight = mod.consumeProviderResetCredit({ provider: "codex", idempotencyKey: "k-race" }, "host-a");
+
+  // User switches to host-b while host-a redemption is still in flight.
+  activeSettingsHost = "host-b";
+  await mod.loadProviderUsage(false, "host-b");
+  const callsBeforeResolve = hostCalls.length;
+  assert.equal(mod.providerUsageNow().items?.[0]?.plan, "Host B Plan");
+
+  // Resolve host-a's redemption after switching to host-b.
+  resolveConsume({
+    outcome: "reset",
+    usage: { provider: "codex", name: "ChatGPT", plan: "Host A Plan", limits: [], resetCredits: { availableCount: 0 } },
+  });
+  await inFlight;
+
+  assert.equal(hostCalls.length, callsBeforeResolve, "stale host-a redemption does not trigger loadProviderUsage for host-a");
+  assert.equal(mod.providerUsageNow().items?.[0]?.plan, "Host B Plan", "host-b limits stay intact and loadedHost is not clobbered");
+});

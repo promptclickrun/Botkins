@@ -145,45 +145,47 @@ function ProviderBlock({
           </T>
         </View>
       )}
-      {!!resetCredits && (
+      {!!(resetCredits || feedback || redeemError) && (
         <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, paddingTop: space.md, gap: space.sm }}>
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: space.sm }}>
-            <View style={{ flex: 1, minWidth: 140, gap: 2 }}>
-              <T variant="subhead" weight="500">
-                {bankedResetsLabel(resetCredits.availableCount)}
-              </T>
-              {!!expiryText && (
-                <T variant="footnote" color="muted">
-                  {expiryText}
+          {!!resetCredits && (
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: space.sm }}>
+              <View style={{ flex: 1, minWidth: 140, gap: 2 }}>
+                <T variant="subhead" weight="500">
+                  {bankedResetsLabel(resetCredits.availableCount)}
                 </T>
+                {!!expiryText && (
+                  <T variant="footnote" color="muted">
+                    {expiryText}
+                  </T>
+                )}
+              </View>
+              {showRedeem && (
+                <Tap
+                  onPress={confirmRedeem}
+                  disabled={redeeming}
+                  accessibilityRole="button"
+                  accessibilityLabel={redeeming ? "Resetting" : "Use banked reset"}
+                  accessibilityState={{ disabled: redeeming, busy: redeeming }}
+                  hitSlop={slopFor(control.button.sm)}
+                  style={{
+                    minHeight: control.button.sm,
+                    paddingHorizontal: space.md,
+                    borderRadius: radius.sm,
+                    backgroundColor: colors.sunken,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: space.xs,
+                  }}
+                >
+                  {redeeming && <ActivityIndicator size="small" color={colors.ink} />}
+                  <T variant="subhead" weight="600">
+                    {redeeming ? "Resetting…" : "Use banked reset"}
+                  </T>
+                </Tap>
               )}
             </View>
-            {showRedeem && (
-              <Tap
-                onPress={confirmRedeem}
-                disabled={redeeming}
-                accessibilityRole="button"
-                accessibilityLabel={redeeming ? "Resetting" : "Use banked reset"}
-                accessibilityState={{ disabled: redeeming, busy: redeeming }}
-                hitSlop={slopFor(control.button.sm)}
-                style={{
-                  minHeight: control.button.sm,
-                  paddingHorizontal: space.md,
-                  borderRadius: radius.sm,
-                  backgroundColor: colors.sunken,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: space.xs,
-                }}
-              >
-                {redeeming && <ActivityIndicator size="small" color={colors.ink} />}
-                <T variant="subhead" weight="600">
-                  {redeeming ? "Resetting…" : "Use banked reset"}
-                </T>
-              </Tap>
-            )}
-          </View>
+          )}
           {!!feedback && (
             <T variant="footnote" color={feedback.tone === "success" ? "success" : feedback.tone === "warning" ? "warning" : "muted"}>
               {feedback.message}

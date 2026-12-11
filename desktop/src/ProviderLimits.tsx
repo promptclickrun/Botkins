@@ -177,26 +177,28 @@ function Card({
           <strong>{usage.credits.amount.toLocaleString(undefined, { maximumFractionDigits: 2 })}</strong>
         </div>
       )}
-      {resetCredits && (
+      {(resetCredits || feedback || redeemError) && (
         <div className="limit-reset-credits">
-          <div className="limit-reset-row">
-            <div className="limit-reset-meta">
-              <span>{bankedResetsLabel(resetCredits.availableCount)}</span>
-              {expiryText && <small>{expiryText}</small>}
+          {resetCredits && (
+            <div className="limit-reset-row">
+              <div className="limit-reset-meta">
+                <span>{bankedResetsLabel(resetCredits.availableCount)}</span>
+                {expiryText && <small>{expiryText}</small>}
+              </div>
+              {showRedeem && (
+                <button type="button" className="secondary limit-reset-btn" disabled={redeeming} onClick={() => void handleRedeem()}>
+                  {redeeming ? (
+                    <>
+                      <LoaderCircle size={13} className="spin" aria-hidden="true" />
+                      Resetting…
+                    </>
+                  ) : (
+                    "Use banked reset"
+                  )}
+                </button>
+              )}
             </div>
-            {showRedeem && (
-              <button type="button" className="secondary limit-reset-btn" disabled={redeeming} onClick={() => void handleRedeem()}>
-                {redeeming ? (
-                  <>
-                    <LoaderCircle size={13} className="spin" aria-hidden="true" />
-                    Resetting…
-                  </>
-                ) : (
-                  "Use banked reset"
-                )}
-              </button>
-            )}
-          </div>
+          )}
           {feedback && (
             <small className={"limit-reset-status " + feedback.tone} role="status">
               {feedback.message}

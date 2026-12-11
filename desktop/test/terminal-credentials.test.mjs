@@ -487,6 +487,15 @@ test("providers.usage exposes banked resets and `botkins providers reset-credit`
   assert.match(refused.err, /This needs a yes\. Run it again with --yes\./);
   assert.equal(calls.length, 0);
 
+  // Empty --credit "" and --idempotency-key "" are forwarded and rejected before consuming a credit.
+  const emptyCredit = await botkins(["providers", "reset-credit", "codex", "--credit", "", "--yes"]);
+  assert.notEqual(emptyCredit.exit, 0);
+  assert.match(emptyCredit.err, /Invalid reset credit ID/);
+  const emptyKey = await botkins(["providers", "reset-credit", "codex", "--idempotency-key", "", "--yes"]);
+  assert.notEqual(emptyKey.exit, 0);
+  assert.match(emptyKey.err, /Invalid idempotency key/);
+  assert.equal(calls.length, 0);
+
   // CLI with --yes redeems, prints outcome + refreshed limits, and logs the change.
   const done = await botkins(["providers", "reset-credit", "codex", "--credit", "rc-cli-1", "--idempotency-key", "cli-key-1", "--yes"]);
   assert.equal(done.exit, 0, done.err);
