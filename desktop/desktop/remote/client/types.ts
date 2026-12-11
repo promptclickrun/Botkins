@@ -1060,7 +1060,6 @@ export type BotTask = {
   runId?: string;
   result?: string;
   problem?: string;
-  shipBypassRules?: boolean;
 };
 export type TaskInput = {
   id?: string;
@@ -1075,14 +1074,12 @@ export type TaskInput = {
   priority?: TaskPriority;
   status?: "later" | "ready";
   review?: TaskReviewMode;
-  shipBypassRules?: boolean | null;
 };
 export type ProjectTodo = { id: string; text: string; done: boolean; createdAt: number; doneAt?: number };
 export type ProjectColor = "coral" | "amber" | "green" | "teal" | "blue" | "violet" | "pink" | "gray";
 export type Project = {
   folders?: string[];
   mode?: ChatMode;
-  shipBypassRules?: boolean;
   id: string;
   name: string;
   description?: string;
@@ -2047,8 +2044,7 @@ export type Calls = {
   setChatFolder(id: string, path: string | null): void;
   cloneProjectRepository(repository: string, parent?: string, id?: string, data?: { name?: string; description?: string }): string;
   /** `folder: null` unlinks the project's folder (the folder itself is left alone). */
-  updateProject(id: string, patch: { name?: string; description?: string; color?: ProjectColor | null; folder?: string | null; mode?: ChatMode; shipBypassRules?: boolean }): void;
-  setProjectShipBypassRules(projectId: string, enabled: boolean): boolean;
+  updateProject(id: string, patch: { name?: string; description?: string; color?: ProjectColor | null; folder?: string | null; mode?: ChatMode }): void;
   /** The folders inside `path`, or inside the home folder. Needs "folders-v1". */
   listFolders(path?: string): FolderList;
   /** A project for a folder chosen in the folder browser (or the one it already has); answers its id. Needs "folders-v1". */
