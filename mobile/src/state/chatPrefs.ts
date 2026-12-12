@@ -9,6 +9,7 @@ import { isTablet } from "@/ui/shape";
 import { Dimensions, Platform } from "react-native";
 import { create } from "zustand";
 import { useApp } from "./store";
+import { type PreferenceEdit, preferenceWrites } from "./preferenceWrites";
 
 const KEY = "botkins.chatPrefs.v1";
 
@@ -118,7 +119,7 @@ export function loadChatPrefs(): Promise<void> {
           thinking: read.thinking,
           updates: read.updates,
         });
-        useChatPrefs.setState({
+        writes.hydrate({
           ...chatPrefDefaults, ...rest,
           work: settleWork(read),
           updates: switches.updates,
@@ -139,7 +140,7 @@ export function loadChatPrefs(): Promise<void> {
   return loading;
 }
 
-type ChatPrefsPatchListener = (patch: Partial<ChatPrefs>) => void;
+type ChatPrefsPatchListener = (patch: Partial<ChatPrefs>, before: ChatPrefs) => void;
 const chatPatchListeners = new Set<ChatPrefsPatchListener>();
 export function onChatPrefsPatch(listener: ChatPrefsPatchListener) {
   chatPatchListeners.add(listener);
@@ -148,15 +149,13 @@ export function onChatPrefsPatch(listener: ChatPrefsPatchListener) {
   };
 }
 
-export function setChatPrefs(given: Partial<ChatPrefs>) {
-  const patch = { ...given, ...("readAloud" in given && { readAloudPicked: true }) };
-  useChatPrefs.setState(patch);
-  // Saved after the stored choices were read, so a change made early never writes the defaults over them.
-  void loadChatPrefs().then(() => {
-    useChatPrefs.setState(patch);
-    return keep(KEY, JSON.stringify(useChatPrefs.getState())).catch(() => {});
-  });
-  for (const listener of chatPatchListeners) listener(given);
+const writes = preferenceWrites(useChatPrefs, value => keep(KEY, JSON.stringify(value)), (patch, before) => {
+  for (const listener of chatPatchListeners) listener(patch, before);
+});
+
+export function setChatPrefs(given: Partial<ChatPrefs>, edit?: PreferenceEdit<ChatPrefs>) {
+  const patch = "readAloud" in given && !("readAloudPicked" in given) ? { ...given, readAloudPicked: true } : given;
+  writes.write(patch, edit, loadChatPrefs());
 }
 
 /** Without a choice of its own, the phone reads replies aloud when the computer's voice settings say so. */
@@ -169,6 +168,10 @@ function followComputer() {
 
 void loadChatPrefs().then(() => {
   followComputer();
+  // Undo and a rejected override both restore inheritance, possibly after the computer changed.
+  useChatPrefs.subscribe((prefs, before) => {
+    if (before.readAloudPicked && !prefs.readAloudPicked) followComputer();
+  });
   useApp.subscribe((state, before) => {
     if (state.parts.voice !== before.parts.voice) followComputer();
   });

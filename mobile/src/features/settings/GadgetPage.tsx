@@ -13,10 +13,13 @@ import { type ReactNode, useEffect, useState } from "react";
 import { Alert, Modal, View } from "react-native";
 import { SecretField } from "@/features/credentials/shared";
 import { Choice } from "@/features/voice/settings/shared";
-import type { Bot, GadgetSettings, PairedDevice } from "@/link/types";
-import { useBots, useCapability, useOnline } from "@/state/hooks";
+import type { Bot, Calls, GadgetSettings, PairedDevice } from "@/link/types";
+import { useApp } from "@/state/store";
+import { unscopeId } from "@/state/unified";
 import { trackResource } from "@/state/ledger";
-import { api, attempt } from "@/state/link";
+import { attempt, callHost } from "@/state/link";
+import { settingsTarget } from "./SettingsGate";
+import { useHostView } from "./useFleet";
 import { useAppActive } from "@/state/useAppActive";
 import { ago } from "@/state/time";
 import { BotAvatar, EmptyState, Field, Group, Label, Loading, Page, Row, Segmented, Sheet, Slider, space, T, useTextPrompt, useTheme } from "@/ui";
@@ -48,12 +51,26 @@ function ControlRow({ title, children, value }: { title: string; children: React
   );
 }
 
+type GadgetMethod = "link.devices.list" | "link.devices.rename" | "link.devices.remove" | "link.gadgets.configure" | "link.gadgets.wifi" | "link.gadgets.restart";
+
+function gadgetCall<M extends GadgetMethod>(host: string, method: M, ...args: Parameters<Calls[M]>) {
+  return callHost<ReturnType<Calls[M]>>(host, method, ...args);
+}
+
 export default function GadgetPage() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, host } = useLocalSearchParams<{ id: string; host?: string }>();
+  const target = useApp(settingsTarget);
+  const serverId = host ?? target ?? "";
+  return <Gadget key={serverId + ":" + id} id={id} serverId={serverId} />;
+}
+
+function Gadget({ id, serverId }: { id: string; serverId: string }) {
   const { colors } = useTheme();
-  const online = useOnline();
-  const supported = useCapability(GADGET_SETTINGS);
-  const bots = useBots();
+  const view = useHostView(serverId);
+  const online = view.link === "online";
+  const supported = view.parts.meta?.you?.kind !== "member" && !!view.parts.meta?.capabilities.includes(GADGET_SETTINGS);
+  // callHost uses the computer's own bot IDs, even in the phone's unified view.
+  const bots = (view.parts.bots ?? []).map(bot => ({ ...bot, id: unscopeId(bot.id) }));
   const [devices, setDevices] = useState<PairedDevice[]>();
   // What the person is changing now: a slider being moved, or a call under way.
   const [held, setHeld] = useState<Partial<GadgetSettings>>({});
@@ -71,7 +88,7 @@ export default function GadgetPage() {
     const entry = trackResource("timer", "GadgetPage", "gadget-poll");
     const look = () => {
       entry.bump();
-      void api["link.devices.list"]().then(
+      void gadgetCall(serverId, "link.devices.list").then(
         (list) => live && setDevices(list),
         () => {},
       );
@@ -83,9 +100,10 @@ export default function GadgetPage() {
       clearInterval(timer);
       entry.release();
     };
-  }, [active, supported, online, wait, id]);
+  }, [active, supported, online, wait, id, serverId]);
 
-  if (!supported) return <Page title="Gadget"><EmptyState icon={Speaker} title="Update the app on your computer" /></Page>;
+  if (view.parts.meta?.you?.kind === "member") return <Page title="Gadget"><EmptyState title="Only the owner can manage gadgets" /></Page>;
+  if (!supported) return <Page title="Gadget"><EmptyState icon={Speaker} title={online ? "Update the app on your computer" : "This computer is offline"} /></Page>;
   if (!devices) return <Page title="Gadget"><Loading /></Page>;
   if (!device) return <Page title="Gadget"><EmptyState icon={Speaker} title="This gadget is no longer paired" /></Page>;
 
@@ -97,7 +115,7 @@ export default function GadgetPage() {
   const configure = async (patch: Partial<GadgetSettings> & { botId?: string }) => {
     const { botId: _botId, ...shown } = patch;
     setHeld((was) => ({ ...was, ...shown }));
-    const list = await attempt(api["link.gadgets.configure"](device.id, patch));
+    const list = await attempt(gadgetCall(serverId, "link.gadgets.configure", device.id, patch));
     if (list) setDevices(list);
     setHeld((was) => {
       const rest = { ...was };
@@ -118,7 +136,7 @@ export default function GadgetPage() {
     },
   });
   const readAgain = async () => {
-    const list = await api["link.devices.list"]().catch(() => undefined);
+    const list = await attempt(gadgetCall(serverId, "link.devices.list"));
     if (list) setDevices(list);
   };
   const forget = (ssid: string) =>
@@ -127,7 +145,7 @@ export default function GadgetPage() {
       {
         text: "Forget",
         style: "destructive",
-        onPress: () => void attempt(api["link.gadgets.wifi"](device.id, { forget: ssid })).then((queued) => queued && readAgain()),
+        onPress: () => void attempt(gadgetCall(serverId, "link.gadgets.wifi", device.id, { forget: ssid })).then((queued) => queued && readAgain()),
       },
     ]);
   const rename = () =>
@@ -136,12 +154,12 @@ export default function GadgetPage() {
       value: device.name,
       max: 60,
       onSubmit: (next) => {
-        if (next !== device.name) void attempt(api["link.devices.rename"](device.id, next)).then((list) => list && setDevices(list));
+        if (next !== device.name) void attempt(gadgetCall(serverId, "link.devices.rename", device.id, next)).then((list) => list && setDevices(list));
       },
     });
   const restart = async () => {
     // It answers null; a failure answers undefined.
-    if ((await attempt(api["link.gadgets.restart"](device.id))) !== undefined) await readAgain();
+    if ((await attempt(gadgetCall(serverId, "link.gadgets.restart", device.id))) !== undefined) await readAgain();
   };
   const remove = () =>
     Alert.alert("Remove " + device.name + "?", "It can't reach your computer until it is set up again.", [
@@ -150,7 +168,7 @@ export default function GadgetPage() {
         text: "Remove",
         style: "destructive",
         onPress: () =>
-          void attempt(api["link.devices.remove"](device.id), "Removed").then((list) => {
+          void attempt(gadgetCall(serverId, "link.devices.remove", device.id), "Removed").then((list) => {
             if (list) router.back();
           }),
       },
@@ -219,7 +237,7 @@ export default function GadgetPage() {
       </Group>
 
       {sheet === "bot" && <BotSheet bots={bots} chosen={bot?.id} onClose={() => setSheet(null)} onPick={(botId) => void configure({ botId })} />}
-      {sheet === "wifi" && <WifiSheet deviceId={device.id} onClose={() => setSheet(null)} onSent={() => void readAgain()} />}
+      {sheet === "wifi" && <WifiSheet serverId={serverId} deviceId={device.id} onClose={() => setSheet(null)} onSent={() => void readAgain()} />}
       {prompt.node}
     </Page>
   );
@@ -257,7 +275,7 @@ function PickedMark() {
 }
 
 /** "Add a network…": its name and password. The password is held only in its field and cleared as it is sent. */
-function WifiSheet({ deviceId, onClose, onSent }: { deviceId: string; onClose: () => void; onSent: () => void }) {
+function WifiSheet({ serverId, deviceId, onClose, onSent }: { serverId: string; deviceId: string; onClose: () => void; onSent: () => void }) {
   const [ssid, setSsid] = useState("");
   const [password, setPassword] = useState("");
   const [sending, setSending] = useState(false);
@@ -274,7 +292,7 @@ function WifiSheet({ deviceId, onClose, onSent }: { deviceId: string; onClose: (
     // The typed password leaves the field as it is sent.
     setPassword("");
     setSending(true);
-    const queued = await attempt(api["link.gadgets.wifi"](deviceId, change));
+    const queued = await attempt(gadgetCall(serverId, "link.gadgets.wifi", deviceId, change));
     setSending(false);
     if (queued) {
       onSent();

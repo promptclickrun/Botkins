@@ -324,6 +324,13 @@ export const THEMES: ThemeDef[] = [
 /** What the app wears until the person picks a theme of their own. */
 export const DEFAULT_THEME = "ink";
 
+/** Keep the page's own neutrals. A tint that reads on its own canvas may not read on another. */
+export function withAccent(base: Colors, palette: Colors): Colors {
+  const { accent, onAccent, accentSoft, accentText, primary, onPrimary } = palette;
+  const readable = [base.canvas, base.surface, accentSoft].every(bg => contrast(accentText, bg) >= 4.5);
+  return { ...base, accent, onAccent, accentSoft, primary, onPrimary, accentText: readable ? accentText : base.ink };
+}
+
 export function themeById(id: string | undefined): ThemeDef {
   return THEMES.find((theme) => theme.id === id) ?? THEMES.find((theme) => theme.id === DEFAULT_THEME) ?? THEMES[0];
 }

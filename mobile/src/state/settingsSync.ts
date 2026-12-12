@@ -18,7 +18,7 @@ import { api, callHost, pooledEntries } from "@/state/link";
 import { onPrefsPatch, type Prefs, setPrefs, usePrefs } from "@/state/prefs";
 import { cleanSavedFilters } from "@/features/work/factory";
 import { onChatPrefsPatch, type ChatPrefs, setChatPrefs, useChatPrefs } from "@/state/chatPrefs";
-import { useApp } from "@/state/store";
+import { showToast, useApp } from "@/state/store";
 import { unscopeId } from "@/state/unified";
 import {
   canonicalBotRef,
@@ -74,11 +74,11 @@ export function pushSyncedPreferences(patch: Parameters<typeof api.setPreference
   if (state.unified) {
     const entries = pooledEntries().filter((e) => e.link === "online");
     for (const entry of entries) {
-      void callHost(entry.pairing.serverId, "setPreferences", patch).catch(() => {});
+      void callHost(entry.pairing.serverId, "setPreferences", patch).catch(() => showToast(`Couldn't sync this setting to ${entry.pairing.name}.`, "error"));
     }
     return;
   }
-  void api.setPreferences(patch).catch(() => {});
+  void api.setPreferences(patch).catch(() => showToast("Couldn't sync this setting to your computer.", "error"));
 }
 
 /** Pushes a mobile `Prefs` change to the host when it touches synced appearance or menu keys. */
@@ -108,7 +108,7 @@ export function pushMobilePrefsPatch(patch: Partial<Prefs>, before: Prefs) {
 }
 
 /** Pushes a mobile `ChatPrefs` change to the host (`settings.chatDisplay` + legacy flags). */
-export function pushMobileChatPrefsPatch(patch: Partial<ChatPrefs>) {
+export function pushMobileChatPrefsPatch(patch: Partial<ChatPrefs>, before = useChatPrefs.getState()) {
   if (applyingRemote || !canSyncToHost() || !hostSupportsSync()) return;
   const display: NonNullable<Preferences["chatDisplay"]> = {};
   const hasSwitches = hostHasCapability(CHAT_DISPLAY_SWITCHES_CAP);
@@ -118,9 +118,8 @@ export function pushMobileChatPrefsPatch(patch: Partial<ChatPrefs>) {
     if (hasWork) {
       display.work = patch.work;
       if (hasSwitches) {
-        const cur = useChatPrefs.getState();
-        display.showThinking = patch.showThinking ?? cur.showThinking;
-        display.tools = patch.tools ?? cur.tools;
+        display.showThinking = patch.showThinking ?? before.showThinking;
+        display.tools = patch.tools ?? before.tools;
       }
     } else {
       Object.assign(display, pairOfWork(patch.work));
@@ -131,7 +130,7 @@ export function pushMobileChatPrefsPatch(patch: Partial<ChatPrefs>) {
     if (hasSwitches) {
       display.showThinking = patch.showThinking;
     } else if (!hasWork) {
-      const work = patch.work ?? useChatPrefs.getState().work;
+      const work = patch.work ?? before.work;
       display.thinking = patch.showThinking ? (work === "full" ? "open" : "folded") : "hidden";
     }
   }

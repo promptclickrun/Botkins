@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import { View } from "react-native";
 import type { LiveProvider, SttProvider, TtsProvider, VoicePatch, VoiceSettings as LinkVoiceSettings } from "@/link/types";
 import { setChatPrefs, useChatPrefs } from "@/state/chatPrefs";
-import { useBots, useCapability, useOnline } from "@/state/hooks";
+import { useBots, useCapability, useOnline, usePart } from "@/state/hooks";
 import { showToast } from "@/state/store";
 import { Badge, BotAvatar, Button, Divider, Group, IconTile, Label, Loading, Page, Row, Segmented, Slider, space, T, useTheme } from "@/ui";
 import { LANGUAGES, LIVE_PROVIDERS, missing, OTHER_LIVE_VOICE, OTHER_MODEL, OTHER_VOICE, providerName, STT_PROVIDERS, TTS_PROVIDERS } from "./choices";
@@ -26,7 +26,7 @@ import { setPhoneVoice, usePhoneVoice } from "./prefs";
 import { builtFor } from "./settings/LiveVoice";
 import { LOCAL_MODELS } from "./settings/LocalModels";
 import { Choice, LocalModelChoice, Note, type Option, ProviderMark, providerOptions, save, SetupRow, speedLabel, TypedChoice, useProviderSheet, useSpeed, withDefault, WorkingChoice } from "./settings/shared";
-import { botVoiceSummary, keysSummary, LIVE_INPUTS, liveInputLine, type LiveInput, UNBUILT } from "./settings/summary";
+import { botVoiceSummary, dictationSummary, keysSummary, LIVE_INPUTS, liveInputLine, type LiveInput, readingSummary, UNBUILT } from "./settings/summary";
 import { UPDATE_COMPUTER, useBotVoiceSupported, useLiveVoicePreviewSupported, useVoiceSettings, useVoiceSupported } from "./state";
 import { canPreviewLiveProvider, type PhoneVoice, phoneLanguage, phoneVoices, previewLiveVoice, previewLocalModel, speakText, stopSpeech, useSpeakingNow } from "./tts";
 import { planEnginePreview } from "./preview";
@@ -44,7 +44,8 @@ export default function VoiceSettings() {
   const livePreviewSupported = useLiveVoicePreviewSupported();
   const voice = useVoiceSettings();
   const online = useOnline();
-  const bots = useBots();
+  const serverId = usePart("meta")?.serverId;
+  const bots = useBots().filter(bot => !bot.hostId || bot.hostId === serverId);
   const readAloud = useChatPrefs((prefs) => prefs.readAloud);
   const phone = usePhoneVoice();
   const speakingId = useSpeakingNow((state) => state.id);
@@ -198,6 +199,11 @@ export default function VoiceSettings() {
   return (
     <Page title="Voice">
       {supported && !voice && online && <Loading />}
+      {supported && voice && <Group>
+        <Row title="Dictation" value={dictationSummary(voice).value} chevron onPress={() => router.push("/settings/voice/dictation")} />
+        <Row title="Reading aloud" value={readingSummary(voice, readAloud).value} chevron onPress={() => router.push("/settings/voice/reading")} />
+        <Row title="Live voice" value={liveProvider ? providerName(liveProvider) : "Off"} chevron onPress={() => router.push("/settings/voice/live")} />
+      </Group>}
 
       <View>
         <Label>Engine</Label>
@@ -586,4 +592,3 @@ function AdvancedMatrix({
     </View>
   );
 }
-

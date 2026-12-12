@@ -329,9 +329,9 @@ export function useModels(): ModelInfo[] | undefined {
   const revision = useApp((state) => state.parts.revs?.providers);
   return useAskedState("models", revision, loadModels).value;
 }
-export function useProviders(): ProviderStatus[] | undefined {
+export function useProviders(active = true): ProviderStatus[] | undefined {
   const revision = useApp((state) => state.parts.revs?.providers);
-  return useAskedState("providers", revision, loadProviders).value;
+  return useAskedState("providers", revision, loadProviders, active).value;
 }
 
 /**
@@ -497,9 +497,9 @@ export function useProvidersFor(hostId: string | null | undefined): HostListStat
 export function useProvidersHostId(): string | null {
   return useApp((state) => state.providersHostId ?? null);
 }
-export function useSkills(): SkillInfo[] | undefined {
+export function useSkills(active = true): SkillInfo[] | undefined {
   const revision = usePart("skills");
-  return useAskedState("skills", revision, loadSkills).value;
+  return useAskedState("skills", revision, loadSkills, active).value;
 }
 /** Asks the computer again for a list after the phone changed something behind it. */
 export async function refresh(name: AskedName, explicitHostId?: string | null) {

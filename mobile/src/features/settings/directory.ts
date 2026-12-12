@@ -1,0 +1,142 @@
+import type { Href } from "expo-router";
+import { matchesSetting } from "./search";
+
+export type Access = {
+  owner: boolean; agents: boolean; manage: boolean; chat: boolean; tools: boolean; skills: boolean;
+  ios: boolean; quiet: boolean; access: boolean; capabilities: readonly string[];
+};
+
+export const modelScopes = [
+  { scope: "routines", title: "Routines", field: "routineModel", capability: "routine-models-v1", inherit: "Bot model, then team default" },
+  { scope: "subagents", title: "Subagents", field: "subagentModel", capability: "subagent-models-v1", inherit: "Parent chat" },
+  { scope: "compaction", title: "Compaction", field: "compactionModel", capability: "compaction-models-v1", inherit: "Chat model" },
+  { scope: "upkeep", title: "Upkeep", field: "upkeepModel", capability: "upkeep-v1", inherit: "Bot's cheap model" },
+  { scope: "backup", title: "Backup", field: "backupModel", capability: "model-failover-v1", inherit: "No backup" },
+] as const;
+
+export function modelPicker(scope: "global" | typeof modelScopes[number]["scope"]) {
+  return { pathname: "/chat/model", params: { scope } } as const;
+}
+
+export type Destination = { key: string; title: string; href: Href; words: string; subtitle?: string };
+export type Section = { label: string; rows: Destination[] };
+
+/** Hidden destinations never enter the search index. Only the first four sections appear on Home. */
+export function directory(a: Access): Section[] {
+  const { owner } = a;
+  const has = (cap: string) => a.capabilities.includes(cap);
+  const voice = owner && has("voice-v1");
+  const permissions = owner && a.access && has("permissions-v1");
+  const sections: Section[] = [];
+  function group(label: string) {
+    const rows: Destination[] = [];
+    sections.push({ label, rows });
+    return (key: string, title: string, href: Href, words = "", allowed = true) => {
+      if (allowed) rows.push({ key, title, href, words });
+    };
+  }
+  const intelligence = group("Intelligence");
+  intelligence("models", "Models & thinking", "/settings/general", "general default reasoning effort slider fast overrides", a.agents);
+  intelligence("providers", "Model providers", "/models", "sign in api key copilot chatgpt claude codex openrouter refresh update cli auto compact retention floor resume", a.agents);
+  intelligence("router", "Botkins Router", "/models/router", "automatic routing pool tier decision", owner && has("model-router-v1"));
+  intelligence("usage", "Usage", "/settings/usage", "tokens cost history spend budget", owner);
+  const personal = group("Personal");
+  personal("appearance", "Appearance", "/settings/appearance", "theme accent dark light mode color backdrop grid mesh font text size motion animations haptics start screen name tag bubbles");
+  personal("chat", "Chat", "/settings/chat", "steps thinking thoughts work updates tool calls rich cards markdown streaming bot tap typing return sends keep keyboard open after send composer style compressed full width threads side menu sticky auto-close sidebar width timestamps", a.chat);
+  personal("voice", "Voice", "/settings/voice", "speech microphone speak sound engine", owner);
+  personal("notifications", "Notifications", "/settings/notifications", "alerts push replies requests live activities reminders");
+  const workspace = group("Workspace");
+  workspace("peopleHub", "Team & people", "/settings/people", "agents bots");
+  workspace("connections", "Apps & skills", "/settings/connections", "connections integrations", owner || a.tools || a.skills);
+  workspace("security", "Permissions", "/settings/safety", "safety privacy");
+  workspace("devices", "Devices", "/settings/devices", "phone");
+  workspace("advanced", "Advanced", "/settings/advanced", "");
+  group("Account")("profile", "Your profile", "/profile", "botkins account name picture photo sign in identity");
+
+  const models = group("Models & thinking");
+  models("global", "Team default", modelPicker("global"), "default model reasoning effort", a.agents && a.manage);
+  models("defaults", "Model defaults", "/settings/defaults", "overrides inheritance", a.agents);
+  for (const { scope, title, capability } of modelScopes) {
+    models(scope, title + " model", modelPicker(scope), scope === "backup" ? "fallback failover" : "default", a.agents && a.manage && has(capability) && (scope !== "upkeep" || owner));
+  }
+  models("holds", "On hold", "/models/holds", "limits", owner && has("model-failover-v1"));
+  models("limits", "Plans & limits", "/settings/usage", "subscription credits resets", owner);
+  const look = group("Appearance");
+  look("style", "Thinking style", "/settings/thinking-style", "coast current orbit slider");
+  look("tabs", "Tabs", "/settings/tabs", "tab bar order pin all");
+  look("window", "Computer window", "/settings/window", "theme text side menu", owner);
+  group("Notifications")("quiet", "Quiet hours", "/settings/quiet-hours", "schedule silence notifications do not disturb", owner && a.quiet);
+  const speech = group("Voice");
+  speech("dictation", "Dictation", "/settings/voice/dictation", "transcribe speech language", voice);
+  speech("reading", "Reading aloud", "/settings/voice/reading", "read aloud playback speed", voice);
+  speech("live", "Live voice", "/settings/voice/live", "push to talk conversation", voice);
+  speech("keys", "Keys and servers", "/settings/voice/keys", "voice providers", voice);
+  speech("local", "Local voice models", "/settings/voice/models", "speech downloads", voice && has("local-voice-models-v1"));
+  const team = group("Team & people");
+  team("team", "Team", "/settings/team", "members invite requests roles groups admin mode", owner && has("teams-v1"));
+  team("teamwork", "Teamwork", "/settings/teamwork", "handoff delegate help other computer", owner);
+  team("people", "People", "/people", "groups relationships aliases closeness contacts family", owner);
+  const connections = group("Apps & skills");
+  connections("tools", "Apps", "/tools", "tools mcp servers", a.tools);
+  connections("skills", "Skills", "/skills", "skill scripts commands plugins", a.skills);
+  connections("channels", "Channels", "/settings/channels", "hooks slack telegram discord imessage pairing allowlist publish", owner);
+  connections("github", "GitHub", "/settings/github", "app botkins-agent mention repo install webhook pull request issue", owner);
+  connections("wiki", "Wiki", "/wiki", "pages notes knowledge", owner);
+  const safety = group("Permissions");
+  safety("approvals", "Approvals", "/settings/approvals", "ask first allow yolo tools", owner);
+  safety("access", "Bot permissions", "/settings/access", "projects folders files access", owner && a.access);
+  safety("credentials", "Credential Vault", "/credentials", "credentials keys secrets passwords vault 1password bitwarden proton grants audit totp autofill", owner && has("credentials-v1"));
+  safety("device", "Device access", "/tools/device", "calendar contacts health location photos music mail");
+  const scopes = group("Bot permissions");
+  for (const section of ["bots", "routines", "spaces", "recipients", "codes"]) {
+    scopes("permissions-" + section, section === "codes" ? "Verification codes" : section[0].toUpperCase() + section.slice(1), { pathname: "/settings/permissions/[section]", params: { section } }, "permissions scopes", permissions);
+  }
+  const devices = group("Devices");
+  devices("computers", "Computers", "/settings/computers", "hosts teams pair connect join switch unified updates control screen remote devices phones gadgets forget unpair");
+  devices("location", "Location", "/settings/location", "timezone time zone home work geofence geofences places arrival departure");
+  devices("watch", "Apple Watch", "/settings/watch", "watchos wrist voice primary agent bot session", a.ios);
+  const advanced = group("Advanced");
+  advanced("runtime", "Runtime", "/settings/runtime", "engine background startup running computer use built-in browser native headless node host", owner);
+  advanced("storage", "Storage", "/settings/storage", "cache data prune trim", owner);
+  advanced("experimental", "Experimental", "/settings/experimental", "proactive beta", owner && has("proactive-agent-v2"));
+  advanced("feedback", "Send feedback", "/settings/feedback", "bug issue report feature");
+  advanced("about", "About", "/settings/about", "version update energy battery diagnostics");
+  const runtime = group("Runtime");
+  runtime("harness", "Harness", "/settings/harness", "botkins Next engine copilot sdk provider cli codex claude code tool loading deferred always on demand prompt cache keep longer tool timeout", owner);
+  runtime("artifacts", "Claude artifacts", "/settings/claude-artifacts", "", owner && has("claude-artifacts-v1"));
+  runtime("images", "Image generation", "/settings/images", "pictures", owner);
+  group("Settings")("history", "Recent changes", "/settings/history", "undo");
+  const about = group("About");
+  about("diagnostics", "Diagnostics", "/settings/diagnostics", "push keys live activity");
+  about("energy", "Energy readout", "/settings/energy", "battery");
+  return sections;
+}
+
+export function destinations(pages: Section[], key: string) {
+  const label = pages.flatMap(page => page.rows).find(row => row.key === key)?.title;
+  return pages.find(page => page.label === label)?.rows ?? [];
+}
+
+/** Pushed children inherit the parent gate, including on a cold deep link. */
+export function allowsRoute(access: Access, name: string, scope?: string) {
+  const rows = directory(access).flatMap(page => page.rows);
+  const visible = (key: string) => rows.some(row => row.key === key);
+  if (name === "chat/model") return rows.some(row => typeof row.href === "object" && row.href.pathname === "/chat/model" && row.key === (scope || "global"));
+  if (name.startsWith("settings/permissions/")) return visible("access") && access.capabilities.includes("permissions-v1");
+  if (name.startsWith("settings/team/")) return visible("team");
+  if (name.startsWith("settings/channels/")) return visible("channels");
+  if (name.startsWith("settings/voice/models/")) return visible("local");
+  if (name.startsWith("settings/usage-")) return visible("usage");
+  if (name.startsWith("settings/location-")) return access.owner;
+  if (name === "settings/bubble") return visible("window");
+  if (name === "models/router-pool") return visible("router");
+  return rows.some(row => row.href === "/" + name.replace(/\/index$/, ""));
+}
+
+export function settingsResults(pages: Section[], query: string): Section[] {
+  if (!query.trim()) return pages.slice(0, 4).filter(page => page.rows.length);
+  const rows = pages.flatMap(page => page.rows.map(row => ({ ...row, subtitle: page.label }))).filter(row => matchesSetting(row, query));
+  const needle = query.trim().toLowerCase();
+  const rank = (row: Destination) => row.title.toLowerCase() === needle ? 0 : row.title.toLowerCase().includes(needle) ? 1 : 2;
+  return rows.length ? [{ label: "Results", rows: rows.sort((a, b) => rank(a) - rank(b)) }] : [];
+}

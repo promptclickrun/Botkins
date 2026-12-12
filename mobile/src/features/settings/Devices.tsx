@@ -83,7 +83,7 @@ export function Devices({ host, label = "Devices" }: { host?: { id: string; capa
     ]);
   const open = (device: PairedDevice) =>
     device.kind === "gadget" && gadgetPages
-      ? router.push({ pathname: "/settings/gadget/[id]", params: { id: device.id } })
+      ? router.push({ pathname: "/settings/gadget/[id]", params: { id: device.id, host: host?.id } })
       : Alert.alert(deviceTitle(device), deviceSubtitle(device, statusOf(device)), [
       ...(named ? [{ text: device.person ? "Change name" : "Add name", onPress: () => changePerson(device) }] : []),
       { text: "Rename device", onPress: () => rename(device) },

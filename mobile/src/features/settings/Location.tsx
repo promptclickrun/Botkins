@@ -1,7 +1,7 @@
 import { router } from "expo-router";
 import { Clock, MapPin, Plus, Settings as SettingsIcon } from "lucide-react-native";
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Linking, Switch, View } from "react-native";
+import { Alert, Linking, View } from "react-native";
 import {
   getGeofencePermissionStatus,
   requestGeofencePermissions,
@@ -13,24 +13,21 @@ import {
   placeRowSubtitle,
 } from "@/device/geofencesLogic";
 import { useHostView } from "./useFleet";
+import { settingsOnline, settingsTarget } from "./SettingsGate";
 import { useGeofencePrefs } from "@/state/geofencePrefs";
 import { describeTimeZone, detectClientTimeZone } from "@/state/timezones";
 import { showToast, useApp } from "@/state/store";
-import { Group, IconTile, Label, Page, Row, T, brand, space, switchColors, useTheme } from "@/ui";
+import { Group, IconTile, Label, Page, Row, T, brand, space, useTheme } from "@/ui";
 
 export default function LocationSettings() {
   const { colors } = useTheme();
-  const unified = useApp((s) => s.unified);
-  const settingsHostId = useApp((s) => s.settingsHostId);
-  const primaryId = useApp((s) => s.pairing?.serverId ?? "");
+  const targetHostId = useApp(settingsTarget) ?? "";
+  const online = useApp(settingsOnline);
   const pairings = useApp((s) => s.pairings);
-  // Pin explicitly to the selected settings host in unified mode; never fall back silently when missing.
-  const targetHostId = unified ? (settingsHostId ?? primaryId) : primaryId;
   const host = useHostView(targetHostId);
-  const hostPresent = Boolean(targetHostId && host.pairing);
-  const owner = hostPresent && host.parts.meta?.you?.kind === "owner";
-  const hasTimezonesCap = hostPresent && !!host.parts.meta?.capabilities?.includes("timezones-v1");
-  const hasGeofencesCap = hostPresent && !!host.parts.meta?.capabilities?.includes("geofences-v1");
+  const owner = online && !!host.pairing && !host.pairing.member && host.parts.meta?.you?.kind === "owner";
+  const hasTimezonesCap = host.parts.meta?.capabilities.includes("timezones-v1");
+  const hasGeofencesCap = host.parts.meta?.capabilities.includes("geofences-v1");
   const settings = host.parts.settings;
 
   const enabled = useGeofencePrefs((s) => s.enabled);
@@ -72,6 +69,11 @@ export default function LocationSettings() {
         showToast("Allow Always location access to monitor places in the background.", "error");
         return;
       }
+      const state = useApp.getState();
+      if (settingsTarget(state) !== targetHostId || !settingsOnline(state) || state.parts.meta?.you?.kind !== "owner") {
+        showToast("Reconnect to the selected owner computer to turn on Places.", "error");
+        return;
+      }
       const next = await setEnabled(true, targetHostId);
       await syncPhoneGeofences(next);
       showToast(
@@ -79,6 +81,8 @@ export default function LocationSettings() {
           ? `Places monitoring is on for ${host.pairing?.name ?? "your computer"}`
           : "Places monitoring is on. Add a place below to begin.",
       );
+    } catch {
+      showToast("Couldn't turn on Places on this phone. Try again.", "error");
     } finally {
       setBusy(false);
     }
@@ -91,6 +95,7 @@ export default function LocationSettings() {
       void setEnabled(false, null)
         .then((next) => syncPhoneGeofences(next))
         .then(() => showToast("Places monitoring turned off"))
+        .catch(() => showToast("Couldn't turn off Places on this phone. Try again.", "error"))
         .finally(() => setBusy(false));
       return;
     }
@@ -149,12 +154,12 @@ export default function LocationSettings() {
 
       <View>
         <Label>Places (geofences)</Label>
-        {!owner ? (
+        {!owner && !enabled ? (
           <Group>
             <Row
               leading={<IconTile icon={MapPin} color={brand.tide} />}
               title="Places"
-              subtitle={hostPresent ? "Opt-in geofences are available to the computer's owner." : "Select an online owner computer to configure Places."}
+              subtitle={host.parts.meta?.you?.kind === "member" ? "Opt-in geofences are available to the computer's owner." : "Select an online owner computer to configure Places."}
             />
           </Group>
         ) : (
@@ -170,15 +175,9 @@ export default function LocationSettings() {
                       : "On · low-power region monitoring"
                     : "Off by default"
                 }
-                trailing={
-                  <Switch
-                    value={enabled}
-                    disabled={busy}
-                    onValueChange={onToggleGeofences}
-                    {...switchColors(colors, enabled)}
-                    accessibilityLabel="Monitor places on this phone"
-                  />
-                }
+                toggled={enabled}
+                disabled={busy || !loaded}
+                onToggle={onToggleGeofences}
               />
               {boundMissing && (
                 <Row
@@ -196,7 +195,7 @@ export default function LocationSettings() {
                   onPress={() => void Linking.openSettings()}
                 />
               )}
-              {!hasGeofencesCap && (
+              {owner && !hasGeofencesCap && (
                 <Row
                   title="Update your computer"
                   subtitle="Update the app on your computer so place transitions can trigger routines."

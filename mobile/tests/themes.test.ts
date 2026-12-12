@@ -2,7 +2,7 @@
 // Run by `npm test` (tsx).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Colors, contrast, DEFAULT_THEME, THEMES, themeById } from "../src/ui/themes";
+import { type Colors, contrast, DEFAULT_THEME, THEMES, themeById, withAccent } from "../src/ui/themes";
 
 const MIN = 4.5;
 
@@ -23,6 +23,15 @@ const PAIRS: [keyof Colors, keyof Colors][] = [
 ];
 
 const HEX = /^#[0-9A-F]{6}$/i;
+
+test("an independent accent preserves canvas contrast across themes and modes", () => {
+  for (const mode of ["light", "dark"] as const) for (const theme of THEMES) for (const accent of THEMES) {
+    const colors = withAccent(theme[mode], accent[mode]);
+    assert.equal(colors.canvas, theme[mode].canvas);
+    assert.equal(colors.accent, accent[mode].accent);
+    for (const [fg, bg] of PAIRS) assert.ok(contrast(colors[fg], colors[bg]) >= MIN, `${theme.id}/${accent.id} ${mode}: ${fg}`);
+  }
+});
 
 test("the default theme is Ink, and the kit's own theme is still there", () => {
   assert.equal(DEFAULT_THEME, "ink");

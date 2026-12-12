@@ -89,9 +89,7 @@ export function HostRunning({ serverId, name }: { serverId: string; name: string
   const change = async <V,>(busy: (value: V | null) => void, value: V, patch: PreferencesPatch) => {
     busy(value);
     try {
-      await setPreferences(patch);
-    } catch {
-      // The switch goes back to what the computer keeps.
+      await attempt(setPreferences(patch));
     } finally {
       busy(null);
     }

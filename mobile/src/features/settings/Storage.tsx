@@ -300,7 +300,10 @@ export default function Storage() {
               subtitle={canClear ? "Keeps your chats, bots, panels and routines" : "Update the app on your computer"}
               subtitleLines={2}
               disabled={!canClear || !online || clearing}
-              onPress={() => void clearCache()}
+              onPress={() => Alert.alert("Clear cache?", "Your computer will rebuild the cache as needed.", [
+                { text: "Cancel", style: "cancel" },
+                { text: "Clear cache", style: "destructive", onPress: () => void clearCache() },
+              ])}
             />
           </Group>
         </View>

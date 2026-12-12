@@ -18,7 +18,8 @@ const ICONS: Record<PermissionsSectionId, typeof Bot> = {
 };
 
 export default function Access() {
-  const bots = useBots();
+  const serverId = usePart("meta")?.serverId;
+  const bots = useBots().filter(bot => !bot.hostId || bot.hostId === serverId);
   const settings = usePart("settings");
   const capable = useCapability("permissions-v1");
   const supportsSim = useCapability("simulators-v1");

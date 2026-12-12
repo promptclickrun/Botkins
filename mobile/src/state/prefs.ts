@@ -1,5 +1,6 @@
 // Choices that belong to this phone, not to the computer: how the app looks and feels.
 import { keep, readKept } from "@/state/keep";
+import { preferenceWrites } from "./preferenceWrites";
 import { create } from "zustand";
 import { type BackdropId, DEFAULT_BACKDROP, isBackdrop } from "@/ui/backdrops";
 import { type ThinkingStyle, thinkingStyleOf } from "../features/models/thinkingScene";
@@ -19,6 +20,8 @@ export type Prefs = {
   /** The theme used in light mode, and the one used in dark mode (ids from @/ui/themes). */
   lightTheme: string;
   darkTheme: string;
+  /** Optional action palette for this phone. Empty follows the light or dark theme. */
+  accentTheme?: string;
   /** The person picked a theme themselves. Until then the app wears the default one, whatever was saved. */
   themePicked: boolean;
   /** The backdrop behind screens so Liquid Glass surfaces refract color or texture. */
@@ -117,11 +120,13 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
   // ("botkins") was saved for everyone, so only another theme shows a choice was made.
   const picked = saved.themePicked === true;
   const theme = (id: unknown) => (isTheme(id) && (picked || id !== OLD_DEFAULT) ? id : DEFAULT_THEME);
+  const legacyTheme = [saved.lightTheme, saved.darkTheme].some(id => isTheme(id) && id !== OLD_DEFAULT);
   return {
     mode: MODES.includes(mode as Prefs["mode"]) ? (mode as Prefs["mode"]) : defaults.mode,
     lightTheme: theme(saved.lightTheme),
     darkTheme: theme(saved.darkTheme),
-    themePicked: picked || (isTheme(saved.lightTheme) && saved.lightTheme !== OLD_DEFAULT) || (isTheme(saved.darkTheme) && saved.darkTheme !== OLD_DEFAULT),
+    accentTheme: isTheme(saved.accentTheme) ? saved.accentTheme : undefined,
+    themePicked: picked || (saved.themePicked !== false && legacyTheme),
     backdrop: isBackdrop(saved.backdrop) ? saved.backdrop : defaults.backdrop,
     thinkingStyle: thinkingStyleOf(saved.thinkingStyle),
     textSize: sizePicked ? savedSize : defaults.textSize,
@@ -129,7 +134,7 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
     // A saved font counts when the person picked it. Before that was recorded, the old default
     // (the kit's pairing) was saved for everyone, so only another font shows a choice was made.
     font: FONT_IDS.includes(saved.font as FontId) && (saved.fontPicked === true || saved.font !== OLD_DEFAULT_FONT) ? (saved.font as FontId) : defaults.font,
-    fontPicked: saved.fontPicked === true || (FONT_IDS.includes(saved.font as FontId) && saved.font !== OLD_DEFAULT_FONT),
+    fontPicked: saved.fontPicked === true || (saved.fontPicked !== false && FONT_IDS.includes(saved.font as FontId) && saved.font !== OLD_DEFAULT_FONT),
     controlSize: CONTROL_SIZES.includes(saved.controlSize as Prefs["controlSize"]) ? (saved.controlSize as Prefs["controlSize"]) : defaults.controlSize,
     haptics: typeof saved.haptics === "boolean" ? saved.haptics : defaults.haptics,
     avatarAnimations: readAvatarAnimations(saved.avatarAnimations),
@@ -174,13 +179,12 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
 export async function loadPrefs() {
   try {
     const saved = await readKept(KEY);
-    if (saved) usePrefs.setState(readPrefs(JSON.parse(saved) as Record<string, unknown>), true);
+    if (saved) writes.hydrate(readPrefs(JSON.parse(saved) as Record<string, unknown>));
   } catch {
     // Unreadable choices fall back to the defaults.
   }
 }
 
-let pendingWrite = Promise.resolve();
 type PrefsPatchListener = (patch: Partial<Prefs>, before: Prefs) => void;
 const patchListeners = new Set<PrefsPatchListener>();
 export function onPrefsPatch(listener: PrefsPatchListener) {
@@ -189,10 +193,7 @@ export function onPrefsPatch(listener: PrefsPatchListener) {
     patchListeners.delete(listener);
   };
 }
-export function setPrefs(patch: Partial<Prefs>) {
-  const before = usePrefs.getState();
-  usePrefs.setState(patch);
-  const snapshot = JSON.stringify(usePrefs.getState());
-  pendingWrite = pendingWrite.then(() => keep(KEY, snapshot)).catch(() => {});
+const writes = preferenceWrites(usePrefs, value => keep(KEY, JSON.stringify(value)), (patch, before) => {
   for (const listener of patchListeners) listener(patch, before);
-}
+});
+export const setPrefs = writes.write;

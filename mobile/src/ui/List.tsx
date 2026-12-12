@@ -1,6 +1,6 @@
 // Grouped rows, the backbone of every settings-like screen.
 import { ChevronRight, type LucideIcon } from "lucide-react-native";
-import { Children, Fragment, isValidElement, type ReactNode } from "react";
+import { Children, createContext, Fragment, isValidElement, type ReactNode, useContext } from "react";
 import { type StyleProp, StyleSheet, Switch, View, type ViewStyle } from "react-native";
 import { usePrefs } from "@/state/prefs";
 import { haptic } from "./haptics";
@@ -89,6 +89,9 @@ export function IconTile({ icon: Icon, color, size = 32 }: { icon: LucideIcon; c
   );
 }
 
+/** Stacked values for settings pages where Dynamic Type leaves little horizontal room. */
+export const WrapRows = createContext(false);
+
 export type RowProps = {
   title: string;
   subtitle?: string;
@@ -114,20 +117,22 @@ export type RowProps = {
 export function Row({ title, subtitle, leading, value, trailing, chevron, onPress, onLongPress, toggled, onToggle, tone, disabled, subtitleLines = 1, titleLines = 1 }: RowProps) {
   const { colors, control } = useTheme();
   const isSwitch = toggled !== undefined;
+  const wrap = useContext(WrapRows);
   const content = (
     <View style={{ minHeight: control.row, paddingHorizontal: space.lg, paddingVertical: control.size === "compact" ? 6 : control.size === "large" ? 12 : 10, flexDirection: "row", alignItems: "center", gap: space.md }}>
       {leading}
       <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-        <T variant="callout" weight="500" color={tone === "danger" ? "danger" : tone === "accent" ? "accentText" : "ink"} numberOfLines={titleLines}>
+        <T variant="callout" weight="500" color={tone === "danger" ? "danger" : tone === "accent" ? "accentText" : "ink"} numberOfLines={wrap ? 0 : titleLines}>
           {title}
         </T>
         {!!subtitle && (
-          <T variant="footnote" color="muted" numberOfLines={subtitleLines}>
+          <T variant="footnote" color="muted" numberOfLines={wrap ? 0 : subtitleLines}>
             {subtitle}
           </T>
         )}
+        {wrap && !!value && <T variant="subhead" color="muted">{value}</T>}
       </View>
-      {!!value && (
+      {!wrap && !!value && (
         <T variant="subhead" color="muted" numberOfLines={1} style={{ maxWidth: "45%" }}>
           {value}
         </T>
@@ -159,7 +164,7 @@ export function Row({ title, subtitle, leading, value, trailing, chevron, onPres
       sink={1}
       feel="select"
       hitSlop={0}
-      accessibilityLabel={subtitle ? title + ", " + subtitle : title}
+      accessibilityLabel={[title, subtitle, value].filter(Boolean).join(", ")}
     >
       {content}
     </Tap>

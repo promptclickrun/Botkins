@@ -64,9 +64,11 @@ test("prefs persists backdrop and falls back to clean on invalid stored values",
   const initial = await restart();
   assert.equal(initial.usePrefs.getState().backdrop, "clean");
   assert.equal(initial.usePrefs.getState().thinkingStyle, "coast");
-  initial.setPrefs({ thinkingStyle: "orbit" });
+  initial.setPrefs({ thinkingStyle: "orbit", accentTheme: "fern" });
   await Promise.resolve();
   assert.equal((await restart()).usePrefs.getState().thinkingStyle, "orbit");
+  assert.equal((await restart()).usePrefs.getState().accentTheme, "fern");
+  assert.equal(initial.readPrefs({ accentTheme: "unknown" }).accentTheme, undefined);
   assert.equal(initial.readPrefs({ thinkingStyle: "unknown" }).thinkingStyle, "coast");
 
   // Persists valid backdrop changes across restarts
