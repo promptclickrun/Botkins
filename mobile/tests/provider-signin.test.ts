@@ -7,6 +7,8 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { act, createElement as el } from "react";
+import { mount, phoneModule } from "./render-phone";
 import { LinkHost } from "../link-host/index.mjs";
 import { remoteArgs, REMOTE_METHODS } from "../link-host/methods.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
@@ -17,6 +19,33 @@ import { type FetchLike, LinkClient, pair } from "../src/link/client";
 import type { ProviderSignInView, ProviderStatus } from "../src/link/types";
 
 const real = fetch as unknown as FetchLike;
+
+test("switching computers during sign-in cancels a late session only on the original Settings computer", async () => {
+  const calls: unknown[][] = [];
+  const state = { unified: true, synced: true, settingsHostId: "second", pairing: { serverId: "first" } };
+  let started!: (value: { session: string }) => void;
+  const running = new Promise<{ session: string }>((resolve) => { started = resolve; });
+  const { default: SignIn } = phoneModule("../src/features/models/SignInSheet", {
+    "react-native": { View: "View", ActivityIndicator: "ActivityIndicator" }, "expo-clipboard": {}, "expo-web-browser": {},
+    "expo-router": { useLocalSearchParams: () => ({ id: "codex", mode: "signin" }) }, "lucide-react-native": {},
+    "@/features/credentials/CredentialPicker": {}, "@/link/client": { LinkError: Error },
+    "@/ui": { useTheme: () => ({ colors: {} }), Sheet: "Sheet", Loading: "Loading", T: "T", Button: "Button", space: {}, radius: {} },
+    "@/state/store": { useApp: (select: (s: typeof state) => unknown) => select(state) },
+    "@/state/hooks": { useHostMember: () => false, useHostCapability: () => true, useProviders: () => [{ id: "codex", name: "ChatGPT" }] },
+    "@/state/link": { callHost: async (...args: unknown[]) => { calls.push(args); return args[1] === "providerSignInStart" ? running : true; } },
+  });
+  const { root, unmount } = await mount(el(SignIn));
+  try {
+    assert.deepEqual(calls, [["second", "providerSignInStart", "codex", {}]]);
+    state.settingsHostId = "first";
+    await act(async () => root.update(el(SignIn)));
+    await act(async () => started({ session: "pending" }));
+    assert.deepEqual(calls.slice(1), [["second", "providerSignInCancel", "pending"]]);
+  } finally {
+    await unmount();
+  }
+});
+
 const folders: string[] = [];
 after(() => {
   for (const folder of folders) rmSync(folder, { recursive: true, force: true });

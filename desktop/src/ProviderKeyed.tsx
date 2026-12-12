@@ -7,7 +7,7 @@ import { useState } from "react";
 import { Plus, X } from "lucide-react";
 import type { KeyApi, KeyModelApi, KeyedProvider, ProviderStatus } from "./types";
 import { useAsk } from "./Pages";
-import { plainError, reloadProviders } from "./providers";
+import { reloadProviders } from "./providers";
 import {
   API_CHOICES,
   EFFORT_CHOICES,
@@ -59,8 +59,8 @@ function KeyRow({ provider, keyed, ask, busy, setBusy }: { provider: ProviderSta
       setReplacing(false);
       setMessage("Key saved.");
       await reloadProviders(true);
-    } catch (e) {
-      setError("The key wasn't saved. " + plainError(e));
+    } catch {
+      setError("The key wasn't saved. Check the key and try again.");
     } finally {
       setBusy("");
     }
@@ -78,8 +78,8 @@ function KeyRow({ provider, keyed, ask, busy, setBusy }: { provider: ProviderSta
     setMessage("");
     try {
       await api.signOut(provider.id);
-    } catch (e) {
-      setError(plainError(e));
+    } catch {
+      setError("The key wasn't removed. Try again.");
     }
     await reloadProviders(true).catch(() => {});
     setBusy("");
@@ -184,8 +184,8 @@ function KeyedSettings({ provider, keyed, busy, setBusy }: { provider: ProviderS
       await api.providerConfigure(provider.id, configFromForm(keyed, form));
       setSaved(true);
       await reloadProviders(true);
-    } catch (e) {
-      setError("The settings weren't saved. " + plainError(e));
+    } catch {
+      setError("The settings weren't saved. Check the provider settings and try again.");
     } finally {
       setBusy("");
     }

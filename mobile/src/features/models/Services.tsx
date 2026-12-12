@@ -8,8 +8,8 @@ import { ActivityIndicator, Alert, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 import { CredentialPicker, PickedCredential } from "@/features/credentials/CredentialPicker";
 import type { CredentialRef, ProviderService } from "@/link/types";
-import { refresh, useCapability } from "@/state/hooks";
-import { api, attempt } from "@/state/link";
+import { refresh, useHostCapability } from "@/state/hooks";
+import { api, callHost } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { Badge, Button, Field, Group, Label, Loading, Row, space, T, useTheme } from "@/ui";
 import { SIGNIN_CAPABILITY } from "./signin";
@@ -17,7 +17,7 @@ import { SIGNIN_CAPABILITY } from "./signin";
 /** Where connecting the open service is: choosing how, waiting for the sign-in on the computer, or asking for a code. */
 type Phase = { kind: "method" } | { kind: "waiting" } | { kind: "code"; attempt: string; instructions: string };
 
-export function Services({ providerId }: { providerId: string }) {
+export function Services({ providerId, sourceHostId }: { providerId: string; sourceHostId: string | null }) {
   const { colors } = useTheme();
   const [services, setServices] = useState<ProviderService[] | null | undefined>(undefined);
   const [round, setRound] = useState(0);
@@ -30,21 +30,23 @@ export function Services({ providerId }: { providerId: string }) {
   const [picked, setPicked] = useState<{ ref: CredentialRef; name: string } | undefined>(undefined);
   // A sign-in that was cancelled ignores its late answer.
   const tries = useRef(0);
-  const capable = useCapability(SIGNIN_CAPABILITY);
+  const capable = useHostCapability(SIGNIN_CAPABILITY, sourceHostId);
   // A service connected elsewhere (the sign-in sheet, the computer) changes the providers' revision.
   const revision = useApp((state) => state.parts.revs?.providers);
 
   useEffect(() => {
     let live = true;
-    void attempt(api.providerServices(providerId)).then((list) => live && setServices(list ?? null));
+    const read = sourceHostId ? callHost<ProviderService[]>(sourceHostId, "providerServices", providerId) : api.providerServices(providerId);
+    void read.then((list) => live && setServices(list), () => live && setServices(null));
     return () => {
       live = false;
     };
-  }, [providerId, round, revision]);
+  }, [providerId, round, revision, sourceHostId]);
+  useEffect(() => () => { tries.current++; }, []);
 
   const changed = async () => {
     setRound(round + 1);
-    await refresh("providers");
+    await refresh("providers", sourceHostId);
   };
   const close = () => {
     tries.current++;
@@ -70,10 +72,12 @@ export function Services({ providerId }: { providerId: string }) {
     else setBusy(true);
     let result: Awaited<ReturnType<typeof api.connectProviderService>> | undefined;
     try {
-      result = await api.connectProviderService(providerId, service.id, how);
-    } catch (error) {
+      result = sourceHostId
+        ? await callHost<Awaited<ReturnType<typeof api.connectProviderService>>>(sourceHostId, "connectProviderService", providerId, service.id, how)
+        : await api.connectProviderService(providerId, service.id, how);
+    } catch {
       // A sign-in cancelled here ends on the computer with an error of its own; that one says nothing new.
-      if (mine === tries.current) showToast(error instanceof Error ? error.message : "That didn't work.", "error");
+      if (mine === tries.current) showToast("Couldn't connect the service. Check your sign-in and try again.", "error");
     }
     // The typed key leaves the phone's memory whether or not the call worked.
     if ("key" in how) how.key = "";
@@ -94,16 +98,24 @@ export function Services({ providerId }: { providerId: string }) {
     const typed = code.trim();
     setCode("");
     setBusy(true);
-    const result = await attempt(api.finishProviderService(providerId, service.id, step.attempt, typed));
-    if (mine !== tries.current) return;
-    setBusy(false);
-    if (result?.done) return void (await connected());
-    if (result) showToast("That code didn't work. Check it and try again.", "error");
+    try {
+      const result = sourceHostId
+        ? await callHost<{ done: boolean }>(sourceHostId, "finishProviderService", providerId, service.id, step.attempt, typed)
+        : await api.finishProviderService(providerId, service.id, step.attempt, typed);
+      if (mine !== tries.current) return;
+      if (result.done) return void (await connected());
+      showToast("That code didn't work. Check it and try again.", "error");
+    } catch {
+      if (mine === tries.current) showToast("Couldn't finish signing in. Check your connection and try again.", "error");
+    } finally {
+      if (mine === tries.current) setBusy(false);
+    }
   };
   // Ends a sign-in under way on the computer.
   const cancel = (service: ProviderService) => {
     close();
-    void api.cancelProviderService(providerId, service.id).catch(() => {});
+    const request = sourceHostId ? callHost(sourceHostId, "cancelProviderService", providerId, service.id) : api.cancelProviderService(providerId, service.id);
+    void request.catch(() => showToast("Couldn't confirm cancellation on your computer.", "error"));
   };
   const disconnect = (service: ProviderService) =>
     Alert.alert("Disconnect " + service.name + "?", undefined, [
@@ -112,8 +124,13 @@ export function Services({ providerId }: { providerId: string }) {
         text: "Disconnect",
         style: "destructive",
         onPress: async () => {
-          await attempt(api.disconnectProviderService(providerId, service.id));
-          await changed();
+          try {
+            if (sourceHostId) await callHost(sourceHostId, "disconnectProviderService", providerId, service.id);
+            else await api.disconnectProviderService(providerId, service.id);
+            await changed();
+          } catch {
+            showToast("Couldn't disconnect the service. Try again.", "error");
+          }
         },
       },
     ]);

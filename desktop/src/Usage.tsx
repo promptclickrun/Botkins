@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { BarChart3, Bookmark, CalendarRange, ChevronLeft, ChevronRight, Download, Lightbulb, Tag, Trash2, X } from "lucide-react";
-import type { UsageFilter, UsageReport } from "./types";
+import { BarChart3, Bookmark, CalendarRange, ChevronRight, Clock3, CreditCard, Download, FileChartColumn, Gauge, Lightbulb, Tag, Trash2, X } from "lucide-react";
+import { DetailBack, settingsComputer, useDetail } from "./IntelligenceDetail";
+import { memberTeam } from "./teamAccess";
+import { UpdateHost } from "./UpdateHost";
+import type { State, UsageFilter, UsageReport } from "./types";
 import ProviderIcon from "./ProviderIcon";
-import { useModelCatalog, friendlyModel } from "./providers";
-import ProviderLimits from "./ProviderLimits";
+import { useModelCatalog, friendlyModel, useProviderUsage } from "./providers";
+import ProviderLimits, { pickerLine } from "./ProviderLimits";
+import { LoadingGrid } from "./LoadingGrid";
 import { cacheNeedsTick, cacheTone, formatCacheShort } from "./shared/cacheWindow";
+import { summaryPeriods, usageSummary } from "./shared/usageSummary";
 import {
   apiPrice,
   billingMetrics,
@@ -544,7 +549,7 @@ function CostBreakdown({ report }: { report: UsageReport }) {
 }
 
 /** Usage › Prices, one level down: where the prices come from and when, and the person's overrides, each set and taken away. */
-function Prices({ back, fail }: { back: () => void; fail: (e: unknown) => void }) {
+function Prices({ fail }: { fail: (e: unknown) => void }) {
   const [info, setInfo] = useState<PriceInfo>();
   const [model, setModel] = useState("");
   const [found, setFound] = useState<PriceInfo>();
@@ -579,9 +584,6 @@ function Prices({ back, fail }: { back: () => void; fail: (e: unknown) => void }
   };
   return (
     <div className="usage-prices">
-      <button type="button" className="btn small quiet usage-back" onClick={back}>
-        <ChevronLeft size={14} /> Usage
-      </button>
       <section className="usage-card">
         <h3>Price source</h3>
         <p className="usage-source">{info ? priceSource(info) : "Loading…"}</p>
@@ -671,7 +673,7 @@ function Overview({ report, days, openPrices }: { report: UsageReport; days: num
       {cost && <PriceChart report={report} />}
       {cost && <CostBreakdown report={report} />}
       {cost && openPrices && (
-        <button type="button" className="usage-row-link" onClick={openPrices}>
+        <button type="button" className="usage-row-link" data-detail="prices" onClick={openPrices}>
           <Tag size={15} aria-hidden="true" />
           <span>
             <strong>Prices</strong>
@@ -717,10 +719,10 @@ function CustomRange({ value, apply, close }: { value: TimeRange | null; apply: 
     apply({ from: end - ms, to: end });
   };
   return (
-    <dialog ref={ref} className="task-dialog pick-dialog usage-range-dialog" aria-label="Custom range" onCancel={close} onClose={close}>
+    <dialog ref={ref} className="task-dialog pick-dialog usage-range-dialog" aria-label="Custom range" onClose={close}>
       <div className="sectionhead">
         <h2>Custom range</h2>
-        <button type="button" aria-label="Close dialog" onClick={close}>
+        <button type="button" aria-label="Close dialog" onClick={() => ref.current?.close()}>
           <X size={19} />
         </button>
       </div>
@@ -745,7 +747,7 @@ function CustomRange({ value, apply, close }: { value: TimeRange | null; apply: 
         {problem || "Five minutes to 90 days. Two days or less is charted by hour."}
       </small>
       <div className="row-actions">
-        <button type="button" className="btn" onClick={close}>
+        <button type="button" className="btn" onClick={() => ref.current?.close()}>
           Cancel
         </button>
         <button type="button" className="btn primary" disabled={!!problem} onClick={() => apply(range)}>
@@ -780,7 +782,7 @@ function ViewsMenu({ views, current, open, save, remove }: { views: UsageView[];
         Views{views.length ? " · " + views.length : ""}
       </button>
       {shown && (
-        <dialog ref={ref} className="task-dialog pick-dialog usage-views" aria-label="Saved views" onCancel={close} onClose={close}>
+        <dialog ref={ref} className="task-dialog pick-dialog usage-views" aria-label="Saved views" onClose={close}>
           <div className="sectionhead">
             <h2>Saved views</h2>
             <button type="button" aria-label="Close dialog" onClick={close}>
@@ -883,10 +885,10 @@ function ExportDialog({ days, range, harness, botId, botLabel, tab, close, done 
     </fieldset>
   );
   return (
-    <dialog ref={ref} className="task-dialog pick-dialog usage-export" aria-label="Export usage" onCancel={close} onClose={close}>
+    <dialog ref={ref} className="task-dialog pick-dialog usage-export" aria-label="Export usage" onClose={close}>
       <div className="sectionhead">
         <h2>Export usage</h2>
-        <button type="button" aria-label="Close dialog" onClick={close}>
+        <button type="button" aria-label="Close dialog" onClick={() => ref.current?.close()}>
           <X size={19} />
         </button>
       </div>
@@ -905,7 +907,7 @@ function ExportDialog({ days, range, harness, botId, botLabel, tab, close, done 
       {format !== "csv" && <Choice label="Layout" value={orientation} set={setOrientation} options={EXPORT_ORIENTATIONS} />}
       {error && <p role="alert">{error}</p>}
       <div className="row-actions">
-        <button type="button" className="btn" onClick={close}>
+        <button type="button" className="btn" onClick={() => ref.current?.close()}>
           Cancel
         </button>
         <button type="button" className="btn primary" disabled={busy} onClick={() => void go()}>
@@ -1215,13 +1217,213 @@ function ContextTab({ report, days, openChat }: { report: UsageReport; days: num
   );
 }
 
+type LimitsTarget =
+  | { kind: "ready"; hostId?: string }
+  | { kind: "update"; hostId: string; name: string }
+  | { kind: "notice"; text: string };
+
+function limitsTarget(state: State): LimitsTarget {
+  const host = settingsComputer(state);
+  if (memberTeam(state) || host?.member) return { kind: "notice", text: "Only the owner can see plans and limits." };
+  if (host === undefined || (host && host.state !== "online")) return { kind: "notice", text: "Your computer is offline." };
+  if (host && !host.capabilities?.includes("provider-usage-v1")) return { kind: "update", hostId: host.id, name: host.name };
+  return { kind: "ready", hostId: state.remote?.unified ? host?.id ?? "local" : undefined };
+}
+
+/** Usage also opens outside Settings, where no parent supplies the computer's capabilities. */
+function useLimitsTarget(supplied?: State): LimitsTarget {
+  const [target, setTarget] = useState<LimitsTarget>({ kind: "notice", text: "Checking support…" });
+  useEffect(() => {
+    if (supplied) return;
+    let pending = true;
+    const receive = (state: State) => {
+      pending = false;
+      setTarget(limitsTarget(state));
+    };
+    const unsubscribe = api.subscribe(receive);
+    void api.snapshot().then(
+      (state) => { if (pending) receive(state); },
+      () => { if (pending) setTarget({ kind: "notice", text: "Couldn't check whether your computer supports limits." }); },
+    );
+    return () => {
+      pending = false;
+      unsubscribe();
+    };
+  }, [supplied]);
+  return supplied ? limitsTarget(supplied) : target;
+}
+
+function PlansLine({ hostId }: { hostId?: string }) {
+  const { usage, error } = useProviderUsage(hostId);
+  const plan = usage?.find((entry) => pickerLine(entry));
+  if (error) return <small>Couldn't refresh limits</small>;
+  if (plan) return <small>{plan.name} · {pickerLine(plan)?.text}</small>;
+  return usage && !usage.length ? <small>No model provider is connected</small> : null;
+}
+
 /**
- * Usage in tabs: Overview, Context, a comparison of harnesses, models and bots, Activity, and the providers'
- * plans and limits. The range, harness, and bot picked above narrow every tab, and the export.
+ * Usage's first screen: Today (on a computer with the cost reports), 7 and 30 days; input and output
+ * as meters; the context window and the warmest cache where the computer measures them; then Plans
+ * & limits and the full report, each one level down. Every figure is the report's own.
+ */
+function Summary({ days, pickDays, costReports, runCount, openReport, openLimits, limits }: {
+  days: number;
+  pickDays: (days: number) => void;
+  costReports: boolean;
+  runCount: number;
+  openReport: (tab?: "context" | "cache") => void;
+  openLimits: () => void;
+  limits: LimitsTarget;
+}) {
+  const periods = summaryPeriods(costReports);
+  const period = periods.find((p) => p.days === days)?.days ?? 7;
+  const [answer, setAnswer] = useState<{ days: number; report: UsageReport; at: number; tries: number }>();
+  const [failed, setFailed] = useState(false);
+  const [tries, setTries] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    let live = true;
+    setFailed(false);
+    api
+      .usage(period)
+      .then((report) => {
+        if (!live) return;
+        const at = Date.now();
+        setNow(at);
+        setAnswer({ days: period, report, tries, at });
+      })
+      .catch(() => live && setFailed(true));
+    return () => {
+      live = false;
+    };
+  }, [period, runCount, tries]);
+  const kept = answer?.days === period ? answer : undefined;
+  const report = kept?.report;
+  const summary = report ? usageSummary(asReport(report), now) : undefined;
+  const ticking = !!summary?.cache?.live;
+  useEffect(() => {
+    if (!ticking) return;
+    const id = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, [ticking]);
+  const stale = !!kept && (failed || kept.tries !== tries);
+  return (
+    <div className="usage-summary">
+      <div className="segmented usage-periods" role="group" aria-label="Period">
+        {periods.map((p) => (
+          <button type="button" key={p.days} aria-pressed={period === p.days} onClick={() => pickDays(p.days)}>
+            {p.label}
+          </button>
+        ))}
+      </div>
+      {!summary ? (
+        failed ? (
+          <section className="usage-card usage-summary-problem" role="alert">
+            <p>Couldn't read usage. Check the connection to your computer.</p>
+            <button type="button" className="btn small" onClick={() => setTries((n) => n + 1)}>
+              Try again
+            </button>
+          </section>
+        ) : (
+          <LoadingGrid compact label="Loading usage" />
+        )
+      ) : (
+        <>
+          <h3 className="usage-label">Tokens</h3>
+          {stale && (
+            <small className="usage-stale" role="status">
+              {failed ? "Couldn't update · last read " : "Updating · last read "}
+              {new Date(kept.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+              {failed && (
+                <button type="button" className="btn small quiet" onClick={() => setTries((n) => n + 1)}>
+                  Try again
+                </button>
+              )}
+            </small>
+          )}
+          <section className="usage-card usage-meters" aria-label="Tokens">
+            {summary.meters.length ? (
+              summary.meters.map((meter) => (
+                <div className="usage-meter" key={meter.id}>
+                  <div className="usage-meter-head">
+                    <strong>{meter.label}</strong>
+                    <strong className="usage-meter-value">{meter.value}</strong>
+                  </div>
+                  <div className={"usage-meter-track " + meter.id} role="meter" aria-label={meter.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={meter.percent} aria-valuetext={meter.valueText}>
+                    <i style={{ width: meter.percent + "%" }} />
+                  </div>
+                  <small>{meter.note + " · " + meter.percent + "% of tokens"}</small>
+                </div>
+              ))
+            ) : (
+              <small className="usage-empty">{summary.message}</small>
+            )}
+          </section>
+          {(summary.context || summary.cache) && (
+            <>
+              <h3 className="usage-label">Context and cache</h3>
+              <div className="usage-rows">
+                {summary.context && (
+                  <button type="button" data-detail="context" className="usage-row-link" onClick={() => openReport("context")}>
+                    <Gauge size={15} aria-hidden="true" />
+                    <span>
+                      <strong>Context window</strong>
+                      <small>Average a turn · {summary.context.note}</small>
+                    </span>
+                    <b className="usage-row-value">{summary.context.value}</b>
+                    <ChevronRight size={16} aria-hidden="true" />
+                  </button>
+                )}
+                {summary.cache && (
+                  <button type="button" data-detail="cache" className="usage-row-link" onClick={() => openReport("cache")}>
+                    <Clock3 size={15} aria-hidden="true" />
+                    <span>
+                      <strong>Cache</strong>
+                      <small>{summary.cache.note}</small>
+                    </span>
+                    <b className={"usage-row-value tone-" + (summary.cache.tone ?? "muted")}>{summary.cache.value}</b>
+                    <ChevronRight size={16} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </>
+      )}
+      <h3 className="usage-label">Plans</h3>
+      <div className="usage-rows">
+        <button type="button" data-detail="limits" className="usage-row-link" onClick={openLimits}>
+          <CreditCard size={15} aria-hidden="true" />
+          <span>
+            <strong>Plans & limits</strong>
+            {limits.kind === "ready" ? <PlansLine hostId={limits.hostId} /> : (
+              <small>{limits.kind === "update" ? "Update Botkins on your computer" : limits.text}</small>
+            )}
+          </span>
+          <ChevronRight size={16} aria-hidden="true" />
+        </button>
+        <button type="button" data-detail="report" className="usage-row-link" onClick={() => openReport()}>
+          <FileChartColumn size={15} aria-hidden="true" />
+          <span>
+            <strong>Full report</strong>
+            <small>Cost, context, harnesses, models, bots, activity and export</small>
+          </span>
+          <ChevronRight size={16} aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Usage: the summary first, then one level down the full report in tabs (Overview, Context, a
+ * comparison of harnesses, models and bots, Activity, and the providers' plans and limits) or Plans &
+ * limits alone. The range, harness, and bot picked in the report narrow every tab, and the export.
  */
 export default function Usage({
   runCount,
   costReports: hostCostReports = true,
+  state,
   canRedeemResetCredits = false,
   views = [],
   saveViews,
@@ -1229,12 +1431,16 @@ export default function Usage({
 }: {
   runCount: number;
   costReports?: boolean;
+  state?: State;
   canRedeemResetCredits?: boolean;
   views?: UsageView[];
   saveViews?: (views: UsageView[]) => Promise<void> | void;
   openChat?: (chatId: string) => void;
 }) {
-  const [days, setDaysState] = useState(30);
+  const [days, setDaysState] = useState(7);
+  const detail = useDetail();
+  const limits = useLimitsTarget(state);
+  const level = !detail.page ? "summary" : detail.page === "limits" ? "limits" : "report";
   // A custom range in place of the days, and the span it was picked as ("Last 6 hours"), if one.
   const [range, setRangeState] = useState<TimeRange | null>(pickedRange);
   const [span, setSpan] = useState<number | null>(null);
@@ -1252,7 +1458,7 @@ export default function Usage({
     setPicking(false);
   };
   const [group, setGroup] = useState<UsageGroup>("day");
-  const [prices, setPrices] = useState(false);
+  const prices = useDetail();
   const [harness, setHarness] = useState(pickedHarness);
   const [botId, setBotId] = useState(pickedBot);
   const [tab, setTabState] = useState<UsageTab>(pickedTab);
@@ -1278,11 +1484,14 @@ export default function Usage({
   };
   const setTab = (next: UsageTab) => {
     pickedTab = next;
-    setPrices(false);
+    prices.back();
     setTabState(next);
   };
   useEffect(() => {
+    if (level !== "report") return;
     let live = true;
+    setError("");
+    setReport(undefined);
     api
       .usage(days, filter)
       .then((r) => {
@@ -1294,11 +1503,11 @@ export default function Usage({
         if (range && !r.range) setDays(days);
         setReport(r);
       })
-      .catch((e) => live && setError(String(e)));
+      .catch(() => live && setError("Couldn't read the report. Check the connection and try again."));
     return () => {
       live = false;
     };
-  }, [days, harness, activeBot, group, range?.from, range?.to, runCount]);
+  }, [level, days, harness, activeBot, group, range?.from, range?.to, runCount]);
   // What is open now, as a saved view would keep it.
   const currentView: Omit<UsageView, "id" | "name"> = { tab, ...(harness && { harness }), range: range ? (span ? { last: span } : range) : ({ days } as ViewRange) };
   const openView = (view: UsageView) => {
@@ -1312,8 +1521,40 @@ export default function Usage({
   const bots = botOptions(report, activeBot);
   // A computer from before the export menu only makes the old CSV.
   const canExport = typeof api.saveUsageExport === "function";
-  return (
-    <div className="usage">
+  const back = <DetailBack to="Usage" back={detail.back} />;
+  const plans = limits.kind === "ready" ? (
+    <ProviderLimits key={limits.hostId} hostId={limits.hostId} canRedeemResetCredits={canRedeemResetCredits} />
+  ) : limits.kind === "update" ? (
+    <UpdateHost key={limits.hostId} name={limits.name} hostId={limits.hostId} what="see plans and limits" />
+  ) : <p className="set-foot" role="status">{limits.text}</p>;
+  if (level === "summary")
+    return (
+      <div className="usage" {...detail.pane}>
+        <Summary
+          days={range ? 0 : days}
+          pickDays={setDays}
+          costReports={costReports}
+          limits={limits}
+          runCount={runCount}
+          openReport={(next) => {
+            if (next) setTab("context");
+            else if (tab === "limits") setTab("overview");
+            detail.open(next ?? "report");
+          }}
+          openLimits={() => detail.open("limits")}
+        />
+      </div>
+    );
+  if (level === "limits")
+    return (
+      <div className="usage" {...detail.pane}>
+        {back}
+        {plans}
+      </div>
+    );
+  const fullReport = (
+    <div {...prices.pane}>
+      {prices.page ? <DetailBack to="Full report" back={prices.back} /> : back}
       <div className="segmented usage-tabs" role="tablist" aria-label="Usage">
         {USAGE_TABS.map((t) => (
           <button type="button" role="tab" key={t.id} aria-selected={tab === t.id} onClick={() => setTab(t.id)}>
@@ -1322,9 +1563,9 @@ export default function Usage({
         ))}
       </div>
       {tab === "limits" ? (
-        <ProviderLimits canRedeemResetCredits={canRedeemResetCredits} />
-      ) : prices && costReports ? (
-        <Prices back={() => setPrices(false)} fail={(e) => setError(String(e instanceof Error ? e.message : e))} />
+        plans
+      ) : prices.page && costReports ? (
+        <Prices fail={(e) => setError(String(e instanceof Error ? e.message : e))} />
       ) : (
         <>
           <div className="usage-top">
@@ -1406,7 +1647,7 @@ export default function Usage({
           {note && <small role="status">{note}</small>}
           {report && (
             <div role="tabpanel" aria-label={USAGE_TABS.find((t) => t.id === tab)!.label}>
-              {tab === "overview" && <Overview report={report} days={days} openPrices={costReports ? () => setPrices(true) : undefined} />}
+              {tab === "overview" && <Overview report={report} days={days} openPrices={costReports ? () => prices.open("prices") : undefined} />}
               {tab === "context" && <ContextTab report={report} days={days} openChat={openChat} />}
               {(tab === "harnesses" || tab === "models" || tab === "bots") && <Breakdown report={report} grouping={tab} />}
               {tab === "activity" && <Activity report={report} />}
@@ -1414,7 +1655,7 @@ export default function Usage({
           )}
         </>
       )}
-      {tab === "limits" && canExport && (
+      {tab === "limits" && limits.kind === "ready" && canExport && (
         <div className="usage-top usage-limits-export">
           <span />
           <button
@@ -1444,5 +1685,5 @@ export default function Usage({
       {picking && <CustomRange value={range} close={() => setPicking(false)} apply={(r) => setRange(r, QUICK_SPANS.some((q) => Math.abs(r.to - r.from - q.ms) < 1000 && Math.abs(r.to - Date.now()) < 5000) ? r.to - r.from : null)} />}
     </div>
   );
+  return <div className="usage" {...detail.pane}>{fullReport}</div>;
 }
-

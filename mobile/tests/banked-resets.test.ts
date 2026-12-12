@@ -107,7 +107,7 @@ test("link-host enforces owner-device-only ACL, validates args, and MockBackend 
   assert.equal(empty.outcome, "noCredit");
 });
 
-test("Mobile Limits and ProviderPage show banked resets, confirm with Alert, show Resetting..., and render outcome feedback", async () => {
+test("Mobile Limits and ProviderPage show banked resets, confirm with Alert, show Resetting..., and render outcome feedback", async (t) => {
   const alerts: Array<{ title: string; body?: string; buttons?: Array<{ text: string; onPress?: () => void }> }> = [];
   const toasts: Array<{ text: string; tone?: string }> = [];
   const calls: Array<{ provider: string; idempotencyKey?: string }> = [];
@@ -149,8 +149,15 @@ test("Mobile Limits and ProviderPage show banked resets, confirm with Alert, sho
       StyleSheet: { hairlineWidth: 1 },
       Alert: { alert: (title: string, body?: string, buttons?: Array<{ text: string; onPress?: () => void }>) => alerts.push({ title, body, buttons }) },
     },
-    "@/state/hooks": { useProviders: () => [{ id: "codex", name: "ChatGPT", enabled: true, connected: true, plan: "ChatGPT Pro" }] },
-    "@/state/store": { showToast: (text: string, tone?: string) => toasts.push({ text, tone }) },
+    "@/state/hooks": {
+      useOnline: () => true,
+      useProviders: () => [{ id: "codex", name: "ChatGPT", enabled: true, connected: true, plan: "ChatGPT Pro" }],
+      useProvidersFor: (id: string) => ({ value: id === "host-b"
+        ? [{ id: "claude", name: "Claude", enabled: true, connected: true, plan: "Computer B plan" }]
+        : [{ id: "codex", name: "ChatGPT", enabled: true, connected: true, plan: "ChatGPT Pro" }] }),
+    },
+    "@/state/providerUsage": {},
+    "@/state/store": { useApp: () => true, showToast: (text: string, tone?: string) => toasts.push({ text, tone }) },
     "@/ui": ui,
     "../models/limits": await import("../src/features/models/limits"),
     "../models/resetCredits": resetCredits,
@@ -162,6 +169,18 @@ test("Mobile Limits and ProviderPage show banked resets, confirm with Alert, sho
       pendingResolve = resolve;
     });
   };
+
+  await t.test("the report filter selects the computer for both provider plans and quotas", async (t) => {
+    const view = {
+      hostId: "host-b", supported: true, loading: false,
+      items: [{ provider: "claude", name: "Claude", limits: [{ id: "weekly", label: "Weekly", percentRemaining: 72, window: "week" }] }],
+    };
+    const other = await mount(el(Limits as never, { view }));
+    t.after(() => other.unmount());
+    const text = other.root.root.findAll((n) => (n.type as unknown) === "T").map((n) => n.props.children).join(" | ");
+    assert.match(text, /Claude.*Computer B plan.*72% left/);
+    assert.doesNotMatch(text, /ChatGPT/);
+  });
 
   // Owner sees banked resets + Use banked reset button.
   const mounted = await mount(
@@ -189,10 +208,13 @@ test("Mobile Limits and ProviderPage show banked resets, confirm with Alert, sho
   assert.equal(alerts.length, 1);
   assert.equal(alerts[0].title, "Use a banked reset?");
   assert.match(alerts[0].body ?? "", /2 banked resets left/);
+  act(() => alerts[0].buttons?.[0]?.onPress?.());
+  assert.equal(calls.length, 0);
+  act(() => button.props.onPress());
 
   // Confirming immediately enters Resetting… state and passes a UUID idempotencyKey.
   act(() => {
-    alerts[0].buttons?.[1]?.onPress?.();
+    alerts[1].buttons?.[1]?.onPress?.();
   });
   assert.match(textOf(), /Resetting…/);
   assert.equal(calls.length, 1);
@@ -249,7 +271,7 @@ test("Mobile Limits and ProviderPage show banked resets, confirm with Alert, sho
       useHostMember: () => false,
       useListHostMeta: () => ({ name: "Mac", disconnected: false }),
       useMember: () => false,
-      useModels: () => [],
+      useModelsFor: () => ({ value: [] }),
       useOnline: () => true,
       useProvidersFor: () => ({
         value: [{ id: "codex", name: "ChatGPT", enabled: true, installed: true, connected: true, signIn: "browser", signOut: true, plan: "ChatGPT Pro" }],
@@ -274,7 +296,8 @@ test("Mobile Limits and ProviderPage show banked resets, confirm with Alert, sho
         of: (id: string) => (id === "codex" ? sampleUsage : undefined),
       }),
     },
-    "@/state/store": { showToast: (text: string, tone?: string) => toasts.push({ text, tone }) },
+    "../settings/Limits": { Limits },
+    "@/state/store": { useApp: () => true, showToast: (text: string, tone?: string) => toasts.push({ text, tone }) },
     "@/ui": ui,
     "./keyed": { KEYED_CAPABILITY: "keyed-providers-v1", keyedParts: () => ({ any: false }) },
     "./KeyedSettings": { KeyedKey: "KeyedKey", KeyedSettings: "KeyedSettings" },
@@ -285,10 +308,9 @@ test("Mobile Limits and ProviderPage show banked resets, confirm with Alert, sho
   }) as { default: () => unknown };
 
   const providerPage = await mount(el(ProviderPage as never));
-  const rowTitles = providerPage.root.root.findAll((n) => (n.type as unknown) === "Row").map((n) => String(n.props.title ?? ""));
+  const rowTitles = providerPage.root.root.findAll((n) => (n.type as unknown) === "T").map((n) => String(n.props.children ?? ""));
   assert.ok(rowTitles.includes("Banked resets: 2 available"));
-  assert.ok(rowTitles.includes("Use banked reset"));
-  const redeemRow = providerPage.root.root.find((n) => (n.type as unknown) === "Row" && n.props.title === "Use banked reset");
+  const redeemRow = providerPage.root.root.findByProps({ accessibilityLabel: "Use banked reset" });
   act(() => {
     redeemRow.props.onPress();
   });
@@ -341,8 +363,9 @@ test("Mobile Limits and ProviderPage keep outcome feedback rendered when refresh
       StyleSheet: { hairlineWidth: 1 },
       Alert: { alert: (_title: string, _body?: string, buttons?: Array<{ text: string; onPress?: () => void }>) => alerts.push({ buttons }) },
     },
-    "@/state/hooks": { useProviders: () => [{ id: "codex", name: "ChatGPT", enabled: true, connected: true, plan: "ChatGPT Pro" }] },
-    "@/state/store": { showToast: () => {} },
+    "@/state/hooks": { useOnline: () => true, useProvidersFor: () => ({ value: [{ id: "codex", name: "ChatGPT", enabled: true, connected: true, plan: "ChatGPT Pro" }] }) },
+    "@/state/providerUsage": {},
+    "@/state/store": { useApp: () => true, showToast: () => {} },
     "@/ui": ui,
     "../models/limits": await import("../src/features/models/limits"),
     "../models/resetCredits": resetCredits,
@@ -398,7 +421,7 @@ test("Mobile Limits and ProviderPage keep outcome feedback rendered when refresh
       useHostMember: () => false,
       useListHostMeta: () => ({ name: "Mac", disconnected: false }),
       useMember: () => false,
-      useModels: () => [],
+      useModelsFor: () => ({ value: [] }),
       useOnline: () => true,
       useProvidersFor: () => ({
         value: [{ id: "codex", name: "ChatGPT", enabled: true, installed: true, connected: true, signIn: "browser", signOut: true, plan: "ChatGPT Pro" }],
@@ -423,7 +446,8 @@ test("Mobile Limits and ProviderPage keep outcome feedback rendered when refresh
         of: (id: string) => (id === "codex" ? currentUsage : undefined),
       }),
     },
-    "@/state/store": { showToast: () => {} },
+    "../settings/Limits": { Limits },
+    "@/state/store": { useApp: () => true, showToast: () => {} },
     "@/ui": ui,
     "./keyed": { KEYED_CAPABILITY: "keyed-providers-v1", keyedParts: () => ({ any: false }) },
     "./KeyedSettings": { KeyedKey: "KeyedKey", KeyedSettings: "KeyedSettings" },
@@ -434,16 +458,17 @@ test("Mobile Limits and ProviderPage keep outcome feedback rendered when refresh
   }) as { default: () => unknown };
 
   const page = await mount(el(ProviderPage as never));
-  const row = page.root.root.find((n) => (n.type as unknown) === "Row" && n.props.title === "Use banked reset");
+  const row = page.root.root.findByProps({ accessibilityLabel: "Use banked reset" });
   act(() => {
     row.props.onPress();
   });
   await act(async () => {
     await alerts.at(-1)?.buttons?.[1]?.onPress?.();
   });
+  act(() => page.root.update(el(ProviderPage as never)));
   const pageText = page.root.root.findAll((n) => (n.type as unknown) === "T").map((n) => String(n.props.children ?? "")).join(" | ");
   assert.match(pageText, /ChatGPT usage limits reset\./);
-  assert.equal(page.root.root.findAll((n) => (n.type as unknown) === "Row" && n.props.title === "Use banked reset").length, 0);
+  assert.equal(page.root.root.findAllByProps({ accessibilityLabel: "Use banked reset" }).length, 0);
   await page.unmount();
 });
 
@@ -520,8 +545,8 @@ test("useProviderUsage isolates secondary hosts from primary meta/pairing and av
 
   // 1. Secondary host without meta does NOT inherit primary's supported / canRedeemResetCredits.
   let seen: import("../src/state/providerUsage").ProviderUsageView | undefined;
-  const Probe = ({ hostId }: { hostId?: string | null }) => {
-    seen = mod.useProviderUsage(hostId);
+  const Probe = ({ hostId, visible }: { hostId?: string | null; visible?: boolean }) => {
+    seen = mod.useProviderUsage(hostId, visible);
     return null;
   };
   const offline = await mount(el(Probe, { hostId: "host-offline" }));
@@ -530,9 +555,21 @@ test("useProviderUsage isolates secondary hosts from primary meta/pairing and av
   await offline.unmount();
 
   const member = await mount(el(Probe, { hostId: "host-member" }));
+  assert.equal(seen?.hostId, "host-member");
   assert.equal(seen?.supported, true);
   assert.equal(seen?.canRedeemResetCredits, false, "member secondary host cannot redeem");
+  assert.equal(seen?.items, undefined, "a computer joined as a member cannot supply owner limits");
+  assert.ok(!hostCalls.some((call) => call.hostId === "host-member"), "do not ask a member computer for provider usage");
   await member.unmount();
+
+  // A pushed report reads B while the summary for A is mounted but covered.
+  const summary = await mount(el(Probe, { hostId: "host-a" }));
+  await act(async () => summary.root.update(el(Probe, { hostId: "host-a", visible: false })));
+  await act(async () => mod.loadProviderUsage(false, "host-b"));
+  assert.equal(seen?.items, undefined);
+  await act(async () => summary.root.update(el(Probe, { hostId: "host-a", visible: true })));
+  assert.equal(seen?.of("codex")?.plan, "Host A Plan");
+  await summary.unmount();
 
   const primary = await mount(el(Probe, { hostId: null }));
   assert.equal(seen?.supported, true);
@@ -547,7 +584,9 @@ test("useProviderUsage isolates secondary hosts from primary meta/pairing and av
 
   // User switches to host-b while host-a redemption is still in flight.
   activeSettingsHost = "host-b";
-  await mod.loadProviderUsage(false, "host-b");
+  const switching = mod.loadProviderUsage(false, "host-b");
+  assert.equal(mod.providerUsageNow().items, undefined, "host B cannot inherit A's plan during a refresh");
+  await switching;
   const callsBeforeResolve = hostCalls.length;
   assert.equal(mod.providerUsageNow().items?.[0]?.plan, "Host B Plan");
 

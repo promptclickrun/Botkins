@@ -10,7 +10,7 @@ export default function OpenUsage() {
     void (async () => {
       await switchToHost(host);
       router.replace("/");
-      router.push("/settings/usage");
+      router.push("/settings/limits");
     })();
   }, [host]);
   return <Loading />;

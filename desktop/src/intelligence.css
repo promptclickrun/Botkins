@@ -1,0 +1,88 @@
+.intelligence {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.intelligence .ts-stop {
+  padding-inline: 0;
+  min-height: 36px;
+  max-width: 7em;
+  text-overflow: clip;
+  white-space: normal;
+}
+.intelligence .set-row.stacked > small {
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+}
+.intelligence .provider-head .set-label {
+  min-width: min(8em, 65%);
+}
+.intelligence .provider-toolbar {
+  justify-content: flex-start;
+}
+.intelligence .provider-toolbar-status:empty {
+  display: none;
+}
+.intelligence .provider-toolbar-status:not(:empty) {
+  flex: 1 0 100%;
+}
+.intelligence .provider-toolbar .set-button, .intelligence .provider-card .set-actions .set-button {
+  min-height: 36px;
+}
+.intelligence .provider-card .set-value {
+  flex-shrink: 1;
+}
+.intelligence .set-row {
+  gap: 10px;
+}
+.intelligence .set-row-link, .intelligence .router-pick {
+  min-height: 44px;
+}
+.intelligence .set-row-link:focus-visible {
+  outline-offset: -3px;
+}
+.intelligence-back.set-link {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  align-self: flex-start;
+  gap: 4px;
+  min-height: 36px;
+  padding: 0;
+  scroll-margin-block-start: 12px;
+}
+.intelligence .set-button, .intelligence .set-value, .intelligence .set-pill {
+  height: auto;
+  white-space: normal;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.intelligence .provider-card .set-actions, .intelligence .router-provider-head, .intelligence .router-model {
+  flex-wrap: wrap;
+}
+.intelligence .router-pick {
+  flex: 1 1 12em;
+}
+.intelligence .router-roles {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  min-width: 0;
+}
+.intelligence .router-model.off {
+  opacity: 1;
+}
+@container (max-width: 28rem) {
+  .intelligence .provider-card .set-row:not(.stacked) {
+    flex-wrap: wrap;
+  }
+  .intelligence .provider-card .set-label {
+    flex: 1 1 65%;
+  }
+  .intelligence .provider-card .set-control {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+}

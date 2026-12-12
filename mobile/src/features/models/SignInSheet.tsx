@@ -11,20 +11,32 @@ import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { CredentialPicker, PickedCredential } from "@/features/credentials/CredentialPicker";
 import { LinkError } from "@/link/client";
-import type { CredentialRef } from "@/link/types";
-import { refresh, useProviders } from "@/state/hooks";
-import { api } from "@/state/link";
-import { showToast } from "@/state/store";
+import type { Calls, CredentialRef } from "@/link/types";
+import { refresh, useHostCapability, useHostMember, useProviders } from "@/state/hooks";
+import { callHost } from "@/state/link";
+import { showToast, useApp } from "@/state/store";
 import { Button, Field, Group, haptic, Loading, radius, Sheet, space, T, useTheme } from "@/ui";
-import { keyedWords, keyPage } from "./keyed";
-import { applyView, codeInLines, finishedLine, pageHost, type RunState, startState } from "./signin";
+import { KEYED_CAPABILITY, keyedWords, keyPage } from "./keyed";
+import { applyView, codeInLines, finishedLine, pageHost, type RunState, SIGNIN_CAPABILITY, startState } from "./signin";
 
 type Mode = "signin" | "install" | "token" | "key";
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : "That didn't work. Try again.");
 
 export default function SignInSheet() {
+  // Keep the whole exchange, including cancellation, on the computer that opened the sheet.
+  const current = useApp((s) => s.unified ? s.settingsHostId ?? s.pairing?.serverId : s.pairing?.serverId);
+  const [host] = useState(current);
+  const member = useHostMember(host);
+  const { mode } = useLocalSearchParams<{ mode?: string }>();
+  const supported = useHostCapability(mode === "key" ? KEYED_CAPABILITY : SIGNIN_CAPABILITY, host);
+  const synced = useApp((s) => s.synced);
+  if (!host || current !== host || member) return <Sheet title="Sign in"><T>Reopen this provider in the owner's Settings.</T></Sheet>;
+  if (!synced || !supported) return <Sheet title="Sign in"><T>{!synced ? "Reconnect to your computer to sign in." : "Update Botkins on your computer to sign in."}</T></Sheet>;
+  return <SignIn host={host} />;
+}
+
+function SignIn({ host }: { host: string }) {
   const params = useLocalSearchParams<{ id: string; mode?: string; service?: string; method?: string; label?: string }>();
   const provider = useProviders()?.find((entry) => entry.id === params.id);
   const name = params.label || provider?.name || "this provider";
@@ -44,14 +56,18 @@ export default function SignInSheet() {
     void (async () => {
       try {
         const options = { ...(params.service && { service: params.service }), ...(params.method && { method: params.method }) };
-        const started = mode === "install" ? await api.installProvider(params.id) : await api.providerSignInStart(params.id, options);
+        const started = mode === "install" ? await callHost<{ session: string }>(host, "installProvider", params.id) : await callHost<{ session: string }>(host, "providerSignInStart", params.id, options);
         id = started.session;
+        if (!live) {
+          await callHost(host, "providerSignInCancel", id);
+          return;
+        }
         session.current = id;
         let state = startState();
         while (live) {
           let view;
           try {
-            view = await api.providerSignInRead(id, state.next);
+            view = await callHost<ReturnType<Calls["providerSignInRead"]>>(host, "providerSignInRead", id, state.next);
           } catch (error) {
             // The computer's own answer ("That sign-in is over.") ends it; a dropped link is tried again.
             if (error instanceof LinkError && error.code === "remote") throw error;
@@ -66,24 +82,26 @@ export default function SignInSheet() {
             if (state.error) haptic.warn();
             else {
               haptic.success();
-              await refresh("providers");
+              await refresh("providers", host);
             }
             return;
           }
         }
-      } catch (error) {
-        session.current = undefined;
-        if (live) setFailed(messageOf(error));
+      } catch {
+        if (live) {
+          session.current = undefined;
+          setFailed("Couldn't reach the provider. Check your connection and try again.");
+        }
       }
     })();
     return () => {
       live = false;
       if (id && session.current === id) {
         session.current = undefined;
-        void api.providerSignInCancel(id).catch(() => {});
+        void callHost(host, "providerSignInCancel", id).catch(() => showToast("Couldn't confirm cancellation on your computer.", "error"));
       }
     };
-  }, [mode, round, params.id, params.service, params.method]);
+  }, [host, mode, round, params.id, params.service, params.method]);
 
   const again = () => setRound((value) => value + 1);
   const title = mode === "install" ? "Install " + name : "Sign in to " + name;
@@ -99,6 +117,7 @@ export default function SignInSheet() {
     const page = keyPage(provider.keyed);
     return (
       <TokenSignIn
+        host={host}
         title={(provider.keyed.hasKey ? "Replace the " : "Add your ") + words.keyName}
         name={name}
         providerId={params.id}
@@ -107,10 +126,10 @@ export default function SignInSheet() {
       />
     );
   }
-  if (mode === "token") return <TokenSignIn title={title} name={name} providerId={params.id} service={params.service} onGuided={provider?.signInWays?.guided && !params.service ? () => setMode("signin") : undefined} />;
+  if (mode === "token") return <TokenSignIn host={host} title={title} name={name} providerId={params.id} service={params.service} onGuided={provider?.signInWays?.guided && !params.service ? () => setMode("signin") : undefined} />;
 
   const finished = run.done && !run.error;
-  const problem = failed ?? (run.done ? run.error : undefined);
+  const problem = failed ?? (run.done && run.error ? (mode === "install" ? "Installation didn't finish. Check the tool and try again." : "Sign-in didn't finish. Try again.") : undefined);
   return (
     <Sheet title={title}>
       {problem ? (
@@ -126,7 +145,7 @@ export default function SignInSheet() {
           next={mode === "install" && provider?.signInWays?.guided && !provider.connected ? { title: "Sign in", onPress: () => setMode("signin") } : undefined}
         />
       ) : (
-        <Running run={run} mode={mode} session={session} />
+        <Running host={host} run={run} mode={mode} session={session} />
       )}
       {mode === "signin" && !finished && provider?.signInWays?.token && !params.service && <Button title="Use a token instead" variant="ghost" wide onPress={() => setMode("token")} />}
       {run.lines.length > 0 && <Lines lines={mode === "install" ? run.lines : run.lines.slice(-8)} />}
@@ -135,7 +154,7 @@ export default function SignInSheet() {
 }
 
 /** What the run asks of the person now: a page and its code, a page, a question, or a wait. */
-function Running({ run, mode, session }: { run: RunState; mode: Mode; session: { current: string | undefined } }) {
+function Running({ host, run, mode, session }: { host: string; run: RunState; mode: Mode; session: { current: string | undefined } }) {
   const { colors } = useTheme();
   const [typed, setTyped] = useState("");
   const [sending, setSending] = useState(false);
@@ -156,10 +175,10 @@ function Running({ run, mode, session }: { run: RunState; mode: Mode; session: {
     if (!id || !text) return;
     setSending(true);
     try {
-      await api.providerSignInInput(id, text);
+      await callHost(host, "providerSignInInput", id, text);
       setTyped("");
-    } catch (error) {
-      showToast(messageOf(error), "error");
+    } catch {
+      showToast("Couldn't send the answer. Try again.", "error");
     } finally {
       setSending(false);
     }
@@ -235,6 +254,7 @@ function Lines({ lines }: { lines: string[] }) {
 
 /** A token or key pasted on the phone, or a saved credential: sent once, and the field is cleared. */
 function TokenSignIn({
+  host,
   title,
   name,
   providerId,
@@ -243,6 +263,7 @@ function TokenSignIn({
   words,
   onGetKey,
 }: {
+  host: string;
   title: string;
   name: string;
   providerId: string;
@@ -259,18 +280,18 @@ function TokenSignIn({
   const [problem, setProblem] = useState<string>();
 
   const submit = async () => {
-    const value = picked ? (picked.ref as unknown as string) : token.trim();
+    const value = picked ? picked.ref : token.trim();
     if (!value) return;
     setBusy(true);
     setProblem(undefined);
     try {
-      const result = await api.providerUseToken(providerId, value, service ? { service } : undefined);
+      const result = await callHost<ReturnType<Calls["providerUseToken"]>>(host, "providerUseToken", providerId, value, service ? { service } : undefined);
       haptic.success();
-      await refresh("providers");
+      await refresh("providers", host);
       setDone(words ? words.done : finishedLine({ connected: result.connected, account: result.account }, name));
-    } catch (error) {
+    } catch {
       haptic.warn();
-      setProblem(messageOf(error));
+      setProblem("Sign-in didn't finish. Check your key or token and try again.");
     } finally {
       // The token leaves the phone's memory whether or not it worked.
       setToken("");

@@ -85,6 +85,7 @@ await build({
           contents: `
             export const useProviderUsage = () => ({ usage: globalThis.__TEST_USAGE__, loading: false, refreshing: false, error: undefined, refresh: async () => {} });
             export const useProviders = () => ({ providers: globalThis.__TEST_PROVIDERS__, loading: false, error: undefined, reload: async () => {} });
+            export const useModelCatalog = () => ({ models: [{provider: 'codex', available: true}, {provider:'codex', available: false}, {provider:'claude', available: true}] });
             export const describe = () => "ChatGPT models";
             export const inSetupOrder = (list) => list;
             export const plainError = (e) => String(e?.message ?? e);
@@ -198,16 +199,24 @@ test("Desktop ProviderLimits and ProviderSettings display banked resets and gate
   globalThis.__TEST_USAGE__ = [sampleUsage];
   globalThis.__TEST_PROVIDERS__ = [sampleProvider];
 
-  // Owner with available banked resets sees count, expiry, and button on both screens.
+  // The list must not expose private account data or actions before opening a provider.
   const limitsOwner = renderToStaticMarkup(React.createElement(mod.ProviderLimits, { canRedeemResetCredits: true }));
   assert.match(limitsOwner, /Banked resets: 2 available/);
   assert.match(limitsOwner, /Expires /);
   assert.match(limitsOwner, /Use banked reset/);
 
   const settingsOwner = renderToStaticMarkup(React.createElement(mod.ProviderSettings, { setup: true, windows: false, canRedeemResetCredits: true }));
-  assert.match(settingsOwner, /Banked resets: 2 available/);
-  assert.match(settingsOwner, /Expires /);
-  assert.match(settingsOwner, /Use banked reset/);
+  assert.match(settingsOwner, /1 model\b/);
+  assert.match(settingsOwner, /Plans &amp; limits/);
+  assert.doesNotMatch(settingsOwner, /Use banked reset|ada@example|Sign out/);
+  globalThis.__TEST_PROVIDERS__ = [{ ...sampleProvider, error: "private diagnostic" }];
+  globalThis.__TEST_USAGE__ = [{ ...sampleUsage, error: "private diagnostic" }];
+  assert.doesNotMatch(renderToStaticMarkup(React.createElement(mod.ProviderSettings, { setup: true, windows: false })), /private diagnostic/);
+  const stale = renderToStaticMarkup(React.createElement(mod.ProviderLimits, { canRedeemResetCredits: true }));
+  assert.doesNotMatch(stale, /private diagnostic|Use banked reset/);
+  assert.match(stale, /last known/i);
+  globalThis.__TEST_USAGE__ = [sampleUsage];
+  globalThis.__TEST_PROVIDERS__ = [sampleProvider];
 
   // Non-owner / unsupported host sees count and expiry, never the redeem button.
   const limitsBlocked = renderToStaticMarkup(React.createElement(mod.ProviderLimits, { canRedeemResetCredits: false }));
@@ -215,7 +224,6 @@ test("Desktop ProviderLimits and ProviderSettings display banked resets and gate
   assert.doesNotMatch(limitsBlocked, /Use banked reset/);
 
   const settingsBlocked = renderToStaticMarkup(React.createElement(mod.ProviderSettings, { setup: true, windows: false, canRedeemResetCredits: false }));
-  assert.match(settingsBlocked, /Banked resets: 2 available/);
   assert.doesNotMatch(settingsBlocked, /Use banked reset/);
 
   // 0 available credits hides the button while still showing 0 available.
@@ -299,6 +307,7 @@ test("Desktop ProviderLimits and ProviderSettings keep outcome feedback visible 
             contents: `
               export const useProviderUsage = () => ({ usage: globalThis.__TEST_USAGE__, loading: false, refreshing: false, error: undefined, refresh: async () => {} });
               export const useProviders = () => ({ providers: globalThis.__TEST_PROVIDERS__, loading: false, error: undefined, reload: async () => {} });
+              export const useModelCatalog = () => ({ models: [] });
               export const describe = () => "ChatGPT models";
               export const inSetupOrder = (list) => list;
               export const plainError = (e) => String(e?.message ?? e);
@@ -316,7 +325,7 @@ test("Desktop ProviderLimits and ProviderSettings keep outcome feedback visible 
           }
           b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
             contents: `
-              export const useAsk = () => ({ ask: async () => true, node: null });
+              export const useAsk = () => ({ ask: async () => globalThis.__CONFIRM__, node: null });
               export default function ProviderIcon() { return null; }
               export const ProviderInstall = () => null;
               export const ProviderToken = () => null;
@@ -381,7 +390,10 @@ test("Desktop ProviderLimits and ProviderSettings keep outcome feedback visible 
 
   // 1. ProviderLimits: spending the last banked reset keeps "ChatGPT usage limits reset." visible when resetCredits becomes undefined.
   globalThis.__TEST_USAGE__ = [{ ...sampleUsage, resetCredits: { availableCount: 1 } }];
+  let redemptions = 0;
+  globalThis.__CONFIRM__ = false;
   globalThis.__TEST_REDEEM__ = async () => {
+    redemptions++;
     globalThis.__TEST_USAGE__ = [withoutResetCredits];
     return { outcome: "reset", usage: withoutResetCredits };
   };
@@ -390,6 +402,10 @@ test("Desktop ProviderLimits and ProviderSettings keep outcome feedback visible 
   const limitsBefore = expand({ type: imod.ProviderLimits, props: { canRedeemResetCredits: true } });
   const limitsBtn = findButton(limitsBefore, "Use banked reset");
   assert.ok(limitsBtn, "ProviderLimits renders Use banked reset");
+  await limitsBtn.props.onClick();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(redemptions, 0, "cancellation sends nothing");
+  globalThis.__CONFIRM__ = true;
   await limitsBtn.props.onClick();
   await new Promise((r) => setTimeout(r, 0));
   imod.__beginRender();
@@ -402,9 +418,24 @@ test("Desktop ProviderLimits and ProviderSettings keep outcome feedback visible 
   globalThis.__TEST_USAGE__ = [{ ...sampleUsage, resetCredits: { availableCount: 1 } }];
   imod.__resetHooks();
   imod.__beginRender();
-  const settingsBefore = expand({ type: imod.ProviderSettings, props: { setup: true, windows: false, canRedeemResetCredits: true } });
+  const renderSettings = (canRedeemResetCredits) => {
+    imod.__beginRender();
+    return expand({ type: imod.ProviderSettings, props: { setup: true, windows: false, canRedeemResetCredits } });
+  };
+  const list = renderSettings(true);
+  assert.equal(findButton(list, "Use banked reset"), null);
+  findButton(list, "ChatGPT").props.onClick();
+  const unsupported = renderSettings(false);
+  assert.match(collectText(unsupported).join(" "), /Banked resets: 1 available/);
+  assert.equal(findButton(unsupported, "Use banked reset"), null);
+  const settingsBefore = renderSettings(true);
   const settingsBtn = findButton(settingsBefore, "Use banked reset");
   assert.ok(settingsBtn, "ProviderSettings renders Use banked reset");
+  globalThis.__CONFIRM__ = false;
+  await settingsBtn.props.onClick();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(redemptions, 1);
+  globalThis.__CONFIRM__ = true;
   await settingsBtn.props.onClick();
   await new Promise((r) => setTimeout(r, 0));
   imod.__beginRender();
@@ -412,4 +443,7 @@ test("Desktop ProviderLimits and ProviderSettings keep outcome feedback visible 
   const settingsAfterText = collectText(settingsAfter).join(" ");
   assert.match(settingsAfterText, /ChatGPT usage limits reset\./);
   assert.equal(findButton(settingsAfter, "Use banked reset"), null);
+  assert.equal(redemptions, 2);
+  findButton(settingsAfter, "Back").props.onClick();
+  assert.doesNotMatch(collectText(renderSettings(true)).join(" "), /ada@example/);
 });

@@ -2,14 +2,14 @@
 // numbers are the provider's own, read by the computer (src/state/providerUsage.ts). A value the
 // provider doesn't give is said to be not available: there is never a made-up number or bar.
 import { RefreshCw } from "lucide-react-native";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ActivityIndicator, Alert, StyleSheet, View } from "react-native";
 import type { ConsumeResetCreditOptions, ConsumeResetCreditResult, ProviderLimit, ProviderStatus, ProviderUsage } from "@/link/types";
-import { useProviders } from "@/state/hooks";
-import { type ProviderUsageView } from "@/state/providerUsage";
-import { showToast } from "@/state/store";
-import { Group, Label, ProviderIcon, radius, slopFor, space, T, Tap, useTheme } from "@/ui";
-import { countWords, creditWords, limitTone, percentWords, resetWords, updatedWords } from "../models/limits";
+import { useHostMember, useListHostMeta, useOnline, useProvidersFor } from "@/state/hooks";
+import { type ProviderUsageView, useProviderUsage } from "@/state/providerUsage";
+import { showToast, useApp } from "@/state/store";
+import { EmptyState, Group, Label, Loading, Page, ProviderIcon, radius, slopFor, space, T, Tap, useTheme } from "@/ui";
+import { countWords, creditWords, limitTone, OLD_MS, percentWords, resetWords, updatedWords } from "../models/limits";
 import {
   bankedResetsLabel,
   makeResetCreditIdempotencyKey,
@@ -22,7 +22,7 @@ import {
 
 function LimitLine({ limit }: { limit: ProviderLimit }) {
   const { colors } = useTheme();
-  const percent = limit.percentRemaining;
+  const percent = limit.unlimited ? undefined : limit.percentRemaining;
   // The long form here ("today at 2:10 PM"); the model picker's one line has the short one.
   const reset = limit.resetAt ? resetWords(limit.resetAt, {}, false) : "";
   const tone = percent === undefined ? "ok" : limitTone(percent);
@@ -38,11 +38,15 @@ function LimitLine({ limit }: { limit: ProviderLimit }) {
       accessibilityLabel={limit.label + ", " + right + (under ? ", " + under : "")}
       accessibilityValue={percent === undefined ? undefined : { min: 0, max: 100, now: Math.round(percent) }}
     >
-      <View style={{ flexDirection: "row", alignItems: "baseline", gap: space.sm }}>
-        <T variant="subhead" numberOfLines={1} style={{ flex: 1 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", gap: space.sm }}>
+        <T variant="subhead" style={{ flexGrow: 1, flexShrink: 1 }}>
           {limit.label}
         </T>
-        <T variant="subhead" weight={percent === undefined ? "400" : "600"} color={percent === undefined ? "muted" : tone === "out" ? "danger" : tone === "low" ? "warning" : "ink"}>
+        <T
+          variant="subhead"
+          weight={percent === undefined ? "400" : "600"}
+          color={percent === undefined ? "muted" : tone === "out" ? "danger" : tone === "low" ? "warning" : "ink"}
+        >
           {right}
         </T>
       </View>
@@ -62,6 +66,7 @@ function LimitLine({ limit }: { limit: ProviderLimit }) {
 
 function ProviderBlock({
   id,
+  now,
   name,
   plan,
   usage,
@@ -69,6 +74,7 @@ function ProviderBlock({
   onRedeem,
 }: {
   id: string;
+  now: number;
   name: string;
   plan?: string;
   usage?: ProviderUsage;
@@ -83,12 +89,12 @@ function ProviderBlock({
   // An API key has no plan. Otherwise the plan as the limits say it, else as the provider's own page says it.
   const tier = key ? "API key" : (usage?.plan ?? plan);
   // When the numbers were read, and from what: "Updated 5 min ago · from Claude Code".
-  const now = Date.now();
   const updated = updatedWords(usage?.updatedAt, now, usage?.source);
   const resetCredits = !key ? usage?.resetCredits : undefined;
   const nextExpiry = nextResetCreditExpiry(resetCredits, now);
   const expiryText = resetCreditExpiryText(nextExpiry, { now });
-  const showRedeem = !!canRedeem && !!onRedeem && id === "codex" && !!resetCredits && resetCredits.availableCount > 0;
+  const stale = !!usage?.error || (usage?.updatedAt !== undefined && now - usage.updatedAt > OLD_MS);
+  const showRedeem = !stale && !!canRedeem && !!onRedeem && id === "codex" && !!resetCredits && resetCredits.availableCount > 0;
 
   const runRedeem = async () => {
     if (!onRedeem || redeeming) return;
@@ -101,8 +107,8 @@ function ProviderBlock({
       const next = resetCreditFeedback(result.outcome);
       setFeedback(next);
       showToast(next.message, next.tone === "success" ? "success" : "info");
-    } catch (error) {
-      const message = error instanceof Error && error.message ? error.message : "Couldn't use banked reset.";
+    } catch {
+      const message = "Couldn't confirm the reset. Refresh your limits before trying again.";
       setRedeemError(message);
       showToast(message, "error");
     } finally {
@@ -124,20 +130,22 @@ function ProviderBlock({
       <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
         <ProviderIcon provider={id} name={name} size={32} tile />
         <View style={{ flex: 1, minWidth: 0 }}>
-          <T variant="callout" weight="600" numberOfLines={1}>
+          <T variant="callout" weight="600">
             {name}
           </T>
           {!!tier && (
-            <T variant="footnote" color="muted" numberOfLines={1}>
+            <T variant="footnote" color="muted">
               {tier}
             </T>
           )}
         </View>
       </View>
-      {usage?.limits.map((limit) => <LimitLine key={limit.id} limit={limit} />)}
+      {usage?.limits.map((limit) => (
+        <LimitLine key={limit.id} limit={limit} />
+      ))}
       {!!usage?.credits && (
-        <View style={{ flexDirection: "row", alignItems: "baseline", gap: space.sm }}>
-          <T variant="subhead" numberOfLines={1} style={{ flex: 1 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", gap: space.sm }}>
+          <T variant="subhead" style={{ flexGrow: 1, flexShrink: 1 }}>
             {usage.credits.label}
           </T>
           <T variant="subhead" weight="600">
@@ -208,9 +216,9 @@ function ProviderBlock({
           {usage?.note ?? "Limits: not available."}
         </T>
       )}
-      {!!usage?.error && (
+      {stale && (
         <T variant="footnote" color="warning" accessibilityRole="alert">
-          {usage.error}
+          {updated || usage?.limits.length ? "Last known limits. Refresh for current values." : "Couldn't load limits. Try refreshing."}
         </T>
       )}
       {!!updated && (
@@ -225,21 +233,81 @@ function ProviderBlock({
 /** The providers to show: the ones that are on and signed in, in the computer's order; else whatever has limits. */
 function rows(providers: ProviderStatus[] | undefined, items: ProviderUsage[]) {
   const shown = providers?.filter((provider) => provider.enabled && provider.connected);
-  if (shown?.length) return shown.map((provider) => ({ id: provider.id, name: provider.name, plan: provider.plan, usage: items.find((item) => item.provider === provider.id) }));
-  return items.map((usage) => ({ id: usage.provider, name: usage.name ?? providers?.find((provider) => provider.id === usage.provider)?.name ?? usage.provider, plan: undefined, usage }));
+  if (shown?.length)
+    return shown.map((provider) => ({ id: provider.id, name: provider.name, plan: provider.plan, usage: items.find((item) => item.provider === provider.id) }));
+  return items.map((usage) => ({
+    id: usage.provider,
+    name: usage.name ?? providers?.find((provider) => provider.id === usage.provider)?.name ?? usage.provider,
+    plan: undefined,
+    usage,
+  }));
 }
 
-export function Limits({ view }: { view: ProviderUsageView }) {
+export default function PlansPage() {
+  const member = useHostMember();
+  const host = useApp((s) => (s.unified ? (s.settingsHostId ?? s.pairing?.serverId) : null));
+  if (member)
+    return (
+      <Page title="Plans & limits">
+        <EmptyState title="Only the owner can see plans and limits" />
+      </Page>
+    );
+  return <Plans key={host} host={host} />;
+}
+
+function Plans({ host }: { host?: string | null }) {
+  const view = useProviderUsage(host);
+  const meta = useListHostMeta(host);
+  const online = useOnline();
+  const offline = !online || meta.disconnected;
+  return (
+    <Page title="Plans & limits">
+      {offline && (
+        <T variant="footnote" color="warning">
+          Your computer is offline.{view.items?.length ? " Showing the last known limits." : ""}
+        </T>
+      )}
+      {offline && !view.items ? null : view.supported === undefined ? <Loading /> : <Limits view={view} heading={false} offline={offline} />}
+    </Page>
+  );
+}
+
+export function Limits({
+  view,
+  heading = true,
+  offline = false,
+  provider,
+}: {
+  view: ProviderUsageView;
+  heading?: boolean;
+  offline?: boolean;
+  provider?: ProviderStatus;
+}) {
   const { colors } = useTheme();
-  const providers = useProviders();
+  const { value: providers } = useProvidersFor(view.hostId);
+  const online = useOnline();
+  const synced = useApp((s) => s.synced);
+  const live = !offline && online && synced;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!view.items?.length) return;
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [view.items]);
   // Until the computer has said what it can do, there is nothing to say.
   if (view.supported === undefined) return null;
   const head = (
-    <View style={{ flexDirection: "row", alignItems: "center" }}>
-      <Label style={{ flex: 1 }}>Plans and limits</Label>
+    <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" }}>
+      {heading && <Label style={{ flex: 1 }}>Plans &amp; limits</Label>}
       {view.supported && !!view.items && (
-        <Tap onPress={() => void view.refresh()} disabled={view.loading} accessibilityLabel="Read the limits again" hitSlop={slopFor(28)} style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}>
+        <Tap
+          onPress={() => void view.refresh()}
+          disabled={!live || view.loading}
+          accessibilityLabel="Refresh plans and limits"
+          style={{ minWidth: 44, minHeight: 44, flexDirection: "row", gap: space.sm, alignItems: "center", justifyContent: "center" }}
+        >
           {view.loading ? <ActivityIndicator size="small" color={colors.muted} /> : <RefreshCw size={15} color={colors.muted} strokeWidth={2.2} />}
+          {!heading && <T variant="subhead">Refresh</T>}
         </Tap>
       )}
     </View>
@@ -281,7 +349,7 @@ export function Limits({ view }: { view: ProviderUsageView }) {
         </Group>
       </View>
     );
-  const list = rows(providers, view.items);
+  const list = provider ? [{ id: provider.id, name: provider.name, plan: provider.plan, usage: view.of(provider.id) }] : rows(providers, view.items);
   return (
     <View>
       {head}
@@ -289,9 +357,10 @@ export function Limits({ view }: { view: ProviderUsageView }) {
         {list.length ? (
           list.map((row) => (
             <ProviderBlock
-              key={row.id}
+              key={`${view.hostId}:${row.id}`}
+              now={now}
               {...row}
-              canRedeem={view.canRedeemResetCredits === true}
+              canRedeem={live && !view.loading && !view.error && view.canRedeemResetCredits === true}
               onRedeem={view.consumeResetCredit}
             />
           ))
