@@ -62,14 +62,16 @@ export function RouterRow({ state, open }: { state: State; open: () => void }) {
 
 type SettingsProps = { state: State; fail: (message: string) => void };
 
-export function RouterSettings({ state, fail }: SettingsProps & { openDecision?: () => void }) {
+type RouterProps = SettingsProps & { poolOnly?: boolean };
+
+export function RouterSettings({ state, fail, poolOnly }: RouterProps) {
   const host = settingsComputer(state);
   if (host && host.state !== "online") return <p role="status">{host.name} is offline.</p>;
   if (!hasModelRouter(state)) return <p role="status">Botkins Router is unavailable on this computer.</p>;
-  return <RouterPage key={host?.id} state={state} fail={fail} />;
+  return <RouterPage key={host?.id} state={state} fail={fail} poolOnly={poolOnly} />;
 }
 
-function RouterPage({ state, fail }: SettingsProps) {
+function RouterPage({ state, fail, poolOnly }: RouterProps) {
   const [status, setStatus] = useState<RouterStatus>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -125,7 +127,8 @@ function RouterPage({ state, fail }: SettingsProps) {
     if (!next || busy) return;
     setBusy(true);
     try {
-      await api.setModel("global", null, next);
+      const target = state.remote?.unified ? { hostId: state.remote.settingsHost ?? "local" } : null;
+      await api.setModel("global", target, next);
       setDraft(undefined);
     } catch {
       fail("Couldn't change the default model. Check the connection and try again.");
@@ -162,7 +165,9 @@ function RouterPage({ state, fail }: SettingsProps) {
   return (
     <div className="set-stack intelligence" {...detail.pane}>
       {detail.page && <DetailBack to="Botkins Router" back={detail.back} />}
-      {detail.page === "decision" ? (
+      {poolOnly ? (
+        <ModelPool status={status} busy={busy} editPool={editPool} />
+      ) : detail.page === "decision" ? (
         <DecisionModelPage state={state} fail={fail} />
       ) : detail.page === "pool" ? (
         <ModelPool status={status} busy={busy} editPool={editPool} />
@@ -176,7 +181,7 @@ function RouterPage({ state, fail }: SettingsProps) {
               disabled={busy || (!status.enabled && !status.pool.length)}
               onChange={(enabled) => void save({ enabled })}
             />
-            <DetailRow id="decision" title="Decision model" detail={state.settings.decisionModel?.model ?? "Off"} open={detail.open} />
+            {allowed(state, "decision-routing-v1") && <DetailRow id="decision" title="Decision model" detail={state.settings.decisionModel?.model ?? "Off"} open={detail.open} />}
             <DetailRow id="pool" title="Model pool" detail={modelCountLabel(status.pool.length)} open={detail.open} />
             <SwitchRow
               label="Prefer plan models"

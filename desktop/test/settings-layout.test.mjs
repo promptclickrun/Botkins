@@ -49,6 +49,9 @@ test("the search jumps to the page each word belongs to, across every group", ()
   assert.equal(first("backup"), "defaults");
   assert.equal(first("Plans & limits"), "limits");
   assert.equal(first("Decision model"), "decision");
+  assert.equal(first("Model pool"), "pool");
+  assert.equal(parentOf("pool"), "router");
+  assert.equal(sectionFor("Model pool"), "pool");
   assert.deepEqual(searchPages("Decision model", ["overview"]), []);
   assert.equal(first("thinking style"), "sliders");
   assert.equal(first("nothing like this"), undefined);

@@ -196,7 +196,7 @@ try {
       if (process.env.SETTINGS_SHOTS) await page.screenshot({ path: join(process.env.SETTINGS_SHOTS, `${theme}-${width}-Search.png`) });
       await search.press("Enter");
       await page.getByRole("heading", { name: "Thinking style", level: 2 }).waitFor();
-      const pages = ["Overview", "Models & thinking", "All defaults", "Model providers", "Plans & limits", "Botkins Router", "Decision model", "Usage", "Appearance", "Thinking style", "Chat", "Voice", "Notifications", "Quiet hours", "Team & people", "Team", "Profile", "Apps & skills", "Permissions", "Bot access", "Devices", "Advanced", "Runtime", "Storage", "About", "Recent changes"];
+      const pages = ["Overview", "Models & thinking", "All defaults", "Model providers", "Plans & limits", "Botkins Router", "Model pool", "Decision model", "Usage", "Appearance", "Thinking style", "Chat", "Voice", "Notifications", "Quiet hours", "Team & people", "Team", "Profile", "Apps & skills", "Permissions", "Bot access", "Devices", "Advanced", "Runtime", "Storage", "About", "Recent changes"];
       for (const name of pages) {
         await page.mouse.move(0, 0);
         await go(name);

@@ -9,6 +9,7 @@ export type SectionId =
   | "history"
   | "defaults"
   | "decision"
+  | "pool"
   | "limits"
   | "sliders"
   | "quiet"
@@ -69,6 +70,7 @@ export const CHILDREN: Partial<Record<SectionId, SectionId[]>> = {
   overview: ["history"],
   general: ["defaults", "decision"],
   account: ["limits"],
+  router: ["pool"],
   appearance: ["sliders", "sidebar"],
   notifications: ["quiet"],
   roster: ["profile", "team", "people", "teamwork", "zones"],
@@ -113,6 +115,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   voice: { label: "Voice", about: "Engine picker, dictation, reading aloud, and live calls.", words: "speech live voice microphone tts transcription engine picker vibe shortlist hold to dictate accessibility read replies aloud speed playback audio system on device local models sample" },
   usage: { label: "Usage", about: "Token and spend breakdown.", words: "tokens cost spend runs" },
   decision: { label: "Decision model", about: "How Botkins routes requests.", words: "automatic classifier routing project coordinator sensitivity" },
+  pool: { label: "Model pool", about: "Models available to Botkins Router.", words: "routing roles tier fast frontier reviewer" },
   limits: { label: "Plans & limits", about: "Provider allowances and reset times.", words: "provider usage plan subscription quota credits resets banked" },
   storage: { label: "Storage", about: "Workspace history and cache.", words: "downloaded faces purge cache clear storage prune workspace trim runs archive" },
   // The id stays "account" so /login and older callers still land here.

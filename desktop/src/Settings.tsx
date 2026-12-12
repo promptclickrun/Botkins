@@ -121,7 +121,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
     if (id === "team" && !supports("teams-v1")) return false;
     if (id === "node" && !supports("node-remote-v1")) return false;
     if (id === "experimental" && !supports("proactive-agent-v2")) return false;
-    if (id === "router" && !hasModelRouter(state)) return false;
+    if ((id === "router" || id === "pool") && !hasModelRouter(state)) return false;
     if (id === "decision" && !hasDecisionRouting(state)) return false;
     if (id === "limits" && !supports("provider-usage-v1")) return false;
     if ((id === "quiet" || id === "notifications") && !settings.notifications) return false;
@@ -294,6 +294,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           </>}
           {section === "zones" && <TimeZoneLocationSettings state={state} timezones={preferences.timezones} change={(timezones) => changePreferences({ timezones })} fail={fail} />}
           {section === "router" && <RouterSettings key={host} state={state} fail={fail} />}
+          {section === "pool" && <RouterSettings key={host} state={state} fail={fail} poolOnly />}
           {section === "decision" && <DecisionModelPage key={host} state={state} fail={fail} />}
           {section === "limits" && <ProviderLimits key={host} hostId={settingsTarget} supported={supports("provider-usage-v1")} canRedeemResetCredits={canRedeemBankedResets(state)} />}
           {section === "harness" && (
