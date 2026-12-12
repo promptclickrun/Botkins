@@ -113,7 +113,10 @@ test("a tap opens the Agents list (not one worker), and shows as selected while 
 test("the composer keeps room for the rail, the capsule sits centred over it, and nothing moves with reduced motion", () => {
   const css = readFileSync(new URL("../src/childwork.css", import.meta.url), "utf8");
   const rule = (selector) => css.split("}").find((r) => r.trim().replace(/\/\*[^]*?\*\//g, "").trim().startsWith(selector + " {")) ?? "";
-  assert.match(rule(".cw-composer-anchor:has(> .cw-rail)"), /padding-top:\s*(3[6-9]|[4-9]\d)px/, "room above the composer, as the notch had");
+  assert.match(rule(".cw-rail"), /position:\s*relative/, "the rail reserves its own height even when the controls need a second line");
+  assert.match(rule(".cw-rail"), /padding-bottom:\s*8px/, "a gap above the composer");
+  assert.match(rule(".cw-rail-seg"), /height:\s*44px/);
+  assert.match(rule(".cw-rail-seg"), /min-width:\s*44px/);
   assert.match(rule(".cw-rail"), /justify-content:\s*center/);
   assert.match(rule(".cw-rail"), /pointer-events:\s*none/, "the empty band over the composer passes clicks through");
   assert.match(rule(".cw-rail-capsule"), /pointer-events:\s*auto/);

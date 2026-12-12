@@ -28,19 +28,19 @@ function LiveBody({ words }: { words: RailSegmentWords }) {
   const { colors } = useTheme();
   const waiting = words.tone === "attention";
   const said = (ink: boolean) => (
-    <T variant="footnote" weight="600" color={waiting ? "warning" : ink ? "ink" : "ink2"} numberOfLines={1}>
+    <T variant="footnote" weight="600" color={waiting ? "warning" : ink ? "ink" : "ink2"} numberOfLines={1} ellipsizeMode="tail">
       {words.text}
     </T>
   );
   return (
     <>
       <BreathDot color={waiting ? colors.warning : colors.info} />
-      <Shimmer on={!!words.busy} lit={said(true)} style={{ flexShrink: 1, maxWidth: 190 }}>
+      <Shimmer on={!!words.busy} lit={said(true)} style={{ flexShrink: 1, maxWidth: 160 }}>
         {said(false)}
       </Shimmer>
       {!!words.clock && (
-        <T variant="footnote" color="muted" numberOfLines={1} style={{ fontVariant: ["tabular-nums"] }}>
-          {words.clock}
+        <T variant="footnote" color="muted" numberOfLines={1} style={{ flexShrink: 0, fontVariant: ["tabular-nums"] }}>
+          · {words.clock}
         </T>
       )}
     </>
@@ -81,9 +81,8 @@ export function useLiveSegment(chatId: string): RailSegment | null {
     ...words,
     testID: "rail-live",
     content: <LiveBody words={words} />,
-    onPress: () => {
-      if (run) router.push({ pathname: "/chat/activity", params: { chatId, runId: run.id } });
-    },
+    // A stream can arrive just before its run. The sheet binds to that turn when it lands.
+    onPress: () => router.push({ pathname: "/chat/activity", params: run ? { chatId, runId: run.id } : { chatId } }),
   };
 }
 

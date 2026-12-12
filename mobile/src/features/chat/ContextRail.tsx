@@ -16,16 +16,16 @@
 // Register at module load (an import with side effects): a rail reads the list once when it
 // mounts, so its hooks run in the same order on every render.
 import { type Href, router } from "expo-router";
-import { AppWindow, type LucideIcon, Monitor, Users } from "lucide-react-native";
+import { AppWindow, Brain, type LucideIcon, Monitor, Users } from "lucide-react-native";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { Animated as NativeAnimated, StyleSheet, View } from "react-native";
+import { Animated as NativeAnimated, StyleSheet, useWindowDimensions, View } from "react-native";
 import Animated, { FadeIn, FadeOut, LinearTransition, ReduceMotion, useReducedMotion } from "react-native-reanimated";
 import { usePart } from "@/state/hooks";
 import { api } from "@/state/link";
 import { useApp } from "@/state/store";
 import { Glass, T, Tap, useMotion, useTheme } from "@/ui";
 import { paneFront } from "../pane/pane";
-import { paneRailSegment, railSegments, type RailSegmentWords } from "../../../../desktop/src/shared/contextRail";
+import { paneRailSegment, railFit, railSegments, type RailSegmentWords } from "../../../../desktop/src/shared/contextRail";
 
 export { RAIL_ORDER, type RailSegmentWords } from "../../../../desktop/src/shared/contextRail";
 
@@ -51,10 +51,9 @@ export function registerRailSegment(key: string, use: RailSegmentHook) {
 }
 
 /**
- * The capsule's size: 40pt tall, with 4pt of touch above it so each segment takes a 44pt touch
- * (never below it: the message box is right there), in a 48pt band over the message box.
+ * Use a real 44pt target: hit slop outside the clipping capsule can't receive taps.
  */
-export const RAIL = { height: 40, slotHeight: 48, hitSlop: { top: 4, right: 0, bottom: 0, left: 0 }, iconSize: 15 } as const;
+export const RAIL = { height: 44, slotHeight: 48, hitSlop: { top: 0, right: 0, bottom: 0, left: 0 }, iconSize: 15 } as const;
 
 /** The pane's sheet (usePane.ts). Typed routes are made when Metro starts; this one is cast until then. */
 const paneSheet = (chatId: string, panel: string) => ({ pathname: "/chat/pane", params: { chatId, panel } }) as unknown as Href;
@@ -121,7 +120,7 @@ function Breathing({ on, children }: { on: boolean; children: React.ReactNode })
   return <NativeAnimated.View style={{ opacity }}>{children}</NativeAnimated.View>;
 }
 
-function Segment({ segment, first }: { segment: RailSegment; first: boolean }) {
+function Segment({ segment, first, brain, measure }: { segment: RailSegment; first: boolean; brain: boolean; measure: (key: string, width: number) => void }) {
   const { colors } = useTheme();
   const reduced = useReducedMotion();
   const Icon = segment.Icon ?? ICONS[segment.icon] ?? AppWindow;
@@ -129,7 +128,9 @@ function Segment({ segment, first }: { segment: RailSegment; first: boolean }) {
   const own = !!segment.content;
   const fg = tone === "attention" ? colors.warning : tone === "active" ? colors.info : segment.selected ? colors.ink : colors.ink2;
   return (
-    <Animated.View entering={reduced ? undefined : ENTERING} exiting={reduced ? undefined : EXITING} style={{ height: "100%" }}>
+    <Animated.View entering={reduced ? undefined : ENTERING} exiting={reduced ? undefined : EXITING}
+      onLayout={segment.icon === "live" ? undefined : ({ nativeEvent }) => measure(segment.key, nativeEvent.layout.width)}
+      style={{ height: RAIL.height, minWidth: 44, flexShrink: segment.icon === "live" ? 1 : 0 }}>
       <Tap
         testID={segment.testID ?? "rail-" + segment.key}
         onPress={segment.onPress}
@@ -146,13 +147,15 @@ function Segment({ segment, first }: { segment: RailSegment; first: boolean }) {
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "center",
-          gap: 6,
-          paddingHorizontal: own ? 13 : 12,
+          gap: 5,
+          paddingHorizontal: own ? 10 : 8,
           backgroundColor: tone === "attention" && !own ? colors.warningSoft : segment.selected || segment.expanded ? colors.accentSoft : "transparent",
         }}
       >
         {!first && <View testID="rail-hairline" pointerEvents="none" style={{ position: "absolute", left: 0, top: (RAIL.height - 16) / 2, height: 16, width: StyleSheet.hairlineWidth, backgroundColor: colors.line }} />}
-        {own ? (
+        {brain ? (
+          <Brain size={19} color={fg} strokeWidth={2} />
+        ) : own ? (
           segment.content
         ) : (
           <>
@@ -176,8 +179,18 @@ function Segment({ segment, first }: { segment: RailSegment; first: boolean }) {
  * it doesn't), its segments with a hairline between them, and its width following a segment in or
  * out. With reduced motion nothing animates.
  */
-export function RailCapsule({ segments }: { segments: readonly RailSegment[] }) {
+export function RailCapsule({ segments, width }: { segments: readonly RailSegment[]; width: number }) {
   const reduced = useReducedMotion();
+  const [widths, setWidths] = useState<Record<string, number>>({});
+  const { fontScale } = useWindowDimensions();
+  const { type } = useTheme();
+  const measure = (key: string, w: number) => setWidths(old => old[key] === w ? old : { ...old, [key]: w });
+  const live = segments.find(s => s.icon === "live");
+  const controls = segments.reduce((sum, s) => s === live ? sum : sum + (widths[s.key] ?? 44), 0);
+  const em = type.footnote.fontSize * Math.min(fontScale, 1.35);
+  // Tabular clock digits, including the longer hour form. A tick never changes the budget.
+  const fit = railFit(width, controls, (live?.clock?.length ?? 0) * em * 0.65, em);
+  const wrap = width > 0 && (live ? fit.wrap : controls > width);
   if (!segments.length) return null;
   return (
     <Animated.View
@@ -185,13 +198,13 @@ export function RailCapsule({ segments }: { segments: readonly RailSegment[] }) 
       accessibilityRole="toolbar"
       accessibilityLabel="Attached to this chat"
       layout={reduced ? undefined : LAYOUT}
-      style={{ height: RAIL.height, borderRadius: RAIL.height / 2, flexDirection: "row", alignItems: "center", overflow: "hidden" }}
+      style={{ maxWidth: "100%", height: wrap ? undefined : RAIL.height, flexWrap: wrap ? "wrap" : "nowrap", justifyContent: "center", borderRadius: RAIL.height / 2, flexDirection: "row", alignItems: "center", overflow: "hidden" }}
     >
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
         <Glass interactive style={{ flex: 1, borderRadius: RAIL.height / 2 }} />
       </View>
       {segments.map((segment, index) => (
-        <Segment key={segment.key} segment={segment} first={index === 0} />
+        <Segment key={segment.key} segment={segment} first={index === 0} brain={segment === live && fit.brain} measure={measure} />
       ))}
     </Animated.View>
   );

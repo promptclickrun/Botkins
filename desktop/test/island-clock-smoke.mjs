@@ -5,12 +5,13 @@
 import { chromium, expect } from "@playwright/test";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
+import { renderKitStub } from "./render-kit-stub.mjs";
 
 const bundle = await build({
   stdin: { resolveDir: fileURLToPath(new URL("../src/", import.meta.url)), loader: "tsx", contents: `
     import { createRoot } from 'react-dom/client';
     import { ContextRail, usePublishRailChat } from './ContextRail';
-    import './LiveSegment';
+    import { useLiveActivityOpener } from './LiveSegment';
     const root = createRoot(document.getElementById('root'));
     const chat = { id: 'c1', botId: 'pip', title: 'Turn', messages: [] };
     const stateOf = (status) => ({
@@ -18,13 +19,19 @@ const bundle = await build({
       streams: status === 'Working' ? { c1: '' } : {}, requests: [], intents: {}, emotes: {}, typing: {}, speakers: {},
       bots: [{ id: 'pip', name: 'Pip' }], settings: { work: 'lines' },
     });
-    function Chat({ status }) {
-      usePublishRailChat(stateOf(status), chat, () => {});
-      return <ContextRail chatId="c1" own={[]} />;
+    function Chat({ status, crowded, waiting }) {
+      const state = stateOf(status);
+      if (crowded) state.runs[0].steps[0].label = 'Running tests for a very long workspace name that keeps streaming';
+      if (waiting) state.requests = [{ chatId: 'c1' }];
+      if (status === 'Starting') { state.runs = []; state.streams.c1 = ''; }
+      usePublishRailChat(state, chat, () => {});
+      useLiveActivityOpener('c1', id => window.opened = id);
+      const controls = ['pulls','pane','agents'].map((key,i) => ({key,order:i+10,icon:'agents',text:['12','10','3 done'][i],spoken:key,onPress:()=>{}}));
+      return <ContextRail chatId="c1" own={crowded ? controls : []} />;
     }
-    window.showTurn = (status) => root.render(<Chat status={status} />);` },
+    window.showTurn = (status, crowded, waiting) => root.render(<Chat {...{status,crowded,waiting}} />);` },
   write: false, bundle: true, jsx: "automatic", loader: { ".css": "empty" }, define: { "process.env.NODE_ENV": '"production"' },
-  plugins: [{ name: "omit-unmounted-components", setup(b) {
+  plugins: [renderKitStub, { name: "omit-unmounted-components", setup(b) {
     b.onResolve({ filter: /^\.\/(Avatar|Pages|Backdrop|RichText)$/ }, args => ({ path: args.path, namespace: "stub" }));
     b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({ contents: "export const BotAvatar = null, useAsk = null, Backdrop = null, BackdropPreview = null, RichText = null;" }));
   } }],
@@ -35,6 +42,8 @@ try {
   page.on("pageerror", error => console.error(error));
   await page.route("http://rail.test/", route => route.fulfill({ contentType: "text/html", body: '<main id="root"></main>' }));
   await page.goto("http://rail.test/");
+  for (const file of ["canvas.css", "childwork.css"]) await page.addStyleTag({ path: fileURLToPath(new URL("../src/" + file, import.meta.url)) });
+  await page.addStyleTag({ content: ":root{--text-scale:1;--warning:#ae6400}button{font-family:Arial,sans-serif}" });
   await page.evaluate(() => {
     window.botkins = {};
     const active = new Set();
@@ -57,7 +66,42 @@ try {
   await expect(segment).toContainText("npm test");
   await expect.poll(timerCount).toBe(1);
   const clock = segment.locator(".cw-rail-clock");
+  await expect(clock).toHaveText(/^\d+:\d\d/);
   await expect(clock).not.toHaveText(await clock.innerText());
+  const resize = width => page.evaluate(w => document.querySelector('#root').style.width = w + 'px', width);
+  const controls = page.locator('.cw-rail-seg:not(.live)');
+  const widths = () => controls.evaluateAll(els => els.map(el => el.offsetWidth));
+  await page.evaluate(() => window.showTurn('Working', true));
+  await expect(controls).toHaveCount(3);
+  const full = await widths();
+  const fixed = full.reduce((a,b) => a + b, 0);
+  await resize(fixed + 146);
+  const label = segment.locator(':scope > .cw-rail-text');
+  await expect.poll(() => label.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+  await expect(clock).toBeVisible();
+  await expect.poll(widths).toEqual(full);
+  await resize(fixed + 64);
+  const brain = segment.locator('.cw-rail-brain');
+  await expect(brain).toBeVisible();
+  await expect(clock).toBeHidden();
+  await expect.poll(widths).toEqual(full);
+  expect(await segment.evaluate(el => [el.offsetWidth,el.offsetHeight])).toEqual([44,44]);
+  await brain.click();
+  expect(await page.evaluate(() => window.opened)).toBe('r1');
+  await page.evaluate(() => window.showTurn('Working', true, true));
+  await expect(brain).toHaveCSS('color','rgb(174, 100, 0)');
+  await page.evaluate(() => window.showTurn('Starting', true));
+  await expect(brain).not.toHaveCSS('color','rgb(174, 100, 0)');
+  await brain.click();
+  expect(await page.evaluate(() => window.opened)).toBe('');
+  await resize(fixed + 32);
+  await expect(page.locator('.cw-rail.wrap')).toHaveCount(1);
+  expect(await page.locator('.cw-rail-capsule').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await resize(260);
+  await page.evaluate(() => window.showTurn('Working'));
+  await expect(controls).toHaveCount(0);
+  await expect(brain).toBeHidden();
+  await expect(clock).toBeVisible();
   // Headless Chromium keeps its page foregrounded. Supply the event sent when a real window hides.
   await page.evaluate(() => {
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });

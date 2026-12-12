@@ -76,11 +76,9 @@
    centred above the composer with a gap, a segment for each thing attached to the chat and a
    hairline between segments. After T3 Code's floating working control (see THIRD-PARTY-NOTICES.txt). */
 .cw-composer-anchor { position: relative; }
-.cw-composer-anchor:has(> .cw-rail) { padding-top: 40px; }
 .cw-rail {
-  position: absolute;
-  inset: 0 0 auto;
-  height: 32px;
+  position: relative;
+  padding-bottom: 8px;
   display: flex;
   justify-content: center;
   pointer-events: none;
@@ -89,7 +87,7 @@
 .cw-rail-capsule {
   display: flex;
   align-items: center;
-  height: 32px;
+  box-sizing: border-box;
   max-width: 100%;
   overflow: hidden;
   pointer-events: auto;
@@ -108,9 +106,11 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 100%;
-  min-width: 36px;
-  padding: 0 12px;
+  box-sizing: border-box;
+  flex: none;
+  height: 44px;
+  min-width: 44px;
+  padding: 0 8px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -150,8 +150,18 @@
 /* The turn under way (LiveSegment.tsx), first in the rail: a small dot, what the bot is doing in
    ink-2 (shimmering while it is on it, Shimmer.tsx) and its clock in the quieter colour. Its words
    are cut short rather than widening the rail past the composer. */
-.cw-rail-seg.live { gap: 7px; padding: 0 13px; font-weight: 500; }
-.cw-rail-seg.live .cw-rail-text { color: var(--ink-2); max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.cw-rail-seg.live { flex-shrink: 1; gap: 5px; padding: 0 10px; font-weight: 500; }
+.cw-rail-seg.live .cw-rail-dot { flex: none; }
+.cw-rail-seg.live .cw-rail-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); max-width: 180px; }
+.cw-rail-seg.live .cw-rail-clock { flex: none; }
+.cw-rail-clock::before { content: "· "; }
+.cw-rail-brain { display: none; }
+.cw-rail.brain .live { width: 44px; }
+.cw-rail.brain .cw-rail-brain { display: block; }
+.cw-rail.brain .live :is(.cw-rail-dot, .cw-rail-text) { display: none; }
+/* Keep the actual clock measurable while the icon is showing. */
+.cw-rail.brain .cw-rail-clock { position: absolute; visibility: hidden; width: max-content; }
+.cw-rail.wrap .cw-rail-capsule { flex-wrap: wrap; justify-content: center; border-radius: 22px; }
 .cw-rail-seg.live.tone-attention .cw-rail-text { color: var(--warning); }
 .cw-rail-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--info); }
 .cw-rail-seg.live.tone-attention .cw-rail-dot { background: var(--warning); }

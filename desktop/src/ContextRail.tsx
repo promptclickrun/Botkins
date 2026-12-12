@@ -14,8 +14,8 @@
 // Register at module load (an import with side effects): a rail reads the list once when it
 // mounts, so its hooks run in the same order on every render.
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { AppWindow, Monitor, Users, type LucideIcon } from "lucide-react";
-import { paneRailSegment, railSegments, type RailSegmentWords } from "./shared/contextRail";
+import { AppWindow, Brain, Monitor, Users, type LucideIcon } from "lucide-react";
+import { paneRailSegment, railFit, railSegments, type RailSegmentWords } from "./shared/contextRail";
 import { Shimmer } from "./Shimmer";
 import { observeVisibleAnimation } from "./visibleAnimation";
 import type { Chat, State } from "./types";
@@ -172,6 +172,7 @@ function Segment({ segment }: { segment: RailSegment & { leaving?: boolean } }) 
     >
       {live ? (
         <>
+          <Brain className="cw-rail-brain" size={18} aria-hidden="true" />
           <span className={"cw-rail-dot" + (segment.busy ? " busy" : "")} ref={segment.busy ? pulseRef : undefined} aria-hidden="true" />
           <Shimmer on={!!segment.busy} className="cw-rail-text">{segment.text}</Shimmer>
           {segment.clock && <span className="cw-rail-clock">{segment.clock}</span>}
@@ -198,9 +199,30 @@ export function ContextRail({ chatId, own }: { chatId?: string; own: readonly (R
   const pane = usePaneSegment(chat);
   const extra = entries.map((entry) => entry.use(chat));
   const segments = useLeaving(railSegments([pane, ...own, ...extra]));
+  const rail = useRef<HTMLDivElement>(null);
+  const keys = segments.map(s => s.key).join(",");
+  useLayoutEffect(() => {
+    const slot = rail.current;
+    if (!slot || typeof ResizeObserver === "undefined") return;
+    const controls = Array.from(slot.querySelectorAll<HTMLElement>(".cw-rail-seg:not(.live)"));
+    const clock = slot.querySelector<HTMLElement>(".cw-rail-clock");
+    const resize = () => {
+      const width = slot.clientWidth - 2; // capsule border
+      const fixed = controls.reduce((sum, button) => sum + button.getBoundingClientRect().width, 0);
+      const fit = railFit(width, fixed, clock?.offsetWidth ?? 0, clock ? parseFloat(getComputedStyle(clock).fontSize) : 12);
+      slot.classList.toggle("brain", fit.brain);
+      slot.classList.toggle("wrap", clock ? fit.wrap : fixed > width);
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(slot);
+    if (clock) observer.observe(clock);
+    for (const button of controls) observer.observe(button);
+    return () => observer.disconnect();
+  }, [keys]);
   if (!segments.length) return null;
   return (
-    <div className="cw-rail" role="toolbar" aria-label="Attached to this chat">
+    <div ref={rail} className="cw-rail" role="toolbar" aria-label="Attached to this chat">
       <div className="cw-rail-capsule">
         {segments.map((segment) => (
           <Segment key={segment.key} segment={segment} />

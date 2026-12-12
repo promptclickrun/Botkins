@@ -311,10 +311,17 @@ function FailedTail({ step }: { step: Step }) {
 export default function RunActivity() {
   const { colors } = useTheme();
   // Open the step the person tapped in the canvas or its fold.
-  const { chatId, runId, stepId } = useLocalSearchParams<{ chatId: string; runId: string; stepId?: string }>();
+  const { chatId, runId: requested, stepId } = useLocalSearchParams<{ chatId: string; runId?: string; stepId?: string }>();
   const chat = useWatchedChat(chatId);
-  const saved = useApp((state) => state.chats[chatId]?.runs[runId]);
   const running = useApp((state) => state.running[chatId]);
+  // The rail can open before the first run snapshot. Pin the first working turn, never the last finished one.
+  const awaiting = useApp((state) => !requested && Object.hasOwn(state.parts.live?.streams ?? {}, chatId));
+  const [bound, setBound] = useState<string>();
+  const runId = requested ?? bound ?? (running?.status === "Working" ? running.id : "");
+  useEffect(() => {
+    if (!requested && !bound && runId) setBound(runId);
+  }, [requested, bound, runId]);
+  const saved = useApp((state) => state.chats[chatId]?.runs[runId]);
   const run = running?.id === runId ? running : saved;
   const markdown = useChatPrefs((prefs) => prefs.markdown);
   const live = running?.id === runId && running?.status === "Working";
@@ -340,7 +347,7 @@ export default function RunActivity() {
   if (!run)
     return (
       <Sheet title="Activity">
-        <EmptyState icon={CircleDashed} title="Nothing to show" />
+        {awaiting && !runId ? <ActivityIndicator accessibilityLabel="Loading activity" /> : <EmptyState icon={CircleDashed} title="Nothing to show" />}
       </Sheet>
     );
 

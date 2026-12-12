@@ -368,6 +368,7 @@ export const WorkerLedger = memo(function WorkerLedger({
   };
   const agents: RailSegment | null = words ? { ...words, testID: "worker-dock-trigger", expanded: open, onPress: toggle } : null;
   const segments = useRailSegments(chatId, [agents]);
+  const [railWidth, setRailWidth] = useState(0);
   if (!segments.length) return null;
   const stats = workersLedgerStats(rows);
   const modalLayout = workerDockModalLayout({
@@ -384,16 +385,18 @@ export const WorkerLedger = memo(function WorkerLedger({
   return (
     <View
       testID="worker-dock-slot"
+      onLayout={({ nativeEvent }) => setRailWidth(nativeEvent.layout.width)}
       pointerEvents="box-none"
       style={{
-        height: WORKER_DOCK_TRIGGER.slotHeight,
+        minHeight: WORKER_DOCK_TRIGGER.slotHeight,
+        paddingBottom: WORKER_DOCK_TRIGGER.slotHeight - WORKER_DOCK_TRIGGER.height,
         width: "100%",
         flexDirection: "row",
         justifyContent: "center",
         alignItems: "flex-start",
       }}
     >
-      <RailCapsule segments={segments} />
+      <RailCapsule segments={segments} width={railWidth} />
       {open && (
         <Modal
           visible

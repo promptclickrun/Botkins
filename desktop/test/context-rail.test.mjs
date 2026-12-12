@@ -4,9 +4,19 @@
 // (mobile/tests/context-rail.test.ts imports this file).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { RAIL_ORDER, agentsRailSegment, clock, liveRailSegment, paneRailSegment, pullsRailSegment, railSegments } from "../src/shared/contextRail.ts";
+import { RAIL_ORDER, agentsRailSegment, clock, liveRailSegment, paneRailSegment, pullsRailSegment, railFit, railSegments } from "../src/shared/contextRail.ts";
 
 const T0 = 1_700_000_000_000;
+test("rail budget follows the space left for a readable label and clock, then a 44pt brain", () => {
+  assert.deepEqual(railFit(0, 150, 40, 13), { brain: false, wrap: false });
+  assert.deepEqual(railFit(260, 80, 40, 13), { brain: false, wrap: false });
+  assert.deepEqual(railFit(260, 150, 40, 13), { brain: true, wrap: false });
+  assert.deepEqual(railFit(260, 216, 68, 13), { brain: true, wrap: false });
+  assert.deepEqual(railFit(260, 217, 68, 13), { brain: true, wrap: true });
+  assert.equal(railFit(320, 185, 40, 13).brain, false);
+  assert.equal(railFit(320, 185, 68, 13).brain, true);
+  assert.equal(railFit(320, 185, 40, 18).brain, true);
+});
 const row = (over) => ({ kind: "subagent", label: over.id, chatId: "c1", runId: "r1", status: "running", started: T0, steps: 0, ...over });
 
 test("Agents: hidden with no workers, or with only finished ones of an earlier turn (the notch's own rule)", () => {
