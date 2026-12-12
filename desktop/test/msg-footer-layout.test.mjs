@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "esbuild";
+import { renderKitStub } from "./render-kit-stub.mjs";
 import { parseCss } from "../scripts/gates/css.mjs";
 
 globalThis.window ??= { botkins: {} };
@@ -25,13 +26,15 @@ await build({
   jsx: "automatic",
   external: ["react", "react-dom", "react-dom/server", "react/jsx-runtime"],
   plugins: [
+    renderKitStub,
     {
       name: "test-stubs",
       setup(b) {
         b.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }));
-        b.onResolve({ filter: /^\.\/(A2uiSurface|ConnectCard|McpAppCard|RichText|Today|Backdrop|GlisseUI|ProviderSetup)$/ }, (args) => ({ path: args.path, namespace: "stub-ui" }));
+        b.onResolve({ filter: /^\.\/(A2uiSurface|ConnectCard|McpAppCard|RichText|Today|Backdrop|GlisseUI|ProviderSetup|Avatar)$/ }, (args) => ({ path: args.path, namespace: "stub-ui" }));
         b.onLoad({ filter: /.*/, namespace: "stub-ui" }, () => ({
           contents: `export default function Stub() { return null; }
+export const BotAvatar = Stub;
 export const ConnectCard = Stub; export const McpAppCard = Stub; export const RichText = Stub; export const Block = Stub;
 export const BackdropPreview = Stub; export const GlassSegmented = Stub; export const tabWidthCss = () => ({}); export const ProviderInstall = Stub;`,
           loader: "js",
