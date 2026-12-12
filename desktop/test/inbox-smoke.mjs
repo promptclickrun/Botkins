@@ -207,6 +207,8 @@ try {
   await button(/Fern, Main chat/).dragTo(button(/Scout, Main chat/));
   assert.deepEqual(await names(), ["Scout, Main chat", "Fern, Main chat"]);
   const updates = page.getByRole("region", { name: "While you were away" });
+  await updates.locator(".inbox-item").press("j");
+  await expect(page.locator(".inbox-reader")).toHaveCount(0);
   await button("Clear Train tickets").click();
   await expect(updates).toHaveCount(0);
   await button("Undo").click();

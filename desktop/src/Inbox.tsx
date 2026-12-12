@@ -259,7 +259,7 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
     const onRow = at !== undefined;
     const k = e.key.toLowerCase();
     if (k === "j" || k === "k" || (onRow && (k === "arrowdown" || k === "arrowup"))) {
-      choose((onRow ? Number(at) : index) + (k === "j" || k === "arrowdown" ? 1 : -1), reading ?? true, true);
+      choose((onRow ? Number(at) : index) + (k === "j" || k === "arrowdown" ? 1 : -1), reading ?? row.group === "needs", true);
     } else if (onRow && (k === "home" || k === "end")) {
       choose(k === "home" ? 0 : rows.length - 1, false, true);
     } else if (onRow && k === "arrowright") {
