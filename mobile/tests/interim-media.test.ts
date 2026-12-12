@@ -255,10 +255,12 @@ test("mobile RunActivity sheet renders InlineMedia for MEDIA: in interim updates
     { role: "assistant", text: interimText, runId: "r1", time: 200, interim: true },
   ];
 
+  let requested: string | undefined = "r1";
+  let pending = false;
   const { default: RunActivity } = phoneModule("../src/features/chat/RunActivity", {
     "./AgentMessageRail": { AgentMessageRail: "AgentMessageRail" },
     "react-native": native,
-    "expo-router": { router: { push: () => {} }, useLocalSearchParams: () => ({ chatId: "chat-1", runId: "r1" }) },
+    "expo-router": { router: { push: () => {} }, useLocalSearchParams: () => ({ chatId: "chat-1", runId: requested }) },
     "lucide-react-native": { ChevronDown: "ChevronDown", ChevronRight: "ChevronRight", CircleDashed: "CircleDashed", MessageCircle: "MessageCircle" },
     "@/state/chatPrefs": prefs,
     "@/state/hooks": { useBots: () => [], useModels: () => [], useWatchedChat: () => ({ messages }) },
@@ -268,7 +270,8 @@ test("mobile RunActivity sheet renders InlineMedia for MEDIA: in interim updates
       useApp: (sel: (s: Record<string, unknown>) => unknown) =>
         sel({
           chats: { "chat-1": { runs: { r1: activeRun } } },
-          running: { "chat-1": activeRun.status === "Working" ? activeRun : null },
+          parts: { live: { streams: { "chat-1": "" } } },
+          running: { "chat-1": !pending && activeRun.status === "Working" ? activeRun : null },
         }),
     },
     "@/state/time": { compactNumber: String, duration: String },
@@ -293,6 +296,15 @@ test("mobile RunActivity sheet renders InlineMedia for MEDIA: in interim updates
     "RunActivity strips raw MEDIA: line when resolved",
   );
 
+  requested = undefined;
+  pending = true;
+  const early = await mount(el(RunActivity));
+  t.after(early.unmount);
+  assert.equal(early.root.root.findAllByType("InlineMedia" as never).length, 0, "a stream-only tap never opens stale activity");
+  pending = false;
+  await act(() => early.root.update(el(RunActivity)));
+  assert.equal(early.root.root.findAllByType("InlineMedia" as never).length, 1, "the open sheet follows the incoming run");
+  requested = "r1";
   activeRun = { ...liveRun, status: "Completed", finished: 500, steps: [{ ...liveRun.steps![0]!, status: "Done", finished: 400 }] };
   const doneSheet = await mount(el(RunActivity));
   t.after(doneSheet.unmount);

@@ -24,6 +24,7 @@ import { act, createElement as el, createRef } from "react";
 import { create } from "zustand";
 import type { ChildWorkRow } from "../src/features/chat/childWork";
 import { mount, phoneModule } from "./render-phone";
+import { pullsRailSegment } from "../../desktop/src/shared/contextRail";
 
 const T0 = 1_700_000_000_000;
 const row = (over: Partial<ChildWorkRow> & Pick<ChildWorkRow, "id">): ChildWorkRow => ({
@@ -87,7 +88,7 @@ function loadWorkers(initial: {
     T: (p: Record<string, unknown>) => el("T", p, p.children as never),
     Tap: (p: Record<string, unknown>) => el("Tap", p, p.children as never),
     useOnShow: () => true, useMotion: (on = true) => on,
-    useTheme: () => ({ colors: COLORS, dark: false }),
+    useTheme: () => ({ colors: COLORS, dark: false, type: { footnote: { fontSize: 13 } } }),
   };
   const nativeValue = class { setValue() {} };
   const rail = phoneModule("../src/features/chat/ContextRail", {
@@ -96,6 +97,7 @@ function loadWorkers(initial: {
     "react-native": {
       Animated: { Value: nativeValue, loop: () => ({ start() {}, stop() {} }), sequence: () => ({}), timing: () => ({}), View: (p: Record<string, unknown>) => el("BreathView", p, p.children as never) },
       StyleSheet: { hairlineWidth: 0.5, absoluteFill: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0 } },
+      useWindowDimensions: () => ({ fontScale: 1 }),
       View: (p: Record<string, unknown>) => el("View", p, p.children as never),
     },
     "react-native-reanimated": {
@@ -180,13 +182,53 @@ function loadWorkers(initial: {
     },
   });
 
-  return { mod, store, pushed, clocks, paneCalls, getKeyboardDismisses: () => keyboardDismisses };
+  return { mod, store, pushed, clocks, paneCalls, rail, ui, getKeyboardDismisses: () => keyboardDismisses };
 }
 
 const byId = (screen: Awaited<ReturnType<typeof mount>>, id: string) =>
   screen.root.root.findAll((n) => typeof n.type === "string" && n.props.testID === id);
 const textOf = (node: { children: unknown[] }): string =>
   node.children.map((c) => (typeof c === "string" ? c : textOf(c as { children: unknown[] }))).join("");
+
+test("the measured rail trades only the live status for an amber, tappable Brain and restores the clock", async (t) => {
+  const { mod, rail, ui, pushed } = loadWorkers({
+    workers: [row({ id: "one" }), row({ id: "two" })],
+    panes: { c1: { panels: [{ id: "screen", kind: "device" }, { id: "other", kind: "screen" }] } },
+  });
+  const run = { id: "r1", chatId: "c1", status: "Working", time: T0, steps: [] };
+  phoneModule("../src/features/chat/LiveSegment", {
+    "./ContextRail": rail,
+    "expo-router": { router: { push: (target: unknown) => pushed.push(target) } },
+    "@/ui": { ...ui, BreathDot: "Dot" }, "@/ui/Shimmer": { Shimmer: "Shimmer" },
+    "@/state/hooks": { useChat: () => undefined, useChatActivity: () => "needs-input" },
+    "@/state/store": { useApp: pick => pick({ running: { c1: run }, parts: {} }) },
+    "@/state/chatPrefs": { useChatPrefs: () => true },
+    "./useElapsedClock": { useElapsedClock: () => T0 + 3_642_000 },
+  });
+  rail.registerRailSegment("pulls", () => ({ ...pullsRailSegment(12), onPress: () => {} }));
+  const screen = await mount(el(mod.WorkerLedger, { chatId: "c1", bots: [], activeRunId: "r1" }));
+  t.after(screen.unmount);
+  const layout = (width: number) => ({ nativeEvent: { layout: { width } } });
+  const resize = (w: number) => act(() => byId(screen, "worker-dock-slot")[0].props.onLayout(layout(w)));
+  const live = () => byId(screen, "rail-live")[0];
+  await resize(364);
+  const buttons = () => byId(screen, "rail-capsule")[0].findAll(n => n.type === "AnimatedView" && n.props.onLayout);
+  assert.equal(buttons().length, 3);
+  await act(() => buttons().forEach((button, i) => button.props.onLayout(layout([52, 44, 60][i]))));
+  assert.match(textOf(live()), /Needs you.*1:00:42/);
+  const spoken = live().props.accessibilityLabel;
+  await resize(260);
+  assert.equal(textOf(live()), "");
+  assert.equal(live().findByType("Brain").props.color, COLORS.warning);
+  assert.equal(live().props.accessibilityLabel, spoken);
+  assert.equal(flattenStyle(live().props.style).minWidth, 44);
+  assert.equal(flattenStyle(byId(screen, "rail-capsule")[0].props.style).height, 44);
+  for (const button of buttons()) assert.equal(flattenStyle(button.props.style).flexShrink, 0);
+  await act(() => live().props.onPress());
+  assert.deepEqual(pushed, [{ pathname: "/chat/activity", params: { chatId: "c1", runId: "r1" } }]);
+  await resize(364);
+  assert.match(textOf(live()), /Needs you.*1:00:42/);
+});
 
 test("WorkerLedger rail is hidden with no workers, and shows this turn's finished ones at rest as 'N done'", async (t) => {
   const none = loadWorkers();
@@ -278,7 +320,7 @@ test("WorkerLedger reserves in-bounds layout space, avoids Send hitSlop overlap,
   const slot = screen.root.root.find((n) => typeof n.type === "string" && n.props.testID === "worker-dock-slot");
   const slotStyle = flattenStyle(slot.props.style);
   const capsuleStyle = flattenStyle(byId(screen, "rail-capsule")[0].props.style);
-  assert.ok(Number(slotStyle.height) >= Number(capsuleStyle.height) + 4 && Number(slotStyle.height) <= 52, `the band holds the capsule and a gap above the message box, got ${String(slotStyle.height)}`);
+  assert.ok(Number(slotStyle.minHeight) >= Number(capsuleStyle.height) + 4 && Number(slotStyle.minHeight) <= 52, "the band holds the capsule and a gap above the message box");
   assert.equal(slot.props.pointerEvents, "box-none");
   assert.equal(slotStyle.justifyContent, "center", "the capsule sits centred over the message box");
   assert.equal(slotStyle.alignItems, "flex-start", "with its gap below, over the message box");

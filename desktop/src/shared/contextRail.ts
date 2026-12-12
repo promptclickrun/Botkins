@@ -58,6 +58,14 @@ const spokenSpan = (ms: number) => {
   return [part(Math.floor(seconds / 3600), "hour"), part(Math.floor((seconds % 3600) / 60), "minute")].filter(Boolean).join(" ");
 };
 
+/** Keep a useful word fragment, not just an ellipsis. Measure the slot and the other
+ * buttons independently of the live label, so switching to the brain can never latch it shut. */
+export function railFit(width: number, controls: number, clockWidth: number, em: number) {
+  const room = width - controls;
+  // 10 on each edge, a 7-point dot, two 5-point gaps, and a short readable label.
+  return { brain: room < 37 + clockWidth + 3.5 * em, wrap: room < 44 };
+}
+
 /** The turn under way as the live segment reads it. */
 export type RailTurn = {
   /** When it started. */

@@ -77,8 +77,7 @@ registerRailSegment("live", (chat) => {
   if (!words) return null;
   return {
     ...words,
-    onPress: () => {
-      if (run) openers.get(chat.chatId)?.(run.id);
-    },
+    // An empty target lets Activity open while the stream's first run snapshot is in flight.
+    onPress: () => openers.get(chat.chatId)?.(run?.id ?? ""),
   };
 });
