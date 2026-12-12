@@ -51,7 +51,7 @@ export function toModelNames(body, bridge, codeMode = false) {
  * Model text is never touched: only a `name` that belongs to a tool call, a tool_use block or a
  * function call is. Returns { push(chunk) -> text, flush() -> text, type(contentType) }.
  */
-export function engineNamer(bridge, codeMode = false) {
+export function engineNamer(bridge, codeMode = false, observe) {
   const rename = (name) => codeMode && name === "execute" ? bridge + "_execute" : (typeof name === "string" && name.startsWith(STABLE_BRIDGE + "_") ? bridge + "_" + name.slice(STABLE_BRIDGE.length + 1) : name);
   const decoder = new TextDecoder();
   let stream = null;
@@ -103,6 +103,7 @@ export function engineNamer(bridge, codeMode = false) {
     } catch {
       return release() + text + "\n\n";
     }
+    observe?.(data);
     const event = { lines: lines.map((line) => (line === dataLines[0] ? DATA : line)), data };
     // Chat deltas that carry tool-call updates: track per-call name completeness so interleaved
     // parallel tool calls (or argument deltas for call B while call A's name is still arriving)
@@ -179,7 +180,9 @@ export function engineNamer(bridge, codeMode = false) {
       buffer = "";
       if (stream) return (rest.trim() ? onEvent(rest.replace(/\s+$/, "")) : rest) + release();
       try {
-        return JSON.stringify(renameMessage(JSON.parse(rest)));
+        const data = JSON.parse(rest);
+        observe?.(data);
+        return JSON.stringify(renameMessage(data));
       } catch {
         return rest;
       }
@@ -192,8 +195,8 @@ export function engineNamer(bridge, codeMode = false) {
  * answers through writeHead, write and end (directly or by piping), so this covers them all. The
  * length of a renamed body changes, so a content-length is left for Node to work out.
  */
-export function renameAnswer(response, bridge, codeMode = false) {
-  const namer = engineNamer(bridge, codeMode);
+export function renameAnswer(response, bridge, codeMode = false, observe) {
+  const namer = engineNamer(bridge, codeMode, observe);
   const { writeHead, write, end } = response;
   response.writeHead = function (status, ...rest) {
     const headers = rest.find((item) => item && typeof item === "object");

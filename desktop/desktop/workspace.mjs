@@ -1380,7 +1380,12 @@ export class Workspace {
     return {
       ...restState,
       board: this.board.snapshotItems(this.state.board),
-      chats: withInboxActions(this.state.chats.map(visibleChat), shownRuns),
+      chats: withInboxActions(this.state.chats.map((chat) => {
+        const shown = visibleChat(chat);
+        const preview = this.active.get(chat.id)?.cachePreview;
+        if (!preview || preview.base !== chat.context?.cache) return shown;
+        return { ...shown, context: { ...shown.context, cache: preview.cache } };
+      }), shownRuns),
       // The harness that runs turns: the default gives way while its program isn't here and nobody chose.
       settings: { ...this.state.settings, harness: this.harness.effective() },
       // Decision-model calls are read through the usage reports (desktop/decision-savings.mjs), never sent whole.
@@ -2786,6 +2791,7 @@ export class Workspace {
           }
           if (task.routerHold) holdInterim(task);
           else commitInterim(chat, task.run, task);
+          this.previewCacheFollowUp(chat, task);
           if (steerTz && task.run?.recovery && isOwnerOnlyChat(this, chat)) task.run.recovery.tz = steerTz;
           addUserMessage(chat, { role: "user", text: item.text, ...clientMessageTag(item.clientMessageId), steeredRunId: task.run.id, time: Date.now(),
             ...messageTags(item.text, item.promptTags),
@@ -5334,6 +5340,9 @@ export class Workspace {
       ...(provider.id === "botkins" && this.state.settings.codeMode === true && { codeMode: true }),
       // How long a provider that can choose keeps the prompt cache (Settings › General › Keep prompt cache longer).
       cacheRetention: this.state.settings.longPromptCache === false ? "short" : "long",
+      ...(provider.id === BOTKINS && !chat.temporary && !chat.helper && {
+        onCacheWarm: (usage) => this.recordCacheWarming(chat.id, providerSessionId, usage),
+      }),
       // Auto-compaction threshold (% of context window, default 50%) and retention floor (% kept verbatim, default 20%).
       compaction: {
         triggerPercent: this.state.settings.autoCompactPercent ?? AUTO_COMPACT_PERCENT_DEFAULT,
@@ -5502,6 +5511,27 @@ export class Workspace {
       }
     }
   }
+  /** An accepted message moves the visible deadline while the provider is still answering.
+   * The preview belongs to this task only. A usage report, break or failed turn supersedes it. */
+  previewCacheFollowUp(chat, task) {
+    const base = chat.context?.cache;
+    if (!base?.expiresAt || task.stopped || task.run.reaction || isBackgroundTurn(chat, task.run)) return;
+    const selection = task.run.model ?? task.route?.choice;
+    const refresh = this.cacheWindows.previewFollowUp(chat.id, {
+      sessionId: task.cacheSessionId, toolSetHash: task.toolSetHash,
+      provider: selection?.provider ?? task.providerId, model: selection?.model,
+    });
+    if (refresh) task.cachePreview = { base, cache: { ...base, ...refresh } };
+  }
+  recordCacheWarming(chatId, sessionId, usage) {
+    if (this.closing || !this.state.settings.cacheWarming || this.active.has(chatId)) return;
+    const chat = this.state.chats.find((c) => c.id === chatId);
+    if (!chat?.context || chat.restartSession || chat.archived) return;
+    const cache = this.cacheWindows.recordWarming({ ...usage, chatId, sessionId });
+    if (!cache) return;
+    chat.context = { ...chat.context, cache, updatedAt: Date.now() };
+    this.saveSoon();
+  }
   /** Records one `assistant.usage` event (each request row) into `cache_windows` and updates `chat.context.cache` for main-agent rows only. */
   recordCacheUsage(chat, run, task, event) {
     if (!this.cacheWindows || !chat || chat.temporary || chat.helper) return null;
@@ -5546,8 +5576,10 @@ export class Workspace {
       });
     }
     const lastMainState = tracked("cache.record", () => this.cacheWindows.recordBatch(requests));
-    if (lastMainState && chat.context) {
-      chat.context = { ...chat.context, cache: lastMainState, updatedAt: Date.now() };
+    if (lastMainState) {
+      // Some providers send their first context report after usage.
+      if (task) task.cacheState = lastMainState;
+      if (chat.context) chat.context = { ...chat.context, cache: lastMainState, updatedAt: Date.now() };
     }
     return lastMainState;
   }
@@ -6939,10 +6971,10 @@ export class Workspace {
    */
   meterFor(chat, run) {
     const setting = this.state.settings.modelMeter ?? "auto";
-    if (setting === "off") return { on: false };
     const selection = run.model ?? this.effectiveModel(chat);
-    const known = this.providers.known(selection);
-    if (!meterOn(setting, known)) return { on: false };
+    const known = setting === "off" ? null : this.providers.known(selection);
+    // Next still reports the chat's live window when the in-prompt meter is off.
+    if (setting === "off" || !meterOn(setting, known)) return { on: false, provider: selection?.provider, cache: chat.context?.cache };
     let chatApi = 0;
     let chatPriced = true;
     for (const each of this.state.runs) {
@@ -7661,6 +7693,7 @@ export class Workspace {
         }
         this.artifactEvents.tool(chat, bot.id, run, event);
         if (type === "user.message" && !agentId && run.recovery?.input) {
+          this.previewCacheFollowUp(chat, task);
           run.recovery.eventId = event.id;
           this.saveRecovery(run);
         }
@@ -8002,6 +8035,7 @@ export class Workspace {
           task.intent = event.data.intent;
           this.notify();
         } else if (event.type === "user.message" && !event.agentId) {
+          this.previewCacheFollowUp(chat, task);
           // The first user event of a turn is its fork boundary.
           run.eventId ??= event.id;
           if (run.recovery?.input && event.data?.delivery !== "steering") run.recovery.eventId = event.id;

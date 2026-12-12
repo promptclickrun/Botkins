@@ -42,7 +42,7 @@ import { bridgeRoute, renameAnswer, toModelNames } from "./next-names.mjs";
 import { connectionRoute, isWarmingRequest, nextSessions as appNextSessions, SESSION_HEADER } from "./next-sessions.mjs";
 import { filterResults, resultFilters as appResultFilters, UncheckedResults } from "./next-results.mjs";
 import { nextTimings as appNextTimings } from "./next-timing.mjs";
-import { tapCacheWrites } from "./next-cache-writes.mjs";
+import { tapCacheWrites, warmingUsage } from "./next-cache-writes.mjs";
 import { fitNextRequest, nextContexts as appNextContexts } from "./next-context.mjs";
 import { payloadTools, requestContextBreakdown, requestToolSchema } from "../tool-schema-size.mjs";
 
@@ -298,7 +298,23 @@ export class Gateway {
         // the engine gets its own names back in the answer.
         if (bridge) {
           body = toModelNames(body, bridge, nextSession?.codeMode);
-          renameAnswer(response, bridge, nextSession?.codeMode);
+          const warm = warming && nextSession.onWarm ? warmingUsage(api) : null;
+          if (warm) {
+            const at = Date.now();
+            const engineId = request.headers[SESSION_HEADER];
+            const model = body.model;
+            response.once("finish", () => {
+              if (failed || response.statusCode !== 200 || this.nextSessions.get(engineId) !== nextSession || !nextSession.canWarm()) return;
+              const usage = warm.result();
+              if (!usage) return;
+              try {
+                nextSession.onWarm({ ...usage, at, model });
+              } catch (error) {
+                this.log("gateway: could not record cache warming: " + error.message);
+              }
+            });
+          }
+          renameAnswer(response, bridge, nextSession?.codeMode, warm?.observe);
           if (retention === "long") {
             applyLongCache(body, api, path);
             longCache = true;

@@ -33,6 +33,7 @@ import { type ChatView, chatContext, pendingSends, showToast, useApp } from "@/s
 import { usePrefs } from "@/state/prefs";
 import { frostOf, frostUnder, rowFaceSize, rowTop, STRIP, TUCK } from "@/features/home/strip";
 import { contextPercent, contextTone, formatCacheStatus } from "./contextMath";
+import { useCacheClock, useCacheVisible } from "./useCacheClock";
 import { chatDockRoom, dockGap } from "@/ui/shape";
 import { AvatarMotion, BackdropLayer, BotAvatar, Button, Chip, EmptyState, Frost, Glass, IconButton, LinkBanner, Loading, radius, space, T, Tap, tint, triggerAccessibilityEscape, useEdgePaneRegistration, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
 import { VeiledChat } from "@/ui/theme";
@@ -201,7 +202,8 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
   const prompt = useTextPrompt();
   const rename = () => prompt.ask({ title: "Rename chat", value: chat.title, onSubmit: (title) => void attempt(api.renameChat(chat.id, title)) });
   const used = context ? contextPercent(context) : undefined;
-  const cacheSummary = context?.cache ? formatCacheStatus(context.cache) : null;
+  const cacheNow = useCacheClock(context?.cache, useCacheVisible());
+  const cacheSummary = context?.cache ? formatCacheStatus(context.cache, cacheNow) : null;
   const diff = useChangeCounts(project?.id, chat.folder ?? project?.folder);
   const files = useFilesMenu(chat.id); // Files mount
   const actions = [

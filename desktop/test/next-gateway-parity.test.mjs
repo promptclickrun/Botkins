@@ -84,7 +84,7 @@ async function rig(t, { retention = "long" } = {}) {
     const text = await res.text();
     assert.equal(res.status, status, text);
   };
-  return { send, seen, claudeBodies, contexts, sessions, timings };
+  return { send, seen, claudeBodies, contexts, sessions, timings, gateway };
 }
 
 test("only eligible Next chats can send transient warming requests, on all three protocols", async t => {
@@ -112,6 +112,45 @@ test("only eligible Next chats can send transient warming requests, on all three
   chat.canWarm = () => false;
   await send("/opencode/chat/completions", { messages: [user(WARMING_PROMPT), user("Quote that text")] });
   assert.ok(phases.includes("request"), "a real message following that text is a regular request");
+});
+
+test("only a completed keep-alive with cache evidence reaches its still-registered chat", async t => {
+  const { send, gateway, sessions } = await rig(t);
+  const chat = sessions.get(ENGINE_SESSION);
+  const warmed = [];
+  chat.canWarm = () => true;
+  chat.onWarm = usage => warmed.push(usage);
+  const messages = [{ role: "user", content: WARMING_PROMPT }];
+  const ping = () => send("/claude/s/chat-1/v1/messages", { model: "opus", messages });
+  const start = { type: "message_start", message: { usage: { input_tokens: 12, cache_read_input_tokens: 5000, cache_creation_input_tokens: 120, cache_creation: { ephemeral_1h_input_tokens: 100 } } } };
+  const stop = { type: "message_stop" };
+  let events = [start];
+  gateway.claudeRequest = async (_, response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    for (const event of events) response.write("data: " + JSON.stringify(event) + "\n\n");
+    response.end();
+  };
+  await ping();
+  events = [start, { type: "error", error: { message: "failed" } }, stop];
+  await ping();
+  events = [stop];
+  await ping();
+  assert.equal(warmed.length, 0);
+  events = [start, { type: "message_delta", usage: { output_tokens: 1 } }, stop];
+  await ping();
+  assert.deepEqual(warmed, [{ model: "opus", at: warmed[0].at, readTokens: 5000, inputTokens: 12, writeTokens: 120, write1hTokens: 100 }]);
+  let release = false;
+  gateway.chatgptRequest = async (_, response) => {
+    if (release) sessions.delete(ENGINE_SESSION);
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ status: "completed", usage: { input_tokens: 5010, input_tokens_details: { cached_tokens: 5000 } } }));
+  };
+  const responses = () => send("/chatgpt/responses", { model: "gpt-5.5", input: messages });
+  await responses();
+  release = true;
+  await responses();
+  assert.equal(warmed.length, 2);
+  assert.equal(warmed[1].inputTokens, 10);
+  assert.equal(warmed[1].readTokens, 5000);
 });
 
 const anthropicImage = (n) => ({ type: "image", source: { type: "base64", media_type: "image/png", data: "img" + n } });

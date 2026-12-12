@@ -147,6 +147,7 @@ export function recordCanvas(run, chat, task, { type, data, agentId }) {
       const rawTools = n(data.toolDefinitionsTokens);
       const rawSubagents = n(data.subagentDefinitionsTokens);
       const rawConversation = n(data.conversationTokens);
+      const cache = data.cache ?? chat.context?.cache ?? task?.cacheState;
       chat.context = {
         current,
         limit: data.tokenLimit,
@@ -157,7 +158,7 @@ export function recordCanvas(run, chat, task, { type, data, agentId }) {
         ...(count(data.toolCount) !== undefined && { toolCount: data.toolCount }),
         ...(count(data.subagentCount) !== undefined && { subagentCount: data.subagentCount }),
         ...(n(data.messagesLength) !== undefined && { messages: data.messagesLength }),
-        ...(chat.context?.cache && { cache: chat.context.cache }),
+        ...(cache && { cache }),
         updatedAt: Date.now(),
       };
       // Persist the 4-part context snapshot on the active run whenever a 4-part breakdown is reported
