@@ -5,6 +5,22 @@ import test from "node:test";
 import { act, createElement } from "react";
 import { mount, phoneModule } from "./render-phone";
 
+function consentStore(saved: string | null = null, marker: string | null = saved) {
+  const disk = { saved, marker, markerAtRemoval: undefined as string | null | undefined };
+  class File {
+    constructor(folder: string, name: string) {
+      assert.equal(folder, "cache");
+      assert.equal(name, "botkins.inboxWeather.brightsky.v1");
+    }
+    get exists() { return disk.marker !== null; }
+    textSync() { return disk.marker; }
+    create() { disk.marker = ""; }
+    writeSync(text: string) { disk.marker = text; }
+    delete() { disk.marker = null; }
+  }
+  return { disk, files: { File, Paths: { cache: "cache" } } };
+}
+
 test("phone weather is a separate opt-in, uses one low-accuracy fix and cancels when the app leaves the foreground", async () => {
   let saved: string | null = null;
   let change: (() => void) | undefined;
@@ -28,6 +44,7 @@ test("phone weather is a separate opt-in, uses one low-accuracy fix and cancels 
     },
   };
   const { useInboxWeather } = phoneModule("../src/features/home/useInboxWeather", {
+    "expo-file-system": consentStore().files,
     "react-native": { AppState, Alert: { alert(_title, message, buttons) {
       prompts++;
       assert.match(message, /Bright Sky/);
@@ -80,8 +97,8 @@ test("phone weather is a separate opt-in, uses one low-accuracy fix and cancels 
   assert.equal(change, undefined);
 });
 
-async function storageFailure(failure: "keep" | "forget", rejectFallback = false) {
-  let saved = failure === "forget" ? "allow" : null;
+async function storageFailure(failure: "keep" | "forget" | null, rejectFallback = false, store = consentStore(failure === "forget" ? "allow" : null)) {
+  const { disk, files } = store;
   let fail = true;
   let approve = true;
   let change: () => void;
@@ -91,6 +108,7 @@ async function storageFailure(failure: "keep" | "forget", rejectFallback = false
     addEventListener(_name, fn) { change = fn; return { remove() {} }; },
   };
   const { useInboxWeather } = phoneModule("../src/features/home/useInboxWeather", {
+    "expo-file-system": files,
     "react-native": { AppState, Alert: { alert(_title, _message, buttons, options) {
       calls.asks++;
       if (!approve) return options.onDismiss();
@@ -106,16 +124,17 @@ async function storageFailure(failure: "keep" | "forget", rejectFallback = false
       },
     }) },
     "@/state/keep": {
-      readKept: async () => { calls.reads++; return saved; },
+      readKept: async () => { calls.reads++; return disk.saved; },
       keep: async (_key, value) => {
         if (rejectFallback && value === "deny") throw Error("storage still busy");
         if (fail && failure === "keep") { fail = false; throw Error("storage busy"); }
-        saved = value;
+        disk.saved = value;
       },
       forget: async () => {
         calls.forget++;
+        disk.markerAtRemoval = disk.marker;
         if (fail && failure === "forget") { fail = false; throw Error("storage busy"); }
-        saved = null;
+        disk.saved = null;
       },
     },
     "expo/fetch": { fetch: async () => { calls.network++; return { ok: false, status: 503 }; } },
@@ -124,7 +143,7 @@ async function storageFailure(failure: "keep" | "forget", rejectFallback = false
   function Screen() { state = useInboxWeather(true); return null; }
   const { unmount } = await mount(createElement(Screen));
   return {
-    calls, unmount, saved: () => saved, status: () => state.status,
+    calls, unmount, saved: () => disk.saved, status: () => state.status,
     enable: (yes = true) => act(async () => { approve = yes; state.enable(); }),
     disable: () => act(async () => state.disable()),
     wake: () => act(async () => { AppState.currentState = "background"; change(); AppState.currentState = "active"; change(); }),
@@ -179,4 +198,51 @@ test("a second opt-out retries deletion even when weather never loaded", async (
     assert.equal(app.calls.network, 1);
     assert.equal(app.status(), "idle");
   } finally { await app.unmount(); }
+});
+
+test("a cold reload after both keychain revocation writes fail waits for explicit re-consent", async () => {
+  const store = consentStore("allow");
+  const first = await storageFailure("forget", true, store);
+  try {
+    assert.equal(first.calls.network, 1);
+    await first.disable();
+    assert.equal(first.status(), "unavailable");
+    assert.equal(store.disk.saved, "allow");
+    await first.wake();
+    assert.equal(first.calls.fixes, 1);
+    assert.equal(first.calls.network, 1);
+  } finally { await first.unmount(); }
+
+  // A fresh phoneModule resets all JS latches. Only the two backing stores survive.
+  const cold = await storageFailure(null, false, store);
+  try {
+    assert.equal(cold.calls.fixes, 0);
+    assert.equal(cold.calls.network, 0);
+    assert.equal(cold.calls.asks, 0);
+    assert.equal(store.disk.markerAtRemoval, null, "local consent was removed before touching the keychain");
+    await cold.enable(false);
+    await cold.wake();
+    assert.equal(cold.calls.fixes + cold.calls.network, 0);
+    await cold.enable();
+    assert.equal(cold.calls.asks, 2);
+    assert.equal(cold.calls.fixes, 1);
+    assert.equal(cold.calls.network, 1);
+    assert.equal(store.disk.marker, "allow");
+  } finally { await cold.unmount(); }
+
+  const next = await storageFailure(null, false, store);
+  try {
+    assert.equal(next.calls.asks, 0);
+    assert.equal(next.calls.network, 1, "two explicit grants survive a normal restart");
+  } finally { await next.unmount(); }
+});
+
+test("missing, corrupted or disagreeing consent never starts weather", async () => {
+  for (const store of [consentStore("allow", null), consentStore("allow", "partial"), consentStore("deny", "allow"), consentStore(null, "allow")]) {
+    const app = await storageFailure(null, false, store);
+    try {
+      assert.equal(app.calls.fixes + app.calls.network + app.calls.asks, 0);
+      assert.equal(app.status(), "idle");
+    } finally { await app.unmount(); }
+  }
 });

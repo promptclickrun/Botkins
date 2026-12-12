@@ -1,4 +1,5 @@
 import { fetch } from "expo/fetch";
+import { File, Paths } from "expo-file-system";
 import { useSyncExternalStore } from "react";
 import { Alert, AppState } from "react-native";
 import { locationModule } from "@/device/native";
@@ -11,6 +12,9 @@ export { INBOX_WEATHER_CREDIT, type InboxWeather } from "../../../../desktop/src
 // Permission for Device access or Places isn't permission to share a point with a weather service.
 // Only the decision is kept on this phone. This never changes what a bot can read.
 const CONSENT = "botkins.inboxWeather.brightsky.v1";
+// An independent, non-backed-up marker makes a stale keychain grant insufficient after restart.
+// It contains only "allow". If the OS clears the cache, weather needs fresh consent.
+const consentMarker = () => new File(Paths.cache, CONSENT);
 let revision = 0;
 let writing = Promise.resolve();
 let withdrawn = false;
@@ -43,8 +47,8 @@ const source = createInboxWeather({
     const Location = locationModule();
     if (!Location) return "unavailable";
     await writing;
-    // A failed delete can leave an old allow in the keychain. It cannot authorize a retry.
-    const optedIn = await readKept(CONSENT) === "allow" && !withdrawn;
+    const marker = consentMarker();
+    const optedIn = await readKept(CONSENT) === "allow" && !withdrawn && marker.exists && marker.textSync() === "allow";
     if (!optedIn && !ask) return "idle";
     let access = await Location.getForegroundPermissionsAsync();
     if (!access.granted && !access.canAskAgain) return "denied";
@@ -57,22 +61,30 @@ const source = createInboxWeather({
       withdrawn = true;
       await persist(() => keep(CONSENT, "allow"));
       if (started !== revision) return "idle";
+      if (!marker.exists) marker.create();
+      marker.writeSync("allow");
       withdrawn = false;
     }
     return await Location.hasServicesEnabledAsync() ? "granted" : "unavailable";
   },
-  disable() {
+  async disable() {
     revision++;
     withdrawn = true;
-    return persist(async () => {
-      try {
-        await forget(CONSENT);
-      } catch (error) {
-        // If only deletion failed, persist a refusal across a restart as well.
-        await keep(CONSENT, "deny").catch(() => {});
-        throw error;
-      }
-    });
+    // Remove the marker before yielding, even if a keychain write is still pending. Always
+    // attempt keychain revocation too, including when the filesystem is unavailable.
+    try {
+      const marker = consentMarker();
+      if (marker.exists) marker.delete();
+    } finally {
+      await persist(async () => {
+        try {
+          await forget(CONSENT);
+        } catch (error) {
+          await keep(CONSENT, "deny").catch(() => {});
+          throw error;
+        }
+      });
+    }
   },
   async watch(report) {
     const Location = locationModule()!;
