@@ -6,7 +6,6 @@ import {
   MAX_MENTIONS,
   MentionChips,
   MentionMenu,
-  RefChips,
   findTrigger,
   mentionKey,
   mentionOptions,
@@ -16,7 +15,9 @@ import {
   type DraftMention,
 } from "./MentionMenu";
 import type { Attachment, Bot, BotLook, BotVoice, Capability, MentionInput } from "./types";
-import { addRef, MAX_RAIL_REFS, refKey, type RailRef } from "./shared/composerRail";
+import { addRef, MAX_RAIL_REFS, refLabel, type RailRef } from "./shared/composerRail";
+import { promptSegments, referenceLabels, tagDeletion, tagLabels } from "./shared/promptTags";
+import { catalogWithOptions, insertTag, slashMenu } from "./shared/composerSlash";
 import {
   filterSlashOptions,
   sharedCatalogCache,
@@ -25,10 +26,10 @@ import {
   findSlashParent,
   insertSlashTag,
   isSideCommand,
+  matchCommandOptions,
   optionRows,
   parseSlashInput,
   resolveCommandOptions,
-  segmentSlashTags,
   stripSlashRange,
 } from "./slashCommand";
 import { useComposerVoice } from "./ComposerVoice";
@@ -59,7 +60,7 @@ type Props = {
   busyDelivery?: "steer" | "queue" | "interrupt";
   sending: boolean;
   change: (value: string) => void;
-  send: (options?: { attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" | "interrupt" }, onDispatch?: () => void) => Promise<boolean | void> | void;
+  send: (options?: { attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; promptTags?: string[]; delivery?: "steer" | "queue" | "interrupt" }, onDispatch?: () => void) => Promise<boolean | void> | void;
   stop?: () => void;
   canUpload?: boolean;
   canVoice?: boolean;
@@ -76,10 +77,10 @@ type Props = {
   people?: { id: string; name: string; hint?: string }[];
   /** Called when the user starts or stops typing in a multi-person chat. */
   onTyping?: (active: boolean) => void;
-  /** Records picked with "@" and "#", kept with the draft as rail chips. */
+  /** Records picked with "@" and "#", kept with their inline labels. */
   mentions?: DraftMention[];
   setMentions?: (list: DraftMention[]) => void;
-  /** People, bots and pull requests picked with "@" and "#": rail chips, joined to the text only when sent. */
+  /** People, bots and pull requests picked with "@" and "#". */
   refs?: RailRef[];
   setRefs?: (list: RailRef[]) => void;
   /** The bot this composer talks to, for the voice dock. */
@@ -192,8 +193,8 @@ export default function Composer({
     if (!onTyping) stopTyping();
   }, [onTyping]);
   const clampedCaret = Math.max(0, Math.min(caret, draft.length));
-  const slash = parseSlashInput(draft, clampedCaret);
-  const showCatalog = focused && !dismissed && !!slash;
+  const parsed = parseSlashInput(draft, clampedCaret);
+  const showCatalog = focused && !dismissed && !!parsed;
   const hasSlashText = /(?:^|[\s(\[{])\//.test(draft);
   const show = showCatalog;
   const side = isSideCommand(draft);
@@ -204,7 +205,7 @@ export default function Composer({
   const composerDock = useContext(ComposerDockContext);
   const trigger = findTrigger(draft, clampedCaret);
   const triggerOpen = focused && !dismissed && !!trigger;
-  const found = useMentionables(triggerOpen && (trigger?.sigil === "#" || trigger?.sigil === "@"), chatId, botId);
+  const found = useMentionables(triggerOpen || /(?:^|[\s([{])#/.test(draft), chatId, botId);
   const pulls = useProjectPulls(listPulls && triggerOpen && trigger?.sigil === "#" ? chatId : undefined, trigger?.query ?? "");
   const mentionChoices = trigger ? mentionOptions(trigger.sigil, trigger.query, found.data, members, pulls.value?.items, people, teammates) : [];
   // Spaces are allowed while the text still matches something.
@@ -214,7 +215,6 @@ export default function Composer({
     cancelBlur();
     const choice = mentionChoices[i];
     if (!choice || !trigger) return;
-    // A pick goes on the rail; the typed "@query" or "#query" leaves the message box.
     const m = choice.mention;
     if (m && !mentions.some((x) => mentionKey(x) === mentionKey(m))) {
       if (mentions.length >= MAX_MENTIONS) {
@@ -231,14 +231,12 @@ export default function Composer({
       }
       setRefs(list);
     }
-    const before = draft.slice(0, trigger.start);
-    const after = draft.slice(clampedCaret);
-    const next = /\s$/.test(before) || !before ? before + after.replace(/^ /, "") : before + after;
-    change(next);
-    const at = before.length;
-    setCaret(at);
+    const next = insertTag(draft, trigger.start, clampedCaret, choice.token);
+    change(next.text);
+    setCaret(next.caret);
     setIndex(0);
-    placeCaret.current = { at, value: next };
+    dismiss(true);
+    placeCaret.current = { at: next.caret, value: next.text };
   }
   // The caret goes after an inserted mention in the same commit, before the next key arrives.
   const placeCaret = useRef<{ at: number; value: string }>(undefined);
@@ -273,7 +271,7 @@ export default function Composer({
     return () => clearTimeout(t);
   }, [stopPhase]);
   // Enter guides an active reply. Queue explicitly saves a separate turn.
-  const hasContent = !!draft.trim() || mentions.length > 0 || refs.length > 0;
+  const hasContent = !!draft.trim() || mentions.some(m => m.kind === "board");
   const ready = hasContent || files.length > 0;
   const noFiles = noFilesWhy({ textOnly, group: !!members?.length });
   function addFiles(list: Attachment[]) {
@@ -387,7 +385,8 @@ export default function Composer({
         delivery: override ?? busyDelivery,
         ...(submittedFiles.length && { attachments: submittedFiles }),
         ...(quote && { quote }),
-        ...(mentions.length && { mentions: mentions.map(toInput) }),
+        ...(activeMentions.length && { mentions: activeMentions.map(toInput) }),
+        ...(labels.length && { promptTags: labels }),
       }, () => {
         dispatched = true;
         setFiles([]);
@@ -455,13 +454,22 @@ export default function Composer({
       clearTimeout(again);
     };
   }, [needCatalog, botId, chatId, sourceKey]);
-  const knownCaps = useMemo(() => {
-    if (!pickedCaps.length) return choices;
-    const seen = new Set(choices.map((c) => c.command.toLowerCase()));
-    return [...choices, ...pickedCaps.filter((c) => !seen.has(c.command.toLowerCase()))];
-  }, [choices, pickedCaps]);
-  const segments = useMemo(() => segmentSlashTags(draft, knownCaps), [draft, knownCaps]);
-  const hasInlineTags = segments.some((s) => s.kind !== "text");
+  const knownCaps = useMemo(() => catalogWithOptions(choices, pickedCaps), [choices, pickedCaps]);
+  const slash = slashMenu(parsed, knownCaps);
+  const segments = useMemo(() => promptSegments(draft, knownCaps, referenceLabels(
+    refs.map(refLabel), mentions, [...(people ?? []), ...(members?.length ? [...members, { name: "everyone" }] : teammates ?? [])], found.data,
+  )), [draft, knownCaps, refs, mentions, people, members, teammates, found.data]);
+  const labels = tagLabels(segments);
+  const hasInlineTags = labels.length > 0;
+  const activeMentions = mentions.filter(m => m.kind === "board" || labels.includes("#" + m.label));
+  useEffect(() => {
+    if (activeMentions.length !== mentions.length) setMentions(activeMentions);
+    const kept = refs.filter(ref => labels.includes(refLabel(ref)));
+    if (kept.length !== refs.length) setRefs(kept);
+  }, [activeMentions, mentions, labels, refs, setMentions, setRefs]);
+  useLayoutEffect(() => {
+    if (backdrop.current && input.current) backdrop.current.scrollTop = input.current.scrollTop;
+  }, [draft, hasInlineTags]);
   const query = (slash?.query ?? "").toLowerCase();
   const atStart = slash ? slash.start === 0 : true;
   const parent =
@@ -469,14 +477,14 @@ export default function Composer({
       ? findSlashParent(knownCaps, slash.parent, atStart)
       : undefined;
   // Subcommands typed so far ("/skill at tomorrow") pick the level of the skill's options that is offered.
-  const subOptions = slash?.mode === "subcommand" && parent ? resolveCommandOptions(parent.options, slash.path) : [];
+  const subOptions = slash?.mode === "subcommand" && parent ? matchCommandOptions(resolveCommandOptions(parent.options, slash.path), query) : [];
   const options: Capability[] =
     slash?.mode === "subcommand"
       ? parent
         ? optionRows(parent, { name: [parent.name, ...slash.path].join(" "), command: [parent.command, ...slash.path].join(" ") }, subOptions)
         : []
       : choices;
-  const matches = filterSlashOptions(options, query, busy, slash?.mode === "subcommand", atStart);
+  const matches = slash?.mode === "subcommand" ? options : filterSlashOptions(options, query, busy, false, atStart);
   const visible =
     showCatalog && (slash?.mode !== "subcommand" || (!!subOptions.length && !!matches.length));
   const selected = Math.min(index, Math.max(0, matches.length - 1));
@@ -531,7 +539,7 @@ export default function Composer({
       }}
     >
       {voice.strip}
-      {(quote || mentions.length > 0 || refs.length > 0 || attachError) && (
+      {(quote || mentions.some(m => m.kind === "board") || attachError) && (
         <div className="composer-extras">
           {quote && (
             <div className="reply-quote">
@@ -542,12 +550,7 @@ export default function Composer({
               </button>
             </div>
           )}
-          {(mentions.length > 0 || refs.length > 0) && (
-            <div className="composer-chips">
-              <RefChips list={refs} remove={(ref) => setRefs(refs.filter((x) => refKey(x) !== refKey(ref)))} openLink={(url) => void window.botkins.openLink(url)} />
-              <MentionChips list={mentions} remove={(m) => setMentions(mentions.filter((x) => x !== m))} />
-            </div>
-          )}
+          <MentionChips list={mentions.filter(m => m.kind === "board")} remove={(m) => setMentions(mentions.filter((x) => x !== m))} />
           {attachError && (
             <small className="attach-error" role="alert">
               {attachError}
@@ -593,8 +596,8 @@ export default function Composer({
                 seg.kind === "text" ? (
                   <Fragment key={i}>{seg.text}</Fragment>
                 ) : (
-                  <mark key={i} className={"composer-tag composer-tag-" + seg.kind}>
-                    {seg.text}
+                  <mark key={i} className="prompt-tag">
+                    <b>{seg.text[0]}</b>{seg.text.slice(1)}
                   </mark>
                 ),
               )}
@@ -659,19 +662,17 @@ export default function Composer({
               request!.focus();
               return;
             }
-            // Backspace at the very start takes the last chip off the rail.
-            if (
-              (mentions.length || refs.length) &&
-              e.key === "Backspace" &&
-              !e.metaKey &&
-              !e.ctrlKey &&
-              !e.altKey &&
-              e.currentTarget.selectionStart === 0 &&
-              e.currentTarget.selectionEnd === 0
-            ) {
+            const edit = !e.metaKey && !e.ctrlKey && !e.altKey &&
+              tagDeletion(draft, segments, e.currentTarget.selectionStart, e.currentTarget.selectionEnd, e.key);
+            if (edit) {
               e.preventDefault();
-              if (refs.length) setRefs(refs.slice(0, -1));
-              else setMentions(mentions.slice(0, -1));
+              change(edit.text);
+              setCaret(edit.caret);
+              placeCaret.current = { at: edit.caret, value: edit.text };
+              setIndex(0);
+              dismiss(true);
+              if (edit.text.trim()) pulseTyping();
+              else stopTyping();
               return;
             }
             if (mentioning && !visible) {
@@ -882,22 +883,22 @@ export default function Composer({
               >
                 <span>
                   <strong>
-                    /{c.name}
+                    {slash?.mode === "subcommand" ? c.name.split(" ").at(-1) : "/" + c.name}
                     {!!c.aliases?.length && (
                       <span className="aliases">
                         {" "}
                         {c.aliases.map((a) => "/" + a).join(" · ")}
                       </span>
                     )}
-                    {!!c.hint && c.kind !== "Tool" && <span className="aliases"> {c.hint}</span>}
+                    {!!c.hint && c.kind !== "Tool" && <span className={slash?.mode === "subcommand" ? "option-hint" : "aliases"}> {c.hint}</span>}
                   </strong>
                   <small>{c.description}</small>
                 </span>
-                <em>
+                {slash?.mode !== "subcommand" && <em>
                   {c.kind === "Skill" && c.source === "plugin"
                     ? "Plugin skill"
                     : c.kind}
-                </em>
+                </em>}
               </button>
             ))
           )}

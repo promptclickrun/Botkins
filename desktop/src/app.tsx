@@ -906,7 +906,7 @@ function App() {
       }
     });
   }
-  async function send(key: string, options?: { attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" | "interrupt" }, onDispatch?: () => void) {
+  async function send(key: string, options?: { attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; promptTags?: string[]; delivery?: "steer" | "queue" | "interrupt" }, onDispatch?: () => void) {
     const fileCount = options?.attachments?.length ?? 0;
     const rawPrompt = withRail(drafts.get(key).trim(), draftRefs[key]);
     const prompt = rawPrompt || (fileCount === 1 ? "See the attached file." : fileCount > 1 ? "See the attached files." : draftMentions[key]?.length ? RECORDS_ONLY_TEXT : "");
@@ -999,7 +999,7 @@ function App() {
       }
       const clientMessageId = crypto.randomUUID();
       const message = { role: "user" as const, clientMessageId, text: prompt, time: Date.now(),
-        quote: options?.quote, attachments: options?.attachments, mentions: draftMentions[key],
+        quote: options?.quote, attachments: options?.attachments, mentions: draftMentions[key], promptTags: options?.promptTags,
         ...(key !== "home" && chat?.projectChat && { agent: messageAgent(chat) }) };
       const remote = state?.remote?.using;
       const legacy = remote && !remote.capabilities.includes("client-message-id-v1") ? {

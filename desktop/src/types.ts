@@ -378,6 +378,7 @@ export type Message = {
   router?: RouterTrace;
   reactions?: { actor: string; emoji: string }[];
   clientMessageId?: string;
+  promptTags?: string[];
   voiceId?: string;
   voiceCaption?: string;
   /** The text only repeats this message's A2UI cards (for notifications and search): show just the cards. */
@@ -2926,7 +2927,7 @@ declare global {
       send(
         id: string,
         text: string,
-        options?: { clientMessageId?: string; attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" | "interrupt"; agent?: MessageAgent; tz?: string; location?: MessageLocation },
+        options?: { clientMessageId?: string; promptTags?: string[]; attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" | "interrupt"; agent?: MessageAgent; tz?: string; location?: MessageLocation },
       ): Promise<void>;
       stop(id: string): Promise<void>;
       /** Stops one helper or background command of the chat's turn, by its id (a helper's id is the id of the step that started it). "stop-helper-v1". */

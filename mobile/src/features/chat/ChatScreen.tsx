@@ -964,7 +964,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   /** `fromComposer`: what the person wrote, so a pinned card and a quote go with it. A reply's own buttons send plain text. */
   const send = (value: string, options?: SendOptions, fromComposer = true, mentions: DraftMention[] = []): Promise<boolean> => {
     const typed = value.trim();
-    // People, bots and pull requests on the rail join the text here, never in the field (rail.ts).
+    // Expand picked pull requests into links without moving them in the prompt.
     const composed = withRail(typed, fromComposer ? options?.refs : undefined);
     // "/btw" and "/ask" are answered beside the chat, also while the bot works.
     const asked = fromComposer && chatId ? sideQuestionOf(composed) : null;
@@ -997,6 +997,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     let sent: Omit<SendOptions, "command"> | undefined = options
       ? {
           ...(options.mentions ? { mentions: options.mentions } : {}),
+          ...(options.promptTags ? { promptTags: options.promptTags } : {}),
           ...(options.attachments ? { attachments: options.attachments } : {}),
           ...(options.quote ? { quote: options.quote } : {}),
         }
@@ -1022,6 +1023,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     const before = { length: view?.total ?? chat?.count ?? 0, waiting: waitingCopies(message, queued), clientMessageId: withIds ? clientMessageId : undefined };
     const agent = projectChat ? messageAgent(agentBot?.id, agentPick) : undefined;
     const bubble = { role: "user" as const, text: message, clientMessageId, time: Date.now(), attachments: sent?.attachments, quote: quoted, ...(agent && { agent }),
+      promptTags: sent?.promptTags,
       mentions: card && boardMentions ? [{ kind: "board" as const, id: card.id, label: card.title, body: card.body, board: card.kind }, ...mentions].slice(0, MAX_MENTIONS) : mentions };
     const legacy = withIds ? undefined : { from: before.length, queued: new Set(queued?.map(q => q.id)) };
     const delivery = options?.delivery ?? useChatPrefs.getState().busyDelivery ?? "steer";

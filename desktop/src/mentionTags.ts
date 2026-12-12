@@ -1,3 +1,5 @@
+import { labelSpans } from "./shared/promptTags.ts";
+
 // "@Name" in a message, drawn as a tag when Name is someone in the chat: the owner, a team member or
 // one of its bots. Nothing is stored for it: the tag is found when the message is drawn, so it also
 // works for messages written before tags, and for a bot's reply that names a person.
@@ -64,19 +66,33 @@ type MdNode = { type: string; value?: string; children?: MdNode[]; data?: unknow
 const KEPT = new Set(["code", "inlineCode", "link", "linkReference", "image", "imageReference", "definition", "html", "chatFile", "chatMedia"]);
 
 /** A Markdown rule that turns each "@Name" of the text into a tag: `<span data-mention="key">@Name</span>`. */
-export function mentionMarkup(names: readonly MentionName[]) {
+export function mentionMarkup(names: readonly MentionName[], labels: readonly string[] = []) {
   const sorted = mentionNames(names);
+  const prompt = (value: string): MdNode => ({ type: "promptTag", data: { hName: "span", hProperties: { "data-prompt-tag": value } }, children: [{ type: "text", value }] });
   return () => (tree: MdNode) => {
     const walk = (node: MdNode) => {
       if (!node.children) return;
       const next: MdNode[] = [];
       for (const child of node.children) {
-        if (KEPT.has(child.type)) next.push(child);
+        if (KEPT.has(child.type)) {
+          const link = child.type === "link" && child.children?.length === 1 ? child.children[0] : undefined;
+          if (link?.type === "text" && link.value?.startsWith("#") && labels.includes(link.value)) child.children = [prompt(link.value)];
+          next.push(child);
+        }
         else if (child.type === "text" && child.value) {
-          for (const piece of splitMentions(child.value, names, sorted)) {
-            if (typeof piece === "string") next.push({ type: "text", value: piece });
-            else next.push({ type: "personMention", data: { hName: "span", hProperties: { "data-mention": piece.key } }, children: [{ type: "text", value: piece.text }] });
+          const plain = (value: string) => {
+            for (const piece of splitMentions(value, names, sorted)) {
+              if (typeof piece === "string") next.push({ type: "text", value: piece });
+              else next.push({ type: "personMention", data: { hName: "span", hProperties: { "data-mention": piece.key } }, children: [{ type: "text", value: piece.text }] });
+            }
+          };
+          let from = 0;
+          for (const { start, end } of labelSpans(child.value, labels)) {
+            if (start > from) plain(child.value.slice(from, start));
+            next.push(prompt(child.value.slice(start, end)));
+            from = end;
           }
+          if (from < child.value.length) plain(child.value.slice(from));
         } else {
           walk(child);
           next.push(child);

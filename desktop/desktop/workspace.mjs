@@ -339,6 +339,16 @@ import { CacheWindowTracker, isSameModelFamily, toolSetHash } from "./cache-wind
 // This identifier only correlates a local bubble with its echo. The host still owns every queue and run ID.
 const clientMessageTag = id => typeof id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(id) ? { clientMessageId: id } : {};
 
+// Display metadata only. Never trust the sender to supply extra words or record identities.
+function messageTags(text, labels) {
+  if (!Array.isArray(labels) || typeof text !== "string") return {};
+  const promptTags = [...new Set(labels.slice(0, 64).filter(label =>
+    typeof label === "string" && label.length <= 512 && /^[/@#]\S[^\r\n]*$/.test(label) &&
+    (text.includes(label) || (label.startsWith("#") && text.includes(label.replace(/[[\]\\]/g, "\\$&"))))
+  ))];
+  return promptTags.length ? { promptTags } : {};
+}
+
 function textFieldOptional(text) {
   if (typeof text !== "string" || text.length > 4000)
     throw new Error("Use up to 4,000 characters for question instructions.");
@@ -2208,7 +2218,7 @@ export class Workspace {
   }
   send(chatId, text, options = {}) {
     if (this.closing) throw new Error("Botkins is closing");
-    const { attachments: files, quote: rawQuote, mentions: rawMentions, voiceId, clientMessageId, author, from, also: rawAlso, proactiveCheck, merged: rawMerged, allowScript, keepTitle, agent: rawAgent, routerPolicy: rawPolicy, dispatchModel: rawDispatchModel, ...context } = options;
+    const { attachments: files, quote: rawQuote, mentions: rawMentions, promptTags, voiceId, clientMessageId, author, from, also: rawAlso, proactiveCheck, merged: rawMerged, allowScript, keepTitle, agent: rawAgent, routerPolicy: rawPolicy, dispatchModel: rawDispatchModel, ...context } = options;
     // The Botkins Router policy routed work hands on (a task, a pipeline stage): checked, and only from Botkins itself
     // (the Link drops it: link/methods.mjs). A member's or a channel's message never carries one.
     const routerPolicy = !author?.memberId ? policyField(rawPolicy) : null;
@@ -2236,13 +2246,14 @@ export class Workspace {
     if (agentSent) context.agentOrigin = agentSent;
     if (chat?.main && !agentSent && MAIN_RESET.test(prompt.trim())) return this.changeMainFork(chat.id, "reset", undefined, undefined, author?.memberId ?? "owner");
     if (chat && !agentSent && RELOAD_TOOLS.test(prompt.trim())) return this.reloadTools(chat.id);
-    if (chat && !agentSent && COST_COMMAND.test(prompt.trim())) return this.costCommand(chat.id, prompt, { ...context, author, allowScript, from, proactiveCheck });
+    if (chat && !agentSent && COST_COMMAND.test(prompt.trim())) return this.costCommand(chat.id, prompt, { ...context, author, allowScript, from, proactiveCheck, promptTags, clientMessageId });
     if (chat && !agentSent && PAIR_COMMAND.test(prompt.trim())) {
       return this.runPairCommand(chat.id, prompt, {
         ...context,
         author,
         allowScript,
         clientMessageId,
+        promptTags,
         from,
         proactiveCheck,
       });
@@ -2341,6 +2352,7 @@ export class Workspace {
       role: "user",
       text: prompt,
       ...clientMessageTag(clientMessageId),
+      ...messageTags(prompt, promptTags),
       runId: run.id,
       time: chat.time,
       // A routine's, a task's or a panel refresh's prompt: no person wrote it. Kept on the message, so a
@@ -2515,6 +2527,7 @@ export class Workspace {
       const itemLoc = this.ownerMessageLocation(chat, item);
       if (itemLoc && run?.id) this.turnLocations.set(run.id, itemLoc);
       const added = { role: "user", text: textField(item.text, 32000, "message"), ...clientMessageTag(item.clientMessageId), steeredRunId: run.id, joined: true, time: Date.now(),
+        ...messageTags(item.text, item.promptTags),
         ...(itemTz && { tz: itemTz }),
         ...(item.author && { author: item.author }),
         ...((item.from || item.agentOrigin) && { from: item.from ?? item.agentOrigin }),
@@ -2675,6 +2688,7 @@ export class Workspace {
       id: randomUUID(),
       steer: effectiveDelivery === "steer",
       ...clientMessageTag(options.clientMessageId),
+      ...messageTags(text, options.promptTags),
       ...(queuedTz && { tz: queuedTz }),
       ...(queuedLoc && { location: queuedLoc }),
       ...(options.notify === false && { notify: false }),
@@ -2764,6 +2778,7 @@ export class Workspace {
           else commitInterim(chat, task.run, task);
           if (steerTz && task.run?.recovery && isOwnerOnlyChat(this, chat)) task.run.recovery.tz = steerTz;
           addUserMessage(chat, { role: "user", text: item.text, ...clientMessageTag(item.clientMessageId), steeredRunId: task.run.id, time: Date.now(),
+            ...messageTags(item.text, item.promptTags),
             ...(item.agent && { agent: item.agent }),
             ...(steerTz && { tz: steerTz }),
             ...(item.author && { author: item.author }),
@@ -2913,6 +2928,7 @@ export class Workspace {
         attachments: next.attachments,
         quote: next.quote,
         mentions: next.mentions,
+        promptTags: next.promptTags,
         author: next.author,
         ...(next.from && { from: next.from }),
         ...(next.agentOrigin && { agentOrigin: next.agentOrigin }),
@@ -2954,6 +2970,7 @@ export class Workspace {
             role: "user",
             text: next.text,
             ...clientMessageTag(next.clientMessageId),
+            ...messageTags(next.text, next.promptTags),
             runId: run.id,
             time,
             ...(next.author && { author: next.author }),
@@ -3014,10 +3031,11 @@ export class Workspace {
     // A turn that began with several messages begins with all of them again.
     const merged = chat.messages
       .filter((m) => m.role === "user" && m.steeredRunId === runId && m.joined)
-      .map(({ text, quote, attachments, mentions, author, from, tz }) => ({ text, quote, attachments, mentions, author, ...(from && { from }), ...(tz && { tz }) }))
+      .map(({ text, quote, attachments, mentions, promptTags, author, from, tz }) => ({ text, quote, attachments, mentions, promptTags, author, ...(from && { from }), ...(tz && { tz }) }))
       .filter((item) => this.canSend(chat, item));
     return this.submit(chat.id, message.text, {
       attachments,
+      promptTags: message.promptTags,
       quote: message.quote,
       author: message.author,
       // Sent again by whoever asks, it is still its writer's message: an outside agent's turn does
@@ -6228,6 +6246,7 @@ export class Workspace {
       role: "user",
       text: prompt,
       ...clientMessageTag(options.clientMessageId),
+      ...messageTags(prompt, options.promptTags),
       time: now,
     });
     chat.messages.push({

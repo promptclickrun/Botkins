@@ -56,6 +56,22 @@ function shown(node: unknown): string {
   return "";
 }
 
+test("sent prompt tags leave code alone and keep task and pull actions", async (t) => {
+  const opened: string[] = [];
+  const screen = await mount(el(Markdown, {
+    text: "Ask @Pip for /alarm at 7. See #Launch and [#1 Fix](https://github.com/sample/app/pull/1) or `/alarm at`.",
+    inline: true, promptTags: ["@Pip", "/alarm at", "#Launch", "#1 Fix"],
+    tagAction: (label: string) => label === "#Launch" ? () => opened.push(label) : undefined,
+  }));
+  t.after(screen.unmount);
+  assert.equal(shown(screen.root.toJSON()), "Ask @Pip for /alarm at 7. See #Launch and #1 Fix or /alarm at.");
+  const tags = screen.root.root.findAll(n => n.props.style?.backgroundColor === "accentSoft");
+  assert.deepEqual(tags.map(shown), ["@Pip", "/alarm at", "#Launch", "#1 Fix"]);
+  tags[2].props.onPress();
+  assert.deepEqual(opened, ["#Launch"]);
+  assert.equal(tags[3].parent?.props.accessibilityRole, "link");
+});
+
 test("a finished message's Markdown is parsed once across unmount and remount, by its identity and text", async () => {
   const text = "# Title\n\nSome **bold** text with `code` and a [link](https://example.com).\n\n- one\n- two\n\nFootnote here.[^1]\n\n[^1]: The note.\n";
   lexed = 0;

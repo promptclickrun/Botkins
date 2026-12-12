@@ -51,10 +51,7 @@ export function findTrigger(text: string, caret: number): Trigger | null {
   return { sigil: match[1] as Sigil, query: match[2], start: at - match[2].length - 1, end: at };
 }
 
-/**
- * A record picked with "#" or "@": a project, task/epic, wiki page or file. It sits on the rail as a
- * chip, never in the text, and is sent as a MentionInput that the computer turns into context.
- */
+/** A picked #label keeps its record identity for the computer to resolve as context. */
 export type DraftMention =
   | { kind: "project"; id: string; label: string }
   | { kind: "task"; id: string; label: string; taskKind?: "task" | "epic" }

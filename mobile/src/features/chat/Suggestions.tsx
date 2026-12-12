@@ -21,9 +21,9 @@ export type Option = {
   title: string;
   subtitle?: string;
   leading: ReactNode;
-  /** A person, bot or pull request: a rail chip, joined to the text only when sent (rail.ts). */
+  /** A person, bot or pull request behind an inline label. */
   ref?: RailRef;
-  /** A record: a rail chip, sent as a mention that the computer turns into context. */
+  /** A record sent as a mention that the computer turns into context. */
   mention?: DraftMention;
   /** The slash command, skill, tool, or subcommand path to insert inline as a highlighted tag (without leading "/"). */
   slashCommand?: string;
@@ -121,7 +121,7 @@ export function optionRows(prefix: string, options: CommandOption[], query: stri
     .map((option) => ({
       key: "option:" + cleanPrefix + " " + option.name,
       group: "/" + cleanPrefix + " options",
-      title: "/" + cleanPrefix + " " + option.name + (option.hint ? " " + option.hint : ""),
+      title: option.name,
       subtitle: option.description || undefined,
       leading: <SquareSlash size={16} color={iconColor} strokeWidth={2.2} />,
       slashCommand: cleanPrefix + " " + option.name,
@@ -312,7 +312,7 @@ export function SuggestionList({ options, onPick, loading, note, label }: { opti
                   key={option.key}
                   accessible
                   accessibilityRole="button"
-                  accessibilityLabel={option.title + (option.subtitle ? ", " + option.subtitle : "")}
+                  accessibilityLabel={[option.title, option.option?.hint, option.subtitle].filter(Boolean).join(", ")}
                   underlayColor={colors.sunken}
                   activeUnderlayOpacity={0.6}
                   onPress={() => {
@@ -321,14 +321,23 @@ export function SuggestionList({ options, onPick, loading, note, label }: { opti
                   }}
                   style={{ minHeight: ROW, paddingHorizontal: 14, paddingVertical: space.sm, flexDirection: "row", alignItems: "center", gap: 10, borderBottomWidth: index === group.options.length - 1 ? 0 : StyleSheet.hairlineWidth, borderColor: colors.line }}
                 >
-                  <View pointerEvents="none" style={{ width: 22, alignItems: "center" }}>{option.leading}</View>
-                  <T pointerEvents="none" variant="callout" weight="500" numberOfLines={1} style={{ flexShrink: 0, maxWidth: "60%" }}>
-                    {option.title}
-                  </T>
-                  {!!option.subtitle && (
-                    <T pointerEvents="none" variant="footnote" color="muted" numberOfLines={1} style={{ flex: 1, minWidth: 0 }}>
-                      {option.subtitle}
-                    </T>
+                  {option.option ? (
+                    <View pointerEvents="none" style={{ flex: 1 }}>
+                      <T variant="callout" weight="600">{option.title}{!!option.option.hint && <T variant="footnote" color="accentText"> {option.option.hint}</T>}</T>
+                      {!!option.subtitle && <T variant="footnote" color="muted">{option.subtitle}</T>}
+                    </View>
+                  ) : (
+                    <>
+                      <View pointerEvents="none" style={{ width: 22, alignItems: "center" }}>{option.leading}</View>
+                      <T pointerEvents="none" variant="callout" weight="500" numberOfLines={1} style={{ flexShrink: 0, maxWidth: "60%" }}>
+                        {option.title}
+                      </T>
+                      {!!option.subtitle && (
+                        <T pointerEvents="none" variant="footnote" color="muted" numberOfLines={1} style={{ flex: 1, minWidth: 0 }}>
+                          {option.subtitle}
+                        </T>
+                      )}
+                    </>
                   )}
                 </Touchable>
               ))}

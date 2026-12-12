@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { mentionNames, splitMentions } from "../src/mentionTags.ts";
+import { mentionMarkup, mentionNames, splitMentions } from "../src/mentionTags.ts";
 import { authorOf, initialOf, messageSide, personColor, PERSON_COLORS, startsPersonRun } from "../src/messageSides.ts";
 import { centerSquare, payloadLength } from "../src/avatarImage.ts";
 import { LinkHost, REMOTE_METHODS } from "../desktop/link/index.mjs";
@@ -64,7 +64,6 @@ test("a name that is nobody in the chat, an email and a doubled @ stay plain tex
 test("a mention inside code is never a tag", async () => {
   const { unified } = await import("unified");
   const { default: remarkParse } = await import("remark-parse");
-  const { mentionMarkup } = await import("../src/mentionTags.ts");
   const tree = unified().use(remarkParse).parse("Hey @Colt, run `@Pip go` then:\n\n```\n@Sam Lee\n```\n\n[@Colt](https://x.test) and **@sam lee**");
   mentionMarkup(NAMES)()(tree);
   const found = [];
@@ -225,4 +224,17 @@ test("people lists carry each person's picture: the team, the owner's view, a me
   assert.equal(sam.team.people.find((person) => person.id === "owner").avatar, jpeg(256));
   const kim = filterParts({ meta: { name: "Mac" }, team: owned }, host.principalOfMember("m_kim"), team);
   assert.equal("avatar" in kim.meta.you, false, "a member with no picture has none in meta.you");
+});
+
+test("the sent tag keeps its subcommand and a linked pull stays a link", () => {
+  const tree = { type: "root", children: [
+    { type: "text", value: "Ask @Pip for /alarm at 7 with " },
+    { type: "link", url: "https://github.com/sample/app/pull/1", children: [{ type: "text", value: "#1 Fix" }] },
+    { type: "inlineCode", value: "/alarm at" },
+  ] };
+  mentionMarkup([], ["@Pip", "/alarm at", "#1 Fix"])()(tree);
+  const tags = tree.children.filter(node => node.type === "promptTag");
+  assert.deepEqual(tags.map(node => node.children[0].value), ["@Pip", "/alarm at"]);
+  assert.equal(tree.children.at(-2).children[0].type, "promptTag");
+  assert.equal(tree.children.at(-1).type, "inlineCode");
 });

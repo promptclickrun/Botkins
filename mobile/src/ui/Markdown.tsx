@@ -21,6 +21,7 @@ import { codePalette, type CodeRun, heldHighlight, highlightLater } from "./high
 import { pullRequestUrl } from "../../link-host/pr-url.mjs";
 import { LinkHold, type LinkHoldApi, linkPress, MessageLink, openLink as defaultOpenLink } from "./LinkHold";
 import { type InlineTags, InlineTagsContext, withTags } from "./inlineTags";
+import { labelSpans } from "../../../desktop/src/shared/promptTags";
 import { parsedOnce, parseStreamingMarkdown, type MarkdownStreamCache } from "./markdownCache";
 import { codePreview, type CodePreview, FOLD_LINES } from "./codePreview";
 import { CELL_PAD, tableWidths } from "./tables";
@@ -563,8 +564,10 @@ const Footnotes = memo(function Footnotes({ notes, ctx }: { notes: Footnote[]; c
 
 const INLINE = /\[((?:\\.|[^\]\\\n])+)\]\((https?:\/\/[^\s)]+)\)|`([^`\n]+)`|(https?:\/\/[^\s<>]*[^\s<>.,;:!?'")\]])/g;
 
-function InlineOnly({ text, base, paths, plain }: { text: string; base: TextStyle; paths?: PathLinks; plain?: boolean }) {
-  const scale = useTheme().type;
+type PromptTags = { promptTags?: string[]; tagAction?: (label: string) => (() => void) | undefined };
+
+function InlineOnly({ text, base, paths, plain, promptTags, tagAction }: PromptTags & { text: string; base: TextStyle; paths?: PathLinks; plain?: boolean }) {
+  const { colors, type: scale } = useTheme();
   const tags = useContext(InlineTagsContext);
   const openLink = useContext(MessageLink);
   const hold = useContext(LinkHold);
@@ -572,7 +575,24 @@ function InlineOnly({ text, base, paths, plain }: { text: string; base: TextStyl
   const linkColor = String(base.color ?? "");
   const parts = useMemo(() => {
     const out: ReactNode[] = [];
-    const words = (piece: string, at: string) => withTags(piece, tags, linkColor || undefined, at, (rest, key) => withPaths(rest, paths, linkColor, key));
+    const tag = (value: string, key: string, onPress?: () => void) => (
+      <Text key={key} style={{ backgroundColor: colors.accentSoft, color: colors.ink }} {...(onPress && { onPress, accessibilityRole: "link" as const })}>
+        <Text style={{ backgroundColor: colors.accent, color: colors.onAccent, fontWeight: "700" }}>{value[0]}</Text>{value.slice(1)}
+      </Text>
+    );
+    const untagged = (piece: string, at: string) => withTags(piece, tags, linkColor || undefined, at, (rest, key) => withPaths(rest, paths, linkColor, key));
+    const words = (piece: string, at: string) => {
+      if (!promptTags?.length) return untagged(piece, at);
+      const nodes: ReactNode[] = [];
+      let from = 0;
+      for (const { start, end, label } of labelSpans(piece, promptTags)) {
+        if (from < start) nodes.push(untagged(piece.slice(from, start), at + "-" + from));
+        nodes.push(tag(piece.slice(start, end), at + "-tag" + start, tagAction?.(label)));
+        from = end;
+      }
+      if (from < piece.length) nodes.push(untagged(piece.slice(from), at + "-" + from));
+      return nodes;
+    };
     let last = 0;
     INLINE.lastIndex = 0;
     for (let match = INLINE.exec(text); match; match = INLINE.exec(text)) {
@@ -592,9 +612,10 @@ function InlineOnly({ text, base, paths, plain }: { text: string; base: TextStyl
         );
       else {
         const href = match[2] ?? match[4];
+        const label = plain ? match[0] : match[1]?.replace(/\\([[\]\\])/g, "$1") ?? match[4];
         out.push(
           <Text key={k} style={{ textDecorationLine: "underline", fontWeight: "600" }} {...linkPress(hold, href, () => openLink(href))} accessibilityRole="link">
-            {plain ? match[0] : match[1]?.replace(/\\([[\]\\])/g, "$1") ?? match[4]}
+            {promptTags?.includes(label) && pullRequestUrl(href) ? tag(label, k + "-pr") : label}
           </Text>,
         );
       }
@@ -602,7 +623,7 @@ function InlineOnly({ text, base, paths, plain }: { text: string; base: TextStyl
     }
     if (last < text.length) out.push(words(text.slice(last), "t" + last));
     return out;
-  }, [text, base, paths, linkColor, hold, scale, openLink, plain, tags]);
+  }, [text, base, paths, linkColor, hold, scale, openLink, plain, tags, colors, promptTags, tagAction]);
   return (
     <Text selectable maxFontSizeMultiplier={1.35} style={base}>
       {parts}
@@ -612,7 +633,7 @@ function InlineOnly({ text, base, paths, plain }: { text: string; base: TextStyl
 
 // ---------------------------------------------------------------------------------------------
 
-export type MarkdownProps = {
+export type MarkdownProps = PromptTags & {
   text: string;
   /** The text color. Defaults to the theme's ink. */
   color?: string;
@@ -656,7 +677,7 @@ function MarkdownWithPrefs(props: MarkdownProps) {
   return <MarkdownBody {...props} highlight={props.highlight ?? prefHighlight} wrapCode={props.wrapCode ?? prefWrap} />;
 }
 
-function MarkdownBody({ text, color, italic = false, size = "body", plain, inline: inlineOnly, highlight: doHighlight, wrapCode: wrap, foldCode = true, paths, streaming = false, cacheKey, width }: MarkdownProps & { highlight: boolean; wrapCode: boolean }) {
+function MarkdownBody({ text, color, italic = false, size = "body", plain, inline: inlineOnly, highlight: doHighlight, wrapCode: wrap, foldCode = true, paths, streaming = false, cacheKey, width, promptTags, tagAction }: MarkdownProps & { highlight: boolean; wrapCode: boolean }) {
   const { colors, type: scale } = useTheme();
   const openLink = useContext(MessageLink);
   const hold = useContext(LinkHold);
@@ -683,7 +704,7 @@ function MarkdownBody({ text, color, italic = false, size = "body", plain, inlin
     return { colors, scale, base, customInk, highlight: doHighlight, wrap, foldCode, notes, onLink: openLink, hold, paths, tags, width };
   }, [colors, scale, base, customInk, doHighlight, wrap, foldCode, noteKey, hold, paths, openLink, tags, width]);
 
-  if (inlineOnly || (plain && openLink !== defaultOpenLink)) return <InlineOnly text={text} base={base} paths={paths} plain={!inlineOnly && plain} />;
+  if (inlineOnly || (plain && openLink !== defaultOpenLink)) return <InlineOnly text={text} base={base} paths={paths} plain={!inlineOnly && plain} promptTags={promptTags} tagAction={tagAction} />;
   if (!parsed)
     return (
       <Text selectable maxFontSizeMultiplier={1.35} style={base}>

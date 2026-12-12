@@ -46,18 +46,7 @@
   text-align: right;
 }
 
-/* Chips: mentions and attachments share one wrapping row above the composer. */
-.composer-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-}
-.composer-chips > .attach-chips {
-  display: contents;
-}
-
-/* Inline highlighted tags for /skill, /skill subcommand, /tool:name, and /command inside the prompt box. */
+/* The editable layer owns selection and the caret. Only the highlights paint glyphs. */
 .composer-editor {
   display: grid;
   flex: 1;
@@ -89,8 +78,9 @@
   overflow: hidden;
   color: var(--ink);
 }
-.composer-editor.has-inline-tags > textarea {
+.composer-body > .composer-editor.has-inline-tags > textarea {
   color: transparent;
+  -webkit-text-fill-color: transparent;
   caret-color: var(--ink);
   scrollbar-width: none;
 }
@@ -98,11 +88,42 @@
   background: color-mix(in srgb, var(--accent) 26%, transparent);
   color: transparent;
 }
-.composer-highlights mark.composer-tag {
+.prompt-tag {
   background: var(--accent-soft);
-  color: var(--accent-text);
+  color: var(--ink);
   border-radius: 5px;
-  box-shadow: 0 0 0 2px var(--accent-soft);
+  box-shadow: 1px 0 0 1px var(--accent-soft);
+  box-decoration-break: clone;
+}
+.prompt-tag > b {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-radius: 4px 0 0 4px;
+  box-shadow: -1px 0 0 1px var(--accent);
+}
+/* Keep the textarea and mirror advances identical, including with proportional fonts. */
+.composer-highlights .prompt-tag > b {
+  font-weight: inherit;
+  -webkit-text-stroke: 0.45px currentColor;
+}
+.md .prompt-tag {
+  padding: 0 0.22em 0 0;
+  font-weight: 500;
+}
+.md .prompt-link {
+  display: inline;
+  padding: 0;
+  font: inherit;
+  vertical-align: baseline;
+  text-align: inherit;
+}
+.md .prompt-tag > b {
+  margin-right: 0.2em;
+  padding-inline: 0.22em;
+}
+.slash-menu .option-hint {
+  color: var(--accent-text);
+  font-weight: 400;
 }
 .mention-chip > svg {
   flex: none;
