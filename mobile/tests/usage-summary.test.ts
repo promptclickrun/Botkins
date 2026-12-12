@@ -101,7 +101,7 @@ test("the legacy limits link opens Plans without requesting a usage report", asy
 
 test("Usage, Model providers and the widget open Plans & limits through the owner-only Settings gate", async (t) => {
   const capabilities = ["provider-usage-v1"];
-  const { Usage, pushed, calls, app, imports, params } = load(legacy, capabilities);
+  const { Usage, pushed, calls, app, imports } = load(legacy, capabilities);
   const meta = { serverId: "h1", capabilities, you: { kind: "owner" } };
   const state = { ...app, pairings: [app.pairing], synced: true, link: "online", parts: { meta } };
   const shared = {
@@ -125,15 +125,14 @@ test("Usage, Model providers and the widget open Plans & limits through the owne
   }
   const widget = await mount(el(OpenUsage));
   await widget.unmount();
-  const [href] = pushed;
-  assert.deepEqual(pushed, [href, href, href]);
-  const route = typeof href === "string" ? { name: href.slice(1) } : { name: href.pathname.slice(1), params: href.params };
-  Object.assign(params, route.params);
-  const destination = () => settingsLayout({ route, children: el(Usage) });
+  assert.deepEqual(pushed, Array(3).fill("/settings/limits"));
+  const route = { name: "settings/limits" };
+  const Plans = phoneModule("../src/app/settings/limits", { "@/features/settings/Limits": imports["./Limits"] }).default;
+  const destination = () => settingsLayout({ route, children: el(Plans) });
   const before = calls.length;
   const page = await mount(destination());
   t.after(() => page.unmount());
-  assert.equal(page.root.root.findAllByType("PlansPage").length, 1, JSON.stringify(page.root.toJSON()));
+  assert.equal(page.root.root.findAllByType("PlansPage").length, 1, "the owner can open the dedicated Plans page");
   assert.equal(calls.length, before);
   meta.you.kind = "member";
   await act(async () => page.root.update(destination()));
