@@ -636,7 +636,12 @@ function MobileInlineVideoPlayer({ url, posterUrl, description }: { url: string;
   );
 }
 
-export function A2uiSurface({ chatId, surface, rich, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props) {
+export function A2uiSurface(props: Props) {
+  // A follow-up can delete a card while its message stays mounted. Retire its effects with it.
+  return props.surface.deleted ? null : <LiveA2uiSurface {...props} />;
+}
+
+function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData }: Props) {
   const theme = useTheme() as ReturnType<typeof useTheme> & { mono?: boolean };
   const { colors, dark } = theme;
   const isMono = Boolean(theme?.mono);
@@ -850,8 +855,6 @@ export function A2uiSurface({ chatId, surface, rich, preview = false, previewRes
       })();
     }
   }, [surface.pendingRendererCalls, surface.surfaceId, preview]);
-
-  if (surface.deleted) return null;
 
   const updatePointer = (pointer: string | null, nextVal: unknown) => {
     if (!pointer) return;

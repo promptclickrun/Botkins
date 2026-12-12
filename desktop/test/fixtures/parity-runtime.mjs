@@ -97,7 +97,7 @@ function stream(response, sequence, decision) {
   }) + "\n\n";
   response.writeHead(200, { "content-type": "text/event-stream" });
   response.end(chunk({ role: "assistant", ...delta }, null) +
-    chunk({}, call ? "tool_calls" : "stop", { usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }) + "data: [DONE]\n\n");
+    chunk({}, call ? "tool_calls" : "stop", { usage: decision.usage ?? { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }) + "data: [DONE]\n\n");
 }
 
 /**

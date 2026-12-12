@@ -293,6 +293,7 @@ export class OpenCodeSession extends ProviderSession {
         ...usageData({ input, output, cacheRead, cacheWrite, cacheWrite1h, ...(cacheWrite5m > 0 && { cacheWrite5m }) }),
         model: this.model.model,
         ...(resolvedModel && { resolvedModel }),
+        ...(child && { agentId: data.sessionID }),
         at: Date.now(),
       });
     turn.usage.input += input;
@@ -303,8 +304,8 @@ export class OpenCodeSession extends ProviderSession {
     turn.usage.cost += data.cost ?? 0;
     if (resolvedModel && !child) turn.resolvedModel = resolvedModel;
     if (!child) {
-      this.reportContext(data.tokens);
-      this.onStepUsage?.(data.tokens, cacheWrite1h);
+      const cache = this.onStepUsage?.(data.tokens, cacheWrite1h);
+      this.reportContext(data.tokens, cache);
     }
   }
   /**
@@ -418,7 +419,7 @@ export class OpenCodeSession extends ProviderSession {
     return this.turn?.contextBreakdown ?? this.lastContextBreakdown ?? null;
   }
   /** Reports one step's context fill for the chat's context window meter. */
-  reportContext(tokens) {
+  reportContext(tokens, cache) {
     if (!tokens) return;
     const currentTokens = (tokens.input ?? 0) + (tokens.output ?? 0) + (tokens.reasoning ?? 0) + (tokens.cache?.read ?? 0) + (tokens.cache?.write ?? 0);
     if (!(currentTokens > 0)) return;
@@ -427,6 +428,7 @@ export class OpenCodeSession extends ProviderSession {
     const resolved = rawBreakdown ? resolveContextBreakdown({ currentTokens, ...rawBreakdown }) : null;
     this.emit("session.usage_info", {
       currentTokens,
+      ...(cache?.expiresAt && { cache }),
       ...(tokenLimit > 0 && { tokenLimit }),
       ...(resolved && {
         systemTokens: resolved.system,

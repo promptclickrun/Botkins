@@ -118,8 +118,10 @@ test("reasoning, usage, context, subagents and todos are recorded for the main a
   assert.deepEqual(usage, { input: 30, output: 25, cacheRead: 50, cacheWrite: 30, billing: "credits", priced: false, requestCount: 2, cost: 0.03, aiCredits: 3, durationMs: 900, model: "m1" });
   assert.deepEqual(requests.map((r) => [r.model, r.input, r.cost]), [["m1", 20, null], ["m2", 10, null]]);
   // The window's makeup is kept for the context details popup; updatedAt is the time it was recorded.
-  const { updatedAt, ...context } = chat.context;
+  const { updatedAt, cache, ...context } = chat.context;
   assert.ok(updatedAt > 0);
+  assert.equal(cache.model, "m1", "the main request's cache survives a helper and a later context report");
+  assert.equal(cache.expiresAt, ws.chatCache(id).current.expiresAt);
   assert.deepEqual(context, { current: 3800, limit: 10000, messages: 4 });
   assert.deepEqual(run.agents.map((a) => [a.name, a.status]), [["Explorer", "Done"], ["Task", "Failed"]]);
   assert.equal(run.agents[1].detail, "boom");

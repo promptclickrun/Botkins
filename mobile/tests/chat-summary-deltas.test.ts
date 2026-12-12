@@ -113,9 +113,12 @@ test("the phone applies chat row patches, keeps unchanged rows, and recovers fro
   // A model call: the context changes, no list is sent, and every row stays the same object.
   const held = chats();
   const sent = wire.length;
-  first.context = { current: 5000, limit: 100_000, updatedAt: 2 };
+  first.context = { current: 5000, limit: 100_000, updatedAt: 2, cache: { status: "warm", ttlObserved: "5m", expiresAt: 300_000 } };
   backend.changed();
   await until(() => useApp.getState().contexts[first.id]?.current === 5000);
+  first.context = { ...first.context, cache: { ...first.context.cache, expiresAt: 540_000 } };
+  backend.changed();
+  await until(() => chatContext(useApp.getState(), held.find(row => row.id === first.id))?.cache?.expiresAt === 540_000);
   assert.equal(wire.length, sent, "no chat list went over the wire");
   assert.strictEqual(chats(), held);
 

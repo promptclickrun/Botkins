@@ -8,6 +8,38 @@ const MAX_JSON = 16 * 1024 * 1024;
 
 const count = (value) => (Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
 
+/** Keep-alives have no engine step event. Read only counts from the gateway's already parsed answer. */
+export function warmingUsage(api) {
+  let complete = false;
+  let failed = false;
+  let readTokens = 0, writeTokens = 0, write1hTokens = 0, inputTokens = 0;
+  return {
+    observe(data) {
+      if (!data || typeof data !== "object") return;
+      if (data.error || data.type === "error" || data.type === "response.failed" || data.type === "response.incomplete") failed = true;
+      if (api === "messages") {
+        if (data.type === "message_stop" || (data.type === "message" && data.stop_reason)) complete = true;
+        const usage = data.message?.usage ?? data.usage;
+        if (!usage) return;
+        readTokens = count(usage.cache_read_input_tokens ?? readTokens);
+        inputTokens = count(usage.input_tokens ?? inputTokens);
+        write1hTokens = count(usage.cache_creation?.ephemeral_1h_input_tokens ?? write1hTokens);
+        writeTokens = Math.max(count(usage.cache_creation_input_tokens ?? writeTokens), write1hTokens + count(usage.cache_creation?.ephemeral_5m_input_tokens));
+      } else {
+        if (api === "responses") complete ||= data.type === "response.completed" || data.status === "completed";
+        else complete ||= data.choices?.[0]?.finish_reason === "stop";
+        const usage = data.response?.usage ?? data.usage;
+        if (!usage) return;
+        readTokens = count(usage.input_tokens_details?.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens);
+        inputTokens = Math.max(0, count(usage.input_tokens ?? usage.prompt_tokens) - readTokens);
+      }
+    },
+    result() {
+      return complete && !failed && (readTokens || writeTokens) ? { readTokens, writeTokens, write1hTokens, inputTokens } : null;
+    },
+  };
+}
+
 /** Reads an answer's chunks; calls report({ cacheWrite1h, cacheWrite5m }) once, when Anthropic said the split. */
 export function cacheWriteReader(report) {
   const decoder = new TextDecoder();

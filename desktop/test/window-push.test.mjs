@@ -88,6 +88,17 @@ test("a live decision can resolve mid-stream without a new message, even during 
   assert.equal(page.held.state.tasks[0].status, "done");
 });
 
+test("a cache refresh reaches the window while another chat streams, even between full comparisons", () => {
+  const state = makeState({ chats: 2, messages: 1 });
+  const chat = state.chats[1];
+  chat.context = { cache: { status: "warm", expiresAt: 100 } };
+  const { page, tick } = setup(state, { every: 60_000 });
+  tick();
+  chat.context.cache = { ...chat.context.cache, expiresAt: 300_080 };
+  tick();
+  assert.equal(page.held.state.chats[1].context.cache.expiresAt, 300_080);
+});
+
 test("while nothing streams every push is the whole state", () => {
   const state = makeState({ chats: 3, messages: 3, steps: 2 });
   state.streams = {};
