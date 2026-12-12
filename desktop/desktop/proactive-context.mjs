@@ -1,6 +1,7 @@
 // Evidence is rebuilt from the bot's current, permitted sources at each wake. Only
 // the bounded packet for a running check and fingerprints for deduplication are saved.
 import { canUseProject } from "./access.mjs";
+import { isShowing } from "./board.mjs";
 import { memberCanSpaces } from "./team-turn.mjs";
 import { readProfile } from "./bot-profile-files.mjs";
 import { isPreciseLocationText } from "./continuity-guard.mjs";
@@ -40,11 +41,17 @@ export function personalEvidence(ws, botId, person) {
     }
   }
   const bot = ws.bot(botId);
+  const now = Date.now();
   if (person === "owner" || memberCanSpaces(person, ws.teamOf(), "view")) {
     const goals = ws.state.spaces.find((s) => s.builtin === "goals" && (s.createdBy ?? "owner") === person);
     if (goals) {
-      for (const item of ws.state.board.filter((i) => i.spaceId === goals.id && i.botId === botId && i.kind === "goal" && i.status === "open").slice(0, 4)) {
-        pushFact(fact("goal", item.id, item.title + " " + (item.body ?? ""), item.updatedAt, { type: "derived", from: [item.id] }));
+      const open = ws.state.board.filter((i) => i.spaceId === goals.id && i.botId === botId && i.kind === "goal" && isShowing(i, now));
+      open.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+      for (const item of open.slice(0, 4)) {
+        const due = Number.isFinite(item.deadlineAt) && Math.abs(item.deadlineAt) <= 8.64e15 ? `Due: ${new Date(item.deadlineAt).toISOString()}.` : "";
+        const progress = item.progressCount ? `Progress entries: ${item.progressCount}.` : "";
+        const text = [item.title, due, progress, item.body].filter(Boolean).join(" ");
+        pushFact(fact("goal", item.id, text, item.updatedAt, { type: "derived", from: [item.id] }));
       }
     }
   }
@@ -57,7 +64,6 @@ export function personalEvidence(ws, botId, person) {
   }).sort((a, b) => b.time - a.time);
   const runs = new Map(ws.state.runs.map((r) => [r.id, r]));
   let used = 0;
-  const now = Date.now();
   for (const chat of chats) {
     if (ws.chatPeople(chat.id).invited.length) continue;
     // A conversation the person is still in belongs to that chat's turn: the check waits until it goes quiet.

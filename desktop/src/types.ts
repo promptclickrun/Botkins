@@ -4847,7 +4847,7 @@ export type GoalWorkspaceDetail = {
 };
 
 export type GoalCreateInput = {
-  botId: string;
+  botId?: string;
   title: string;
   body?: string;
   category?: string;

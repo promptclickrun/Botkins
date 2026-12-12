@@ -325,8 +325,9 @@ export default function BoardPanel({
     if (!title || !primary || !window.botkins?.goalCreate || savingNewGoal) return;
     setSavingNewGoal(true);
     try {
+      const spaceId = mergedSources.find((source) => source.hostId === activeMergedHost)?.spaceId ?? targetSpace?.id;
       const created = await window.botkins.goalCreate({
-        botId: primary.id,
+        ...(spaceId ? { spaceId } : primary.hostId ? { botId: primary.id } : {}),
         title,
         category: newGoalCategory,
       });

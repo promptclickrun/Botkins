@@ -519,20 +519,19 @@ export class Board {
       }
       spaceId = parent.spaceId;
       resolvedBotId ??= parent.botId;
-    } else if (requestedSpaceId) {
-      const space = this.ws.spaces.get(requestedSpaceId);
+    } else {
+      const space = requestedSpaceId ? this.ws.spaces.get(requestedSpaceId) : this.ws.spaces.forCards(person, "goal");
       if (!space) throw new Error("Space not found.");
       if (!["own", "edit"].includes(this.ws.spaces.can(space, person))) {
         throw new Error("You don't have permission to add goals to " + space.name + ".");
       }
       spaceId = space.id;
-      resolvedBotId ??= this.ws.state.bots.find((b) => this.ws.spaces.seesBot(person, b.id))?.id;
-    } else {
-      const space = this.ws.spaces.forCards(person, "goal");
-      if (!["own", "edit"].includes(this.ws.spaces.can(space, person))) {
-        throw new Error("You don't have permission to add goals to " + space.name + ".");
+      if (resolvedBotId == null && space.builtin === "goals" && this.ws.spaces.maker(space) === person) {
+        const watchers = this.ws.state.bots.filter((bot) =>
+          (bot.createdBy ?? "owner") === person && this.ws.proactive?.active(bot.id, person) &&
+          this.ws.proactive.config(bot.id).watch.includes("context"));
+        if (watchers.length === 1) resolvedBotId = watchers[0].id;
       }
-      spaceId = space.id;
       resolvedBotId ??= this.ws.state.bots.find((b) => this.ws.spaces.seesBot(person, b.id))?.id;
     }
     if (!resolvedBotId) throw new Error("No bot is available for this goal.");
