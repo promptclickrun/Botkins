@@ -597,6 +597,7 @@ test("Composer places dock in-bounds above composer-surface and ChatScreen avoid
     },
     "@/state/hooks": {
       useChat: (id: string) => ({ id }),
+      useCan: () => true,
       usePart: () => undefined,
       useSettings: () => ({ teamwork: false }),
     },
