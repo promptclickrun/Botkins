@@ -246,9 +246,8 @@ const preferences = {
 };
 
 // ── Usage ───────────────────────────────────────────────────────────────────────────────────────
-const DAYS = { days: { type: "string", value: "7|30|90", about: "How many days to cover: 7, 30 or 90 (the default is 30)" } };
 const REPORT_DAYS = { days: { type: "string", value: "1|7|30|90", about: "How many days to cover: 1 (today), 7, 30 or 90 (the default is 30)" } };
-const daysOf = (context, allowed = [7, 30, 90]) => {
+const daysOf = (context, allowed = [1, 7, 30, 90]) => {
   if (context.options.days === undefined) return undefined;
   const days = Number(context.options.days);
   if (!allowed.includes(days)) throw usage("--days is " + allowed.slice(0, -1).join(", ") + " or " + allowed.at(-1) + ".");
@@ -502,9 +501,9 @@ const usageGroup = {
     },
     export: {
       summary: "Export usage as CSV, PNG or HTML: each turn, a tab of the Usage screen, or the full report",
-      usage: "botkins usage export [--days <7|30|90>] [--harness <id>] [--format <csv|png|html>] [--tab <tab>] [--scope <view|full>] [--orientation <portrait|landscape>] [--output <path>] [--yes]",
+      usage: "botkins usage export [--days <1|7|30|90>] [--harness <id>] [--format <csv|png|html>] [--tab <tab>] [--scope <view|full>] [--orientation <portrait|landscape>] [--output <path>] [--yes]",
       options: {
-        ...DAYS,
+        ...REPORT_DAYS,
         ...HARNESS,
         format: { type: "string", value: "csv|png|html", about: "The kind of file. Without --format, --tab or --scope it is one CSV row for each turn" },
         tab: { type: "string", value: "overview|context|harnesses|models|bots|activity|limits", about: "The Usage tab to export (the default is overview)" },

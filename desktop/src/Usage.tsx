@@ -854,7 +854,7 @@ function ExportDialog({ days, range, harness, botId, botLabel, tab, close, done 
     try {
       const dark = document.documentElement.dataset.mode === "dark";
       const saved = await api.saveUsageExport({
-        days,
+        days: range && days === 1 ? 7 : days,
         tab,
         scope,
         format,
@@ -899,7 +899,7 @@ function ExportDialog({ days, range, harness, botId, botLabel, tab, close, done 
         set={setScope}
         options={EXPORT_SCOPES.map((s) =>
           s.id === "view"
-            ? { ...s, note: tabName + " · " + (range ? rangeLabel(range) : days + " days") + (harness ? " · " + harness : "") + (botLabel ? " · " + botLabel : "") }
+            ? { ...s, note: tabName + " · " + (range ? rangeLabel(range) : days === 1 ? "Today" : days + " days") + (harness ? " · " + harness : "") + (botLabel ? " · " + botLabel : "") }
             : s,
         )}
       />
@@ -1624,8 +1624,7 @@ export default function Usage({
             <button
               type="button"
               className="btn small"
-              disabled={!report?.totals.turns || days === 1}
-              title={days === 1 ? "Exports cover 7, 30 or 90 days" : undefined}
+              disabled={!report?.totals.turns}
               onClick={() => {
                 if (canExport) {
                   setExporting(true);
@@ -1633,7 +1632,7 @@ export default function Usage({
                 }
                 const legacyFilter: UsageFilter | undefined = harness || range ? { ...(harness && { harness }), ...(range && { range }) } : undefined;
                 void api
-                  .exportUsage(days, legacyFilter)
+                  .exportUsage(range && days === 1 ? 7 : days, legacyFilter)
                   .then((saved) => setNote(saved ? "Exported." : ""))
                   .catch((e) => setError(String(e)));
               }}
@@ -1661,8 +1660,6 @@ export default function Usage({
           <button
             type="button"
             className="btn small"
-            disabled={days === 1}
-            title={days === 1 ? "Exports cover 7, 30 or 90 days" : undefined}
             onClick={() => setExporting(true)}
           >
             <Download size={14} />

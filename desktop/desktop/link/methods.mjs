@@ -524,7 +524,7 @@ function fileArgs(method, args) {
     case "exportUsageFile": {
       // The Usage screen's export ("usage-export-v1"): the computer checks the rest (usage-export.mjs).
       if (!only(object, Object.keys(object).filter((key) => ["days", "harness", "botId", "range", "tab", "scope", "format", "orientation", "dark"].includes(key))) || !Object.keys(object).length) refuse("Choose what to export.");
-      if (![7, 30, 90].includes(object.days) || !["view", "full"].includes(object.scope) || !["csv", "png", "html"].includes(object.format) || typeof object.tab !== "string" || object.tab.length > 20) refuse("Choose what to export.");
+      if (![1, 7, 30, 90].includes(object.days) || !["view", "full"].includes(object.scope) || !["csv", "png", "html"].includes(object.format) || typeof object.tab !== "string" || object.tab.length > 20) refuse("Choose what to export.");
       if (object.orientation !== undefined && !["portrait", "landscape"].includes(object.orientation)) refuse("Choose portrait or landscape.");
       const harness = object.harness === undefined || object.harness === null || object.harness === "" ? undefined : usageHarness({ harness: object.harness });
       let botId;

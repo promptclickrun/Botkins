@@ -27,6 +27,7 @@ import {
   overviewMetrics,
   quietColor,
   rangeLabel,
+  RANGES,
   bucketLabel,
   sortChatContextRows,
   SOURCE_COLORS,
@@ -315,9 +316,9 @@ export function usageHtml(page: Page) {
     ? (page.report.bots?.find((b) => b.id === request.botId)?.name ?? page.report.byBot.find((b) => b.botId === request.botId)?.name ?? request.botId)
     : "";
   const made = page.made.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
-  const span = request.range ? rangeLabel(request.range, "en-US") : "last " + page.report.days + " days";
+  const span = request.range ? rangeLabel(request.range, "en-US") : page.report.days === 1 ? "today" : "last " + page.report.days + " days";
   const filters = (report: Report, harness: string, bot?: string) =>
-    `<div class="filters">${request.range ? `<span class="pill on">${esc(rangeLabel(request.range, "en-US"))}</span>` : [7, 30, 90].map((d) => `<span class="pill${d === report.days ? " on" : ""}">${d} days</span>`).join("")}<span class="pill on">${esc(harness)}</span>${bot ? `<span class="pill on">${esc(bot)}</span>` : ""}</div>`;
+    `<div class="filters">${request.range ? `<span class="pill on">${esc(rangeLabel(request.range, "en-US"))}</span>` : RANGES.map((r) => `<span class="pill${r.days === report.days ? " on" : ""}">${r.label}</span>`).join("")}<span class="pill on">${esc(harness)}</span>${bot ? `<span class="pill on">${esc(bot)}</span>` : ""}</div>`;
   const nav = (tab: UsageTab) =>
     shape === "landscape"
       ? `<div class="tabs">${USAGE_TABS.map((t) => `<span class="${t.id === tab ? "on" : ""}">${esc(t.label)}</span>`).join("")}</div>`

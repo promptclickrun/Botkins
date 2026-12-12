@@ -221,7 +221,7 @@ export function usageViewsField(value) {
     const harness = typeof view.harness === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(view.harness) ? view.harness : undefined;
     const r = view.range;
     let range;
-    if (r && [7, 30, 90].includes(r.days)) range = { days: r.days };
+    if (r && [1, 7, 30, 90].includes(r.days)) range = { days: r.days };
     else if (r && Number.isFinite(r.last) && r.last >= 5 * 60_000 && r.last <= USAGE_MAX_MS) range = { last: Math.round(r.last) };
     else if (r && Number.isFinite(r.from) && Number.isFinite(r.to) && r.to > r.from && r.to - r.from <= USAGE_MAX_MS + 3_600_000) range = { from: Math.floor(r.from), to: Math.floor(r.to) };
     else throw new Error("Choose a range for the view.");
