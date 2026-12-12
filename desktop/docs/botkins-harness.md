@@ -114,6 +114,9 @@ regular tool list. Restricted sources-only turns, Standard and other harnesses n
     the run's gateway secret, in a 0600 config that is removed when the engine stops. A connection
     whose API the engine can't speak is left out. The gateway keeps per-chat routes in its session registry, including Claude's
     `/s/<chat>` and the chosen speed tier.
+  - *Claude plan skills.* Botkins handles `/skill args` through `skill_read`. When the last block of a
+    user turn starts with a slash command, `harness/claude.mjs` marks the SDK frame `client_composed`.
+    This keeps Claude Code from reporting a missing command on both new and replayed turns.
   - *Keep chats warm.* Settings › General › Harness offers this for Next, independently of Code Mode.
     Both default to off. When enabled, OpenCode's native warmer sends a temporary request every
     five minutes for up to an hour after the last ordinary model request. A new request resets the
