@@ -7,7 +7,7 @@ import { memo, type ReactNode, useMemo, useState } from "react";
 import { TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { FastMode, ModelChoice, ModelInfo } from "@/link/types";
-import { useBot, useBots, useCan, useChat, useItemListHost, useListHostMeta, useModelsFor, usePart, useProvidersFor, useSettings } from "@/state/hooks";
+import { useBot, useCan, useChat, useItemListHost, useListHostMeta, useModelsFor, usePart, useProvidersFor, useSettings } from "@/state/hooks";
 import { hostListErrorMessage } from "@/state/hostListError";
 import { api, attempt } from "@/state/link";
 import { setPrefs, usePrefs } from "@/state/prefs";
@@ -15,7 +15,7 @@ import { chooseModel, effectiveModel, effortLabel, findModel, groupModels, type 
 import { heldMessageModel } from "@/features/projects/projectChat";
 import { heldRoutineModel } from "@/features/work/routineModel";
 import { useProviderUsage } from "@/state/providerUsage";
-import { Badge, EmptyState, Group, haptic, IconButton, Label, Loading, ProviderIcon, radius, Row, Segmented, Sheet, space, T, Tap, useTheme } from "@/ui";
+import { Badge, EmptyState, Group, haptic, IconButton, Label, Loading, ProviderIcon, radius, Row, Sheet, space, T, Tap, useTheme } from "@/ui";
 import { contextFact } from "./facts";
 import { isRouterChoice, LEVEL_TEXT, ROUTER_LEVELS, type RouterLevel } from "./modelRouter";
 import { fastCanChange, fastFlip, SLIDER, sliderTarget } from "./thinking";
@@ -156,9 +156,6 @@ function Picker() {
   const scope: Scope = SCOPES.find((name) => name === params.scope) ?? "global";
   const chat = useChat(scope === "chat" ? params.id : undefined);
   const bot = useBot(scope === "bot" || scope === "botBackup" || scope === "routine" || scope === "message" ? params.id : chat?.botId);
-  // The face on the thinking slider: this chat's or page's bot, otherwise the person's first one.
-  const first = useBots()[0];
-  const face = bot ?? first;
   const held = scope === "routine" ? heldRoutineModel() : scope === "message" ? heldMessageModel() : null;
   const { colors } = useTheme();
   const settings = useSettings();
@@ -290,21 +287,17 @@ function Picker() {
   const savedEffective = savedSpeed ?? (scope === "global" ? "off" : inheritedSpeed);
   const fast = speedAllowed && !!models?.length && !routerSlider;
   const footer = (slider || activeModel || fast) ? (
-    <View style={{ paddingTop: space.md, paddingHorizontal: space.xl, paddingBottom: insets.bottom + space.sm, gap: space.sm }}>
+    <View style={{ paddingTop: space.md, paddingHorizontal: slider && slider.levels.length >= 5 ? space.md : space.xl, paddingBottom: insets.bottom + space.sm, gap: space.sm }}>
       {routerSlider ? (
         <View style={{ gap: space.sm }}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
             <T variant="label" color="muted" style={{ textTransform: "uppercase" }} accessibilityRole="header">Level</T>
-            <T variant="caption" numberOfLines={1}>
+            <T variant="caption" style={{ flexShrink: 1 }}>
               {LEVEL_TEXT[routerLevel].label + (slider.inherited || routerLevel === slider.model.defaultEffort ? " · Default" : "")}
             </T>
           </View>
-          <Segmented
-            options={ROUTER_LEVELS.map((l) => ({ value: l, label: LEVEL_TEXT[l].label }))}
-            value={routerLevel}
-            onChange={pickLevel}
-          />
-          <T variant="footnote" color="muted" numberOfLines={2}>
+          <ThinkingSlider label="Level" levels={slider.levels} value={routerLevel} usual={slider.model.defaultEffort} bot={bot} onChange={pickLevel} />
+          <T variant="footnote" color="muted">
             {LEVEL_TEXT[routerLevel].about}
           </T>
         </View>
@@ -314,7 +307,7 @@ function Picker() {
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
               <T variant="label" color="muted" style={{ textTransform: "uppercase" }} accessibilityRole="header">Thinking</T>
               {!!slider && (
-                <T variant="caption" numberOfLines={1}>
+                <T variant="caption" style={{ flexShrink: 1 }}>
                   {effortLabel(slider.level) + (slider.inherited ? " · Default" : slider.level === slider.model.defaultEffort ? " · Default" : "")}
                 </T>
               )}
@@ -324,7 +317,7 @@ function Picker() {
                 levels={slider.levels}
                 value={slider.level}
                 usual={slider.model.defaultEffort}
-                bot={face}
+                bot={bot}
                 // Dragging back to what was inherited restores "Use default"; picking the model's own
                 // default on an explicit choice saves no effort override so it follows the model.
                 onChange={pickLevel}

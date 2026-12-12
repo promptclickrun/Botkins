@@ -210,6 +210,9 @@ test("Slider and ThinkingSlider fail edge-zone touches and leave vertical scroll
 
   const h2 = makeGestureHarness();
   const thinkingMod = phoneModule("../src/features/models/ThinkingSlider", {
+    "expo-router": { useIsFocused: () => true },
+    "@/state/prefs": { usePrefs: () => false },
+    "./ThinkingArt": { ThinkingArt: "ThinkingArt" },
     "react-native": rn,
     "react-native-gesture-handler": h2.gestureHandler,
     "react-native-reanimated": h2.reanimated,

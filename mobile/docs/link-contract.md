@@ -745,6 +745,10 @@ Throughput and stuck tasks are worked out on each device from `task.stageHistory
 - **A task waits on you.** When a task newly waits on a person (a review or pipeline gate they must pass, a task assigned to them, or for a member one of theirs that is blocked), that person's devices get one alert by their "A bot needs me" choice: `{ k: "task", ti: <task id>, c?: <its chat> }`. The same wait is told once; a new one (sent back, the next gate) is told again. A phone from before opens the chat; a newer one opens the task.
 - **Jobs.** With the coordinator, the New jobs composer is retired: work starts from the project chat. The jobs calls stay for worktree threads, Bring in and Catch up.
 
+## Thinking style
+
+`settings.appearance.thinkingStyle` syncs like `backdrop` through `setPreferences`. It accepts `coast`, `current` or `orbit`. Missing or invalid saved values use `coast`. `avatarAnimations` remains local to each device.
+
 ## Time zones and opt-in phone geofences (`timezones-v1`, `geofences-v1`)
 
 - **Owner time zones (`timezones-v1`).** `settings.timezones` holds `{ home, work }` as validated IANA time zone strings (up to 64 characters, checked via `Intl.DateTimeFormat`) or `null`. Setting `timezones` via `setPreferences` is owner-only (`MEMBER_PREFERENCE_FIELDS` excludes it), and `filterParts` strips it for team members. Clients attach their current IANA time zone as `options.tz` on owner `send` calls; the host validates it and stores `Message.tz` on owner human messages in owner-only chats (`filterParts` strips `Message.tz` for team members). Precedence on turns and default routines is `Message.tz`, then `settings.timezones.home`, then the computer's local time zone.

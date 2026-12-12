@@ -33,7 +33,7 @@ import { setDataAtPointer, validateA2uiPatchDataPayload } from "./a2ui.mjs";
 import { byFolderThenName, firstAfter, rankFound, WORKSPACE_FILES } from "./workspace-paths.mjs";
 import { PROTON_DOWNLOADS, PROTON_GUIDE } from "./proton-install.mjs";
 import { PINS, VERSION } from "./proton-pins.mjs";
-import { carouselOrderField, chatChipOrderField, CHAT_DISPLAY_SWITCHES_CAP, chatDisplayField, DEFAULT_CHAT_DISPLAY, SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP } from "./settings-sync.mjs";
+import { carouselOrderField, chatChipOrderField, CHAT_DISPLAY_SWITCHES_CAP, chatDisplayField, DEFAULT_CHAT_DISPLAY, SYNC_SETTINGS_CAP, THINKING_STYLES, WORK_IN_CHAT_CAP } from "./settings-sync.mjs";
 import { TASK_FACTORY_CAPABILITY, taskFiltersField } from "./task-factory.mjs";
 
 const now = () => Date.now();
@@ -525,7 +525,7 @@ export function seed() {
     proactive: { enabled: true, bots: {} },
     settings: {
       model: { model: "auto" },
-      appearance: { theme: "system", lightBackground: "cream", darkBackground: "charcoal", bubble: "theme", agentMessages: "canvas", agentBubble: "theme", colorTheme: "ink", themePicked: false, font: "system", fontPicked: false, textSize: "default", avatarAnimations: true },
+      appearance: { theme: "system", lightBackground: "cream", darkBackground: "charcoal", bubble: "theme", agentMessages: "canvas", agentBubble: "theme", colorTheme: "ink", themePicked: false, font: "system", fontPicked: false, textSize: "default", avatarAnimations: true, thinkingStyle: "coast" },
       foldTools: true,
       showThinking: true,
       foldThinking: true,
@@ -3049,6 +3049,7 @@ export class MockBackend {
       if (appearance?.agentMessages !== undefined && !["canvas", "bubbles"].includes(appearance.agentMessages)) throw new Error("Invalid appearance choice");
       if (appearance?.agentBubble !== undefined && !(appearance.agentBubble === "theme" || /^#[0-9a-f]{6}$/i.test(appearance.agentBubble))) throw new Error("Invalid appearance choice");
       if (appearance?.avatarAnimations !== undefined && typeof appearance.avatarAnimations !== "boolean") throw new Error("Invalid appearance choice");
+      if (appearance?.thinkingStyle !== undefined && !THINKING_STYLES.includes(appearance.thinkingStyle)) throw new Error("Invalid appearance choice");
       const settings = this.state.settings;
       // The side menu and Background take part of their setting, as the desktop's do (its desktop/preferences.mjs).
       if (rest.sidebar) {

@@ -25,6 +25,7 @@ export const HEADS: Head[] = Object.entries(sources)
   .sort((a, b) => a.id.localeCompare(b.id));
 const heads = new Map(HEADS.map((head) => [head.id, head]));
 const headFor = (id: string) => heads.get(id) ?? getFaces().get(id);
+export const hasHead = (id: string) => !!headFor(id);
 const remoteHeads = makeHeadPicker(HEADS);
 export const availableHeads = (remote?: State["remote"]) => remote?.using ? remoteHeads(remote.using.capabilities) : HEADS;
 
