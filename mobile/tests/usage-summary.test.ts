@@ -259,6 +259,26 @@ test("changing computers normalizes Today, custom ranges and saved views before 
   assert.ok(!labels().includes("Today") && !labels().includes("Custom"));
 });
 
+test("Export stays enabled for Today and Last 24 hours custom range on the phone", async (t) => {
+  const { FullReport, pushed, reports } = load(legacy, ["usage-cost-v2", "usage-range-v1", "files-v1", "usage-export-v1"]);
+  const screen = await mount(el(FullReport));
+  t.after(() => screen.unmount());
+  const tree = screen.root.root;
+  const periods = () => tree.findAll((n) => (n.type as unknown) === "Segmented")[0].props;
+  const exportBtn = () => tree.find((node) => (node.type as unknown) === "Button" && node.props.title === "Export…");
+  await act(async () => periods().onChange("1"));
+  assert.equal(exportBtn().props.disabled, false);
+  await act(async () => exportBtn().props.onPress());
+  assert.deepEqual(pushed.at(-1), { pathname: "/settings/usage-export", params: { days: "1", tab: "overview" } });
+  const now = Date.now();
+  const range = { from: now - 24 * 3_600_000, to: now };
+  reports.set("all", Promise.resolve({ ...legacy, range, byDay: [{ ...blank, date: "2026-12-11T15:00", turns: 12, input: 128_000, output: 64_000 }] }));
+  await act(async () => useUsageRange.getState().set(range, 24 * 3_600_000));
+  assert.equal(exportBtn().props.disabled, false);
+  await act(async () => exportBtn().props.onPress());
+  assert.deepEqual(pushed.at(-1), { pathname: "/settings/usage-export", params: { days: "1", tab: "overview", from: String(range.from), to: String(range.to) } });
+});
+
 test("reopening Usage after a report selection reads the Settings computer's totals and plan together", async () => {
   const { Usage, FullReport, calls, app } = load(legacy, ["usage-cost-v2"], undefined, false, ["h1", "h2", "team"]);
   for (const id of ["h2", "team"]) {

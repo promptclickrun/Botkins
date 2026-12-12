@@ -103,8 +103,9 @@ test("the usage report as a file is the same text the desktop saves", (t) => {
   const file = usageFile(30, csv);
   assert.deepEqual([file.name, file.text], ["botkins-usage-30d.csv", csv(30)]);
   assert.match(file.text, /^time,date,bot,chat,/);
+  assert.equal(usageFile(1, csv).name, "botkins-usage-1d.csv");
   assert.equal(usageFile(7, csv).name, "botkins-usage-7d.csv");
-  for (const days of [31, "30", undefined, 0]) assert.throws(() => usageFile(days, csv), /Choose 7, 30 or 90 days/, String(days));
+  for (const days of [31, "30", undefined, 0]) assert.throws(() => usageFile(days, csv), /Choose today, 7, 30 or 90 days/, String(days));
 });
 
 test("a project's folder sent by a paired device must be one the folder browser could have shown", async (t) => {

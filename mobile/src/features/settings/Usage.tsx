@@ -1094,12 +1094,13 @@ function ReportPage() {
       return;
     }
     setExporting(true);
+    const exportDays = custom && days === 1 ? 7 : days;
     const legacyFilter = harness || custom ? { ...(harness && { harness }), ...(custom && { range: custom }) } : undefined;
     const req = exportHostId
-      ? callHost<import("@/link/types").SharedFile>(exportHostId, "exportUsageText", ...(legacyFilter ? [days, legacyFilter] : [days]))
+      ? callHost<import("@/link/types").SharedFile>(exportHostId, "exportUsageText", ...(legacyFilter ? [exportDays, legacyFilter] : [exportDays]))
       : legacyFilter
-        ? api.exportUsageText(days, legacyFilter)
-        : api.exportUsageText(days);
+        ? api.exportUsageText(exportDays, legacyFilter)
+        : api.exportUsageText(exportDays);
     await shareFrom(req, "Exported.");
     setExporting(false);
   };
@@ -1139,7 +1140,7 @@ function ReportPage() {
   const botFilterChips = costReports ? botChips(filterReport, activeBot) : [];
   const exportButton = (
     <View style={{ gap: space.sm }}>
-      <Button title={canExportMore ? "Export…" : "Export CSV"} icon={Download} variant="secondary" loading={exporting} disabled={!canExport || !online || days === 1 || (tab !== "limits" && !totals?.turns)} onPress={() => void exportFile()} />
+      <Button title={canExportMore ? "Export…" : "Export CSV"} icon={Download} variant="secondary" loading={exporting} disabled={!canExport || !online || (tab !== "limits" && !totals?.turns)} onPress={() => void exportFile()} />
       {!canExport && (
         <T variant="footnote" color="muted" center>
           Update the app on your computer

@@ -60,6 +60,12 @@ const tools = (extra = {}) => ({
 });
 
 test("a view's CSV is the table its tab shows; the full report's is every turn", async () => {
+  const todayCsv = await usageExportFile({ days: 1, tab: "overview", scope: "view", format: "csv" }, tools());
+  assert.equal(todayCsv.name, "botkins-usage-1d-overview.csv");
+  assert.equal(todayCsv.text.trim().split("\n").length, 2);
+  const todayHtml = await usageExportFile({ days: 1, tab: "overview", scope: "view", format: "html" }, tools());
+  assert.match(todayHtml.text, /Overview · today ·/);
+  assert.match(todayHtml.text, /<span class="pill on">Today<\/span>/);
   const harnesses = await usageExportFile({ days: 7, tab: "harnesses", scope: "view", format: "csv" }, tools());
   assert.equal(harnesses.name, "botkins-usage-7d-harnesses.csv");
   const rows = harnesses.text.trim().split("\n");
@@ -133,6 +139,7 @@ test("a request that isn't one of the choices is refused in words", async () => 
 });
 
 test("a paired device's export call keeps only the export's own shape", () => {
+  assert.deepEqual(remoteArgs("exportUsageFile", [{ days: 1, tab: "overview", scope: "view", format: "csv" }]), [{ days: 1, tab: "overview", scope: "view", format: "csv" }]);
   assert.deepEqual(remoteArgs("exportUsageFile", [{ days: 7, tab: "harnesses", scope: "view", format: "png", orientation: "portrait", harness: "codex", dark: true }]), [{ days: 7, tab: "harnesses", scope: "view", format: "png", orientation: "portrait", harness: "codex", dark: true }]);
   assert.deepEqual(remoteArgs("exportUsageFile", [{ days: 30, tab: "overview", scope: "full", format: "csv", harness: "" }]), [{ days: 30, tab: "overview", scope: "full", format: "csv" }]);
   for (const bad of [{}, { days: 7, tab: "overview", scope: "view", format: "csv", path: "/etc/passwd" }, { days: 7, tab: "overview", scope: "view", format: "exe" }, { days: 7, tab: "overview", scope: "view", format: "png", orientation: "up" }, { days: 7, tab: "overview", scope: "view", format: "csv", harness: "Not one" }])

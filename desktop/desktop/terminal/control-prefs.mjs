@@ -341,7 +341,6 @@ export function prefsApi({ workspace, handlers }) {
     return prefs;
   };
   const view = (only) => Object.fromEntries(Object.keys(PREFERENCES).filter((key) => !only || key === only).map((key) => [key, lookup(settings(), key)]));
-  // Today (1) is a report's alone: an export covers 7, 30 or 90 days.
   const days = (value, allowed = USAGE_DAYS) => {
     const count = value === undefined || value === null ? 30 : Number(value);
     if (!allowed.includes(count)) throw bad("Choose " + allowed.slice(0, -1).join(", ") + " or " + allowed.at(-1) + " days.");
@@ -465,7 +464,7 @@ export function prefsApi({ workspace, handlers }) {
      * kept nowhere (the phone's export is kept as a file of the first bot; this one is not).
      */
     "usage.export": async ([period, harness, shape]) => {
-      const range = days(period, [7, 30, 90]);
+      const range = days(period);
       // With a shape ({ format, tab, scope, orientation }), the Usage screen's export (usage-export.mjs).
       if (shape !== undefined && shape !== null) {
         const file = await handlers.usageExportHere({ days: range, ...harnessOption(harness), tab: "overview", scope: "view", format: "csv", ...(typeof shape === "object" ? shape : {}) });

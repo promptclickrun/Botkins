@@ -6763,7 +6763,7 @@ export class MockBackend {
     },
     // The usage table as the text of a .csv file ("Export CSV" without a save dialog).
     exportUsageText(days) {
-      if (![7, 30, 90].includes(days)) throw new Error("Choose 7, 30 or 90 days");
+      if (![1, 7, 30, 90].includes(days)) throw new Error("Choose today, 7, 30 or 90 days");
       const rows = [["time", "date", "bot", "chat", "title", "status", "trigger", "model", "input_tokens", "output_tokens", "cache_read_tokens", "cost", "duration_ms", "provider"]];
       const cell = (value) => (/[",\n]/.test(String(value)) ? '"' + String(value).replace(/"/g, '""') + '"' : String(value));
       this.state.chats.slice(0, Math.min(days, 12)).forEach((chat, index) => {

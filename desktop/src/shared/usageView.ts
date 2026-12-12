@@ -610,7 +610,7 @@ export const EXPORT_ORIENTATIONS: { id: ExportOrientation; label: string; note: 
 export function checkExportRequest(value: unknown): UsageExportRequest | string {
   if (!value || typeof value !== "object" || Array.isArray(value)) return "Choose what to export.";
   const v = value as Record<string, unknown>;
-  if (![7, 30, 90].includes(v.days as number)) return "Choose 7, 30 or 90 days.";
+  if (![1, 7, 30, 90].includes(v.days as number)) return "Choose today, 7, 30 or 90 days.";
   if (!isUsageTab(v.tab)) return "Choose a tab to export.";
   if (v.scope !== "view" && v.scope !== "full") return "Choose this view or the full report.";
   if (!EXPORT_FORMATS.some((f) => f.id === v.format)) return "Choose CSV, PNG or HTML.";
@@ -643,7 +643,7 @@ export function exportName(request: UsageExportRequest, ext = request.format) {
 /** A custom range, ms since 1970. */
 export type TimeRange = { from: number; to: number };
 /** A saved view's range: a preset, a span back from now, or fixed times. */
-export type ViewRange = { days: 7 | 30 | 90 } | { last: number } | TimeRange;
+export type ViewRange = { days: 1 | 7 | 30 | 90 } | { last: number } | TimeRange;
 /** A saved view of Usage (synced as the `usageViews` preference). */
 export type UsageView = { id: string; name: string; tab: UsageTab; harness?: string; range: ViewRange };
 const MIN = 60_000;
@@ -698,7 +698,7 @@ export function rangeLabel(range: TimeRange, locale?: string) {
 }
 /** How a saved view's range reads: "30 days", "Last 6 hours", or its dates. */
 export function viewRangeLabel(range: ViewRange) {
-  if ("days" in range) return range.days + " days";
+  if ("days" in range) return range.days === 1 ? "Today" : range.days + " days";
   if ("last" in range) return "Last " + spanLabel(range.last);
   return rangeLabel(range);
 }

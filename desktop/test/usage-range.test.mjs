@@ -49,6 +49,8 @@ test("a range is five minutes to 90 days, ends after it starts, and doesn't star
 });
 
 test("the export of a custom range names its span and covers only it", async () => {
+  const last24h = await usageExportFile({ days: 1, tab: "overview", scope: "view", format: "csv", range: { from: now - D, to: now } }, { state, timeZone: "UTC", now, maxBytes: Infinity });
+  assert.match(last24h.name, /^botkins-usage-\d{8}-\d{4}-to-\d{8}-\d{4}-overview\.csv$/);
   const file = await usageExportFile({ days: 7, tab: "harnesses", scope: "view", format: "csv", range: { from: now - 6 * H, to: now } }, { state, timeZone: "UTC", now, maxBytes: Infinity });
   assert.match(file.name, /^botkins-usage-\d{8}-\d{4}-to-\d{8}-\d{4}-harnesses\.csv$/);
   assert.deepEqual(file.text.trim().split("\n").slice(1).map((l) => l.split(",")[0]).sort(), ["botkins", "claude"]);
@@ -64,12 +66,14 @@ test("saved views are a synced preference, checked as they come in", () => {
     { id: "v1", name: "  Last 6 hours  ", tab: "harnesses", harness: "claude", range: { last: 6 * H } },
     { id: "v2", name: "Release week", tab: "overview", range: { from: now - 3 * D, to: now } },
     { id: "v3", name: "Month", tab: "bogus", range: { days: 30 } },
+    { id: "v4", name: "Today", tab: "overview", range: { days: 1 } },
   ];
   const next = changeSettings(defaultSettings, { usageViews: views });
   assert.deepEqual(next.usageViews, [
     { id: "v1", name: "Last 6 hours", tab: "harnesses", harness: "claude", range: { last: 6 * H } },
     { id: "v2", name: "Release week", tab: "overview", range: { from: now - 3 * D, to: now } },
     { id: "v3", name: "Month", tab: "overview", range: { days: 30 } },
+    { id: "v4", name: "Today", tab: "overview", range: { days: 1 } },
   ]);
   for (const bad of [[{ id: "v1", name: "", range: { days: 7 } }], [{ id: "v1", name: "A", range: { days: 7 } }, { id: "v1", name: "B", range: { days: 7 } }], [{ id: "v1", name: "A", range: { last: 1000 } }], [{ id: "../x", name: "A", range: { days: 7 } }], Array.from({ length: 31 }, (_, i) => ({ id: "v" + i, name: "A", range: { days: 7 } }))])
     assert.throws(() => usageViewsField(bad), undefined, JSON.stringify(bad).slice(0, 80));
