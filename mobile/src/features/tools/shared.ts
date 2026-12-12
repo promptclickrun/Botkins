@@ -1,5 +1,6 @@
 // Reading an MCP server for display.
 import type { McpServer } from "@/link/types";
+export * from "../../../../desktop/src/shared/sourceTrust";
 
 /** "https://mcp.linear.app/mcp" → "mcp.linear.app". */
 export const hostOf = (url: string | undefined) => /^[a-z][a-z0-9+.-]*:\/\/([^/?#]+)/i.exec(url ?? "")?.[1] ?? url ?? "";

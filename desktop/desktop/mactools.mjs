@@ -416,7 +416,9 @@ export class MacTools {
         readOnly,
         sourceMeta: Object.freeze({
           kind: "mac",
+          ownerConfigured: true,
           connector: source === "mail" ? "mac_mail" : "mac_imessage",
+          ownerRecordTypes: this.ws.state.settings.sourceRecordTypes?.mac?.[source],
           operation: name,
           readOnly,
         }),

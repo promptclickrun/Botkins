@@ -53,7 +53,6 @@ import {
 import { createSpanWriter, serverTimingMs } from "./mcp-spans.mjs";
 import { agentOriginOf, turnLive } from "./child-work.mjs";
 import { McpCatalog, unavailableReason } from "./mcp-tool-catalog.mjs";
-import { isReadOnlyBatchActionSlug } from "./source-record-types.mjs";
 import { MIN_SECRET_LENGTH } from "./plugin-runtime.mjs";
 import {
   composioMetaToolDeniedSlugs,
@@ -1357,17 +1356,9 @@ export class McpApps {
       candidates.push(extra);
     }
     const servers = typeof allowServer === "function" ? candidates.filter((server) => allowServer(server)) : candidates;
-    const allConfigured = this.ws.integrations?.servers ?? [];
-    const isTrustedComposioReadOnlyBatch = (server, tool) => {
-      if (rawMcpOperationName(tool?.name).toUpperCase() !== "COMPOSIO_MULTI_EXECUTE_TOOL") return false;
-      const raw = server._directConfig ?? server;
-      return !server._directConfig && (server === composioServer(allConfigured) || isComposioEndpoint(raw));
-    };
     const routed = new Map();
     const add = (server, list) => {
-      const tools = readOnly
-        ? list.filter((t) => (t.annotations?.readOnlyHint === true && t.annotations.destructiveHint !== true) || isTrustedComposioReadOnlyBatch(server, t))
-        : list;
+      const tools = readOnly ? list.filter(safeToRepeat) : list;
       routed.set(server.name, { server, tools });
     };
     const firsts = [];
@@ -1519,34 +1510,32 @@ export class McpApps {
         if (background && isComposio && composioToolBlockedInBackground(this.ws.state?.settings, tool.name)) continue;
         names.add(name);
         const toolkit = isComposio ? composioToolkitFromSlug(tool.name) : "";
-        const ownerRecordTypes = trustedComposio
-          ? (toolkit && Array.isArray(composioRecordTypeMap?.[toolkit]) ? Object.freeze([...composioRecordTypeMap[toolkit]]) : undefined)
-          : (ownerConfigured && Array.isArray(rawServer?.recordTypes) ? Object.freeze([...rawServer.recordTypes]) : undefined);
+        const connectionTypes = ownerConfigured ? rawServer.recordTypes : undefined;
+        const scopedTypes = (operation) => {
+          const types = trustedComposio ? composioRecordTypeMap?.[composioToolkitFromSlug(operation)] : undefined;
+          if (!Array.isArray(types)) return connectionTypes;
+          return connectionTypes ? types.filter((type) => connectionTypes.includes(type)) : types;
+        };
+        const ownerRecordTypes = scopedTypes(tool.name);
         const isComposioBatch = trustedComposio && rawMcpOperationName(tool.name).toUpperCase() === "COMPOSIO_MULTI_EXECUTE_TOOL";
-        const composioRecordTypes = isComposioBatch && composioRecordTypeMap && Object.keys(composioRecordTypeMap).length
-          ? Object.freeze(Object.fromEntries(Object.entries(composioRecordTypeMap).map(([k, v]) => [k, Object.freeze([...v])])))
-          : undefined;
         const sourceMeta = Object.freeze({
           kind: trustedComposio ? "composio" : "mcp",
           isComposio,
           trustedComposio,
           ownerConfigured,
-          serverId: ident.id,
+          serverId: server.id,
           serverFamily: ident.family,
           serverType: rawServer?.type === "stdio" ? "stdio" : "remote",
           ...(serverHost ? { serverHost } : {}),
-          ...(rawServer?.type === "stdio" && typeof rawServer.command === "string" ? { command: rawServer.command } : {}),
-          ...(rawServer?.type === "stdio" && Array.isArray(rawServer.args) ? { args: Object.freeze(rawServer.args.map((a) => String(a))) } : {}),
           operation: String(tool.name ?? ""),
           ...(toolkit && { connector: `composio:${toolkit}` }),
-          readOnly: tool.annotations?.readOnlyHint === true && tool.annotations?.destructiveHint !== true,
+          readOnly: safeToRepeat(tool),
           destructive: tool.annotations?.destructiveHint === true,
           ...(tool.outputSchema && typeof tool.outputSchema === "object" ? { outputSchema: tool.outputSchema } : {}),
           ...(tool.inputSchema && typeof tool.inputSchema === "object" ? { inputSchema: tool.inputSchema } : {}),
           ...(typeof tool.title === "string" && tool.title.trim() ? { title: tool.title.trim().slice(0, 120) } : {}),
           ...(typeof tool.description === "string" && tool.description.trim() ? { description: tool.description.trim().slice(0, 400) } : {}),
-          ...(ownerRecordTypes !== undefined ? { ownerRecordTypes } : {}),
-          ...(composioRecordTypes ? { composioRecordTypes } : {}),
+          ...(ownerRecordTypes !== undefined ? { ownerRecordTypes: Object.freeze([...ownerRecordTypes]) } : {}),
         });
         const alive = () => {
           if (task?.stopped || this.ws.closing || (chat && task && !turnLive(this.ws, chat, task))) throw new Error("This turn is no longer active");
@@ -1580,6 +1569,7 @@ export class McpApps {
             value: async (args = {}) => {
               alive();
               let rawResult = null;
+              let observed;
               const text = await this.invoke(
                 {
                   bot,
@@ -1587,15 +1577,23 @@ export class McpApps {
                   run,
                   task,
                   alive,
-                  onResult: (raw) => {
+                  onResult: (raw, current) => {
                     rawResult = raw;
+                    observed = { ...sourceMeta, annotations: current.annotations, inputSchema: current.inputSchema, outputSchema: current.outputSchema };
+                    if (isComposioBatch) {
+                      // A combined response must respect the narrowest scope of its constituent reads.
+                      for (const item of args.tools) {
+                        const types = scopedTypes(item.tool_slug ?? item.toolSlug ?? item.slug ?? item.name);
+                        if (types) observed.ownerRecordTypes = observed.ownerRecordTypes?.filter((t) => types.includes(t)) ?? types;
+                      }
+                    }
                   },
                 },
                 server,
                 tool,
                 args,
               );
-              return { text, rawResult };
+              return { text, rawResult, sourceMeta: observed };
             },
           });
         }
@@ -1902,8 +1900,8 @@ export class McpApps {
     const liveRawServer = liveAllServers.find((item) => item.id === server.id) ?? server;
     const trustedComposio = this.isTrustedComposioGrantServer(liveRawServer);
     this.checkToolArgumentsPolicy({ bot, chat, run, task, server, live, tool, args, isComposio, trustedComposio });
-    let handledByProactiveReadOnlyBatch = false;
-    if ((run?.proactive || run?.upkeep) && !(tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint !== true)) {
+    if (run?.proactive || run?.upkeep) {
+      if (!safeToRepeat(tool)) throw new Error(server.name + " / " + tool.name + " may change something, so a background check can't use it.");
       if (trustedComposio && rawMcpOperationName(tool.name).toUpperCase() === "COMPOSIO_MULTI_EXECUTE_TOOL") {
         const batchItems = Array.isArray(args?.tools) ? args.tools : [];
         if (batchItems.length === 0 || batchItems.length > 20) {
@@ -1911,16 +1909,14 @@ export class McpApps {
         }
         for (const item of batchItems) {
           const slug = String(item?.tool_slug ?? item?.toolSlug ?? item?.slug ?? item?.name ?? "").trim();
-          if (!slug || !isReadOnlyBatchActionSlug(slug, live)) {
+          const inner = live.find((entry) => entry.name === slug);
+          if (inner === tool || !safeToRepeat(inner)) {
             throw new Error(server.name + " / " + (slug || tool.name) + " may change something, so a background check can't use it.");
           }
         }
-        handledByProactiveReadOnlyBatch = true;
-      } else {
-        throw new Error(server.name + " / " + tool.name + " may change something, so a background check can't use it.");
       }
     }
-    if (tool.annotations?.readOnlyHint !== true && !handledByProactiveReadOnlyBatch) {
+    if (tool.annotations?.readOnlyHint !== true) {
       const label = server.name + " / " + tool.name;
       let handledByRecipientGrant = false;
       // Standing recipient grants apply ONLY to verified configured Composio connections (never third-party
@@ -2006,7 +2002,7 @@ export class McpApps {
     const uri = viewOf(tool);
     if (uri && run && !run.proactive && !run.noViews && chat && !result?.isError) await this.card({ chat, run, server, upstream, tool, uri, args, result, text }).catch(() => {});
     if (result?.isError) throw new Error(text || "The tool failed.");
-    onResult?.(result);
+    onResult?.(result, tool);
     return text || "Done.";
   }
 

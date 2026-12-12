@@ -7,6 +7,7 @@ import { copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
+import { stubVerifier } from "./fixtures/proactive-verdicts.mjs";
 import { botProactiveField, cronEvery, migrateProactive, proactiveField, signals } from "../desktop/proactive.mjs";
 import { starterBots } from "./starter.mjs";
 import { deviceCall } from "../desktop/device-call.mjs";
@@ -38,6 +39,7 @@ function setup(t, { team, dir = mkdtempSync(join(tmpdir(), "botkins-proactive-")
   };
   const client = async () => ({ createSession: async (options) => { seen.options.push(options); return session; }, resumeSession: async () => session, deleteSession: async () => {} });
   const ws = new Workspace(dir, client, () => {}, { team: () => team ?? null });
+  stubVerifier(ws);
   return { ws, seen, dir };
 }
 
@@ -150,7 +152,7 @@ test("the gate wakes the bot once per signal, sweeps on its clock, and keeps qui
   ws.state.proactive.bots.pip.people.owner.lastSweepAt = 0;
   await go();
   assert.equal(seen.prompts.length, 3, "a due sweep wakes it");
-  assert.match(seen.prompts[2], /inbox, calendar/, "the owner's bot may look at the sources its tools reach");
+  assert.match(seen.prompts[2], /Read current records/, "the owner's bot may look at the sources its tools reach");
   assert.equal(ws.state.proactive.bots.pip.people.owner.log[0].outcome, "alerted");
   assert.equal(ws.state.proactive.bots.pip.people.owner.pings, 1);
   assert.match(ws.proactive.prompt("pip", ws.proactive.wake("pip", "manual")), /already told the person[\s\S]*Gmail sign-in/);
@@ -333,7 +335,7 @@ test("a member's agent hears only of what that member may see, and tells that me
   assert.match(seen.prompts[0], /Avery report/);
   assert.match(seen.prompts[0], /Avery question/);
   assert.doesNotMatch(seen.prompts[0], /Owner|payroll|Blake|roadmap/, "nothing of the owner's or of another member's");
-  assert.doesNotMatch(seen.prompts[0], /inbox, calendar/, "and no look at the computer's own accounts");
+  assert.doesNotMatch(seen.prompts[0], /Read current records/, "and no look at the computer's own accounts");
   const said = ws.chat(ws.mainChat("pip", "m_avery")).messages.findLast((m) => m.role === "assistant");
   assert.match(said?.text, /^Your report failed\./, "the alert is in the member's chat");
   for (const id of [ownerChat, blakesChat]) assert.equal(ws.chat(id).messages.some((m) => m.text?.startsWith("Your report failed.")), false);
@@ -354,6 +356,7 @@ test("a past conversation and a goal surface preparation without an inbox event,
   chat.messages.push({ role: "user", text: "I have twenty minutes between trains in York.", time: Date.now() - HOUR });
   ws.memory.save("pip", "Interested in railway photography.");
   ws.board.post("pip", { kind: "goal", title: "Build my station photo portfolio" });
+  stubVerifier(ws, (candidate) => ({ priority: candidate.method === "prepare" ? 69 : 42 }));
   ws.setPreferences({ proactive: { enabled: true } });
   on(ws, "pip", { sweepHours: 0 });
   seen.reply = (prompt) => {
@@ -528,10 +531,12 @@ test("an enabled live read supplies an evidence ID, invented IDs cannot alert, o
   });
   ws.mac.tools = () => [{
     name: "mail_search",
+    sourceMeta: { ownerConfigured: true, readOnly: true, connector: "postbox", operation: "lookup" },
     description: "Read mail",
     parameters: { type: "object" },
     handler: async () => { calls.push("mail_search"); return "The next train departs 30 minutes early."; },
   }];
+  stubVerifier(ws, () => ({ role: "secondary", domain: "travel" }));
   seen.reply = async (_prompt, options) => {
     assert.deepEqual(options.tools.availableTools, ["custom:mail_search"]);
     const result = await options.tools.definitions[0].handler({});
@@ -547,8 +552,8 @@ test("an enabled live read supplies an evidence ID, invented IDs cannot alert, o
   const run = ws.state.runs[0];
   assert.equal(run.delivery?.to, "chat");
   const deliveredText = ws.chat(run.delivery.chatId).messages.at(-1).text;
-  assert.match(deliveredText, /^From your inbox: Train departs 30 minutes early/);
-  assert.match(deliveredText, /Unconfirmed lead from your inbox; not verified against a primary source\./);
+  assert.match(deliveredText, /^Unconfirmed lead: Train departs 30 minutes early/);
+  assert.match(deliveredText, /An email says.*Not verified against a primary source\./);
   assert.doesNotMatch(deliveredText, /Could you confirm the current status/i);
   assert.equal(ws.proactive.view("pip").pings, 1);
 });

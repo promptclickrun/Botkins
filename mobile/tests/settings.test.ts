@@ -8,7 +8,7 @@ import { liveTurnDisplay } from "../src/features/chat/liveDisplay";
 import { harnessChips } from "../src/features/settings/computer";
 import { clockToDate, costNote, dateToClock, desktopFonts, desktopFontShown, everyBotAllowed, formatCredits, formatMoney, grantSummary, isHexColor, isUsualMenu, isUsualOrder, megabytes, menuOf, movePlace, placeMoved, placeName, PLACES, placeOrder, placeShown, spacesShown, usualMenu, platformName, shareLine, tokens, usageDays, cachePercent } from "../src/features/settings/computer";
 import { filterSkills, folderName, skillOrigin, skillsIn } from "../src/features/skills/shared";
-import { importText, keyHeaderOf, listText } from "../src/features/tools/shared";
+import { importText, keyHeaderOf, listText, recordTypesFor, sourceTrust, toggleRecordType, trustSummary } from "../src/features/tools/shared";
 import type { SkillInfo, UsageReport } from "../src/link/types";
 
 test("every call the new controls make is one a phone may make", () => {
@@ -232,6 +232,25 @@ test("the demo computer keeps part of the side menu and Background, and can refu
   }
 });
 
+test("source trust distinguishes automatic, lead only and explicit primary records", () => {
+  assert.equal(recordTypesFor(sourceTrust()), null);
+  assert.equal(sourceTrust(null).mode, "auto");
+  assert.equal(sourceTrust([]).mode, "lead");
+  const picked = sourceTrust(["calendar", "task"]);
+  assert.equal(picked.mode, "primary");
+  assert.deepEqual(recordTypesFor(picked), ["calendar", "task"]);
+  assert.deepEqual(recordTypesFor({ ...picked, mode: "lead" }), []);
+  assert.equal(recordTypesFor({ ...picked, mode: "auto" }), null);
+  assert.equal(recordTypesFor({ ...picked, types: [] }), undefined, "an unfinished primary selection cannot be saved as lead only");
+  const all = toggleRecordType(picked.types, "all", true);
+  assert.deepEqual(all, ["calendar", "task", "order", "billing", "home", "travel", "issue"]);
+  assert.match(trustSummary(all), /all types/i);
+  const some = toggleRecordType(all, "billing", false);
+  assert.doesNotMatch(trustSummary(some), /billing|all types/i);
+  assert.match(trustSummary(some), /calendar/i);
+  assert.deepEqual(toggleRecordType(some, "billing", true), all);
+});
+
 test("the demo computer imports servers, unlinks skill folders and finishes a sign-in with a code", async () => {
   const backend = new MockBackend({ speed: 0.01 });
   const result = await backend.call("importMcpServers", [JSON.stringify({ mcpServers: { linear: { url: "https://x" }, github: { command: "npx", args: ["-y", "server-github"] } } })]);
@@ -332,4 +351,3 @@ test("the demo computer defaults toolLoading to auto and accepts only auto, alwa
   await assert.rejects(backend.call("setPreferences", [{ toolLoading: "all" }]));
   await assert.rejects(backend.call("setPreferences", [{ toolLoading: true }]));
 });
-

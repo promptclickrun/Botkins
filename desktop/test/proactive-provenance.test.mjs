@@ -1,25 +1,13 @@
-// Tests for issue #835: proactive verification trusts by host provenance + capability (not a static vendor
-// allowlist), classifies record types per connection with owner overrides, prioritizes primary-eligible sweep
-// sources, surfaces coverage gaps once in proactive settings, and never emits fact-free confirmation questions.
-// All fixtures are generic (no vendor special-casing).
+// Host provenance, connection overrides and model-confirmed coverage in proactive sweeps.
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import test from "node:test";
 import { Workspace } from "./starter.mjs";
 import { tempDir } from "./fake-copilot.mjs";
 import { dispatch } from "../desktop/routines.mjs";
-import {
-  classifyLiveSource,
-  classifyLiveSourceRole,
-  evaluateSuggestions,
-  renderSecondaryLead,
-} from "../desktop/proactive-learning.mjs";
-import {
-  COVERAGE_GAP_MESSAGES,
-  classifyToolCapability,
-  inferConnectionRecordTypes,
-  isReadOnlyBatchActionSlug,
-} from "../desktop/source-record-types.mjs";
+import { COVERAGE_GAP_MESSAGES } from "../desktop/source-record-types.mjs";
+import { eligibleRead } from "../desktop/proactive-verifier.mjs";
+import { stubVerifier } from "./fixtures/proactive-verdicts.mjs";
 import { authorize, filterParts } from "../desktop/link/team.mjs";
 
 function makeClient() {
@@ -223,39 +211,13 @@ test("self-hosted MCP server with read-only list_events/get_tasks + outputSchema
     },
   ];
 
-  // Catalog preserves outputSchema and publicServers exposes inferredRecordTypes.
+  // Catalog preserves the schema without predicting trust from tool names.
   ws.mcpApps.catalog.replace(ws.mcpApps.identity(srv), serverTools);
   const storedTools = ws.mcpApps.catalog.toolsFor(ws.mcpApps.identity(srv).id);
   assert.deepEqual(storedTools.find((x) => x.name === "list_events").outputSchema, CALENDAR_OUTPUT_SCHEMA);
   const pub = ws.integrations.publicServers().find((s) => s.id === srvId);
-  assert.deepEqual(pub.inferredRecordTypes, ["calendar", "task", "billing"]);
+  assert.equal(pub.inferredRecordTypes, undefined);
 
-  // Direct provenance + capability classification checks via mcpApps.tools().
-  const routed = new Map([[srv.name, { server: srv, tools: serverTools }]]);
-  const defs = ws.mcpApps.tools(ws.bot("pip"), ws.chat(ws.createChat("pip")), { id: "r-cap", proactive: true }, { stopped: false }, routed);
-  const byName = Object.fromEntries(defs.map((d) => [d.name, d]));
-
-  const evClass = classifyLiveSource("LocalHub__list_events", {}, byName.LocalHub__list_events.sourceMeta);
-  assert.equal(evClass.role, "primary");
-  assert.deepEqual(evClass.recordTypes, ["calendar"]);
-
-  const taskClass = classifyLiveSource("LocalHub__get_tasks", {}, byName.LocalHub__get_tasks.sourceMeta);
-  assert.equal(taskClass.role, "primary");
-  assert.deepEqual(taskClass.recordTypes, ["task"]);
-
-  const schemaOnlyClass = classifyLiveSource("LocalHub__get_record", {}, byName.LocalHub__get_record.sourceMeta);
-  assert.equal(schemaOnlyClass.role, "primary", "generic tool name infers billing purely from outputSchema");
-  assert.deepEqual(schemaOnlyClass.recordTypes, ["billing"]);
-
-  // Same server's search, write, web fetch, and file read tools CANNOT be primary; mail stays secondary.
-  assert.equal(classifyLiveSourceRole("LocalHub__search_events", { query: "dentist" }, byName.LocalHub__search_events.sourceMeta), "unknown");
-  assert.equal(classifyLiveSourceRole("LocalHub__create_event", {}, byName.LocalHub__create_event.sourceMeta), "unknown");
-  assert.equal(classifyLiveSourceRole("LocalHub__delete_task", {}, byName.LocalHub__delete_task.sourceMeta), "unknown");
-  assert.equal(classifyLiveSourceRole("LocalHub__fetch_webpage", { url: "https://example.com" }, byName.LocalHub__fetch_webpage.sourceMeta), "unknown");
-  assert.equal(classifyLiveSourceRole("LocalHub__read_file", { path: "/tmp/a.txt" }, byName.LocalHub__read_file.sourceMeta), "unknown");
-  assert.equal(classifyLiveSourceRole("LocalHub__list_emails", {}, byName.LocalHub__list_emails.sourceMeta), "secondary");
-
-  // End-to-end sweep through real mcpApps.prepare/tools/invoke: calendar event and task verified from the
   // self-hosted server, while search_events cannot verify.
   ws.mcpApps.connected = async () => ({
     list: serverTools,
@@ -277,6 +239,12 @@ test("self-hosted MCP server with read-only list_events/get_tasks + outputSchema
   });
 
   let phase = 0;
+  const cases = [
+    { domain: "calendar", record: ["events", 0], quote: "Dentist checkup" },
+    { domain: "task", record: ["tasks", 0], quote: "Renew vehicle tags" },
+    { domain: "calendar", record: ["events", 0], role: "neither", quote: "Budget review" },
+  ];
+  const calls = stubVerifier(ws, () => cases[phase - 1]);
   let capturedPrompt = "";
   let capturedOrder = [];
   seen.reply = async (prompt, options) => {
@@ -345,11 +313,17 @@ test("self-hosted MCP server with read-only list_events/get_tasks + outputSchema
   await tick(ws, "pip");
   assert.equal(alerts().length, 1, "calendar candidate verified from self-hosted MCP server");
   assert.match(alerts()[0].text, /Dentist checkup.*3:00 PM/i);
-  assert.match(capturedPrompt, /Primary-eligible sources by domain:.*calendar \(LocalHub__list_events\)/);
-  assert.ok(
-    capturedOrder.indexOf("LocalHub__list_events") < capturedOrder.indexOf("LocalHub__search_events"),
-    "primary-eligible sources are prioritized ahead of search/non-primary tools",
-  );
+  assert.doesNotMatch(capturedPrompt, /Primary-eligible sources by domain/);
+  assert.ok(!capturedOrder.includes("LocalHub__create_event") && !capturedOrder.includes("LocalHub__delete_task"));
+  const { ctx, packet } = calls[0];
+  assert.equal(ctx.pass.tools, "none");
+  assert.deepEqual(ctx.model, ws.state.settings.upkeepModel);
+  assert.equal(packet.evidence[0].connection, srvId);
+  assert.equal(packet.evidence[0].operation, "list_events");
+  assert.deepEqual(packet.evidence[0].annotations, serverTools[0].annotations);
+  assert.deepEqual(packet.evidence[0].inputSchema, serverTools[0].inputSchema);
+  assert.deepEqual(packet.evidence[0].outputSchema, serverTools[0].outputSchema);
+  assert.doesNotMatch(JSON.stringify(packet), /LocalHub/);
 
   // Phase 2: task candidate verified from self-hosted MCP server.
   resetGate();
@@ -367,20 +341,6 @@ test("self-hosted MCP server with read-only list_events/get_tasks + outputSchema
 
 test("display-name spoof ('Google Calendar' on untrusted host) gets zero trust from the name", (t) => {
   const { ws } = setup(t);
-
-  // 1) Raw / unconfigured sourceMeta (no ownerConfigured) named "Google Calendar" stays unknown even with list_events + outputSchema.
-  assert.equal(
-    classifyLiveSourceRole("Google Calendar__list_events", {}, {
-      kind: "mcp",
-      serverHost: "untrusted.example",
-      ownerConfigured: false,
-      readOnly: true,
-      operation: "list_events",
-      outputSchema: CALENDAR_OUTPUT_SCHEMA,
-    }),
-    "unknown",
-    "unconfigured server named Google Calendar gets no trust",
-  );
 
   // 2) Plugin-bundled server named "Google Calendar" with list_events + outputSchema stays unknown (not ownerConfigured).
   const pluginSrv = {
@@ -419,16 +379,13 @@ test("display-name spoof ('Google Calendar' on untrusted host) gets zero trust f
   const pluginDef = defs.find((d) => d.name === "Google_Calendar__list_events");
   assert.equal(pluginDef.sourceMeta.name, undefined, "display name never enters sourceMeta");
   assert.equal(pluginDef.sourceMeta.ownerConfigured, false);
-  assert.equal(classifyLiveSourceRole(pluginDef.name, {}, pluginDef.sourceMeta), "unknown");
 
   const spoofLookup = defs.find((d) => d.name === "Google_Calendar__lookup_text");
   const neutralLookup = defs.find((d) => d.name === "OpaqueBox__lookup_text");
-  assert.equal(classifyLiveSourceRole(spoofLookup.name, {}, spoofLookup.sourceMeta), "unknown");
-  assert.deepEqual(
-    classifyLiveSource(spoofLookup.name, {}, spoofLookup.sourceMeta),
-    classifyLiveSource(neutralLookup.name, {}, neutralLookup.sourceMeta),
-    "display name has zero effect on classification",
-  );
+  assert.equal(eligibleRead(pluginDef.sourceMeta), false);
+  assert.equal(eligibleRead(spoofLookup.sourceMeta), true);
+  assert.equal(eligibleRead(neutralLookup.sourceMeta), true);
+  assert.equal(spoofLookup.sourceMeta.ownerRecordTypes, undefined);
 });
 
 test("per-connection record types support owner overrides stored per connection (not per vendor), persist across restart, and stay owner-only on Link", (t) => {
@@ -452,6 +409,8 @@ test("per-connection record types support owner overrides stored per connection 
   assert.deepEqual(ws.setSourceRecordTypes("mcp", connA, ["travel"]), { kind: "mcp", id: connA, recordTypes: ["travel"] });
   assert.deepEqual(ws.setSourceRecordTypes("mcp", connB, []), { kind: "mcp", id: connB, recordTypes: [] });
   assert.deepEqual(ws.setSourceRecordTypes("composio", "customcal", ["calendar"]), { kind: "composio", id: "customcal", slug: "customcal", recordTypes: ["calendar"] });
+  ws.setSourceRecordTypes("mac", "mail", []);
+  assert.throws(() => ws.setSourceRecordTypes("mac", "unknown", ["task"]), /Invalid connection/);
 
   const srvA = ws.integrations.servers.find((s) => s.id === connA);
   const srvB = ws.integrations.servers.find((s) => s.id === connB);
@@ -463,13 +422,8 @@ test("per-connection record types support owner overrides stored per connection 
   const defs = ws.mcpApps.tools(ws.bot("pip"), ws.chat(ws.createChat("pip")), { id: "r-override", proactive: true }, { stopped: false }, routed);
   const defA = defs.find((d) => d.name === "GatewayA__get_entry");
   const defB = defs.find((d) => d.name === "GatewayB__list_events");
-
-  const classA = classifyLiveSource(defA.name, {}, defA.sourceMeta);
-  assert.equal(classA.role, "primary", "owner override lets a neutral read-only tool verify its declared record type");
-  assert.deepEqual(classA.recordTypes, ["travel"]);
-
-  const classB = classifyLiveSource(defB.name, {}, defB.sourceMeta);
-  assert.equal(classB.role, "unknown", "explicit empty recordTypes excludes that connection without affecting connA on the same host");
+  assert.deepEqual(defA.sourceMeta.ownerRecordTypes, ["travel"]);
+  assert.deepEqual(defB.sourceMeta.ownerRecordTypes, []);
 
   // Persists across restart.
   const reloaded = new Workspace(dir, makeClient().client, () => {});
@@ -477,8 +431,11 @@ test("per-connection record types support owner overrides stored per connection 
   assert.deepEqual(reloaded.integrations.servers.find((s) => s.id === connA).recordTypes, ["travel"]);
   assert.deepEqual(reloaded.integrations.servers.find((s) => s.id === connB).recordTypes, []);
   assert.deepEqual(reloaded.state.settings.sourceRecordTypes.composio.customcal, ["calendar"]);
+  assert.deepEqual(reloaded.state.settings.sourceRecordTypes.mac.mail, []);
+  reloaded.setSourceRecordTypes("mac", "mail", null);
+  assert.deepEqual(reloaded.state.settings.sourceRecordTypes.mac, {});
 
-  // Resetting to null returns to auto-detection.
+  // Resetting to null returns the judgment to the verifier.
   reloaded.setSourceRecordTypes("mcp", connA, null);
   assert.equal(reloaded.integrations.servers.find((s) => s.id === connA).recordTypes, undefined);
 
@@ -525,6 +482,7 @@ test("sweep with no source that can verify a domain records a coverage gap once 
   const { ws, seen } = setup(t);
   enableProactive(ws, "pip");
   ws.memory.save("pip", "- Dentist appointment is at 2:00 PM on Thursday.");
+  stubVerifier(ws, () => ({ domain: "calendar", unsupported: "title" }));
 
   // No primary calendar source is configured on this host.
   seen.reply = async () =>
@@ -586,110 +544,12 @@ test("sweep with no source that can verify a domain records a coverage gap once 
   ws.mcpApps.catalog.replace(ws.mcpApps.identity(calSrv), [
     { name: "list_events", annotations: { readOnlyHint: true }, inputSchema: {}, outputSchema: CALENDAR_OUTPUT_SCHEMA },
   ]);
-  assert.equal(ws.proactive.view("pip").coverageGaps, undefined, "coverage gap clears once a calendar source is connected");
+  assert.equal(ws.proactive.view("pip").coverageGaps[0].domain, "calendar", "a name alone cannot clear a gap");
+  ws.setSourceRecordTypes("mcp", calId, ["calendar"]);
+  assert.equal(ws.proactive.view("pip").coverageGaps, undefined, "an explicit owner trust decision clears the gap");
 });
 
-test("unverified candidates never produce a fact-free question; secondary leads name their source and limit only when no primary source covers the domain", () => {
-  const secondaryFact = { id: "live-mail-1", kind: "live", key: "live-mail-1", tool: "mail_search", sourceRole: "secondary", sourceConnector: "mac_mail" };
-  const unknownFact = { id: "live-web-1", kind: "live", key: "live-web-1", tool: "web_search", sourceRole: "unknown" };
-
-  // 1) Unknown/web source with gentle_check or secondary_lead is dropped, never a fact-free question.
-  for (const status of ["gentle_check", "secondary_lead", "unverified", "secondary_only"]) {
-    const res = evaluateSuggestions(
-      [{
-        method: "alert",
-        title: "Dentist appointment moved",
-        why: "Found a mention online.",
-        next: "Check your calendar.",
-        refs: ["live-web-1"],
-        timeSensitive: true,
-        verification: { status, topic: "your dentist appointment" },
-      }],
-      [unknownFact],
-    );
-    assert.equal(res.winner, null, `unknown source with status=${status} is dropped`);
-  }
-
-  // 2) Fact-free confirmation question from secondary source is dropped.
-  const factFree = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Could you confirm the current status of your prescription?",
-      why: "This has not been confirmed against the primary source yet.",
-      next: "Reply if you want me to check.",
-      refs: ["live-mail-1"],
-      timeSensitive: true,
-      verification: { status: "secondary_lead" },
-    }],
-    [secondaryFact],
-  );
-  assert.equal(factFree.winner, null, "fact-free confirmation question is always dropped");
-
-  // 3) Concrete secondary lead with no primary source for that domain delivers attributed lead naming source and limit.
-  const lead = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Walgreens says your prescription is ready",
-      why: "Walgreens sent a pickup notice for your prescription.",
-      next: "Check Walgreens before driving over.",
-      offer: { label: "Acknowledge", prompt: "Reply to Walgreens" },
-      refs: ["live-mail-1"],
-      timeSensitive: true,
-      verification: { status: "secondary_lead" },
-    }],
-    [secondaryFact],
-    undefined,
-    [],
-    { availablePrimaryDomains: new Set(["calendar"]) },
-  );
-  assert.ok(lead.winner);
-  assert.equal(lead.winner.candidate.title, "From your inbox: Walgreens says your prescription is ready");
-  assert.match(lead.winner.candidate.why, /Unconfirmed lead from your inbox; not verified against a primary source\./);
-  assert.equal(lead.winner.offer, null);
-
-  // 4) Secondary lead in a domain that DOES have a primary source configured is held so primary verification is required.
-  const bypassed = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Dentist appointment moved to 4 PM",
-      why: "An email says your dentist appointment moved to 4 PM.",
-      next: "Check your calendar.",
-      refs: ["live-mail-1"],
-      timeSensitive: true,
-      verification: { status: "secondary_lead" },
-    }],
-    [secondaryFact],
-    undefined,
-    [],
-    { availablePrimaryDomains: new Set(["calendar"]) },
-  );
-  assert.equal(bypassed.winner, null, "secondary lead cannot bypass an available primary source for that domain");
-  assert.equal(bypassed.candidates[0].reason, "missing_primary_evidence");
-
-  // 5) Direct renderSecondaryLead never returns a fact-free question.
-  assert.equal(renderSecondaryLead({ title: "Could you confirm whether it shipped?", why: "Not confirmed." }, [secondaryFact]), null);
-});
-
-test("Composio batch meta-tool allows fail-closed read-only actions in proactive sweeps and rejects write or nested actions", async (t) => {
-  assert.equal(isReadOnlyBatchActionSlug("CUSTOMCAL_LIST_EVENTS"), true);
-  assert.equal(isReadOnlyBatchActionSlug("CUSTOMCAL_EVENTS_LIST"), true);
-  assert.equal(isReadOnlyBatchActionSlug("CUSTOMMAIL_FETCH_EMAILS"), true);
-  assert.equal(isReadOnlyBatchActionSlug("CUSTOMCAL_CREATE_EVENT"), false);
-  assert.equal(isReadOnlyBatchActionSlug("CUSTOMMAIL_SEND_EMAIL"), false);
-  assert.equal(isReadOnlyBatchActionSlug("COMPOSIO_MULTI_EXECUTE_TOOL"), false);
-  assert.equal(isReadOnlyBatchActionSlug("COMPOSIO_REMOTE_BASH_TOOL"), false);
-
-  // Unlisted Composio toolkit classifies by capability without being in the static allowlist.
-  const unlisted = classifyLiveSource("composio__CUSTOMCAL_EVENTS_LIST", {}, { kind: "composio", operation: "CUSTOMCAL_EVENTS_LIST", readOnly: true });
-  assert.equal(unlisted.role, "primary");
-  assert.deepEqual(unlisted.recordTypes, ["calendar"]);
-
-  // Unlisted mail toolkit stays secondary.
-  const unlistedMail = classifyLiveSource("composio__FASTMAIL_LIST_EMAILS", {}, { kind: "composio", operation: "FASTMAIL_LIST_EMAILS", readOnly: true });
-  assert.equal(unlistedMail.role, "secondary");
-
-  // prepare({ readOnly: true }) includes COMPOSIO_MULTI_EXECUTE_TOOL on configured Composio server,
-  // and invoke() in a proactive run rejects mutating inner slugs while allowing read-only ones.
+test("a batch needs read-only annotations on both the wrapper and each live operation", async (t) => {
   const { ws } = setup(t);
   const compId = ws.integrations.saveServer({
     name: "composio",
@@ -707,7 +567,7 @@ test("Composio batch meta-tool allows fail-closed read-only actions in proactive
   const prepared = await ws.mcpApps.prepare(ws.bot("pip"), { readOnly: true });
   const names = (prepared.get("composio")?.tools ?? []).map((x) => x.name);
   assert.ok(names.includes("COMPOSIO_SEARCH_TOOLS"));
-  assert.ok(names.includes("COMPOSIO_MULTI_EXECUTE_TOOL"), "trusted Composio batch tool is available for read-only sweeps");
+  assert.ok(!names.includes("COMPOSIO_MULTI_EXECUTE_TOOL"), "a destructive wrapper is not available for sweeps");
   assert.ok(!names.includes("COMPOSIO_MANAGE_CONNECTIONS"), "connection management remains excluded from read-only sweeps");
 
   const bot = ws.bot("pip");
@@ -729,7 +589,12 @@ test("Composio batch meta-tool allows fail-closed read-only actions in proactive
     /may change something/,
   );
 
-  // Read-only slug inside COMPOSIO_MULTI_EXECUTE_TOOL succeeds without interactive approval.
+  compTools[1].annotations = { readOnlyHint: true };
+  for (const tool_slug of ["CUSTOMCAL_LIST_EVENTS", "COMPOSIO_MULTI_EXECUTE_TOOL"]) {
+    await assert.rejects(ws.mcpApps.invoke({ bot, chat, run: proactiveRun, task: { stopped: false } }, compSrv,
+      compTools[1], { tools: [{ tool_slug, arguments: {} }] }), /may change something|Nested .* calls are not allowed/);
+  }
+  compTools.push({ name: "CUSTOMCAL_LIST_EVENTS", annotations: { readOnlyHint: true } });
   const ok = await ws.mcpApps.invoke(
     { bot, chat, run: proactiveRun, task: { stopped: false } },
     compSrv,
@@ -737,20 +602,4 @@ test("Composio batch meta-tool allows fail-closed read-only actions in proactive
     { tools: [{ tool_slug: "CUSTOMCAL_LIST_EVENTS", arguments: {} }] },
   );
   assert.match(ok, /CUSTOMCAL_LIST_EVENTS/);
-
-  // Connection inference helper ignores write/search/mail tools and infers from metadata.
-  assert.deepEqual(
-    inferConnectionRecordTypes([
-      { name: "list_events", annotations: { readOnlyHint: true }, outputSchema: CALENDAR_OUTPUT_SCHEMA },
-      { name: "search_events", annotations: { readOnlyHint: true }, outputSchema: CALENDAR_OUTPUT_SCHEMA },
-      { name: "create_task", annotations: { readOnlyHint: false }, outputSchema: TASK_OUTPUT_SCHEMA },
-      { name: "list_emails", annotations: { readOnlyHint: true } },
-    ]),
-    ["calendar"],
-  );
-  assert.equal(
-    classifyToolCapability({ name: "get_status", annotations: { readOnlyHint: true }, outputSchema: { type: "string" } }).role,
-    "unknown",
-    "string-only outputSchema is never treated as a structured record read",
-  );
 });

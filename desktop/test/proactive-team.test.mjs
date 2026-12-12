@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace, starterBots } from "./starter.mjs";
+import { stubVerifier } from "./fixtures/proactive-verdicts.mjs";
 import { botProactiveField, defaultProactive, migrateProactive, peopleField, signals, PROACTIVE_TEAM } from "../desktop/proactive.mjs";
 import { deviceCall } from "../desktop/device-call.mjs";
 import { dispatch } from "../desktop/routines.mjs";
@@ -41,6 +42,7 @@ function setup(t, { team, dir = mkdtempSync(join(tmpdir(), "botkins-proactive-te
   };
   const client = async () => ({ createSession: async (options) => { seen.options.push(options); return session; }, resumeSession: async () => session, deleteSession: async () => {} });
   const ws = new Workspace(dir, client, () => {}, { team: () => team ?? null });
+  stubVerifier(ws);
   return { ws, seen, dir };
 }
 

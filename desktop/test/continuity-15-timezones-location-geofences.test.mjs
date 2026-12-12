@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
+import { stubVerifier } from "./fixtures/proactive-verdicts.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import {
   extractHomeAddressFromUserMd,
@@ -892,6 +893,8 @@ test("Round 1 P1-8, P1-9, P1-10, P1-11, P1-13, P1-14: external trigger, stale/de
   assert.ok(evId);
   const proRoutine = ws.proactive.routine(bot.id, "owner");
   assert.ok(proRoutine?.chat);
+  stubVerifier(ws);
+  ws.proactive.prompt(bot.id, check);
   const delivered = await ws.proactive.decide(proRoutine.chat, check, {
     candidates: [
       {

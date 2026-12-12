@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Bot, Preferences, ProactiveSettings, State } from "./types";
 import { openBotPage } from "./access";
 import { proactiveOf } from "./BotProactive";
+import { verificationWarning } from "./shared/proactiveLog";
 import { useAsk } from "./Pages";
 import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
 
@@ -26,7 +27,13 @@ export default function ExperimentalSettings({ state, bots, settings, change }: 
   };
   const proactive = bots.flatMap((bot) => {
     const entry = state.proactive?.bots[bot.id];
-    return entry?.enabled ? [{ bot, p: proactiveOf(entry) }] : [];
+    if (!entry?.enabled) return [];
+    const p = proactiveOf(entry);
+    const people = Object.keys(p.people ?? {}).length;
+    const summary = p.setUp
+      ? "Checks every " + minutes(p.every) + (p.sweepHours ? ", looks around every " + minutes(p.sweepHours * 60) : "") + ". Alerts today: " + (p.pings ?? 0) + " of " + p.maxPerDay + "." + (people > 1 ? " Looks out for " + people + " people." : "")
+      : "Not set up yet.";
+    return [{ bot, help: [verificationWarning(p.log?.[0]), summary].filter(Boolean).join(" ") }];
   });
   return (
     <>
@@ -38,12 +45,8 @@ export default function ExperimentalSettings({ state, bots, settings, change }: 
       </Group>
       <Group title="Bots with a Proactive agent" footer={on ? undefined : "Paused while turned off above."}>
         {proactive.length ? (
-          proactive.map(({ bot, p }) => (
-            <Row
-              key={bot.id}
-              label={bot.name}
-              help={p.setUp ? "Checks every " + minutes(p.every) + (p.sweepHours ? ", looks around every " + minutes(p.sweepHours * 60) : "") + ". Alerts today: " + (p.pings ?? 0) + " of " + p.maxPerDay + "." + (Object.keys(p.people ?? {}).length > 1 ? " Looks out for " + Object.keys(p.people ?? {}).length + " people." : "") : "Not set up yet."}
-            >
+          proactive.map(({ bot, help }) => (
+            <Row key={bot.id} label={bot.name} help={help}>
               {() => (
                 <button type="button" onClick={() => openBotPage(bot.id)}>
                   Open {bot.name}

@@ -13,7 +13,7 @@ import { useBot, useCan, useCapability, useChats, usePart } from "@/state/hooks"
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
 import { Button, EmptyState, Field, Group, Label, Loading, Page, Row, space, T } from "@/ui";
-import { CAP, EVERY, minutes, OUTCOME, personLine, PREFERENCES_HELP, PREFERENCES_TITLE, proactiveOf, proactiveRules, proactiveStanding, PROACTIVE_CAPABILITY, PROACTIVE_TEAM, REASON, recentLog, SWEEP, WIZARD } from "./proactive";
+import { CAP, EVERY, logWords, minutes, personLine, PREFERENCES_HELP, PREFERENCES_TITLE, proactiveOf, proactiveRules, proactiveStanding, PROACTIVE_CAPABILITY, PROACTIVE_TEAM, recentLog, SWEEP, WIZARD } from "./proactive";
 import { ProfileFileField } from "./ProfileFiles";
 import { PROFILE_FILES_CAPABILITY } from "./profileFileTabs";
 
@@ -197,7 +197,13 @@ export default function BotProactive() {
         <View>
           <Label>Recent</Label>
           <Group>
-            {log.length ? log.map((l) => <Row key={l.runId} title={REASON[l.reason]} subtitle={l.said ?? new Date(l.at).toLocaleString()} value={OUTCOME[l.outcome] + (l.score == null ? "" : " · Score " + l.score + "/100")} />) : <Row title="Nothing yet" />}
+            {log.length ? log.map((line) => {
+              const { title, detail } = logWords(line);
+              const time = new Date(line.at).toLocaleString();
+              return line.outcome === "held"
+                ? <Row key={line.runId} title={title} subtitle={detail + "\n" + time} subtitleLines={0} />
+                : <Row key={line.runId} title={title} subtitle={line.said ?? time} value={detail} />;
+            }) : <Row title="Nothing yet" />}
             <Row title="Check now" disabled={standing !== "on"} onPress={() => void attempt(api.runRoutine(routine.id))} />
           </Group>
         </View>

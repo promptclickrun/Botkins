@@ -536,16 +536,16 @@ export const tools = {
       },
       "record-types": {
         summary: "Set or reset which proactive record types a connection verifies",
-        usage: "botkins tools record-types <target> <types|auto|none> [--kind <mcp|composio>]",
+        usage: "botkins tools record-types <target> <types|auto|none> [--kind <mcp|mac|composio>]",
         options: {
-          kind: { type: "string", value: "mcp|composio", about: "Connector kind (default: mcp)" },
+          kind: { type: "string", value: "mcp|mac|composio", about: "Connector kind (default: mcp)" },
         },
-        details: "Give comma-separated record types (calendar, task, order, billing, home, travel, issue), `none` to exclude from primary verification, or `auto` to return to automatic detection from tool metadata.",
+        details: "Give comma-separated record types (calendar, task, order, billing, home, travel, issue) to trust as primary, `none` for leads only, or `auto` for the upkeep model to decide.",
         async run(context) {
-          if (context.args.length !== 2) throw usage("Give the target (tool name or id, or Composio app slug) and comma-separated record types, `none`, or `auto`.");
+          if (context.args.length !== 2) throw usage("Give the target (tool name or id, Mac source, or Composio app slug) and comma-separated record types, `none`, or `auto`.");
           const [id, raw] = context.args;
           const kind = context.options.kind ?? "mcp";
-          if (kind !== "mcp" && kind !== "composio") throw usage("--kind must be mcp or composio.");
+          if (kind !== "mcp" && kind !== "composio" && kind !== "mac") throw usage("--kind must be mcp, mac or composio.");
           const clean = String(raw ?? "").trim().toLowerCase();
           const recordTypes = clean === "auto" ? null : clean === "none" ? [] : clean.split(",").map((s) => s.trim()).filter(Boolean);
           const done = await context.client.call("tools.recordTypes", { kind, id, recordTypes });

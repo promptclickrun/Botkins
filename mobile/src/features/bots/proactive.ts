@@ -5,7 +5,9 @@
 // (desktop/src/BotProactive.tsx), so both say the same.
 import type { ProactiveBot, ProactiveBotSettings, ProactiveLog, ProactivePart, ProactivePerson, ProactiveWatch } from "@/link/types";
 import type { ProactiveViewer } from "../../../link-host/proactive-words.mjs";
+import { OUTCOME, REASON } from "../../../../desktop/src/shared/proactiveLog";
 
+export { logWords, OUTCOME, REASON, verificationWarning } from "../../../../desktop/src/shared/proactiveLog";
 export { ALERT, BACKGROUND_SYNC, personLine, PREFERENCES_HELP, PREFERENCES_TITLE, PROACTIVE_TRACES, proactiveStanding, TRACE_FILTER_REASON, TRACE_OUTCOME, TRACE_REASON, WIZARD, WIZARD_STEPS, wizardPatch, wizardPeople, wizardReady, wizardStart } from "../../../link-host/proactive-words.mjs";
 export type { ProactiveViewer, WizardDraft, WizardPerson, WizardStep } from "../../../link-host/proactive-words.mjs";
 
@@ -21,8 +23,6 @@ export const WATCHES: { id: ProactiveWatch; title: string; subtitle: string }[] 
   { id: "tasks", title: "Tasks waiting on you", subtitle: "In Review or Blocked over four hours" },
   { id: "requests", title: "Unanswered requests", subtitle: "Open for more than 15 minutes" },
 ];
-export const OUTCOME = { alerted: "Told you", silent: "Nothing to say", silenced: "Kept quiet: on your never list", held: "Held for primary-source check", failed: "Failed" } as const;
-export const REASON = { review: "Planned follow-up", context: "Personal context changed", signals: "Something changed", sweep: "Look around", check: "Check now", brief: "Feed brief" } as const;
 
 export const USUAL: ProactiveBotSettings = { enabled: false, setUp: false, every: 30, sweepHours: 3, maxPerDay: 6, deliver: "chat", watch: ["runs", "tasks", "requests", "context"], instructions: "", people: {} };
 
@@ -95,5 +95,8 @@ export function proactiveSummary(p: ProactiveBotSettings & ProactiveBot): string
 
 /** The log as the recent rows show it: newest first, at most `limit`, whatever shape the computer sent. */
 export function recentLog(entry: ProactiveBot | undefined, limit = 8): ProactiveLog[] {
-  return (Array.isArray(entry?.log) ? entry.log : []).filter((line) => line && typeof line.runId === "string" && typeof line.at === "number" && line.reason in REASON && line.outcome in OUTCOME).slice(0, limit);
+  return (Array.isArray(entry?.log) ? entry.log : []).filter((line) =>
+    line && typeof line.runId === "string" && typeof line.at === "number" && typeof line.reason === "string" &&
+    (line.outcome === "held" || (Object.hasOwn(REASON, line.reason) && Object.hasOwn(OUTCOME, line.outcome)))
+  ).slice(0, limit);
 }

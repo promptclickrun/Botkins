@@ -13,6 +13,7 @@ import { useAsk } from "./Pages";
 import ProactiveSetup from "./ProactiveSetup";
 import { errorText } from "./SettingsRows";
 import { memberTeam, teamCan } from "./teamAccess";
+import { logWords } from "./shared/proactiveLog";
 import type { Bot, ProactiveBot, ProactiveBotSettings, ProactiveLog, ProactivePatch, ProactivePerson, ProactiveWatch, State } from "./types";
 import "./records.css";
 import "./access.css";
@@ -30,8 +31,6 @@ const WATCH: { id: ProactiveWatch; label: string; help: string }[] = [
   { id: "requests", label: "Unanswered requests", help: "An approval or question open for more than 15 minutes." },
 ];
 const minutes = (m: number) => (m < 60 ? m + " minutes" : m / 60 + (m === 60 ? " hour" : " hours"));
-const OUTCOME = { alerted: "Told you", silent: "Nothing to say", silenced: "Kept quiet: on your never list", held: "Held for primary-source check", failed: "Failed" } as const;
-const REASON = { review: "Planned follow-up", context: "Personal context changed", signals: "Something changed", sweep: "Look around", check: "Check now", brief: "Feed brief" } as const;
 
 /** Whether the computer this window uses has per-bot Proactive agents ("proactive-agent-v2"). */
 export const hasProactive = (state: State) => !state.remote?.using || !!state.remote.using.capabilities?.includes("proactive-agent-v2");
@@ -308,12 +307,15 @@ export default function BotProactive({ state, bot, setUpNow }: { state: State; b
           <h3>Recent</h3>
           {log.length ? (
             <ul className="muted">
-              {log.slice(0, 5).map((l) => (
-                <li key={l.runId}>
-                  {new Date(l.at).toLocaleString([], { dateStyle: "short", timeStyle: "short" })} · {REASON[l.reason]} · {OUTCOME[l.outcome]}
-                  {l.score != null && " · Score " + l.score + "/100"}{l.said ? " · " + l.said : ""}
-                </li>
-              ))}
+              {log.slice(0, 5).map((line) => {
+                const { title, detail } = logWords(line);
+                return (
+                  <li key={line.runId}>
+                    {new Date(line.at).toLocaleString([], { dateStyle: "short", timeStyle: "short" })} · {title} · {detail}
+                    {line.said ? " · " + line.said : ""}
+                  </li>
+                );
+              })}
             </ul>
           ) : (
             <p className="muted">Nothing yet.</p>

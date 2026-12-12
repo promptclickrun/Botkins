@@ -16,8 +16,8 @@ import {
 } from "./tool-defer.mjs";
 import { carouselOrderField, chatChipOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY, THINKING_STYLES, usageViewsField } from "./link/settings-sync.mjs";
 import { taskFiltersField } from "./link/task-factory.mjs";
-import { backgroundSyncField, defaultBackgroundSync } from "./background-sync.mjs";
-import { defaultSourceRecordTypes, sourceRecordTypesField } from "./source-record-types.mjs";
+import { BACKGROUND_SYNC_MAC_SOURCES, backgroundSyncField, defaultBackgroundSync } from "./background-sync.mjs";
+import { normalizeRecordTypes } from "./source-record-types.mjs";
 import { DEFAULT_TIMEZONES, timezonesField } from "./time-location.mjs";
 
 export { DEFAULT_TOOL_LOADING, TOOL_LOADING_VALUES, toolLoadingField };
@@ -375,6 +375,32 @@ export function resolveCompactionPercents(settings = {}, patch = {}) {
     keep = Math.max(COMPACT_KEEP_PERCENT_MIN, trigger - COMPACT_MIN_GAP_PERCENT);
   }
   return { autoCompactPercent: trigger, compactKeepPercent: keep };
+}
+
+export const defaultSourceRecordTypes = () => ({ composio: {}, mac: {} });
+
+export function sourceRecordTypesField(value = {}, current = defaultSourceRecordTypes()) {
+  const next = defaultSourceRecordTypes();
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid source record types setting.");
+  for (const kind of Object.keys(value)) {
+    if (!Object.hasOwn(next, kind)) throw new Error("Unknown source record types key: " + kind);
+  }
+  for (const kind of Object.keys(next)) {
+    const patch = value[kind] === undefined ? {} : value[kind];
+    if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new Error("Invalid record types for " + kind);
+    const entries = Object.entries({ ...current[kind], ...patch });
+    for (const [raw, types] of entries) {
+      const id = raw.trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9_-]{0,79}$/.test(id) || (kind === "mac" && !BACKGROUND_SYNC_MAC_SOURCES.includes(id))) {
+        throw new Error("Invalid connection for record types: " + raw);
+      }
+      const normalized = normalizeRecordTypes(types);
+      if (normalized === undefined) delete next[kind][id];
+      else next[kind][id] = normalized;
+    }
+    if (Object.keys(next[kind]).length > 200) throw new Error("Too many record type overrides.");
+  }
+  return next;
 }
 
 export const defaultSettings = {

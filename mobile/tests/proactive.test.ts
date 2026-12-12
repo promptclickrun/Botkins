@@ -10,7 +10,7 @@ import { LinkHost } from "../link-host/index.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import { proactivePatch } from "../link-host/proactive-rules.mjs";
 import { type FetchLike, LinkClient, checkJoin, pair, startJoin } from "../src/link/client";
-import { ALERT, isPaused, peopleOf, personLine, proactiveBots, proactiveOf, proactiveRules, proactiveStanding, proactiveSummary, recentLog, WIZARD, WIZARD_STEPS, wizardPatch, wizardPeople, wizardReady, wizardStart } from "../src/features/bots/proactive";
+import { ALERT, isPaused, logWords, peopleOf, personLine, proactiveBots, proactiveOf, proactiveRules, proactiveStanding, proactiveSummary, recentLog, verificationWarning, WIZARD, WIZARD_STEPS, wizardPatch, wizardPeople, wizardReady, wizardStart } from "../src/features/bots/proactive";
 import type { ProactiveBot, ProactivePart } from "../src/link/types";
 
 const OWNER = { id: "owner", manages: true };
@@ -130,6 +130,18 @@ test("a member's setup steps can save their choices without ending the owner's p
   const draft = wizardStart(paused, viewer, [{ id: viewer.id, name: "Sam", you: true }]);
   assert.equal(wizardPatch(draft, paused, viewer).enabled, undefined);
   assert.equal(wizardPatch(draft, paused, OWNER).enabled, true);
+});
+
+test("a held alert stays in Recent and only an unavailable verifier points to the upkeep model and budget", () => {
+  const held = { at: 3, reason: "verifier_unavailable", signals: 1, outcome: "held", runId: "r3" } as const;
+  const other = { ...held, reason: "missing_primary_evidence", runId: "r2" };
+  const log = recentLog({ enabled: true, log: [held, other] });
+  assert.deepEqual(log, [held, other]);
+  assert.match(logWords(held).detail, /verify.*upkeep model.*daily budget/i);
+  assert.equal(verificationWarning(log[0]), logWords(held).detail);
+  assert.doesNotMatch(logWords(other).detail, /missing_primary_evidence|daily budget/);
+  assert.equal(verificationWarning(log[1]), undefined);
+  assert.equal(verificationWarning(undefined), undefined);
 });
 
 test("the recent log is newest first, at most what is asked, and skips what it can't read", () => {
@@ -339,10 +351,12 @@ test("through the link: the owner sets anyone, a member only their own entry, ea
         await until(() => ownerParts.mcp?.find((s: any) => s.id === mcpId)?.recordTypes === undefined, "mcp recordTypes auto reset");
       }
       assert.deepEqual(await owner.call("setBackgroundSync", "mac", "imessage", "deny"), { kind: "mac", id: "imessage", setting: "deny" });
+      assert.deepEqual(await owner.call("setSourceRecordTypes", "mac", "mail", []), { kind: "mac", id: "mail", recordTypes: [] });
       assert.deepEqual(await owner.call("setBackgroundSync", "composio", "gmail", "deny"), { kind: "composio", id: "gmail", setting: "deny" });
       assert.deepEqual(await owner.call("setSourceRecordTypes", "composio", "customcal", ["calendar"]), { kind: "composio", id: "customcal", slug: "customcal", recordTypes: ["calendar"] });
       await until(() => ownerParts.settings?.backgroundSync?.composio?.gmail === "deny", "composio backgroundSync deny");
       assert.equal(ownerParts.settings?.backgroundSync?.mac?.imessage, "deny");
+      assert.deepEqual(ownerParts.settings?.sourceRecordTypes?.mac?.mail, []);
       assert.equal("backgroundSync" in (sam.parts.settings ?? {}), false, "member parts redact settings.backgroundSync");
       assert.equal("sourceRecordTypes" in (sam.parts.settings ?? {}), false, "member parts redact settings.sourceRecordTypes");
     });

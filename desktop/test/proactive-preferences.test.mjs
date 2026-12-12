@@ -7,6 +7,7 @@ import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { starterBots, Workspace } from "./starter.mjs";
+import { stubVerifier } from "./fixtures/proactive-verdicts.mjs";
 import { dispatch } from "../desktop/routines.mjs";
 import { botProfileView, profileContext, profileFiles, readProfile, setBotProfileFile, writeProfile } from "../desktop/bot-profile-files.mjs";
 import { buildPersonalContext } from "../desktop/continuity-context.mjs";
@@ -39,6 +40,7 @@ function setup(t, { before } = {}) {
   };
   const client = async () => ({ createSession: async () => session, resumeSession: async () => session, deleteSession: async () => {} });
   const ws = new Workspace(dir, client, () => {}, { team: () => null });
+  stubVerifier(ws);
   return { ws, seen, dir };
 }
 const packet = (prompt) => JSON.parse(prompt.split("\n\n").at(-2));

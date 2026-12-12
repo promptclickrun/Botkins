@@ -1310,7 +1310,7 @@ export function remoteArgs(method, args, context = {}) {
   }
   if (method === "setSourceRecordTypes") {
     const kind = args[0];
-    if (kind !== "mcp" && kind !== "composio") throw new Error("Choose mcp or composio for record types.");
+    if (kind !== "mcp" && kind !== "composio" && kind !== "mac") throw new Error("Choose mcp, mac or composio for record types.");
     const id = typeof args[1] === "string" ? args[1].trim() : "";
     if (!id || id.length > 200 || /[\u0000-\u001f]/.test(id)) throw new Error("Name the connector for record types.");
     const raw = args[2];

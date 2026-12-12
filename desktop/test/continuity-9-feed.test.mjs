@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace, readPersistedWorkspace } from "./starter.mjs";
+import { stubVerifier } from "./fixtures/proactive-verdicts.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import { deviceCall } from "../desktop/device-call.mjs";
 import { CAPABILITIES, linkCapabilities } from "../desktop/runtime.mjs";
@@ -202,6 +203,7 @@ test("feed_brief_get and feed_brief_update bot tools scope strictly to the activ
 
 test("saving a changed Feed Brief queues one proactive check without mutating existing cards; identical save queues nothing", async (t) => {
   const { ws, seen } = makeProactiveWorkspace(t);
+  const calls = stubVerifier(ws);
   ws.setPreferences({ proactive: { enabled: true } });
   ws.proactive.setBot("pip", {
     enabled: true,
@@ -269,6 +271,7 @@ test("saving a changed Feed Brief queues one proactive check without mutating ex
   assert.equal(seen.prompts.length, 1);
   assert.ok(seen.prompts[0].includes("<feed_brief>"));
   assert.ok(seen.prompts[0].includes("Prioritize release blockers and build breaks"));
+  assert.equal(calls[0].packet.feedBrief, "Prioritize release blockers and build breaks");
 
   // Existing card was untouched; new card carries provenance and deadlineAt.
   const stillExisting = ws.state.board.find((item) => item.id === existingCard.id);

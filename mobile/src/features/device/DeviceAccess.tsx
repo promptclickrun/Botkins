@@ -6,6 +6,7 @@ import type { Access } from "@/device/access";
 import { levelsOf, SOURCE_NAMES, SOURCES, toolLabel, toolOf } from "@/device/tools";
 import type { DeviceLevel, DeviceSource } from "@/link/types";
 import { BACKGROUND_SYNC } from "@/features/bots/proactive";
+import { connectionTrust, sourceTrust, TRUST_OPTIONS, trustSummary } from "@/features/tools/shared";
 import { setSourceLevel, useDevicePrefs } from "@/state/devicePrefs";
 import { useCapability, useMember, usePart, useSettings } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
@@ -130,6 +131,15 @@ function MacTools() {
   };
   const imsgEnabled = !!mac.imessage && mac.imessage !== "off";
   const mailEnabled = !!mac.mail && mac.mail !== "off";
+  const trust = settings?.sourceRecordTypes?.mac;
+  const trustControl = (source: "imessage" | "mail", label: string) => canBgSync && trust && (
+    <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.sm }}>
+      <Label>{label + " proactive source trust"}</Label>
+      <Segmented options={TRUST_OPTIONS} value={sourceTrust(trust[source]).mode}
+        onChange={(mode) => void attempt(api.setSourceRecordTypes("mac", source, connectionTrust(mode)))} />
+      <T variant="footnote" color="muted">{trustSummary(trust[source])}</T>
+    </View>
+  );
   return (
     <View>
       <Label>On your Mac</Label>
@@ -144,6 +154,7 @@ function MacTools() {
             onToggle={(on) => void toggleBg("imessage", on)}
           />
         )}
+        {imsgEnabled && trustControl("imessage", "iMessage")}
         <Row leading={<IconTile icon={Mail} size={32} />} title="Mail" subtitle={MAC_WORDS[mac.mail ?? "off"]} subtitleLines={2} />
         {canBgSync && mailEnabled && (
           <Row
@@ -154,6 +165,7 @@ function MacTools() {
             onToggle={(on) => void toggleBg("mail", on)}
           />
         )}
+        {mailEnabled && trustControl("mail", "Mail")}
       </Group>
     </View>
   );

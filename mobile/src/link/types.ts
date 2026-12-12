@@ -2093,7 +2093,7 @@ export type BackgroundSyncSettings = {
   mac?: { imessage?: BackgroundSyncSetting; mail?: BackgroundSyncSetting };
   composio?: Record<string, BackgroundSyncSetting>;
 };
-export type SourceRecordType = "calendar" | "task" | "order" | "billing" | "home" | "travel" | "issue";
+export type SourceRecordType = import("../../../desktop/src/shared/sourceTrust").SourceRecordType;
 export type ProactiveCoverageGap = { domain: SourceRecordType; message: string; firstSeenAt: number; lastSeenAt: number; count: number };
 export type McpServer = {
   id: string;
@@ -2101,8 +2101,8 @@ export type McpServer = {
   type: "stdio" | "http" | "sse";
   enabled: boolean;
   backgroundSync?: BackgroundSyncSetting;
+  /** Owner's primary record types (omitted = upkeep model decides, empty = lead only). */
   recordTypes?: SourceRecordType[];
-  inferredRecordTypes?: SourceRecordType[];
   command?: string;
   args?: string[];
   /** Names only, never values. */
@@ -2364,6 +2364,7 @@ export type Preferences = {
   macTools?: { imessage?: DeviceLevel; mail?: DeviceLevel };
   /** Per-connector Background Sync ("background-sync-v1"): allow (default when omitted) or deny for Mac sources and Composio toolkits. */
   backgroundSync?: BackgroundSyncSettings;
+  sourceRecordTypes?: { composio?: Record<string, SourceRecordType[]>; mac?: Partial<Record<"imessage" | "mail", SourceRecordType[]>> };
   /** Model used by headless Claude Code artifact sub-runs. */
   claudeArtifactModel?: "haiku" | "sonnet" | "opus";
 };
@@ -2679,7 +2680,7 @@ export type ProactiveBot = Partial<ProactiveBotSettings> & {
   };
 };
 export type ProactivePart = { chatMode?: "main" | "new"; enabled: boolean; bots: Record<string, ProactiveBot | undefined> };
-export type ProactiveLog = { at: number; reason: "signals" | "sweep" | "check" | "context" | "review"; score?: number; signals: number; outcome: "alerted" | "silent" | "silenced" | "held" | "failed"; runId: string; said?: string; stage?: "term" | "model" | "error"; matched?: string };
+export type ProactiveLog = import("../../../desktop/src/shared/proactiveLog").ProactiveLog;
 export type ProactiveTraceSource = { tool: string; evidenceId: string; url?: string };
 export type ProactiveTraceVerification = {
   status?: string;
@@ -3829,7 +3830,7 @@ export type Calls = {
   /** Sets per-connector Background Sync ("background-sync-v1", owner only). */
   setBackgroundSync(kind: "mcp" | "mac" | "composio", target: string, setting: BackgroundSyncSetting): void;
   /** Sets or resets per-connection proactive verification record types (owner only). */
-  setSourceRecordTypes(kind: "mcp" | "composio", target: string, recordTypes: SourceRecordType[] | null): void;
+  setSourceRecordTypes(kind: "mcp" | "mac" | "composio", target: string, recordTypes: SourceRecordType[] | null): void;
   /** Queries proactive run traces for a bot ("proactive-traces-v1", owner only). */
   proactiveTraces(botId: string, query?: ProactiveTraceQuery): ProactiveTrace[];
   /** Looks up one proactive run trace by runId or trace id ("proactive-traces-v1", owner only). */
