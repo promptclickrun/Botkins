@@ -67,9 +67,8 @@ async function openInbox(unified, clock = false) {
   }, { settings: defaultSettings, unified });
   await page.goto("http://localhost/index.html");
   await expect(page).toHaveTitle("Botkins");
-  await page.locator(".chathead").waitFor();
-  await page.locator(".team-inbox").click();
   await page.locator(".inbox").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(([name]) => name === "main")), [], "opening Inbox should not create a chat");
   await page.evaluate(() => { window.fixture.settings.botTap = "new"; window.publish(); });
   return page;
 }
@@ -267,6 +266,15 @@ async function firstOpen(unified) {
 }
 
 try {
+  const startup = await openInbox(false);
+  for (const [choice, selector] of [["carousel", ".chathead"], ["list", ".home-page #home-bots-title"], ["inbox", ".inbox"], ["invalid", ".inbox"]]) {
+    await startup.evaluate(value => localStorage.setItem("botkins.startScreen.v1", value), choice);
+    await startup.reload();
+    await startup.locator(selector).first().waitFor();
+    if (choice === "carousel") await startup.locator(".botrow").waitFor();
+    else await expect(startup.locator(".chathead")).toHaveCount(0);
+  }
+  await startup.close();
   const runs = await Promise.allSettled([...["regular", "local", "remote"].map(exercise), firstOpen(false), firstOpen(true)]);
   const failures = runs.filter(r => r.status === "rejected").map(r => r.reason);
   if (errors.length) console.error(errors.slice(0, 5));

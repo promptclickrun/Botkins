@@ -65,11 +65,8 @@ export function barLayoutOf(saved: unknown): TabId[] {
   return layout.includes("index") && layout.includes("all") ? [...new Set(layout)] : [];
 }
 
-export function barTabs(bar: readonly PinId[], brief = false, layout?: readonly TabId[]): TabId[] {
-  if (!layout?.length) {
-    if (brief && bar[0] === "chats") return ["chats", "index", ...bar.slice(1), "all"];
-    return ["index", ...bar, "all"];
-  }
+export function barTabs(bar: readonly PinId[], _brief = false, layout?: readonly TabId[]): TabId[] {
+  if (!layout?.length) return ["index", ...bar, "all"];
   let next = 0;
   const tabs = layout.filter(id => !isPin(id) || bar.includes(id)).map(id => isPin(id) ? bar[next++] : id);
   // Extra pins go after the last pin, or before a trailing All on a two-tab bar.

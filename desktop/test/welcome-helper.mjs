@@ -1,6 +1,5 @@
 // Fresh test workspaces open on the welcome screen. Smokes that start on Home mark the welcome done first.
-// The workspace keeps the setting, and a workspace that is set up opens on its primary bot's Main
-// chat: after a relaunch of the same data folder, a smoke that wants Home goes there with goHome.
+// Tests using the old bot workspace request it explicitly. Default launches now open Inbox.
 export async function skipWelcome(page) {
   await page.waitForFunction(() => !!window.botkins);
   await page.evaluate(async () => {
@@ -8,6 +7,7 @@ export async function skipWelcome(page) {
     // need Home deliberately choose the documented local-only path before marking welcome done.
     const profile = await window.botkins.profileStatus();
     if (profile.migration?.needed) await window.botkins.profileOptOut();
+    localStorage.setItem("botkins.startScreen.v1", "carousel");
     await window.botkins.setPreferences({ onboarded: true });
   });
   return page;
@@ -68,6 +68,7 @@ export async function home(app, login = "octocat") {
   await page.waitForFunction(() => !!window.botkins);
   await signedInAs(app, login);
   const opens = await opensOnBot(page);
+  await page.evaluate(() => localStorage.setItem("botkins.startScreen.v1", "carousel"));
   await page.reload();
   await skipWelcome(page);
   return opens ? goHome(page) : page;

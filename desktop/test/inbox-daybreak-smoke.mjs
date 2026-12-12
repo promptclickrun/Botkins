@@ -33,12 +33,6 @@ const result = await build({
   plugins: [{ name: 'inbox-weather-source', setup(plugin) {
     plugin.onResolve({ filter: /\/useInboxWeather$/ }, () => ({ path: 'test', namespace: 'weather' }));
     plugin.onLoad({ filter: /.*/, namespace: 'weather' }, () => ({ contents: 'export const useInboxWeather = () => window.demoReading' }));
-    if (process.env.INBOX_ART_ROOT) {
-      plugin.onResolve({ filter: /\/InboxCoast$/ }, () => ({ path: resolve(process.env.INBOX_ART_ROOT, 'desktop/src/InboxCoast.tsx') }));
-    }
-    if (process.env.INBOX_DATA_ROOT) {
-      plugin.onResolve({ filter: /\/shared\/inboxWeather$/ }, () => ({ path: resolve(process.env.INBOX_DATA_ROOT, 'desktop/src/shared/inboxWeather.ts') }));
-    }
   } }],
 });
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || chromium.executablePath() });

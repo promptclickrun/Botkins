@@ -96,7 +96,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   tools: { label: "Apps & skills", about: "Connections for your bots.", words: "tools connections integrations connected apps" },
   profile: { label: "Profile", about: "Your name, photo, and bio.", words: "name picture photo about me account" },
   people: { label: "People", about: "People and groups your bots know about.", words: "people groups relationships aliases closeness contacts family" },
-  appearance: { label: "Appearance", about: "Theme, color, font, and backdrop.", words: "accent theme dark light mode contrast color backdrop mesh grid font text size bubble avatar animations reduce motion link previews" },
+  appearance: { label: "Appearance", about: "Start screen, theme, color, font, and backdrop.", words: "start screen inbox carousel list accent theme dark light mode contrast color backdrop mesh grid font text size bubble avatar animations reduce motion link previews" },
   sidebar: { label: "Side menu", about: "Sidebar places and order.", words: "places order hide show sidebar" },
   chats: { label: "Chat", about: "Chat display, titles, questions, and learning.", words: "work in chat updates thinking tool calls summary approvals clarification completion position beginning bubble questions self improvement learning upkeep queue steer interrupt usage tokens cost routine chats" },
   notifications: { label: "Notifications", about: "Alerts and per-bot filters.", words: "replies routines questions reminders test muted goal letters" },

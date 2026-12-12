@@ -114,9 +114,9 @@ test("the bar shows the bot, the person's tabs and All; what waits off the bar i
   await act(async () => usePrefs.setState({ bar: [] }));
   assert.deepEqual(left, ["/"], "the tab on show was taken off the bar: the person lands on their bot");
   await act(async () => usePrefs.setState({ mainChat: "brief", bar: USUAL_BAR }));
-  assert.deepEqual(triggers().filter((tab) => !tab.hidden).map((tab) => tab.name), ["chats", "index", "studio", "all"]);
-  assert.equal(triggers()[1].label, "Inbox");
-  assert.equal(triggers()[1].badge, "1");
+  assert.deepEqual(triggers().filter((tab) => !tab.hidden).map((tab) => tab.name), ["index", "chats", "studio", "all"]);
+  assert.equal(triggers()[0].label, "Inbox");
+  assert.equal(triggers()[0].badge, "1");
   await act(async () => usePrefs.setState({ barLayout: ["all", "chats", "projects", "index"] }));
   const visible = triggers().filter(tab => !tab.hidden);
   assert.deepEqual(visible.map(tab => tab.name), ["all", "chats", "studio", "index"]);
@@ -580,10 +580,12 @@ test("Settings arranges every tab including Inbox and All and restores the usual
   const tree = screen.root.root;
   const drop = (id, zone, to) => act(async () => tree.findByType("Area").props.sorter.onDrop(id, zone, to));
   await drop("all", "bar", 0);
-  assert.deepEqual(usePrefs.getState().barLayout, ["all", "chats", "index", "projects"]);
+  assert.deepEqual(usePrefs.getState().barLayout, ["all", "index", "chats", "projects"]);
   const inbox = tree.findAllByType("View").find(row => row.props.accessibilityLabel?.startsWith("Inbox"));
   assert.deepEqual(inbox.props.accessibilityActions.map(a => a.name), ["up", "down"]);
   await act(async () => inbox.props.onAccessibilityAction({ nativeEvent: { actionName: "down" } }));
+  assert.deepEqual(usePrefs.getState().barLayout, ["all", "chats", "index", "projects"]);
+  await drop("index", "bar", 3);
   await drop("index", "more", 0);
   assert.deepEqual(usePrefs.getState().barLayout, ["all", "chats", "projects", "index"]);
   await drop("projects", "bar", 1);

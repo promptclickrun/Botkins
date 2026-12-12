@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import CommandPalette from "./CommandPalette";
 import Inbox, { inboxCount } from "./InboxPage";
+import { readStartScreen } from "./startScreen";
 import InboxSheet from "./InboxSheet";
 import { inboxBots, inboxMain, inboxSession } from "./inboxView";
 import type { PaletteItem, PaletteSource } from "./shared/commandPalette";
@@ -270,7 +271,8 @@ function App() {
     const timer = window.setTimeout(() => warmMarketCache(state), 2500);
     return () => window.clearTimeout(timer);
   }, [marketHostKey]);
-  const [page, setPage] = useState<Page>("Home");
+  const [startScreen] = useState(readStartScreen);
+  const [page, setPage] = useState<Page>(() => startScreen === "inbox" ? "Inbox" : "Home");
   const [savedSideWidth, setSavedSideWidth] = useState<number | null>(readSavedSideWidth);
   const [viewportWidth, setViewportWidth] = useState<number>(() => (typeof window !== "undefined" ? window.innerWidth : 1440));
   const [resizingSide, setResizingSide] = useState(false);
@@ -402,16 +404,14 @@ function App() {
     setSettingsBot(botId);
     setModal("settings");
   }
-  // The window opens on the person's bot: a workspace that is already set up starts in the primary
-  // bot's Main chat, where the computer keeps one, and not on Home. Decided once, when the first
-  // state arrives: a chat a notification opened meanwhile stays, a first run goes its own way
-  // (Welcome, then the first bot's chat), and Home is one click away in the side menu.
   // What the last change to the side menu did, for the All page and a screen reader.
   const [arranged, setArranged] = useState("");
   const launched = useRef(false);
   useEffect(() => {
     if (launched.current || !state) return;
     launched.current = true;
+    // Only Carousel needs a Main chat. Keep incoming links ahead of the launch choice.
+    if (startScreen !== "carousel") return;
     const primary = state.bots[0];
     const keeps = !state.remote?.using || state.remote.using.capabilities.includes("main-chat-v1");
     if (!state.settings.onboarded || !primary || !keeps || !teamCan(state, "chats", "create") || chatId || page !== "Home" || modal || profileId) return;
@@ -486,7 +486,7 @@ function App() {
   const [sending, setSending] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   // The side menu collapsed to icons; shown at once, then kept with the preferences.
-  const [collapsedNow, setCollapsedNow] = useState<boolean>();
+  const [collapsedNow, setCollapsedNow] = useState<boolean | undefined>(() => startScreen === "carousel" ? true : undefined);
   const collapsed = collapsedNow ?? !!state?.settings.sidebar?.collapsed;
   const collapsedRef = useRef(collapsed);
   collapsedRef.current = collapsed;
@@ -1429,7 +1429,8 @@ function App() {
   // it last showed, else the primary one. With no bot to show, or no right to chat, it is the bots page.
   const goMain = () => {
     const b = state.bots.find((x) => x.id === lastMainBot.current && !x.hidden) ?? state.bots[0];
-    if (b && canStart) botChat(b);
+    if (startScreen === "list") nav("Home");
+    else if (b && canStart) botChat(b);
     else nav("Home");
   };
   wikiRef.current = () => wiki();
@@ -1681,7 +1682,7 @@ function App() {
           <div className="content">
             <LoadingGrid label="Loading" />
           </div>
-        ) : showingInbox && !sheet ? null : deferredChat && deferredBot && openWorkerRow?.chatId === deferredChat.id ? (
+        ) : showingInbox && canInbox && !sheet ? null : deferredChat && deferredBot && openWorkerRow?.chatId === deferredChat.id ? (
           <div className="chat-with-list">
             <WorkerThread key={openWorkerRow.id} state={state} row={openWorkerRow} back={() => open(openWorkerRow.chatId)} />
           </div>
@@ -1850,8 +1851,11 @@ function App() {
                 }
               />
             )}
+            {deferredPage === "Inbox" && !canInbox && <AllPage state={state} places={allowedPlaces} go={goPlace} arrange={arrange} said={arranged} />}
             {deferredPage === "Home" && state.bots.length > 0 && (
-              <HomePage
+              startScreen === "list" && canViewAgents ? <div className="page home-page">
+                <BotsSection state={state} actions={actions} className="main-column" />
+              </div> : <HomePage
                 state={state}
                 actions={actions}
                 composer={canStart ? composer(
