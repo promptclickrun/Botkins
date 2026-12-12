@@ -8,6 +8,7 @@ import { RAIL_ORDER, agentsRailSegment, clock, liveRailSegment, paneRailSegment,
 
 const T0 = 1_700_000_000_000;
 test("rail budget follows the space left for a readable label and clock, then a 44pt brain", () => {
+  assert.deepEqual(railFit(0, 150, 40, 13), { brain: false, wrap: false });
   assert.deepEqual(railFit(260, 80, 40, 13), { brain: false, wrap: false });
   assert.deepEqual(railFit(260, 150, 40, 13), { brain: true, wrap: false });
   assert.deepEqual(railFit(260, 216, 68, 13), { brain: true, wrap: false });

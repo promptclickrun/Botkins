@@ -211,8 +211,9 @@ test("the measured rail trades only the live status for an amber, tappable Brain
   const layout = (width: number) => ({ nativeEvent: { layout: { width } } });
   const resize = (w: number) => act(() => byId(screen, "worker-dock-slot")[0].props.onLayout(layout(w)));
   const live = () => byId(screen, "rail-live")[0];
-  await resize(364);
   const buttons = () => byId(screen, "rail-capsule")[0].findAll(n => n.type === "AnimatedView" && n.props.onLayout);
+  assert.match(textOf(live()), /Needs you/, "no Brain flash before the slot is measured");
+  await resize(364);
   assert.equal(buttons().length, 3);
   await act(() => buttons().forEach((button, i) => button.props.onLayout(layout([52, 44, 60][i]))));
   assert.match(textOf(live()), /Needs you.*1:00:42/);

@@ -61,6 +61,7 @@ const spokenSpan = (ms: number) => {
 /** Keep a useful word fragment, not just an ellipsis. Measure the slot and the other
  * buttons independently of the live label, so switching to the brain can never latch it shut. */
 export function railFit(width: number, controls: number, clockWidth: number, em: number) {
+  if (width <= 0) return { brain: false, wrap: false }; // not measured yet
   const room = width - controls;
   // 10 on each edge, a 7-point dot, two 5-point gaps, and a short readable label.
   return { brain: room < 37 + clockWidth + 3.5 * em, wrap: room < 44 };

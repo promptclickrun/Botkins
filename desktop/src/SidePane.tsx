@@ -236,7 +236,7 @@ export default function SidePane({
   const workerRow: ChildWorkRow | undefined = (selectedWorkerId ? chatWorkers.find((w) => w.id === selectedWorkerId) : undefined) ?? chatWorkers[0];
   const runOf = (id?: string) => (id ? state.runs.find((r) => r.id === id && r.chatId === chat.id) : undefined);
   const latestRun = runOf(latestRunId);
-  const awaitingRun = targets.activity?.runId === "";
+  const awaitingRun = targets.activity?.runId === "" && Object.hasOwn(state.streams, chat.id);
   const activityRun = awaitingRun && latestRun?.status !== "Working" ? undefined : runOf(targets.activity?.runId) ?? latestRun;
   useEffect(() => {
     if (!awaitingRun || !activityRun) return;
