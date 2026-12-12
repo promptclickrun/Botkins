@@ -291,7 +291,10 @@ export async function disablePush() {
   savedKeyMap.clear();
   unsealed.clear();
   clearSealRetry();
-  await saveKeys([]).catch(() => {});
+  await saveKeys([]).catch((error) => {
+    const message = error instanceof Error ? error.message : "Could not remove the Live Activity keys.";
+    usePush.setState({ lastKeySyncError: message, problem: message });
+  });
   if (useApp.getState().link === "online") await api["link.push.unregister"]().catch(() => {});
   // Every other paired computer has this phone's address too.
   void tellOthers("link.push.unregister");

@@ -53,8 +53,6 @@ private let keyService = "app.botkins.push"
 private let keyAccount = "key"
 private let shareKeyService = "app.botkins.share"
 private let shareAccountPrefix = "pairing:"
-private let widgetSealedDefaultsKey = "botkins.widget.sealedOpen.v1"
-private let widgetSealedDiagFileName = "widget-sealed-diag.json"
 private let fallbackAppGroup = "group.app.botkins.mobile"
 /// What a card's sealed part is authenticated as (link-host/cards.mjs, CARD_AAD).
 private let cardAAD = Data("botkins-card-v1".utf8)
@@ -414,6 +412,20 @@ public final class BotkinsActivityModule: Module {
   private func savePushKeys(_ keys: [[String: String]]) throws {
     keychainLock.lock()
     defer { keychainLock.unlock() }
+    var current: [String: Data] = [:]
+    for entry in keys {
+      guard let host = entry["host"], !host.isEmpty, let base64 = entry["key"], let key = Data(base64Encoded: base64), key.count == 32 else {
+        throw Exception(name: "E_KEYCHAIN", description: "A notification key is invalid.")
+      }
+      current[keyAccount + ":" + host] = key
+    }
+    // A failure of either store must not prevent updating the other, especially on unpair.
+    let widgetSave = Result {
+      guard let folder = appGroupFolder() else {
+        throw Exception(name: "E_APP_GROUP", description: "The Live Activity folder is unavailable.")
+      }
+      try WidgetKeys.save(current, in: folder)
+    }
     var base: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: keyService,
@@ -421,10 +433,7 @@ public final class BotkinsActivityModule: Module {
     if let group = Bundle.main.object(forInfoDictionaryKey: "BotkinsKeychainGroup") as? String, !group.isEmpty {
       base[kSecAttrAccessGroup as String] = group
     }
-    var keepAccounts = Set<String>()
-    for entry in keys {
-      guard let host = entry["host"], !host.isEmpty, let base64 = entry["key"], let key = Data(base64Encoded: base64), key.count == 32 else { continue }
-      let account = keyAccount + ":" + host
+    for (account, key) in current {
       var query = base
       query[kSecAttrAccount as String] = account
       // A notification or Live Activity can open while the phone is locked.
@@ -452,10 +461,8 @@ public final class BotkinsActivityModule: Module {
           throw Exception(name: "E_KEYCHAIN", description: "A notification key could not be updated (\(updateStatus), re-add \(addStatus)).")
         }
       }
-      keepAccounts.insert(account)
     }
     // Prune stale accounts only after all current keys are persisted (or when clearing all keys).
-    guard keys.isEmpty || !keepAccounts.isEmpty else { return }
     var listQuery = base
     listQuery[kSecReturnAttributes as String] = true
     listQuery[kSecMatchLimit as String] = kSecMatchLimitAll
@@ -463,17 +470,21 @@ public final class BotkinsActivityModule: Module {
     let listStatus = SecItemCopyMatching(listQuery as CFDictionary, &found)
     if listStatus == errSecSuccess, let rows = found as? [[String: Any]] {
       for row in rows {
-        guard let account = row[kSecAttrAccount as String] as? String, !keepAccounts.contains(account) else { continue }
+        guard let account = row[kSecAttrAccount as String] as? String, current[account] == nil else { continue }
         var deleteQuery = base
         deleteQuery[kSecAttrAccount as String] = account
-        SecItemDelete(deleteQuery as CFDictionary)
+        let status = SecItemDelete(deleteQuery as CFDictionary)
+        if status != errSecSuccess && status != errSecItemNotFound {
+          throw Exception(name: "E_KEYCHAIN", description: "A notification key could not be removed (\(status)).")
+        }
       }
+    } else if listStatus != errSecItemNotFound {
+      throw Exception(name: "E_KEYCHAIN", description: "Notification keys could not be listed (\(listStatus)).")
     }
+    try widgetSave.get()
   }
 
-  /// Runs the same keychain query as Sealed.swift, optionally tries opening a host probe blob with
-  /// every stored key, and reads the widget extension's last Sealed.open outcome from App Group UserDefaults.
-  /// Never returns raw key bytes.
+  /// Check the host probe in the keychain and compare the widget copy without returning any keys.
   private func diagnosePushKeys(probeSealed: String?, probeAad: String?, hostFingerprint: String?) -> [String: Any] {
     keychainLock.lock()
     defer { keychainLock.unlock() }
@@ -615,8 +626,8 @@ public final class BotkinsActivityModule: Module {
       probeResult["detail"] = "no matching key"
     }
 
-    let appGroup = (Bundle.main.object(forInfoDictionaryKey: "BotkinsAppGroup") as? String).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackAppGroup
-    let groupFolder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
+    let groupFolder = appGroupFolder()
+    let widgetKeys = groupFolder.flatMap { try? WidgetKeys.read(in: $0) }
     let widgetFileExists = groupFolder.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("widgets.json").path) } ?? false
 
     let activities: [[String: Any]] = Activity<BotkinActivityAttributes>.activities.map { activity in
@@ -625,6 +636,7 @@ public final class BotkinsActivityModule: Module {
       let chatIds = chats.map(\.id)
       let sealed = state.sealed
       var row: [String: Any] = [
+        "activityId": activity.id,
         "key": activity.attributes.key,
         "activityState": activityStateLabel(activity.activityState),
         "hasPushToken": activity.pushToken != nil,
@@ -633,6 +645,7 @@ public final class BotkinsActivityModule: Module {
         "sealedLength": sealed?.count ?? 0,
       ]
       if let card = activity.attributes.card { row["card"] = card }
+      if let off = state.previewsOff { row["previewsOff"] = off }
       if !chatIds.isEmpty { row["chatIds"] = chatIds }
       if let sealed, !sealed.isEmpty {
         if let raw = Data(base64Encoded: sealed), raw.count > 28, let box = try? ChaChaPoly.SealedBox(combined: raw) {
@@ -679,24 +692,12 @@ public final class BotkinsActivityModule: Module {
       "appGroup": appGroup,
       "appGroupFolderExists": groupFolder != nil,
       "widgetFileExists": widgetFileExists,
+      "widgetKeyCount": widgetKeys?.count ?? 0,
+      "widgetKeysMatch": widgetKeys?.count == validKeys.count && validKeys.allSatisfy { widgetKeys?[$0.account] == $0.key },
       "activities": activities,
     ]
     if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String, !version.isEmpty {
       result["bundleVersion"] = version
-    }
-    if let folder = groupFolder,
-       let data = try? Data(contentsOf: folder.appendingPathComponent(widgetSealedDiagFileName)),
-       let widget = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-      result["widget"] = widget
-      result["widgetSource"] = "file"
-    } else if let defaults = UserDefaults(suiteName: appGroup),
-              let json = defaults.string(forKey: widgetSealedDefaultsKey),
-              let data = json.data(using: .utf8),
-              let widget = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-      result["widget"] = widget
-      result["widgetSource"] = "userDefaults"
-    } else {
-      result["widgetSource"] = "none"
     }
     return result
   }
@@ -860,8 +861,11 @@ private func markSent(_ card: String, _ words: String?) async {
 
 /// The shared App Group folder the widgets and Live Activities read (BotkinsAppGroup in Info.plist).
 private func appGroupFolder() -> URL? {
-  guard let group = Bundle.main.object(forInfoDictionaryKey: "BotkinsAppGroup") as? String, !group.isEmpty else { return nil }
-  return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
+  FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
+}
+
+private var appGroup: String {
+  (Bundle.main.object(forInfoDictionaryKey: "BotkinsAppGroup") as? String).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackAppGroup
 }
 
 /// widgets.json in the App Group the widgets read (BotkinsAppGroup in Info.plist).

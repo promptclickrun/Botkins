@@ -1,6 +1,10 @@
 // One Live Activity per Botkin: the plain rules in link-host/cards.mjs, which the computer and the
 // phone both use (docs/live-cards.md).
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { askDetail, askOf, BOT_NAME_MAX, botCard, CARD_ENVELOPE, CARD_HEARTBEAT_MS, CARD_LINGER_MS, CARD_PAYLOAD_MAX, cardMarks, cardOver, cardRows, clipText, DANGER, defaultLook, graphemes, latestThought, ROW_STATUS_MAX, ROW_TITLE_MAX, rowTitle, SEALED_MAX, sealedLength, stepKind, stepWords } from "../link-host/cards.mjs";
@@ -679,6 +683,35 @@ test("the cards' default look is the apps' own (src/data/botLook.ts, defaultLook
 });
 
 // ── What the widget extension decodes (targets/widgets) ────────────────────────────────────────
+
+test("the widget opens working and finished rows and identifies the computer of a second pairing", { skip: process.platform !== "darwin" }, () => {
+  const folder = mkdtempSync(join(tmpdir(), "botkins-card-"));
+  try {
+    const binary = join(folder, "cards");
+    const source = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+    execFileSync("swiftc", [
+      source("../modules/botkins-activity/ios/WidgetKeys.swift"),
+      source("../targets/widgets/Sealed.swift"),
+      source("./fixtures/live-card/main.swift"),
+      "-o", binary,
+    ]);
+    const state = busyWorld(2, ["patch", "mira"]);
+    state.chats[0]!.title = "Review travel options";
+    state.chats[1]!.title = "Book hotel";
+    const working = botCard(state, null, { now: NOW })!;
+    state.chats[0]!.title = "Compare trains";
+    for (const run of state.runs) Object.assign(run, { status: "Completed", finished: NOW });
+    const finished = botCard(state, null, { now: NOW })!;
+    const input = [working, finished].map((card) => JSON.stringify(card.detail)).join("\n");
+    const rows = execFileSync(binary, { input, encoding: "utf8", cwd: folder });
+    assert.deepEqual(rows.trim().split("\n"), [
+      "Patch | Review travel options | Thinking…", "Mira | Book hotel | Thinking…",
+      "Patch | Compare trains | Done", "Mira | Book hotel | Done",
+    ]);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
 
 type SwiftField = { type: string; optional: boolean };
 /** The stored properties of the Swift struct `name` in `source`: each one's type, and whether it may be missing. */

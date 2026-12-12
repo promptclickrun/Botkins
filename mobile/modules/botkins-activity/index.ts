@@ -63,6 +63,8 @@ export type WidgetSealedOutcome = {
 
 /** Snapshot of one ActivityKit Live Activity currently held by iOS (never contains raw keys or plaintext). */
 export type LiveActivityDiagnostic = {
+  activityId?: string;
+  previewsOff?: boolean;
   key: string;
   card?: string;
   activityState: string;
@@ -89,6 +91,9 @@ export type PushKeyDiagnostics = {
   appGroup: string;
   appGroupFolderExists?: boolean;
   widgetFileExists?: boolean;
+  /** Keys in the App Group's `card-keys.json`, the copy a Live Activity opens its sealed part with. */
+  widgetKeyCount?: number;
+  widgetKeysMatch?: boolean;
   bundleVersion?: string;
   widgetSource?: "file" | "userDefaults" | "none";
   activities?: LiveActivityDiagnostic[];

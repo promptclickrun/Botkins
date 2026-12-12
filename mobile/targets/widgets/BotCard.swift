@@ -191,7 +191,7 @@ struct CardModel {
   init(_ context: ActivityViewContext<BotkinActivityAttributes>) {
     about = context.attributes
     state = context.state
-    let opened = Sealed.open(context.state.sealed, card: context.attributes.card, chatIds: (context.state.chats ?? []).map(\.id))
+    let opened = Sealed.open(state.previewsOff == true ? nil : state.sealed, folder: Snapshot.appGroupFolder(), chatIds: (state.chats ?? []).map(\.id))
     detail = opened?.detail
     host = opened?.host
     let indexed = CardModel.indexSnapshot(Snapshot.load(), primaryHost: opened?.host)

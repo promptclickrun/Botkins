@@ -1,8 +1,5 @@
-// What only this phone sees of a Botkin's card (docs/live-cards.md, section 5): the chats' titles,
-// steps, thinking and requests. The computer (or the app, while it runs) seals them with the push
-// key of the pairing, and they are opened here, as the card is drawn, with the keys the app keeps in
-// the keychain group this extension shares with it. Apple carries only the box. When it can't be
-// opened (no key yet, or another computer's card), the card shows what Apple may see.
+// What only this phone sees of a Botkin's card (docs/live-cards.md, section 5). Apple carries only
+// the box. Until the first unlock or when previews are off, the card shows only the plain state.
 import CryptoKit
 import Foundation
 import os.log
@@ -57,62 +54,33 @@ struct CardDetail: Decodable {
 enum Sealed {
   private static let aad = Data("botkins-card-v1".utf8)
   private static let log = OSLog(subsystem: "app.botkins.mobile.widgets", category: "sealed")
-  private static let defaultsKey = "botkins.widget.sealedOpen.v1"
-  private static let diagFileName = "widget-sealed-diag.json"
-  private static let fallbackAppGroup = "group.app.botkins.mobile"
 
-  private struct LoadedKey {
-    let account: String
-    let host: String?
-    let key: Data
-    let fingerprint: String
-  }
-
-  private struct LoadedKeys {
-    let keys: [LoadedKey]
-    let rawCount: Int
-    let status: OSStatus
-    let unscopedStatus: OSStatus?
-    let unscopedCount: Int?
-    let usedFallback: Bool
-    let group: String
-  }
-
-  /// The detail, and the id of the computer whose key opened it.
-  static func open(_ sealed: String?, card: String? = nil, chatIds: [String] = []) -> (detail: CardDetail, host: String?)? {
-    let loaded = keys()
-    guard let sealed else {
-      recordDiagnostic(outcome: "no sealed", detail: "state.sealed is nil", loaded: loaded, sealedLength: 0, matched: nil, card: card, chatIds: chatIds, decoded: nil)
+  /// The renderer cannot write App Group diagnostics. Log counts only, never the card or its keys.
+  static func open(_ sealed: String?, folder: URL?, chatIds: [String] = []) -> (detail: CardDetail, host: String?)? {
+    guard let sealed else { return nil }
+    guard let data = Data(base64Encoded: sealed), let box = try? ChaChaPoly.SealedBox(combined: data) else {
+      os_log("Sealed.open: malformed box", log: log, type: .error)
       return nil
     }
-    guard let data = Data(base64Encoded: sealed), data.count > 28, let box = try? ChaChaPoly.SealedBox(combined: data) else {
-      os_log("Sealed.open: decrypt failed (malformed box, chars=%{public}d)", log: log, type: .debug, sealed.count)
-      recordDiagnostic(outcome: "decrypt failed", detail: "malformed box", loaded: loaded, sealedLength: sealed.count, matched: nil, card: card, chatIds: chatIds, decoded: nil)
+    let keys = keys(in: folder)
+    guard !keys.isEmpty else {
+      os_log("Sealed.open: no key", log: log, type: .error)
       return nil
     }
-    guard !loaded.keys.isEmpty else {
-      os_log("Sealed.open: no key (status=%{public}d)", log: log, type: .debug, Int32(loaded.status))
-      recordDiagnostic(outcome: "no key", detail: nil, loaded: loaded, sealedLength: sealed.count, matched: nil, card: card, chatIds: chatIds, decoded: nil)
-      return nil
-    }
-    for entry in loaded.keys {
-      guard let plain = try? ChaChaPoly.open(box, using: SymmetricKey(data: entry.key), authenticating: aad) else { continue }
+    for (account, key) in keys where key.count == 32 {
+      let host = hostFromAccount(account)
+      guard host != nil || account == "key" else { continue }
+      guard let plain = try? ChaChaPoly.open(box, using: SymmetricKey(data: key), authenticating: aad) else { continue }
       guard let detail = try? JSONDecoder().decode(CardDetail.self, from: plain) else {
-        os_log("Sealed.open: decode failed (bytes=%{public}d)", log: log, type: .debug, plain.count)
-        recordDiagnostic(outcome: "decode failed", detail: "bytes=\(plain.count)", loaded: loaded, sealedLength: sealed.count, matched: entry, card: card, chatIds: chatIds, decoded: nil)
+        os_log("Sealed.open: decode failed", log: log, type: .error)
         return nil
       }
-      recordDiagnostic(outcome: "ok", detail: nil, loaded: loaded, sealedLength: sealed.count, matched: entry, card: card, chatIds: chatIds, decoded: detail)
-      return (detail, entry.host)
+      let matched = chatIds.filter { detail.chat($0) != nil }.count
+      os_log("Sealed.open: ok, matchedChatCount=%{public}d/%{public}d", log: log, type: .debug, matched, chatIds.count)
+      return (detail, host)
     }
-    os_log("Sealed.open: decrypt failed (keys=%{public}d)", log: log, type: .debug, loaded.keys.count)
-    recordDiagnostic(outcome: "decrypt failed", detail: "no matching key", loaded: loaded, sealedLength: sealed.count, matched: nil, card: card, chatIds: chatIds, decoded: nil)
+    os_log("Sealed.open: decrypt failed", log: log, type: .error)
     return nil
-  }
-
-  /// First 4 bytes of SHA-256 of `data` as 8 lowercase hex characters (never the raw key).
-  private static func fingerprint(_ data: Data) -> String {
-    SHA256.hash(data: data).prefix(4).map { String(format: "%02x", $0) }.joined()
   }
 
   /// Extracts `<serverId>` from `"key:<serverId>"` or `"key:<serverId>:<deviceId>"`.
@@ -127,103 +95,41 @@ enum Sealed {
     return String(rest)
   }
 
-  private static func parseKeyItems(_ found: CFTypeRef?) -> (keys: [LoadedKey], rawCount: Int) {
-    guard let items = found as? [[String: Any]] else { return ([], 0) }
-    var loaded: [LoadedKey] = []
-    for item in items {
-      guard let key = item[kSecValueData as String] as? Data, key.count == 32, let account = item[kSecAttrAccount as String] as? String else { continue }
-      if let host = hostFromAccount(account) {
-        loaded.append(LoadedKey(account: account, host: host, key: key, fingerprint: fingerprint(key)))
-      } else if account == "key" {
-        loaded.append(LoadedKey(account: account, host: nil, key: key, fingerprint: fingerprint(key)))
+  /// WidgetKeys.save replaces this file on pairing changes. Do not cache keys between renders.
+  private static func keys(in folder: URL?) -> [String: Data] {
+    if let folder {
+      let url = folder.appendingPathComponent("LiveActivity/card-keys.json")
+      do { return try JSONDecoder().decode([String: Data].self, from: Data(contentsOf: url)) }
+      catch CocoaError.fileReadNoSuchFile { /* An upgrade before the app's first key sync. */ }
+      catch {
+        os_log("Sealed.open: cannot read widget keys", log: log, type: .error)
+        return [:]
       }
     }
-    return (loaded, items.count)
-  }
-
-  /// Every push key the app keeps: `"key:<serverId>"`, `"key:<serverId>:<deviceId>"`, or legacy `"key"`.
-  /// Queries `BotkinsKeychainGroup` first and falls back to an unscoped lookup across the extension's
-  /// entitled keychain groups if the scoped lookup yields no keys.
-  private static func keys() -> LoadedKeys {
-    let base: [String: Any] = [
+    // Keep the old lookup for systems that permit it. Live Activity renders can get -25291 here.
+    var query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: "app.botkins.push",
-      kSecReturnAttributes as String: true,
       kSecReturnData as String: true,
+      kSecReturnAttributes as String: true,
       kSecMatchLimit as String: kSecMatchLimitAll,
     ]
-    let group = (Bundle.main.object(forInfoDictionaryKey: "BotkinsKeychainGroup") as? String) ?? ""
-    var query = base
-    if !group.isEmpty {
+    if let group = Bundle.main.object(forInfoDictionaryKey: "BotkinsKeychainGroup") as? String, !group.isEmpty {
       query[kSecAttrAccessGroup as String] = group
     }
-    var found: CFTypeRef?
-    let status = SecItemCopyMatching(query as CFDictionary, &found)
-    let scoped: (keys: [LoadedKey], rawCount: Int) = status == errSecSuccess ? parseKeyItems(found) : (keys: [], rawCount: 0)
-    if !scoped.keys.isEmpty || group.isEmpty {
-      return LoadedKeys(keys: scoped.keys, rawCount: scoped.rawCount, status: status, unscopedStatus: nil, unscopedCount: nil, usedFallback: false, group: group)
+    func lookup() -> [String: Data] {
+      var found: CFTypeRef?
+      guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess, let items = found as? [[String: Any]] else { return [:] }
+      var keys: [String: Data] = [:]
+      for item in items {
+        if let account = item[kSecAttrAccount as String] as? String, let data = item[kSecValueData as String] as? Data, data.count == 32 {
+          keys[account] = data
+        }
+      }
+      return keys
     }
-    var unscopedFound: CFTypeRef?
-    let unscopedStatus = SecItemCopyMatching(base as CFDictionary, &unscopedFound)
-    let unscoped: (keys: [LoadedKey], rawCount: Int) = unscopedStatus == errSecSuccess ? parseKeyItems(unscopedFound) : (keys: [], rawCount: 0)
-    if !unscoped.keys.isEmpty {
-      return LoadedKeys(keys: unscoped.keys, rawCount: unscoped.rawCount, status: status, unscopedStatus: unscopedStatus, unscopedCount: unscoped.keys.count, usedFallback: true, group: group)
-    }
-    return LoadedKeys(keys: [], rawCount: scoped.rawCount, status: status, unscopedStatus: unscopedStatus, unscopedCount: unscoped.keys.count, usedFallback: false, group: group)
-  }
-
-  /// Writes the last Sealed.open outcome (never keys or plaintext) to the App Group container file
-  /// (`widget-sealed-diag.json`) and mirrors it to App Group UserDefaults for Diagnostics.
-  private static func recordDiagnostic(
-    outcome: String,
-    detail: String?,
-    loaded: LoadedKeys,
-    sealedLength: Int,
-    matched: LoadedKey?,
-    card: String?,
-    chatIds: [String],
-    decoded: CardDetail?
-  ) {
-    let appGroup = (Bundle.main.object(forInfoDictionaryKey: "BotkinsAppGroup") as? String).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackAppGroup
-    var payload: [String: Any] = [
-      "outcome": outcome,
-      "keyCount": loaded.keys.count,
-      "rawItemCount": loaded.rawCount,
-      "status": Int(loaded.status),
-      "usedFallback": loaded.usedFallback,
-      "keychainGroup": loaded.group,
-      "accounts": loaded.keys.map { entry -> [String: Any] in
-        var row: [String: Any] = ["account": entry.account, "fingerprint": entry.fingerprint]
-        if let host = entry.host { row["host"] = host }
-        return row
-      },
-      "sealedLength": sealedLength,
-      "chatCount": chatIds.count,
-      "at": Int64(Date().timeIntervalSince1970 * 1000),
-    ]
-    if let unscopedStatus = loaded.unscopedStatus { payload["unscopedStatus"] = Int(unscopedStatus) }
-    if let unscopedCount = loaded.unscopedCount { payload["unscopedCount"] = unscopedCount }
-    if let card, !card.isEmpty { payload["card"] = card }
-    if let decoded {
-      payload["decodedChatCount"] = decoded.c.count
-      payload["matchedChatCount"] = chatIds.filter { decoded.chat($0) != nil }.count
-    }
-    if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String, !version.isEmpty {
-      payload["bundleVersion"] = version
-    }
-    if let detail, !detail.isEmpty { payload["detail"] = detail }
-    if let matched {
-      payload["matchedAccount"] = matched.account
-      payload["matchedFingerprint"] = matched.fingerprint
-    }
-    guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
-    if let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) {
-      let url = folder.appendingPathComponent(diagFileName)
-      try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-    }
-    if let defaults = UserDefaults(suiteName: appGroup), let json = String(data: data, encoding: .utf8) {
-      defaults.set(json, forKey: defaultsKey)
-      defaults.synchronize()
-    }
+    let scoped = lookup()
+    if scoped.isEmpty, query.removeValue(forKey: kSecAttrAccessGroup as String) != nil { return lookup() }
+    return scoped
   }
 }
