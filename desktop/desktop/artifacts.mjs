@@ -2,6 +2,7 @@ import { roleOfMember, projectAllowed, hasAction } from "./link/team.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { writeAtomic } from "./atomic-write.mjs";
+import { tracked } from "./stall-watch.mjs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { absoluteFilePath, chunk, fileDetails, nameKind, publicFile, thumbnail } from "./artifact-files.mjs";
 import { safeName } from "./link/uploads.mjs";
@@ -24,14 +25,68 @@ export class Artifacts {
     this.ws = workspace;
     this.file = join(workspace.dir, "artifacts.json");
     this.revision = 0;
-    this.rows = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : [];
+    this.db = workspace.sqlite?.db;
+    this.dirty = new Set();
+    this.deleted = new Set();
     this._knownCache = null;
+    // The table and its initial import are one transaction. Keep the old file intact
+    // for rollback, but never reimport it after deletion of the last indexed row.
+    const migrated = this.db?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='artifact_index'").get();
+    this.indexed = Boolean(migrated || existsSync(this.file));
+    this.rows = migrated
+      ? Array.from(this.db.prepare("SELECT data FROM artifact_index ORDER BY rowid").iterate(), row => JSON.parse(row.data))
+      : this.indexed ? JSON.parse(readFileSync(this.file, "utf8")) : [];
+    if (this.db && !migrated && this.indexed) this.persist(true);
+    this.reindex();
   }
 
-  save() {
+  reindex() {
+    this.byPath = new Map();
+    for (const row of this.rows) this.indexRow(row);
+  }
+
+  indexRow(row) {
+    let rows = this.byPath.get(row.path);
+    if (!rows) this.byPath.set(row.path, rows = []);
+    rows.push(row);
+  }
+
+  persist(replace) {
+    const db = this.db;
+    if (!db) return writeAtomic(this.file, JSON.stringify(this.rows));
+    db.exec("SAVEPOINT artifact_write");
+    try {
+      if (!this.upsert) {
+        db.exec(`CREATE TABLE IF NOT EXISTS artifact_index (id TEXT PRIMARY KEY, data TEXT NOT NULL)`);
+        this.upsert = db.prepare("INSERT INTO artifact_index(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data");
+      }
+      if (replace) db.exec("DELETE FROM artifact_index");
+      else if (this.deleted.size) {
+        const remove = db.prepare("DELETE FROM artifact_index WHERE id=?");
+        for (const id of this.deleted) remove.run(id);
+      }
+      for (const row of replace ? this.rows : this.dirty) this.upsert.run(row.id, JSON.stringify(row));
+      db.exec("RELEASE artifact_write");
+    } catch (error) {
+      this.upsert = null;
+      db.exec("ROLLBACK TO artifact_write; RELEASE artifact_write");
+      throw error;
+    }
+  }
+
+  save(row) {
     this._knownCache = null;
-    if (this.collecting) { this.changed = true; return; }
-    writeAtomic(this.file, JSON.stringify(this.rows));
+    if (row) this.dirty.add(row);
+    else { this.replace = true; this.reindex(); }
+    if (!this.collecting) this.flush();
+  }
+
+  flush() {
+    if (!this.replace && !this.dirty.size && !this.deleted.size) return;
+    tracked("artifacts.save", () => this.persist(this.replace));
+    this.deleted.clear();
+    this.dirty.clear();
+    this.replace = false;
     this.revision++;
   }
 
@@ -41,7 +96,7 @@ export class Artifacts {
     try { return fn(); }
     finally {
       this.collecting = false;
-      if (this.changed) { this.save(); this.changed = false; }
+      this.flush();
     }
   }
 
@@ -76,14 +131,16 @@ export class Artifacts {
     if (!info || !this.ws.state.bots.some((bot) => bot.id === botId)) return null;
     const chat = chatId && this.chat(chatId);
     if (chatId && (!chat || !belongs(chat, botId))) return null;
-    let row = this.rows.find((r) => r.path === info.path && r.botId === botId && r.chatId === chatId && r.source === source && r.messageIndex === messageIndex);
+    let row = this.byPath.get(info.path)?.find((r) => r.botId === botId && r.chatId === chatId && r.source === source && r.messageIndex === messageIndex);
     if (row && row.identity === info.identity && row.time === time && row.url === url && row.title === title) return this.describe(row, info);
     if (!row) {
       row = { id: randomUUID(), botId, ...(chatId && { chatId }), ...(Number.isInteger(messageIndex) && { messageIndex }), source };
       this.rows.push(row);
     }
+    const fresh = !row.path;
     Object.assign(row, { ...publicFile(info), ...(title && { title }), ...(url && { url }), identity: info.identity, time });
-    this.save();
+    if (fresh) this.indexRow(row);
+    this.save(row);
     return this.describe(row, info);
   }
 
@@ -218,8 +275,15 @@ export class Artifacts {
       else gone.add(row.id);
     }
     if (gone.size) {
-      this.rows = this.rows.filter((r) => !gone.has(r.id));
-      this.save();
+      this.rows = this.rows.filter((r) => {
+        if (!gone.has(r.id)) return true;
+        this.deleted.add(r.id);
+        this.dirty.delete(r);
+        return false;
+      });
+      this.reindex();
+      this._knownCache = null;
+      if (!this.collecting) this.flush();
     }
     let after;
     const scope = [botId, chatId || "", kind || "", ""];

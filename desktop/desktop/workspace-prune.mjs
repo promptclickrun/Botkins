@@ -477,18 +477,20 @@ function archiveStamp(now) {
  * phone keep moving while it runs. `compact`: "auto" (a person asked: a full VACUUM when worth it),
  * "light" (the automatic prune: incremental only, never a full VACUUM).
  */
-export async function runWorkspacePrune(ws, rawOptions = {}, { now = Date.now(), compact = "auto" } = {}) {
+export async function runWorkspacePrune(ws, rawOptions = {}, { now = Date.now(), compact = "auto", idleOnly = false } = {}) {
   const { keepDays, keepRuns, mode, dryRun } = parsePruneOptions(rawOptions, ws.state?.settings?.workspacePrune);
   const done = track(dryRun ? "prune.preview" : "prune");
   try {
-    return await prune(ws, { keepDays, keepRuns, mode, dryRun, now, compact });
+    return await prune(ws, { keepDays, keepRuns, mode, dryRun, now, compact, idleOnly });
   } finally {
     done();
   }
 }
 
-async function prune(ws, { keepDays, keepRuns, mode, dryRun, now, compact }) {
-  const runs = Array.isArray(ws.state?.runs) ? ws.state.runs : [];
+async function prune(ws, { keepDays, keepRuns, mode, dryRun, now, compact, idleOnly }) {
+  // A new turn unshifts into the live array. Archive indexes must refer to a
+  // stable snapshot across every yield, including planning and gzip writes.
+  const runs = Array.isArray(ws.state?.runs) ? ws.state.runs.slice() : [];
   const cutoff = now - keepDays * DAY_MS;
 
   const { protectedIds } = protectedRunIds(ws);
@@ -533,10 +535,10 @@ async function prune(ws, { keepDays, keepRuns, mode, dryRun, now, compact }) {
     }
   }
 
-  const nextRuns = runs.slice();
-  const trimRunIds = [];
-  const deleteRunIds = [];
-  const deleteIndexes = new Set();
+  const replaced = new Map();
+  const originals = new Map();
+  const reclaimed = new Map();
+  const deleted = new Set();
   let trimmedCount = 0;
   let deletedCount = 0;
   let removedBytes = 0;
@@ -546,17 +548,21 @@ async function prune(ws, { keepDays, keepRuns, mode, dryRun, now, compact }) {
     const run = runs[index];
     const fullRun = hydrateForPrune(run);
     if (mode === "delete") {
-      deleteRunIds.push(run.id);
-      deleteIndexes.add(index);
-      removedBytes += Buffer.byteLength(JSON.stringify(fullRun));
+      deleted.add(run.id);
+      originals.set(run.id, run);
+      const bytes = Buffer.byteLength(JSON.stringify(fullRun));
+      reclaimed.set(run.id, bytes);
+      removedBytes += bytes;
       deletedCount++;
       return fullRun;
     }
     const result = trimRun(fullRun);
     if (!result) return null;
-    nextRuns[index] = result.trimmed;
-    trimRunIds.push(run.id);
-    removedBytes += Math.max(0, Buffer.byteLength(JSON.stringify(fullRun)) - Buffer.byteLength(JSON.stringify(result.trimmed)));
+    replaced.set(run.id, result.trimmed);
+    originals.set(run.id, run);
+    const bytes = Math.max(0, Buffer.byteLength(JSON.stringify(fullRun)) - Buffer.byteLength(JSON.stringify(result.trimmed)));
+    reclaimed.set(run.id, bytes);
+    removedBytes += bytes;
     trimmedCount++;
     return result.removed;
   };
@@ -620,12 +626,11 @@ async function prune(ws, { keepDays, keepRuns, mode, dryRun, now, compact }) {
 
   // Apply in one mutation and one save. Runs that started or changed while the archive streamed
   // are kept as they are now: only the runs planned above are replaced or removed, by id.
-  const replaced = new Map();
-  for (const id of trimRunIds) {
-    const index = runs.findIndex((run) => run?.id === id);
-    if (index >= 0) replaced.set(id, nextRuns[index]);
+  if (idleOnly && !workspaceIdle(ws)) {
+    // No mutation yet: give the new turn priority and discard this unused archive.
+    if (archivePath) rmSync(archivePath, { force: true });
+    return null;
   }
-  const deleted = new Set(deleteRunIds);
   const live = Array.isArray(ws.state?.runs) ? ws.state.runs : [];
   const stillProtected = protectedRunIds(ws).protectedIds;
   const appliedTrim = [];
@@ -633,11 +638,15 @@ async function prune(ws, { keepDays, keepRuns, mode, dryRun, now, compact }) {
   const result = [];
   for (const run of live) {
     const id = run?.id;
-    if (id && !stillProtected.has(id) && deleted.has(id)) {
+    if (!id || originals.get(id) !== run || stillProtected.has(id) || runTimestamp(run) >= cutoff) {
+      result.push(run);
+      continue;
+    }
+    if (deleted.has(id)) {
       appliedDelete.push(id);
       continue;
     }
-    if (id && !stillProtected.has(id) && replaced.has(id)) {
+    if (replaced.has(id)) {
       appliedTrim.push(id);
       result.push(replaced.get(id));
       continue;
@@ -666,9 +675,12 @@ async function prune(ws, { keepDays, keepRuns, mode, dryRun, now, compact }) {
   const vacuum = await compactStore(ws, compact);
   // When the file was not compacted, the freed pages stay in it for new writes to reuse: report
   // the space freed inside the store (as the dry run does), not the unchanged file size.
-  const estimate = Math.max(0, beforeBytes - removedBytes);
-  const onDisk = vacuum && vacuum.kind !== "skipped" ? storeBytes(ws) : null;
-  const afterBytes = onDisk ?? estimate;
+  const appliedBytes = [...appliedTrim, ...appliedDelete].reduce((sum, id) => sum + reclaimed.get(id), 0);
+  const estimate = Math.max(0, beforeBytes - appliedBytes);
+  // A WAL checkpoint can temporarily count pages in both files. Only use the
+  // physical size when it actually shrank; otherwise report reusable space.
+  const onDisk = vacuum?.freedBytes > 0 ? storeBytes(ws) : null;
+  const afterBytes = onDisk != null && onDisk < beforeBytes ? onDisk : estimate;
   return {
     mode,
     keepDays,
@@ -747,6 +759,7 @@ export async function compactStore(ws, mode = "auto") {
     const free = pragma("freelist_count");
     const freeBytes = free * pageSize;
     const totalBytes = pragma("page_count") * pageSize;
+    if (!free) return { kind: "skipped", freedBytes: 0 };
     if (pragma("auto_vacuum") === 2) {
       let left = free;
       while (left > 0 && !sqlite.closed) {

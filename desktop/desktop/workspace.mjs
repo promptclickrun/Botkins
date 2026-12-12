@@ -316,7 +316,7 @@ import { proposalsFrom } from "./proactive-learning.mjs";
 import { Templates } from "./templates.mjs";
 import { currentBotBundle, templateBundle } from "./link/template-bundle.mjs";
 import { readWorkspace, WorkspaceWriter } from "./workspace-file.mjs";
-import { computeWorkspaceStats, runWorkspacePrune, workspacePruneField } from "./workspace-prune.mjs";
+import { computeWorkspaceStats, runWorkspacePrune, workspaceIdle, workspacePruneField } from "./workspace-prune.mjs";
 import { track } from "./stall-watch.mjs";
 import { migrateWorkspaceFile, SqliteWorkspaceStore, WORKSPACE_DB_FILENAME } from "./workspace-sqlite.mjs";
 import { Access } from "./access.mjs";
@@ -936,7 +936,7 @@ export class Workspace {
     // Per run: the stops being tried (Workspace.stopHelper) and the function that reads a turn's events.
     this.stopping = new WeakMap();
     this.replays = new WeakMap();
-    this.artifactEvents.restore(existsSync(this.artifacts.file));
+    this.artifactEvents.restore(this.artifacts.indexed);
     // Agent access (desktop/access.mjs)
     this.access = new Access(this);
     this.apps = new Apps(this);
@@ -3448,7 +3448,9 @@ export class Workspace {
    * before mutating state unless `dryRun` is true.
    */
   pruneWorkspace(options = {}, extra) {
-    return this.locked("__workspace__", () => runWorkspacePrune(this, options, extra));
+    // Serialize only competing prunes. A queued automatic prune must recheck idle
+    // when it actually starts; a chat can start while another prune is finishing.
+    return this.locked("__workspace__", () => extra?.idleOnly && !workspaceIdle(this) ? null : runWorkspacePrune(this, options, extra));
   }
   /**
    * Runs an automatic prune if `settings.workspacePrune.auto` is enabled. It never runs a full
@@ -3456,8 +3458,8 @@ export class Workspace {
    */
   async runAutoPrune(extra) {
     const pref = this.state?.settings?.workspacePrune;
-    if (!pref?.auto || this.closing) return null;
-    return this.pruneWorkspace({ keepDays: pref.keepDays, mode: pref.mode, dryRun: false }, { compact: "light", ...extra });
+    if (!pref?.auto || this.closing || !workspaceIdle(this)) return null;
+    return this.pruneWorkspace({ keepDays: pref.keepDays, mode: pref.mode, dryRun: false }, { compact: "light", ...extra, idleOnly: true });
   }
   async locked(id, action) {
     const previous = this.locks.get(id) ?? Promise.resolve();

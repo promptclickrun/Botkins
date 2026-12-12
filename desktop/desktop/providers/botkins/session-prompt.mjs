@@ -26,7 +26,7 @@ const STANDARD_FILE_TOOLS = FILE_TOOLS.flatMap((tool) => {
  * GPT models get the engine's `patch` tool in place of `edit` and `write` (v2.3.2: a model id with
  * "gpt-" that isn't gpt-4 or an open-weight "oss" model), so their prompt names `patch`.
  */
-const PATCH_TOOL = ["patch", "Edit, create or delete files with one patch in the engine's patch format", ["Use patch for every file change: edits, new files and deletions. Batch changes to several files in one patch."]];
+const PATCH_TOOL = ["patch", "Edit, create or delete files with one patch in the engine's patch format", ["Use patch for edits, new files and deletions of small text files. Batch related text changes in one patch. Never patch archives, binaries or files over 2 MiB, even to delete them. For authorized cleanup use a targeted filesystem operation without reading the file."]];
 
 export function usesPatch(modelId) {
   const id = String(modelId ?? "").toLowerCase();
