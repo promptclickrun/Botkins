@@ -428,7 +428,7 @@ export class OpenCodeSession extends ProviderSession {
     const resolved = rawBreakdown ? resolveContextBreakdown({ currentTokens, ...rawBreakdown }) : null;
     this.emit("session.usage_info", {
       currentTokens,
-      ...(cache?.expiresAt && { cache }),
+      ...(cache && { cache }),
       ...(tokenLimit > 0 && { tokenLimit }),
       ...(resolved && {
         systemTokens: resolved.system,

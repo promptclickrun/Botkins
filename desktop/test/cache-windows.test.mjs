@@ -173,6 +173,55 @@ test("a follow-up at minute four shows a fresh countdown before usage, but only 
   assert.equal(reopened.chat(id).context.cache.expiresAt, start + 9 * MIN);
 });
 
+test("a steer follows the current step's window before the turn writes its cache history", async (t) => {
+  const start = Date.now();
+  let now = start;
+  t.mock.method(Date, "now", () => now);
+  const ready = Promise.withResolvers();
+  let sent = 0;
+  const { client } = fakeClient(undefined, {
+    async send(_id, options, session) {
+      const messageId = "message-" + ++sent;
+      session.emit({ type: "user.message", id: messageId, data: { messageId, delivery: options.mode === "immediate" ? "steering" : undefined } });
+      ready.resolve(session);
+      return messageId;
+    },
+  });
+  const ws = new TestWorkspace(tempDir(t), client, () => {});
+  t.after(() => ws.close());
+  const selection = { provider: "copilot", model: "claude-opus-4-7" };
+  ws.state.settings.model = selection;
+  const id = ws.createChat("pip");
+  const reply = ws.send(id, "Long job");
+  const session = await ready.promise;
+  const task = ws.active.get(id);
+  const step = (ttl) => {
+    const cache = advanceMeterCache({}, { ...selection, cacheWrite: 4000, cacheWrite1h: ttl === TTL_1H_MS ? 4000 : 0, now });
+    session.emit({ type: "session.usage_info", data: { currentTokens: 4000, tokenLimit: 100000, cache } });
+  };
+  const steer = async () => {
+    ws.submit(id, "Use green", { delivery: "steer" });
+    await task.steering;
+    return (ws.snapshot().chats.find(c => c.id === id).context.cache.expiresAt - start) / MIN;
+  };
+  step(TTL_1H_MS);
+  now += MIN;
+  const first = await steer();
+  ws.cacheWindows.recordRequest({ ...selection, chatId: id, sessionId: task.cacheSessionId, runId: "prior", at: start, writeTokens: 4000, write1hTokens: 4000 });
+  step(TTL_5M_MS);
+  now += MIN;
+  const shortened = await steer();
+  now += TTL_5M_MS;
+  const expired = await steer();
+  session.emit({ type: "assistant.message", data: { originatingMessageId: "message-" + sent, content: "Done" } });
+  session.emit({ type: "session.idle", data: { mode: "interactive" } });
+  await reply;
+  assert.equal(first, 61, "the first turn already has a live hour-long window");
+  assert.equal(shortened, 7, "at minute two, the latest step grants only five minutes");
+  assert.equal(expired, 6, "the prior hour must not revive the expired step");
+  assert.equal(ws.chatCache(id).requests, 1);
+});
+
 test("a keep-alive renews the observed window only for the current session and cannot undo a break", () => {
   withStore((store) => {
     const tracker = new CacheWindowTracker({ sqlite: store });

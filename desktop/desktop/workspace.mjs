@@ -5379,6 +5379,8 @@ export class Workspace {
       task.providerId = provider.id;
       task.cacheRetention = sessionSpec.cacheRetention;
       task.cacheSessionId = sessionSpec.sessionId;
+      task.lastUsageInfo = undefined;
+      task.cachePreview = undefined;
       const hostedEntry = (hosted?.inference?.providers ?? []).find((p) => p?.name === hosted?.model?.source);
       task.cacheApi = hostedEntry?.config?.api ?? "";
       task.toolSetHash = toolSetHash({
@@ -5520,8 +5522,9 @@ export class Workspace {
     const refresh = this.cacheWindows.previewFollowUp(chat.id, {
       sessionId: task.cacheSessionId, toolSetHash: task.toolSetHash,
       provider: selection?.provider ?? task.providerId, model: selection?.model,
+      live: task.lastUsageInfo?.event.data.cache === base ? base : undefined,
     });
-    if (refresh) task.cachePreview = { base, cache: { ...base, ...refresh } };
+    task.cachePreview = refresh ? { base, cache: { ...base, ...refresh } } : undefined;
   }
   recordCacheWarming(chatId, sessionId, usage) {
     if (this.closing || !this.state.settings.cacheWarming || this.active.has(chatId)) return;
