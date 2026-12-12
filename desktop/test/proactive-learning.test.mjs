@@ -135,6 +135,24 @@ test("an unsupported claim anywhere holds the proposal even with an urgent, self
   }
 });
 
+test("dedupe follows the bound record, not the changing list that contains it", async () => {
+  const rehearsal = { summary: "Rehearsal", start: "2026-12-16T15:00:00-06:00" };
+  const choose = async (events, index, title, recent = []) => {
+    const options = verifier(() => ({ ...scheduled, record: ["events", index], quote: events[index].summary }));
+    const read = { ...fact(), key: JSON.stringify(events) };
+    rememberRead(options.check, read, calendar, { events });
+    return evaluateSuggestions([{ ...appointment, title }], [read], undefined, recent, options);
+  };
+  const listed = [scan, rehearsal];
+  const { winner } = await choose(listed, 0, scanTitle);
+  const recent = [winner.example];
+  assert.doesNotMatch(JSON.stringify(recent), /calcium|Rehearsal/);
+  assert.ok((await choose(listed, 1, "Rehearsal", recent)).winner);
+  const repeat = await choose([rehearsal, scan], 1, "Prepare for your scan", recent);
+  assert.equal(repeat.candidates[0].status, "deduped");
+  assert.ok((await choose([{ ...scan, start: rehearsal.start }], 0, "New start time", recent)).winner);
+});
+
 test("a bound todo cannot borrow a neighbour's details or a display preview", async () => {
   const items = [
     { uid: "t1", summary: "Renew vehicle tags", status: "needs_action", due: "2026-12-18",

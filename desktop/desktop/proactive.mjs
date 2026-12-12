@@ -945,6 +945,22 @@ export class Proactive {
     return digest(JSON.stringify([partsOff, prefs, this.config(botId)?.instructions, brief, connections,
       this.ws.bot(botId).mcpOff, settings.macTools, settings.backgroundSync, settings.sourceRecordTypes, settings.upkeepModel]));
   }
+  recentSuggestions(person, now) {
+    return this.gates().filter(([, who]) => who === person).flatMap(([, , gate]) =>
+      (gate.learning?.history ?? []).filter((row) => !(gate.alerts?.find((a) => a.runId === row.runId)?.until <= now)));
+  }
+  // Two bots can finish verifying the same record in the same tick. Check again at delivery.
+  duplicateAtDelivery(check) {
+    const { choice, person, trace } = check;
+    if (!choice || !this.recentSuggestions(person, Date.now()).some((row) => row.key === choice.key || row.wording === choice.wording)) return false;
+    const selected = trace.candidates.find((c) => c.status === "selected");
+    Object.assign(selected, { status: "deduped", filter: "dedupe" });
+    const filter = trace.filters.find((f) => f.name === "dedupe");
+    filter.result = "drop";
+    filter.count = (filter.count ?? 0) + 1;
+    delete check.choice;
+    return true;
+  }
   async decide(chat, check, proposals, signal) {
     if (!proposals || !this.current(chat, check.person)) return SILENT;
     const botId = chat.botId;
@@ -972,7 +988,7 @@ export class Proactive {
     const snoozed = this.snoozes(check.person, now);
     const evidence = [...check.evidence, ...live.filter((e) => !(snoozed[e.key] > now))];
     // What this person was told lately by any of their bots is not said again. An alert they answered "Not now" stops counting when its day is over.
-    const recent = this.gates().filter(([, who]) => who === check.person).flatMap(([, , g]) => (g.learning?.history ?? []).filter((row) => !(g.alerts?.find((a) => a.runId === row.runId)?.until <= now)));
+    const recent = this.recentSuggestions(check.person, now);
     const availablePrimaryDomains = check.availablePrimaryDomains instanceof Set ? check.availablePrimaryDomains : new Set();
     const ownerCtx = check.person === OWNER ? readOwnerProactiveContext(this.ws, botId) : null;
     const evaluation = await evaluateSuggestions(proposals.candidates, evidence, gate.learning, recent, {
@@ -1031,7 +1047,8 @@ export class Proactive {
     // a chance on the next tick, even when a personal recommendation won this one.
     const pending = new Set(evidence.filter((e) => e.kind === "signal" && !choice.refs.includes(e.id)).map((e) => e.key));
     check.keys = check.keys.filter((key) => !pending.has(key));
-    check.alertKeys = evidence.filter((e) => choice.refs.includes(e.id)).map((e) => e.key);
+    check.alertKeys = evidence.filter((e) => choice.refs.includes(e.id) && e.kind !== "live").map((e) => e.key);
+    if (choice.example.sources.includes("live")) check.alertKeys.push(choice.example.key);
     // The hard silence, on every path: an alert about something the owner said never to hear of is dropped.
     const silenced =
       check.person === OWNER && (this.ws.state.settings?.continuityParts ?? "on") !== "off"

@@ -201,6 +201,10 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     Object.assign(trace, { status: "held", filter: "verification", reason });
     if (trace.verification?.status === "verified") trace.verification.status = "unverified";
   };
+  const dedupe = (trace) => {
+    counts.deduped++;
+    Object.assign(trace, { status: "deduped", filter: "dedupe" });
+  };
   const list = Array.isArray(proposals) && proposals.length <= 4 ? proposals : [];
   for (let i = 0; i < list.length; i++) {
     const proposal = list[i];
@@ -273,12 +277,11 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
       hold(traceEntry, verification.status);
       continue;
     }
-    const key = digest(facts.map((e) => e.key).sort().join("\n"));
+    // A live read may contain many records. Wait for the verifier to bind the one in the alert.
+    const localKey = sources.includes("live") ? null : digest(facts.map((e) => e.key).sort().join("\n"));
     const wording = digest(normalized(title + " " + why + " " + next));
-    if (recent.some((row) => row.key === key || row.wording === wording)) {
-      counts.deduped++;
-      traceEntry.status = "deduped";
-      traceEntry.filter = "dedupe";
+    if (recent.some((row) => (localKey && row.key === localKey) || row.wording === wording)) {
+      dedupe(traceEntry);
       continue;
     }
     const features = [method, ...steps];
@@ -294,14 +297,14 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     const feedback = features.map((name) => [name, learning?.weights?.[name]]).filter(([, weight]) => weight);
     const input = { id: candidateId, method, refs: validRefs, fields, lead: isLead, evidenceId: validEvidenceId || undefined,
       recipe: recipe?.status, feedback: Object.fromEntries(feedback) };
-    pending.push({ i, input, traceEntry, offer, deadlineAt, steps, features, key, wording });
+    pending.push({ i, input, traceEntry, offer, deadlineAt, steps, features, localKey, wording });
   }
 
   const decisions = await verifySuggestions(pending.map((entry) => entry.input), byId, options);
   for (const decision of decisions.values()) {
     if (!decision.lead && byId.get(decision.evidenceId)?.kind === "live") verifiedDomains.add(decision.domain);
   }
-  for (const { i, input, traceEntry, offer, deadlineAt, steps, features, key, wording } of pending) {
+  for (const { i, input, traceEntry, offer, deadlineAt, steps, features, localKey, wording } of pending) {
     const { id: candidateId, method, refs, fields: { title, why, next, rationale } } = input;
     const { sources } = traceEntry;
     const decision = decisions.get(candidateId);
@@ -318,6 +321,11 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     if (lead) unverifiedDomains.add(domain);
     if (evidenceId) traceEntry.verification = { ...traceEntry.verification, status: lead ? "secondary_lead" : "verified", evidenceId };
     else delete traceEntry.verification;
+    const key = localKey ?? "record-" + digest(JSON.stringify(decision.binding));
+    if (!localKey && recent.some((row) => row.key === key)) {
+      dedupe(traceEntry);
+      continue;
+    }
     const priority = decision.priority / 100;
     traceEntry.score = decision.priority;
     if (!decision.notify) {

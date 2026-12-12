@@ -8262,7 +8262,7 @@ export class Workspace {
         if (task.forceFinalized || (this.closing && !task.stopped)) return;
         if (!task.stopped && run.status === "Working") {
           run.status = "Completed";
-          if (isSilent(reply)) Object.assign(run, { noOutput: true, silent: true });
+          if (isSilent(reply) || this.proactive.duplicateAtDelivery(check)) Object.assign(run, { noOutput: true, silent: true });
           else finishReply(chat, run, task, reply);
         }
       }
