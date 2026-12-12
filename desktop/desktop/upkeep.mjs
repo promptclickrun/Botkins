@@ -497,7 +497,7 @@ export class Upkeep {
     if (!model) throw new Error("No model configured for upkeep pass.");
     if (ctx.signal?.aborted) throw new Error("Upkeep pass cancelled.");
     if (!ctx.force && ctx.botId && this.isOverCap(ctx.botId, this.now())) {
-      throw new Error("Daily upkeep cost cap reached.");
+      throw Object.assign(new Error("Daily upkeep cost cap reached."), { code: "UPKEEP_CAP_REACHED" });
     }
 
     // Enforce tools: "none" by default; only allow read-only tools if pass explicitly declared tools: "read".

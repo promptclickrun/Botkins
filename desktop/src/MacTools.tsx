@@ -3,6 +3,7 @@ import { Check, Copy } from "lucide-react";
 import type { MacTool, MacToolLevel, MacToolsStatus, State } from "./types";
 import { Group, SwitchRow, errorText } from "./SettingsRows";
 import { Choices } from "./Preferences";
+import { connectionTrust, sourceTrust, TRUST_OPTIONS, trustSummary } from "./shared/sourceTrust";
 
 const api = window.botkins;
 
@@ -105,6 +106,7 @@ export default function MacTools({ state }: { state: State }) {
     }
   }
   const perms = status?.permissions ?? {};
+  const trust = state.settings.sourceRecordTypes?.mac;
   const canBgSync =
     !(state.team && "me" in state.team) &&
     (!state.remote?.using || (!state.remote.using.member && !!state.remote.using.capabilities?.includes("background-sync-v1")));
@@ -136,6 +138,19 @@ export default function MacTools({ state }: { state: State }) {
               checked={state.settings.backgroundSync?.mac?.[tool.id] !== "deny"}
               onChange={(on) => void setBgSync(tool.id, on)}
             />
+          )}
+          {canBgSync && trust && levels[tool.id] !== "off" && (
+            <div className="set-row">
+              <div className="set-label">
+                <span className="set-name">{tool.name} proactive source trust</span>
+                <small>{trustSummary(trust[tool.id])}</small>
+              </div>
+              <div className="set-control">
+                <Choices label={tool.name + " proactive source trust"} value={sourceTrust(trust[tool.id]).mode}
+                  options={TRUST_OPTIONS.map(({ value, label }) => ({ id: value, name: label }))}
+                  onChange={(mode) => void api.setSourceRecordTypes("mac", tool.id, connectionTrust(mode)).catch((e) => setError(errorText(e)))} />
+              </div>
+            </div>
           )}
         </Fragment>
       ))}

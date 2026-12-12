@@ -551,6 +551,7 @@ export function seed() {
       selfImprovement: true,
       selfImprovementMaxChanges: 3,
       upkeep: true,
+      sourceRecordTypes: { mac: {}, composio: {} },
       // Turns between a chat's summaries into a new title: 5 to 30, or 0 for off (the desktop's desktop/summaries.mjs).
       autoSummarize: 10,
       proactive: { enabled: true },
@@ -5660,6 +5661,7 @@ export class MockBackend {
         type: input.type,
         enabled: input.enabled ?? true,
         ...(input.backgroundSync === "deny" ? { backgroundSync: "deny" } : input.backgroundSync === "allow" ? { backgroundSync: undefined } : {}),
+        ...(input.recordTypes !== undefined && { recordTypes: input.recordTypes ?? undefined }),
         ...(input.command && { command: input.command, args: input.args ?? [] }),
         ...(input.url && { url: input.url }),
         ...(input.env && { env: Object.keys(input.env) }),
@@ -5714,16 +5716,16 @@ export class MockBackend {
         else srv.recordTypes = normalized;
         return { kind: "mcp", id: srv.id, recordTypes: normalized };
       }
-      if (kind === "composio") {
+      if (kind === "composio" || kind === "mac") {
         const slug = String(target ?? "").trim().toLowerCase();
-        if (!slug) throw new Error("Choose a Composio toolkit.");
-        this.state.settings.sourceRecordTypes ??= { composio: {} };
-        this.state.settings.sourceRecordTypes.composio ??= {};
-        if (normalized === null) delete this.state.settings.sourceRecordTypes.composio[slug];
-        else this.state.settings.sourceRecordTypes.composio[slug] = normalized;
-        return { kind: "composio", id: slug, slug, recordTypes: normalized };
+        if (!slug || (kind === "mac" && !["imessage", "mail"].includes(slug))) throw new Error("Choose a connection.");
+        this.state.settings.sourceRecordTypes ??= {};
+        const entries = this.state.settings.sourceRecordTypes[kind] ??= {};
+        if (normalized === null) delete entries[slug];
+        else entries[slug] = normalized;
+        return { kind, id: slug, ...(kind === "composio" && { slug }), recordTypes: normalized };
       }
-      throw new Error("Choose mcp or composio.");
+      throw new Error("Choose mcp, mac or composio.");
     },
     removeMcpServer(id) {
       this.server(id);

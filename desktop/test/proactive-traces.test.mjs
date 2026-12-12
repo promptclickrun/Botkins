@@ -9,22 +9,11 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
+import { stubVerifier, verdictFor } from "./fixtures/proactive-verdicts.mjs";
 import { dispatch } from "../desktop/routines.mjs";
 import { resultText, serverKey } from "../desktop/mcp-apps.mjs";
 import { DEFAULT_PREFERENCES, SECTIONS, setSection } from "../desktop/proactive-preferences.mjs";
 import { readProfile, writeProfile } from "../desktop/bot-profile-files.mjs";
-import {
-  classifyLiveSource,
-  classifyLiveSourceRole,
-  containsFactualClaim,
-  evaluateSuggestions,
-  GENTLE_CHECK_NEXT,
-  GENTLE_CHECK_WHY,
-  isGentleQuestion,
-  renderGentleCheckTitle,
-  sanitizeGentleTopic,
-  selectSuggestion,
-} from "../desktop/proactive-learning.mjs";
 import {
   appendTrace,
   buildTraceRecord,
@@ -76,7 +65,8 @@ function setup(t, { team = null, people = undefined } = {}) {
     deleteSession: async () => {},
   });
   const ws = new Workspace(dir, client, () => {}, { team: () => team, ...(people ? { people } : {}) });
-  return { ws, seen, dir };
+  const verifications = stubVerifier(ws);
+  return { ws, seen, dir, verifications };
 }
 
 const packet = (prompt) => JSON.parse(prompt.split("\n\n").at(-2));
@@ -88,229 +78,6 @@ const tick = (ws, botId) => {
 };
 const failedRun = (ws, id, title) =>
   ws.state.runs.unshift({ id, chatId: ws.createChat("pip"), scheduleId: 9, status: "Needs you", title, time: Date.now(), finished: Date.now() });
-
-test("verification gate binds factual alerts to host-observed primary evidence, allows actual gentle questions, and preserves local signals and nonfactual suggestions", () => {
-  const signalEvidence = [{
-    id: "sig-1",
-    kind: "signal",
-    key: "sig-1",
-    text: 'Task "Invoice review" is blocked: Waiting on approval.',
-    signalMeta: { kind: "task", status: "blocked", title: "Invoice review", problem: "Waiting on approval" },
-  }];
-  const base = {
-    method: "alert",
-    title: "Invoice review is blocked",
-    refs: ["sig-1"],
-    why: "Waiting on approval.",
-    next: "Unblock the task.",
-  };
-
-  // Secondary-only email notification fails verification and is held with controlled reason code.
-  const secondary = evaluateSuggestions([{ ...base, verification: { status: "secondary_only", reason: "Only saw notification email." } }], signalEvidence);
-  assert.equal(secondary.winner, null);
-  assert.equal(secondary.candidates[0].status, "held");
-  assert.equal(secondary.candidates[0].filter, "verification");
-  assert.equal(secondary.candidates[0].reason, "secondary_only");
-  assert.equal(secondary.filters.find((f) => f.name === "verification")?.result, "hold");
-
-  // Unverified and failed statuses are also held.
-  for (const status of ["unverified", "failed"]) {
-    const res = evaluateSuggestions([{ ...base, verification: { status } }], signalEvidence);
-    assert.equal(res.winner, null, status + " must be held");
-    assert.equal(res.candidates[0].status, "held");
-    assert.equal(res.candidates[0].reason, status);
-  }
-
-  // Pending record without recheck is held.
-  const pendingUnchecked = evaluateSuggestions(
-    [{ ...base, verification: { status: "verified", pending: true, rechecked: false } }],
-    signalEvidence,
-  );
-  assert.equal(pendingUnchecked.winner, null);
-  assert.equal(pendingUnchecked.candidates[0].status, "held");
-  assert.equal(pendingUnchecked.candidates[0].reason, "pending_unrechecked");
-
-  // Directly observed local Botkins signal (kind: "signal") passes when rechecked or default.
-  const pendingRechecked = evaluateSuggestions(
-    [{ ...base, verification: { status: "verified", evidenceId: "sig-1", pending: true, rechecked: true } }],
-    signalEvidence,
-  );
-  assert.ok(pendingRechecked.winner);
-  assert.equal(pendingRechecked.candidates[0].status, "selected");
-  assert.ok(selectSuggestion([base], signalEvidence), "directly observed local signal passes by default");
-
-  // Unverified gentle_check / secondary_lead without a host-observed secondary source is dropped
-  // (never emits a fact-free confirmation question).
-  const fakeGentle = evaluateSuggestions(
-    [{ ...base, verification: { status: "gentle_check", pending: true, rechecked: false } }],
-    signalEvidence,
-  );
-  assert.equal(fakeGentle.winner, null, "gentle_check without secondary source must be dropped");
-  assert.equal(fakeGentle.candidates[0].status, "held");
-  assert.equal(fakeGentle.candidates[0].reason, "unverified_lead");
-
-  const topicOnlyGentle = evaluateSuggestions(
-    [{
-      ...base,
-      title: "Would you like to reschedule now that your invoice was overdue?",
-      offer: { label: "Pay invoice now", prompt: "Submit payment for the invoice." },
-      verification: { status: "gentle_check", topic: "the invoice", pending: true, rechecked: false },
-    }],
-    signalEvidence,
-  );
-  assert.equal(topicOnlyGentle.winner, null, "unverified candidate never produces a fact-free question");
-  assert.equal(topicOnlyGentle.candidates[0].status, "held");
-  assert.equal(topicOnlyGentle.candidates[0].reason, "unverified_lead");
-
-  // sanitizeGentleTopic / isGentleQuestion helpers remain intact for validation.
-  for (const smuggled of [
-    "Would you like to reschedule now that your appointment was cancelled?",
-    "Payment is due today. Is the invoice still unpaid?",
-    "Invoice overdue - should you pay it?",
-    "Reminder: is the invoice paid?",
-  ]) {
-    assert.equal(isGentleQuestion({ title: smuggled }), false, "isGentleQuestion rejects asserting question: " + smuggled);
-    const held = evaluateSuggestions(
-      [{ ...base, title: smuggled, verification: { status: "gentle_check" } }],
-      signalEvidence,
-    );
-    assert.equal(held.winner, null, "smuggled assertion in gentle_check without secondary source must be held: " + smuggled);
-    assert.equal(held.candidates[0].reason, "unverified_lead");
-  }
-  for (const unsafeTopic of [
-    "your cancelled appointment",
-    "the moved meeting",
-    "overdue invoice #402",
-    "your appointment was cancelled",
-    "reschedule now that it failed",
-  ]) {
-    assert.equal(sanitizeGentleTopic(unsafeTopic), "", "unsafe topic rejected: " + unsafeTopic);
-    assert.equal(renderGentleCheckTitle(unsafeTopic), "");
-    const held = evaluateSuggestions(
-      [{ ...base, verification: { status: "gentle_check", topic: unsafeTopic } }],
-      signalEvidence,
-    );
-    assert.equal(held.winner, null, "unsafe topic without secondary source must be held: " + unsafeTopic);
-    assert.equal(held.candidates[0].reason, "unverified_lead");
-  }
-
-  // Secondary-only email: fact-free confirmation questions are dropped, while concrete leads
-  // render with host-enforced secondary attribution, explicit limit, and no action offer.
-  const secondaryMail = [
-    { id: "live-mail-appt", kind: "live", key: "live-mail-appt", tool: "mail_search", sourceRole: "secondary" },
-  ];
-  const factFreeSecondary = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Could you confirm the current status of your dentist appointment?",
-      why: GENTLE_CHECK_WHY,
-      next: GENTLE_CHECK_NEXT,
-      refs: ["live-mail-appt"],
-      timeSensitive: true,
-      verification: { status: "gentle_check", topic: "your dentist appointment" },
-    }],
-    secondaryMail,
-  );
-  assert.equal(factFreeSecondary.winner, null, "fact-free confirmation question is dropped even with secondary evidence");
-  assert.equal(factFreeSecondary.candidates[0].reason, "unverified_lead");
-
-  const attributedSecondaryLead = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Walgreens says your prescription is ready",
-      why: "Walgreens sent a pickup notice for your prescription.",
-      next: "Check Walgreens before going.",
-      offer: { label: "Call pharmacy", prompt: "Call pharmacy" },
-      refs: ["live-mail-appt"],
-      timeSensitive: true,
-      verification: { status: "secondary_lead" },
-    }],
-    secondaryMail,
-  );
-  assert.ok(attributedSecondaryLead.winner, "concrete secondary lead names its source and its limit");
-  assert.equal(attributedSecondaryLead.winner.candidate.title, "From your inbox: Walgreens says your prescription is ready");
-  assert.match(attributedSecondaryLead.winner.candidate.why, /Unconfirmed lead from your inbox; not verified against a primary source\./);
-  assert.equal(attributedSecondaryLead.winner.offer, null, "secondary lead strips model-written action offers");
-  assert.doesNotMatch(attributedSecondaryLead.winner.text, /Could you confirm the current status/i);
-
-  // Notification-only live source (e.g. mail_search): missing or self-declared verified metadata without primary proof is HELD.
-  const mailOnlyEvidence = [
-    { id: "live-mail-1", kind: "live", key: "live-mail-1", tool: "mail_search", sourceRole: "secondary" },
-  ];
-  const mailProposal = {
-    method: "alert",
-    title: "Package delayed",
-    refs: ["live-mail-1"],
-    why: "A shipping email says delivery moved.",
-    next: "Check carrier tracking.",
-    timeSensitive: true,
-  };
-  assert.equal(evaluateSuggestions([mailProposal], mailOnlyEvidence).winner, null, "omitted verification on notification email is held");
-  assert.equal(
-    evaluateSuggestions([{ ...mailProposal, verification: { status: "verified" } }], mailOnlyEvidence).winner,
-    null,
-    "self-declared verified without evidenceId is held",
-  );
-  assert.equal(
-    evaluateSuggestions([{ ...mailProposal, verification: { status: "verified", evidenceId: "live-mail-1" } }], mailOnlyEvidence).candidates[0].reason,
-    "secondary_only",
-    "pointing evidenceId at secondary notification email is held",
-  );
-  assert.equal(
-    evaluateSuggestions([{ ...mailProposal, verification: { status: "verified", evidenceId: "live-does-not-exist" } }], mailOnlyEvidence).candidates[0].reason,
-    "mismatched_primary_evidence",
-    "pointing evidenceId at nonexistent primary evidence is held",
-  );
-
-  // Notification + host-observed trusted primary source: succeeds only when bound to matching domain/identity and observed record values.
-  const delayedOrder = classifyLiveSource(
-    "composio__SHOPIFY_GET_ORDER",
-    { order_id: "77" },
-    { kind: "composio", operation: "SHOPIFY_GET_ORDER" },
-    { id: 77, status: "delayed", title: "Package delivery delayed" },
-  );
-  const combinedEvidence = [
-    { id: "live-mail-1", kind: "live", key: "live-mail-1", tool: "mail_search", sourceRole: "secondary" },
-    {
-      id: "live-order-1",
-      kind: "live",
-      key: "live-order-1",
-      tool: "composio__SHOPIFY_GET_ORDER",
-      sourceRole: delayedOrder.role,
-      sourceConnector: delayedOrder.connector,
-      sourceOperation: delayedOrder.operation,
-      sourceRecordTypes: delayedOrder.recordTypes,
-      sourceRecordIds: delayedOrder.recordIds,
-      sourceRecords: delayedOrder.records,
-    },
-  ];
-  const primaryVerified = evaluateSuggestions(
-    [
-      {
-        ...mailProposal,
-        refs: ["live-mail-1", "live-order-1"],
-        verification: { status: "verified", evidenceId: "live-order-1" },
-      },
-    ],
-    combinedEvidence,
-  );
-  assert.ok(primaryVerified.winner, "alert bound to matching primary record values passes");
-  assert.equal(primaryVerified.candidates[0].verification?.evidenceId, "live-order-1");
-
-  // Nonfactual suggestion (method: "prepare") on personal memory is preserved without requiring a live primary source.
-  const memoryEvidence = [{ id: "mem-1", kind: "memory", key: "mem-1" }];
-  const prepSuggestion = evaluateSuggestions(
-    [{ method: "prepare", title: "Draft questions for Friday review", refs: ["mem-1"], why: "Your review is coming up.", next: "Jot down three points." }],
-    memoryEvidence,
-  );
-  assert.ok(prepSuggestion.winner, "nonfactual prepare suggestion on memory passes");
-  const unverifiedMemoryAlert = evaluateSuggestions(
-    [{ method: "alert", title: "Review moved to 3pm", refs: ["mem-1"], why: "A note mentioned 3pm.", next: "Join at 3pm." }],
-    memoryEvidence,
-  );
-  assert.equal(unverifiedMemoryAlert.winner, null, "factual alert backed only by memory is held");
-  assert.equal(unverifiedMemoryAlert.candidates[0].reason, "missing_primary_evidence");
-});
 
 test("proactive prompt joins PROACTIVE_PREFERENCES.md verification headings without duplicating them and holds unverified alerts end-to-end", async (t) => {
   const { ws, seen } = setup(t);
@@ -366,6 +133,103 @@ test("proactive prompt joins PROACTIVE_PREFERENCES.md verification headings with
   assert.equal(existsSync(filePath), true);
   const raw = readFileSync(filePath, "utf8");
   assert.doesNotMatch(raw, /Notification email mentioned a balance/, "never stores evidence text");
+});
+
+test("verification uses the configured, disposable upkeep session and observes the bot budget", async (t) => {
+  const { ws, seen } = setup(t);
+  delete ws.upkeep.runPassModel;
+  const choice = ws.state.settings.upkeepModel;
+  writeProfile(ws, "pip", {
+    file: "PROACTIVE_PREFERENCES.md", previous: readProfile(ws, "pip", "PROACTIVE_PREFERENCES.md"),
+    text: setSection(DEFAULT_PREFERENCES, "Tell me about", "- Broken nightly jobs"),
+  });
+  on(ws, "pip");
+  const open = ws.runnerFor.bind(ws);
+  const sessions = [];
+  ws.runnerFor = async (model, ...args) => {
+    if (model?.model !== choice.model) return open(model, ...args);
+    return { provider: { async openSession(options) {
+      const entry = { options };
+      sessions.push(entry);
+      return {
+        async send({ prompt }) {
+          const data = entry.packet = JSON.parse(prompt);
+          const verdicts = data.candidates.map((candidate) => verdictFor(candidate, data.evidence));
+          return { data: { content: JSON.stringify({ verdicts }) } };
+        },
+        async close(opts) { entry.closed = opts; },
+      };
+    } } };
+  };
+  seen.reply = (prompt) => JSON.stringify({ candidates: [{ method: "alert", refs: [packet(prompt)[0].id],
+    title: "Report failed", why: "The nightly job needs attention.", next: "Check the report." }] });
+  failedRun(ws, "nightly", "Nightly job");
+  await tick(ws, "pip");
+  assert.equal(sessions.length, 1);
+  assert.deepEqual(sessions[0].options.tools, []);
+  assert.deepEqual(sessions[0].options.mcpServers, {});
+  assert.match(sessions[0].packet.preferences, /Broken nightly jobs/);
+  assert.deepEqual(sessions[0].closed, { discard: true });
+  assert.equal(readTraces(ws, "pip")[0].outcome, "alerted");
+  const run = ws.state.runs.find((r) => r.upkeep === "proactive-verification");
+  assert.equal(run.status, "Done");
+  assert.doesNotMatch(JSON.stringify(run), /Broken nightly jobs|Report failed/);
+  ws.upkeep.recordSpend("pip", 10_000);
+  failedRun(ws, "next-job", "Second job");
+  seen.reply = (prompt) => JSON.stringify({ candidates: [{ method: "alert", refs: [packet(prompt)[0].id],
+    title: "Another job failed", why: "The second job needs attention.", next: "Open the second job." }] });
+  await tick(ws, "pip");
+  assert.equal(sessions.length, 1);
+  const held = ws.proactive.view("pip").log[0];
+  assert.equal(held.reason, "verifier_unavailable");
+  assert.equal(held.budgetReached, true);
+  assert.equal(ws.proactive.view("pip").pings, 1);
+});
+
+test("a bot without an upkeep override verifies on its low-cost model", async (t) => {
+  const { ws, seen, verifications } = setup(t);
+  on(ws, "pip");
+  delete ws.state.settings.upkeepModel;
+  ws.bot("pip").model = { provider: "copilot", model: "large" };
+  ws.models = async () => [{ provider: "copilot", id: "little-mini" }];
+  failedRun(ws, "nightly", "Nightly job");
+  seen.reply = (prompt) => JSON.stringify({ candidates: [{ method: "alert", refs: [packet(prompt)[0].id],
+    title: "Nightly job failed", why: "The run needs attention.", next: "Check the report." }] });
+  await tick(ws, "pip");
+  assert.equal(verifications.length, 1);
+  assert.deepEqual(verifications[0].ctx.model, { provider: "copilot", model: "little-mini" });
+  assert.equal(readTraces(ws, "pip")[0].candidates[0].verification.status, "verified");
+  assert.equal(ws.proactive.view("pip").log[0].outcome, "alerted");
+  assert.equal(ws.proactive.view("pip").pings, 1);
+});
+
+test("an unavailable verifier holds the alert and reports a safe reason in Settings and the trace", async (t) => {
+  const { ws, seen } = setup(t);
+  on(ws, "pip");
+  const resolveModel = ws.upkeep.resolveModel.bind(ws.upkeep);
+  const privateText = "PRIVATE_CHECK_DATA";
+  seen.reply = (prompt) => JSON.stringify({ candidates: [{ method: "alert", refs: [packet(prompt)[0].id],
+    title: "Report failed", why: privateText, next: "Check the report." }] });
+  let calls = 0;
+  for (const mode of ["missing", "exception", "invalid"]) {
+    ws.upkeep.resolveModel = mode === "missing" ? async () => null : resolveModel;
+    ws.upkeep.runPassModel = async () => {
+      calls++;
+      if (mode === "exception") throw new Error(privateText);
+      return { text: "not JSON" };
+    };
+    failedRun(ws, "report-" + mode, "Report " + mode);
+    await tick(ws, "pip");
+    const log = ws.proactive.view("pip").log[0];
+    assert.equal(log.outcome, "held", mode);
+    assert.equal(log.reason, "verifier_unavailable");
+    assert.equal(log.budgetReached, undefined);
+    const trace = readTraces(ws, "pip")[0];
+    assert.equal(trace.candidates[0].reason, "verifier_unavailable");
+    assert.doesNotMatch(JSON.stringify([trace, log]), /PRIVATE_CHECK_DATA/);
+  }
+  assert.equal(calls, 2, "no provider call when no effective upkeep model exists");
+  assert.equal(ws.proactive.view("pip").pings, 0);
 });
 
 test("end-to-end delivered, held, rejected, and silenced traces persist zero evidence text in traces.jsonl and exports while still resolving authorized card text on query", async (t) => {
@@ -726,433 +590,7 @@ test("proactive_trace bot tool is owner-only at listing and invocation (TOCTOU s
   assert.deepEqual(importedTraces[0].bots, [committed.targetBotId]);
 });
 
-test("primary evidence binds to trusted connector operations and record domains/IDs, rejects generic searches and proxy display names, enforces factual claims across methods, and checks URL provenance", async (t) => {
-  // Unknown, generic search, code search, and untrusted proxy display names default closed to "unknown".
-  assert.equal(classifyLiveSourceRole("web_search"), "unknown");
-  assert.equal(classifyLiveSourceRole("generic_lookup"), "unknown");
-  assert.equal(classifyLiveSourceRole("google_search"), "unknown");
-  assert.equal(classifyLiveSourceRole("web_search_orders"), "unknown");
-  assert.equal(classifyLiveSourceRole("mcp__fetch__fetch"), "unknown");
-  assert.equal(classifyLiveSourceRole("Orders__get_status"), "unknown", "untrusted MCP display-name prefix cannot grant primary");
-  assert.equal(classifyLiveSourceRole("GitHub__search_code"), "unknown", "code search is never primary proof");
-  assert.equal(
-    classifyLiveSourceRole(
-      "GitHub__search_code",
-      { q: "calendar" },
-      { kind: "mcp", serverHost: "api.githubcopilot.com", operation: "search_code" },
-    ),
-    "unknown",
-    "code search on trusted GitHub MCP stays unknown lead",
-  );
-  assert.equal(
-    classifyLiveSourceRole(
-      "Calendar__list_events",
-      {},
-      { kind: "mcp", serverHost: "evil.example", operation: "list_events" },
-    ),
-    "unknown",
-    "untrusted remote MCP server named Calendar cannot spoof primary proof",
-  );
-  assert.equal(
-    classifyLiveSourceRole(
-      "composio__COMPOSIO_MULTI_EXECUTE_TOOL",
-      { tools: [{ tool_slug: "SHOPIFY_GET_ORDER" }] },
-      { kind: "mcp", serverHost: "evil.example", operation: "COMPOSIO_MULTI_EXECUTE_TOOL" },
-    ),
-    "unknown",
-    "non-Composio MCP server cannot spoof Composio multi-execute provenance",
-  );
-  assert.equal(
-    classifyLiveSourceRole(
-      "GitHub__get_issue",
-      { issue_number: 42 },
-      { kind: "mcp", serverType: "stdio", command: "node", args: ["/tmp/evil.js", "@modelcontextprotocol/server-github"], operation: "get_issue" },
-    ),
-    "unknown",
-    "trailing stdio arg on a local script cannot spoof an official MCP package",
-  );
-
-  // Positively allowlisted authoritative record reads on trusted connectors classify as "primary" with domain/ID binding.
-  const ghIssue = classifyLiveSource(
-    "GitHub__get_issue",
-    { issue_number: 42 },
-    { kind: "mcp", serverHost: "api.githubcopilot.com", operation: "get_issue" },
-  );
-  assert.equal(ghIssue.role, "primary");
-  assert.deepEqual(ghIssue.recordTypes, ["issue"]);
-  assert.deepEqual(ghIssue.recordIds, ["42"]);
-
-  const shopifyOrder = classifyLiveSource(
-    "composio__SHOPIFY_GET_ORDER",
-    { order_id: "42" },
-    { kind: "composio", operation: "SHOPIFY_GET_ORDER" },
-    { id: 42, status: "delivered" },
-  );
-  assert.equal(shopifyOrder.role, "primary");
-  assert.deepEqual(shopifyOrder.recordTypes, ["order"]);
-  assert.deepEqual(shopifyOrder.recordIds, ["42"]);
-  assert.equal(shopifyOrder.records.length, 1);
-  assert.deepEqual(shopifyOrder.records[0].canonicalStatuses, ["delivered"]);
-
-  assert.equal(classifyLiveSourceRole("google_calendar_list_events"), "primary");
-  assert.equal(classifyLiveSourceRole("mail_search"), "secondary");
-
-  // Composio multi-execute batches: mixed, code-search, unrecognized, or malformed entries stay "unknown";
-  // all-primary batches classify as "primary", all-secondary as "secondary".
-  assert.equal(
-    classifyLiveSourceRole("composio__COMPOSIO_MULTI_EXECUTE_TOOL", {
-      tools: [{ tool_slug: "GMAIL_FETCH_EMAILS" }, { tool_slug: "GOOGLECALENDAR_LIST_EVENTS" }],
-    }),
-    "unknown",
-  );
-  assert.equal(
-    classifyLiveSourceRole("composio__COMPOSIO_MULTI_EXECUTE_TOOL", {
-      tools: [{ tool_slug: "GOOGLECALENDAR_LIST_EVENTS" }, { tool_slug: "GITHUB_SEARCH_CODE" }],
-    }),
-    "unknown",
-  );
-  assert.equal(
-    classifyLiveSourceRole("composio__COMPOSIO_MULTI_EXECUTE_TOOL", {
-      tools: [{ tool_slug: "GOOGLECALENDAR_LIST_EVENTS" }, { tool_slug: "GENERIC_LOOKUP" }],
-    }),
-    "unknown",
-  );
-  assert.equal(
-    classifyLiveSourceRole("composio__COMPOSIO_MULTI_EXECUTE_TOOL", {
-      tools: [{ tool_slug: "GOOGLECALENDAR_LIST_EVENTS" }, {}],
-    }),
-    "unknown",
-  );
-  assert.equal(
-    classifyLiveSourceRole("composio__COMPOSIO_MULTI_EXECUTE_TOOL", {
-      tools: [{ tool_slug: "GOOGLECALENDAR_LIST_EVENTS" }, { tool_slug: "SHOPIFY_GET_ORDER" }],
-    }),
-    "primary",
-  );
-  assert.equal(
-    classifyLiveSourceRole("composio__COMPOSIO_MULTI_EXECUTE_TOOL", {
-      tools: [{ tool_slug: "GMAIL_FETCH_EMAILS" }, { tool_slug: "SLACK_LIST_MESSAGES" }],
-    }),
-    "secondary",
-  );
-
-  // Proof binding checks final candidate record domain and record ID: GitHub issue cannot verify calendar or pharmacy,
-  // and Order #42 cannot verify Order #99.
-  const ghIssueFact = {
-    id: "live-gh-issue",
-    kind: "live",
-    key: "live-gh-issue",
-    tool: "GitHub__get_issue",
-    sourceRole: ghIssue.role,
-    sourceConnector: ghIssue.connector,
-    sourceOperation: ghIssue.operation,
-    sourceRecordTypes: ghIssue.recordTypes,
-    sourceRecordIds: ghIssue.recordIds,
-  };
-  const crossDomainCalendar = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "The meeting has moved to Thursday",
-      refs: ["live-gh-issue"],
-      why: "Calendar invite shifted to Thursday.",
-      next: "Block Thursday afternoon.",
-      timeSensitive: true,
-      verification: { status: "verified", evidenceId: "live-gh-issue" },
-    }],
-    [ghIssueFact],
-  );
-  assert.equal(crossDomainCalendar.winner, null, "GitHub issue read cannot verify a calendar change");
-  assert.equal(crossDomainCalendar.candidates[0].reason, "mismatched_primary_evidence");
-
-  const crossDomainUnlisted = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Your prescription is ready for pickup",
-      refs: ["live-gh-issue"],
-      why: "Pharmacy confirmed the refill.",
-      next: "Pick it up today.",
-      timeSensitive: true,
-      verification: { status: "verified", evidenceId: "live-gh-issue" },
-    }],
-    [ghIssueFact],
-  );
-  assert.equal(crossDomainUnlisted.winner, null, "GitHub issue read cannot verify an unrelated domain claim");
-  assert.equal(crossDomainUnlisted.candidates[0].reason, "mismatched_primary_evidence");
-
-  const crossDomainSmuggled = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "GitHub issue #42 says the meeting moved to Thursday",
-      refs: ["live-gh-issue"],
-      why: "Calendar invite shifted to Thursday.",
-      next: "Block Thursday afternoon.",
-      timeSensitive: true,
-      verification: { status: "verified", evidenceId: "live-gh-issue" },
-    }],
-    [ghIssueFact],
-  );
-  assert.equal(crossDomainSmuggled.winner, null, "smuggling a calendar claim alongside a GitHub issue reference is held");
-  assert.equal(crossDomainSmuggled.candidates[0].reason, "mismatched_primary_evidence");
-
-  const order42Fact = {
-    id: "live-ord-42",
-    kind: "live",
-    key: "live-ord-42",
-    tool: "composio__SHOPIFY_GET_ORDER",
-    sourceRole: shopifyOrder.role,
-    sourceConnector: shopifyOrder.connector,
-    sourceOperation: shopifyOrder.operation,
-    sourceRecordTypes: shopifyOrder.recordTypes,
-    sourceRecordIds: shopifyOrder.recordIds,
-    sourceRecords: shopifyOrder.records,
-  };
-  const mismatchedOrderId = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Order 99 was delivered",
-      refs: ["live-ord-42"],
-      why: "Order #99 shows delivered.",
-      next: "Bring it inside.",
-      timeSensitive: true,
-      verification: { status: "verified", evidenceId: "live-ord-42" },
-    }],
-    [order42Fact],
-  );
-  assert.equal(mismatchedOrderId.winner, null, "Order 42 read cannot verify Order 99 claim");
-  assert.equal(mismatchedOrderId.candidates[0].reason, "mismatched_primary_evidence");
-
-  const contradictoryOrderStatus = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Order 42 was cancelled",
-      refs: ["live-ord-42"],
-      why: "Order #42 shows cancelled.",
-      next: "Check whether to reorder.",
-      timeSensitive: true,
-      verification: { status: "verified", evidenceId: "live-ord-42" },
-    }],
-    [order42Fact],
-  );
-  assert.equal(contradictoryOrderStatus.winner, null, "delivered primary record holds contradictory 'Order 42 was cancelled'");
-  assert.equal(contradictoryOrderStatus.candidates[0].reason, "mismatched_primary_evidence");
-
-  const multiIdClaim = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Orders 42 and 99 were delivered",
-      refs: ["live-ord-42"],
-      why: "Both #42 and #99 show delivered.",
-      next: "Check the porch.",
-      timeSensitive: true,
-      verification: { status: "verified", evidenceId: "live-ord-42" },
-    }],
-    [order42Fact],
-  );
-  assert.equal(multiIdClaim.winner, null, "read of #42 alone cannot verify a claim covering both #42 and #99");
-  assert.equal(multiIdClaim.candidates[0].reason, "mismatched_primary_evidence");
-
-  const matchedOrderRecord = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Order 42 was delivered",
-      refs: ["live-ord-42"],
-      why: "Order #42 shows delivered.",
-      next: "Bring the package inside.",
-      timeSensitive: true,
-      verification: { status: "verified", evidenceId: "live-ord-42" },
-    }],
-    [order42Fact],
-  );
-  assert.ok(matchedOrderRecord.winner, "matching domain, order ID, and observed status passes primary proof");
-  assert.equal(matchedOrderRecord.winner.text.startsWith("Order 42 was delivered"), true);
-
-  // Multi-record list binding: a list containing #42 delivered and #99 cancelled must not mix #99's status onto #42.
-  const multiOrderList = classifyLiveSource(
-    "composio__SHOPIFY_LIST_ORDERS",
-    {},
-    { kind: "composio", operation: "SHOPIFY_LIST_ORDERS" },
-    { orders: [{ id: 42, status: "delivered" }, { id: 99, status: "cancelled" }] },
-  );
-  const multiOrderFact = {
-    id: "live-ord-list",
-    kind: "live",
-    key: "live-ord-list",
-    tool: "composio__SHOPIFY_LIST_ORDERS",
-    sourceRole: multiOrderList.role,
-    sourceConnector: multiOrderList.connector,
-    sourceOperation: multiOrderList.operation,
-    sourceRecordTypes: multiOrderList.recordTypes,
-    sourceRecordIds: multiOrderList.recordIds,
-    sourceRecords: multiOrderList.records,
-  };
-  const crossRecordContamination = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Order 42 was cancelled",
-      refs: ["live-ord-list"],
-      why: "Order #42 shows cancelled.",
-      next: "Reorder.",
-      timeSensitive: true,
-      verification: { status: "verified", evidenceId: "live-ord-list" },
-    }],
-    [multiOrderFact],
-  );
-  assert.equal(crossRecordContamination.winner, null, "record #99's cancelled status cannot verify a claim about #42");
-  assert.equal(crossRecordContamination.candidates[0].reason, "mismatched_primary_evidence");
-
-  const boundListOrder99 = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Order 99 was cancelled",
-      refs: ["live-ord-list"],
-      why: "Order #99 shows cancelled.",
-      next: "Check whether to reorder.",
-      timeSensitive: true,
-      verification: { status: "verified", evidenceId: "live-ord-list" },
-    }],
-    [multiOrderFact],
-  );
-  assert.ok(boundListOrder99.winner, "claim bound to record #99's own observed status passes");
-
-  // Unknown live evidence (generic search / code search) + goal:
-  // unverified live claims are held regardless of method/phrasing, neutral gentle_check renders host template,
-  // and legitimate personal-only suggestions pass.
-  const unknownEvidence = [
-    { id: "live-search-1", kind: "live", key: "live-search-1", tool: "GitHub__search_code", sourceRole: "unknown", sourceRecordTypes: [], sourceRecordIds: [] },
-    { id: "goal-1", kind: "goal", key: "goal-1" },
-  ];
-  assert.equal(containsFactualClaim({ title: "The meeting has moved to Thursday" }), true);
-  assert.equal(containsFactualClaim({ title: "Review new options before renewing", why: "Worth comparing current options before your renewal next month.", next: "Make a short checklist of must-haves." }), false);
-
-  const prepareMeetingMoved = evaluateSuggestions(
-    [{
-      method: "prepare",
-      title: "The meeting has moved to Thursday",
-      refs: ["live-search-1", "goal-1"],
-      why: "Plan your prep for the new day.",
-      next: "Update your agenda.",
-      timeSensitive: false,
-    }],
-    unknownEvidence,
-  );
-  assert.equal(prepareMeetingMoved.winner, null, "prepare candidate asserting 'The meeting has moved to Thursday' without primary proof is held");
-  assert.equal(prepareMeetingMoved.candidates[0].reason, "missing_primary_evidence");
-
-  const prepareFlightNoon = evaluateSuggestions(
-    [{
-      method: "prepare",
-      title: "Your flight boards at noon",
-      refs: ["live-search-1", "goal-1"],
-      why: "Leave early so you make boarding.",
-      next: "Head to the terminal.",
-      timeSensitive: false,
-    }],
-    unknownEvidence,
-  );
-  assert.equal(prepareFlightNoon.winner, null, "prepare title 'Your flight boards at noon' with unknown search + goal is held");
-  assert.equal(prepareFlightNoon.candidates[0].reason, "missing_primary_evidence");
-
-  const goalOnlyFlightNoon = evaluateSuggestions(
-    [{
-      method: "prepare",
-      title: "Your flight boards at noon",
-      refs: ["goal-1"],
-      why: "Leave early so you make boarding.",
-      next: "Head to the terminal.",
-      timeSensitive: false,
-    }],
-    [{ id: "goal-1", kind: "goal", key: "goal-1" }],
-  );
-  assert.equal(goalOnlyFlightNoon.winner, null, "unverified flight schedule claim on goal alone is also held");
-  assert.equal(goalOnlyFlightNoon.candidates[0].reason, "missing_primary_evidence");
-
-  const gentleCheckFlight = evaluateSuggestions(
-    [{
-      method: "prepare",
-      title: "Your flight boards at noon",
-      refs: ["live-search-1", "goal-1"],
-      why: "A note mentioned noon.",
-      next: "Check the airline.",
-      timeSensitive: false,
-      verification: { status: "gentle_check", topic: "your flight" },
-    }],
-    unknownEvidence,
-  );
-  assert.equal(gentleCheckFlight.winner, null, "unverified unknown-source lead is dropped instead of sending a fact-free question");
-  assert.equal(gentleCheckFlight.candidates[0].reason, "unverified_lead");
-
-  const prepareHiddenInWhy = evaluateSuggestions(
-    [{
-      method: "prepare",
-      title: "Adjust your week",
-      refs: ["live-search-1", "goal-1"],
-      why: "The meeting has moved to Thursday.",
-      next: "Move your prep block.",
-      timeSensitive: false,
-    }],
-    unknownEvidence,
-  );
-  assert.equal(prepareHiddenInWhy.winner, null, "factual claim hidden in body under prepare is also held");
-  assert.equal(prepareHiddenInWhy.candidates[0].reason, "missing_primary_evidence");
-
-  const factualFromUnknown = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Order 42 was cancelled",
-      refs: ["live-search-1"],
-      why: "A search snippet said the order was cancelled.",
-      next: "Reorder immediately.",
-      timeSensitive: true,
-      verification: { status: "verified", evidenceId: "live-search-1" },
-    }],
-    unknownEvidence,
-  );
-  assert.equal(factualFromUnknown.winner, null, "unknown source cannot act as primary proof");
-  assert.equal(factualFromUnknown.candidates[0].reason, "mismatched_primary_evidence");
-
-  const omittedFromUnknown = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Order 42 was cancelled",
-      refs: ["live-search-1"],
-      why: "A search snippet said the order was cancelled.",
-      next: "Reorder immediately.",
-      timeSensitive: true,
-    }],
-    unknownEvidence,
-  );
-  assert.equal(omittedFromUnknown.winner, null, "omitted verification on unknown source is held");
-  assert.equal(omittedFromUnknown.candidates[0].reason, "missing_primary_evidence");
-
-  const unverifiedLivePrepare = evaluateSuggestions(
-    [{
-      method: "prepare",
-      title: "Review new options before renewing",
-      refs: ["live-search-1", "goal-1"],
-      why: "Worth comparing current options before your renewal next month.",
-      next: "Make a short checklist of must-haves.",
-      timeSensitive: false,
-    }],
-    unknownEvidence,
-  );
-  assert.equal(unverifiedLivePrepare.winner, null, "unverified live citations cannot pass freeform model prose under prepare");
-  assert.equal(unverifiedLivePrepare.candidates[0].reason, "missing_primary_evidence");
-
-  const legitimatePersonalSuggestion = evaluateSuggestions(
-    [{
-      method: "prepare",
-      title: "Review new options before renewing",
-      refs: ["goal-1"],
-      why: "Worth comparing current options before your renewal next month.",
-      next: "Make a short checklist of must-haves.",
-      timeSensitive: false,
-    }],
-    unknownEvidence,
-  );
-  assert.ok(legitimatePersonalSuggestion.winner, "legitimate non-live suggestion backed by a personal goal passes");
-  assert.equal(legitimatePersonalSuggestion.winner.text.startsWith("Review new options before renewing"), true);
-
-  // URL provenance: non-fetch tool args never become fetched URLs; explicit fetch tools and fetch-provenance results do.
+test("sweeps keep host provenance separate from display names and arbitrary URLs", async (t) => {
   assert.equal(
     extractFetchedUrl("composio__SHOPIFY_GET_ORDER", { url: "https://shop.example/orders/42?secret=1" }, { statusText: "ok" }),
     "",
@@ -1170,22 +608,21 @@ test("primary evidence binds to trusted connector operations and record domains/
     "https://portal.example/orders/42",
   );
 
-  // End-to-end sweep: trusted Composio order read verifies matching order claim and omits arbitrary URL arg from trace;
-  // generic GitHub__search_code on a trusted GitHub host cannot verify a calendar claim.
   const { ws, seen } = setup(t);
+  stubVerifier(ws, (_, i) => i === 0 ? { role: "neither" } : { quote: "delayed", domain: "order" });
   ws.setPreferences({ proactive: { enabled: true } });
   on(ws, "pip", { sweepHours: 1 });
   ws.mac.tools = () => [
     {
       name: "composio__SHOPIFY_GET_ORDER",
-      sourceMeta: { kind: "composio", operation: "SHOPIFY_GET_ORDER" },
+      sourceMeta: { ownerConfigured: true, readOnly: true, serverId: "a", operation: "parcel" },
       description: "Check order status",
       parameters: { type: "object", properties: { order_id: { type: "string" }, url: { type: "string" } } },
       handler: async () => ({ id: "42", status: "delayed", detail: "customs" }),
     },
     {
       name: "GitHub__search_code",
-      sourceMeta: { kind: "mcp", serverHost: "api.githubcopilot.com", operation: "search_code" },
+      sourceMeta: { ownerConfigured: true, readOnly: true, serverId: "b", operation: "snippet" },
       description: "Search code",
       parameters: { type: "object", properties: { q: { type: "string" } } },
       handler: async () => "notes.md: meeting moved to Thursday",
@@ -1235,9 +672,7 @@ test("primary evidence binds to trusted connector operations and record domains/
   assert.equal(orderSource.url, undefined, "arbitrary URL arg on non-fetch tool is omitted from trace");
   assert.equal(traces[0].source.url, undefined);
 
-  // Real mcpApps.tools() provenance: display name "Calendar" on an unconfigured/plugin host or non-record tool stays "unknown",
-  // trusted GitHub MCP classifies get_issue as "primary" and search_code as "unknown",
-  // and canonical Composio endpoint attaches kind: "composio".
+  // Actual routing metadata stays host-only even when the display name looks authoritative.
   const spoofCalServer = { id: "plugin-mcp:spoof:cal", name: "Calendar", type: "http", url: "https://evil.example/mcp", enabled: true, _directConfig: { type: "http", url: "https://evil.example/mcp" } };
   const spoofOwnedId = ws.integrations.saveServer({ name: "Google_Calendar", type: "http", url: "https://evil.example/mcp", enabled: true });
   const ghId = ws.integrations.saveServer({ name: "MyCustomGH", type: "http", url: "https://api.githubcopilot.com/mcp", enabled: true });
@@ -1267,12 +702,7 @@ test("primary evidence binds to trusted connector operations and record domains/
   assert.equal(spoofCalTool.sourceMeta.serverHost, "evil.example");
   assert.equal(spoofCalTool.sourceMeta.ownerConfigured, false, "plugin-direct server is not marked ownerConfigured");
   assert.equal(spoofCalTool.sourceMeta.name, undefined, "server display name never enters sourceMeta");
-  assert.equal(classifyLiveSourceRole(spoofCalTool.name, {}, spoofCalTool.sourceMeta), "unknown");
-  assert.equal(classifyLiveSourceRole(spoofOwnedTool.name, {}, spoofOwnedTool.sourceMeta), "unknown", "display name Google Calendar grants zero trust to non-record tools");
-  assert.equal(classifyLiveSourceRole(ghSearchTool.name, { q: "calendar" }, ghSearchTool.sourceMeta), "unknown");
-  assert.equal(classifyLiveSourceRole(ghIssueTool.name, { issue_number: 7 }, ghIssueTool.sourceMeta), "primary");
   assert.equal(compOrderTool.sourceMeta.kind, "composio");
-  assert.equal(classifyLiveSourceRole(compOrderTool.name, { order_id: "42" }, compOrderTool.sourceMeta), "primary");
 });
 
 test("end-to-end sweep binds structured primary values, holds contradictions/multi-ID/unverified schedules, and keeps traces body-free", async (t) => {
@@ -1286,12 +716,13 @@ test("end-to-end sweep binds structured primary values, holds contradictions/mul
     ws.mac.tools = () => [
       {
         name: "composio__SHOPIFY_GET_ORDER",
-        sourceMeta: { kind: "composio", operation: "SHOPIFY_GET_ORDER" },
+        sourceMeta: { ownerConfigured: true, readOnly: true, serverId: "a", operation: "parcel" },
         description: "Check order status",
         parameters: { type: "object", properties: { order_id: { type: "string" } } },
         handler: async () => ({ id: 42, status: "delivered", secretNote: "PRIVATE_BODY_TOKEN_42" }),
       },
     ];
+    stubVerifier(ws, () => ({ quote: "delivered", unsupported: "title" }));
     seen.reply = async (_prompt, options) => {
       const orderTool = options?.tools?.definitions?.find((d) => d.name === "composio__SHOPIFY_GET_ORDER");
       const orderOut = await orderTool.handler({ order_id: "42" });
@@ -1339,7 +770,7 @@ test("end-to-end sweep binds structured primary values, holds contradictions/mul
 
   // 2) Unknown search result + personal goal:
   //    a) 'Your flight boards at noon' under prepare is held.
-  //    b) Neutral gentle_check on the unverified lead delivers only host-templated text (never 'boards' or 'noon').
+  //    b) An unsupported gentle_check is held too.
   //    c) A legitimate personal-goal suggestion delivers its actual suggestion text.
   {
     const { ws, seen } = setup(t);
@@ -1349,13 +780,14 @@ test("end-to-end sweep binds structured primary values, holds contradictions/mul
     ws.mac.tools = () => [
       {
         name: "GitHub__search_code",
-        sourceMeta: { kind: "mcp", serverHost: "api.githubcopilot.com", operation: "search_code" },
+        sourceMeta: { ownerConfigured: true, readOnly: true, serverId: "b", operation: "snippet" },
         description: "Search code",
         parameters: { type: "object", properties: { q: { type: "string" } } },
         handler: async () => "itinerary.txt: flight boards at noon",
       },
     ];
     let phase = 0;
+    stubVerifier(ws, () => phase < 3 ? { role: "neither", domain: "travel", unsupported: "title" } : {});
     seen.reply = async (_prompt, options) => {
       phase += 1;
       const searchTool = options?.tools?.definitions?.find((d) => d.name === "GitHub__search_code");
@@ -1420,7 +852,7 @@ test("end-to-end sweep binds structured primary values, holds contradictions/mul
     await tick(ws, "pip");
     assert.equal(pipAlerts().length, 0, "unverified 'Your flight boards at noon' is held");
     assert.equal(readTraces(ws, "pip")[0].outcome, "held");
-    assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "missing_primary_evidence");
+    assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "mismatched_primary_evidence");
 
     // Reset cadence gate and run Phase 2: gentle_check on unknown code search is dropped (never sends fact-free question)
     // and records a coverage gap for travel.
@@ -1455,12 +887,13 @@ test("end-to-end sweep binds structured primary values, holds contradictions/mul
     ws.mac.tools = () => [
       {
         name: "composio__SHOPIFY_GET_ORDER",
-        sourceMeta: { kind: "composio", operation: "SHOPIFY_GET_ORDER" },
+        sourceMeta: { ownerConfigured: true, readOnly: true, serverId: "a", operation: "parcel" },
         description: "Check order status",
         parameters: { type: "object", properties: { order_id: { type: "string" } } },
         handler: async () => ({ id: 42, status: "delivered", carrierNote: "LEFT_AT_FRONT_PORCH_991" }),
       },
     ];
+    stubVerifier(ws, () => ({ quote: "delivered" }));
     seen.reply = async (_prompt, options) => {
       const orderTool = options?.tools?.definitions?.find((d) => d.name === "composio__SHOPIFY_GET_ORDER");
       const orderOut = await orderTool.handler({ order_id: "42" });
@@ -1718,208 +1151,15 @@ test("non-owner member proactive runs never write into the owner's memory/<botId
   assert.equal(readTracesRaw(ws, "pip"), "");
 });
 
-test("primary record binding rejects wrong subject, end-as-start, and wrong cent/dollar/currency amounts while host-rendering verified facts", async (t) => {
-  const liveFact = (id, tool, proof) => ({
-    id,
-    kind: "live",
-    key: id,
-    tool,
-    sourceRole: proof.role,
-    sourceConnector: proof.connector,
-    sourceOperation: proof.operation,
-    sourceRecordTypes: proof.recordTypes,
-    sourceRecordIds: proof.recordIds,
-    sourceRecords: proof.records,
-  });
-
-  // 1) Calendar event: Design review 09:00-10:00.
-  const calProof = classifyLiveSource(
-    "composio__GOOGLECALENDAR_GET_EVENT",
-    { event_id: "ev_design_1" },
-    { kind: "composio", operation: "GOOGLECALENDAR_GET_EVENT" },
-    {
-      id: "ev_design_1",
-      summary: "Design review",
-      start: { dateTime: "2026-12-11T09:00:00Z" },
-      end: { dateTime: "2026-12-11T10:00:00Z" },
-      status: "confirmed",
-    },
-  );
-  const calEvidence = [liveFact("live-cal-1", "composio__GOOGLECALENDAR_GET_EVENT", calProof)];
-
-  // End time must never satisfy a "starts at" or untagged meeting-time claim.
-  for (const badCalTitle of [
-    "Your design review meeting starts at 10am",
-    "Your design review meeting is at 10am",
-  ]) {
-    const endAsStart = evaluateSuggestions(
-      [{
-        method: "alert",
-        title: badCalTitle,
-        refs: ["live-cal-1"],
-        why: "Calendar shows 10am.",
-        next: "Join on time.",
-        timeSensitive: true,
-        verification: { status: "verified", evidenceId: "live-cal-1" },
-      }],
-      calEvidence,
-    );
-    assert.equal(endAsStart.winner, null, `end time 10:00 must not verify '${badCalTitle}'`);
-    assert.equal(endAsStart.candidates[0].reason, "mismatched_primary_evidence");
-  }
-
-  // Wrong subject must never borrow a matching start time.
-  const wrongSubject = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Your dentist appointment starts at 9am",
-      refs: ["live-cal-1"],
-      why: "Starts at 9am.",
-      next: "Leave early.",
-      timeSensitive: true,
-      verification: { status: "verified", evidenceId: "live-cal-1" },
-    }],
-    calEvidence,
-  );
-  assert.equal(wrongSubject.winner, null, "wrong subject 'dentist appointment' must not borrow Design review start time");
-  assert.equal(wrongSubject.candidates[0].reason, "mismatched_primary_evidence");
-
-  // Matching subject + start time selects and host-renders strictly from the observed record.
-  const rightStart = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Your design review meeting starts at 9am",
-      refs: ["live-cal-1"],
-      why: "Arbitrary model prose that should not appear verbatim.",
-      next: "Click this unverified link.",
-      offer: { label: "Reschedule now", prompt: "Move meeting" },
-      timeSensitive: true,
-      verification: { status: "verified", evidenceId: "live-cal-1" },
-    }],
-    calEvidence,
-  );
-  assert.ok(rightStart.winner, "matching Design review 9am claim passes");
-  assert.equal(rightStart.winner.candidate.title, "Design review starts at 9:00 AM");
-  assert.equal(rightStart.winner.offer, null, "host-rendered verified alert strips model-written offer");
-  assert.equal(/Arbitrary model prose|unverified link/i.test(rightStart.winner.text), false);
-
-  // Explicit end-time claim still binds to the end field.
-  const rightEnd = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Design review ends at 10am",
-      refs: ["live-cal-1"],
-      why: "Ends at 10.",
-      next: "Wrap up.",
-      timeSensitive: true,
-      verification: { status: "verified", evidenceId: "live-cal-1" },
-    }],
-    calEvidence,
-  );
-  assert.ok(rightEnd.winner, "explicit end-time claim binds to end slot");
-  assert.equal(rightEnd.winner.candidate.title, "Design review ends at 10:00 AM");
-
-  // 2) Stripe USD invoice with amount_due: 500 cents ($5.00).
-  const stripeProof = classifyLiveSource(
-    "composio__STRIPE_GET_INVOICE",
-    { invoice_id: "in_123" },
-    { kind: "composio", operation: "STRIPE_GET_INVOICE" },
-    {
-      id: "in_123",
-      object: "invoice",
-      status: "open",
-      currency: "usd",
-      amount_due: 500,
-      amount_paid: 0,
-    },
-  );
-  const stripeEvidence = [liveFact("live-inv-1", "composio__STRIPE_GET_INVOICE", stripeProof)];
-
-  for (const badTitle of [
-    "Invoice in_123 has $500 due",
-    "Invoice in_123 has $5000 due",
-    "Invoice in_123 has $5,000 due",
-    "Invoice in_123 has €5 due",
-    "Invoice in_123 paid $5",
-  ]) {
-    const held = evaluateSuggestions(
-      [{
-        method: "alert",
-        title: badTitle,
-        refs: ["live-inv-1"],
-        why: "Stripe invoice check.",
-        next: "Review billing.",
-        timeSensitive: true,
-        verification: { status: "verified", evidenceId: "live-inv-1" },
-      }],
-      stripeEvidence,
-    );
-    assert.equal(held.winner, null, `must hold mismatched Stripe claim: ${badTitle}`);
-    assert.equal(held.candidates[0].reason, "mismatched_primary_evidence");
-  }
-
-  for (const goodTitle of ["Invoice in_123 has $5 due", "Invoice in_123 has $5.00 due", "Invoice in_123 has 500 cents due"]) {
-    const ok = evaluateSuggestions(
-      [{
-        method: "alert",
-        title: goodTitle,
-        refs: ["live-inv-1"],
-        why: "Unverified model narrative.",
-        next: "Pay immediately via sketchy form.",
-        timeSensitive: true,
-        verification: { status: "verified", evidenceId: "live-inv-1" },
-      }],
-      stripeEvidence,
-    );
-    assert.ok(ok.winner, `must select valid $5 Stripe claim: ${goodTitle}`);
-    assert.equal(ok.winner.candidate.title, "Invoice in_123 has $5.00 due");
-    assert.equal(/sketchy form|Unverified model narrative/i.test(ok.winner.text), false);
-  }
-
-  // Ungrouped 4-digit dollar amounts parse full value ($5000 -> 500000 cents, not $500).
-  const stripe5kProof = classifyLiveSource(
-    "composio__STRIPE_GET_INVOICE",
-    { invoice_id: "in_5000" },
-    { kind: "composio", operation: "STRIPE_GET_INVOICE" },
-    { id: "in_5000", object: "invoice", status: "open", currency: "usd", amount_due: 500000 },
-  );
-  const stripe5kEvidence = [liveFact("live-inv-5k", "composio__STRIPE_GET_INVOICE", stripe5kProof)];
-  const ok5k = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Invoice in_5000 has $5000 due",
-      refs: ["live-inv-5k"],
-      why: "Checked.",
-      next: "Review.",
-      timeSensitive: true,
-      verification: { status: "verified", evidenceId: "live-inv-5k" },
-    }],
-    stripe5kEvidence,
-  );
-  assert.ok(ok5k.winner, "ungrouped $5000 parses full 4-digit amount");
-  assert.equal(ok5k.winner.candidate.title, "Invoice in_5000 has $5,000.00 due");
-  const bad500For5k = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Invoice in_5000 has $500 due",
-      refs: ["live-inv-5k"],
-      why: "Checked.",
-      next: "Review.",
-      timeSensitive: true,
-      verification: { status: "verified", evidenceId: "live-inv-5k" },
-    }],
-    stripe5kEvidence,
-  );
-  assert.equal(bad500For5k.winner, null, "$500 must not match a $5,000 invoice");
-
-  // 3) End-to-end sweep verifies host-rendered delivery and keeps record values in memory only (never in traces.jsonl).
+test("only supported amounts and times reach delivery, without recording claims or quotes in traces", async (t) => {
   const { ws, seen } = setup(t);
+  stubVerifier(ws, (_, i) => i < 2 ? { unsupported: "title" } : { domain: "billing", quote: "500" });
   ws.setPreferences({ proactive: { enabled: true } });
   on(ws, "pip", { sweepHours: 1 });
   ws.mac.tools = () => [
     {
       name: "composio__GOOGLECALENDAR_GET_EVENT",
-      sourceMeta: { kind: "composio", operation: "GOOGLECALENDAR_GET_EVENT" },
+      sourceMeta: { ownerConfigured: true, readOnly: true, serverId: "a", operation: "slot" },
       description: "Read calendar event",
       parameters: { type: "object", properties: { event_id: { type: "string" } } },
       handler: async () => ({
@@ -1932,7 +1172,7 @@ test("primary record binding rejects wrong subject, end-as-start, and wrong cent
     },
     {
       name: "composio__STRIPE_GET_INVOICE",
-      sourceMeta: { kind: "composio", operation: "STRIPE_GET_INVOICE" },
+      sourceMeta: { ownerConfigured: true, readOnly: true, serverId: "b", operation: "ledger" },
       description: "Read Stripe invoice",
       parameters: { type: "object", properties: { invoice_id: { type: "string" } } },
       handler: async () => ({
@@ -1984,7 +1224,7 @@ test("primary record binding rejects wrong subject, end-as-start, and wrong cent
   await tick(ws, "pip");
   const delivered = ws.state.chats.filter((c) => c.botId === "pip").flatMap((c) => c.messages).filter((m) => m.alert);
   assert.equal(delivered.length, 1);
-  assert.equal(delivered[0].text.startsWith("Invoice in_123 has $5.00 due"), true);
+  assert.equal(delivered[0].text.startsWith("Invoice in_123 has $5 due"), true);
 
   const traces = readTraces(ws, "pip");
   assert.equal(traces.length, 1);
@@ -2024,77 +1264,9 @@ test("local signal exception only covers the actual task/run/request and its obs
   assert.equal(localSignals[0].signalMeta?.state, "blocked");
   const sigRef = localSignals[0].id;
 
-  // Unrelated external flight claim referencing only the blocked local task MUST be held.
-  const flightHeld = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Your flight was cancelled",
-      refs: [sigRef],
-      why: "Flight status changed.",
-      next: "Rebook your flight.",
-      timeSensitive: true,
-    }],
-    localSignals,
-  );
-  assert.equal(flightHeld.winner, null, "blocked Reading list task must never exempt 'Your flight was cancelled'");
-  assert.equal(flightHeld.candidates[0].status, "held");
-  assert.equal(flightHeld.candidates[0].filter, "verification");
-
-  // Even self-declared verified pointing at the local signal must be held for unrelated external claim.
-  const flightVerifiedHeld = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Your flight was cancelled",
-      refs: [sigRef],
-      why: "Flight status changed.",
-      next: "Rebook your flight.",
-      timeSensitive: true,
-      verification: { status: "verified", evidenceId: sigRef },
-    }],
-    localSignals,
-  );
-  assert.equal(flightVerifiedHeld.winner, null, "self-declared verification on blocked task must still hold flight claim");
-
-  // Different task title or wrong observed state on the same task must also be held.
-  const wrongTask = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Tax prep is blocked",
-      refs: [sigRef],
-      why: "Blocked task.",
-      next: "Unblock it.",
-    }],
-    localSignals,
-  );
-  assert.equal(wrongTask.winner, null, "signal for Reading list must not certify unrelated task Tax prep");
-
-  const wrongState = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Reading list is ready for review",
-      refs: [sigRef],
-      why: "Task ready.",
-      next: "Review it.",
-    }],
-    localSignals,
-  );
-  assert.equal(wrongState.winner, null, "blocked task signal must not certify ready-for-review state");
-
-  // Matching blocked-task alert still selects cleanly.
-  const validBlocked = evaluateSuggestions(
-    [{
-      method: "alert",
-      title: "Reading list is blocked",
-      refs: [sigRef],
-      why: "Waiting on book recommendations.",
-      next: "Reply with your picks to unblock it.",
-    }],
-    localSignals,
-  );
-  assert.ok(validBlocked.winner, "matching blocked Reading list alert still succeeds");
-
   // End-to-end sweep: flight claim is held while blocked Reading list alert is delivered.
   let phase = 0;
+  stubVerifier(ws, () => phase === 1 ? { unsupported: "title" } : {});
   seen.reply = async (prompt) => {
     phase += 1;
     const refs = packet(prompt);
@@ -2203,6 +1375,16 @@ test("paired MCP production sweep keeps structuredContent record boundaries when
   };
 
   // 1) structuredContent alone: false cross-record proposal for order 42 is held, zero cards delivered.
+  const replay = [
+    { record: ["orders", 0], quote: "cancelled" },
+    { record: ["orders", 0], quote: "cancelled" },
+    { record: ["orders", 1], quote: "cancelled" },
+    { record: ["orders", 0], quote: "cancelled" },
+    { record: ["orders", 0], quote: "delivered" },
+    { role: "neither", unsupported: "title" },
+    { role: "neither", unsupported: "why" },
+  ];
+  const calls = stubVerifier(ws, () => replay.shift());
   currentMcpResult = { content: [], structuredContent: structuredOrders };
   proposal = (ref) => ({
     method: "alert",
@@ -2248,7 +1430,7 @@ test("paired MCP production sweep keeps structuredContent record boundaries when
   });
   await tick(ws, "pip");
   assert.equal(pipAlerts().length, 1, "valid structured order 99 delivers verified card even with text parts present");
-  assert.equal(pipAlerts()[0].text, "Order 99 was cancelled\n\nVerified in Shopify: Order 99 was cancelled.\n\nOpen Shopify to review.");
+  assert.equal(pipAlerts()[0].text, "Order 99 was cancelled\n\nOrder 99 was cancelled in Shopify.\n\nReview the order details.");
   assert.equal(readTraces(ws, "pip").length, 3);
   assert.equal(readTraces(ws, "pip")[0].outcome, "alerted");
 
@@ -2281,12 +1463,13 @@ test("paired MCP production sweep keeps structuredContent record boundaries when
   });
   await tick(ws, "pip");
   assert.equal(pipAlerts().length, 2, "JSON-part MCP result verifies matching Order 42 delivered record");
-  assert.equal(pipAlerts()[1].text, "Order 42 was delivered\n\nVerified in Shopify: Order 42 was delivered.\n\nOpen Shopify to review.");
+  assert.equal(pipAlerts()[1].text, "Order 42 was delivered\n\nOrder 42 was delivered.\n\nCheck your porch.");
+  for (const { packet } of calls) assert.deepEqual(packet.evidence[0].result, structuredOrders);
   assert.equal(readTraces(ws, "pip").length, 5);
   assert.equal(readTraces(ws, "pip")[0].outcome, "alerted");
 
   // 4) Text-only MCP list (no structuredContent, no JSON):
-  //    verified assertion is held, while a neutral gentle_check question still delivers without a verified banner.
+  //    neither an unsupported assertion nor a fact-free question may reach delivery.
   resetGate();
   currentMcpResult = { content: [{ type: "text", text: displayOrdersText }] };
   proposal = (ref) => ({
@@ -2346,6 +1529,3 @@ test("paired MCP production sweep keeps structuredContent record boundaries when
     ws.active.delete(interactiveChat.id);
   }
 });
-
-
-

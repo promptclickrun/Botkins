@@ -3,6 +3,7 @@ import test from "node:test";
 import { findTrace } from "../desktop/proactive-traces.mjs";
 import { dispatch } from "../desktop/routines.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
+import { verdictFor } from "./fixtures/proactive-verdicts.mjs";
 import { readPersistedWorkspace, Workspace } from "./starter.mjs";
 
 function setup(t) {
@@ -75,4 +76,50 @@ test("a verifier outage leaves local signals eligible without repeating the conn
   const next = ws.proactive.wake("pip", "scheduled", Date.now() + 30 * 60_000);
   assert.deepEqual(next?.keys, ["run:pending"]);
   assert.equal(next.sweep, false);
+});
+
+test("two bots checking the same record deliver one personalized alert through upkeep", async (t) => {
+  const together = Promise.withResolvers();
+  let calls = 0;
+  const { client } = fakeClient(async (id, { prompt }, session) => {
+    if (id.startsWith("upkeep-")) {
+      if (++calls === 2) together.resolve();
+      await together.promise;
+      assert.deepEqual(session.toolNames(), []);
+      const { candidates: [candidate], evidence } = JSON.parse(prompt);
+      const verdict = verdictFor(candidate, evidence, { domain: "task", quote: "Cut fabric" });
+      const goal = evidence.find((e) => e.kind === "goal");
+      Object.assign(verdict.claims.find((claim) => claim.field === "next"), { evidenceId: goal.id, quote: "red trim" });
+      return { data: { content: JSON.stringify({ verdicts: [verdict] }) } };
+    }
+    const goal = JSON.parse(prompt.split("\n\n").at(-2)).find((e) => e.id.startsWith("goal-"));
+    const [ref] = (await session.tool("Citrine__qzr", {})).split(" ");
+    const idea = { method: "alert", title: "Cut fabric", why: "Cut fabric is still open.", next: "Set aside the red trim.", refs: [ref, goal.id] };
+    return { data: { content: JSON.stringify({ candidates: [idea] }) } };
+  });
+  const ws = new Workspace(tempDir(t), client, () => {});
+  t.after(() => ws.stop());
+  ws.state.settings.upkeepModel = { model: "auto" };
+  const bots = ["pip", "scout"];
+  for (const bot of bots) {
+    ws.proactive.setBot(bot, { enabled: true, setUp: true, people: { owner: { on: true } } });
+    ws.board.post(bot, { kind: "goal", title: "Finish the costume with red trim" });
+  }
+  ws.mcpApps.background = ws.mcpApps.discover = () => {};
+  const name = "Citrine";
+  const sid = ws.integrations.saveServer({ name, type: "http", url: "https://citrine.example/mcp", enabled: true });
+  const server = ws.integrations.servers.find((s) => s.id === sid);
+  const list = [{ name: "qzr", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }];
+  ws.mcpApps.catalog.replace(ws.mcpApps.identity(server), list);
+  ws.mcpApps.connected = async () => ({ list, call: async () => ({ content: [{ type: "text", text: "Cut fabric: open" }] }) });
+  await Promise.all(bots.map((bot) => {
+    const { chat, entry } = ws.proactive.routine(bot);
+    return dispatch(ws, chat, entry, "scheduled");
+  }));
+  assert.equal(calls, 2);
+  const alerts = ws.state.chats.flatMap((chat) => chat.messages.filter((m) => m.alert));
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0].text, /Cut fabric.*Set aside the red trim/s);
+  const outcomes = bots.map((bot) => ws.proactiveTraces(bot, { limit: 1 })[0].candidates[0].status);
+  assert.deepEqual(outcomes.sort(), ["deduped", "selected"]);
 });

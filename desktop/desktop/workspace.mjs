@@ -112,7 +112,7 @@ import {
   prepareUpkeepTools,
 } from "./background-sync.mjs";
 import { findTrace, pruneAllTraces, queryTraces } from "./proactive-traces.mjs";
-import { defaultSourceRecordTypes, normalizeRecordTypes, sourceRecordTypesField } from "./source-record-types.mjs";
+import { normalizeRecordTypes } from "./source-record-types.mjs";
 import { PhoneTools } from "./phonetools.mjs";
 import { BrowserExtensionTools } from "./browsertools.mjs";
 import { DEVICE_TOOLS } from "./link/device.mjs";
@@ -166,6 +166,8 @@ import { createNodeChannelBridge } from "./channels/adapters/imessage.mjs";
 
 import {
   defaultSettings,
+  defaultSourceRecordTypes,
+  sourceRecordTypesField,
   appearanceField,
   applyHarnessDefaultsMigration,
   changeSettings,
@@ -1141,7 +1143,10 @@ export class Workspace {
     this.pipelines?.close();
     this.tasks?.close?.();
     for (const [id, { chat }] of this.childWork.live) this.childWork.stop(chat.id, id);
-    for (const task of this.active.values()) clearTimeout(task.forceStopTimer);
+    for (const task of this.active.values()) {
+      task.verifier?.abort();
+      clearTimeout(task.forceStopTimer);
+    }
     for (const entry of this.emotes.values()) clearTimeout(entry.timer);
     this.emotes.clear();
     for (const entry of this.compactions.values()) clearTimeout(entry.timer);
@@ -1743,16 +1748,15 @@ export class Workspace {
       const value = this.integrations.setServerRecordTypes(id, recordTypes);
       return { kind: "mcp", id, recordTypes: value };
     }
-    if (kind === "composio") {
+    if (kind === "composio" || kind === "mac") {
       const slug = normalizeToolkitSlug(req.slug ?? req.id);
-      if (!slug) throw new Error("Choose a Composio toolkit.");
-      const nextComposio = { ...(this.state.settings.sourceRecordTypes?.composio ?? {}), [slug]: recordTypes === undefined ? null : recordTypes };
-      this.state.settings.sourceRecordTypes = sourceRecordTypesField({ composio: nextComposio }, this.state.settings.sourceRecordTypes);
+      if (!slug) throw new Error("Choose a connection.");
+      this.state.settings.sourceRecordTypes = sourceRecordTypesField({ [kind]: { [slug]: recordTypes ?? null } }, this.state.settings.sourceRecordTypes);
       this.save();
       this.releaseServerSessions?.();
-      return { kind: "composio", id: slug, slug, recordTypes: recordTypes ?? null };
+      return { kind, id: slug, ...(kind === "composio" && { slug }), recordTypes: recordTypes ?? null };
     }
-    throw new Error("Choose an MCP server or Composio toolkit.");
+    throw new Error("Choose an MCP server, Mac source, or Composio toolkit.");
   }
   proactiveTraces(botId, query = {}) {
     this.bot(botId);
@@ -8242,10 +8246,10 @@ export class Workspace {
       if (task.forceFinalized) return;
       if ((task.retry || this.closing) && !task.stopped && run.status === "Working") return;
       if (check && proposals && !task.stopped && run.status === "Working") {
-        task.deciding = true;
+        task.verifier = new AbortController();
         let reply;
         try {
-          reply = await this.proactive.decide(chat, check, proposals);
+          reply = await this.proactive.decide(chat, check, proposals, task.verifier.signal);
         } catch {
           // Provider errors can contain private evidence. Report the failure without consuming this wake.
           if (!task.forceFinalized && !task.stopped && !this.closing) {
@@ -8253,12 +8257,12 @@ export class Workspace {
             run.detail = "The proactive check could not finish. The next check can try again.";
           }
         } finally {
-          delete task.deciding;
+          delete task.verifier;
         }
         if (task.forceFinalized || (this.closing && !task.stopped)) return;
         if (!task.stopped && run.status === "Working") {
           run.status = "Completed";
-          if (isSilent(reply)) Object.assign(run, { noOutput: true, silent: true });
+          if (isSilent(reply) || this.proactive.duplicateAtDelivery(check)) Object.assign(run, { noOutput: true, silent: true });
           else finishReply(chat, run, task, reply);
         }
       }
@@ -8577,7 +8581,7 @@ export class Workspace {
       const chatId = run.chatId;
       const task = this.active.get(chatId);
       // A proactive verdict runs after the proposing session has closed.
-      if (task?.run === run && task.deciding) continue;
+      if (task?.run === run && task.verifier) continue;
 
       // 1. Turn watchdog: no live task, task bound to another run, or provider session is dead.
       const hasLiveTask = !!task && task.run === run && !task.ended;
@@ -8709,6 +8713,7 @@ export class Workspace {
     const task = this.active.get(chatId);
     if (task) {
       task.stopped = true;
+      task.verifier?.abort();
       // Pi has to leave its current operation before it can admit a steer. Stop wins that
       // race. Keep the person's unsent text in the queue, where Send now can release it.
       if (task.session?.interruptsForSteering) {

@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
+import { stubVerifier } from "./fixtures/proactive-verdicts.mjs";
 import { REMINDER_CAP, waiting } from "../desktop/reminders.mjs";
 import { decide as desktopNote } from "../desktop/notify.mjs";
 import { dispatch } from "../desktop/routines.mjs";
@@ -151,6 +152,7 @@ test("a reminder never doubles an alert the person's bot sends for the same thin
   assert.equal(seen.prompts.length, 0, "no model");
 
   // A bot that watches runs for the owner gets to a new one first.
+  stubVerifier(ws);
   ws.proactive.setBot("pip", { enabled: true, setUp: true, sweepHours: 0, every: 15, people: { owner: { on: true } } });
   failed("r1", "Bills", 20 * MIN);
   ws.reminders.tick(now);

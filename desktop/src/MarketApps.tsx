@@ -3,6 +3,9 @@ import { AlertCircle, ArrowLeft, Bot, Check, CheckCircle2, ChevronRight, LayoutG
 import { SearchField } from "glisse";
 import { useAsk } from "./Pages";
 import { Group, SwitchRow, canSetBackgroundSync, errorText } from "./SettingsRows";
+import { settingsHostId, settingsState } from "./settingsHost";
+import { recordTypesFor, sourceTrust, type SourceTrust } from "./shared/sourceTrust";
+import SourceTrustField from "./SourceTrustField";
 import type { ComposioAccount, ComposioCatalog, ComposioToolkit, McpServer, State } from "./types";
 import MacTools from "./MacTools";
 import { CatalogBrowser, CatalogEntryPage, reloadMcpCatalog, useMcpCatalog } from "./McpCatalog";
@@ -492,7 +495,7 @@ function ComposioApps({ state, place, setPlace }: { state: State; place: Composi
   const back = () => setPlace((now) => (now.kind === "app" ? now.from : now.kind === "category" ? { kind: "composio" } : { kind: "home" }));
   const doSignIn = () => void signIn(state.mcpServers);
 
-  if (place.kind === "app") return <AppPage slug={place.slug} state={state} s={s} access={access} back={back} signIn={() => signIn(state.mcpServers)} ask={dialogs} />;
+  if (place.kind === "app") return <AppPage key={settingsHostId(state) + ":" + place.slug} slug={place.slug} state={state} s={s} access={access} back={back} signIn={() => signIn(state.mcpServers)} ask={dialogs} />;
   if (place.kind === "category") return <CategoryPage id={place.id} s={s} back={back} open={open} />;
 
   const failed = !s.catalog && s.catalogStatus === "error";
@@ -739,11 +742,30 @@ function AccountRow({ slug, app, account, removing, ask }: { slug: string; app: 
 function AppPage({ slug, state, s, access, back, signIn, ask }: { slug: string; state: State; s: Store; access: Access; back: () => void; signIn: () => Promise<boolean>; ask: ReturnType<typeof useAsk> }) {
   const app = s.catalog?.toolkits.find((kit) => kit.slug === slug);
   const signedIn = access === "ready" || access === "off";
-  const canBgSync = canSetBackgroundSync(state);
+  const target = settingsState(state);
+  const canBgSync = !!target && canSetBackgroundSync(target);
   const normalizedSlug = slug.trim().toLowerCase();
-  const bgAllowed = state.settings.backgroundSync?.composio?.[normalizedSlug] !== "deny";
-  const composioDenied = findServer(state.mcpServers)?.backgroundSync === "deny";
+  const bgAllowed = target?.settings.backgroundSync?.composio?.[normalizedSlug] !== "deny";
+  const composioDenied = findServer(target?.mcpServers)?.backgroundSync === "deny";
   const [bgError, setBgError] = useState("");
+  const overrides = target?.settings.sourceRecordTypes?.composio;
+  const [draft, setDraft] = useState<SourceTrust>();
+  const [saving, setSaving] = useState(false);
+  const [trustError, setTrustError] = useState("");
+  const recordTypes = draft && recordTypesFor(draft);
+  async function saveTrust() {
+    if (saving || recordTypes === undefined) return;
+    setSaving(true);
+    setTrustError("");
+    try {
+      await api.setSourceRecordTypes("composio", normalizedSlug, recordTypes);
+      setDraft((current) => current === draft ? undefined : current);
+    } catch (e) {
+      setTrustError(errorText(e));
+    } finally {
+      setSaving(false);
+    }
+  }
   const accounts = s.accounts[slug];
   const statusFailed = !!s.statusFailed[slug];
   const connecting = !!s.connecting[slug];
@@ -874,6 +896,21 @@ function AppPage({ slug, state, s, access, back, signIn, ask }: { slug: string; 
             }}
           />
         </Group>
+      )}
+      {canBgSync && (signedIn || app.noAuth) && overrides && (
+        <SourceTrustField
+          value={draft ?? sourceTrust(overrides[normalizedSlug])}
+          onChange={setDraft}
+          actions={draft && (
+            <>
+              {trustError && <span className="error-text" role="alert">{trustError}</span>}
+              <button type="button" className="set-button" disabled={saving} onClick={() => { setDraft(undefined); setTrustError(""); }}>Cancel</button>
+              <button type="button" className="set-button" disabled={saving || recordTypes === undefined} onClick={() => void saveTrust()}>
+                {saving ? "Saving…" : "Save trust"}
+              </button>
+            </>
+          )}
+        />
       )}
       {!app.noAuth && <p className="set-foot app-foot">{"You sign in to " + app.name + " on its own page, through Composio."}</p>}
       {ask.node}

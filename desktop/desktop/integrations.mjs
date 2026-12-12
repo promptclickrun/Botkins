@@ -24,7 +24,7 @@ import { MANIFESTS as PLUGIN_MANIFESTS } from "./plugin-reading.mjs";
 import { isRef } from "./vault.mjs";
 import { SCRIPT_FILE, SCRIPT_KIND, cleanScriptCommand, commandKind, hashScript, scriptSkillFile } from "./script-commands.mjs";
 import { normalizeBackgroundSync } from "./background-sync.mjs";
-import { inferConnectionRecordTypes, normalizeRecordTypes } from "./source-record-types.mjs";
+import { normalizeRecordTypes } from "./source-record-types.mjs";
 import {
   MAX_ACTIVE_LEARNED_SKILLS,
   activeLearnedSkills,
@@ -453,12 +453,8 @@ export class Integrations {
         )
         .map(([key]) => key);
     return this.servers.map(({ env, headers, oauth, ...rest }) => {
-      const identId = this.ws.mcpApps?.identity?.(rest)?.id ?? rest.id;
-      const catalogTools = this.ws.mcpApps?.catalog?.toolsFor?.(identId) ?? null;
-      const inferredRecordTypes = Array.isArray(catalogTools) ? inferConnectionRecordTypes(catalogTools) : [];
       return {
         ...rest,
-        ...(inferredRecordTypes.length && { inferredRecordTypes }),
         ...(env && { env: Object.keys(env) }),
         ...(headers && { headers: Object.keys(headers) }),
         ...([...lost(env), ...lost(headers)].length && { needs: [...lost(env), ...lost(headers)] }),

@@ -91,6 +91,7 @@ export const TRACE_FILTER_REASON = {
   failed: "Verification failed",
   pending_unrechecked: "Pending record not rechecked",
   missing_primary_evidence: "No primary source evidence in this run",
+  verifier_unavailable: "Couldn't verify the alert. Check the upkeep model and daily budget.",
   mismatched_primary_evidence: "Verification evidence did not match this run",
   not_gentle_question: "Fact-free verification question dropped",
   unverified_lead: "Unverified lead without a secondary source",

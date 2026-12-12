@@ -54,6 +54,7 @@ export const TRACE_REASON_CODES = new Set([
   "failed",
   "pending_unrechecked",
   "missing_primary_evidence",
+  "verifier_unavailable",
   "mismatched_primary_evidence",
   "not_gentle_question",
   "unverified_lead",

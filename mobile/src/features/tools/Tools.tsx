@@ -5,10 +5,11 @@ import { useState } from "react";
 import { View } from "react-native";
 import { countOn } from "@/device/tools";
 import { useDevicePrefs } from "@/state/devicePrefs";
-import { useCan, useMember, usePart } from "@/state/hooks";
+import { useCan, useHostCapability, useHostMember, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { Badge, brand, EmptyState, Group, IconButton, IconTile, Loading, Page, Row, space, useTheme } from "@/ui";
-import { attentionOf, whereOf } from "./shared";
+import { BACKGROUND_SYNC } from "@/features/bots/proactive";
+import { attentionOf, trustSummary, whereOf } from "./shared";
 
 const add = () => router.push({ pathname: "/tools/[id]", params: { id: "new" } });
 
@@ -20,7 +21,8 @@ export default function Tools() {
   const canCreate = useCan("mcp", "create");
   const canManage = useCan("mcp", "manage");
   const canPlugins = useCan("plugins", "view");
-  const member = useMember();
+  const member = useHostMember();
+  const showTrust = useHostCapability(BACKGROUND_SYNC) && !member;
   const deviceOn = useDevicePrefs((state) => countOn(state.sources));
   // A switch holds its new place until the computer says it changed.
   const [pending, setPending] = useState<Record<string, boolean>>({});
@@ -57,14 +59,14 @@ export default function Tools() {
           {servers.map((server) => {
             const attention = attentionOf(server);
             const where = whereOf(server);
-            const subtitle =
-              server.backgroundSync === "deny" ? (where ? where + " · Interactive only" : "Interactive only") : where || undefined;
+            const subtitle = [where, server.backgroundSync === "deny" && "Interactive only"].filter(Boolean).join(" · ");
             return (
               <Row
                 key={server.id}
                 leading={<IconTile icon={server.type === "stdio" ? Terminal : Globe} color={brand.clay} size={36} />}
                 title={server.name}
-                subtitle={subtitle}
+                subtitle={showTrust ? ["Source trust: " + trustSummary(server.recordTypes), subtitle].filter(Boolean).join("\n") : subtitle}
+                subtitleLines={showTrust ? 3 : 1}
                 trailing={attention ? <Badge label={attention} tone="warning" /> : undefined}
                 toggled={canManage ? (pending[server.id] ?? server.enabled) : undefined}
                 onToggle={canManage ? (on) => void toggle(server.id, on) : undefined}

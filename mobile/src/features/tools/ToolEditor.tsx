@@ -3,15 +3,16 @@ import * as Clipboard from "expo-clipboard";
 import { Check, ChevronDown, Copy, FlaskConical, LogIn, LogOut, Trash2 } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Alert, View } from "react-native";
-import type { BackgroundSyncSetting, McpServer, McpServerInput, SourceRecordType } from "@/link/types";
-import { useCan, useCapability, useMember, usePart } from "@/state/hooks";
+import type { BackgroundSyncSetting, McpServer, McpServerInput } from "@/link/types";
+import { useCan, useHostCapability, useHostMember, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { Badge, Button, EmptyState, Field, Group, IconTile, Loading, Row, Segmented, Sheet, space, T, Tap, useTheme } from "@/ui";
 import { BACKGROUND_SYNC } from "@/features/bots/proactive";
 import { CredentialPicker, PickedCredential } from "@/features/credentials/CredentialPicker";
 import { type PickedRef, refValue, SavedValue, type Secret, SecretList, secretRecord, storedSecret } from "./Secrets";
-import { keyHeaderOf } from "./shared";
+import { keyHeaderOf, recordTypesFor, sourceTrust, type SourceTrust } from "./shared";
+import SourceTrustField from "./SourceTrustField";
 import { signInTool } from "./signIn";
 
 type Where = "web" | "computer";
@@ -43,19 +44,8 @@ type Draft = {
   env: Secret[];
   cwd: string;
   backgroundSync: BackgroundSyncSetting;
-  recordTypeMode: "auto" | "custom";
-  recordTypes: SourceRecordType[];
+  trust: SourceTrust;
 };
-
-const RECORD_TYPE_OPTIONS: { id: SourceRecordType; label: string }[] = [
-  { id: "calendar", label: "Calendar" },
-  { id: "task", label: "Tasks" },
-  { id: "order", label: "Orders" },
-  { id: "billing", label: "Billing" },
-  { id: "home", label: "Smart home" },
-  { id: "travel", label: "Travel" },
-  { id: "issue", label: "Issues" },
-];
 
 function draftOf(server: McpServer | undefined): Draft {
   const needs = server?.needs ?? [];
@@ -85,8 +75,7 @@ function draftOf(server: McpServer | undefined): Draft {
     env: (server?.env ?? []).map((name) => storedSecret(name, !needs.includes(name))),
     cwd: server?.cwd ?? "",
     backgroundSync: server?.backgroundSync === "deny" ? "deny" : "allow",
-    recordTypeMode: server?.recordTypes !== undefined ? "custom" : "auto",
-    recordTypes: server?.recordTypes ?? server?.inferredRecordTypes ?? [],
+    trust: sourceTrust(server?.recordTypes),
   };
 }
 
@@ -107,17 +96,12 @@ function problemsOf(draft: Draft) {
 }
 
 function inputOf(draft: Draft, server: McpServer | undefined, includeBackgroundSync = false): McpServerInput {
+  const recordTypes = recordTypesFor(draft.trust);
   const base = {
     ...(server ? { id: server.id } : { enabled: true }),
     name: draft.name.trim(),
     ...(includeBackgroundSync ? { backgroundSync: draft.backgroundSync } : {}),
-    ...(includeBackgroundSync
-      ? draft.recordTypeMode === "custom"
-        ? { recordTypes: draft.recordTypes }
-        : server?.recordTypes !== undefined
-          ? { recordTypes: null }
-          : {}
-      : {}),
+    ...(includeBackgroundSync && (recordTypes !== null || server?.recordTypes != null) && { recordTypes }),
   };
   if (draft.where === "computer")
     return {
@@ -165,6 +149,7 @@ function startSignIn(id: string, done?: () => void) {
 export default function ToolEditor() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const server = usePart("mcp")?.find((item) => item.id === id);
+  const host = useApp((s) => s.settingsHostId ?? s.pairing?.serverId);
   const synced = useApp((state) => state.synced);
   const canView = useCan("mcp", "view");
   const canCreate = useCan("mcp", "create");
@@ -173,7 +158,7 @@ export default function ToolEditor() {
   if (id !== "new" && !server)
     return <Sheet title="Tool">{synced ? <EmptyState title="This tool is gone" action="Go back" onAction={() => router.back()} /> : <Loading />}</Sheet>;
   if (server && !(canManage && canCreate)) return <ReadOnly server={server} />;
-  return <Editor key={id} server={server} />;
+  return <Editor key={host + ":" + id} server={server} />;
 }
 
 function ReadOnly({ server }: { server: McpServer }) {
@@ -207,8 +192,8 @@ function FormLabel({ children }: { children: string }) {
 
 function Editor({ server }: { server: McpServer | undefined }) {
   const { colors } = useTheme();
-  const bgSyncSupported = useCapability(BACKGROUND_SYNC);
-  const member = useMember();
+  const bgSyncSupported = useHostCapability(BACKGROUND_SYNC);
+  const member = useHostMember();
   const canBgSync = !member && bgSyncSupported;
   const [start] = useState(() => draftOf(server));
   const [draft, setDraft] = useState(start);
@@ -226,6 +211,7 @@ function Editor({ server }: { server: McpServer | undefined }) {
   const problems = problemsOf(draft);
   const shown = checked ? problems : {};
   const changed = JSON.stringify(draft) !== JSON.stringify(start);
+  const incompleteTrust = canBgSync && recordTypesFor(draft.trust) === undefined;
   const auth = server?.auth?.type === "oauth" ? server.auth : undefined;
   const waiting = !!auth?.signingIn || starting;
   const keyShown = draft.signIn === "key" && keepsKey(draft);
@@ -247,7 +233,7 @@ function Editor({ server }: { server: McpServer | undefined }) {
 
   const save = async () => {
     setChecked(true);
-    if (Object.keys(problems).length) return;
+    if (incompleteTrust || Object.keys(problems).length) return;
     setSaving(true);
     const id = await attempt(api.saveMcpServer(inputOf(draft, server, canBgSync)), isNew ? "Tool added" : "Saved");
     // A typed client secret leaves the phone's memory once it was sent, whether or not that worked.
@@ -308,7 +294,7 @@ function Editor({ server }: { server: McpServer | undefined }) {
   const testOk = !!test.status && /^(connected|ok|ready)/i.test(test.status);
 
   return (
-    <Sheet title={isNew ? "New tool" : server.name} action={isNew ? "Add" : "Save"} onAction={() => void save()} actionDisabled={!isNew && !changed} actionLoading={saving}>
+    <Sheet title={isNew ? "New tool" : server.name} action={isNew ? "Add" : "Save"} onAction={() => void save()} actionDisabled={incompleteTrust || (!isNew && !changed)} actionLoading={saving}>
       <Field label="Name" placeholder="linear" value={draft.name} onChangeText={(name) => set({ name })} autoCapitalize="none" autoCorrect={false} error={shown.name} returnKeyType="next" autoFocus={isNew} />
 
       <View style={{ gap: 6 }}>
@@ -477,39 +463,7 @@ function Editor({ server }: { server: McpServer | undefined }) {
               onToggle={(on) => set({ backgroundSync: on ? "allow" : "deny" })}
             />
           </Group>
-          <View style={{ gap: 8 }}>
-            <FormLabel>Proactive record types</FormLabel>
-            <Segmented
-              value={draft.recordTypeMode}
-              options={[
-                { value: "auto", label: "Auto" },
-                { value: "custom", label: "Custom" },
-              ]}
-              onChange={(recordTypeMode) => set({ recordTypeMode })}
-            />
-            {draft.recordTypeMode === "auto" ? (
-              <T variant="footnote" color="muted">
-                {server?.inferredRecordTypes?.length
-                  ? "Detected from tool metadata: " + server.inferredRecordTypes.map((id) => RECORD_TYPE_OPTIONS.find((o) => o.id === id)?.label ?? id).join(", ") + "."
-                  : "Inferred automatically from read-only tool metadata and output schemas."}
-              </T>
-            ) : (
-              <Group>
-                {RECORD_TYPE_OPTIONS.map((opt) => (
-                  <Row
-                    key={opt.id}
-                    title={opt.label}
-                    toggled={draft.recordTypes.includes(opt.id)}
-                    onToggle={(on) =>
-                      set({
-                        recordTypes: on ? [...draft.recordTypes, opt.id] : draft.recordTypes.filter((item) => item !== opt.id),
-                      })
-                    }
-                  />
-                ))}
-              </Group>
-            )}
-          </View>
+          <SourceTrustField value={draft.trust} onChange={(trust) => set({ trust })} />
         </>
       )}
 

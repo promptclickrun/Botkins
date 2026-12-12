@@ -93,7 +93,6 @@ export function toolsApi({ workspace, handlers, bot, signIns, log }) {
     ...(server.exposure && { exposure: server.exposure }),
     ...(server.backgroundSync && { backgroundSync: server.backgroundSync }),
     ...(Array.isArray(server.recordTypes) && { recordTypes: server.recordTypes }),
-    ...(Array.isArray(server.inferredRecordTypes) && server.inferredRecordTypes.length && { inferredRecordTypes: server.inferredRecordTypes }),
     ...(runs(server) ? { command: server.command, args: server.args ?? [], ...(server.cwd && { cwd: server.cwd }), runs: runs(server) } : { url: server.url }),
     env: server.env ?? [],
     headers: server.headers ?? [],

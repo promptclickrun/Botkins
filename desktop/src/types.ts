@@ -2705,7 +2705,7 @@ declare global {
       /** Sets per-connector Background Sync ("background-sync-v1", owner only). */
       setBackgroundSync(kind: "mcp" | "mac" | "composio", target: string, setting: BackgroundSyncSetting): Promise<void>;
       /** Sets or resets per-connection proactive verification record types (owner only). */
-      setSourceRecordTypes(kind: "mcp" | "composio", target: string, recordTypes: SourceRecordType[] | null): Promise<void>;
+      setSourceRecordTypes(kind: "mcp" | "mac" | "composio", target: string, recordTypes: SourceRecordType[] | null): Promise<void>;
       /** Queries proactive run traces for a bot ("proactive-traces-v1", owner only). */
       proactiveTraces(botId: string, query?: ProactiveTraceQuery): Promise<ProactiveTrace[]>;
       /** Looks up one proactive run trace by runId or trace id ("proactive-traces-v1", owner only). */
@@ -3310,7 +3310,7 @@ export type HoldDictateEvent = {
   error?: string;
 };
 
-export type SourceRecordType = "calendar" | "task" | "order" | "billing" | "home" | "travel" | "issue";
+export type SourceRecordType = import("./shared/sourceTrust").SourceRecordType;
 export type ProactiveCoverageGap = { domain: SourceRecordType; message: string; firstSeenAt: number; lastSeenAt: number; count: number };
 
 /** An MCP server as the page sees it: `env` and `headers` list names only, never values. */
@@ -3320,10 +3320,8 @@ export type McpServer = {
   type: "stdio" | "http" | "sse";
   enabled: boolean;
   backgroundSync?: BackgroundSyncSetting;
-  /** Owner override of proactive verification record types for this connection (omitted = auto). */
+  /** Owner's primary record types (omitted = upkeep model decides, empty = lead only). */
   recordTypes?: SourceRecordType[];
-  /** Record types inferred automatically from this connection's listed tool metadata. */
-  inferredRecordTypes?: SourceRecordType[];
   command?: string;
   args?: string[];
   env?: string[];
@@ -4354,6 +4352,7 @@ export type Preferences = {
   macTools?: MacToolLevels;
   /** Per-connector Background Sync ("background-sync-v1"): allow (default when omitted) or deny for Mac sources and Composio toolkits. */
   backgroundSync?: BackgroundSyncSettings;
+  sourceRecordTypes?: { composio?: Record<string, SourceRecordType[]>; mac?: Partial<Record<MacTool, SourceRecordType[]>> };
   /**
    * The side menu: every place once in the person's order (src/places.ts has the list), the places
    * kept off the menu (`hidden`: they are tiles on the All page), and whether the menu is collapsed
@@ -4535,7 +4534,7 @@ export type BotVoiceContext = {
   sourceKeys: string[];
   lastError: string | null;
 };
-export type ProactiveLog = { at: number; reason: "signals" | "sweep" | "check" | "brief" | "context" | "review"; score?: number; signals: number; outcome: "alerted" | "silent" | "silenced" | "held" | "failed"; runId: string; said?: string; stage?: "term" | "model" | "error"; matched?: string };
+export type ProactiveLog = import("./shared/proactiveLog").ProactiveLog;
 export type ProactiveTraceSource = { tool: string; evidenceId: string; url?: string };
 export type ProactiveTraceVerification = {
   status?: string;

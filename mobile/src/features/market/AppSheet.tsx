@@ -4,8 +4,11 @@ import { useEffect, useState } from "react";
 import { ActivityIndicator, Alert, View } from "react-native";
 import { type Account, useComposio } from "@/composio/store";
 import { BACKGROUND_SYNC } from "@/features/bots/proactive";
-import { useCapability, useMember, usePart, useSettings } from "@/state/hooks";
+import { recordTypesFor, sourceTrust, type SourceTrust, type SourceRecordType } from "@/features/tools/shared";
+import SourceTrustField from "@/features/tools/SourceTrustField";
+import { useHostCapability, useHostMember, usePart, useSettings } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
+import { useApp } from "@/state/store";
 import { AppLogo, Button, EmptyState, Group, Label, Loading, radius, Row, Sheet, space, T, Tap, useTheme } from "@/ui";
 
 function AccountRow({ slug, app, account }: { slug: string; app: string; account: Account }) {
@@ -38,6 +41,31 @@ function AccountRow({ slug, app, account }: { slug: string; app: string; account
   );
 }
 
+function AppTrust({ slug, types }: { slug: string; types?: SourceRecordType[] }) {
+  const [draft, setDraft] = useState<SourceTrust>();
+  const [saving, setSaving] = useState(false);
+  const synced = useApp((s) => s.synced);
+  const recordTypes = draft && recordTypesFor(draft);
+  async function saveTrust() {
+    if (!synced || saving || recordTypes === undefined) return;
+    setSaving(true);
+    const saved = await attempt(api.setSourceRecordTypes("composio", slug, recordTypes).then(() => true), "Saved");
+    if (saved) setDraft((current) => current === draft ? undefined : current);
+    setSaving(false);
+  }
+  return (
+    <View style={{ gap: space.sm }}>
+      <SourceTrustField value={draft ?? sourceTrust(types)} onChange={setDraft} />
+      {draft && (
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space.sm }}>
+          <Button title="Cancel" variant="ghost" disabled={saving} onPress={() => setDraft(undefined)} />
+          <Button title="Save trust" variant="secondary" loading={saving} disabled={!synced || recordTypes === undefined} onPress={() => void saveTrust()} />
+        </View>
+      )}
+    </View>
+  );
+}
+
 export default function AppSheet() {
   const { colors } = useTheme();
   const { slug } = useLocalSearchParams<{ slug: string }>();
@@ -49,8 +77,9 @@ export default function AppSheet() {
   const accounts = useComposio((state) => state.accounts[slug]);
   const statusFailed = useComposio((state) => !!state.statusFailed[slug]);
   const connecting = useComposio((state) => !!state.connecting[slug]);
-  const bgSyncSupported = useCapability(BACKGROUND_SYNC);
-  const member = useMember();
+  const bgSyncSupported = useHostCapability(BACKGROUND_SYNC);
+  const member = useHostMember();
+  const host = useApp((s) => s.settingsHostId ?? s.pairing?.serverId);
   const canBgSync = !member && bgSyncSupported;
   const settings = useSettings();
   const mcp = usePart("mcp");
@@ -71,6 +100,7 @@ export default function AppSheet() {
       </Sheet>
     );
 
+  const normalizedSlug = app.slug.trim().toLowerCase();
   const categories = app.categories.map((id) => catalog?.categories.find((category) => category.id === id)?.name).filter(Boolean) as string[];
   const shown = (accounts ?? []).filter((account) => account.status === "active" || account.status === "failed");
   const hasActive = shown.some((account) => account.status === "active");
@@ -160,7 +190,6 @@ export default function AppSheet() {
       {body}
 
       {canBgSync && (signedIn || app.noAuth) && (() => {
-        const normalizedSlug = app.slug.trim().toLowerCase();
         const allowed = pendingBg ?? (settings?.backgroundSync?.composio?.[normalizedSlug] !== "deny");
         const composioDenied = mcp?.some((s) => /composio\.dev\/mcp/i.test(s.url ?? "") && s.backgroundSync === "deny") ?? false;
         const toggleBg = async (on: boolean) => {
@@ -187,6 +216,10 @@ export default function AppSheet() {
           </View>
         );
       })()}
+
+      {canBgSync && (signedIn || app.noAuth) && settings?.sourceRecordTypes?.composio && (
+        <AppTrust key={host + ":" + normalizedSlug} slug={normalizedSlug} types={settings.sourceRecordTypes.composio[normalizedSlug]} />
+      )}
 
       {!app.noAuth && (
         <T variant="footnote" color="muted" center>
