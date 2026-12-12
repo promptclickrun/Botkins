@@ -27,7 +27,7 @@ import { main as cliMain } from "../cli/main.mjs";
 import { controlApi } from "../desktop/terminal/control.mjs";
 
 function tempDir(t) {
-  // detectBinaryCopy resolves the executable, including macOS's /var -> /private/var.
+  // Match detectBinaryCopy's physical prefix even when TMPDIR is a symlink (macOS /var).
   const dir = mkdtempSync(join(realpathSync(tmpdir()), "botkins-model-refresh-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
