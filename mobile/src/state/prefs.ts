@@ -19,6 +19,8 @@ export type Prefs = {
   /** The theme used in light mode, and the one used in dark mode (ids from @/ui/themes). */
   lightTheme: string;
   darkTheme: string;
+  /** Optional action palette for this phone. Empty follows the light or dark theme. */
+  accentTheme?: string;
   /** The person picked a theme themselves. Until then the app wears the default one, whatever was saved. */
   themePicked: boolean;
   /** The backdrop behind screens so Liquid Glass surfaces refract color or texture. */
@@ -120,6 +122,7 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
     mode: MODES.includes(mode as Prefs["mode"]) ? (mode as Prefs["mode"]) : defaults.mode,
     lightTheme: theme(saved.lightTheme),
     darkTheme: theme(saved.darkTheme),
+    accentTheme: isTheme(saved.accentTheme) ? saved.accentTheme : undefined,
     themePicked: picked || (isTheme(saved.lightTheme) && saved.lightTheme !== OLD_DEFAULT) || (isTheme(saved.darkTheme) && saved.darkTheme !== OLD_DEFAULT),
     backdrop: isBackdrop(saved.backdrop) ? saved.backdrop : defaults.backdrop,
     thinkingStyle: thinkingStyleOf(saved.thinkingStyle),
@@ -187,10 +190,15 @@ export function onPrefsPatch(listener: PrefsPatchListener) {
     patchListeners.delete(listener);
   };
 }
-export function setPrefs(patch: Partial<Prefs>) {
+export function setPrefs(patch: Partial<Prefs>, saved?: (ok: boolean) => void) {
   const before = usePrefs.getState();
   usePrefs.setState(patch);
   const snapshot = JSON.stringify(usePrefs.getState());
-  pendingWrite = pendingWrite.then(() => keep(KEY, snapshot)).catch(() => {});
+  pendingWrite = pendingWrite.then(() => keep(KEY, snapshot)).then(() => saved?.(true), () => {
+    if (!saved) return;
+    const keys = Object.keys(patch) as (keyof Prefs)[];
+    if (keys.every(key => usePrefs.getState()[key] === patch[key])) usePrefs.setState(Object.fromEntries(keys.map(key => [key, before[key]])));
+    saved(false);
+  });
   for (const listener of patchListeners) listener(patch, before);
 }

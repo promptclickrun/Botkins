@@ -7,6 +7,7 @@ import { ActivityIndicator, Platform, RefreshControl, ScrollView, type StyleProp
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useShape } from "./useShape";
+import { WrapRows } from "./List";
 import { useRestarting } from "@/state/appUpdate";
 import { wake } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
@@ -128,16 +129,17 @@ export function Page({ title, caption, actions, children, tab, scroll = true, on
   useScrollToTop(scrollRef);
   // A tab's root lays itself out beside the side rail (a pushed page gets that room from its stack).
   const shape = useShape();
+  const wrap = useContext(WrapRows);
   const head = (title || actions) && (
     <View style={{ flexDirection: "row", alignItems: "flex-end", gap: space.md, marginBottom: space.xs }}>
       <View style={{ flex: 1, gap: 2 }}>
         {typeof title === "string" ? (
-          <T variant="display" accessibilityRole="header" numberOfLines={2}>
+          <T variant="display" accessibilityRole="header" numberOfLines={wrap ? 0 : 2}>
             {title}
           </T>
         ) : title}
         {!!caption && (
-          <T variant="subhead" color="muted" numberOfLines={2}>
+          <T variant="subhead" color="muted" numberOfLines={wrap ? 0 : 2}>
             {caption}
           </T>
         )}

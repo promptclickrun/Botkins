@@ -3,15 +3,19 @@
 import { MenuView } from "@react-native-menu/menu";
 import { type Href, router } from "expo-router";
 import { Check, ChevronsUpDown, Monitor, Moon, PanelBottom, Sun, Tag, Vibrate } from "lucide-react-native";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
+import { WrapRows } from "@/ui/List";
 import { AGENT_BUBBLE_SWATCHES, contrastInk, isValidHexColor, resolveAgentBubble } from "@/features/chat/agentBubble";
-import { useMember, usePart, useSettings } from "@/state/hooks";
+import { useBots, usePart, useSettings } from "@/state/hooks";
+import { useSettingsAccess } from "./SettingsGate";
 import { ANIMATIONS_TITLE, animationsSubtitle } from "@/state/avatarPrefs";
-import { type Prefs, setPrefs, usePrefs } from "@/state/prefs";
+import { type Prefs, usePrefs } from "@/state/prefs";
+import { changeAppearance as setPrefs } from "./changes";
+import { ChoiceRow } from "./shared";
 import { ThinkingSlider, useThinkingViewport } from "@/features/models/ThinkingSlider";
 import { thinkingStyles } from "@/features/models/thinkingScene";
-import { BACKDROPS, type BackdropDef, BackdropLayer, BotAvatar, brand, Button, type Colors, DEFAULT_FONT, Field, type FontId, fontsFor, Glass, Group, IconTile, Label, Page, radius, Row, Segmented, Slider, space, T, Tap, TEXT_SIZES, THEMES, type ThemeDef, themeById, tint, useTheme } from "@/ui";
+import { BACKDROPS, type BackdropDef, BackdropLayer, BotAvatar, brand, type Colors, DEFAULT_FONT, Field, type FontId, fontsFor, Glass, Group, IconTile, Label, Page, radius, Row, Segmented, Slider, space, T, Tap, TEXT_SIZES, THEMES, type ThemeDef, themeById, tint, useTheme } from "@/ui";
 
 const MODES: { value: Prefs["mode"]; label: string }[] = [
   { value: "system", label: "System" },
@@ -70,7 +74,7 @@ function ModeCard({ value, label, selected }: { value: Prefs["mode"]; label: str
           <Screenlet colors={value === "light" ? light : dark} />
         )}
       </View>
-      <T variant="subhead" weight="600" color={selected ? "accentText" : "ink"} numberOfLines={1}>
+      <T variant="subhead" weight="600" color={selected ? "accentText" : "ink"} center>
         {label}
       </T>
     </>
@@ -171,7 +175,7 @@ function ThemeCard({ theme }: { theme: ThemeDef }) {
         <Orb theme={theme} half="dark" selected={darkOn} />
       </View>
       <View pointerEvents="none">
-        <T variant="footnote" weight="600" color={lightOn || darkOn ? "ink" : "muted"} numberOfLines={1}>
+        <T variant="footnote" weight="600" color={lightOn || darkOn ? "ink" : "muted"}>
           {theme.name}
         </T>
       </View>
@@ -250,10 +254,10 @@ function BackdropCard({ choice, selected }: { choice: BackdropDef; selected: boo
         )}
       </View>
       <View style={{ gap: 1, paddingHorizontal: 2 }}>
-        <T variant="subhead" weight="600" color={selected ? "accentText" : "ink"} numberOfLines={1}>
+        <T variant="subhead" weight="600" color={selected ? "accentText" : "ink"}>
           {choice.name}
         </T>
-        <T variant="caption" color="muted" numberOfLines={1}>
+        <T variant="caption" color="muted">
           {choice.subtitle}
         </T>
       </View>
@@ -322,6 +326,8 @@ const AGENT_MESSAGES: { value: Prefs["agentMessages"]; label: string }[] = [
 /** A short chat at the chosen text size and agent message style. */
 function TextPreview() {
   const { colors, dark } = useTheme();
+  const meta = usePart("meta");
+  const bot = useBots().find(bot => !bot.hostId || bot.hostId === meta?.serverId);
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const agentMessages = usePrefs((prefs) => prefs.agentMessages);
   const agentBubbleColor = usePrefs((prefs) => prefs.agentBubbleColor);
@@ -329,9 +335,9 @@ function TextPreview() {
   const content = (
     <>
       <View style={{ flexDirection: "row", gap: space.sm }}>
-        <BotAvatar look={{ head: "sprig", palette: "original" }} size={32} badge={false} />
+        {bot && <BotAvatar bot={bot} size={32} still badge={false} />}
         <View style={{ flex: 1, gap: 4 }}>
-          <T variant="name">Sprig</T>
+          <T variant="name" color="accentText">{bot?.name || "Botkins"}</T>
           {agentMessages === "bubbles" ? (
             <View
               style={{
@@ -362,7 +368,8 @@ function TextPreview() {
   );
   if (hasBackdrop) {
     return (
-      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ overflow: "hidden", borderRadius: radius.lg }}>
+        <BackdropLayer preview />
         <Glass tintColor={tint(colors.surface, dark ? 0.3 : 0.44)} style={{ gap: space.md, padding: space.lg, borderRadius: radius.lg, overflow: "hidden" }}>
           {content}
         </Glass>
@@ -404,8 +411,44 @@ const MAIN_CHAT: { value: "brief" | "carousel" | "list"; label: string }[] = [
   { value: "list", label: "List" },
 ];
 
+export function ThinkingStyle() {
+  const thinkingStyle = usePrefs(prefs => prefs.thinkingStyle);
+  const [effort, setEffort] = useState("medium");
+  const viewport = useThinkingViewport();
+  return <Page title="Thinking style" onScroll={viewport.measure} onViewportChange={viewport.measure}>
+    <ThinkingSlider label="Thinking preview" viewport={viewport} levels={["none", "low", "medium", "high", "xhigh"]} value={effort}
+      bot={{ id: "preview", look: { head: "dune", palette: "original" } }} onChange={setEffort} />
+    <Group>{thinkingStyles.map(({ id, name }) => <ChoiceRow key={id} title={name} selected={thinkingStyle === id} onPress={() => setPrefs({ thinkingStyle: id })} />)}</Group>
+    <T variant="footnote" color="muted">Try the slider here without changing your model.</T>
+  </Page>;
+}
+
+function AccentPicker() {
+  const { dark, colors } = useTheme();
+  const accent = usePrefs(prefs => prefs.accentTheme);
+  return <View>
+    <Label>Accent on this phone</Label>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }} accessibilityRole="radiogroup">
+      <Tap accessibilityRole="radio" accessibilityState={{ checked: !accent }} accessibilityLabel="Theme accent" onPress={() => setPrefs({ accentTheme: undefined })}
+        style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: accent ? colors.surface : colors.accent }}>
+        <T variant="footnote" color={accent ? "ink" : "onAccent"}>Theme</T>
+      </Tap>
+      {THEMES.map(theme => {
+        const palette = dark ? theme.dark : theme.light;
+        return <Tap key={theme.id} accessibilityRole="radio" accessibilityState={{ checked: accent === theme.id }} accessibilityLabel={theme.name + " accent"}
+          onPress={() => setPrefs({ accentTheme: theme.id })} style={{ width: 44, height: 44, justifyContent: "center", alignItems: "center" }}>
+          <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: palette.accent, alignItems: "center", justifyContent: "center" }}>
+            {accent === theme.id && <Check size={18} strokeWidth={3} color={palette.onAccent} />}
+          </View>
+        </Tap>;
+      })}
+    </View>
+  </View>;
+}
+
 export default function Appearance() {
   const { colors } = useTheme();
+  const narrow = useContext(WrapRows);
   const mode = usePrefs((prefs) => prefs.mode);
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const textSize = usePrefs((prefs) => prefs.textSize);
@@ -417,10 +460,8 @@ export default function Appearance() {
   const mainChat = usePrefs((prefs) => prefs.mainChat);
   const avatarAnimations = usePrefs((prefs) => prefs.avatarAnimations);
   const thinkingStyle = usePrefs((prefs) => prefs.thinkingStyle);
-  const [effort, setEffort] = useState("medium");
-  const viewport = useThinkingViewport();
   const paired = !!useSettings();
-  const member = useMember();
+  const { owner } = useSettingsAccess();
   const computerName = usePart("meta")?.name?.trim();
   const fixed = { maxFontSizeMultiplier: 1 } as const;
   const backdropName = BACKDROPS.find((choice) => choice.id === backdrop)?.name ?? "Clean";
@@ -442,7 +483,7 @@ export default function Appearance() {
   };
 
   return (
-    <Page title="Appearance" quietLink onScroll={viewport.measure} onViewportChange={viewport.measure}>
+    <Page title="Appearance" quietLink>
       {/* The live preview: every choice below shows here as it is made. */}
       <View style={{ gap: space.xs }}>
         <TextPreview />
@@ -453,12 +494,15 @@ export default function Appearance() {
 
       <View>
         <Label>Mode</Label>
-        <View style={{ flexDirection: "row", gap: space.md }} accessibilityRole="radiogroup">
+        {narrow ? <Group>{MODES.map(choice => <ChoiceRow key={choice.value} title={choice.label} selected={choice.value === mode} onPress={() => setPrefs({ mode: choice.value })} />)}</Group> : <View style={{ flexDirection: "row", gap: space.md }} accessibilityRole="radiogroup">
           {MODES.map((choice) => (
             <ModeCard key={choice.value} value={choice.value} label={choice.label} selected={choice.value === mode} />
           ))}
-        </View>
+        </View>}
       </View>
+
+      <AccentPicker />
+      <Group><Row title="Thinking style" titleLines={0} value={thinkingStyles.find(style => style.id === thinkingStyle)?.name} chevron onPress={() => router.push("/settings/thinking-style")} /></Group>
 
       <View>
         <Label>Theme</Label>
@@ -489,13 +533,6 @@ export default function Appearance() {
       </View>
 
       <View style={{ gap: space.md }}>
-        <Label style={{ marginBottom: 0 }}>Thinking style</Label>
-        <Segmented options={thinkingStyles.map(({ id, name }) => ({ value: id, label: name }))} value={thinkingStyle} onChange={(thinkingStyle) => setPrefs({ thinkingStyle })} />
-        <ThinkingSlider label="Thinking preview" viewport={viewport} levels={["none", "low", "medium", "high", "xhigh"]} value={effort}
-          bot={{ id: "preview", look: { head: "dune", palette: "original" } }} onChange={setEffort} />
-      </View>
-
-      <View style={{ gap: space.md }}>
         <Label style={{ marginBottom: 0 }}>Text</Label>
         <Group>
           <FontMenu />
@@ -521,7 +558,8 @@ export default function Appearance() {
 
       <View style={{ gap: space.md }}>
         <Label style={{ marginBottom: 0 }}>Agent messages</Label>
-        <Segmented options={AGENT_MESSAGES} value={agentMessages} onChange={(next) => setPrefs({ agentMessages: next })} />
+        {narrow ? <Group>{AGENT_MESSAGES.map(choice => <ChoiceRow key={choice.value} title={choice.label} selected={agentMessages === choice.value} onPress={() => setPrefs({ agentMessages: choice.value })} />)}</Group>
+          : <Segmented options={AGENT_MESSAGES} value={agentMessages} onChange={(next) => setPrefs({ agentMessages: next })} />}
         {agentMessages === "bubbles" && (
           <Group>
             <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.md }}>
@@ -539,7 +577,7 @@ export default function Appearance() {
                   accessibilityState={{ checked: agentBubbleColor === "theme" }}
                   accessibilityLabel="Theme default color"
                   style={{
-                    height: 32,
+                    minHeight: 44,
                     paddingHorizontal: 12,
                     borderRadius: radius.pill,
                     alignItems: "center",
@@ -564,9 +602,9 @@ export default function Appearance() {
                       accessibilityState={{ checked: selected }}
                       accessibilityLabel={swatch.name}
                       style={{
-                        width: 32,
-                        height: 32,
-                        borderRadius: 16,
+                        width: 44,
+                        height: 44,
+                        borderRadius: 22,
                         backgroundColor: swatch.hex,
                         alignItems: "center",
                         justifyContent: "center",
@@ -595,10 +633,8 @@ export default function Appearance() {
 
       <View style={{ gap: space.md }}>
         <Label style={{ marginBottom: 0 }}>Controls</Label>
-        <Segmented options={CONTROL_SIZES} value={controlSize} onChange={(next) => setPrefs({ controlSize: next })} />
-        <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ gap: space.md }}>
-          <Button title="Button" wide />
-        </View>
+        {narrow ? <Group>{CONTROL_SIZES.map(choice => <ChoiceRow key={choice.value} title={choice.label} selected={controlSize === choice.value} onPress={() => setPrefs({ controlSize: choice.value })} />)}</Group>
+          : <Segmented options={CONTROL_SIZES} value={controlSize} onChange={(next) => setPrefs({ controlSize: next })} />}
       </View>
 
       <Group>
@@ -611,7 +647,8 @@ export default function Appearance() {
         <Row leading={<IconTile icon={Vibrate} color={brand.rose} />} title="Haptics" toggled={haptics} onToggle={(next) => setPrefs({ haptics: next })} />
         <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.sm }}>
           <T variant="body">Start screen</T>
-          <Segmented options={MAIN_CHAT} value={mainChat} onChange={(next) => setPrefs({ mainChat: next })} />
+          {narrow ? MAIN_CHAT.map(choice => <ChoiceRow key={choice.value} title={choice.label} selected={mainChat === choice.value} onPress={() => setPrefs({ mainChat: choice.value })} />)
+            : <Segmented options={MAIN_CHAT} value={mainChat} onChange={(next) => setPrefs({ mainChat: next })} />}
           <T variant="footnote" color="muted">
             {mainChat === "brief" ? "Opens on Needs you with your team and current work." : mainChat === "carousel" ? "Opens on a bot's chat, with your bots in a row above." : "Opens on your list of bots."}
           </T>
@@ -627,7 +664,7 @@ export default function Appearance() {
         <Row leading={<IconTile icon={PanelBottom} color={brand.rose} />} title="Tabs" subtitle="Their order in the bar" chevron onPress={() => router.push("/settings/tabs" as Href)} />
       </Group>
 
-      {paired && !member && (
+      {paired && owner && (
         <Group>
           <Row leading={<IconTile icon={Monitor} color={brand.tide} />} title={(computerName || "Your computer") + "'s app"} subtitle="Its theme, text and side menu" chevron onPress={() => router.push("/settings/window" as Href)} />
         </Group>

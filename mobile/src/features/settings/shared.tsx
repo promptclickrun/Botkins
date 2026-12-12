@@ -34,13 +34,13 @@ export function ChoiceRow({ title, subtitle, selected, onPress, warning, icon: I
       style={{ minHeight: 60, paddingHorizontal: space.lg, paddingVertical: 11, flexDirection: "row", alignItems: "center", gap: space.md }}
     >
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <T variant="callout" weight={selected ? "600" : "500"} numberOfLines={1}>
+        <T variant="callout" weight={selected ? "600" : "500"}>
           {title}
         </T>
         {!!subtitle && (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
             {Icon && <Icon size={13} color={warning ? colors.warning : colors.muted} strokeWidth={2.4} />}
-            <T variant="footnote" color={warning ? "warning" : "muted"} weight={warning ? "600" : undefined} numberOfLines={1} style={{ flexShrink: 1 }}>
+            <T variant="footnote" color={warning ? "warning" : "muted"} weight={warning ? "600" : undefined} style={{ flexShrink: 1 }}>
               {subtitle}
             </T>
           </View>

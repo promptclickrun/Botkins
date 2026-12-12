@@ -6,7 +6,7 @@ import { veiledColors } from "../../../desktop/src/shared/backdropVeil";
 import { usePrefs } from "@/state/prefs";
 import { DEFAULT_FONT, fontFamilyOf, type FontId } from "./fonts";
 import { TEXT_SIZE_BASE, TEXT_SIZE_DEFAULT, TEXT_SIZE_MAX, TEXT_SIZE_MIN } from "./textSize";
-import { type Colors, contrast, themeById } from "./themes";
+import { type Colors, contrast, themeById, withAccent } from "./themes";
 
 export type { Colors } from "./themes";
 
@@ -109,13 +109,15 @@ export type Theme = { dark: boolean; colors: Colors; type: TypeScale; control: C
 
 const themes = new Map<string, Theme>();
 /** One theme object per combination, so screens that read it don't redraw for nothing. */
-export function resolveTheme(themeId: string, dark: boolean, textSize: number, controlSize: ControlSize, font: FontId = DEFAULT_FONT): Theme {
+export function resolveTheme(themeId: string, dark: boolean, textSize: number, controlSize: ControlSize, font: FontId = DEFAULT_FONT, accentId?: string): Theme {
   const def = themeById(themeId);
   const control = CONTROLS[controlSize] ?? CONTROLS.regular;
-  const key = def.id + (dark ? ":d:" : ":l:") + textSize + ":" + control.size + ":" + font;
+  const key = def.id + (dark ? ":d:" : ":l:") + textSize + ":" + control.size + ":" + font + ":" + (accentId ?? "");
   let theme = themes.get(key);
   if (!theme) {
-    theme = { dark, colors: dark ? def.dark : def.light, type: scaleType(textSize, font), control, themeId: def.id, mono: !!def.mono };
+    const mode = dark ? "dark" : "light";
+    const colors = accentId ? withAccent(def[mode], themeById(accentId)[mode]) : def[mode];
+    theme = { dark, colors, type: scaleType(textSize, font), control, themeId: def.id, mono: !!def.mono };
     themes.set(key, theme);
   }
   return theme;
@@ -150,7 +152,8 @@ export function useTheme(): Theme {
   const controlSize = usePrefs((prefs) => prefs.controlSize);
   const font = usePrefs((prefs) => prefs.font);
   const dark = mode === "system" ? system === "dark" : mode === "dark";
-  const theme = resolveTheme(dark ? darkTheme : lightTheme, dark, textSize, controlSize, font);
+  const accent = usePrefs(prefs => prefs.accentTheme);
+  const theme = resolveTheme(dark ? darkTheme : lightTheme, dark, textSize, controlSize, font, accent);
   if (!veiled || !dark) return theme;
   // One veiled theme per theme, so what reads it doesn't redraw for nothing.
   let shown = veiledThemes.get(theme);

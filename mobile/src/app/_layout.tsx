@@ -28,6 +28,7 @@ import { isSheet } from "@/ui/onShow";
 import { LaunchCover } from "@/ui/LaunchCover";
 import { PerfProbe } from "@/dev/PerfProbe";
 import { homeBots } from "@/features/home/homeBot";
+import { settingsLayout } from "@/features/settings/SettingsGate";
 import { LAUNCH_SLOW_MS, LAUNCH_STATUS_DELAY_MS, LAUNCH_TIMEOUT_MS, launchCovered, launchHolds, launchStatus } from "@/state/launch";
 import { useElapsedMarks, useHomeBotWait } from "@/state/useLaunchTiming";
 
@@ -178,7 +179,7 @@ export default function RootLayout() {
         <PerfProbe where={pathname}>
         <ThemeProvider value={navigation}>
           <EdgeSwipeHost>
-          <Stack screenOptions={page}>
+          <Stack screenOptions={page} screenLayout={settingsLayout}>
             {/* Each guard names where it leads. Without it, a phone with no computer was sent to the first open route by file name, which is the team join sheet. */}
             <Stack.Protected guard={!paired} redirectTo="/">
               <Stack.Screen name="welcome" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "fade", statusBarStyle: "dark" }} />
@@ -303,6 +304,15 @@ export default function RootLayout() {
               <Stack.Screen name="market/composio" />
               <Stack.Screen name="market/tool" options={tall} />
               <Stack.Screen name="settings/index" />
+              <Stack.Screen name="settings/connections" />
+              <Stack.Screen name="settings/people" />
+              <Stack.Screen name="settings/devices" />
+              <Stack.Screen name="settings/safety" />
+              <Stack.Screen name="settings/runtime" />
+              <Stack.Screen name="settings/quiet-hours" />
+              <Stack.Screen name="settings/thinking-style" />
+              <Stack.Screen name="settings/history" />
+              <Stack.Screen name="settings/defaults" />
               <Stack.Screen name="settings/desktop" />
               <Stack.Screen name="settings/computers" />
               <Stack.Screen name="settings/host/[id]" />

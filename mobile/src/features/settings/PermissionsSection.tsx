@@ -9,7 +9,8 @@ import { GateView, useGate } from "@/features/credentials/shared";
 import { grantSummary } from "./computer";
 import { useHeld } from "./shared";
 import type { SimulatorStatus } from "@/link/types";
-import { useBots, useCapability, usePart } from "@/state/hooks";
+import { useCapability, usePart } from "@/state/hooks";
+import { useHostView } from "./useFleet";
 import { api, attempt } from "@/state/link";
 import { Badge, BotAvatar, brand, EmptyState, Group, IconTile, Label, Page, Row, Skeleton, space, switchColors, T, Tap, useTheme } from "@/ui";
 import {
@@ -58,9 +59,8 @@ export default function PermissionsSection() {
 
 function SectionBody({ section }: { section: SectionKey }) {
   const { colors } = useTheme();
-  const bots = useBots();
-  const settings = usePart("settings");
-  const projects = usePart("projects") ?? [];
+  const serverId = usePart("meta")?.serverId;
+  const { bots = [], settings, projects = [] } = useHostView(serverId ?? "").parts;
   const capable = useCapability("permissions-v1");
   const supportsSim = useCapability("simulators-v1");
 

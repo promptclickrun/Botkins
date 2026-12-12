@@ -281,6 +281,8 @@ export const FULL_SCREEN_SWIPE_EXCLUDED: ReadonlySet<string> = new Set([
   "profile/computers",
   "profile/devices",
   "settings/appearance",
+  "settings/thinking-style",
+  "settings/general",
   "settings/voice/reading",
   "settings/voice/dictation",
   "settings/voice/live",
@@ -337,6 +339,7 @@ export function allowsFullScreenSwipe(routeName: string, isSheetOrModal: boolean
 export type StackSwipeOptions = {
   gestureEnabled: boolean;
   fullScreenGestureEnabled: boolean;
+  gestureResponseDistance?: { end: number };
   keyboardHandlingEnabled: boolean;
   animation: "default" | "fade";
   /** Required by react-native-screens with animation: "fade" so iOS interactive edge swipe stays finger-following. */
@@ -351,9 +354,12 @@ export function screenSwipeOptions(
   const isSheetOrModal = opts.isSheetOrModal ?? false;
   const isIOS = opts.isIOS ?? true;
   const gestureEnabled = !GESTURE_DISABLED_ROUTES.has(routeName);
+  // iOS 26+ uses the content pop recognizer. Constrain it to the edge so sliders keep their pans.
+  const edgeOnly = isIOS && !isSheetOrModal && routeName.startsWith("settings/") && FULL_SCREEN_SWIPE_EXCLUDED.has(routeName);
   return {
     gestureEnabled,
-    fullScreenGestureEnabled: isIOS && allowsFullScreenSwipe(routeName, isSheetOrModal),
+    fullScreenGestureEnabled: edgeOnly || (isIOS && allowsFullScreenSwipe(routeName, isSheetOrModal)),
+    ...(edgeOnly && { gestureResponseDistance: { end: EDGE_SWIPE_ZONE } }),
     keyboardHandlingEnabled: true,
     animation: opts.reduceMotion ? "fade" : "default",
     ...(opts.reduceMotion ? { animationMatchesGesture: true } : {}),

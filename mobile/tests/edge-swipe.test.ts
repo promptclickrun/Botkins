@@ -216,6 +216,8 @@ test("full-screen swipe policy restricts fullScreenGestureEnabled to vertical-on
     "profile/computers",
     "profile/devices",
     "settings/appearance",
+    "settings/thinking-style",
+    "settings/general",
     "settings/voice/reading",
     "settings/gadget/[id]",
     "artifacts/gallery",
@@ -258,6 +260,11 @@ test("full-screen swipe policy restricts fullScreenGestureEnabled to vertical-on
 
   const android = screenSwipeOptions("settings/index", { reduceMotion: false, isIOS: false });
   assert.equal(android.fullScreenGestureEnabled, false);
+  for (const name of ["settings/appearance", "settings/thinking-style", "settings/general"]) {
+    const sliderPage = screenSwipeOptions(name, { reduceMotion: false, isIOS: true });
+    assert.equal(sliderPage.fullScreenGestureEnabled, true);
+    assert.equal(sliderPage.gestureResponseDistance?.end, EDGE_SWIPE_ZONE);
+  }
 });
 
 test("forward history records pops, navigates forward, clears on new navigation or tab switch, and never revives deleted items", () => {

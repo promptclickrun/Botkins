@@ -201,8 +201,8 @@ test("static privacy & battery audits: no continuous GPS APIs, coordinates never
   }
 
   // Settings > Location wiring, battery note, permission Open Settings fallback, and delete confirmation
-  const settingsTsx = readFileSync(join(ROOT, "src/features/settings/Settings.tsx"), "utf8");
-  assert.match(settingsTsx, /location:\s*"\/settings\/location"/);
+  const settingsTsx = readFileSync(join(ROOT, "src/features/settings/directory.ts"), "utf8");
+  assert.match(settingsTsx, /"\/settings\/location"/);
   const locationTsx = readFileSync(join(ROOT, "src/features/settings/Location.tsx"), "utf8");
   assert.match(locationTsx, /Linking\.openSettings/);
   assert.match(locationTsx, /region monitoring/i);

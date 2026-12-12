@@ -148,13 +148,23 @@ export function onChatPrefsPatch(listener: ChatPrefsPatchListener) {
   };
 }
 
-export function setChatPrefs(given: Partial<ChatPrefs>) {
+let pendingWrite: Promise<void> | undefined;
+export function setChatPrefs(given: Partial<ChatPrefs>, saved?: (ok: boolean) => void) {
+  const before = useChatPrefs.getState();
   const patch = { ...given, ...("readAloud" in given && { readAloudPicked: true }) };
   useChatPrefs.setState(patch);
   // Saved after the stored choices were read, so a change made early never writes the defaults over them.
-  void loadChatPrefs().then(() => {
-    useChatPrefs.setState(patch);
-    return keep(KEY, JSON.stringify(useChatPrefs.getState())).catch(() => {});
+  const ready = loadChatPrefs();
+  const snapshot = JSON.stringify(useChatPrefs.getState());
+  const beforeBoot = !useApp.getState().booted;
+  pendingWrite = (pendingWrite ?? ready).then(() => {
+    if (beforeBoot) useChatPrefs.setState(patch);
+    return keep(KEY, beforeBoot ? JSON.stringify(useChatPrefs.getState()) : snapshot);
+  }).then(() => saved?.(true), () => {
+    if (!saved) return;
+    const keys = Object.keys(patch) as (keyof ChatPrefs)[];
+    if (keys.every(key => useChatPrefs.getState()[key] === patch[key])) useChatPrefs.setState(Object.fromEntries(keys.map(key => [key, before[key]])));
+    saved(false);
   });
   for (const listener of chatPatchListeners) listener(given);
 }
