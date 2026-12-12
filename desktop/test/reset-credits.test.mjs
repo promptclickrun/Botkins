@@ -92,6 +92,8 @@ await build({
             export const reloadProviders = async () => {};
             export const signInLabel = () => "Sign in";
             export const toolName = () => "the Codex CLI";
+            export const refreshModels = async () => [];
+            export const updateProviderCli = async () => ({});
           `,
           loader: "js",
         }));
@@ -304,6 +306,8 @@ test("Desktop ProviderLimits and ProviderSettings keep outcome feedback visible 
               export const reloadProviders = async () => {};
               export const signInLabel = () => "Sign in";
               export const toolName = () => "the Codex CLI";
+            export const refreshModels = async () => [];
+            export const updateProviderCli = async () => ({});
             `,
             loader: "js",
           }));

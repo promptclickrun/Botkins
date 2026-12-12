@@ -351,7 +351,7 @@ test("a turn creates a session in the bot's folder, streams the reply and its wo
   ]);
   assert.deepEqual(await session.todos(), { rows: [{ id: "1", title: "Look", status: "completed" }, { id: "2", title: "Answer", status: "in_progress" }], dependencies: [] });
   // OpenCode's tokens.input is the uncached input already; its cache writes are counted too.
-  assert.deepEqual(of("assistant.usage"), [{ inputTokens: 150, outputTokens: 35, cacheReadTokens: 400, cacheWriteTokens: 40, cost: 0.01, model: "google/gemini-pro", requests: [{ inputTokens: 100, outputTokens: 25, cacheReadTokens: 300, cacheWriteTokens: 40, model: "google/gemini-pro" }, { inputTokens: 50, outputTokens: 10, cacheReadTokens: 100, cacheWriteTokens: 0, model: "google/gemini-pro" }] }]);
+  assert.deepEqual(withoutAt(of("assistant.usage")), [{ inputTokens: 150, outputTokens: 35, cacheReadTokens: 400, cacheWriteTokens: 40, cost: 0.01, model: "google/gemini-pro", requests: [{ inputTokens: 100, outputTokens: 25, cacheReadTokens: 300, cacheWriteTokens: 40, model: "google/gemini-pro" }, { inputTokens: 50, outputTokens: 10, cacheReadTokens: 100, cacheWriteTokens: 0, model: "google/gemini-pro" }] }]);
   assert.deepEqual(of("session.usage_info"), [{ currentTokens: 465 }, { currentTokens: 160 }]);
   assert.match(events.find((e) => e.type === "user.message").id, /^msg_/, "the message's id is the fork boundary");
   assert.deepEqual(provider.sessions.get("chat-1"), { ref: created.id });
@@ -715,3 +715,9 @@ test("an MCP tool its server lists as read-only is asked as read-only, though Op
   assert.equal(await session.isReadOnlyMcpTool("local", "other", { metadata: { input: {} } }), false, "an unknown tool stays gated");
   assert.equal(await session.isReadOnlyMcpTool("missing", "echo", { metadata: { input: {} } }), false, "an unknown server stays gated");
 });
+
+/** A usage event's requests carry the time each was made (#846 cache windows): a number, compared without it. */
+function withoutAt(rows) {
+  for (const row of rows) for (const request of row.requests ?? []) { assert.equal(typeof request.at, "number"); delete request.at; }
+  return rows;
+}

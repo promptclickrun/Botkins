@@ -71,7 +71,9 @@ test("a turn starts Pi in RPC mode on Botkins' own folder, streams the reply, an
     ["echo", ": hello"],
   );
   // pi-ai's input is the uncached input; its cache write reaches the run (it was dropped before).
-  assert.deepEqual(events.find((e) => e.type === "assistant.usage").data, { inputTokens: 100, outputTokens: 7, cacheReadTokens: 20, cacheWriteTokens: 3, model: "opus" });
+  const { at, ...usage } = events.find((e) => e.type === "assistant.usage").data;
+  assert.equal(typeof at, "number", "each request says when it was made (#846 cache windows)");
+  assert.deepEqual(usage, { inputTokens: 100, outputTokens: 7, cacheReadTokens: 20, cacheWriteTokens: 3, model: "opus" });
   assert.deepEqual(events.find((e) => e.type === "session.usage_info").data, { currentTokens: 130, tokenLimit: 1000 });
   const { started } = seen().find((entry) => entry.started);
   assert.equal(started.agentDir, join(dir, "agent"), "the person's own ~/.pi is left alone");
