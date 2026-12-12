@@ -6,18 +6,21 @@ import test from "node:test";
 import { SIDEBAR, SIDEBAR_USUAL, sidebarField } from "../desktop/preferences.mjs";
 import { hiddenPlaces, isUsual, menuPlaces, moved, pinned, placeOrder, PLACES, shifted, stepped, unpinned, USUAL_MENU, usualArrangement } from "../src/places.ts";
 
-const usual = sidebarField();
+// A previously saved three-row menu must keep behaving exactly as before the desktop rebuild.
+const usual = sidebarField({ hidden: ["Today", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"] });
 
-test("the window's places are the computer's, and a new menu is the short one", () => {
+test("fresh desktops expose work destinations, while a saved short menu keeps its pins", () => {
   assert.deepEqual(PLACES, SIDEBAR);
   assert.deepEqual(USUAL_MENU, SIDEBAR_USUAL);
-  // Main, Threads and Work (saved as Home, Chats and Work), as the phone's first three places; All follows them.
+  const fresh = sidebarField();
+  assert.deepEqual(menuPlaces(fresh), ["Home", "Chats", "Work", "Projects", "Tasks", "Spaces"]);
   assert.deepEqual(menuPlaces(usual), ["Home", "Chats", "Work"]);
   assert.deepEqual(hiddenPlaces(usual), ["Today", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"]);
-  assert.deepEqual(usualArrangement(), { order: usual.order, hidden: usual.hidden });
-  assert.equal(isUsual(usual), true);
+  assert.deepEqual(usualArrangement(), { order: fresh.order, hidden: fresh.hidden });
+  assert.equal(isUsual(usual), false);
+  assert.equal(isUsual(fresh), true);
   // Nothing saved yet reads as the usual menu too.
-  assert.deepEqual(menuPlaces(undefined), ["Home", "Chats", "Work"]);
+  assert.deepEqual(menuPlaces(undefined), menuPlaces(fresh));
   // An order is made whole: unknown and repeated names are dropped, the rest follow in the usual order.
   assert.deepEqual(placeOrder(["Wiki", "Nope", "Home", "Wiki"]).slice(0, 3), ["Wiki", "Home", "Today"]);
   assert.equal(placeOrder(["Wiki"]).length, PLACES.length);

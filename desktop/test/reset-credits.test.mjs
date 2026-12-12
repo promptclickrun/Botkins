@@ -89,6 +89,8 @@ await build({
             export const inSetupOrder = (list) => list;
             export const plainError = (e) => String(e?.message ?? e);
             export const redeemBankedReset = async (opts) => globalThis.window.botkins.consumeProviderResetCredit(opts);
+            export const refreshModels = async () => { throw new Error("Unexpected model refresh"); };
+            export const updateProviderCli = async () => { throw new Error("Unexpected CLI update"); };
             export const reloadProviders = async () => {};
             export const signInLabel = () => "Sign in";
             export const toolName = () => "the Codex CLI";
@@ -301,6 +303,8 @@ test("Desktop ProviderLimits and ProviderSettings keep outcome feedback visible 
               export const inSetupOrder = (list) => list;
               export const plainError = (e) => String(e?.message ?? e);
               export const redeemBankedReset = async (opts) => globalThis.__TEST_REDEEM__(opts);
+              export const refreshModels = async () => { throw new Error("Unexpected model refresh"); };
+              export const updateProviderCli = async () => { throw new Error("Unexpected CLI update"); };
               export const reloadProviders = async () => {};
               export const signInLabel = () => "Sign in";
               export const toolName = () => "the Codex CLI";

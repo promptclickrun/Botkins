@@ -229,6 +229,7 @@ test("a turn starts a thread, streams the reply and its work, and reports what i
   assert.equal(sent("thread/start").length, 0, "opening a session starts nothing");
   const events = [];
   session.on((e) => events.push(e));
+  const sentAt = Date.now();
   const { text } = await session.send({ prompt: "Where is it?", attachments: [{ name: "pic.png", path: "/tmp/pic.png", kind: "file" }, { name: "notes.md", path: "/tmp/notes.md", kind: "file" }] });
   assert.equal(text, "Let me look.\n\nIt is in a.txt.", "the messages of a turn read as one reply");
 
@@ -269,7 +270,10 @@ test("a turn starts a thread, streams the reply and its work, and reports what i
   assert.deepEqual(of("session.usage_info"), [{ currentTokens: 900, tokenLimit: 200000 }]);
   // The thread's first report is its total; what came before this turn's last call is the baseline.
   // Codex counts the cached input inside inputTokens: of 700, 500 came from the cache.
-  assert.deepEqual(of("assistant.usage"), [{ inputTokens: 200, outputTokens: 200, cacheReadTokens: 500, cacheWriteTokens: 0, model: "gpt-x", metered: false, requests: [{ inputTokens: 200, outputTokens: 200, cacheReadTokens: 500, cacheWriteTokens: 0, model: "gpt-x" }], duration: 1200 }]);
+  const usage = of("assistant.usage");
+  const { at } = usage[0].requests[0];
+  assert.ok(Number.isInteger(at) && at >= sentAt && at <= Date.now());
+  assert.deepEqual(usage, [{ inputTokens: 200, outputTokens: 200, cacheReadTokens: 500, cacheWriteTokens: 0, model: "gpt-x", metered: false, requests: [{ inputTokens: 200, outputTokens: 200, cacheReadTokens: 500, cacheWriteTokens: 0, model: "gpt-x", at }], duration: 1200 }]);
   assert.deepEqual(events.find((e) => e.type === "user.message").id, "turn-1", "the turn's id is its fork boundary");
   assert.deepEqual(await session.currentModel(), { model: "gpt-x", reasoningEffort: "high" });
   await session.close();

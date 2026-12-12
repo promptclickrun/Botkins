@@ -222,7 +222,7 @@ export class Projects {
   applyFolders(p, folders) {
     const chats = this.chats(p.id);
     if (chats.some((c) => this.ws.active.has(c.id))) throw new Error("Wait for this project's chats to finish before changing its folder.");
-    if (folders.length && chats.some(isGroup)) throw new Error("Group chats take text only. Move them before adding a folder.");
+    if (folders.length && chats.some((c) => isGroup(c) && !c.projectChat)) throw new Error("Group chats take text only. Move them before adding a folder.");
     for (const c of chats) {
       const before = c.folder ?? p.folder;
       if (!folders.includes(c.folder) || c.folder === folders[0]) delete c.folder;

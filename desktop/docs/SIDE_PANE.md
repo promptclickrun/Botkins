@@ -62,9 +62,15 @@ type PanePanel = {
 
 ## What each kind shows
 
+### Desktop chat views
+
+The pane starts closed when you enter a chat. Use **Chat views** beside the context window to open it. In narrow windows and Studio it opens over the conversation. A fresh bot request can still open a panel as described above.
+
+On desktop, **Thread** is the single-bot Details view (`active: null`). **Plan** shows the thread's checklist and any available project to-dos. **Files** appears when the host supports workspace files. **Activity** shows the selected or latest turn. These local views and **Artifacts** do not count toward the eight bot panels. Group chats omit the single-bot card.
+
 ### Details: the bot's card
 
-**Details** is the card of the chat's bot (`src/ChatSide.tsx`): its face, name, role and what it is doing; **Talk** (live voice in this chat, started as the message box's own button starts it), **Thread** (a new thread with this bot) and **Bot page**; **Computer control**; then **This chat** (its model, the memory of the chat with **Compact** and **Reset context**, the Main chat's threads), its todos and people, **Coming up** (the bot's routines with when each runs next) and **Made in this chat** (the chat's three newest artifacts; one opens in Artifacts).
+The bot card (`src/ChatSide.tsx`) shows the bot's name, role and status. Use **Talk** for live voice, **Thread** to start a new thread, or **Bot page** to open its profile. The card also includes **Computer control**, the chat's model and context controls, people, upcoming routines and the three most recent artifacts. Open **Plan** for to-dos.
 
 ### Computer
 

@@ -49,10 +49,9 @@ try {
   const shoot = async (name) => shots && page.screenshot({ path: join(shots, name + ".png") });
   await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "light" } }));
 
-  // Tasks is a tab under Work on the side menu.
+  const workspace = page.getByRole("navigation", { name: "Workspace" });
   const goTasks = async () => {
-    await page.getByRole("button", { name: "Work", exact: true }).first().click();
-    await page.getByRole("tab", { name: /^Tasks/ }).click();
+    await workspace.getByRole("button", { name: "Tasks", exact: true }).click();
   };
   await goTasks();
   await page.getByLabel("Project switcher").selectOption("p_factory");
@@ -96,16 +95,12 @@ try {
   await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "light" } }));
   const chatId = await page.evaluate(() => window.botkins.projectChat?.("p_factory"));
   if (chatId) {
-    await page.getByRole("button", { name: "Work", exact: true }).first().click();
-    await page.getByRole("tab", { name: /^Projects/ }).click();
+    await workspace.getByRole("button", { name: "Projects", exact: true }).click();
     await page.getByRole("button", { name: /Factory/ }).first().click();
-    await page.getByRole("button", { name: "Project chat" }).first().click().catch(() => {});
-    const card = page.getByRole("complementary", { name: "Project context" });
-    if (await card.isVisible().catch(() => false)) {
-      await expect(card.getByText(/done this week/)).toBeVisible();
-      await expect(card.getByRole("button", { name: /stuck/ })).toBeVisible();
-      await shoot("project-board-card");
-    }
+    const card = page.getByRole("tabpanel", { name: "Plan" });
+    await expect(card.getByText(/done this week/)).toBeVisible();
+    await expect(card.getByRole("button", { name: /stuck/ })).toBeVisible();
+    await shoot("project-board-card");
   }
   assert.deepEqual(errors, []);
   console.log("Factory polish: presets, Filters, Save and Delete a filter, swimlanes, and the Board card passed.");

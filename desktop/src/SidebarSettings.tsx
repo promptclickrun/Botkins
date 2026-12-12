@@ -13,7 +13,7 @@ const save = (sidebar: Partial<Sidebar>) => api.setPreferences({ sidebar } as Pa
 
 /**
  * Settings › Side menu: which places are on the menu (a switch each; one that is off is a tile on
- * the All page), their order (drag, or Move up and Move down) and hiding the side column beside it.
+ * the All page), their order (drag, or Move up and Move down) and folding the sidebar to its rail.
  * The places on the menu come first, in the menu's order; the ones off it follow, and have no
  * order to change. The All page arranges the same menu by dragging a tile onto it.
  */

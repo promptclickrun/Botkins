@@ -152,7 +152,7 @@ try {
   await expect(tile).toHaveCount(0);
 
   // ---- A paste with a dialog open: nothing attaches and nothing is kept.
-  const unfold = page.getByRole("button", { name: "Show threads", exact: true }).first();
+  const unfold = page.getByRole("button", { name: "Show side column", exact: true }).first();
   if (await unfold.isVisible().catch(() => false)) await unfold.click();
   const thread = page.locator(".rowwrap").filter({ hasText: "Paste chat" }).first();
   await expect(thread).toBeVisible({ timeout: 30000 });
