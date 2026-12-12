@@ -62,7 +62,7 @@ import {
 } from "./taskViews";
 import { openTask, TaskPage, TaskRow, WorkingFace } from "./Work";
 import { currentTaskInbox } from "../../../../desktop/src/shared/inboxDecisions";
-import { useInboxDay } from "@/features/home/useInboxDay";
+import { useInboxDay } from "@/state/useInboxDay";
 import { allFilters, isEmptyFilter, matchesTaskFilter, NO_LANE, presetActive, removeFilter, renameFilter, saveFilter, SWIMLANE_MODES, swimlanesOf, withPreset, type SavedTaskFilter, type SwimlaneMode, type TaskFilter } from "./factory";
 import { filterPicker, GlassPicker, projectPicker, swimlanePicker, TaskPickerRows } from "./TaskPickers";
 

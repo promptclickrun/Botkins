@@ -5,7 +5,7 @@ import { useApp } from "@/state/store";
 import { hostOfId } from "@/state/unified";
 import { availability } from "../../../../desktop/src/shared/inboxDecisions";
 import { type AccessFor, workAccess } from "./briefActivity";
-import { useInboxDay } from "./useInboxDay";
+import { useInboxDay } from "@/state/useInboxDay";
 
 /** In unified view a decision belongs to its own computer, not necessarily the one used by Settings. */
 function useWorkViewers() {

@@ -24,7 +24,7 @@ import { addable } from "@/features/bots/agents";
 import { STARTERS } from "../../../link-host/starters.mjs";
 import { currentRequest } from "../../../../desktop/src/shared/inboxDecisions";
 import { inboxDay } from "../../../../desktop/src/shared/inboxUpdates";
-import { useInboxDay } from "./useInboxDay";
+import { useInboxDay } from "@/state/useInboxDay";
 import type { AgentRequest, Bot, ChatSummary } from "@/link/types";
 import { activityLabel, isConversation, useBotActivity, useBots, useCan, useChats, usePart, useCanArrange, useReady } from "@/state/hooks";
 import { api, attempt } from "@/state/link";

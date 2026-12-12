@@ -56,6 +56,7 @@ import { buildProjectIndex, chatActiveStatus, type ProjectIndexKey, type Project
 import { PROJECT_CHAT } from "./projectChat";
 import { ProjectFactory } from "./ProjectFactory";
 import { studioCrew, studioWork } from "./studio";
+import { useProjectLive } from "./useProjectLive";
 import { StudioChat, StudioHeader, StudioTabs, type StudioView } from "./StudioHeader";
 import { StudioPages } from "./StudioPages";
 import { StudioPlan } from "./StudioPlan";
@@ -219,7 +220,7 @@ export function ProjectIndex({ project }: { project: Project }) {
   const spacesOn = useSpacesOn();
 
   const chats = useChats();
-  const live = usePart("live");
+  const live = useProjectLive(usePart("live"));
   const bots = useBots();
   const allTasks = usePart("tasks");
   const settings = usePart("settings");

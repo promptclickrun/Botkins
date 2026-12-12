@@ -8,6 +8,7 @@ import { Alert, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
 import type { JobStatus } from "@/link/types";
 import { useBot, useChat, usePart } from "@/state/hooks";
+import { useProjectLive } from "./useProjectLive";
 import { api, attempt } from "@/state/link";
 import { ago } from "@/state/time";
 import { BotAvatar, Button, EmptyState, Group, IconTile, Label, radius, Row, Sheet, space, T, useTheme } from "@/ui";
@@ -26,7 +27,7 @@ export default function JobSheet() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const chat = useChat(id);
   const bot = useBot(chat?.botId);
-  const live = usePart("live");
+  const live = useProjectLive(usePart("live"));
   const { colors } = useTheme();
   const [status, setStatus] = useState<JobStatus | null>(null);
   const [busy, setBusy] = useState("");

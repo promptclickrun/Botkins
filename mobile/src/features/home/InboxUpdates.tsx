@@ -17,7 +17,7 @@ import { shownText } from "@/ui/shownText";
 import { BotAvatar, Button, Dot, Group, IconButton, IconTile, radius, Row, space, T, Tap, useFrozenWhenHidden, useTheme } from "@/ui";
 import { edgeSafeHitSlop, shouldCommitEdgeSwipe, trailingDirection } from "@/ui/edgeSwipe";
 import { reviewGroup, reviewGroups, reviewStep } from "../../../../desktop/src/shared/inboxDecisions";
-import { useInboxDay } from "./useInboxDay";
+import { useInboxDay } from "@/state/useInboxDay";
 import type { AccessFor } from "./briefActivity";
 import { type InboxUpdate, inboxUpdates } from "./inbox";
 

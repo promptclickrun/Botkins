@@ -11,7 +11,7 @@ import { Alert, ScrollView, StyleSheet, Switch, useWindowDimensions, View } from
 import { openChat } from "@/features/chat/navigate";
 import { type AccessFor, type Waiting, waitingItems } from "@/features/home/briefActivity";
 import { InboxUpdates, NeedsYou } from "@/features/home/InboxUpdates";
-import { useInboxDay } from "@/features/home/useInboxDay";
+import { useInboxDay } from "@/state/useInboxDay";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
 import { projectColor } from "@/features/projects/colors";
 import type { Bot, BotTask, ChatSchedule, ChatSummary, Panel, Project, Workflow, WorkflowRun } from "@/link/types";

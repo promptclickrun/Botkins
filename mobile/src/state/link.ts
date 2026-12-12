@@ -43,6 +43,7 @@ import { createPartsBatcher } from "./partsBatch";
 import { canBrowse, NearbyPace } from "./reconnect";
 import { findNearby } from "./nearby";
 import { type BackgroundReason, createBackgroundController } from "./backgroundRelay";
+import { refreshInboxDay } from "./useInboxDay";
 import { forgetBootCache, readBootCache, writeBootCache } from "./bootCache";
 import { BOOT_RECENT_CHATS, type BootCache, buildBootCache, CACHED_KEYS, type CachedChat, type ChatSummaryMark, homeChatIdOf, hydrationOf, staleBackgroundChats, topologyKey } from "./bootCacheLogic";
 import { createChatCache } from "./chatCache";
@@ -914,6 +915,7 @@ async function startApp() {
   void import("./device").then((device) => device.startDeviceAnswers()).catch(() => {});
   void import("./watch").then((watch) => watch.startWatchCompanion()).catch(() => {});
   AppState.addEventListener("change", (state) => {
+    if (state === "active") refreshInboxDay();
     background.setAppState(state);
   });
   // The foreground transition may have happened while prefs were loading.

@@ -10,6 +10,7 @@ import { scheduleOnRN } from "react-native-worklets";
 import { openChat } from "@/features/chat/navigate";
 import type { Bot, ChatSummary, Project } from "@/link/types";
 import { useBots, useChats, usePart } from "@/state/hooks";
+import { useProjectLive } from "./useProjectLive";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
@@ -157,7 +158,7 @@ function SwipeableProjectChatRow({
 
 export function ProjectChatsContent({ project }: { project: Project }) {
   const chats = useChats();
-  const live = usePart("live");
+  const live = useProjectLive(usePart("live"));
   const allBots = useBots();
   const bots = useMemo(() => new Map(allBots.map((bot) => [bot.id, bot])), [allBots]);
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");

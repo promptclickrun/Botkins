@@ -6,7 +6,7 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { Activity, BarChart3, ChevronDown, ChevronLeft, Plus } from "lucide-react";
 import { BotAvatar } from "./Avatar";
-import { effectiveAssignee, reviewProgress } from "./shared/taskViews";
+import { useWorkDecisions } from "./useInboxDay";
 import type { BotTask, State } from "./types";
 import "./work.css";
 
@@ -152,22 +152,6 @@ export function Folded({ rows, limit = 6 }: { rows: ReactNode[]; limit?: number 
   );
 }
 
-/** Tasks that wait for the current person: pending human review, blocked, or human-assigned active tasks. */
-export const waitingTasks = (state: State) => {
-  const personId = state.team && "me" in state.team ? state.team.me.memberId : "owner";
-  return (state.tasks ?? []).filter((t) => {
-    if (t.kind === "epic" || t.status === "archived" || t.status === "done") return false;
-    if (t.status === "blocked") return true;
-    if (t.status === "review") {
-      const rev = reviewProgress(t);
-      if (rev.pending.some((r) => r.kind === "person" && r.id === personId)) return true;
-      return personId === "owner" && !t.reviewerBotId && rev.reviewers.length === 0 && t.review !== "auto";
-    }
-    const assignee = effectiveAssignee(t);
-    return assignee?.kind === "person" && assignee.id === personId && (t.status === "ready" || t.status === "working");
-  });
-};
-
 /**
  * "Needs you": the requests bots are waiting on and the tasks that wait for review or are stuck,
  * above every Work tab, as on the phone. A request opens its chat; a task opens on Tasks.
@@ -187,8 +171,7 @@ export function WorkNeeds({
   requestChanges?: (task: BotTask) => void;
   fail: (e: unknown) => void;
 }) {
-  const tasks = waitingTasks(state);
-  const requests = state.requests ?? [];
+  const { tasks, requests } = useWorkDecisions(state);
   if (!requests.length && !tasks.length) return null;
   const bot = (id?: string | null) => state.bots.find((b) => b.id === id);
   const rows = [
