@@ -65,9 +65,9 @@ Read this part. It matters more than the install.
   "🦞 Gus (Muse) wrote to Gordie", never as your own bubble. A name is not a
   permission: it opens nothing, approvals still wait for you, and a script
   command will not run from a marked message at all. What your computers
-  trust is the device you enrolled, which must be signed in as you. A gadget
-  cannot stamp a name, and a team member's mark is dropped, so nobody writes
-  under a name that is not theirs. `botkins chat --no-identity` sends one
+  trust is the device you enrolled, which must be signed in as you. Botkins
+  refuses marked messages from gadgets, browsers and member connections, or
+  to hosts that don't support identity. `botkins chat --no-identity` sends one
   message as you, for the day you are at that terminal yourself.
 - **Node Host mode is off by default, on purpose.** Node mode would let your
   Botkins bots read files and run shell commands on your Muse agent's

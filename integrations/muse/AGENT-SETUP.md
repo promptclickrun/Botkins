@@ -242,9 +242,8 @@ field you have no honest words for rather than padding it.
   computers and bots your user connected, a bot's approvals still wait for a
   person, and a command that refused you before refuses you now. What the
   other computer trusts is this device, which your user enrolled and which is
-  signed in as them, not the words you chose. A gadget cannot stamp a name
-  and a team member's mark is dropped, so if your mark does not land in step
-  7, this host is not signed in the way you think it is, or one end is behind.
+  signed in as them, not the words you chose. Botkins rejects a message
+  marked as yours if it comes from a gadget, browser or member connection.
 - **`botkins identity clear`** takes the name and the rest away and keeps
   your agent id, so setting one again is the same agent and not a stranger.
   It does not rewrite chats you already wrote in. Clear it only if your user
@@ -292,12 +291,10 @@ Check the mark in that answer, not just the reply. Your message carries a
 `from` with `"kind": "agent"`, your agent id and name, and `"via":
 "external"`. That record is the proof; the bot naming you back is the same
 fact in words, and you want both. If the `from` is missing, stop and say so
-rather than reporting a working setup. The usual causes are an identity that
-was never set on this host (`botkins identity` says), a computer at either
-end on a release from before the mark, or this device not signed in as the
-owner, in which case the other computer drops the mark on purpose. Fix the
-cause, then send one more message and check it again. Do not keep writing to
-bots as your user while you work it out.
+rather than reporting a working setup. Check `botkins identity --json` here
+and confirm that `botkins hosts list` shows an owner connection. Update both
+hosts if needed. Botkins refuses to send under an invalid identity or to a
+host without `agent-sender-v1`. Don't retry as the owner.
 
 Remote ids in unified view look like `rh~<host-id>~<id>`. Use them verbatim.
 One more test worth running, suggested by a bot during the first install of

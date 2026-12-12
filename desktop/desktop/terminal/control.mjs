@@ -44,8 +44,8 @@ import { permissionsApi } from "./control-permissions.mjs";
 import { parseScopedId, scopeId } from "../unified-hosts.mjs";
 import { chatViewMark, createRemoteControl, isRemoteChatWorking, remoteChatCount, remoteWorkingIds } from "./control-remote.mjs";
 import { checkReach } from "./reach.mjs";
-import { createAgentIdentity, externalAgentFrom, IdentityError } from "./identity.mjs";
-import { AGENT_SENDER_CAPABILITY } from "../link/methods.mjs";
+import { createAgentIdentity, externalAgentFrom, externalPermission, IdentityError } from "./identity.mjs";
+import { AGENT_SENDER_CAPABILITY, agentFrom } from "../link/methods.mjs";
 import { normaliseConfig } from "../providers/keyed/config.mjs";
 
 const WAIT_MS = 25_000;
@@ -225,7 +225,7 @@ export function controlApi(service) {
       ...(compaction && { compaction }),
       messages,
       count: chat.messages.length,
-      ...(request && { request: { id: request.id, kind: request.kind, title: request.title, ...(request.dispatch && { dispatch: true }), ...(request.review && { review: true }), ...((request.dispatch || request.review) && { detail: request.detail, label: request.label }) } }),
+      ...(request && { request: { id: request.id, kind: request.kind, title: request.title, ...(externalPermission(workspace, request) && { external: true }), ...(request.dispatch && { dispatch: true }), ...(request.review && { review: true }), ...((request.dispatch || request.review) && { detail: request.detail, label: request.label }) } }),
       run: state().runs.find((run) => run.chatId === chat.id && (!chat.main || run.forkId === chat.activeFork)) ?? null,
     };
   };
@@ -255,27 +255,20 @@ export function controlApi(service) {
       throw error instanceof IdentityError ? new ControlError(error.message, error.code) : error;
     }
   };
-  /**
-   * The `from` a message sent from here carries, or null: none set, the caller said
-   * `{ noIdentity: true }` (the command line's --no-identity), or the identity could not be
-   * read. A bad identity file never stops a message: it goes out as the person, as it did
-   * before there was one, and the log says why.
-   */
+  /** Only an explicit opt-out or no identity sends as the person. Never take `from` from the caller. */
   const sentFrom = (mark) => {
     if (mark !== null && typeof mark === "object" && !Array.isArray(mark) && mark.noIdentity === true) return null;
+    const { identity } = identityCall(() => agentIdentity.get());
+    if (!identity) return null;
+    let hostName;
     try {
-      const identity = agentIdentity.get();
-      if (!identity) return null;
-      let hostName;
-      try {
-        hostName = localHostName();
-      } catch {
-        hostName = undefined;
-      }
-      return externalAgentFrom(identity, hostName);
+      hostName = localHostName();
     } catch {
-      return null;
+      // The computer's display name is optional, unlike the sender's identity.
     }
+    const from = agentFrom(externalAgentFrom(identity, hostName), { bots: state().bots, team: workspace.teamOf?.() ?? state().team });
+    if (!from) throw new ControlError("The agent identity is invalid or its id is already in use. Nothing was sent. Use --no-identity to send as yourself.", "IDENTITY_INVALID");
+    return from;
   };
   const remoteBotView = (entry, host, snapshot, scoped) => ({
     id: scoped ? scopeId(host.id, entry.id) : entry.id,
@@ -989,8 +982,8 @@ export function controlApi(service) {
         const clientMessageId = remoteControl.newClientMessageId();
         remoteControl.followChat(target.hostId, target.rawId);
         await remote().callHost(target.hostId, "send", [target.rawId, body, { delivery: "queue", clientMessageId, ...(from && { from }) }]);
-        remoteControl.recordPendingSend(target.hostId, target.rawId, { clientMessageId, text: body, beforeCount: before, isMain: existing?.main === true });
-        return { chatId: target.chatId, after: before, clientMessageId };
+        remoteControl.recordPendingSend(target.hostId, target.rawId, { clientMessageId, text: body, beforeCount: before, isMain: existing?.main === true, from });
+        return { chatId: target.chatId, after: before, clientMessageId, ...(from && { from }) };
       }
       const chat = workspace.chat(String(chatId));
       const before = chat.messages.length;
@@ -1001,7 +994,7 @@ export function controlApi(service) {
       if (script && !agreed)
         throw new ControlError("/" + script.name + " is a script command" + (script.via ? ", and /" + script.via + " would run it again and again" : "") + ": it runs a script on this computer with the words after its name. Show the person the command and its words, and give `{ \"agreed\": true }` as the last argument (on the command line, `botkins chat` asks at a terminal, or takes --yes).", "NEEDS_YES");
       handlers.send(chat.id, text(message, 200_000, "a message"), { delivery: "queue", ...(script && { allowScript: true }), ...(from && { from }) });
-      return { chatId: chat.id, after: before };
+      return { chatId: chat.id, after: before, ...(from && { from }) };
     },
     /** A chat as it stands. With `wait`, answers when it differs from what the caller has (`seen`: stream length, message count, working), or after a while. */
     async "chat.read"([chatId, options = {}], { signal } = {}) {
@@ -1094,6 +1087,7 @@ export function controlApi(service) {
         id: hostMeta && scoped ? scopeId(hostMeta.id, entry.id) : entry.id,
         kind: entry.kind,
         title: entry.title,
+        ...((hostMeta ? entry.external === true : externalPermission(workspace, entry)) && { external: true }),
         ...(entry.label && { label: entry.label }),
         ...(entry.preview && { preview: entry.preview }),
         ...(entry.detail && { detail: entry.detail }),

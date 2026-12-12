@@ -96,16 +96,19 @@ test("only the owner's own device may mark a message as an outside agent's", () 
     { principal: { kind: "owner" }, deviceKind: "browser" },
     { deviceKind: "phone" },
     {},
-  ]) assert.deepEqual(send(context), { delivery: "queue" }, JSON.stringify(context));
+  ]) assert.throws(() => send(context), /owner's phone or computer/, JSON.stringify(context));
   // Who a message is from is never the device's word: a bot's mark and a member's name both go,
   // whoever sends them, and the app stamps the member it checked itself.
   const spoof = { delivery: "queue", from: { kind: "bot", botId: "pip", name: "Pip", via: "teamwork" }, author: { memberId: "m_avery", name: "Avery" } };
   assert.deepEqual(send({ principal: { kind: "owner" }, deviceKind: "phone" }, spoof), { delivery: "queue" });
   assert.deepEqual(send({ principal: { kind: "owner" }, deviceKind: "phone" }, { from: gus, author: { memberId: "m_avery" } }), { from: gus });
-  assert.deepEqual(send({ principal: { kind: "owner" }, deviceKind: "phone" }, { from: { ...gus, botId: "pip" } }), {}, "a mark with a botId in it is no mark");
+  assert.throws(() => send({ principal: { kind: "owner" }, deviceKind: "phone" }, { from: { ...gus, botId: "pip" } }), /invalid/);
   // A message from before any of this is cut to exactly what it was.
   assert.deepEqual(remoteArgs("send", ["c1", "hello", { delivery: "steer" }], { state, principal: { kind: "owner" } }), ["c1", "hello", { delivery: "steer" }]);
   assert.deepEqual(remoteArgs("send", ["c1", "hello"]), ["c1", "hello"]);
+  const idle = { get state() { assert.fail("unmarked messages don't need a workspace snapshot"); } };
+  assert.deepEqual(remoteArgs("send", ["c1", "hello", {}], idle), ["c1", "hello", {}]);
+  assert.deepEqual(send({ principal: { kind: "owner" } }, { allowScript: true, agentOrigin: gus }), {});
 });
 
 test("an outside agent's message is never a person's, so it runs no script command", async () => {
@@ -269,7 +272,9 @@ test("queued messages keep their sender through the queue, the merge and a failu
   assert.equal(said.length, 4, "Start; Gus's two together; the owner's; Alfie's");
   assert.match(said[1], /you are talking with Gus, an external agent/);
   assert.match(said[1], /\[Gus\] \[Botkins\] Gus, an external agent, sent 2 messages while you were busy\. Here they are in order; read them all before you reply\.\n\nMessage 1:\none\n\nMessage 2:\ntwo/);
-  assert.doesNotMatch(said[2], /external agent|sent 2 messages/);
+  assert.match(said[2], /Gus \(external agent\): two[\s\S]+<\/earlier-conversation>/);
+  assert.doesNotMatch(said[2].split("</earlier-conversation>").at(-1), /external agent|sent 2 messages/);
+  assert.match(said[2], /person id owner/);
   assert.match(said[2], /mine$/);
   assert.match(said[3], /\[Alfie\] theirs/);
   const users = ws.chat(chat).messages.filter((m) => m.role === "user");
@@ -344,7 +349,7 @@ test("memory is read on an outside agent's turn and never written", async (t) =>
 
 // ── Review fixes (#819): an agent's turn is a tier of its own ─────────────────────────────────
 
-test("an outside agent's turn has its own tier: the owner's ordinary tools, never what spends, signs in, drives a screen or writes for every bot", async (t) => {
+test("an outside agent has a bounded set of tools on direct and delegated turns", async (t) => {
   const { ws } = setup(t);
   const chat = ws.chat(ws.createChat("pip"));
   const bot = ws.bot("pip");
@@ -355,8 +360,18 @@ test("an outside agent's turn has its own tier: the owner's ordinary tools, neve
   const { isDeniedByTurn } = await import("../desktop/tool-policy.mjs");
   for (const name of ["use_credential", "find_saved_credentials", "request_secure_input", "browser_click", "computer_act", "people_update", "wiki_write", "wiki_edit", "memory_save", "profile_write", "script_command_create", "routine_create", "workflow_create", "resolve_location", "node_exec", "mail_send", "imessage_send"])
     assert.equal(isDeniedByTurn(ws, bot, chat, run, agentTask, name), true, name + " is closed to an agent's turn");
-  for (const name of ["wiki_read", "wiki_search", "memory_read", "people_read", "task_create", "ask_teammate"])
+  for (const name of ["wiki_read", "wiki_search", "memory_read", "people_read", "task_list", "ask_teammate", "workflow_list", "workflow_get", "routine_list"])
     assert.equal(isDeniedByTurn(ws, bot, chat, run, agentTask, name), false, name + " stays open");
+  for (const task of [agentTask, { agentOrigin: gus, from: { kind: "bot", botId: "pip" } }]) {
+    const access = ws.accessForTurn(chat, task);
+    assert.equal(access.agent, true);
+    assert.equal(access.plugins || access.skills || access.mcp, false);
+    const offered = new Set(ws.sessionTools(bot, chat, run, task).map((t) => t.name));
+    for (const name of ["task_create", "task_update", "task_interject", "routine_update", "routine_resume", "workflow_run", "workflow_update", "today_routine", "simulator_input", "claude_artifact", "brief_update", "note_add", "new_unclassified_tool"]) {
+      assert.equal(isDeniedByTurn(ws, bot, chat, run, task, name), true, name);
+      assert.equal(offered.has(name), false, name);
+    }
+  }
   for (const name of ["wiki_write", "people_update", "use_credential"])
     assert.equal(isDeniedByTurn(ws, bot, chat, run, {}, name), false, name + " is still the owner's");
 });
@@ -384,7 +399,9 @@ test("an agent's turn asks for every approval: no YOLO, no Approve all, and an A
   assert.equal(asked.length, 0);
   const res = await ws.interactions.permission(chat, { from: gus }, request);
   assert.equal(res.allow, true);
-  assert.equal(asked.length, 1, "the agent's turn asked");
+  await ws.interactions.permission(chat, { agentOrigin: gus, from: { kind: "bot" } }, { ...request, readOnly: true });
+  assert.equal(asked.length, 2, "direct and delegated requests both asked");
+  for (const view of asked) assert.equal(view.remember, null);
   assert.equal((chat.approvals ?? []).length, 0, "its Always allow was not kept for the chat");
 });
 
@@ -428,5 +445,74 @@ test("history and the caller line name the agent, never You", async (t) => {
   const { ws } = setup(t);
   const chat = ws.chat(ws.createGroupChat(["pip", "scout"]));
   const caller = ws.callerOf(chat, "@Pip hi", { id: "r" }, { from: gus }, [ws.bot("pip")]);
-  assert.notEqual(caller?.fromName, "You");
+  assert.equal(caller?.fromName, gus.name);
+});
+
+test("a native provider never inherits a broader session, even across a late result and a return to the owner", async (t) => {
+  const { ws } = setup(t);
+  const id = ws.createChat("pip");
+  const chat = ws.chat(id);
+  chat.approval = "all";
+  chat.mode = "yolo";
+  const specs = [];
+  const provider = ws.providers.default;
+  const open = provider.openSession.bind(provider);
+  provider.openSession = async (spec) => { specs.push(spec); return open(spec); };
+  await ws.send(id, "first");
+  await ws.send(id, "second", { from: gus });
+  await ws.reactionTurn(id, "late result", { child: { kind: "Teammate", agentOrigin: gus } });
+  await ws.send(id, "third", { from: other });
+  await ws.send(id, "final");
+  assert.equal(specs.length, 5);
+  assert.equal(specs[0].approval, "all");
+  for (const spec of specs.slice(1, 4)) {
+    assert.notEqual(spec.sessionId, specs[0].sessionId);
+    assert.equal(spec.approval, "ask");
+    assert.equal(spec.autonomous, false);
+    assert.equal(spec.sourcesOnly, true);
+    assert.equal(spec.coding, false);
+    assert.deepEqual(spec.plugins, []);
+    assert.deepEqual(spec.mcpServers, {});
+    assert.equal(spec.pluginHooks, undefined);
+    assert.equal(await spec.mcpAuth({ server: "example" }), null);
+  }
+  assert.notEqual(specs[1].sessionId, specs[3].sessionId);
+  assert.equal(specs[1].established, false);
+  assert.equal(specs[3].established, false);
+  assert.equal(specs[4].established, false);
+  assert.equal(specs[4].approval, "all");
+  assert.equal(specs[4].autonomous, true);
+});
+
+test("connector dispatch and standing grants reject direct and inherited origins", async (t) => {
+  const { ws } = setup(t);
+  const { canUseRecipientGrants, evaluateRecipientSendApproval } = await import("../desktop/recipient-grants.mjs");
+  const chat = ws.chat(ws.createChat("pip"));
+  for (const task of [{ from: gus }, { agentOrigin: gus }]) {
+    const context = { bot: ws.bot("pip"), chat, run: { id: "r" }, task };
+    assert.equal(canUseRecipientGrants(ws, chat, context.run, task), false);
+    assert.deepEqual(await evaluateRecipientSendApproval({ ws, ...context }), { allow: false });
+    for (const name of ["MAIL_SEND", "COMPOSIO_MULTI_EXECUTE_TOOL"]) {
+      await assert.rejects(ws.mcpApps.invoke(context, { name: "Composio" }, { name }, {}), /cannot use connected apps/);
+    }
+    await assert.rejects(ws.claudeArtifacts.call({}, context), /cannot use Claude artifacts/);
+  }
+});
+
+test("Send now and hidden reactions recheck the sender at the point of stopping", async (t) => {
+  const { ws } = setup(t);
+  const id = ws.createChat("pip");
+  const stops = [];
+  ws.stop = async (...args) => { stops.push(args); };
+  for (const [active, queued] of [[{}, { from: gus }], [{ from: gus }, {}], [{ from: gus }, { from: other }], [{ agentOrigin: gus }, {}]]) {
+    ws.queues.delete(id);
+    ws.active.set(id, { ...active, run: { id: "hidden", reaction: true } });
+    ws.submit(id, "next", { ...queued, delivery: "queue" });
+    const item = ws.queues.get(id)[0];
+    await ws.sendNow(id, item.id, { mode: "interrupt" });
+    assert.equal(stops.length, 0);
+    assert.equal(ws.queues.get(id)[0], item);
+  }
+  ws.active.delete(id);
+  ws.queues.delete(id);
 });

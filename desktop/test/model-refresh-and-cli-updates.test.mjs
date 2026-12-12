@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Providers } from "../desktop/providers/index.mjs";
@@ -27,7 +27,8 @@ import { main as cliMain } from "../cli/main.mjs";
 import { controlApi } from "../desktop/terminal/control.mjs";
 
 function tempDir(t) {
-  const dir = mkdtempSync(join(tmpdir(), "botkins-model-refresh-"));
+  // detectBinaryCopy resolves the executable, including macOS's /var -> /private/var.
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), "botkins-model-refresh-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }

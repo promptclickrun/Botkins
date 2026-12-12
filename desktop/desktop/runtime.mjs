@@ -54,7 +54,7 @@ export const DECISION_CALLS = ["decisionModels", "testProjectRouting"];
 import { PIPELINE_CALLS, TASK_PIPELINES_CAPABILITY } from "./pipelines.mjs";
 import { TASK_FACTORY_CAPABILITY } from "./link/task-factory.mjs";
 import { JOB_CALLS, PROJECT_JOBS } from "./jobs.mjs";
-import { AGENT_SENDER_CAPABILITY, agentFrom, CHANNEL_METHODS, CONTINUITY_MEMORY_METHODS, GOAL_METHODS, MCP_APP_METHODS, MEMORY_IMPORT_METHODS, OWNER_REMOTE_METHODS, PAYMENT_METHODS, PERMISSIONS_METHODS, PEOPLE_GRAPH_METHODS, PI_PACKAGE_METHODS, RECIPE_MARKET_METHODS, REMOTE_METHODS, SIMULATOR_METHODS, UPKEEP_METHODS, WORKFLOW_METHODS } from "./link/methods.mjs";
+import { AGENT_SENDER_CAPABILITY, checkedAgentFrom, projectPromptOptions, CHANNEL_METHODS, CONTINUITY_MEMORY_METHODS, GOAL_METHODS, MCP_APP_METHODS, MEMORY_IMPORT_METHODS, OWNER_REMOTE_METHODS, PAYMENT_METHODS, PERMISSIONS_METHODS, PEOPLE_GRAPH_METHODS, PI_PACKAGE_METHODS, RECIPE_MARKET_METHODS, REMOTE_METHODS, SIMULATOR_METHODS, UPKEEP_METHODS, WORKFLOW_METHODS } from "./link/methods.mjs";
 import { sanitizeSpendRequestForModel } from "./link-wallet.mjs";
 import { chunk, fileDetails, openChatPath, publicFile, thumbnail } from "./artifact-files.mjs";
 import { REMOTE_HOSTS } from "./remotehosts.mjs";
@@ -81,6 +81,7 @@ import { COMPACTION_MODELS, Workspace } from "./workspace.mjs";
 import { NativeBrowserEngine } from "./browser/native-engine.mjs";
 import { BrowserRouter } from "./browser/router.mjs";
 import { liveContextFor } from "./live-context.mjs";
+import { externalPermission, PROJECT_SENDER } from "./terminal/identity.mjs";
 import { PHONE_PATIENCE_MS, SignIns } from "./terminal/signin.mjs";
 import {
   buildConversionPlan,
@@ -630,6 +631,11 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
   });
   // A chat's workspace files (desktop/workspace-files.mjs): where a chat's browser starts is read from the workspace at each call.
   const workspaceFiles = new WorkspaceFiles({ places: (chatId) => chatPlaces(workspace, chatId) });
+  const sender = (raw) => checkedAgentFrom(raw, { bots: workspace.state.bots, team: workspace.teamOf() });
+  const projectPrompt = (options) => {
+    const { [PROJECT_SENDER]: raw, ...prompt } = projectPromptOptions(options);
+    return { prompt, from: sender(raw) };
+  };
   const handlers = {
     pickSkillUpload: async () => {
       const paths = await host.dialogs.open({title: "Upload skill", properties: ["openFile"], filters: [{ name: "Skills", extensions: ["md", "zip"] }]});
@@ -1416,8 +1422,10 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     // Jobs from a project's page ("project-jobs-v1", desktop/jobs.mjs): a prompt, one chat and one worktree per bot.
     projectJobSetup: (projectId, folder) => workspace.jobs.setupOf(projectId, folder),
     approveJobSetup: (projectId, folder, hash) => workspace.jobs.approveSetup(projectId, folder, hash),
-    // A stage's turn context (`turn`) and branch topic are the pipeline engine's alone, never a caller's.
-    startProjectJob: (projectId, options) => workspace.jobs.start(projectId, { ...(options && typeof options === "object" ? options : {}), turn: undefined, topic: undefined }),
+    startProjectJob: (projectId, options) => {
+      const { prompt, from } = projectPrompt(options);
+      return workspace.jobs.start(projectId, { ...prompt, ...(from && { from }) });
+    },
     projectJobStatus: (chatId) => workspace.jobs.status(chatId),
     bringInJob: (chatId, message) => workspace.jobs.bringIn(chatId, message),
     catchUpJob: (chatId) => workspace.jobs.catchUp(chatId),
@@ -1517,19 +1525,17 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     setRouter: (patch) => workspace.setRouter(patch),
     testProjectRouting: (projectId, message, model) => workspace.coordinator.testRoute(projectId, message, model ? { model } : {}),
     startProjectThread: async (projectId, options) => {
-      const { chatId, where, branch } = await workspace.coordinator.startThread(projectId, options ?? {}, { by: "person" });
+      const { prompt, from } = projectPrompt(options);
+      const { chatId, where, branch } = await workspace.coordinator.startThread(projectId, prompt, { by: "person", ...(from && { from }) });
       return { chatId, where, ...(branch && { branch }) };
     },
     recordVoiceLine: (chatId, id, text, final, author, options) => workspace.recordVoiceLine(chatId, id, text, final, author, options),
     send: (id, text, options) => {
-      link?.clearTyping?.(id, "owner");
+      const from = sender(options?.from);
+      if (from && options?.author) throw new Error("A message cannot be from both an agent and a team member.");
+      if (!from) link?.clearTyping?.(id, "owner");
       // Honors explicit delivery ("steer" | "queue" | "interrupt"); otherwise uses the chat setting default (steer).
       const delivery = options?.delivery === "steer" || options?.delivery === "queue" || options?.delivery === "interrupt" ? options.delivery : "default";
-      // An outside agent's mark, checked whole again here (link/methods.mjs agentFrom): the link already
-      // said whose device may carry one, and the command line mints its own, but a mark is only ever what
-      // that check lets through, whatever reached this handler. A member's message is the member's, so a
-      // mark beside an author is dropped rather than argued with.
-      const from = options?.author ? undefined : agentFrom(options?.from, { ...workspace.state, team: workspace.teamOf() });
       const turn = workspace.submit(id, text, {
         delivery,
         attachments: options?.attachments,
@@ -2041,7 +2047,13 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       const viewing = host.window.viewing();
       return { focused, ...(focused && viewing && { chatId: viewing }) };
     },
-    snapshot: () => workspace.snapshot(),
+    snapshot: () => {
+      const state = workspace.snapshot();
+      if (!state.requests?.length) return state;
+      // A remote CLI may be following a different send in this chat. It must leave these decisions to a person.
+      const requests = state.requests.map((request) => externalPermission(workspace, request) ? { ...request, external: true } : request);
+      return { ...state, requests };
+    },
     chat: (id) => workspace.state.chats.find((chat) => chat.id === id) ?? null,
     chats: () => workspace.state.chats,
     bot: (id) => workspace.state.bots.find((bot) => bot.id === id) ?? null,

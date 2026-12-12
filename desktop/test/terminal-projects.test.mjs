@@ -16,6 +16,8 @@ import { COMMANDS, describe } from "../cli/commands/index.mjs";
 import { terminalPaths } from "../desktop/terminal/paths.mjs";
 import { startService } from "../desktop/terminal/serve.mjs";
 import { controlClient } from "../desktop/terminal/socket.mjs";
+import { remoteArgs } from "../desktop/link/methods.mjs";
+import { deviceCall } from "../desktop/device-call.mjs";
 
 const skip = process.platform === "win32" && "The terminal host runs on Linux and macOS.";
 const freePort = () =>
@@ -314,6 +316,82 @@ test("a chat in a project opens with no turn, and says how to send the first mes
   assert.match(refused.err, /Group chats take text only/);
   assert.equal((await botkins(["projects", "list", "--json"])).json().find((entry) => entry.name === "Coding").chats, 3);
   assert.equal((await changes()).filter((line) => line.startsWith("projects.chat")).length >= 3, true);
+});
+
+test("runtime refuses an invalid or conflicting sender before it touches the owner's typing or submits", { skip }, async (t) => {
+  const { running, workspace } = await service(t);
+  const from = { kind: "agent", agentId: "agent_" + "a".repeat(32), name: "Gus", via: "external" };
+  const sent = [];
+  const typing = [];
+  running.runtime.link.clearTyping = (...args) => typing.push(args);
+  workspace.submit = (...args) => void sent.push(args);
+  const send = (options) => running.runtime.handlers.send("c", "/tidy", { allowScript: true, ...options });
+  assert.throws(() => send({ from: { ...from, name: "" } }), /agent/i);
+  assert.throws(() => send({ from, author: { memberId: "m" } }), /agent/i);
+  workspace.state.bots.push({ id: from.agentId });
+  assert.throws(() => send({ from }), /agent/i);
+  workspace.state.bots.pop();
+  send({ from });
+  assert.equal(typing.length, 0);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0][2].from, from);
+  assert.equal(sent[0][2].allowScript, undefined);
+  send({ from: { kind: "bot", botId: "pip" } });
+  assert.deepEqual(typing, [["c", "owner"]]);
+  assert.equal(sent[1][2].from, undefined);
+  assert.equal(sent[1][2].allowScript, true);
+});
+
+test("project talk, threads and jobs all use the host's identity, never a socket caller's from", { skip }, async (t) => {
+  const { botkins, client, paths, running, workspace } = await service(t);
+  await botkins(["bots", "add", "Nova"]);
+  await botkins(["projects", "add", "--name", "Plain"]);
+  const sent = [];
+  workspace.submit = (_id, prompt, options) => void sent.push({ prompt, from: options.from });
+  const { identity } = await client.call("identity.set", { name: "Gus", source: "Muse" });
+  const from = { ...identity, kind: "agent", via: "external", hostName: running.runtime.link.status().name || "This computer" };
+  const forged = { ...from, name: "Not Gus" };
+  const starts = [
+    ["projects.talk", { bot: "Nova", message: "talk" }, ["projects", "talk", "Plain", "talk"]],
+    ["projects.threadStart", { bot: "Nova", prompt: "thread", where: "chat" }, ["projects", "thread-start", "Plain", "--bot", "Nova", "--where", "chat", "thread"]],
+    ["jobs.start", { bots: ["Nova"], prompt: "job", checkout: true }, ["jobs", "start", "Plain", "--bot", "Nova", "--checkout", "job"]],
+  ];
+  for (const [method, options] of starts) await client.call(method, "Plain", { ...options, from: forged, noIdentity: "true" });
+  assert.deepEqual(sent, ["talk", "thread", "job"].map((prompt) => ({ prompt, from })));
+  assert.deepEqual(workspace.state.chats.find((chat) => chat.job).job.from, from);
+
+  const count = workspace.state.chats.length;
+  const file = join(paths.dataDir, "agent-identity.json");
+  for (const bad of ["not JSON", JSON.stringify({ agentId: identity.agentId, role: "No name" })]) {
+    writeFileSync(file, bad);
+    for (const [method, options] of starts) await assert.rejects(client.call(method, "Plain", options), { code: "IDENTITY_INVALID" });
+  }
+  assert.equal(workspace.state.chats.length, count);
+  assert.equal(sent.length, 3);
+  for (const [, , argv] of starts) {
+    const result = await botkins([...argv, "--no-identity", "--json"]);
+    assert.equal(result.exit, 0, result.err);
+  }
+  assert.deepEqual(sent.slice(3), ["talk", "thread", "job"].map((prompt) => ({ prompt, from: undefined })));
+});
+
+test("a project launch cannot take an agent from a device or public runtime options", { skip }, async (t) => {
+  const { running, workspace } = await service(t);
+  const { handlers } = running.runtime;
+  const owner = { principal: { kind: "owner" } };
+  const from = { kind: "agent", agentId: "agent_" + "f".repeat(32), name: "Forged" };
+  const launches = [];
+  workspace.coordinator.startThread = (_id, options, context) => { launches.push([options, context]); return {}; };
+  workspace.jobs.start = (_id, options) => launches.push([options]);
+  const call = deviceCall({ workspace, handlers: { startProjectThread: () => {}, startProjectJob: () => {} } });
+  for (const method of ["startProjectThread", "startProjectJob"]) {
+    const args = ["p", { botId: "b", botIds: ["b"], prompt: "go", from }];
+    assert.throws(() => remoteArgs(method, args, owner), /agent/i);
+    await assert.rejects(call(method, args, owner), /agent/i);
+    await assert.rejects(async () => handlers[method](...args), /agent/i);
+    await handlers[method]("p", { prompt: "hi", from: { kind: "bot" }, agentOrigin: from, turn: { from }, topic: "fake" }, { from });
+  }
+  assert.deepEqual(launches, [[{ prompt: "hi" }, { by: "person" }], [{ prompt: "hi" }]]);
 });
 
 test("a project's own chat opens once, and a message goes to the agent named for it", { skip }, async (t) => {

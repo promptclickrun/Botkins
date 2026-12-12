@@ -8,6 +8,7 @@ import { checkQuestionAnswer, questionView, restoredQuestion } from "./ask.mjs";
 import { approvalFields, riskOf } from "./approval-fields.mjs";
 import { canonicalRecipientApprovalKey, evaluateRecipientSendApproval } from "./recipient-grants.mjs";
 import { evaluateToolScopeDecision } from "./tool-policy.mjs";
+import { agentOriginOf } from "./child-work.mjs";
 import { MAC_CHATS_MAX } from "./mactools.mjs";
 
 // Only actual outbound send operations may use standing send grants (never edit/unsend/tapback/poll).
@@ -250,7 +251,7 @@ export class Interactions {
     const mode = this.ws.effectiveApproval ? this.ws.effectiveApproval(chat) : (chat.approval ?? this.ws.state.settings.approval);
     // An outside agent's turn asks every time: it never rides the owner's YOLO, Approve all, read-only
     // yeses or remembered approvals, and an "Always allow" given on it is not kept for the chat.
-    const agentTurn = task?.from?.kind === "agent";
+    const agentTurn = !!agentOriginOf(task);
     if (
       !request.managed &&
       !agentTurn &&
@@ -268,7 +269,7 @@ export class Interactions {
       preview: request.preview,
       title: request.title,
       detail: request.detail,
-      remember: request.remember ? request.remember[0] : null,
+      remember: !agentTurn && request.remember ? request.remember[0] : null,
       // What Botkins knows about any harness's request: how risky it looks, and the folder a command or a change works in.
       ...approvalFields({
         ...request,

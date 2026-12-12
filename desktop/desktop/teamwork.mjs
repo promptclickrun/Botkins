@@ -11,13 +11,13 @@
 // - A teammate can't ask further teammates, so requests never loop.
 // - Up to 8 asks per reply, and the same message is never sent to the same teammate twice.
 // - Anything a teammate needs approved is asked in the chat it was called from.
-import { bounded, recordChildReasoning, turnLive } from "./child-work.mjs";
+import { agentOriginOf, bounded, recordChildReasoning, turnLive } from "./child-work.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { validateSelection } from "./preferences.mjs";
 import { ROUTER_PATTERNS } from "./router.mjs";
 import { defineTool } from "./providers/provider.mjs";
 import { isGroup } from "./groups.mjs";
-import { OutgoingDispatches, normalizeHostId, peerCapabilities, peerRoster, remoteJob, remoteReply, remoteTeamworkAllowed, requireRemoteTurn } from "./remote-teamwork.mjs";
+import { OutgoingDispatches, normalizeHostId, peerCapabilities, peerRoster, remoteJob, remoteReply, remoteTeamworkAllowed, requireRemoteTurn as requireOwnerTurn } from "./remote-teamwork.mjs";
 import { LIST_FILES_OPERATION } from "./node-host.mjs";
 import { canUseProject } from "./access.mjs";
 import { bindRailStep, recordActivity } from "./activity.mjs";
@@ -50,6 +50,14 @@ export const scopedSessionsOf = (state, { kind, id, botId }) =>
 
 const line = (bot) => "- " + bot.name + ": " + bot.role + "." + (bot.summary ? " " + bot.summary.trim().slice(0, 200) : "");
 
+const requestOrigin = (task, run) => agentOriginOf(task) ?? agentOriginOf(run);
+
+// Check again at dispatch: a local ask can still receive a host argument outside its advertised schema.
+function requireRemoteTurn(ws, bot, chat, run, task) {
+  if (requestOrigin(task, run)) throw new Error("An external agent can ask local teammates only.");
+  requireOwnerTurn(ws, bot, chat, run, task);
+}
+
 export class Teamwork {
   constructor(ws) {
     this.ws = ws;
@@ -70,7 +78,8 @@ export class Teamwork {
   /** What a bot is told about its team. "" when it has none here. */
   brief(bot, chat) {
     const team = this.roster(bot, chat);
-    const remote = remoteTeamworkAllowed(this.ws, bot, chat, this.ws.active.get(chat.id)?.run, this.ws.active.get(chat.id))
+    const task = this.ws.active.get(chat.id);
+    const remote = !requestOrigin(task, task?.run) && remoteTeamworkAllowed(this.ws, bot, chat, task?.run, task)
       ? "\nlist_host_teammates finds teammates on the owner’s other computers; list_node_hosts lists the node hosts your node_* tools work on. Each node enforces its own policy and approvals." : "";
     if (!team.length) return remote;
     return (
@@ -93,7 +102,7 @@ export class Teamwork {
   tools(bot, chat, run, task, { catalog = false } = {}) {
     if (!catalog && run?.panelId) return [];
     const team = catalog ? [] : this.roster(bot, chat);
-    const remote = catalog ? true : remoteTeamworkAllowed(this.ws, bot, chat, run, task);
+    const remote = !requestOrigin(task, run) && (catalog || remoteTeamworkAllowed(this.ws, bot, chat, run, task));
     if (!catalog && !team.length && !remote) return [];
     const localNames = team.map((b) => b.name).join(", ");
     const define = (name, def) => defineTool(name, { family: "teamwork", ...def });
@@ -526,7 +535,7 @@ export class Teamwork {
     asks.push(entry);
     this.ws.notify();
     // The teammate is told whose request this is, as the asker was (desktop/team-turn.mjs).
-    const whose = this.ws.speakerLine(chat, run, task, { helping: true });
+    const whose = this.ws.speakerLine(chat, run, task, { helping: true, from: requestOrigin(task, run) ?? task.from });
     const prompt = (whose ? whose + "\n" : "") + "Message from " + bot.name + " (" + bot.role + "):\n" + content;
     const parent = task;
     task = this.ws.childWork.begin(chat, run, parent, entry.id, "Teammate", helper.name);

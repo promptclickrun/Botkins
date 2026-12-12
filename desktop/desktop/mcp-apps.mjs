@@ -51,7 +51,7 @@ import {
   normalizeRecipientAccount,
 } from "./recipient-grants.mjs";
 import { createSpanWriter, serverTimingMs } from "./mcp-spans.mjs";
-import { turnLive } from "./child-work.mjs";
+import { agentOriginOf, turnLive } from "./child-work.mjs";
 import { McpCatalog, unavailableReason } from "./mcp-tool-catalog.mjs";
 import { isReadOnlyBatchActionSlug } from "./source-record-types.mjs";
 import { MIN_SECRET_LENGTH } from "./plugin-runtime.mjs";
@@ -1813,6 +1813,7 @@ export class McpApps {
    * approvals, with the same "Always allow" (desktop/interactions.mjs).
    */
   async invoke({ bot, chat, run, task, alive = () => {}, onResult = null }, server, stored, args) {
+    if (agentOriginOf(task) || agentOriginOf(run)) throw new Error("External agent requests cannot use connected apps.");
     const ident = this.identity(server);
     const background = isBackgroundTurn(chat, run);
     const allServers = this.ws.integrations?.servers ?? [];

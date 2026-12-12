@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { main } from "../cli/main.mjs";
 import { examine } from "../cli/commands/service.mjs";
 import { EXIT } from "../cli/output.mjs";
+import { render } from "../cli/tui/view.mjs";
 import { terminalPaths } from "../desktop/terminal/paths.mjs";
 import { startService } from "../desktop/terminal/serve.mjs";
 import { controlClient } from "../desktop/terminal/socket.mjs";
@@ -575,4 +576,24 @@ test("an external agent identity set on the client host crosses the real link, q
   assert.deepEqual(msgs.messages[2].from, expectedFrom);
   assert.match(msgs.messages[1].text, /Identity crosses the link/);
   assert.match(msgs.messages[3].text, /Queued identity follow-up/);
+
+  const reading = await localControl.call("chat.read", opened.chatId, { after: 0 });
+  assert.deepEqual(reading.messages.filter((m) => m.role === "user").map((m) => m.from), [expectedFrom, expectedFrom]);
+  const screen = render({ tab: "Chats", reading: { ...reading, title: "Remote", bot: "Orbit" } }, { width: 100, height: 32 }, { colors: false }).join("\n");
+  assert.match(screen, /Gus \(external agent\)\s+Queued identity follow-up/);
+  assert.doesNotMatch(screen, /you\s+Queued identity follow-up/);
+
+  // A later caller can be reading this chat with no identity. The permission belongs to the task that asked.
+  await localControl.call("identity.clear");
+  const ws = cloudService.runtime.workspace;
+  const decision = ws.interactions.request(ws.chat(rawChatId), { agentOrigin: expectedFrom }, { kind: "permission", title: "Run a command" });
+  const pending = await until("remote approval", async () => (await localControl.call("interactions.list")).find((entry) => entry.chatId === opened.chatId));
+  assert.equal(pending.external, true);
+  assert.equal((await localControl.call("chat.read", opened.chatId)).request.external, true);
+  const unattended = await botkins(["chats", "approve", pending.id, "--json"]);
+  assert.equal(unattended.exit, EXIT.failed);
+  assert.equal(ws.interactions.snapshot().length, 1);
+  const reviewed = await botkins(["chats", "approve", pending.id], { tty: true, input: "n\n" });
+  assert.equal(reviewed.exit, EXIT.ok, reviewed.err);
+  assert.equal((await decision).action, "deny");
 });

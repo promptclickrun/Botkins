@@ -23,6 +23,7 @@ import { ask, confirm, readAll, withScriptYes } from "./input.mjs";
 
 // No short form: the same as in the commands of tools.
 const YES = { yes: { type: "boolean", about: "Do not ask first" } };
+const NO_IDENTITY = { "no-identity": { type: "boolean", about: "Send as yourself, not as the agent identity set here (`botkins identity`)" } };
 const safe = shownText;
 /** Text of more than one line as a person can be shown it: the line ends and the tabs stay, every other control character is written as its number. */
 const safeLines = (text) => String(text).split(/\r?\n/).map((line) => line.split("\t").map(safe).join("\t")).join("\n");
@@ -373,7 +374,7 @@ export const projectsCommands = {
       talk: {
         summary: "Open the project's own chat, or send it a message for one agent",
         usage: "botkins projects talk <project> [<message>…] [--bot <bot>] [--model <model>] [--no-identity]",
-        options: { bot: { type: "string", value: "bot", about: "The agent that answers (name or id). Without it, the agent of the last message there" }, model: { type: "string", value: "model", about: "The model for this one message (an id from `botkins models`). Without it, the agent's own" }, "no-identity": { type: "boolean", about: "Send as yourself, not as the agent identity set here (`botkins identity`)" } },
+        options: { bot: { type: "string", value: "bot", about: "The agent that answers (name or id). Without it, the agent of the last message there" }, model: { type: "string", value: "model", about: "The model for this one message (an id from `botkins models`). Without it, the agent's own" }, ...NO_IDENTITY },
         details: "A project has one chat of its own, where you pick the agent, and its model, for each message. The chat is made the first time. With no message this sends nothing and prints the chat's id; read it with `botkins chat read <id>`. A message is plain text, never a script command.",
         async run(context) {
           if (!context.args.length) throw usage("Name the project (its name or id).");
@@ -496,8 +497,9 @@ export const projectsCommands = {
       },
       "thread-start": {
         summary: "Open a thread in a project for one bot, and send it a prompt",
-        usage: "botkins projects thread-start <project> --bot <bot> [<prompt>…] [--file <path>] [--where <where>] [--title <text>]",
+        usage: "botkins projects thread-start <project> --bot <bot> [<prompt>…] [--file <path>] [--where <where>] [--title <text>] [--no-identity]",
         options: {
+          ...NO_IDENTITY,
           bot: { type: "string", value: "bot", about: "The bot that works on it (name or id)" },
           where: { type: "string", value: "where", about: "worktree (its own git branch and folder; the default when the project has a folder), checkout, or chat (no folder)" },
           title: { type: "string", value: "text", about: "A short title for the thread" },
@@ -512,6 +514,7 @@ export const projectsCommands = {
           const prompt = context.options.file !== undefined ? await textFrom(context, context.options.file, "prompt file") : words.join(" ");
           if (!prompt.trim()) throw usage("Give the prompt.");
           const options = { bot: context.options.bot, prompt, ...(context.options.where !== undefined && { where: context.options.where }), ...(context.options.title !== undefined && { title: context.options.title }) };
+          if (context.options["no-identity"] === true) options.noIdentity = true;
           context.print(await context.client.call("projects.threadStart", ref, options), (r) => "Started a thread for " + safe(r.bot.name) + " in " + safe(r.project.name) + (r.branch ? " on " + safe(r.branch) : "") + ": " + r.chatId + ".");
         },
       },
@@ -1128,8 +1131,9 @@ export const projectsCommands = {
       },
       start: {
         summary: "Start a job for each bot: a prompt in a new chat",
-        usage: "botkins jobs start <project> --bot <bot>… [--checkout] [--carry] [--folder <path>] [--mode <mode>] [--file <path>] [--yes] <prompt…>",
+        usage: "botkins jobs start <project> --bot <bot>… [--checkout] [--carry] [--folder <path>] [--mode <mode>] [--file <path>] [--yes] [--no-identity] <prompt…>",
         options: {
+          ...NO_IDENTITY,
           bot: { type: "string", multiple: true, value: "bot", about: "A bot to give the prompt to (name or id). Give it up to 6 times: each bot gets a job of its own" },
           checkout: { type: "boolean", about: "Work in your checkout, with no worktree (one job at a time)" },
           carry: { type: "boolean", about: "Take the checkout's uncommitted changes into each worktree" },
@@ -1146,6 +1150,7 @@ export const projectsCommands = {
           const prompt = await wordsOrFile(context, 1, "prompt");
           if (!prompt) throw usage("Give the prompt as words after the project, or with --file.");
           const options = { bots: context.options.bot, prompt, ...(context.options.checkout && { checkout: true }), ...(context.options.carry && { carry: true }), ...(context.options.folder && { folder: context.options.folder }), ...(context.options.mode !== undefined && { mode: context.options.mode }) };
+          if (context.options["no-identity"] === true) options.noIdentity = true;
           if (!context.options.checkout) {
             const found = await context.client.call("jobs.setup", ref, context.options.folder);
             if (!found.repo) throw new CliError("The folder of " + safe(found.project.name) + " is not a git repository, so a job can't have a worktree of its own. Use --checkout.");

@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { main } from "../cli/main.mjs";
 import { EXIT } from "../cli/output.mjs";
+import { deviceCall } from "../desktop/device-call.mjs";
+import { remoteArgs } from "../desktop/link/methods.mjs";
 import { controlApi, dispatcher } from "../desktop/terminal/control.mjs";
 import { CHANGES, READS } from "../desktop/terminal/coverage.mjs";
 import { AGENT_ID, createAgentIdentity, externalAgentFrom } from "../desktop/terminal/identity.mjs";
@@ -89,36 +91,65 @@ test("the marker a message carries is exactly the contract, and a computer name 
   assert.equal(externalAgentFrom({ agentId: "bot-1", name: "Gus" }, "Gus host"), null);
 });
 
-test("a file that is not an identity counts as none set, says so once, and never loses an id worth keeping", (t) => {
+test("Link and device each refuse an agent they cannot retain before treating the send as a person's", async () => {
+  const from = externalAgentFrom({ agentId: "agent_" + "ab".repeat(16), name: "Gus" });
+  const owner = { principal: { kind: "owner" }, deviceKind: "desktop" };
+  const sent = [];
+  const workspace = { state: { bots: [], team: { people: [] } } };
+  const call = deviceCall({ workspace, handlers: { send: (...args) => sent.push(args) } });
+  const args = (marker) => ["c", "/tidy", { from: marker, agentOrigin: from, allowScript: true, author: { memberId: "forged" } }];
+  const refuse = async (context, marker) => {
+    assert.throws(() => remoteArgs("send", args(marker), { state: workspace.state, ...context }), /agent/i);
+    await assert.rejects(call("send", args(marker), context), /agent/i);
+  };
+  for (const context of [{}, { principal: { kind: "member", memberId: "m" } }, { ...owner, gadget: true }, { ...owner, browser: true }, ...["browser", "gadget", "unknown"].map((deviceKind) => ({ ...owner, deviceKind }))]) await refuse(context, from);
+  for (const marker of [{ kind: "agent" }, { ...from, botId: "pip" }, { ...from, name: "[owner]" }]) await refuse(owner, marker);
+  workspace.state.team.people.push({ id: from.agentId });
+  await refuse(owner, from);
+  workspace.state.team.people.pop();
+  assert.equal(sent.length, 0);
+  assert.deepEqual(remoteArgs("send", args(from), owner)[2], { from });
+  await call("send", args(from), owner);
+  await call("send", args({ kind: "bot", botId: "pip" }), owner);
+  assert.deepEqual(sent.map((entry) => entry[2]), [{ from }, { allowScript: true }]);
+});
+
+test("a bad identity fails closed, logs once and can be repaired without losing a valid id", (t) => {
   const { dir, lines, store } = storeIn(t);
   mkdirSync(dir, { recursive: true });
   const path = join(dir, "agent-identity.json");
   const id = "agent_" + "cd".repeat(16);
 
   writeFileSync(path, "not json at all");
-  assert.equal(store.get(), null);
-  assert.equal(store.get(), null);
+  const invalid = () => assert.throws(() => store.get(), { code: "IDENTITY_INVALID" });
+  invalid();
+  invalid();
   assert.equal(lines.length, 1, "one line for one bad file, not one a message");
-  assert.match(lines[0], /no identity is set and messages go out as you/);
+  assert.match(lines[0], /--no-identity/);
   assert.match(store.set({ name: "Gus" }).agentId, AGENT_ID, "a set over a file with no id mints one");
 
-  // An id this version knows, with fields that do not pass: none set, and the id is still the agent's.
-  writeFileSync(path, JSON.stringify({ agentId: id, name: "[Sam]", role: "Assistant" }));
-  assert.equal(store.get(), null);
+  // A decoding error must not turn into a replacement character in the name.
+  writeFileSync(path, Buffer.from(`{"agentId":"${id}","name":"Gus\xff"}`, "latin1"));
+  invalid();
+  // Only a valid id on its own is a clear. A broken name or an extra field isn't.
+  for (const saved of [null, [], {}, { agentId: [id] }, { agentId: id, name: "" }, { agentId: id, typo: "Gus" }, { agentId: id, name: "Gus", botId: "b" }, { agentId: id, name: "[Sam]", role: "Assistant" }]) {
+    writeFileSync(path, JSON.stringify(saved));
+    invalid();
+  }
   assert.deepEqual(store.set({ name: "Gus" }), { agentId: id, name: "Gus" });
   writeFileSync(path, JSON.stringify({ agentId: id, role: "Assistant" }));
-  assert.equal(store.get(), null, "fields with no name are not an identity");
+  invalid();
   assert.equal(store.clear(), null);
   assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { agentId: id });
   // Nothing worth keeping goes altogether.
   writeFileSync(path, JSON.stringify({ agentId: "bot-1", name: "Gus" }));
-  assert.equal(store.get(), null);
+  invalid();
   store.clear();
   assert.equal(existsSync(path), false);
 
-  // There, but not readable at all: none set for a send, and nothing is written over it blind.
+  // There, but not readable at all: nothing is sent or written over it blind.
   mkdirSync(path);
-  assert.equal(store.get(), null);
+  invalid();
   assert.throws(() => store.set({ name: "Gus" }), (error) => error.code === "IDENTITY_NOT_SAVED" && /left as it is/.test(error.message));
   assert.throws(() => store.clear(), (error) => error.code === "IDENTITY_NOT_SAVED");
 
@@ -136,6 +167,7 @@ function control(t, { remote, hostName = "Gus host", paths = true } = {}) {
   const workspace = {
     state: { bots: [], chats: [], runs: [], settings: {} },
     active: new Map(),
+    inChat: () => true,
     chat: (id) => ({ id, messages: [{ role: "user", text: "earlier" }] }),
     scriptCommandIn: (message) => (message.startsWith("/tidy") ? { name: "tidy", args: "now" } : message.startsWith("/every") ? { name: "tidy", args: "", via: "every" } : null),
     interactions: { snapshot: () => [] },
@@ -150,7 +182,7 @@ function control(t, { remote, hostName = "Gus host", paths = true } = {}) {
     version: "9.9.9",
     started: Date.now(),
   };
-  return { api: controlApi(service), dir, sent, lines };
+  return { api: controlApi(service), dir, sent, lines, workspace };
 }
 
 test("a message sent from here carries the identity, --no-identity leaves it off, and an agent never runs a script", async (t) => {
@@ -161,7 +193,8 @@ test("a message sent from here carries the identity, --no-identity leaves it off
 
   const { identity } = api["identity.set"]([{ name: "Gus", role: "Assistant", source: "Muse", emoji: LOBSTER }]);
   assert.deepEqual(api["identity.get"]([]), { identity });
-  await api["chat.send"](["c1", "hello"]);
+  const receipt = await api["chat.send"](["c1", "hello"]);
+  assert.deepEqual(receipt.from, sent.at(-1)[2].from);
   assert.deepEqual(sent.at(-1), ["c1", "hello", { delivery: "queue", from: { kind: "agent", agentId: identity.agentId, name: "Gus", role: "Assistant", source: "Muse", emoji: LOBSTER, hostName: "Gus host", via: "external" } }]);
   await api["chat.send"](["c1", "mine", { noIdentity: true }]);
   assert.deepEqual(sent.at(-1), ["c1", "mine", { delivery: "queue" }]);
@@ -203,7 +236,7 @@ test("a message to another computer carries the same identity, and no leave to r
   };
   const { api, sent } = control(t, { remote });
   const { identity } = api["identity.set"]([{ name: "Gus", source: "Muse" }]);
-  await api["chat.send"]([scopeId("h1", "c9"), "/tidy now"]);
+  const receipt = await api["chat.send"]([scopeId("h1", "c9"), "/tidy now"]);
   assert.equal(sent.length, 0, "nothing was sent here");
   const [hostId, method, [chatId, body, options]] = calls.at(-1);
   assert.deepEqual([hostId, method, chatId, body], ["h1", "send", "c9", "/tidy now"]);
@@ -211,6 +244,7 @@ test("a message to another computer carries the same identity, and no leave to r
   assert.ok(options.clientMessageId);
   assert.equal("allowScript" in options, false, "this computer knows no script commands of that one, and gives no leave for one");
   assert.deepEqual(options.from, { kind: "agent", agentId: identity.agentId, name: "Gus", source: "Muse", hostName: "Gus host", via: "external" });
+  assert.deepEqual(receipt.from, options.from);
   await api["chat.send"]([scopeId("h1", "c9"), "mine", { noIdentity: true }]);
   assert.equal("from" in calls.at(-1)[2][2], false);
 
@@ -224,15 +258,33 @@ test("a message to another computer carries the same identity, and no leave to r
   assert.equal("from" in calls.at(-1)[2][2], false);
 });
 
-test("a bad identity file, a computer name that does not fit, and a service with no paths all still send", async (t) => {
+test("a broken or unreadable identity stops a send unless the person explicitly opts out", async (t) => {
   const bad = control(t);
   mkdirSync(bad.dir, { recursive: true });
-  writeFileSync(join(bad.dir, "agent-identity.json"), "{oops");
-  assert.deepEqual(bad.api["identity.get"]([]), { identity: null });
-  await bad.api["chat.send"](["c1", "hello"]);
-  assert.deepEqual(bad.sent.at(-1)[2], { delivery: "queue" });
+  const path = join(bad.dir, "agent-identity.json");
+  writeFileSync(path, "{oops");
+  const invalid = (error) => error instanceof ControlError && error.code === "IDENTITY_INVALID" && /--no-identity/.test(error.message);
+  assert.throws(() => bad.api["identity.get"]([]), invalid);
+  await assert.rejects(bad.api["chat.send"](["c1", "hello"]), invalid);
+  await assert.rejects(bad.api["chat.send"](["c1", "/tidy", { agreed: true, noIdentity: "true" }]), invalid);
   assert.equal(bad.lines.length, 1);
+  rmSync(path);
+  mkdirSync(path);
+  await assert.rejects(bad.api["chat.send"](["c1", "hello"]), invalid);
+  assert.equal(bad.sent.length, 0);
+  await bad.api["chat.send"](["c1", "mine", { noIdentity: true }]);
+  assert.deepEqual(bad.sent, [["c1", "mine", { delivery: "queue" }]]);
+});
 
+test("a saved identity that collides with a person is refused before the script or send handler", async (t) => {
+  const { api, workspace, sent } = control(t);
+  const { identity } = api["identity.set"]([{ name: "Gus" }]);
+  workspace.teamOf = () => ({ members: [{ id: identity.agentId }] });
+  await assert.rejects(api["chat.send"](["c1", "/tidy", { agreed: true }]), { code: "IDENTITY_INVALID" });
+  assert.equal(sent.length, 0);
+});
+
+test("a computer name that does not fit and a service with no paths still send", async (t) => {
   const long = control(t, { hostName: "x".repeat(90) });
   long.api["identity.set"]([{ name: "Gus" }]);
   await long.api["chat.send"](["c1", "hello"]);
@@ -317,6 +369,44 @@ test("`botkins identity` shows, sets and clears, in words and as JSON, and needs
   // The running service holds it: with none running, nothing is read or written behind its back.
   for (const argv of [["identity"], ["identity", "set", "Gus"], ["identity", "clear"]]) assert.equal((await botkins(argv, { service: fakeService({ running: false }) })).exit, EXIT.notRunning, argv.join(" "));
   for (const argv of [["identity", "bogus"], ["identity", "set"], ["identity", "set", "Gus", "Holloway"], ["identity", "clear", "now"]]) assert.equal((await botkins(argv, { service })).exit, EXIT.usage, argv.join(" "));
+});
+
+test("an external permission stays pending, even with --yes or a different sender queued behind it", async (t) => {
+  const { api, workspace } = control(t);
+  const from = externalAgentFrom(api["identity.set"]([{ name: "Gus" }]).identity);
+  const request = { id: "r1", chatId: "c1", kind: "permission", title: "Run a command" };
+  workspace.interactions.snapshot = () => [request];
+  workspace.active.set("c1", { agentOrigin: from });
+  const waiting = await api["chat.read"](["c1"]);
+  const pending = await api["interactions.list"]([]);
+  assert.equal(waiting.request.external, true);
+  assert.equal(pending[0].external, true);
+
+  // The receipt identifies this send even before the active request's origin has synced.
+  for (const [sender, view] of [[{ from }, { request, working: true }], [{}, waiting]]) {
+    const reads = [view, { working: false, messages: [] }];
+    const service = fakeService({ "chat.scriptCommand": null, "chat.send": { chatId: "c1", after: 0, ...sender }, "chat.read": () => reads.shift(), "chat.respond": null });
+    const result = await botkins(["chat", "Nova", "--chat", "c1", "-m", "Hi", "--yes", "--json"], { service });
+    assert.equal(service.calls.some(([name]) => name === "chat.respond"), false);
+    assert.equal(result.exit, EXIT.failed);
+    assert.equal(result.json().status, "Needs you");
+    assert.equal(result.json().requestId, request.id);
+  }
+  const service = fakeService({ "interactions.list": pending, "chat.respond": null });
+  const unattended = await botkins(["chats", "approve", "r1", "--json"], { service });
+  assert.equal(unattended.exit, EXIT.failed);
+  assert.equal(service.calls.some(([name]) => name === "chat.respond"), false);
+});
+
+test("a failed identity preflight never asks to run a script, and an agent's /compact is ordinary text", async () => {
+  const broken = fakeService({ "chat.scriptCommand": { name: "tidy" }, "identity.get": () => { throw new ControlError("Fix the identity.", "IDENTITY_INVALID"); } });
+  const refused = await botkins(["chat", "Nova", "--chat", "c", "-m", "/tidy", "--yes"], { service: broken });
+  assert.match(refused.err, /Fix the identity/);
+  assert.equal(broken.calls.some(([name]) => name === "chat.send"), false);
+  const from = externalAgentFrom({ agentId: "agent_" + "b".repeat(32), name: "Gus" });
+  const service = fakeService({ "chat.scriptCommand": null, "chat.send": { chatId: "c", after: 0, from }, "chat.read": { working: false, messages: [{ role: "assistant", text: "Reply to Gus" }] } });
+  const reply = await botkins(["chat", "Nova", "--chat", "c", "-m", "/compact", "--json"], { service });
+  assert.equal(reply.json().reply, "Reply to Gus");
 });
 
 test("`botkins chat --no-identity` says so in the mark, and a chat with nothing to say gives no mark", async () => {

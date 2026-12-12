@@ -1,6 +1,7 @@
 // A call from a paired device, on its way to the app's handlers: the link backend's `call`.
 // LinkHost passes only names in REMOTE_METHODS, and has already checked what the caller may do.
 import { deviceArgs } from "./folders.mjs";
+import { checkedAgentFrom, deviceSendOptions, projectPromptOptions } from "./link/methods.mjs";
 import { bundleCreateRefusal, roleOfMember } from "./link/team.mjs";
 
 /**
@@ -54,11 +55,9 @@ export function asPerson(name, args) {
     // A message marked as an outside agent's (link/methods.mjs agentFrom, or the command line's own
     // identity) is not a person's, whoever's device it arrived on: its "/name" is ordinary text, and
     // a mark of a person's that rode along with it goes too.
-    if (options.from?.kind === "agent") {
-      const { allowScript: _person, ...rest } = options;
-      return [args[0], args[1], rest, ...args.slice(3)];
-    }
-    return [args[0], args[1], { ...options, allowScript: true }, ...args.slice(3)];
+    const { allowScript: _person, from: rawFrom, ...rest } = options;
+    const from = checkedAgentFrom(rawFrom);
+    return [args[0], args[1], { ...rest, ...(from ? { from } : { allowScript: true }) }, ...args.slice(3)];
   }
   if (name === "retry") return [args[0], { allowScript: true }];
   return args;
@@ -66,6 +65,13 @@ export function asPerson(name, args) {
 
 export function deviceCall({ workspace, handlers, folders }) {
   return async (name, args, context = {}) => {
+    // A separate Link may have older checks or a stale team. Decide before any person handling.
+    if (name === "startProjectThread" || name === "startProjectJob") args = [args[0], projectPromptOptions(args[1])];
+    if (name === "send" && args[2] && typeof args[2] === "object") {
+      const options = deviceSendOptions(args[2], { bots: workspace.state.bots, team: workspace.teamOf?.() ?? workspace.state.team }, context);
+      if (options.from) return handlers.send(args[0], args[1], options);
+      args = [args[0], args[1], options];
+    }
     // A paired device is a person (the owner, or a member whose role the computer checked before this call).
     // A gadget's send is a person's words too, but spoken and transcribed: it never runs a script command.
     const checked = context.gadget ? await deviceArgs(folders, name, args) : asPerson(name, await deviceArgs(folders, name, args));

@@ -379,10 +379,8 @@ const AGENT_UNSHOWN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u034f\u115f\u1160\u180e\u3164\u
  * quietly beyond trimming a field's ends and writing `via`: a field that is too long, holds a
  * second line, a bracket or a character that takes no room, a key the marker does not hold, or an
  * id that is already a bot's or a person's here (`state.bots`, `state.team`, "owner") turns the
- * whole marker away, so the message goes as it would have without one rather than as half an
- * agent. An optional field with nothing in it is simply left out. Who may send one at all is
- * `remoteArgs`' to say (the owner's own device, never a member's, a gadget or a browser); this
- * only says what one is, so the app can check a marker again wherever a message reaches it.
+ * whole marker away. An optional field with nothing in it is simply left out. Use checkedAgentFrom
+ * when sending: dropping an agent's mark would turn its words into the owner's.
  */
 export function agentFrom(raw, state) {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
@@ -402,6 +400,31 @@ export function agentFrom(raw, state) {
   }
   if (!marker.name) return undefined;
   return { ...marker, via: "external" };
+}
+
+/** Other `from` values are private to Botkins. An agent mark, however, must survive or stop the send. */
+export function checkedAgentFrom(raw, state) {
+  if (raw?.kind !== "agent") return undefined;
+  const from = agentFrom(raw, state);
+  if (!from) throw new Error("The agent identity is invalid or its id is already in use. Nothing was sent.");
+  return from;
+}
+
+/** Both the Link and the receiving app check the caller. Author, script and routing grants are the app's alone. */
+export function deviceSendOptions(options, state, { principal, deviceKind, gadget, browser }) {
+  const { from, agentOrigin: _origin, author: _author, allowScript: _script, routerPolicy: _policy, dispatchModel: _model, ...rest } = options;
+  if (from?.kind !== "agent") return rest;
+  if (principal?.kind !== "owner" || gadget || browser || ![undefined, "phone", "desktop"].includes(deviceKind))
+    throw new Error("Only the owner's phone or computer can send a message from an outside agent.");
+  return { ...rest, from: checkedAgentFrom(from, state) };
+}
+
+/** Project launches have no wire sender. Only the host can supply a sender or a pipeline's turn and topic. */
+export function projectPromptOptions(options) {
+  if (!options || typeof options !== "object" || Array.isArray(options)) return {};
+  const { from, agentOrigin: _origin, author: _author, turn: _turn, topic: _topic, ...prompt } = options;
+  if (from?.kind === "agent") throw new Error("A project prompt cannot take an agent identity from its caller.");
+  return prompt;
 }
 
 // A folder on the computer: its whole path from the top of the disk, with no step that climbs.
@@ -788,10 +811,10 @@ function catalogArgs(method, args) {
  * (`context.uploads`, for `context.deviceId`); any other attachment is dropped without a word, and the
  * path kept is the file's real one. Its mentions are cleaned to the shapes above. Who a message
  * is from is never the device's to say as it likes: `context.principal` and `context.deviceKind`
- * are what the link itself knows of the caller (server.mjs), and with neither, a message carries
- * no mark at all.
+ * are what the link itself knows of the caller (server.mjs). An unnamed caller cannot send as an agent.
  */
-export function remoteArgs(method, args, { deviceId, uploads, state, principal, deviceKind } = {}) {
+export function remoteArgs(method, args, context = {}) {
+  const { deviceId, uploads } = context;
   // A chat's workspace files: a whole path that never climbs, a query (workspace-paths.mjs).
   const workspaceFiles = workspaceFileArgs(method, args);
   if (workspaceFiles) return workspaceFiles;
@@ -1121,14 +1144,7 @@ export function remoteArgs(method, args, { deviceId, uploads, state, principal, 
     return args;
   }
   if (method === "send" && args[2] && typeof args[2] === "object") {
-    // routerPolicy and dispatchModel are Botkins' own (routed work handing on its policy and model): never from a device.
-    // Who the message is from is not the device's word either: `author` is the member the link checked (the app
-    // stamps it, desktop/device-call.mjs), and `from` as sent could claim to be a bot of this workspace. Both go.
-    // The one mark that may come back is an outside agent's, checked whole (agentFrom), and only from the owner's
-    // own device: a member's message is the member's, a gadget's words are spoken and transcribed, and a browser
-    // is the least trusted thing paired here. A caller the link did not name gets no mark.
-    const { attachments, mentions, tz: rawTz, location: rawLocation, routerPolicy: _policy, dispatchModel: _model, author: _author, from: rawFrom, ...options } = args[2];
-    const from = principal?.kind === "owner" && deviceKind !== "gadget" && deviceKind !== "browser" ? agentFrom(rawFrom, state) : undefined;
+    const { attachments, mentions, tz: rawTz, location: rawLocation, ...options } = deviceSendOptions(args[2], args[2].from?.kind === "agent" ? context.state : undefined, context);
     const own = [];
     for (const item of Array.isArray(attachments) ? attachments : []) {
       const path = uploads?.ownFile(deviceId, item?.path);
@@ -1166,7 +1182,7 @@ export function remoteArgs(method, args, { deviceId, uploads, state, principal, 
       }
       if (Object.keys(loc).length > 0) location = loc;
     }
-    return [args[0], args[1], { ...options, ...(from && { from }), ...(tz && { tz }), ...(location && { location }), ...(own.length && { attachments: own }), ...(said.length && { mentions: said }) }];
+    return [args[0], args[1], { ...options, ...(tz && { tz }), ...(location && { location }), ...(own.length && { attachments: own }), ...(said.length && { mentions: said }) }];
   }
   if (method === "interjectTask") {
     const id = typeof args[0] === "string" ? args[0].trim() : "";
@@ -1189,7 +1205,7 @@ export function remoteArgs(method, args, { deviceId, uploads, state, principal, 
     if (data.attachments !== undefined) {
       if (!Array.isArray(data.attachments)) throw new Error("Attachments must be a list.");
       const kept = [];
-      const existing = data.id ? (state?.tasks ?? []).find((t) => t.id === data.id) : null;
+      const existing = data.id ? (context.state?.tasks ?? []).find((t) => t.id === data.id) : null;
       const existingByPath = new Map((existing?.attachments ?? []).map((a) => [a.path, a]));
       for (const item of data.attachments) {
         if (kept.length >= MAX_ATTACHMENTS) break;
@@ -2265,8 +2281,8 @@ export function coordinatorArgs(method, args) {
     const keep = (key) => (text(m?.[key], 200) ? { [key]: m[key] } : {});
     return [project, { botId: c.botId, ...(m && { model: { model: m.model, ...keep("provider"), ...keep("source") } }), ...(c.thinking && { thinking: c.thinking }), ...(c.routing != null && { routing: routingArg(c.routing) }) }];
   }
-  const o = args[1];
-  if (!o || typeof o !== "object" || Array.isArray(o) || !text(o.botId, 256)) throw new Error("Choose the bot for this thread.");
+  const o = projectPromptOptions(args[1]);
+  if (!text(o.botId, 256)) throw new Error("Choose the bot for this thread.");
   if (typeof o.prompt !== "string" || !o.prompt.trim() || o.prompt.length > 32000) throw new Error("Give the thread a prompt.");
   if (o.where !== undefined && !["worktree", "checkout", "chat"].includes(o.where)) throw new Error("Choose worktree, checkout or chat.");
   if (o.title !== undefined && !text(o.title, 200)) throw new Error("A title is 200 characters at most.");
@@ -2387,8 +2403,8 @@ export function jobArgs(method, args) {
     return [id(args[0], "project"), folder(args[1]), args[2]];
   }
   if (method === "startProjectJob") {
-    const options = args[1];
-    if (!options || typeof options !== "object" || Array.isArray(options)) throw new Error("Give the job a prompt.");
+    if (!args[1] || typeof args[1] !== "object" || Array.isArray(args[1])) throw new Error("Give the job a prompt.");
+    const options = projectPromptOptions(args[1]);
     const bots = Array.isArray(options.botIds) ? options.botIds : [];
     if (!bots.length || bots.length > 6 || !bots.every((bot) => typeof bot === "string" && bot && bot.length <= 200)) throw new Error("Choose 1 to 6 bots.");
     if (typeof options.prompt !== "string" || !options.prompt.trim() || options.prompt.length > 32000) throw new Error("Give the job a prompt.");

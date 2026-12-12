@@ -20,7 +20,8 @@ import { randomUUID } from "node:crypto";
 import { assertProject, canUseProject } from "./access.mjs";
 import { roleOfMember, visible } from "./link/team.mjs";
 import { defineTool } from "./providers/provider.mjs";
-import { turnLive } from "./child-work.mjs";
+import { agentOriginOf, turnLive } from "./child-work.mjs";
+import { agentFrom } from "./link/methods.mjs";
 import { unseenMessages } from "./groups.mjs";
 import { agentSpeaker } from "./team-turn.mjs";
 import { placeProjectCard } from "./link/project-cards.mjs";
@@ -121,6 +122,18 @@ export const COORDINATOR_WAKE_NOTE =
   "Run your Coordinator loop on them. If nothing needs saying to the person, answer exactly [SILENT].";
 
 const clip = (text, max) => (typeof text === "string" && text.length > max ? text.slice(0, max - 1) + "…" : text ?? "");
+const MIXED_ORIGINS = Symbol("mixed coordinator wake");
+const sameOrigin = (a, b) => a === b || (!!a?.agentId && a.agentId === b?.agentId);
+
+// A direct prompt has a display sender too. Recheck saved jobs before replay, including older ones with only `from`.
+export function projectPromptIdentity(context, state) {
+  const origin = agentOriginOf(context);
+  if (origin == null) return {};
+  const agentOrigin = agentFrom(origin, state);
+  const from = origin === context.from ? agentOrigin : agentFrom(context.from, state);
+  if (!agentOrigin || (context.from?.kind === "agent" && !sameOrigin(from, agentOrigin))) throw new Error("Invalid external agent identity for this project prompt.");
+  return { agentOrigin, ...(from && { from }) };
+}
 
 export class Coordinator {
   constructor(ws) {
@@ -129,6 +142,8 @@ export class Coordinator {
     this.wakes = new Map();
     /** Projects whose coordinator waits to be woken, with the depth of the work that asked. */
     this.pending = new Map();
+    /** An outside origin or MIXED_ORIGINS for a pending wake. Absence means an ordinary local wake. */
+    this.pendingOrigins = new Map();
     /** For tests: the fetch decision requests go through. */
     this.fetch = undefined;
     /** Projects with a wake decision in flight, so a second card doesn't ask again. */
@@ -262,21 +277,25 @@ export class Coordinator {
    * commands are not approved yet asks the person first when `ask` is given (a coordinator's turn), else refuses.
    * Returns { chatId, where, branch? }.
    */
-  async startThread(projectId, { botId, prompt, where = "worktree", title } = {}, { by = "person", ask, author, from, wake, turn } = {}) {
+  async startThread(projectId, { botId, prompt, where = "worktree", title } = {}, context = {}) {
+    const { by = "person", ask, author, wake, turn } = context;
+    const identity = projectPromptIdentity(context, this.ws.state);
+    if (by === "coordinator" && identity.agentOrigin && where !== "chat") throw new Error("An external agent can start only a plain chat.");
     const project = this.ws.projects.get(projectId);
     if (typeof prompt !== "string" || !prompt.trim() || prompt.length > MAX_PROMPT) throw new Error("Give the thread a prompt (up to 32,000 characters).");
     if (!["worktree", "checkout", "chat"].includes(where)) throw new Error("Choose worktree, checkout or chat.");
     const bot = this.ws.bot(botId);
     if (bot.hidden) throw new Error("Choose one of your bots.");
     assertProject(this.ws.state, bot, project);
+    const thread = { by, startedAt: Date.now(), ...(wake && { depth: wake.depth }), ...(identity.agentOrigin && { agentOrigin: identity.agentOrigin }) };
     let chatId;
     if (where === "chat") {
       chatId = this.ws.projects.startChat([bot.id], project.id);
       const chat = this.ws.chat(chatId);
       chat.title = clip(title?.trim() || prompt.trim().split("\n")[0], 80);
-      chat.thread = { by, startedAt: Date.now(), ...(wake && { depth: wake.depth }) };
+      chat.thread = thread;
       this.ws.save();
-      const turn = this.ws.submit(chatId, prompt, { delivery: "queue", keepTitle: true, ...(author && { author }), ...(from?.kind === "agent" && { from }) });
+      const turn = this.ws.submit(chatId, prompt, { delivery: "queue", keepTitle: true, ...(author && { author }), ...identity });
       turn?.catch?.((error) => console.error("Thread turn:", error?.message ?? error));
     } else {
       if (where === "worktree") {
@@ -294,10 +313,10 @@ export class Coordinator {
           await this.ws.jobs.approveSetup(project.id, undefined, info.hash);
         }
       }
-      [chatId] = await this.ws.jobs.start(project.id, { botIds: [bot.id], prompt, where, ...(title?.trim() && { topic: title.trim() }), ...(turn && { turn }), ...(from?.kind === "agent" && { from }) }, author);
+      [chatId] = await this.ws.jobs.start(project.id, { botIds: [bot.id], prompt, where, ...(title?.trim() && { topic: title.trim() }), ...(turn && { turn }), ...identity }, author);
       const chat = this.ws.chat(chatId);
       if (title?.trim()) chat.title = clip(title.trim(), 80);
-      chat.thread = { by, startedAt: Date.now(), ...(wake && { depth: wake.depth }) };
+      chat.thread = thread;
       this.ws.save();
     }
     const chat = this.ws.chat(chatId);
@@ -310,7 +329,7 @@ export class Coordinator {
       ...(chat.job?.branch && { branch: chat.job.branch }),
       where,
       by,
-    });
+    }, thread.agentOrigin);
     return { chatId, where, ...(chat.job?.branch && { branch: chat.job.branch }), ...(chat.job?.setup === "failed" && { setupError: chat.job.setupError }) };
   }
 
@@ -319,13 +338,17 @@ export class Coordinator {
    * woken. One task or thread has one live card (link/project-cards.mjs): a new event moves it to the end, updated,
    * and an event the card already shows posts nothing (returns null, so the caller neither wakes nor notifies).
    */
-  postCard(project, card) {
+  postCard(project, card, agentOrigin) {
     const chatId = this.ws.state.chats.find((c) => c.projectChat && c.projectId === project.id)?.id;
     if (!chatId) return null;
     const chat = this.ws.chat(chatId);
     const now = Date.now();
     const placed = placeProjectCard(chat, card, { now, id: randomUUID, text: (next) => cardText(next, (id) => this.ws.state.bots.find((b) => b.id === id)?.name ?? "A bot") });
     if (!placed) return null;
+    // The message outlives the waiting wake (restart, skipped gate, depth limit) and even its source thread.
+    // Keep the restriction off the display sender and out of the decision model's card.
+    if (agentOrigin === MIXED_ORIGINS) placed.message.mixedOrigins = true;
+    else if (agentOrigin) placed.message.agentOrigin = agentOrigin;
     // A turn running in the project chat saves its rows from an index on: a row taken out before it is saved again.
     if (placed.removed >= 0) {
       const run = this.ws.active.get(chat.id)?.run;
@@ -369,7 +392,10 @@ export class Coordinator {
       by: chat.thread.by,
     };
     chat.thread.reportedAt = Date.now();
-    if (this.postCard(project, card)) this.wake(project, chat.thread.depth ?? 0);
+    const started = agentOriginOf(chat.thread) ?? agentOriginOf(chat.job);
+    const ended = agentOriginOf(run) ?? agentOriginOf(chat.messages.findLast((m) => m.role === "user" && m.runId === run.id));
+    const agentOrigin = started && ended && !sameOrigin(started, ended) ? MIXED_ORIGINS : started ?? ended;
+    if (this.postCard(project, card, agentOrigin)) this.wake(project, chat.thread.depth ?? 0, agentOrigin);
   }
   /** A project's task finished, failed or came to review: its card, and the coordinator's wake. */
   taskMoved(task, to) {
@@ -388,12 +414,13 @@ export class Coordinator {
       ...(this.ws.pipelines?.stageName(task) && { stage: this.ws.pipelines.stageName(task) }),
       ...(task.gate?.waitingOn?.some((a) => a.kind === "person") && to === "review" && { needsYou: true }),
     };
-    if (!this.postCard(project, card)) return;
+    const agentOrigin = agentOriginOf(task);
+    if (!this.postCard(project, card, agentOrigin)) return;
     // A task the coordinator reviews already wakes it in the task's review chat (desktop/tasks.mjs): no second wake.
     const coordinator = coordinatorBotId(project);
     const reviewer = to === "review" ? this.ws.tasks?.resolveOrchestratorBotId(task) : null;
     if (reviewer && reviewer === coordinator) return;
-    this.wake(project, 0);
+    this.wake(project, 0, agentOrigin);
   }
 
   /**
@@ -401,61 +428,68 @@ export class Coordinator {
    * not seen yet from the transcript (desktop/groups.mjs catchUp gives them as data), so one wake covers several cards.
    * When the chat is busy the wake waits for its turn to end.
    */
-  wake(project, depth = 0) {
+  wake(project, depth = 0, agentOrigin) {
     if (!this.botOf(project) || this.ws.closing || depth >= WAKE_DEPTH) return false;
     const now = Date.now();
     const times = (this.wakes.get(project.id) ?? []).filter((t) => t > now - WAKE_WINDOW_MS);
     if (times.length >= WAKE_LIMIT) return false;
     const waiting = this.pending.get(project.id);
+    if (waiting !== undefined && !sameOrigin(this.pendingOrigins.get(project.id), agentOrigin)) agentOrigin = MIXED_ORIGINS;
+    if (agentOrigin) this.pendingOrigins.set(project.id, agentOrigin);
     this.pending.set(project.id, Math.max(waiting ?? 0, depth));
     if (waiting === undefined) setImmediate(() => this.flush(project.id));
     return true;
   }
+  clearWake(projectId) {
+    this.pending.delete(projectId);
+    this.pendingOrigins.delete(projectId);
+  }
+  // Workspace.memberTurn rechecks this same unseen batch just before catchUp, even on a new provider session.
+  matchesWake(chat, bot, agentOrigin) {
+    if (agentOrigin === MIXED_ORIGINS || (agentOrigin && !agentFrom(agentOrigin, this.ws.state))) return false;
+    const member = chat.members?.[bot.id];
+    return unseenMessages(chat, member?.seen ?? 0, member?.cardSeen).every((m) =>
+      (!m.projectCard && m.role !== "user") || (!m.mixedOrigins && sameOrigin(agentOriginOf(m), agentOrigin)));
+  }
   /** Sends a waiting wake when the project chat is free; with wake gating on, a decision model may skip it first. */
   flush(projectId) {
-    const depth = this.pending.get(projectId);
-    if (depth === undefined || this.ws.closing) return;
+    if (!this.pending.has(projectId) || this.ws.closing || this.gating.has(projectId)) return;
     const project = this.ws.state.projects?.find((p) => p.id === projectId);
     const bot = project && this.botOf(project);
     const chat = project && this.ws.state.chats.find((c) => c.projectChat && c.projectId === project.id);
-    if (!bot || !chat) return void this.pending.delete(projectId);
+    if (!bot || !chat) return this.clearWake(projectId);
     // The person's queued messages go first; their turn reads the cards too, so the wake is not needed.
     if (this.ws.active.has(chat.id)) return;
-    this.pending.delete(projectId);
-    if (this.ws.queues?.get(chat.id)?.length) return;
+    if (this.ws.queues?.get(chat.id)?.length) return this.clearWake(projectId);
     const routing = routingOf(project, this.ws.state.settings);
     if (routing?.gateWakes) {
-      // Keep the pending wake queued until the in-flight classification finishes, so a new blocker or review card
-      // arriving mid-flight is never dropped.
-      if (this.gating.has(projectId)) {
-        this.pending.set(projectId, Math.min(depth, this.pending.get(projectId) ?? depth));
-        return;
-      }
+      // Keep batching while the decision is in flight. Recheck origin and use the deepest request at send time.
+      if (!this.matchesWake(chat, bot, this.pendingOrigins.get(projectId))) return this.clearWake(projectId);
+      const seq = chat.cardSeq;
       this.gating.add(projectId);
-      this.gateWake(project, chat, routing)
-        .then((skip) => {
-          this.gating.delete(projectId);
-          if (!skip) this.sendWake(project, chat, bot, depth);
-          else if (this.pending.has(projectId)) setImmediate(() => this.flush(projectId));
-        })
-        .catch(() => {
-          this.gating.delete(projectId);
-          this.sendWake(project, chat, bot, depth);
-        });
+      this.gateWake(project, chat, routing).catch(() => false).then((skip) => {
+        this.gating.delete(projectId);
+        if (skip && chat.cardSeq === seq) this.clearWake(projectId);
+        else this.sendWake(project, chat, bot);
+      });
       return;
     }
-    this.sendWake(project, chat, bot, depth);
+    this.sendWake(project, chat, bot);
   }
-  sendWake(project, chat, bot, depth) {
-    if (this.ws.closing || this.ws.active.has(chat.id) || this.ws.queues?.get(chat.id)?.length) return;
+  sendWake(project, chat, bot) {
+    if (this.ws.closing || this.ws.active.has(chat.id)) return;
     const projectId = project.id;
+    const depth = this.pending.get(projectId);
+    const agentOrigin = this.pendingOrigins.get(projectId);
+    this.clearWake(projectId);
+    if (depth === undefined || this.ws.queues?.get(chat.id)?.length || !this.matchesWake(chat, bot, agentOrigin)) return;
     const now = Date.now();
     const times = (this.wakes.get(projectId) ?? []).filter((t) => t > now - WAKE_WINDOW_MS);
     if (times.length >= WAKE_LIMIT) return;
     times.push(now);
     this.wakes.set(projectId, times);
     try {
-      const turn = this.ws.reactionTurn(chat.id, "[Botkins] New result cards in this project chat.", { agent: { botId: bot.id }, coordinatorWake: depth + 1, title: "Coordinator" });
+      const turn = this.ws.reactionTurn(chat.id, "[Botkins] New result cards in this project chat.", { agent: { botId: bot.id }, coordinatorWake: depth + 1, title: "Coordinator", ...(agentOrigin && { agentOrigin }) });
       turn?.catch?.((error) => console.error("Coordinator wake:", error?.message ?? error));
     } catch (error) {
       console.error("Coordinator wake:", error?.message ?? error);
@@ -605,12 +639,7 @@ export class Coordinator {
       const newerCards = chat.messages
         .filter((m, i) => m.projectCard && (Number.isFinite(m.projectCard.seq) ? m.projectCard.seq > snapshotSeq : i >= snapshotLen))
         .map((m) => m.projectCard);
-      if (newerCards.length) {
-        if (newerCards.some((c) => c.state === "failed" || c.state === "blocked" || c.needsYou)) return false;
-        // Re-evaluate newer cards on the next flush instead of skipping them blindly.
-        this.pending.set(project.id, this.pending.get(project.id) ?? 0);
-        return false;
-      }
+      if (newerCards.length) return false;
       if (lastEvaluated?.projectCard) lastEvaluated.projectCard.wake = { skipped: skip, needs: Math.round(answers.needs_coordinator.p * 1000) / 1000, model: routing.model.model, latencyMs };
       // A skipped wake saves the Coordinator's wake turn, less the decision call (an estimate, never below 0).
       if (skip && coordinator) {
@@ -690,16 +719,19 @@ export class Coordinator {
     let started = 0;
     let edits = 0;
     const depth = run?.coordinatorWake ?? 0;
+    const origin = () => agentOriginOf(task) ?? agentOriginOf(run);
+    const external = !!origin();
     return [
       tool(
         "thread_start",
         "Open a thread in this project: a bot works on a prompt in a chat of its own, and a link card is posted here. " +
-          "where: \"worktree\" (default; its own git branch and folder, for code changes; the person brings it in later), \"checkout\" (the project's folder itself, one at a time) or \"chat\" (no folder, for research or writing). " +
+          (external ? "Only a plain chat is available for this request. " :
+            "where: \"worktree\" (default; its own git branch and folder, for code changes; the person brings it in later), \"checkout\" (the project's folder itself, one at a time) or \"chat\" (no folder, for research or writing). ") +
           "Its result comes back here as a card. The bot must have access to this project.",
         {
           bot: { type: "string", description: "The bot's name or id." },
           prompt: { type: "string", description: "What the bot should do, complete on its own: it sees only this." },
-          where: { type: "string", enum: ["worktree", "checkout", "chat"] },
+          where: { type: "string", enum: external ? ["chat"] : ["worktree", "checkout", "chat"] },
           title: { type: "string", description: "A short title for the thread (optional)." },
         },
         ["bot", "prompt"],
@@ -707,9 +739,10 @@ export class Coordinator {
           if (++started > MAX_THREADS_PER_TURN) throw new Error("Start at most " + MAX_THREADS_PER_TURN + " threads per reply.");
           const target = this.ws.state.bots.find((b) => !b.hidden && (b.id === ref || b.name.toLowerCase() === String(ref ?? "").toLowerCase()));
           if (!target) throw new Error("No bot is called “" + ref + "”.");
-          const effective = where ?? (p.folder ? "worktree" : "chat");
+          const agentOrigin = origin();
+          const effective = where ?? (p.folder && !agentOrigin ? "worktree" : "chat");
           const ask = async (view) => (await this.ws.interactions.request(chat, task, view)).action === "approve";
-          const result = await this.startThread(p.id, { botId: target.id, prompt, where: effective, title }, { by: "coordinator", ask, author: task?.author, ...(task?.from?.kind === "agent" && { from: task.from }), wake: { depth } });
+          const result = await this.startThread(p.id, { botId: target.id, prompt, where: effective, title }, { by: "coordinator", ask, author: task?.author, agentOrigin, wake: { depth } });
           if (result.declined) return "The person declined the worktree setup, so no thread was started.";
           return result;
         },
@@ -721,6 +754,7 @@ export class Coordinator {
         { text: { type: "string" } },
         ["text"],
         (p, { text }) => {
+          if (origin()) throw new Error("An external agent cannot edit the project Brief.");
           if (++edits > 5) throw new Error("Update the Brief at most 5 times per reply.");
           const brief = this.setBrief(p.id, text, bot.id);
           return { updated: true, length: brief.text.length };
@@ -733,7 +767,7 @@ export class Coordinator {
         [],
         (p) => this.status(p.id),
       ),
-    ];
+    ].filter((tool) => !external || tool.name !== "brief_update");
   }
 }
 

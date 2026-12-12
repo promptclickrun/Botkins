@@ -16,8 +16,8 @@
 // beside telemetry.json and for the same reason: it is this host's own, not a setting of the
 // workspace and not a line of the terminal host's config, so the desktop app's socket has it too.
 // Clearing takes the name and the rest away and keeps the id in the file, so setting an identity
-// again later is the same agent coming back, not a new one. A file that can't be read as an
-// identity counts as none set, with one line in the log: it never stops a message going out.
+// again later is the same agent coming back, not a new one. Only a missing file or that id alone
+// means no identity. A broken file must never turn an agent's message into the owner's.
 //
 // Every field is one line of plain text. Control characters, marks that turn text around and
 // characters that take no room are refused (desktop/shown-text.mjs, the wide list), and so are
@@ -26,12 +26,23 @@
 // it and can choose another name. The wide list also turns away an emoji built from a joiner or
 // a variation selector (a family, a heart with its selector): one plain emoji is what fits here.
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { writeAtomic } from "../atomic-write.mjs";
+import { agentOriginOf } from "../child-work.mjs";
 import { hasUnshown } from "../shown-text.mjs";
 
 export const AGENT_IDENTITY_FILE = "agent-identity.json";
+// Only the in-process control API can stamp a project launch. A JSON or IPC caller cannot supply this key.
+export const PROJECT_SENDER = Symbol("project sender");
+
+/** Check the turn that asked, not the current identity file or a later send queued in this chat. */
+export function externalPermission(workspace, request) {
+  if (request?.kind !== "permission") return false;
+  const task = workspace.interactions.entries?.get(request.id)?.task ?? workspace.active.get(request.chatId);
+  return !!agentOriginOf(task);
+}
+
 /** An outside agent's id, as this file mints it and as a message's `from` carries it. */
 export const AGENT_ID = /^agent_[0-9a-f]{32}$/;
 /** The fields an identity holds, and how long each may be (in characters, as JavaScript counts them). */
@@ -80,7 +91,7 @@ const fieldOrNone = (field, value) => {
  * brackets in it) is left out rather than cut down, and never stops the message.
  */
 export function externalAgentFrom(identity, hostName) {
-  if (!identity || !AGENT_ID.test(identity.agentId ?? "") || !identity.name) return null;
+  if (typeof identity?.agentId !== "string" || !AGENT_ID.test(identity.agentId) || !identity.name) return null;
   const host = fieldOrNone("hostName", hostName);
   return {
     kind: "agent",
@@ -107,26 +118,28 @@ export function externalAgentFrom(identity, hostName) {
  *   { agentId, name, role?, about?, source?, emoji? }, or null when none is set.
  */
 export function createAgentIdentity({ dataDir, log } = {}) {
-  const dir = () => {
+  const file = () => {
     const found = typeof dataDir === "function" ? dataDir() : dataDir;
-    return typeof found === "string" && found ? found : null;
+    return typeof found === "string" && found ? join(found, AGENT_IDENTITY_FILE) : null;
   };
-  const file = () => (dir() ? join(dir(), AGENT_IDENTITY_FILE) : null);
   // One line for one bad file, not one for every message sent while it sits there.
   let complained = null;
-  const complain = (path, why, mark) => {
+  const invalid = (path, why, mark, agentId = null) => {
     const said = path + " " + why + " " + mark;
-    if (complained === said) return;
-    complained = said;
-    try {
-      log?.("The agent identity in " + path + " " + why + ", so no identity is set and messages go out as you. Set one again with `botkins identity set <name>`, or take the file away.");
-    } catch {
-      // A log that can't be written never stops a message.
+    const problem = "The agent identity in " + path + " " + why + ". Fix the file, set or clear the identity, or use --no-identity to send as yourself.";
+    if (complained !== said) {
+      complained = said;
+      try {
+        log?.(problem);
+      } catch {
+        // The caller still gets the refusal if the log can't be written.
+      }
     }
+    return { agentId, identity: null, problem };
   };
 
   /**
-   * The file as it stands: { agentId, identity, unreadable? }. `agentId` is the id worth keeping
+   * The file as it stands: { agentId, identity, problem?, unreadable? }. `agentId` is the id worth keeping
    * even when the rest is not an identity (a cleared file, or one somebody edited badly), and
    * `identity` is set only when the whole of it passes the same checks a set does. A file that
    * is there but can't be read at all is `unreadable`: nothing may be written over it blind, or
@@ -135,31 +148,26 @@ export function createAgentIdentity({ dataDir, log } = {}) {
   const read = () => {
     const path = file();
     if (!path) return { agentId: null, identity: null };
-    let text;
+    let bytes;
     try {
-      text = readFileSync(path, "utf8");
+      const entry = lstatSync(path, { throwIfNoEntry: false });
+      if (!entry) return { agentId: null, identity: null };
+      if (!entry.isFile()) return { ...invalid(path, "is not a regular file", entry.mode), unreadable: true };
+      bytes = readFileSync(path);
     } catch (error) {
-      if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return { agentId: null, identity: null };
-      complain(path, "can't be read (" + (error?.code ?? "an error") + ")", error?.code ?? "");
-      return { agentId: null, identity: null, unreadable: true };
+      return { ...invalid(path, "can't be read (" + (error?.code ?? "an error") + ")", error?.code ?? ""), unreadable: true };
     }
     let saved;
     try {
-      saved = JSON.parse(text);
+      saved = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } catch {
-      complain(path, "is not JSON that can be read", text.length);
-      return { agentId: null, identity: null };
+      return invalid(path, "is not valid UTF-8 JSON", bytes.length);
     }
-    if (saved === null || typeof saved !== "object" || Array.isArray(saved) || !AGENT_ID.test(saved.agentId ?? "")) {
-      complain(path, "holds no agent id this version knows", text.length);
-      return { agentId: null, identity: null };
-    }
+    if (typeof saved?.agentId !== "string" || !AGENT_ID.test(saved.agentId)) return invalid(path, "holds no agent id this version knows", bytes.length);
     const agentId = saved.agentId;
-    // A cleared identity is the id on its own. Fields with no name among them are not an identity either.
-    if (saved.name === undefined) {
-      if (IDENTITY_FIELDS.some((field) => saved[field] !== undefined)) complain(path, "holds an identity with no name", text.length);
-      return { agentId, identity: null };
-    }
+    const keys = Object.keys(saved);
+    if (keys.length === 1) return { agentId, identity: null };
+    if (keys.some((key) => key !== "agentId" && !IDENTITY_FIELDS.includes(key))) return invalid(path, "holds an unknown field", bytes.length, agentId);
     try {
       const identity = { agentId };
       for (const field of IDENTITY_FIELDS) {
@@ -170,8 +178,7 @@ export function createAgentIdentity({ dataDir, log } = {}) {
       complained = null;
       return { agentId, identity };
     } catch {
-      complain(path, "holds an identity that does not pass the checks a set does", text.length);
-      return { agentId, identity: null };
+      return invalid(path, "holds an invalid name or profile field", bytes.length, agentId);
     }
   };
 
@@ -179,7 +186,7 @@ export function createAgentIdentity({ dataDir, log } = {}) {
     const path = file();
     if (!path) throw new IdentityError("This copy of Botkins has no data folder to keep an agent identity in.", "UNSUPPORTED");
     try {
-      mkdirSync(dir(), { recursive: true, mode: 0o700 });
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
       // writeAtomic makes the file 0600 and puts it in place in one rename (desktop/atomic-write.mjs).
       writeAtomic(path, JSON.stringify(state, null, 2) + "\n");
     } catch (error) {
@@ -195,13 +202,11 @@ export function createAgentIdentity({ dataDir, log } = {}) {
 
   return {
     file,
-    /** The identity that is set, or null. Never throws: a message goes out whatever this file holds. */
+    /** Only a missing or explicitly cleared identity permits an ordinary person send. */
     get() {
-      try {
-        return read().identity;
-      } catch {
-        return null;
-      }
+      const state = read();
+      if (state.problem) throw new IdentityError(state.problem, "IDENTITY_INVALID");
+      return state.identity;
     },
     /**
      * Sets the identity and answers it. A name is always needed. A field that is named changes,

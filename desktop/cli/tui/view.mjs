@@ -139,10 +139,10 @@ const tabLines = {
       const body = [];
       for (const message of reading.messages) {
         // An outside agent's message is its own, never "you" (desktop/link/methods.mjs agentFrom).
-        const agent = message.role === "user" && message.from?.kind === "agent" ? shownText(String(message.from.name ?? "")).slice(0, 24) || "agent" : "";
-        const who = agent ? c.yellow(agent) : message.role === "user" ? c.cyan("you") : c.green(reading.bot ?? "bot");
+        const agent = message.role === "user" && message.from?.kind === "agent";
+        const who = agent ? c.yellow((shownText(String(message.from.name ?? "")) || "Agent") + " (external agent)") : fit(message.role === "user" ? c.cyan("you") : c.green(reading.bot ?? "bot"), 4);
         const text = String(message.text ?? "").split("\n");
-        text.forEach((part, index) => body.push((index ? "     " : fit(who, 4) + " ") + part));
+        text.forEach((part, index) => body.push((index ? "     " : who + " ") + part));
         body.push("");
       }
       if (reading.working) body.push(c.green(reading.bot ?? "bot") + "  " + (reading.stream || c.dim("working…")));

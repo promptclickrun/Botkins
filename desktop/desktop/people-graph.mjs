@@ -12,7 +12,7 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { writeAtomic } from "./atomic-write.mjs";
-import { turnLive } from "./child-work.mjs";
+import { agentOriginOf, turnLive } from "./child-work.mjs";
 import { defineTool } from "./providers/provider.mjs";
 import {
   BOT_ID_RE,
@@ -2581,7 +2581,7 @@ export function explainPeopleGraph(ws, opts = {}) {
 export function peopleTools(ws, bot, chat, run, task, { catalog = false } = {}) {
   if (!catalog && !isOwnerOnlyChat(ws, chat)) return [];
   // An outside agent's turn reads the people and never changes them (as memory.mjs).
-  const readOnly = !!(chat.helper || run?.panelId || run?.scheduleId || run?.taskId || run?.workflowRunId || task?.from?.kind === "agent");
+  const readOnly = !!(chat.helper || run?.panelId || run?.scheduleId || run?.taskId || run?.workflowRunId || agentOriginOf(task));
   let updates = 0;
 
   const tool = (name, description, properties, required, handler) =>

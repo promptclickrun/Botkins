@@ -20,6 +20,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeAtomic } from "./atomic-write.mjs";
 import { isOwnerOnlyChat } from "./continuity-guard.mjs";
+import { agentOriginOf } from "./child-work.mjs";
 import { isBackgroundTurn } from "./background-sync.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
 
@@ -310,7 +311,7 @@ export function extractImessageSendTargets(args, { resolvedChat = null } = {}) {
 /** Whether standing recipient grants may apply to an interactive card callback (private owner chat + owner caller only). */
 export function canUseRecipientGrantsForCard(ws, chat, run, caller = "owner") {
   if (!ws || !chat) return false;
-  if (caller !== "owner") return false;
+  if (caller !== "owner" || agentOriginOf(run)) return false;
   if (isBackgroundTurn(chat, run) || isRoutineChat(chat)) return false;
   if (run?.taskId || run?.workflowRunId || run?.reaction || run?.recovery?.proactiveCheck) return false;
   if (chat.helper || chat.subagent || chat.channel || chat.temporary || chat.hostDispatch) return false;
@@ -336,7 +337,7 @@ function membershipKnownPrivate(ws, chat) {
 /** Whether standing recipient grants may apply in this turn (interactive, private owner chat only). */
 export function canUseRecipientGrants(ws, chat, run, task) {
   if (!ws || !chat || !task) return false;
-  if (task.unattended || task.stopped || task.ended) return false;
+  if (agentOriginOf(task) || task.unattended || task.stopped || task.ended) return false;
   if (typeof ws.accessForTurn === "function" && ws.accessForTurn(chat, task)?.member) return false;
   return canUseRecipientGrantsForCard(ws, chat, run, "owner");
 }
@@ -707,7 +708,7 @@ export async function evaluateRecipientSendApproval({
   allowAngleBracket = false,
   accountOverride = null,
 }) {
-  if (!ws || !chat || !task || task.stopped || task.ended || ws.closing) return { allow: false };
+  if (!ws || !chat || !task || task.stopped || task.ended || ws.closing || agentOriginOf(task) || agentOriginOf(run)) return { allow: false };
   const grants = ws.recipientGrants ?? null;
   const botId = typeof bot === "string" ? bot : bot?.id ?? "";
   const botName = (typeof bot === "object" && bot?.name) || botId;

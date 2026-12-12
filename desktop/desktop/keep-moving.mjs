@@ -11,6 +11,8 @@
 // Every rule yields to the person: a question to them, an open request, Stop, a message waiting
 // in the queue, or a routine or Proactive run all end the chain instead of continuing it.
 
+import { agentOriginOf } from "./child-work.mjs";
+
 /** Continuations in one chain, of both kinds together. */
 export const MAX_CONTINUATIONS = 8;
 /** Of those, how many may be the "next step" catch. */
@@ -148,12 +150,11 @@ export function nextMove({ text, todos, chain, blocked }) {
  * messages still go together, and two agents never do. A bot's mark is left as it always was: a
  * task's or a teammate's turn is the person's to steer.
  */
-export const senderKey = (item) =>
-  item?.from?.kind === "agent"
-    ? "agent:" + (typeof item.from.agentId === "string" ? item.from.agentId : "")
-    : item?.author?.memberId
-      ? "member:" + item.author.memberId
-      : "owner";
+export function senderKey(item) {
+  const origin = agentOriginOf(item);
+  if (origin) return (item.from?.kind === "agent" ? "agent:" : "delegated:") + (origin.agentId ?? "");
+  return item?.author?.memberId ? "member:" + item.author.memberId : "owner";
+}
 
 /**
  * Whether a queued message may be read together with the ones beside it: a command (`/compact`) and a

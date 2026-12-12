@@ -27,7 +27,7 @@ import { dirname, join, posix, relative, sep } from "node:path";
 import { defineTool } from "./providers/provider.mjs";
 import { botAccess, canUseProject, globalAccess } from "./access.mjs";
 import { slug } from "./integrations.mjs";
-import { turnLive } from "./child-work.mjs";
+import { agentOriginOf, turnLive } from "./child-work.mjs";
 
 export const GUIDE = "WIKI.md";
 export const INDEX = "index.md";
@@ -1059,7 +1059,7 @@ export class Wiki {
    */
   tools(bot, chat, run, task) {
     // An outside agent's turn reads the wiki and never writes what every bot reads later.
-    const readOnly = !!(chat.helper || run?.panelId || run?.scheduleId || run?.taskId || run?.workflowRunId || task?.from?.kind === "agent");
+    const readOnly = !!(chat.helper || run?.panelId || run?.scheduleId || run?.taskId || run?.workflowRunId || agentOriginOf(task));
     const bots = [bot];
     let changes = 0;
     const tool = (name, description, properties, required, handler) =>
