@@ -2136,14 +2136,14 @@ function ChatViewBody({
           </small>
         </div>}
         <div className="chathead-tools">
-          {project && (
+          {project && (!paneAsDrawer || project.folder) && (
             <div className="project-tag">
-              <span className="project-label" title={chat.folder ?? project.folder ?? project.name}>
+              {!paneAsDrawer && <span className="project-label" title={chat.folder ?? project.folder ?? project.name}>
                 {project.folder ? <FolderGit2 size={13} /> : <FolderKanban size={13} />}
                 <span>{project.name}</span>
                 {project.folders && project.folder && <small>{chat.folder ?? project.folder}</small>}
                 {project.folder && <em>{modeLabels[mode].label}</em>}
-              </span>
+              </span>}
               {project.folder && (
                 <button
                   className="chathead-icon"

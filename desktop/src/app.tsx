@@ -440,6 +440,7 @@ function App() {
   // Where Projects opens; `n` remounts the page for each visit (src/Projects.tsx).
   const [projectTarget, setProjectTarget] = useState<ProjectsTarget>({ n: 0 });
   const [visibleProjectChat, setVisibleProjectChat] = useState<string>();
+  const waiting = useMemo(() => state ? inboxCount(state) : 0, [state?.requests, state?.tasks, state?.team, state?.remote]);
   // Where Tasks opens: an optional task/epic id or project filter (src/Tasks.tsx).
   const [taskTarget, setTaskTarget] = useState<TasksTarget>({ n: 0 });
   // Where the Wiki opens: a page's path, or its home (src/Wiki.tsx).
@@ -1308,7 +1309,6 @@ function App() {
   // All keeps one order, so a tile is where it was after it is pinned or moved on the menu.
   const allowedPlaces = placeOrder(state.settings.sidebar?.order).filter(placeAllowed);
   const canInbox = canChat || placeAllowed("Work");
-  const waiting = canInbox ? inboxCount(state) : 0;
   const menuRows = menuPlaces(state.settings.sidebar).filter(placeAllowed);
   // What the command palette searches. Only built while it is open, so a closed palette costs nothing.
   const paletteSource: PaletteSource | null = palette
@@ -1587,7 +1587,7 @@ function App() {
           </div>
         ) : deferredChat && deferredBot && workspaceProject ? (
           <ProjectWorkspace
-            key={workspaceProject.id}
+            key={JSON.stringify([host, workspaceProject.id])}
             state={state}
             project={workspaceProject}
             chat={deferredChat}

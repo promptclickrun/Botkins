@@ -1,7 +1,6 @@
-import { waitingTasks } from "./WorkBar";
-import { actorKey, buildTaskInbox } from "./shared/taskViews";
-import { gateWaitsOn } from "./shared/taskPipelines";
-import { memberTeam, teamCan } from "./teamAccess";
+import { actorKey, buildTaskInbox } from "./shared/taskViews.ts";
+import { gateWaitsOn } from "./shared/taskPipelines.ts";
+import { memberTeam, teamCan } from "./teamAccess.ts";
 import type { AgentRequest, Bot, BotTask, Chat, Project, Run, State } from "./types";
 
 export type InboxRow = {
@@ -10,6 +9,7 @@ export type InboxRow = {
   time: number;
   request?: AgentRequest;
   task?: BotTask;
+  summary?: string;
   run?: Run;
   chat?: Chat;
   project?: Project;
@@ -39,7 +39,7 @@ function access(state: State) {
 }
 
 // The sidebar only needs decisions. Don't walk the run history or load any transcripts for it.
-function decisions(state: State, rights = access(state)) {
+export function inboxDecisions(state: State, rights = access(state)) {
   const rows = new Map<string, InboxRow>();
   for (const request of rights.chat ? state.requests ?? [] : []) {
     if (!rights.inScope(request)) continue;
@@ -48,34 +48,29 @@ function decisions(state: State, rights = access(state)) {
     rows.set(key, { key, group: "needs", time: request.time ?? 0, request });
   }
 
-  // WorkBar defines active assignments (never Later). The board additionally resolves inherited
-  // reviewers, member-owned blockers and gates whose approver isn't the task's normal reviewer.
+  // The board resolves inherited reviewers and assignments. Later is not a live decision.
   const { tasks, me } = rights;
-  const assigned = tasks.filter(t => t.status === "ready" || t.status === "working");
-  const waiting = waitingTasks({ ...state, tasks: assigned });
-  const reviews = tasks.filter(t => t.status === "review" || t.status === "blocked");
   const epics = new Map(tasks.filter(t => t.kind === "epic").map(t => [t.id, t]));
   const myKey = actorKey({ kind: "person", id: me });
-  for (const { task } of buildTaskInbox(reviews, me, [], epics)) {
+  for (const { task, reason, summary } of buildTaskInbox(tasks.filter(t => t.status !== "later"), me, [], epics)) {
     if (!task) continue;
-    if (task.gate && !gateWaitsOn(task, me)) continue;
-    if (task.gate?.kind.startsWith("reviewers") && task.reviewDecisions?.[myKey]) continue;
-    waiting.push(task);
-  }
-  for (const task of waiting) {
+    if (task.gate && reason !== "assigned") {
+      if (!gateWaitsOn(task, me)) continue;
+      if (task.gate.kind.startsWith("reviewers") && task.reviewDecisions?.[myKey]) continue;
+    }
     const key = "task:" + task.id;
-    rows.set(key, { key, group: "needs", time: task.updatedAt, task });
+    rows.set(key, { key, group: "needs", time: task.updatedAt, task, summary });
   }
   return rows;
 }
 
 export function inboxCount(state: State) {
-  return decisions(state).size;
+  return inboxDecisions(state).size;
 }
 
 export function inboxRows(state: State, now = Date.now()): InboxRow[] {
   const rights = access(state);
-  const items = decisions(state, rights);
+  const items = inboxDecisions(state, rights);
   const chats = new Map(rights.view ? state.chats.filter(rights.inScope).map(c => [c.id, c]) : []);
   const projects = new Map(rights.owner ? state.projects?.map(p => [p.id, p]) : []);
   const bots = new Map(rights.view ? state.bots.filter(rights.inScope).map(b => [b.id, b]) : []);

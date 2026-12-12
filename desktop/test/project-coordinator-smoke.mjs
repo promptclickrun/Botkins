@@ -102,6 +102,9 @@ try {
   await shot("coordinator-chat");
   await context.getByRole("button", { name: "Edit the brief" }).click();
   await context.getByRole("textbox", { name: "Brief" }).fill("# Goals\nShip before spring.\n\n# Decisions\nUse the existing CMS.\nPricing goes above the fold.");
+  await studioTab("Files").click();
+  await studioTab("Plan").click();
+  await expect(context.getByRole("textbox", { name: "Brief" })).toHaveValue(/Pricing goes above the fold\./);
   await context.getByRole("button", { name: "Save" }).click();
   await expect(context).toContainText("Pricing goes above the fold.");
   await expect(context).toContainText("by you");

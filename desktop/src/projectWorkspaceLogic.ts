@@ -3,7 +3,8 @@
 // No DOM, React or extensionless relative runtime imports, so test/*.test.mjs runs it directly.
 import type { Bot, BotTask, Chat, Project, State } from "./types";
 import { briefByline, cardBadge, cardCaption, cardTarget, taskChatIds, threadMatches, type CardTone, type ThreadFilter } from "./shared/projectCoordinator.ts";
-import { buildTaskInbox, effectiveAssignee } from "./shared/taskViews.ts";
+import { effectiveAssignee } from "./shared/taskViews.ts";
+import { inboxDecisions } from "./inboxQueue.ts";
 
 export type ThreadStatus = "needs-you" | "working" | null;
 export type ThreadChip = { label: string; tone: CardTone } | null;
@@ -108,9 +109,6 @@ export function projectMembers(state: Pick<State, "bots" | "settings">, project:
 
 export type AttentionItem = { id: string; kind: "thread" | "task"; title: string; subtitle: string; badge: string; tone: "warning" | "negative"; time: number; botId?: string; chatId?: string; taskId?: string };
 
-/** The person the Inbox is built for: a team member's id, else the owner (as src/Tasks.tsx picks it). */
-export const inboxPersonId = (state: Pick<State, "team">): string => (state.team && "me" in state.team ? state.team.me.memberId : "owner");
-
 /** What a task's pipeline gate waits for, in words (`gate.reason` is a code such as bring_in or setup). */
 export function gateReasonLabel(gate: BotTask["gate"] | undefined): string {
   if (!gate) return "";
@@ -127,29 +125,24 @@ export function gateReasonLabel(gate: BotTask["gate"] | undefined): string {
 
 const BADGE: Record<string, string> = { request: "Needs you", review: "Review", blocked: "Blocked", assigned: "Assigned to you" };
 
-/**
- * What in this project waits on the person, exactly as the Tasks Inbox counts it (shared/taskViews buildTaskInbox):
- * requests in this project's chats, reviews and gates waiting on them, blocked tasks, and tasks assigned to them.
- */
-export function projectAttention(state: Pick<State, "chats" | "bots" | "requests" | "tasks" | "team">, projectId: string): AttentionItem[] {
+/** Scope the same decisions as the sidebar to the project's current chats and tasks. */
+export function projectAttention(state: State, projectId: string, decisions = inboxDecisions(state)): AttentionItem[] {
   const botName = (id?: string | null) => (id ? state.bots.find((b) => b.id === id)?.name : undefined);
   const chats = new Map(state.chats.filter((c) => c.projectId === projectId && !c.archived).map((c) => [c.id, c]));
-  const all = (state.tasks ?? []).filter((t) => t.status !== "archived");
-  const tasks = all.filter((t) => t.projectId === projectId && t.kind !== "epic");
-  const epics = new Map(all.filter((t) => t.kind === "epic").map((t) => [t.id, t]));
-  const requests = (state.requests ?? [])
-    .filter((r) => chats.has(r.chatId))
-    .map((r) => ({ id: r.id, title: r.title, chatId: r.chatId, botId: r.botId, at: r.time ?? chats.get(r.chatId)?.time }));
-  return buildTaskInbox(tasks, inboxPersonId(state), requests, epics).map((item): AttentionItem => {
-    if (item.reason === "request") {
-      const chat = chats.get(item.requestChatId!);
-      return { id: item.id, kind: "thread", title: chat?.projectChat ? "Project chat" : chat?.title || "Thread", subtitle: [botName(item.requestBotId), item.requestTitle || item.summary].filter(Boolean).join(" · "), badge: BADGE.request, tone: "warning", time: item.updatedAt, botId: item.requestBotId, chatId: item.requestChatId };
+  const items: AttentionItem[] = [];
+  for (const { request, task, time, summary } of decisions.values()) {
+    if (request && !request.nodeJob) {
+      const chat = chats.get(request.chatId);
+      if (!chat) continue;
+      items.push({ id: "req:" + request.id, kind: "thread", title: chat.projectChat ? "Project chat" : chat.title || "Thread", subtitle: [botName(request.botId), request.title].filter(Boolean).join(" · "), badge: BADGE.request, tone: "warning", time, botId: request.botId, chatId: chat.id });
     }
-    const task = item.task!;
+    if (!task || task.projectId !== projectId) continue;
     const actor = effectiveAssignee(task);
     const botId = actor?.kind === "bot" ? actor.id : undefined;
-    return { id: item.id, kind: "task", title: task.title, subtitle: [botName(botId), item.summary].filter(Boolean).join(" · "), badge: BADGE[item.reason], tone: item.reason === "blocked" ? "negative" : "warning", time: item.updatedAt, botId, taskId: task.id };
-  });
+    const reason = task.status === "review" || task.status === "blocked" ? task.status : "assigned";
+    items.push({ id: reason + ":" + task.id, kind: "task", title: task.title, subtitle: [botName(botId), summary].filter(Boolean).join(" · "), badge: BADGE[reason], tone: reason === "blocked" ? "negative" : "warning", time, botId, taskId: task.id });
+  }
+  return items;
 }
 
 export type ProjectActivityItem = { id: string; kind: "card" | "run" | "task" | "todo" | "brief"; title: string; detail?: string; badge?: { label: string; tone: CardTone }; botId?: string; time: number; chatId?: string; taskId?: string; tabTarget?: StudioTab };

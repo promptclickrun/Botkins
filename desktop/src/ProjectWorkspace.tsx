@@ -156,8 +156,8 @@ export default function ProjectWorkspace({
     return () => onVisibleChat(undefined);
   }, [chatVisible, chat.id, onVisibleChat]);
   const setChatVisible = useCallback((next: boolean) => (narrow ? setDrawerChatOpen(next) : setDesktopChatOpen(next)), [narrow]);
-  const openInDock = useCallback((id: string) => { openChat(id); if (!chatVisible) setChatVisible(true); }, [openChat, chatVisible, setChatVisible]);
-  const openOwnInDock = useCallback(() => { openProjectChat(); if (!chatVisible) setChatVisible(true); }, [openProjectChat, chatVisible, setChatVisible]);
+  const openInDock = (id: string) => { setChatVisible(true); openChat(id); };
+  const openOwnInDock = () => { setChatVisible(true); openProjectChat(); };
 
   useEffect(() => {
     if (!narrow || !chatVisible || menu) return;
@@ -194,8 +194,8 @@ export default function ProjectWorkspace({
   const counts = useMemo(() => taskCounts(state.tasks ?? [], project.id), [state.tasks, project.id]);
   const taskSummary = useMemo(() => projectTasksSummary(state.tasks ?? [], project.id, taskFilter), [state.tasks, project.id, taskFilter]);
   const pipeline = useMemo(() => findPipeline(state.workflows, project.defaultPipelineId), [state.workflows, project.defaultPipelineId]);
-  const attention = useMemo(() => projectAttention(state, project.id), [state.chats, state.bots, state.requests, state.tasks, project.id]);
-  const activity = useMemo(() => projectActivity(state, project, activityLimit), [state.chats, state.bots, state.runs, state.tasks, project.id, project.todos, project.brief, activityLimit]);
+  const attention = useMemo(() => projectAttention(state, project.id), [state.chats, state.bots, state.requests, state.tasks, state.team, state.remote, project.id]);
+  const activity = useMemo(() => tab === "activity" ? projectActivity(state, project, activityLimit) : undefined, [tab, state.chats, state.bots, state.runs, state.tasks, project.id, project.todos, project.brief, activityLimit]);
   const attachedSpaces = useMemo(() => (spacesOn ? (state.spaces ?? []).filter((s) => s.projectId === project.id) : []), [spacesOn, state.spaces, project.id]);
   const projectPanels = useMemo(() => (state.panels ?? []).filter((p) => p.projectId === project.id), [state.panels, project.id]);
 
@@ -282,7 +282,7 @@ export default function ProjectWorkspace({
               const Icon = TAB_ICONS[id];
               const active = tab === id;
               const badge = id === "threads" ? shown.all : id === "tasks" ? taskSummary.openCount : id === "files" ? filesCount : 0;
-              const alert = (id === "threads" && attention.some((a) => a.kind === "thread")) || (id === "tasks" && (taskSummary.counts.blocked > 0 || taskSummary.counts.review > 0));
+              const alert = (id === "threads" && attention.some((a) => a.kind === "thread")) || (id === "tasks" && attention.some((a) => a.kind === "task"));
               return (
                 <button key={id} id={"studio-tab-" + id} type="button" role="tab" aria-selected={active} aria-controls={"studio-panel-" + id} tabIndex={active ? 0 : -1} className={"studio-tab" + (active ? " active" : "")} onClick={() => selectTab(id)}>
                   <Icon size={15} strokeWidth={2} aria-hidden="true" />
@@ -343,8 +343,8 @@ export default function ProjectWorkspace({
             </div>
           )}
 
-          <div key={tab} className="studio-scroll">
-            {tab === "plan" && (
+          {/* Keep the brief editor and unsaved text local to this project across tab switches. */}
+          <div className="studio-scroll" hidden={tab !== "plan"}>
               <div className="studio-paper">
                 <div className="studio-doc-head">
                   <div className="studio-doc-title-row">
@@ -512,8 +512,8 @@ export default function ProjectWorkspace({
                   )}
                 </section>
               </div>
-            )}
-
+          </div>
+          <div key={tab} className="studio-scroll" hidden={tab === "plan"}>
             {tab === "threads" && (
               <div className="studio-directory">
                 <div className="studio-dir-head">
@@ -662,7 +662,7 @@ export default function ProjectWorkspace({
               </div>
             )}
 
-            {tab === "activity" && (
+            {activity && (
               <div className="studio-directory">
                 <div className="studio-dir-head">
                   <div><h1>Activity</h1><p className="pw-text pw-muted">{activity.total ? plural(activity.total, "event") : "Runs, result cards, task updates, and plan changes."}</p></div>

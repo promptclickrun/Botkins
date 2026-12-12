@@ -99,7 +99,7 @@ const seedLiveRun = (run) =>
   }, run);
 const openChat = async (id) => {
   await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), id);
-  await expect(page.locator("article.assistant")).toHaveCount(6, long);
+  await expect(page.locator(`article.assistant[id^="message-${id}-"]`)).toHaveCount(6);
 };
 const theme = async (mode) => {
   await page.evaluate((theme) => window.botkins.setPreferences({ appearance: { theme } }), mode);
@@ -433,7 +433,7 @@ try {
   await expect(pane()).toHaveCount(0);
   await expect(toggle()).toBeVisible();
   await setPane(main, { panels: [table, screen, rich], active: table.id, ask: ask(6, table.id) });
-  await expect(page.locator(".side-pane.drawer")).toBeVisible(long);
+  await expect(page.locator(".side-pane.drawer")).toBeVisible();
   await expect(page.locator(".pane-scrim")).toBeVisible();
   await bothThemes("09-narrow-drawer");
   await page.keyboard.press("Escape");

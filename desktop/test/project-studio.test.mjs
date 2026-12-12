@@ -38,6 +38,8 @@ test("projectAttention matches the Tasks Inbox: only what waits on this person, 
       task("t-bot-gate", "review", { title: "Waits on a bot", reviewers: [{ kind: "bot", id: "pip" }], gate: { stageId: "review", kind: "reviewers_all", waitingOn: [{ kind: "bot", id: "pip" }], since: NOW - 500 } }),
       task("t-blocked", "blocked", { title: "Fix build", problem: "Missing token" }),
       task("t-mine", "ready", { title: "Write copy", botId: null, assignee: owner }),
+      task("t-later", "later", { assignee: owner }),
+      task("t-decided", "review", { gate: { kind: "reviewers_all", waitingOn: [owner] }, reviewDecisions: { "person:owner": { decision: "approved" } } }),
       task("t-done", "done", { title: "Shipped" }),
       task("t-other", "blocked", { projectId: "p2" }),
     ],
@@ -52,7 +54,7 @@ test("projectAttention matches the Tasks Inbox: only what waits on this person, 
   assert.match(items[1].subtitle, /Ready to bring in/);
   assert.doesNotMatch(items.map((i) => i.subtitle).join(" "), /bring_in|setup/);
   // A team member sees only what waits on them.
-  const member = { ...state, team: { me: { memberId: "m1" } } };
+  const member = { ...state, team: { me: { memberId: "m1", role: { perms: { today: ["view"] } } } } };
   assert.deepEqual(projectAttention(member, "p1").map((i) => i.id), []);
 });
 

@@ -1,18 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
-
-const src = fileURLToPath(new URL("../src/", import.meta.url));
-const bundle = await build({
-  absWorkingDir: src, entryPoints: ["./inboxQueue.ts"], bundle: true, write: false, format: "esm",
-  jsx: "automatic", loader: { ".css": "empty" }, define: { "process.env.NODE_ENV": '"production"' },
-  // WorkBar's waitingTasks is real; only the Vite-provided avatar artwork is absent in Node.
-  plugins: [{ name: "omit-art", setup(b) {
-    b.onLoad({ filter: /[/\\]Avatar\.tsx$/ }, () => ({ contents: "export const BotAvatar = () => null" }));
-  } }],
-});
-const { inboxRows, inboxCount } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`);
+import { inboxRows, inboxCount } from "../src/inboxQueue.ts";
 
 const now = new Date(2026, 2, 8, 16).getTime();
 const chat = { id: "chat", botId: "bot", title: "Trip", projectId: "p", messages: [] };
