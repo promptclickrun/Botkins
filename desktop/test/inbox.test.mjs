@@ -35,6 +35,18 @@ test("one row per decision, not per chat or copy of the waiting run", () => {
 const person = { kind: "person", id: "m_me" };
 const member = (agents, today) => ({ me: { memberId: person.id, role: { perms: { agents, today } } } });
 
+test("only opt-in personal cards leave the decision count, never live requests or legacy cards", () => {
+  const card = { key: "draft", kind: "question", time: now, optional: true, revision: 2 };
+  const legacy = { key: "legacy", kind: "form", time: now - 2, members: "chat" };
+  const snapshot = { ...state, chats: [{ ...chat, inboxActions: [card, legacy, card] }] };
+  assert.equal(inboxCount(snapshot), 3);
+  assert.deepEqual(inboxRows(snapshot, now).map(r => [r.group, r.action?.key ?? r.request?.id ?? r.task.id]), [
+    ["needs", question.id], ["needs", review.id], ["needs", legacy.key], ["optional", card.key],
+  ]);
+  assert.deepEqual(inboxRows({ ...snapshot, team: member(["view"], []) }, now), []);
+  assert.deepEqual(inboxRows({ ...snapshot, team: member(["view", "chat"], []) }, now).map(r => r.action?.key ?? r.request.id), [question.id, legacy.key]);
+});
+
 test("chat input, work, owner approvals and project links have separate rights", () => {
   const snapshot = {
     ...state, requests: [question, { ...question, kind: "permission", id: "permission" }, { ...question, kind: "secure", id: "secret" }],

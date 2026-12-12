@@ -5,7 +5,7 @@ import { can } from "@/state/team";
 import { parseScopedId, scopeId } from "@/state/unified";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { memberCanAccessTask } from "../../../link-host/task-roles.mjs";
-import { type Decision, decisionAccess, decisionItems } from "../../../../desktop/src/shared/inboxDecisions";
+import { type Decision, decisionAccess, decisionItems, isOptionalCard } from "../../../../desktop/src/shared/inboxDecisions";
 
 export function workAccess(parts: Partial<Pick<Parts, "meta" | "team">>, live: boolean) {
   const you = parts.meta?.you;
@@ -31,7 +31,8 @@ export type Waiting = Decision<AgentRequest, BotTask, WorkflowRun, ChatSummary>;
 export function waitingItems(parts: WaitingParts, accessFor?: AccessFor): Waiting[] {
   const local = workAccess(parts, true);
   const access = accessFor ?? (() => local);
-  return decisionItems({ requests: parts.live?.requests, tasks: parts.tasks, workflowRuns: parts.workflowRuns, chats: parts.chats }, access);
+  return decisionItems({ requests: parts.live?.requests, tasks: parts.tasks, workflowRuns: parts.workflowRuns, chats: parts.chats }, access)
+    .filter(item => !("action" in item && isOptionalCard(item.action)));
 }
 
 type Thread = Pick<ChatSummary, "id" | "title" | "time" | "projectId"> & { kind: "chat" | "task"; botId?: string | null };

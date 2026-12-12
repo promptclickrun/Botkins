@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Activity, ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleCheck,
-  ClipboardCheck, ClipboardList, History, ListFilter, LockKeyhole, MessageSquare, MessagesSquare, Plus,
+  ClipboardCheck, ClipboardList, History, ListFilter, MessageSquare, MessagesSquare, Plus,
   Search, ShieldCheck, SquareCheck, Users, X,
 } from "lucide-react";
 import { BotAvatar } from "./Avatar";
@@ -11,6 +11,7 @@ import { useMenu, type MenuItem } from "./Pages";
 import RequestPanel from "./RequestPanel";
 import { canOpenActivity, inboxAvailability, inboxRows, type InboxRow } from "./inboxQueue";
 import { decisionText } from "./pluginStarts";
+import { reviewGroup, reviewGroups, reviewStep } from "./shared/inboxDecisions";
 import { gateActions } from "./shared/taskPipelines";
 import { reviewProgress } from "./shared/taskViews";
 import { teamCan } from "./teamAccess";
@@ -189,9 +190,22 @@ function Update({ clear, title, children }: { clear: () => void; title: string; 
       }}
       onClickCapture={e => { if (moved.current && e.detail) e.stopPropagation(); }}>
       {children}
-      <button type="button" className="inbox-tool" title="Clear update" aria-label={`Clear ${title}`} onClick={clear}><X size={16} /></button>
+      <button type="button" className="inbox-tool" title="Clear" aria-label={`Clear ${title}`} onClick={clear}><X size={16} /></button>
     </div>
   </div>;
+}
+
+type ReviewGroup = typeof reviewGroups[number];
+type ReviewPass = { keys: string[]; skipped: string[]; group?: ReviewGroup };
+const optionalTitles = { optional: "Chat cards", finished: "While you were away" };
+type OptionalGroup = keyof typeof optionalTitles;
+
+function Category({ title, count, hint, open }: { title: string; count: number; hint?: string; open: () => void }) {
+  if (!count) return null;
+  return <button type="button" className="group-row inbox-category" data-category={title} onClick={open} aria-keyshortcuts="J K ArrowUp ArrowDown ArrowRight Enter">
+    <span className="row-main"><span className="row-title">{title}</span>{hint && <span className="row-sub">{hint}</span>}</span>
+    <span className="row-value">{count}</span><ChevronRight size={16} className="row-chevron" aria-hidden="true" />
+  </button>;
 }
 
 export default function Inbox(props: Props) {
@@ -201,7 +215,9 @@ export default function Inbox(props: Props) {
 function Daybreak({ state, openChat, openTask, openProject, fail, back, openActivity, openMain, sheetOpen, search,
   renderHeader, todos, newChat, newGroup, newTodo }: Props) {
   const [onlyNeeds, setOnlyNeeds] = useState(false);
-  const [reading, setReading] = useState<boolean>();
+  const [review, setReview] = useState<ReviewPass>();
+  const [detail, setDetail] = useState<OptionalGroup>();
+  const [reading, setReading] = useState("");
   const [cleared, saveCleared] = useInboxList(state, "cleared");
   const [undo, setUndo] = useState<string[]>([]);
   useEffect(() => {
@@ -209,31 +225,42 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
     const timer = window.setTimeout(() => setUndo([]), 6000);
     return () => window.clearTimeout(timer);
   }, [undo]);
-  const [cursor, setCursor] = useState({ key: "", index: 0 });
   const [day, setDay] = useState(() => new Date().setHours(0, 0, 0, 0));
   const root = useRef<HTMLDivElement>(null);
-  const current = useRef<HTMLButtonElement>(null);
+  const decisions = useRef<HTMLElement>(null);
+  const optional = useRef<HTMLElement>(null);
   const reader = useRef<HTMLElement>(null);
-  const { needs, updates, working, rows } = useMemo(() => {
+  const { needs, cards, updates, working } = useMemo(() => {
     const all = inboxRows(state, day);
     const hidden = new Set(cleared);
     const needs = all.filter(item => item.group === "needs");
+    const cards = all.filter(item => item.group === "optional" && !hidden.has(updateRef(state, item)));
     const updates = all.filter(item => item.group === "finished" && !hidden.has(updateRef(state, item)));
     const working = all.filter(item => item.group === "working");
-    return { needs, updates, working, rows: onlyNeeds ? needs : [...needs, ...updates, ...working] };
-  }, [state.requests, state.tasks, state.workflowRuns, state.runs, state.chats, state.projects, state.bots, state.remote, state.team, state.inboxMembers, day, onlyNeeds, cleared]);
+    return { needs, cards, updates, working };
+  }, [state.requests, state.tasks, state.workflowRuns, state.runs, state.chats, state.projects, state.bots, state.remote, state.team, state.inboxMembers, day, cleared]);
   const availability = inboxAvailability(state);
   const recent = useMemo(() => resumeChats(state), [state.chats, state.bots, state.remote, state.team]);
-  // Pin by identity even for the first auto-selection. If it leaves, take its successor or the last row.
-  const found = rows.findIndex(row => row.key === cursor.key);
-  const index = found >= 0 ? found : Math.min(cursor.index, Math.max(0, rows.length - 1));
-  const row = rows[index];
-  const key = row?.key ?? "";
+  const step = review && reviewStep(review.keys, needs, review.skipped);
+  const items = detail === "optional" ? cards : detail === "finished" ? updates : [];
+  const eligible = detail ? items : [...cards, ...updates];
+  const rows = [...items, ...working];
+  const index = rows.findIndex(item => item.key === reading);
 
   useLayoutEffect(() => {
-    if (cursor.key !== key || cursor.index !== index) setCursor({ key, index });
-    if (!key) setReading(undefined);
-  }, [key, index]);
+    if (!review) return;
+    if (!step) return done();
+    const panel = decisions.current?.querySelector<HTMLElement>(".inbox-reader");
+    if (document.activeElement === document.body || decisions.current?.contains(document.activeElement)) panel?.focus();
+  }, [review, step?.item.key]);
+  useLayoutEffect(() => {
+    if (detail && !items.length) setDetail(undefined);
+    // Keep an open run in view when it moves from In progress to today's updates.
+    if (reading && index < 0) {
+      if (updates.some(item => item.key === reading)) setDetail("finished");
+      else setReading("");
+    }
+  }, [detail, items.length, reading, index, updates]);
   useEffect(() => {
     const update = () => setDay(new Date().setHours(0, 0, 0, 0));
     const timer = setTimeout(update, new Date().setHours(24, 0, 0, 0) - Date.now());
@@ -241,31 +268,65 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
     return () => { clearTimeout(timer); window.removeEventListener("focus", update); };
   }, [day]);
 
-  function choose(at: number, open: boolean, focus = false) {
+  function start(items: InboxRow[], group?: ReviewGroup) {
+    setReading("");
+    setReview({ keys: items.map(item => item.key), skipped: [], group });
+  }
+  function done() {
+    setReview(undefined);
+    if (document.activeElement !== document.body && !decisions.current?.contains(document.activeElement)) return;
+    requestAnimationFrame(() => {
+      const section = decisions.current;
+      const trigger = review?.group && section?.querySelector<HTMLButtonElement>(`[data-category="${review.group}"]`);
+      (trigger || section?.querySelector("button") || root.current?.querySelector<HTMLButtonElement>(".inbox-category"))?.focus();
+    });
+  }
+  function skip() {
+    if (review && step) setReview({ ...review, skipped: [...review.skipped, step.item.key] });
+  }
+  function showDetail(group?: OptionalGroup) {
+    const selector = group || !detail ? ".inbox-item" : `[data-category="${optionalTitles[detail]}"]`;
+    setReading("");
+    setDetail(group);
+    requestAnimationFrame(() => optional.current?.querySelector<HTMLButtonElement>(selector)?.focus());
+  }
+  function choose(at: number, open: boolean) {
     const next = (at + rows.length) % rows.length;
-    setCursor({ index: next, key: rows[next].key });
-    setReading(open);
-    if (focus) requestAnimationFrame(() => {
-      (open ? reader : current).current?.focus({ preventScroll: true });
-      current.current?.scrollIntoView({ block: "nearest" });
+    setReading(open ? rows[next].key : "");
+    requestAnimationFrame(() => {
+      const trigger = root.current?.querySelector<HTMLButtonElement>(`.inbox-item[data-index="${next}"]`);
+      (open ? reader.current : trigger)?.focus({ preventScroll: true });
+      trigger?.scrollIntoView({ block: "nearest" });
     });
   }
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
-    if (!row || sheetOpen || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+    if (sheetOpen || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
     const target = e.target;
     if (!(target instanceof HTMLElement) || target.isContentEditable || target.closest("input,textarea,select,[role=textbox]")) return;
-    if (root.current?.closest("[inert]") || document.querySelector('dialog[open], [aria-modal="true"], [role="menu"]')) return;
-    const at = target.closest<HTMLElement>(".inbox-item")?.dataset.index;
-    const onRow = at !== undefined;
+    if (!root.current || root.current.closest("[inert]") || document.querySelector('dialog[open], [aria-modal="true"], [role="menu"]')) return;
     const k = e.key.toLowerCase();
-    if (k === "j" || k === "k" || (onRow && (k === "arrowdown" || k === "arrowup"))) {
-      choose((onRow ? Number(at) : index) + (k === "j" || k === "arrowdown" ? 1 : -1), reading ?? row.group === "needs", true);
-    } else if (onRow && (k === "home" || k === "end")) {
-      choose(k === "home" ? 0 : rows.length - 1, false, true);
+    const back = k === "escape" || k === "arrowleft";
+    const onRow = target.closest<HTMLButtonElement>(".inbox-item, .inbox-category");
+    const move = k === "j" || k === "k";
+    if (review && (decisions.current?.contains(target) || target === document.body)) {
+      if (back) done();
+      else if (k === "j") skip();
+      else if (k === "k") setReview({ ...review, skipped: review.skipped.slice(0, -1) });
+      else return;
+    } else if (index >= 0 && (reader.current?.contains(target) || onRow?.ariaExpanded === "true") && (back || move)) {
+      choose(back ? index : index + (k === "j" ? 1 : -1), !back);
+    } else if (detail && back && optional.current?.contains(target)) {
+      showDetail();
     } else if (onRow && k === "arrowright") {
-      choose(Number(at), true, true);
-    } else if ((target === current.current || reader.current?.contains(target)) && (k === "escape" || k === "arrowleft")) {
-      choose(index, false, true);
+      if (onRow.dataset.index !== undefined) choose(Number(onRow.dataset.index), true);
+      else onRow.click();
+    } else if (move || onRow && ["home", "end", "arrowdown", "arrowup"].includes(k)) {
+      const buttons = [...root.current.querySelectorAll<HTMLButtonElement>(".inbox-category, .inbox-item")];
+      if (!buttons.length) return;
+      const forward = k === "j" || k === "arrowdown";
+      const at = onRow ? buttons.indexOf(onRow) : forward ? -1 : 0;
+      const next = k === "home" ? 0 : k === "end" ? buttons.length - 1 : at + (forward ? 1 : -1);
+      buttons[(next + buttons.length) % buttons.length].focus();
     } else return;
     e.preventDefault();
   });
@@ -274,65 +335,64 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
     return () => window.removeEventListener("keydown", shortcut);
   }, []);
 
-  function dismiss(item: InboxRow) {
-    const ref = updateRef(state, item);
-    saveCleared([...cleared, ref].slice(-2000));
-    setUndo(prev => [...prev, ref]);
-    if (row === item) setReading(false);
+  function dismiss(items: InboxRow[]) {
+    const refs = items.map(item => updateRef(state, item));
+    saveCleared([...cleared, ...refs]);
+    setUndo(refs);
   }
-  function section(title: string, items: InboxRow[], start: number) {
-    if (!items.length) return null;
-    const decisions = items === needs;
-    return <section aria-label={title}>
-      <div className="inbox-title"><h2>{title}{decisions && <span className="inbox-count">{items.length}</span>}</h2>
-        {decisions && rows.length > 1 && <span className="inbox-keys"><kbd>J</kbd><kbd>K</kbd> Move</span>}
+  function restore() {
+    const refs = new Set(undo);
+    saveCleared(cleared.filter(ref => !refs.has(ref)));
+    setUndo([]);
+  }
+  function result(item: InboxRow) {
+    const { chat, task, project, request, run, workflow } = item;
+    const context = item.group === "needs" && !item.action && (chat?.title || project?.name);
+    // The panel owns credentials, remembered choices and review drafts. Never reuse them across rounds.
+    const round = JSON.stringify([item.key, request?.hostId, request?.time, task?.hostId, !request && !run && (task?.runId ?? task?.updatedAt),
+      workflow?.pendingApproval?.nodeId, workflow?.pendingApproval?.requestedAt]);
+    return <article className="inbox-reader" aria-label={titleOf(item)} ref={item.group === "needs" ? undefined : reader} tabIndex={-1} key={round}>
+      {context && <p className="inbox-context">{context}</p>}
+      <Result row={item} state={state} openTask={openTask} fail={fail} />
+      <div className="inbox-foot">
+        {chat && <button type="button" className="inbox-link" onClick={() => openChat(chat.id, item.action?.at)}><MessagesSquare size={16} />{item.action ? "Open request" : "Open thread"}</button>}
+        {project && <button type="button" className="inbox-link" onClick={() => openProject(project.id)}><ArrowUpRight size={16} />Open project</button>}
+        {task && (request || (!run && task.status === "review" && !task.gate)) &&
+          <button type="button" className="inbox-link" onClick={() => openTask(task)}><ClipboardList size={16} />Open task</button>}
+        {item.group === "needs" ? <button type="button" className="inbox-skip btn soft" onClick={skip}>Skip for now</button> :
+          <div className="inbox-nav">
+            <button type="button" className="inbox-tool" aria-label="Back to Inbox" onClick={() => choose(index, false)}><ArrowLeft size={17} /></button>
+            {rows.length > 1 && <>
+              <button type="button" className="inbox-tool" aria-label="Previous item" onClick={() => choose(index - 1, true)}><ChevronLeft size={17} /></button>
+              <span aria-live="polite">{index + 1} of {rows.length}</span>
+              <button type="button" className="inbox-tool" aria-label="Next item" onClick={() => choose(index + 1, true)}><ChevronRight size={17} /></button>
+            </>}
+          </div>}
       </div>
-      {items.map((item, i) => {
-        const { chat, task, project, request, run } = item;
-        const selected = item === row;
-        const expanded = selected && (reading ?? decisions);
-        const at = start + i;
-        const active = item.group === "working";
-        const plan = active ? run?.todos : undefined;
-        const progress = plan?.length ? `${plan.filter(step => step.status === "done").length} of ${plan.length} steps` : undefined;
-        const context = active && state.settings.showUpdates !== false ? state.intents[run?.chatId ?? ""] || plan?.find(step => step.status === "in_progress")?.title || run?.summary : undefined;
-        const meta = [nameOf(item), chat?.hostName || task?.hostName || request?.hostName, context || statusOf(item), progress,
-          item.time > 0 && (item.time < day ? date : clock).format(item.time)].filter(Boolean).join(" · ");
-        const trigger = <button type="button" className="inbox-item" data-index={at} aria-current={selected || undefined}
-          ref={selected ? current : undefined} aria-expanded={expanded} aria-keyshortcuts="J K ArrowUp ArrowDown Enter"
-          onClick={() => choose(at, !expanded)}>
-          {!expanded && <Face row={item} size={40} />}
-          <span className="inbox-item-text"><strong>{titleOf(item)}</strong><small title={meta}>{expanded ? project?.name || chat?.title || statusOf(item) : meta}</small></span>
-          {decisions && <span className="inbox-verb">{request?.kind === "secure" && <LockKeyhole size={14} />}
-            {expanded ? "Close" : request?.kind === "question" ? "Answer" : request?.kind === "secure" || request?.kind === "form" ? "Open" : "Review"}</span>}
-          {active && <Activity size={17} />}{expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-        </button>;
-        // The panel owns credentials, remembered choices and review drafts. A new round must
-        // never inherit the previous one's state, even on the same computer and task.
-        const round = JSON.stringify([request?.hostId, request?.time, task?.hostId, !request && !run && (task?.runId ?? task?.updatedAt),
-          item.workflow?.pendingApproval?.nodeId, item.workflow?.pendingApproval?.requestedAt]);
-        return <div className="inbox-entry" key={item.key} data-expanded={expanded}>
-          {items === updates ? <Update clear={() => dismiss(item)} title={titleOf(item)}>{trigger}</Update> : trigger}
-          {expanded && <article className="inbox-reader" aria-label={titleOf(item)} ref={reader} tabIndex={-1} key={round}>
-            <Result row={item} state={state} openTask={openTask} fail={fail} />
-            <div className="inbox-foot">
-              {chat && <button type="button" className="inbox-link" onClick={() => openChat(chat.id, item.action?.at)}><MessagesSquare size={16} />{item.action ? "Open request" : "Open thread"}</button>}
-              {project && <button type="button" className="inbox-link" onClick={() => openProject(project.id)}><ArrowUpRight size={16} />Open project</button>}
-              {task && (request || (!run && task.status === "review" && !task.gate)) &&
-                <button type="button" className="inbox-link" onClick={() => openTask(task)}><ClipboardList size={16} />Open task</button>}
-              <div className="inbox-nav">
-                <button type="button" className="inbox-tool" aria-label="Back to Inbox" onClick={() => choose(index, false, true)}><ArrowLeft size={17} /></button>
-                {rows.length > 1 && <>
-                  <button type="button" className="inbox-tool" aria-label="Previous item" onClick={() => choose(index - 1, true, true)}><ChevronLeft size={17} /></button>
-                  <span aria-live="polite">{index + 1} of {rows.length}</span>
-                  <button type="button" className="inbox-tool" aria-label="Next item" onClick={() => choose(index + 1, true, true)}><ChevronRight size={17} /></button>
-                </>}
-              </div>
-            </div>
-          </article>}
-        </div>;
-      })}
-    </section>;
+    </article>;
+  }
+  function entries(items: InboxRow[], start: number) {
+    return items.map((item, i) => {
+      const { chat, task, project, run } = item;
+      const expanded = item.key === reading;
+      const active = item.group === "working";
+      const plan = active ? run?.todos : undefined;
+      const progress = plan?.length ? `${plan.filter(step => step.status === "done").length} of ${plan.length} steps` : undefined;
+      const context = active && state.settings.showUpdates !== false ? state.intents[run?.chatId ?? ""] || plan?.find(step => step.status === "in_progress")?.title || run?.summary : undefined;
+      const meta = [nameOf(item), chat?.hostName || task?.hostName, context || statusOf(item), progress,
+        item.time > 0 && (item.time < day ? date : clock).format(item.time)].filter(Boolean).join(" · ");
+      const trigger = <button type="button" className="inbox-item" data-index={start + i} aria-current={expanded || undefined}
+        aria-expanded={expanded} aria-keyshortcuts="J K ArrowUp ArrowDown Enter" onClick={() => setReading(expanded ? "" : item.key)}>
+        {!expanded && <Face row={item} size={40} />}
+        <span className="inbox-item-text"><strong>{titleOf(item)}</strong><small title={meta}>{expanded ? project?.name || chat?.title || statusOf(item) : meta}</small></span>
+        {active && <Activity size={17} />}{expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+      </button>;
+      const label = item.action && chat ? `${titleOf(item)} in ${chat.title}` : titleOf(item);
+      return <div className="inbox-entry" key={item.key} data-expanded={expanded}>
+        {active ? trigger : <Update clear={() => dismiss([item])} title={label}>{trigger}</Update>}
+        {expanded && result(item)}
+      </div>;
+    });
   }
   const actions = <div className="inbox-tools">
     {back && <button type="button" className="inbox-tool blg-surface" aria-label="Back" onClick={back}><ArrowLeft size={17} /></button>}
@@ -349,15 +409,46 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
       </div></div>}
       <div className="inbox-wrap inbox-columns">
         <div className="inbox-primary">
-          {section("Needs you", needs, 0)}
+          {!!needs.length && <section className="inbox-queue" aria-label="Needs you" ref={decisions}>
+            {step ? <>
+              <div className="inbox-title"><h2>Review</h2>
+                <span className="inbox-position" aria-live="polite">{step.position} of {step.total}</span>
+                <button type="button" className="inbox-link" onClick={done}>Done</button>
+              </div>
+              <div className="inbox-entry" data-expanded="true">{result(step.item)}</div>
+            </> : <>
+              <div className="inbox-title"><h2>Needs you</h2>
+                <span className="inbox-keys"><kbd>J</kbd><kbd>K</kbd> Move</span>
+                <button type="button" className="inbox-link" onClick={() => start(needs)}>Review {needs.length}</button>
+              </div>
+              <div className="group inbox-decisions">{reviewGroups.map(group => {
+                const items = needs.filter(item => reviewGroup(item) === group);
+                const hint = group === "Approvals" ? "Review each request" : group === "Questions" ? "Waiting for an answer" : undefined;
+                return <Category key={group} title={group} count={items.length} hint={hint} open={() => start(items, group)} />;
+              })}</div>
+            </>}
+          </section>}
           {availability !== "live" && <div role="status">{availability === "offline" ? "Reconnect to check pending requests." : availability === "partial" ? "Some computers haven’t synced. More requests may be waiting." : "Checking for requests…"}</div>}
           {onlyNeeds && !needs.length && <div>{availability === "live" && <span role="status">Nothing needs you right now. </span>}<button type="button" className="inbox-link" onClick={() => setOnlyNeeds(false)}>Show all items</button></div>}
+          {!onlyNeeds && !!eligible.length && <section className="inbox-queue" aria-label="Optional" ref={optional}>
+            <div className="inbox-title"><h2>{detail && <button type="button" className="inbox-tool" aria-label="Back to Optional" onClick={() => showDetail()}><ChevronLeft size={18} /></button>}
+              {detail ? optionalTitles[detail] : "Optional"}</h2>
+              <button type="button" className="inbox-link" onClick={() => dismiss(eligible)}>Clear all {eligible.length}</button>
+            </div>
+            {detail ? <section aria-label={optionalTitles[detail]}>{entries(items, 0)}</section> : <div className="group">
+              <Category title={optionalTitles.optional} count={cards.length} open={() => showDetail("optional")} />
+              <Category title={optionalTitles.finished} count={updates.length} open={() => showDetail("finished")} />
+            </div>}
+            <p className="inbox-note">Cleared items stay in their chats.</p>
+          </section>}
           {!onlyNeeds && <InboxBots state={state} openMain={openMain} fail={fail} />}
-          {!onlyNeeds && section("While you were away", updates, needs.length)}
         </div>
         {!onlyNeeds && <div className="inbox-extra">
           {todos}
-          {section("In progress", working, needs.length + updates.length)}
+          {!!working.length && <section aria-label="In progress">
+            <div className="inbox-title"><h2>In progress</h2></div>
+            {entries(working, items.length)}
+          </section>}
           {!!recent.length && <section aria-label="Resume">
             <div className="inbox-title"><h2>Resume</h2></div>
             {recent.map(chat => <button type="button" key={chat.id} className="inbox-resume" onClick={() => openChat(chat.id)}>
@@ -370,8 +461,8 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
       </div>
     </div>
     {!!undo.length && <div className="inbox-undo blg-surface" data-material="elevated" role="status">
-      {undo.length === 1 ? "Update cleared" : `${undo.length} updates cleared`}
-      <button type="button" className="inbox-link" onClick={() => { saveCleared(cleared.filter(ref => !undo.includes(ref))); setUndo([]); }}>Undo</button>
+      {undo.length === 1 ? "1 item cleared" : `${undo.length} items cleared`}
+      <button type="button" className="inbox-link" onClick={restore}>Undo</button>
     </div>}
   </div>;
 }

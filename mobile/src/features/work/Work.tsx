@@ -10,6 +10,7 @@ import { type ComponentRef, createContext, memo, useContext, useCallback, useDef
 import { Alert, ScrollView, StyleSheet, Switch, useWindowDimensions, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
 import { type AccessFor, type Waiting, waitingItems } from "@/features/home/briefActivity";
+import { InboxUpdates, NeedsYou } from "@/features/home/InboxUpdates";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
 import { projectColor } from "@/features/projects/colors";
 import type { Bot, BotTask, ChatSchedule, ChatSummary, Panel, Project, Workflow, WorkflowRun } from "@/link/types";
@@ -21,7 +22,7 @@ import { showToast, useApp } from "@/state/store";
 import { ago, clockTime, upcoming } from "@/state/time";
 import { hostOfId } from "@/state/unified";
 import { memberCanAccessTask } from "../../../link-host/task-roles.mjs";
-import { BotAvatar, Button, Chip, Dot, EmptyState, Glass, Group, haptic, HoldMenu, IconButton, IconTile, Label, LiquidSegmented, Loading, Mascot, Page, radius, Row, Skeleton, space, switchColors, T, Tap, tint, useFrozenWhenHidden, useTabReady, useTheme } from "@/ui";
+import { BotAvatar, Button, Chip, EmptyState, Glass, Group, haptic, HoldMenu, IconButton, IconTile, Label, LiquidSegmented, Loading, Mascot, Page, radius, Row, Skeleton, space, switchColors, T, Tap, tint, useFrozenWhenHidden, useTabReady, useTheme } from "@/ui";
 import type { PageProps } from "@/ui/Screen";
 import { isFinished, routineName, routineSubtitle, SplitRow, taskSubtitle } from "./bits";
 import { buildNotifyTargetView } from "./notifyTargets";
@@ -39,31 +40,6 @@ const openRuns = (id: string, runId?: string) => router.push({ pathname: "/workf
 // Needs you
 
 export type Need = { key: string; item: Waiting; bot?: Bot; chatId?: string; workflow?: boolean; title: string; caption: string; onPress: () => void };
-
-export function NeedsYou({ needs }: { needs: Need[] }) {
-  const { colors } = useTheme();
-  if (needs.length === 0) return null;
-  return (
-    <View>
-      <Label>{"Needs you · " + needs.length}</Label>
-      <Group inset={space.lg + 40 + space.md}>
-        {needs.map((need) => (
-          <Row
-            key={need.key}
-            leading={need.bot ? <BotAvatar bot={need.bot} still size={40} /> : <IconTile icon={need.workflow ? WorkflowIcon : CircleDashed} color={colors.warning} size={40} />}
-            title={need.title}
-            titleLines={2}
-            subtitle={need.caption}
-            subtitleLines={2}
-            trailing={<Dot tone="warning" />}
-            chevron
-            onPress={need.onPress}
-          />
-        ))}
-      </Group>
-    </View>
-  );
-}
 
 // Routines
 
@@ -681,13 +657,15 @@ const WorkContent = memo(function WorkContent({
     return task.status !== "archived" && viewer && (task.sharedReview !== undefined || memberCanAccessTask(task, viewer.personId));
   }), [allTasks, access]);
   const needs = useNeeds(allTasks, bots, access);
+  const primary = useApp(state => state.pairing?.serverId ?? state.parts.meta?.serverId ?? "");
   const projects = useCan("projects", "view");
   const sharedTasks = useCan("tasks", "view");
   const workflows = useCan("workflows", "view");
   if (!synced) return <Loading />;
   return (
     <>
-      <NeedsYou needs={needs} />
+      <NeedsYou key={primary} needs={needs} />
+      <InboxUpdates chats={chats} tasks={allTasks} access={access} bots={bots} />
       {member && (projects || workflows) && <Group>
         {projects && <Row title="Projects" subtitle="Checklists, chats and attached files" chevron onPress={() => router.push("/projects")} />}
         {sharedTasks && <Row title="Tasks" subtitle={tasks.length + " shared tasks"} chevron onPress={() => router.push("/work/tasks" as Href)} />}
@@ -723,6 +701,7 @@ export default function Work() {
   return (
     <TaskPage
       tab
+      keyboard
       title="Work"
       actions={
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>

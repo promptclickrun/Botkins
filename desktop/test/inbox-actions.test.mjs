@@ -131,6 +131,7 @@ test("a new personal turn retires old conversational prompts without answering t
   const runs = [{ id: "r", chatId: "c", status: "Completed", a2uiSurfaces: [old, surface("run-only", question)] }];
   const before = project(messages, runs);
   assert.equal(before.length, 4);
+  assert.ok(before.every(item => item.optional === true));
   messages.push({ role: "user", text: "I took care of that.", time: 20 }, msg(surface("new", question)));
   assert.deepEqual(project(messages, runs).map(r => [r.kind, r.at]), [["question", 2]]);
   assert.equal(old.state, undefined);
@@ -158,6 +159,7 @@ test("a later message keeps explicit decisions, shared cards, workflow actions a
     { ...msg(surface("working", question)), runId: "r" }, { role: "user", text: "Next" }];
   const runs = [{ id: "r", chatId: "c", status: "Working" }];
   assert.deepEqual(project(messages, runs).map(r => r.kind).sort(), ["action", "approval", "question", "question", "question"]);
+  assert.ok(project(messages, runs).every(item => !item.optional));
   runs[0].status = "Completed";
   assert.equal(project(messages, runs).length, 4);
 });

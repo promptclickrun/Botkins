@@ -1,4 +1,4 @@
-import { availability, decisionAccess, decisionItems, type InboxAction } from "./shared/inboxDecisions.ts";
+import { availability, decisionAccess, decisionItems, isOptionalCard, type InboxAction } from "./shared/inboxDecisions.ts";
 import { inboxDay, inboxTaskResult } from "./shared/inboxUpdates.ts";
 import { memberTeam, teamCan } from "./teamAccess.ts";
 import { isUnreadChat } from "./unread.ts";
@@ -6,7 +6,7 @@ import type { AgentRequest, Bot, BotTask, Chat, Project, Run, State, WorkflowRun
 
 export type InboxRow = {
   key: string;
-  group: "needs" | "working" | "finished";
+  group: "needs" | "working" | "finished" | "optional";
   time: number;
   request?: AgentRequest;
   action?: InboxAction;
@@ -63,13 +63,17 @@ export function inboxDecisions(state: State, rights = access(state)) {
   const rows = new Map<string, InboxRow>();
   for (const item of decisionItems(state, (_, source) => rights.viewer(source))) {
     const { key, time } = item;
-    rows.set(key, "run" in item ? { key, time, group: "needs", workflow: item.run, summary: item.label } : { ...item, group: "needs" });
+    const row: InboxRow = "run" in item ? { key, time, group: "needs", workflow: item.run, summary: item.label } : { ...item, group: "needs" };
+    if (isOptionalCard(row.action)) row.group = "optional";
+    rows.set(key, row);
   }
   return rows;
 }
 
 export function inboxCount(state: State) {
-  return inboxDecisions(state).size;
+  let count = 0;
+  for (const row of inboxDecisions(state).values()) if (row.group === "needs") count++;
+  return count;
 }
 
 export function inboxRows(state: State, now = Date.now()): InboxRow[] {
@@ -143,6 +147,6 @@ export function inboxRows(state: State, now = Date.now()): InboxRow[] {
     row.bot = bots.get(request?.botId ?? chat?.botId ?? task?.botId ?? row.chat?.botId ?? "");
     row.project = projects.get(row.task?.projectId ?? row.chat?.projectId ?? "");
   }
-  const rank = { needs: 0, working: 1, finished: 2 };
+  const rank = { needs: 0, working: 1, finished: 2, optional: 3 };
   return rows.sort((a, b) => rank[a.group] - rank[b.group] || b.time - a.time);
 }

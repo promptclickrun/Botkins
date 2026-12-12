@@ -266,6 +266,8 @@ export function applyBotA2uiMessages(ws, bot, chat, run, rawMessages, extra = {}
   for (const id of result.touchedIds) {
     const next = result.surfaces.get(id);
     if (!next) continue;
+    // An answer updates the surface too, but must not revive cleared siblings.
+    next.promptAt = next.updatedAt;
     const prev = existingEntries.get(id);
     if (prev) {
       const list = prev.container.a2uiSurfaces;

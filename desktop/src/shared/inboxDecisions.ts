@@ -9,7 +9,32 @@ export type InboxAction = {
   time: number;
   at?: number; // Zero-based message position, not part of the identity.
   members?: "chat" | "workflow";
+  optional?: true; // Only the host can distinguish a personal suggestion from a live or shared action.
+  revision?: number;
 };
+
+export function isOptionalCard(action?: InboxAction) {
+  return action?.optional === true && !action.members &&
+    (action.kind === "question" || action.kind === "form" || action.kind === "action");
+}
+
+export const reviewGroups = ["Approvals", "Questions", "Tasks", "Chat cards"] as const;
+export function reviewGroup(row: { request?: { kind: string; nodeJob?: boolean }; task?: unknown; action?: InboxAction; workflow?: unknown; run?: unknown }): typeof reviewGroups[number] {
+  if (row.request) return row.request.nodeJob || row.request.kind === "permission" ? "Approvals" : "Questions";
+  if (row.action) return row.action.kind === "approval" ? "Approvals" : "Chat cards";
+  return row.task ? "Tasks" : "Approvals";
+}
+
+// Freeze identities, not the answers or permissions. New arrivals wait for the next pass.
+export function reviewStep<T extends { key: string }>(keys: readonly string[], rows: readonly T[], skipped: readonly string[]) {
+  const live = new Map(rows.map(row => [row.key, row]));
+  const skip = new Set(skipped);
+  for (const [index, key] of keys.entries()) {
+    const item = live.get(key);
+    if (item && !skip.has(key)) return { item, position: index + 1, total: keys.length };
+  }
+}
+
 const labels = { question: "Answer a question", approval: "Review a decision", form: "Complete a form", action: "Review options", connection: "Reconnect an app" };
 
 export type InboxAvailability = "live" | "partial" | "offline" | "unknown";

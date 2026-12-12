@@ -17,7 +17,7 @@ function stepResolved(step, completed, model, ctx) {
   return saved === true || isCardDeckStepResolved(saved);
 }
 
-function surfaceActions(surface, at, time, rows, superseded) {
+function surfaceActions(surface, at, time, rows, superseded, historical) {
   // A workflow's resume card is another way to answer the same pendingApproval, even after
   // the run changes state. A deleted or replaced component can remain in the flat catalog.
   if (surface.deleted || surface.state === "dismissed" || surface.state === "dispatched" || surface.workflow?.onAction === "resume") return;
@@ -42,9 +42,12 @@ function surfaceActions(surface, at, time, rows, superseded) {
     }
     if (!actionable) return;
     // Only retire conversational prompts from the queue, never approve, submit or close a card.
-    if (superseded && kind !== "approval" && !dispatch && !surface.workflow && !shared) return;
+    const personal = kind !== "approval" && !dispatch && !surface.workflow && !shared;
+    if (superseded && personal) return;
     const key = keyOf(kind, surface.surfaceId, surface.createdAt, ctx.scopePath ? [id, ctx.scopePath] : id);
-    rows.push({ key, kind, time: surface.createdAt ?? time, at, ...(shared && { members: surface.workflow?.onAction ? "workflow" : "chat" }) });
+    rows.push({ key, kind, time: surface.createdAt ?? time, at,
+      ...(historical && personal && { optional: true, revision: surface.promptAt ?? surface.createdAt ?? time }),
+      ...(shared && { members: surface.workflow?.onAction ? "workflow" : "chat" }) });
   };
 
   // A template reuses the same component IDs in every row. Keep references and form
@@ -131,9 +134,17 @@ export function withInboxActions(chats, runs) {
   const byChat = new Map();
   const automatic = new Set();
   const live = new Set();
+  const refreshed = new Map();
   for (const run of runs) {
     if (run?.id && (run.scheduleId != null || run.panelId || run.taskId || run.workflowRunId || run.reaction || run.proactive || run.internal)) automatic.add(run.id);
-    if (run?.id && run.status === "Working") live.add(run.id);
+    if (run?.id && run.status === "Working") {
+      live.add(run.id);
+      if (run.a2uiUpdatedIds?.length) {
+        const ids = refreshed.get(run.chatId) ?? new Set();
+        for (const id of run.a2uiUpdatedIds) ids.add(id);
+        refreshed.set(run.chatId, ids);
+      }
+    }
     if (!run?.connects?.length && !run?.a2uiSurfaces?.length) continue;
     const list = byChat.get(run.chatId) ?? [];
     list.push(run);
@@ -156,8 +167,9 @@ export function withInboxActions(chats, runs) {
         if (!surface?.surfaceId || seen.has(surface.surfaceId)) continue;
         seen.add(surface.surfaceId);
         // A bot can update an earlier card in place in response to the new prompt.
-        const superseded = historical && (chat.archived || laterTurn && !(surface.updatedAt > chat.messages[lastPrompt].time));
-        surfaceActions(surface, at, source.time ?? 0, rows, superseded);
+        const finished = historical && !refreshed.get(chat.id)?.has(surface.surfaceId);
+        const superseded = finished && (chat.archived || laterTurn && !((surface.promptAt ?? surface.updatedAt) > chat.messages[lastPrompt].time));
+        surfaceActions(surface, at, source.time ?? 0, rows, superseded, finished);
       }
     };
     // Match findChatSurface: newest message first, then live run, including tombstones.

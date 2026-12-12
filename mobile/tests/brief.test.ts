@@ -132,7 +132,6 @@ function screens(pool = []) {
     "@/features/projects/StudioCover": { StudioCover: "StudioCover" },
     "./Search": { openSearch: () => open("/search") }, "./bits": { SplitRow: "SplitRow", taskSubtitle: () => "" },
   };
-  const work = phoneModule("../src/features/work/Work", imports);
   const inbox = phoneModule("../src/features/home/InboxBots", {
     ...imports,
     "react-native-reanimated": { ScrollView: "ScrollView" },
@@ -143,11 +142,12 @@ function screens(pool = []) {
     },
   });
   const updates = phoneModule("../src/features/home/InboxUpdates", {
-    ...imports, "@/features/work/Work": work,
+    ...imports,
     "react-native-gesture-handler": { GestureDetector: "GestureDetector", usePanGesture: config => config },
     "react-native-reanimated": { View: "AnimatedView", useSharedValue: value => ({ value }), useAnimatedStyle: () => ({}), withTiming: n => n },
     "react-native-worklets": { scheduleOnRN: fn => fn() },
   });
+  const work = phoneModule("../src/features/work/Work", { ...imports, "@/features/home/InboxUpdates": updates });
   const loadBrief = () => phoneModule("../src/features/home/Brief", { ...imports, "./InboxBots": inbox, "./InboxUpdates": updates, "@/features/work/Work": work }).default;
   return { Work: work.default, loadBrief, opened, usePrefs, imports };
 }
@@ -160,8 +160,13 @@ test("Needs you opens a pending card at its message and reconnects only from the
   useApp.setState({ link: "online", synced: true, parts: { chats: [{ ...chat, inboxActions }] } });
   const screen = await mount(el(Work));
   t.after(async () => { await screen.unmount(); useApp.setState(previous); });
-  const actions = () => screen.root.root.findAllByType("Row").filter(row => row.props.subtitle === chat.title);
-  for (const row of actions()) row.props.onPress();
+  const actions = () => screen.root.root.findAllByType("Row").filter(row => row.props.title === "Chat cards");
+  assert.equal(actions()[0].props.value, "2");
+  await act(async () => actions()[0].props.onPress());
+  const button = title => screen.root.root.findByProps({ title }).props.onPress();
+  button("Review request");
+  await act(async () => button("Skip for now"));
+  button("Review request");
   assert.deepEqual(opened, [{ id: "c", params: { at: "0" } }, { id: "c", params: { at: "7" } }]);
   await act(async () => useApp.setState({ parts: { chats: [chat] } }));
   assert.equal(actions().length, 0);
@@ -185,14 +190,15 @@ test("Work keeps assigned tasks reachable without owner controls and opens the e
   assert.equal(tree.findAllByType("SplitRow").length, 0);
   assert.equal(tree.findAllByType("Row").some((node) => node.props.title === "New task"), false);
   await act(async () => useApp.setState({ parts: { workflowRuns: [pending], projects: [] } }));
-  tree.findAllByType("Row").find((node) => node.props.title === pending.workflowName)!.props.onPress();
+  await act(async () => tree.findByProps({ title: "Approvals" }).props.onPress());
+  tree.findByProps({ title: "Review workflow" }).props.onPress();
   assert.deepEqual(opened, [
     { pathname: "/task/[id]", params: { id: "mine" } },
     { pathname: "/workflow/[id]", params: { id: "wf", runId: "older" } },
   ]);
 });
 
-test("Brief shows bots above pending decisions, retains protected sheets and drops resolved actions", async (t) => {
+test("Review advances on resolution, keeps skipped items pending and routes protected requests through their own screens", async (t) => {
   const { loadBrief, opened } = screens();
   const Brief = loadBrief();
   const previous = useApp.getState();
@@ -201,9 +207,9 @@ test("Brief shows bots above pending decisions, retains protected sheets and dro
     bots: [{ id: "hidden", name: "Hidden", hidden: true }, { id: "pip", name: "Pip" }],
     chats: [{ id: "recent", botId: "pip", title: "Route home", count: 2, time: 4 }],
     projects: [{ id: "old", name: "Last trip", todos: [], lastUsed: 2 }, { id: "trip", name: "Weekend", todos: [], lastUsed: 10 }],
-    live: { active: [], streams: {}, speakers: {}, requests: [request, { ...request, id: "later", title: "Second question" },
-      { ...request, id: "node", chatId: "node-job-1", title: "Computer", nodeJob: true, kind: "permission" },
-      { ...request, id: "secure", title: "Sign in", kind: "secure" }] },
+    live: { active: [], streams: {}, speakers: {}, requests: [{ ...request, time: 50 }, { ...request, id: "later", title: "Second question", time: 40 },
+      { ...request, id: "node", chatId: "node-job-1", title: "Computer", nodeJob: true, kind: "permission", time: 10 },
+      { ...request, id: "secure", title: "Sign in", kind: "secure", time: 30 }] },
     workflowRuns: [pending],
   };
   useApp.setState({ link: "online", synced: true, parts: data });
@@ -215,21 +221,28 @@ test("Brief shows bots above pending decisions, retains protected sheets and dro
   const row = (title: string) => tree.findAllByType("Row").find((node) => node.props.title === title);
   const headings = () => tree.findAllByType("T").filter(node => node.props.accessibilityRole === "header").map(node => node.props.children);
   assert.deepEqual(headings().slice(0, 2), ["Your bots", "Needs you"]);
-  assert.equal(tree.findAllByType("Tap").filter(node => node.props.accessibilityState?.expanded === false).length, 5);
+  assert.equal(row("Questions")?.props.value, "3");
+  assert.equal(row("Approvals")?.props.value, "2");
   assert.ok(tree.findAllByType("BotAvatar").every((node) => node.props.bot.id === "pip" && node.props.still));
   await tap("Pip, Main chat, Needs you");
-  await tap(request.title);
+  await tap("Review 5");
   assert.equal(tree.findByType("RequestPanel").props.request.id, "ask");
-  await tap("Second question");
+  const arrived = { ...request, id: "new", time: 100 };
+  const sync = requests => act(async () => useApp.setState({ parts: { ...data, live: { ...data.live, requests } } }));
+  await sync([arrived, ...data.live.requests]);
+  assert.equal(tree.findByType("RequestPanel").props.request.id, "ask");
+  await sync([arrived, ...data.live.requests.slice(1)]);
   assert.equal(tree.findByType("RequestPanel").props.request.id, "later");
-  await tap("Sign in");
+  assert.deepEqual(headings().slice(0, 2), ["Your bots", "Review 2 of 5"]);
+  await act(async () => press("Skip for now"));
   assert.equal(tree.findAllByType("RequestPanel").length, 0);
   press("Open secure input");
-  await tap(pending.workflowName);
-  press("Review workflow");
-  await act(async () => useApp.setState({ parts: { ...data, live: { ...data.live, requests: [request, data.live.requests[2]] } } }));
-  await tap("Computer");
+  await tap("Done");
+  assert.equal(row("Questions")?.props.value, "3");
+  await act(async () => row("Approvals").props.onPress());
   press("Review request");
+  await act(async () => press("Skip for now"));
+  press("Review workflow");
   row("Weekend")!.props.onPress();
   assert.equal(row("Last trip"), undefined);
   await act(async () => useApp.setState({ parts: { ...data, live: undefined, workflowRuns: [] } }));
@@ -238,8 +251,8 @@ test("Brief shows bots above pending decisions, retains protected sheets and dro
   assert.equal(tree.findAllByType("Button").some(node => node.props.title === "Review request"), false);
   row("Route home")!.props.onPress();
   assert.deepEqual(opened, ["pip", { pathname: "/chat/request", params: { chatId: "chat", id: "secure" } },
-    { pathname: "/workflow/[id]", params: { id: "wf", runId: "older" } },
     { pathname: "/node-approval", params: { request: "node", chat: "node-job-1" } },
+    { pathname: "/workflow/[id]", params: { id: "wf", runId: "older" } },
     { pathname: "/projects/[id]", params: { id: "trip" } }, { id: "recent", params: { sheet: "1" } }]);
   await act(async () => useApp.setState({ parts: { ...data, ...member } }));
   assert.equal(row("Weekend"), undefined);
@@ -296,7 +309,7 @@ test("While you were away rolls over at local midnight without waiting for a new
   useApp.setState({ link: "online", synced: true, parts: { chats: [chat] } });
   const screen = await mount(el(loadBrief()));
   t.after(async () => { await screen.unmount(); useApp.setState(previous); });
-  const updates = () => screen.root.root.findAllByType("GestureDetector").length;
+  const updates = () => screen.root.root.findAllByType("Row").filter(row => row.props.title === "While you were away").length;
   assert.equal(updates(), 1);
   await act(async () => t.mock.timers.tick(1000));
   assert.equal(updates(), 0);
@@ -325,6 +338,8 @@ test("Brief slots preserve Search and New actions, scoped swipe clear and Undo i
   for (const event of ["one", "group", "todo"]) menu.props.onPressAction({ nativeEvent: { event } });
   assert.deepEqual(opened, ["viewport", "/search", { pathname: "/chat/new", params: { inbox: "one" } }, { pathname: "/chat/new", params: { inbox: "group" } }, "todo"]);
   assert.equal(tree.findAllByType("Todos").length, 1);
+  const showUpdates = () => act(async () => tree.findByProps({ title: "While you were away" }).props.onPress());
+  await showUpdates();
   assert.equal(tree.findAllByType("Artwork").length, 1);
   const swipe = tree.findByType("GestureDetector").props.gesture;
   await act(async () => swipe.onDeactivate({ translationX: -100, velocityX: 0, canceled: true }));
@@ -334,9 +349,40 @@ test("Brief slots preserve Search and New actions, scoped swipe clear and Undo i
   assert.equal(tree.findAllByType("Artwork").length, 0);
   await act(async () => tree.findByProps({ title: "Undo" }).props.onPress());
   assert.equal(usePrefs.getState().inboxCleared.length, 0);
+  await showUpdates();
   await act(async () => tree.findByProps({ label: "Clear update: Update" }).props.onPress());
   assert.equal(usePrefs.getState().inboxCleared.length, 1);
   assert.deepEqual(useApp.getState().parts.board, [feed]);
+});
+
+test("clear all hides only optional cards and updates across Work and Inbox; Undo preserves earlier clears and new arrivals", async t => {
+  const previous = useApp.getState();
+  const { Work, loadBrief, usePrefs, opened } = screens();
+  const card = { key: "personal", optional: true, kind: "question", time: 15, revision: 20, at: 0 };
+  const chat = { id: "c", botId: "bot", title: "Travel", inboxActions: [card, { ...card, key: "approval", kind: "approval" }] };
+  const feed = { botId: "bot", kind: "feed", title: "Update", status: "open", createdAt: Date.now() };
+  const board = Array.from({ length: 405 }, (_, i) => ({ ...feed, id: `f${i}` }));
+  const parts = { meta: { serverId: "a" }, chats: [chat], board, live: { requests: [request] } };
+  useApp.setState({ link: "online", synced: true, parts });
+  const earlier = "a".repeat(32);
+  usePrefs.setState({ inboxCleared: [earlier] });
+  const work = await mount(el(Work));
+  const inbox = await mount(el(loadBrief()));
+  t.after(async () => { await work.unmount(); await inbox.unmount(); useApp.setState(previous); });
+  const tree = work.root.root;
+  const tap = label => act(async () => tree.findByProps({ accessibilityLabel: label }).props.onPress());
+  await tap("Clear all 406");
+  assert.equal(inbox.root.root.findAllByProps({ title: "While you were away" }).length, 0);
+  assert.equal(inbox.root.root.findAllByProps({ accessibilityLabel: "Review 2" }).length > 0, true);
+  assert.equal(usePrefs.getState().inboxCleared.length, 407);
+  await act(async () => useApp.setState({ parts: { ...parts, board: [...board, { ...feed, id: "new" }] } }));
+  assert.equal(tree.findByProps({ title: "While you were away" }).props.value, "1");
+  await act(async () => tree.findByProps({ title: "Undo" }).props.onPress());
+  assert.deepEqual(usePrefs.getState().inboxCleared, [earlier]);
+  assert.equal(tree.findByProps({ title: "While you were away" }).props.value, "406");
+  assert.equal(inbox.root.root.findByProps({ title: "Chat cards" }).props.value, "1");
+  assert.deepEqual(opened, []);
+  assert.equal(useApp.getState().parts.chats[0], chat);
 });
 
 async function newChatPicker(t, inbox, bots, projects = [], pool = []) {

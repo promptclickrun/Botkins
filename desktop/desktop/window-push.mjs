@@ -99,7 +99,7 @@ export function shapeOf(state) {
   for (const chat of state.chats ?? []) {
     const last = chat.messages?.at(-1);
     parts.push(chat.id, chat.title, chat.archived, chat.count, chat.loaded?.from, chat.loaded?.total, chat.messages?.length, last?.time, last?.text?.length);
-    for (const action of chat.inboxActions ?? []) parts.push(action.key);
+    for (const action of chat.inboxActions ?? []) parts.push(action.key, action.optional, action.revision);
   }
   // A decision can clear without appending a message. Send the next snapshot even while
   // another thread streams, without comparing transcripts, run outputs or review notes.
