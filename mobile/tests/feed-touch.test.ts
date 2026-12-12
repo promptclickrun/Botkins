@@ -6,16 +6,19 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { act, createContext, createElement as el } from "react";
+import { GestureStateManager } from "react-native-gesture-handler/src/v3/gestureStateManager";
 import * as touchTargets from "../src/ui/touchTargets";
 import { mount, phoneModule } from "./render-phone";
 
-function world() {
+function world(manager?: typeof GestureStateManager) {
   const made = { hold: 0, twice: 0, pan: 0, shared: 0, styles: 0 };
-  const config: Record<"hold" | "twice" | "pan", Record<string, (event?: unknown) => void>> = { hold: {}, twice: {}, pan: {} };
+  type Press = { onActivate: () => void; enabled: { changes: boolean[] } };
+  type Worklet = ((event: unknown) => void) & { __workletHash?: number };
+  const config = { hold: {} as Press, twice: {} as Press, pan: {} as Record<string, Worklet> };
   const state = { failed: [] as number[], activated: [] as number[] };
   const gestures = {
     GestureDetector: "GestureDetector",
-    GestureStateManager: { fail: (tag: number) => void state.failed.push(tag), activate: (tag: number) => void state.activated.push(tag) },
+    GestureStateManager: manager ?? { fail: (tag: number) => void state.failed.push(tag), activate: (tag: number) => void state.activated.push(tag) },
     useLongPressGesture: (options: never) => { made.hold++; config.hold = options; return { handlerTag: 1 }; },
     useTapGesture: (options: never) => { made.twice++; config.twice = options; return { handlerTag: 2 }; },
     usePanGesture: (options: never) => { made.pan++; config.pan = options; return { handlerTag: 3 }; },
@@ -24,7 +27,15 @@ function world() {
   const reanimated = {
     __esModule: true,
     default: { View: "AnimatedView" },
-    useSharedValue: (value: unknown) => { made.shared++; return { value }; },
+    useSharedValue: (value: unknown) => {
+      made.shared++;
+      const changes: unknown[] = [];
+      return {
+        changes,
+        get value() { return value; },
+        set value(next) { changes.push(next); value = next; },
+      };
+    },
     useAnimatedStyle: () => ({ animated: ++made.styles }),
     withSpring: (value: unknown) => value,
   };
@@ -51,6 +62,34 @@ function world() {
 }
 
 const ROWS = 40;
+
+test("a gap touch cannot send a delayed state change to a chat that left the window", async (t) => {
+  // RNGH's JS binding queues the change. On iOS the detector detaches before the handler is dropped,
+  // even if navigation keeps the React screen mounted.
+  const queued: (() => void)[] = [];
+  const detached: number[] = [];
+  let attached = true;
+  const original = globalThis._setGestureStateAsync;
+  t.after(() => { globalThis._setGestureStateAsync = original; });
+  globalThis._setGestureStateAsync = (tag) => queued.push(() => { if (!attached) detached.push(tag); });
+  const { FeedTouch } = world(GestureStateManager);
+  const screen = await mount(el(FeedTouch, null, el("View", { testID: "gap" })));
+  const root = screen.root.root.findByProps({ testID: "gap" }).parent!;
+  const touchGap = () => {
+    const event = { nativeEvent: {} };
+    root.props.onTouchStartCapture(event);
+    root.props.onTouchStart(event);
+  };
+  touchGap();
+  attached = false;
+  for (const deliver of queued.splice(0)) deliver();
+  attached = true;
+  touchGap();
+  attached = false;
+  await screen.unmount();
+  for (const deliver of queued) deliver();
+  assert.deepEqual(detached, [], "manual transitions reached detached handler tags");
+});
 
 test("forty mounted message rows have one hold, one double tap and one swipe between them, and no row has a gesture of its own", async (t) => {
   const { made, config, state, FeedTouch, SwipeTarget, TwiceTarget, MessageHold } = world();
@@ -90,18 +129,18 @@ test("forty mounted message rows have one hold, one double tap and one swipe bet
 
   // A hold on row 7 opens row 7's drawer, and nobody else's.
   await touch(7);
-  assert.deepEqual(state.failed, [], "the hold and the double tap may go on");
+  const presses = [config.hold, config.twice];
+  for (const press of presses) assert.deepEqual(press.enabled.changes, [], "a claimed gesture stays enabled");
   config.hold.onActivate();
   assert.deepEqual(held.map((calls) => calls.length), held.map((_, n) => (n === 7 ? 1 : 0)));
 
   // A touch on no message (a gap, a button): the hold and the double tap give up at once, so a long press on a button still presses.
   await touch(null);
-  assert.deepEqual(state.failed.sort(), [1, 2]);
+  for (const press of presses) assert.deepEqual(press.enabled.changes, [false, true], "cancel this touch and accept the next one");
   config.hold.onActivate();
   assert.equal(held[7].length, 1, "and nothing opens");
 
   // Two taps on the same message select its text; a tap on one and then another does not.
-  state.failed.length = 0;
   await touch(3);
   await touch(3);
   config.twice.onActivate();
@@ -113,6 +152,9 @@ test("forty mounted message rows have one hold, one double tap and one swipe bet
 
   // The swipe: its style goes on the row under the finger when the touch begins, and only there.
   // (The UI thread hears a touch begin before JS says what is under the finger.)
+  for (const fn of [config.pan.onTouchesDown, config.pan.onTouchesMove]) {
+    assert.equal(typeof fn.__workletHash, "number", "manual swipe transitions run in native touch worklets");
+  }
   config.pan.onTouchesDown({ handlerTag: 3, allTouches: [{ absoluteX: 120, absoluteY: 400 }] });
   await touch(5);
   const moving = tree.findAll((node) => node.type === ("AnimatedView" as never) && !!node.props.style && !node.props.pointerEvents);
@@ -180,6 +222,8 @@ test("a hold that began on a link gives that link, and outside a chat's list a m
   });
   config.hold.onActivate();
   assert.deepEqual(held, ["https://example.com/a"]);
+  assert.deepEqual(config.hold.enabled.changes, [], "the link claimed its hold");
+  assert.deepEqual(config.twice.enabled.changes, [false, true], "only the unclaimed double tap yields");
 
   // No list around it (a card on another screen): the message brings its own hold, as before.
   const alone = world();
