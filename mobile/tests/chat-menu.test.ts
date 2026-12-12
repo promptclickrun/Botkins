@@ -14,11 +14,18 @@ import { makeChat, threadsScreen } from "./threads-screen";
 
 const regen = { id: "regen", title: "Regenerate title", image: "sparkles" };
 
-test("the native chat header guards Context and menu taps from scrolling the transcript to the top", () => {
+test("the native chat header guards the bot name and right-hand controls from scrolling to the top", () => {
   // UIKit recognizes this gesture outside React. Guard the controls, not the whole navigation bar.
   const screen = readFileSync(resolve(__dirname, "../src/features/chat/ChatScreen.tsx"), "utf8");
-  assert.match(screen, /const barEnd = \(\s*<View[^>]*>\s*\{meter\}\s*\{viewsButton\}\s*\{menu\}/);
+  const barEnd = screen.match(/const barEnd = \(\s*<View[^>]*>(.*?)<\/View>\s*\);/s)?.[1];
+  assert.ok(barEnd);
+  assert.match(barEnd, /\{meter\}.*\{menu\}/s);
   assert.match(screen, /headerRight:\s*\(\) => <ScrollToTopGuard>\{barEnd\}<\/ScrollToTopGuard>/);
+  const headerTitle = screen.match(/headerTitle:(.*?)headerRight:/s)?.[1];
+  assert.ok(headerTitle);
+  assert.match(headerTitle, /const title = <ChatTitle\b/);
+  // A project chat with one bot also opens its bot page.
+  assert.match(headerTitle, /return bot && !group\s*\?\s*<ScrollToTopGuard>\{title\}<\/ScrollToTopGuard>\s*:\s*title/);
 });
 
 test("in-chat menu offers Archive/Restore and never Delete for Main Chats and regular chats", () => {
