@@ -21,7 +21,7 @@
 }
 .usage-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   align-items: start;
   gap: 0 14px;
 }
@@ -124,6 +124,7 @@
   background: #548376;
   border-radius: 2px 2px 0 0;
 }
+.usage-card:has(> .usage-table),
 .usage-table-wrap {
   overflow-x: auto;
 }
@@ -204,7 +205,11 @@
 .usage-range .chip svg {
   margin-right: 2px;
 }
-.usage-range-dialog,
+.usage-range-dialog {
+  width: min(max(520px, 32em), 95vw);
+  max-width: calc(100vw - 16px);
+  padding-inline: min(4vw, 24px);
+}
 .usage-views {
   width: min(520px, 92vw);
 }
@@ -214,7 +219,7 @@
 }
 .usage-range-fields {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14em), 1fr));
   gap: 12px;
 }
 .usage-range-fields label,
@@ -375,9 +380,6 @@
   .usage-row-link:hover {
     background: var(--hover);
   }
-}
-.usage-back {
-  margin-bottom: 10px;
 }
 .usage-source,
 .usage-found {

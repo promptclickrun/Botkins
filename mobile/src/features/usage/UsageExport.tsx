@@ -6,7 +6,7 @@ import { Check, FileOutput } from "lucide-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 import { shareFile } from "@/state/files";
-import { useCapability, useOnline } from "@/state/hooks";
+import { useHostCapability, useHostMember, useOnline } from "@/state/hooks";
 import { api, callHost } from "@/state/link";
 import { showToast } from "@/state/store";
 import { EmptyState, Group, Label, Row, Sheet, useTheme } from "@/ui";
@@ -15,7 +15,8 @@ import { EXPORT_FORMATS, EXPORT_ORIENTATIONS, EXPORT_SCOPES, type ExportFormat, 
 export default function UsageExport() {
   const params = useLocalSearchParams<{ days?: string; harness?: string; botId?: string; botLabel?: string; tab?: string; harnessLabel?: string; from?: string; to?: string; hostId?: string; hostName?: string }>();
   const { colors, dark } = useTheme();
-  const can = useCapability("usage-export-v1");
+  const member = useHostMember(params.hostId);
+  const can = useHostCapability("usage-export-v1", params.hostId);
   const online = useOnline();
   const days = [7, 30, 90].includes(Number(params.days)) ? Number(params.days) : 7;
   const tab = isUsageTab(params.tab) ? params.tab : "overview";
@@ -60,8 +61,10 @@ export default function UsageExport() {
 
   const viewNote = [hostName, tabLabel(tab), range ? rangeLabel(range) : days + " days", harness ? params.harnessLabel || harness : "", botId ? params.botLabel || botId : ""].filter(Boolean).join(" · ");
   return (
-    <Sheet title="Export usage" action="Export" onAction={() => void go()} actionDisabled={!can || !online || busy} actionLoading={busy}>
-      {!can ? (
+    <Sheet title="Export usage" action="Export" onAction={() => void go()} actionDisabled={member || !can || !online || busy} actionLoading={busy}>
+      {member ? (
+        <EmptyState title="Only the owner can see usage" />
+      ) : !can ? (
         <EmptyState icon={FileOutput} title="Update the app on your computer" />
       ) : (
         <>

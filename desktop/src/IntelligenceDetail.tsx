@@ -1,6 +1,15 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import type { State } from "./types";
 import "./intelligence.css";
+
+/** Null is local; a missing selection in unified mode must not fall back to local. */
+export function settingsComputer(state: State) {
+  const remote = state.remote;
+  if (!remote?.unified) return remote?.using ?? null;
+  if (!remote.settingsHost || remote.settingsHost === "local") return null;
+  return remote.unifiedHosts?.find((h) => h.id === remote.settingsHost);
+}
 
 /** Keep drill-downs local to their Settings pane. Return focus to the exact row that opened one. */
 export function useDetail() {
@@ -19,6 +28,8 @@ export function useDetail() {
   const back = () => setPage("");
   function keyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (!page || e.key !== "Escape" || e.defaultPrevented || !e.currentTarget.contains(e.target as Node)) return;
+    // Let the native dialog dispatch cancel before a containing page handles Escape.
+    if (e.target instanceof Element && e.target.closest("dialog[open]")) return;
     if (e.target instanceof HTMLInputElement && e.target.type === "search" && e.target.value) return;
     e.preventDefault();
     e.stopPropagation();

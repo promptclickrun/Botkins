@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ChevronRight } from "lucide-react";
 import ProviderIcon from "./ProviderIcon";
 import { Group, SwitchRow } from "./SettingsRows";
-import { DetailBack, DetailRow, useDetail } from "./IntelligenceDetail";
+import { DetailBack, DetailRow, settingsComputer, useDetail } from "./IntelligenceDetail";
 import { ThinkingSlider } from "./ThinkingSlider";
 import { LoadingGrid } from "./LoadingGrid";
 import ModelPicker from "./ModelPicker";
@@ -35,16 +35,10 @@ import type { State } from "./types";
 const api = window.botkins;
 /** The short word on each role chip; the long label and what it does are its tooltip. */
 const ROLE_CHIP: Record<RouterTier, string> = { fast: "Fast", balanced: "Balanced", frontier: "Frontier", reviewer: "Reviewer" };
-function settingsComputer(state: State) {
-  const remote = state.remote;
-  if (!remote?.unified) return remote?.using;
-  if (!remote.settingsHost || remote.settingsHost === "local") return null;
-  return remote.unifiedHosts?.find((h) => h.id === remote.settingsHost);
-}
 
 function allowed(state: State, capability: string) {
   const host = settingsComputer(state);
-  if (memberTeam(state) || host?.member || (state.remote?.unified && host === undefined)) return false;
+  if (memberTeam(state) || host?.member || host === undefined) return false;
   return !host || !!host.capabilities?.includes(capability);
 }
 

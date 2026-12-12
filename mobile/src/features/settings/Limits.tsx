@@ -5,7 +5,7 @@ import { RefreshCw } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Alert, StyleSheet, View } from "react-native";
 import type { ConsumeResetCreditOptions, ConsumeResetCreditResult, ProviderLimit, ProviderStatus, ProviderUsage } from "@/link/types";
-import { useHostMember, useListHostMeta, useOnline, useProviders } from "@/state/hooks";
+import { useHostMember, useListHostMeta, useOnline, useProvidersFor } from "@/state/hooks";
 import { type ProviderUsageView, useProviderUsage } from "@/state/providerUsage";
 import { showToast, useApp } from "@/state/store";
 import { EmptyState, Group, Label, Loading, Page, ProviderIcon, radius, slopFor, space, T, Tap, useTheme } from "@/ui";
@@ -284,7 +284,7 @@ export function Limits({
   provider?: ProviderStatus;
 }) {
   const { colors } = useTheme();
-  const providers = useProviders();
+  const { value: providers } = useProvidersFor(view.hostId);
   const online = useOnline();
   const synced = useApp((s) => s.synced);
   const live = !offline && online && synced;
@@ -357,7 +357,7 @@ export function Limits({
         {list.length ? (
           list.map((row) => (
             <ProviderBlock
-              key={row.id}
+              key={`${view.hostId}:${row.id}`}
               now={now}
               {...row}
               canRedeem={live && !view.loading && !view.error && view.canRedeemResetCredits === true}

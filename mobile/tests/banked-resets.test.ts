@@ -107,7 +107,7 @@ test("link-host enforces owner-device-only ACL, validates args, and MockBackend 
   assert.equal(empty.outcome, "noCredit");
 });
 
-test("Mobile Limits and ProviderPage show banked resets, confirm with Alert, show Resetting..., and render outcome feedback", async () => {
+test("Mobile Limits and ProviderPage show banked resets, confirm with Alert, show Resetting..., and render outcome feedback", async (t) => {
   const alerts: Array<{ title: string; body?: string; buttons?: Array<{ text: string; onPress?: () => void }> }> = [];
   const toasts: Array<{ text: string; tone?: string }> = [];
   const calls: Array<{ provider: string; idempotencyKey?: string }> = [];
@@ -149,7 +149,13 @@ test("Mobile Limits and ProviderPage show banked resets, confirm with Alert, sho
       StyleSheet: { hairlineWidth: 1 },
       Alert: { alert: (title: string, body?: string, buttons?: Array<{ text: string; onPress?: () => void }>) => alerts.push({ title, body, buttons }) },
     },
-    "@/state/hooks": { useOnline: () => true, useProviders: () => [{ id: "codex", name: "ChatGPT", enabled: true, connected: true, plan: "ChatGPT Pro" }] },
+    "@/state/hooks": {
+      useOnline: () => true,
+      useProviders: () => [{ id: "codex", name: "ChatGPT", enabled: true, connected: true, plan: "ChatGPT Pro" }],
+      useProvidersFor: (id: string) => ({ value: id === "host-b"
+        ? [{ id: "claude", name: "Claude", enabled: true, connected: true, plan: "Computer B plan" }]
+        : [{ id: "codex", name: "ChatGPT", enabled: true, connected: true, plan: "ChatGPT Pro" }] }),
+    },
     "@/state/providerUsage": {},
     "@/state/store": { useApp: () => true, showToast: (text: string, tone?: string) => toasts.push({ text, tone }) },
     "@/ui": ui,
@@ -163,6 +169,18 @@ test("Mobile Limits and ProviderPage show banked resets, confirm with Alert, sho
       pendingResolve = resolve;
     });
   };
+
+  await t.test("the report filter selects the computer for both provider plans and quotas", async (t) => {
+    const view = {
+      hostId: "host-b", supported: true, loading: false,
+      items: [{ provider: "claude", name: "Claude", limits: [{ id: "weekly", label: "Weekly", percentRemaining: 72, window: "week" }] }],
+    };
+    const other = await mount(el(Limits as never, { view }));
+    t.after(() => other.unmount());
+    const text = other.root.root.findAll((n) => (n.type as unknown) === "T").map((n) => n.props.children).join(" | ");
+    assert.match(text, /Claude.*Computer B plan.*72% left/);
+    assert.doesNotMatch(text, /ChatGPT/);
+  });
 
   // Owner sees banked resets + Use banked reset button.
   const mounted = await mount(
@@ -345,7 +363,7 @@ test("Mobile Limits and ProviderPage keep outcome feedback rendered when refresh
       StyleSheet: { hairlineWidth: 1 },
       Alert: { alert: (_title: string, _body?: string, buttons?: Array<{ text: string; onPress?: () => void }>) => alerts.push({ buttons }) },
     },
-    "@/state/hooks": { useOnline: () => true, useProviders: () => [{ id: "codex", name: "ChatGPT", enabled: true, connected: true, plan: "ChatGPT Pro" }] },
+    "@/state/hooks": { useOnline: () => true, useProvidersFor: () => ({ value: [{ id: "codex", name: "ChatGPT", enabled: true, connected: true, plan: "ChatGPT Pro" }] }) },
     "@/state/providerUsage": {},
     "@/state/store": { useApp: () => true, showToast: () => {} },
     "@/ui": ui,
@@ -537,8 +555,11 @@ test("useProviderUsage isolates secondary hosts from primary meta/pairing and av
   await offline.unmount();
 
   const member = await mount(el(Probe, { hostId: "host-member" }));
+  assert.equal(seen?.hostId, "host-member");
   assert.equal(seen?.supported, true);
   assert.equal(seen?.canRedeemResetCredits, false, "member secondary host cannot redeem");
+  assert.equal(seen?.items, undefined, "a computer joined as a member cannot supply owner limits");
+  assert.ok(!hostCalls.some((call) => call.hostId === "host-member"), "do not ask a member computer for provider usage");
   await member.unmount();
 
   const primary = await mount(el(Probe, { hostId: null }));
@@ -554,7 +575,9 @@ test("useProviderUsage isolates secondary hosts from primary meta/pairing and av
 
   // User switches to host-b while host-a redemption is still in flight.
   activeSettingsHost = "host-b";
-  await mod.loadProviderUsage(false, "host-b");
+  const switching = mod.loadProviderUsage(false, "host-b");
+  assert.equal(mod.providerUsageNow().items, undefined, "host B cannot inherit A's plan during a refresh");
+  await switching;
   const callsBeforeResolve = hostCalls.length;
   assert.equal(mod.providerUsageNow().items?.[0]?.plan, "Host B Plan");
 

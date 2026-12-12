@@ -40,8 +40,10 @@ let loadSeq = 0;
 export function loadProviderUsage(refresh = false, hostId?: string | null): Promise<void> {
   if (asking && loadedHost === hostId && !refresh) return asking;
   const seq = ++loadSeq;
+  const hostChanged = loadedHost !== hostId;
   loadedHost = hostId;
-  useUsageStore.setState({ loading: true });
+  if (hostChanged) useUsageStore.setState({ loading: true }, true);
+  else useUsageStore.setState({ loading: true });
   const req = hostId ? callHost<ProviderUsage[]>(hostId, "providerUsage", ...(refresh ? [{ refresh: true }] : [])) : api.providerUsage(refresh ? { refresh: true } : undefined);
   const next = req
     .then(
@@ -85,6 +87,8 @@ export async function consumeProviderResetCredit(
 }
 
 export type ProviderUsageView = State & {
+  /** Source of the limits and the provider list displayed beside them. */
+  hostId: string | null | undefined;
   /** False on a computer that can't say (an older app). Undefined until the computer has said what it can do. */
   supported: boolean | undefined;
   /** True when the owner is viewing a computer that advertises "chatgpt-banked-resets-v1". */
@@ -109,27 +113,26 @@ export function useProviderUsage(hostId?: string | null): ProviderUsageView {
   const capabilities = targetMeta?.capabilities;
   const supported = capabilities ? capabilities.includes("provider-usage-v1") : undefined;
   const isMember = targetMeta?.you?.kind === "member" || !!targetPairing?.member;
-  const canRedeemResetCredits = !isMember && !!capabilities?.includes(CHATGPT_BANKED_RESETS_CAP);
+  const canRead = !!supported && !isMember;
+  const canRedeemResetCredits = canRead && !!capabilities?.includes(CHATGPT_BANKED_RESETS_CAP);
   const state = useUsageStore();
   useEffect(() => {
-    if (!supported) return;
+    if (!canRead) return;
     const { fetchedAt, loading } = useUsageStore.getState();
-    const hostChanged = loadedHost !== effectiveHost;
-    if (hostChanged) useUsageStore.setState({ items: undefined, fetchedAt: undefined, error: undefined });
-    if (hostChanged || (!loading && (!fetchedAt || Date.now() - fetchedAt > FRESH_MS))) {
+    if (loadedHost !== effectiveHost || (!loading && (!fetchedAt || Date.now() - fetchedAt > FRESH_MS))) {
       void loadProviderUsage(false, effectiveHost);
     }
-  }, [supported, effectiveHost]);
+  }, [canRead, effectiveHost]);
   // Another computer's answer never shows for this one, not even for the render before the ask.
-  const items = loadedHost === effectiveHost ? state.items : undefined;
+  const current = canRead && loadedHost === effectiveHost ? state : { loading: false };
   return {
-    ...state,
-    items,
+    ...current,
+    hostId: effectiveHost,
     supported,
     canRedeemResetCredits,
-    refresh: () => loadProviderUsage(true, effectiveHost),
-    consumeResetCredit: (options) => consumeProviderResetCredit(options, effectiveHost),
-    of: (provider) => items?.find((item) => item.provider === provider),
+    refresh: () => canRead ? loadProviderUsage(true, effectiveHost) : Promise.reject(new Error("Plans and limits are unavailable on this computer.")),
+    consumeResetCredit: canRedeemResetCredits ? (options) => consumeProviderResetCredit(options, effectiveHost) : undefined,
+    of: (provider) => current.items?.find((item) => item.provider === provider),
   };
 }
 

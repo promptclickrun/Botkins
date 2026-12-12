@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ScrollView, View } from "react-native";
 import type { UsageReport } from "@/link/types";
 import { shareFrom } from "@/state/files";
-import { useBots, useCapability, useHostMember, useModels, useOnline, useSettings } from "@/state/hooks";
+import { useBots, useCapability, useHostCapability, useHostMember, useModels, useOnline, useSettings } from "@/state/hooks";
 import { BillingFigures, CostBreakdown, DecisionFigures, PriceChart } from "@/features/usage/Cost";
 import { api, attempt, callHost, loadUnifiedUsage } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
@@ -1077,18 +1077,13 @@ function ReportPage() {
   const poolSig = multiHost ? unifiedHosts.map((h) => h.id + ":" + (h.online ? "1" : "0")).join(",") : (currentPairing?.serverId ?? "");
   const key = (custom ? custom.from + "-" + custom.to : range) + ":" + harness + ":" + activeBot + ":" + group + ":" + effectiveHostFilter + ":" + poolSig + ":" + tries;
   const limits = useProviderUsage(limitsHost);
+  const member = useHostMember(limitsHost);
   const [pulling, setPulling] = useState(false);
   // The export menu ("usage-export-v1"); an older computer only hands over the CSV of every turn.
-  const canExport = useCapability("files-v1");
-  const canExportMore = useCapability("usage-export-v1");
+  const exportHostId = limitsHost ?? undefined;
+  const canExport = useHostCapability("files-v1", exportHostId);
+  const canExportMore = useHostCapability("usage-export-v1", exportHostId);
   const [exporting, setExporting] = useState(false);
-  const exportHostId = multiHost
-    ? effectiveHostFilter !== "all"
-      ? effectiveHostFilter
-      : unifiedHosts.some((h) => h.id === settingsHostPref)
-        ? settingsHostPref!
-        : (currentPairing?.serverId ?? unifiedHosts[0]?.id)
-    : undefined;
   const exportHostName = exportHostId ? unifiedHosts.find((h) => h.id === exportHostId)?.name : undefined;
   const exportFile = async () => {
     const activeReport = report ?? last;
@@ -1127,12 +1122,12 @@ function ReportPage() {
   const pull = async () => {
     setPulling(true);
     setTries((n) => n + 1);
-    if (limits.supported) await limits.refresh();
+    if (!member && limits.supported) await limits.refresh();
     setPulling(false);
   };
 
   useEffect(() => {
-    if (!online) return;
+    if (!online || member) return;
     let live = true;
     // In Unified mode with multiple computers, merge all connected hosts by default (or query the filtered host directly).
     void attempt(loadUnifiedUsage(days, filter, effectiveHostFilter)).then((loadedUsage) => {
@@ -1149,7 +1144,7 @@ function ReportPage() {
     return () => {
       live = false;
     };
-  }, [online, days, key]);
+  }, [online, member, days, key]);
 
   const loaded = result?.key === key ? result : undefined;
   const report = loaded?.report;
@@ -1209,10 +1204,12 @@ function ReportPage() {
           Offline and omitted: {failedHosts.join(", ")}
         </T>
       )}
-      {tab === "limits" ? (
+      {member ? (
+        <EmptyState title={tab === "limits" ? "Only the owner can see plans and limits" : "Only the owner can see usage"} />
+      ) : tab === "limits" ? (
         <>
           <Limits view={limits} />
-          {canExportMore && exportButton}
+          {limits.supported && canExportMore && exportButton}
         </>
       ) : (
         <>

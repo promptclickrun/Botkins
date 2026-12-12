@@ -12,7 +12,7 @@ const context = { measuredChats: 3, measuredTurns: 9, contextTurns: 9, avgContex
 const measured = { days: 7, byDay: [], byModel: [], byBot: [], totals: { ...blank, turns: 12, input: 8_000, cacheRead: 116_000, cacheWrite: 4_000, output: 64_000, cacheHitRate: 0.9 }, context: { ...context, coldMisses: 1 }, byChatContext: [] };
 const legacy = { days: 7, byDay: [], byModel: [], byBot: [], totals: { ...blank, turns: 12, input: 128_000, output: 64_000 } };
 
-function load(report: object, capabilities: string[], tab?: string, member = false) {
+function load(report: object, capabilities: string[], tab?: string, member = false, hosts: string[] = []) {
   const pushed: unknown[] = [];
   const calls: unknown[][] = [];
   const stub = (name: string) => name;
@@ -26,13 +26,17 @@ function load(report: object, capabilities: string[], tab?: string, member = fal
     } as Record<string, unknown>,
     { get: (target, key: string) => (key in target ? target[key] : stub(key)) },
   );
-  const { default: Usage } = phoneModule("../src/features/settings/Usage", {
+  const { default: Usage, FullReport } = phoneModule("../src/features/settings/Usage", {
     "@react-native-menu/menu": { MenuView: "MenuView" },
-    "expo-router": { router: { push: (route: unknown) => pushed.push(route) }, useLocalSearchParams: () => ({ tab }) },
+    "expo-router": { Stack: { Screen: "Screen" }, router: { push: (route: unknown) => pushed.push(route) }, useLocalSearchParams: () => ({ tab }) },
     "lucide-react-native": new Proxy({}, { get: (_t, key: string) => key }),
     "react-native": { ScrollView: "ScrollView", View: "View", Alert: { alert() {} } },
     "@/state/files": { shareFrom() {} },
-    "@/state/hooks": { useHostMember: () => member, useBots: () => [], useCapability: (name: string) => capabilities.includes(name), useModels: () => [], useOnline: () => true, useSettings: () => ({}) },
+    "@/state/hooks": {
+      useHostMember: (id?: string) => member || id === "team",
+      useHostCapability: (name: string, id?: string) => id === "h2" || capabilities.includes(name),
+      useBots: () => [], useCapability: (name: string) => capabilities.includes(name), useModels: () => [], useOnline: () => true, useSettings: () => ({}),
+    },
     "@/features/usage/Cost": { BillingFigures: "BillingFigures", CostBreakdown: "CostBreakdown", DecisionFigures: "DecisionFigures", PriceChart: "PriceChart" },
     "@/state/link": {
       api: {},
@@ -44,19 +48,19 @@ function load(report: object, capabilities: string[], tab?: string, member = fal
       },
     },
     "@/state/prefs": { usePrefs: (pick: (s: object) => unknown) => pick({}) },
-    "@/state/store": { useApp: (pick: (s: object) => unknown) => pick({ unified: false, unifiedHosts: [], pairing: { serverId: "h1" } }) },
+    "@/state/store": { useApp: (pick: (s: object) => unknown) => pick({ unified: !!hosts.length, unifiedHosts: hosts.map((id) => ({ id, name: id, included: true, state: "online" })), pairing: { serverId: "h1" } }) },
     "@/state/unified": { exportBotIdForHost: () => "", parseScopedId: () => null },
     "@/ui": ui,
     "@/features/chat/useCacheClock": { useCacheVisible: () => true, useCacheClock: () => Date.now() },
     "@/features/usage/rangeStore": { useUsageRange: () => ({ range: null, last: null, set() {} }) },
-    "@/state/providerUsage": { useProviderUsage: () => ({ supported: true, items: [{ provider: "codex", name: "ChatGPT", limits: [] }], refresh: async () => {} }) },
+    "@/state/providerUsage": { useProviderUsage: (hostId?: string) => ({ hostId, supported: true, items: [{ provider: "codex", name: "ChatGPT", limits: [] }], refresh: async () => {} }) },
     "@/features/models/limits": { limitLine: () => "62% of weekly left" },
     "@/features/usage/view": view,
     "./Limits": { __esModule: true, default: "PlansPage", Limits: "Limits" },
-    "./computer": { botChips: () => [], harnessChips: () => [], tokens: view.tokens, usageDays: () => [] },
+    "./computer": { botChips: () => [], harnessChips: () => [], tokens: view.tokens, usageDays: () => [{ ...blank, time: 0 }] },
     "./shared": { Card: "Card" },
-  }) as { default: () => unknown };
-  return { Usage, pushed, calls };
+  }) as typeof import("../src/features/settings/Usage");
+  return { Usage, FullReport, pushed, calls };
 }
 
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
@@ -110,4 +114,27 @@ test("an older computer: no Today, and no context or cache row made up", async (
   assert.ok(!titles.includes("Context window") && !titles.includes("Cache"));
   assert.ok(titles.includes("Full report") && titles.includes("Plans & limits"));
   await screen.unmount();
+});
+
+test("the phone report checks limits and export permissions on the computer selected in the menu", async (t) => {
+  const { FullReport, pushed } = load(legacy, [], undefined, false, ["h1", "h2", "team"]);
+  const screen = await mount(el(FullReport));
+  t.after(() => screen.unmount());
+  const tree = screen.root.root;
+  const pick = (id: string) => act(async () => {
+    const menu = tree.find((node) => (node.type as unknown) === "MenuView" && node.props.actions.some((item: { id: string }) => item.id === id));
+    menu.props.onPressAction({ nativeEvent: { event: id } });
+  });
+  await pick("limits");
+  await pick("h2");
+  assert.equal(tree.find((node) => (node.type as unknown) === "Limits").props.view.hostId, "h2");
+  const exports = () => tree.findAll((node) => (node.type as unknown) === "Button" && node.props.title === "Export…");
+  assert.equal(exports().length, 1);
+  assert.equal(exports()[0].props.disabled, false);
+  await act(async () => exports()[0].props.onPress());
+  assert.deepEqual(pushed, [{ pathname: "/settings/usage-export", params: { days: "7", tab: "limits", hostId: "h2", hostName: "h2" } }]);
+  await pick("team");
+  assert.equal(exports().length, 0);
+  assert.equal(tree.findAll((node) => (node.type as unknown) === "Limits").length, 0);
+  assert.ok(tree.find((node) => node.props.title === "Only the owner can see plans and limits"));
 });
