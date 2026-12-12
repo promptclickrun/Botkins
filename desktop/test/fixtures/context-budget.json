@@ -1,9 +1,9 @@
 {
   "about": "What a new chat's first request on the Botkins harness carries, and every later request carries again (test/context-budget.test.mjs). Raise a figure only on purpose, in the change that needs it; lower it when the text shrinks.",
-  "measured": "2026-12-10: 29 tools, 40,625 characters of tool definitions, 28,839 characters of system prompt (about 17,400 tokens together). Raised from 28 / 40,500 / 28,500 in Continuity 6: people_read joined the always-loaded tools because the people INDEX in every owner prompt points to it for a full page (people_search and people_update load on demand), and the people part adds its framing to the prompt.",
+  "measured": "2026-12-12: 29 tools, 40,835 characters of tool definitions, 24,401 characters of system prompt (about 16,300 tokens together). Lowered from 29,000 after #869: the Next prompt now lists tool names once instead of repeating each description already sent in the tool definitions.",
   "newChat": {
     "alwaysLoadedTools": 29,
     "toolDefinitionChars": 41000,
-    "systemPromptChars": 29000
+    "systemPromptChars": 25000
   }
 }
