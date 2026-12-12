@@ -327,7 +327,7 @@ export class NextSession extends OpenCodeSession {
     const limit = spec?.contextLimit || this.contextLimit();
     if (limit) m.context = { current: input + cacheRead + cacheWrite + output, limit };
     const providerEntry = (this.spec.inference?.providers ?? []).find((p) => p?.name === this.model?.source);
-    advanceMeterCache(m, {
+    return advanceMeterCache(m, {
       provider: spec?.provider ?? this.model?.provider ?? this.model?.source,
       model: this.model?.model,
       harness: "botkins",
@@ -676,6 +676,7 @@ export class NextSession extends OpenCodeSession {
       owner: this, bridge: this.bridgeName, prompt: this.prompt(), compactionPrompt: COMPACTION_SYSTEM,
       codeMode: codeModeEnabled(this.spec), routes: connectionRoutes(this.spec.inference), maxOutputTokens: this.spec.maxOutputTokens,
       canWarm: () => this.canWarmCache(),
+      onWarm: this.spec.onCacheWarm,
     });
   }
   /** Only a completed interactive chat may spend tokens in the background. */

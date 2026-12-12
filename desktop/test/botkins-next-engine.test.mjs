@@ -379,7 +379,11 @@ test("a Next turn runs as Botkins' own agent with the bot's prompt, never as the
   assert.equal(usage.data.outputTokens, 35);
   assert.equal(usage.data.cacheReadTokens, 40);
   assert.equal(usage.data.model, "claude-opus-4-7");
-  assert.deepEqual(events.filter((e) => e.type === "session.usage_info").map((e) => e.data), [{ currentTokens: 195, tokenLimit: 200000 }]);
+  const contexts = events.filter((e) => e.type === "session.usage_info");
+  assert.deepEqual(contexts.map(({ data: { currentTokens, tokenLimit } }) => ({ currentTokens, tokenLimit })), [{ currentTokens: 195, tokenLimit: 200000 }]);
+  assert.ok(events.indexOf(contexts[0]) < events.indexOf(usage));
+  const cache = contexts[0].data.cache;
+  assert.equal(cache.expiresAt - cache.lastAt, 5 * 60_000);
 });
 
 test("approvals go through Botkins, approve-all lets calls through, and a model switch changes the agent and model", async (t) => {
@@ -1310,16 +1314,19 @@ test("Next emits session.usage_info per step, tracks switchModel context limits,
   const session = await provider.openSession(spec());
   const usageInfo = [];
   session.on((event) => {
-    if (event.type === "session.usage_info") usageInfo.push(event.data);
+    if (event.type === "session.usage_info") {
+      const { currentTokens, tokenLimit, cache } = event.data;
+      usageInfo.push({ currentTokens, tokenLimit, cache: cache.status });
+    }
   });
   await session.send({ prompt: "Turn 1" });
   assert.deepEqual(usageInfo, [
-    { currentTokens: 1670, tokenLimit: 200000 },
-    { currentTokens: 2420, tokenLimit: 200000 },
+    { currentTokens: 1670, tokenLimit: 200000, cache: "warm" },
+    { currentTokens: 2420, tokenLimit: 200000, cache: "warm" },
   ]);
   await session.switchModel({ model: "gpt-5.5", source: "botkins-chatgpt" });
   await session.send({ prompt: "Turn 2" });
-  assert.deepEqual(usageInfo.at(-1), { currentTokens: 5400, tokenLimit: 400000 });
+  assert.deepEqual(usageInfo.at(-1), { currentTokens: 5400, tokenLimit: 400000, cache: "estimated" });
 });
 
 test("warm Next reuse: steady-state turn 2 does 0 config writes, 0 agent polls, and 0 MCP/bridge PUTs while refreshing handlers and syncing changes", async (t) => {

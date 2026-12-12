@@ -23,6 +23,8 @@ import {
   toolSetHash,
 } from "../desktop/cache-windows.mjs";
 import { Workspace } from "../desktop/workspace.mjs";
+import { Workspace as TestWorkspace } from "./starter.mjs";
+import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import { meterLine, advanceMeterCache } from "../desktop/providers/botkins/capabilities/meter.capability.mjs";
 import { usageReport } from "../desktop/usage.mjs";
 import { nativeUsage } from "../desktop/providers/opencode/index.mjs";
@@ -130,6 +132,70 @@ test("#1 Anthropic 1h write sets 1h expiry; hit 20m later refreshes expiry to t 
     assert.equal(second.row.expires_at, t1 + TTL_1H_MS);
     assert.equal(second.coldMiss, false);
     assert.equal(formatCacheStatus(tracker.chatState("c1", t1 + 8 * MIN), t1 + 8 * MIN), "cache: 52m left");
+  });
+});
+
+test("a follow-up at minute four shows a fresh countdown before usage, but only a real hit survives a failed turn and restart", async (t) => {
+  const dir = tempDir(t);
+  const model = "claude-opus-4.7";
+  const start = Date.now();
+  let now = start;
+  t.mock.method(Date, "now", () => now);
+  const seen = [];
+  const { client } = fakeClient(async (_id, _options, session) => {
+    seen.push(ws.snapshot().chats.find(c => c.id === id).context?.cache?.expiresAt);
+    if (seen.length === 3) throw new Error("provider unavailable");
+    session.emit({ type: "assistant.usage", data: { model, responseModel: "claude-opus-4-7", inputTokens: 5000, outputTokens: 2,
+      ...(seen.length === 1 ? { cacheWriteTokens: 4000 } : { cacheReadTokens: 4000 }) } });
+    session.emit({ type: "session.usage_info", data: { currentTokens: 5002, tokenLimit: 200000 } });
+    return { data: { content: "Noted." } };
+  });
+  const ws = new TestWorkspace(dir, client, () => {});
+  t.after(() => ws.close());
+  Object.assign(ws.state.settings, { model: { provider: "copilot", model }, longPromptCache: false });
+  const id = ws.createChat("pip");
+  await ws.send(id, "First");
+  const shown = () => ws.snapshot().chats.find(c => c.id === id).context.cache;
+  assert.equal(shown().expiresAt, start + 5 * MIN);
+  now += 4 * MIN;
+  await ws.send(id, "Follow-up");
+  assert.equal(seen[1], start + 9 * MIN);
+  assert.equal(formatCacheStatus(shown(), start + 6 * MIN), "cache: 3m left");
+  now += 4 * MIN;
+  await ws.send(id, "Failed request");
+  assert.equal(seen[2], start + 13 * MIN);
+  assert.equal(shown().expiresAt, start + 9 * MIN);
+  now += MIN;
+  assert.equal(formatCacheStatus(shown(), now), "cache: expired");
+  assert.equal(ws.chatCache(id).requests, 2);
+  const reopened = new TestWorkspace(dir, client, () => {});
+  t.after(() => reopened.close());
+  assert.equal(reopened.chat(id).context.cache.expiresAt, start + 9 * MIN);
+});
+
+test("a keep-alive renews the observed window only for the current session and cannot undo a break", () => {
+  withStore((store) => {
+    const tracker = new CacheWindowTracker({ sqlite: store });
+    const prefix = { chatId: "chat", sessionId: "current", model: "claude-opus-5-5", harness: "botkins" };
+    tracker.recordRequest({ ...prefix, provider: "claude", runId: "first", at: MIN, writeTokens: 4000, write1hTokens: 4000 });
+    const ping = { ...prefix, at: 5 * MIN, readTokens: 4000 };
+    assert.equal(tracker.recordWarming({ ...ping, sessionId: "old" }), null);
+    assert.equal(tracker.recordWarming({ ...ping, model: "claude-haiku-4-5" }), null);
+    assert.equal(tracker.recordWarming({ ...ping, readTokens: 0 }), null);
+    assert.equal(tracker.recordWarming(ping).expiresAt, 65 * MIN);
+    assert.equal(tracker.recordWarming({ ...ping, at: 4 * MIN }), null);
+    assert.equal(tracker.chatState("chat", 64 * MIN).status, "warm");
+    assert.equal(tracker.chatState("chat", 65 * MIN).status, "expired");
+    tracker.recordBreak({ chatId: "chat", at: 6 * MIN, reason: "compaction" });
+    assert.equal(tracker.recordWarming({ ...ping, at: 10 * MIN }), null);
+    assert.equal(tracker.chatReport("chat").requests, 2);
+
+    // The native interval is exactly five minutes. A hit at that boundary must not
+    // upgrade an observed five-minute cache to the requested hour.
+    tracker.recordRequest({ ...prefix, provider: "claude", runId: "second", at: 11 * MIN, cacheRetention: "long", writeTokens: 4000 });
+    const at = 16 * MIN;
+    assert.equal(tracker.previewFollowUp("chat", { ...prefix, provider: "claude" }, at), null);
+    assert.equal(tracker.recordWarming({ ...ping, at }).expiresAt, 21 * MIN);
   });
 });
 

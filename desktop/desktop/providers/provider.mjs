@@ -37,6 +37,7 @@
 //                 { accessToken, tokenType?, expiresIn? }, or null when the person has to sign in.
 //   plugins       Plugin folders.
 //   history       () => the chat's messages, for backends that keep no session state.
+//   onCacheWarm   Reports cache usage from a completed keep-alive after the turn ends.
 //   handlers      { permission(request), question(request), planExit(request), autoSwitch(request), form(request) }
 //
 // Permission requests (handlers.permission)
@@ -69,7 +70,7 @@
 //                                    requests: [the same fields, one per model request] when one
 //                                    event reports several requests. An event without `requests`
 //                                    is priced as one request.
-//     session.usage_info             data.currentTokens, tokenLimit and the optional breakdown
+//     session.usage_info             data.currentTokens, tokenLimit, optional breakdown and live cache window
 //     session.todos_changed          (then ProviderSession.todos())
 //     user.message                   id is the fork boundary of the turn
 //     tool.execution_start           data.toolCallId, toolName, mcpServerName, mcpToolName, arguments

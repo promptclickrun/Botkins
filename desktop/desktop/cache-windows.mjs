@@ -5,6 +5,7 @@
 // Link RPCs, and `botkins usage cache <chat>`.
 
 import { createHash } from "node:crypto";
+import { canonicalModelId } from "./model-ids.mjs";
 
 export const TTL_5M_MS = 5 * 60_000;
 export const TTL_1H_MS = 60 * 60_000;
@@ -27,7 +28,7 @@ export function isSameModelFamily(rowModel, primaryModel) {
   const row = norm(rowModel);
   const primary = norm(primaryModel);
   if (!row || !primary || primary === "auto" || primary === "default") return true;
-  if (row === primary) return true;
+  if (row === primary || canonicalModelId(row) === canonicalModelId(primary)) return true;
   const startsWithDelim = (a, b) => a.startsWith(b) && /^[-:@.]/.test(a.slice(b.length));
   if (startsWithDelim(row, primary) || startsWithDelim(primary, row)) return true;
   if ((primary === "opus" || primary === "sonnet" || primary === "haiku") && (row.includes("claude-" + primary) || row.includes("-" + primary + "-") || row.endsWith("-" + primary))) {
@@ -230,7 +231,7 @@ export function computeCacheWindowRow(input, prevRow = null, { hasSessionMismatc
     } else if (readTokens > 0) {
       // Cache hit refreshes the timer using the TTL currently in effect for this prefix.
       const inherited =
-        !priorExpired && prevActive && (prevActive.ttl_observed === "1h" || prevActive.ttl_observed === "5m")
+        prevActive && (prevActive.ttl_observed === "1h" || prevActive.ttl_observed === "5m")
           ? prevActive.ttl_observed
           : policy.ttlRequestedMs === TTL_1H_MS
             ? "1h"
@@ -423,6 +424,28 @@ export class CacheWindowTracker {
       if (list[i].scope !== "aux") return list[i];
     }
     return null;
+  }
+
+  /** Only project an accepted follow-up until its own usage arrives. Never write a speculative hit. */
+  previewFollowUp(chatId, { sessionId, toolSetHash, provider, model }, now = Date.now()) {
+    const prev = this._latestMainRaw(chatId);
+    if (!prev || prev.event_kind !== "request" || !(prev.expires_at > now) || prev.at > now) return null;
+    if (prev.session_id !== sessionId || (prev.tool_set_hash && prev.tool_set_hash !== toolSetHash)) return null;
+    if (prev.provider !== provider || !isSameModelFamily(prev.model, model)) return null;
+    return { lastAt: now, expiresAt: now + (prev.expires_at - prev.at) };
+  }
+
+  /** A parked session has no turn listener. Only its current main prefix can be warmed. */
+  recordWarming({ chatId, sessionId, model, at, readTokens, writeTokens, write1hTokens, inputTokens }) {
+    const prev = this._latestMainRaw(chatId);
+    if (!prev || prev.event_kind !== "request" || prev.session_id !== sessionId || prev.harness !== "botkins") return null;
+    if (!Number.isFinite(at) || prev.at >= at || !model || !isSameModelFamily(prev.model, model)) return null;
+    if (!(readTokens > 0 || writeTokens > 0)) return null;
+    return this.recordRequest({
+      chatId, sessionId, runId: "warm:" + at, at, provider: prev.provider, model: prev.model,
+      harness: prev.harness, toolSetHash: prev.tool_set_hash, ttlRequestedMs: prev.ttl_requested_ms,
+      readTokens, writeTokens, write1hTokens, inputTokens,
+    }).state;
   }
 
   _prevForPrefix({ chatId, provider, model, scope }) {
