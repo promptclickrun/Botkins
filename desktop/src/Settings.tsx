@@ -42,7 +42,9 @@ import { memberTeam, teamCan } from "./teamAccess";
 import { UpdateHost } from "./UpdateHost";
 import { detectClientTimeZone, listIanaTimeZones } from "./shared/timezones";
 import { botViewFor, CHILDREN, quietLabel, quietRanges, SECTION_TEXT, sectionFor, type BotView, type SectionId } from "./settingsLayout";
-import { hasModelRouter, RouterSettings } from "./RouterSettings";
+import { DecisionModelPage, hasModelRouter, RouterSettings } from "./RouterSettings";
+import { hasDecisionRouting } from "./DecisionRouting";
+import ProviderLimits from "./ProviderLimits";
 import { CHAT_DISPLAY_SWITCHES_CAP, WORK_IN_CHAT_CAP } from "./shared/workStory";
 import "./settings.css";
 import "./settingsStudy.css";
@@ -118,6 +120,8 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
     if (id === "node" && !supports("node-remote-v1")) return false;
     if (id === "experimental" && !supports("proactive-agent-v2")) return false;
     if (id === "router" && !hasModelRouter(state)) return false;
+    if (id === "decision" && !hasDecisionRouting(state)) return false;
+    if (id === "limits" && !supports("provider-usage-v1")) return false;
     if ((id === "quiet" || id === "notifications") && !settings.notifications) return false;
     if (!memberHost) return true;
     if (id === "skills") return teamCan(state, "skills");
@@ -287,7 +291,9 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
             {links("Botkins", ["history", "about", "feedback"])}
           </>}
           {section === "zones" && <TimeZoneLocationSettings state={state} timezones={preferences.timezones} change={(timezones) => changePreferences({ timezones })} fail={fail} />}
-          {section === "router" && <RouterSettings state={state} fail={fail} openDecision={() => setSection("defaults")} />}
+          {section === "router" && <RouterSettings key={host} state={state} fail={fail} />}
+          {section === "decision" && <DecisionModelPage key={host} state={state} fail={fail} />}
+          {section === "limits" && <ProviderLimits key={host} supported={supports("provider-usage-v1")} canRedeemResetCredits={canRedeemBankedResets(state)} />}
           {section === "harness" && (
             <>
               <HarnessSettings
@@ -440,6 +446,8 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
             <ProviderSettings
               key={state.remote?.unified ? (state.remote.settingsHost ?? "local") : (state.remote?.using?.id ?? "local")}
               setup={!settingsRemote || !!settingsRemote.capabilities?.includes("provider-signin-v1")}
+              canConfigure={supports("keyed-providers-v1")}
+              canViewLimits={supports("provider-usage-v1")}
               windows={!settingsRemote && /Windows/i.test(navigator.userAgent)}
               canRedeemResetCredits={canRedeemBankedResets(state)}
               canRefreshModels={canRefreshModels}

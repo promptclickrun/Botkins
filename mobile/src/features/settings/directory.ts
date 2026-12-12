@@ -60,7 +60,9 @@ export function directory(a: Access): Section[] {
     models(scope, title + " model", modelPicker(scope), scope === "backup" ? "fallback failover" : "default", a.agents && a.manage && has(capability) && (scope !== "upkeep" || owner));
   }
   models("holds", "On hold", "/models/holds", "limits", owner && has("model-failover-v1"));
-  models("limits", "Plans & limits", "/settings/usage", "subscription credits resets", owner);
+  models("limits", "Plans & limits", "/settings/limits", "subscription quota banked credits resets", owner);
+  models("decision", "Decision model", "/models/decision", "project coordinator classifier sensitivity", owner && a.manage && has("decision-routing-v1"));
+  models("pool", "Model pool", "/models/router-pool", "routing tier", owner && has("model-router-v1"));
   const look = group("Appearance");
   look("style", "Thinking style", "/settings/thinking-style", "coast current orbit slider");
   look("tabs", "Tabs", "/settings/tabs", "tab bar order pin all");
@@ -130,6 +132,7 @@ export function allowsRoute(access: Access, name: string, scope?: string) {
   if (name.startsWith("settings/location-")) return access.owner;
   if (name === "settings/bubble") return visible("window");
   if (name === "models/router-pool") return visible("router");
+  if (name === "models/defaults") return visible("defaults");
   return rows.some(row => row.href === "/" + name.replace(/\/index$/, ""));
 }
 

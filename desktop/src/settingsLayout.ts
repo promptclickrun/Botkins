@@ -8,6 +8,8 @@ export type SectionId =
   | "overview"
   | "history"
   | "defaults"
+  | "decision"
+  | "limits"
   | "sliders"
   | "quiet"
   | "roster"
@@ -65,7 +67,8 @@ export const GROUPS: SectionGroup[] = [
  */
 export const CHILDREN: Partial<Record<SectionId, SectionId[]>> = {
   overview: ["history"],
-  general: ["defaults"],
+  general: ["defaults", "decision"],
+  account: ["limits"],
   appearance: ["sliders", "sidebar"],
   notifications: ["quiet"],
   roster: ["profile", "team", "people", "teamwork", "zones"],
@@ -109,6 +112,8 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   phone: { label: "Phone", about: "Paired phones and devices.", words: "pair devices mobile qr" },
   voice: { label: "Voice", about: "Engine picker, dictation, reading aloud, and live calls.", words: "speech live voice microphone tts transcription engine picker vibe shortlist hold to dictate accessibility read replies aloud speed playback audio system on device local models sample" },
   usage: { label: "Usage", about: "Token and spend breakdown.", words: "tokens cost spend runs" },
+  decision: { label: "Decision model", about: "How Botkins routes requests.", words: "automatic classifier routing project coordinator sensitivity" },
+  limits: { label: "Plans & limits", about: "Provider allowances and reset times.", words: "provider usage plan subscription quota credits resets banked" },
   storage: { label: "Storage", about: "Workspace history and cache.", words: "downloaded faces purge cache clear storage prune workspace trim runs archive" },
   // The id stays "account" so /login and older callers still land here.
   account: { label: "Model providers", about: "Provider sign-ins and API keys.", words: "login sign in api key copilot claude openai providers limits subscription" },

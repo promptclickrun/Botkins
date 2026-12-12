@@ -11,6 +11,7 @@ import type { State } from "./types";
 
 const icons: Record<SectionId, LucideIcon> = {
   overview: LayoutGrid, history: Clock3, general: BrainCircuit, defaults: Settings2, account: Blocks, router: Route, usage: ChartNoAxesColumn,
+  limits: ChartNoAxesColumn, decision: Route,
   appearance: Palette, sliders: Waves, sidebar: PanelLeft, chats: MessageCircle, voice: AudioLines, notifications: Bell, quiet: MoonStar,
   roster: UsersRound, team: Users, profile: UserCircle, zones: Globe, people: UsersRound, teamwork: UsersRound,
   tools: Puzzle, channels: Radio, github: GitBranch, skills: Sparkles, marketplace: Store, mcp: Server,

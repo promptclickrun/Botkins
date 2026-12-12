@@ -15,6 +15,8 @@ test("a search opens the leaf, and clearing it restores the grouped home", () =>
   assert.equal(first("  HOURS quiet "), "/settings/quiet-hours");
   assert.deepEqual(first("Backup model"), { pathname: "/chat/model", params: { scope: "backup" } });
   assert.equal(first("thinking style"), "/settings/thinking-style");
+  assert.equal(first("Plans & limits"), "/settings/limits");
+  assert.equal(first("Model pool"), "/models/router-pool");
   assert.equal(first("dictation"), "/settings/voice/dictation");
   assert.equal(first("storage"), "/settings/storage");
   assert.equal(first("geofences"), "/settings/location");
@@ -46,6 +48,14 @@ test("the same restrictions survive direct links and a role change with a screen
   assert.equal(allowsRoute(restricted, "chat/model", "backup"), false);
   assert.equal(allowsRoute({ ...owner, capabilities: [] }, "chat/model", "backup"), false);
   assert.equal(allowsRoute(owner, "chat/model", "unknown"), false);
+  for (const name of ["settings/limits", "settings/usage-report", "models/decision"]) {
+    const capabilities = [...owner.capabilities, "decision-routing-v1"];
+    assert.equal(allowsRoute({ ...owner, capabilities }, name), true, name);
+    assert.equal(allowsRoute({ ...restricted, capabilities }, name), false, name);
+  }
+  assert.equal(allowsRoute(owner, "models/decision"), false);
+  assert.equal(allowsRoute(owner, "models/defaults"), true);
+  assert.equal(allowsRoute({ ...restricted, agents: false }, "models/defaults"), false);
 });
 
 test("an offline Settings target keeps phone opt-outs usable without the primary computer's controls", async () => {

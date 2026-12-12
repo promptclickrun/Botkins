@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronRight, X } from "lucide-react";
 import { BotAvatar } from "./Avatar";
-import { DecisionModelSetting, hasDecisionRouting } from "./DecisionRouting";
+import { hasDecisionRouting } from "./DecisionRouting";
 import ModelHolds from "./ModelHolds";
 import ModelPicker, { ModelBadge } from "./ModelPicker";
 import { pickerHost } from "./ModelPickerHost";
@@ -157,13 +157,12 @@ export function SettingsModels({ page, state, bots, preferences, bot, change, op
       </Group>
       {page === "general" && <Group title="More">
         <SettingsLink page="account" open={open} value={connected} />
+        {supports("provider-usage-v1") && <SettingsLink page="limits" open={open} />}
         {hasModelRouter(state) && <RouterRow state={state} open={() => open("router")} />}
         <SettingsLink page="sliders" open={open} value={thinkingStyles.find((item) => item.id === thinkingStyleOf(appearance.thinkingStyle))?.name} />
       </Group>}
       {page === "defaults" && <>
-        {hasDecisionRouting(state) && <Group title="Decision model" footer="Routes project messages that don't name a bot. Projects can override this under Coordinator.">
-          <DecisionModelSetting state={state} fail={fail} />
-        </Group>}
+        {hasDecisionRouting(state) && <Group><SettingsLink page="decision" open={open} value={state.settings.decisionModel?.model ?? "Off"} /></Group>}
         {supports("compaction-models-v1") && <Group title="Compaction"><CompactOnResumeSettings settings={preferences} change={change} fail={fail} /></Group>}
         {supports("model-failover-v1") && <ModelHolds holds={readHolds ? holds : state.modelHolds ?? []} models={catalog.models} onClear={setHolds} canClear fail={fail} />}
       </>}
