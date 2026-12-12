@@ -129,6 +129,16 @@ const open = (href: string) => (e: { preventDefault(): void; stopPropagation(): 
 /** True inside a link. An image there is part of that link, not a second link of its own. */
 const InLink = createContext(false);
 
+type PromptTags = { promptTags?: string[]; tagAction?: (label: string) => (() => void) | undefined };
+const TagAction = createContext<PromptTags["tagAction"]>(undefined);
+
+function PromptTag({ text }: { text: string }) {
+  const action = useContext(TagAction)?.(text);
+  const linked = useContext(InLink);
+  const tag = <mark className="prompt-tag"><b>{text[0]}</b>{text.slice(1)}</mark>;
+  return action && !linked ? <button type="button" className="prompt-link" onClick={action}>{tag}</button> : tag;
+}
+
 
 /** A link in the text: web addresses open in the browser; a footnote link moves within the text. */
 function Anchor({ href, children }: { href?: string; children?: ReactNode }) {
@@ -194,6 +204,8 @@ const components: Components = {
     const media = node?.properties?.["data-chat-media"] ?? node?.properties?.dataChatMedia;
     if (media != null) return <ChatMedia index={Number(media)} />;
     const mention = node?.properties?.["data-mention"] ?? node?.properties?.dataMention;
+    const tag = node?.properties?.["data-prompt-tag"] ?? node?.properties?.dataPromptTag;
+    if (typeof tag === "string") return <PromptTag text={tag} />;
     if (mention != null) return <MentionTag id={String(mention)}>{children}</MentionTag>;
     return <span {...props}>{children}</span>;
   },
@@ -238,7 +250,7 @@ const parsedMarkdown = new RecentCache<ReactElement>({ entries: 400, weight: 2_0
  * other blocks share (a reply that is still arriving, see src/StreamingText.tsx) sit side by side.
  * Unchanged text is not parsed again when what is around it updates.
  */
-export const RichBody = memo(function RichBody({ text, link, files, mentions, fresh }: {
+export const RichBody = memo(function RichBody({ text, link, files, mentions, fresh, promptTags }: PromptTags & {
   text: string;
   link?: LinkRenderer;
   files?: ChatFiles;
@@ -249,9 +261,9 @@ export const RichBody = memo(function RichBody({ text, link, files, mentions, fr
   const found = useChatFiles(text, files);
   // "@Name" becomes a tag after the file links are found: those go by where each word stands in the text.
   const tags = !!mentions?.names.length && text.includes("@");
-  const plugins = useMemo<Options["remarkPlugins"]>(() => found.length || tags
-    ? [...remarkPlugins!, ...(found.length ? [pathMarkup(text, found)] : []), ...(tags ? [mentionMarkup(mentions!.names)] : [])]
-    : remarkPlugins, [text, found, tags, mentions]);
+  const plugins = useMemo<Options["remarkPlugins"]>(() => found.length || tags || promptTags?.length
+    ? [...remarkPlugins!, ...(found.length ? [pathMarkup(text, found)] : []), ...(tags || promptTags?.length ? [mentionMarkup(mentions?.names ?? [], promptTags)] : [])]
+    : remarkPlugins, [text, found, tags, mentions, promptTags]);
   const own = useMemo<Components | undefined>(() => link ? {
     ...components,
     a: (props) => {
@@ -265,11 +277,11 @@ export const RichBody = memo(function RichBody({ text, link, files, mentions, fr
   const tree = useMemo(() => {
     const parse = () => Markdown({ children: text, components: own ?? components, remarkPlugins: plugins, rehypePlugins });
     if (own || fresh) return parse();
-    const key = text + "\u0000" + (found.length ? JSON.stringify(found) : "") + "\u0000" + (tags ? JSON.stringify(mentions!.names) : "");
+    const key = text + "\u0000" + (found.length ? JSON.stringify(found) : "") + "\u0000" + (tags ? JSON.stringify(mentions!.names) : "") + "\u0000" + (promptTags ? JSON.stringify(promptTags) : "");
     let parsed = parsedMarkdown.get(key);
     if (!parsed) parsedMarkdown.set(key, (parsed = parse()), key.length);
     return parsed;
-  }, [text, found, tags, mentions, plugins, own, fresh]);
+  }, [text, found, tags, mentions, plugins, own, fresh, promptTags]);
   const body = <ChatFileContext.Provider value={{ files, found }}>{tree}</ChatFileContext.Provider>;
   return tags ? <MentionContext.Provider value={mentions!}>{body}</MentionContext.Provider> : body;
 });
@@ -279,6 +291,7 @@ export const RichBody = memo(function RichBody({ text, link, files, mentions, fr
  * `link` draws links to other places in the app (the Wiki uses it for its pages); without it, as in
  * chats, such a link is plain text.
  */
-export const RichText = memo(function RichText({ text, link, files, mentions }: { text: string; link?: LinkRenderer; files?: ChatFiles; mentions?: MentionDirectory }) {
-  return <div className="md"><RichBody text={text} link={link} files={files} mentions={mentions} /></div>;
+export const RichText = memo(function RichText({ tagAction, ...props }: PromptTags & { text: string; link?: LinkRenderer; files?: ChatFiles; mentions?: MentionDirectory }) {
+  const body = <div className="md"><RichBody {...props} /></div>;
+  return tagAction ? <TagAction.Provider value={tagAction}>{body}</TagAction.Provider> : body;
 });

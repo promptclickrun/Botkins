@@ -2,14 +2,14 @@
 // ComposerAttachmentStrip.tsx and apps/mobile/src/features/threads/ThreadComposer.tsx,
 // ComposerAttachmentButton.tsx. See THIRD-PARTY-NOTICES.txt.
 //
-// Where a person writes: cards and chips above one glass pill. Compact, the pill is one row: Attach,
+// Where a person writes: cards above one glass pill. Compact, the pill is one row: Attach,
 // the field, the model's mark and the main button (Send with text or a file, Stop while the bot
 // works, else Live voice). Once the text wraps it expands: the text on top, and the controls in a
 // row under it with the model's name. "/", "@" and "#" at the caret open a list of suggestions above it.
 import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
-import { ArrowUp, AudioLines, BookOpen, CheckSquare, ChevronDown, CircleAlert, FileText, FolderKanban, GitPullRequest, Layers, Lightbulb, Newspaper, Plus, Quote, Sparkles, Square, Target, User, Users, X } from "lucide-react-native";
-import { type ComponentRef, type ReactNode, type RefObject, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowUp, AudioLines, ChevronDown, CircleAlert, FileText, Lightbulb, Newspaper, Plus, Quote, Sparkles, Square, Target, X } from "lucide-react-native";
+import { type ComponentRef, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Image, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Touchable } from "react-native-gesture-handler";
 import Animated, { FadeIn, ReduceMotion, type SharedValue, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
@@ -22,10 +22,11 @@ import { drafts, keepDraft } from "./split";
 import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
 import { triggerCompaction, useCompactionPill } from "./compactionStore";
-import { MessageLink } from "@/ui/LinkHold";
 import { brand, Glass, haptic, HoldMenu, ProviderIcon, radius, space, T, Tap, tint, useTheme } from "@/ui";
 import { endTalk, startChatVoice, useLiveVoiceReady, useTalk, useTalkReady } from "../voice/api";
-import { boardKindLabel, findSlashParent, findSlashSubcommand, insertSlashTag, resolveCommandOptions, segmentSlashTags, stripSlashRange, stripTrigger, teammates, toInput } from "./compose";
+import { boardKindLabel, findSlashParent, insertSlashTag, resolveCommandOptions, stripSlashRange, teammates, toInput } from "./compose";
+import { catalogWithOptions, insertTag, parseSlashInput, slashMenu } from "../../../../desktop/src/shared/composerSlash";
+import { deletedTag, promptSegments, referenceLabels, tagLabels } from "../../../../desktop/src/shared/promptTags";
 import { COMPOSER_TRANSITION_MS, composerChrome, composerExpanded, compactInsets, EDITOR_INSET, editorGeometry, EXPANDED_EDITOR_INSET, MAX_LINES, ROW, sendHitBox } from "./composerLayout";
 import { documentPickerModule, imagePickerModule, NEEDS_UPDATE } from "./native";
 import { pastedFiles, showPasteRow, type PastePayload } from "./paste";
@@ -51,8 +52,6 @@ import {
 import { type Attachment, MAX_BYTES, MAX_FILES, sizeOf, upload } from "./uploads";
 
 const COMPRESSED_WIDTH = 260;
-/** The chips' row: inset from the glass so its 16pt-radius clip stays inside the box's 27pt corners. */
-const CHIP_ROW = { flexGrow: 0, marginTop: 6, marginHorizontal: 8, borderRadius: 16, overflow: "hidden" } as const;
 /** The thumbnails' row (T3 Code's strip, 14pt in): its 12pt-radius clip stays inside the box's corners. */
 const STRIP_ROW = { flexGrow: 0, marginTop: 8, marginBottom: 4, marginHorizontal: 14, borderRadius: 12, overflow: "hidden" } as const;
 const THUMB = { size: 72, radius: 16 } as const;
@@ -339,54 +338,7 @@ function ComposerSurface({ chrome, children }: { chrome: Chrome; children: React
 }
 
 export type ModelPill = { provider?: string; name: string; effort?: string };
-export type SendOptions = { mentions?: MentionInput[]; /** People, bots and pull requests on the rail, joined to the text when sent. */ refs?: RailRef[]; attachments?: { name: string; path: string }[]; /** A message being replied to (the chat screen adds it). */ quote?: string; /** How to deliver when a reply is already running: steer, queue, or interrupt. */ delivery?: "steer" | "queue" | "interrupt" };
-
-/**
- * A small removable pill above the field: an attached command, a file going up, a mentioned record,
- * or a person, bot or pull request the message goes to or links. `onPress` opens it (a pull request).
- */
-function Pill({ icon, label, tone, onRemove, removeLabel, onPress }: { icon: ReactNode; label: string; tone?: "danger" | "accent"; onRemove: () => void; removeLabel: string; onPress?: () => void }) {
-  const { colors } = useTheme();
-  const bg = tone === "danger" ? colors.dangerSoft : tone === "accent" ? colors.accentSoft : colors.sunken;
-  const textColor = tone === "danger" ? "danger" : tone === "accent" ? "accentText" : "ink2";
-  const closeColor = tone === "accent" ? colors.accentText : colors.muted;
-  return (
-    <View style={{ height: 32, maxWidth: 220, flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 10, borderRadius: radius.pill, backgroundColor: bg }}>
-      {onPress ? (
-        <Tap onPress={onPress} feel="select" sink={0.95} accessibilityRole="link" accessibilityLabel={"Open " + label} style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 }}>
-          {icon}
-          <T variant="footnote" weight="600" color={textColor} numberOfLines={1} style={{ flexShrink: 1 }}>
-            {label}
-          </T>
-        </Tap>
-      ) : (
-        <>
-          {icon}
-          <T variant="footnote" weight="600" color={textColor} numberOfLines={1} style={{ flexShrink: 1 }}>
-            {label}
-          </T>
-        </>
-      )}
-      <Tap onPress={onRemove} feel="select" sink={0.9} hitSlop={{ top: 6, bottom: 6, right: 6 }} accessibilityLabel={removeLabel} style={{ width: 30, height: 32, alignItems: "center", justifyContent: "center" }}>
-        <X size={14} color={closeColor} strokeWidth={2.4} />
-      </Tap>
-    </View>
-  );
-}
-
-function mentionIcon(mention: DraftMention, color: string) {
-  const Icon =
-    mention.kind === "project"
-      ? FolderKanban
-      : mention.kind === "task"
-        ? mention.taskKind === "epic"
-          ? Layers
-          : CheckSquare
-        : mention.kind === "wiki"
-          ? BookOpen
-          : FileText;
-  return <Icon size={14} color={color} strokeWidth={2.2} />;
-}
+export type SendOptions = { mentions?: MentionInput[]; promptTags?: string[]; refs?: RailRef[]; attachments?: { name: string; path: string }[]; /** A message being replied to (the chat screen adds it). */ quote?: string; /** How to deliver when a reply is already running: steer, queue, or interrupt. */ delivery?: "steer" | "queue" | "interrupt" };
 
 const BOARD_ICON = { feed: Newspaper, idea: Lightbulb, goal: Target } as const;
 
@@ -480,7 +432,7 @@ export function Composer({
   onUnquote?: () => void;
   value: string;
   onChange: (text: string) => void;
-  /** Resolves to false when the message didn't go, so the chips come back. */
+  /** Resolves to false when the message didn't go, so the attachments and references come back. */
   onSend: (options: SendOptions, mentions: DraftMention[]) => Promise<boolean>;
   onStop: () => void;
   working: boolean;
@@ -536,6 +488,7 @@ export function Composer({
 
   const [focused, setFocused] = useState(false);
   const [caret, setCaret] = useState(value.length);
+  const selection = useRef({ start: value.length, end: value.length });
   const blurTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelBlur = () => {
     if (!blurTimer.current) return;
@@ -545,7 +498,6 @@ export function Composer({
   useEffect(() => cancelBlur, []);
   // Remember picked capabilities locally so inline tags & nested subcommands stay highlighted even while the catalog refreshes.
   const [pickedCaps, setPickedCaps] = useState<Capability[]>([]);
-  const [scrollY, setScrollY] = useState(0);
   // Carried over when the chat moves between the pane and its own page (folding the phone).
   const [mentions, setMentions] = useState<DraftMention[]>(() => drafts.get(chatId)?.mentions ?? []);
   const [refs, setRefs] = useState<RailRef[]>(() => drafts.get(chatId)?.refs ?? []);
@@ -596,37 +548,43 @@ export function Composer({
   const trigger = focused ? findTrigger(value, clampedCaret) : null;
   const sigil = trigger?.sigil;
   const query = trigger?.query ?? "";
-  // "/skill sub" typed anywhere in the field (including immediately after picking a skill).
-  const typedSub = focused && !trigger ? findSlashSubcommand(value, clampedCaret) : null;
   const hasSlashText = /(?:^|[\s(\[{])\//.test(value);
-  const catalog = useCatalog(sigil === "/" || !!typedSub || hasSlashText, botId, chatId);
-  const records = useMentionables(sigil === "@" || sigil === "#", chatId, botId);
+  const catalog = useCatalog(hasSlashText, botId, chatId);
+  const records = useMentionables(sigil === "@" || /(?:^|[\s([{])#/.test(value), chatId, botId);
   const pulls = usePullRequests(sigil === "#", canListPulls, chatId, query);
 
-  const knownCaps = useMemo(() => {
-    const list = catalog.items ?? [];
-    if (!pickedCaps.length) return list;
-    const seen = new Set(list.map((c) => c.command.toLowerCase()));
-    return [...list, ...pickedCaps.filter((c) => !seen.has(c.command.toLowerCase()))];
-  }, [catalog.items, pickedCaps]);
-  const segments = useMemo(() => segmentSlashTags(value, knownCaps), [value, knownCaps]);
-  const hasInlineTags = segments.some((s) => s.kind !== "text");
+  const knownCaps = useMemo(() => catalogWithOptions(catalog.items ?? [], pickedCaps), [catalog.items, pickedCaps]);
+  const slash = focused && hasSlashText ? slashMenu(parseSlashInput(value, clampedCaret), knownCaps) : null;
+  const typedSub = slash?.mode === "subcommand" ? slash : null;
+  const roster = group ? (members ?? []).flatMap((id) => bots.get(id) ?? []) : teammates([...bots.values()], botId, teamworkOn);
+  const segments = promptSegments(value, knownCaps, referenceLabels(
+    refs.map(refLabel), mentions, [...chatPeople, ...roster, ...(group ? [{ name: "everyone" }] : [])], records.data,
+  ));
+  const labels = tagLabels(segments);
+  const taggedText = labels.length ? segments.map((part, i) => part.kind === "text" ? part.text : (
+    <Text key={i} style={{ backgroundColor: colors.accentSoft, color: colors.ink }}>
+      <Text style={{ backgroundColor: colors.accent, color: colors.onAccent, fontWeight: "700" }}>{part.text[0]}</Text>{part.text.slice(1)}
+    </Text>
+  )) : null;
+  const hasInlineTags = taggedText !== null;
+  const activeMentions = mentions.filter(m => labels.includes("#" + m.label));
+  const activeRefs = refs.filter(ref => labels.includes(refLabel(ref)));
   useEffect(() => {
-    if (!value) setScrollY(0);
-  }, [value]);
+    if (activeMentions.length !== mentions.length) setMentions(activeMentions);
+    if (activeRefs.length !== refs.length) setRefs(activeRefs);
+  }, [activeMentions, activeRefs, mentions, refs]);
 
   let options: Option[] = [];
   let loading = false;
   let note: string | undefined;
-  const slashAtStart = trigger ? trigger.start === 0 : typedSub ? typedSub.start === 0 : true;
-  if (sigil === "/") {
+  const slashAtStart = (typedSub ?? trigger)?.start === 0;
+  if (sigil === "/" && !typedSub) {
     // "/model" and "/compact" change the chat itself: its starter's (and the owner's), not someone's who was invited.
     options = slashOptions(query, catalog.items, colors.muted, slashAtStart).filter((option) => option.action === "model" ? !!onModel || canPick : mine || !option.action);
     loading = catalog.loading;
     note = catalog.error || undefined;
   } else if (sigil === "@") {
     // People in this chat first, then bots, then records.
-    const roster = group ? (members ?? []).flatMap((id) => bots.get(id) ?? []) : teammates([...bots.values()], botId, teamworkOn);
     options = [...personOptions(query, chatPeople, colors.muted), ...botOptions(query, roster, group, colors.muted), ...recordOptions(query, records.data, colors.muted)];
     loading = records.loading;
     note = records.error || undefined;
@@ -644,51 +602,31 @@ export function Composer({
     }
   }
   // A subcommand list shows only when something in it fits what is typed.
-  const listOpen = !!trigger || (!!typedSub && options.length > 0);
+  const listOpen = typedSub ? options.length > 0 : !!trigger;
 
-  // The field keeps its own text: it is never handed `value` back as a person types. Writing text
-  // into an iPhone's field between keystrokes resets its autocorrect and inline predictions, so
-  // only text that comes from somewhere else (a picked suggestion, a draft that was cleared or put
-  // back) is pushed in, once, with the caret after it.
-  const shown = useRef("");
-  // What was last pushed in as a prop. The phone acts on a pushed text only when it differs from
-  // the one pushed before, whatever was typed since, so a repeat needs a nudge first.
-  const pushed = useRef("");
-  const push = (text: string) => {
-    const field = inputRef.current;
-    if (!field) return;
-    if (text === "") {
-      // Emptying goes by command: it works whatever was pushed before.
-      field.clear();
-      return;
+  // TextInput paints its own attributed text. Never mix native `text` props with children:
+  // Fabric concatenates them. Keep plain typing native to preserve predictions and marked text.
+  const shown = useRef(value);
+  const [plain, setPlain] = useState(value);
+  useLayoutEffect(() => {
+    if (shown.current !== value) {
+      shown.current = value;
+      if (!value) inputRef.current?.clear();
+      if (!hasInlineTags) setPlain(value);
     }
-    if (text === pushed.current) field.setNativeProps({ text: text + " " });
-    field.setNativeProps({ text });
-    pushed.current = text;
-  };
-  useEffect(() => {
-    if (value === shown.current) return;
-    shown.current = value;
-    push(value);
-    // The phone drops a push that crosses a keystroke it has not reported yet. When nothing was
-    // typed since, the same text is pushed once more a moment later, so the field can't be left behind.
-    const again = setTimeout(() => shown.current === value && push(value), 180);
     const at = placeCaret.current;
     placeCaret.current = null;
-    if (at == null) return () => clearTimeout(again);
+    if (at == null || !inputRef.current) return;
     inputRef.current?.focus();
-    // After the new text is in the field, or the caret would be clamped to the old text.
-    const frame = requestAnimationFrame(() => inputRef.current?.setSelection(at, at));
-    const later = setTimeout(() => shown.current === value && inputRef.current?.setSelection(at, at), 240);
-    return () => {
-      clearTimeout(again);
-      clearTimeout(later);
-      cancelAnimationFrame(frame);
-    };
-  }, [value, inputRef]);
+    const frame = requestAnimationFrame(() => {
+      if (shown.current === value) inputRef.current?.setSelection(at, at);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [value, inputRef, hasInlineTags]);
 
   const replace = (next: string, at: number) => {
     placeCaret.current = at;
+    selection.current = { start: at, end: at };
     setCaret(at);
     onChange(next);
   };
@@ -723,7 +661,6 @@ export function Composer({
       replace(inserted.text, inserted.caret);
       return;
     }
-    // A pick goes on the rail; the typed "@query" or "#query" leaves the field.
     const mention = option.mention;
     if (mention && !mentions.some((m) => mentionKey(m) === mentionKey(mention))) {
       if (mentions.length >= MAX_MENTIONS) {
@@ -740,12 +677,11 @@ export function Composer({
       }
       setRefs(list);
     }
-    const next = stripTrigger(value, trigger.start, trigger.end);
+    const token = option.ref ? refLabel(option.ref) : mention ? "#" + mention.label : null;
+    if (!token) return;
+    const next = insertTag(value, trigger.start, trigger.end, token);
     replace(next.text, next.caret);
   };
-
-  const removeMention = (mention: DraftMention) => setMentions(mentions.filter((m) => m !== mention));
-  const removeRef = (ref: RailRef) => setRefs(refs.filter((r) => refKey(r) !== refKey(ref)));
 
   // --- Files
   const update = (key: string, patch: Partial<Attachment>) => setFiles((list) => list.map((file) => (file.key === key ? { ...file, ...patch } : file)));
@@ -843,7 +779,7 @@ export function Composer({
   // --- Send
   const uploading = files.some((file) => file.status === "uploading");
   const ready = files.filter((file) => file.status === "done" && file.path);
-  const empty = !value.trim() && ready.length === 0 && !pinned && mentions.length === 0 && refs.length === 0;
+  const empty = !value.trim() && ready.length === 0 && !pinned;
   // The main button: Stop while a turn is under way and nothing is written, Live voice when nothing
   // is written and the computer can talk, else Send.
   const stop = mayStop && working && empty && files.length === 0;
@@ -862,14 +798,15 @@ export function Composer({
   const submit = async (delivery?: Delivery) => {
     if (empty || uploading) return;
     stopTyping();
-    const sentMentions = mentions;
-    const sentRefs = refs;
+    const sentMentions = activeMentions;
+    const sentRefs = activeRefs;
     const sentFiles = files;
     const sentDelivery = working ? (delivery ?? activeBusyDelivery) : undefined;
     setMentions([]);
     setRefs([]);
     setFiles([]);
     const ok = await onSend({
+      ...(labels.length ? { promptTags: labels } : {}),
       ...(sentMentions.length ? { mentions: sentMentions.map(toInput) } : {}),
       ...(sentRefs.length ? { refs: sentRefs } : {}),
       ...(ready.length ? { attachments: ready.map((file) => ({ name: file.name, path: file.path! })) } : {}),
@@ -882,8 +819,6 @@ export function Composer({
     }
   };
 
-  const openMessageLink = useContext(MessageLink);
-  const chips = mentions.length > 0 || refs.length > 0;
   const busyModeLabel = activeBusyDelivery === "queue" ? "Queue message" : activeBusyDelivery === "interrupt" ? "Interrupt and send" : "Steer reply";
   const mainLabel = stop ? "Stop" : endVoice ? "End voice" : voice ? (liveReady ? "Live voice" : "Talk") : uploading ? "Send, waiting for files" : working ? busyModeLabel : "Send";
   // While a reply runs and there is something to send, a hold on Send offers the other ways to send it.
@@ -992,25 +927,6 @@ export function Composer({
           {!!quote && <QuoteBar text={quote} onRemove={() => onUnquote?.()} />}
           {/* Removable thumbnails above the focused field; small ones inside the row otherwise. */}
           {focused && files.length > 0 && <AttachmentStrip files={files} onRemove={removeFile} />}
-          {chips && (
-            // Inset and rounded to sit inside the glass's corners: a full row of chips otherwise
-            // scrolls past the box's curved edge. The ScrollView clips to its own bounds.
-            <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false} style={CHIP_ROW} contentContainerStyle={{ gap: 6, paddingHorizontal: space.xs }}>
-              {refs.map((ref) => (
-                <Pill
-                  key={refKey(ref)}
-                  label={refLabel(ref)}
-                  icon={ref.kind === "pr" ? <GitPullRequest size={15} color={colors.muted} strokeWidth={2.2} /> : ref.kind === "person" ? <User size={15} color={colors.muted} strokeWidth={2.2} /> : <Users size={15} color={colors.muted} strokeWidth={2.2} />}
-                  removeLabel={"Remove " + refLabel(ref)}
-                  onRemove={() => removeRef(ref)}
-                  {...(ref.kind === "pr" && { onPress: () => openMessageLink(ref.url) })}
-                />
-              ))}
-              {mentions.map((mention) => (
-                <Pill key={mentionKey(mention)} label={mention.label} icon={mentionIcon(mention, colors.muted)} removeLabel={"Remove " + mention.label} onRemove={() => removeMention(mention)} />
-              ))}
-            </ScrollView>
-          )}
           <View
             hitSlop={COMPOSER_EDGE_SLOP}
             onLayout={({ nativeEvent }) => {
@@ -1069,48 +985,36 @@ export function Composer({
                 }}
                 style={[type.body, { position: "absolute", top: 0, left: 0, width: measureWidth, opacity: 0 }]}
               >
-                {value.endsWith("\n") ? value + "​" : value || " "}
+                {taggedText ?? (value || " ")}{value.endsWith("\n") ? "\u200b" : ""}
               </Text>
             )}
             {/* The field floats over the row: over its slot while compact, over the whole top once expanded. */}
             <Animated.View style={editorStyle}>
-              {/* Inline highlighted tags mirror behind the uncontrolled TextInput so iOS autocorrect stays intact. */}
-              {hasInlineTags && (
-                <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: "hidden", paddingVertical: EDITOR_INSET }]}>
-                  <Text
-                    maxFontSizeMultiplier={1.3}
-                    accessible={false}
-                    accessibilityElementsHidden
-                    importantForAccessibility="no-hide-descendants"
-                    style={[type.body, { color: colors.ink, transform: [{ translateY: -scrollY }] }]}
-                  >
-                    {segments.map((seg, i) =>
-                      seg.kind === "text" ? (
-                        seg.text
-                      ) : (
-                        <Text key={i} style={{ color: colors.accentText, backgroundColor: colors.accentSoft }}>
-                          {seg.text}
-                        </Text>
-                      ),
-                    )}
-                    {value.endsWith("\n") ? "​" : ""}
-                  </Text>
-                </View>
-              )}
               <PasteWrap onPaste={onPasteInput} style={StyleSheet.absoluteFill}>
                 <TextInput
                   ref={inputRef}
                   testID="composer-input"
                   onChangeText={(text) => {
+                    const { start, end } = selection.current;
+                    const edit = hasInlineTags && start === end ? deletedTag(value, text, segments) : null;
+                    if (edit) {
+                      replace(edit.text, edit.caret);
+                      if (edit.text.trim()) pulseTyping();
+                      else stopTyping();
+                      return;
+                    }
                     shown.current = text;
+                    if (hasInlineTags || !text) setPlain(text);
                     // Typing at the end keeps the caret at the end until the field reports where it is.
                     if (caret >= value.length) setCaret(text.length);
                     onChange(text);
                     if (text.trim()) pulseTyping();
                     else stopTyping();
                   }}
-                  onSelectionChange={(event) => setCaret(event.nativeEvent.selection.end)}
-                  onScroll={(event) => setScrollY(event.nativeEvent.contentOffset.y)}
+                  onSelectionChange={(event) => {
+                    selection.current = event.nativeEvent.selection;
+                    setCaret(selection.current.end);
+                  }}
                   onFocus={() => {
                     cancelBlur();
                     setFocused(true);
@@ -1145,8 +1049,10 @@ export function Composer({
                   maxFontSizeMultiplier={1.3}
                   accessibilityLabel={placeholder}
                   textAlignVertical="top"
-                  style={[StyleSheet.absoluteFill, type.body, { color: hasInlineTags ? "transparent" : colors.ink, paddingHorizontal: 0, paddingVertical: EDITOR_INSET }]}
-                />
+                  style={[StyleSheet.absoluteFill, type.body, { color: colors.ink, paddingHorizontal: 0, paddingVertical: EDITOR_INSET }]}
+                >
+                  {taggedText ?? (plain || null)}
+                </TextInput>
               </PasteWrap>
             </Animated.View>
             <View

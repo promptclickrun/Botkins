@@ -34,11 +34,11 @@ export type MentionOptionBase = {
   name: string;
   hint?: string;
   tag?: string;
-  /** How the pick reads on its rail chip ("@Glory", "#Website"). Nothing is typed into the message. */
+  /** The inline label inserted in the draft, such as "@Glory" or "#Website". */
   token: string;
   kind: "person" | "bot" | "everyone" | "project" | "epic" | "task" | "wiki" | "file" | "pr";
   bot?: Bot;
-  /** A person, bot or pull request: kept on the rail and joined to the text when sent (shared/composerRail.ts). */
+  /** The identity behind a person, bot or pull request label (shared/composerRail.ts). */
   ref?: RailRef;
   /** A record: sent as a mention, which the computer turns into context for the model. */
   mention?:

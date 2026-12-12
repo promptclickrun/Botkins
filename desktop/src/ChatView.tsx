@@ -127,7 +127,7 @@ import { PeopleDialog } from "./ChatPeople";
 import { authorName, chatPeopleView, chatPersons, formatTypingLabel, viewerOf } from "./peopleView";
 import { authorOf, messageSide, personColor, startsPersonRun } from "./messageSides";
 import { PersonBadge, useMentionDirectory, type ChatPerson } from "./PersonBadge";
-import type { Bot, Chat, ChatMode, Message, Run, State } from "./types";
+import type { Bot, Chat, ChatMode, Mention, Message, Run, State } from "./types";
 import { closed, sessionTodos, TRANSFER_TODOS } from "../desktop/link/session-todos";
 import { CONTINUE_OPEN_STEPS, keptLine, openLine } from "./keep";
 import { chatDisplayEntries, isVoiceTranscriptInterim, latestActiveInterimKey, messageTimelineOwner, orderedRunEvents, type RunTimelineEvent } from "./chatTimeline";
@@ -1518,6 +1518,21 @@ function ChatViewBody({
     </div>
   );
 
+  function recordAction(r?: Mention) {
+    if (r?.kind === "wiki" && openWiki) return () => openWiki(r.path);
+    if (r?.kind === "board" && openToday) return () => openToday();
+    if (r?.kind === "task" && openTask && state.tasks?.some(t => t.id === r.id && t.status !== "archived")) return () => openTask(r.id);
+    if (r?.kind === "project" && openProject && state.projects?.some(p => p.id === r.id)) return () => openProject(r.id);
+  }
+  const sentText = (m: Message) => (
+    <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} promptTags={m.promptTags}
+      tagAction={m.mentions?.length ? label => recordAction(m.mentions?.find(r => r.kind !== "board" && "#" + r.label === label)) : undefined} />
+  );
+  const sentRecords = (m: Message) => m.mentions?.length ? (
+    <MentionChips sent list={m.mentions.filter(r => r.kind === "board" || !m.promptTags?.includes("#" + r.label))}
+      canOpen={r => !!recordAction(r)} open={r => recordAction(r)?.()} />
+  ) : null;
+
   /** A row this far from the newest is settled: its text is drawn only near the screen (transcript.css). */
   const settledAt = (entryIndex?: number) => (entryIndex !== undefined && entryIndex < displayEntries.length - SETTLED_AFTER ? "" : undefined);
   const timelineMessage = (m: Message, index: number, footer?: ReactNode, entryIndex?: number) =>
@@ -1575,7 +1590,7 @@ function ChatViewBody({
           ? renderAssistantBody(speakerOf(m.botId), <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />)
           : null
       ) : (
-        <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />
+        sentText(m)
       )}
       {!!m.a2uiSurfaces?.length &&
         m.a2uiSurfaces.map((surface) => (
@@ -1590,27 +1605,7 @@ function ChatViewBody({
           />
         ))}
       <Attachments list={m.attachments} files={files} />
-      {!!m.mentions?.length && (
-        <MentionChips
-          sent
-          list={m.mentions}
-          canOpen={(r) =>
-            r.kind === "wiki"
-              ? !!openWiki
-              : r.kind === "board"
-                ? !!openToday
-                : r.kind === "task"
-                  ? !!openTask && !!state.tasks?.some((t) => t.id === r.id && t.status !== "archived")
-                  : r.kind === "project" && !!openProject && !!state.projects?.some((p) => p.id === r.id)
-          }
-          open={(r) => {
-            if (r.kind === "project") openProject?.(r.id);
-            else if (r.kind === "task") openTask?.(r.id);
-            else if (r.kind === "wiki") openWiki?.(r.path);
-            else if (r.kind === "board") openToday?.();
-          }}
-        />
-      )}
+      {sentRecords(m)}
       {m.role === "assistant" && !m.actionCard && <LinkPreviewCard text={m.text} enabled={!!state.settings.linkPreviews} />}
       <Reactions state={state} message={m} botId={chat.botId} />
       {turnTagUnder(m, index)}
@@ -2029,7 +2024,7 @@ function ChatViewBody({
                   ? renderAssistantBody(speakerOf(m.botId), <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />)
                   : null
               ) : (
-                <RichText text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />
+                sentText(m)
               )}
               {!!m.a2uiSurfaces?.length &&
                 m.a2uiSurfaces.map((surface) => (
@@ -2044,27 +2039,7 @@ function ChatViewBody({
                   />
                 ))}
               <Attachments list={m.attachments} files={files} />
-            {!!m.mentions?.length && (
-              <MentionChips
-                sent
-                list={m.mentions}
-                canOpen={(r) =>
-                  r.kind === "wiki"
-                    ? !!openWiki
-                    : r.kind === "board"
-                      ? !!openToday
-                      : r.kind === "task"
-                        ? !!openTask && !!state.tasks?.some((t) => t.id === r.id && t.status !== "archived")
-                        : r.kind === "project" && !!openProject && !!state.projects?.some((p) => p.id === r.id)
-                }
-                open={(r) => {
-                  if (r.kind === "project") openProject?.(r.id);
-                  else if (r.kind === "task") openTask?.(r.id);
-                  else if (r.kind === "wiki") openWiki?.(r.path);
-                  else if (r.kind === "board") openToday?.();
-                }}
-              />
-            )}
+              {sentRecords(m)}
               {m.role === "assistant" && !m.actionCard && <LinkPreviewCard text={m.text} enabled={!!state.settings.linkPreviews} />}
               <Reactions state={state} message={m} botId={chat.botId} />
               {/* The turn's tag; a reply from before it keeps the router's quiet line. */}
@@ -2393,7 +2368,7 @@ function ChatViewBody({
                       ? renderAssistantBody(speakerOf(message.botId), <RichText text={message.text} files={files} mentions={mentions} />)
                       : null
                   ) : (
-                    <RichText text={message.text} files={files} mentions={mentions} />
+                    sentText(message)
                   )}
                   {!!message.a2uiSurfaces?.length &&
                     message.a2uiSurfaces.map((surface) => (
@@ -2491,9 +2466,9 @@ function ChatViewBody({
           {pending.map(m => (
             <article className="user" key={m.clientMessageId} aria-label="Sending message">
               {m.quote && <blockquote className="msg-quote">{m.quote}</blockquote>}
-              <RichText text={m.text} files={files} mentions={mentions} />
+              {sentText(m)}
               <Attachments list={m.attachments} files={files} />
-              {!!m.mentions?.length && <MentionChips sent list={m.mentions} />}
+              {sentRecords(m)}
             </article>
           ))}
           {canControl && queued.length > 0 && (

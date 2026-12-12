@@ -428,6 +428,7 @@ export type Message = {
   router?: RouterTrace;
   reactions?: { actor: string; emoji: string }[];
   clientMessageId?: string;
+  promptTags?: string[];
   /** One utterance in live voice, identified across partials and the final transcript. */
   voiceId?: string;
   voicePartial?: true;
@@ -3930,7 +3931,7 @@ export type Calls = {
   startJobTurn(chatId: string): void;
   /** While the chat works, `delivery` picks "steer" (default), "queue", or "interrupt" (stops the active reply and sends right away). */
   recordVoiceLine(chatId: string, id: string, text: string, final: boolean, options?: { role: "assistant"; sessionId: string; afterVoiceId?: string }): void;
-  send(chatId: string, text: string, options?: { clientMessageId?: string; voiceId?: string; notify?: false; quote?: string; mentions?: MentionInput[]; attachments?: { name: string; path: string }[]; delivery?: "steer" | "queue" | "interrupt"; agent?: { botId: string; model?: ModelChoice }; tz?: string; location?: MessageLocation }): void;
+  send(chatId: string, text: string, options?: { clientMessageId?: string; promptTags?: string[]; voiceId?: string; notify?: false; quote?: string; mentions?: MentionInput[]; attachments?: { name: string; path: string }[]; delivery?: "steer" | "queue" | "interrupt"; agent?: { botId: string; model?: ModelChoice }; tz?: string; location?: MessageLocation }): void;
   mentionables(chatId: string | undefined, botId?: string): Mentionables;
   /** Sets or clears ("people-avatars-v1") the caller's own picture: a 256 × 256 JPEG data URL, or null. Answers what is kept. */
   setMyAvatar(image: string | null): { avatar?: string };

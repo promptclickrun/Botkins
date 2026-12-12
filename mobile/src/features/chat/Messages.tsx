@@ -438,7 +438,13 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
   const record = message.mentions?.find((mention) => mention.kind === "board");
   const card = record?.kind === "board" ? { kind: boardKindLabel(record.board ?? "feed"), title: record.label, body: record.body ?? "" } : quoted.card;
   const rest = message.answer ? answerText(message) : record ? (message.text ?? "") : quoted.rest;
-  const chips = (message.mentions ?? []).filter((mention) => mention.kind !== "board");
+  const chips = (message.mentions ?? []).filter((mention) => mention.kind !== "board" && !message.promptTags?.includes("#" + mention.label));
+  const tagAction = (label: string) => {
+    const m = message.mentions?.find(r => r.kind !== "board" && "#" + r.label === label);
+    if (m?.kind === "task") return () => router.push({ pathname: "/task/[id]", params: { id: m.id } });
+    if (m?.kind === "project") return () => router.push({ pathname: "/project/[id]", params: { id: m.id } });
+    if (m?.kind === "wiki") return () => router.push({ pathname: "/wiki/page", params: { path: m.path } });
+  };
   // An answer to a bot's request shows the request it answered above it, as a quote does.
   const above = message.quote || message.answer?.title;
   const column = (
@@ -547,7 +553,7 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
           <MessageHold onHold={(link) => holdMenu(message, index, actions, { copy: copyText(rest), copyFormat: copyInFormat(rest, speaker ? "Message from " + speaker : "Message"), select: () => select(id), link: link ? linkChoices(link, open) : undefined })}>
             <DoubleTap id={id}>
               <View style={{ backgroundColor: colors.bubble, borderRadius: 20, ...corner, paddingHorizontal: 15, paddingVertical: 10 }}>
-                <Markdown text={rest} inline color={colors.onBubble} paths={paths} highlight={false} wrapCode={false} />
+                <Markdown text={rest} inline color={colors.onBubble} paths={paths} highlight={false} wrapCode={false} promptTags={message.promptTags} tagAction={message.mentions?.length ? tagAction : undefined} />
                 {highlightSeq > 0 && <BubbleHighlightRing seq={highlightSeq} style={{ borderRadius: 20, ...corner }} />}
               </View>
             </DoubleTap>

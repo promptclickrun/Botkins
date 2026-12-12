@@ -1,8 +1,5 @@
-// What the "@" and "#" menus put on the composer's rail besides records (records travel as
-// mentions and the computer turns them into context, desktop/mentions.mjs). People, bots and pull
-// requests picked there never show in the message box. They join the message text only when it is
-// sent, because a group chat routes on "@Name", a person is notified by it, and every harness reads
-// a pull request from its link. The phone re-exports this file (mobile/src/features/chat/rail.ts).
+// Inline reference identities kept with a draft. Records travel separately as validated mentions.
+import { promptSegments } from "./promptTags.ts";
 
 /** A person or bot the message addresses, "@everyone" in a group chat, or a pull request it refers to. */
 export type RailRef =
@@ -15,7 +12,7 @@ export const MAX_RAIL_REFS = 12;
 export const refKey = (ref: RailRef) =>
   ref.kind === "pr" ? "pr:" + ref.url : ref.kind === "everyone" ? "everyone" : ref.kind + ":" + ref.id;
 
-/** How a ref reads on its chip and in the sent text. */
+/** How a ref reads in the field and in the sent text. */
 export const refLabel = (ref: RailRef) =>
   ref.kind === "pr" ? "#" + ref.number + " " + ref.title : "@" + (ref.kind === "everyone" ? "everyone" : ref.name);
 
@@ -25,26 +22,21 @@ export function pullLink(pull: { number: number; title: string; url: string }) {
   return "[" + label + "](" + pull.url + ")";
 }
 
-/** Adds a ref unless it is already on the rail. Returns null when the rail is full. */
+/** Keep one identity per reference, even when a label occurs more than once. */
 export function addRef(list: readonly RailRef[], ref: RailRef): RailRef[] | null {
   if (list.some((item) => refKey(item) === refKey(ref))) return [...list];
   if (list.length >= MAX_RAIL_REFS) return null;
   return [...list, ref];
 }
 
-/**
- * The message text as sent: the addressed people and bots lead it (after a typed "/command", which
- * must stay first), then what was typed, then the pull request links on their own lines.
- */
+/** Keep addresses where the person typed them. Only a picked pull needs Markdown on the wire. */
 export function withRail(text: string, refs: readonly RailRef[] = []): string {
-  const body = text.trim();
-  if (!refs.length) return body;
-  const lead = refs.filter((ref) => ref.kind !== "pr").map(refLabel).join(" ");
-  const links = refs.flatMap((ref) => (ref.kind === "pr" ? [pullLink(ref)] : [])).join("\n");
-  const command = /^\/\S+/.exec(body)?.[0] ?? "";
-  const rest = body.slice(command.length).trim();
-  const line = [command, lead, rest].filter(Boolean).join(" ");
-  return [line, links].filter(Boolean).join("\n\n");
+  const pulls = refs.filter(ref => ref.kind === "pr");
+  if (!pulls.length) return text.trim();
+  const links = new Map(pulls.map(pull => [refLabel(pull), pullLink(pull)]));
+  return promptSegments(text, [], [...links.keys()])
+    .map(part => part.kind === "reference" ? links.get(part.text) ?? part.text : part.text)
+    .join("").trim();
 }
 
 /** The words sent when only records are on the rail: the computer wants some text with a message. */

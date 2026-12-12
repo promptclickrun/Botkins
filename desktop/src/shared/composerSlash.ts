@@ -26,6 +26,22 @@ export type SlashCapability = {
 /** How many subcommand levels a skill or command can have (desktop/link/skill-format.mjs OPTION_DEPTH). */
 export const OPTION_DEPTH = 3;
 
+/** Keep picks through a catalog refresh. Some commands publish choices only in their usage hint. */
+export function catalogWithOptions(choices: SlashCapability[], picked: SlashCapability[] = []): SlashCapability[] {
+  let list = choices;
+  if (picked.length) {
+    const seen = new Set(choices.map(c => c.command.toLowerCase()));
+    list = [...choices, ...picked.filter(c => !seen.has(c.command.toLowerCase()))];
+  }
+  return list.map(cap => {
+    if (cap.options?.length || !cap.hint || cap.kind === "Tool") return cap;
+    const match = /^(?:\[([\w-]+(?:\|[\w-]+)+)\]|<([\w-]+(?:\|[\w-]+)+)>)(?:\s+(.+))?$/.exec(cap.hint.trim());
+    if (!match) return cap;
+    const options = (match[1] || match[2]).split("|").map(name => ({ name, description: "", hint: match[3] }));
+    return { ...cap, options };
+  });
+}
+
 export type SlashInput =
   | { mode: "command"; query: string; start: number; end: number }
   | { mode: "subcommand"; parent: string; path: string[]; query: string; start: number; end: number };
@@ -74,7 +90,10 @@ export function parseSlashInput(draft: string, caret = draft.length): SlashInput
  * placing the caret right after the space so nested subcommands open immediately.
  */
 export function insertSlashTag(draft: string, start: number, end: number, command: string): { text: string; caret: number } {
-  const token = "/" + command.replace(/^\//, "");
+  return insertTag(draft, start, end, "/" + command.replace(/^\//, ""));
+}
+
+export function insertTag(draft: string, start: number, end: number, token: string) {
   const before = draft.slice(0, start);
   const after = draft.slice(end);
   if (after.startsWith(" ")) {
@@ -131,6 +150,16 @@ export function resolveCommandOptions(options: readonly SlashOption[] | undefine
   return [...level];
 }
 
+/** An exact typed path opens the same next level as a pick, without needing a space. */
+export function slashMenu(input: SlashInput | null, capabilities: readonly SlashCapability[]): SlashInput | null {
+  if (!input?.query) return input;
+  const parent = input.mode === "command" ? input.query : input.parent;
+  const path = input.mode === "command" ? [] : [...input.path, input.query];
+  const cap = findSlashParent(capabilities, parent, input.start === 0);
+  if (!cap?.options?.length || !resolveCommandOptions(cap.options, path).length) return input;
+  return { mode: "subcommand", parent, path, query: "", start: input.start, end: input.end };
+}
+
 /** Match subcommand options by query, prefix matches first. */
 export function matchCommandOptions(options: readonly SlashOption[], query: string): SlashOption[] {
   const q = query.toLowerCase();
@@ -162,7 +191,7 @@ export function isSideCommand(draft: string): boolean {
 }
 
 export type PromptSegment = {
-  kind: "text" | "skill" | "tool" | "command";
+  kind: "text" | "skill" | "tool" | "command" | "reference";
   text: string;
   start: number;
   end: number;

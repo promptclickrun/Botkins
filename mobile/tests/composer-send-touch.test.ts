@@ -6,14 +6,16 @@
 // 3. Keeps composer-model's right hitSlop at 0 so it never overlaps into Send.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, createElement as el, createRef } from "react";
+import { act, createElement as el, createRef, useState } from "react";
+import * as compose from "../src/features/chat/compose";
+import * as rail from "../src/features/chat/rail";
 import { mount, phoneModule } from "./render-phone";
 
 type RenderedProps = Record<string, unknown>;
 // Reanimated's chainable layout animation builder, as a stand-in.
 const fadeIn: Record<string, unknown> = new Proxy({}, { get: () => () => fadeIn });
 
-function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHapticTap?: () => void; drafts?: Map<string, unknown> } = {}) {
+function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHapticTap?: () => void; drafts?: Map<string, unknown>; suggestions?: Record<string, unknown> } = {}) {
   const iconProxy = new Proxy({}, { get: (_, key) => String(key) });
   const hapticCalls = { tap: 0, select: 0 };
 
@@ -114,25 +116,14 @@ function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHaptic
       useTalk: () => false,
       useTalkReady: () => !!overrides.canVoice,
     },
-    "./compose": {
-      boardKindLabel: () => "Feed",
-      findSlashParent: () => undefined,
-      findSlashSubcommand: () => null,
-      insertSlashTag: (t: string) => ({ text: t, caret: t.length }),
-      resolveCommandOptions: () => [],
-      segmentSlashTags: (t: string) => (t ? [{ kind: "text", text: t, start: 0, end: t.length }] : []),
-      stripSlashRange: (t: string) => ({ text: t, caret: t.length }),
-      stripTrigger: (s: string) => s,
-      teammates: () => [],
-      toInput: (m: unknown) => m,
-    },
-    "./rail": { addRef: (list: unknown[], ref: unknown) => [...list, ref], MAX_RAIL_REFS: 12, refKey: () => "", refLabel: () => "" },
+    "./compose": compose,
+    "./rail": rail,
     "./native": { documentPickerModule: () => null, imagePickerModule: () => null, NEEDS_UPDATE: "" },
     // The paste package (expo-paste-input) and the clipboard need native code: stand-ins that pass the field through.
     "./pasteInput": { PasteWrap: (p: { children?: unknown }) => p.children, useClipboardImage: () => false, clipboardAttachment: async () => ({ error: "" }) },
     "./Suggestions": {
       botOptions: () => [],
-      findTrigger: () => null,
+      findTrigger: compose.findTrigger,
       MAX_MENTIONS: 6,
       mentionKey: (m: { kind: string; id?: string }) => m.kind + ":" + (m.id ?? ""),
       personOptions: () => [],
@@ -143,6 +134,7 @@ function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHaptic
       useCatalog: () => ({ commands: [], skills: [], tools: [], loading: false }),
       useMentionables: () => ({ files: [], pages: [], projects: [], loading: false }),
       usePullRequests: () => ({ pulls: [], loading: false }),
+      ...overrides.suggestions,
     },
     "./uploads": { MAX_BYTES: 1024, MAX_FILES: 4, sizeOf: () => "0 B", upload: async () => ({}) },
   });
@@ -155,6 +147,41 @@ function flattenStyle(style: unknown): Record<string, unknown> {
   if (Array.isArray(style)) return Object.assign({}, ...style.map(flattenStyle));
   return typeof style === "object" ? (style as Record<string, unknown>) : {};
 }
+
+test("typed and picked skills share one native run, offer options and delete in one edit", async t => {
+  const alarm = { name: "alarm", command: "alarm", kind: "Skill", options: [{ name: "at", hint: "<time>", description: "Schedule" }] };
+  const { ComposerMod } = loadComposer({ suggestions: {
+    useCatalog: () => ({ items: [alarm] }),
+    slashOptions: () => [{ capability: alarm, slashCommand: alarm.command }],
+    optionRows: (parent: string, options: typeof alarm.options) => options.map(option => ({ option, slashCommand: parent + " " + option.name })),
+  } });
+  const inputRef = createRef();
+  let current = "";
+  function Draft() {
+    const [value, onChange] = useState("");
+    current = value;
+    return el(ComposerMod.Composer, { chatId: "test", botId: "pip", bots: new Map(), model: { name: "Model", provider: "copilot" }, value, onChange, inputRef, onSend: async () => true, keyboardProgress: { value: 1 } });
+  }
+  const screen = await mount(el(Draft));
+  t.after(screen.unmount);
+  const input = () => screen.root.root.findByProps({ testID: "composer-input" });
+  const menu = () => screen.root.root.findByType("SuggestionList" as never).props;
+  const type = (text: string) => act(async () => input().props.onChangeText(text));
+  const choose = () => act(async () => menu().onPick(menu().options[0]));
+  await act(async () => input().props.onFocus());
+  for (const pick of [false, true]) {
+    await type(pick ? "/al" : "/alarm");
+    if (pick) await choose();
+    assert.equal(menu().options[0].option.hint, "<time>");
+    assert.equal(input().children[0].children[0].children[0], "/");
+    assert.equal(input().children[0].children[1], "alarm");
+    await choose();
+    assert.equal(current, "/alarm at ");
+    await type("/alarm at");
+    assert.equal(current, "");
+    assert.equal(input().children.length, 0);
+  }
+});
 
 test("Send button uses an unclipped >=44x44 native Touchable with zero model-button overlap", async (t) => {
   const { ComposerMod, hapticCalls } = loadComposer();
