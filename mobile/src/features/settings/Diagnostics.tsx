@@ -1,6 +1,6 @@
 // Settings › About › Diagnostics: inspects BotkinsKeychainGroup "app.botkins.push" accounts,
 // probes the connected computer with `link.push.sealTest`, tries opening the sealed probe with
-// every stored key, and reads the widget extension's last Sealed.open outcome from App Group UserDefaults.
+// every stored key, and compares the app's keys with the copy for Live Activities.
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Share, View } from "react-native";
@@ -310,7 +310,7 @@ export default function Diagnostics() {
           </View>
 
           <View>
-            <Label>Widget extension (Sealed.open)</Label>
+            <Label>Live Activity keys</Label>
             <Group>
               <Row
                 title="App Group"
@@ -322,7 +322,9 @@ export default function Diagnostics() {
                 }
                 subtitleLines={2}
               />
-              {widget ? (
+              {native?.widgetKeysMatch !== undefined ? (
+                <Row title="Match the keychain" value={native.widgetKeysMatch ? "Yes" : "No"} />
+              ) : widget ? (
                 <>
                   <Row
                     title="Last outcome"
@@ -377,7 +379,7 @@ export default function Diagnostics() {
                         ` · token=${item.hasPushToken ? "yes" : "no"}`
                       }
                       subtitleLines={3}
-                      value={item.appSealedOutcome}
+                      value={item.previewsOff ? "Previews off" : item.appSealedOutcome}
                     />
                   ))
                 ) : (

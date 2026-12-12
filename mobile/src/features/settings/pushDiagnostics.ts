@@ -178,9 +178,12 @@ export function diagnosticVerdict(report: PushDiagnosticReport): { value: string
   if (native.widgetKeyCount === 0) {
     return {
       value: "widget: no key file",
-      note: "The keychain has the key, but the App Group copy the Live Activity reads (card-keys.json) is empty. Turn notifications off and on again.",
+      note: "The Live Activity has no readable copy of the keys. Tap Sync push keys.",
       ok: false,
     };
+  }
+  if (native.widgetKeysMatch === false) {
+    return { value: "widget: keys out of sync", note: "The Live Activity keys differ from the keychain. Tap Sync push keys.", ok: false };
   }
   const widget: WidgetSealedOutcome | undefined = native.widget;
   if (widget && widget.outcome !== "ok") {
@@ -190,15 +193,23 @@ export function diagnosticVerdict(report: PushDiagnosticReport): { value: string
       ok: false,
     };
   }
-  const badActivity = (native.activities ?? []).find(
-    (entry) => (entry.activityState === "active" || entry.activityState === "stale") && (entry.card === "all" || entry.card === "bot") && entry.appSealedOutcome !== "ok",
+  const previews = (native.activities ?? []).filter(
+    (entry) => (entry.activityState === "active" || entry.activityState === "stale") && (entry.card === "all" || entry.card === "bot") && !entry.previewsOff,
   );
+  const badActivity = previews.find((entry) => entry.appSealedOutcome !== "ok");
   if (badActivity) {
     return {
       value: "activity: " + badActivity.appSealedOutcome,
       note: `Live Activity (${badActivity.key}, ${badActivity.activityState}) has sealedLength=${badActivity.sealedLength} and app open returned ${badActivity.appSealedOutcome}.`,
       ok: false,
     };
+  }
+  const partial = previews.find((entry) => entry.matchedChatCount !== undefined && entry.matchedChatCount !== entry.chatCount);
+  if (partial) {
+    return { value: "activity: missing rows", note: `Only ${partial.matchedChatCount} of ${partial.chatCount} chats matched their previews.`, ok: false };
+  }
+  if (native.widgetKeysMatch) {
+    return { value: "ok", note: "The app opened the computer's probe. The Live Activity keys match the keychain.", ok: true };
   }
   return {
     value: "ok",

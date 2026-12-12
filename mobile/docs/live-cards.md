@@ -42,6 +42,8 @@ its sound through the card. A finished turn still gets its own notification.
   Otherwise the card counts stopped chats, or finished chats when none stopped. Once all work ends,
   the rows show results. When previews are off or unavailable, the widget uses counts and timing.
   It never reads a private title from the widget snapshot.
+- **Small family.** The top chat's title sits above the bot and status. The timer gives way first
+  on narrow displays. The avatar moves beside the title if the status needs the full width.
 - **Progress.** The focused chat shows the first nonempty line of its latest assistant update, up to
   140 characters. A list row prefers the current plan step and has room for a shorter update. The
   phone receives `last.interim` and `last.runId` in a chat summary for an interim message, including
@@ -177,6 +179,11 @@ sealed  = base64(nonce(12) + ChaCha20-Poly1305(key, nonce, JSON, aad "botkins-ca
 ```
 
 The other AAD keeps an alert's box from being shown as a card, and a card's box from being shown as an alert.
+
+The widget reads `LiveActivity/card-keys.json` in the App Group. The app replaces this file
+when pairings change, excludes it from backups and protects it until first unlock. The renderer
+cannot reliably reach the keychain or write diagnostics. Diagnostics compares the file to the
+keychain and counts the rows the app opened. Only a render confirms what the widget displayed.
 
 ```jsonc
 { "c": [{

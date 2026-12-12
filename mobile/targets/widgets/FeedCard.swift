@@ -63,7 +63,7 @@ extension CardModel {
   }
 
   func feedTitle(_ chat: CardChat) -> String {
-    if let title = named(words(chat)?.t), title != botName(chat) { return title }
+    if words(chat) != nil { return title(chat) }
     switch chat.phase {
     case "done": return "Chat finished"
     case "failed": return "Chat stopped"
@@ -82,6 +82,11 @@ extension CardModel {
       return words.r ?? (chat.steps > 0 ? steps(chat) : "Open chat")
     }
     return words.l
+  }
+
+  func feedSubtitle(_ chat: CardChat) -> String {
+    guard let name = botName(chat), words(chat) != nil || name != feedTitle(chat) else { return feedLine(chat) }
+    return name + " · " + feedLine(chat)
   }
 }
 
@@ -105,6 +110,7 @@ struct FeedFace: View {
 struct FeedStatus: View {
   let model: CardModel
   let chat: CardChat
+  var compact = false
 
   var body: some View {
     switch chat.phase {
@@ -123,7 +129,7 @@ struct FeedStatus: View {
     .font(.system(size: 11.5, weight: .bold))
     .foregroundStyle(tint)
     .padding(.horizontal, 8)
-    .frame(height: 20)
+    .frame(height: compact ? 16 : 20)
     .background(Capsule().fill(tint.opacity(0.18)))
   }
 }
@@ -178,7 +184,6 @@ struct FeedRow: View {
 
   var body: some View {
     let title = model.feedTitle(chat)
-    let name = model.botName(chat).flatMap { $0 == title ? nil : $0 }
     HStack(spacing: compact ? 8 : 10) {
       FeedFace(model: model, chat: chat, size: compact ? 20 : 28)
       VStack(alignment: .leading, spacing: 1) {
@@ -186,11 +191,11 @@ struct FeedRow: View {
           Text(title).font(.system(size: compact ? 13 : 15, weight: .semibold)).foregroundStyle(Color.white)
           Spacer(minLength: 0)
           if !model.stale || model.allEnded {
-            FeedStatus(model: model, chat: chat).fixedSize()
+            FeedStatus(model: model, chat: chat, compact: compact).fixedSize()
           }
         }
         HStack(spacing: 5) {
-          Text([name, model.feedLine(chat)].compactMap { $0 }.joined(separator: " · "))
+          Text(model.feedSubtitle(chat))
           if !note.isEmpty {
             Spacer(minLength: 0)
             Text(note).layoutPriority(1)
@@ -211,20 +216,26 @@ struct FeedAsk: View {
   let model: CardModel
   let chat: CardChat
 
+  private var status: String {
+    if model.words(chat) != nil { return model.feedSubtitle(chat) }
+    if model.needYou > 1 { return "\(model.needYou) need you" }
+    return (model.botName(chat) ?? "Botkins") + " needs you"
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 8) {
         FeedFace(model: model, chat: chat, size: 30)
         VStack(alignment: .leading, spacing: 2) {
-          HStack {
-            Text(model.needYou > 1 ? "\(model.needYou) need you" : (model.botName(chat) ?? "Botkins") + " needs you")
-            Spacer(minLength: 4)
-            Text(model.feedNote)
-          }
-          .font(.system(size: 13, weight: .medium)).foregroundStyle(Tone.amber)
           if model.words(chat) != nil {
             Text(model.title(chat)).font(.system(size: 16, weight: .semibold))
           }
+          HStack {
+            Text(status).layoutPriority(1)
+            Spacer(minLength: 4)
+            Text(model.needYou > 1 && model.words(chat) != nil ? "\(model.needYou) need you" : model.feedNote)
+          }
+          .font(.system(size: 13, weight: .medium)).foregroundStyle(Tone.amber)
         }
         .lineLimit(1)
       }
@@ -294,21 +305,46 @@ struct FeedSmall: View {
 
   var body: some View {
     if let chat = model.first {
-      HStack(spacing: 10) {
-        FeedFace(model: model, chat: chat, size: 38)
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 10) {
+          FeedFace(model: model, chat: chat, size: 38)
+          summary(chat).fixedSize(horizontal: true, vertical: false)
+          Spacer(minLength: 4)
+          FeedStatus(model: model, chat: chat)
+        }.padding(.horizontal, 14)
+        HStack(spacing: 6) {
+          FeedFace(model: model, chat: chat, size: 26)
+          summary(chat).fixedSize(horizontal: true, vertical: false)
+        }.padding(.horizontal, 6)
         VStack(alignment: .leading, spacing: 2) {
-          Text(model.title(chat)).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-          Text(model.stale ? "Open Botkins for the latest" : [model.botName(chat), model.feedLine(chat)].compactMap { $0 }.filter { $0 != model.title(chat) }.joined(separator: " · ")).font(.system(size: 12.5)).foregroundStyle(chat.phase == "needs-you" ? Tone.amber : Tone.muted).lineLimit(1)
-        }
-        Spacer(minLength: 4)
-        FeedStatus(model: model, chat: chat)
+          HStack(spacing: 5) {
+            FeedFace(model: model, chat: chat, size: 18)
+            title(chat)
+          }
+          subtitle(chat).minimumScaleFactor(0.85)
+        }.padding(.horizontal, 6)
       }
-      .padding(.horizontal, 14)
+      .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.vertical, 12)
       .environment(\.colorScheme, .dark)
     } else {
       Text("Open Botkins").font(.system(size: 15, weight: .semibold)).padding(14)
     }
+  }
+
+  private func summary(_ chat: CardChat) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+      title(chat)
+      subtitle(chat)
+    }
+  }
+
+  private func title(_ chat: CardChat) -> some View {
+    Text(model.feedTitle(chat)).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+  }
+
+  private func subtitle(_ chat: CardChat) -> some View {
+    Text(model.feedSubtitle(chat)).font(.system(size: 12.5)).foregroundStyle(chat.phase == "needs-you" ? Tone.amber : Tone.muted).lineLimit(1)
   }
 }
 

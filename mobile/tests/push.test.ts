@@ -1268,6 +1268,12 @@ test("diagnostics plain logic formats OSStatus, detects mismatches, flags mispla
   // The keychain has the key but the Live Activity can't reach it: only the App Group copy counts.
   assert.equal(diagnosticVerdict({ ...baseReport, native: { ...baseReport.native, widgetKeyCount: 0 } }).value, "widget: no key file");
   assert.equal(diagnosticVerdict({ ...baseReport, native: { ...baseReport.native, widgetKeyCount: 1 } }).value, "ok");
+  const stale = { ...baseReport.native, widgetKeyCount: 1, widgetKeysMatch: false };
+  assert.equal(diagnosticVerdict({ ...baseReport, native: stale }).value, "widget: keys out of sync");
+  const partial = { key: "all", card: "all", activityState: "active", hasPushToken: true, phase: "done", chatCount: 2, sealedLength: 240, appSealedOutcome: "ok" as const, matchedChatCount: 1 };
+  assert.equal(diagnosticVerdict({ ...baseReport, native: { ...baseReport.native, activities: [partial] } }).value, "activity: missing rows");
+  const hidden = { ...partial, previewsOff: true, sealedLength: 0, appSealedOutcome: "no sealed" as const };
+  assert.equal(diagnosticVerdict({ ...baseReport, native: { ...baseReport.native, activities: [hidden] } }).value, "ok");
   assert.equal(
     diagnosticVerdict({
       ...baseReport,

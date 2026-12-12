@@ -231,7 +231,7 @@ test("a turn that never says it ended leaves the card: the card is ended, not up
   mac.done();
 });
 
-test("the start of a Botkin's card stays under Apple's 4 KB, with the longest names, looks and rows", () => {
+test("the start of a Botkin's card stays under Apple's 4 KB, with the longest names, looks and rows", (t) => {
   const mac = computer();
   const record = mac.record();
   record.cards = "bots";
@@ -247,6 +247,7 @@ test("the start of a Botkin's card stays under Apple's 4 KB, with the longest na
   const start = mac.sent.find((item) => item.payload.aps?.event === "start");
   assert.ok(start, "the card is started");
   const size = Buffer.byteLength(JSON.stringify(start!.payload));
+  t.diagnostic(`Remote start payload: ${size} of ${CARD_PAYLOAD_MAX} bytes`);
   assert.ok(size <= CARD_PAYLOAD_MAX, "the start push is " + size + " bytes");
   assert.ok([...start!.payload.aps.alert.title].length <= 40 && start!.payload.aps.alert.title.endsWith("…"), "the alert's title is cut like the name");
   assert.equal(start!.payload.aps.alert.title, start!.payload.aps.attributes.botName);
