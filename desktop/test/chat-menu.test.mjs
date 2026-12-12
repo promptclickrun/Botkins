@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "esbuild";
+import { renderKitStub } from "./render-kit-stub.mjs";
 
 globalThis.window ??= { botkins: {} };
 globalThis.matchMedia ??= () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
@@ -36,6 +37,7 @@ await build({
   jsx: "automatic",
   external: ["react", "react-dom", "react-dom/server", "react/jsx-runtime", "lucide-react"],
   plugins: [
+    renderKitStub,
     {
       name: "chat-menu-test-stubs",
       setup(b) {
@@ -44,11 +46,6 @@ await build({
         b.onResolve({ filter: /^\.\/Avatar$/ }, () => ({ path: "avatar", namespace: "avatar-stub" }));
         b.onLoad({ filter: /.*/, namespace: "avatar-stub" }, () => ({
           contents: `export const BotAvatar = () => null; export const activityLabel = () => ""; export const botActivity = () => "idle"; export const chatActivity = () => "idle"; export const useOutcome = () => "idle"; export const Mascot = () => null;`,
-          loader: "js",
-        }));
-        b.onResolve({ filter: /^\.\/botkins$/ }, () => ({ path: "botkins", namespace: "botkins-stub" }));
-        b.onLoad({ filter: /.*/, namespace: "botkins-stub" }, () => ({
-          contents: `export const characters = []; export const palettes = []; export const lookOf = () => ({}); export const characterOf = () => ({}); export const paletteOf = () => ({}); export const activityLabel = () => ""; export const colorsOf = () => [];`,
           loader: "js",
         }));
         b.onResolve({ filter: /^glisse$/ }, () => ({ path: "glisse", namespace: "glisse-stub" }));
