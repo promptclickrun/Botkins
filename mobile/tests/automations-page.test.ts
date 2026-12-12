@@ -25,7 +25,7 @@ function loadAutomationsPage(initialDefault: AutomationsView = "routines") {
   );
   const { RoutinesPage } = phoneModule("../src/features/work/Work", {
     "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", { "@/state/link": {} }),
-    "expo-router": { router: { push: (route: unknown) => routes.push(route) } },
+    "expo-router": { useLocalSearchParams: () => ({}), router: { push: (route: unknown) => routes.push(route) } },
     "@react-native-menu/menu": { MenuView: "Menu" },
     "lucide-react-native": { Plus: "Plus" },
     "react-native": { View: "View" },

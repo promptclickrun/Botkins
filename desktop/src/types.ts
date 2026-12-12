@@ -574,6 +574,7 @@ export type Chat = {
   lastAgent?: string;
   /** A project thread: who started it, the person or the project's coordinator ("project-coordinator-v1"). */
   thread?: { by: "person" | "coordinator" };
+  waitingForOwner?: boolean;
   hostDispatch?: true;
   main?: boolean;
   activeFork?: string;
@@ -1309,11 +1310,11 @@ export type ProfileState = {
   pendingDevices: ProfileDevice[];
   localDisconnected?: boolean;
 };
-export type TeamScope = "agents" | "today" | "skills" | "mcp" | "plugins" | "settings";
+export type TeamScope = "agents" | "today" | "skills" | "mcp" | "plugins" | "settings" | "chats" | "routines" | "workflows" | "projects" | "tasks" | "wiki";
 export type TeamRole = {
   id: string;
   name: string;
-  perms: Record<TeamScope, string[]>;
+  perms: Partial<Record<TeamScope, string[]>>; projects?: string[];
   bots: "all" | string[];
 };
 export type TeamGroup = { id: string; name: string; roleId: string };
@@ -1356,7 +1357,7 @@ export type MemberTeam = {
     memberId: string;
     name: string;
     group: { id: string; name: string };
-    role: { name: string; perms: Record<TeamScope, string[]>; bots: "all" | string[] };
+    role: { name: string; perms: Partial<Record<TeamScope, string[]>>; projects?: string[]; bots: "all" | string[] };
     devices?: TeamDevice[];
   };
   team: { name: string };
@@ -5130,6 +5131,7 @@ export type BotTask = {
   status: TaskStatus | "archived";
   createdBy: string;
   createdByPerson?: string;
+  proposedBy?: string;
   /** Chat where a bot created this task via task_create, for linking back. */
   createdChatId?: string;
   review?: TaskReviewMode;

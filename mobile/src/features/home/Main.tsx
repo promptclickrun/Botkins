@@ -10,7 +10,7 @@ export default function Main() {
   const look = usePrefs((prefs) => prefs.mainChat);
   // The row of bots needs a bot to show and the right to chat: without them it is the list itself, so the list offers no way to it.
   const anyBot = useBots().some((bot) => !bot.hidden);
-  const canChat = useCan("agents", "chat");
+  const canChat = useCan("chats", "create");
   const hasRow = anyBot && canChat;
   if (look === "brief") return anyBot ? <Brief /> : <Home />;
   if (look === "list") return <Home onMain={hasRow ? () => openOtherMain("list") : undefined} />;

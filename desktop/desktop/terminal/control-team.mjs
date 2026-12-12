@@ -54,7 +54,9 @@ function compare(before, after) {
   const removed = [...was].filter((right) => !now.has(right));
   const botsBefore = before ? before.bots : [];
   const botsMore = botsWiden(botsBefore, after.bots);
-  return { added, removed, bots: { before: botsBefore, after: after.bots, widens: botsMore }, widens: added.length > 0 || botsMore };
+  const projects = { before: before?.projects ?? [], after: after.projects ?? [] };
+  const projectsMore = projects.after.some((id) => !projects.before.includes(id));
+  return { added, removed, projects, bots: { before: botsBefore, after: after.bots, widens: botsMore }, widens: added.length > 0 || botsMore || projectsMore };
 }
 const status = (invite, now = Date.now()) => (invite.revoked ? "revoked" : invite.expiresAt <= now ? "expired" : invite.uses >= invite.maxUses ? "used up" : "open");
 
@@ -81,6 +83,7 @@ export function teamApi({ workspace, handlers, bot }) {
       name: role.name,
       builtin: BUILTIN_ROLE_IDS.includes(role.id),
       rights: Object.fromEntries(SCOPES.map((scope) => [scope, [...(role.perms?.[scope] ?? [])]])),
+      projects: (role.projects ?? []).map((id) => ({ id, name: state().projects?.find((p) => p.id === id)?.name ?? null })),
       bots: role.bots === "all" ? "all" : role.bots.map((id) => ({ id, name: botName(id) })),
       groups: groups.map((group) => ({ id: group.id, name: group.name })),
       members: team.members.filter((member) => groups.some((group) => group.id === member.groupId)).length,
@@ -201,9 +204,14 @@ export function teamApi({ workspace, handlers, bot }) {
       else if (Array.isArray(change.bots)) bots = [...new Set(change.bots.map((ref) => bot(ref).id))];
       else throw new ControlError("The bots are \"all\", or a list of bots.", "BAD_ARGUMENT");
     }
+    let projects = base?.projects ?? [];
+    if (change.projects !== undefined) {
+      if (!Array.isArray(change.projects)) throw new ControlError("Give a list of projects.", "BAD_ARGUMENT");
+      projects = change.projects.map((ref) => pick(state().projects ?? [], ref, "project", "botkins projects list", undefined, true).id);
+    }
     const name = change.name !== undefined ? change.name : base?.name;
     try {
-      return cleanRole({ id, name, perms, bots: bots === "all" ? "all" : [...bots] });
+      return cleanRole({ id, name, perms, projects, bots: bots === "all" ? "all" : [...bots] });
     } catch (error) {
       throw new ControlError(error.message, "BAD_ARGUMENT");
     }

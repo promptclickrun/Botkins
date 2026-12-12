@@ -1,3 +1,4 @@
+import { hasAction, projectAllowed, roleOfMember, taskAllowed, visible, workflowVisible, memberInChat } from "./link/team.mjs";
 import { proactiveSees } from "./link/proactive-rules.mjs";
 
 const oneLine = (value, limit) =>
@@ -161,4 +162,40 @@ export function memberManagesBot(memberId, team, botId) {
   const group = team?.groups?.find((item) => item.id === member?.groupId);
   const perms = team?.roles?.find((item) => item.id === group?.roleId)?.perms;
   return Array.isArray(perms?.agents) && perms.agents.includes("manage") && memberSeesBot(memberId, team, botId);
+}
+
+/** Compute grants at the time of use. The starter, writer and other contributors
+ * all count, even for an invited member writing in an owner's chat. */
+export function turnGrants(ws, chat, task) {
+  const people = ws?.turnPeople?.(chat, task)?.people ?? [chat?.createdBy, task?.author?.memberId, ...(task?.also ?? [])];
+  const team = ws?.teamOf?.();
+  const members = people.filter((id) => id && id !== "owner");
+  const roles = members.map((id) => roleOfMember(team, id));
+  return {
+    member: members.length > 0,
+    can: (scope, action) => roles.every((role) => hasAction(role?.perms, scope, action)),
+    bot: (id) => roles.every((role) => hasAction(role?.perms, "agents", "view") && visible(role, id)),
+    project: (id) => roles.every((role) => projectAllowed(role, id)),
+    task: (task) => roles.every((role) => taskAllowed(role, task)),
+    workflow: (wf) => roles.every((role, i) => workflowVisible(role, wf,
+      (id) => memberInChat(team, ws.state.chats.find((c) => c.id === id), members[i]))),
+  };
+}
+
+// Member turns get a narrower set of tools than the human using the app.
+// People decide task reviews, workflow changes and approvals in the UI.
+const memberTools = {
+  projects: { project_info: "view", todo_list: "view", todo_add: "contribute", todo_update: "contribute" },
+  tasks: { task_list: "view" },
+  wiki: { wiki_read: "view", wiki_search: "view", wiki_edit: "manage" },
+  routines: { routine_list: "view", routine_notify_targets: "view", routine_notify: "use", routine_create: "create", routine_update: "manage", routine_pause: "manage", routine_resume: "manage", routine_delete: "delete" },
+  workflows: { workflow_list: "view", workflow_get: "view" },
+};
+
+export function teamToolAllowed(ws, chat, task, name, family) {
+  if (!Object.hasOwn(memberTools, family)) return true;
+  const action = memberTools[family][name];
+  if (!action) return false;
+  const grants = turnGrants(ws, chat, task);
+  return grants.member && grants.can(family, action) && (family !== "projects" || grants.project(chat?.projectId));
 }

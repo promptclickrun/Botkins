@@ -18,7 +18,7 @@
 import { createHash } from "node:crypto";
 import { RESTRICTED_READ_ONLY_TOOLS } from "./channels/security.mjs";
 import { isOwnerOnlyChat } from "./continuity-guard.mjs";
-import { turnAccess } from "./team-turn.mjs";
+import { turnAccess, teamToolAllowed } from "./team-turn.mjs";
 import { agentOriginOf } from "./child-work.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
 import { DEVICE_TOOLS } from "./link/device.mjs";
@@ -793,6 +793,7 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
   // Member role restrictions (from team-turn.mjs:turnAccess)
   const isMcpFamily = family === "composio" || family === "mcp" || isMcpServerFamily(family);
   if (access?.member) {
+    if (!teamToolAllowed(context, chat, task, toolName, family)) return true;
     if (OWNER_ONLY_FAMILIES.has(family) || OWNER_ONLY_TOOLS.has(toolName)) return true;
     if (family === "plugins" && !access.plugins) return true;
     if (isMcpFamily && !access.mcp) return true;

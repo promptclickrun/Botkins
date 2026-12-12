@@ -1,3 +1,4 @@
+import { memberCanAccessTask } from "./task-roles.mjs";
 // The Botkins link: lets a paired phone use the desktop app over the local network or a tailnet.
 //
 // Plain HTTP carries it, and the link encrypts every message itself, so it needs no certificate:
@@ -44,7 +45,7 @@ import { ChatTyping } from "./typing.mjs";
 import { headCapabilities, cleanLook, deviceKind, LinkStore, personName, SCREEN_MODES } from "./store.mjs";
 import { qrPath } from "./qr.mjs";
 import { chatSectionsOf, withChatSections, messagePinsMapOf, withMessagePins, authorize, chatPeople, cleanGroup, cleanRole, filterParts, ownerParts, inChat, panelOfFrame, panelView, spaceCan, inviteLink, inviteLookup, MAX_CHAT_PEOPLE, newInviteCode, normalizeCode, OWNER, personOf, sharedBotFlags, teamPeople, viewOf, visible, withBotFlags, withChatFlags, hasAction, roleOfMember, seenItemsOf, spacesViewOf } from "./team.mjs";
-import { avatarOf, cleanAvatar, ownerApprovalChats, privateProactiveChat, withoutProactiveAlerts } from "./team.mjs";
+import { expandedRole, memberInChat, memberWorkflows, avatarOf, cleanAvatar, ownerApprovalChats, privateProactiveChat, withoutProactiveAlerts } from "./team.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
 import { getA2uiRendererCapabilities } from "./a2ui.mjs";
 import { Failure, searchDirs } from "./tools.mjs";
@@ -118,7 +119,7 @@ const PROFILE_REQUEST_TIMEOUT = 10_000;
 const SPACE_ALERTS_CAPABILITY = "space-alerts-v1";
 /** Install, preview and remove local speech models from a phone (link.voice.models.*). */
 export const LOCAL_VOICE_MODELS = "local-voice-models-v1";
-const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "device-pairing-v1", "maintenance-v1", "teams-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "pr-panel-v2", "feedback-v1", "chat-summary-deltas-v1", "chat-page-deltas-v1", "sync-stream-v1", "owner-host-v1", "live-endpoint-v1", "stt-destination-v1"];
+const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "device-pairing-v1", "maintenance-v1", "teams-v1", "team-permissions-v2", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "pr-panel-v2", "feedback-v1", "chat-summary-deltas-v1", "chat-page-deltas-v1", "sync-stream-v1", "owner-host-v1", "live-endpoint-v1", "stt-destination-v1"];
 /** A custom view (an html block): the page a bot wrote and its data, at the sizes the desktop app keeps them to. */
 /** Calls that make a chat and answer its id. */
 const MAKES_CHAT = new Set(["createChat", "createGroupChat", "forkChat", "startProjectChat", "projectChat"]);
@@ -360,7 +361,7 @@ export class LinkHost extends EventEmitter {
       snapshot: () => this.lastState(),
       attention: () => this.attention(),
       // A chat's alerts go to its people only: who started it, and who was invited.
-      people: (chat, person) => inChat(this.store.data.team, chat, person),
+      people: (chat, person) => memberInChat(this.store.data.team, chat, person),
       changed: () => this.changed(),
       log: (line) => this.log(line),
       ...(fetch && { fetch }),
@@ -1694,7 +1695,8 @@ export class LinkHost extends EventEmitter {
     return avatar ? { avatar } : {};
   }
   saveRole(role) {
-    const clean = cleanRole(role);
+    // A v1 client only knows the original six scopes. Preserve newer restrictions on edits.
+    const clean = expandedRole(cleanRole(role), this.store.data.team.roles.find((item) => item.id === role.id));
     const roles = this.store.data.team.roles.filter((item) => item.id !== clean.id);
     roles.push(clean);
     this.setTeam({ ...this.store.data.team, roles });
@@ -2130,7 +2132,7 @@ export class LinkHost extends EventEmitter {
     const can = spaceCan(team, space, person);
     const mayChange = (can === "own" || can === "edit") && (!member || hasAction(role?.perms, "today", "manage"));
     const chats = new Map((state.chats ?? []).map((chat) => [chat.id, chat]));
-    const cut = (panel) => panelView(panel, { member, inChat: (chatId) => inChat(team, chats.get(chatId), person), mayChange });
+    const cut = (panel) => panelView(panel, { member, inChat: (chatId) => memberInChat(team, chats.get(chatId), person), mayChange });
     return {
       ...answer,
       seenAt: Number(spacesViewOf(team, person).seen[answer.id]) || 0,
@@ -2215,7 +2217,7 @@ export class LinkHost extends EventEmitter {
     if (typeof chatId !== "string" || !chatId) return null;
     if (active === true) {
       const chat = this.chatOf(chatId);
-      if (!chat || !inChat(this.store.data.team, chat, person)) return null;
+      if (!chat || !memberInChat(this.store.data.team, chat, person)) return null;
     }
     this.typing.set({ chatId, personId: person, sourceId: String(sourceId || person), typing: active === true });
     return null;
@@ -2228,7 +2230,7 @@ export class LinkHost extends EventEmitter {
   /** Whether a person ("owner" or a member's id) is in a chat. */
   inChat(chatId, person) {
     const chat = this.chatOf(chatId);
-    return chat ? inChat(this.store.data.team, chat, person) : person === OWNER;
+    return chat ? memberInChat(this.store.data.team, chat, person) : person === OWNER;
   }
   /** Whether a chat's replies and questions are the owner's to hear of: the owner started it or was invited. */
   notifiesOwner(chatId) {
@@ -2301,12 +2303,11 @@ export class LinkHost extends EventEmitter {
       view = withChatFlags(view, String(args[0]), patch, target?.time);
     } else if (method === "markChatsRead") {
       const [ids] = remoteArgs("markChatsRead", args);
-      const role = roleOfMember(team, principal.memberId);
       const byId = new Map((state.chats ?? []).map((chat) => [chat.id, chat]));
       let changed = false;
       for (const id of ids) {
         const chat = byId.get(id);
-        if (!chat || isRoutineChat(chat) || !inChat(team, chat, principal.memberId) || !visible(role, chat.botId)) continue;
+        if (!chat || isRoutineChat(chat) || !memberInChat(team, chat, principal.memberId)) continue;
         const time = Number.isFinite(chat.time) ? chat.time : 0;
         const prev = view.chats[chat.id];
         if (!prev?.unread && prev?.seen === time) continue;
@@ -2759,6 +2760,8 @@ export class LinkHost extends EventEmitter {
       task: (id) => (getState().tasks ?? []).find((task) => task.id === id),
       workflow: (id) => (getState().workflows ?? []).find((wf) => wf.id === id),
       workflowRun: (id) => (getState().workflowRuns ?? []).find((run) => run.id === id),
+      get projects() { return getState().projects ?? []; },
+      project: (id) => getState().projects?.find((p) => p.id === id),
       // The app says who made each routine once it names "routine-owner-v1".
       routineOwners: Array.isArray(this.backend.capabilities) && this.backend.capabilities.includes("routine-owner-v1"),
       // With spaces, a call also needs the space of the panel or card it names.
@@ -2800,6 +2803,9 @@ export class LinkHost extends EventEmitter {
       forApp = [...args.slice(0, 4), { role, afterVoiceId }];
     }
     if (principal.kind === "member") {
+      // Do not forward caller-provided history actors or task execution options.
+      if (method === "moveTask" && !memberCanAccessTask(getState().tasks?.find(t => t.id === args[0]), principal.memberId)) forApp = [args[0], args[1], { by: principal.memberId, note: args[2]?.note }];
+      if (method === "saveTask") forApp = [{ ...args[0], status: "later" }];
       // A member's own view: kept here, not in the workspace, so it is nobody else's.
       // Archiving their own Main chat retires it for everyone it belongs to (only them): the app does that.
       const retiring = method === "setChatFlags" && args[1]?.archived === true && getState().chats?.some(c => c.id === args[0] && c.main && c.createdBy === principal.memberId);
@@ -2856,7 +2862,7 @@ export class LinkHost extends EventEmitter {
         } else {
           const from = await this.frameChat(args[0]).catch(() => ({ chatId: null }));
           const chat = from.chatId ? (state.chats ?? []).find((item) => item.id === from.chatId) : null;
-          if (from.chatId && !(chat && inChat(this.store.data.team, chat, principal.memberId))) throw new Failure("This view no longer exists.");
+          if (from.chatId && !(chat && memberInChat(this.store.data.team, chat, principal.memberId))) throw new Failure("This view no longer exists.");
         }
       }
     }
@@ -2964,17 +2970,22 @@ export class LinkHost extends EventEmitter {
       const answer = await this.backend.call(method, callArgs, { principal });
       // Menu reads need the totals only. Keep the full result intact for the Changes sheet.
       if (method === "projectChanges" && callArgs[2] === "counts" && answer?.repo) return { ...answer, files: [] };
-      // Exclude owner geofence workflows and runs from member workflowsList calls.
-      if (method === "workflowsList" && principal.kind === "member" && answer && typeof answer === "object") {
-        const workflows = Array.isArray(answer.workflows) ? answer.workflows : [];
-        const geofenceIds = new Set(workflows.filter(isGeofenceWorkflow).map((w) => w.id));
-        return {
-          ...answer,
-          workflows: workflows.filter((w) => !isGeofenceWorkflow(w)),
-          runs: Array.isArray(answer.runs)
-            ? answer.runs.filter((r) => r?.triggerKind !== "geofence" && !geofenceIds.has(r?.workflowId))
-            : answer.runs,
-        };
+      if (principal.kind === "member") {
+        // The same visibility rules apply to one-shot reads as to the live parts.
+        if (method === "workflowsList") {
+          const team = this.store.data.team;
+          return memberWorkflows(roleOfMember(team, principal.memberId), answer.workflows, answer.runs,
+            (id) => memberInChat(team, getState().chats?.find((c) => c.id === id), principal.memberId));
+        }
+        if (method === "wikiTree") return { ...answer, suggested: { projects: [] } };
+        if (method === "wikiPage" || method === "saveWikiPage") {
+          const { record, ...page } = answer;
+          return page;
+        }
+        // Share just the attached file, without the host path, origin chat or bot.
+        const file = ({ id, name, kind, mime, size, time, source }) => ({ id, name, kind, mime, size, time, botId: "", path: "", source });
+        if (method === "projectArtifacts") return { items: answer.items.filter((item) => item.kind !== "folder").map(file) };
+        if (method === "artifacts.read") return { ...answer, artifact: file(answer.artifact) };
       }
       // A space a person makes starts pinned for them (the pins are theirs, kept here).
       if (method === "spaces.create" && typeof answer === "string" && answer) {
@@ -3296,6 +3307,13 @@ export class LinkHost extends EventEmitter {
             memberDevices: this.memberDevices(principal.memberId),
             sectionMatches: this.memberSectionMatches?.[principal.memberId],
           });
+    // Send explicit empty parts on withdrawal, even to a newly connected client
+    // holding an older snapshot. A missing part would leave the old value in place.
+    if (principal.kind === "member") {
+      values.projects ??= [];
+      values.tasks ??= [];
+      if (raw.voice && !values.voice) values.voice = null;
+    }
     const put = (name, json) => {
       if (previous.get(name)?.json !== json) previous.set(name, { json, v: ++this.version });
     };

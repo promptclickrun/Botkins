@@ -2,6 +2,7 @@
 // Workflows live beside existing Routines in workspace state (`state.workflows` and `state.workflowRuns`),
 // so existing cron routines keep working unchanged with zero data loss.
 
+import { turnGrants } from "./team-turn.mjs";
 import { cleanNotifyChannels, onlyKeepsNotifyChannels } from "./channels/types.mjs";
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -4283,7 +4284,7 @@ export class Workflows {
           "List all event-based Workflows with their paused/active state, trigger kinds, step counts, and latest run status.",
         parameters: { type: "object", properties: {} },
         handler: record("workflow_list", async () =>
-          wf.all.map((w) => {
+          wf.all.filter((w) => turnGrants(wf.ws, chat, task).workflow(w)).map((w) => {
             const latest = wf.runs.find((r) => r.workflowId === w.id);
             return {
               id: w.id,
@@ -4307,6 +4308,7 @@ export class Workflows {
         },
         handler: record("workflow_get", async ({ id }) => {
           const item = wf.get(id);
+          if (!turnGrants(wf.ws, chat, task).workflow(item)) throw new Error("Choose a workflow available to your role.");
           return {
             workflow: sanitizeWorkflow(item),
             fields: analyzeWorkflowFields(item),

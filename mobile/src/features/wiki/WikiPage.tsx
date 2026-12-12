@@ -1,3 +1,4 @@
+import { useCan, useMember } from "@/state/hooks";
 import { MenuView } from "@react-native-menu/menu";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
@@ -23,6 +24,7 @@ export default function WikiPage() {
   const { tree } = useWikiTree();
   const online = useOnline();
 
+  if (!useCan("wiki", "view")) return <Page><EmptyState title="The wiki isn't shared with your role" /></Page>;
   if (page === null)
     return (
       <Page>
@@ -45,6 +47,7 @@ function BarButton({ title, onPress }: { title: string; onPress: () => void }) {
 }
 
 function Reader({ page, tree, history }: { page: Page_; tree?: WikiTree; history?: WikiVersion[] }) {
+  const member = useMember();
   const [version, setVersion] = useState<WikiVersion>();
   const [allVersions, setAllVersions] = useState(false);
   const lookup = useMemo(() => pageLookup([...(tree?.pages.map((p) => p.path) ?? []), GUIDE, "index.md", "log.md"]), [tree]);
@@ -72,7 +75,7 @@ function Reader({ page, tree, history }: { page: Page_; tree?: WikiTree; history
       return;
     }
     if (hit.exists) return openPage(hit.path);
-    if (page.generated) return;
+    if (page.generated || member) return;
     const name = page.missing.find((m) => m.path === hit.path)?.label || label;
     const section = sectionOf(hit.path);
     Alert.alert("Create “" + name + "”?", "No page for this yet. It goes " + (section ? "in " + folderName(section) : "at the top of the wiki") + ".", [
@@ -81,7 +84,7 @@ function Reader({ page, tree, history }: { page: Page_; tree?: WikiTree; history
     ]);
   };
 
-  const editable = !page.generated;
+  const editable = useCan("wiki", "manage") && !page.generated;
   const shown = history ? (allVersions ? history : history.slice(0, 5)) : [];
   const backlinks = page.backlinks.filter((path) => !isGenerated(path));
 
@@ -92,7 +95,7 @@ function Reader({ page, tree, history }: { page: Page_; tree?: WikiTree; history
           headerRight: () => (
             <View style={{ flexDirection: "row", alignItems: "center" }}>
               {editable && <BarButton title="Edit" onPress={() => editPage(page.path)} />}
-              <PageMenu page={page} tree={tree} />
+              {!member && <PageMenu page={page} tree={tree} />}
             </View>
           ),
         }}

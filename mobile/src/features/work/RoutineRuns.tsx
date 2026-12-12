@@ -68,7 +68,7 @@ export function RoutineRunsTab({ chatId }: { chatId: string }) {
   const runs = list?.runs ?? [];
   const counts = useMemo(() => filterCounts(runs), [runs]);
   const now = useElapsedClock(runs.some((r) => r.outcome === "running"));
-  const canUse = useCan("today", "use");
+  const canUse = useCan("routines", "use");
   if (list === undefined) return <Loading />;
   if (list === null) return <EmptyState icon={CircleDashed} title="The runs couldn't be read" />;
   if (!runs.length)
@@ -122,7 +122,7 @@ export default function RoutineRunPage() {
   const { colors } = useTheme();
   const { chatId, runId } = useLocalSearchParams<{ chatId: string; runId: string }>();
   const key = useRunsKey(chatId);
-  const canUse = useCan("today", "use");
+  const canUse = useCan("routines", "use");
   const [run, setRun] = useState<RoutineRunDetail | null>();
   useEffect(() => {
     let live = true;

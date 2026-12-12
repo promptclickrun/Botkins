@@ -227,8 +227,9 @@ const ChatListSidebar = memo(function ChatListSidebar({
   // Null until the person taps a chip: the screen opens on the leftmost one.
   const [filter, setFilter] = useState<ChatFilter | null>(null);
   const chipOrder = usePrefs((prefs) => prefs.chatChipOrder);
-  const canView = useCan("agents", "view");
   const canChat = useCan("agents", "chat");
+  const canStart = useCan("chats", "create");
+  const canView = useCan("agents", "view");
   const online = useOnline();
   const unified = useApp((state) => state.unified);
   // With the chat open beside the list (two panes), its row is marked.
@@ -333,7 +334,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
             onToggleRoutines={routineChip ? toggleRoutineChats : undefined}
             section={canView ? sections?.find((section) => picked === "section:" + section.id) : undefined}
           />
-          {canChat && <IconButton icon={SquarePen} label="New chat" variant="accent" size={44} onPress={() => router.push("/chat/new")} />}
+          {canStart && <IconButton icon={SquarePen} label="New chat" variant="accent" size={44} onPress={() => router.push("/chat/new")} />}
           {onCollapse && <IconButton icon={PanelLeftClose} label="Collapse threads menu" size={44} onPress={onCollapse} />}
         </>
       }
@@ -341,7 +342,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
       {waiting ? (
         <Loading />
       ) : nothing ? (
-        <EmptyState art={<Mascot size={104} />} title="No chats yet" action={canChat ? "New chat" : undefined} onAction={canChat ? () => router.push("/chat/new") : undefined} />
+        <EmptyState art={<Mascot size={104} />} title="No chats yet" action={canStart ? "New chat" : undefined} onAction={canStart ? () => router.push("/chat/new") : undefined} />
       ) : (
         <View style={{ gap: space.md }}>
           <SearchField value={query} onChange={setQuery} />

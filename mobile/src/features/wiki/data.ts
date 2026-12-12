@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { onComputerChange } from "@/state/store";
 import type { WikiPage, WikiTree, WikiVersion } from "@/link/types";
-import { useOnline, usePart } from "@/state/hooks";
+import { useOnline, usePart, useCan, useMember } from "@/state/hooks";
 import { api } from "@/state/link";
 import { message } from "./model";
 
@@ -78,11 +78,13 @@ export function forgetPage(path: string) {
 export function useWikiTree() {
   const revision = usePart("revs")?.wiki;
   const online = useOnline();
+  const allowed = useCan("wiki", "view");
   const tree = useWiki((held) => held.tree);
   const [refreshing, setRefreshing] = useState(false);
   useEffect(() => {
-    if (online) void loadTree();
-  }, [online, revision]);
+    if (online && allowed) void loadTree();
+    if (!allowed) useWiki.setState({ tree: undefined, pages: {}, history: {}, errors: {} });
+  }, [online, revision, allowed]);
   const refresh = async () => {
     setRefreshing(true);
     await loadTree();
@@ -95,13 +97,14 @@ export function useWikiTree() {
 export function useWikiPage(path: string) {
   const revision = usePart("revs")?.wiki;
   const online = useOnline();
+  const allowed = useCan("wiki", "view");
   const page = useWiki((held) => held.pages[path]);
   const error = useWiki((held) => held.errors[path]);
   const history = useWiki((held) => held.history[path]);
-  const versions = page?.versions ?? 0;
+  const versions = useMember() ? 0 : page?.versions ?? 0;
   useEffect(() => {
-    if (online && path) void loadPage(path);
-  }, [online, path, revision]);
+    if (online && path && allowed) void loadPage(path);
+  }, [online, path, revision, allowed]);
   useEffect(() => {
     if (online && path && versions > 0) void loadHistory(path);
   }, [online, path, revision, versions]);

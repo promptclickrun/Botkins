@@ -489,7 +489,7 @@ export function botMenuItems(state: State, b: Bot, actions: PageActions, ask: As
   ];
   const kept = items.filter((item) => {
     if (item === "separator") return true;
-    if (item.label === "New chat") return teamCan(state, "agents", "chat");
+    if (item.label === "New chat") return teamCan(state, "chats", "create");
     if (item.label === "Bot page" || item.label === "Mark as read") return teamCan(state, "agents");
     if (item.label === "Duplicate") return teamCan(state, "agents", "create");
     if (item.label.startsWith("Delete")) return teamCan(state, "agents", "delete");
@@ -1111,7 +1111,7 @@ export function regenerateTitleItem(state: State, chat: Chat, fail: (error: unkn
   const member = memberTeam(state);
   if (
     (host && !host.capabilities.includes("chat-title-regeneration-v1")) ||
-    !teamCan(state, "agents", "chat") ||
+    !teamCan(state, "chats", "manage") ||
     (member && chat.createdBy !== member.me.memberId) ||
     chat.main || !(chat.count ?? chat.messages.length) ||
     chat.panelId ||
@@ -1137,6 +1137,9 @@ export function exportChatItem(state: State, chat: Chat, fail: (error: unknown) 
 function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskFn, openSection: OpenSection): MenuItem[] {
   const titleItem = regenerateTitleItem(state, chat, actions.fail);
   const exportItem = exportChatItem(state, chat, actions.fail);
+  const member = memberTeam(state);
+  const mine = !member || member.me.memberId === chat.createdBy;
+  const canDelete = mine && teamCan(state, "chats", "delete");
   const common: MenuItem[] = [
     {
       label: chat.pinned ? "Unpin" : "Pin",
@@ -1160,8 +1163,7 @@ function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskF
     ...common,
     ...(exportItem ? [exportItem] : []),
     { label: "Archive", icon: Archive, run: () => run(actions, api().setChatFlags(chat.id, { archived: true })) },
-    "separator",
-    {
+    ...(canDelete ? ["separator", {
       label: "Delete…",
       icon: Trash2,
       danger: true,
@@ -1178,11 +1180,11 @@ function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskF
             if (ok) await api().deleteChat(chat.id);
           })(),
         ),
-    },
+    }] as MenuItem[] : []),
   ];
   return [
     ...common,
-    {
+    ...(mine && teamCan(state, "chats", "manage") ? [{
       label: "Rename…",
       icon: Pencil,
       run: () =>
@@ -1197,7 +1199,7 @@ function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskF
             if (title && title !== chat.title) await api().renameChat(chat.id, title);
           })(),
         ),
-    },
+    }] : []),
     ...(titleItem ? [titleItem] : []),
     ...(exportItem ? [exportItem] : []),
     {
@@ -1206,11 +1208,10 @@ function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskF
       run: () => run(actions, api().setChatFlags(chat.id, { archived: !chat.archived })),
     },
     // A chat in a project can leave it. Its next turn carries the transcript.
-    ...(chat.projectId
+    ...(!member && chat.projectId
       ? [{ label: "Remove from project", icon: FolderMinus, run: () => run(actions, api().setChatProject(chat.id, null, "default")) }]
       : []),
-    "separator",
-    {
+    ...(canDelete ? ["separator", {
       label: "Delete…",
       icon: Trash2,
       danger: true,
@@ -1227,7 +1228,7 @@ function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskF
             if (ok) await api().deleteChat(chat.id);
           })(),
         ),
-    },
+    }] as MenuItem[] : []),
   ];
 }
 

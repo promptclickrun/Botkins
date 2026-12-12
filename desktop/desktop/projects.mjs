@@ -523,26 +523,26 @@ export class Projects {
   }
 
   /** What a bot in this chat knows about its project, for the system message. "" outside a project. */
-  context(chat, bot) {
+  context(chat, bot, member = false) {
     const p = this.projectOf(chat);
     if (!p || !canUseProject(this.ws.state, bot, p)) return "";
-    const working = this.folderFor(chat);
+    const working = member ? null : this.folderFor(chat);
     return (
       "\n\nThis chat belongs to the project “" + p.name + "”." +
       (p.description ? "\nProject description: " + p.description : "") +
       // No counts here: this text opens the session, and the to-do list changes during it.
       "\nThe project keeps a to-do list. Use todo_list, todo_add and todo_update to read and keep it, and project_info for its details." +
       (working ? "\nIts folder is " + working + "." : "") +
-      p.folders.filter((f) => f !== working).map((f) => "\nOther project folder: " + basename(f) + " (" + f + ")").join("")
+      (member ? [] : p.folders).filter((f) => f !== working).map((f) => "\nOther project folder: " + basename(f) + " (" + f + ")").join("")
     );
   }
-  info(p, chat) {
+  info(p, chat, member = false) {
     return {
       id: p.id,
       name: p.name,
       description: p.description || "",
-      folder: chat ? this.folderFor(chat) : p.folder ?? null,
-      ...(p.folders.length > 1 && { folders: p.folders }),
+      ...(!member && { folder: chat ? this.folderFor(chat) : p.folder ?? null }),
+      ...(!member && p.folders.length > 1 && { folders: p.folders }),
       todos: { open: p.todos.filter((t) => !t.done).length, done: p.todos.filter((t) => t.done).length },
       ...(p.coordinator && { coordinator: this.ws.state.bots.find((b) => b.id === p.coordinator.botId)?.name ?? null }),
       ...(p.brief?.text && { brief: p.brief.text }),
@@ -573,7 +573,7 @@ export class Projects {
     const view = (t) => ({ id: t.id, text: t.text, done: t.done });
     let added = 0;
     return [
-      tool("project_info", "Read this chat's project: name, description, folder, to-do counts, its coordinator and its Brief.", {}, [], (p) => this.info(p, chat)),
+      tool("project_info", "Read this chat's project: name, description, folder, to-do counts, its coordinator and its Brief.", {}, [], (p) => this.info(p, chat, this.ws.accessForTurn(chat, task).member)),
       tool(
         "todo_list",
         "List this project's to-do items in order. Done items are included unless open_only is true.",

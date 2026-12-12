@@ -163,11 +163,11 @@ export function ProjectArtifacts({ state, project, openChat }: { state: State; p
           <h3 id="card-artifacts" className="card-title">
             Artifacts
           </h3>
-          <span className="card-action">
+          {canAddToProject(state) && <span className="card-action">
             <button type="button" className="secondary" onClick={() => setPicking(true)}>
               <Paperclip size={14} /> Attach an artifact…
             </button>
-          </span>
+          </span>}
         </div>
         {error && (
           <p className="field-error list-note" role="alert">
@@ -203,7 +203,7 @@ export function ProjectArtifacts({ state, project, openChat }: { state: State; p
                         <MessageCircle size={16} />
                       </button>
                     )}
-                    <button
+                    {canAddToProject(state) && <button
                       type="button"
                       className="icon-button"
                       aria-label={"Remove " + item.name + " from project"}
@@ -211,7 +211,7 @@ export function ProjectArtifacts({ state, project, openChat }: { state: State; p
                       onClick={() => act(confirmAndRemoveProjectArtifact(dialogs.ask, api.removeProjectArtifact, project, item))}
                     >
                       <X size={16} />
-                    </button>
+                    </button>}
                   </li>
                 ))}
               </ul>

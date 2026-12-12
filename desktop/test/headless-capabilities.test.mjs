@@ -241,7 +241,7 @@ test("the team rule on routines survives a failed look and a failed call", async
   // desktop/link/server.mjs). That is a method of a class that needs a whole server, and nothing exports
   // it, so this test does not follow a change there: change both together.
   const team = { ...{ roles: BUILTIN_ROLES.map((role) => ({ ...role, perms: { ...role.perms } })), groups: [EVERYONE_GROUP] }, members: [{ id: "m_avery", groupId: "g_everyone" }] };
-  team.roles = team.roles.map((role) => (role.id === "r_guest" ? { ...role, perms: { ...role.perms, today: ["view", "use", "create", "manage", "delete"] }, bots: "all" } : role));
+  team.roles = team.roles.map((role) => (role.id === "r_guest" ? { ...role, perms: { ...role.perms, routines: ["view", "use", "create", "manage", "delete"] }, bots: "all" } : role));
   const state = { bots: [{ id: "pip" }], chats: [{ id: "routine-1", botId: "pip", createdBy: "m_someone_else" }] };
   const member = { kind: "member", memberId: "m_avery", groupId: "g_everyone" };
   const decide = () => authorize(member, team, "deleteRoutine", ["routine-1"], {

@@ -31,7 +31,7 @@ import {
   removeStepBridge,
 } from "./workflowGraph";
 import { workflowGithubRevokedLabel, workflowRunStatusLabel } from "./shared/workflowGithub";
-import { memberTeam } from "./teamAccess";
+import { memberTeam, teamCan } from "./teamAccess";
 import { listHost, useModelCatalog } from "./providers";
 import type {
   Bot,
@@ -249,6 +249,11 @@ export function WorkflowsView({
 }) {
   const workflows = state.workflows ?? [];
   const allRuns = state.workflowRuns ?? [];
+  const isOwner = !memberTeam(state) && state.remote?.using?.member !== true;
+  const canCreate = teamCan(state, "workflows", "create");
+  const canManage = teamCan(state, "workflows", "manage");
+  const canDelete = teamCan(state, "workflows", "delete");
+  const canRun = teamCan(state, "workflows", "use");
   const [activeId, setActiveId] = useState<string | null>(() => workflows[0]?.id ?? null);
   const [draft, setDraft] = useState<Workflow | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -332,6 +337,7 @@ export function WorkflowsView({
 
   const persistDraft = useCallback(
     (next: Workflow, immediate = false) => {
+      if (!canManage) return;
       dirtyRef.current = true;
       setDraft(next);
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
@@ -355,14 +361,14 @@ export function WorkflowsView({
       if (immediate) void runSave();
       else saveTimerRef.current = setTimeout(() => void runSave(), 400);
     },
-    [fail],
+    [fail, canManage],
   );
 
   useEffect(() => {
     return () => {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     };
-  }, []);
+  }, [canManage, activeId]);
 
   const flash = (tone: "ok" | "err", text: string) => {
     setNotice({ tone, text });
@@ -569,19 +575,20 @@ export function WorkflowsView({
   const selectedNode = draft?.nodes.find((n) => n.id === selectedNodeId) ?? null;
 
   /* ------------------------------------------------ Empty / List View */
-  if (!draft) {
+  if (!draft || !serverWorkflow) {
     return (
       <div className="wf-empty-shell">
         {notice && <div className={`wf-toast wf-toast-${notice.tone}`}>{notice.text}</div>}
 
-        <div className="wf-empty-actions">
-          <button type="button" className="btn" onClick={handleImport}>
+        {canCreate && <div className="wf-empty-actions">
+          {isOwner && <button type="button" className="btn" onClick={handleImport}>
             <Upload size={14} aria-hidden="true" /> Import JSON
-          </button>
+          </button>}
           <button type="button" className="btn primary" onClick={() => handleCreate()}>
             <Plus size={14} aria-hidden="true" /> New workflow
           </button>
-        </div>
+        </div>}
+        {!canCreate && !workflows.length && <p>No shared workflows yet.</p>}
 
         {workflows.length > 0 && (
           <section className="page-section wf-yours" aria-label="Your workflows">
@@ -609,13 +616,13 @@ export function WorkflowsView({
                       </span>
                     </button>
                     <div className="wf-list-card-actions">
-                      <button type="button" className="icon-btn danger wf-yours-delete" onClick={() => handleDelete(wf)} aria-label={"Delete " + wf.name} title="Delete workflow">
+                      <button type="button" className="icon-btn danger wf-yours-delete" disabled={!canDelete} onClick={() => handleDelete(wf)} aria-label={"Delete " + wf.name} title="Delete workflow">
                         <Trash2 size={15} aria-hidden="true" />
                       </button>
                       <span title={wf.enabled ? "On. Switch off to pause it" : "Paused. Switch on to run it"}>
                         <Switch
                           aria-label={wf.name + (wf.enabled ? " is on" : " is paused")}
-                          checked={wf.enabled}
+                          checked={wf.enabled} disabled={!canManage}
                           onCheckedChange={() => handlePauseToggle(wf)}
                         />
                       </span>
@@ -627,7 +634,7 @@ export function WorkflowsView({
           </section>
         )}
 
-        <section className="page-section wf-templates" aria-label="Start from a template">
+        {canCreate && <section className="page-section wf-templates" aria-label="Start from a template">
           <h2 className="wf-heading">Start from a template</h2>
           <div className="wf-template-grid">
             {templates.map((tpl) => (
@@ -654,7 +661,7 @@ export function WorkflowsView({
               <span className="wf-template-line">One trigger and one bot step. Build from there.</span>
             </button>
           </div>
-        </section>
+        </section>}
         {ask.node}
       </div>
     );
@@ -677,12 +684,12 @@ export function WorkflowsView({
               activeId={draft.id}
               runs={allRuns}
               onSelect={(id) => setActiveId(id)}
-              onCreate={() => void handleCreate()}
-              onImport={() => void handleImport()}
+              onCreate={canCreate ? () => void handleCreate() : undefined}
+              onImport={isOwner ? () => void handleImport() : undefined}
             />
           )}
           <input
-            className="wf-name-input"
+            className="wf-name-input" readOnly={!canManage}
             aria-label="Workflow name"
             title={draft.name}
             value={draft.name}
@@ -696,7 +703,7 @@ export function WorkflowsView({
         </div>
 
         <div className="wf-topbar-right">
-          <GlassSegmented
+          {canManage && <GlassSegmented
             aria-label="Workflow editor layout"
             value={viewMode}
             items={[
@@ -704,12 +711,12 @@ export function WorkflowsView({
               { value: "canvas", label: "Canvas" },
             ]}
             onValueChange={(next) => changeViewMode(next as WorkflowViewMode)}
-          />
-          <button type="button" className="btn soft small" onClick={() => handlePauseToggle(draft)}>
+          />}
+          <button type="button" className="btn soft small" disabled={!canManage} onClick={() => handlePauseToggle(draft)}>
             {draft.enabled ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
             {draft.enabled ? "Pause" : "Resume"}
           </button>
-          <button type="button" className="btn primary small" onClick={handleRunNow}>
+          <button type="button" className="btn primary small" disabled={!canRun} onClick={handleRunNow}>
             <Play size={13} aria-hidden="true" /> Run now
           </button>
 
@@ -730,7 +737,7 @@ export function WorkflowsView({
                 <button
                   type="button"
                   role="menuitem"
-                  className="wf-more-item"
+                  className="wf-more-item" disabled={!canCreate}
                   onClick={() => {
                     setMoreOpen(false);
                     void handleCreate();
@@ -741,7 +748,7 @@ export function WorkflowsView({
                 <button
                   type="button"
                   role="menuitem"
-                  className="wf-more-item"
+                  className="wf-more-item" disabled={!isOwner}
                   onClick={() => {
                     setMoreOpen(false);
                     void handleImport();
@@ -764,7 +771,7 @@ export function WorkflowsView({
                 <button
                   type="button"
                   role="menuitem"
-                  className="wf-more-item danger"
+                  className="wf-more-item danger" disabled={!canDelete}
                   onClick={() => {
                     setMoreOpen(false);
                     void handleDelete(draft);
@@ -780,14 +787,26 @@ export function WorkflowsView({
 
       {/* Main split: Steps or Canvas + Inspector */}
       <div className="wf-split">
-        {viewMode === "steps" ? (
+        {!canManage ? (
+          <section className="page-section wf-yours" aria-label="Workflow steps">
+            <h2 className="wf-heading">Steps</h2>
+            {draft.description && <p>{draft.description}</p>}
+            <ol className="wf-yours-list">
+              {draft.nodes.map((node) => (
+                <li className="wf-yours-row" key={node.id}>
+                  <span className="row-main"><span className="row-title">{node.label}</span><span className="row-sub">{node.kind}</span></span>
+                </li>
+              ))}
+            </ol>
+          </section>
+        ) : viewMode === "steps" ? (
           <WorkflowStepsList
             workflow={draft}
             bots={state.bots}
             analysis={analysis}
             activeRun={activeRun}
             selectedNodeId={selectedNodeId}
-            isOwner={!memberTeam(state) && state.remote?.using?.member !== true}
+            isOwner={isOwner}
             onSelectNode={(id) => {
               setSelectedNodeId(id);
               setInspectorTab("step");
@@ -806,7 +825,7 @@ export function WorkflowsView({
             activeRun={activeRun}
             selectedNodeId={selectedNodeId}
             selectedEdgeId={selectedEdgeId}
-            isOwner={!memberTeam(state) && state.remote?.using?.member !== true}
+            isOwner={isOwner}
             layoutVersion={layoutVersion}
             onSelectNode={(id) => {
               setSelectedNodeId(id);
@@ -836,7 +855,10 @@ export function WorkflowsView({
           allowGeofence={!memberTeam(state) && state.remote?.using?.member !== true && (!state.remote?.using || !!state.remote.using.capabilities?.includes("geofences-v1"))}
           autoOpenCredentialsNodeId={autoOpenCredsNodeId}
           onAutoOpenCredentialsHandled={() => setAutoOpenCredsNodeId(null)}
-          tab={inspectorTab}
+          tab={canManage ? inspectorTab : "runs"}
+          canRun={canRun}
+          canManage={canManage}
+          canApprove={teamCan(state, "workflows", "approve")}
           onTab={setInspectorTab}
           onSelectRun={setSelectedRunId}
           onChangeNode={(nodeId, updater) => {

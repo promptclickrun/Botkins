@@ -14,7 +14,7 @@ export const CHAT_EXPORT_FORMATS: { format: ChatExportFormat; label: string }[] 
 export function canExportChat(state: State, chat: Chat): boolean {
   const host = state.remote?.using;
   if (host && !host.capabilities.includes("chat-export-v1")) return false;
-  if (!teamCan(state, "agents", "view")) return false;
+  if (!teamCan(state, "chats", "export")) return false;
   return !!(chat.count ?? chat.messages.length) && !chat.panelId;
 }
 

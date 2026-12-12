@@ -518,6 +518,13 @@ export async function refresh(name: AskedName, explicitHostId?: string | null) {
 }
 
 export type RoutineEntry = { id: string; chat: ChatSummary; entry: ChatSchedule; bot?: Bot };
+/** The host records who may change, copy or run a routine from routine-owner-v1 onward. */
+export function useOwnsRoutine(routine: RoutineEntry | undefined) {
+  const meta = usePart("meta");
+  if (meta?.you?.kind !== "member" || !meta.capabilities?.includes("routine-owner-v1")) return true;
+  return (routine?.chat.createdBy ?? routine?.entry.createdBy) === meta.you.memberId;
+}
+
 /** Routines live in their own chats; this lists them, soonest next run first. */
 export function useRoutines(): RoutineEntry[] {
   const chats = useChats();

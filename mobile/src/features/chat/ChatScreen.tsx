@@ -193,7 +193,12 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
   const person = myself(usePart("meta"));
   const place = myPlace(chat, person);
   const mine = place === "manages";
-  const canRegenerate = useCanRegenerateTitle(chat, mine);
+  const manage = useCan("chats", "manage") && mine;
+  const remove = useCan("chats", "delete") && mine;
+  const invite = useCan("chats", "invite") && mine;
+  const canStart = useCan("chats", "create");
+  const canPin = useCan("agents", "chat");
+  const canRegenerate = useCanRegenerateTitle(chat, manage);
   const prompt = useTextPrompt();
   const rename = () => prompt.ask({ title: "Rename chat", value: chat.title, onSubmit: (title) => void attempt(api.renameChat(chat.id, title)) });
   const used = context ? contextPercent(context) : undefined;
@@ -205,15 +210,15 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
     ...(project?.folder ? [changesAction(diff, colors)] : []),
     // Where the bar has no meter of its own, the menu's button is the meter and this line is its number.
     ...(used !== undefined ? [{ id: "context", title: "Context · " + used + "% used" + (cacheSummary ? " · " + cacheSummary : ""), image: "circle.dashed" }] : []),
-    ...(bot && !chat.botIds ? [{ id: "new", title: "Start a side thread", image: "bubble.left.and.text.bubble.right" }] : []),
-    ...(!chat.main && canShare && (mine ? teamSize > 1 : place === "invited") ? [{ id: "people", title: mine ? "Invite" : "People in this chat", image: mine ? "person.badge.plus" : "person.2" }] : []),
+    ...(canStart && bot && !chat.botIds ? [{ id: "new", title: "Start a side thread", image: "bubble.left.and.text.bubble.right" }] : []),
+    ...(!chat.main && canShare && (mine ? teamSize > 1 : place === "invited") ? [{ id: "people", title: invite ? "Invite" : "People in this chat", image: mine ? "person.badge.plus" : "person.2" }] : []),
     // Before the first message the chat can still change its project and mode.
-    ...(started || !mine ? [] : projectActions({ chat, projects, settings, bots }, multiple)),
+    ...(started || person !== "owner" ? [] : projectActions({ chat, projects, settings, bots }, multiple)),
     ...(panes > 0 ? [{ id: "pane", title: "Side pane", image: "sidebar.right" }] : []),
     ...files.actions, // Files mount
     ...(simulatorOpen ? [{ id: "simulator", title: "Device simulator", image: "iphone" }] : []),
     ...(started ? [{ id: "find", title: "Find in chat", image: "magnifyingglass" }] : []),
-    ...inChatManageActions({ chat, person, canChat, canRegenerate, regenerateAction: regenerateTitleAction, working: !!working, compacting }),
+    ...inChatManageActions({ chat, person, canChat, canRegenerate, regenerateAction: regenerateTitleAction, working: !!working, compacting }).filter((action) => action.id === "pin" ? canPin : action.id === "delete" ? remove : manage),
   ];
   return (
     <>
@@ -806,6 +811,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   useEffect(() => () => viewport.dispose(), [viewport]);
   const group = !!chat?.botIds && chat.botIds.length > 1;
   const canChat = useCan("agents", "chat");
+  const canControl = useCan("chats", "control");
+  const canVoice = useCan("chats", "voice");
+  const canFork = useCan("chats", "create");
 
   // Unfolding on a chat that came from the Chats list: it goes back beside the list, still chosen.
   // Only while this page is in front: with a sheet over it, going back would close the sheet.
@@ -1089,7 +1097,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // What a held message's drawer offers (MessageSheet.tsx). A group chat can't be forked. A
   // reaction is sent as soon as it is tapped.
   const reactionsOn = useCapability("message-reactions-v1");
-  const canRemind = useCan("today", "create");
+  const canRemind = useCan("routines", "create");
   const selfDestructOn = useCapability("routine-self-destruct-v1");
   const fork = view?.activeFork;
   const pinsByIndex = useMemo(() => new Map(pins?.filter(pin => pin.fork === fork).map(pin => [pin.index, pin])), [pins, fork]);
@@ -1100,12 +1108,13 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const me = myself(meta);
   const messageActions = useMemo<MessageActions>(
     () => ({
-      onReact: reactionsOn ? (index, time, emoji) => void attempt(reactToMessage(chatId, index, time ?? null, emoji)) : undefined,
+      canVoice,
+      onReact: canChat && reactionsOn ? (index, time, emoji) => void attempt(reactToMessage(chatId, index, time ?? null, emoji)) : undefined,
       // The chat stays unread while it is open (it would be read again at once); leaving it and coming back reads it.
-      onMarkUnread: () => {
+      onMarkUnread: canChat ? () => {
         keptUnread.add(chatId);
         void attempt(api.setChatFlags(chatId, { unread: true }), "Marked unread");
-      },
+      } : undefined,
       onPin: chat ? (index, message) => {
         const add = !isPinned(index, message.time);
         const preview = message.text.trim() || message.attachments?.[0]?.name || message.actionCard?.title || "Message";
@@ -1114,10 +1123,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       } : undefined,
       isPinned,
       actor: me === OWNER ? "owner" : "member:" + me,
-      onReply: (value) => {
+      onReply: canChat ? (value) => {
         setQuote(quoteOf(value));
         input.current?.focus();
-      },
+      } : undefined,
       onRemind:
         canRemind && chat
           ? async (message, when) => {
@@ -1133,10 +1142,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
             }
           : undefined,
       remindAutoDelete: selfDestructOn,
-      onFork: group ? undefined : index => void attempt(api.forkChat(chatId, index)).then(id => id && openChat(id)),
+      onFork: group || !canFork ? undefined : index => void attempt(api.forkChat(chatId, index)).then(id => id && openChat(id)),
       busy: working,
     }),
-    [group, chat, meta?.you, me, chatId, working, paneId, reactionsOn, canRemind, selfDestructOn, setPin, isPinned, fork],
+    [group, chat, meta?.you, me, chatId, working, paneId, canChat, canVoice, canFork, reactionsOn, canRemind, selfDestructOn, setPin, isPinned, fork],
   );
   const pick = (starter: string) => {
     setText(starter);
@@ -1184,7 +1193,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   };
 
   // With "Read replies aloud" on, each reply that arrives while the chat is open is read, in order.
-  const readAloud = useChatPrefs((prefs) => prefs.readAloud);
+  const readAloud = useChatPrefs((prefs) => prefs.readAloud) && canVoice;
   const heard = useRef<string | null>(null);
   const lastMessage = view?.messages[view.messages.length - 1];
   const lastKey = view && lastMessage ? "m" + (view.from + view.messages.length - 1) : "";
@@ -1396,6 +1405,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         )}
         {/* A touch on the message box or anything beside it ends a text selection in the chat. */}
         <View onLayout={(event) => setDock(Math.round(event.nativeEvent.layout.height))} style={{ position: "absolute", left: 0, right: 0, bottom: 0, paddingTop: space.xs, gap: space.xs }} onTouchStart={endSelecting}>
+          {chat.waitingForOwner && <T variant="footnote" center color="muted">Waiting for the owner to approve</T>}
           {/* One calm card over the message box: the request first, else the side answer or the queue; the rest as a line each (ComposerSlot). */}
           {hasSlot && (
             <View onLayout={(event) => setSlotDock(Math.round(event.nativeEvent.layout.height))}>
@@ -1412,7 +1422,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                       <SideAnswer side={side} onDismiss={() => setSide(null)} />
                     </View>
                   ) : undefined,
-                  queue: canChat && queued?.length ? <Queued chatId={chatId} items={queued} steerable={steerable} working={working} /> : undefined,
+                  queue: canControl && queued?.length ? <Queued chatId={chatId} items={queued} steerable={steerable} working={working} /> : undefined,
                 }}
               />
             </View>

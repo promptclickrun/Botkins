@@ -321,7 +321,7 @@ import { migrateWorkspaceFile, SqliteWorkspaceStore, WORKSPACE_DB_FILENAME } fro
 import { Access } from "./access.mjs";
 import { SessionSearch } from "./session-search.mjs";
 import { HowToBotkins } from "./how-to-botkins.mjs";
-import { agentName, agentSpeaker, memberCanSpaces, narrower, personName, speakerContext, speakerPrompt, turnAccess } from "./team-turn.mjs";
+import { turnGrants, agentName, agentSpeaker, memberCanSpaces, narrower, personName, speakerContext, speakerPrompt, turnAccess } from "./team-turn.mjs";
 import { Spaces } from "./spaces.mjs";
 import { a2uiTools, attachRunA2uiSurfaces, handleChatA2uiAction, handleChatA2uiFunction, handleChatA2uiPatchData, hasPendingRunA2uiSurfaces } from "./a2ui-host.mjs";
 import { PAIR_COMMAND, buildPairA2uiSurface, parsePairCommand } from "./pair-command.mjs";
@@ -3486,6 +3486,7 @@ export class Workspace {
     return null;
   }
   instructionParts(chat, bot, { deferredToolsLine = "", lightContext = false, model = null, external = false } = {}) {
+    const grants = turnGrants(this, chat, this.active.get(chat.id));
     const interactive = !chat.helper && !chat.panelId;
     const ownerOnly = !external && isOwnerOnlyChat(this, chat);
     const continuityOff = this.state.settings?.continuityParts === "off";
@@ -3534,7 +3535,7 @@ export class Workspace {
         // When to ask the person. Live, so switching approvals to approve everything (working as if
         // the person is away) is told to an open session instead of reopening it.
         asking: chat.helper ? "" : (autonomous ? AUTONOMY_GUIDANCE : "") + clarificationMessage(this.state.settings, { autonomous }),
-        project: this.projects.context(chat, bot),
+        project: grants.project(chat.projectId) ? this.projects.context(chat, bot, grants.member) : "",
         space: this.spaces.context(chat),
         team: this.teamwork.brief(bot, chat),
         subagents: this.subagents.brief(chat),

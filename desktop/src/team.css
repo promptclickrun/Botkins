@@ -179,16 +179,60 @@ p.team-invite-note {
   gap: 4px;
   margin: -7px 0 13px 2px;
 }
+.team-role-editor,
+.team-settings.work-page {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+}
+.team-role-editor .team-role-back {
+  align-self: flex-start;
+}
+.team-settings.work-page .set-row {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.team-settings.work-page .set-label {
+  min-width: min(100%, 180px);
+}
+.team-settings.work-page .set-control {
+  flex-wrap: wrap;
+}
 .team-scope {
   padding: 13px 16px;
 }
-.team-scope + .team-scope {
+.team-scope + .team-role-editor,
+.team-settings.work-page {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+}
+.team-role-editor .team-role-back {
+  align-self: flex-start;
+}
+.team-settings.work-page .set-row {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.team-settings.work-page .set-label {
+  min-width: min(100%, 180px);
+}
+.team-settings.work-page .set-control {
+  flex-wrap: wrap;
+}
+.team-scope {
   border-top: 1px solid var(--line);
 }
 .team-scope > strong {
   display: block;
   margin-bottom: 10px;
   font-size: calc(13px * var(--text-scale));
+}
+.team-scope > small {
+  display: block;
+  margin: -4px 0 12px;
 }
 .team-scope > div {
   display: grid;
@@ -250,4 +294,17 @@ p.team-invite-note {
     padding-left: 46px;
     justify-content: flex-start;
   }
+}
+.team-wiki-text {
+  display: block;
+  width: 100%;
+  padding: 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  line-height: 1.5;
+}
+textarea.team-wiki-text {
+  min-height: 40vh;
+  resize: vertical;
 }

@@ -330,11 +330,11 @@ export type BotTemplate = {
   source: "saved" | "imported";
   createdAt: number;
 };
-export type Scope = "agents" | "today" | "skills" | "mcp" | "plugins" | "settings";
+export type Scope = "agents" | "today" | "skills" | "mcp" | "plugins" | "settings" | "chats" | "routines" | "workflows" | "projects" | "tasks" | "wiki";
 export type Role = {
   id: string;
   name: string;
-  perms: Record<Scope, string[]>;
+  perms: Partial<Record<Scope, string[]>>; projects?: string[];
   bots: "all" | string[];
 };
 export type Group = { id: string; name: string; roleId: string };
@@ -363,7 +363,7 @@ export type TeamPart =
   | {
       people?: Person[];
       linkSharing?: boolean;
-      me: { memberId: string; name: string; group: { id: string; name: string }; role: { name: string; perms: Record<Scope, string[]>; bots: "all" | string[] }; devices?: MemberDevice[] };
+      me: { memberId: string; name: string; group: { id: string; name: string }; role: { name: string; perms: Partial<Record<Scope, string[]>>; projects?: string[]; bots: "all" | string[] }; devices?: MemberDevice[] };
       team: { name: string };
     };
 
@@ -818,6 +818,7 @@ export type Cadence =
   | { kind: "custom"; cron: string }
   | { kind: "geofence"; label: string; event: "enter" | "exit" | "both" };
 export type ChatSchedule = {
+  createdBy?: string;
   id: number;
   prompt: string;
   nextAt: number | null;
@@ -908,6 +909,7 @@ export type ChatContext = {
 export type MessagePin = { index: number; preview: string; time?: number; fork?: string; pinnedAt: number };
 /** A chat as lists show it. Its messages arrive in a ChatDetail when the chat is open. */
 export type ChatSummary = {
+  waitingForOwner?: boolean;
   hostDispatch?: true;
   main?: boolean;
   activeFork?: string;
@@ -1988,6 +1990,7 @@ export type BotTask = {
   status: TaskStatus | "archived";
   createdBy: string;
   createdByPerson?: string;
+  proposedBy?: string;
   createdChatId?: string;
   review?: TaskReviewMode;
   orchestratorBotId?: string;

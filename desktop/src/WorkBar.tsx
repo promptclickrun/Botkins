@@ -17,7 +17,11 @@ export const WORK_TABS: WorkTab[] = ["Routines", "Projects", "Tasks"];
 export type WorkNav = {
   /** The tabs this person may open, in order. */
   tabs: WorkTab[];
+  member?: boolean;
+  workflows?: boolean;
+  routines?: boolean;
   go: (tab: WorkTab) => void;
+  activityAllowed?: boolean;
   activity: () => void;
   usage: () => void;
   /** How many tasks wait for the person (to review, or blocked). */
@@ -72,14 +76,14 @@ export function WorkBar({
         <div className="page-actions">
           {!work.side && (
             <>
-              <button type="button" className="btn quiet work-tool" title="Activity" onClick={work.activity}>
+              {work.activityAllowed !== false && <button type="button" className="btn quiet work-tool" title="Activity" onClick={work.activity}>
                 <Activity size={16} aria-hidden="true" />
                 Activity
-              </button>
-              <button type="button" className="btn quiet work-tool" title="Usage" onClick={work.usage}>
+              </button>}
+              {!work.member && <button type="button" className="btn quiet work-tool" title="Usage" onClick={work.usage}>
                 <BarChart3 size={16} aria-hidden="true" />
                 Usage
-              </button>
+              </button>}
             </>
           )}
           {add && (

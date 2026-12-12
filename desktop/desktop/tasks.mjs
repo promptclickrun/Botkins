@@ -33,6 +33,7 @@ import { textField } from "./panels.mjs";
 import { askToSchedule, scriptInvocation } from "./script-commands.mjs";
 import { shownText } from "./shown-text.mjs";
 import { atLimit, taskLimits } from "./task-limits.mjs";
+import { turnGrants } from "./team-turn.mjs";
 import { canUseProject, projectRefusal } from "./access.mjs";
 import { agentOriginOf, turnLive } from "./child-work.mjs";
 import { scopedChat } from "./scoped-chats.mjs";
@@ -1167,7 +1168,7 @@ export class Tasks {
     model,
     routerPolicy,
     shipBypassRules,
-  }, createdBy = "person") {
+  }, createdBy = "person", proposal = false) {
     if (botId != null) this.ws.bot(botId);
     if (orchestratorBotId != null) this.ws.bot(orchestratorBotId);
     const checkedAssignee = assignee !== undefined ? this.checkActor(assignee, "assignee") : undefined;
@@ -1396,7 +1397,8 @@ export class Tasks {
       priority,
       status: status ?? "later",
       createdBy,
-      ...(createdByPerson && { createdByPerson }),
+      ...(createdByPerson && { createdByPerson: proposal ? "owner" : createdByPerson }),
+      ...(proposal && { teamProposal: true }),
       ...(createdChatId && { createdChatId }),
       ...(inheritedOrchActor && { orchestrator: inheritedOrchActor }),
       ...(inheritedOrchestrator && { orchestratorBotId: inheritedOrchestrator }),
@@ -1473,7 +1475,7 @@ export class Tasks {
     } else {
       this.clearPendingReviews(task.id);
     }
-    if (status === "ready" && (from === "review" || from === "done" || from === "blocked" || from === "archived")) {
+    if ((status === "ready" || (status === "later" && from === "review" && note)) && (from === "review" || from === "done" || from === "blocked" || from === "archived")) {
       if (note) {
         task.pendingNote = { text: note, ...this.actorInfo(by), from, at: now };
         void this.recordUpdate(task, { by, kind: "send_back", text: note, deliver: false, recordHistory: false });
@@ -1643,7 +1645,7 @@ export class Tasks {
   }
   /** Builds the prompt for a fresh start or a follow-up resume after request-changes / reopen. */
   prompt(task, { resuming = false, updates = [] } = {}) {
-    const author = task.createdBy === "person" ? null : this.botName(task.createdBy) ?? "a bot";
+    const author = task.createdBy === "person" ? null : this.botName(task.createdBy) ?? this.ws.teamOf?.()?.members?.find((m) => m.id === task.createdBy)?.name ?? "a teammate";
     const resolvedReviewer = this.resolveOrchestratorBotId(task);
     const reviewerName = resolvedReviewer ? this.botName(resolvedReviewer) ?? "the orchestrator" : null;
     const reviewerText = this.reviewMode(task) === "auto"
@@ -2183,6 +2185,7 @@ export class Tasks {
     return entry?.allowReadyTasks === true;
   }
   tools(bot, chat, run, task) {
+    const grants = () => turnGrants(this.ws, chat, task);
     const string = { type: "string" };
     let created = 0;
     const tool = (name, description, properties, required, handler) =>
@@ -2507,7 +2510,13 @@ export class Tasks {
         },
         [],
         ({ kind, project, parent } = {}) => {
+          const access = grants();
           const projectId = project !== undefined ? projectByRef(project) : undefined;
+          if (access.member) return this.all
+            .filter((t) => access.task(t) && this.canManage(bot, t) && t.status !== "archived")
+            .filter((t) => (projectId === undefined || t.projectId === projectId) && (!kind || (t.kind ?? "task") === kind))
+            .slice(0, 50)
+            .map(({ id, title, status, priority, projectId, result }) => ({ id, title, status, priority, projectId, result }));
           return this.all
             .filter((t) => this.canManage(bot, t))
             .filter((t) => (!kind || (t.kind ?? "task") === kind) && (projectId === undefined || t.projectId === projectId) && (!parent || t.parentId === parent))

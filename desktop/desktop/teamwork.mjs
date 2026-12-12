@@ -19,6 +19,7 @@ import { defineTool } from "./providers/provider.mjs";
 import { isGroup } from "./groups.mjs";
 import { OutgoingDispatches, normalizeHostId, peerCapabilities, peerRoster, remoteJob, remoteReply, remoteTeamworkAllowed, requireRemoteTurn as requireOwnerTurn } from "./remote-teamwork.mjs";
 import { LIST_FILES_OPERATION } from "./node-host.mjs";
+import { turnGrants } from "./team-turn.mjs";
 import { canUseProject } from "./access.mjs";
 import { bindRailStep, recordActivity } from "./activity.mjs";
 import { recordCanvas } from "./canvas.mjs";
@@ -68,11 +69,12 @@ export class Teamwork {
     return this.ws.state.settings.teamwork !== false;
   }
   /** The bots this one may ask from this chat. Empty when Teamwork doesn't apply. */
-  roster(bot, chat) {
+  roster(bot, chat, task = this.ws.active.get(chat.id)) {
     if (!this.enabled || bot.teamwork === false || isGroup(chat) || chat.group || chat.helper) return [];
     const project = this.ws.projects.projectOf(chat);
+    const grants = turnGrants(this.ws, chat, task);
     return this.ws.state.bots
-      .filter((b) => b.id !== bot.id && b.teamwork !== false && !b.hidden && (!project || canUseProject(this.ws.state, b, project)))
+      .filter((b) => grants.bot(b.id) && b.id !== bot.id && b.teamwork !== false && !b.hidden && (!project || canUseProject(this.ws.state, b, project)))
       .slice(0, MAX_TEAM);
   }
   /** What a bot is told about its team. "" when it has none here. */
@@ -101,7 +103,7 @@ export class Teamwork {
   }
   tools(bot, chat, run, task, { catalog = false } = {}) {
     if (!catalog && run?.panelId) return [];
-    const team = catalog ? [] : this.roster(bot, chat);
+    const team = catalog ? [] : this.roster(bot, chat, task);
     const remote = !requestOrigin(task, run) && (catalog || remoteTeamworkAllowed(this.ws, bot, chat, run, task));
     if (!catalog && !team.length && !remote) return [];
     const localNames = team.map((b) => b.name).join(", ");
@@ -444,7 +446,7 @@ export class Teamwork {
     const { host, teammate, message, expecting, constraints, session: rawSession, model: rawModel, reasoning_effort: rawEffort, pattern: rawPattern } = rawArgs;
     if (!run || task.stopped || this.ws.closing || !turnLive(this.ws, chat, task))
       throw new Error("This turn is no longer active");
-    const team = this.roster(bot, chat);
+    const team = this.roster(bot, chat, task);
     const hostId = normalizeHostId(host);
     const wanted = String(teammate ?? "").trim().replace(/^@/, "").toLowerCase();
     let remote, helper, pin;
@@ -797,6 +799,7 @@ export class Teamwork {
       helper: true,
       // This ask's model (named, or the router's pick): on the view only, never on the bot.
       ...(selection && { model: selection }),
+      createdBy: chat.createdBy,
       extraInstructions: this.helperNote(),
       get restartSession() { return record.restartSession; },
       set restartSession(value) { record.restartSession = value; },

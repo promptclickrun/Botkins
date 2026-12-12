@@ -1,3 +1,4 @@
+import { useCan, useMember } from "@/state/hooks";
 import { router, useLocalSearchParams, usePreventRemove } from "expo-router";
 import { Bold, Code, Heading, Italic, Link, List, ListChecks, type LucideIcon, Quote } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
@@ -20,6 +21,9 @@ export default function WikiEditor() {
   // A page made here from its section's template, now open to write.
   const [made, setMade] = useState<string>();
   const editing = made ?? path;
+  const member = useMember();
+  const edit = useCan("wiki", "manage");
+  if (member && (!edit || !editing)) return <Sheet title="Wiki"><EmptyState title="Read-only wiki" /></Sheet>;
   if (editing) return <EditPage key={editing} path={editing} made={!!made} />;
   return <NewPage folder={folder ?? ""} onMade={setMade} />;
 }

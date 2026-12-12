@@ -7,8 +7,8 @@ import { Platform, StyleSheet, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { isChatsPageUnread } from "@/features/chat/unread";
 import { homeBots, pickHomeBot } from "@/features/home/homeBot";
-import { useSpacesOn } from "@/features/spaces/data";
-import { useCan, useMember, usePart } from "@/state/hooks";
+import { usePlaces } from "@/features/all/usePlaces";
+import { useMember, usePart } from "@/state/hooks";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { barTabs, botTabLabel, PINNABLE, type TabId } from "@/state/tabs";
@@ -94,11 +94,9 @@ export default function TabsLayout() {
   }, []);
   const unread = useApp(selectUnread);
   const waiting = useWaitingCount();
-  // A computer without spaces, or a member who may not see them, has no Spaces tab.
-  const spacesOn = useSpacesOn();
-  const spaces = useCan("today", "view") && spacesOn;
-  // The tabs the person keeps between their bot and All (All, or Settings › Tabs).
-  const bar = usePrefs((prefs) => prefs.bar);
+  const available = usePlaces();
+  const savedBar = usePrefs((prefs) => prefs.bar);
+  const bar = savedBar.filter((id) => available.includes(id));
   const brief = usePrefs((prefs) => prefs.mainChat === "brief");
   const member = useMember();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
@@ -106,7 +104,7 @@ export default function TabsLayout() {
   const homeBot = usePrefs((prefs) => prefs.homeBot);
   const bots = usePart("bots");
   const label = useMemo(() => botTabLabel(pickHomeBot(homeBots(bots ?? []), homeBot)?.name), [bots, homeBot]);
-  const on = (id: TabId) => id !== "index" && id !== "all" && bar.includes(id) && (id !== "projects" || !member) && (id !== "spaces" || spaces);
+  const on = (id: TabId) => id !== "index" && id !== "all" && bar.includes(id);
   // A tab taken off the bar while it was the one on show (in Settings › Tabs, over it) can't stay
   // the tab on show: the bar no longer has it. The person lands on their bot.
   const segments: string[] = useSegments();

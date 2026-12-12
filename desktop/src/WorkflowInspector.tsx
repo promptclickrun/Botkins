@@ -1326,6 +1326,9 @@ interface Props {
   selectedRunId: string | null;
   isOwner?: boolean;
   allowGeofence?: boolean;
+  canRun?: boolean;
+  canManage?: boolean;
+  canApprove?: boolean;
   autoOpenCredentialsNodeId?: string | null;
   onAutoOpenCredentialsHandled?: () => void;
   tab: "step" | "runs";
@@ -1465,6 +1468,9 @@ export function WorkflowInspector({
   selectedRunId,
   isOwner = true,
   allowGeofence = false,
+  canRun = true,
+  canManage = true,
+  canApprove = true,
   autoOpenCredentialsNodeId,
   onAutoOpenCredentialsHandled,
   tab,
@@ -1592,6 +1598,7 @@ export function WorkflowInspector({
         <button
           type="button"
           role="tab"
+          disabled={!canManage}
           aria-selected={tab === "step"}
           className={tab === "step" ? "active" : ""}
           onClick={() => onTab("step")}
@@ -2000,7 +2007,7 @@ export function WorkflowInspector({
                       setConfig={setConfig}
                       onSelectRun={(runId) => onSelectRun(runId)}
                       onTabRuns={() => onTab("runs")}
-                      onReplayLast={onReplayLastGithubEvent}
+                      onReplayLast={canRun ? onReplayLastGithubEvent : undefined}
                     />
                   )}
 
@@ -2783,7 +2790,7 @@ export function WorkflowInspector({
                       </div>
                     </div>
                     <div className="wf-run-actions">
-                      {selectedRun.status === "failed" && (
+                      {canRun && selectedRun.status === "failed" && (
                         <button
                           type="button"
                           className="btn primary small"
@@ -2810,7 +2817,7 @@ export function WorkflowInspector({
                           <RotateCcw size={12} aria-hidden="true" /> Retry anyway
                         </button>
                       )}
-                      {(selectedRun.status === "running" || selectedRun.status === "waiting_approval") && (
+                      {canManage && (selectedRun.status === "running" || selectedRun.status === "waiting_approval") && (
                         <button
                           type="button"
                           className="btn soft small"
@@ -2829,6 +2836,7 @@ export function WorkflowInspector({
                         <ShieldCheck size={15} /> {selectedRun.pendingApproval.label}
                       </div>
                       <p className="wf-approval-msg">{selectedRun.pendingApproval.message}</p>
+                      {canApprove && <>
                       <input
                         type="text"
                         placeholder="Optional note…"
@@ -2869,6 +2877,7 @@ export function WorkflowInspector({
                           <X size={13} aria-hidden="true" /> Reject
                         </button>
                       </div>
+                      </>}
                     </div>
                   )}
 
@@ -3000,7 +3009,7 @@ export function WorkflowInspector({
                               </div>
                             )}
                             {st.error && <div className="wf-step-err">{st.error}</div>}
-                            {st.status === "failed" && (
+                            {canRun && st.status === "failed" && (
                               <div className="wf-step-actions">
                                 <button
                                   type="button"

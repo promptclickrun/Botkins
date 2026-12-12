@@ -40,7 +40,7 @@ export function BotMenu({ bot, children }: { bot: Bot; children: ReactNode }) {
   const sections = usePart("sections");
   const primary = bots[0]?.id === bot.id;
   const canView = useCan("agents", "view");
-  const canChat = useCan("agents", "chat");
+  const canChat = useCan("chats", "create");
   const canCreate = useCan("agents", "create");
   const canManage = useCan("agents", "manage");
   const canArrange = useCanArrange();
@@ -94,7 +94,7 @@ export function BotRow({ bot, chat, unread, actions }: { bot: Bot; chat?: ChatSu
   const state = useBotActivity(bot.id);
   const unified = useApp((s) => s.unified);
   const canView = useCan("agents", "view");
-  const canChat = useCan("agents", "chat");
+  const canChat = useCan("chats", "create");
   const status = activityLabel(state);
   const last = chat?.last ? plainPreview(chat.last.text) : undefined;
   const line = status || last || bot.role || "Bot";

@@ -598,7 +598,7 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   const synced = useReady();
   const bots = useBots();
   const chats = useChats();
-  const canChat = useCan("agents", "chat");
+  const canChat = useCan("chats", "create");
   const online = useOnline();
   const main = useCapability("main-chat-v1");
   const person = useApp((state) => (state.parts.meta?.you?.kind === "member" ? state.parts.meta.you.memberId : "owner"));

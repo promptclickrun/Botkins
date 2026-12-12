@@ -2,31 +2,12 @@ import * as Crypto from "expo-crypto";
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Alert, View } from "react-native";
-import type { Role, Scope } from "@/link/types";
+import type { Role } from "@/link/types";
 import { useBots, useOnline, usePart, useCapability } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { BotAvatar, Button, EmptyState, Field, Group, Label, Row, Segmented, Sheet, space, T } from "@/ui";
-import { SCOPE_ACTIONS, toggleRoleAction } from "@/state/team";
+import { actionLabel, ownerOnly, roleScopes, roleGuidance, roleSummary, scopeHelp, toggleRoleAction } from "@/state/team";
 
-const SCOPES: { id: Scope; label: string }[] = [
-  { id: "agents", label: "Agents" },
-  { id: "today", label: "Today" },
-  { id: "skills", label: "Skills" },
-  { id: "mcp", label: "MCP servers" },
-  { id: "plugins", label: "Plugins" },
-  { id: "settings", label: "Settings" },
-];
-const ACTION_LABEL: Record<string, string> = {
-  view: "Can view",
-  chat: "Can chat",
-  use: "Can use",
-  read: "Can read",
-  create: "Can create",
-  install: "Can install",
-  manage: "Can manage",
-  delete: "Can delete",
-  uninstall: "Can uninstall",
-};
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 function roleId() {
@@ -55,7 +36,14 @@ function Editor({ ownerGroups, role, online, bots }: { ownerGroups: { id: string
   const [original] = useState(() => role ?? blankRole());
   const [name, setName] = useState(original.name);
   const spacesOn = useCapability("spaces-v1");
-  const [perms, setPerms] = useState<Role["perms"]>(() => Object.fromEntries(SCOPES.map(({ id }) => [id, [...original.perms[id]]])) as Role["perms"]);
+  const extended = useCapability("team-permissions-v2");
+  const scopes = roleScopes(extended, spacesOn);
+  const available = usePart("projects") ?? [];
+  const team = usePart("team");
+  const groups = ownerGroups.filter((g) => g.roleId === role?.id);
+  const affected = team && "members" in team ? team.members.filter((m) => groups.some((g) => g.id === m.groupId)).length : 0;
+  const [perms, setPerms] = useState<Role["perms"]>(() => Object.fromEntries(scopes.map(({ id }) => [id, [...(original.perms[id] ?? [])]])));
+  const [projects, setProjects] = useState(original.projects ?? []);
   const [visible, setVisible] = useState<Role["bots"]>(original.bots === "all" ? "all" : [...original.bots]);
   const [busy, setBusy] = useState(false);
   const used = !!role && ownerGroups.some((group) => group.roleId === role.id);
@@ -63,7 +51,7 @@ function Editor({ ownerGroups, role, online, bots }: { ownerGroups: { id: string
   const save = async () => {
     if (!name.trim() || busy) return;
     setBusy(true);
-    const saved = await attempt(api["link.team.saveRole"]({ ...original, name: name.trim(), perms, bots: visible }), "Role saved");
+    const saved = await attempt(api["link.team.saveRole"]({ ...original, name: name.trim(), perms, bots: visible, ...(extended && { projects }) }), "Role saved");
     setBusy(false);
     if (saved) router.back();
   };
@@ -79,16 +67,25 @@ function Editor({ ownerGroups, role, online, bots }: { ownerGroups: { id: string
   return (
     <Sheet title={role ? "Edit role" : "New role"} action="Save" onAction={() => void save()} actionDisabled={!name.trim() || !online} actionLoading={busy}>
       <Field label="Name" value={name} onChangeText={setName} maxLength={40} autoCapitalize="words" autoFocus={!role} />
-      {SCOPES.map((scope) => (
+      <View style={{ gap: space.xs }}>
+        <Label>Access preview</Label>
+        <T variant="subhead">{roleSummary({ name, perms, bots: visible, projects })}</T>
+        <T variant="footnote" color="muted">{affected} {affected === 1 ? "member" : "members"} · {groups.map((g) => g.name).join(", ") || "No groups"}</T>
+        <T variant="footnote" color="muted">{ownerOnly}</T>
+        {extended && roleGuidance({ name, perms, bots: visible, projects }).map((note) => <T key={note} variant="footnote" color="muted">{note}</T>)}
+        {!extended && <T variant="footnote" color="muted">Update the app on your computer for more permissions.</T>}
+      </View>
+      {scopes.map((scope) => (
         <View key={scope.id}>
           {/* The scope is still "today" on the wire. On a computer with spaces it governs every space, and is shown as Spaces. */}
           <Label>{scope.id === "today" && spacesOn ? "Spaces" : scope.label}</Label>
+          {extended && <T variant="footnote" color="muted" style={{ marginBottom: space.sm }}>{scopeHelp[scope.id]}</T>}
           <Group>
-            {SCOPE_ACTIONS[scope.id].map((action) => (
+            {scope.actions.map((action) => (
               <Row
                 key={action}
-                title={ACTION_LABEL[action] ?? action}
-                toggled={perms[scope.id].includes(action)}
+                title={actionLabel(scope.id, action)}
+                toggled={!!perms[scope.id]?.includes(action)}
                 disabled={!online}
                 onToggle={(enabled) => setPerms((current) => toggleRoleAction(current, scope.id, action, enabled))}
               />
@@ -97,6 +94,18 @@ function Editor({ ownerGroups, role, online, bots }: { ownerGroups: { id: string
         </View>
       ))}
 
+      {extended && perms.projects?.includes("view") && (
+        <View>
+          <Label>Shared projects</Label>
+          <Group>
+            {!available.length && <Row title="No projects yet" />}
+            {available.map((project) => (
+              <Row key={project.id} title={project.name} toggled={projects.includes(project.id)}
+                onToggle={(on) => setProjects((ids) => on ? [...ids, project.id] : ids.filter((id) => id !== project.id))} />
+            ))}
+          </Group>
+        </View>
+      )}
       <View>
         <Label>Visible agents</Label>
         <Group>

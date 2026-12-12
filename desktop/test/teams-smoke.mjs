@@ -90,6 +90,9 @@ try {
 
   await settings.getByRole("tab", { name: "Roles", exact: true }).click();
   await settings.getByRole("button", { name: "Edit", exact: true }).first().click();
+  await expect(settings.getByText("Access preview", { exact: true })).toBeVisible();
+  await expect(settings.getByRole("switch", { name: "Chats · Invite people" })).toBeVisible();
+  await expect(settings.getByRole("switch", { name: "Tasks · Review results" })).toBeVisible();
   await expect(settings.getByText("Visible agents", { exact: true })).toBeVisible();
   await page.screenshot({ path: join(shots, "teams-desktop-roles.png") });
 
@@ -99,7 +102,8 @@ try {
   const chatId = await page.evaluate(() => window.botkins.createChat("pip"));
   await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), chatId);
   await expect(page.locator(".chathead h2")).toHaveText("Pip");
-  await page.getByRole("button", { name: "Invite", exact: true }).click();
+  await page.getByRole("button", { name: "Chat options", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Invite…", exact: true }).click();
   const people = page.getByRole("dialog", { name: "People in this chat" });
   const rows = people.getByRole("list", { name: "People" }).getByRole("listitem");
   await expect(rows).toHaveText([/^You\s*Started this chat/, /Blake Ortiz\s*Not in this chat/]);
@@ -113,7 +117,8 @@ try {
   assert.deepEqual(await page.evaluate((id) => window.botkins.chatPeople(id), chatId), { createdBy: "owner", invited: ["m_blake"] });
   await expect(people.getByRole("button", { name: "Leave chat" })).toHaveCount(0);
   await page.screenshot({ path: join(shots, "teams-desktop-chat-people.png") });
-  await blake.uncheck();
+  await blake.click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(rows.nth(1)).toContainText("Not in this chat");
   assert.deepEqual((await page.evaluate((id) => window.botkins.chatPeople(id), chatId)).invited, []);
   // What the link refuses is said in the sheet.

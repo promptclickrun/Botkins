@@ -63,12 +63,13 @@ export function normalCut(value) {
   only(value, ["v", "name", "roles", "groups", "members", "people", "chats", "spaces"], [], "team");
   if (value.v !== 1) throw new Error("unknown version");
   const roles = byId(list(value.roles, 500, "roles").map((role) => {
-    only(role, ["id", "name", "perms", "bots"], [], "role");
+    only(role, ["id", "name", "perms", "bots"], ["projects"], "role");
     const perms = record(role.perms, "perms");
     return {
       id: id(role.id, "role id"),
       name: text(role.name, 200, "role name"),
       perms: Object.fromEntries(sortedKeys(perms).map((scope) => [id(scope, "scope"), [...list(perms[scope], 50, "actions").map((action) => id(action, "action"))].sort()])),
+      ...(role.projects !== undefined && { projects: list(role.projects, 200, "projects").map((project) => id(project, "project id")).sort() }),
       bots: role.bots === "all" ? "all" : [...list(role.bots, 5000, "bots").map((bot) => id(bot, "bot id"))].sort(),
     };
   }));
@@ -112,7 +113,7 @@ export function teamCut(team, people = []) {
   const cut = normalCut({
     v: 1,
     name: typeof team?.name === "string" ? team.name.slice(0, 200) : "",
-    roles: (team?.roles ?? []).map((role) => ({ id: role.id, name: String(role.name ?? "").slice(0, 200), perms: Object.fromEntries(Object.entries(role.perms ?? {}).filter(([, actions]) => Array.isArray(actions))), bots: role.bots === "all" ? "all" : Array.isArray(role.bots) ? role.bots : [] })),
+    roles: (team?.roles ?? []).map((role) => ({ id: role.id, ...(role.projects?.length && { projects: role.projects }), name: String(role.name ?? "").slice(0, 200), perms: Object.fromEntries(Object.entries(role.perms ?? {}).filter(([, actions]) => Array.isArray(actions))), bots: role.bots === "all" ? "all" : Array.isArray(role.bots) ? role.bots : [] })),
     groups: (team?.groups ?? []).map((group) => ({ id: group.id, name: String(group.name ?? "").slice(0, 200), roleId: group.roleId })),
     members: (team?.members ?? []).map((member) => ({ id: member.id, name: String(member.name ?? "").slice(0, 200), groupId: member.groupId })),
     people: people.map((person) => ({ id: person.id, name: String(person.name ?? "").slice(0, 200) })),

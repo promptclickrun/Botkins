@@ -15,6 +15,8 @@ import { openChat } from "@/features/chat/navigate";
 import { openBotChat } from "@/features/chat/open";
 import { looksDangerous } from "@/features/chat/request/logic";
 import { isUnreadChat } from "@/features/chat/unread";
+import { openPlace } from "@/features/all/open";
+import { usePlaces } from "@/features/all/usePlaces";
 import { useSpacesOn } from "@/features/spaces/data";
 import { HomePins } from "@/features/spaces/HomePins";
 import { makeSeenSignal, TodayContent } from "@/features/today/Today";
@@ -44,7 +46,7 @@ function TopBot({ bot, size, width }: { bot: Bot; size: number; width?: `${numbe
   const state = useBotActivity(bot.id);
   const unified = useApp((s) => s.unified);
   const status = activityLabel(state);
-  const canChat = useCan("agents", "chat");
+  const canChat = useCan("chats", "create");
   return (
     <View style={width ? { width, alignItems: "center" } : { flex: 1, alignItems: "center" }}>
       <BotMenu bot={bot}>
@@ -125,6 +127,7 @@ function Placeholder() {
  * (link-host/starters.mjs), each opening New bot filled in, or a bot of the person's own.
  */
 export function FirstBot() {
+  const places = usePlaces();
   const online = useApp((state) => state.link === "online");
   const canCreate = useCan("agents", "create");
   const [found, setFound] = useState(0);
@@ -139,7 +142,13 @@ export function FirstBot() {
       live = false;
     };
   }, [online, canCreate]);
-  if (!canCreate) return <EmptyState art={<Mascot size={104} state="waiting" />} title="No bots are available yet" text="Your team role doesn't give you a bot to use." />;
+  if (!canCreate) {
+    const work = places.includes("projects") || places.includes("routines");
+    const wiki = places.includes("wiki");
+    return <EmptyState art={<Mascot size={104} state="waiting" />} title="No bots are shared with you"
+      action={work ? "Open Work" : wiki ? "Open Wiki" : "Your access"}
+      onAction={() => work ? openPlace("work") : wiki ? openPlace("wiki") : router.push("/settings/team")} />;
+  }
   if (!found) return <Starters />;
   return (
     <View>

@@ -60,7 +60,8 @@ export type { Item };
 export type MessageActions = {
   /** Sends a reaction at once (message-reactions-v1). */
   onReact?: (index: number, time: number | undefined, emoji: string) => void;
-  onReply: (text: string) => void;
+  canVoice?: boolean;
+  onReply?: (text: string) => void;
   /** Create a one-shot self-destructing reminder routine for this message. */
   onRemind?: (message: Message, when: ReminderWhen) => Promise<void>;
   remindAutoDelete?: boolean;
@@ -86,7 +87,7 @@ function holdMenu(message: Message, index: number, actions: MessageActions | und
     actions: {
       ...own,
       react: actions?.onReact ? (emoji) => actions.onReact!(index, message.time, emoji) : undefined,
-      reply: actions ? () => actions.onReply(message.text) : undefined,
+      reply: actions?.onReply ? () => actions.onReply!(message.text) : undefined,
       remind:
         index >= 0 && actions?.onRemind
           ? {
@@ -189,7 +190,7 @@ function CardHold({
           copyFormat: copyContent ? copyInFormat(copyContent, title) : undefined,
           saveCardImage: () => void saveCardViewToPhotos(cardRef, colors.surface),
           activity,
-          ...(speech && words && { read: () => speakText(speech.id, words, { botId: speech.botId }), stop: stopSpeech }),
+          ...(actions?.canVoice !== false && speech && words && { read: () => speakText(speech.id, words, { botId: speech.botId }), stop: stopSpeech }),
         }, !!speech && useSpeakingNow.getState().id === speech.id);
       }}
     >
@@ -351,7 +352,7 @@ function Reactions({ message }: { message: Message }) {
  */
 function SwipeRow({ id, message, actions, timestamps, children }: { /** The row's own name in the list: the swipe moves the row a touch began on. */ id: string; message: Message; actions?: MessageActions; timestamps: boolean; children: ReactNode }) {
   const format = useContext(MessageTimestamp);
-  const onReply = actions && message.text?.trim() ? () => actions.onReply(message.text) : undefined;
+  const onReply = actions?.onReply && message.text?.trim() ? () => actions.onReply?.(message.text) : undefined;
   const time = timestamps ? undefined : message.time;
   if (!onReply && !time) return <>{children}</>;
   return (
@@ -665,8 +666,7 @@ function Reply({ message, index, id, botId, bot, title, markdown, actions, activ
           copyFormat: copyInFormat(message.text, title || "Message"),
           activity,
           select: () => select(id),
-          read: () => speakText(id, readAloudText(message), { botId }),
-          stop: stopSpeech,
+          ...(actions?.canVoice !== false && { read: () => speakText(id, readAloudText(message), { botId }), stop: stopSpeech }),
           share: () => void Share.share({ message: message.text }).catch(() => {}),
           link: link ? linkChoices(link, open) : undefined,
           // Read when the drawer opens: a reply at rest follows no store for it.
@@ -705,6 +705,7 @@ function Reply({ message, index, id, botId, bot, title, markdown, actions, activ
 
 /** Reply footer: Read aloud and the time, and under them the turn's quiet line (FoldRow.tsx), which opens in place. */
 function ReplyFooter({
+  canVoice = true,
   chatId,
   itemKey,
   message,
@@ -715,6 +716,7 @@ function ReplyFooter({
 }: {
   chatId: string;
   itemKey: string;
+  canVoice?: boolean;
   message: Message;
   speaker?: string;
   timestamps: boolean;
@@ -722,7 +724,7 @@ function ReplyFooter({
   holdFold?: FoldHold;
 }) {
   const spoken = message.actionCard ? "" : readAloudText(message);
-  const showReadAloud = !!spoken;
+  const showReadAloud = canVoice && !!spoken;
   const showStamp = timestamps && !!message.time;
   if (!showReadAloud && !showStamp && !fold) return null;
   return (
@@ -849,6 +851,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
       {/* A proactive alert: what the bot offers to do, and "Not now". */}
       {!!message.alert && !!speaker && <AlertActions botId={speaker} alert={message.alert} chatId={chatId} />}
       <ReplyFooter
+        canVoice={actions?.canVoice}
         chatId={chatId}
         itemKey={item.key}
         message={message}

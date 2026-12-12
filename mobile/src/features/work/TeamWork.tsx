@@ -1,0 +1,128 @@
+import { Check, Plus, Trash2 } from "lucide-react-native";
+import { useEffect, useState } from "react";
+import { Alert, View } from "react-native";
+import { ArtifactRow } from "@/features/artifacts/ArtifactBits";
+import { openChat } from "@/features/chat/navigate";
+import type { Artifact, BotTask, Project } from "@/link/types";
+import { useBots, useCan, useChats, useOnline, usePart } from "@/state/hooks";
+import { api, attempt } from "@/state/link";
+import { Button, EmptyState, Field, Group, IconButton, Label, Page, Row, space, T, useTextPrompt, useTheme } from "@/ui";
+
+export default function TeamWork({ tasks = false }: { tasks?: boolean }) {
+  const [picked, pick] = useState("");
+  const projects = usePart("projects") ?? [];
+  const shared = useCan("projects", "view");
+  const seeTasks = useCan("tasks", "view");
+  const project = projects.find((item) => item.id === picked) ?? projects[0];
+  const title = tasks ? "Tasks" : "Projects";
+  return (
+    <Page title={title}>
+      {!shared || !project || (tasks && !seeTasks) ? <EmptyState title={"No " + title.toLowerCase() + " shared with your role"} /> : (
+        <>
+          <Label>Shared projects</Label>
+          <Group>
+            {projects.map((p) => <Row key={p.id} title={p.name} trailing={project.id === p.id ? <Check size={18} /> : undefined} onPress={() => pick(p.id)} />)}
+          </Group>
+          {!!project.description && <T variant="subhead" color="muted">{project.description}</T>}
+          {tasks ? <SharedTasks key={project.id} project={project} /> : <Checklist key={project.id} project={project} />}
+        </>
+      )}
+    </Page>
+  );
+}
+
+function Checklist({ project }: { project: Project }) {
+  const { colors } = useTheme();
+  const prompt = useTextPrompt();
+  const online = useOnline();
+  const edit = useCan("projects", "contribute");
+  const remove = useCan("projects", "deleteTodo");
+  const files = useCan("projects", "files");
+  const chats = useChats().filter((chat) => chat.projectId === project.id);
+  const [items, setItems] = useState<Artifact[]>([]);
+  const ids = project.artifacts?.join(",");
+  useEffect(() => {
+    let live = true;
+    if (files && ids && online) void attempt(api.projectArtifacts(project.id)).then((result) => {
+      if (live && result) setItems(result.items);
+    });
+    return () => { live = false; };
+  }, [project.id, ids, online, files]);
+  return (
+    <>
+      <Label>Checklist</Label>
+      <Group>
+        {project.todos.map((todo) => (
+          <Row key={todo.id} title={todo.text} subtitle={todo.done ? "Done" : "To do"}
+            leading={<IconButton icon={Check} color={todo.done ? colors.success : colors.faint} label={todo.done ? "Mark as to do" : "Mark as done"} disabled={!edit || !online} onPress={() => void attempt(api.updateTodo(project.id, todo.id, { done: !todo.done }))} />}
+            trailing={remove ? <IconButton icon={Trash2} color={colors.danger} label="Delete item" disabled={!online} onPress={() => Alert.alert("Delete item?", todo.text, [
+              { text: "Cancel", style: "cancel" },
+              { text: "Delete", style: "destructive", onPress: () => void attempt(api.deleteTodo(project.id, todo.id)) },
+            ])} /> : undefined}
+            onPress={edit && online ? () => prompt.ask({ title: "Edit item", value: todo.text, onSubmit: (text) => void attempt(api.updateTodo(project.id, todo.id, { text })) }) : undefined} />
+        ))}
+        {edit ? <Row title="Add item" tone="accent" disabled={!online} onPress={() => prompt.ask({ title: "Add item", value: "", onSubmit: (text) => void attempt(api.addTodo(project.id, text)) })} /> : !project.todos.length && <Row title="No items yet" />}
+      </Group>
+      {!!chats.length && <><Label>Your chats</Label><Group>{chats.map((c) => <Row key={c.id} title={c.title} chevron onPress={() => openChat(c.id)} />)}</Group></>}
+      {files && !!ids && <><Label>Artifacts</Label><Group>{items.filter((a) => project.artifacts?.includes(a.id)).map((a) => <ArtifactRow key={a.id} artifact={a} />)}</Group></>}
+      {prompt.node}
+    </>
+  );
+}
+
+function SharedTasks({ project }: { project: Project }) {
+  const prompt = useTextPrompt();
+  const bots = useBots();
+  const tasks = (usePart("tasks") ?? []).filter((task) => task.projectId === project.id && task.status !== "archived");
+  const propose = useCan("tasks", "create");
+  const review = useCan("tasks", "review");
+  const online = useOnline();
+  const [title, setTitle] = useState("");
+  const [botId, setBot] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    setBusy(true);
+    const id = await attempt(api.saveTask({ projectId: project.id, title: title.trim(), botId, status: "later" }), "Task proposed");
+    if (id) setTitle("");
+    setBusy(false);
+  };
+  const sendBack = (task: BotTask) => prompt.ask({
+    title: "What needs to change?", value: "",
+    onSubmit: (note) => void attempt(api.moveTask(task.id, "later", { note })),
+  });
+  return (
+    <>
+      {propose && <View style={{ gap: space.sm }}>
+        <Label>Propose a task</Label>
+        <Field label="Task" value={title} maxLength={160} onChangeText={setTitle} />
+        <Group>
+          <Row title="Bot" value={bots.find((bot) => bot.id === botId)?.name ?? "Unassigned"} chevron onPress={() => setPicking(!picking)} />
+          {picking && [null, ...bots].map((bot) => <Row key={bot?.id ?? "none"} title={bot?.name ?? "Unassigned"}
+            trailing={botId === (bot?.id ?? null) ? <Check size={18} /> : undefined}
+            onPress={() => { setBot(bot?.id ?? null); setPicking(false); }} />)}
+        </Group>
+        <T variant="footnote" color="muted">Proposed tasks wait in Later until the owner starts them.</T>
+        <Button icon={Plus} title="Propose task" wide disabled={!title.trim() || !online} loading={busy} onPress={() => void submit()} />
+      </View>}
+      <Label>Tasks</Label>
+      {!tasks.length && <T variant="subhead" color="muted">No tasks yet.</T>}
+      {tasks.map((task) => (
+        <Group key={task.id}>
+          {task.proposedBy && <Row title={"Proposed by " + task.proposedBy} />}
+          <Row title={task.title} subtitle={(bots.find((bot) => bot.id === task.botId)?.name ?? "Unassigned") + " · " + task.status} />
+          {(!!task.body || !!task.result) && <View style={{ padding: space.lg, gap: space.sm }}>
+            {!!task.body && <T variant="subhead">{task.body}</T>}
+            {!!task.result && <T variant="callout">{task.result}</T>}
+          </View>}
+          {task.chatId && <Row title="Open chat" chevron onPress={() => openChat(task.chatId!)} />}
+          {review && task.status === "review" && !task.reviewerBotId && <View style={{ flexDirection: "row", gap: space.sm, padding: space.lg }}>
+            <Button variant="secondary" title="Return to Later" disabled={!online} onPress={() => sendBack(task)} />
+            <Button title="Approve" disabled={!online} onPress={() => void attempt(api.moveTask(task.id, "done"), "Approved")} />
+          </View>}
+        </Group>
+      ))}
+      {prompt.node}
+    </>
+  );
+}

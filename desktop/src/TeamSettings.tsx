@@ -28,31 +28,13 @@ import type {
   TeamRole,
   TeamScope,
 } from "./types";
+import { accessRows, actionLabel, ownerOnly, roleScopes, roleGuidance, roleSummary, scopeHelp, toggleRoleAction } from "./shared/teamRoles";
 import "./team.css";
 
 const api = window.botkins;
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-const SCOPES: { id: TeamScope; label: string; actions: string[] }[] = [
-  { id: "agents", label: "Agents", actions: ["view", "chat", "create", "manage", "delete"] },
-  { id: "today", label: "Today", actions: ["view", "use", "create", "manage", "delete"] },
-  { id: "skills", label: "Skills", actions: ["read", "use", "create", "manage", "delete"] },
-  { id: "mcp", label: "Tools", actions: ["view", "use", "create", "manage", "delete"] },
-  { id: "plugins", label: "Plugins", actions: ["view", "use", "install", "manage", "uninstall"] },
-  { id: "settings", label: "Settings", actions: ["view", "manage"] },
-];
-/** A scope's name. With Spaces the key `today` stays, so saved roles keep working, and it is shown as Spaces. */
-const scopeLabel = (scope: (typeof SCOPES)[number], spaces: boolean) => (scope.id === "today" && spaces ? "Spaces" : scope.label);
-const ACTION_LABEL: Record<string, string> = {
-  view: "Can view",
-  chat: "Can chat",
-  use: "Can use",
-  read: "Can read",
-  create: "Can create",
-  install: "Can install",
-  manage: "Can manage",
-  delete: "Can delete",
-  uninstall: "Can uninstall",
-};
+
+const roleForGroup = (team: OwnerTeam, id: string) => team.roles.find((role) => role.id === team.groups.find((group) => group.id === id)?.roleId);
 export type TeamView = "requests" | "invite" | "members" | "groups" | "roles";
 const VIEWS: { id: TeamView; label: string }[] = [
   { id: "requests", label: "Requests" },
@@ -84,7 +66,30 @@ type Actions = {
 };
 
 /** Settings › Team: people, their groups and what their roles may use. */
-export default function TeamSettings({ state, initialView = "requests" }: { state: State; initialView?: TeamView }) {
+export default function TeamSettings({ state, initialView }: { state: State; initialView?: TeamView }) {
+  if (state.team && "me" in state.team) {
+    const { me, team } = state.team;
+    return (
+      <div className="int-section team-settings">
+        <Group title={team.name}>
+          <div className="set-row"><div className="set-label">
+            <strong>{me.name} · {me.group.name}</strong>
+            <small>{roleSummary(me.role)}</small>
+          </div></div>
+        </Group>
+        <Group title="Your access">
+          {accessRows(me.role).map(({ label, detail }) => (
+            <div className="set-row" key={label}><div className="set-label"><strong>{label}</strong><small>{detail}</small></div></div>
+          ))}
+          <div className="set-row"><small className="muted">{ownerOnly}</small></div>
+        </Group>
+      </div>
+    );
+  }
+  return state.remote?.using?.member ? null : <OwnerSettings state={state} initialView={initialView} />;
+}
+
+function OwnerSettings({ state, initialView = "requests" }: { state: State; initialView?: TeamView }) {
   const [team, setTeam] = useState<OwnerTeam | undefined>(() => ownerTeam(state));
   const [view, setView] = useState<TeamView>(initialView);
   const [name, setName] = useState(team?.name ?? "");
@@ -133,6 +138,7 @@ export default function TeamSettings({ state, initialView = "requests" }: { stat
     }
   };
   const actions: Actions = { busy, fail, run, team, update };
+  const extended = !state.remote?.using || state.remote.using.capabilities.includes("team-permissions-v2");
   return (
     <div className="int-section team-settings">
       <Group title="Team">
@@ -221,8 +227,10 @@ export default function TeamSettings({ state, initialView = "requests" }: { stat
       </div>
       {editingRole ? (
         <RoleEditor
+          extended={extended}
           role={editingRole}
           bots={state.bots}
+          projects={state.projects ?? []}
           spaces={hasSpaces(state)}
           back={() => setEditingRole(undefined)}
           {...actions}
@@ -233,7 +241,7 @@ export default function TeamSettings({ state, initialView = "requests" }: { stat
           {view === "invite" && <Invites {...actions} />}
           {view === "members" && <Members {...actions} />}
           {view === "groups" && <Groups {...actions} />}
-          {view === "roles" && <Roles {...actions} edit={setEditingRole} />}
+          {view === "roles" && <Roles {...actions} extended={extended} edit={setEditingRole} />}
         </>
       )}
       {error && (
@@ -274,6 +282,7 @@ function Requests({ team, update, run, busy }: Actions) {
                 <small className="int-line">
                   Invite {source ? formatCode(source.code) : "no longer available"} · {group?.name ?? "Original group"}
                 </small>
+                <small>{roleSummary(roleForGroup(team, picked(request)))}</small>
               </div>
               <div className="set-control team-request-actions">
                 <select
@@ -338,6 +347,7 @@ function InviteQr({ link }: { link: string }) {
 }
 
 function Invites({ team, update, run, busy }: Actions) {
+  const dialogs = useAsk();
   const [groupId, setGroup] = useState(team.groups[0]?.id ?? "g_everyone");
   const [days, setDays] = useState(7);
   const [maxUses, setMaxUses] = useState(1);
@@ -367,6 +377,7 @@ function Invites({ team, update, run, busy }: Actions) {
             </select>
           )}
         </Row>
+        <div className="set-row"><small className="muted">{roleSummary(roleForGroup(team, groupId))}</small></div>
         <Row label="Expires">
           {(id) => (
             <select id={id} value={days} onChange={(event) => setDays(Number(event.target.value))}>
@@ -456,6 +467,7 @@ function Invites({ team, update, run, busy }: Actions) {
                   disabled={busy}
                   onClick={() =>
                     void run(async () => {
+                      if (!await dialogs.ask({ title: "Revoke invite?", body: "This code will stop working.", confirm: "Revoke", danger: true })) return;
                       update(await api.revokeTeamInvite(invite.id));
                       if (created?.id === invite.id) setCreated(undefined);
                     })
@@ -468,6 +480,7 @@ function Invites({ team, update, run, busy }: Actions) {
           ))
         )}
       </Group>
+      {dialogs.node}
     </>
   );
 }
@@ -490,6 +503,7 @@ function Members({ team, update, run, busy }: Actions) {
             </span>
             <div className="set-label">
               <span className="set-name">{member.name}</span>
+              <small>{roleSummary(roleForGroup(team, member.groupId))}</small>
               <small>Joined {new Date(member.joinedAt).toLocaleDateString()}</small>
               {!!member.devices?.length && (
                 <span className="team-devices">
@@ -710,13 +724,15 @@ function Groups({ team, update, run, busy }: Actions) {
   );
 }
 
-function Roles({ team, update, run, busy, edit }: Actions & { edit: (role: TeamRole) => void }) {
+function Roles({ team, update, run, busy, edit, extended }: Actions & { extended: boolean; edit: (role: TeamRole) => void }) {
+  const dialogs = useAsk();
   const makeRole = () =>
     edit({
       id: roleId(),
       name: "New role",
-      perms: { agents: [], today: [], skills: [], mcp: [], plugins: [], settings: [] },
-      bots: "all",
+      perms: Object.fromEntries(roleScopes(extended).map(({ id }) => [id, []])),
+      ...(extended && { projects: [] }),
+      bots: [],
     });
   return (
     <Group
@@ -747,7 +763,9 @@ function Roles({ team, update, run, busy, edit }: Actions & { edit: (role: TeamR
                 className="set-button danger"
                 disabled={busy || used > 0}
                 title={used ? "Move every group off this role before deleting it." : undefined}
-                onClick={() => void run(async () => update(await api.deleteTeamRole(role.id)))}
+                onClick={() => void dialogs.ask({ title: "Delete " + role.name + "?", confirm: "Delete", danger: true }).then((ok) => {
+                  if (ok) void run(async () => update(await api.deleteTeamRole(role.id)));
+                })}
               >
                 Delete
               </button>
@@ -755,34 +773,30 @@ function Roles({ team, update, run, busy, edit }: Actions & { edit: (role: TeamR
           </div>
         );
       })}
+      {dialogs.node}
     </Group>
   );
 }
 
 function RoleEditor({
   role,
+  team,
+  projects,
+  extended,
   bots,
   update,
   run,
   busy,
   back,
   spaces,
-}: Actions & { role: TeamRole; bots: Bot[]; back: () => void; spaces: boolean }) {
+}: Actions & { role: TeamRole; extended: boolean; projects: NonNullable<State["projects"]>; bots: Bot[]; back: () => void; spaces: boolean }) {
   const [draft, setDraft] = useState(structuredClone(role));
   const allAgents = draft.bots === "all";
   const selected = Array.isArray(draft.bots) ? draft.bots : [];
-  const setAction = (scope: TeamScope, action: string, checked: boolean) => {
-    setDraft((current) => {
-      const actions = SCOPES.find((item) => item.id === scope)!.actions;
-      let next = [...current.perms[scope]];
-      if (action === actions[0] && !checked) next = [];
-      else if (checked) {
-        next.push(action);
-        if (action !== actions[0]) next.push(actions[0]);
-      } else next = next.filter((item) => item !== action);
-      return { ...current, perms: { ...current.perms, [scope]: [...new Set(next)] } };
-    });
-  };
+  const groups = team.groups.filter((g) => g.roleId === role.id);
+  const affected = team.members.filter((m) => groups.some((g) => g.id === m.groupId)).length;
+  const setAction = (scope: TeamScope, action: string, checked: boolean) =>
+    setDraft((current) => ({ ...current, perms: toggleRoleAction(current.perms, scope, action, checked) }));
   const setBot = (botId: string, checked: boolean) => {
     setDraft((current) => ({
       ...current,
@@ -810,10 +824,19 @@ function RoleEditor({
           )}
         </Row>
       </Group>
+      <Group title="Access preview">
+        <div className="set-row"><div className="set-label" aria-live="polite">
+          <strong>{roleSummary(draft)}</strong>
+          <small>{affected} {affected === 1 ? "member" : "members"} · {groups.map((g) => g.name).join(", ") || "No groups"}</small>
+          <small>{ownerOnly}</small>
+          {extended ? roleGuidance(draft).map((note) => <small key={note}>{note}</small>) : <small>Update the app on your computer for more permissions.</small>}
+        </div></div>
+      </Group>
       <Group title="Permissions">
-        {SCOPES.map((scope) => (
+        {roleScopes(extended, spaces).map((scope) => (
           <div className="team-scope" key={scope.id}>
-            <strong>{scopeLabel(scope, spaces)}</strong>
+            <strong>{scope.id === "today" && !spaces ? "Today" : scope.label}</strong>
+            <small className="muted">{scopeHelp[scope.id]}</small>
             <div>
               {scope.actions.map((action) => {
                 const permId = `team-perm-${draft.id}-${scope.id}-${action}`;
@@ -821,11 +844,11 @@ function RoleEditor({
                   <div className="team-perm" key={action}>
                     <Switch
                       id={permId}
-                      aria-label={ACTION_LABEL[action]}
-                      checked={draft.perms[scope.id].includes(action)}
+                      aria-label={scope.label + " · " + actionLabel(scope.id, action)}
+                      checked={!!draft.perms[scope.id]?.includes(action)}
                       onCheckedChange={(on) => setAction(scope.id, action, on)}
                     />
-                    <label htmlFor={permId}>{ACTION_LABEL[action]}</label>
+                    <label htmlFor={permId}>{actionLabel(scope.id, action)}</label>
                   </div>
                 );
               })}
@@ -833,6 +856,16 @@ function RoleEditor({
           </div>
         ))}
       </Group>
+      {!!draft.perms.projects?.includes("view") && (
+        <Group title="Shared projects">
+          {!projects.length && <div className="set-row">No projects yet.</div>}
+          {projects.map((project) => (
+            <SwitchRow key={project.id} label={project.name} checked={!!draft.projects?.includes(project.id)}
+              onChange={(on) => setDraft((current) => ({ ...current, projects: on
+                ? [...(current.projects ?? []), project.id] : current.projects?.filter((id) => id !== project.id) }))} />
+          ))}
+        </Group>
+      )}
       <Group title="Visible agents">
         <div className="set-row team-agent-mode">
           <label>

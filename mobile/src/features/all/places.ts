@@ -29,21 +29,21 @@ export const placeTitle = (id: PlaceId) => PLACES.find((place) => place.id === i
 export const placeRoute = (id: PlaceId) => PLACES.find((place) => place.id === id)?.route;
 
 /** What decides which places a person has: their role, and what the computer can do. */
-export type Viewer = { member: boolean; spaces: boolean; today: boolean };
+export type Viewer = { member: boolean; chats?: boolean; market?: boolean; projects?: boolean; tasks?: boolean; wiki?: boolean; automations?: boolean; spaces: boolean; today: boolean; models?: boolean; tools?: boolean; skills?: boolean };
 
-/** The places this person has, in the usual order. A team member has no projects, tasks, files, wiki or usage. */
+/** The places this person has, in the usual order. Member workspaces show only granted places. */
 export function placesFor(viewer: Viewer): PlaceId[] {
   const has: Record<PlaceId, boolean> = {
-    chats: true,
-    work: true,
+    chats: viewer.chats ?? true,
+    work: !viewer.member || viewer.chats !== false || !!viewer.projects || !!viewer.tasks || !!(viewer.automations ?? viewer.today),
     spaces: viewer.spaces,
-    market: true,
-    projects: !viewer.member,
-    tasks: !viewer.member,
-    routines: viewer.today,
-    activity: true,
+    market: viewer.market ?? true,
+    projects: !viewer.member || !!viewer.projects,
+    tasks: !viewer.member || !!viewer.tasks,
+    routines: viewer.automations ?? viewer.today,
+    activity: viewer.chats ?? true,
     files: !viewer.member,
-    wiki: !viewer.member,
+    wiki: !viewer.member || !!viewer.wiki,
     usage: !viewer.member,
   };
   return USUAL.filter((id) => has[id]);

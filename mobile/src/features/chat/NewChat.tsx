@@ -44,7 +44,7 @@ export default function NewChat() {
   const { botId, project } = useLocalSearchParams<{ botId?: string; project?: string }>();
   const allBots = useBots();
   const projects = usePart("projects");
-  const canChat = useCan("agents", "chat");
+  const canChat = useCan("chats", "create");
   const canCreate = useCan("agents", "create");
   const bots = useMemo(() => {
     const shown = allBots.filter((bot) => !bot.hidden || bot.id === botId);

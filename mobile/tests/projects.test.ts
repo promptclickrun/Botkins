@@ -47,10 +47,10 @@ test("Add a chat offers ordinary chats that are not in the project, newest first
   assert.equal(artifactCount(12), "12 artifacts");
 });
 
-test("the link takes a project's artifact calls with a project id and an artifact id, for the owner", () => {
+test("the link takes a project's artifact calls by id and reserves adding and removing for the owner", () => {
   for (const method of ["addProjectArtifact", "removeProjectArtifact", "projectArtifacts"]) {
     assert.ok(REMOTE_METHODS.has(method), method);
-    assert.equal(TEAM_METHODS[method], "owner", method);
+    assert.deepEqual(TEAM_METHODS[method], method === "projectArtifacts" ? ["projects", "files"] : "owner", method);
   }
   assert.deepEqual(remoteArgs("addProjectArtifact", ["p1", "a1", { extra: true }]), ["p1", "a1"]);
   assert.deepEqual(remoteArgs("removeProjectArtifact", ["p1", "a1"]), ["p1", "a1"]);

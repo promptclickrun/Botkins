@@ -12,6 +12,9 @@ const hooks = phoneModule("../src/state/hooks", {
   "@/ui/useOnShow": {}, "./useAppActive": {}, "./link": {},
   "./sessionActivity": { ...activity, botActivity: (...args) => { scans++; return activity.botActivity(...args); } },
 });
+const places = phoneModule("../src/features/all/usePlaces", {
+  "@/state/hooks": hooks, "@/features/spaces/data": { useSpacesOn: () => true },
+});
 const size = { height: 800, width: 390 };
 const insets = { top: 0, bottom: 0, right: 0, left: 0, tabRoom: 0 };
 const theme = { colors: {} };
@@ -34,6 +37,7 @@ const openedChats: string[] = [];
 // A drop's held order (useHeldOrder), with the same link the test gives Home.
 const heldOrder = phoneModule("../src/features/home/useHeldOrder", { "@/state/link": {} });
 const Home = phoneModule("../src/features/home/Home", {
+  "@/features/all/usePlaces": places, "@/features/all/open": { openPlace: (id: string) => pushed.push(id) },
   "./useHeldOrder": heldOrder,
   "expo-router": { useScrollToTop() {}, router: { push: (target: unknown) => pushed.push(target) } },
   "lucide-react-native": {}, "react-native": native, "react-native-reanimated": animated,
@@ -142,6 +146,7 @@ test("one hundred unrelated store changes leave the tab badges' chat and task co
   const tabs = Object.assign((props) => el("Tabs", props), { Trigger: Object.assign((props) => el("Trigger", props),
     { Badge: "Badge", Label: "Label", Icon: "Icon" }) });
   const { default: Layout } = phoneModule("../src/app/(tabs)/_layout", {
+    "@/features/all/usePlaces": places,
     "expo-router": { router: { navigate() {} }, useSegments: () => ["(tabs)"] },
     "react-native": { ...native, Platform: { OS: "ios", isPad: false } },
     "react-native-safe-area-context": { useSafeAreaInsets: () => insets },

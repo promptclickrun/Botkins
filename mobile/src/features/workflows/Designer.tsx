@@ -66,7 +66,7 @@ export function WorkflowDesigner({ id }: { id: string }) {
 
 /** Makes a workflow that runs by hand and posts to a chat, then opens it in place of this screen. */
 function NewWorkflow() {
-  const canCreate = useCan("today", "create");
+  const canCreate = useCan("workflows", "create");
   const [failed, setFailed] = useState(false);
   const started = useRef(false);
   useEffect(() => {
@@ -98,12 +98,13 @@ function Designer({ id }: { id: string }) {
   const meta = useApp((state) => host ? hostView(host).parts.meta : state.parts.meta);
   const team = useApp((state) => host ? hostView(host).parts.team : state.parts.team);
   const online = useApp((state) => host ? hostView(host).link === "online" : state.synced && state.link === "online");
-  const canView = !!meta && can({ meta, team }, "today", "view");
-  const canEdit = online && can({ meta, team }, "today", "manage");
-  const canCreate = online && can({ meta, team }, "today", "create");
-  const canDelete = online && can({ meta, team }, "today", "delete");
-  const canUse = online && can({ meta, team }, "today", "use");
+  const canView = !!meta && can({ meta, team }, "workflows", "view");
+  const canEdit = online && can({ meta, team }, "workflows", "manage");
+  const canCreate = online && can({ meta, team }, "workflows", "create");
+  const canDelete = online && can({ meta, team }, "workflows", "delete");
+  const canUse = online && can({ meta, team }, "workflows", "use");
   const isOwner = meta?.you?.kind !== "member";
+  const canApprove = online && can({ meta, team }, "workflows", "approve");
   const shape = useShape();
   const { width, height } = useWindowDimensions();
   const landscape = width > height;
@@ -353,7 +354,7 @@ function Designer({ id }: { id: string }) {
       <Stack.Screen options={{ headerRight }} />
       {toolbar}
       {tab === "runs" ? (
-        <RunsView workflow={workflow} runs={runs} nodes={draft.nodes} canUse={canUse} canManage={canEdit} isOwner={isOwner} runId={runId} />
+        <RunsView workflow={workflow} runs={runs} nodes={draft.nodes} canUse={canUse} canApprove={canApprove} canManage={canEdit} isOwner={isOwner} runId={runId} />
       ) : view === "canvas" ? (
         <Canvas
           graph={draft}

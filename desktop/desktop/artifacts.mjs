@@ -1,3 +1,4 @@
+import { roleOfMember, projectAllowed, hasAction } from "./link/team.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { writeAtomic } from "./atomic-write.mjs";
@@ -305,7 +306,13 @@ export class Artifacts {
 
   /** An indexed file, or for the owner any readable file by path. `memberId` limits it to that member's chats. */
   open(id, memberId) {
-    return memberId ? this.entry(id, this.memberRows(memberId)) : this.entry(id) ?? this.direct(id);
+    if (!memberId) return this.entry(id) ?? this.direct(id);
+    const role = roleOfMember(this.ws.teamOf?.(), memberId);
+    if (hasAction(role?.perms, "projects", "files") &&
+      this.ws.state.projects?.some(p => projectAllowed(role, p.id) && p.artifacts?.includes(id))) {
+      return this.entry(id);
+    }
+    return this.entry(id, this.memberRows(memberId));
   }
 
   read(id, options, memberId) {

@@ -183,7 +183,7 @@ export function isOrchestratorPerson(task, personId) {
 /** Whether a team member `memberId` has a direct role on `task` (creator, assignee, reviewer, or orchestrator). */
 export function memberCanAccessTask(task, memberId, opts = {}) {
   if (!task || !memberId || memberId === "owner") return Boolean(memberId === "owner");
-  return task.createdBy === memberId || task.createdByPerson === memberId || isAssignedToPerson(task, memberId) || isReviewerPerson(task, memberId, opts) || isOrchestratorPerson(task, memberId) ||
+  return (!task.teamProposal && task.createdBy === memberId) || task.createdByPerson === memberId || isAssignedToPerson(task, memberId) || isReviewerPerson(task, memberId, opts) || isOrchestratorPerson(task, memberId) ||
     // A task pipeline's gate that waits on this member ("task-pipelines-v1").
     (Array.isArray(task.gate?.waitingOn) && task.gate.waitingOn.some((a) => a?.kind === "person" && a.id === memberId));
 }
@@ -192,7 +192,7 @@ export function memberCanAccessTask(task, memberId, opts = {}) {
 export function memberCanInterjectTask(task, memberId, opts = {}) {
   if (!task || !memberId) return false;
   if (memberId === "owner") return true;
-  if (task.createdBy === memberId || task.createdByPerson === memberId) return true;
+  if ((!task.teamProposal && task.createdBy === memberId) || task.createdByPerson === memberId) return true;
   if (isOrchestratorPerson(task, memberId)) return true;
   if (opts.epic && (opts.epic.createdBy === memberId || opts.epic.createdByPerson === memberId || isOrchestratorPerson(opts.epic, memberId))) return true;
   if (isReviewerPerson(task, memberId, opts)) return true;

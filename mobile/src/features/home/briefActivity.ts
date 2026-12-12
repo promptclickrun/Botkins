@@ -13,7 +13,7 @@ export function workAccess(parts: Partial<Pick<Parts, "meta" | "team">>, live: b
     personId: you?.kind === "member" ? you.memberId : "owner",
     view: can(parts, "agents", "view"),
     chat: can(parts, "agents", "chat"),
-    useWorkflow: can(parts, "today", "use"),
+    useWorkflow: can(parts, "workflows", "approve"),
   };
 }
 

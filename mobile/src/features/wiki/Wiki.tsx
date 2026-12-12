@@ -1,3 +1,4 @@
+import { useCan, useMember } from "@/state/hooks";
 import { type MenuAction, MenuView } from "@react-native-menu/menu";
 import { router, Stack } from "expo-router";
 import { BookOpen, ChevronRight, CircleHelp, Ellipsis, FileText, Inbox, Plus, Search, Share, Sparkles, X } from "lucide-react-native";
@@ -19,12 +20,15 @@ export default function Wiki() {
   const { tree, refreshing, refresh } = useWikiTree();
   const [query, setQuery] = useState("");
   const searching = query.trim().length > 0;
+  const member = useMember();
+  const canRead = useCan("wiki", "view");
+  if (!canRead) return <Page title="Wiki"><EmptyState title="The wiki isn't shared with your role" /></Page>;
 
   return (
     <Page title="Wiki" onRefresh={searching ? undefined : refresh} refreshing={refreshing}>
       <Stack.Screen
         options={{
-          headerRight: () => (
+          headerRight: member ? undefined : () => (
             <View style={{ flexDirection: "row", alignItems: "center" }}>
               {!!tree && hasPages(tree) && <IconButton icon={Share} label="Export" size={44} onPress={() => exportWiki()} />}
               <AddMenu tree={tree} />
@@ -33,7 +37,7 @@ export default function Wiki() {
         }}
       />
       {tree && (hasPages(tree) || searching) && <SearchField value={query} onChange={setQuery} />}
-      {searching ? <Results query={query.trim()} /> : !tree ? <Loading /> : <Tree tree={tree} />}
+      {searching ? <Results query={query.trim()} /> : !tree ? <Loading /> : member ? <Group>{tree.pages.map((page) => <Row key={page.path} title={page.title} subtitle={page.path} chevron onPress={() => openPage(page.path)} />)}</Group> : <Tree tree={tree} />}
     </Page>
   );
 }

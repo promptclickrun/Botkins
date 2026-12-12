@@ -548,3 +548,16 @@ test("only the workspace container of the two-container host takes the team as a
   assert.equal(isSplitHost("darwin", socket), false);
   assert.equal(isSplitHost("win32", socket), false);
 });
+
+test("the workspace receives only project identifiers and project changes update the team revision", () => {
+  const original = stored();
+  const old = teamCut(original, people);
+  original.roles[0].projects = ["beta", "alpha"];
+  const selected = teamCut(original, people);
+  assert.notEqual(selected.rev, old.rev);
+  assert.deepEqual(selected.cut.roles.find((r) => r.id === "r_maker").projects, ["alpha", "beta"]);
+  original.roles[0].projects = ["alpha", "beta"];
+  assert.equal(teamCut(original, people).rev, selected.rev);
+  original.roles[0].projects = [{ id: "alpha", path: "private" }];
+  assert.throws(() => teamCut(original, people), /project id/);
+});
