@@ -10,7 +10,9 @@ Open **Model providers** and choose a provider for its account, setup, CLI versi
 
 **Usage** shows input and output for today (where supported), 7 days or 30 days. Input includes cache reads and writes. **Full report** keeps the report filters, custom ranges, saved views, prices and export. On the computer, Escape closes the open dialog or returns from **Prices** to the report before leaving the report.
 
-On the phone, selecting a computer in **Full report** shows that computer's providers, plans and quotas together. The phone's `/settings/usage?tab=limits` still opens the same page as `/settings/limits`. On desktop, **Usage** checks the selected computer's `provider-usage-v1` capability before requesting limits. An older computer offers **Update** instead of a connection error.
+On the phone, the **Usage** summary always shows totals and plans for the computer selected in Settings. The computer filter in **Full report** applies only to that report. **All computers** combines owner reports and offers periods the included computers support. Selecting one computer shows its own filters, providers, plans and quotas. The phone's `/settings/usage?tab=limits` still opens the same page as `/settings/limits`.
+
+On desktop, **Usage** checks the selected computer's `provider-usage-v1` capability before requesting limits. An older computer offers **Update** instead of a connection error.
 
 In **Botkins Router**, open **Model pool** to choose models and their roles. The last role removes a model after confirmation. **Decision model** chooses a connected API model or turns scoring off. The effort slider uses the levels the computer offers. It changes the global choice immediately only if Router is already the default. Otherwise choose **Use for new chats** to save it. Choosing another default leaves bot and chat overrides alone. Turning Router off is different: it replaces routed choices, so the app asks first.
 

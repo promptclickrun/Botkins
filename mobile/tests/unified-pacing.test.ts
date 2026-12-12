@@ -16,6 +16,7 @@ function standIn(path: string, exports: unknown) {
 
 type Options = { onParts(parts: Record<string, unknown>): void; onState(link: string): void };
 const clients = new Map<string, Options>();
+const usageReads: string[] = [];
 const pairings = ["h1", "h2"].map((serverId) => ({ serverId, secretKey: "s", serverKey: "k", name: serverId, deviceId: "phone", hosts: ["localhost"] }));
 
 standIn("react-native", { AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) }, Platform: { OS: "ios" } });
@@ -42,7 +43,12 @@ standIn("../src/state/keep", {
 standIn("../src/link/client", {
   LinkError: class extends Error {},
   LinkClient: class {
-    constructor(pairing: { serverId: string }, options: Options) { clients.set(pairing.serverId, options); }
+    constructor(private pairing: { serverId: string }, options: Options) { clients.set(pairing.serverId, options); }
+    async call(method: string) {
+      assert.equal(method, "usage");
+      usageReads.push(this.pairing.serverId);
+      return { days: 7, totals: { turns: 1, input: 50, output: 10, cacheRead: 0, cost: 0, priced: 0 }, byDay: [], byModel: [], byBot: [], byHarness: [] };
+    }
     start() {}
     stop() {}
     watch() {}
@@ -108,4 +114,19 @@ test("unified text ticks pace like one computer; a message, approval or run stat
   h2.onState("offline");
   assert.equal(commits, afterOffline, "an unchanged link state rebuilds nothing");
   stop();
+});
+
+test("All computers reads only owner reports and a named member gets no usage call", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const { boot, loadUnifiedUsage } = load("../src/state/link");
+  await boot();
+  for (const [id, host] of clients) {
+    host.onState("online");
+    host.onParts({ meta: { name: id, capabilities: ["usage-cost-v2"], you: { kind: id === "h1" ? "owner" : "member" } } });
+  }
+  const result = await loadUnifiedUsage(7, undefined, "all");
+  assert.deepEqual(usageReads, ["h1"]);
+  assert.equal(result.report.totals.turns, 1);
+  await assert.rejects(loadUnifiedUsage(7, undefined, "h2"));
+  assert.deepEqual(usageReads, ["h1"]);
 });

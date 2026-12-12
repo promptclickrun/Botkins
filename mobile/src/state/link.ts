@@ -1155,8 +1155,10 @@ export async function setPrimaryHost(serverId: string | null) {
   }
 }
 
+const ownsUsage = ({ pairing, parts }: Pick<PooledHost, "pairing" | "parts">) => !pairing.member && parts.meta?.you?.kind !== "member";
+
 /**
- * Fetches a Usage report for either one specific computer (`hostId` set) or every connected computer in Unified mode
+ * Fetches a Usage report for either one specific computer (`hostId` set) or every owned computer in Unified mode
  * (`hostId === "all"` or omitted when Unified mode has 2+ computers), merging them cleanly via `mergeUsageReports`.
  */
 export async function loadUnifiedUsage(
@@ -1179,6 +1181,7 @@ export async function loadUnifiedUsage(
     if (pool.size > 0) {
       const entry = pool.get(hostId);
       if (!entry) throw new LinkError("offline", "That computer is offline.");
+      if (!ownsUsage(entry)) throw new LinkError("remote", "Only the owner can see usage.");
       const supportsCostV2 = !!entry.parts.meta?.capabilities?.includes("usage-cost-v2");
       const raw = await entry.client.call<import("@/link/types").UsageReport>("usage", ...callArgsFor(hostId, supportsCostV2));
       const report =
@@ -1207,7 +1210,8 @@ export async function loadUnifiedUsage(
     const report = f ? await api.usage(days, f) : await api.usage(days);
     return { report, failedHosts: [], hostCount: 1 };
   }
-  const allEntries = [...pool.values()];
+  const allEntries = [...pool.values()].filter(ownsUsage);
+  if (!allEntries.length) throw new LinkError("remote", "Only the owner can see usage.");
   const parsedFilterBot = filter?.botId ? parseScopedId(filter.botId) : null;
   const botOwnerHostId = filter?.botId ? (parsedFilterBot ? parsedFilterBot.hostId : primaryId) : undefined;
   // When filtering by a bot, skip online pre-usage-cost-v2 hosts that do not own the bot so they

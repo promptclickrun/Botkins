@@ -101,7 +101,7 @@ export type ProviderUsageView = State & {
 };
 
 /** Each provider's plan and limits, asked for when a screen that shows them opens and the last answer is old. */
-export function useProviderUsage(hostId?: string | null): ProviderUsageView {
+export function useProviderUsage(hostId?: string | null, visible = true): ProviderUsageView {
   const defaultMeta = usePart("meta");
   const defaultPairing = useApp((s) => s.pairing);
   useApp((s) => s.unifiedHosts);
@@ -117,12 +117,12 @@ export function useProviderUsage(hostId?: string | null): ProviderUsageView {
   const canRedeemResetCredits = canRead && !!capabilities?.includes(CHATGPT_BANKED_RESETS_CAP);
   const state = useUsageStore();
   useEffect(() => {
-    if (!canRead) return;
+    if (!canRead || !visible) return;
     const { fetchedAt, loading } = useUsageStore.getState();
     if (loadedHost !== effectiveHost || (!loading && (!fetchedAt || Date.now() - fetchedAt > FRESH_MS))) {
       void loadProviderUsage(false, effectiveHost);
     }
-  }, [canRead, effectiveHost]);
+  }, [canRead, effectiveHost, visible]);
   // Another computer's answer never shows for this one, not even for the render before the ask.
   const current = canRead && loadedHost === effectiveHost ? state : { loading: false };
   return {

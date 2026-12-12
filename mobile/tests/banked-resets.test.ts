@@ -545,8 +545,8 @@ test("useProviderUsage isolates secondary hosts from primary meta/pairing and av
 
   // 1. Secondary host without meta does NOT inherit primary's supported / canRedeemResetCredits.
   let seen: import("../src/state/providerUsage").ProviderUsageView | undefined;
-  const Probe = ({ hostId }: { hostId?: string | null }) => {
-    seen = mod.useProviderUsage(hostId);
+  const Probe = ({ hostId, visible }: { hostId?: string | null; visible?: boolean }) => {
+    seen = mod.useProviderUsage(hostId, visible);
     return null;
   };
   const offline = await mount(el(Probe, { hostId: "host-offline" }));
@@ -561,6 +561,15 @@ test("useProviderUsage isolates secondary hosts from primary meta/pairing and av
   assert.equal(seen?.items, undefined, "a computer joined as a member cannot supply owner limits");
   assert.ok(!hostCalls.some((call) => call.hostId === "host-member"), "do not ask a member computer for provider usage");
   await member.unmount();
+
+  // A pushed report reads B while the summary for A is mounted but covered.
+  const summary = await mount(el(Probe, { hostId: "host-a" }));
+  await act(async () => summary.root.update(el(Probe, { hostId: "host-a", visible: false })));
+  await act(async () => mod.loadProviderUsage(false, "host-b"));
+  assert.equal(seen?.items, undefined);
+  await act(async () => summary.root.update(el(Probe, { hostId: "host-a", visible: true })));
+  assert.equal(seen?.of("codex")?.plan, "Host A Plan");
+  await summary.unmount();
 
   const primary = await mount(el(Probe, { hostId: null }));
   assert.equal(seen?.supported, true);
