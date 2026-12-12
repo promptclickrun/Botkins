@@ -3,7 +3,7 @@
 // Context section; Plans & limits on its own page; and no context or cache row for an older computer.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { act, createElement as el } from "react";
+import { act, createContext, createElement as el } from "react";
 import type { ReactTestInstance } from "react-test-renderer";
 import { botChips, harnessChips } from "../src/features/settings/computer";
 import { useUsageRange } from "../src/features/usage/rangeStore";
@@ -16,7 +16,8 @@ const measured = { days: 7, byDay: [], byModel: [], byBot: [], totals: { ...blan
 const legacy = { days: 7, byDay: [], byModel: [], byBot: [], totals: { ...blank, turns: 12, input: 128_000, output: 64_000 } };
 
 function load(report: object, capabilities: string[], tab?: string, member = false, hosts: string[] = []) {
-  const pushed: unknown[] = [];
+  const pushed: (string | { pathname: string; params: Record<string, string> })[] = [];
+  const params = { tab };
   const calls: unknown[][] = [];
   const reports = new Map<string, Promise<object | undefined>>();
   const hostCaps = (id?: string) => id === "h2" ? ["usage-cost-v2", "usage-range-v1", "files-v1", "usage-export-v1"] : id === "old" ? [] : capabilities;
@@ -32,17 +33,17 @@ function load(report: object, capabilities: string[], tab?: string, member = fal
     {
       space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20 },
       radius: { sm: 6, md: 10 },
-      useTheme: () => ({ type: { subhead: { fontSize: 18 } }, colors: { accent: "#fff", ink: "#fff", ink2: "#ccc", muted: "#999", line: "#222", sunken: "#111", success: "#0f0", warning: "#fa0" } }),
+      useTheme: () => ({ type: { subhead: { fontSize: 18 }, callout: { fontSize: 19 } }, colors: { accent: "#fff", ink: "#fff", ink2: "#ccc", muted: "#999", line: "#222", sunken: "#111", success: "#0f0", warning: "#fa0" } }),
       useTextPrompt: () => ({ ask() {}, node: null }),
       useOnShow: () => true,
     } as Record<string, unknown>,
     { get: (target, key: string) => (key in target ? target[key] : stub(key)) },
   );
-  const { default: Usage, FullReport } = phoneModule("../src/features/settings/Usage", {
+  const imports = {
     "@react-native-menu/menu": { MenuView: "MenuView" },
-    "expo-router": { Stack: { Screen: "Screen" }, router: { push: (route: unknown) => pushed.push(route) }, useLocalSearchParams: () => ({ tab }) },
+    "expo-router": { Stack: { Screen: "Screen" }, router: { push: (route: typeof pushed[number]) => pushed.push(route), replace() {} }, useLocalSearchParams: () => params },
     "lucide-react-native": new Proxy({}, { get: (_t, key: string) => key }),
-    "react-native": { ScrollView: "ScrollView", View: "View", Alert: { alert() {} }, useWindowDimensions: () => dimensions },
+    "react-native": { Platform: { OS: "ios" }, ScrollView: "ScrollView", View: "View", Alert: { alert() {} }, useWindowDimensions: () => dimensions },
     "@/state/files": { shareFrom() {} },
     "@/state/hooks": {
       useHostMember: (id?: string) => member || (id ?? app.settingsHostId) === "team",
@@ -65,14 +66,14 @@ function load(report: object, capabilities: string[], tab?: string, member = fal
     "@/ui": ui,
     "@/features/chat/useCacheClock": { useCacheVisible: () => true, useCacheClock: () => Date.now() },
     "@/features/usage/rangeStore": { useUsageRange },
-    "@/state/providerUsage": { useProviderUsage: (hostId?: string) => ({ hostId, supported: true, items: [{ provider: "codex", name: `Plan of ${hostId}`, limits: [] }], refresh: async () => {} }) },
-    "@/features/models/limits": { limitLine: () => "62% of weekly left" },
+    "@/state/providerUsage": { useProviderUsage: (hostId?: string) => ({ hostId, supported: true, items: [{ provider: "codex", name: `Plan of ${hostId}`, limits: [{ id: "week", label: "Weekly", window: "week", percentRemaining: 62 }] }], refresh: async () => {} }) },
     "@/features/usage/view": view,
     "./Limits": { __esModule: true, default: "PlansPage", Limits: "Limits" },
     "./computer": { botChips, harnessChips, tokens: view.tokens, usageDays: () => [{ ...blank, time: 0 }] },
     "./shared": { Card: "Card" },
-  }) as typeof import("../src/features/settings/Usage");
-  return { Usage, FullReport, pushed, calls, reports, settings, app, dimensions };
+  };
+  const { default: Usage, FullReport } = phoneModule("../src/features/settings/Usage", imports) as typeof import("../src/features/settings/Usage");
+  return { Usage, FullReport, pushed, calls, reports, settings, app, dimensions, imports, params };
 }
 
 const menuPicker = (tree: ReactTestInstance) => (id: string) => act(async () => {
@@ -98,7 +99,49 @@ test("the legacy limits link opens Plans without requesting a usage report", asy
   await unmount();
 });
 
-test("the summary: periods, meters, and rows that open the full report and Plans & limits", async () => {
+test("Usage, Model providers and the widget open Plans & limits through the owner-only Settings gate", async (t) => {
+  const capabilities = ["provider-usage-v1"];
+  const { Usage, pushed, calls, app, imports, params } = load(legacy, capabilities);
+  const meta = { serverId: "h1", capabilities, you: { kind: "owner" } };
+  const state = { ...app, pairings: [app.pairing], synced: true, link: "online", parts: { meta } };
+  const shared = {
+    ...imports,
+    "@/state/store": { useApp: (pick: (s: typeof state) => unknown) => pick(state) },
+    "@/state/hooks": {
+      ...imports["@/state/hooks"], usePart: (key: string) => key === "meta" ? meta : undefined, useCan: () => true,
+      useProvidersFor: () => ({ value: [] }), useProvidersHostId: () => "h1", useListHostMeta: () => ({ disconnected: false }),
+    },
+  };
+  const { settingsLayout } = phoneModule("../src/features/settings/SettingsGate", { ...shared, "@/ui/List": { WrapRows: createContext(false) } });
+  const Providers = phoneModule("../src/features/models/Providers", {
+    ...shared, "./Router": { RouterEntryRow: "RouterEntryRow", DecisionEntryRow: "DecisionEntryRow" }, "@/features/settings/Chat": {},
+    "./shared": { defaultProviderOf: () => undefined, describeChoice: () => ({ label: "Default" }) },
+  }).default;
+  const OpenUsage = phoneModule("../src/features/open/OpenUsage", { ...shared, "./opening": { switchToHost: async () => {} } }).default;
+  for (const source of [Usage, Providers]) {
+    const screen = await mount(el(source));
+    await act(async () => screen.root.root.findByProps({ title: "Plans & limits" }).props.onPress());
+    await screen.unmount();
+  }
+  const widget = await mount(el(OpenUsage));
+  await widget.unmount();
+  const [href] = pushed;
+  assert.deepEqual(pushed, [href, href, href]);
+  const route = typeof href === "string" ? { name: href.slice(1) } : { name: href.pathname.slice(1), params: href.params };
+  Object.assign(params, route.params);
+  const destination = () => settingsLayout({ route, children: el(Usage) });
+  const before = calls.length;
+  const page = await mount(destination());
+  t.after(() => page.unmount());
+  assert.equal(page.root.root.findAllByType("PlansPage").length, 1, JSON.stringify(page.root.toJSON()));
+  assert.equal(calls.length, before);
+  meta.you.kind = "member";
+  await act(async () => page.root.update(destination()));
+  assert.ok(page.root.root.findByProps({ title: "This setting isn't available" }));
+  assert.equal(page.root.root.findAllByType("PlansPage").length, 0);
+});
+
+test("the summary: periods, meters, and context opens the full report", async () => {
   const { Usage, pushed, calls } = load(measured, ["usage-cost-v2"]);
   const screen = await mount(el(Usage as never));
   await settle();
@@ -111,9 +154,8 @@ test("the summary: periods, meters, and rows that open the full report and Plans
   assert.match(meters[0].props.accessibilityValue.text, /^128K tokens/);
   const row = (title: string) => tree.find((n) => (n.type as unknown) === "Row" && n.props.title === title);
   assert.match(row("Context window").props.subtitle, /^118k per turn/);
-  row("Plans & limits").props.onPress();
   row("Context window").props.onPress();
-  assert.deepEqual(pushed, ["/settings/limits", "/settings/usage-report"]);
+  assert.deepEqual(pushed, ["/settings/usage-report"]);
   await act(async () => periods.props.onChange("30"));
   await settle();
   assert.equal(calls.at(-1)?.[0], 30);
