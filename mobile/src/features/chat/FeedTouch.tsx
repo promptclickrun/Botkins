@@ -13,7 +13,7 @@ import { CornerUpLeft } from "lucide-react-native";
 import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
 import { I18nManager, useWindowDimensions, View } from "react-native";
 import { GestureDetector, GestureStateManager, useCompetingGestures, useLongPressGesture, usePanGesture, useTapGesture } from "react-native-gesture-handler";
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
+import Animated, { type SharedValue, useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
@@ -25,6 +25,13 @@ import { MESSAGE_SWIPE, peekOpacity, swipeDrawn, swipeRelease, swipeStartsAt } f
 import { DOUBLE_TAP_MS } from "./selecting";
 
 const SPRING = { damping: 20, stiffness: 260 };
+
+// Disabling cancels the current recognition. Re-enable immediately for the next finger, even if
+// this view never gets touch end. Unlike fail(tag) from JS, configuration needs no attached detector.
+function yieldTouch(enabled: SharedValue<boolean>) {
+  enabled.value = false;
+  enabled.value = true;
+}
 
 type SwipeLook = {
   /** The id of the part the swipe would move: the one under the finger since the last touch began. */
@@ -64,7 +71,10 @@ export function FeedTouch({ children }: { children: ReactNode }) {
   };
   const fireReply = () => touch.swipe?.reply?.();
 
+  const holdEnabled = useSharedValue(true);
+  const twiceEnabled = useSharedValue(true);
   const hold = useLongPressGesture({
+    enabled: holdEnabled,
     minDuration: HOLD_MS,
     onActivate: () => {
       "worklet";
@@ -72,6 +82,7 @@ export function FeedTouch({ children }: { children: ReactNode }) {
     },
   });
   const twice = useTapGesture({
+    enabled: twiceEnabled,
     numberOfTaps: 2,
     maxDelay: DOUBLE_TAP_MS,
     onActivate: () => {
@@ -146,13 +157,6 @@ export function FeedTouch({ children }: { children: ReactNode }) {
     },
   }), [touch]);
 
-  const give = (tag: number) => {
-    try {
-      GestureStateManager.fail(tag);
-    } catch {
-      // The gesture then runs its course and finds nothing to do.
-    }
-  };
   return (
     <TouchTargets.Provider value={targets}>
       <FeedSwipe.Provider value={look}>
@@ -167,8 +171,8 @@ export function FeedTouch({ children }: { children: ReactNode }) {
             }}
             // After they did: what nobody spoke for gives up, and the swipe knows what it may do.
             onTouchStart={() => {
-              if (!touch.hold) give(hold.handlerTag);
-              if (!touch.twice) give(twice.handlerTag);
+              if (!touch.hold) yieldTouch(holdEnabled);
+              if (!touch.twice) yieldTouch(twiceEnabled);
               may.value = touch.swipe ? (touch.swipe.reply ? 2 : 1) : 0;
               const id = touch.swipe?.id ?? null;
               if (row.getState() !== id) row.setState(id, true);
