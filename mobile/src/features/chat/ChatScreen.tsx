@@ -749,7 +749,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, group, bo
  * `pane` shows the chat beside the Chats list (two panes, see split.ts) instead of on its own page:
  * it draws its own bar, and `onLeave` takes the place of going back.
  */
-function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, listShown, bar, onOpen }: ChatScreenProps) {
+function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, listShown, bar, onOpen, sheet }: ChatScreenProps) {
   const { colors, dark } = useTheme();
   // `board` pins a Today card to the composer, for the first message (discussBoardItem in open.ts).
   // `at` lands on one message (its place in the whole chat, from 0): Open chat on an artifact.
@@ -765,7 +765,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const leave = () => (leavePane ? leavePane() : router.back());
   const openChat = (id: string) => (onOpen ? onOpen(id) : paneId ? useChatSplit.setState({ id, pin: undefined }) : openChatRoute(id));
   const insets = useSafeAreaInsets();
-  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const { width: screenWidth, height: windowHeight } = useWindowDimensions();
+  const screenHeight = sheet?.height ?? windowHeight;
   // A bot's request leaves room for the bar above it and the composer below it, also over the keyboard.
   const keyboardUp = useKeyboardState((state) => state.isVisible);
   const keyboardHeight = useKeyboardState((state) => state.height);
@@ -809,7 +810,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const [viewport] = useState(createChatViewport);
   useEffect(() => () => viewport.dispose(), [viewport]);
   const group = !!chat?.botIds && chat.botIds.length > 1;
-  const canChat = useCan("agents", "chat");
+  const defaultChat = useCan("agents", "chat");
+  const canChat = sheet?.chat ?? defaultChat;
   const canControl = useCan("chats", "control");
   const canVoice = useCan("chats", "voice");
   const canFork = useCan("chats", "create");
@@ -905,7 +907,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       if (archivesWhenLeft(now.parts.chats?.find((item) => item.id === chatId), left)) api.setChatFlags(chatId, { archived: true }).catch(() => {});
     };
   }, [chatId]);
-  const unread = !!chat?.unread && !isRoutineChat(chat);
+  const unread = !!chat?.unread && !isRoutineChat(chat) && (!sheet || sheet.live);
   useEffect(() => {
     if (chatId && unread && !keptUnread.has(chatId)) api.setChatFlags(chatId, { unread: false }).catch(() => {});
   }, [chatId, unread]);
@@ -1275,12 +1277,15 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       {menu}
     </View>
   );
-  const header = paneId ? (
+  const header = paneId || sheet ? (
     // Beside the list there is no navigation bar: the pane draws its own opaque bar with a hairline edge.
     // The first tab's bar has no fill and no edge of its own: the page shows through to the top of the
     // screen, as on every other tab, and the chat fades out under it (the Fade below).
     // The first tab's bar is no panel: a touch between its parts is the chat's (and all of it is, with the row tucked away).
-    <View pointerEvents={bar ? "box-none" : "auto"} onLayout={(event) => setPaneBar(Math.round(event.nativeEvent.layout.height))} style={[{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 2, paddingTop: bar ? rowTop(insets.top) : insets.top + space.xs, paddingBottom: space.xs }, !bar && { backgroundColor: colors.canvas, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }]}>
+    <View pointerEvents={bar ? "box-none" : "auto"} onLayout={(event) => setPaneBar(Math.round(event.nativeEvent.layout.height))} style={[
+      !sheet && { position: "absolute", top: 0, left: 0, right: 0, zIndex: 2, paddingTop: bar ? rowTop(insets.top) : insets.top + space.xs },
+      { paddingBottom: space.xs }, !bar && { backgroundColor: colors.canvas, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
+    ]}>
       {bar ? (
         // The first tab draws the whole bar: its row of bots is the chat's title there.
         bar({
@@ -1361,7 +1366,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       {/* Work display: the veil, under the chat only: no shape, the backdrop's colours still read. */}
       {!!veil && <View pointerEvents="none" testID="chat-veil" style={[StyleSheet.absoluteFill, { backgroundColor: veil }]} />}
       {!paneId && header}
-      {!paneId && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.line }} />}
+      {!paneId && !sheet && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.line }} />}
       {/* The chat fills this; banners and the message box sit cleanly over it. */}
       <View style={{ flex: 1 }}>
         {!view && !pending.length ? (
@@ -1506,6 +1511,7 @@ const ThreadsToggleButton = memo(function ThreadsToggleButton({ onList, listShow
 });
 
 type ChatScreenProps = {
+  sheet?: { height: number; live: boolean; chat: boolean };
   pane?: string;
   panePin?: string;
   onLeave?: () => void;

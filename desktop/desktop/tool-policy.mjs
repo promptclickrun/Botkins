@@ -81,6 +81,7 @@ export const VERIFIED_READ_ONLY_TOOLS = new Set([
   // Projects, tasks, panels, board, routines, workflows, scripts (read-only queries)
   "project_info",
   "todo_list",
+  "shared_todos",
   "task_list",
   "today_list",
   "space_list",
@@ -276,6 +277,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   // projects
   ["project_info", "projects"],
   ["todo_list", "projects"],
+  ["shared_todos", "board"],
   ["todo_add", "projects"],
   ["todo_update", "projects"],
   ["update_plan", "projects"],
@@ -401,6 +403,7 @@ const HELPER_RECORD_FAMILIES = new Set(["projects", "wiki", "notes", "sessions",
 
 /** Tools omitted in unattended runs (helper, panel refresh, routine, task, workflow). */
 const UNATTENDED_DENIED_TOOLS = new Set([
+  "shared_todos",
   "memory_save",
   "memory_forget",
   "profile_write",

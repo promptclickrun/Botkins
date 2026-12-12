@@ -41,6 +41,8 @@ import {
   unscopeId,
 } from "./unified-hosts.mjs";
 import { adminModeStore, hasAdminMode, ownerWindowView } from "./admin-view.mjs";
+import { inboxWeatherPermission, usePlatformLocation, WEATHER_URL } from "./inbox-weather.mjs";
+import { linuxWeatherArea } from "./inbox-location-linux.mjs";
 import { fillSecurePage, VIEWER_PARTITION, attachViewer, guardGuest, guardViewerSession } from "./webviewer.mjs";
 import { APP_SCHEME, AppWindows, registerAppScheme } from "./app-window.mjs";
 import { FilePages, FRAME_CSP, guardedFramePage, normalizePanelFrameIds, panelKeyFromInput } from "./frames.mjs";
@@ -69,6 +71,7 @@ if (app.isPackaged && !env("DATA_DIR")) adoptFolder({ appData: app.getPath("appD
 const home = dataHome({ appData: app.getPath("appData"), override: env("DATA_DIR") });
 app.setName(APP_NAME);
 app.setPath("userData", home.dir);
+usePlatformLocation(app.commandLine);
 registerAppScheme();
 app.setAsDefaultProtocolClient("botkins");
 let appWindows;
@@ -819,7 +822,17 @@ else
         return new Response("Not found", { status: 404 });
       }
     });
+    const htmlUrl = pathToFileURL(html).href;
+    const weather = inboxWeatherPermission({
+      portal: linuxWeatherArea,
+      main: () => win, htmlUrl, file: join(app.getPath("userData"), "inbox-weather-consent"),
+      ask: async (options) => (await host.dialogs.ask(options)) === 0,
+    });
+    ipcMain.handle("inboxWeatherPermission", weather.permission);
+    ipcMain.handle("inboxWeatherArea", weather.area);
     session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+      // Quick Chat and dictation share index.html, but only the app's own window can use this path.
+      if (details.url.startsWith(WEATHER_URL)) return callback({ cancel: !weather.allowsForecast(details) });
       // A frame in this window shows a page of an html block or an MCP App's view, and nothing else, whoever asks.
       if (details.resourceType === "subFrame" && !isViewAddress(details.url)) return callback({ cancel: true });
       const from = details.frame?.url ?? "";
@@ -840,7 +853,6 @@ else
     guardViewerSession(session.fromPartition(VIEWER_PARTITION));
     // The microphone is for the app's own main page (dictation and Live Voice) and the dictation
     // capture window, and only for sound: no camera, and never for a frame or guest webview.
-    const htmlUrl = pathToFileURL(html).href;
     const quickChatUrl = htmlUrl + "?mode=quick-chat";
     const dictationCaptureUrl = htmlUrl + "?mode=dictation-capture";
     const ownAudioPage = (contents, url) => {
@@ -851,11 +863,13 @@ else
       return false;
     };
     session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+      if (permission === "geolocation") return callback(weather.allows(contents, details));
       if (permission !== "media") return callback(true);
       const kinds = details?.mediaTypes ?? [];
       callback(ownAudioPage(contents, details?.requestingUrl) && details?.isMainFrame !== false && kinds.length > 0 && kinds.every((kind) => kind === "audio"));
     });
     session.defaultSession.setPermissionCheckHandler((contents, permission, origin, details) => {
+      if (permission === "geolocation") return weather.allows(contents, details);
       if (permission !== "media") return true;
       return !!contents && ownAudioPage(contents, details?.requestingUrl ?? contents.getURL()) && details?.isMainFrame !== false && details?.mediaType !== "video";
     });

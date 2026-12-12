@@ -1,6 +1,8 @@
 // The desktop's data, as the phone sees it. These mirror the desktop app's own types
 // (desktop/src/types.ts); a chat arrives as a summary and its messages come separately.
 import type { AgentCall } from "../../../desktop/src/shared/agentCalls";
+import type { InboxTodoRequest, InboxTodoView } from "../../../desktop/src/shared/inboxTodos";
+export type { InboxTodo, InboxTodoRequest, InboxTodoView } from "../../../desktop/src/shared/inboxTodos";
 import type { RouteStep, RouterModelEdit, RouterRun, RouterSetting, RouterStatus, RouterTrace, TurnMode } from "../../../desktop/src/shared/modelRouter";
 import type { ChildWorkDetailView, ChildWorkRow, ChildWorkStepView } from "../../../desktop/src/shared/childWork";
 import type { PullRequestCheck, PullRequestMore } from "../../../desktop/src/shared/pullRequest";
@@ -910,6 +912,8 @@ export type ChatContext = {
 export type MessagePin = { index: number; preview: string; time?: number; fork?: string; pinnedAt: number };
 /** A chat as lists show it. Its messages arrive in a ChatDetail when the chat is open. */
 export type ChatSummary = {
+  /** Only navigation references to outstanding decisions, never the form or its data. */
+  inboxActions?: import("../../../desktop/src/shared/inboxDecisions").InboxAction[];
   waitingForOwner?: boolean;
   hostDispatch?: true;
   main?: boolean;
@@ -3116,7 +3120,7 @@ export type WorkflowRun = {
   githubUncertain?: WorkflowGithubUncertainInfo | null;
   context?: Record<string, unknown>;
   steps: Record<string, WorkflowStepRun>;
-  pendingApproval?: { nodeId: string; label: string; message: string; noteField?: string | null } | null;
+  pendingApproval?: { nodeId: string; label: string; message: string; requestedAt?: number; noteField?: string | null } | null;
 };
 
 /**
@@ -4089,6 +4093,8 @@ export type Calls = {
   boardAct(id: string, action: "read" | "unread" | "clear" | "done" | "reopen" | "yes" | "goal" | "notToday" | "up" | "down" | "delete", value?: string): string | undefined;
   /** Reads this person's steerable Feed Brief ("feed-brief-v1"). */
   feedBrief(): FeedBriefState;
+  /** inbox-todos-v1. Use callHost on one live computer, never a merged list. */
+  inboxTodos(request: InboxTodoRequest): InboxTodoView;
   /** Saves this person's steerable Feed Brief ("feed-brief-v1") and queues one fresh Feed post when text changed. */
   setFeedBrief(text: string): FeedBriefSaveResult;
   /** Creates a top-level goal or 1-level subgoal ("goal-workspaces-v1"). */

@@ -22,9 +22,10 @@ test("a saved bar is made whole: unknown names dropped, each tab once, three at 
   assert.deepEqual(barOf(["home"]), []);
 });
 
-test("the brief sits beside Threads without displacing a custom leading tab", () => {
+test("Inbox is the default first tab, without overriding an explicit arrangement", () => {
   assert.deepEqual(barTabs([]), ["index", "all"]);
-  assert.deepEqual(barTabs(USUAL_BAR, true), ["chats", "index", "projects", "all"]);
+  assert.deepEqual(barTabs(USUAL_BAR, true), ["index", "chats", "projects", "all"]);
+  assert.deepEqual(barTabs(USUAL_BAR, true, ["chats", "index", "projects", "all"]), ["chats", "index", "projects", "all"]);
   assert.deepEqual(barTabs(["market", "chats"], true), ["index", "market", "chats", "all"]);
   assert.deepEqual(barTabs(["chats", "work"]), ["index", "chats", "work", "all"]);
   assert.equal(barTabs(["spaces", "chats", "work"]).length, BAR_MAX + 2);

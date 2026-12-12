@@ -5,6 +5,7 @@ import type { ChatSummary } from "../src/link/types";
 import { messagePinKey, pinnedMessageRows } from "../src/features/chat/messagePins";
 import { createRequire } from "node:module";
 import { test } from "node:test";
+import { phoneModule } from "./render-phone";
 import {
   type ChatHref,
   chatInStack,
@@ -25,7 +26,7 @@ const { StackRouter } = require("../node_modules/expo-router/build/react-navigat
 /** Minimal real expo-router StackRouter harness configured the same way `_layout.tsx` configures `chat/[id]`. */
 function createStackHarness(initialRoutes: { name: string; params?: Record<string, unknown> }[]) {
   const router = StackRouter({});
-  const routeNames = ["(tabs)", "chat/[id]", "bot/[id]/index", "open/chat/[id]", "artifacts/view"];
+  const routeNames = ["(tabs)", "chat/[id]", "chat/context", "bot/[id]/index", "open/chat/[id]", "artifacts/view"];
   const options = {
     routeNames,
     routeParamList: {},
@@ -101,6 +102,50 @@ test("chatRouteId keys chat/[id] by params.id", () => {
   assert.equal(chatRouteId("chat/[id]", { id: "alfie-1" }), "alfie-1");
   assert.equal(chatRouteId("chat/[id]", { id: "" }), undefined);
   assert.equal(chatRouteId("chat/[id]", {}), undefined);
+});
+
+for (const child of [false, true]) {
+  test(`openChat reuses a sheet ${child ? "below context" : "on top"} through Expo's __root wrapper`, () => {
+    const stack = createStackHarness([{ name: "(tabs)" }, { name: "chat/[id]", params: { id: "c1", sheet: "1" } }]);
+    const held = stack.state.routes[1];
+    const navigationRef = {
+      isReady: () => true,
+      getRootState: () => ({ index: 0, routes: [{ name: "__root", state: stack.state }] }),
+    };
+    const { openChat } = phoneModule("../src/features/chat/navigate", {
+      "expo-router": { router: stack.nav }, "expo-router/build/global-state/navigationRef": { navigationRef },
+      "@/features/spaces/logic": {}, "@/state/link": { primeChat() {} },
+    });
+    if (child) stack.nav.pushScreen("chat/context");
+    openChat("c1");
+    assert.deepEqual(stack.calls.map(c => c.op), child ? ["dismissTo"] : []);
+    assert.deepEqual(stack.routeIds(), ["(tabs)", "chat:c1"]);
+    assert.deepEqual(stack.state.routes[1], held);
+    if (child) stack.nav.pushScreen("chat/context");
+    openChat("c1", { at: "12", pin: "pin" });
+    assert.equal(stack.calls.at(-1).op, child ? "dismissTo" : "setParams");
+    assert.equal(stack.state.routes[1].key, held.key);
+    assert.deepEqual(stack.state.routes[1].params, { id: "c1", sheet: "1", at: "12", pin: "pin" });
+    stack.nav.goBack();
+    assert.deepEqual(stack.routeIds(), ["(tabs)"]);
+  });
+}
+
+test("Inbox presentation is an initial choice only. Returning to a chat preserves its route and presentation", () => {
+  for (const sheet of [undefined, "1"] as const) {
+    const stack = createStackHarness([{ name: "(tabs)" }]);
+    const initial = sheet ? { id: "c", sheet } : { id: "c" };
+    navigateToChat(initial, stack.nav, stack.state);
+    const key = stack.state.routes[1].key;
+    const again = sheet ? { id: "c" } : { id: "c", sheet: "1" as const };
+    assert.equal(navigateToChat(again, stack.nav, stack.state), "noop");
+    stack.nav.pushScreen("artifacts/view");
+    assert.equal(navigateToChat(again, stack.nav, stack.state), "dismissTo");
+    assert.equal(stack.state.routes[1].key, key);
+    assert.equal(stack.state.routes[1].params?.sheet, sheet);
+    stack.nav.goBack();
+    assert.deepEqual(stack.routeIds(), ["(tabs)"]);
+  }
 });
 
 test("navigateToChat: same chat already on top is a no-op (or updates extra params in place)", () => {

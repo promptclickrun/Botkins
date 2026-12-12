@@ -9,7 +9,7 @@ import { Activity as ActivityIcon, CircleDashed, FolderClosed, Plus, Trash2, Wor
 import { type ComponentRef, createContext, memo, useContext, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, ScrollView, StyleSheet, Switch, useWindowDimensions, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
-import { type AccessFor, waitingItems } from "@/features/home/briefActivity";
+import { type AccessFor, type Waiting, waitingItems } from "@/features/home/briefActivity";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
 import { projectColor } from "@/features/projects/colors";
 import type { Bot, BotTask, ChatSchedule, ChatSummary, Panel, Project, Workflow, WorkflowRun } from "@/link/types";
@@ -38,7 +38,7 @@ const openRuns = (id: string, runId?: string) => router.push({ pathname: "/workf
 
 // Needs you
 
-type Need = { key: string; bot?: Bot; chatId?: string; workflow?: boolean; title: string; caption: string; onPress: () => void };
+export type Need = { key: string; item: Waiting; bot?: Bot; chatId?: string; workflow?: boolean; title: string; caption: string; onPress: () => void };
 
 export function NeedsYou({ needs }: { needs: Need[] }) {
   const { colors } = useTheme();
@@ -594,10 +594,18 @@ function RoutinePart({ routines }: { routines: RoutineEntry[] }) {
 /** Open a decision by request ID, not just chat ID. Node jobs retain their own approval flow. */
 export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, access: AccessFor): Need[] {
   const requests = useFrozenWhenHidden(useApp((state) => state.parts.live?.requests));
+  const chats = useFrozenWhenHidden(useChats());
   const workflowRuns = useFrozenWhenHidden(useWorkflowRuns());
   return useMemo(() => {
-    const items = waitingItems({ live: requests && { requests }, tasks, workflowRuns }, access);
+    const items = waitingItems({ live: requests && { requests }, tasks, chats, workflowRuns }, access);
     return items.map((item): Need => {
+      const { key } = item;
+      if ("action" in item) {
+        const { action, chat, summary } = item;
+        return { key, item, chatId: chat.id, bot: bots.get(chat.botId), title: summary,
+          caption: [chat.title, chat.hostName].filter(Boolean).join(" · "),
+          onPress: () => openChat(chat.id, action.at === undefined ? undefined : { at: String(action.at) }) };
+      }
       if ("request" in item) {
         const { request } = item;
         const bot = bots.get(request.botId);
@@ -607,7 +615,7 @@ export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, a
           : choices?.length === 2 ? choices.join(" or ") : "Waiting for your answer";
         const caption = [request.sourceBotName ?? bot?.name, request.sourceHostName ?? request.hostName, detail].filter(Boolean).join(" · ");
         return {
-          key: "r" + request.id, chatId: request.chatId, bot, title: request.title, caption,
+          key, item, chatId: request.chatId, bot, title: request.title, caption,
           onPress: () => {
             if (typeof target !== "object" || target.pathname !== "/chat/[id]") return router.push(target);
             router.push({ pathname: "/chat/request", params: { id: request.id, chatId: target.params.id } });
@@ -616,14 +624,14 @@ export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, a
       }
       if ("run" in item) {
         const { run, label } = item;
-        return { key: "wf" + run.id, workflow: true, title: run.workflowName, caption: ["Approval needed", label, ago(run.startedAt)].filter(Boolean).join(" · "), onPress: () => openRuns(run.workflowId, run.id) };
+        return { key, item, workflow: true, title: run.workflowName, caption: ["Approval needed", label, ago(run.startedAt)].filter(Boolean).join(" · "), onPress: () => openRuns(run.workflowId, run.id) };
       }
       const { task } = item;
       const bot = task.botId ? bots.get(task.botId) : undefined;
-      const caption = [bot?.name, task.status === "review" ? "Ready for review" : "Blocked"].filter(Boolean).join(" · ");
-      return { key: "t" + task.id, bot, title: task.title, caption, onPress: () => task.sharedReview ? router.push({ pathname: "/work/tasks", params: { projectId: task.projectId, taskId: task.id } } as Href) : openTask(task.id) };
+      const caption = [bot?.name, task.hostName, task.status === "blocked" ? "Blocked" : item.summary].filter(Boolean).join(" · ");
+      return { key, item, bot, title: task.title, caption, onPress: () => task.sharedReview ? router.push({ pathname: "/work/tasks", params: { projectId: task.projectId, taskId: task.id } } as Href) : openTask(task.id) };
     });
-  }, [requests, workflowRuns, tasks, bots, access]);
+  }, [requests, workflowRuns, tasks, chats, bots, access]);
 }
 
 /** The plus at the top: New project, New task, New routine, as the person may. */
@@ -672,7 +680,7 @@ const WorkContent = memo(function WorkContent({
     const viewer = access(task.id);
     return task.status !== "archived" && viewer && (task.sharedReview !== undefined || memberCanAccessTask(task, viewer.personId));
   }), [allTasks, access]);
-  const needs = useNeeds(tasks, bots, access);
+  const needs = useNeeds(allTasks, bots, access);
   const projects = useCan("projects", "view");
   const sharedTasks = useCan("tasks", "view");
   const workflows = useCan("workflows", "view");

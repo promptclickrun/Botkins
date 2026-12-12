@@ -75,7 +75,8 @@ function readStringParam(params: Record<string, unknown> | undefined, key: strin
 }
 
 /** Whether a route is a modal, sheet, drawer, or transient redirect excluded from forward history. */
-export function isNonForwardableRoute(routeName: string): boolean {
+export function isNonForwardableRoute(routeName: string, params?: NavRouteSnapshot["params"]): boolean {
+  if (routeName === "chat/[id]" && params?.sheet === "1") return true;
   return NON_FORWARDABLE_ROUTES.has(routeName) || isSheet(routeName) || routeName.startsWith("open/");
 }
 
@@ -133,7 +134,7 @@ export function routeToForwardEntry(route: {
   name: string;
   params?: Record<string, unknown>;
 }): ForwardEntry | null {
-  if (!route.name || isNonForwardableRoute(route.name)) return null;
+  if (!route.name || isNonForwardableRoute(route.name, route.params)) return null;
 
   const params = route.params ?? {};
   const consumed = new Set<string>();
@@ -285,7 +286,7 @@ export function reduceForwardHistory(
   if (nextRoutes.length > prevRoutes.length && samePrefix(prevRoutes, nextRoutes, prevRoutes.length)) {
     const top = nextRoutes[nextRoutes.length - 1]!;
     // Opening a sheet, drawer, or modal overlay does not destroy forward history underneath.
-    if (isNonForwardableRoute(top.name)) {
+    if (isNonForwardableRoute(top.name, top.params)) {
       return { ...state, lastNav: next };
     }
     const topEntry = routeToForwardEntry(top);

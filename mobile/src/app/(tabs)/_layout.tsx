@@ -15,6 +15,9 @@ import { barTabs, botTabLabel, PINNABLE, type TabId } from "@/state/tabs";
 import { badgeColors, Glass, tint, useTheme } from "@/ui";
 import { IPAD_TAB_HEIGHT, iPadTabBottom, isTablet } from "@/ui/shape";
 
+// Start at the chosen destination even after its tab moves. Explicit links still win.
+export const unstable_settings = { initialRouteName: "index" };
+
 const icons = {
   index: { sf: { default: "face.smiling", selected: "face.smiling.inverse" }, md: "mood" },
   brief: { sf: { default: "tray", selected: "tray.fill" }, md: "inbox" },

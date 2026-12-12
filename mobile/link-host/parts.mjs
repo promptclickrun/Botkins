@@ -66,6 +66,7 @@ function chatSummary(chat) {
     ...(chat.context && { context: chat.context }),
     ...(chat.schedules?.length && { schedules: chat.schedules }),
     count: messages.length,
+    ...(chat.inboxActions?.length && { inboxActions: chat.inboxActions }),
     ...(last && { last: {
       role: last.role, text: clip(String(last.text ?? "").trim(), PREVIEW),
       ...(last.time && { time: last.time }), ...(last.botId && { botId: last.botId }),
@@ -280,7 +281,8 @@ export function baseParts(state, info, looks = {}, link = {}) {
     board: state.board ?? [],
     tasks: state.tasks ?? [],
     workflows: state.workflows ?? [],
-    workflowRuns: (state.workflowRuns ?? []).slice(0, RUN_LIST),
+    // The recent-history limit doesn't apply to work that still needs an answer.
+    workflowRuns: (state.workflowRuns ?? []).filter((r, i) => i < RUN_LIST || r.status === "waiting_approval" && r.pendingApproval),
     channels: state.channels ?? [],
     projects: state.projects ?? [],
     mcp: state.mcpServers ?? [],

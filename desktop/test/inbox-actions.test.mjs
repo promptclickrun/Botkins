@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { withInboxActions } from "../desktop/inbox-actions.mjs";
+import { handleChatA2uiAction } from "../desktop/a2ui-host.mjs";
+import { A2UI_BOTKINS_CATALOG_ID, applyA2uiMessages } from "../desktop/link/a2ui.mjs";
+
+const event = name => ({ event: { name } });
+const question = { id: "root", component: "QuestionCard", questions: [{ id: "q", prompt: "Pick", options: [{ id: "x", label: "X" }] }] };
+const surface = (id, ...components) => ({ surfaceId: id, components, dataModel: { value: "private content" } });
+const msg = (...a2uiSurfaces) => ({ role: "assistant", time: 10, a2uiSurfaces });
+const project = (messages, runs = []) => withInboxActions([{ id: "c", messages, activeFork: "now" }], runs)[0].inboxActions ?? [];
+
+const vote = { id: "vote", component: "ApprovalCard", title: "Review", approveAction: event("approve") };
+const step = { id: "decision", label: "Decide", child: vote.id };
+const deck = { id: "root", component: "CardDeck", completedPath: "/finished", steps: [step] };
+const list = { id: "root", component: "List", children: { componentId: vote.id, path: "/items" } };
+
+function liveCard(surfaceId, components, dataModel = {}) {
+  const createSurface = { surfaceId, catalogId: A2UI_BOTKINS_CATALOG_ID, components, dataModel };
+  const { surfaces } = applyA2uiMessages([], [{ version: "1.0", createSurface }], { now: 10, allowMembers: true });
+  const messages = [msg(surfaces.get(surfaceId))];
+  const ws = { chat: () => ({ id: "c", messages }), state: { runs: [] }, submit() {}, save() {} };
+  return {
+    rows: () => project(messages),
+    answer(sourceComponentId, name, index = 0) {
+      const actionId = `${surfaceId}:${sourceComponentId}:${name}:${index}`;
+      handleChatA2uiAction(ws, "c", { surfaceId, sourceComponentId, name, actionId });
+    },
+  };
+}
+
+test("a deck exposes only outstanding step decisions, then its explicit completion action", () => {
+  const single = liveCard("single", [deck, vote]);
+  assert.deepEqual(single.rows().map(r => r.kind), ["approval"]);
+  single.answer("vote:approve", "approve");
+  assert.deepEqual(single.rows(), []);
+
+  const final = { ...deck, completeAction: event("finish") };
+  assert.deepEqual(liveCard("pending", [final, vote]).rows().map(r => r.kind), ["approval"]);
+  const ready = liveCard("ready", [final, vote], { finished: [step.id] });
+  assert.deepEqual(ready.rows().map(r => r.kind), ["form"]);
+  ready.answer("root:complete", "finish");
+  assert.deepEqual(ready.rows(), []);
+});
+
+test("deck statuses respect step bindings, skipped steps and both completedPath representations", () => {
+  for (const finished of [[step.id], { decision: true }, { decision: "skipped" }]) {
+    assert.deepEqual(liveCard("complete", [deck, vote], { finished }).rows(), []);
+  }
+  const bound = { ...step, status: { "@path": "/state" } };
+  const other = { ...vote, id: "other" };
+  const steps = [bound, { ...step, id: "skip", child: other.id, status: "skipped" }];
+  const controls = [{ ...deck, steps }, vote, other];
+  assert.equal(liveCard("reopened", controls, { state: "pending", finished: [step.id] }).rows().length, 1);
+  assert.deepEqual(liveCard("resolved", controls, { state: "confirmed" }).rows(), []);
+  assert.deepEqual(liveCard("passive", [deck, { ...vote, approveAction: undefined }]).rows(), []);
+});
+
+test("repeated cards retire only the answered index and keep stable, opaque summary references", () => {
+  const items = [{ value: "private content" }, { value: "private content" }];
+  const card = liveCard("repeat", [list, vote], { items });
+  const before = card.rows();
+  assert.equal(before.length, 2);
+  assert.notEqual(before[0].key, before[1].key);
+  assert.ok(before.every(row => row.members === "chat" && row.at === 0));
+  assert.doesNotMatch(JSON.stringify(before), /private content|repeat|vote|items|scopePath|itemIndex/);
+  card.answer("vote:approve", "approve", 1);
+  assert.deepEqual(card.rows(), [before[0]]);
+  card.answer("vote:approve", "approve", 0);
+  assert.deepEqual(card.rows(), []);
+  assert.deepEqual(liveCard("empty", [list, vote], { items: [] }).rows(), []);
+  assert.equal(liveCard("limit", [list, vote], { items: Array(51).fill(1) }).rows().length, 50);
+});
+
+test("relative child paths and bound decisions use the rendered row's scope", () => {
+  const controls = [
+    { ...list, children: { componentId: "nested", path: "/groups" } },
+    { ...list, id: "nested", children: { componentId: "entry", path: "items" } },
+    { id: "entry", component: "Column", children: ["choice"] },
+    { id: "choice", component: "ActionRow", title: "Choose", status: { "@path": "state" }, actions: [{ id: "ok", label: "OK", action: event("accept") }] },
+  ];
+  const card = liveCard("nested", controls, { groups: [{ items: [{ state: "dismissed" }, { state: "pending" }] }, { items: [] }] });
+  assert.deepEqual(card.rows().map(r => r.kind), ["action"]);
+  card.answer("choice:ok", "accept", 1);
+  assert.deepEqual(card.rows(), []);
+});
+
+test("only reachable, pending, actionable components count; workflow resume belongs to the run", () => {
+  const yes = { id: "root", component: "ApprovalCard", approveAction: event("yes") };
+  const form = surface("survey", { id: "root", component: "Column", children: ["name", "send"] },
+    { id: "name", component: "TextField" }, { id: "send", component: "Button", action: event("submit") });
+  const questions = surface("choices", { ...question, status: { "@path": "/status" } });
+  const approval = surface("decision", yes);
+  const action = surface("action", { id: "root", component: "ActionRow", actions: [{ id: "ok", action: event("confirm") }] });
+  const messages = [msg(form, questions, approval, action, surface("passive", { ...yes, approveAction: null }),
+    surface("old", { ...yes, status: "approved" }), surface("empty", { ...question, questions: [] }),
+    surface("link", { id: "root", component: "Button", action: { functionCall: { "@call": "openUrl" } } }),
+    surface("orphan", { id: "root", component: "Text" }, { ...yes, id: "old" }),
+    { ...surface("resume", yes), workflow: { runId: "wf", onAction: "resume" } },
+    { ...surface("deleted", question), deleted: true })];
+  const rows = project(messages);
+  assert.deepEqual(rows.map(row => row.kind).sort(), ["action", "approval", "form", "question"]);
+  assert.doesNotMatch(JSON.stringify(rows), /private content|survey|choices|prompt|dataModel/);
+  form.acted = { "survey:send:submit:0": { route: "bot", actionName: "submit" } };
+  questions.dataModel.status = "submitted";
+  approval.state = "dismissed";
+  action.acted = { "action:root:ok:confirm:0": { route: "bot", actionName: "confirm" } };
+  assert.deepEqual(project(messages), []);
+});
+
+test("a real action receipt clears just its component in the next snapshot, including a stale run copy", () => {
+  const item = surface("pair", { id: "root", component: "Column", children: ["first", "second"] },
+    { ...question, id: "first" }, { ...question, id: "second" });
+  const messages = [msg(item)];
+  const runs = [{ id: "run", chatId: "c", a2uiSurfaces: [item] }];
+  const ws = { chat: () => ({ id: "c", messages }), state: { runs }, submit: () => {}, save: () => {} };
+  const before = project(messages, runs);
+  assert.equal(before.length, 2);
+  handleChatA2uiAction(ws, "c", { surfaceId: "pair", sourceComponentId: "first", name: "question_card.submit", actionId: "pair:first:question_card.submit:0" });
+  assert.deepEqual(project(messages, runs), [before[1]]);
+  messages[0].a2uiSurfaces[0].deleted = true;
+  assert.deepEqual(project(messages, runs), []);
+});
+
+test("an explicit dispatch and the current expired connection survive pagination, then clear in place", () => {
+  const actionCard = { id: "dispatch", state: "open", needsYou: true, dispatch: { prompt: "private content" } };
+  const messages = [{ ...msg(), actionCard, runId: "run" }, { ...msg(), actionCard: { ...actionCard, id: "info", needsYou: false } },
+    { ...msg(), actionCard: { ...actionCard, id: "dismiss-only", dispatch: undefined } }, ...Array.from({ length: 90 }, () => msg())];
+  const card = { id: "expired", toolkit: "app", status: "expired", updatedAt: 8 };
+  const runs = [{ id: "run", chatId: "c", connects: [card, { ...card, id: "waiting", toolkit: "other", status: "waiting" }] },
+    { id: "gone", chatId: "c", forkId: "old", connects: [{ ...card, toolkit: "past", id: "past" }] }];
+  assert.deepEqual(project(messages, runs).map(r => [r.kind, r.at]).sort(), [["action", 0], ["connection", 0]]);
+  actionCard.state = "dispatched";
+  card.status = "connected";
+  assert.deepEqual(project(messages, runs), []);
+  runs.push({ id: "stale", chatId: "c", connects: [{ ...card, status: "expired", updatedAt: 1 }] });
+  assert.deepEqual(project(messages, runs), []);
+});

@@ -148,7 +148,7 @@ const config: ExpoConfig = {
     ["expo-calendar", { calendarPermission: "Botkins reads and changes your calendar for your bots, when you turn on Calendar under Device access.", remindersPermission: "Botkins reads and changes your reminders for your bots, when you turn on Calendar under Device access." }],
     ["expo-contacts", { contactsPermission: "Botkins looks up and changes your contacts for your bots, when you turn on Contacts under Device access." }],
     ["expo-location", {
-      locationWhenInUsePermission: "Botkins tells your bots where you are when you turn on Location under Device access or pick coordinates for a place.",
+      locationWhenInUsePermission: "Botkins uses your approximate location for local weather when you enable it in Inbox. You can also pick a place or share your location with bots through Device access.",
       locationAlwaysPermission: "Botkins uses low-power region monitoring only if you turn on Places in Settings to detect when you arrive at or leave named places.",
       locationAlwaysAndWhenInUsePermission: "Botkins uses low-power region monitoring only if you turn on Places in Settings to detect when you arrive at or leave named places.",
       isIosBackgroundLocationEnabled: true,

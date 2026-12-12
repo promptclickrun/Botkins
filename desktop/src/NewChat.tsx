@@ -16,25 +16,30 @@ const GROUP_MAX = 6;
 export default function NewChat({
   state,
   project: preset,
+  groupOnly = false,
   open,
   fail,
 }: {
   state: State;
   /** A project the chat is made in, chosen before the dialog opened (a project's Chats). Only bots that may use it are offered. */
   project?: string;
+  /** Inbox's Group chat entry must not start a one-bot thread on a row click. */
+  groupOnly?: boolean;
   /** Shows the new chat. */
   open: (id: string) => Promise<void>;
   fail: (e: unknown) => void;
 }) {
-  const [picked, setPicked] = useState<string[]>([]);
+  const [selection, setPicked] = useState<string[]>([]);
+  const picked = selection.filter(id => state.bots.some(b => b.id === id));
+  const first = state.bots.find(b => b.id === picked[0]);
   const [projectId, setProjectId] = useState<string | undefined>(preset);
   const [folder, setFolder] = useState<string>();
   const [mode, setMode] = useState<ChatMode>("default");
   const [busy, setBusy] = useState(false);
   const toggle = (id: string) =>
-    setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length < GROUP_MAX ? [...p, id] : p));
+    setPicked(picked.includes(id) ? picked.filter(x => x !== id) : picked.length < GROUP_MAX ? [...picked, id] : picked);
   async function start(ids: string[]) {
-    if (busy) return;
+    if (busy || (groupOnly && ids.length < 2)) return;
     setBusy(true);
     try {
       let id: string;
@@ -59,36 +64,37 @@ export default function NewChat({
   const bots = fixed ? state.bots.filter((b) => canUseProject(state, b, fixed)) : state.bots;
   return (
     <>
-      <p className="chat-pick-intro">{fixed ? "Pick a bot. Tick bots to start a group chat." : "Pick a bot. Tick bots to add a project or start a group chat."}</p>
+      <p className="chat-pick-intro">{groupOnly ? "Choose two to six bots on the same computer." : fixed ? "Pick a bot. Tick bots to start a group chat." : "Pick a bot. Tick bots to add a project or start a group chat."}</p>
       {/* The bots as rows of one card: the tick box picks, the row starts a chat at once. */}
       {fixed && !bots.length && <p className="muted">No bot can use {fixed.name} yet. Give one access on the project's Access tab.</p>}
       <div className="chat-pick group">
         {bots.map((b) => {
           const on = picked.includes(b.id);
           const full = !on && picked.length >= GROUP_MAX;
+          const elsewhere = !!first && state.remote?.unified && (first.hostId ?? "local") !== (b.hostId ?? "local");
           return (
             <div className={"rowwrap group-row" + (on ? " selected" : "")} key={b.id}>
               <input
                 type="checkbox"
                 aria-label={"Pick " + b.name}
                 checked={on}
-                disabled={full}
-                title={full ? "A group chat holds up to 6 bots" : undefined}
+                disabled={full || elsewhere || busy}
+                title={elsewhere ? "Choose bots on the same computer" : full ? "A group chat holds up to 6 bots" : undefined}
                 onChange={() => toggle(b.id)}
               />
-              <button className="row" disabled={busy} onClick={() => void start([b.id])}>
+              <button className="row" disabled={busy || (groupOnly && (full || elsewhere))} onClick={() => groupOnly ? toggle(b.id) : void start([b.id])}>
                 <BotAvatar bot={b} size={40} />
                 <span className="rowtext">
                   <strong>{b.name}</strong>
-                  <small>{b.role}</small>
+                  <small>{[b.role, b.hostName].filter(Boolean).join(" · ")}</small>
                 </span>
-                <ArrowRight size={16} className="row-chevron" />
+                {!groupOnly && <ArrowRight size={16} className="row-chevron" />}
               </button>
             </div>
           );
         })}
       </div>
-      {picked.length > 0 && !fixed && (
+      {picked.length > 0 && !fixed && !groupOnly && (
         <ProjectPicker
           state={state}
           botIds={picked}
@@ -103,15 +109,15 @@ export default function NewChat({
           fail={fail}
         />
       )}
-      {picked.length > 0 && (
+      {(groupOnly || picked.length > 0) && (
         <div className="chat-pick-actions">
           <small>
             {group
               ? picked.length + " bots answer in turn. Group chats are text only."
-              : "1 bot picked. Tick another to make a group chat."}
+              : picked.length ? "1 bot picked. Tick another to make a group chat." : ""}
           </small>
-          <button className="btn primary" disabled={busy} onClick={() => void start(picked)}>
-            {group ? (
+          <button className="btn primary" disabled={busy || (groupOnly && !group)} onClick={() => void start(picked)}>
+            {group || groupOnly ? (
               <>
                 <Users size={16} /> Start group chat
               </>

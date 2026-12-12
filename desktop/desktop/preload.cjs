@@ -56,6 +56,8 @@ const api = {};
 for (const name of [
   "installedFaces", "faceCatalog", "installFace", "ensureFaces", "removeFace", "purgeFaces",
   "snapshot",
+  "inboxWeatherPermission",
+  "inboxWeatherArea",
   "pickPluginFolder",
   "plugins.marketplaces",
   "plugins.addMarketplace",
@@ -219,6 +221,7 @@ for (const name of [
   "deleteChat",
   "boardAct",
   "feedBrief",
+  "inboxTodos",
   "setFeedBrief",
   "goalCreate",
   "goalRead",

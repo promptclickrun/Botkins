@@ -569,6 +569,8 @@ export type ChatCardActionResult = {
   card: WorkflowActionCard;
 };
 export type Chat = {
+  /** Pending interactive decisions, projected by the host even when the chat is not open. */
+  inboxActions?: import("./shared/inboxDecisions").InboxAction[];
   /** A project's own chat ("project-chat-v1"): the person picks the agent, and its model, per message. */
   projectChat?: boolean;
   /** In a project chat: the agent of the person's last message there, who answers the next one by default. */
@@ -1093,6 +1095,7 @@ export interface WorkflowStepRun {
 }
 
 export interface WorkflowRun {
+  hostId?: string;
   id: string;
   workflowId: string;
   workflowName: string;
@@ -1761,6 +1764,8 @@ export type ModelHold = {
 };
 
 export type State = {
+  /** The viewer's decision grants on each joined member computer, independent of Settings. */
+  inboxMembers?: Record<string, import("./shared/inboxDecisions").InboxMember>;
   modelPickerHosts?: Record<string, { defaults: import("./shared/modelPicker").PickerDefaults; memberId?: string; agents?: string[]; today?: string[] }>;
   /** Models and providers on hold ("model-failover-v1"), soonest to end first. */
   modelHolds?: ModelHold[];
@@ -2151,6 +2156,8 @@ declare global {
     /** The app, as its page reaches it (desktop/preload.cjs). */
     botkins: {
       snapshot(): Promise<State>;
+      inboxWeatherPermission(action: "check" | "request" | "denied" | "disable"): Promise<import("./shared/inboxWeather").WeatherAccess>;
+      inboxWeatherArea(cancel?: boolean): Promise<{ latitude: number; longitude: number } | null>;
       installedFaces(): Promise<import("./downloadedFaces").InstalledFace[]>;
       faceCatalog(): Promise<import("../desktop/link/face-market.mjs").MarketFace[]>;
       installFace(id:string): Promise<import("./downloadedFaces").InstalledFace[]>;
@@ -2487,6 +2494,7 @@ declare global {
       boardAct(id: string, action: "read" | "unread" | "clear" | "done" | "reopen" | "yes" | "goal" | "notToday" | "up" | "down" | "delete", value?: string): Promise<string | undefined>;
       /** Reads this person's steerable Feed Brief ("feed-brief-v1"). */
       feedBrief(): Promise<FeedBriefState>;
+      inboxTodos(request: import("./shared/inboxTodos").InboxTodoRequest, guard: { hostId: string; selection: number }): Promise<import("./shared/inboxTodos").InboxTodoView>;
       /** Saves this person's steerable Feed Brief ("feed-brief-v1") and queues one fresh Feed post when text changed. */
       setFeedBrief(text: string): Promise<FeedBriefSaveResult>;
       /** Creates a top-level goal or level-1 subgoal ("goal-workspaces-v1"). */

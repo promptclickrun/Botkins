@@ -1,0 +1,82 @@
+// Offline renderer smoke: fake clock and network result, real clock math, artwork and header.
+import { build } from 'esbuild';
+import { strict as assert } from 'node:assert';
+import { chromium } from '@playwright/test';
+import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const result = await build({
+  absWorkingDir: root, write: false, bundle: true, format: 'iife', jsx: 'automatic', outdir: 'out',
+  define: { 'process.env.NODE_ENV': '"production"' },
+  stdin: { resolveDir: root, loader: 'tsx', contents: `
+    import { createRoot } from 'react-dom/client';
+    import { InboxDaybreak } from './src/InboxDaybreak';
+    const root = createRoot(document.body.appendChild(document.createElement('main')));
+    const original = Date.now;
+    window.show = (hour, code, active, mode) => {
+      const at = Date.UTC(2026, 11, 12, hour);
+      Date.now = () => at;
+      document.documentElement.style.setProperty('--canvas', mode === 'dark' ? '#13151b' : '#fff');
+      document.documentElement.style.setProperty('--ink', mode === 'dark' ? '#fff' : '#151525');
+      window.demoReading = {status:code < 0 ? 'denied' : 'ready', weather: code < 0 ? null : {
+        observedAt: at, code, tempC: 16, lowC: 10, highC: 18, precipChance: 70, zone: 'UTC',
+        cloudPct: code ? 90 : 0, windDegrees: 270, windKmh: 25, gustKmh: 60, precipMm: code ? 3 : 0,
+        sunrise: Date.UTC(2026,11,12,6), sunset: Date.UTC(2026,11,12,18)
+      }, enable: () => { window.didEnable = true; }, disable: () => { window.didDisable = true; }};
+      root.render(<InboxDaybreak key={hour+'-'+code+'-'+active} state={{profile:{profile:{name:'Alex Chen'}},
+        settings:{timezones:{home:'UTC'},appearance:{avatarAnimations:active}}}}>
+        <button type="button" style={{height:40}}>New</button>
+      </InboxDaybreak>);
+    };
+  ` },
+  plugins: [{ name: 'inbox-weather-source', setup(plugin) {
+    plugin.onResolve({ filter: /\/useInboxWeather$/ }, () => ({ path: 'test', namespace: 'weather' }));
+    plugin.onLoad({ filter: /.*/, namespace: 'weather' }, () => ({ contents: 'export const useInboxWeather = () => window.demoReading' }));
+  } }],
+});
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || chromium.executablePath() });
+try {
+  const page = await browser.newPage({ offline: true, locale: 'en-US', reducedMotion: 'reduce' });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.setContent('<!doctype html><meta charset="utf-8"><style>html {font:16px system-ui;background:var(--canvas)}*{box-sizing:border-box}body{margin:0}main{min-height:250vh}button{font:inherit}</style>');
+  await page.addStyleTag({ content: result.outputFiles.find(f => f.path.endsWith('.css')).text });
+  await page.addScriptTag({ content: result.outputFiles.find(f => f.path.endsWith('.js')).text });
+  const header = page.locator('.daybreak');
+  const color = () => page.locator('.daybreak-art stop').first().getAttribute('stop-color');
+  for (const width of [320, 760, 1220]) {
+    await page.setViewportSize({width, height: 700});
+    const palette = [];
+    for (const [hour, code] of [[6,0],[12,0],[18,0],[23,0],[15,99],[16,75],[17,45],[14,-1]]) {
+      for (const mode of ['light','dark']) {
+        await page.evaluate(args => window.show(...args), [hour, code, true, mode]);
+        await page.waitForFunction(() => document.querySelectorAll('.daybreak-art svg path').length > 5);
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+        assert.deepEqual(errors, []);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+        assert.equal(await page.evaluate(() => document.getAnimations().some(a => a.playState === 'running')), false);
+        const sky = await color();
+        if (mode === 'light') palette.push(sky);
+        else assert.equal(sky, palette.at(-1), 'appearance changed daylight');
+        if (process.env.INBOX_CAPTURES) await header.screenshot({ path: resolve(process.env.INBOX_CAPTURES, `header-${width}-${hour}-${mode}.png`) });
+      }
+    }
+    assert.equal(new Set(palette.slice(0, 4)).size, 4);
+    await page.locator('.daybreak-weather').click();
+    await page.getByRole('dialog').getByText('Location off').waitFor();
+    await page.getByRole('button', { name: 'Turn off local weather' }).click();
+    assert.equal(await page.evaluate(() => window.didDisable), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.getByRole('dialog').count(), 0);
+  }
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.evaluate(() => window.show(10, 63, true, 'light'));
+  await page.waitForFunction(() => document.getAnimations().some(a => a.playState === 'running'));
+  await page.evaluate(() => window.scrollTo(0, 850));
+  await page.waitForFunction(() => !document.getAnimations().some(a => a.playState === 'running'));
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForFunction(() => document.getAnimations().some(a => a.playState === 'running'));
+  assert.deepEqual(errors, []);
+  console.log('Daybreak passed: 48 width, theme and condition combinations; sheet; motion; offscreen pause and resume.');
+} finally { await browser.close(); }

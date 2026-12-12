@@ -9,6 +9,7 @@ import { SettingsLink } from "./SettingsNavigation";
 import type { SectionId } from "./settingsLayout";
 import { Button, Slider } from "glisse";
 import type { Preferences as Values, Appearance, Bot, HarnessStatus, QuickChatStatus, TaskLimits } from "./types";
+import { readStartScreen, saveStartScreen, START_SCREENS } from "./startScreen";
 import { BackdropPreview } from "./Backdrop";
 import { ThinkingSlider } from "./ThinkingSlider";
 import { thinkingStyles, thinkingStyleOf } from "./shared/thinkingScene";
@@ -532,6 +533,7 @@ export function AppearanceStudio({ appearance, bot }: { appearance: Appearance; 
 
 /** Settings › Appearance: the theme for light and dark, contrast, font, text size, chat bubbles and what a conversation shows. */
 export function AppearanceSettings({ settings, change, fail, bot, open, manageConversations }: Props & { bot?: Bot; open: (id: SectionId) => void; manageConversations: boolean }) {
+  const [startScreen, setStartScreen] = useState(readStartScreen);
   const a = settings.appearance;
   const update = (p: Partial<Appearance>) => change({ appearance: p }).catch(fail);
   const toggle = (p: Patch) => void change(p).catch(fail);
@@ -587,6 +589,13 @@ export function AppearanceSettings({ settings, change, fail, bot, open, manageCo
   return (
     <>
       <AppearanceStudio appearance={a} bot={bot} />
+      <section className="set-group">
+        <h3>Start screen</h3>
+        <Choices label="Start screen" value={startScreen} options={START_SCREENS} onChange={next => {
+          try { saveStartScreen(next); setStartScreen(next); }
+          catch { fail(new Error("Couldn’t save the start screen on this device.")); }
+        }} />
+      </section>
       <section className="set-group">
         <h3>Mode</h3>
         <div role="radiogroup" className="set-mode" aria-label="Light or dark" onKeyDown={rove}>

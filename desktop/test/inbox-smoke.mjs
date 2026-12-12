@@ -21,10 +21,14 @@ const { output } = await build({
     import "./ui.css";
     import "./sidebar.css";
     import "./redo.css";
-    const root = createRoot(document.querySelector("main"));
+    let root = createRoot(document.querySelector("main"));
+    window.remount = () => { root.unmount(); root = createRoot(document.querySelector("main")); };
     window.draw = state => {
+      window.current = state;
       window.count = inboxCount(state);
       root.render(<Inbox state={state} openTask={t => window.events.push(t.id)} openChat={id => window.events.push(id)}
+        openMain={b => window.events.push(b.id)} newChat={() => window.events.push("chat")} newGroup={() => window.events.push("group")}
+        newTodo={() => window.events.push("todo")}
         openProject={id => window.events.push(id)} fail={e => { throw e }} back={() => {}} openActivity={() => {}} />);
     };
     window.appearance = theme => applyAppearance({ theme, colorTheme: "ink", contrast: 0, textSize: "default", font: "system", bubble: "theme" });
@@ -43,6 +47,7 @@ const question = { ...base, id: "q", kind: "question", title: "Which train?", fr
 const permission = { ...base, id: "a", time: now - 1, kind: "permission", title: "Read schedule?", remember: "reading" };
 const review = { id: "review", botId: bot.id, title: "Review itinerary", status: "review", review: "person", result: "Two days on the coast.", updatedAt: now - 3, chatId: chat.id };
 const state = {
+  settings: { showUpdates: true },
   requests: [question, permission], bots: [bot], chats: [chat], tasks: [review], projects: [{ id: "coast", name: "Coast weekend" }],
   streams: {}, intents: {}, runs: [{ id: "tickets", status: "Completed", title: "Train tickets", time: now, chatId: chat.id }],
 };
@@ -53,12 +58,16 @@ try {
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
-  await page.setContent('<title>Inbox</title><main style="height:100vh;display:flex;flex-direction:column"></main>');
+  // An isolated origin exercises the real viewer's local storage, without a server.
+  await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: '<!doctype html><title>Inbox</title><main style="height:100vh;display:flex;flex-direction:column"></main>' }));
+  await page.goto("http://localhost/inbox");
   await page.evaluate(() => {
     window.events = [];
     window.botkins = {
       respond: async (id, reply) => window.events.push([id, reply]),
+      savedCredentials: async () => ({ entries: [] }),
       reviewTask: async (...args) => window.events.push(args),
+      setBotFlags: async (id, patch) => window.draw({ ...window.current, bots: window.current.bots.map(b => b.id === id ? { ...b, ...patch } : b) }),
     };
   });
   await page.addStyleTag({ content: output.find(f => f.fileName.endsWith(".css")).source });
@@ -73,6 +82,23 @@ try {
   const input = page.getByRole("textbox");
   await draw({});
   await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
+  const sections = () => page.locator(".inbox section[aria-label]:not(.request-panel)").evaluateAll(nodes => nodes.map(n => n.ariaLabel));
+  assert.deepEqual((await sections()).slice(0, 3), ["Needs you", "Your bots", "While you were away"]);
+  const questionRow = button(/Which train/);
+  await expect(questionRow).toHaveAttribute("aria-expanded", "true");
+  await questionRow.click();
+  await expect(input).toHaveCount(0);
+  await questionRow.press("Enter");
+  await expect(input).toHaveCount(1);
+  await button("New").click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Chat", "Group chat", "To do"]);
+  await shot("menu");
+  await button("New").click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await button("New").press("Enter");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await page.evaluate(() => window.events.splice(0)), ["todo"]);
   await shot("wide");
   assert.equal(await page.evaluate(() => window.count), 3);
   await page.getByRole("radio", { name: /Morning/ }).click();
@@ -122,7 +148,7 @@ try {
   await expect(button(/Train tickets/)).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 730 });
   await page.evaluate(() => window.appearance("dark"));
-  await button(/Review itinerary/).click();
+  await button(/Review itinerary/).press("ArrowRight");
   await expect(page.getByText(review.result)).toBeVisible();
   await shot("small");
   await button("Back to Inbox").click();
@@ -130,8 +156,11 @@ try {
   assert.equal(await page.evaluate(() => document.body.scrollWidth), 390);
   await button("Show decisions only").click();
   await draw({ requests: [], tasks: [], runs: [] });
-  await expect(page.getByRole("status")).toHaveText("Your inbox is clear.");
-  await draw({ requests: [], tasks: [], runs: [{ ...state.runs[0], status: "Working" }], streams: { thread: "Checking departures" } });
+  await expect(button(/Scout, Main chat/)).toBeVisible();
+  assert.equal((await sections())[0], "Your bots");
+  await expect(page.getByRole("heading", { name: "Needs you" })).toHaveCount(0);
+  await draw({ requests: [], tasks: [], runs: [{ ...state.runs[0], status: "Working", todos: [{ status: "done" }, { status: "in_progress" }] }], streams: { thread: "Checking departures " } });
+  await expect(button(/Train tickets/)).toContainText("1 of 2 steps");
   await button(/Train tickets/).click();
   await expect(page.getByText("Checking departures", { exact: true })).toBeVisible();
   await draw({ requests: [], tasks: [], streams: { thread: "Another turn" } });
@@ -148,6 +177,56 @@ try {
   await input.fill("B");
   await button("Send answer").click();
   assert.deepEqual(await page.evaluate(() => window.events.at(-1)), ["next-form", { action: "accept", content: { stop: "B" } }]);
+  // No values are entered in protected inputs. Only the standard request panel can submit them.
+  await draw({ requests: [{ ...base, id: "private", kind: "secure", title: "Private field", fields: [{ kind: "password", key: "value", label: "Private" }] }], tasks: [], runs: [] });
+  const secure = page.getByRole("region", { name: "Secure input request" });
+  await expect(secure.locator('input[type="password"]')).toBeVisible();
+  await expect(button("Allow this use")).toBeVisible();
+  await draw({ requests: [{ ...permission, id: "script", review: true, detail: "Review the full operation" }], tasks: [], runs: [] });
+  await expect(page.getByText("Review the full operation")).toBeVisible();
+  await button("Allow once").click();
+  assert.deepEqual(await page.evaluate(() => window.events.at(-1)), ["script", { action: "approve", reviewed: true }]);
+  const second = { ...bot, name: "Fern", id: "f" };
+  const clear = { requests: [], tasks: [], bots: [bot, second] };
+  await draw(clear);
+  await expect(button(/Fern, Main chat/)).toHaveCount(0);
+  await button("Edit pinned bots").click();
+  await button("Pin Fern").click();
+  await expect(button("Unpin Fern")).toBeVisible();
+  await button("Done").click();
+  await expect(button(/Scout, Main chat/)).toHaveCount(0);
+  await button("Edit pinned bots").click();
+  await button("Pin Scout").click();
+  await button("Done").click();
+  const names = () => page.locator(".inbox-bot").evaluateAll(nodes => nodes.map(n => n.ariaLabel));
+  await button(/Scout, Main chat/).press("Alt+ArrowRight");
+  assert.deepEqual(await names(), ["Fern, Main chat", "Scout, Main chat"]);
+  await page.evaluate(() => { window.remount(); window.draw(window.current); });
+  await expect(button(/Fern, Main chat/)).toBeVisible();
+  assert.deepEqual(await names(), ["Fern, Main chat", "Scout, Main chat"]);
+  await button(/Fern, Main chat/).dragTo(button(/Scout, Main chat/));
+  assert.deepEqual(await names(), ["Scout, Main chat", "Fern, Main chat"]);
+  const updates = page.getByRole("region", { name: "While you were away" });
+  await updates.locator(".inbox-item").press("j");
+  await expect(page.locator(".inbox-reader")).toHaveCount(0);
+  await button("Clear Train tickets").click();
+  await expect(updates).toHaveCount(0);
+  await button("Undo").click();
+  const box = await updates.locator(".inbox-item").boundingBox();
+  await page.mouse.move(box.x + box.width - 10, box.y + 25);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 10, box.y + 25, { steps: 8 });
+  await page.mouse.up();
+  await expect(updates).toHaveCount(0);
+  await page.evaluate(() => { window.remount(); window.draw(window.current); });
+  await expect(button(/Fern, Main chat/)).toBeVisible();
+  await expect(updates).toHaveCount(0);
+  await draw({ ...clear, profile: { profile: { profileId: "another" } } });
+  await expect(updates).toBeVisible();
+  await draw({ ...clear, requests: Array.from({ length: 27 }, (_, i) => ({ ...permission, id: String(i) })) });
+  await expect(page.locator('[aria-label="Needs you"] .inbox-item')).toHaveCount(27);
+  assert.equal(await page.evaluate(() => window.count), 27);
+  await expect(updates).toHaveCount(0);
   assert.deepEqual(errors, []);
   console.log("Inbox: selection, answers, approvals, reviews, history, routes, keyboard, filter and narrow layout passed");
 } finally {

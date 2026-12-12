@@ -1,22 +1,98 @@
 // Inbox also opens as a page under PageRoot.
 import { router } from "expo-router";
-import { Activity, CircleDashed, MessageCircle, Search, SquarePen, Workflow } from "lucide-react-native";
-import { memo, useMemo } from "react";
-import { View } from "react-native";
+import { MenuView } from "@react-native-menu/menu";
+import { ChevronDown, ChevronUp, CircleDashed, MessageCircle, Plus, Search, Workflow } from "lucide-react-native";
+import { memo, type ReactNode, useMemo, useState } from "react";
+import { useWindowDimensions, View } from "react-native";
 import { openPlace } from "@/features/all/open";
 import { openChat } from "@/features/chat/navigate";
+import { RequestPanel } from "@/features/chat/RequestPanel";
+import { runningChatIds } from "@/features/chat/sections";
 import { StudioCover } from "@/features/projects/StudioCover";
 import { openProject, openTask, useNeeds } from "@/features/work/Work";
-import { useWorkAccess } from "@/features/home/useWorkAccess";
-import type { Bot, BotTask, ChatSummary, Project } from "@/link/types";
-import { useBots, useCan, useChats, useMember, usePart, useReady } from "@/state/hooks";
+import { useWaitingAvailability, useWorkAccess } from "@/features/home/useWorkAccess";
+import type { AgentRequest, BoardItem, Bot, BotTask, ChatSummary, Project } from "@/link/types";
+import { useBots, useChats, usePart, useReady } from "@/state/hooks";
+import { isNodeJobRequest } from "@/state/pushRouting";
 import { useApp } from "@/state/store";
 import { ago } from "@/state/time";
 import { offlineComputersNote } from "@/state/unified";
-import { BotAvatar, Group, IconButton, IconTile, Loading, Page, radius, Row, space, T, Tap, useFrozenWhenHidden, useTheme } from "@/ui";
-import { briefThreads, chatBotId } from "./briefActivity";
+import { BotAvatar, BreathDot, Button, Glass, Group, IconButton, IconTile, Loading, Page, radius, Row, space, T, Tap, useFrozenWhenHidden, useTheme } from "@/ui";
+import { shownText } from "@/ui/shownText";
+import { type AccessFor, briefThreads, chatBotId } from "./briefActivity";
+import { type InboxUpdate, inboxChatChoices, inboxUpdates, progressText } from "./inbox";
 import { InboxBots } from "./InboxBots";
+import { InboxUpdates } from "./InboxUpdates";
 import { openSearch } from "./Search";
+
+export type BriefProps = {
+  renderHeader?: (actions: ReactNode) => ReactNode;
+  onViewportChange?: () => void;
+  renderUpdateArt?: (row: InboxUpdate) => ReactNode;
+  todos?: ReactNode;
+  onNewTodo?: () => void;
+};
+
+function NewMenu({ bots, access, onNewTodo }: { bots: Bot[]; access: AccessFor; onNewTodo?: () => void }) {
+  const { colors } = useTheme();
+  const { one, group } = inboxChatChoices(bots, access);
+  const actions = [
+    ...(one.length ? [{ id: "one", title: "Chat", image: "bubble.left" }] : []),
+    ...(group.length ? [{ id: "group", title: "Group chat", image: "person.2" }] : []),
+    ...(onNewTodo ? [{ id: "todo", title: "To do", image: "checkmark.square" }] : []),
+  ];
+  if (!actions.length) return null;
+  return (
+    <MenuView title="New" actions={actions} onPressAction={({ nativeEvent: { event } }) => {
+      if (!actions.some(action => action.id === event)) return;
+      if (event === "todo") onNewTodo?.();
+      else router.push({ pathname: "/chat/new", params: { inbox: event } });
+    }}>
+      <View accessible accessibilityRole="button" accessibilityLabel="New">
+        <Glass interactive style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" }}>
+          <Plus size={22} color={colors.ink} />
+        </Glass>
+      </View>
+    </MenuView>
+  );
+}
+
+type Need = ReturnType<typeof useNeeds>[number];
+
+function Decision({ need, request, first, expanded, toggle }: { need: Need; request?: AgentRequest; first: boolean; expanded: boolean; toggle: () => void }) {
+  const { colors } = useTheme();
+  const { height } = useWindowDimensions();
+  const title = request?.kind === "permission" ? shownText(need.title) : need.title;
+  const inline = request && !isNodeJobRequest(request) && request.kind !== "secure";
+  const action = need.workflow ? "Review workflow" : request?.kind === "secure" ? "Open secure input" : need.chatId ? "Review request" : "Review task";
+  const Arrow = expanded ? ChevronUp : ChevronDown;
+  return (
+    <View style={{ gap: space.sm, padding: space.md, borderRadius: radius.lg, backgroundColor: first || expanded ? colors.warningSoft : colors.surface }}>
+      <Tap accessibilityLabel={title} accessibilityHint={need.caption} accessibilityState={{ expanded }}
+        onPress={toggle} hitSlop={0} style={{ flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 48 }}>
+        {need.bot ? <BotAvatar bot={need.bot} still size={44} /> : <IconTile icon={need.workflow ? Workflow : CircleDashed} size={44} color={colors.warning} />}
+        <View style={{ flex: 1, gap: space.xs }}>
+          <T variant="headline" numberOfLines={expanded ? 0 : 2}>{title}</T>
+          <T variant="footnote" color="ink2" numberOfLines={expanded ? 0 : 2}>{need.caption}</T>
+        </View>
+        <Arrow color={colors.ink2} size={18} />
+      </Tap>
+      {expanded && (inline ? (
+        <RequestPanel key={request.id} request={request} bot={need.bot} maxHeight={Math.max(240, height * 0.6)} />
+      ) : <Button title={action} onPress={need.onPress} />)}
+    </View>
+  );
+}
+
+function ProgressRow({ chatId, title, caption, bot, task, onPress }: {
+  chatId?: string; title: string; caption: string; bot?: Bot; task: boolean; onPress: () => void;
+}) {
+  const { colors } = useTheme();
+  const text = useApp(state => chatId ? progressText(state.running[chatId] ?? state.parts.runs?.find(run => run.chatId === chatId && run.status === "Working")) : undefined);
+  return <Row leading={bot ? <BotAvatar bot={bot} still size={44} /> : <IconTile icon={task ? CircleDashed : MessageCircle} size={44} />}
+    title={title} titleLines={2} subtitle={[caption, text].filter(Boolean).join(" · ")} subtitleLines={2}
+    trailing={<BreathDot color={colors.success} />} onPress={onPress} />;
+}
 
 function Heading({ title, count, label, onPress }: { title: string; count?: number; label: string; onPress: () => void }) {
   const { colors } = useTheme();
@@ -54,11 +130,10 @@ function RecentProject({ project, tasks }: { project: Project; tasks?: BotTask[]
   );
 }
 
-const BriefContent = memo(function BriefContent({ allBots, chats, tasks, projects }: {
-  allBots: Bot[]; chats: ChatSummary[]; tasks?: BotTask[]; projects?: Project[];
-}) {
-  const { colors } = useTheme();
-  const access = useWorkAccess();
+const BriefContent = memo(function BriefContent({ allBots, chats, tasks, projects, board, access, todos, renderUpdateArt }: {
+  allBots: Bot[]; chats: ChatSummary[]; tasks?: BotTask[]; projects?: Project[]; board?: BoardItem[]; access: AccessFor;
+} & Pick<BriefProps, "todos" | "renderUpdateArt">) {
+  const primary = useApp(state => state.pairing?.serverId ?? state.parts.meta?.serverId ?? "");
   const active = useApp((state) => state.parts.live?.active);
   const streams = useApp((state) => state.parts.live?.streams);
   const speakers = useApp((state) => state.parts.live?.speakers);
@@ -67,45 +142,35 @@ const BriefContent = memo(function BriefContent({ allBots, chats, tasks, project
   const shown = useMemo(() => allBots.filter((bot) => access(bot.id)?.view), [allBots, access]);
   const bots = useMemo(() => new Map(shown.map((bot) => [bot.id, bot])), [shown]);
   const needs = useNeeds(tasks, bots, access);
-  const preview = needs.slice(0, 2);
-  const { progress, resume } = useMemo(() => briefThreads({ chats, tasks, live }, access), [chats, tasks, live, access]);
+  const [selected, setSelected] = useState<string>();
+  const updates = useMemo(() => inboxUpdates({ chats, tasks, board, live }, access, primary), [chats, tasks, board, live, access, primary]);
+  const { progress, resume } = useMemo(() => {
+    const running = runningChatIds(live);
+    const threads = chats.filter(chat => access(chat.id)?.viewChats && (!chat.unread || running.has(chat.id)));
+    return briefThreads({ chats: threads, tasks, live }, access);
+  }, [chats, tasks, live, access]);
   const recent = useMemo(() => projects?.filter((project) => access(project.id)?.personId === "owner").sort((a, b) => b.lastUsed - a.lastUsed), [projects, access]);
   const resumeBot = resume && bots.get(chatBotId(resume));
-  const inset = space.lg + 48 + space.md;
+  const inset = space.lg + 44 + space.md;
   return (
     <>
+      {needs.length > 0 && (
+        <View style={{ gap: space.sm }}>
+          <Heading title="Needs you" count={needs.length} label="See all decisions in Work" onPress={() => openPlace("work")} />
+          {needs.map((need, index) => {
+            const key = JSON.stringify([primary, need.key, need.chatId, access(need.chatId ?? need.bot?.id ?? "")?.personId]);
+            return <Decision key={key} need={need} request={"request" in need.item ? need.item.request : undefined} first={index === 0}
+              expanded={selected === key} toggle={() => setSelected(selected === key ? undefined : key)} />;
+          })}
+        </View>
+      )}
       {shown.length > 0 && (
-        <InboxBots bots={shown} access={access} statusOf={(id) =>
+        <InboxBots bots={shown} chats={chats} primary={primary} access={access} statusOf={(id) =>
           needs.some((item) => item.bot?.id === id) ? "Needs you" : progress.some((item) => item.botId === id) ? "Working" : undefined
         } />
       )}
-      {needs.length ? (
-        <View>
-          <Heading title="Requests" count={needs.length} label="See all requests" onPress={() => openPlace("work")} />
-          <Group flat inset={inset}>
-            {preview.map((need) => (
-              <Row
-                key={need.key}
-                leading={need.bot ? <BotAvatar bot={need.bot} still size={48} /> : <IconTile icon={need.workflow ? Workflow : CircleDashed} size={48} color={colors.warning} />}
-                title={need.title}
-                titleLines={2}
-                subtitle={need.caption}
-                subtitleLines={2}
-                chevron
-                onPress={need.onPress}
-              />
-            ))}
-          </Group>
-        </View>
-      ) : resume ? (
-        <View>
-          <Heading title="Continue" label="See all chats" onPress={() => openPlace("chats")} />
-          <Group flat>
-            <Row leading={resumeBot ? <BotAvatar bot={resumeBot} still size={48} /> : <IconTile icon={MessageCircle} size={48} />}
-              title={resume.title} subtitle={[resumeBot?.name, ago(resume.time)].filter(Boolean).join(" · ")} chevron onPress={() => openChat(resume.id)} />
-          </Group>
-        </View>
-      ) : null}
+      <InboxUpdates rows={updates} bots={bots} renderUpdateArt={renderUpdateArt} />
+      {todos}
       {progress.length > 0 && (
         <View>
           <Heading title="In progress" label="See all activity" onPress={() => router.push("/work/activity")} />
@@ -115,16 +180,24 @@ const BriefContent = memo(function BriefContent({ allBots, chats, tasks, project
               const project = recent?.find((entry) => entry.id === row.projectId);
               const task = row.kind === "task";
               return (
-                <Row
+                <ProgressRow
                   key={row.kind + row.id}
-                  leading={bot ? <BotAvatar bot={bot} still size={48} /> : <IconTile icon={task ? CircleDashed : MessageCircle} size={48} />}
+                  task={task} bot={bot} chatId={task ? tasks?.find(item => item.id === row.id)?.chatId : row.id}
                   title={row.title}
-                  subtitle={[bot?.name, project?.name ?? (task ? "Task" : "Chat")].filter(Boolean).join(" · ")}
-                  trailing={<Activity size={20} color={colors.success} />}
-                  onPress={() => task ? openTask(row.id) : openChat(row.id)}
+                  caption={[bot?.name, project?.name ?? (task ? "Task" : "Chat")].filter(Boolean).join(" · ")}
+                  onPress={() => task ? openTask(row.id) : openChat(row.id, { sheet: "1" })}
                 />
               );
             })}
+          </Group>
+        </View>
+      )}
+      {resume && (
+        <View>
+          <Heading title="Resume" label="See all chats" onPress={() => openPlace("chats")} />
+          <Group flat>
+            <Row leading={resumeBot ? <BotAvatar bot={resumeBot} still size={44} /> : <IconTile icon={MessageCircle} size={44} />}
+              title={resume.title} subtitle={[resumeBot?.name, ago(resume.time)].filter(Boolean).join(" · ")} chevron onPress={() => openChat(resume.id, { sheet: "1" })} />
           </Group>
         </View>
       )}
@@ -138,28 +211,31 @@ const BriefContent = memo(function BriefContent({ allBots, chats, tasks, project
   );
 });
 
-export default function Brief() {
+export default function Brief({ renderHeader, onViewportChange, todos, onNewTodo, renderUpdateArt }: BriefProps) {
   const ready = useReady();
-  const member = useMember();
-  const canView = useCan("agents", "view");
-  const canChat = useCan("chats", "create");
-  const online = useApp((state) => state.synced && state.link === "online");
+  const availability = useWaitingAvailability();
+  const access = useWorkAccess();
   const offline = useApp((state) => state.unified && state.link === "online"
     ? offlineComputersNote(state.unifiedHosts.filter((host) => host.included && host.state !== "online").length) : undefined);
   const allBots = useBots();
   const chats = useChats();
   const tasks = usePart("tasks");
   const projects = usePart("projects");
-  const data = useFrozenWhenHidden({ allBots, chats, tasks, projects: member ? undefined : projects });
+  const board = usePart("board");
+  const data = useFrozenWhenHidden({ allBots, chats, tasks, projects, board, access });
+  const actions = (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+      {data.allBots.some(bot => data.access(bot.id)?.view) && <IconButton icon={Search} label="Search" size={44} variant="glass" onPress={openSearch} />}
+      <NewMenu bots={data.allBots} access={data.access} onNewTodo={onNewTodo} />
+    </View>
+  );
   return (
-    <Page tab title="Inbox" contentStyle={{ gap: space.sm }} actions={
-      <>
-        {canView && <IconButton icon={Search} label="Search" variant="glass" onPress={openSearch} />}
-        {canChat && <IconButton icon={SquarePen} label="New chat" variant="glass" disabled={!online} onPress={() => router.push("/chat/new")} />}
-      </>
-    }>
-      {offline && <T variant="footnote" color="warning" accessibilityLiveRegion="polite">{offline}</T>}
-      {ready ? <BriefContent {...data} /> : <Loading />}
+    <Page tab keyboard title={renderHeader ? undefined : "Inbox"} actions={renderHeader ? undefined : actions} onViewportChange={onViewportChange}>
+      {renderHeader?.(actions)}
+      {ready && availability !== "live" && <T variant="footnote" color="warning" accessibilityLiveRegion="polite">
+        {offline || (availability === "offline" ? "Reconnect to check pending requests." : availability === "partial" ? "Some computers haven’t synced. More requests may be waiting." : "Checking for requests…")}
+      </T>}
+      {ready ? <BriefContent {...data} todos={todos} renderUpdateArt={renderUpdateArt} /> : <Loading />}
     </Page>
   );
 }

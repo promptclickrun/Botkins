@@ -109,19 +109,22 @@ export class Reminders {
   /** Looks for what is waiting and sends what is due. Answers what it sent. Called with the schedulers, every few seconds. */
   tick(now = Date.now()) {
     const { ws } = this;
-    if (!this.on || ws.closing) return [];
+    if (!this.on || ws.closing || ws.batchingSave) return [];
     const zone = localZone();
     // Held, not dropped: what still waits when quiet hours end is sent then.
     if (inQuietHours(ws.state.settings.notifications?.quietHours, new Date(now), zone)) return [];
     const requests = ws.interactions?.snapshot?.() ?? [];
     const day = dayOf(now, zone);
     const out = [];
+    // A tick can save both kinds together. Keep the old sent keys and counts
+    // intact until the write succeeds, so a failed batch can retry in full.
+    const previous = this.state;
+    const next = { ...previous };
     for (const person of this.people()) {
       const due = waiting(ws.state, requests, now, ws.proactive.scope(person));
-      const held = this.state[person];
+      const held = previous[person];
       if (!due.length && !held) continue;
-      const own = (this.state[person] ??= { sent: {} });
-      own.sent ??= {};
+      const own = next[person] = { ...held, sent: { ...held?.sent } };
       if (own.day !== day) Object.assign(own, { day, count: 0 });
       for (const [key, at] of Object.entries(own.sent)) if (now - at > SENT_DAYS * 86400_000) delete own.sent[key];
       if (!due.length) continue;
@@ -135,13 +138,22 @@ export class Reminders {
         own.sent[item.key] = now;
         own.count = (own.count ?? 0) + 1;
         const { kind: _kind, at: _at, ...words } = item;
-        const reminder = { ...words, person, sentAt: now };
-        this.sentLately.push(reminder);
-        out.push(reminder);
+        out.push({ ...words, person, sentAt: now });
       }
     }
+    // User-set dates respect quiet hours but don't consume the nudge quota.
+    const rollbackInbox = ws.inboxTodos?.stageDue(now);
+    if (rollbackInbox) out.unshift({ key: "inbox:" + now, person: OWNER, ownerOnly: true, sentAt: now,
+      title: "To-do reminder", body: "Open My to-dos in Inbox." });
+    ws.state.proactive.reminders = next;
     if (out.length) {
-      ws.save();
+      try { ws.save(false); }
+      catch (error) {
+        ws.state.proactive.reminders = previous;
+        rollbackInbox?.();
+        throw error;
+      }
+      this.sentLately.push(...out);
       for (const reminder of out) ws.events?.emit("reminder", reminder);
       ws.notify?.();
     }

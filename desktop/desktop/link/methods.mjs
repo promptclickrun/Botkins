@@ -252,6 +252,7 @@ export const REMOTE_METHODS = new Set([
   "saveTask", "moveTask", "startTask", "deleteTask", "reviewTask", "interjectTask", "taskNotes",
   // Today
   "refreshPanel", "changePanel", "routine", "boardAct", "feedBrief", "setFeedBrief", ...GOAL_METHODS,
+  "inboxTodos",
   // Spaces ("spaces-v1", docs/spaces.md): pages of panels, private or shared. Each is cut to its shape (spaceArgs).
   ...SPACE_METHODS,
   // Skills and MCP servers
@@ -334,6 +335,25 @@ const whole = (value, low, high) => Number.isInteger(value) && value >= low && v
 
 const clean = (value) => typeof value === "string" && value.length > 0 && value.length <= 1024 && !value.includes("\0");
 const only = (object, keys) => Object.keys(object).length === keys.length && keys.every((key) => Object.hasOwn(object, key));
+
+/** The same closed shape on Link, the host and local IPC. No person, host,
+ * task options or task ID comes from the caller. A draft ID survives retries. */
+export function inboxTodoRequest(input) {
+  const invalid = () => { throw new Error("Invalid to-do. Check the title and access choices."); };
+  if (!input || typeof input !== "object" || Array.isArray(input)) invalid();
+  if (input.op === "list" && only(input, ["op"])) return input;
+  const fields = ["op", "id", "revision"];
+  if (!clean(input.id) || !/^[a-zA-Z0-9_-]{16,80}$/.test(input.id) || !whole(input.revision, 0, Number.MAX_SAFE_INTEGER - 1)) invalid();
+  if (input.op === "complete" && input.revision > 0 && only(input, [...fields, "done"]) && typeof input.done === "boolean") return input;
+  const { title, sharedWith, remindAt, assignTo } = input;
+  if (assignTo !== undefined) fields.push("assignTo");
+  if (input.op !== "save" || !only(input, [...fields, "title", "sharedWith", "remindAt"]) ||
+      !clean(title) || !title.trim() || title.length > 120 || /[\x00-\x1f\x7f]/.test(title) ||
+      !Array.isArray(sharedWith) || sharedWith.length > 64 || !sharedWith.every(clean) || new Set(sharedWith).size !== sharedWith.length ||
+      (remindAt !== null && !whole(remindAt, 1, 8640000000000000)) ||
+      (assignTo !== undefined && (!clean(assignTo) || sharedWith.length))) invalid();
+  return input;
+}
 // No step of a path may climb out of where it starts.
 const climbs = (path) => path.split(/[\\/]/).includes("..");
 // A wiki page is named from the wiki's own top: never from the disk's, and never upward.
@@ -815,6 +835,10 @@ function catalogArgs(method, args) {
  */
 export function remoteArgs(method, args, context = {}) {
   const { deviceId, uploads } = context;
+  if (method === "inboxTodos") {
+    if (args.length !== 1) throw new Error("Use one to-do request.");
+    return [inboxTodoRequest(args[0])];
+  }
   // A chat's workspace files: a whole path that never climbs, a query (workspace-paths.mjs).
   const workspaceFiles = workspaceFileArgs(method, args);
   if (workspaceFiles) return workspaceFiles;
