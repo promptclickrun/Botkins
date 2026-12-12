@@ -1,4 +1,4 @@
-// Carousel shortcuts, the shared Needs you count, pinned and recent threads, and computer controls.
+// Carousel shortcuts, the shared Inbox count, pinned and recent threads, and computer controls.
 import { type Href, router } from "expo-router";
 import { House, Inbox, LayoutGrid, Search as SearchIcon, Settings, SquarePen, X } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef } from "react";
@@ -201,7 +201,7 @@ export default function Drawer() {
         <ScrollView contentContainerStyle={{ paddingHorizontal: space.md, paddingBottom: space.xl, gap: space.lg }} showsVerticalScrollIndicator={false}>
           <Group>
             <Row leading={<House size={20} color={colors.ink} />} title="All bots" onPress={go(() => openOtherMain("carousel"))} />
-            <Row leading={<Inbox size={20} color={colors.ink} />} title="Needs you" subtitle={waiting ? `${waiting} waiting` : undefined} chevron onPress={go(() => router.push("/brief"))} />
+            <Row leading={<Inbox size={20} color={colors.ink} />} title="Inbox" subtitle={waiting ? `${waiting} waiting` : undefined} chevron onPress={go(() => router.push("/brief"))} />
             {bot && <Row leading={<BotAvatar bot={bot} size={28} badge={false} />} title={bot.name} subtitle="On show" onPress={close} />}
             <Row leading={<LayoutGrid size={20} color={colors.ink} />} title="All" subtitle="Spaces, projects, work and files" onPress={go(() => router.navigate("/all" as Href))} />
           </Group>

@@ -47,6 +47,10 @@ test("a hold reads the same on the phone and the computer", () => {
   assert.equal(holdTitle(quota, models), "GPT-5");
   assert.equal(holdTitle(out, models), "GitHub Copilot");
   assert.equal(holdLine(quota, now), "Reached its usage limit · tried again in 6 hours");
+  const temporary = { ...quota, provider: "claude", model: "opus", key: "model:claude/opus", until: now + 60_000 };
+  assert.equal(holdLine(temporary, now), "Temporarily rate limited · tried again in a minute");
+  assert.equal(heldStatus(temporary, [temporary], now), "Rate limited, on hold for a minute");
+  assert.match(holdLine({ ...temporary, resetAt: temporary.until }, now), /^Reached its usage limit/);
   assert.match(holdLine(out, now), /^Signed out again · tried again on Jan 4$/);
   assert.equal(heldStatus({ provider: "copilot", model: "other" }, [out], now)?.startsWith("Signed out"), true);
   assert.equal(heldStatus({ provider: "claude", model: "opus" }, [quota, out], now), null);

@@ -221,7 +221,7 @@ Every interactive target under `44px` receives hit slop up to `44px`.
 
 ### Navigation
 
-- **Mobile customizable tab bar:** Always starts with the person's Main bot and ends with **All**, with up to 3 pinned tabs between them (`Threads`, `Spaces`, `Work`, `Market`). Default order: `Main`, `Threads`, `Work`, `All`. Tab labels stay one short word so the iOS Liquid Glass selection pill never collides.
+- **Mobile tab bar** — The start screen (Inbox or Main) and All stay on the bar. Arrange every tab in Settings › Tabs or All › Arrange tabs. Choose up to three more from Threads, Projects, Spaces, Work and Market. A new Inbox layout shows Threads, Inbox, Projects and All when available. Keep tab labels to one short word so the iOS Liquid Glass selection pill fits. Hold and drag a bot in Inbox to change its position independently of the carousel.
 - **Settings (pushed page, not a tab):** Opened from the gear icon on All and the bot list. Top card summarizes the fleet ("3 of 4 online · 2 updates ready") and opens **Settings › Computers** (with **Update all** and one dedicated page per computer). Sections below: `You`, `Bots`, `Connections`, `This phone`, plus `Usage`, `Experimental`, `Send feedback`, and `About`, filtered by live search.
 - **Desktop:** 52px top bar holding only the main action (pages title themselves), content max width `1100px` with `clamp(24px, 4vw, 64px)` side gutter.
 - **iPhone Duo and iPad (`useShape()`):** Respect side-rail safe areas (`shape.left`/`shape.right`, never hard-code tab bar height), split into two panes at `>= 640pt` (`shape.wide`), and keep interactive targets out of the hinge band (`shape.fold`) in book and laptop poses.

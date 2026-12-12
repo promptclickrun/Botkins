@@ -1,29 +1,31 @@
 // Search on the phone (route /search, a sheet): one field over bots, threads, messages, projects,
 // routines and places, and "@bot prompt" starts a thread with that bot at once. The same rules as the
-// desktop app's command palette (shared/commandPalette.ts, re-exported as ./search.ts).
+// desktop app's command palette (shared/commandPalette.ts, re-exported as ./searchModel.ts).
 import { type Href, router } from "expo-router";
-import { ArrowRight, Bot as BotIcon, Clock, CornerDownLeft, FolderClosed, MessageSquare, MessagesSquare, Search as SearchIcon, Settings2, type LucideIcon } from "lucide-react-native";
-import { useMemo, useState } from "react";
-import { FlatList, TextInput, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { PLACES, placesFor } from "@/features/all/places";
+import { CircleX, Bot as BotIcon, Clock, CornerDownLeft, FolderClosed, MessageSquare, MessagesSquare, Search as SearchIcon, Settings2, type LucideIcon } from "lucide-react-native";
+import { type ComponentRef, useMemo, useRef, useState } from "react";
+import { ScrollView, TextInput, View } from "react-native";
+import { PLACE_ICONS } from "@/features/all/placeIcons";
+import { type PlaceId, PLACES } from "@/features/all/places";
 import { openPlace } from "@/features/all/open";
 import { openChat } from "@/features/chat/navigate";
-import { isChatsPageChat } from "@/features/chat/unread";
-import { useSpacesOn } from "@/features/spaces/data";
-import { useBots, useCan, useChats, useMember, usePart } from "@/state/hooks";
+import { openBotChat } from "@/features/chat/open";
+import { useWorkAccess } from "./useWorkAccess";
+import { usePlaces } from "@/features/all/usePlaces";
+import { useBots, useCan, useChats, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { setPrefs } from "@/state/prefs";
-import { BotAvatar, Group, Label, Row, space, T, Tap, useTheme } from "@/ui";
+import { setPrefs, usePrefs } from "@/state/prefs";
+import { BotAvatar, Group, IconButton, IconTile, Label, radius, Row, Sheet, space, T, useTheme } from "@/ui";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { KIND_TITLES, type PaletteItem, type PaletteKind, type PaletteSource, paletteResults, quickThread } from "./searchModel";
 
-const ICONS: Record<PaletteKind, LucideIcon> = { bot: BotIcon, thread: MessagesSquare, message: MessageSquare, project: FolderClosed, routine: Clock, place: ArrowRight, setting: Settings2 };
+const ICONS: Record<PaletteKind, LucideIcon> = { bot: BotIcon, thread: MessagesSquare, message: MessageSquare, project: FolderClosed, routine: Clock, place: FolderClosed, setting: Settings2 };
 
 /** Settings' pages a search can find on the phone (the same words as the desktop app's sections). */
 const SETTINGS: PaletteSource["settings"] = [
   { tab: "/settings", title: "Settings", words: "preferences options" },
   { tab: "/settings/appearance", title: "Appearance", words: "theme dark light color backdrop font text size" },
+  { tab: "/settings/tabs", title: "Tabs", words: "bar arrange order pin inbox threads" },
   { tab: "/settings/chat", title: "Chat", words: "steps thinking markdown code timestamps typing" },
   { tab: "/settings/notifications", title: "Notifications", words: "alerts replies routines live activities" },
   { tab: "/settings/voice", title: "Voice", words: "dictation reading aloud live voice speech" },
@@ -35,28 +37,44 @@ const SETTINGS: PaletteSource["settings"] = [
 
 export default function Search() {
   const { colors, dark, type, control } = useTheme();
-  const insets = useSafeAreaInsets();
+  const results = useRef<ComponentRef<typeof ScrollView>>(null);
+  const field = useRef<ComponentRef<typeof TextInput>>(null);
+  const access = useWorkAccess();
+  const carousel = usePrefs(prefs => prefs.mainChat === "carousel");
   const bots = useBots();
   const chats = useChats();
   const projects = usePart("projects");
-  const member = !!useMember();
-  const canChat = useCan("agents", "chat");
-  const spacesOn = useSpacesOn();
-  const today = useCan("today", "view");
+  const places = usePlaces();
+  const models = useCan("agents", "view");
+  const tools = useCan("mcp", "view");
+  const skills = useCan("skills", "read");
   const [query, setQuery] = useState("");
-  const source = useMemo<PaletteSource>(() => {
-    const places = placesFor({ member, spaces: spacesOn && today, today });
-    return {
-      bots,
-      chats: chats.map((chat) => ({ id: chat.id, title: chat.title, botId: chat.botId, archived: chat.archived, time: chat.time, routine: isRoutineChat(chat) })),
-      projects: member ? [] : projects?.map((project) => ({ id: project.id, name: project.name })),
-      places: PLACES.filter((place) => places.includes(place.id)).map((place) => ({ id: place.id, title: place.title })),
-      settings: SETTINGS,
-    };
-  }, [bots, chats, projects, member, spacesOn, today]);
-  const quick = useMemo(() => quickThread(query, source.bots, canChat), [query, source.bots, canChat]);
-  const items = useMemo(() => paletteResults(query, source, canChat), [query, source, canChat]);
-  // Messages aren't on the phone until a chat is opened, so they come from the computer's list of threads only by title.
+  const source = useMemo<PaletteSource>(() => ({
+    bots: bots.filter(bot => access(bot.id)?.view),
+    chats: chats.filter(chat => access(chat.id)?.viewChats).map((chat) => ({ id: chat.id, title: chat.title, botId: chat.botId, archived: chat.archived, time: chat.time, routine: isRoutineChat(chat) })),
+    projects: projects?.filter(project => access(project.id)?.projects).map((project) => ({ id: project.id, name: project.name })),
+    places: PLACES.filter((place) => places.includes(place.id)).map((place) => ({ id: place.id, title: place.title })),
+    settings: SETTINGS.filter(({ tab }) => (tab !== "/models" || models) && (tab !== "/tools" || tools) && (tab !== "/skills" || skills)),
+  }), [bots, chats, projects, places, access, models, tools, skills]);
+  const startable = useMemo(() => source.bots.filter(bot => {
+    const viewer = access(bot.id);
+    return viewer?.live && viewer.chat && viewer.createChat;
+  }), [source.bots, access]);
+  const canChat = startable.length > 0;
+  const quick = useMemo(() => quickThread(query, startable), [query, startable]);
+  const items = useMemo(() => paletteResults(query, canChat && query.trimStart().startsWith("@") ? { ...source, bots: startable } : source, canChat), [query, source, canChat, startable]);
+  const sections = useMemo(() => {
+    const groups = new Map<PaletteKind, PaletteItem[]>();
+    for (const item of items) {
+      if (!groups.has(item.kind)) groups.set(item.kind, []);
+      groups.get(item.kind)!.push(item);
+    }
+    return [...groups];
+  }, [items]);
+  const change = (text: string) => {
+    setQuery(text);
+    results.current?.scrollTo({ y: 0, animated: false });
+  };
 
   const start = async () => {
     if (!quick) return;
@@ -67,94 +85,94 @@ export default function Search() {
     openChat(id);
   };
   const pick = (item: PaletteItem) => {
-    if (item.kind === "bot" && query.trimStart().startsWith("@")) return setQuery("@" + (bots.find((b) => b.id === item.target)?.name.replace(/\s+/g, "") ?? "") + " ");
+    if (item.kind === "bot" && canChat && access(item.target)?.chat && query.trimStart().startsWith("@")) return change("@" + (bots.find((b) => b.id === item.target)?.name.replace(/\s+/g, "") ?? "") + " ");
     router.back();
     if (item.kind === "thread" || item.kind === "routine" || item.kind === "message") openChat(item.target);
     else if (item.kind === "bot") {
-      setPrefs({ homeBot: item.target });
-      router.navigate("/" as Href);
+      const viewer = access(item.target);
+      if (!viewer?.chat) router.push({ pathname: "/bot/[id]", params: { id: item.target } });
+      else if (carousel) {
+        setPrefs({ homeBot: item.target });
+        router.navigate("/" as Href);
+      } else void openBotChat(item.target, undefined, viewer);
     } else if (item.kind === "project") router.push({ pathname: "/projects/[id]", params: { id: item.target } } as unknown as Href);
     else if (item.kind === "place") openPlace(item.target as Parameters<typeof openPlace>[0]);
     else if (item.kind === "setting") router.push(item.target as Href);
   };
 
-  let last: PaletteKind | "" = "";
+  const quickBot = quick && bots.find(bot => bot.id === quick.botId);
+  const leading = (item: PaletteItem) => {
+    const botId = item.kind === "bot" ? item.target : item.kind === "thread" ? chats.find(chat => chat.id === item.target)?.botId : undefined;
+    const bot = botId && bots.find(entry => entry.id === botId);
+    if (bot) return <BotAvatar bot={bot} size={32} still badge={false} />;
+    return <IconTile icon={item.kind === "place" ? PLACE_ICONS[item.target as PlaceId] : ICONS[item.kind]} />;
+  };
+
   return (
-    <View style={{ flex: 1, backgroundColor: colors.canvas, paddingTop: space.lg }}>
-      <View style={{ marginHorizontal: space.lg, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.md, height: control.field, borderRadius: control.field / 2, backgroundColor: colors.surface }}>
-        <SearchIcon size={17} color={colors.muted} strokeWidth={2.3} />
+    <Sheet title="Search" scroll={false} contentStyle={{ gap: space.sm, paddingTop: 0 }}>
+      <View collapsable={false} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.lg, paddingRight: space.xs,
+        minHeight: Math.max(44, control.field), borderRadius: radius.pill, backgroundColor: colors.sunken }}>
+        <SearchIcon size={18} color={colors.muted} strokeWidth={2.2} />
         <TextInput
+          ref={field}
           autoFocus
           value={query}
-          onChangeText={setQuery}
+          onChangeText={change}
           onSubmitEditing={() => (quick ? void start() : items[0] && pick(items[0]))}
-          placeholder={canChat ? "Search, or @bot to start a thread" : "Search"}
-          placeholderTextColor={colors.faint}
+          placeholder={canChat ? "Search or ask @bot" : "Search"}
+          placeholderTextColor={colors.muted}
           keyboardAppearance={dark ? "dark" : "light"}
           selectionColor={colors.accent}
           autoCorrect={false}
           autoCapitalize="none"
           returnKeyType={quick ? "send" : "search"}
           accessibilityLabel="Search bots, threads, projects and places"
-          style={[type.callout, { flex: 1, color: colors.ink, paddingVertical: 0, height: control.field }]}
+          style={[type.callout, { flex: 1, color: colors.ink, paddingVertical: space.sm, minHeight: control.field }]}
         />
+        {!!query && <IconButton icon={CircleX} label="Clear search" color={colors.muted} size={40} onPress={() => { change(""); field.current?.focus(); }} />}
       </View>
-      <FlatList
+      <ScrollView
+        ref={results}
+        style={{ flex: 1 }}
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustKeyboardInsets
+        keyboardDismissMode="interactive"
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ padding: space.lg, paddingBottom: insets.bottom + space.xl, gap: space.xs }}
-        data={items}
-        keyExtractor={(item) => item.key}
-        ListHeaderComponent={
-          quick ? (
-            <View style={{ marginBottom: space.md }}>
-              <Label>New thread</Label>
-              <Group>
-                <Row
-                  leading={bots.find((b) => b.id === quick.botId) ? <BotAvatar bot={bots.find((b) => b.id === quick.botId)!} size={32} /> : undefined}
-                  title={"Ask " + quick.botName}
-                  subtitle={quick.prompt}
-                  trailing={<CornerDownLeft size={16} color={colors.muted} />}
-                  onPress={() => void start()}
-                />
-              </Group>
-            </View>
-          ) : undefined
-        }
-        ListEmptyComponent={
-          !quick && query.trim() ? (
-            <T variant="subhead" color="muted" center style={{ marginTop: space.xl }}>
-              {canChat && query.trimStart().startsWith("@") ? "No bot by that name" : "Nothing found"}
-            </T>
-          ) : undefined
-        }
-        renderItem={({ item }) => {
-          const head = item.kind !== last ? KIND_TITLES[item.kind] : "";
-          last = item.kind;
-          const bot = item.kind === "bot" ? bots.find((b) => b.id === item.target) : undefined;
-          const Icon = ICONS[item.kind];
-          return (
-            <View>
-              {!!head && <Label style={{ marginTop: space.sm }}>{head}</Label>}
-              <Tap onPress={() => pick(item)} feel="select" accessibilityRole="button" accessibilityLabel={item.title + (item.detail ? ", " + item.detail : "")}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 44, paddingVertical: space.xs }}>
-                  <View style={{ width: 28, alignItems: "center" }}>{bot ? <BotAvatar bot={bot} size={28} badge={false} /> : <Icon size={18} color={colors.muted} />}</View>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <T variant="body" numberOfLines={1}>
-                      {item.title}
-                    </T>
-                    {!!item.detail && (
-                      <T variant="footnote" color="muted" numberOfLines={1}>
-                        {item.detail}
-                      </T>
-                    )}
-                  </View>
-                </View>
-              </Tap>
-            </View>
-          );
-        }}
-      />
-    </View>
+        contentContainerStyle={{ paddingTop: space.md, paddingBottom: space.md, gap: space.xl }}
+      >
+        {quick && (
+          <View>
+            <Label>New thread</Label>
+            <Group>
+              <Row
+                leading={quickBot && <BotAvatar bot={quickBot} size={32} still />}
+                title={"Ask " + quick.botName}
+                subtitle={quick.prompt}
+                subtitleLines={3}
+                trailing={<CornerDownLeft size={18} color={colors.muted} />}
+                onPress={() => void start()}
+              />
+            </Group>
+          </View>
+        )}
+        {!quick && !items.length && (
+          <T variant="subhead" color="muted" center style={{ marginTop: space.xl }}>
+            {canChat && query.trimStart().startsWith("@") ? "No bot by that name" : "Nothing found"}
+          </T>
+        )}
+        {sections.map(([kind, rows]) => (
+          <View key={kind}>
+            <Label>{kind === "thread" && !query.trim() ? "Recent threads" : KIND_TITLES[kind]}</Label>
+            <Group flat={kind === "thread" || kind === "bot"} inset={space.lg + 32 + space.md}>
+              {rows.map(item => (
+                <Row key={item.key} leading={leading(item)} title={item.title} subtitle={kind === "setting" ? undefined : item.detail}
+                  chevron={kind === "place" || kind === "setting"} onPress={() => pick(item)} />
+              ))}
+            </Group>
+          </View>
+        ))}
+      </ScrollView>
+    </Sheet>
   );
 }
 

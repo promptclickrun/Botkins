@@ -1,3 +1,4 @@
+import { router } from "expo-router";
 import { openChat } from "./navigate";
 import type { BoardItem } from "@/link/types";
 import { api, attempt, boundApi, hostView } from "@/state/link";
@@ -49,10 +50,18 @@ export async function markChatsPageRead() {
  * Selecting a bot opens Main chat by default. It can open the latest chat or a new one, as the person
  * chose in Settings › Chat ("When you select a bot"; chatForTap in habits.ts has the rule).
  */
-export async function openBotChat(botId: string, tap = useChatPrefs.getState().botTap) {
+export async function openBotChat(botId: string, tap = useChatPrefs.getState().botTap, viewer?: { live: boolean; main: boolean; personId: string; createChat: boolean; viewChats: boolean }) {
   const { chats = [], meta } = useApp.getState().parts;
-  const main = meta?.capabilities.includes("main-chat-v1");
-  const held = chatForTap(chats, botId, tap === "main" && !main ? "latest" : tap, meta?.you?.kind === "member" ? meta.you.memberId : "owner");
+  // In the unified Inbox the merged meta can belong to an entirely different computer.
+  const main = viewer?.main ?? meta?.capabilities.includes("main-chat-v1");
+  const person = viewer?.personId ?? (meta?.you?.kind === "member" ? meta.you.memberId : "owner");
+  const held = chatForTap(chats, botId, tap === "main" && !main ? "latest" : tap, person);
+  if (viewer && (!viewer.live || !viewer.createChat || !viewer.viewChats)) {
+    // A cached chat can open while reconnecting. Never create, unarchive or mark read offline.
+    if (viewer.viewChats && held && !held.archived) openChat(held.id);
+    else router.push({ pathname: "/bot/[id]", params: { id: botId } });
+    return;
+  }
   // An empty chat that was archived when it was left is used again.
   if (held?.archived) api.setChatFlags(held.id, { archived: false }).catch(() => {});
   void markBotRead(botId, { quiet: true });

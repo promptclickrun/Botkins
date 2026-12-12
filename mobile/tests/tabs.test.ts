@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BAR_MAX, barFromOrder, barFromSidebar, barOf, barTabs, botTabLabel, USUAL_BAR, withoutPin, withPin, withPinMoved } from "../src/state/tabs";
+import { BAR_MAX, barLayoutOf, moveTab, barFromOrder, barFromSidebar, barOf, barTabs, botTabLabel, USUAL_BAR, withoutPin, withPin, withPinMoved } from "../src/state/tabs";
 
 test("a phone-only Projects pin survives the desktop default and a full custom menu", () => {
   assert.deepEqual(barFromSidebar(USUAL_BAR, ["chats", "work"]), ["chats", "projects"]);
@@ -61,4 +61,18 @@ test("the first tab is named for its bot when the name is one short word", () =>
   assert.equal(botTabLabel("Superintendent"), "Bot", "a long word would widen the tab");
   assert.equal(botTabLabel(""), "Bot");
   assert.equal(botTabLabel(undefined), "Bot");
+});
+
+test("every tab can move across either permanent tab and the arrangement survives reload and sidebar changes", () => {
+  const tabs = barTabs(USUAL_BAR, true);
+  const layout = moveTab(moveTab(tabs, "index", 3), "all", 0);
+  assert.deepEqual(layout, ["all", "chats", "projects", "index"]);
+  assert.deepEqual(barTabs(USUAL_BAR, true, barLayoutOf([...layout, "unknown", "index"])), layout);
+  assert.deepEqual(barTabs(["projects", "chats"], false, layout), ["all", "projects", "chats", "index"]);
+  assert.deepEqual(barTabs(["chats"], true, layout), ["all", "chats", "index"]);
+  assert.deepEqual(moveTab(layout, "index", null), layout);
+  assert.deepEqual(moveTab(layout, "all", null), layout);
+  assert.deepEqual(moveTab(layout, "chats", null), ["all", "projects", "index"]);
+  assert.deepEqual(moveTab([...layout, "work"], "market", 0), ["market", "all", "chats", "projects", "index"]);
+  assert.deepEqual(barLayoutOf(["chats", "index"]), []);
 });

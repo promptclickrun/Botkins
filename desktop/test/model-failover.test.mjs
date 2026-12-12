@@ -324,7 +324,7 @@ test("a sign-out holds the provider and the turn goes on the backup; a held back
   await ws.send(ws.createChat("pip"), "Hi");
   const run = ws.state.runs[0];
   assert.equal(run.status, "Needs you");
-  assert.match(run.detail, /isn't signed in .*The backup model, claude One, has reached its usage limit too \(Botkins tries it again in 6 hours\)\./);
+  assert.match(run.detail, /isn't signed in .*The backup model, claude One, is temporarily rate limited too \(Botkins tries it again within a minute\)\./);
   assert.equal(b.prompts.length, 0);
   assert.equal(ws.holds.heldFor({ provider: "copilot", model: "m1" })?.kind, "signed_out");
 });
@@ -459,4 +459,42 @@ test("banked reset clears active codex quota holds only when outcome is reset, p
 
   // Non-supporting providers are rejected cleanly.
   await assert.rejects(ws.consumeProviderResetCredit("claude"), /doesn't support banked resets/);
+});
+
+test("Claude billing failures are not plan holds, and a rejection without a reset only backs off briefly", (t) => {
+  const billing = Object.assign(new Error("You've hit your usage limit"), { code: "billing_error" });
+  assert.equal(holdKindOf(billing, "claude"), null);
+  assert.equal(holdKindOf(new Error("429: out of credits"), "claude"), null);
+  assert.equal(holdKindOf(new Error("429: out of credits"), "copilot"), "quota");
+  assert.equal(holdKindOf(new Error("429 Too Many Requests"), "claude"), "quota");
+  const file = join(temp(t), "model-holds.json");
+  const choice = { provider: "claude", model: "opus" };
+  const now = Date.now();
+  const holds = new ModelHolds(file, { now: () => now });
+  const transient = holds.record("quota", choice, { reason: "429 Too Many Requests" });
+  assert.equal(transient.until, now + 60_000);
+  const resetAt = now + 2 * HOUR;
+  const other = { ...choice, model: "sonnet" };
+  holds.record("quota", other, { resetAt });
+  const old = JSON.parse(readFileSync(file));
+  old.holds[0].until = now + 6 * HOUR;
+  writeFileSync(file, JSON.stringify(old));
+  const reloaded = new ModelHolds(file, { now: () => now + 61_000 });
+  assert.equal(reloaded.heldFor(choice), null);
+  assert.equal(reloaded.heldFor(other).until, resetAt);
+});
+
+test("an extra usage error with a backup configured does not put Claude on hold or switch the next turn", async (t) => {
+  const claude = new Limited("claude", { fail: 1, error: () => new Error("Extra usage limit reached. Out of credits.") });
+  const backup = new Limited("copilot");
+  const { ws } = setup(t, [claude, backup]);
+  await ws.setModel("global", null, { provider: "claude", model: "m1" });
+  await ws.setModel("backup", null, { provider: "copilot", model: "m1" });
+  const id = ws.createChat("pip");
+  await ws.send(id, "Hello");
+  assert.deepEqual(ws.holds.list(), []);
+  assert.match(ws.state.runs[0].detail, /Extra usage/);
+  await ws.send(id, "Again");
+  assert.equal(ws.chat(id).messages.at(-1).text, "claude answered");
+  assert.equal(backup.prompts.length, 0);
 });

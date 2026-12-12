@@ -10,7 +10,7 @@ import { TEXT_SIZE_DEFAULT } from "@/ui/textSize";
 import { normalizeAgentBubbleColor } from "@/features/chat/agentBubble";
 import { cleanSavedFilters, isSwimlaneMode, type SavedTaskFilter, type SwimlaneMode } from "@/features/work/factory";
 import { DEFAULT_AVATAR_ANIMATIONS, readAvatarAnimations } from "./avatarPrefs";
-import { barFromOrder, barOf, type PinId, USUAL_BAR } from "./tabs";
+import { barFromOrder, barLayoutOf, barOf, type PinId, type TabId, USUAL_BAR } from "./tabs";
 
 const KEY = "botkins.prefs.v1";
 
@@ -50,6 +50,7 @@ export type Prefs = {
   toldNotices: string[];
   /** Up to three ordered pins in addition to the start screen and All. */
   bar: PinId[];
+  barLayout: TabId[];
   /** The order of All's tiles, by a place's id. A place it doesn't name follows in the usual order. */
   allOrder: string[];
   /** The tiles a person put under Hidden in All. */
@@ -58,6 +59,7 @@ export type Prefs = {
   homeBot: string | null;
   /** Display order for each person and computer, or their unified view. */
   carouselOrders: Record<string, string[]>;
+  inboxOrders: Record<string, string[]>;
   /** The name under the bot on the first tab stays on show. Off, it shows while the person changes bots there and fades soon after (Settings › Appearance). */
   nameTag: boolean;
   /** The chosen start screen, stored under the original Main chat key. */
@@ -95,7 +97,7 @@ export type Prefs = {
 };
 export type AutomationsView = "routines" | "workflows";
 export type PanelPin = { spaceId: string; panelId: string };
-const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, thinkingStyle: "coast", textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], bar: USUAL_BAR, allOrder: [], allHidden: [], homeBot: null, carouselOrders: {}, nameTag: true, mainChat: "brief", openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, automationsDefault: "routines", watchPrimary: {} };
+const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, thinkingStyle: "coast", textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], bar: USUAL_BAR, barLayout: [], allOrder: [], allHidden: [], homeBot: null, carouselOrders: {}, inboxOrders: {}, nameTag: true, mainChat: "brief", openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, automationsDefault: "routines", watchPrimary: {} };
 
 export const usePrefs = create<Prefs>(() => defaults);
 
@@ -108,6 +110,12 @@ const CONTROL_SIZES: Prefs["controlSize"][] = ["compact", "regular", "large"];
 const isId = (id: unknown): id is string => typeof id === "string" && id.length > 0 && id.length <= 100;
 const ids = (saved: unknown) => (Array.isArray(saved) ? saved.filter(isId).slice(0, 200) : []);
 const isTheme = (id: unknown): id is string => typeof id === "string" && THEMES.some((theme) => theme.id === id);
+
+function botOrders(saved: unknown): Record<string, string[]> {
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+  return Object.fromEntries(Object.entries(saved).filter(([key]) => key.length <= 240).map(([key, list]) =>
+    [key, Array.isArray(list) ? [...new Set(list.filter((id): id is string => typeof id === "string" && id.length <= 350))] : []]));
+}
 
 /** Saved choices, checked one by one; anything unknown falls back to its default. Reads the old `appearance` too. */
 export function readPrefs(saved: Record<string, unknown>): Prefs {
@@ -142,11 +150,11 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
     toldNotices: Array.isArray(saved.toldNotices) ? saved.toldNotices.filter((key): key is string => typeof key === "string" && key.length <= 700).slice(-400) : defaults.toldNotices,
     // A phone from before the bar could be changed saved the order of its five tabs.
     bar: Array.isArray(saved.bar) ? barOf(saved.bar) : barFromOrder(saved.tabOrder),
+    barLayout: barLayoutOf(saved.barLayout),
     allOrder: ids(saved.allOrder).slice(0, 60),
     allHidden: ids(saved.allHidden).slice(0, 60),
-    carouselOrders: saved.carouselOrders && typeof saved.carouselOrders === "object" && !Array.isArray(saved.carouselOrders)
-      ? Object.fromEntries(Object.entries(saved.carouselOrders).filter(([key]) => key.length <= 240).map(([key, list]) => [key, Array.isArray(list) ? [...new Set(list.filter((id): id is string => typeof id === "string" && id.length <= 350))] : []]))
-      : {},
+    carouselOrders: botOrders(saved.carouselOrders),
+    inboxOrders: botOrders(saved.inboxOrders),
     homeBot: isId(saved.homeBot) ? saved.homeBot : null,
     nameTag: typeof saved.nameTag === "boolean" ? saved.nameTag : defaults.nameTag,
     mainChat: saved.mainChat === "list" || saved.mainChat === "carousel" ? saved.mainChat : defaults.mainChat,

@@ -1,11 +1,11 @@
-// All: the last tab, where every workspace place is a tile with one line of what is going on
-// there. "On your bar" holds the tabs a person keeps between their bot and All; "More" the rest;
+// All: the tab, where every workspace place is a tile with one line of what is going on
+// there. "On your bar" holds the tabs a person pins; "More" the rest;
 // "Hidden" what they put away. Hold a tile, then move, to put it in order, onto the bar or off it
 // (TileGrid.tsx); a still hold opens its menu with the same choices, and VoiceOver has them as
 // actions. The phone's own bar takes no drag, so "On your bar" is where the bar is arranged.
 // The plain logic is places.ts and grid.ts.
 import { type Href, router, useScrollToTop } from "expo-router";
-import { Activity, ChartColumn, Search as SearchIcon, Clock, FolderClosed, Images, Inbox, Layers, LibraryBig, ListChecks, type LucideIcon, MessagesSquare, Store, Zap } from "lucide-react-native";
+import { ArrowUpDown, Search as SearchIcon, Inbox } from "lucide-react-native";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
 import Animated, { useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
@@ -26,21 +26,8 @@ import { countIn, type GridItem, type GridMetrics, moved, stepped } from "./grid
 import { openPlace } from "./open";
 import { usePlaces } from "./usePlaces";
 import { allItems, type AllState, CAPS, isPin, type PlaceId, placeLines, type PlaceLine, placeTitle, savedFrom, type Zone, ZONE_TITLES } from "./places";
+import { PLACE_ICONS } from "./placeIcons";
 import { TileGrid } from "./TileGrid";
-
-const ICONS: Record<PlaceId, LucideIcon> = {
-  chats: MessagesSquare,
-  work: Zap,
-  spaces: Layers,
-  market: Store,
-  projects: FolderClosed,
-  tasks: ListChecks,
-  routines: Clock,
-  activity: Activity,
-  files: Images,
-  wiki: LibraryBig,
-  usage: ChartColumn,
-};
 
 /** Each place's badge color, so a tile is found at a glance. The Ink theme draws them all in ink (IconTile). */
 const COLORS: Record<PlaceId, string> = {
@@ -96,7 +83,7 @@ function PlaceTile({ id, zone, line, choices, onChoice }: { id: PlaceId; zone: Z
       >
         <Ground>
           <View style={{ marginBottom: space.sm }}>
-            <IconTile icon={ICONS[id]} color={COLORS[id]} size={36} />
+            <IconTile icon={PLACE_ICONS[id]} color={COLORS[id]} size={36} />
           </View>
           <T variant="headline" numberOfLines={1}>
             {title}
@@ -176,7 +163,8 @@ function AllFrame({ children, scroll, scrollEnabled }: { children: ReactNode; sc
             </T>
           </View>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingBottom: 3 }}>
-            {!hasBrief && <IconButton icon={Inbox} label="Needs you" size={44} variant="glass" onPress={() => router.push("/brief")} />}
+            {!hasBrief && <IconButton icon={Inbox} label="Inbox" size={44} variant="glass" onPress={() => router.push("/brief")} />}
+            <IconButton icon={ArrowUpDown} label="Arrange tabs" size={44} variant="glass" onPress={() => router.push("/settings/tabs" as Href)} />
             <SettingsButton />
           </View>
         </View>

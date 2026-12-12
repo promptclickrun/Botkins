@@ -2186,6 +2186,7 @@ export type ModelHold = {
   provider: string;
   model?: string;
   since: number;
+  resetAt?: number;
   until: number;
   strikes?: number;
   stretched?: boolean;

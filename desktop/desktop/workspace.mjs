@@ -6663,10 +6663,16 @@ export class Workspace {
     if (sameChoice(keyed, from)) return { refused: "The backup model is this same model.", name };
     if (!this.providers.isEnabled(provider)) return { refused: "The backup model, " + name + ", is on " + provider.name + ", which is switched off.", name };
     const held = this.holds.heldFor(keyed);
-    if (held) return { refused: "The backup model, " + name + (held.kind === "quota" ? ", has reached its usage limit too" : ", is on a provider that isn't signed in either") + " (Botkins tries it again " + holdEnds(held.until) + ").", name };
+    if (held) return { refused: "The backup model, " + name + (held.kind === "quota" ? "," + this.holdReason(held) + " too" : ", is on a provider that isn't signed in either") + " (Botkins tries it again " + holdEnds(held.until) + ").", name };
     const parity = capabilityParity(needs ?? turnNeeds({}), offered, provider);
     if (!parity.ok) return { refused: parity.message, name };
     return { choice: normalizeBackup(backup, offered, { reasoningEffort: from?.reasoningEffort, fastMode: from?.fastMode }), name };
+  }
+
+  holdReason(hold) {
+    if (hold?.kind === "signed_out") return "'s provider isn't signed in";
+    if (hold?.provider === "claude" && !hold.resetAt) return " is temporarily rate limited";
+    return " has reached its usage limit";
   }
 
   /** Before a session opens: a held model gives way at once when a backup can stand in (retryHeld does the switch). */
@@ -6677,29 +6683,29 @@ export class Workspace {
     const plan = await this.backupPlan(bot, from, task.turnNeeds);
     // With no backup that can stand in, the model itself is asked: its limit may be over already.
     if (!plan.choice) return;
-    throw Object.assign(new Error((hold.kind === "quota" ? "This model has reached its usage limit." : "This model's provider isn't signed in.") + " It is on hold until " + new Date(hold.until).toISOString() + "."), { code: "BOTKINS_MODEL_HELD", hold });
+    throw Object.assign(new Error("This model" + this.holdReason(hold) + ". It is on hold until " + new Date(hold.until).toISOString() + "."), { code: "BOTKINS_MODEL_HELD", hold });
   }
 
   /**
    * A model's quota or rate limit ran out, or its provider's sign-in expired or was revoked. The
-   * hold goes in the ledger (6 hours for a quota, 24 hours or 30 days for a sign-out), and when a
+   * hold goes in the ledger (see ModelHolds for the retry time), and when a
    * backup model is set and can do what this turn uses, the turn goes on there once, interactive
    * or not (a routine, a task, a workflow, a Proactive run). Returns true when that retry was scheduled.
    */
   async retryHeld(error, chat, bot, run, task) {
     if (task.stopped || this.closing) return false;
     const preempted = error?.code === "BOTKINS_MODEL_HELD";
-    const kind = preempted ? error.hold?.kind : holdKindOf(error);
-    if (!kind) return false;
     const from = this.withProvider(task.route?.choice ?? this.effectiveModel(chat));
-    const hold = preempted ? error.hold : this.holds.record(kind, from, { reason: error?.message });
+    const kind = preempted ? error.hold?.kind : holdKindOf(error, from?.provider);
+    if (!kind) return false;
+    const hold = preempted ? error.hold : this.holds.record(kind, from, { reason: error?.message, resetAt: error?.resetAt });
     const catalog = await this.models().catch(() => []);
     const name = (choice) => catalog.find((m) => m.id === choice?.model && (!choice.provider || m.provider === choice.provider))?.name ?? friendlyModel(choice?.model ?? "");
-    const why = kind === "quota" ? " has reached its usage limit" : "'s provider isn't signed in";
+    const why = this.holdReason(hold ?? { kind });
     // One switch per bot and turn: a backup that fails too ends the turn and names both models.
     const earlier = run.recovery?.failover?.[bot.id];
     if (earlier) {
-      task.failoverDetail = earlier.from + why + ", and " + earlier.to + " couldn't answer either: " + String(error?.message ?? "").slice(0, 300);
+      task.failoverDetail = earlier.from + this.holdReason(earlier) + ", and " + earlier.to + " couldn't answer either: " + String(error?.message ?? "").slice(0, 300);
       return false;
     }
     if (run.recovery?.commandStarted && !run.recovery.input) return false;
@@ -6710,7 +6716,7 @@ export class Workspace {
       return false;
     }
     const checkpoint = (run.recovery ??= {});
-    const switched = { from: name(from), to: plan.name ?? name(plan.choice), kind };
+    const switched = { from: name(from), to: plan.name ?? name(plan.choice), kind, provider: from?.provider, resetAt: hold?.resetAt };
     (checkpoint.failover ??= {})[bot.id] = switched;
     checkpoint.botId = bot.id;
     checkpoint.route = { choice: plan.choice };

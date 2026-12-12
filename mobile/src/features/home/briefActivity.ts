@@ -10,9 +10,13 @@ export function workAccess(parts: Partial<Pick<Parts, "meta" | "team">>, live: b
   const you = parts.meta?.you;
   return {
     live,
+    main: !!parts.meta?.capabilities?.includes("main-chat-v1"),
     personId: you?.kind === "member" ? you.memberId : "owner",
     view: can(parts, "agents", "view"),
     chat: can(parts, "agents", "chat"),
+    viewChats: can(parts, "chats", "view"),
+    createChat: can(parts, "chats", "create"),
+    projects: can(parts, "projects", "view"),
     useWorkflow: can(parts, "workflows", "approve"),
     review: can(parts, "tasks", "review"),
   };

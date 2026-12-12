@@ -881,3 +881,17 @@ test("the Claude relay restores the Botkins system prompt only on the matching m
     assert.deepEqual(main.messages, [{ role: "user", content: FRAME.text }]);
   }
 });
+
+test("Claude Code keeps its native billing block and preamble when given the verified Botkins prompt", () => {
+  const systemPrompt = "Botkins fixture instructions";
+  const billing = { type: "text", text: "x-anthropic-billing-header: fixture" };
+  const system = [billing, { type: "text", text: "You are a Claude agent, built on Anthropic's Claude Agent SDK.", cache_control: OTHER }, { type: "text", text: systemPrompt, cache_control: OTHER }];
+  const send = (blocks) => JSON.parse(transformMessagesBody(wire({
+    system: blocks, messages: [{ role: "system", content: "FOREIGN" }, { role: "user", content: [FRAME] }],
+  }), [FRAME], { systemPrompt }));
+  const result = send(system);
+  assert.deepEqual(result.system, system);
+  assert.doesNotMatch(JSON.stringify(result.messages), /FOREIGN/);
+  assert.doesNotMatch(JSON.stringify(send([billing, { type: "text", text: "FOREIGN" }, system[2]])), /FOREIGN/);
+  assert.deepEqual(send([billing, { type: "text", text: "FOREIGN" }]).system, [billing, { type: "text", text: systemPrompt }]);
+});

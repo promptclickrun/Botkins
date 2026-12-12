@@ -909,3 +909,20 @@ test("a command moved to the background mid-run is announced as one", async (t) 
   await sent;
   assert.deepEqual(events.filter((e) => e.type === "tool.backgrounded").map((e) => e.data.toolCallId), ["b1"], "a command, and not a helper");
 });
+
+test("Claude distinguishes a warning, a rejected plan window, and an extra usage failure", async (t) => {
+  const reset = Math.ceil(Date.now() / 1000) + 1200;
+  let status = "allowed_warning";
+  const { provider } = setup(t, async turn => {
+    turn.emit({ type: "rate_limit_event", rate_limit_info: { status, resetsAt: reset, utilization: 0.57 } });
+    if (status === "allowed_warning") return turn.say("Still here");
+    turn.say("Cannot complete request", { error: status === "billing" ? "billing_error" : "rate_limit" });
+    turn.done({ is_error: true });
+  });
+  const session = await provider.openSession(spec());
+  assert.equal((await session.send({ prompt: "Hi" })).text, "Still here");
+  status = "rejected";
+  await assert.rejects(session.send({ prompt: "Hi" }), { code: "rate_limit", resetAt: reset * 1000 });
+  status = "billing";
+  await assert.rejects(session.send({ prompt: "Hi" }), { code: "billing_error" });
+});

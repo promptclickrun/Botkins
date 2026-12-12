@@ -1261,7 +1261,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const meter = measured ? <ContextMeter chatId={chat.id} context={measured} /> : null;
   const viewsButton = (
     <IconButton icon={PanelsTopLeft} size={44} label="Chat views" accessibilityState={{ expanded: viewsOpen }}
-      variant={bar ? "glass" : viewsOpen ? "soft" : "plain"} color={viewsOpen ? colors.accent : colors.ink}
+      variant={viewsOpen ? "soft" : "plain"} color={viewsOpen ? colors.accent : colors.ink}
       onPress={() => setViewsOpen((open) => !open)} />
   );
   // A device simulator open in the side pane: the menu offers it only then.
@@ -1283,7 +1283,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       {bar ? (
         // The first tab draws the whole bar: its row of bots is the chat's title there.
         bar({
-          menu: <View style={{ alignItems: "center", flexDirection: screenWidth > screenHeight ? "row" : "column-reverse", gap: space.xs }}>{viewsButton}{menu}</View>,
+          menu,
           tucked, onOpen: viewport.latest.openCarousel,
         })
       ) : (
@@ -1380,7 +1380,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         {paneId && !!bar && <Frost edge="top" whole={topFrost.whole} end={topFrost.end} duration={TUCK.ms} />}
         {paneId && header}
         <View onLayout={(event) => setBanners(Math.round(event.nativeEvent.layout.height))} style={{ position: "absolute", top: topBar, left: 0, right: 0 }}>
-          {viewsOpen && (
+          {!bar && viewsOpen && (
             <ChatViews
               onClose={() => setViewsOpen(false)}
               onPlan={project
