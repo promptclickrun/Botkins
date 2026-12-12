@@ -161,7 +161,7 @@ test("one hundred unrelated store changes leave the tab badges' chat and task co
     "@/features/chat/unread": { isChatsPageUnread: (chat) => { chatChecks++; return !chat.archived && chat.unread; } },
   });
   const chats = Array.from({ length: 300 }, (_, i) => ({ id: String(i), unread: i === 0 }));
-  useApp.setState({ synced: true, link: "online", parts: { chats, tasks: [{ status: "review" }] } });
+  useApp.setState({ synced: true, link: "online", parts: { chats, tasks: [{ id: "task", status: "review" }] } });
   const screen = await mount(el(Layout));
   t.after(screen.unmount);
   chatChecks = taskCounts = 0;
@@ -170,6 +170,12 @@ test("one hundred unrelated store changes leave the tab badges' chat and task co
   assert.deepEqual([chatChecks, taskCounts], [0, 0]);
   const badges = () => screen.root.root.findAllByType("Badge").map((node) => node.props.children);
   assert.deepEqual(badges(), ["1", "1"]);
-  await act(async () => useApp.setState({ parts: { chats: [], tasks: [], live: { requests: [{}, {}] } } }));
+  const requests = ["a", "b"].map(id => ({ id, chatId: "0", kind: "question" }));
+  await act(async () => useApp.setState({ parts: { chats: [], tasks: [], live: { requests } } }));
   assert.deepEqual(badges(), ["2"]);
+  const chat = { id: "0", inboxActions: [{ key: "one", kind: "approval", time: 10 }] };
+  await act(async () => useApp.setState({ parts: { chats: [chat] } }));
+  assert.deepEqual(badges(), ["1"]);
+  await act(async () => useApp.setState({ parts: { chats: [{ id: "0" }] } }));
+  assert.deepEqual(badges(), []);
 });

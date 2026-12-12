@@ -120,6 +120,9 @@ export function partsForCache(parts: Partial<Parts> | Record<string, unknown>): 
     if (key === "tasks") {
       const tasks = tasksForCache(from.tasks);
       if (tasks) out.tasks = tasks;
+    } else if (key === "chats") {
+      // Outstanding decisions are live-only, just like requests and workflow approvals.
+      out.chats = from.chats?.map(({ inboxActions: _actions, ...chat }) => chat);
     } else if (key === "team") {
       const team = teamForCache(from.team);
       if (team) out.team = team;

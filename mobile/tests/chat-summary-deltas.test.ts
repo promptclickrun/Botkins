@@ -15,6 +15,9 @@ import type { ChatSummary, Parts } from "../src/link/types";
 import { applyParts, chatContext, useApp } from "../src/state/store";
 import { mergeUnifiedParts, scopeId, scopePartsForHost } from "../src/state/unified";
 import { computerPart } from "../src/state/widgetData";
+import { withInboxActions } from "../../desktop/desktop/inbox-actions.mjs";
+import { inboxCount } from "../../desktop/src/inboxQueue";
+import { needsYou } from "../src/state/sessionActivity";
 
 const load = createRequire(__filename);
 load.extensions[".webp"] = (module, file) => { module.exports = file; };
@@ -66,6 +69,32 @@ async function setup(t: TestContext) {
 }
 
 const chats = () => useApp.getState().parts.chats ?? [];
+
+test("resolving a card in an unwatched thread clears the phone on a summary-only delta", async t => {
+  const { backend, phone, wire } = await setup(t);
+  const snapshot = backend.snapshot.bind(backend);
+  backend.snapshot = () => {
+    const state = snapshot();
+    return { ...state, chats: withInboxActions(state.chats, state.runs) };
+  };
+  const chat = backend.state.chats.find(c => !c.botIds && !c.createdBy && !c.panelId);
+  const card = { id: "one", state: "open", needsYou: true, dispatch: { prompt: "must not travel in the summary" } };
+  chat.messages.push({ role: "assistant", text: "", actionCard: card });
+  backend.changed();
+  const client = await phone({ chatSummaryDeltas: true });
+  client.start();
+  const count = () => needsYou({ chats: chats().filter(c => c.id === chat.id) });
+  const desktop = () => inboxCount({ chats: backend.snapshot().chats.filter(c => c.id === chat.id) });
+  await until(() => count() === 1);
+  assert.equal(desktop(), 1);
+  assert.doesNotMatch(JSON.stringify(wire), /must not travel/);
+  card.state = "dismissed";
+  backend.changed();
+  assert.equal(desktop(), 0);
+  await until(() => count() === 0);
+  assert.equal(wire.at(-1).patch, "chats");
+  assert.equal(wire.at(-1).set[0].id, chat.id);
+});
 
 test("the phone applies chat row patches, keeps unchanged rows, and recovers from a base it doesn't hold", async (t) => {
   const { backend, phone, wire, corruptNext } = await setup(t);

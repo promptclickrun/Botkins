@@ -1,35 +1,43 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  Activity, ArrowLeft, ArrowUpRight, Check, ChevronLeft, ChevronRight, CircleCheck, CircleDot,
-  ClipboardCheck, ClipboardList, Folder, History, Inbox as Tray, ListFilter, MessagesSquare, ShieldCheck,
+  Activity, ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleCheck,
+  ClipboardCheck, ClipboardList, History, ListFilter, LockKeyhole, MessageSquare, MessagesSquare, Plus,
+  Search, ShieldCheck, SquareCheck, Users, X,
 } from "lucide-react";
 import { BotAvatar } from "./Avatar";
+import InboxBots, { useInboxList } from "./InboxBots";
+import { inboxSession, resumeChats, updateRef } from "./inboxView";
+import { useMenu, type MenuItem } from "./Pages";
 import RequestPanel from "./RequestPanel";
-import { canOpenActivity, inboxRows, type InboxRow } from "./inboxQueue";
+import { canOpenActivity, inboxAvailability, inboxRows, type InboxRow } from "./inboxQueue";
 import { decisionText } from "./pluginStarts";
 import { gateActions } from "./shared/taskPipelines";
 import { reviewProgress } from "./shared/taskViews";
-import { memberTeam, teamCan } from "./teamAccess";
-import type { BotTask, State } from "./types";
+import { teamCan } from "./teamAccess";
+import { safeStreamingText } from "./transcriptViewport";
+import type { Bot, BotTask, State } from "./types";
 import "./inbox.css";
 
 export { inboxCount } from "./inboxQueue";
 
 type Props = {
   state: State;
-  openChat: (id: string) => void;
+  openChat: (id: string, at?: number) => void;
   openTask: (task: BotTask) => void;
   openProject: (id: string) => void;
   fail: (e: unknown) => void;
   back?: () => void;
   openActivity?: () => void;
+  openMain: (bot: Bot) => Promise<void> | void;
+  sheetOpen?: boolean;
+  search?: () => void;
+  newChat?: () => void;
+  newGroup?: () => void;
+  newTodo?: () => void;
+  renderHeader?: (actions: ReactNode) => ReactNode;
+  todos?: ReactNode;
 };
 
-const groups = [
-  { id: "needs", title: "Needs you", icon: CircleDot },
-  { id: "working", title: "Working", icon: Activity },
-  { id: "finished", title: "Finished today", icon: CircleCheck },
-] as const;
 const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const date = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 
@@ -38,13 +46,15 @@ function nameOf({ request, bot, task, workflow }: InboxRow) {
   return request?.sourceBotName || bot?.name || request?.botName || request?.hostName || (task ? "Task" : "Your bot");
 }
 
-function titleOf({ request, task, run, chat, workflow }: InboxRow) {
+function titleOf({ request, task, run, chat, workflow, action, summary }: InboxRow) {
+  if (action && summary) return summary;
   if (workflow) return workflow.pendingApproval?.label || workflow.workflowName;
   if (request) return request.kind === "permission" ? decisionText(request.title) : request.title;
   return run?.title || task?.title || chat?.title || "Activity";
 }
 
-function statusOf({ request, task, run, workflow }: InboxRow) {
+function statusOf({ request, task, run, workflow, action, chat }: InboxRow) {
+  if (action) return chat?.title || "Chat";
   if (workflow) return "Approval";
   if (request) return { permission: "Approval", question: "Question", form: "Form", secure: "Secure input" }[request.kind];
   if (run) return run.status === "Completed" ? "Finished" : run.status === "Needs you" ? "Failed" : run.status;
@@ -106,7 +116,9 @@ function Result({ row, state, openTask, fail }: Pick<Props, "state" | "openTask"
     ? chat.messages.filter(m => m.runId === run.id && m.role === "assistant" && !m.interim && m.text.trim()).at(-1)?.text
     : undefined;
   const gate = task && !run ? gateActions(task) : null;
-  const text = run ? (live ? state.streams[run.chatId] || state.intents[run.chatId] : reply) || run.detail || run.summary
+  const liveText = run && live && state.settings.showUpdates !== false
+    ? safeStreamingText(state.streams[run.chatId] ?? "", false) || state.intents[run.chatId] : undefined;
+  const text = run ? (live ? liveText : reply) || run.detail || run.summary
     : task?.status === "blocked" ? task.problem || task.body : task?.result || task?.body;
   return (
     <>
@@ -116,8 +128,8 @@ function Result({ row, state, openTask, fail }: Pick<Props, "state" | "openTask"
         <span data-group={row.group}><Icon size={15} aria-hidden="true" />{statusOf(row)}</span>
       </div>
       <h2 className="inbox-subject">{titleOf(row)}</h2>
-      {text && <p className="inbox-output">{text}</p>}
-      {run && run.detail && run.detail !== text && run.status !== "Completed" && <p className="inbox-output">{run.detail}</p>}
+      {text && <p className="inbox-output">{safeStreamingText(text, true)}</p>}
+      {run && run.detail && run.detail !== text && run.status !== "Completed" && <p className="inbox-output">{safeStreamingText(run.detail, true)}</p>}
       {gate && <p className="inbox-output">{gate.prompt}</p>}
       {task && !run && task.status === "review" && !task.gate && (task.sharedReview ? teamCan(state, "tasks", "review") : teamCan(state, "today", "view")) && typeof window.botkins.reviewTask === "function"
         ? <Review task={task} fail={fail} />
@@ -130,29 +142,97 @@ function Result({ row, state, openTask, fail }: Pick<Props, "state" | "openTask"
   );
 }
 
-export default function Inbox({ state, openChat, openTask, openProject, fail, back, openActivity }: Props) {
+function NewMenu({ newChat, newGroup, newTodo }: Pick<Props, "newChat" | "newGroup" | "newTodo">) {
+  const menu = useMenu();
+  const items: MenuItem[] = [];
+  if (newChat) items.push({ label: "Chat", icon: MessageSquare, run: newChat });
+  if (newGroup) items.push({ label: "Group chat", icon: Users, run: newGroup });
+  if (newTodo) items.push({ label: "To do", icon: SquareCheck, run: newTodo });
+  if (!items.length) return null;
+  return <>
+    <button type="button" className="inbox-tool blg-surface" data-rim="true" aria-haspopup="menu" aria-expanded={!!menu.node}
+      aria-label="New" title="New" onClick={e => menu.show(e, "New", items)}>{menu.node ? <X size={20} /> : <Plus size={20} />}</button>
+    {menu.node}
+  </>;
+}
+
+function Update({ clear, title, children }: { clear: () => void; title: string; children: ReactNode }) {
+  const start = useRef<{ x: number; y: number; id: number } | null>(null);
+  const moved = useRef(false);
+  return <div className="inbox-update">
+    <span aria-hidden="true">Clear</span>
+    <div className="inbox-swipe"
+      onPointerDown={e => {
+        if (!e.isPrimary || e.button !== 0) return;
+        moved.current = false;
+        start.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      }}
+      onPointerMove={e => {
+        const at = start.current;
+        if (!at || e.pointerId !== at.id || !e.buttons) return;
+        const dx = e.clientX - at.x;
+        if (!moved.current) {
+          if (Math.abs(e.clientY - at.y) > Math.abs(dx) + 6) { start.current = null; return; }
+          if (dx > -8) return;
+          moved.current = true;
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }
+        e.currentTarget.style.transform = `translateX(${Math.max(-140, Math.min(0, dx))}px)`;
+      }}
+      onPointerCancel={e => { start.current = null; e.currentTarget.style.transform = ""; }}
+      onPointerUp={e => {
+        const at = start.current;
+        if (at?.id !== e.pointerId) return;
+        start.current = null;
+        e.currentTarget.style.transform = "";
+        if (moved.current && e.clientX - at.x < -96) clear();
+      }}
+      onClickCapture={e => { if (moved.current && e.detail) e.stopPropagation(); }}>
+      {children}
+      <button type="button" className="inbox-tool" title="Clear update" aria-label={`Clear ${title}`} onClick={clear}><X size={16} /></button>
+    </div>
+  </div>;
+}
+
+export default function Inbox(props: Props) {
+  return <Daybreak key={inboxSession(props.state)} {...props} />;
+}
+
+function Daybreak({ state, openChat, openTask, openProject, fail, back, openActivity, openMain, sheetOpen, search,
+  renderHeader, todos, newChat, newGroup, newTodo }: Props) {
   const [onlyNeeds, setOnlyNeeds] = useState(false);
-  const [reading, setReading] = useState(false);
+  const [reading, setReading] = useState<boolean>();
+  const [cleared, saveCleared] = useInboxList(state, "cleared");
+  const [undo, setUndo] = useState<string[]>([]);
+  useEffect(() => {
+    if (!undo.length) return;
+    const timer = window.setTimeout(() => setUndo([]), 6000);
+    return () => window.clearTimeout(timer);
+  }, [undo]);
   const [cursor, setCursor] = useState({ key: "", index: 0 });
   const [day, setDay] = useState(() => new Date().setHours(0, 0, 0, 0));
   const root = useRef<HTMLDivElement>(null);
   const current = useRef<HTMLButtonElement>(null);
   const reader = useRef<HTMLElement>(null);
-  const rows = useMemo(() => {
+  const { needs, updates, working, rows } = useMemo(() => {
     const all = inboxRows(state, day);
-    return onlyNeeds ? all.filter(row => row.group === "needs") : all;
-  }, [state.requests, state.tasks, state.runs, state.chats, state.projects, state.bots, state.remote, state.team, day, onlyNeeds]);
+    const hidden = new Set(cleared);
+    const needs = all.filter(item => item.group === "needs");
+    const updates = all.filter(item => item.group === "finished" && !hidden.has(updateRef(state, item)));
+    const working = all.filter(item => item.group === "working");
+    return { needs, updates, working, rows: onlyNeeds ? needs : [...needs, ...updates, ...working] };
+  }, [state.requests, state.tasks, state.workflowRuns, state.runs, state.chats, state.projects, state.bots, state.remote, state.team, state.inboxMembers, day, onlyNeeds, cleared]);
+  const availability = inboxAvailability(state);
+  const recent = useMemo(() => resumeChats(state), [state.chats, state.bots, state.remote, state.team]);
   // Pin by identity even for the first auto-selection. If it leaves, take its successor or the last row.
   const found = rows.findIndex(row => row.key === cursor.key);
   const index = found >= 0 ? found : Math.min(cursor.index, Math.max(0, rows.length - 1));
   const row = rows[index];
   const key = row?.key ?? "";
-  const { chat, project, task } = row ?? {};
 
   useLayoutEffect(() => {
     if (cursor.key !== key || cursor.index !== index) setCursor({ key, index });
-    if (!key) setReading(false);
-    current.current?.scrollIntoView({ block: "nearest" });
+    if (!key) setReading(undefined);
   }, [key, index]);
   useEffect(() => {
     const update = () => setDay(new Date().setHours(0, 0, 0, 0));
@@ -165,23 +245,26 @@ export default function Inbox({ state, openChat, openTask, openProject, fail, ba
     const next = (at + rows.length) % rows.length;
     setCursor({ index: next, key: rows[next].key });
     setReading(open);
-    if (focus) requestAnimationFrame(() => (open ? reader : current).current?.focus({ preventScroll: true }));
+    if (focus) requestAnimationFrame(() => {
+      (open ? reader : current).current?.focus({ preventScroll: true });
+      current.current?.scrollIntoView({ block: "nearest" });
+    });
   }
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
-    if (!row || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+    if (!row || sheetOpen || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
     const target = e.target;
     if (!(target instanceof HTMLElement) || target.isContentEditable || target.closest("input,textarea,select,[role=textbox]")) return;
     if (root.current?.closest("[inert]") || document.querySelector('dialog[open], [aria-modal="true"], [role="menu"]')) return;
-    const onRow = target === current.current;
-    const inDetail = !current.current?.offsetWidth;
+    const at = target.closest<HTMLElement>(".inbox-item")?.dataset.index;
+    const onRow = at !== undefined;
     const k = e.key.toLowerCase();
     if (k === "j" || k === "k" || (onRow && (k === "arrowdown" || k === "arrowup"))) {
-      choose(index + (k === "j" || k === "arrowdown" ? 1 : -1), inDetail, true);
+      choose((onRow ? Number(at) : index) + (k === "j" || k === "arrowdown" ? 1 : -1), reading ?? true, true);
     } else if (onRow && (k === "home" || k === "end")) {
       choose(k === "home" ? 0 : rows.length - 1, false, true);
-    } else if (onRow && (k === "arrowright" || k === "enter")) {
-      choose(index, true, true);
-    } else if ((inDetail || reader.current?.contains(target)) && k === "escape") {
+    } else if (onRow && k === "arrowright") {
+      choose(Number(at), true, true);
+    } else if ((target === current.current || reader.current?.contains(target)) && (k === "escape" || k === "arrowleft")) {
       choose(index, false, true);
     } else return;
     e.preventDefault();
@@ -191,77 +274,106 @@ export default function Inbox({ state, openChat, openTask, openProject, fail, ba
     return () => window.removeEventListener("keydown", shortcut);
   }, []);
 
-  // The panel owns draft, picked credentials, remember and busy state. Never reuse them on a
-  // different question, review round, computer or member, even when the row index is unchanged.
-  const detailKey = JSON.stringify([state.remote?.using?.id, state.remote?.selection, memberTeam(state)?.me.memberId,
-    key, row?.request?.hostId, !row?.request && !row?.run && (task?.runId ?? task?.updatedAt)]);
-  return (
-    <div className="inbox" ref={root} data-reading={reading && !!row}>
-      <section className="inbox-queue" aria-label="Inbox">
-        <div className="inbox-heading">
-          {back && <button type="button" className="inbox-tool" aria-label="Back" onClick={back}><ArrowLeft size={17} /></button>}
-          <h1>Inbox</h1>
-          <button type="button" className="inbox-tool" aria-label="Show decisions only" title={onlyNeeds ? "Show all items" : "Show decisions only"}
-            aria-pressed={onlyNeeds} onClick={() => { setOnlyNeeds(!onlyNeeds); setReading(false); }}><ListFilter size={20} /></button>
-        </div>
-        <div className="inbox-list">
-          {groups.map(({ id, title, icon: Icon }) => {
-            const section = rows.filter(item => item.group === id);
-            if (!section.length) return null;
-            return (
-              <section key={id} aria-label={title}>
-                <h2 data-group={id}><Icon size={16} aria-hidden="true" />{title}<span>{section.length}</span></h2>
-                {section.map(item => {
-                  const selected = item === row;
-                  const context = item.group === "working" && item.chat ? state.intents[item.chat.id] || item.run?.summary : undefined;
-                  return (
-                    <button type="button" key={item.key} className="inbox-item" aria-current={selected || undefined}
-                      ref={selected ? current : undefined} tabIndex={selected ? 0 : -1} aria-keyshortcuts="J K ArrowUp ArrowDown Enter"
-                      onClick={e => choose(rows.indexOf(item), true, !e.detail || !reader.current?.offsetWidth)}>
-                      <Face row={item} size={42} />
-                      <span className="inbox-item-text"><strong>{titleOf(item)}</strong><small>{nameOf(item)} · {context || item.project?.name || item.chat?.title || statusOf(item)}</small></span>
-                      {item.time > 0 && <time title={new Date(item.time).toLocaleString()}>{item.time < day ? date.format(item.time) : clock.format(item.time)}</time>}
-                    </button>
-                  );
-                })}
-              </section>
-            );
-          })}
-          {!row && <div className="inbox-empty" role="status"><Tray size={28} aria-hidden="true" />
-            {onlyNeeds ? "Nothing needs you right now." : "Your inbox is clear."}
-            {onlyNeeds && <button className="btn soft" type="button" onClick={() => setOnlyNeeds(false)}>Show all items</button>}
-          </div>}
-        </div>
-        {openActivity && canOpenActivity(state) && <button type="button" className="inbox-activity" onClick={openActivity}>
-          <History size={16} /> Activity <ChevronRight size={15} />
-        </button>}
-      </section>
-      {row && (
-        <article className="inbox-reader" aria-label={titleOf(row)} ref={reader} tabIndex={-1}>
-          <div className="inbox-toolbar">
-            <button type="button" className="inbox-tool inbox-return" aria-label="Back to Inbox" onClick={() => choose(index, false, true)}><ArrowLeft size={17} /></button>
-            {project ? <button type="button" className="inbox-link" onClick={() => openProject(project.id)}><Folder size={16} /><span>{project.name}</span></button>
-              : <span className="inbox-context">{chat?.title || row.request?.hostName || task?.hostName || "Inbox"}</span>}
-            <span className="inbox-position" aria-live="polite">{index + 1} of {rows.length}</span>
-            <button type="button" className="inbox-tool" aria-label="Previous item" disabled={rows.length < 2} onClick={() => choose(index - 1, true)}><ChevronLeft size={17} /></button>
-            <button type="button" className="inbox-tool" aria-label="Next item" disabled={rows.length < 2} onClick={() => choose(index + 1, true)}><ChevronRight size={17} /></button>
-          </div>
-          <div className="inbox-scroll" key={detailKey}>
-            <div className="inbox-sheet">
-              <Result row={row} state={state} openTask={openTask} fail={fail} />
-              <div className="inbox-foot">
-                {chat && <button type="button" className="inbox-link" onClick={() => openChat(chat.id)}><MessagesSquare size={16} />Open thread</button>}
-                {project && <button type="button" className="inbox-link" onClick={() => openProject(project.id)}><ArrowUpRight size={16} />Open project</button>}
-                {task && (row.request || (!row.run && task.status === "review" && !task.gate)) &&
-                  <button type="button" className="inbox-link" onClick={() => openTask(task)}><ClipboardList size={16} />Open task</button>}
-                {rows.length > 1 && <span><kbd>J</kbd><kbd>K</kbd> Move</span>}
+  function dismiss(item: InboxRow) {
+    const ref = updateRef(state, item);
+    saveCleared([...cleared, ref].slice(-2000));
+    setUndo(prev => [...prev, ref]);
+    if (row === item) setReading(false);
+  }
+  function section(title: string, items: InboxRow[], start: number) {
+    if (!items.length) return null;
+    const decisions = items === needs;
+    return <section aria-label={title}>
+      <div className="inbox-title"><h2>{title}{decisions && <span className="inbox-count">{items.length}</span>}</h2>
+        {decisions && rows.length > 1 && <span className="inbox-keys"><kbd>J</kbd><kbd>K</kbd> Move</span>}
+      </div>
+      {items.map((item, i) => {
+        const { chat, task, project, request, run } = item;
+        const selected = item === row;
+        const expanded = selected && (reading ?? decisions);
+        const at = start + i;
+        const active = item.group === "working";
+        const plan = active ? run?.todos : undefined;
+        const progress = plan?.length ? `${plan.filter(step => step.status === "done").length} of ${plan.length} steps` : undefined;
+        const context = active && state.settings.showUpdates !== false ? state.intents[run?.chatId ?? ""] || plan?.find(step => step.status === "in_progress")?.title || run?.summary : undefined;
+        const meta = [nameOf(item), chat?.hostName || task?.hostName || request?.hostName, context || statusOf(item), progress,
+          item.time > 0 && (item.time < day ? date : clock).format(item.time)].filter(Boolean).join(" · ");
+        const trigger = <button type="button" className="inbox-item" data-index={at} aria-current={selected || undefined}
+          ref={selected ? current : undefined} aria-expanded={expanded} aria-keyshortcuts="J K ArrowUp ArrowDown Enter"
+          onClick={() => choose(at, !expanded)}>
+          {!expanded && <Face row={item} size={40} />}
+          <span className="inbox-item-text"><strong>{titleOf(item)}</strong><small title={meta}>{expanded ? project?.name || chat?.title || statusOf(item) : meta}</small></span>
+          {decisions && <span className="inbox-verb">{request?.kind === "secure" && <LockKeyhole size={14} />}
+            {expanded ? "Close" : request?.kind === "question" ? "Answer" : request?.kind === "secure" || request?.kind === "form" ? "Open" : "Review"}</span>}
+          {active && <Activity size={17} />}{expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+        </button>;
+        // The panel owns credentials, remembered choices and review drafts. A new round must
+        // never inherit the previous one's state, even on the same computer and task.
+        const round = JSON.stringify([request?.hostId, request?.time, task?.hostId, !request && !run && (task?.runId ?? task?.updatedAt),
+          item.workflow?.pendingApproval?.nodeId, item.workflow?.pendingApproval?.requestedAt]);
+        return <div className="inbox-entry" key={item.key} data-expanded={expanded}>
+          {items === updates ? <Update clear={() => dismiss(item)} title={titleOf(item)}>{trigger}</Update> : trigger}
+          {expanded && <article className="inbox-reader" aria-label={titleOf(item)} ref={reader} tabIndex={-1} key={round}>
+            <Result row={item} state={state} openTask={openTask} fail={fail} />
+            <div className="inbox-foot">
+              {chat && <button type="button" className="inbox-link" onClick={() => openChat(chat.id, item.action?.at)}><MessagesSquare size={16} />{item.action ? "Open request" : "Open thread"}</button>}
+              {project && <button type="button" className="inbox-link" onClick={() => openProject(project.id)}><ArrowUpRight size={16} />Open project</button>}
+              {task && (request || (!run && task.status === "review" && !task.gate)) &&
+                <button type="button" className="inbox-link" onClick={() => openTask(task)}><ClipboardList size={16} />Open task</button>}
+              <div className="inbox-nav">
+                <button type="button" className="inbox-tool" aria-label="Back to Inbox" onClick={() => choose(index, false, true)}><ArrowLeft size={17} /></button>
+                {rows.length > 1 && <>
+                  <button type="button" className="inbox-tool" aria-label="Previous item" onClick={() => choose(index - 1, true, true)}><ChevronLeft size={17} /></button>
+                  <span aria-live="polite">{index + 1} of {rows.length}</span>
+                  <button type="button" className="inbox-tool" aria-label="Next item" onClick={() => choose(index + 1, true, true)}><ChevronRight size={17} /></button>
+                </>}
               </div>
             </div>
-          </div>
-        </article>
-      )}
+          </article>}
+        </div>;
+      })}
+    </section>;
+  }
+  const actions = <div className="inbox-tools">
+    {back && <button type="button" className="inbox-tool blg-surface" aria-label="Back" onClick={back}><ArrowLeft size={17} /></button>}
+    {search && <button type="button" className="inbox-tool blg-surface" aria-label="Search Inbox" onClick={search}><Search size={18} /></button>}
+    <button type="button" className="inbox-tool blg-surface" aria-label="Show decisions only" title={onlyNeeds ? "Show all items" : "Show decisions only"}
+      aria-pressed={onlyNeeds} onClick={() => setOnlyNeeds(!onlyNeeds)}><ListFilter size={18} /></button>
+    <NewMenu key={`${!!newChat}:${!!newGroup}:${!!newTodo}`} newChat={newChat} newGroup={newGroup}
+      newTodo={newTodo && (() => { setOnlyNeeds(false); newTodo(); })} />
+  </div>;
+  return <div className="inbox" ref={root} inert={sheetOpen} role="region" aria-label="Inbox">
+    <div className="inbox-scroll">
+      {renderHeader ? renderHeader(actions) : <div className="inbox-mast"><div className="inbox-wrap">
+        <div><time>{new Date(day).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</time><h1>Inbox</h1></div>{actions}
+      </div></div>}
+      <div className="inbox-wrap inbox-columns">
+        <div className="inbox-primary">
+          {section("Needs you", needs, 0)}
+          {availability !== "live" && <div role="status">{availability === "offline" ? "Reconnect to check pending requests." : availability === "partial" ? "Some computers haven’t synced. More requests may be waiting." : "Checking for requests…"}</div>}
+          {onlyNeeds && !needs.length && <div>{availability === "live" && <span role="status">Nothing needs you right now. </span>}<button type="button" className="inbox-link" onClick={() => setOnlyNeeds(false)}>Show all items</button></div>}
+          {!onlyNeeds && <InboxBots state={state} openMain={openMain} fail={fail} />}
+          {!onlyNeeds && section("While you were away", updates, needs.length)}
+        </div>
+        {!onlyNeeds && <div className="inbox-extra">
+          {todos}
+          {section("In progress", working, needs.length + updates.length)}
+          {!!recent.length && <section aria-label="Resume">
+            <div className="inbox-title"><h2>Resume</h2></div>
+            {recent.map(chat => <button type="button" key={chat.id} className="inbox-resume" onClick={() => openChat(chat.id)}>
+              <MessageSquare size={18} /><span className="inbox-item-text"><strong>{chat.title}</strong>
+                <small>{[state.bots.find(b => b.id === chat.botId)?.name, chat.hostName].filter(Boolean).join(" · ")}</small></span><ChevronRight size={16} />
+            </button>)}
+          </section>}
+          {openActivity && canOpenActivity(state) && <button type="button" className="inbox-link inbox-activity" onClick={openActivity}><History size={16} /> Activity <ChevronRight size={15} /></button>}
+        </div>}
+      </div>
     </div>
-  );
+    {!!undo.length && <div className="inbox-undo blg-surface" data-material="elevated" role="status">
+      {undo.length === 1 ? "Update cleared" : `${undo.length} updates cleared`}
+      <button type="button" className="inbox-link" onClick={() => { saveCleared(cleared.filter(ref => !undo.includes(ref))); setUndo([]); }}>Undo</button>
+    </div>}
+  </div>;
 }
 
 function WorkflowDecision({ run, fail }: { run: NonNullable<InboxRow["workflow"]>; fail: Props["fail"] }) {

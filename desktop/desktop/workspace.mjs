@@ -3,6 +3,7 @@ import { addUserMessage, recordVoiceLine } from "./link/voice-history.mjs";
 import { reasoningPreview } from "./link/reasoning-preview.mjs";
 import { commitInterim, finishReply, hasCommittedInterim, wholeMessage } from "./transcript.mjs";
 import { changeMainContext, conversations, findMainChat, makeMainChat, migrateMainChats, visibleChat } from "./link/main-chat.mjs";
+import { withInboxActions } from "./inbox-actions.mjs";
 /** Capability name for Default compaction model + Compact on resume. */
 export const COMPACTION_MODELS = "compaction-models-v1";
 /** Pre-turn compact-on-resume thresholds and default timeout (ms). */
@@ -97,6 +98,7 @@ import { Mentions } from "./mentions.mjs";
 import { Summaries } from "./summaries.mjs";
 import { Wiki } from "./wiki.mjs";
 import { Notes } from "./notes.mjs";
+import { InboxTodos } from "./inbox-todos.mjs";
 import { MacTools, macToolsField } from "./mactools.mjs";
 import {
   allowBackgroundServer,
@@ -634,6 +636,8 @@ export class Workspace {
       : this.sqlite
         ? this.sqlite.load()
         : readWorkspace(this.jsonFile);
+    this.inboxTodos = new InboxTodos(this, this.state.inboxTodos);
+    delete this.state.inboxTodos;
     this.hostDispatch = new HostDispatch(this, this.state.hostDispatch);
     delete this.state.hostDispatch;
     this.nodeHost = new NodeHost(this, this.state.nodeHost);
@@ -1358,7 +1362,8 @@ export class Workspace {
     const outgoing = this.teamwork?.outgoing.pending;
     const saved = track("workspace.save");
     try {
-      this.writer.save({ ...persisted, ...this.hostDispatch?.persisted(), ...this.nodeHost?.persisted(), ...this.claudeArtifacts?.persisted(), ...this.notes?.persisted(), ...(outgoing?.size && { outgoingDispatches: [...outgoing.values()] }) }, this.active);
+      this.writer.save({ ...persisted, ...this.hostDispatch?.persisted(), ...this.nodeHost?.persisted(), ...this.claudeArtifacts?.persisted(), ...this.notes?.persisted(),
+        ...this.inboxTodos?.persisted(), ...(outgoing?.size && { outgoingDispatches: [...outgoing.values()] }) }, this.active);
     } finally {
       saved();
     }
@@ -1366,10 +1371,11 @@ export class Workspace {
   }
   snapshot() {
     const { feedBriefs: _feedBriefs, ...restState } = this.state;
+    const shownRuns = this.state.runs.filter(run => !hiddenRun(run));
     return {
       ...restState,
       board: this.board.snapshotItems(this.state.board),
-      chats: this.state.chats.map(visibleChat),
+      chats: withInboxActions(this.state.chats.map(visibleChat), shownRuns),
       // The harness that runs turns: the default gives way while its program isn't here and nobody chose.
       settings: { ...this.state.settings, harness: this.harness.effective() },
       // Decision-model calls are read through the usage reports (desktop/decision-savings.mjs), never sent whole.
@@ -1390,7 +1396,7 @@ export class Workspace {
       projects: this.projects.listed(),
       // A GitHub-triggered workflow whose GitHub connection was ended by GitHub says so on its card.
       workflows: withGithubRevoked(this.workflows.list(), this.githubAgent.status()),
-      workflowRuns: this.workflows.listRuns(null, 100),
+      workflowRuns: this.workflows.listRuns(null, 200).filter((r, i) => i < 100 || r.status === "waiting_approval" && r.pendingApproval),
       // Channel Hooks: sanitized connections only (never vault refs or raw tokens).
       channels: this.channels.list(),
       // The Proactive agent: the computer's switch, and each proactive bot's settings and log, without the keys of what it raised.
@@ -1401,7 +1407,7 @@ export class Workspace {
       mentions: this.recentMentionsList(),
       // Resolved provider inputs are private restart data and can contain large attachments.
       // A reaction's turn shows only once it really replies (desktop/reaction-turns.mjs).
-      runs: this.state.runs.filter((run) => !hiddenRun(run)).map((run) => {
+      runs: shownRuns.map((run) => {
         if (!run.recovery) return run;
         const { recovery, ...summary } = run;
         return summary;
@@ -3619,6 +3625,7 @@ export class Workspace {
     };
     const raw = [
       ...safe(() => this.projects.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
+      ...safe(() => this.inboxTodos.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
       ...safe(() => this.coordinator.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
       ...safe(() => this.memory.tools(probeBot, probeChat, probeRun, probeTask, { catalog: true })),
       ...safe(() => peopleTools(this, probeBot, probeChat, probeRun, probeTask, { catalog: true })),
@@ -4364,6 +4371,7 @@ export class Workspace {
     const records = [
       // The bot's project to-dos, its memory and the wiki (desktop/projects.mjs, memory.mjs, wiki.mjs).
       ...this.projects.tools(bot, chat, run, task),
+      ...this.inboxTodos.tools(bot, chat, run, task),
       // thread_start, brief_update and thread_status, for a bot wearing a project's Coordinator role (desktop/coordinator.mjs).
       ...(access.member ? [] : this.coordinator.tools(bot, chat, run, task)),
       ...this.memory.tools(bot, chat, run, task),

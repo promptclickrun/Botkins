@@ -1,7 +1,7 @@
 // Pure helpers for opening a chat without stacking duplicates and de-duplicating notification taps.
 // Kept free of React Native imports so Node tests can exercise both directly.
 
-export type ChatParams = { id: string; draft?: string; board?: string; at?: string; pin?: string };
+export type ChatParams = { id: string; draft?: string; board?: string; at?: string; pin?: string; sheet?: "1" };
 export type ChatHref = { pathname: "/chat/[id]"; params: ChatParams };
 export type StackRoute = { name: string; params?: Record<string, unknown> };
 export type StackState = { routes: readonly StackRoute[]; index?: number };
@@ -62,7 +62,11 @@ export function navigateToChat(
     return "params";
   }
   if (where === "below") {
-    nav.dismissTo(href);
+    // POP_TO replaces the parameters. Keep the mounted screen's presentation even when
+    // returning from a different entry point, so its composer and viewport stay mounted.
+    const held = state?.routes.find(route => route.name === "chat/[id]" && route.params?.id === params.id);
+    const { sheet: _initial, ...target } = params;
+    nav.dismissTo({ ...href, params: held?.params?.sheet === "1" ? { ...target, sheet: "1" } : target });
     return "dismissTo";
   }
   nav.push(href);

@@ -349,6 +349,24 @@ test("forward history records pops, navigates forward, clears on new navigation 
   }
 });
 
+test("Inbox chat sheets preserve the existing forward entry on push and pop, while regular chats are recorded", () => {
+  const tabs = { key: "root", name: "(tabs)" };
+  const chat = { key: "c", name: "chat/[id]", params: { id: "prev" } };
+  const sheet = { key: "s", name: "chat/[id]", params: { id: "a", sheet: "1", at: "7" } };
+  const root = { routes: [tabs] };
+  let history = reduceForwardHistory(initialForwardHistoryState(), { routes: [tabs, chat] });
+  history = reduceForwardHistory(history, root);
+  assert.deepEqual(history.stack.map(entry => entry.href), ["/chat/prev"]);
+  history = reduceForwardHistory(history, { routes: [tabs, sheet] });
+  assert.deepEqual(history.stack.map(entry => entry.href), ["/chat/prev"]);
+  history = reduceForwardHistory(history, root);
+  assert.deepEqual(history.stack.map(entry => entry.href), ["/chat/prev"]);
+  assert.equal(routeToForwardEntry(sheet), null);
+  assert.equal(isNonForwardableRoute(chat.name, { sheet: "0" }), false);
+  assert.equal(isNonForwardableRoute("projects/[id]/index", { sheet: "1" }), false);
+  assert.equal(reduceForwardHistory(history, { routes: [tabs, chat] }).stack.length, 0);
+});
+
 test("snapshotFromRootState unwraps Expo Router __root container, slices to active index, and tracks activeTab", () => {
   const wrappedRoot = {
     index: 0,

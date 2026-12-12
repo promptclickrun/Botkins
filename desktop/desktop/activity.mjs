@@ -30,6 +30,11 @@ const bridgeManagedRuns = new WeakSet();
 // For non-bridge-managed runs (e.g. replays or tests), track synthetic inner step IDs expanded from an outer tool_call.
 const expandedOuterCalls = new WeakMap();
 const LOOKUP_TOOLS = new Set(["tool_search", "tool_get", "toolsearch"]);
+// The model can read an explicitly shared title, but the activity log and all
+// its consumers (including the generic run snapshot) must not get a copy.
+const privateRead = name => /(?:^|[_-])shared_todos$/.test(name);
+const privateWrappers = new WeakSet();
+const omitResult = step => privateRead(step.name) || privateWrappers.has(step);
 
 export function markBridgeManaged(run) {
   if (run) bridgeManagedRuns.add(run);
@@ -150,6 +155,14 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
   // it emits synthetic inner events with `via: "tool_call"`. Otherwise (replays/tests),
   // unwrap single and batched `tool_call` events into one step per inner call here.
   const rawName = data.mcpToolName || data.toolName;
+  if (type === "tool.execution_start" && privateRead(rawName)) {
+    // Code Mode can return a nested read through the outer execute step. It
+    // doesn't name its parent, so redact concurrent wrappers conservatively.
+    for (const step of run.steps) if (step.status === "Running" && /(?:^|[_-])execute$/.test(step.name)) {
+      privateWrappers.add(step);
+      delete step.output;
+    }
+  }
   if (isToolCallWrapper(rawName, data.mcpServerName)) {
     if (bridgeManagedRuns.has(run)) return;
     let map = expandedOuterCalls.get(run);
@@ -200,7 +213,9 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
         step.status = ok ? "Done" : data.stopped ? "Stopped" : "Failed";
         step.finished = now;
         const itemOut = item ? (item.error ?? item.result) : rawOut;
-        if (isLocationToolName(step.name)) {
+        if (privateRead(step.name)) {
+          delete step.output;
+        } else if (isLocationToolName(step.name)) {
           step.output = redactLocationStepOutput(step.name, itemOut, ok ? "ok" : "error");
         } else if (itemOut != null && !step.output) {
           step.output = clean(displayValue(itemOut, 12000));
@@ -260,13 +275,13 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
     step.background = true;
     step.lastActivity = Date.now();
   } else if (type === "tool.execution_progress") {
-    step.progress = clean(displayValue(data.progressMessage, 1200));
+    if (!omitResult(step)) step.progress = clean(displayValue(data.progressMessage, 1200));
     step.lastActivity = Date.now();
   } else if (type === "tool.shell_output") {
-    step.output = clean(((step.output || "") + data.text).slice(-12000));
+    if (!omitResult(step)) step.output = clean(((step.output || "") + data.text).slice(-12000));
     step.lastActivity = Date.now();
   } else if (type === "tool.execution_partial_result") {
-    if (!isLocationToolName(step.name)) {
+    if (!isLocationToolName(step.name) && !omitResult(step)) {
       step.output = clean(displayValue(data.partialOutput, 12000));
     }
     step.lastActivity = Date.now();
@@ -281,7 +296,9 @@ export function recordActivity(run, { type, data, agentId }, notify, { scrubText
       data.error?.message ??
       data.result?.content ??
       data.result?.detailedContent;
-    if (isLocationToolName(step.name)) {
+    if (omitResult(step)) {
+      delete step.output;
+    } else if (isLocationToolName(step.name)) {
       step.output = redactLocationStepOutput(step.name, output, data.success ? "ok" : "error");
     } else if (output && !step.output) {
       step.output = clean(displayValue(output, 12000));

@@ -4,50 +4,34 @@ import type { PhoneParts, QuietLive } from "@/state/store";
 import { can } from "@/state/team";
 import { parseScopedId, scopeId } from "@/state/unified";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
-import { memberCanAccessTask, taskNeedsSpecificPerson } from "../../../link-host/task-roles.mjs";
+import { memberCanAccessTask } from "../../../link-host/task-roles.mjs";
+import { type Decision, decisionAccess, decisionItems } from "../../../../desktop/src/shared/inboxDecisions";
 
 export function workAccess(parts: Partial<Pick<Parts, "meta" | "team">>, live: boolean) {
   const you = parts.meta?.you;
+  const me = parts.team && "me" in parts.team ? parts.team.me : undefined;
+  const member = you?.kind === "member" || !!me;
+  const personId = you?.kind === "member" ? you.memberId : me?.memberId;
+  const resolved = !member || !!me && !!personId && (!me.memberId || me.memberId === personId) && you?.kind !== "owner";
   return {
-    live,
+    ...decisionAccess(parts.meta?.serverId, live && resolved, member ? { memberId: personId ?? "", perms: me?.role.perms ?? {} } : undefined),
     main: !!parts.meta?.capabilities?.includes("main-chat-v1"),
-    personId: you?.kind === "member" ? you.memberId : "owner",
     view: can(parts, "agents", "view"),
-    chat: can(parts, "agents", "chat"),
     viewChats: can(parts, "chats", "view"),
     createChat: can(parts, "chats", "create"),
     projects: can(parts, "projects", "view"),
-    useWorkflow: can(parts, "workflows", "approve"),
-    review: can(parts, "tasks", "review"),
   };
 }
 
 export type AccessFor = (id: string) => ReturnType<typeof workAccess> | undefined;
-type WaitingParts = Partial<Pick<PhoneParts, "meta" | "team" | "tasks" | "workflowRuns">> & { live?: Pick<QuietLive, "requests"> };
-type Waiting = { request: AgentRequest } | { run: WorkflowRun; label: string } | { task: BotTask };
+type WaitingParts = Partial<Pick<PhoneParts, "meta" | "team" | "tasks" | "workflowRuns" | "chats">> & { live?: Pick<QuietLive, "requests"> };
+export type Waiting = Decision<AgentRequest, BotTask, WorkflowRun, ChatSummary>;
 
 /** The badge and both lists count the same decisions. In unified view, use the item's own computer. */
 export function waitingItems(parts: WaitingParts, accessFor?: AccessFor): Waiting[] {
   const local = workAccess(parts, true);
   const access = accessFor ?? (() => local);
-  const items: Waiting[] = [];
-  for (const request of parts.live?.requests ?? []) {
-    const viewer = access(request.id);
-    if (!viewer?.live || !viewer.chat) continue;
-    if (viewer.personId !== "owner" && (request.kind === "permission" || request.kind === "secure" || request.nodeJob)) continue;
-    items.push({ request });
-  }
-  for (const run of parts.workflowRuns ?? []) {
-    if (run.status !== "waiting_approval" || !run.pendingApproval) continue;
-    const viewer = access(run.id);
-    if (viewer?.live && viewer.useWorkflow) items.push({ run, label: run.pendingApproval.label });
-  }
-  for (const task of parts.tasks ?? []) {
-    if (task.status !== "blocked" && task.status !== "review") continue;
-    const viewer = access(task.id);
-    if (viewer?.live && (task.sharedReview !== undefined ? task.sharedReview && viewer.review : taskNeedsSpecificPerson(task, viewer.personId))) items.push({ task });
-  }
-  return items;
+  return decisionItems({ requests: parts.live?.requests, tasks: parts.tasks, workflowRuns: parts.workflowRuns, chats: parts.chats }, access);
 }
 
 type Thread = Pick<ChatSummary, "id" | "title" | "time" | "projectId"> & { kind: "chat" | "task"; botId?: string | null };
@@ -58,7 +42,7 @@ export const chatBotId = (chat: ChatSummary) => chat.lastAgent ? scopeId(parseSc
 
 /** A task and the turn doing it are one row. A question takes precedence over either. */
 export function briefThreads({ chats, tasks, live }: ThreadParts, access: AccessFor) {
-  const waiting = new Set(live?.requests?.map((request) => request.chatId));
+  const waiting = new Set(live?.requests?.filter(request => !request.detached && !request.nodeJob).map(request => request.chatId));
   const occupied = new Set(waiting);
   const running = runningChatIds(live);
   const progress: Thread[] = [];

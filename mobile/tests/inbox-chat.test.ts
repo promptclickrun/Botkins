@@ -1,0 +1,174 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { act, createElement as el, useState } from "react";
+import { useApp } from "../src/state/store";
+import { scopeId } from "../src/state/unified";
+import { mount, phoneModule } from "./render-phone";
+
+test("Inbox resolves only this viewer’s Main chat, never a newer thread or a preference, and does not create offline", async t => {
+  const previous = useApp.getState();
+  t.after(() => useApp.setState(previous));
+  const events = [];
+  const botId = scopeId("b", "bot");
+  const viewer = { live: true, chat: true, view: true, main: true, personId: "m_1", createChat: true, viewChats: true };
+  const meta = { you: { kind: "member", memberId: "m_1" }, capabilities: ["main-chat-v1"] };
+  const team = { me: { role: { perms: { agents: ["view", "chat"] } } } };
+  const held = { botId, id: scopeId("b", "mine"), main: true, createdBy: "m_1", time: 2 };
+  const others = [{ ...held, id: "latest", main: false, time: 99 }, { ...held, id: "owner", createdBy: undefined, time: 8 }];
+  useApp.setState({ unified: true, pairing: { serverId: "a" }, parts: { bots: [{ id: botId, hostId: "b" }], chats: [held, ...others] } });
+  let current = true;
+  const api = { mainChat: async id => { events.push(id); return scopeId("b", "created"); } };
+  const { openInboxMain } = phoneModule("../src/features/chat/open", {
+    "expo-router": {}, "./navigate": { openChat: (...args) => events.push(args) }, "@/state/chatPrefs": {},
+    "@/state/link": { boundApi: () => ({ api, isCurrent: () => current }), attempt: async p => p, hostView: () => ({ link: "online", parts: { meta, team } }) },
+    "@/state/timezones": {}, "./compose": {},
+  });
+  const open = (overrides = {}, visible = true) => openInboxMain(botId, { ...viewer, ...overrides }, "b", () => visible);
+  await open({ live: false, createChat: false });
+  await open({ viewChats: false });
+  await open({ chat: false });
+  assert.deepEqual(events, [[held.id, { sheet: "1" }]]);
+  useApp.setState({ parts: { ...useApp.getState().parts, chats: others } });
+  await open({ live: false });
+  await open({ main: false });
+  await open({ createChat: false });
+  assert.equal(events.length, 1);
+  await open();
+  assert.deepEqual(events.slice(1), [botId, [scopeId("b", "created"), { sheet: "1" }]]);
+  const pending = open();
+  current = false;
+  await pending;
+  assert.equal(events.at(-1), botId);
+  assert.equal(events.filter(Array.isArray).length, 2);
+});
+
+test("an open Inbox sheet never follows a raw chat ID into another computer or viewer", async t => {
+  const previous = useApp.getState();
+  const { default: Route } = phoneModule("../src/app/chat/[id]", {
+    "expo-router": { useLocalSearchParams: () => ({ id: "same", sheet: "1" }) },
+    "@/features/chat/ChatScreen": "Chat",
+    "@/features/chat/InboxChatSheet": { InboxChatSheet: ({ children }) => children(550) },
+    "@/features/home/useInboxViewer": phoneModule("../src/features/home/useInboxViewer", {
+      "./useWorkAccess": phoneModule("../src/features/home/useWorkAccess", { "@/state/link": {} }),
+    }),
+    "@/ui": { EmptyState: "Unavailable" },
+  });
+  const show = (host: string, memberId: string) => useApp.setState({ unified: false, pairing: { serverId: host }, parts: {
+    meta: { you: { kind: "member", memberId } }, team: { me: { role: { perms: { agents: ["view", "chat"] } } } },
+  } });
+  show("a", "m_1");
+  const screen = await mount(el(Route));
+  t.after(async () => { await screen.unmount(); useApp.setState(previous); });
+  const tree = screen.root.root;
+  assert.ok(tree.findByType("Chat"));
+  await act(async () => show("b", "m_1"));
+  assert.ok(tree.findByType("Unavailable"));
+  await act(async () => show("a", "m_2"));
+  assert.ok(tree.findByType("Unavailable"));
+});
+
+async function mountedSheet(t) {
+  const events = [];
+  const ui = { space: {}, radius: { xl: 28 }, Tap: "Tap", IconButton: "IconButton", useTheme: () => ({ colors: {} }) };
+  let keyboard = false;
+  // Keep shared values across React renders. Sample a timing animation before it reaches
+  // its destination, using the actual worklet style, not a copy of the layout math.
+  const clocks = [];
+  function useSharedValue(initial) {
+    return useState(() => {
+      let value = initial, from = initial, target = initial;
+      clocks.push(fraction => { value = from + (target - from) * fraction; });
+      return {
+        get value() { return value; },
+        set value(next) {
+          if (typeof next === "number") value = from = target = next;
+          else { from = value; target = next.to; }
+        },
+      };
+    })[0];
+  }
+  const { InboxChatSheet } = phoneModule("../src/features/chat/InboxChatSheet", {
+    "@/ui": ui,
+    "expo-router": { router: { back: () => events.push("back"), canGoBack: () => true }, useIsFocused: () => true },
+    "lucide-react-native": { X: "X", Maximize2: "Maximize2" },
+    "react-native": { View: "View", StyleSheet: {}, useWindowDimensions: () => ({ height: 800 }), Keyboard: { dismiss: () => events.push("dismiss") } },
+    "react-native-gesture-handler": { GestureDetector: "Detector", usePanGesture: config => config },
+    "react-native-reanimated": { View: "AnimatedView", useSharedValue, withTiming: to => ({ to }), useAnimatedStyle: fn => fn, useReducedMotion: () => false },
+    "react-native-worklets": { scheduleOnRN: fn => fn() },
+    "react-native-keyboard-controller": { useKeyboardState: selector => selector({ isVisible: keyboard }) },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 44, bottom: 20 }) },
+  });
+  let mounts = 0;
+  function Chat() {
+    const [state] = useState(() => ({ instance: ++mounts, draft: "", scroll: 0, stream: [] }));
+    return el("Chat", { state });
+  }
+  const render = () => el(InboxChatSheet, {}, () => el(Chat));
+  const screen = await mount(render());
+  t.after(() => screen.unmount());
+  const tree = screen.root.root;
+  const state = () => tree.findByType("Chat").props.state;
+  Object.assign(state(), { draft: "Still typing", scroll: 714, stream: ["part"] });
+  const gesture = () => tree.findByType("Detector").props.gesture;
+  const move = translationY => {
+    gesture().onActivate?.({});
+    gesture().onUpdate({ translationY });
+  };
+  const drag = (translationY, velocityY = 0, canceled = false) => act(async () => {
+    move(translationY);
+    const event = { translationY, velocityY, canceled };
+    gesture().onDeactivate(event);
+    gesture().onFinalize(event);
+  });
+  const frame = fraction => {
+    clocks.forEach(tick => tick(fraction));
+    const style = tree.findByType("AnimatedView").props.style.at(-1)();
+    const y = style.transform?.[0].translateY ?? 0;
+    return [style.marginTop, 800 + y];
+  };
+  const setKeyboard = visible => act(async () => { keyboard = visible; screen.root.update(render()); });
+  const expand = () => tree.findAllByProps({ label: "Expand chat" });
+  return { events, expand, drag, state, frame, move, setKeyboard };
+}
+
+test("sheet drags stay on the same mounted chat, preserve reading state, and dismiss once", async t => {
+  const { events, expand, drag, state, frame } = await mountedSheet(t);
+  await drag(-110, -20, true);
+  assert.deepEqual(frame(1), [240, 800]);
+  await drag(15, 800);
+  assert.deepEqual(frame(1), [240, 800]);
+  assert.equal(expand().length, 1);
+  await drag(-120);
+  assert.equal(expand().length, 0);
+  state().stream.push("two");
+  assert.deepEqual(state(), { instance: 1, draft: "Still typing", scroll: 714, stream: ["part", "two"] });
+  assert.deepEqual(events, []);
+  await drag(100);
+  assert.deepEqual(events, ["dismiss", "back"]);
+});
+
+for (const trigger of ["handle", "button", "keyboard"]) {
+  test(`sheet bottom stays anchored during ${trigger} expansion and a canceled drag`, async t => {
+    const { drag, move, expand, frame, setKeyboard, state, events } = await mountedSheet(t);
+    assert.deepEqual(frame(1), [240, 800]);
+    await drag(-60, 0, true);
+    assert.deepEqual(frame(0.5), [210, 800]);
+    assert.deepEqual(frame(1), [240, 800]);
+    if (trigger === "handle") await drag(-120);
+    if (trigger === "button") await act(async () => expand()[0].props.onPress());
+    if (trigger === "keyboard") await setKeyboard(true);
+    assert.deepEqual(frame(0.5), [trigger === "handle" ? 60 : 120, 800]);
+    assert.deepEqual(frame(1), [0, 800]);
+    move(42);
+    assert.deepEqual(frame(1), [0, 842]);
+    await drag(42, 0, true);
+    assert.deepEqual(frame(1), [0, 800]);
+    if (trigger === "keyboard") {
+      await setKeyboard(false);
+      assert.deepEqual(frame(0.5), [120, 800]);
+      assert.deepEqual(frame(1), [240, 800]);
+    }
+    assert.equal(state().instance, 1);
+    assert.deepEqual(events, []);
+  });
+}

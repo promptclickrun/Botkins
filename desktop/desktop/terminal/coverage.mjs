@@ -440,6 +440,7 @@ export const WORKSPACE = {
   routine: cmd("panels routine set"), // and `panels routine pause`, `resume` and `remove`
   boardAct: cmd("cards act"),
   feedBrief: cmd("cards brief"),
+  inboxTodos: no("person"), // The shared bot socket cannot authenticate a person or grant a bot access to private titles.
   setFeedBrief: cmd("cards set-brief"),
   goalCreate: cmd("goals add"),
   goalRead: cmd("goals show"),

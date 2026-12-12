@@ -536,6 +536,13 @@ export function composeUnifiedDesktopState(localSnap, { localName = "This comput
 
   return {
     ...local,
+    // Only the grants used by Inbox. Never substitute the local owner's role for a member.
+    inboxMembers: Object.fromEntries(remotes.flatMap(({ host, snapshot }) => {
+      const me = snapshot?.team?.me;
+      if (!me?.memberId || !me.role?.perms) return [];
+      const { agents, chats, today, tasks, projects, workflows } = me.role.perms;
+      return [[host.id, { memberId: me.memberId, perms: { agents, chats, today, tasks, projects, workflows } }]];
+    })),
     // The merged settings and role belong to this computer. Pickers need just the model
     // defaults and grants of the computer whose catalog they are showing.
     modelPickerHosts: Object.fromEntries(remotes.map(({ host, snapshot }) => {
@@ -1322,7 +1329,9 @@ const SETTINGS_ONLY = new Set([
  *   - `{ kind: "remote", hostId, name, args }`
  *   - `{ kind: "fanout", calls: [{ hostId, name, args }] }` (for multi-host batches like `markChatsRead` / `reorderBots`)
  */
-const PANEL_ID_ONLY_ROUTED_METHODS = new Set([
+const FIRST_ID_ONLY_ROUTED_METHODS = new Set([
+  "respond", "chat.cardAction", "chat.a2uiAction", "chat.a2uiPatchData", "composio.cardOpen", "composio.cardCheck",
+  "workflowRespondApproval", "reviewTask", "taskStageGate", "moveTask",
   "spaces.dbQuery",
   "spaces.dbExec",
   "spaces.versions",
@@ -1368,6 +1377,8 @@ export function hostListRoute(name, args = []) {
 }
 
 export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID, availableHostIds = null } = {}) {
+  // Only remoteWindow's guarded, bound route may carry personal titles.
+  if (name === "inboxTodos") return { kind: "unavailable", hostId: settingsHost, error: "Reopen My to-dos on that computer." };
   // A model list asked for one computer goes there, never to the Settings computer.
   const listed = hostListRoute(name, args);
   if (listed) {
@@ -1378,12 +1389,10 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
     return { kind: "remote", hostId: listed.hostId, name, args: listed.args };
   }
 
-  // Panel DB, version, rollback, snapshot, state, and note calls route strictly by `args[0]`
-  // (panel ID), NEVER scanning SQL, bound params, patches, or notes. Unscope only `args[0]`
-  // and fail closed when the owning remote host is unavailable.
-  if (PANEL_ID_ONLY_ROUTED_METHODS.has(name)) {
-    const panelId = args[0];
-    const parsed = typeof panelId === "string" ? parseScopedId(panelId) : null;
+  // Only the panel or decision target determines the computer. Don't inspect or rewrite
+  // answers, notes, SQL or form data. A missing computer must not fall back to the primary.
+  if (FIRST_ID_ONLY_ROUTED_METHODS.has(name)) {
+    const parsed = typeof args[0] === "string" ? parseScopedId(args[0]) : null;
     if (parsed) {
       if (Array.isArray(availableHostIds) && !availableHostIds.includes(parsed.hostId)) {
         return { kind: "unavailable", hostId: parsed.hostId, error: "Computer is not connected." };

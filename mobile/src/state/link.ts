@@ -174,6 +174,18 @@ function guardProviderCallArgs(method: string, args: unknown[], caps: string[] |
 /** Sends one RPC call directly to a specific connected host in the pool (or active single host). */
 export function callHost<T = unknown>(serverId: string, method: string, ...args: unknown[]): Promise<T> {
   const pooled = pool.get(serverId);
+  if (method === "inboxTodos") {
+    // Never substitute the primary's merged parts for a missing or offline
+    // selected computer, even during a pool rebuild or a reconnect.
+    const state = useApp.getState();
+    const active = pooled ?? (!state.unified && state.pairing?.serverId === serverId ? state : null);
+    if (active?.link !== "online" || (active.parts.meta?.serverId && active.parts.meta.serverId !== serverId)) {
+      return Promise.reject(new LinkError("offline", "Reconnect to that computer to open My to-dos."));
+    }
+    if (!active.parts.meta?.capabilities?.includes("inbox-todos-v1")) {
+      return Promise.reject(new LinkError("remote", "Update the app on that computer to use My to-dos."));
+    }
+  }
   const caps = pooled?.parts.meta?.capabilities ?? (useApp.getState().pairing?.serverId === serverId ? useApp.getState().parts.meta?.capabilities : undefined);
   const checked = guardProviderCallArgs(method, args, caps);
   if (checked.reject) return Promise.reject(checked.reject);
@@ -1557,6 +1569,7 @@ async function handleMergedSpaceCall(method: string, args: unknown[], primaryId:
 /** The computer's calls, by name: `await api.addBot({...})`. Each rejects with a LinkError. */
 export const api = new Proxy({} as Api, {
   get: (_target, method: string) => (...args: unknown[]) => {
+    if (method === "inboxTodos") return Promise.reject(new LinkError("offline", "Open My to-dos on one computer."));
     if (pool.size > 0) {
       const primaryId = currentOf(kept)?.serverId;
       if (!primaryId) return Promise.reject(new LinkError("offline", "Pair with your computer first."));

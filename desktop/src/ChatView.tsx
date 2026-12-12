@@ -341,16 +341,17 @@ function ContextRing({ percent }: { percent: number }) {
  * Only this leaf follows a reply's text after the chat has switched to its writing state. Each
  * revealed frame asks the view to follow; while a chase runs that reads nothing (transcriptViewport.ts).
  */
-function LiveReply({ updates, files, follow }: { updates: WindowState; files: ChatFiles; follow?: () => void }) {
+function LiveReply({ updates, workspace, files, follow }: { updates: WindowState; workspace: string; files: ChatFiles; follow?: () => void }) {
   const subscribe = useCallback((fn: () => void) => updates.subscribeText(files.chatId, fn), [updates, files.chatId]);
-  const text = useSyncExternalStore(subscribe, () => updates.text(files.hostId ?? "local", files.chatId));
-  const done = !updates.streaming(files.hostId ?? "local", files.chatId);
+  const text = useSyncExternalStore(subscribe, () => updates.text(workspace, files.chatId));
+  const done = !updates.streaming(workspace, files.chatId);
   return <StreamingText text={text} files={files} done={done} onReveal={follow} />;
 }
 
 /** One conversation: header, transcript, pending requests and the composer slot. */
 function ChatViewBody({
   updates,
+  workspace,
   completions,
   pending,
   onScreen,
@@ -381,6 +382,8 @@ function ChatViewBody({
   onPaneBeside,
 }: {
   updates: WindowState;
+  /** Key of the window's stream store, not the computer used to resolve a file. */
+  workspace: string;
   completions: CompletionScroll;
   pending: (Message & { clientMessageId: string })[];
   onScreen: boolean;
@@ -1849,7 +1852,7 @@ function ChatViewBody({
                 <span className="speaker-name">{currentBot.name}</span>
               </b>
             )}
-            {renderAssistantBody(currentBot ?? bot, <LiveReply updates={updates} files={files} follow={follow} />)}
+            {renderAssistantBody(currentBot ?? bot, <LiveReply updates={updates} workspace={workspace} files={files} follow={follow} />)}
           </article>
         )}
         {/* While the turn runs, its newest thought paragraph streams whole until the reply starts. */}
@@ -2434,7 +2437,7 @@ function ChatViewBody({
                   <span className="speaker-name">{speaker.name}</span>
                 </b>
               )}
-              {renderAssistantBody(speaker ?? bot, <LiveReply updates={updates} files={files} follow={follow} />)}
+              {renderAssistantBody(speaker ?? bot, <LiveReply updates={updates} workspace={workspace} files={files} follow={follow} />)}
             </article>
           )}
           {busy && !timelineBusy && !group && hasText && showUpdates && !transcriptWindow.hasNewer && (
@@ -2445,7 +2448,7 @@ function ChatViewBody({
                   <span className="speaker-name">{bot.name}</span>
                 </b>
               )}
-              {renderAssistantBody(bot, <LiveReply updates={updates} files={files} follow={follow} />)}
+              {renderAssistantBody(bot, <LiveReply updates={updates} workspace={workspace} files={files} follow={follow} />)}
             </article>
           )}
           {panels.filter(panel => panel.kind === "screen").map(panel => (

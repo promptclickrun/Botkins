@@ -1,0 +1,276 @@
+// Run the actual app, ChatView and DraftComposer against an offline workspace bridge.
+import assert from "node:assert/strict";
+import { chromium, expect } from "@playwright/test";
+import { build } from "vite";
+import { defaultSettings } from "../desktop/preferences.mjs";
+
+const { output } = await build({ logLevel: "error", build: { write: false } });
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+const errors = [];
+async function openInbox(unified, clock = false) {
+  const page = await browser.newPage({ viewport: { width: 1230, height: 820 }, reducedMotion: "reduce" });
+  if (clock) await page.clock.install();
+  page.setDefaultTimeout(6000);
+  page.on("pageerror", e => errors.push(e.stack?.slice(0, 400)));
+  page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text().slice(0, 180)); });
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== "http://localhost") return route.abort();
+    const file = output.find(f => "/" + f.fileName === url.pathname);
+    if (!file) return route.fulfill({ status: 204 });
+    const contentType = file.code ? "application/javascript" : file.fileName.endsWith(".css") ? "text/css" : "text/html";
+    return route.fulfill({ contentType, body: file.code ?? Buffer.from(file.source) });
+  });
+  await page.addInitScript(({ settings, unified }) => {
+    const bot = { id: "one", name: "Scout", role: "Planner", instructions: "Plan", pinned: true };
+    const main = { id: "own-main", botId: bot.id, main: true, title: "Main chat", time: 1,
+      messages: [{ role: "assistant", text: "In Main", time: 1 }] };
+    const state = window.fixture = {
+      settings: { ...settings, onboarded: true }, bots: [bot, { id: "two", name: "Fern", role: "Editor" }],
+      chats: [{ ...main, main: false, id: "recent", time: 20, title: "Other chat", messages: [{ role: "assistant", text: "Not Main", time: 20 }] }, main],
+      requests: [], sections: [], runs: [], streams: {}, intents: {}, panels: [], projects: [], tasks: [], skills: [],
+      remote: { using: null, hosts: [], selection: 1 },
+    };
+    if (unified) {
+      const local = { hostId: "local", hostName: "Home" };
+      const studio = { hostId: "second", hostName: "Studio" };
+      state.remote.unified = true;
+      state.remote.unifiedHosts = [local, studio].map(h => ({ id: h.hostId, name: h.hostName, local: h === local,
+        state: "online", capabilities: ["main-chat-v1"] }));
+      state.bots = state.bots.map(b => ({ ...b, ...local }));
+      state.chats = state.chats.map(c => ({ ...c, ...local }));
+      state.bots.push({ ...bot, ...studio, id: "rh~second~one", name: "Reed" });
+      state.chats.push({ ...main, ...studio, id: "rh~second~own-main", botId: "rh~second~one",
+        messages: [{ role: "assistant", text: "Studio Main", time: 1 }] });
+    }
+    const events = window.calls = [];
+    // The app and the chat's side pane subscribe independently, including across sheet closes.
+    const subscribers = new Set();
+    const notify = window.publish = () => { for (const cb of subscribers) cb(structuredClone(state)); };
+    window.botkins = new Proxy({
+      inboxTodos: async () => ({ bots: [], items: [], assignment: 'ready', reminders: true }),
+      snapshot: async () => structuredClone(state), subscribe(cb) { subscribers.add(cb); return () => subscribers.delete(cb); },
+      providers: async () => [{ id: "codex", default: true, enabled: true, connected: true, installed: true, name: "ChatGPT" }],
+      models: async () => [], installedFaces: async () => [],
+      mainChat: async id => { events.push(["main", id]); return state.chats.find(c => c.main && c.botId === id)?.id; },
+      createChat: async id => { events.push(["new", id]); return "recent"; },
+      createGroupChat: async ids => { events.push(["group", ...ids]); return "recent"; },
+      viewing: async id => events.push(["view", id]),
+      send: async (id, text) => {
+        events.push(["send", id, text]);
+        // StreamingText holds back an unfinished word until its trailing space arrives.
+        state.streams[id] = "Live answer ";
+        state.runs = [{ id: id.startsWith("rh~") ? "rh~second~live" : "live", chatId: id, status: "Working", title: "Checking", time: Date.now(), detail: "" }];
+        notify();
+      },
+    }, { get: (o, k) => o[k] ?? (k.startsWith("on") || k.startsWith("subscribe") ? () => () => {} : async () => undefined) });
+  }, { settings: defaultSettings, unified });
+  await page.goto("http://localhost/index.html");
+  await expect(page).toHaveTitle("Botkins");
+  await page.locator(".chathead").waitFor();
+  await page.locator(".team-inbox").click();
+  await page.locator(".inbox").waitFor();
+  await page.evaluate(() => { window.fixture.settings.botTap = "new"; window.publish(); });
+  return page;
+}
+
+async function exercise(mode) {
+  const target = mode === "remote" ? "rh~second~own-main" : "own-main";
+  const name = mode === "remote" ? "Reed" : "Scout";
+  const page = await openInbox(mode !== "regular");
+  const shot = async name => { if (process.env.INBOX_SHOTS) await page.screenshot({ path: `${process.env.INBOX_SHOTS}/${mode}-${name}.png` }); };
+  const button = name => page.getByRole("button", { name, exact: true });
+  const pin = button(`${name}, Main chat` + (mode === "regular" ? "" : mode === "remote" ? ", Studio" : ", Home"));
+  if (mode === "regular") {
+    await button("New").click();
+    await page.getByRole("menuitem", { name: "To do" }).click();
+    await page.getByRole("textbox", { name: "To-do" }).waitFor();
+    await button("Cancel").click();
+    await button("Show decisions only").click();
+    await button("Show decisions only").click();
+    await page.locator(".inbox-bot").first().waitFor();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
+  const start = await page.evaluate(() => window.calls.length);
+  await pin.click();
+  const sheet = page.getByRole("dialog", { name: "Main chat" });
+  await expect(sheet).toContainText(mode === "remote" ? "Studio Main" : "In Main");
+  await expect(sheet).not.toContainText("Not Main");
+  const grip = await button("Expand Main chat").boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height + 20, { steps: 4 });
+  await page.mouse.up();
+  await expect(sheet).toBeVisible();
+  const composer = page.getByRole("combobox", { name: "Message", exact: true });
+  await composer.fill("Hold this draft");
+  await shot("sheet");
+  await button("Close Main chat").click();
+  await expect(pin).toBeFocused();
+  await pin.click();
+  await expect(composer).toHaveValue("Hold this draft");
+  await expect(composer).toHaveCount(1);
+  await composer.press("Enter");
+  await expect.poll(() => page.evaluate(id => window.fixture.streams[id], target)).toBe("Live answer ");
+  await expect(sheet, `${mode} Main must render its live reply`).toContainText("Live answer");
+  // While still streaming, only the complete words should render. This tests the done flag too.
+  await page.evaluate(id => { window.fixture.streams[id] += "continues unfinished"; window.publish(); }, target);
+  await expect(sheet).toContainText("Live answer continues");
+  await expect(sheet).not.toContainText("unfinished");
+  await composer.fill("Next draft");
+  const before = await composer.elementHandle();
+  const handle = await button("Expand Main chat").boundingBox();
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handle.x + handle.width / 2, handle.y - 90, { steps: 6 });
+  await page.mouse.up();
+  await expect(sheet).toHaveCount(0);
+  await expect(composer).toHaveValue("Next draft");
+  assert.equal(await before.evaluate(el => el.isConnected), true, "expanding must not remount the composer");
+  await expect(page.locator(".conversation")).toHaveCount(1);
+  await expect(page.locator(".conversation")).toContainText("Live answer continues");
+  await page.locator(".team-inbox").click();
+  await page.setViewportSize({ width: 760, height: 560 });
+  await pin.click();
+  await expect(composer).toHaveValue("Next draft");
+  await shot("sheet-narrow");
+  const narrow = await composer.elementHandle();
+  await button("Expand Main chat").press("Enter");
+  await expect(sheet).toHaveCount(0);
+  await expect(composer).toHaveValue("Next draft");
+  assert.ok(await narrow.evaluate(el => el.isConnected));
+  await expect(page.locator(".conversation")).toContainText("Live answer continues");
+  const calls = (await page.evaluate(() => window.calls)).slice(start);
+  assert.deepEqual(calls.filter(([what]) => what === "send" || what === "new"), [["send", target, "Hold this draft"]]);
+  assert.ok(calls.some(([what, id]) => what === "view" && id === target));
+  await page.locator(".team-inbox").click();
+  await pin.click();
+  await button("Chat options").click();
+  await page.getByText("Bot settings", { exact: true }).click();
+  await expect(sheet).toHaveCount(0);
+  const profile = page.locator(".bot-profile");
+  await expect(profile.locator("h1"), `${mode} sheet must open the selected bot's profile`).toHaveText(name);
+  await expect(page.locator(".inbox")).toHaveCount(0);
+  await profile.locator(".profile-back").click();
+  await expect(pin).toBeVisible();
+  await expect(sheet).toHaveCount(0);
+  if (mode !== "regular") return;
+  await button("New").click();
+  await page.getByRole("menuitem", { name: "Group chat" }).click();
+  await page.getByRole("checkbox", { name: "Pick Scout" }).check();
+  await expect(button("Start group chat")).toBeDisabled();
+  await page.getByRole("checkbox", { name: "Pick Fern" }).check();
+  await button("Start group chat").click();
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(([name]) => name === "group")), [["group", "one", "two"]]);
+}
+
+async function firstOpen(unified) {
+  const page = await openInbox(false, true);
+  const prefix = unified ? "rh~studio~" : "";
+  const id = prefix + "new-main";
+  const pin = page.getByRole("button", { name: /^Lake, Main chat/ });
+  const sheet = page.getByRole("dialog", { name: "Main chat" });
+  await page.evaluate(({ prefix, id }) => {
+    const state = window.fixture;
+    const host = { id: "studio", name: "Studio", state: "online", capabilities: ["main-chat-v1"] };
+    state.remote = { hosts: [host], using: prefix ? null : host, unified: !!prefix, unifiedHosts: prefix ? [host] : [], selection: 2 };
+    const badge = prefix ? { hostId: host.id, hostName: host.name } : {};
+    const bot = { ...state.bots[0], ...badge, id: prefix + "lake", name: "Lake" };
+    state.bots.push(bot);
+    const main = { ...badge, id, botId: bot.id, main: true, title: "Main chat", time: 10,
+      messages: [{ role: "assistant", text: "Newly delivered Main", time: 10 }] };
+    state.chats.push({ ...main, id: prefix + "latest", main: false, title: "Recent", time: 30, messages: [] });
+    window.deliver = () => { state.chats.push(main); window.publish(); };
+    window.resetMain = () => {
+      state.chats = state.chats.filter(c => c.id !== id);
+      window.calls.length = 0;
+      window.publish();
+    };
+    window.botkins.mainChat = async botId => {
+      window.calls.push(["main", botId]);
+      if (window.early) window.deliver();
+      if (window.failed) throw new Error("Could not open Main");
+      return id;
+    };
+    window.resetMain();
+  }, { prefix, id });
+  const begin = async () => {
+    await page.evaluate(() => window.resetMain());
+    await pin.click();
+    await expect.poll(() => page.evaluate(() => window.calls.filter(([op]) => op === "main"))).toEqual([["main", prefix + "lake"]]);
+  };
+  await begin();
+  await pin.click(); // A repeated click while waiting must not create another Main.
+  await page.evaluate(() => new Promise(resolve => setTimeout(() => { window.deliver(); resolve(); }, 300)));
+  await expect(sheet, `${unified ? "Unified" : "selected"} remote must await its Main snapshot`).toContainText("Newly delivered Main");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator(".conversation")).toHaveCount(1);
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(([op]) => op !== "view")), [["main", prefix + "lake"]]);
+  await page.getByRole("button", { name: "Close Main chat" }).click();
+
+  // A late delivery must never take over a new page, profile, selection, or chosen conversation.
+  for (const reason of ["navigation", "profile", "selection", "viewer", "access", "disconnect", "superseded"]) {
+    await begin();
+    if (reason === "navigation") await page.getByRole("button", { name: "Threads", exact: true }).click();
+    if (reason === "profile") await page.evaluate(() => window.dispatchEvent(new CustomEvent("botkins-open-bot", { detail: "one" })));
+    if (reason === "superseded") await page.getByRole("button", { name: /^Scout, Main chat/ }).click();
+    await page.evaluate(reason => {
+      const r = window.fixture.remote;
+      if (reason === "selection") { r.selection++; window.publish(); }
+      if (reason === "viewer") {
+        window.fixture.profile = { profile: { profileId: "other" } };
+        window.publish();
+        delete window.fixture.profile;
+      }
+      if (reason === "access") {
+        const bot = window.fixture.bots.find(b => b.name === "Lake");
+        bot.hidden = true;
+        window.publish();
+        bot.hidden = false;
+      }
+      if (reason === "disconnect") {
+        const host = r.using ?? r.unifiedHosts[0];
+        host.state = "offline";
+        window.publish();
+        host.state = "online";
+      }
+      window.deliver();
+      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }, reason);
+    if (reason === "superseded") {
+      await expect(sheet).toContainText("In Main");
+      await page.getByRole("button", { name: "Close Main chat" }).click();
+    } else await expect(sheet, reason).toHaveCount(0);
+    if (reason === "profile") await page.locator(".profile-back").click();
+    if (reason === "navigation") await page.locator(".team-inbox").click();
+    await expect(pin).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    assert.ok(!await page.evaluate(id => window.calls.some(([op, to]) => op === "view" && to === id), id), reason);
+  }
+
+  await begin();
+  await page.clock.fastForward(11000);
+  await expect(page.getByRole("alert")).toContainText("Check the connection");
+  await page.evaluate(() => window.deliver());
+  await expect(sheet).toHaveCount(0);
+  await page.evaluate(() => { window.failed = true; });
+  await begin();
+  await expect(page.getByRole("alert")).toContainText("Could not open Main");
+  await page.evaluate(() => window.deliver());
+  await expect(sheet).toHaveCount(0);
+  // Retry: a push that precedes the RPC response must also resolve exactly once.
+  await page.evaluate(() => { window.failed = false; window.early = true; });
+  await begin();
+  await expect(sheet).toContainText("Newly delivered Main");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  assert.equal(await page.evaluate(id => window.calls.filter(([op, to]) => op === "view" && to === id).length, id), 1);
+}
+
+try {
+  const runs = await Promise.allSettled([...["regular", "local", "remote"].map(exercise), firstOpen(false), firstOpen(true)]);
+  const failures = runs.filter(r => r.status === "rejected").map(r => r.reason);
+  if (errors.length) console.error(errors.slice(0, 5));
+  if (failures.length) throw new AggregateError(failures, "Inbox shell failures");
+  assert.deepEqual(errors, []);
+  console.log("Inbox shell: regular and Unified Main, live reply, draft, expansion, bot settings, delayed remote opens, cancellation and group creation passed");
+} finally { await browser.close(); }

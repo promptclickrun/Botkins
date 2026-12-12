@@ -37,6 +37,7 @@ import {
 } from "./a2ui-recipes.mjs";
 import { RecipeMarketHost } from "./recipe-market-host.mjs";
 import { turnLive } from "./child-work.mjs";
+import { invalidateCardPositions } from "./inbox-actions.mjs";
 
 const BUILTIN_ACTIONS = new Set(["dispatch", "dismiss"]);
 const MEMBER_RATE_WINDOW_MS = 60_000;
@@ -1031,6 +1032,7 @@ export function attachRunA2uiSurfaces(chat, run, botId, fromIndex = 0) {
   const byId = new Map(existing.map((s) => [s.surfaceId, s]));
   for (const s of surfaces) byId.set(s.surfaceId, s);
   target.a2uiSurfaces = [...byId.values()];
+  invalidateCardPositions(chat.messages);
   delete run.a2uiSurfaces;
   if (remainingUpdatedIds.length) run.a2uiUpdatedIds = remainingUpdatedIds;
   else delete run.a2uiUpdatedIds;

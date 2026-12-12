@@ -289,6 +289,9 @@ const POLICY = {
   routine: ["today", "manage"],
   boardAct: ["today", "use"],
   feedBrief: ["today", "view"],
+  // The host scopes personal capture to the authenticated caller. A member
+  // cannot assign outside a shared project, even with the tasks.create grant.
+  inboxTodos: ["agents", "view"],
   setFeedBrief: ["today", "use"],
   goalCreate: ["today", "create"],
   goalRead: ["today", "view"],
@@ -1303,7 +1306,7 @@ export function ownerParts(parts, team, extra = {}) {
     if (inChat(team, chat, OWNER)) return [chat];
     if (!waiting.has(chat.id)) return [];
     limited.set(chat.id, isProactiveRoutine(chat));
-    const { last: _preview, matchedSectionIds: _privateMatches, ...rest } = chat;
+    const { last: _preview, matchedSectionIds: _privateMatches, inboxActions: _privateActions, ...rest } = chat;
     return [withoutProactiveAlerts(rest)];
   });
   const ids = new Set(listed.map((chat) => chat.id));
@@ -1619,6 +1622,7 @@ const BROWSER_ALLOWED_METHODS = new Set([
  * ("credentials-v1", "node-remote-v1", "owner-host-v1"). Checked in `authorize`, which the link runs on every call.
  */
 export const OWNER_DEVICE_ONLY = new Set([
+  "inboxTodos",
   // Saved credentials, password managers, Proton Pass, standing credential grants and their audit, and the tool
   // servers' credentials: a gadget's own calls never need them (gadget/docs/contract.md), and a gadget's key sits
   // in its flash memory, so these stay with the owner's phone or computer.
@@ -1730,6 +1734,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     action = "view";
   }
   if (!hasAction(role.perms, scope, action)) return "Your team role can't do that.";
+  if (method === "inboxTodos" && args[0]?.assignTo !== undefined) return "Only the owner can assign a personal to-do.";
   if (method === "setModel" && !["chat", "bot"].includes(args[0])) return "Only the owner can change shared model defaults.";
   if (scope === "agents" && action === "chat" && !hasAction(role.perms, "chats", "view")) return "Your role needs access to chats.";
   if (scope === "projects" || scope === "tasks") return workRefusal(role, method, args, lookups);
@@ -2144,6 +2149,12 @@ export function filterParts(parts, principal, team, extra = {}) {
   // chat they never marked follows the workspace when they started it, and is new to them otherwise.
   out.chats = shared.map((chat) => {
     const { pinned: _pinned, archived: _archived, folder: _folder, unread, ...rest } = chat;
+    if (rest.inboxActions) {
+      const actions = rest.inboxActions.filter(item => can("agents", "chat") &&
+        (item.members === "chat" || item.members === "workflow" && can("today", "use")));
+      if (actions.length) rest.inboxActions = actions;
+      else delete rest.inboxActions;
+    }
     if (!projectIds.has(rest.projectId)) delete rest.projectId;
     delete rest.job;
     if (!can("routines")) delete rest.schedules;

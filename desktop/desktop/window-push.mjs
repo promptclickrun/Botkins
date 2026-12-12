@@ -99,6 +99,17 @@ export function shapeOf(state) {
   for (const chat of state.chats ?? []) {
     const last = chat.messages?.at(-1);
     parts.push(chat.id, chat.title, chat.archived, chat.count, chat.loaded?.from, chat.loaded?.total, chat.messages?.length, last?.time, last?.text?.length);
+    for (const action of chat.inboxActions ?? []) parts.push(action.key);
+  }
+  // A decision can clear without appending a message. Send the next snapshot even while
+  // another thread streams, without comparing transcripts, run outputs or review notes.
+  for (const run of state.workflowRuns ?? []) {
+    if (run.status === "waiting_approval" && run.pendingApproval) parts.push(run.id, run.pendingApproval.nodeId);
+  }
+  for (const task of state.tasks ?? []) {
+    if (task.status === "review" || task.status === "blocked" || task.assignee?.kind === "person") {
+      parts.push(task.id, task.status, task.updatedAt, task.gate?.since, Object.keys(task.reviewDecisions ?? {}).length);
+    }
   }
   return parts.join("|");
 }

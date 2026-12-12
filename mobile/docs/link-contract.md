@@ -659,6 +659,16 @@ The list needs the team's Tools view permission. Adding is the owner's.
 
 Search and preview need the team's Skills read permission. Upload and install need create permission, and confirming replacement also needs manage permission. Phones use the link for every file and catalog operation.
 
+## My to-dos (`inbox-todos-v1`)
+
+Use `inboxTodos(request)` on one connected computer with this capability. The host identifies the person from the pairing. Never put the result in state parts, a shared cache or a multi-computer merge. Without the capability, ask the person to update that computer. The CLI cannot open the list or grant access.
+
+- `{ op: "list" }` returns `{ items, bots, assignment, reminders }`. The bot IDs belong to that computer. Every write returns the updated view.
+- `{ op: "save", id, revision, title, sharedWith, remindAt, assignTo? }` creates or edits a row. Generate a stable draft ID and use revision `0` for creation. Use the returned revision for edits. Retry an uncertain write with the same request. Refresh on conflict. Titles have at most 120 characters. `remindAt` is an epoch time in milliseconds or `null`. Offer reminders only when `reminders` is true.
+- Default to `sharedWith: []`. Selected bots can read the title and completion state with `shared_todos` in individual chats with this person. Sharing never starts work. Revoking access stops future reads, not earlier replies.
+- Only an explicit assignment with `assignment: "ready"` sends `assignTo` and an empty `sharedWith`. It creates one ordinary Ready task with the title and human review. The task can start immediately. The host keeps the link even if the task goes away. Members cannot assign a personal item outside a shared project.
+- `{ op: "complete", id, revision, done }` checks or reopens a row. Undo sends the opposite value with the returned revision. This never changes an assigned task.
+
 ## Project folders, modes and GitHub
 
 These calls are owner-only. A computer advertising `project-folders-v1` sends `project.folders`, an ordered list of up to 12 absolute paths. The first is also `project.folder` for older clients. An empty list omits the legacy field. A chat can carry a non-default `folder`. If it disappears, the computer uses the first folder that the project designates as default.

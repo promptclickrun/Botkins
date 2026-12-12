@@ -1089,7 +1089,9 @@ export type MobileRouteResult =
   | { kind: "fanout"; calls: { hostId: string; args: unknown[] }[] }
   | { kind: "unavailable"; hostId: string; error: string };
 
-const PANEL_ID_ONLY_ROUTED_METHODS = new Set([
+const FIRST_ID_ONLY_ROUTED_METHODS = new Set([
+  "respond", "chat.cardAction", "chat.a2uiAction", "chat.a2uiPatchData", "composio.cardOpen", "composio.cardCheck",
+  "workflowRespondApproval", "reviewTask", "taskStageGate", "moveTask",
   "spaces.dbQuery",
   "spaces.dbExec",
   "spaces.versions",
@@ -1229,6 +1231,8 @@ export function routeMobileCall(
   args: unknown[],
   ctx: { primaryId: string; settingsHostId: string | null; poolIds: string[] },
 ): MobileRouteResult {
+  // Only callHost with the original computer may carry personal titles.
+  if (method === "inboxTodos") return { kind: "unavailable", hostId: ctx.settingsHostId ?? ctx.primaryId, error: "Reopen My to-dos on that computer." };
   // Memory import calls: route strictly by args[0] (botId) ONLY.
   // Never scan or rewrite summary text, filenames, upload chunks, or candidate lists for host prefixes.
   if (MEMORY_IMPORT_METHODS.has(method)) {
@@ -1444,12 +1448,10 @@ export function routeMobileCall(
     return { kind: "single", hostId: target, args };
   }
 
-  // Panel DB, version, rollback, snapshot, state, and note calls route strictly by `args[0]`
-  // (panel ID), NEVER scanning SQL, bound params, patches, or notes. Unscope ONLY `args[0]`
-  // and fail closed when the panel's owning host is unavailable in the pool.
-  if (PANEL_ID_ONLY_ROUTED_METHODS.has(method)) {
-    const panelId = args[0];
-    const parsed = typeof panelId === "string" ? parseScopedId(panelId) : null;
+  // Only the panel or decision target determines the computer. Don't inspect or rewrite
+  // answers, notes, SQL or form data. A missing computer must not fall back to the primary.
+  if (FIRST_ID_ONLY_ROUTED_METHODS.has(method)) {
+    const parsed = typeof args[0] === "string" ? parseScopedId(args[0]) : null;
     if (parsed) {
       if (!ctx.poolIds.includes(parsed.hostId)) {
         return { kind: "unavailable", hostId: parsed.hostId, error: "Computer is not connected." };

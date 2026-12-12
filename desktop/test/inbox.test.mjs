@@ -102,11 +102,12 @@ test("owner can answer host-only requests without a phantom thread; a joined mem
 
 test("shared project reviews and workflow approvals appear once and disappear with their grants", () => {
   const task = { ...review, sharedReview: true, projectId: "p" };
-  const approval = { id: "wf", status: "waiting_approval", pendingApproval: { label: "Publish", requestedAt: now } };
+  const approval = { id: "wf", workflowId: "flow", status: "waiting_approval", pendingApproval: { nodeId: "confirm", label: "Publish", requestedAt: now } };
   const perms = { projects: ["view"], tasks: ["view", "review"], workflows: ["view", "approve"] };
   const shared = { ...state, team: { me: { memberId: "m_ana", role: { perms } } }, tasks: [task], workflowRuns: [approval, approval] };
   assert.equal(inboxCount(shared), 2);
-  assert.deepEqual(inboxRows(shared, now).map(r => r.key), ["workflow:wf", "task:task"]);
+  assert.deepEqual(inboxRows(shared, now).map(r => r.workflow?.id ?? r.task.id), ["wf", "task"]);
+  assert.equal(inboxCount({ ...shared, workflowRuns: [{ ...approval, pendingApproval: { label: "Missing step" } }] }), 1);
   perms.tasks = ["view"];
   perms.workflows = ["view"];
   assert.equal(inboxCount(shared), 0);

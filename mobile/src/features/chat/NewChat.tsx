@@ -3,12 +3,17 @@ import { Check } from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { ActivityIndicator, ScrollView, View } from "react-native";
 import type { Bot, ChatMode } from "@/link/types";
+import { inboxChatChoices } from "@/features/home/inbox";
+import { useWorkAccess } from "@/features/home/useWorkAccess";
 import { FolderChoice } from "../projects/ProjectFolders";
-import { useCapability, useBots, useCan, usePart } from "@/state/hooks";
-import { api, attempt } from "@/state/link";
+import { useBots, useCan, useHostCapability, usePart } from "@/state/hooks";
+import { api, attempt, boundApi } from "@/state/link";
+import { useApp } from "@/state/store";
+import { hostOfId, parseScopedId, unscopeId } from "@/state/unified";
 import { BotAvatar, Chip, EmptyState, Group, Label, Mascot, Segmented, Sheet, space, T, Tap, useTheme } from "@/ui";
 
 const MAX_GROUP = 6;
+const sameComputer = (a: string, b: string) => parseScopedId(a)?.hostId === parseScopedId(b)?.hostId;
 type Kind = "one" | "group";
 
 function BotChoice({ bot, multi, selected, busy, disabled, onPress }: { bot: Bot; multi: boolean; selected: boolean; busy: boolean; disabled: boolean; onPress: () => void }) {
@@ -21,9 +26,9 @@ function BotChoice({ bot, multi, selected, busy, disabled, onPress }: { bot: Bot
           <T variant="callout" weight="600" numberOfLines={1}>
             {bot.name}
           </T>
-          {!!bot.role && (
+          {!!(bot.role || bot.hostName) && (
             <T variant="footnote" color="muted" numberOfLines={1}>
-              {bot.role}
+              {[bot.role, bot.hostName].filter(Boolean).join(" · ")}
             </T>
           )}
         </View>
@@ -41,40 +46,74 @@ function BotChoice({ bot, multi, selected, busy, disabled, onPress }: { bot: Bot
 
 export default function NewChat() {
   // `project`: "New chat in this project" on a project's page starts with it chosen.
-  const { botId, project } = useLocalSearchParams<{ botId?: string; project?: string }>();
+  const { botId, project, inbox } = useLocalSearchParams<{ botId?: string; project?: string; inbox?: Kind }>();
+  const access = useWorkAccess();
   const allBots = useBots();
-  const projects = usePart("projects");
+  const allProjects = usePart("projects");
   const canChat = useCan("chats", "create");
   const canCreate = useCan("agents", "create");
+  const [kind, setKind] = useState<Kind>(inbox === "group" ? "group" : "one");
+  const choices = useMemo(() => inbox && inboxChatChoices(allBots, access), [allBots, access, inbox]);
   const bots = useMemo(() => {
-    const shown = allBots.filter((bot) => !bot.hidden || bot.id === botId);
+    const shown = choices ? choices[kind] : allBots.filter((bot) => !bot.hidden || bot.id === botId);
     return [...shown].sort((a, b) => Number(b.id === botId) - Number(a.id === botId) || Number(!!b.pinned) - Number(!!a.pinned));
-  }, [allBots, botId]);
-  const [kind, setKind] = useState<Kind>("one");
-  const [picked, setPicked] = useState<string[]>(botId ? [botId] : []);
-  const [projectId, setProjectId] = useState<string | null>(project ?? null);
-  const savedMode = useCapability("project-mode-v1");
+  }, [allBots, botId, choices, kind]);
+  // A primary switch can give a different computer the same unprefixed IDs. Keep
+  // the viewer and computer in the selection, but submit the live routing IDs.
+  const primary = useApp(state => state.pairing?.serverId ?? null);
+  const keyFor = (id: string) => inbox ? JSON.stringify([hostOfId(id, primary), access(id)?.personId, unscopeId(id)]) : id;
+  const [keys, setKeys] = useState<string[]>(() => botId ? [keyFor(botId)] : []);
+  const liveIds = new Map(bots.map(bot => [keyFor(bot.id), bot.id]));
+  const picked = inbox ? keys.flatMap(key => liveIds.get(key) ?? []) : keys;
+  if (picked.length !== keys.length) setKeys(picked.map(keyFor));
+  const first = kind === "group" ? bots.find(bot => bot.id === picked[0]) : undefined;
+  const projects = inbox ? allProjects?.filter(p => access(p.id)?.projects && (first ? sameComputer(first.id, p.id) : bots.some(bot => sameComputer(bot.id, p.id)))) : allProjects;
+  const [projectKey, setProjectKey] = useState(() => project ? keyFor(project) : null);
+  const [projectLost, setProjectLost] = useState(false);
+  const chosen = projects?.find(p => keyFor(p.id) === projectKey);
+  const projectId = inbox ? chosen?.id : projectKey;
+  const savedMode = useHostCapability("project-mode-v1", inbox && chosen ? hostOfId(chosen.id, primary) : undefined);
   const [folder, setFolder] = useState<string>();
-  const chosen = projects?.find((p) => p.id === projectId);
   const [mode, setMode] = useState<ChatMode>("default");
+  const chooseProject = (id: string | null, lost = false) => {
+    setProjectKey(id ? keyFor(id) : null);
+    setProjectLost(lost);
+    setFolder(undefined);
+    if (inbox) setMode("default");
+  };
+  if (inbox && projectKey && !chosen) chooseProject(null, true);
+  else if (inbox && folder && !chosen?.folders?.includes(folder)) setFolder(undefined);
+  const chooseKind = (next: Kind) => {
+    setKind(next);
+    if (inbox) { setKeys([]); chooseProject(null); }
+  };
   const [busy, setBusy] = useState<string | null>(null);
+  const eligible = (bot: Bot) => !inbox || ((!chosen || sameComputer(chosen.id, bot.id)) && (!first || sameComputer(first.id, bot.id)));
+  const valid = (ids: string[]) => !inbox || ids.every(id => bots.some(bot => bot.id === id && eligible(bot)));
 
-  const open = (id: string | undefined) => {
-    if (id) router.replace({ pathname: "/chat/[id]", params: { id } });
+  const start = async (botIds: string[], marker: string) => {
+    if (busy || !valid(botIds)) return;
+    setBusy(marker);
+    const { api: bound, isCurrent } = boundApi();
+    const id = await attempt(projectId
+      ? bound.startProjectChat(botIds, projectId, savedMode ? chosen?.mode ?? "default" : mode, folder)
+      : botIds.length === 1 ? bound.createChat(botIds[0]) : bound.createGroupChat(botIds));
+    if (id && isCurrent()) router.replace({ pathname: "/chat/[id]", params: { id } });
     else setBusy(null);
   };
-  const start = async (botIds: string[], marker: string) => {
-    if (busy) return;
-    setBusy(marker);
-    if (projectId) open(await attempt(api.startProjectChat(botIds, projectId, savedMode ? chosen?.mode ?? "default" : mode, folder)));
-    else if (botIds.length === 1) open(await attempt(api.createChat(botIds[0])));
-    else open(await attempt(api.createGroupChat(botIds)));
+  const toggle = (id: string) => {
+    const key = keyFor(id);
+    setKeys(current => current.includes(key) ? current.filter(k => k !== key) : current.length >= MAX_GROUP ? current : [...current, key]);
   };
-  const toggle = (id: string) => setPicked(picked.includes(id) ? picked.filter((p) => p !== id) : picked.length >= MAX_GROUP ? picked : [...picked, id]);
   const multi = kind === "group";
-  const ready = picked.length >= 2 && picked.length <= MAX_GROUP;
-  if (!canChat) return <Sheet title="New chat"><EmptyState title="You can view, not chat" /></Sheet>;
+  const ready = picked.length >= 2 && picked.length <= MAX_GROUP && valid(picked);
+  if (choices ? !choices.one.length : !canChat) return <Sheet title="New chat"><EmptyState title={choices ? "No connected bots available" : "You can view, not chat"} /></Sheet>;
 
+  if (choices && multi && !bots.length) return (
+    <Sheet title="Group chat">
+      <EmptyState title="Group chat needs two bots on the same computer" action="Choose one bot" onAction={() => chooseKind("one")} />
+    </Sheet>
+  );
   if (bots.length === 0)
     return (
       <Sheet title="New chat">
@@ -83,26 +122,27 @@ export default function NewChat() {
     );
 
   return (
-    <Sheet title="New chat" action={multi ? "Start" : undefined} onAction={() => void start(picked, "group")} actionDisabled={!ready} actionLoading={busy === "group"}>
-      {bots.length > 1 && (
+    <Sheet title="New chat" action={multi ? "Start" : undefined} onAction={() => { if (ready) void start(picked, "group"); }} actionDisabled={!ready} actionLoading={busy === "group"}>
+      {(choices ? choices.group.length > 0 : bots.length > 1) && (
         <Segmented
           options={[
             { value: "one", label: "One bot" },
             { value: "group", label: "Group chat" },
           ]}
           value={kind}
-          onChange={setKind}
+          onChange={chooseKind}
         />
       )}
 
-      {!!projects?.length && (
+      {(!!projects?.length || projectLost) && (
         <View style={{ gap: space.md }}>
           <View>
             <Label>Project</Label>
+            {projectLost && <T variant="footnote" color="ink2" accessibilityLiveRegion="polite">That project is no longer available. No project is selected.</T>}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -space.xl }} contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.sm }}>
-              <Chip label="None" selected={!projectId} onPress={() => setProjectId(null)} />
-              {projects.map((project) => (
-                <Chip key={project.id} label={project.name} selected={projectId === project.id} onPress={() => { setProjectId(project.id); setFolder(undefined); }} />
+              <Chip label="None" selected={!projectId} onPress={() => chooseProject(null)} />
+              {projects?.map((project) => (
+                <Chip key={project.id} label={project.name} selected={projectId === project.id} onPress={() => chooseProject(project.id)} />
               ))}
             </ScrollView>
           </View>
@@ -131,7 +171,7 @@ export default function NewChat() {
               multi={multi}
               selected={picked.includes(bot.id)}
               busy={busy === bot.id}
-              disabled={!!busy || (multi && !picked.includes(bot.id) && picked.length >= MAX_GROUP)}
+              disabled={!!busy || !eligible(bot) || (multi && !picked.includes(bot.id) && picked.length >= MAX_GROUP)}
               onPress={() => (multi ? toggle(bot.id) : void start([bot.id], bot.id))}
             />
           ))}

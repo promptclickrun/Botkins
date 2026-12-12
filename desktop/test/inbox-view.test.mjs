@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { inboxBots, inboxMain, inboxSession, resumeChats, updateRef } from "../src/inboxView.ts";
+
+const a = { id: "a" }, b = { id: "b" };
+const remote = { id: "rh~second~a", hostId: "second" };
+const host = { id: "second", state: "online", capabilities: ["main-chat-v1"] };
+const state = { bots: [a, b, remote], chats: [], remote: { unified: true, unifiedHosts: [host] } };
+const member = (memberId, chats) => ({ me: { memberId, role: { perms: { agents: ["view", "chat"], chats } } } });
+
+test("Inbox uses first visible bot on each active computer until there is a deliberate pin", () => {
+  assert.deepEqual(inboxBots(state).shown, [a, remote]);
+  const pin = { ...b, pinned: true };
+  assert.deepEqual(inboxBots({ ...state, bots: [a, pin, remote] }).shown, [pin]);
+  assert.deepEqual(inboxBots({ ...state, bots: [{ ...pin, hidden: true }, a, remote] }).shown, [a, remote]);
+  for (const change of [{ state: "offline" }, { member: true }, { capabilities: [] }]) {
+    assert.deepEqual(inboxBots({ ...state, remote: { unified: true, unifiedHosts: [{ ...host, ...change }] } }).shown, [a]);
+  }
+});
+
+test("only the viewer's own Main chat can open, never a recent thread or another person's Main", () => {
+  const mine = { id: "mine", botId: a.id, main: true, createdBy: "p" };
+  const view = { bots: [a], chats: [{ ...mine, id: "recent", main: false }, { ...mine, id: "other", createdBy: undefined }, mine], team: member("p", ["view"]) };
+  assert.equal(inboxMain(view, a), mine);
+  assert.deepEqual(inboxBots({ ...view, chats: view.chats.slice(0, 2) }).shown, []);
+  assert.deepEqual(inboxBots({ ...view, team: member("p", []) }).shown, []);
+  assert.deepEqual(inboxBots({ ...view, team: undefined, remote: { using: { ...host, member: true } } }).shown, []);
+  assert.notEqual(inboxSession(view), inboxSession({ ...view, team: member("q", ["view"]) }));
+});
+
+test("a cleared update follows its computer between Unified and single view, not other viewers or later runs", () => {
+  const run = { time: 123, run: { id: "done" } };
+  const single = { remote: { using: host } };
+  const ref = updateRef(single, run);
+  assert.equal(updateRef(state, { ...run, chat: remote, run: { id: "rh~second~done" } }), ref);
+  assert.notEqual(updateRef(state, run), ref);
+  assert.notEqual(updateRef({ ...single, team: member("p", ["view"]) }, run), ref);
+  assert.notEqual(updateRef(single, { ...run, time: 124 }), ref);
+});
+
+test("resume only offers real recent conversations, not background work, empty or archived chats", () => {
+  const chat = { botId: a.id, id: "active", time: 10, messages: [{ role: "user", text: "Hi" }] };
+  const older = { ...chat, id: "older", time: 5 };
+  const chats = [older, chat, ...[{ archived: true }, { panelId: "x" }, { schedules: [{ routine: true }] }, { messages: [] }, { hostDispatch: true }, { job: {} }].map((p, i) => ({ ...chat, id: String(i), ...p }))];
+  assert.deepEqual(resumeChats({ ...state, chats }), [chat, older]);
+  assert.deepEqual(resumeChats({ ...state, chats, team: member("p", []) }), []);
+});

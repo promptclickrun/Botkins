@@ -75,7 +75,7 @@ test("the bar shows the bot, the person's tabs and All; what waits off the bar i
   });
   usePrefs.setState({ ...START });
   useApp.setState({ synced: true, link: "online" });
-  useApp.setState({ parts: { bots: [{ id: "a", name: "Chief of Staff" }, { id: "b", name: "Glory" }], chats: [{ id: "1", unread: true }, { id: "2", unread: true }], tasks: [{ status: "review" }] } } as never);
+  useApp.setState({ parts: { bots: [{ id: "a", name: "Chief of Staff" }, { id: "b", name: "Glory" }], chats: [{ id: "1", unread: true }, { id: "2", unread: true }], tasks: [{ id: "task", status: "review" }] } } as never);
   const screen = await mount(el(Layout));
   t.after(screen.unmount);
   const triggers = () => screen.root.root.findAllByType("Trigger").map((node) => ({
@@ -188,7 +188,7 @@ const All = phoneModule("../src/features/all/All", {
 
 async function showAll(t: { after: (fn: () => unknown) => void }) {
   usePrefs.setState({ ...START });
-  useApp.setState({ parts: { bots: [{ id: "a", name: "Pip" }], chats: [{ id: "1", unread: true }], tasks: [], live: { requests: [{}, {}] } } } as never);
+  useApp.setState({ parts: { bots: [{ id: "a", name: "Pip" }], chats: [{ id: "1", unread: true }], tasks: [], live: { requests: ["a", "b"].map(id => ({ id, chatId: "1", kind: "question" })) } } } as never);
   const screen = await mount(el(All));
   t.after(screen.unmount);
   // The grid learns its width as it is laid out.
@@ -317,7 +317,7 @@ test("the first tab is the row of bots or the list of bots, as the person chose,
   let bots = [{ id: "a", name: "Pip" }];
   let canChat = true;
   const Main = phoneModule("../src/features/home/Main", {
-    "./Brief": { __esModule: true, default: "TeamBrief" },
+    "./InboxPage": { __esModule: true, default: "TeamBrief" },
     "@/features/all/open": { openOtherMain: (now: string) => other.push(now) },
     "@/state/hooks": { useBots: () => bots, useCan: () => canChat },
     "@/state/prefs": { usePrefs },

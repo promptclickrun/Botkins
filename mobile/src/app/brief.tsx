@@ -1,4 +1,4 @@
-import Brief from "@/features/home/Brief";
+import Brief from "@/features/home/InboxPage";
 import { PageRoot } from "@/ui";
 
 export default function BriefPage() {

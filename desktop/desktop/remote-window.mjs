@@ -215,6 +215,21 @@ export function remoteWindow({ remote, host, local }) {
   return {
     /** `{ handled: true, value }` when this computer answered the call, `{ handled: false }` otherwise. */
     async call(name, args, settingsHost) {
+      if (name === "inboxTodos") {
+        // Consume the renderer's guard here. Neither the guard nor a caller-
+        // supplied person travels to the handler. No ID scanning of free text.
+        const [request, guard] = args;
+        const using = remote.inUse();
+        const target = using?.id ?? (remote.isUnified() ? settingsHost : "local");
+        if (args.length !== 2 || !sameView(guard?.selection) || guard.hostId !== target || (using && using.state !== "online")) {
+          throw new Error("The computer changed. Reopen My to-dos.");
+        }
+        const bound = using ? remote.bind() : target === "local" ? null : remote.bindHost(target);
+        if (bound && !bound.capabilities.includes("inbox-todos-v1")) throw new Error(updateHost(bound.name));
+        const value = await (bound ? bound.call(name, [request]) : local(name, [request]));
+        if (!sameView(guard.selection) || (bound && !bound.still())) throw new Error("Reopen My to-dos on that computer.");
+        return { handled: true, value };
+      }
       if (name === "speak" && args[1]?.hostId && !remote.isUnified()) {
         const { hostId, ...options } = args[1];
         const using = remote.inUse();

@@ -2,6 +2,7 @@
 import { type Href, router } from "expo-router";
 import { navigationRef } from "expo-router/build/global-state/navigationRef";
 import { spaceRoute } from "@/features/spaces/logic";
+import { snapshotFromRootState } from "@/state/forwardHistoryLogic";
 import { primeChat } from "@/state/link";
 import { type ChatParams, navigateToChat, type StackState } from "./chatNavigation";
 
@@ -9,7 +10,7 @@ export { chatInStack, chatRouteId, navigateToChat, type ChatParams } from "./cha
 
 function rootStackState(): StackState | undefined {
   if (!navigationRef.isReady()) return undefined;
-  return navigationRef.getRootState() as StackState | undefined;
+  return snapshotFromRootState(navigationRef.getRootState()) ?? undefined;
 }
 
 /**
@@ -26,6 +27,7 @@ export function openChat(id: string, extra?: Omit<ChatParams, "id">, options?: {
     ...(extra?.board !== undefined && { board: extra.board }),
     ...(extra?.at !== undefined && { at: extra.at }),
     ...(extra?.pin !== undefined && { pin: extra.pin }),
+    ...(extra?.sheet === "1" && { sheet: extra.sheet }),
   };
   navigateToChat(params, router, rootStackState(), options);
 }

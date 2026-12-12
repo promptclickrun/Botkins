@@ -349,12 +349,13 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
     hasLeading: boolean;
     hasTrailing: boolean;
     canGoForward: boolean;
+    sheet?: boolean;
   }) => {
     const h = makeGestureHarness();
     const rn = makeRN({ width: 390, height: 844, os: opts.os, rtl: opts.rtl });
     const actions: string[] = [];
     const routes = opts.canGoBack
-      ? [{ key: "t", name: "(tabs)" }, { key: "c", name: "chat/[id]" }]
+      ? [{ key: "t", name: "(tabs)" }, { key: "c", name: "chat/[id]", params: { id: "c", sheet: opts.sheet ? "1" : undefined } }]
       : [{ key: "t", name: "(tabs)" }];
 
     const mod = phoneModuleForPlatform("../src/ui/EdgeSwipeHost", opts.os, {
@@ -376,7 +377,6 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
         useCanGoForward: () => opts.canGoForward,
         useForwardHistory: (sel: (s: { lastNav: { routes: typeof routes } }) => unknown) => sel({ lastNav: { routes } }),
       },
-      "@/state/forwardHistoryLogic": { isNonForwardableRoute: () => false },
       "./backHandler": {
         backRegistry: { hasActive: () => false, subscribe: () => () => {} },
         triggerAccessibilityEscape: () => true,
@@ -436,6 +436,13 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
   });
   assert.deepEqual(pushedIos.actions, ["open-trailing"]);
   await pushedIos.unmount();
+
+  for (const os of ["ios", "android"] as const) {
+    const sheet = await runScenario({ os, sheet: true, canGoBack: true, hasLeading: true, hasTrailing: os === "android", canGoForward: true });
+    assert.equal(sheet.trailingPan.enabled, false, "a chat sheet blocks forward swipes");
+    assert.equal(sheet.androidTrailingPan.enabled, false, "a chat sheet blocks inner-edge panes");
+    await sheet.unmount();
+  }
 
   // 3. RTL mirrors leading/trailing strip edges and swipe directions.
   const rtlIos = await runScenario({ os: "ios", rtl: true, canGoBack: false, hasLeading: true, hasTrailing: false, canGoForward: true });

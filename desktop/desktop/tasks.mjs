@@ -1168,7 +1168,7 @@ export class Tasks {
     model,
     routerPolicy,
     shipBypassRules,
-  }, createdBy = "person", proposal = false) {
+  }, createdBy = "person", proposal = false, commitNew = null) {
     if (botId != null) this.ws.bot(botId);
     if (orchestratorBotId != null) this.ws.bot(orchestratorBotId);
     const checkedAssignee = assignee !== undefined ? this.checkActor(assignee, "assignee") : undefined;
@@ -1427,7 +1427,16 @@ export class Tasks {
     // A task under a project or an Epic bound to a pipeline joins it at its first stage ("task-pipelines-v1").
     // An explicit `pipelineId` (null for none) wins over the binding.
     if (effectiveKind !== "epic") this.ws.pipelines?.adopt(task, { explicit: pipelineId });
-    this.ws.save();
+    // An Inbox assignment must commit its backlink with this new task before any
+    // event or dispatch. Only trusted in-process callers can supply this hook.
+    if (commitNew) {
+      try { commitNew(task.id); }
+      catch (error) {
+        const index = this.all.indexOf(task);
+        if (index >= 0) this.all.splice(index, 1);
+        throw error;
+      }
+    } else this.ws.save();
     this.ws.events?.emit("task.created", { task, from: null, to: task.status });
     // A Ready task in a pipeline runs its first stage's entry action (a run waits for the dispatcher).
     if (task.status === "ready" && this.ws.pipelines?.owns(task)) this.ws.pipelines.activate(task, this.ws.pipelines.stageOfTask(task), { by: createdBy });

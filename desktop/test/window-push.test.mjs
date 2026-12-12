@@ -70,6 +70,24 @@ function setup(state, options = {}) {
 }
 const withoutSeq = ({ seq: _seq, ...state }) => state;
 
+test("a live decision can resolve mid-stream without a new message, even during a quiet comparison interval", () => {
+  const state = makeState({ chats: 1, messages: 1 });
+  state.chats[0].inboxActions = [{ key: "form", kind: "form" }];
+  state.workflowRuns = [{ id: "flow", status: "waiting_approval", pendingApproval: { nodeId: "step" } }];
+  state.tasks = [{ id: "t", status: "review", updatedAt: 10 }];
+  const { page, tick } = setup(state, { every: 60_000 });
+  tick();
+  delete state.chats[0].inboxActions;
+  tick();
+  assert.equal(page.held.state.chats[0].inboxActions, undefined);
+  state.workflowRuns[0].status = "completed";
+  tick();
+  assert.equal(page.held.state.workflowRuns[0].status, "completed");
+  state.tasks[0].status = "done";
+  tick();
+  assert.equal(page.held.state.tasks[0].status, "done");
+});
+
 test("while nothing streams every push is the whole state", () => {
   const state = makeState({ chats: 3, messages: 3, steps: 2 });
   state.streams = {};

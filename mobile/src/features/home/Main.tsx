@@ -4,7 +4,7 @@ import { useBots, useCan } from "@/state/hooks";
 import { usePrefs } from "@/state/prefs";
 import BotHome from "./BotHome";
 import Home from "./Home";
-import Brief from "./Brief";
+import Brief from "./InboxPage";
 
 export default function Main() {
   const look = usePrefs((prefs) => prefs.mainChat);

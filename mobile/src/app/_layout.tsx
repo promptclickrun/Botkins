@@ -189,9 +189,14 @@ export default function RootLayout() {
               {/* A tab that is not on the bar, opened from All as a page (src/features/all/PlacePage.tsx). */}
               <Stack.Screen name="place/[id]" />
               <Stack.Screen name="brief" />
+              <Stack.Screen name="inbox-update" options={half} />
               {/* The row of bots draws its own top, under the clock, as it does in its tab. */}
               <Stack.Screen name="main" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg } }} />
-              <Stack.Screen name="chat/[id]" dangerouslySingular={chatRouteId} />
+              <Stack.Screen name="chat/[id]" dangerouslySingular={chatRouteId} options={({ route }) =>
+                (route.params as { sheet?: string } | undefined)?.sheet === "1" ? {
+                  presentation: "transparentModal", headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false,
+                  animation: reduceMotion ? "fade" : "slide_from_bottom", contentStyle: { backgroundColor: "transparent", ...sides },
+                } : {}} />
               {/* Links from widgets, Live Activities and notifications (src/features/open): each hands over to a real screen at once. */}
               <Stack.Screen name="open/bot/[id]" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "none" }} />
               <Stack.Screen name="open/chat/[id]" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "none" }} />

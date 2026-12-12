@@ -117,7 +117,7 @@ export function EdgeSwipeHost({ children }: { children: ReactNode }) {
 
   const topRoute = lastNav?.routes[lastNav.routes.length - 1];
   const canGoBack = (lastNav?.routes.length ?? 1) > 1;
-  const isModalOrSheet = topRoute ? isNonForwardableRoute(topRoute.name) && topRoute.name !== "(tabs)" : false;
+  const isModalOrSheet = topRoute ? isNonForwardableRoute(topRoute.name, topRoute.params) && topRoute.name !== "(tabs)" : false;
 
   const activeLeading = useMemo(() => {
     for (let i = slots.length - 1; i >= 0; i--) {

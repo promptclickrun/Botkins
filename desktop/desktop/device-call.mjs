@@ -24,6 +24,7 @@ const FOR_A_PERSON = {
   "spaces.newPanel": 1, "spaces.ask": 1, "spaces.movePanel": 2, "spaces.patchState": 3, "spaces.note": 2, "spaces.removeNote": 2,
   "spaces.dbQuery": 3, "spaces.dbExec": 3, "spaces.versions": 1, "spaces.rollback": 2, "spaces.exportSnapshot": 1,
   changePanel: 2, routine: 2, refreshPanel: 1, boardAct: 3, feedBrief: 0, setFeedBrief: 1,
+  inboxTodos: 1,
   goalCreate: 1, goalRead: 2, goalProgressAdd: 2, goalDocSave: 2, goalNoteSave: 3, goalLetterRead: 3, goalLeads: 2, goalLeadRespond: 4,
   // A bot's Proactive agent is changed, and its alerts are acted on, as the person who calls.
   mainChat: 1, changeMainFork: 4, addBot: 1, duplicateBot: 1, importAgents: 1, setProactiveChatMode: 1,
@@ -77,6 +78,11 @@ export function deviceCall({ workspace, handlers, folders }) {
     // A gadget's send is a person's words too, but spoken and transcribed: it never runs a script command.
     const checked = context.gadget ? await deviceArgs(folders, name, args) : asPerson(name, await deviceArgs(folders, name, args));
     const principal = context.principal;
+    if (name === "inboxTodos") {
+      if (checked.length !== 1 || (principal?.kind === "member" && (!principal.memberId || principal.memberId === "owner"))) throw new Error("Choose your own list.");
+      const refusal = authorize(principal, workspace.teamOf(), name, checked, { gadget: context.gadget, browser: context.browser });
+      if (refusal) throw new Error(refusal);
+    }
     const member = principal?.kind === "member" ? { memberId: principal.memberId, name: principal.name } : null;
     // A request is gone once it is answered, so its chat is read before the answer goes in.
     // Requests wait in `workspace.interactions`; `workspace.state` has no list of them.

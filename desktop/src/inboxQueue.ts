@@ -1,5 +1,4 @@
-import { actorKey, buildTaskInbox } from "./shared/taskViews.ts";
-import { gateWaitsOn } from "./shared/taskPipelines.ts";
+import { availability, decisionAccess, decisionItems, type InboxAction } from "./shared/inboxDecisions.ts";
 import { memberTeam, teamCan } from "./teamAccess.ts";
 import type { AgentRequest, Bot, BotTask, Chat, Project, Run, State, WorkflowRun } from "./types";
 
@@ -8,6 +7,7 @@ export type InboxRow = {
   group: "needs" | "working" | "finished";
   time: number;
   request?: AgentRequest;
+  action?: InboxAction;
   task?: BotTask;
   summary?: string;
   run?: Run;
@@ -21,18 +21,35 @@ export function canOpenActivity(state: State) {
   return teamCan(state, "today", "view") || teamCan(state, "today", "use");
 }
 
+export function inboxAvailability(state: State) {
+  const { using, unified, unifiedHosts } = state.remote ?? {};
+  if (using) return availability([using.member && !memberTeam(state) && using.state === "online" ? undefined : using.state]);
+  return availability(["online", ...unified ? (unifiedHosts ?? []).map(h =>
+    h.member && !state.inboxMembers?.[h.id] && h.state === "online" ? undefined : h.state) : []]);
+}
+
 function access(state: State) {
   const member = memberTeam(state);
   const work = canOpenActivity(state);
-  // A joined view carries the local role, not the member's role on each other computer.
-  // Never apply local owner rights to that computer's rows.
-  const memberHosts = new Set(state.remote?.unifiedHosts?.filter(h => h.member).map(h => h.id));
-  const inScope = (item: { hostId?: string; hostMember?: boolean }) => !item.hostMember && !memberHosts.has(item.hostId ?? "");
+  const { using, unified, unifiedHosts, localServerId } = state.remote ?? {};
+  const primary = decisionAccess(using?.id ?? localServerId, !using || using.state === "online" && (!using.member || !!member),
+    member && { memberId: member.me.memberId, perms: member.me.role.perms });
+  const viewers = new Map([["local", primary]]);
+  if (unified) for (const host of unifiedHosts ?? []) {
+    if (host.local || host.id === "local") continue;
+    const role = state.inboxMembers?.[host.id];
+    viewers.set(host.id, decisionAccess(host.id, host.state === "online" && (!host.member || !!role), role));
+  }
+  const viewer = (item: { hostId?: string }) => unified ? viewers.get(item.hostId ?? "local") : primary;
+  // Activity and associated links keep the previous owner-only boundary for joined member hosts.
+  const inScope = (item: { hostId?: string; hostMember?: boolean }) => {
+    const who = viewer(item);
+    return !!who?.live && !item.hostMember && (!unified || who.personId === "owner");
+  };
   return {
-    me: member?.me.memberId ?? "owner",
+    viewer,
     owner: !member && !state.remote?.using?.member,
     view: teamCan(state, "agents"),
-    chat: teamCan(state, "agents", "chat"),
     work,
     tasks: work || teamCan(state, "tasks") ? (state.tasks ?? []).filter(inScope) : [],
     inScope,
@@ -42,37 +59,9 @@ function access(state: State) {
 // The sidebar only needs decisions. Don't walk the run history or load any transcripts for it.
 export function inboxDecisions(state: State, rights = access(state)) {
   const rows = new Map<string, InboxRow>();
-  for (const request of rights.chat ? state.requests ?? [] : []) {
-    if (!rights.inScope(request)) continue;
-    if (!rights.owner && (request.kind === "permission" || request.kind === "secure" || request.nodeJob)) continue;
-    const key = "request:" + request.id;
-    rows.set(key, { key, group: "needs", time: request.time ?? 0, request });
-  }
-
-  // The board resolves inherited reviewers and assignments. Later is not a live decision.
-  const { tasks, me } = rights;
-  if (teamCan(state, "workflows", "approve")) {
-    for (const workflow of state.workflowRuns ?? []) {
-      if (workflow.status !== "waiting_approval" || !workflow.pendingApproval || !rights.inScope(workflow as { hostId?: string })) continue;
-      const key = "workflow:" + workflow.id;
-      rows.set(key, { key, group: "needs", time: workflow.pendingApproval.requestedAt, workflow, summary: workflow.pendingApproval.label });
-    }
-  }
-  if (teamCan(state, "tasks", "review")) for (const task of tasks) {
-    if (!task.sharedReview || task.status !== "review") continue;
-    const key = "task:" + task.id;
-    rows.set(key, { key, group: "needs", time: task.updatedAt, task, summary: "Shared project review" });
-  }
-  const epics = new Map(tasks.filter(t => t.kind === "epic").map(t => [t.id, t]));
-  const myKey = actorKey({ kind: "person", id: me });
-  for (const { task, reason, summary } of buildTaskInbox(tasks.filter(t => t.status !== "later"), me, [], epics)) {
-    if (!task || task.sharedReview !== undefined) continue;
-    if (task.gate && reason !== "assigned") {
-      if (!gateWaitsOn(task, me)) continue;
-      if (task.gate.kind.startsWith("reviewers") && task.reviewDecisions?.[myKey]) continue;
-    }
-    const key = "task:" + task.id;
-    rows.set(key, { key, group: "needs", time: task.updatedAt, task, summary });
+  for (const item of decisionItems(state, (_, source) => rights.viewer(source))) {
+    const { key, time } = item;
+    rows.set(key, "run" in item ? { key, time, group: "needs", workflow: item.run, summary: item.label } : { ...item, group: "needs" });
   }
   return rows;
 }
@@ -85,7 +74,7 @@ export function inboxRows(state: State, now = Date.now()): InboxRow[] {
   const rights = access(state);
   const items = inboxDecisions(state, rights);
   const chats = new Map(rights.view ? state.chats.filter(rights.inScope).map(c => [c.id, c]) : []);
-  const projects = new Map(rights.owner ? state.projects?.map(p => [p.id, p]) : []);
+  const projects = new Map(rights.owner ? state.projects?.filter(rights.inScope).map(p => [p.id, p]) : []);
   const bots = new Map(rights.view ? state.bots.filter(rights.inScope).map(b => [b.id, b]) : []);
   // Several children can share an Epic's review chat. Only link a unique review
   // destination, and give the task's own thread priority over inherited links.
@@ -102,7 +91,9 @@ export function inboxRows(state: State, now = Date.now()): InboxRow[] {
   }
 
   const asking = new Set<string>();
-  for (const { request } of items.values()) {
+  const waitingTasks = new Set<string>();
+  for (const { request, task } of items.values()) {
+    if (task) waitingTasks.add(task.id);
     if (request && !request.detached && !request.nodeJob) asking.add(request.chatId);
   }
   const midnight = new Date(now).setHours(0, 0, 0, 0);
@@ -116,7 +107,7 @@ export function inboxRows(state: State, now = Date.now()): InboxRow[] {
     // In a joined view the chat and run IDs are scoped but task.runId can still be local
     // to its host. Only compare within that same chat, never by a bare ID across computers.
     const task = byChat.get(chat.id);
-    if (task?.runId && items.has("task:" + task.id) &&
+    if (task?.runId && waitingTasks.has(task.id) &&
         (run.id === task.runId || (chat.id.startsWith("rh~") && run.id.endsWith("~" + task.runId)))) continue;
     const key = "run:" + run.id;
     items.set(key, { key, group: live ? "working" : "finished", time, run, chat, task });
