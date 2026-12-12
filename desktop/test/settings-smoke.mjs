@@ -9,6 +9,7 @@ const entry = `
   import React from 'react';
   import { createRoot } from 'react-dom/client';
   import Settings from '/src/Settings';
+  import { ModelPickerState } from '/src/ModelPickerHost';
   import { ThinkingAppearance } from '/src/ThinkingSlider';
   import { applyAppearance } from '/src/appearance';
   import { HEADS } from '/src/botkins';
@@ -24,9 +25,10 @@ const entry = `
   window.render = () => {
     const state = structuredClone(window.data);
     applyAppearance(state.settings.appearance);
-    root.render(React.createElement(ThinkingAppearance.Provider, {value:state.settings.appearance}, React.createElement(Settings, {
-      state, initialTab:'Overview', initialBot:'b1', close:()=>root.unmount()
-    })));
+    root.render(React.createElement(ModelPickerState.Provider, {value:state},
+      React.createElement(ThinkingAppearance.Provider, {value:state.settings.appearance}, React.createElement(Settings, {
+        state, initialTab:'Overview', initialBot:'b1', close:()=>root.unmount()
+      }))));
   };
   window.render();`;
 const { output } = await build({
@@ -67,7 +69,14 @@ try {
       providers: async () => [{ id: "codex", name: "ChatGPT", default: true, connected: true, installed: true, enabled: true }], providerUsage: async () => [],
       decisionModels: async () => [], routerStatus: async () => ({ enabled: false, pool: [] }),
       setPreferences: async (patch) => { data.settings = await window.savePreferences(data.settings, patch); window.render(); },
-      setModel: async (scope, id, value) => { window.writes.push([scope, id, value]); if (scope === "global") data.settings.model = value; else if (scope === "bot") bots.find(b => b.id === id).model = value; window.render(); },
+      setModel: async (scope, id, value) => {
+        window.writes.push([scope, id, value]);
+        if (scope === "global") {
+          const target = id && id.hostId === data.remote.settingsView?.host.id ? data.remote.settingsView : data;
+          target.settings.model = value;
+        } else if (scope === "bot") bots.find(b => b.id === id).model = value;
+        window.render();
+      },
       voiceSettings: async () => voice, voiceOptions: async () => ({ models: [], voices: [] }),
       permissionsOverview: async () => ({ bots: { count: bots.length, allProjects: true }, routines: { count: 0 }, spaces: { count: 0 }, recipients: { count: 0 }, codes: { count: 0 } }),
       cacheInfo: async () => ({ bytes: 0, catalogs: 0 }), workspaceStats: async () => ({ bytes: 0, runsBytes: 0, chatCount: 0, runCount: 0, trimmedRuns: 0 }),
@@ -92,14 +101,41 @@ try {
   await page.getByText("No settings found.").waitFor();
   await search.press("Escape");
   assert.equal(await search.inputValue(), "");
-  await slider.press("End");
+  await page.evaluate(() => {
+    const save = window.botkins.setModel;
+    window.botkins.setModel = async (...args) => {
+      window.botkins.setModel = save;
+      await new Promise(resolve => { window.releaseSave = resolve; });
+      return save(...args);
+    };
+  });
+  await slider.press("Home");
+  await page.waitForFunction(() => document.querySelector(".set-thinking [role=slider]")?.ariaDisabled === "true");
+  const disabledBox = await slider.boundingBox();
+  await page.mouse.move(disabledBox.x + 20, disabledBox.y + 15);
+  await page.mouse.down();
+  await page.mouse.move(2, 2);
+  await page.mouse.up();
+  await page.evaluate(() => window.releaseSave());
+  const waitForEffort = (level) => page.waitForFunction((expected) => {
+    const track = document.querySelector(".set-thinking [role=slider]");
+    return track?.ariaDisabled === "false" && track.ariaValueText.toLowerCase() === expected && data.settings.model.reasoningEffort === expected;
+  }, level);
+  await waitForEffort("minimal");
+  await slider.press("ArrowRight");
+  await waitForEffort("low");
+  await page.keyboard.press("End");
+  await waitForEffort("high");
+  assert.ok(await slider.evaluate(e => e === document.activeElement), "saving an effort preserves focus");
   assert.deepEqual(await page.evaluate(() => data.bots.map(b => b.model?.reasoningEffort ?? data.settings.model.reasoningEffort)), ["high", "high", "low", "high", "high"]);
+  const beforeDrag = await page.evaluate(() => writes.length);
   const box = await slider.boundingBox();
   await page.mouse.move(box.x + 10, box.y + 25);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * .65, box.y + 25, { steps: 18 });
   await page.mouse.up();
-  assert.equal(await page.evaluate(() => writes.length), 2, "one save per gesture");
+  await waitForEffort("medium");
+  assert.equal(await page.evaluate(() => writes.length), beforeDrag + 1, "one save per gesture");
   await page.locator(".set-default").click();
   await page.getByRole("dialog", { name: "Default model" }).waitFor();
   await page.keyboard.press("Escape");
@@ -107,8 +143,8 @@ try {
   await page.getByText("Fennel", { exact: true }).click();
   const picker = page.getByRole("dialog", { name: "Fennel" });
   await picker.getByRole("slider").first().press("End");
-  assert.equal(await page.evaluate(() => writes.length), 2, "the override stays staged until Apply");
-  await picker.getByRole("button", { name: /^(Apply|Save model)$/ }).click();
+  assert.equal(await page.evaluate(() => writes.length), beforeDrag + 1, "the override stays staged until Apply");
+  await picker.getByRole("button", { name: "Apply", exact: true }).click();
   assert.deepEqual(await page.evaluate(() => writes.at(-1).slice(0, 2)), ["bot", "b2"]);
   assert.equal(await page.evaluate(() => data.bots[2].model.reasoningEffort), "high");
   await go("Quiet hours");
@@ -155,18 +191,49 @@ try {
   }
   assert.deepEqual(errors, []);
   assert.deepEqual(overflow, []);
+  await page.setViewportSize({ width: 760, height: 560 });
+  await go("Appearance");
+  await page.getByRole("button", { name: "Side menu", exact: true }).click();
+  const advanced = page.getByRole("tab", { name: "Advanced", exact: true });
+  await advanced.scrollIntoViewIfNeeded();
+  await advanced.click();
+  await page.getByRole("button", { name: /^Runtime\b/ }).click();
+  const harness = page.getByRole("radiogroup", { name: "What runs your bots" });
+  assert.equal(await harness.getByRole("radio", { name: /^Botkins\b/ }).isChecked(), true);
+  await harness.getByText("Other harnesses").click();
+  await harness.getByRole("radio", { name: /^Provider default\b/ }).waitFor();
+  await harness.getByRole("radio", { name: /^Copilot\b/ }).waitFor();
+  await advanced.click();
+  await page.getByRole("button", { name: /^Running\b/ }).click();
+  await page.getByRole("switch", { name: "Keep running when the window is closed" }).waitFor();
+  await page.getByRole("switch", { name: "Run at startup" }).waitFor();
   await page.setViewportSize({ width: 980, height: 705 });
   await page.evaluate(() => {
     const host = { id: "r", name: "Other computer", state: "online", capabilities: [] };
     const settings = { ...data.settings, notifications: { ...data.settings.notifications, replies: false } };
+    data.modelPickerHosts = { r: { defaults: settings } };
     data.bots.push({ ...data.bots[0], name: "Other bot", hostId: "r", id: "rh~r~b0" });
+    data.bots.push({ ...data.bots[2], name: "Hidden bot", hidden: true, hostId: "r", id: "rh~r~b2" });
     data.remote = { ...data.remote, unified: true, settingsHost: "r", settingsView: { host, settings }, unifiedHosts: [{ id: "local", name: "Local", local: true }, host] };
     window.render();
   });
+  await page.waitForFunction(() => document.querySelector("#settings-target-host")?.value === "r");
   await go("Notifications");
   await page.getByText("Other bot", { exact: true }).waitFor();
   assert.equal(await page.getByText("Violet").count(), 0);
   assert.equal(await page.getByRole("switch", { name: /^Replies/ }).isChecked(), false);
+  await go("Overview");
+  await page.getByText("Default for 1 bot", { exact: true }).waitFor();
+  await slider.press("End");
+  await page.waitForFunction(() => data.remote.settingsView.settings.model.reasoningEffort === "high");
+  assert.deepEqual(await page.evaluate(() => writes.at(-1)[1]), { hostId: "r" });
+  assert.equal(await page.evaluate(() => data.settings.model.reasoningEffort), "medium");
+  for (const title of ["Team & people", "All defaults"]) {
+    await go(title);
+    await page.getByText("Other bot", { exact: true }).waitFor();
+    assert.equal(await page.getByText("Hidden bot").count(), 0);
+  }
+  await go("Notifications");
   await page.evaluate(() => {
     data.remote.settingsView.host.member = true;
     data.remote.settingsView.settings = {};
@@ -174,6 +241,11 @@ try {
   });
   await page.getByRole("heading", { name: "Team settings" }).waitFor();
   assert.equal(await page.getByRole("tab", { name: /Models|Voice|Permissions|Notifications/ }).count(), 0);
+  await go("Appearance");
+  assert.equal(await page.getByRole("switch", { name: /Show link previews|Read replies aloud/ }).count(), 0);
+  await page.getByRole("button", { name: "Side menu", exact: true }).click();
+  await page.getByRole("heading", { name: "Side menu", exact: true, level: 2 }).waitFor();
+  await go("Thinking style");
   await search.fill("vault");
   await page.getByText("No settings found.").waitFor();
   assert.deepEqual(errors, []);

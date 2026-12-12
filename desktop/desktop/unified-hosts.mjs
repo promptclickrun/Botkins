@@ -8,6 +8,8 @@
 // (bots, chats, approvals, notifications, tasks, routines, spaces) can show which computer owns it
 // and route actions directly to that host without switching computers.
 
+import { OWNER_CALLS, ownerRoute } from "./owner-calls.mjs";
+
 export const LOCAL_HOST_ID = "local";
 export const SCOPED_PREFIX = "rh~";
 
@@ -1228,20 +1230,11 @@ const HOST_SCOPED_CALLS = new Set([
   "credentials",
   "removeCredential",
   "savedCredentials",
-  "saveSavedCredential",
-  "removeSavedCredential",
-  "checkSavedCredential",
   "saveVoiceSettings",
   "listFolders",
   "addProjectFolder",
   "importableAgents",
   "importAgents",
-  "nodeStatus",
-  "nodeSetup",
-  "nodeSetPaused",
-  "nodeSetName",
-  "nodeSetProjects",
-  "nodeDisconnect",
   "addBot",
   "addSection",
   "link.chats.addSection",
@@ -1306,11 +1299,17 @@ const HOST_SCOPED_CALLS = new Set([
   "setSpaceToolScope",
 ]);
 
-// No scoped entity ids in these arguments. A name, voice or device setting is never a route.
+// Host-level settings route before scanning arguments. Names and form values are never routes.
 const SETTINGS_ONLY = new Set([
+  ...OWNER_CALLS.filter((name) => {
+    const { capability } = ownerRoute(name);
+    // Grants and audit can name scoped entities, unlike host-level vault forms.
+    return capability === "node-remote-v1" || (capability === "credentials-v1" && !HOST_SCOPED_CALLS.has(name));
+  }),
+  "clearApprovals", "setSourceRecordTypes", "setBackgroundSync",
   "workspaceStats", "workspacePrune", "cacheInfo", "clearCache", "clearNativeBrowserProfile", "testNotification", "modelHolds", "clearModelHold",
   "voiceSettings", "voiceOptions", "setVoice", "setVoiceKey", "localVoiceModels", "installLocalVoiceModel",
-  "removeLocalVoiceModel", "cancelLocalVoiceModel", "previewLocalVoiceModel", "previewLiveVoice",
+  "removeLocalVoiceModel", "cancelLocalVoiceModel", "previewLocalVoiceModel",
   "phoneLink", "startPhonePairing", "cancelPhonePairing", "setPhonePerson", "removePhone", "renamePhone",
   "setPhoneRelay", "resetPhoneRelay", "setPhoneScreen", "configureGadget", "gadgetWifi", "restartGadget",
   "link.team.setAdminMode",
@@ -1603,14 +1602,22 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
     return { kind: "local", args };
   }
 
-  // Host-level router & provider configuration calls route strictly by `settingsHost` BEFORE scanning args,
-  // so a catalog model ID or provider payload can never redirect the call to another host.
-  if (name === "consumeProviderResetCredit" || SETTINGS_ONLY.has(name)) {
-    if (hasText(settingsHost) && settingsHost !== LOCAL_HOST_ID) {
-      if (Array.isArray(availableHostIds) && !availableHostIds.includes(settingsHost)) {
-        return { kind: "unavailable", hostId: settingsHost, error: "That computer is not connected." };
+  // Only explicit entity fields can override the selection, never arbitrary form text.
+  if (name === "consumeProviderResetCredit" || name === "previewLiveVoice" || SETTINGS_ONLY.has(name)) {
+    let hostId = settingsHost;
+    if (name === "previewLiveVoice" && args[0]?.botId) {
+      hostId = hostOfId(args[0].botId);
+      args = [{ ...args[0], botId: unscopeId(args[0].botId) }];
+    } else if (name === "nodeShareProject") {
+      const project = parseScopedId(args[0]);
+      if (project && project.hostId !== hostId) return { kind: "unavailable", hostId, error: "The project is on another computer." };
+      if (project) args = [project.rawId, args[1]];
+    }
+    if (hasText(hostId) && hostId !== LOCAL_HOST_ID) {
+      if (Array.isArray(availableHostIds) && !availableHostIds.includes(hostId)) {
+        return { kind: "unavailable", hostId, error: "That computer is not connected." };
       }
-      return { kind: "remote", hostId: settingsHost, name, args };
+      return { kind: "remote", hostId, name, args };
     }
     return { kind: "local", args };
   }

@@ -206,6 +206,30 @@ export function splitPreferences(patch) {
   return { own: Object.keys(own).length ? own : null, theirs: Object.keys(theirs).length ? theirs : null };
 }
 
+/** The window and the Undo guard must agree when an older host omits a synced field. */
+export function windowPreferences(parts, own) {
+  const local = own ?? {};
+  const settings = { ...parts?.settings };
+  for (const key of OWN_SETTINGS) if (local[key] !== undefined) settings[key] = local[key];
+  for (const key of SYNCED_SETTINGS) {
+    if (local[key] === undefined) continue;
+    if (settings[key] === undefined) settings[key] = local[key];
+    else if (key === "appearance" || key === "chatDisplay") settings[key] = { ...local[key], ...settings[key] };
+  }
+  return settings;
+}
+
+/** The local copy of a display-only patch is already saved, including on older or read-only hosts. */
+export async function syncRemotePreferences(bound, patch) {
+  if (!patch) return;
+  try {
+    return await bound.call("setPreferences", [patch]);
+  } catch (error) {
+    if (Object.keys(patch).some((key) => !SYNCED_SETTINGS.includes(key))) throw error;
+    console.warn("Display preferences were saved here but could not sync to the other computer.");
+  }
+}
+
 const text = (value, most = 60) => (typeof value === "string" && value.trim() ? value.trim().slice(0, most) : "");
 
 /**
@@ -236,13 +260,8 @@ export function snapshotOf(parts, own = {}) {
   const listed = Array.isArray(parts.runs) ? parts.runs : [];
   const seen = new Set(listed.map((run) => run.id));
   const runs = [...listed.map((run) => detailed.get(run.id) ?? run), ...[...detailed.values()].filter((run) => !seen.has(run.id))];
-  const local = own && typeof own === "object" ? own : {};
-  const settings = { ...(parts.settings ?? {}) };
-  for (const key of OWN_SETTINGS) if (local[key] !== undefined) settings[key] = local[key];
-  // Synced settings come from the host when present; fall back to local only if the host predates a field.
-  for (const key of SYNCED_SETTINGS) if (settings[key] === undefined && local[key] !== undefined) settings[key] = local[key];
   return {
-    settings,
+    settings: windowPreferences(parts, own),
     ...(parts.team && { team: parts.team }),
     ...(parts.phones && typeof parts.phones === "object" && {
       remotePhones: Object.entries(parts.phones)

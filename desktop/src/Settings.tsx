@@ -124,8 +124,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
     if (id === "marketplace") return teamCan(state, "plugins") || teamCan(state, "skills", "read");
     if (id === "mcp") return teamCan(state, "mcp");
     if (id === "tools") return teamCan(state, "plugins") || teamCan(state, "skills") || teamCan(state, "mcp");
-    if (id === "appearance" || id === "sliders") return teamCan(state, "settings", "manage");
-    return ["overview", "profile", "roster", "history", "chats", "this", "computers", "advanced", "about", "feedback"].includes(id);
+    return ["overview", "profile", "roster", "history", "appearance", "sliders", "sidebar", "chats", "this", "computers", "advanced", "about", "feedback"].includes(id);
   });
   const section = allowed.includes(page) ? page : "overview";
   useEffect(() => { if (section === "skills") setSkillToOpen(undefined); }, [section]);
@@ -194,8 +193,8 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
     await changePreferences(patch, item);
     setMessage(item.label + " restored.");
   });
-  const previewBot = bots.find((b) => b.id === initialBot && !b.hidden) ?? bots.find((b) => !b.hidden);
   const roster = bots.filter((bot) => !bot.hidden);
+  const previewBot = roster.find((b) => b.id === initialBot) ?? roster[0];
   const links = (title: string, pages: SectionId[]) => {
     const visible = pages.filter((id) => allowed.includes(id));
     return visible.length ? <Group title={title}>{visible.map((id) => (
@@ -257,7 +256,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
             </div>
           )}
           {!memberHost && (section === "general" || section === "overview" || section === "defaults") && (
-            <SettingsModels page={section} state={state} preferences={preferences} bot={previewBot} change={changePreferences} open={setSection} fail={fail} />
+            <SettingsModels page={section} state={state} bots={roster} preferences={preferences} bot={previewBot} change={changePreferences} open={setSection} fail={fail} />
           )}
           {memberHost && section === "overview" && links("Quick settings", ["appearance", "chats", "roster", "this"])}
           {(section === "history" || section === "overview") && (shownHistory.length ? (
@@ -272,10 +271,10 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           {section === "roster" && <>
             {links("People", ["profile", "team", "people", "zones"])}
             <Group title="Bots">
-              {bots.map((bot) => <button key={bot.id} type="button" className="set-row set-row-link" onClick={() => openBotPage(bot.id)}>
+              {roster.map((bot) => <button key={bot.id} type="button" className="set-row set-row-link" onClick={() => openBotPage(bot.id)}>
                 <BotAvatar bot={bot} size={34} /><span className="set-label"><span>{bot.name}</span><small>{bot.role}</small></span><ChevronRight size={16} />
               </button>)}
-              {!bots.length && <p className="set-row">No bots on this computer.</p>}
+              {!roster.length && <p className="set-row">No visible bots on this computer.</p>}
             </Group>
             {links("Teamwork", ["teamwork", "access"])}
           </>}
@@ -332,7 +331,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
             />
           )}
           {section === "appearance" && (
-            <AppearanceSettings settings={preferences} change={changePreferences} fail={fail} bot={previewBot} open={setSection} sidebar={allowed.includes("sidebar")} />
+            <AppearanceSettings settings={preferences} change={changePreferences} fail={fail} bot={previewBot} open={setSection} manageConversations={teamCan(state, "settings", "manage")} />
           )}
           {section === "sliders" && <ThinkingStyleSettings settings={preferences} change={changePreferences} fail={fail} bot={previewBot} />}
           {section === "sidebar" && <SidebarSettings settings={state.settings} spaces={hasSpaces(state)} fail={fail} />}

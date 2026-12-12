@@ -515,7 +515,7 @@ export function AppearanceStudio({ appearance, bot }: { appearance: Appearance; 
 }
 
 /** Settings › Appearance: the theme for light and dark, contrast, font, text size, chat bubbles and what a conversation shows. */
-export function AppearanceSettings({ settings, change, fail, bot, open, sidebar }: Props & { bot?: Bot; open: (id: SectionId) => void; sidebar: boolean }) {
+export function AppearanceSettings({ settings, change, fail, bot, open, manageConversations }: Props & { bot?: Bot; open: (id: SectionId) => void; manageConversations: boolean }) {
   const a = settings.appearance;
   const update = (p: Partial<Appearance>) => change({ appearance: p }).catch(fail);
   const toggle = (p: Patch) => void change(p).catch(fail);
@@ -634,7 +634,7 @@ export function AppearanceSettings({ settings, change, fail, bot, open, sidebar 
         }}>{TEXT_SIZES.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}</select>}</Row>
         <SettingsLink page="sliders" open={open} value={thinkingStyles.find((item) => item.id === thinkingStyle)?.name} />
         <SwitchRow label="Avatar animations" help="Motion in avatars and thinking scenes." checked={a.avatarAnimations !== false} onChange={(avatarAnimations) => void update({ avatarAnimations })} />
-        {sidebar && <SettingsLink page="sidebar" open={open} />}
+        <SettingsLink page="sidebar" open={open} />
         <SwitchRow
           label="Use a different theme in dark mode"
           help={separate ? "Light: " + themeOf(a.colorTheme).name + " · Dark: " + themeOf(darkTheme).name : undefined}
@@ -777,7 +777,7 @@ export function AppearanceSettings({ settings, change, fail, bot, open, sidebar 
         </div>
       </Group>
       {/* Steps, Thinking and Updates are in Settings › Chat (ChatDisplaySettings). */}
-      <Group title="Conversations">
+      {manageConversations && <Group title="Conversations">
         <SwitchRow
           label="Show link previews"
           help="Fetches the first link in a reply, never a private or local one."
@@ -790,7 +790,7 @@ export function AppearanceSettings({ settings, change, fail, bot, open, sidebar 
           checked={!!settings.readAloud}
           onChange={(on) => toggle({ readAloud: on })}
         />
-      </Group>
+      </Group>}
     </>
   );
 }

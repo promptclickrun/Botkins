@@ -22,7 +22,7 @@ import { chunk, fileDetails, openChatPath, publicFile } from "./artifact-files.m
 import { copyArtifact, safeFileName } from "./artifact-download.mjs";
 import { ArtifactMedia } from "./artifact-media.mjs";
 import { downloadedFaces } from "./downloaded-faces.mjs";
-import { HERE, RemoteHosts, SYNCED_SETTINGS, splitPreferences } from "./remotehosts.mjs";
+import { HERE, RemoteHosts, SYNCED_SETTINGS, splitPreferences, syncRemotePreferences, windowPreferences } from "./remotehosts.mjs";
 import { remoteWindow } from "./remote-window.mjs";
 import { askable, eachHost, fleetHosts, LOCAL_FLEET_ID, updateTargets } from "./fleet.mjs";
 import { qrPath } from "./link/index.mjs";
@@ -1633,50 +1633,26 @@ else
           throw new Error("Unknown window");
         // While another computer is in use, the window's calls go there. Calls about this window
         // itself stay here; synced settings update both local and remote hosts.
-        const here = await remoteHere.call(name, args);
+        const here = await remoteHere.call(name, args, settingsHost);
         if (here.handled) return here.value;
         if (((name === "setPreferences" || name === "workspacePrune") && args.length === 2) || (name === "clearCache" && args.length === 1)) {
           const guard = args.pop();
           if (guard) {
             const using = remote.inUse();
             const target = using?.id ?? (remote.isUnified() ? settingsHost : LOCAL_HOST_ID);
-            const parts = using ? remote.parts : remote.pool.get(target)?.parts;
-            const own = target === LOCAL_HOST_ID || (remote.isUnified() && SYNCED_SETTINGS.includes(guard.area));
+            const local = workspace.state.settings;
+            const own = target === LOCAL_HOST_ID || SYNCED_SETTINGS.includes(guard.area);
+            const shown = using ? windowPreferences(remote.parts, local) : own ? local : remote.pool.get(target)?.parts?.settings;
             const member = using?.member || remote.hosts.some((h) => h.id === target && h.member);
-            checkSettingsTarget(guard, target, own ? workspace.state.settings : parts?.settings, member);
+            checkSettingsTarget(guard, target, shown, member);
           }
         }
         if (remote.inUse() && !HERE.has(name)) {
-          if (name === "previewLiveVoice") {
-            const opts = args[0] && typeof args[0] === "object" ? args[0] : {};
-            if (opts.prepare) return void host.window.peerToPeer(true);
-            if (opts.stop) {
-              try {
-                return await remote.call(name, args);
-              } finally {
-                host.window.peerToPeer(false);
-              }
-            }
-            try {
-              return await remote.call(name, args);
-            } catch (error) {
-              if (opts.sdp) host.window.peerToPeer(false);
-              throw error;
-            }
-          }
           if (name !== "setPreferences") return remote.call(name, args);
           const bound = remote.bind();
           const { own, theirs } = splitPreferences(args[0]);
           if (own) await fn(own);
-          if (!theirs) return undefined;
-          // Older remote hosts may not support newer synced fields (chatDisplay, carouselOrder); keep local save if remote rejects them.
-          const remoteOnlyKeys = Object.keys(theirs).filter((k) => !SYNCED_SETTINGS.includes(k));
-          try {
-            return await bound.call(name, [theirs]);
-          } catch (err) {
-            if (remoteOnlyKeys.length) throw err;
-            return undefined;
-          }
+          return syncRemotePreferences(bound, theirs);
         }
         // In unified mode, route each call to the host that owns the referenced scoped ID (or the
         // selected target host for host-scoped Settings / creation calls), unscoping arguments and
@@ -1704,9 +1680,10 @@ else
               return res;
             }
             const { own, theirs } = splitPreferences(patch);
+            const bound = theirs && remote.bindHost(target);
             if (own) await fn(own);
             if (target !== settingsHost) throw new Error("The selected computer changed. Reopen this setting and try again.");
-            const res = theirs ? await remote.callHost(target, name, [theirs]) : undefined;
+            const res = await syncRemotePreferences(bound, theirs);
             if (hasSynced) {
               await Promise.allSettled(
                 [...remote.pool.entries()]

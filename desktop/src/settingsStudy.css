@@ -35,6 +35,11 @@
     gap: 8px;
   }
   & .set-search input { padding: 0; font-size: calc(12.75px * var(--text-scale)); }
+  & .set-search:focus-within { box-shadow: 0 0 0 2px var(--accent); }
+  & .set-search input:focus-visible { outline: none; box-shadow: none; }
+  @media (741px <= width < 1000px) {
+    & .set-search kbd { display: none; }
+  }
   & .set-search kbd {
     font: 500 11px/1.6 var(--font-body);
     border: 1px solid var(--set-edge);
@@ -161,6 +166,9 @@
   & .set-model-mark { display: grid; place-items: center; flex: none; width: 43px; height: 43px; border: 1px solid var(--set-edge); border-radius: 13px; }
   & .set-change { font-size: var(--set-size); font-weight: 600; color: var(--accent-text); }
   & .set-thinking { margin: 0 20px; border-top: 1px solid var(--set-edge); padding: 17px 0 20px; }
+  & .set-thinking .ts-wrap { user-select: none; }
+  & .set-thinking .ts-wrap.is-disabled { pointer-events: auto; cursor: wait; }
+  & .set-thinking .ts-wrap.is-disabled .ts-track { cursor: inherit; }
   & .set-thinking-title { margin-bottom: 13px; font-weight: 600; }
   & .set-thinking-title span { color: var(--accent-text); }
   & :is(.set-thinking, .ts-preview) .ts-track { height: clamp(80px, 19cqw, 122px); }

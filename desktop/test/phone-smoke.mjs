@@ -137,12 +137,16 @@ try {
     console.log("While phone access is on the computer is announced over Bonjour as " + JSON.stringify(label) + ", and not after it is turned off.");
   }
 
-  // ---- Settings › Advanced › Running: Run at startup, in the test's own folder; and staying on.
+  // ---- Settings › Advanced: the harness is under Runtime and startup is under Running.
+  await settings.getByRole("tab", { name: "Advanced", exact: true }).click();
+  await settings.getByRole("button", { name: /^Runtime\b/ }).click();
+  const harness = settings.getByRole("radiogroup", { name: "What runs your bots" });
+  await expect(harness.getByRole("radio", { name: /^Botkins\b/ })).toBeChecked();
+  await harness.getByText("Other harnesses").click();
+  await expect(harness.getByRole("radio", { name: /^Provider default\b/ })).toBeVisible();
+  await expect(harness.getByRole("radio", { name: /^Copilot\b/ })).toBeVisible();
   await settings.getByRole("tab", { name: "Advanced", exact: true }).click();
   await settings.getByRole("button", { name: /^Running\b/ }).click();
-  const harness = settings.getByRole("radiogroup", { name: "Harness" });
-  assert.deepEqual(await harness.getByRole("radio").allTextContents(), ["Copilot SDK", "Provider default"]);
-  assert.equal(await harness.getByRole("radio", { name: "Copilot SDK" }).getAttribute("aria-checked"), "true", "one harness is the usual choice");
   const keep = settings.getByRole("switch", { name: "Keep running when the window is closed" });
   const startup = settings.getByRole("switch", { name: "Run at startup" });
   await expect(keep).toBeChecked();

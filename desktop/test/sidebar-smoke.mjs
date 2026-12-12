@@ -389,7 +389,7 @@ try {
   await page.getByRole("dialog", { name: "Settings" }).getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "Appearance", exact: true }).click();
   await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Side menu", exact: true }).click();
   // Settings' list of sections scrolls on its own at the smallest size, so its last section is still reachable.
-  const lastSection = page.getByRole("dialog", { name: "Settings" }).getByRole("tab", { name: "About", exact: true });
+  const lastSection = page.getByRole("dialog", { name: "Settings" }).getByRole("tab", { name: "Advanced", exact: true });
   await lastSection.scrollIntoViewIfNeeded();
   await expect(lastSection).toBeInViewport();
   await expect(page.getByRole("dialog", { name: "Settings" }).getByRole("switch", { name: "Hide the side column" })).toBeChecked();

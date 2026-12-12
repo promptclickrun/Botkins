@@ -353,7 +353,7 @@ async function playAudioBytes(bytes: Uint8Array, format: "mp3" | "wav", mine: nu
 }
 
 async function previewCodexWebRtc(options: { voice?: string; botId?: string; text: string }, mine: number) {
-  await api.previewLiveVoice({ prepare: true });
+  await api.previewLiveVoice({ prepare: true, botId: options.botId });
   if (mine !== generation) {
     void api.previewLiveVoice({ stop: true }).catch(() => {});
     return;

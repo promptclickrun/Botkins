@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { activeSettingsHostId, checkSettingsTarget, LOCAL_HOST_ID, settingsViewFor, routeUnifiedCall } from "../desktop/unified-hosts.mjs";
 import { settingsState } from "../src/settingsHost.ts";
+import { NODE_METHODS } from "../desktop/link/methods.mjs";
+import { snapshotOf, syncRemotePreferences } from "../desktop/remotehosts.mjs";
 
 // The rows main.mjs passes in come from RemoteHosts.unifiedEntries(): { host: { id, ... }, snapshot }.
 const remotes = [
@@ -30,6 +32,51 @@ test("a switch or a newer write after the renderer snapshot cancels the pending 
   settings.notifications.quietHours.from = "21:00";
   assert.throws(() => checkSettingsTarget(expected, "r", settings), /changed elsewhere/);
   assert.throws(() => checkSettingsTarget(expected, "r", settings, true), /permission/);
+});
+
+test("Undo sees the same display preference as an older single host's window, not unrelated local values", () => {
+  const local = { appearance: { theme: "dark" }, chatDisplay: { usageLine: true }, notifications: { replies: true } };
+  const parts = { settings: { appearance: { contrast: 25 } } };
+  const theme = { host: "r", area: "appearance", key: "theme", after: "dark" };
+  const shown = snapshotOf(parts, local).settings;
+  checkSettingsTarget(theme, "r", shown);
+  checkSettingsTarget({ host: "r", area: "chatDisplay", key: "usageLine", after: true }, "r", shown);
+  assert.throws(() => checkSettingsTarget({ host: "r", area: "notifications", key: "replies", after: true }, "r", shown), /changed elsewhere/);
+  parts.settings.appearance.theme = "light";
+  assert.throws(() => checkSettingsTarget(theme, "r", snapshotOf(parts, local).settings), /changed elsewhere/);
+});
+
+test("a rejected display sync keeps the saved local choice, not a rejected host write", async () => {
+  const refused = { call: async () => { throw new Error("Not supported"); } };
+  const display = { appearance: { thinkingStyle: "orbit" }, sidebar: { collapsed: true } };
+  await syncRemotePreferences(refused, display);
+  await assert.rejects(syncRemotePreferences(refused, { ...display, readAloud: false }), /Not supported/);
+});
+
+test("host settings operations do not fall back locally or route by the contents of a form", () => {
+  const target = { settingsHost: "r", availableHostIds: ["r", "s"] };
+  for (const name of [
+    ...NODE_METHODS, "clearApprovals", "setSourceRecordTypes", "setBackgroundSync", "resetVault", "passwordManagers",
+    "passwordManagerVaults", "passwordManagerItems", "passwordManagerItem", "unlockPasswordManager", "lockPasswordManager",
+    "linkPasswordManagerField", "copyPasswordManagerField", "protonPassInstallPlan", "protonPassSignInCancel", "saveSavedCredential",
+  ]) {
+    const args = name === "nodeShareProject" ? ["project", true] : ["rh~s~label"];
+    assert.deepEqual(routeUnifiedCall(name, args, target), { kind: "remote", hostId: "r", name, args }, name);
+    assert.equal(routeUnifiedCall(name, args, { settingsHost: "r", availableHostIds: [] }).kind, "unavailable", name);
+    assert.equal(routeUnifiedCall(name, args, { settingsHost: "local" }).kind, "local", name);
+  }
+  assert.deepEqual(routeUnifiedCall("nodeShareProject", ["rh~r~p", true], target).args, ["p", true]);
+  assert.equal(routeUnifiedCall("nodeShareProject", ["rh~s~p", true], target).kind, "unavailable");
+});
+
+test("live previews follow the bot, or the settings host when there is no bot", () => {
+  const name = "previewLiveVoice";
+  const selected = { settingsHost: "r", availableHostIds: ["s", "r"] };
+  const input = { botId: "rh~s~b", text: "rh~r~sample" };
+  assert.deepEqual(routeUnifiedCall(name, [input], selected), { kind: "remote", hostId: "s", name, args: [{ botId: "b", text: input.text }] });
+  assert.equal(routeUnifiedCall(name, [{ botId: "b" }], selected).kind, "local");
+  assert.equal(routeUnifiedCall(name, [{ voice: "rh~s~label" }], selected).hostId, "r");
+  assert.equal(routeUnifiedCall(name, [input], { settingsHost: "local", availableHostIds: ["r"] }).kind, "unavailable");
 });
 
 test("Settings reads only the selected computer's preferences and team, not its chats", () => {

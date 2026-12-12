@@ -4,6 +4,7 @@ import { BotAvatar } from "./Avatar";
 import { DecisionModelSetting, hasDecisionRouting } from "./DecisionRouting";
 import ModelHolds from "./ModelHolds";
 import ModelPicker, { ModelBadge } from "./ModelPicker";
+import { pickerHost } from "./ModelPickerHost";
 import { CompactOnResumeSettings } from "./Preferences";
 import ProviderIcon from "./ProviderIcon";
 import { effortLabel, findModel, isConnected, modelName, PROVIDER_NAMES, tokenCount, useModelCatalog, useProviders } from "./providers";
@@ -41,7 +42,7 @@ function PickerSheet({ target, state, bot, close, open }: {
   </dialog>;
 }
 
-function DefaultThinking({ choice, info, bot, fail }: { choice: ModelChoice; info: ModelInfo; bot?: Bot; fail: (error: unknown) => void }) {
+function DefaultThinking({ choice, info, bot, hostId, fail }: { choice: ModelChoice; info: ModelInfo; bot?: Bot; hostId?: string; fail: (error: unknown) => void }) {
   const [draft, setDraft] = useState<string>();
   const [saving, setSaving] = useState(false);
   const dragging = useRef(false);
@@ -55,11 +56,11 @@ function DefaultThinking({ choice, info, bot, fail }: { choice: ModelChoice; inf
     if (next === undefined || next === (choice.reasoningEffort ?? "")) { setDraft(undefined); return; }
     setSaving(true);
     const { reasoningEffort, ...model } = choice;
-    void window.botkins.setModel("global", null, next ? { ...model, reasoningEffort: next } : model)
+    void window.botkins.setModel("global", hostId ? { hostId } : null, next ? { ...model, reasoningEffort: next } : model)
       .catch(fail).finally(() => { setSaving(false); setDraft(undefined); });
   };
   return <div className="set-thinking" onPointerDownCapture={(e) => {
-    dragging.current = e.button === 0 && e.isPrimary && !!(e.target as Element).closest(".ts-track");
+    dragging.current = !saving && e.button === 0 && e.isPrimary && !!(e.target as Element).closest(".ts-track");
   }} onPointerUp={finish} onLostPointerCapture={() => { if (dragging.current) finish(); }} onPointerCancel={() => {
     dragging.current = false; pending.current = undefined; setDraft(undefined);
   }}>
@@ -73,17 +74,18 @@ function DefaultThinking({ choice, info, bot, fail }: { choice: ModelChoice; inf
   </div>;
 }
 
-export function SettingsModels({ page, state, preferences, bot, change, open, fail }: {
-  page: "overview" | "general" | "defaults"; state: State; preferences: Preferences; bot?: Bot;
+export function SettingsModels({ page, state, bots, preferences, bot, change, open, fail }: {
+  page: "overview" | "general" | "defaults"; state: State; bots: Bot[]; preferences: Preferences; bot?: Bot;
   change: (patch: Parameters<typeof window.botkins.setPreferences>[0]) => Promise<void>;
   open: (page: SectionId) => void; fail: (error: unknown) => void;
 }) {
   const [target, edit] = useState<Target>();
   const [savingSpeed, setSavingSpeed] = useState(false);
   const [holds, setHolds] = useState<ModelHold[]>([]);
-  const catalog = useModelCatalog();
-  const { providers, error } = useProviders();
-  const { settings, bots } = state;
+  const { hostId } = pickerHost(state);
+  const catalog = useModelCatalog(hostId);
+  const { providers, error } = useProviders(hostId);
+  const { settings } = state;
   const fallback = providers?.find((item) => item.default)?.id;
   const choice = settings.modelUnset ? undefined : settings.model;
   const info = findModel(catalog.models, choice, fallback);
@@ -109,13 +111,13 @@ export function SettingsModels({ page, state, preferences, bot, change, open, fa
     { scope: "upkeep", title: "Default upkeep model", value: settings.upkeepModel, capability: "upkeep-v1", help: "Otherwise uses the bot's low-cost model." },
   ];
   const available = overrides.filter((item) => !item.capability || supports(item.capability));
-  const count = bots.filter((item) => !item.model && !item.hidden).length;
+  const count = bots.filter((item) => !item.model).length;
   const { appearance, notifications } = preferences;
   const backdrop = BACKDROPS.find((item) => item.id === backdropOf(appearance.backdrop));
   const row = (item: Target) => <button type="button" key={item.bot?.id ?? item.scope} className="set-row set-row-link" onClick={() => edit(item)}>
     {item.bot && <BotAvatar bot={item.bot} size={32} />}
     <span className="set-label"><span>{item.title}</span>{item.help && <small>{item.help}</small>}</span>
-    <span className="set-value">{item.value ? <ModelBadge choice={item.value} /> : item.scope === "backup" ? "Off" : "Default"}</span>
+    <span className="set-value">{item.value ? <ModelBadge choice={item.value} hostId={hostId} /> : item.scope === "backup" ? "Off" : "Default"}</span>
     <ChevronRight size={16} className="set-chevron" />
   </button>;
   const modelDetail = !choice ? "Connect a provider or choose a model" : !info && catalog.loading ? "Loading models…" : !info?.available ? "Saved model unavailable" :
@@ -129,12 +131,12 @@ export function SettingsModels({ page, state, preferences, bot, change, open, fa
         <span className="set-label"><strong>{choice ? modelName(choice, catalog.models, fallback) : "Choose a model"}</strong><small>{modelDetail}</small></span>
         <span className="set-change">Change</span><ChevronRight size={16} className="set-chevron" />
       </button>
-      {choice && info?.available && (info.efforts.length > 1 ? <DefaultThinking key={JSON.stringify(choice)} choice={choice} info={info} bot={bot} fail={fail} /> :
+      {choice && info?.available && (info.efforts.length > 1 ? <DefaultThinking key={JSON.stringify([choice.provider, choice.model, choice.source])} choice={choice} info={info} bot={bot} hostId={hostId} fail={fail} /> :
         <div className="set-row">Thinking <span className="set-value">{info.efforts[0] ? effortLabel(info.efforts[0]) : "Automatic"}</span></div>)}
       {page === "general" && supports("fast-mode-v1") && choice && info?.available && (fast?.fast || fast?.ultrafast || speed !== "off") && (
         <SwitchRow label="Fast mode" help={fast?.fast || fast?.ultrafast ? "Uses more of your plan." : "Unavailable for this model."} checked={speed !== "off"} disabled={savingSpeed} onChange={() => {
           setSavingSpeed(true);
-          void window.botkins.setModel("global", null, choice, fastFlip(speed, undefined, "global", fast?.fast ? "fast" : "ultrafast"))
+          void window.botkins.setModel("global", hostId ? { hostId } : null, choice, fastFlip(speed, undefined, "global", fast?.fast ? "fast" : "ultrafast"))
             .catch(fail).finally(() => setSavingSpeed(false));
         }} />
       )}
@@ -151,7 +153,7 @@ export function SettingsModels({ page, state, preferences, bot, change, open, fa
           help: item.fastMode ? (item.fastMode === "off" ? "Standard speed" : "Fast mode") : undefined }))}
         {page === "general" && available.filter((item) => item.scope === "routines" || item.scope === "subagents").map(row)}
         {page === "general" && <SettingsLink page="defaults" open={open} value={count + " following the team"} />}
-        {page === "defaults" && !bots.length && <div className="set-row">No bots on this computer.</div>}
+        {page === "defaults" && !bots.length && <div className="set-row">No visible bots on this computer.</div>}
       </Group>
       {page === "general" && <Group title="More">
         <SettingsLink page="account" open={open} value={connected} />
