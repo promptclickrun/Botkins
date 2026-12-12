@@ -6,7 +6,7 @@ import { View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import type { ChatContext } from "@/link/types";
 import { T, Tap, useTheme } from "@/ui";
-import { cacheTone, contextPercent, contextTone, formatCacheStatus } from "./contextMath";
+import { cacheTone, contextPercent, contextTone, formatCacheShort, formatCacheStatus } from "./contextMath";
 
 export function ContextMeter({ chatId, context }: { chatId: string; context: ChatContext }) {
   const { colors } = useTheme();
@@ -55,7 +55,7 @@ export function ContextMeter({ chatId, context }: { chatId: string; context: Cha
         </T>
         {cacheLabel && (
           <T variant="caption" color={cacheColor} numberOfLines={1} maxFontSizeMultiplier={1.1} style={{ fontVariant: ["tabular-nums"], fontSize: 10, lineHeight: 12 }}>
-            {cacheLabel}
+            {formatCacheShort(cache, cacheNow)}
           </T>
         )}
       </View>
