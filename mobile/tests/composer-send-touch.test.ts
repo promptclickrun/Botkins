@@ -53,11 +53,11 @@ function loadComposer(overrides: { canVoice?: boolean; onHapticTap?: () => void;
         sel({ enterSends: false, composerStyle: "compressed" }),
     },
     "@/state/hooks": {
-      useCan: () => true,
-      useChat: () => undefined,
+      useChat: (id: string) => ({ id }),
       usePart: () => undefined,
       useSettings: () => ({ teamwork: false }),
     },
+    "@/features/models/ModelPickerHost": { usePickerHost: () => ({ live: true, access: { member: false, manage: true } }) },
     "./people": { chatMentionPeople: () => [], myPlace: () => "manages", myself: () => ({ kind: "owner" }) },
     "./split": { drafts: overrides.drafts ?? new Map(), keepDraft: () => {} },
     "@/state/link": { api: { "link.chat.typing": async () => {} }, attempt: async () => {} },
@@ -217,6 +217,7 @@ test("Send button uses an unclipped >=44x44 native Touchable with zero model-but
 
   // Model button beside Send must not extend its hitSlop right into Send.
   const modelNode = screen.root.root.find((n) => typeof n.type === "string" && n.props.testID === "composer-model");
+  assert.equal(modelNode.props.disabled, false);
   assert.equal((modelNode.props.hitSlop as { right: number }).right, 0);
 
   // Glass must be a background layer inside a pointerEvents="none" wrapper so it never clips Send hits.

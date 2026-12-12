@@ -596,11 +596,11 @@ test("Composer places dock in-bounds above composer-surface and ChatScreen avoid
         sel({ enterSends: false, composerStyle: "compressed" }),
     },
     "@/state/hooks": {
-      useCan: () => true,
-      useChat: () => undefined,
+      useChat: (id: string) => ({ id }),
       usePart: () => undefined,
       useSettings: () => ({ teamwork: false }),
     },
+    "@/features/models/ModelPickerHost": { usePickerHost: () => ({ live: true, access: { member: false, manage: true } }) },
     "./people": { chatMentionPeople: () => [], myPlace: () => "manages", myself: () => ({ kind: "owner" }) },
     "./split": { drafts: new Map(), keepDraft: () => {} },
     "@/state/link": { api: { "link.chat.typing": async () => {} }, attempt: async () => {} },
