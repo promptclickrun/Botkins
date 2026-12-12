@@ -69,6 +69,21 @@ test("host settings operations do not fall back locally or route by the contents
   assert.equal(routeUnifiedCall("nodeShareProject", ["rh~s~p", true], target).kind, "unavailable");
 });
 
+test("speech keeps the sample's computer across chunks without redirecting chat or inspecting the words", () => {
+  const sample = { hostId: "r", speed: 1.25 };
+  const text = "rh~s~spoken-words";
+  const speak = (options, settingsHost, availableHostIds = ["r", "s"]) =>
+    routeUnifiedCall("speak", [text, options], { settingsHost, availableHostIds });
+  for (const selected of ["r", "s", "local"]) {
+    assert.deepEqual(speak(sample, selected), { kind: "remote", hostId: "r", name: "speak", args: [text, { speed: 1.25 }] });
+  }
+  assert.equal(speak(sample, "s", ["s"]).kind, "unavailable");
+  assert.deepEqual(speak({ hostId: "local" }, "r"), { kind: "local", args: [text, {}] });
+  assert.equal(speak(undefined, "r").kind, "local");
+  assert.equal(speak({ botId: "b" }, "r").kind, "local");
+  assert.deepEqual(speak({ botId: "rh~s~b" }, "r"), { kind: "remote", hostId: "s", name: "speak", args: [text, { botId: "b" }] });
+});
+
 test("live previews follow the bot, or the settings host when there is no bot", () => {
   const name = "previewLiveVoice";
   const selected = { settingsHost: "r", availableHostIds: ["s", "r"] };

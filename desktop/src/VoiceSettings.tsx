@@ -4,6 +4,7 @@ import { Slider } from "glisse";
 import type { DeskVoiceSettings, HoldDictateStatus, LiveProvider, LocalVoiceModel, Preferences, SttProvider, State, TtsProvider, VoiceKeyProvider, VoiceOptions, VoicePatch } from "./types";
 import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
 import { BotAvatar } from "./Avatar";
+import { settingsHostId } from "./settingsHost";
 import { stopCancel } from "./SkillsSettings";
 import { DEFAULT_WORKING_LEVEL, WORKING_LEVEL_NAMES, WORKING_LEVELS, type WorkingLevel } from "./shared/workingSound";
 import { VOICE_ENGINES, buildEnginePatch, describeCustomMix, engineReadiness, resolveVoiceEngine, type CuratedVoiceEngineId } from "./shared/voiceEngines";
@@ -497,6 +498,7 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
     }
   };
 
+  const sampleTarget = { hostId: settingsHostId(state), settings: s };
   const previewEngine = (engineId: CuratedVoiceEngineId) => {
     setEngineNotice("");
     const previewKey = `engine-preview-${engineId}`;
@@ -530,7 +532,7 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
     }
     if (engineId === "azure") {
       if (s.tts.provider === "azure") {
-        void readAloud(previewKey, engine.sampleLine);
+        void readAloud(previewKey, engine.sampleLine, sampleTarget);
       } else {
         setEngineNotice("Select Azure first, then tap Play a sample to hear your Azure voice.");
       }
@@ -595,7 +597,7 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
           <div className="set-voice-wave" aria-hidden="true">
             {Array.from({ length: 50 }, (_, i) => <i key={i} style={{ height: 5 + 36 * Math.abs(Math.sin(i * .93) * Math.sin(i * .063)) }} />)}
           </div>
-          <button type="button" className="set-button" aria-label={sampling ? "Stop the sample" : "Play a sample"} onClick={() => sampling ? stopReading() : void readAloud("voice-sample", SAMPLE)}>
+          <button type="button" className="set-button" aria-label={sampling ? "Stop the sample" : "Play a sample"} onClick={() => sampling ? stopReading() : void readAloud("voice-sample", SAMPLE, sampleTarget)}>
             {sampling ? <Square size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
           </button>
         </div>
@@ -795,6 +797,7 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
         <div className="voice-vibe-wrap">
           <VibeShortlist
             provider={s.tts.provider}
+            sampleHostId={sampleTarget.hostId}
             activeVoice={s.tts.voice}
             availableVoices={activeVoiceList}
             settings={s}

@@ -215,6 +215,13 @@ export function remoteWindow({ remote, host, local }) {
   return {
     /** `{ handled: true, value }` when this computer answered the call, `{ handled: false }` otherwise. */
     async call(name, args, settingsHost) {
+      if (name === "speak" && args[1]?.hostId && !remote.isUnified()) {
+        const { hostId, ...options } = args[1];
+        const using = remote.inUse();
+        if (hostId !== (using?.id ?? LOCAL_LIVE)) throw new Error("You switched computers. Play the voice sample again.");
+        const request = [args[0], options];
+        return { handled: true, value: await (using ? remote.call(name, request) : local(name, request)) };
+      }
       if (name === "previewLiveVoice") return { handled: true, value: await previewVoice(args, settingsHost) };
       const value = await answer(name, args);
       return value === NOT_MINE ? { handled: false } : { handled: true, value };

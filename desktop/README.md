@@ -14,7 +14,7 @@ Press **Command+K** on Mac or **Ctrl+K** on Windows and Linux to search Settings
 
 The clock beside **Settings** shows recent display and notification edits for the selected computer in this window. **Undo** checks the current value before restoring one preference. Closing the window clears the list. The list excludes credentials, permission changes, and destructive actions.
 
-Team members can change the window's appearance, thinking style, and side menu without permission to manage the computer. When an older computer omits a display preference, the window and **Undo** use the local value. Node host, Credential Vault, and approval changes apply to the selected computer. A bot's voice preview uses that bot's computer.
+Team members can change the window's appearance, thinking style, and side menu without permission to manage the computer. When an older computer omits a display preference, the window and **Undo** use the local value. Node host, Credential Vault, and approval changes apply to the selected computer. **Voice > Play a sample** uses the selected computer's speech provider. Device voices play locally. A bot's voice preview uses that bot's computer.
 
 The terminal host runs Botkins as a service on a server. Linux installs provision a private desktop with a browser, files and a terminal for paired phones. The default Docker image includes this desktop. [Run Botkins from a terminal](docs/terminal.md)
 

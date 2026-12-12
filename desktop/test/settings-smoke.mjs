@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { build } from "vite";
 import { changeSettings, defaultSettings } from "../desktop/preferences.mjs";
+import { routeUnifiedCall } from "../desktop/unified-hosts.mjs";
 
 const entry = `
   import React from 'react';
@@ -55,6 +56,11 @@ try {
   });
   await page.goto("http://localhost/settings");
   await page.exposeFunction("savePreferences", changeSettings);
+  await page.exposeFunction("voiceHost", (name, args, settingsHost) => {
+    const route = routeUnifiedCall(name, args, { settingsHost, availableHostIds: ["r"] });
+    if (route.kind === "unavailable") throw new Error(route.error);
+    return route.kind === "local" ? "local" : route.hostId;
+  });
   await page.evaluate((settings) => {
     const model = { model: "gpt-5", provider: "codex", reasoningEffort: "medium" };
     const bots = ["Violet", "Juniper", "Fennel", "Amber", "Bay"].map((name, i) => ({ name, id: "b" + i, role: "Test bot", ...(i === 2 && { model: { ...model, reasoningEffort: "low" } }) }));
@@ -77,7 +83,16 @@ try {
         } else if (scope === "bot") bots.find(b => b.id === id).model = value;
         window.render();
       },
-      voiceSettings: async () => voice, voiceOptions: async () => ({ models: [], voices: [] }),
+      voiceSettings: async () => {
+        if (!data.remote.unified) return voice;
+        const host = await window.voiceHost("voiceSettings", [], data.remote.settingsHost);
+        return { ...voice, tts: { provider: "openai", voice: host === "r" ? "nova" : "alloy", speed: 1 } };
+      },
+      speak: async (...args) => {
+        window.sampleHost = await window.voiceHost("speak", args, data.remote.settingsHost);
+        return { parts: [] };
+      },
+      voiceOptions: async () => ({ models: [], voices: [] }),
       permissionsOverview: async () => ({ bots: { count: bots.length, allProjects: true }, routines: { count: 0 }, spaces: { count: 0 }, recipients: { count: 0 }, codes: { count: 0 } }),
       cacheInfo: async () => ({ bytes: 0, catalogs: 0 }), workspaceStats: async () => ({ bytes: 0, runsBytes: 0, chatCount: 0, runCount: 0, trimmedRuns: 0 }),
       workspacePrune: async ({ dryRun }) => { if (!dryRun) throw new Error("Unexpected prune"); return { dryRun, affectedCount: 0, savedBytes: 0 }; },
@@ -218,6 +233,11 @@ try {
     window.render();
   });
   await page.waitForFunction(() => document.querySelector("#settings-target-host")?.value === "r");
+  await go("Voice");
+  await page.getByText("nova", { exact: true }).first().waitFor();
+  await page.getByRole("button", { name: "Play a sample", exact: true }).click();
+  await page.waitForFunction(() => window.sampleHost !== undefined);
+  assert.equal(await page.evaluate(() => window.sampleHost), "r", "the selected computer must synthesize the displayed voice");
   await go("Notifications");
   await page.getByText("Other bot", { exact: true }).waitFor();
   assert.equal(await page.getByText("Violet").count(), 0);

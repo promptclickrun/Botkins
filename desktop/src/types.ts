@@ -3052,7 +3052,7 @@ declare global {
       /** Lets go of a recording's binding (cancelled). */
       endDictation(handle: string): Promise<void>;
       /** { device: true }: speak it with the page's own voices. Otherwise the audio, in parts. */
-      speak(text: string, options?: { voice?: string; speed?: number; botId?: string }): Promise<{ device: true } | { parts: { audio: Uint8Array; format: "mp3" | "wav" }[] }>;
+      speak(text: string, options?: { voice?: string; speed?: number; botId?: string; hostId?: string }): Promise<{ device: true } | { parts: { audio: Uint8Array; format: "mp3" | "wav" }[] }>;
       /** Settings › Voice › Local models (desktop/desktop/speech/). */
       localVoiceModels(): Promise<LocalVoiceModel[]>;
       installLocalVoiceModel(id: string): Promise<{ jobId: string | null; installed?: boolean }>;

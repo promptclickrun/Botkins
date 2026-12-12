@@ -1603,9 +1603,15 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
   }
 
   // Only explicit entity fields can override the selection, never arbitrary form text.
-  if (name === "consumeProviderResetCredit" || name === "previewLiveVoice" || SETTINGS_ONLY.has(name)) {
+  if (name === "consumeProviderResetCredit" || name === "previewLiveVoice" || name === "speak" || SETTINGS_ONLY.has(name)) {
     let hostId = settingsHost;
-    if (name === "previewLiveVoice" && args[0]?.botId) {
+    if (name === "speak") {
+      // Chat speech follows the bot, Settings samples pin a host, and plain text stays local.
+      const { hostId: sampleHost, ...options } = args[1] ?? {};
+      hostId = options.botId ? hostOfId(options.botId) : sampleHost ?? LOCAL_HOST_ID;
+      if (options.botId) options.botId = unscopeId(options.botId);
+      if (args[1]) args = [args[0], options];
+    } else if (name === "previewLiveVoice" && args[0]?.botId) {
       hostId = hostOfId(args[0].botId);
       args = [{ ...args[0], botId: unscopeId(args[0].botId) }];
     } else if (name === "nodeShareProject") {

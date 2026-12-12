@@ -103,6 +103,25 @@ function computers(t, { live = { "host-a": gemini("voice-A"), "host-b": gemini("
 }
 const toB = (sent) => sent.filter((s) => s.host === "host-b");
 
+test("a Settings speech sample cannot follow a switch to another single computer", async () => {
+  const sent = [];
+  let selected = "a";
+  const remote = {
+    inUse: () => selected ? { id: selected } : null,
+    isUnified: () => false,
+    call: (name, args) => sent.push([selected, name, args]),
+  };
+  const view = remoteWindow({ remote, host: { window: {} }, local: (name, args) => sent.push(["local", name, args]) });
+  const sample = (hostId) => view.call("speak", ["Example", { hostId, speed: 1 }]);
+  await sample("a");
+  selected = "b";
+  await assert.rejects(sample("a"), /computer/i);
+  selected = null;
+  await assert.rejects(sample("a"), /computer/i);
+  await sample("local");
+  assert.deepEqual(sent, [["a", "speak", ["Example", { speed: 1 }]], ["local", "speak", ["Example", { speed: 1 }]]]);
+});
+
 test("unified live preview prepares the local window and keeps the offer, speech and stop on the bot's host", async () => {
   const peers = [], sent = [];
   const remote = {
