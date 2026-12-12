@@ -672,7 +672,7 @@ export function AppearanceSettings({ settings, change, fail, bot, open, manageCo
       </Group>
       <Group title="Your messages">
         <SwitchRow
-          label="Use the theme's color"
+          label="Use theme color for your messages"
           checked={a.bubble === "theme"}
           onChange={(on) => void update({ bubble: on ? "theme" : hex })}
         />
@@ -718,7 +718,7 @@ export function AppearanceSettings({ settings, change, fail, bot, open, manageCo
           </div>
         </div>
         <SwitchRow
-          label="Use the theme's color"
+          label="Use theme color for agent replies"
           help="Default color for agent bubbles unless an agent sets its own."
           checked={agentBubble === "theme"}
           onChange={(on) => void update({ agentBubble: on ? "theme" : agentHex })}
