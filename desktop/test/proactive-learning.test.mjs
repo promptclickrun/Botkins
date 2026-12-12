@@ -153,6 +153,73 @@ test("dedupe follows the bound record, not the changing list that contains it", 
   assert.ok((await choose([{ ...scan, start: rehearsal.start }], 0, "New start time", recent)).winner);
 });
 
+test("personal context can explain or offer help with a verified signal but cannot prove the event or deadline", async () => {
+  const run = { id: "s", key: "run:1", kind: "signal", text: "Catalog export failed" };
+  const goal = { id: "g", key: "goal:1", kind: "goal", text: "Prepare the catalog" };
+  const idea = { method: "alert", refs: [run.id, goal.id], title: run.text, why: run.text, next: goal.text,
+    offer: { label: "Prepare a checklist", prompt: "Draft a catalog checklist" }, deadlineAt: now + 3600000 };
+  const options = verifier();
+  const check = async (extra) => {
+    options.upkeep.runPassModel = async (_, { prompt }) => {
+      const { candidates: [candidate], evidence } = JSON.parse(prompt);
+      const verdict = verdictFor(candidate, evidence, { domain: "task" });
+      for (const claim of verdict.claims) {
+        if (["next", "offer", "request", extra].includes(claim.field)) {
+          Object.assign(claim, { evidenceId: goal.id, quote: goal.text, verdict: claim.field === "next" ? "supported" : "derived" });
+        }
+      }
+      return { text: JSON.stringify({ verdicts: [verdict] }) };
+    };
+    return evaluateSuggestions([idea], [run, goal], undefined, [], options);
+  };
+  assert.deepEqual((await check()).winner?.offer, idea.offer);
+  for (const field of ["title", "why", "deadline"]) {
+    const result = await check(field);
+    assert.equal(result.candidates[0].status, "held", field);
+    assert.deepEqual(result.unverifiedDomains, [], "a bad claim is not a missing connection");
+  }
+});
+
+test("a connection follows all its verified records and local signals, independent of claim and reference order", async () => {
+  const options = verifier();
+  const first = fact();
+  const second = { ...fact(), id: "live-456", key: "read-2" };
+  const choose = async (title, { companion, reverse, signal, recent = [] } = {}) => {
+    const facts = [first];
+    rememberRead(options.check, first, calendar, { events: [scan] });
+    if (companion) {
+      facts.push(second);
+      rememberRead(options.check, second, calendar, { events: [{ summary: companion }] });
+    }
+    if (signal) facts.push({ id: "s", key: `run:${signal}`, kind: "signal", text: signal });
+    if (reverse) facts.reverse();
+    const idea = { method: facts.length > 1 ? "connect" : "alert", refs: facts.map((f) => f.id), title,
+      why: companion ?? scan.summary, next: signal ?? "Check the calendar" };
+    options.upkeep.runPassModel = async (_, { prompt }) => {
+      const { candidates: [candidate], evidence } = JSON.parse(prompt);
+      const verdict = verdictFor(candidate, evidence, scheduled);
+      for (const source of verdict.sources) if (source.id === "s") source.record = [];
+      for (const claim of verdict.claims) {
+        if (signal && claim.field === "next") Object.assign(claim, { evidenceId: "s", quote: signal });
+        else if (companion && claim.field === "why") Object.assign(claim, { evidenceId: second.id, quote: companion });
+        else claim.evidenceId = first.id;
+      }
+      if (reverse) verdict.claims.reverse();
+      return { text: JSON.stringify({ verdicts: [verdict] }) };
+    };
+    return evaluateSuggestions([idea], facts, undefined, recent, options);
+  };
+  const companion = "Team lunch";
+  const single = (await choose(scanTitle)).winner;
+  const pair = (await choose("Scan before lunch", { companion })).winner;
+  assert.ok((await choose("Scan and lunch", { companion, reverse: true, recent: [single.example] })).winner);
+  assert.equal((await choose("Lunch after scan", { companion, reverse: true, recent: [pair.example] })).candidates[0].status, "deduped");
+  assert.ok((await choose("Scan and workshop", { companion: "Workshop", reverse: true, recent: [pair.example] })).winner);
+  const withSignal = (await choose("Lunch and a task", { companion, signal: "Print form" })).winner;
+  assert.ok((await choose("Lunch and another task", { companion, signal: "Pick up form", recent: [withSignal.example] })).winner);
+  assert.doesNotMatch(JSON.stringify(withSignal.example), /Print form|Team lunch|calcium/);
+});
+
 test("a bound todo cannot borrow a neighbour's details or a display preview", async () => {
   const items = [
     { uid: "t1", summary: "Renew vehicle tags", status: "needs_action", due: "2026-12-18",
