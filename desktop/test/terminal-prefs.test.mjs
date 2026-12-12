@@ -70,7 +70,7 @@ test("preferences: a fixed list of keys, a value that fits, and a log line with 
   assert.match(shown.out, /^approval +ask$/m);
   assert.match(shown.out, /^clarificationInstructions +""$/m);
   assert.match(shown.out, /^notifications\.quietHours\.from +22:00$/m);
-  assert.match(shown.out, /^sidebar\.collapsed +on$/m);
+  assert.match(shown.out, /^sidebar\.collapsed +off$/m);
   const all = (await botkins(["preferences", "show", "--json"])).json();
   assert.deepEqual(Object.keys(all), PREFERENCE_KEYS);
   assert.equal(all.approval, "ask");
