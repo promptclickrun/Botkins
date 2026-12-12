@@ -21,6 +21,9 @@ test("a person has the places their role and their computer give them", () => {
   // All holds workspace places only: Settings and what it holds are one tap away from its button.
   for (const id of ["settings", "models", "tools", "skills"]) assert.ok(!PLACES.some((place) => (place.id as string) === id), id);
   assert.equal(PLACES.find((place) => place.id === "files")?.route, "/artifacts");
+  const restricted = { member: true, spaces: false, today: false, chats: false, market: false };
+  assert.deepEqual(placesFor(restricted), []);
+  assert.deepEqual(placesFor({ ...restricted, projects: true, tasks: true, wiki: true }), ["work", "projects", "tasks", "wiki"]);
   // Home is the first tab's other look (prefs.mainChat), so it is no tile and no tab to pin.
   assert.ok(!PLACES.some((place) => (place.id as string) === "home") && !(PINNABLE as string[]).includes("home"));
 });

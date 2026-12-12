@@ -9,6 +9,7 @@ import { useOnline, usePart, useCapability } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { ago } from "@/state/time";
 import { Badge, Button, Dot, EmptyState, Group, haptic, HoldMenu, IconButton, IconTile, Label, Loading, Page, QrCode, Row, Segmented, space, T, useTextPrompt, useTheme } from "@/ui";
+import { accessRows, ownerOnly, roleSummary } from "@/state/team";
 import { memberActions, memberChoice } from "./memberMenu";
 
 /** The computer takes a member's name up to this long. */
@@ -33,7 +34,17 @@ export default function Team() {
   const spacesOn = useCapability("spaces-v1");
   const { colors } = useTheme();
   const prompt = useTextPrompt();
-  if (part && !team) return <Page title="Team"><EmptyState title="Only the owner can manage the team" /></Page>;
+  if (part && "me" in part) return (
+    <Page title="Team">
+      <Group><Row title={part.team.name} subtitle={part.me.name + " · " + part.me.group.name} /></Group>
+      <Label>Your access</Label>
+      <T variant="subhead">{roleSummary(part.me.role)}</T>
+      <Group>
+        {accessRows(part.me.role).map(({ label, detail }) => <Row key={label} title={label} subtitle={detail} subtitleLines={5} />)}
+      </Group>
+      <T variant="footnote" color="muted">{ownerOnly}</T>
+    </Page>
+  );
   if (!team) return <Page title="Team"><Loading label="Loading team" /></Page>;
   // Told by a computer that has Admin mode; an older one says nothing, and shows everything as before.
   const admin = you?.kind === "owner" ? you.admin : undefined;
@@ -71,16 +82,17 @@ export default function Team() {
         )}
       </Group>
 
-      <Requests requests={team.requests} invites={team.invites} groups={team.groups} online={online} />
-      <Invites teamName={team.name} groups={team.groups} invites={team.invites} online={online} />
-      <Members members={team.members} groups={team.groups} online={online} />
+      <Requests roles={team.roles} requests={team.requests} invites={team.invites} groups={team.groups} online={online} />
+      <Invites roles={team.roles} teamName={team.name} groups={team.groups} invites={team.invites} online={online} />
+      <Members roles={team.roles} members={team.members} groups={team.groups} online={online} />
       <Groups groups={team.groups} roles={team.roles} online={online} />
       <Roles roles={team.roles} groups={team.groups} online={online} />
+      {team.audit && <TeamActivity events={team.audit} />}
     </Page>
   );
 }
 
-function Requests({ requests, invites, groups, online }: { requests: JoinRequest[]; invites: Invite[]; groups: TeamGroup[]; online: boolean }) {
+function Requests({ roles, requests, invites, groups, online }: { roles: Role[]; requests: JoinRequest[]; invites: Invite[]; groups: TeamGroup[]; online: boolean }) {
   const [picked, setPicked] = useState<Record<string, string>>({});
   const groupOf = (request: JoinRequest) => picked[request.id] ?? invites.find((invite) => invite.id === request.inviteId)?.groupId ?? groups[0]?.id ?? "";
   if (!requests.length) {
@@ -96,7 +108,7 @@ function Requests({ requests, invites, groups, online }: { requests: JoinRequest
           return (
             <Group key={request.id}>
               <Row leading={<IconTile icon={UserPlus} />} title={request.person || request.name} subtitle={[request.person ? request.name : request.platform, ago(request.at)].filter(Boolean).join(" · ")} trailing={<Badge label="Waiting" tone="warning" />} />
-              <Row title="Group" value={group?.name ?? "Choose a group"} chevron disabled={!online} onPress={() => pickGroup(groups, "Approve into group", groupId, (id) => setPicked((current) => ({ ...current, [request.id]: id })))} />
+              <Row title="Group" subtitle={roleSummary(roles.find((role) => role.id === group?.roleId))} subtitleLines={3} value={group?.name ?? "Choose a group"} chevron disabled={!online} onPress={() => pickGroup(groups, "Approve into group", groupId, (id) => setPicked((current) => ({ ...current, [request.id]: id })))} />
               <View style={{ flexDirection: "row", gap: space.sm, padding: space.lg }}>
                 <Button title="Deny" variant="secondary" style={{ flex: 1 }} disabled={!online} onPress={() => void attempt(api["link.team.deny"](request.id), "Request denied")} />
                 <Button title="Approve" style={{ flex: 1 }} disabled={!online || !groupId} onPress={() => void attempt(api["link.team.approve"](request.id, groupId), "Request approved")} />
@@ -109,7 +121,7 @@ function Requests({ requests, invites, groups, online }: { requests: JoinRequest
   );
 }
 
-function Invites({ teamName, groups, invites, online }: { teamName: string; groups: TeamGroup[]; invites: Invite[]; online: boolean }) {
+function Invites({ roles, teamName, groups, invites, online }: { roles: Role[]; teamName: string; groups: TeamGroup[]; invites: Invite[]; online: boolean }) {
   const { colors } = useTheme();
   const [groupId, setGroupId] = useState(groups[0]?.id ?? "");
   const [days, setDays] = useState<"1" | "7" | "30">("7");
@@ -142,7 +154,7 @@ function Invites({ teamName, groups, invites, online }: { teamName: string; grou
     <View style={{ gap: space.md }}>
       <View><Label>Invite</Label></View>
       <Group>
-        <Row leading={<IconTile icon={Users} />} title="Group" value={group?.name} chevron onPress={() => pickGroup(groups, "Invite group", groupId, setGroupId)} />
+        <Row leading={<IconTile icon={Users} />} title="Group" subtitle={roleSummary(roles.find((role) => role.id === group?.roleId))} subtitleLines={3} value={group?.name} chevron onPress={() => pickGroup(groups, "Invite group", groupId, setGroupId)} />
         <View style={{ padding: space.lg, gap: space.md }}>
           <T variant="label" color="muted">EXPIRY</T>
           <Segmented options={[{ value: "1", label: "1 day" }, { value: "7", label: "7 days" }, { value: "30", label: "30 days" }]} value={days} onChange={setDays} />
@@ -179,7 +191,10 @@ function Invites({ teamName, groups, invites, online }: { teamName: string; grou
                 subtitle={[groups.find((item) => item.id === invite.groupId)?.name, invite.maxUses - invite.uses + " uses left"].filter(Boolean).join(" · ")}
                 // A tap shows this invite's code and QR again, above.
                 onPress={() => setCreated(invite)}
-                trailing={<IconButton icon={Trash2} label={"Revoke " + formatCode(invite.code)} color={colors.danger} disabled={!online} onPress={() => void attempt(api["link.team.revokeInvite"](invite.id), "Invite revoked")} />}
+                trailing={<IconButton icon={Trash2} label={"Revoke " + formatCode(invite.code)} color={colors.danger} disabled={!online} onPress={() => Alert.alert("Revoke invite?", "This code will stop working.", [
+                  { text: "Cancel", style: "cancel" },
+                  { text: "Revoke", style: "destructive", onPress: () => void attempt(api["link.team.revokeInvite"](invite.id), "Invite revoked") },
+                ])} />}
               />
             ))}
           </Group>
@@ -190,7 +205,7 @@ function Invites({ teamName, groups, invites, online }: { teamName: string; grou
   );
 }
 
-function Members({ members, groups, online }: { members: Member[]; groups: TeamGroup[]; online: boolean }) {
+function Members({ roles, members, groups, online }: { roles: Role[]; members: Member[]; groups: TeamGroup[]; online: boolean }) {
   const { colors } = useTheme();
   const canRename = useCapability("member-rename-v1");
   const prompt = useTextPrompt();
@@ -228,7 +243,7 @@ function Members({ members, groups, online }: { members: Member[]; groups: TeamG
             <HoldMenu key={member.id} title={member.name} actions={online ? memberActions(member, groups, canRename) : []} onPressAction={({ nativeEvent }) => choose(member, nativeEvent.event)}>
               <Row
                 title={member.name}
-                subtitle={[groups.find((group) => group.id === member.groupId)?.name, member.devices?.length ? member.devices.map((device) => device.name).join(", ") : "No devices"].filter(Boolean).join(" · ")}
+                subtitle={[groups.find((group) => group.id === member.groupId)?.name, roleName(roles, groups.find((group) => group.id === member.groupId)?.roleId ?? ""), member.devices?.length ? member.devices.map((device) => device.name).join(", ") : "No devices"].filter(Boolean).join(" · ")}
                 trailing={<View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}><View style={{ flexDirection: "row", gap: 4 }}>{member.devices?.map((device) => <Dot key={device.id} tone={device.connected ? "success" : "neutral"} />)}</View><IconButton icon={UserMinus} label={"Remove " + member.name} color={colors.danger} disabled={!online} onPress={() => remove(member)} /></View>}
                 onPress={!online ? undefined : () => move(member)}
               />
@@ -302,4 +317,16 @@ function Roles({ roles, groups, online }: { roles: Role[]; groups: TeamGroup[]; 
       </Group>
     </View>
   );
+}
+
+function TeamActivity({ events }: { events: NonNullable<Extract<import("@/link/types").TeamPart, { roles: Role[] }>["audit"]> }) {
+  const [limit, setLimit] = useState(0);
+  return <View style={{ gap: space.sm }}>
+    <Label>Team activity</Label>
+    <Group>
+      <Row title={limit ? "Hide activity" : "Show activity"} value={String(events.length)} onPress={() => setLimit(limit ? 0 : 20)} />
+      {events.slice(0, limit).map(e => <Row key={e.id} title={e.action + " · " + e.name} subtitle={new Date(e.at).toLocaleString() + (e.target ? " · " + e.target : "")} />)}
+      {limit > 0 && limit < events.length && <Row title="Show more" onPress={() => setLimit(limit + 20)} />}
+    </Group>
+  </View>;
 }

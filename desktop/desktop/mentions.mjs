@@ -6,7 +6,7 @@
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, join, relative, sep } from "node:path";
 import { canUseProject } from "./access.mjs";
-import { memberSeesBot } from "./team-turn.mjs";
+import { memberSeesBot, turnGrants } from "./team-turn.mjs";
 import { isGroup } from "./groups.mjs";
 
 export const MAX_MENTIONS = 12;
@@ -99,8 +99,7 @@ export class Mentions {
   }
   /**
    * What the composer's "@" and "#" menus offer in this chat, or for a bot before its chat exists.
-   * `memberId` is set when a team member asks: projects and the wiki are the owner's, so a member
-   * is offered neither, and only the files of chats they are in.
+   * Members can reference shared records and files already shared in a chat.
    */
   /** Whether a member can open the space a card is in. A card in no space, or in one that is gone, is the owner's alone. */
   opens(card, memberId) {
@@ -113,13 +112,17 @@ export class Mentions {
     const state = this.ws.state;
     const usable = (check) => bots.every(check);
     if (memberId) {
+      const access = turnGrants(this.ws, chat, { author: { memberId }, also: [] });
       const mine = this.memberFiles(memberId);
+      const projects = (state.projects ?? []).filter((p) => access.project(p.id) && usable((b) => canUseProject(state, b, p)));
+      const ids = new Set(projects.map((p) => p.id));
       const files = this.roots(chat).flatMap((root) => listFiles(root.path, root.where)).filter((file) => mine(file.path));
       return {
-        projects: [],
-        tasks: [],
-        wiki: [],
-        files: files.sort((a, b) => b.modified - a.modified).slice(0, MAX_FILES),
+        projects: projects.map(({ id, name }) => ({ id, name, hint: "Shared project", current: id === chat.projectId })),
+        tasks: (state.tasks ?? []).filter((t) => ids.has(t.projectId) && access.task(t) && t.status !== "archived").slice(0, 60)
+          .map(({ id, title, kind, status, priority, projectId }) => ({ id, title, kind: kind ?? "task", status, priority, projectId, hint: status })),
+        wiki: access.can("wiki", "view") ? this.ws.wiki.mentionables(bots).filter(p => access.page(p.path)) : [],
+        files: !access.can("chats", "upload") ? [] : files.sort((a, b) => b.modified - a.modified).slice(0, MAX_FILES),
         bots: isGroup(chat) ? bots.map((b) => ({ id: b.id, name: b.name, hint: b.role })) : [],
       };
     }
@@ -179,8 +182,7 @@ export class Mentions {
    * Checks the mentions sent with a message. Returns what the message keeps (`list`), the text
    * the model reads after the message (`context`) and the files to attach (`files`).
    *
-   * `author` is who wrote the message. A team member's message keeps only what a member may
-   * mention: a file of a chat they are in, and a Today item of a bot their role may see. Anything
+   * Check the same grants when the person sends, in case sharing changed since the menu opened. Anything
    * else is left out before it can reach the prompt, whatever the device sent.
    */
   resolve(chat, mentions, author) {
@@ -188,10 +190,14 @@ export class Mentions {
     if (!Array.isArray(mentions) || mentions.length > MAX_MENTIONS) throw new Error("Mention up to " + MAX_MENTIONS + " records in one message.");
     const state = this.ws.state;
     if (author?.memberId) {
+      const access = turnGrants(this.ws, chat, { author, also: [] });
       const mine = this.memberFiles(author.memberId);
       const team = this.ws.teamOf();
       mentions = mentions.filter((m) => {
-        if (m?.kind === "file") return mine(String(m.path));
+        if (m?.kind === "file") return access.can("chats", "upload") && mine(String(m.path));
+        if (m?.kind === "project") return access.project(m.id);
+        if (m?.kind === "wiki") return access.page(m.path);
+        if (m?.kind === "task") return access.task(state.tasks?.find((t) => t.id === m.id));
         // A card of a space the member cannot open is not there for them, as an unknown id is not.
         if (m?.kind === "board") {
           const card = (state.board ?? []).find((item) => item.id === m.id);
@@ -228,7 +234,7 @@ export class Mentions {
         parts.push(
           "#" + p.name + " is a project." +
             (p.description ? "\nDescription: " + p.description : "") +
-            (p.folder ? "\nFolder: " + p.folder : "") +
+            (!author?.memberId && p.folder ? "\nFolder: " + p.folder : "") +
             "\nOpen to-dos (" + open.length + "): " + (open.length ? open.slice(0, 30).map((t) => t.text).join("; ") : "none"),
         );
       } else if (m?.kind === "wiki") {
@@ -259,9 +265,9 @@ export class Mentions {
         const assignee = task.botId ? state.bots.find((b) => b.id === task.botId)?.name : null;
         const orchestrator = task.orchestratorBotId ? state.bots.find((b) => b.id === task.orchestratorBotId)?.name : null;
         const reviewer = task.reviewerBotId ? state.bots.find((b) => b.id === task.reviewerBotId)?.name : null;
-        const parent = task.parentId ? (state.tasks ?? []).find((other) => other.id === task.parentId) : null;
-        const children = (state.tasks ?? []).filter((other) => other.parentId === task.id && other.status !== "archived");
-        const progress = isEpic && this.ws.tasks?.epicProgress ? this.ws.tasks.epicProgress(task) : null;
+        const parent = !author?.memberId && task.parentId ? (state.tasks ?? []).find((other) => other.id === task.parentId) : null;
+        const children = author?.memberId ? [] : (state.tasks ?? []).filter((other) => other.parentId === task.id && other.status !== "archived");
+        const progress = !author?.memberId && isEpic && this.ws.tasks?.epicProgress ? this.ws.tasks.epicProgress(task) : null;
         list.push({ kind: "task", id: task.id, label: task.title, taskKind: isEpic ? "epic" : "task", status: task.status });
         parts.push(
           "#" + task.title + " is a " + (isEpic ? "Task Board Epic" : "Task Board task") + " (id: " + task.id + ")." +
@@ -274,9 +280,9 @@ export class Mentions {
             (progress ? "\nProgress: " + progress.done + "/" + progress.total + " child tasks done" : "") +
             (children.length ? "\nChild tasks:\n" + children.slice(0, 20).map((c) => "- " + c.title + " (id: " + c.id + ", " + c.status + (c.botId ? ", " + (state.bots.find((b) => b.id === c.botId)?.name ?? c.botId) : "") + ")").join("\n") : "") +
             (task.body ? "\nDetails:\n" + task.body.slice(0, 4000) : "") +
-            (task.attachments?.length ? "\nAttached files: " + task.attachments.map((a) => a.name + " (" + a.path + ")").join(", ") : "") +
+            (!author?.memberId && task.attachments?.length ? "\nAttached files: " + task.attachments.map((a) => a.name + " (" + a.path + ")").join(", ") : "") +
             (task.result ? "\nResult:\n" + task.result.slice(0, 1000) : "") +
-            (task.problem ? "\nProblem:\n" + task.problem.slice(0, 800) : ""),
+            (!author?.memberId && task.problem ? "\nProblem:\n" + task.problem.slice(0, 800) : ""),
         );
       } else if (m?.kind === "board") {
         // An item from Today's Feed, Ideas or Goals that the person wants to talk about. Today is

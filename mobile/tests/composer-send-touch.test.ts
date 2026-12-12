@@ -13,7 +13,7 @@ type RenderedProps = Record<string, unknown>;
 // Reanimated's chainable layout animation builder, as a stand-in.
 const fadeIn: Record<string, unknown> = new Proxy({}, { get: () => () => fadeIn });
 
-function loadComposer(overrides: { canVoice?: boolean; onHapticTap?: () => void; drafts?: Map<string, unknown> } = {}) {
+function loadComposer(overrides: { deny?: string[]; canVoice?: boolean; onHapticTap?: () => void; drafts?: Map<string, unknown> } = {}) {
   const iconProxy = new Proxy({}, { get: (_, key) => String(key) });
   const hapticCalls = { tap: 0, select: 0 };
 
@@ -53,6 +53,7 @@ function loadComposer(overrides: { canVoice?: boolean; onHapticTap?: () => void;
         sel({ enterSends: false, composerStyle: "compressed" }),
     },
     "@/state/hooks": {
+      useCan: (scope: string, action: string) => !overrides.deny?.includes(scope + "." + action),
       useChat: (id: string) => ({ id }),
       usePart: () => undefined,
       useSettings: () => ({ teamwork: false }),
@@ -540,4 +541,21 @@ test("the composer is one row until its text wraps, then the model's name shows 
   });
   assert.equal(modelLabel(), 1, "expanded: the model's name shows");
   assert.equal(screen.root.root.findAll((n) => n.type === ("T" as never) && n.props.children === "High").length, 1, "with its thinking level");
+});
+
+test("a member without chat controls can queue text but cannot interrupt, stop, upload or call", async t => {
+  const { ComposerMod } = loadComposer({ canVoice: true, deny: ["chats.control", "chats.voice", "chats.upload"] });
+  for (const [working, value] of [[true, "More context"], [true, ""], [false, ""]] as const) {
+    const screen = await mount(el(ComposerMod.Composer, {
+      chatId: "chat-1", botId: "bot-1", group: false, bots: new Map(), value, working,
+      onChange() {}, onSend: async () => true, onStop() {}, placeholder: "Message Alfie",
+      model: { name: "GPT" }, inputRef: createRef(), keyboardProgress: { value: 1 },
+    }));
+    t.after(screen.unmount);
+    const button = screen.root.root.find(n => typeof n.type === "string" && n.props.testID === "composer-send");
+    if (value) assert.deepEqual(button.props.accessibilityActions.map((a: { name: string }) => a.name), ["steer", "queue"]);
+    else assert.equal(button.props.disabled, true);
+    const attach = screen.root.root.find(n => n.props.accessibilityLabel === "Attach");
+    assert.match(attach.props.accessibilityHint, /role/);
+  }
 });

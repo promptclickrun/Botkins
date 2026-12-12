@@ -118,7 +118,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
   const settingsRemote = state.remote?.using;
   const supports = (cap: string) => !settingsRemote || settingsRemote.capabilities?.includes(cap);
   const allowed = (Object.keys(SECTION_TEXT) as SectionId[]).filter((id) => {
-    if (id === "team" && !supports("teams-v1")) return false;
+    if (id === "team") return !!member || !!supports("teams-v1");
     if (id === "node" && !supports("node-remote-v1")) return false;
     if (id === "experimental" && !supports("proactive-agent-v2")) return false;
     if ((id === "router" || id === "pool") && !hasModelRouter(state)) return false;

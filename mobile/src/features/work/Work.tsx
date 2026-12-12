@@ -3,7 +3,7 @@
 // first few shown; and the routines that run next. Each part has "See all": Projects (`/projects`),
 // Tasks (`/work/tasks`, TasksPage.tsx) and Routines (`/work/routines`). Members can open tasks they
 // have a role on, but don't get project or task creation, or the owner's task shortcuts.
-import { type Href, router } from "expo-router";
+import { type Href, router, useLocalSearchParams } from "expo-router";
 import { MenuView } from "@react-native-menu/menu";
 import { Activity as ActivityIcon, CircleDashed, FolderClosed, Plus, Trash2, Workflow as WorkflowIcon } from "lucide-react-native";
 import { type ComponentRef, createContext, memo, useContext, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
@@ -13,7 +13,7 @@ import { type AccessFor, waitingItems } from "@/features/home/briefActivity";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
 import { projectColor } from "@/features/projects/colors";
 import type { Bot, BotTask, ChatSchedule, ChatSummary, Panel, Project, Workflow, WorkflowRun } from "@/link/types";
-import { type RoutineEntry, useBots, useCan, useChats, useMember, usePart, useRoutines, useWorkflowRuns, useWorkflows, useReady } from "@/state/hooks";
+import { type RoutineEntry, useBots, useCan, useChats, useMember, useOwnsRoutine, usePart, useRoutines, useWorkflowRuns, useWorkflows, useReady } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { type AutomationsView, setPrefs, usePrefs } from "@/state/prefs";
 import { routeForPendingRequest } from "@/state/pushRouting";
@@ -73,10 +73,11 @@ function RoutineRow({ routine }: { routine: RoutineEntry }) {
   const team = usePart("team");
   const phones = usePart("phones");
   const settings = usePart("settings");
-  const canUse = useCan("today", "use");
-  const canCreate = useCan("today", "create");
-  const canManage = useCan("today", "manage");
-  const canDelete = useCan("today", "delete");
+  const owns = useOwnsRoutine(routine);
+  const canUse = useCan("routines", "use") && owns;
+  const canCreate = useCan("routines", "create") && owns;
+  const canManage = useCan("routines", "manage") && owns;
+  const canDelete = useCan("routines", "delete") && owns;
   const name = routineName(routine);
   const on = routine.entry.enabled !== false;
   const finished = isFinished(routine);
@@ -133,8 +134,8 @@ function RoutineRow({ routine }: { routine: RoutineEntry }) {
 
 function WorkflowRow({ workflow, latestRun }: { workflow: Workflow; latestRun?: WorkflowRun }) {
   const { colors } = useTheme();
-  const canUse = useCan("today", "use");
-  const canManage = useCan("today", "manage");
+  const canUse = useCan("workflows", "use");
+  const canManage = useCan("workflows", "manage");
   const triggers = workflow.nodes.filter((n) => n.kind === "trigger").map((n) => n.triggerKind || "trigger");
   // GitHub ended the connection this workflow listens on: say so instead of looking healthy.
   const revokedLabel = workflowGithubRevokedLabel(workflow.githubRevoked);
@@ -184,7 +185,7 @@ function WorkflowRow({ workflow, latestRun }: { workflow: Workflow; latestRun?: 
 
 export function Routines({ routines, chats, bots }: { routines: RoutineEntry[]; chats: ChatSummary[]; bots: Map<string, Bot> }) {
   const panels = usePart("panels");
-  const canCreate = useCan("today", "create");
+  const canCreate = useCan("routines", "create");
   const withRoutine = useMemo(() => (panels ?? []).filter((panel) => panel.routine), [panels]);
   // Schedules a bot made in a chat with /every or /after: every schedule that isn't a routine.
   const schedules = useMemo(() => chats.flatMap((chat) => (chat.schedules ?? []).filter((entry) => !entry.routine).map((entry) => ({ chat, entry }))), [chats]);
@@ -245,8 +246,10 @@ function PanelRoutineRow({ panel, bot }: { panel: Panel; bot?: Bot }) {
 function ScheduleRow({ chat, entry, bot }: { chat: ChatSummary; entry: ChatSchedule; bot?: Bot }) {
   const { colors } = useTheme();
   const paused = entry.enabled === false;
-  const canManage = useCan("today", "manage");
-  const canDelete = useCan("today", "delete");
+  const you = usePart("meta")?.you;
+  const owns = you?.kind !== "member" || chat.createdBy === you.memberId;
+  const canManage = useCan("routines", "manage") && owns;
+  const canDelete = useCan("routines", "delete") && owns;
   const when = paused ? "Paused" : entry.nextAt != null ? "Next " + upcoming(entry.nextAt) : undefined;
   const change = (action: "pause" | "resume" | "delete", done?: string) => void attempt(api.changeSchedule(chat.id, entry.id, action), done);
   const remove = () =>
@@ -528,7 +531,8 @@ const TaskPart = memo(function TaskPart({ tasks, bots }: { tasks: BotTask[]; bot
 /** One routine in "Up next": when it runs, its name and bot, and its switch. */
 function UpNextRow({ routine }: { routine: RoutineEntry }) {
   const { colors } = useTheme();
-  const canManage = useCan("today", "manage");
+  const owns = useOwnsRoutine(routine);
+  const canManage = useCan("routines", "manage") && owns;
   const name = routineName(routine);
   const on = routine.entry.enabled !== false;
   const at = routine.entry.nextAt ?? 0;
@@ -567,7 +571,7 @@ function UpNextRow({ routine }: { routine: RoutineEntry }) {
 }
 
 function RoutinePart({ routines }: { routines: RoutineEntry[] }) {
-  const canCreate = useCan("today", "create");
+  const canCreate = useCan("routines", "create");
   const next = useMemo(() => upNext(routines, 3), [routines]);
   return (
     <View>
@@ -617,7 +621,7 @@ export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, a
       const { task } = item;
       const bot = task.botId ? bots.get(task.botId) : undefined;
       const caption = [bot?.name, task.status === "review" ? "Ready for review" : "Blocked"].filter(Boolean).join(" · ");
-      return { key: "t" + task.id, bot, title: task.title, caption, onPress: () => openTask(task.id) };
+      return { key: "t" + task.id, bot, title: task.title, caption, onPress: () => task.sharedReview ? router.push({ pathname: "/work/tasks", params: { projectId: task.projectId, taskId: task.id } } as Href) : openTask(task.id) };
     });
   }, [requests, workflowRuns, tasks, bots, access]);
 }
@@ -666,13 +670,21 @@ const WorkContent = memo(function WorkContent({
   const bots = useMemo(() => new Map(allBots.filter((bot) => access(bot.id)?.view).map((bot) => [bot.id, bot])), [allBots, access]);
   const tasks = useMemo(() => (allTasks ?? []).filter((task) => {
     const viewer = access(task.id);
-    return task.status !== "archived" && viewer && memberCanAccessTask(task, viewer.personId);
+    return task.status !== "archived" && viewer && (task.sharedReview !== undefined || memberCanAccessTask(task, viewer.personId));
   }), [allTasks, access]);
   const needs = useNeeds(tasks, bots, access);
+  const projects = useCan("projects", "view");
+  const sharedTasks = useCan("tasks", "view");
+  const workflows = useCan("workflows", "view");
   if (!synced) return <Loading />;
   return (
     <>
       <NeedsYou needs={needs} />
+      {member && (projects || workflows) && <Group>
+        {projects && <Row title="Projects" subtitle="Checklists, chats and attached files" chevron onPress={() => router.push("/projects")} />}
+        {sharedTasks && <Row title="Tasks" subtitle={tasks.length + " shared tasks"} chevron onPress={() => router.push("/work/tasks" as Href)} />}
+        {workflows && <Row title="Workflows" chevron onPress={() => router.push("/work/routines?view=workflows" as Href)} />}
+      </Group>}
       {!member && <ProjectShelf chats={chats} bots={bots} />}
       <TaskPart tasks={tasks} bots={bots} />
       {canToday && <RoutinePart routines={routines} />}
@@ -687,8 +699,9 @@ export default function Work() {
   const rawChats = useChats();
   const rawRoutines = useRoutines();
   const rawTasks = usePart("tasks");
-  const canToday = useCan("today", "view");
-  const canCreateToday = useCan("today", "create");
+  const canToday = useCan("routines", "view");
+  const canCreateToday = useCan("routines", "create");
+  const canActivity = useCan("chats", "view");
   const member = !!useMember();
   // Hold the last visible snapshot while another tab is active so background chat/task updates
   // don't re-render the hidden Work tab.
@@ -705,7 +718,7 @@ export default function Work() {
       title="Work"
       actions={
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-          <IconButton icon={ActivityIcon} label="Activity" variant="soft" size={44} onPress={() => router.push("/work/activity")} />
+          {canActivity && <IconButton icon={ActivityIcon} label="Activity" variant="soft" size={44} onPress={() => router.push("/work/activity")} />}
           <NewMenu member={member} canRoutine={canCreateToday} />
         </View>
       }
@@ -735,11 +748,13 @@ const AUTOMATION_VIEWS: readonly { value: AutomationsView; label: string }[] = [
 /** Every routine, Today panels that refresh themselves, and schedules made in a chat (the route `/work/routines`). */
 export function RoutinesPage() {
   const defaultView = usePrefs((prefs) => prefs.automationsDefault) ?? "routines";
-  const [focus, setFocus] = useState<AutomationsView>(defaultView);
+  const { view } = useLocalSearchParams<{ view?: string }>();
+  const initial = view === "workflows" ? "workflows" : defaultView;
+  const [picked, setFocus] = useState<AutomationsView>(initial);
   const touched = useRef(false);
   useEffect(() => {
-    if (!touched.current) setFocus(defaultView);
-  }, [defaultView]);
+    if (!touched.current) setFocus(initial);
+  }, [initial]);
   const workflows = useWorkflows();
   const runs = useWorkflowRuns();
   const { colors } = useTheme();
@@ -747,7 +762,11 @@ export function RoutinesPage() {
   const allBots = useBots();
   const chats = useChats();
   const routines = useRoutines();
-  const canCreate = useCan("today", "create");
+  const routinesOn = useCan("routines", "view");
+  const workflowsOn = useCan("workflows", "view");
+  const focus = !routinesOn ? "workflows" : !workflowsOn ? "routines" : picked;
+  const canCreate = useCan("workflows", "create");
+  const canSchedule = useCan("routines", "create");
   const bots = useMemo(() => new Map(allBots.map((bot) => [bot.id, bot])), [allBots]);
   const switchFocus = (next: AutomationsView) => {
     touched.current = true;
@@ -772,7 +791,7 @@ export function RoutinesPage() {
         style={{ alignSelf: "flex-start", maxWidth: "100%", marginBottom: 3 }}
       >
         <LiquidSegmented
-          options={AUTOMATION_VIEWS}
+          options={AUTOMATION_VIEWS.filter((v) => v.value === "routines" ? routinesOn : workflowsOn)}
           value={focus}
           onChange={switchFocus}
           size="lg"
@@ -782,12 +801,11 @@ export function RoutinesPage() {
       </HoldMenu>
     } actions={
       <MenuView title="New automation" actions={[
-        { id: "routine", title: "New routine", image: "clock.arrow.circlepath", attributes: { disabled: !canCreate } },
+        { id: "routine", title: "New routine", image: "clock.arrow.circlepath", attributes: { disabled: !canSchedule } },
         { id: "workflow", title: "New workflow", image: "point.3.connected.trianglepath.dotted", attributes: { disabled: !canCreate } },
       ]} onPressAction={({ nativeEvent }) => {
-        if (!canCreate) return;
-        if (nativeEvent.event === "routine") openRoutine("new");
-        if (nativeEvent.event === "workflow") openWorkflow("new");
+        if (canSchedule && nativeEvent.event === "routine") openRoutine("new");
+        if (canCreate && nativeEvent.event === "workflow") openWorkflow("new");
       }}>
         <View accessible accessibilityRole="button" accessibilityLabel="New automation"><Glass style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" }}><Plus size={22} color={colors.ink} /></Glass></View>
       </MenuView>

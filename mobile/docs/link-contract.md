@@ -315,9 +315,9 @@ A **person** is the owner (id `"owner"`) or a member (their member id). The owne
 
 **A chat's people** are its starter (`createdBy`, or the owner when there is none) and those invited. Invites are kept in the link's store (`team.chats`, by chat id), never in the workspace.
 
-- `ChatSummary.invited?: string[]` goes to the owner and to the chat's people. The `team` part has `people: { id, name }[]`: the whole team for the owner and for a member who can start a chat (and so invite); for anyone else only the owner and the people of the chats they are in.
+- `ChatSummary.invited?: string[]` goes to the owner and to the chat's people. The `team` part has `people: { id, name }[]`: the whole team for the owner and for a member with permission to invite people; for anyone else only the owner and the people of the chats they are in.
 - `link.team.inviteToChat(chatId, personId)` and `link.team.removeFromChat(chatId, personId)` answer the invited list afterwards. The chat's starter or the owner invites and removes; someone invited may take themselves out. A chat holds up to 20 people.
-- Someone invited sees the chat and may read it, send, stop, answer its questions, fork it and set their own flags on it. An invite never widens a role: a person whose role can't use the chat's bot can't be invited ("That person's role can't use this chat's bot. Change their role in Team settings first."), and loses the chat if their role later loses the bot. They may not rename, compact or delete it, change its model, project or schedule, or invite. Their messages carry their name, and a turn they start runs under the narrower of the starter's limits and their own (decided by the host's app).
+- An invited reader can read the chat. Sending, stopping, answering questions and forking depend on the role. An invite never widens a role: a person whose role can't use the chat's bot can't be invited ("That person's role can't use this chat's bot. Change their role in Team settings first."), and loses the chat if their role later loses the bot. They may not rename, compact or delete it, change its model, project or schedule, or invite. Their messages carry their name, and a turn they start runs under the narrower of the starter's limits and their own (decided by the host's app).
 - Whom the bot is told it is talking to is the host app's own (`team-turn.mjs`); no call or field is added. Every turn starts with one line that names the person it is for by their Botkins name and person id, never by an email or the computer's account; the owner nobody named is left out. In a chat of more than one person each person's message also starts with their name (`[Sam] ...`), and the line lists the chat's people. A routine's, task's or panel refresh's turn is labelled as started on its own, never as the owner's. A teammate asked through `ask_teammate` is told whose request it is. Phones show the name over someone else's message from `author` (and, for the owner's, from `people`) in a chat of more than one person.
 - Removing a member drops their invitations and their view. Deleting a chat through the link drops its people and everyone's marks on it. Taking a person out of a chat ends that chat's card on their phones.
 - For the app on the host: `link.chatPeople(chatId)` → `{ createdBy, invited }` (never throws), `link.inChat(chatId, personId)`, `link.notifiesOwner(chatId)`, `link.inviteToChat`, `link.removeFromChat`, `link.removeChatPeople(chatId)`.
@@ -330,7 +330,7 @@ A **person** is the owner (id `"owner"`) or a member (their member id). The owne
 
 **Routines.** When the app names `routine-owner-v1` (it stamps `createdBy` on a member's routine and its chat), a member may change, run, enable, duplicate or delete only a routine they made.
 
-Not built: projects, tasks and artifacts for members. They are the owner's.
+With `team-permissions-v2`, the owner can share selected project checklists, attached files and tasks. With `team-controls-v1`, a role can select wiki paths and workflow IDs, or opt into all eligible items. See the [Teams permission reference](../../docs/teams.md).
 
 ## Admin mode: what an owner device is shown
 
@@ -344,7 +344,7 @@ Decided by the owner on 2026-11-20: "the owner should be able to [open a member'
 - **A request only the owner can answer** (`permission`, `secure`) still reaches the owner from any chat. While it waits, its chat is listed for the owner, so it is answered where it is; when it is answered the chat leaves the list again. Join requests are the owner's as before.
 - `spaces`: the spaces the owner made, and those shared with the owner (a grant for `"owner"`, all members, by link). `panels` and `board`, for older apps, by the same rule.
 - `bots`: without a bot a member made (`createdBy` on the bot, stamped by the app for `addBot` and `duplicateBot` from a member), unless a listed chat or a listed space uses it. A bot from before the mark has none and counts as the owner's.
-- Everything that is the owner's alone stays as it is: settings, credentials, the team and its management, projects, tasks, devices.
+- Everything that is the owner's alone stays as it is: credentials, team administration, device controls and host settings.
 
 **With Admin mode on:** everything, as before, each member's thing marked with its maker, and "From members" in All spaces.
 
@@ -445,7 +445,7 @@ A project keeps a list of artifacts: `Project.artifacts?: string[]`, artifact id
 | `removeProjectArtifact(projectId, artifactId)` | the list afterwards; not attached is no error |
 | `projectArtifacts(projectId)` | `{ items: Artifact[] }`, described as `artifacts.list` describes them |
 
-The link cuts each call to a project id (200 characters) and an artifact id or path (4,096). All three are the owner's, like every project call. The computer's sentences: "This artifact no longer exists.", "A project holds up to 200 artifacts. Remove one first.", "Unknown project". An artifact that is gone drops out of the list by itself.
+The link cuts each call to a project id (200 characters) and an artifact id or path (4,096). Only the owner can attach and detach files. A member with `projects.files` may list and read files attached to a selected project. The computer's sentences: "This artifact no longer exists.", "A project holds up to 200 artifacts. Remove one first.", "Unknown project". An artifact that is gone drops out of the list by itself.
 
 ## Image generation (`image-gen-v1`)
 
@@ -753,3 +753,12 @@ Throughput and stuck tasks are worked out on each device from `task.stageHistory
 
 - **Owner time zones (`timezones-v1`).** `settings.timezones` holds `{ home, work }` as validated IANA time zone strings (up to 64 characters, checked via `Intl.DateTimeFormat`) or `null`. Setting `timezones` via `setPreferences` is owner-only (`MEMBER_PREFERENCE_FIELDS` excludes it), and `filterParts` strips it for team members. Clients attach their current IANA time zone as `options.tz` on owner `send` calls; the host validates it and stores `Message.tz` on owner human messages in owner-only chats (`filterParts` strips `Message.tz` for team members). Precedence on turns and default routines is `Message.tz`, then `settings.timezones.home`, then the computer's local time zone.
 - **Opt-in phone geofences (`geofences-v1`).** Named places, coordinates, and radii stay strictly local on the paired phone (never synced to the computer, boot cache, Watch, widgets, or telemetry). When the owner opts in and grants OS background location permission, the phone uses low-power OS region monitoring and reports transitions via the owner-only, non-gadget call `link.device.geofence({ label, event: "enter" | "exit", at })`. Any unknown field (such as coordinates, radius, or street address) is refused on the wire. The computer deduplicates transitions and routes them to matching owner routines, workflow `geofence` triggers, and owner-only proactive signals honoring quiet hours and proactive preferences.
+### Team permissions (`team-permissions-v2`)
+
+The host adds explicit `chats`, `routines`, `workflows`, `projects`, `tasks` and `wiki` action lists to roles and accepts an optional list of selected project IDs on a role (`projects`). Empty lists grant nothing. The six original scopes remain required. Older roles inherit their existing chat and automation actions, with no project, task or wiki access. A client edits the new scopes only when the computer advertises this capability. The role still limits which bots a member sees. Project access never joins a chat or grants the project folder. Member project and task lists are cleared on withdrawal. A member's chat summary may have `waitingForOwner: true` while a private request waits. Request contents and decisions stay with the owner. See `docs/teams.md` at the repository root for the matrix.
+
+### Selected resources and isolated chats (`team-controls-v1`)
+
+Role fields `pages` and `workflows` take `"all"` or an array of exact paths or IDs. An empty array shares nothing. A legacy role without a field keeps the prior all-eligible behavior. Omitting a field in an edit preserves its stored selection. Both the action and the object must be allowed. Clients should discard cached wiki results when the role changes. A projected project task marks whether the member may decide the review with `sharedReview`. Named task assignments retain their own rules.
+
+An `isolated` role has a reduced set of actions and single-bot text chat. The host enforces the runtime, persists it with the chat and stops incompatible work when access changes. Only the owner's team part includes `audit`, a newest-first rolling list of up to 500 events. Members receive their own role's effective selections. Update the link and workspace together on split deployments.

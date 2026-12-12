@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { b64u, newKeyPair, random, unb64u } from "./crypto.mjs";
 import { DEFAULT_RELAY_URL, newRelayKey, validRelayKey } from "./relay.mjs";
-import { cleanAvatars, defaultTeam } from "./team.mjs";
+import { cleanAvatars, defaultTeam, expandedRole } from "./team.mjs";
 import { headIds as HEADS } from "./botkin-heads.mjs";
 
 export const DEFAULT_PORT = 47610;
@@ -190,8 +190,9 @@ export class LinkStore {
     if (!saved || typeof saved !== "object" || Array.isArray(saved)) return base;
     return {
       name: typeof saved.name === "string" && saved.name.trim() ? saved.name.trim().slice(0, 60) : base.name,
-      roles: Array.isArray(saved.roles) ? saved.roles : base.roles,
+      roles: Array.isArray(saved.roles) ? saved.roles.map((role) => expandedRole(role)) : base.roles,
       groups: Array.isArray(saved.groups) ? saved.groups : base.groups,
+      ...(Array.isArray(saved.audit) && { audit: saved.audit.slice(0, 500) }),
       members: Array.isArray(saved.members) ? saved.members : [],
       invites: Array.isArray(saved.invites) ? saved.invites : [],
       requests: Array.isArray(saved.requests) ? saved.requests : [],

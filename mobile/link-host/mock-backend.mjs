@@ -20,7 +20,7 @@ import { uploadSkill } from "./skill-import.mjs";
 import { cleanCommandOptions, cleanHint, parseSkill } from "./skill-format.mjs";
 import { botVoiceField } from "./voice.mjs";
 import { currentBotBundle, templateBundle, templateFileBundle, templateForReader } from "./template-bundle.mjs";
-import { hasAction, roleOfMember } from "./team.mjs";
+import { hasAction, roleOfMember, projectAllowed, taskAllowed } from "./team.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
 import { ROUTINE_RUNS, routineRunDetail, routineRuns } from "./routine-runs.mjs";
 import { TASK_PIPELINES_CAPABILITY, findPipeline, nextStage, normalizeStages, pipelineIdOf, pipelinesFor, sendBackStage } from "./task-pipelines.mjs";
@@ -4557,6 +4557,15 @@ export class MockBackend {
     },
     clearApprovals() {},
     mentionables(chatId) {
+      if (this.caller?.id && this.caller.id !== "owner") {
+        const role = roleOfMember(this.teamOf?.(), this.caller.id);
+        return {
+          projects: this.state.projects.filter((p) => projectAllowed(role, p.id)).map(({ id, name }) => ({ id, name, hint: "Shared project" })),
+          tasks: this.state.tasks.filter((t) => taskAllowed(role, t)).map(({ id, title, status, projectId }) => ({ id, title, status, projectId, hint: status })),
+          wiki: hasAction(role?.perms, "wiki", "view") ? this.wiki.mentionable().slice(0, 8) : [],
+          files: [], bots: [],
+        };
+      }
       const chat = this.state.chats.find((c) => c.id === chatId);
       const t = now();
       return {
@@ -5005,7 +5014,8 @@ export class MockBackend {
         ...(data.targetDate && { targetDate: data.targetDate }),
         priority: data.priority ?? "normal",
         status: data.status ?? "later",
-        createdBy: "person",
+        createdBy: this.caller?.id && this.caller.id !== "owner" ? this.caller.id : "person",
+        ...(this.caller?.id && this.caller.id !== "owner" && { teamProposal: true, createdByPerson: "owner" }),
         ...(data.projectId && { projectId: data.projectId }),
         ...(data.parentId && { parentId: data.parentId }),
         ...(data.kind === "epic" && data.pipelineId && { pipelineId: data.pipelineId }),
@@ -5115,7 +5125,7 @@ export class MockBackend {
       }
       if (status === "ready" || status === "later") delete task.problem;
       task.history ??= [];
-      task.history.push({ at: ts, by: "person", byName: "Person", from, to: status, ...(options?.note ? { note: String(options.note) } : {}) });
+      task.history.push({ at: ts, by: options.by ?? "person", byName: this.caller?.name ?? "Person", from, to: status, ...(options?.note ? { note: String(options.note) } : {}) });
     },
     reviewTask(id, decision, note = "") {
       const task = this.state.tasks.find((t) => t.id === id);

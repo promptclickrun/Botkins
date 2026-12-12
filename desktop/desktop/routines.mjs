@@ -4,6 +4,7 @@
 // model. A script routine may also have a follow-up action (`followUp` with instructions in
 // `prompt`): the bot then takes the run's turn with the script's output. A routine's own model is its
 // chat's (`chat.model`); without one it uses the Default routines model (`settings.routineModel`).
+import { turnGrants } from "./team-turn.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -1005,7 +1006,7 @@ export class Routines {
     const owned = (id, action = "manage") => {
       const found = this.find(String(id ?? ""));
       if (found.chat.botId !== bot.id || !owns(found.entry)) throw new Error("Unknown routine for this bot");
-      people.needs(action);
+      if (!turnGrants(ws, chat, task).can("routines", action)) throw new Error("This team role cannot change the routine.");
       return found;
     };
     const tool = (name, description, properties, required, handler, extra = {}) =>
@@ -1150,7 +1151,7 @@ export class Routines {
     const id = { id: { type: "string", description: "Routine id from routine_list" } };
     const tools = [
       tool("routine_list", "List your routines with their schedule, instructions, where results go, and for a script routine its script and followUp. A script routine runs its script with no model and wakes you only when the script says so.", {}, [], () =>
-        people.sees() ? this.list(bot.id).filter(({ entry }) => owns(entry)).map(({ chat, entry }) => this.view(chat, entry)) : [],
+        turnGrants(ws, chat, task).can("routines", "view") ? this.list(bot.id).filter(({ entry }) => owns(entry)).map(({ chat, entry }) => this.view(chat, entry)) : [],
       ),
       tool(
         "routine_notify_targets",

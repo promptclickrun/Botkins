@@ -1,3 +1,4 @@
+import { isolatedInput, isolatedChat, isolatedReply } from "./team-isolation.mjs";
 import { addUserMessage, recordVoiceLine } from "./link/voice-history.mjs";
 import { reasoningPreview } from "./link/reasoning-preview.mjs";
 import { commitInterim, finishReply, hasCommittedInterim, wholeMessage } from "./transcript.mjs";
@@ -321,7 +322,7 @@ import { migrateWorkspaceFile, SqliteWorkspaceStore, WORKSPACE_DB_FILENAME } fro
 import { Access } from "./access.mjs";
 import { SessionSearch } from "./session-search.mjs";
 import { HowToBotkins } from "./how-to-botkins.mjs";
-import { agentName, agentSpeaker, memberCanSpaces, narrower, personName, speakerContext, speakerPrompt, turnAccess } from "./team-turn.mjs";
+import { turnGrants, agentName, agentSpeaker, memberCanSpaces, narrower, personName, speakerContext, speakerPrompt, turnAccess } from "./team-turn.mjs";
 import { Spaces } from "./spaces.mjs";
 import { a2uiTools, attachRunA2uiSurfaces, handleChatA2uiAction, handleChatA2uiFunction, handleChatA2uiPatchData, hasPendingRunA2uiSurfaces } from "./a2ui-host.mjs";
 import { PAIR_COMMAND, buildPairA2uiSurface, parsePairCommand } from "./pair-command.mjs";
@@ -497,6 +498,7 @@ export class Workspace {
     this.updates = options?.updates;
     this.fetch = options?.fetch ?? globalThis.fetch;
     this.teamOf = options?.team ?? (() => null);
+    this.linkedTeam = !!options?.people && !!options?.team;
     // (chatId) => { createdBy, invited }: a chat's people, from the link, which keeps invites.
     this.peopleOf = options?.people ?? null;
     // ({ minutes }?) => Promise<PairInfo>: opens a single-use pairing code for built-in `/pair`.
@@ -2227,6 +2229,7 @@ export class Workspace {
         ? rawQuote.trim().slice(0, 4000)
         : undefined;
     const chat = this.state.chats.find((c) => c.id === chatId);
+    isolatedInput(this, chat, text, options);
     // Botkins' own commands are a person's. An outside agent's "/new", "/cost" or "/pair" is text for the
     // bot, marked as the agent's (desktop/team-turn.mjs), never a command run here in the owner's name.
     const agentSent = agentOriginOf(options);
@@ -2634,6 +2637,7 @@ export class Workspace {
    */
   submit(chatId, text, options = {}) {
     const chat = this.chat(chatId);
+    isolatedInput(this, chat, text, options);
     this.access.assertChat(chat, this.projects.botsOf(chat));
     // A job's setup, bring-in or removal is under way (desktop/jobs.mjs): its bot doesn't start meanwhile.
     if (this.jobs?.busy.has(chat.id)) throw new Error("This job is setting up or changing its worktree. Wait for that to finish.");
@@ -2662,7 +2666,9 @@ export class Workspace {
     // someone else's turn waits its turn instead (keep-moving.mjs senderKey), and so does anyone's
     // message into an agent's turn: neither side cuts the other off mid-reply.
     const running = this.active.get(chat.id);
-    const effectiveDelivery = asked === "interrupt" && running && senderKey(running) !== senderKey(options) ? "queue" : asked;
+    const memberCannotStop = asked === "interrupt" && this.linkedTeam && options.author?.memberId &&
+      !turnGrants(this, chat, options).can("chats", "control");
+    const effectiveDelivery = asked === "interrupt" && (memberCannotStop || (running && senderKey(running) !== senderKey(options))) ? "queue" : asked;
     const queuedTz = this.ownerMessageTz(chat, options);
     const queuedLoc = this.ownerMessageLocation(chat, options);
     const item = {
@@ -3377,6 +3383,7 @@ export class Workspace {
       messages: messages.map(({ runId: _r, ...m }) => m),
       established: false,
       forkedFrom: { chatId, messageIndex },
+      ...(isolatedChat(this.teamOf(), source, createdBy) && { isolated: true }),
       ...(source.model && { model: structuredClone(source.model) }),
       ...(source.fastMode && { fastMode: source.fastMode }),
     };
@@ -3385,7 +3392,7 @@ export class Workspace {
     // forked from the visible transcript. Capture it before an async native fork.
     const mainContext = source.main ? mainTranscript(source, bot.name, messageIndex + 1) : null;
     const nativeBoundary = !source.main || (!source.posted?.length && !source.restartSession && messageIndex >= (source.compacted?.through ?? 0));
-    if (source.established && nativeBoundary && !source.sessions?.[source.sessionProvider]?.agentOriginId && (atEnd || boundary)) {
+    if (!chat.isolated && source.established && nativeBoundary && !source.sessions?.[source.sessionProvider]?.agentOriginId && (atEnd || boundary)) {
       try {
         const provider = this.sessionProvider(source);
         const sourceRef = source.sessions?.[provider.id]?.ref ?? source.sessionId ?? source.id;
@@ -3486,6 +3493,7 @@ export class Workspace {
     return null;
   }
   instructionParts(chat, bot, { deferredToolsLine = "", lightContext = false, model = null, external = false } = {}) {
+    const grants = turnGrants(this, chat, this.active.get(chat.id));
     const interactive = !chat.helper && !chat.panelId;
     const ownerOnly = !external && isOwnerOnlyChat(this, chat);
     const continuityOff = this.state.settings?.continuityParts === "off";
@@ -3534,7 +3542,7 @@ export class Workspace {
         // When to ask the person. Live, so switching approvals to approve everything (working as if
         // the person is away) is told to an open session instead of reopening it.
         asking: chat.helper ? "" : (autonomous ? AUTONOMY_GUIDANCE : "") + clarificationMessage(this.state.settings, { autonomous }),
-        project: this.projects.context(chat, bot),
+        project: grants.project(chat.projectId) ? this.projects.context(chat, bot, grants.member) : "",
         space: this.spaces.context(chat),
         team: this.teamwork.brief(bot, chat),
         subagents: this.subagents.brief(chat),
@@ -4785,6 +4793,8 @@ export class Workspace {
     const claudeSessionKey = originId ? `${baseKey}-external-${originId}` : baseKey;
     // A recovered turn goes on where it ran; one saved before program harnesses says only whether Copilot hosted it.
     const previousVia = previous ? (previous.via ?? (previous.hosted ? "copilot" : null)) : undefined;
+    if (isolatedChat(this.teamOf(), chat, task?.author?.memberId))
+      throw new Error("A normal provider session cannot open an isolated chat.");
     const { provider, hosted, via } = await this.runnerFor(
       choice,
       previousVia === "omp" ? undefined : previousVia,
@@ -6346,6 +6356,12 @@ export class Workspace {
     return data;
   }
   async turn(chat, bot, prompt, run, task) {
+    // Never hand isolated history to the router, a shared session, slash commands or group helpers.
+    if (chat.isolated || turnGrants(this, chat, task).isolated || isolatedChat(this.teamOf(), chat, task.author?.memberId)) {
+      chat.isolated = true;
+      run.isolated = true;
+      return this.locked(chat.id, () => this.executeTurn(chat, bot, prompt, run, task));
+    }
     if (run.routePending) await this.routeTurn(chat, prompt, run, task);
     // The chat's mode for this turn, for the tag at its end. The default leaves nothing.
     if (chat.mode === "plan" || (chat.mode === "yolo" && !agentOriginOf(task))) run.mode = chat.mode;
@@ -7803,6 +7819,16 @@ export class Workspace {
     let noOutput = run.noOutput === true;
     try {
       if (task.stopped) return;
+      if (run.isolated) {
+        if (isGroup(chat) || task.typedScript || check || routine || chat.channel || task.attachments?.length)
+          throw new Error("Isolated chats support single-bot text turns only.");
+        const answer = await isolatedReply(this, chat, bot, task);
+        if (!task.stopped && !this.closing) {
+          finishReply(chat, run, task, answer);
+          run.status = "Completed";
+        }
+        return;
+      }
       if (check && !this.proactive.current(chat, check.person)) {
         proposals = { candidates: [] };
         return;

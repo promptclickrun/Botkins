@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { GlassSegmented } from "./GlisseUI";
 import { BotAvatar } from "./Avatar";
+import { memberTeam, teamCan } from "./teamAccess";
 import { useAsk, type PageActions } from "./Pages";
 import { Choices } from "./Preferences";
 import { categories as goalCategories } from "./Board";
@@ -382,7 +383,13 @@ export default function RoutinesPage({
   // Routines and Workflows are two views of this page. Work's side list picks one when it shows
   // (the app keeps the choice then); folded away, the control below does.
   const [ownSection, setOwnSection] = useState<"routines" | "workflows">("routines");
-  const section = work.section ?? ownSection;
+  const dialogs = useAsk();
+  const routines = teamCan(state, "routines");
+  const workflows = teamCan(state, "workflows");
+  const section = !routines ? "workflows" : !workflows ? "routines" : work.section ?? ownSection;
+  const member = memberTeam(state);
+  const owns = (chat: { createdBy?: string }) => !member || chat.createdBy === member.me.memberId;
+  const canCreate = teamCan(state, "routines", "create") && teamCan(state, "chats") && !!state.bots.length;
   const setSection = work.setSection ?? setOwnSection;
   const [botFilter, setBotFilter] = useState(initial?.create ? "" : initial?.botId ?? "");
   const [phoneLink, setPhoneLink] = useState<PhoneLink | null>(null);
@@ -407,7 +414,8 @@ export default function RoutinesPage({
     };
   }, [remoteId, phonesRev]);
   const items = routineItems(state);
-  if (view.mode === "edit") {
+  if (!workflows && !routines) return null;
+  if (view.mode === "edit" && routines && (view.id ? teamCan(state, "routines", "manage") && items.some((i) => i.chat.id === view.id && owns(i.chat)) : canCreate)) {
     const item = view.id ? items.find((i) => i.chat.id === view.id) : undefined;
     return (
       <RoutineEditor
@@ -420,7 +428,7 @@ export default function RoutinesPage({
       />
     );
   }
-  if (view.mode === "detail") {
+  if (view.mode === "detail" && routines) {
     const item = items.find((i) => i.chat.id === view.id);
     if (item)
       return (
@@ -460,7 +468,7 @@ export default function RoutinesPage({
         work={work}
         tab="Routines"
         title={section === "workflows" ? "Workflows" : undefined}
-        add={section === "routines" ? { label: "New routine", run: () => setView({ mode: "edit", botId: botFilter || undefined }) } : undefined}
+        add={section === "routines" && canCreate ? { label: "New routine", run: () => setView({ mode: "edit", botId: botFilter || undefined }) } : undefined}
         filters={section === "routines" && (owners.length > 1 || botFilter) ? <BotChips bots={owners} value={botFilter} change={setBotFilter} /> : null}
         lede={
           section === "workflows"
@@ -468,7 +476,7 @@ export default function RoutinesPage({
             : "Work bots do on a schedule."
         }
       />
-      {!work.side && <div className="routines-mode-bar">
+      {!work.side && routines && workflows && <div className="routines-mode-bar">
         <GlassSegmented
           aria-label="Routines view"
           value={section}
@@ -483,7 +491,7 @@ export default function RoutinesPage({
         <WorkflowsView state={state} fail={actions.fail} webhookPort={phoneLink?.listening ? phoneLink.port : null} />
       ) : (
         <>
-          <WorkNeeds state={state} openChat={actions.open} openTask={() => work.go("Tasks")} fail={actions.fail} />
+          {!member && <WorkNeeds state={state} openChat={actions.open} openTask={() => work.go("Tasks")} fail={actions.fail} />}
       {!shown.length && (
         <div className={"work-empty" + (hasAny ? " inline" : "")}>
           <span className="icon-tile">
@@ -491,7 +499,7 @@ export default function RoutinesPage({
           </span>
           <div>
             <strong>{botFilter ? "No routines for this bot" : "No routines yet"}</strong>
-            <small>Or ask a bot: “remind me every weekday at 9”.</small>
+            {canCreate && <small>Or ask a bot to remind you every weekday at 9.</small>}
           </div>
         </div>
       )}
@@ -610,6 +618,7 @@ export default function RoutinesPage({
                       <button
                         type="button"
                         className="btn soft small"
+                        disabled={!owns(chat) || !teamCan(state, "routines", "manage")}
                         aria-label={(paused ? "Resume " : "Pause ") + entry.prompt}
                         onClick={() => act(api.changeSchedule(chat.id, entry.id, paused ? "resume" : "pause"))}
                       >
@@ -621,7 +630,10 @@ export default function RoutinesPage({
                         className="icon-btn danger"
                         title="Delete"
                         aria-label={"Delete " + entry.prompt}
-                        onClick={() => act(api.changeSchedule(chat.id, entry.id, "delete"))}
+                        disabled={!owns(chat) || !teamCan(state, "routines", "delete")}
+                        onClick={async () => {
+                          if (await dialogs.ask({ title: "Delete this schedule?", body: entry.prompt, confirm: "Delete", danger: true })) act(api.changeSchedule(chat.id, entry.id, "delete"));
+                        }}
                       >
                         <Trash2 size={15} />
                       </button>
@@ -636,6 +648,7 @@ export default function RoutinesPage({
       )}
         </>
       )}
+      {dialogs.node}
     </div>
   );
 }
@@ -660,6 +673,8 @@ function RoutineDetail({
   show: (id: string) => void;
 }) {
   const { chat, entry, bot } = item;
+  const member = memberTeam(state);
+  const can = (action: string) => (!member || chat.createdBy === member.me.memberId) && teamCan(state, "routines", action);
   const dialogs = useAsk();
   const [copyTo, setCopyTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -707,11 +722,11 @@ function RoutineDetail({
             <MessageCircle size={15} aria-hidden="true" />
             Open chat
           </button>
-          <button type="button" className="btn" disabled={busy} onClick={edit}>
+          <button type="button" className="btn" disabled={busy || !can("manage")} onClick={edit}>
             <Pencil size={15} aria-hidden="true" />
             Edit
           </button>
-          <button type="button" className="btn primary" disabled={busy || item.running} onClick={() => act(() => api.runRoutine(chat.id))}>
+          <button type="button" className="btn primary" disabled={busy || item.running || !can("use")} onClick={() => act(() => api.runRoutine(chat.id))}>
             <Zap size={15} aria-hidden="true" />
             Run now
           </button>
@@ -736,7 +751,7 @@ function RoutineDetail({
           chatId={chat.id}
           scheduleId={entry.id}
           running={!!item.running}
-          busy={busy}
+          busy={busy || !can("use")}
           openChat={() => actions.open(chat.id)}
           runNow={() => act(() => api.runRoutine(chat.id))}
         />
@@ -780,7 +795,7 @@ function RoutineDetail({
                       : "Next run " + whenLabel(entry.nextAt!)}
               </span>
             </span>
-            <button type="button" className="btn soft small" disabled={busy || finished} onClick={() => act(() => api.setRoutineEnabled(chat.id, paused))}>
+            <button type="button" className="btn soft small" disabled={busy || finished || !can("manage")} onClick={() => act(() => api.setRoutineEnabled(chat.id, paused))}>
               {paused ? <Play size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />}
               {paused ? "Resume" : "Pause"}
             </button>
@@ -856,7 +871,7 @@ function RoutineDetail({
           <button
             type="button"
             className="group-row"
-            disabled={busy || !others.length}
+            disabled={busy || !others.length || !can("create")}
             aria-expanded={copyTo !== null}
             onClick={() => setCopyTo(copyTo === null ? others[0]?.id ?? "" : null)}
           >
@@ -897,7 +912,7 @@ function RoutineDetail({
           <button
             type="button"
             className="group-row routine-delete"
-            disabled={busy || item.running}
+            disabled={busy || item.running || !can("delete")}
             onClick={() =>
               act(async () => {
                 const ok = await dialogs.ask({
@@ -1466,7 +1481,7 @@ export function BotRoutines({ state, bot, open }: { state: State; bot: Bot; open
     <section className="profile-card bot-routines">
       <div className="sectionhead">
         <h2>Routines</h2>
-        <button className="textbutton" onClick={() => open({ botId: bot.id, create: true })}>
+        <button className="textbutton" disabled={!teamCan(state, "routines", "create") || !teamCan(state, "chats")} onClick={() => open({ botId: bot.id, create: true })}>
           <Plus size={14} />
           New routine
         </button>

@@ -151,13 +151,13 @@ export function WorkColumn({
       <nav className="side-list" aria-label="Work">
         {tabs.map((tab) => (
           <span key={tab} style={{ display: "contents" }}>
-            {!pinned.includes(tab) && row(tab, icons[tab], () => work.go(tab))}
-            {tab === "Routines" && row("Workflows", icons.Workflows, workflows)}
+            {!pinned.includes(tab) && (tab !== "Routines" || work.routines !== false) && row(tab, icons[tab], () => work.go(tab))}
+            {tab === "Routines" && work.workflows !== false && row("Workflows", icons.Workflows, workflows)}
           </span>
         ))}
-        {(!pinned.includes("Activity") || !pinned.includes("Usage")) && <span className="group-label side-label">Look back</span>}
-        {!pinned.includes("Activity") && row("Activity", icons.Activity, work.activity)}
-        {!pinned.includes("Usage") && row("Usage", icons.Usage, work.usage)}
+        {(work.activityAllowed !== false && !pinned.includes("Activity") || !work.member && !pinned.includes("Usage")) && <span className="group-label side-label">Look back</span>}
+        {work.activityAllowed !== false && !pinned.includes("Activity") && row("Activity", icons.Activity, work.activity)}
+        {!work.member && !pinned.includes("Usage") && row("Usage", icons.Usage, work.usage)}
       </nav>
     </>
   );

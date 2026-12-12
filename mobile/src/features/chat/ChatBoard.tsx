@@ -80,12 +80,14 @@ type Rules = {
   /** The computer lays transcripts out ("chat-export-v1"). */
   canExportChats: boolean;
   me: string;
+  manage: boolean;
+  canDelete: boolean;
 };
 
 // Renaming and deleting a chat are its starter's (and the owner's); someone invited to it has their own marks only.
 const isMine = (chat: ChatSummary, rules: Rules) => myPlace(chat, rules.me) === "manages";
 const canRegenerate = (chat: ChatSummary, rules: Rules) =>
-  rules.canRegenerateTitle && rules.canChat && isMine(chat, rules) && chat.count > 0 && !chat.panelId && !chat.schedules?.some((entry) => entry.routine);
+  rules.manage && rules.canRegenerateTitle && rules.canChat && isMine(chat, rules) && chat.count > 0 && !chat.panelId && !chat.schedules?.some((entry) => entry.routine);
 
 /** The menu a held chat opens. Built when a finger comes down on the row, not for every row drawn. */
 function chatMenu({ chat }: ChatItem, rules: Rules): MenuAction[] {
@@ -95,8 +97,8 @@ function chatMenu({ chat }: ChatItem, rules: Rules): MenuAction[] {
   const exporting = canExport(chat, rules.canExportChats, rules.canView) ? [exportMenuAction()] : [];
   if (!rules.canChat) return [...reading, ...exporting];
   const mine = isMine(chat, rules);
-  const starters = mine && !chat.main ? [{ id: "rename", title: "Rename…", image: "pencil" }, ...(canRegenerate(chat, rules) ? [regenerateTitleAction] : [])] : [];
-  const ends = mine ? [{ id: "delete", title: "Delete", image: "trash", attributes: { destructive: true } }] : [];
+  const starters = rules.manage && mine && !chat.main ? [{ id: "rename", title: "Rename…", image: "pencil" }, ...(canRegenerate(chat, rules) ? [regenerateTitleAction] : [])] : [];
+  const ends = rules.canDelete && mine ? [{ id: "delete", title: "Delete", image: "trash", attributes: { destructive: true } }] : [];
   const filing = rules.sections ? [moveToSection(chat, rules.sections)] : [];
   if (chat.archived) return [{ id: "restore", title: "Restore", image: "tray.and.arrow.up" }, ...starters, ...exporting, ...ends];
   return [
@@ -334,7 +336,10 @@ export const ChatBoard = memo(function ChatBoard({ items, header, sections, bots
   const canView = useCan("agents", "view");
   const canChat = useCan("agents", "chat");
   const canRegenerateTitle = useCapability("chat-title-regeneration-v1");
-  const canExportChats = useCapability("chat-export-v1");
+  const exportsOn = useCapability("chat-export-v1");
+  const canExportChats = useCan("chats", "export") && exportsOn;
+  const manage = useCan("chats", "manage");
+  const canDelete = useCan("chats", "delete");
   const me = myself(usePart("meta"));
   const prompt = useTextPrompt();
   const [dragging, setDragging] = useState(false);
@@ -648,7 +653,7 @@ export const ChatBoard = memo(function ChatBoard({ items, header, sections, bots
   const look = useMemo(() => makeThreadLook(theme, { left: frame.left, right: frame.right }), [theme, frame.left, frame.right]);
 
   const board = useMemo<ThreadBoard>(() => {
-    const rules: Rules = { sections, canView, canChat, canRegenerateTitle, canExportChats, me };
+    const rules: Rules = { sections, canView, canChat, canRegenerateTitle, canExportChats, manage, canDelete, me };
     return {
       touches,
       onTouch: (item, node) => {
@@ -688,7 +693,7 @@ export const ChatBoard = memo(function ChatBoard({ items, header, sections, bots
       reveal,
       revealIcon,
     };
-  }, [sections, canView, canChat, canRegenerateTitle, canExportChats, me, touches, allowed, bots, onOpenPin, onUnpinMessage, onToggleArchived, slide, reveal, revealIcon]);
+  }, [sections, canView, canChat, canRegenerateTitle, canExportChats, manage, canDelete, me, touches, allowed, bots, onOpenPin, onUnpinMessage, onToggleArchived, slide, reveal, revealIcon]);
 
   const measureScroll = () => {
     scrollMax.value = Math.max(0, contentHeight.current - viewHeight.current);

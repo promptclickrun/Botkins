@@ -39,8 +39,8 @@ function ordered(run: WorkflowRun, nodes: WorkflowNode[]): WorkflowStepRun[] {
   return Object.values(run.steps).sort((a, b) => (a.startedAt ?? Infinity) - (b.startedAt ?? Infinity) || (order.get(a.nodeId) ?? 99) - (order.get(b.nodeId) ?? 99));
 }
 
-export function RunsView({ workflow, runs, nodes, canUse, isOwner = true, canManage = isOwner && canUse, runId }: {
-  workflow: Workflow; runs: WorkflowRun[]; nodes: WorkflowNode[]; canUse: boolean; isOwner?: boolean; canManage?: boolean; runId?: string;
+export function RunsView({ workflow, runs, nodes, canUse, canApprove = canUse, isOwner = true, canManage = isOwner && canUse, runId }: {
+  workflow: Workflow; runs: WorkflowRun[]; nodes: WorkflowNode[]; canUse: boolean; canApprove?: boolean; isOwner?: boolean; canManage?: boolean; runId?: string;
 }) {
   const shape = useShape();
   const [showAll, setShowAll] = useState(false);
@@ -58,14 +58,14 @@ export function RunsView({ workflow, runs, nodes, canUse, isOwner = true, canMan
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: space.lg, gap: space.md, maxWidth: shape.wide ? 760 : undefined, width: "100%", alignSelf: "center" }}>
       {visible.map((run) => (
-        <RunCard key={run.id} run={run} nodes={nodes} canUse={canUse} canManage={canManage} isOwner={isOwner} open={open === run.id} onToggle={() => setOpen(open === run.id ? null : run.id)} />
+        <RunCard key={run.id} run={run} nodes={nodes} canUse={canUse} canApprove={canApprove} canManage={canManage} isOwner={isOwner} open={open === run.id} onToggle={() => setOpen(open === run.id ? null : run.id)} />
       ))}
       {!!focused && runs.length > 1 && <Button title="See all runs" variant="ghost" onPress={() => setShowAll(true)} />}
     </ScrollView>
   );
 }
 
-function RunCard({ run, nodes, canUse, canManage, isOwner, open, onToggle }: { run: WorkflowRun; nodes: WorkflowNode[]; canUse: boolean; canManage: boolean; isOwner: boolean; open: boolean; onToggle: () => void }) {
+function RunCard({ run, nodes, canUse, canApprove, canManage, isOwner, open, onToggle }: { run: WorkflowRun; nodes: WorkflowNode[]; canUse: boolean; canApprove: boolean; canManage: boolean; isOwner: boolean; open: boolean; onToggle: () => void }) {
   const { colors } = useTheme();
   const [note, setNote] = useState("");
   const Chevron = open ? ChevronDown : ChevronRight;
@@ -117,7 +117,7 @@ function RunCard({ run, nodes, canUse, canManage, isOwner, open, onToggle }: { r
         <Chevron size={18} color={colors.muted} />
       </Tap>
 
-      {run.status === "waiting_approval" && pendingApproval && canUse && (
+      {run.status === "waiting_approval" && pendingApproval && canApprove && (
         <View style={{ padding: space.md, gap: space.sm, backgroundColor: colors.warningSoft }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
             <ShieldCheck size={16} color={colors.warning} />

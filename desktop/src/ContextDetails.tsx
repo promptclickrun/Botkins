@@ -266,7 +266,7 @@ export default function ContextDetails({
   busy: boolean;
   compacting?: boolean;
   close: () => void;
-  compact: () => void;
+  compact?: () => void;
   /** Clears the Main chat's context in place: the messages stay on screen, the next reply starts fresh. */
   reset?: () => void;
 }) {
@@ -412,7 +412,7 @@ export default function ContextDetails({
               Reset context
             </button>
           )}
-          <button className="btn small" disabled={busy || compacting} onClick={compact}>
+          <button className="btn small" disabled={busy || compacting || !compact} onClick={compact}>
             {compacting ? "Compacting…" : "Compact"}
           </button>
         </span>

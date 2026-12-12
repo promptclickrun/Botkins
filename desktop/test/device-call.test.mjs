@@ -185,7 +185,12 @@ test("the workspace checks bundle permissions even when a separate link sends a 
 test("a member's artifact reads carry who asks, and the owner's carry no one", async () => {
   const seen = [];
   const handlers = Object.fromEntries(["artifacts.resolve", "artifacts.read", "artifacts.thumbnail"].map((name) => [name, (...args) => (seen.push([name, ...args]), null)]));
-  const call = deviceCall({ workspace: { state: { skills: {} } }, handlers, folders: {} });
+  const team = {
+    roles: [{ id: "r", perms: { agents: ["view", "chat"], chats: ["view"] }, bots: "all" }],
+    groups: [{ id: "g", roleId: "r" }],
+    members: [{ id: avery.memberId, groupId: "g" }],
+  };
+  const call = deviceCall({ workspace: { state: { skills: {} }, teamOf: () => team }, handlers, folders: {} });
   await call("artifacts.resolve", [{ chatId: "c", paths: ["/a.png"] }], { principal: avery });
   await call("artifacts.read", ["id", { offset: 0 }], { principal: avery });
   await call("artifacts.thumbnail", ["id", { size: 64 }], { principal: avery });

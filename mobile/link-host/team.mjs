@@ -14,15 +14,56 @@ export const SCOPE_ACTIONS = Object.freeze({
   mcp: Object.freeze(["view", "use", "create", "manage", "delete"]),
   plugins: Object.freeze(["view", "use", "install", "manage", "uninstall"]),
   settings: Object.freeze(["view", "manage"]),
+  chats: Object.freeze(["view", "create", "invite", "control", "manage", "delete", "export", "upload", "voice"]),
+  routines: Object.freeze(["view", "use", "create", "manage", "delete"]),
+  workflows: Object.freeze(["view", "use", "approve", "create", "manage", "delete"]),
+  projects: Object.freeze(["view", "contribute", "deleteTodo", "files"]),
+  tasks: Object.freeze(["view", "create", "review"]),
+  wiki: Object.freeze(["view", "manage"]),
 });
 export const SCOPES = Object.freeze(Object.keys(SCOPE_ACTIONS));
+const EXTENDED = ["chats", "routines", "workflows", "projects", "tasks", "wiki"];
+// Only repositories written before team-permissions-v2 have missing scopes. An explicit [] always wins.
+function inherited(perms, scope) {
+  if (scope === "chats") return perms?.agents?.includes("chat") ? SCOPE_ACTIONS.chats : perms?.agents?.includes("view") ? ["view", "export"] : [];
+  if (scope === "routines" || scope === "workflows")
+    return SCOPE_ACTIONS[scope].filter((action) => perms?.today?.includes(action === "approve" ? "use" : action));
+  return [];
+}
+
+// Isolated roles may collaborate in text. No host administration, provider, extension or automation access.
+export const ISOLATED_ACTIONS = {
+  agents: ["view", "chat"], chats: ["view", "create", "export", "control"],
+  projects: ["view", "files", "contribute", "deleteTodo"], tasks: ["view", "create", "review"],
+  wiki: ["view", "manage"], workflows: ["view"],
+};
+
+export function expandedRole(role, previous) {
+  const perms = { ...role.perms };
+  for (const scope of EXTENDED) perms[scope] ??= [...(previous?.perms?.[scope] ?? inherited(perms, scope))];
+  const next = { ...role, perms, projects: role.projects ?? previous?.projects ?? [] };
+  // Absent fields come from an older editor. Only an explicit "all" widens a selection.
+  for (const field of ["pages", "workflows", "isolated"]) {
+    if (next[field] === undefined && previous?.[field] !== undefined) next[field] = previous[field];
+  }
+  if (next.isolated) {
+    for (const scope of SCOPES) perms[scope] = (perms[scope] ?? []).filter(action => ISOLATED_ACTIONS[scope]?.includes(action));
+  }
+  return next;
+}
+
 const all = (scope) => [...SCOPE_ACTIONS[scope]];
 
-export const BUILTIN_ROLES = Object.freeze([
+const INITIAL = [
   Object.freeze({ id: "r_guest", name: "Guest", perms: Object.freeze({ agents: Object.freeze(["view", "chat"]), today: Object.freeze(["view"]), skills: Object.freeze(["read", "use"]), mcp: Object.freeze(["view", "use"]), plugins: Object.freeze(["view", "use"]), settings: Object.freeze([]) }), bots: Object.freeze([]) }),
   Object.freeze({ id: "r_collab", name: "Collaborator", perms: Object.freeze({ agents: Object.freeze(["view", "chat", "create", "manage"]), today: Object.freeze(["view", "use", "create", "manage"]), skills: Object.freeze(["read", "use", "create", "manage"]), mcp: Object.freeze(["view", "use"]), plugins: Object.freeze(["view", "use"]), settings: Object.freeze([]) }), bots: "all" }),
   Object.freeze({ id: "r_admin", name: "Admin", perms: Object.freeze(Object.fromEntries(SCOPES.map((scope) => [scope, Object.freeze(all(scope))]))), bots: "all" }),
-]);
+];
+export const BUILTIN_ROLES = Object.freeze(INITIAL.map((role) => {
+  const { perms } = expandedRole(role);
+  for (const scope of SCOPES) Object.freeze(perms[scope]);
+  return Object.freeze({ ...role, perms: Object.freeze(perms) });
+}));
 export const EVERYONE_GROUP = Object.freeze({ id: "g_everyone", name: "Everyone", roleId: "r_guest" });
 
 export const MEMBER_PREFERENCE_FIELDS = Object.freeze(["appearance", "foldTools", "showThinking", "linkPreviews", "readAloud", "showRoutineChats", "chatDisplay", "carouselOrder", "chatChipOrder", "taskFilters"]);
@@ -124,7 +165,7 @@ const POLICY = {
   markChatsRead: ["agents", "view"],
   renameChat: ["agents", "chat"],
   regenerateChatTitle: ["agents", "chat"],
-  // Exporting a chat reads it: anyone who can see the chat list, and only a chat they are in (CHAT_METHODS).
+  // Export also requires chats.export and participation (CHAT_ACTIONS and CHAT_METHODS).
   exportChatText: ["agents", "view"],
   deleteChat: ["agents", "chat"],
   reactToMessage: ["agents", "chat"],
@@ -153,7 +194,7 @@ const POLICY = {
   recordVoiceLine: ["agents", "chat"],
   stop: ["agents", "chat"],
   stopHelper: ["agents", "chat"],
-  childWorkDetail: ["agents", "chat"],
+  childWorkDetail: ["agents", "view"],
   unqueue: ["agents", "chat"],
   sendNow: ["agents", "chat"],
   retry: ["agents", "chat"],
@@ -189,45 +230,45 @@ const POLICY = {
   providerUseToken: "owner",
   installProvider: "owner",
   updateProviderCli: "owner",
-  createRoutine: ["today", "create"],
-  updateRoutine: ["today", "manage"],
-  setRoutineEnabled: ["today", "manage"],
-  deleteRoutine: ["today", "delete"],
-  runRoutine: ["today", "use"],
-  routineRuns: ["today", "view"],
-  routineRunDetail: ["today", "view"],
-  duplicateRoutine: ["today", "create"],
-  previewCadence: ["today", "use"],
-  changeSchedule: ["today", "manage"],
-  workflowsList: ["today", "view"],
-  workflowCreate: ["today", "create"],
-  workflowUpdate: ["today", "manage"],
-  workflowDelete: ["today", "delete"],
-  workflowPause: ["today", "manage"],
-  workflowResume: ["today", "manage"],
-  workflowRun: ["today", "use"],
-  workflowRetryRun: ["today", "use"],
-  workflowRespondApproval: ["today", "use"],
-  workflowCancelRun: ["today", "manage"],
+  createRoutine: ["routines", "create"],
+  updateRoutine: ["routines", "manage"],
+  setRoutineEnabled: ["routines", "manage"],
+  deleteRoutine: ["routines", "delete"],
+  runRoutine: ["routines", "use"],
+  routineRuns: ["routines", "view"],
+  routineRunDetail: ["routines", "view"],
+  duplicateRoutine: ["routines", "create"],
+  previewCadence: ["routines", "use"],
+  changeSchedule: ["routines", "manage"],
+  workflowsList: ["workflows", "view"],
+  workflowCreate: ["workflows", "create"],
+  workflowUpdate: ["workflows", "manage"],
+  workflowDelete: ["workflows", "delete"],
+  workflowPause: ["workflows", "manage"],
+  workflowResume: ["workflows", "manage"],
+  workflowRun: ["workflows", "use"],
+  workflowRetryRun: ["workflows", "use"],
+  workflowRespondApproval: ["workflows", "approve"],
+  workflowCancelRun: ["workflows", "manage"],
   workflowRotateWebhookSecret: "owner",
   workflowSetWebhookSecret: "owner",
   workflowCredentialChoices: "owner",
-  workflowExportText: ["today", "view"],
+  workflowExportText: ["workflows", "view"],
   workflowImportText: "owner",
-  workflowGithubStatus: ["today", "view"],
+  workflowGithubStatus: ["workflows", "view"],
   workflowGithubSignInStart: "owner",
   workflowGithubSignInCancel: "owner",
-  workflowGithubCatalog: ["today", "view"],
-  workflowGithubDeliveries: ["today", "view"],
-  workflowGithubReplayLast: ["today", "use"],
+  workflowGithubCatalog: ["workflows", "view"],
+  workflowGithubDeliveries: ["workflows", "view"],
+  workflowGithubReplayLast: ["workflows", "use"],
   githubAgentStatus: "owner",
   githubAgentInstallUrl: "owner",
   githubAgentRefresh: "owner",
   githubAgentSetRepo: "owner",
   githubAgentSetSettings: "owner",
   githubAgentUnbind: "owner",
-  saveTask: "owner",
-  moveTask: ["today", "view"],
+  saveTask: ["tasks", "create"],
+  moveTask: ["tasks", "review"],
   reviewTask: ["today", "view"],
   interjectTask: ["today", "view"],
   taskNotes: ["today", "view"],
@@ -356,22 +397,22 @@ const POLICY = {
   catchUpJob: "owner",
   removeJobWorktree: "owner",
   startJobTurn: "owner",
-  addTodo: "owner",
+  addTodo: ["projects", "contribute"],
   addProjectArtifact: "owner",
   removeProjectArtifact: "owner",
-  projectArtifacts: "owner",
-  updateTodo: "owner",
-  deleteTodo: "owner",
-  moveTodo: "owner",
-  wikiTree: "owner",
-  wikiPage: "owner",
-  saveWikiPage: "owner",
+  projectArtifacts: ["projects", "files"],
+  updateTodo: ["projects", "contribute"],
+  deleteTodo: ["projects", "deleteTodo"],
+  moveTodo: ["projects", "contribute"],
+  wikiTree: ["wiki", "view"],
+  wikiPage: ["wiki", "view"],
+  saveWikiPage: ["wiki", "manage"],
   createWikiPage: "owner",
   createWikiPageFor: "owner",
   createWikiFolder: "owner",
   moveWiki: "owner",
   deleteWiki: "owner",
-  searchWiki: "owner",
+  searchWiki: ["wiki", "view"],
   wikiHistory: "owner",
   wikiVersion: "owner",
   restoreWikiVersion: "owner",
@@ -439,9 +480,13 @@ const POLICY = {
   "mcpApps.view": ["agents", "chat"],
   "mcpApps.callTool": ["mcp", "use"],
   "mcpApps.readResource": ["mcp", "use"],
+  "link.follow": ["agents", "view"],
+  "link.unfollow": ["agents", "view"],
+  "link.profile.bind": ["settings", "view"],
+  "link.profile.unbind": ["settings", "view"],
   "link.sync": ["agents", "view"],
-  "link.messages": ["agents", "chat"],
-  "link.step": ["agents", "chat"],
+  "link.messages": ["agents", "view"],
+  "link.step": ["agents", "view"],
   "link.setLook": ["agents", "manage"],
   "link.unpair": ["settings", "view"],
   // A person sets or clears their own picture, and nobody else's ("people-avatars-v1").
@@ -558,7 +603,7 @@ const POLICY = {
   "link.team.renameMember": "owner",
   // The people in a chat ("team-people-v1"): its creator or the owner invites; an invited person may leave.
   "link.team.inviteToChat": ["agents", "chat"],
-  "link.team.removeFromChat": ["agents", "chat"],
+  "link.team.removeFromChat": ["agents", "view"],
   // The node host and the tool servers' vault reset from an owner's own device ("node-remote-v1", methods.mjs OWNER_REMOTE_METHODS).
   nodeStatus: "owner",
   nodeSetup: "owner",
@@ -660,6 +705,7 @@ export function cleanRole(role) {
   if (!role.perms || typeof role.perms !== "object" || Array.isArray(role.perms) || Object.keys(role.perms).some((scope) => !SCOPES.includes(scope))) throw new Error("That role has a permission Botkins doesn't know.");
   const perms = {};
   for (const scope of SCOPES) {
+    if (EXTENDED.includes(scope) && !Object.hasOwn(role.perms, scope)) continue;
     const values = role.perms?.[scope];
     if (!Array.isArray(values) || values.some((action) => !SCOPE_ACTIONS[scope].includes(action))) throw new Error("That role has a permission Botkins doesn't know.");
     const kept = [...new Set(values)];
@@ -668,7 +714,20 @@ export function cleanRole(role) {
     perms[scope] = SCOPE_ACTIONS[scope].filter((action) => kept.includes(action));
   }
   if (role.bots !== "all" && (!Array.isArray(role.bots) || role.bots.length > 200 || role.bots.some((bot) => typeof bot !== "string" || !bot || bot.length > 200))) throw new Error("Choose which bots this role can see.");
-  return { id, name, perms, bots: role.bots === "all" ? "all" : [...new Set(role.bots)] };
+  if (role.projects !== undefined && (!Array.isArray(role.projects) || role.projects.length > 200 || role.projects.some((id) => typeof id !== "string" || !id || id.length > 200))) throw new Error("Choose which projects this role can see.");
+  const limits = {};
+  for (const field of ["pages", "workflows"]) {
+    const list = role[field];
+    if (list === undefined) continue;
+    if (list === "all") { limits[field] = "all"; continue; }
+    if (!Array.isArray(list) || list.length > 500 || list.some((item) => typeof item !== "string" || !item.trim() || item.length > 512 || /[\x00-\x1f]/.test(item))) throw new Error("Choose which " + field + " this role can see.");
+    limits[field] = [...new Set(list)];
+  }
+  if (role.isolated !== undefined) {
+    if (typeof role.isolated !== "boolean") throw new Error("Choose a valid runtime.");
+    limits.isolated = role.isolated;
+  }
+  return { id, name, perms, ...limits, ...(role.projects !== undefined && { projects: [...new Set(role.projects)] }), bots: role.bots === "all" ? "all" : [...new Set(role.bots)] };
 }
 
 export function cleanGroup(group) {
@@ -723,15 +782,24 @@ export function defaultTeam() {
   };
 }
 
-export const hasAction = (perms, scope, action) => Array.isArray(perms?.[scope]) && perms[scope].includes(action);
+export function hasAction(perms, scope, action) {
+  const actions = perms?.[scope] ?? inherited(perms, scope);
+  return Array.isArray(actions) && actions.includes(action);
+}
 
 /** The same create permissions apply on the link and on the workspace that installs the bundle. */
 export function bundleCreateRefusal(perms, bundle) {
   if (bundle?.skills?.length && !hasAction(perms, "skills", "create")) return "Your team role cannot create bundled skills.";
-  if (bundle?.routines?.length && !hasAction(perms, "today", "create")) return "Your team role cannot create bundled routines.";
+  if (bundle?.routines?.length && !hasAction(perms, "routines", "create")) return "Your team role cannot create bundled routines.";
   return "";
 }
 
+const ISOLATED_CALLS = new Set([
+  "link.chat.typing", "link.messages", "link.step", "link.team.removeFromChat", "link.chats.setSection", "link.chats.setMessagePin",
+  "createChat", "mainChat", "send", "stop", "unqueue", "setChatFlags", "markChatsRead", "exportChatText", "mentionables",
+  "wikiTree", "wikiPage", "saveWikiPage", "workflowsList", "projectArtifacts", "artifacts.read", "artifacts.thumbnail",
+  "addTodo", "updateTodo", "moveTodo", "deleteTodo", "saveTask", "moveTask",
+]);
 const SELF_METHODS = new Set([
   "link.push.register",
   "link.push.prefs",
@@ -751,7 +819,7 @@ const SELF_METHODS = new Set([
   "link.feedback.send",
 ]);
 const BOT_METHODS = new Set(["updateBot", "setBotProactive", "proactiveAct", "proactiveTraces", "proactiveTrace", "setBotFlags", "makePrimary", "reorderBots", "deleteBot", "duplicateBot", "setBotAccess", "setBotIntegrations", "botTools", "setBotToolPolicy", "botMemory", "setBotMemory", "botMemoryHistory", "botMemorySearch", "botMemoryExplain", "botMemoryForget", "botMemoryUndoForget", "botMemoryErase", "setBotContinuityShare", "botMemoryImportConnectors", "botMemoryImportUploadChunk", "botMemoryImportParse", "botMemoryImportStatus", "botMemoryImportConfirm", "botMemoryImportCancel", "botProfile", "setBotProfile", "botVoiceContext", "rebuildBotVoiceContext", "botLearning", "setBotLearning", "saveTemplate", "exportTemplateText", "link.setLook"]);
-const CHAT_METHODS = new Set(["changeMainFork", "setChatFlags", "renameChat", "regenerateChatTitle", "exportChatText", "deleteChat", "forkChat", "reactToMessage", "chat.a2uiAction", "chat.a2uiFunction", "chat.a2uiPatchData", "warmChat", "setChatProject", "recordVoiceLine", "send", "stop", "stopHelper", "childWorkDetail", "unqueue", "sendNow", "compact", "sideQuestion", "clearApprovals", "mentionables", "link.messages", "link.step", "sidePane", "changeSchedule", "link.voice.live", "link.team.inviteToChat", "link.team.removeFromChat", "link.chats.setSection", "link.chats.setMessagePin", "mcpApps.view", "mcpApps.callTool", "mcpApps.readResource", "images.retry"]);
+const CHAT_METHODS = new Set(["changeMainFork", "setChatFlags", "renameChat", "regenerateChatTitle", "exportChatText", "deleteChat", "forkChat", "reactToMessage", "chat.a2uiAction", "chat.a2uiFunction", "chat.a2uiPatchData", "warmChat", "setChatProject", "recordVoiceLine", "send", "stop", "stopHelper", "childWorkDetail", "unqueue", "sendNow", "compact", "sideQuestion", "clearApprovals", "link.messages", "link.step", "sidePane", "changeSchedule", "link.voice.live", "link.team.inviteToChat", "link.team.removeFromChat", "link.chats.setSection", "link.chats.setMessagePin", "mcpApps.view", "mcpApps.callTool", "mcpApps.readResource", "images.retry"]);
 /** What only the person who started a chat (or the owner) may do to it; someone invited may not. */
 const CREATOR_METHODS = new Set(["changeMainFork", "renameChat", "regenerateChatTitle", "deleteChat", "setChatProject", "changeSchedule", "setModel", "clearApprovals", "compact", "link.team.inviteToChat"]);
 /** A routine is its chat: these take the routine's (chat's) id first ("routine-owner-v1"). */
@@ -1442,6 +1510,99 @@ function chatIdOf(method, args, lookups) {
   return null;
 }
 
+// Chat actions are additional to the basic agent permission. Reading, sending and
+// changing who can participate are different decisions.
+export const CHAT_ACTIONS = Object.freeze({
+  createChat: "create", createGroupChat: "create", mainChat: "create", forkChat: "create",
+  "link.team.inviteToChat": "invite",
+  stop: "control", stopHelper: "control", unqueue: "control", sendNow: "control", retry: "control",
+  renameChat: "manage", regenerateChatTitle: "manage", changeMainFork: "manage", compact: "manage",
+  clearApprovals: "manage", deleteChat: "delete", exportChatText: "export", "link.upload": "upload",
+  "link.voice.live": "voice", "link.voice.speak": "voice", "link.voice.transcribe": "voice", recordVoiceLine: "voice",
+});
+
+function roleSeesChat(role, chat) {
+  return !!chat && !chat.hostDispatch && !isGeofenceRoutineChat(chat) && hasAction(role?.perms, "agents", "view") && hasAction(role.perms, "chats", "view")
+    && [chat.botId, ...(chat.botIds ?? [])].every((id) => visible(role, id))
+    && (!isRoutineChat(chat) || hasAction(role.perms, "routines", "view"));
+}
+
+// Use the same decision for pushes, live activity, history and snapshots.
+export function memberInChat(team, chat, person) {
+  return inChat(team, chat, person) && (person === OWNER || roleSeesChat(roleOfMember(team, person), chat));
+}
+
+export const projectAllowed = (role, id) => hasAction(role?.perms, "projects", "view") && Array.isArray(role.projects) && role.projects.includes(id);
+export const taskAllowed = (role, task) => !!task && projectAllowed(role, task.projectId) && hasAction(role.perms, "tasks", "view")
+  && [task.botId, task.reviewerBotId, task.orchestratorBotId, ...[task.assignee, task.orchestrator, ...(task.reviewers ?? [])].filter(a => a?.kind === "bot").map(a => a.id)].every((id) => !id || (hasAction(role.perms, "agents", "view") && visible(role, id)));
+
+function reviewable(role, task) {
+  return hasAction(role?.perms, "tasks", "review") && task?.status === "review" && !task.gate && !task.reviewerBotId
+    && !task.reviewers?.some(r => !task.teamProposal || r.kind !== "person" || r.id !== OWNER);
+}
+
+function workRefusal(role, method, args, lookups) {
+  const unavailable = "Choose a project shared with your role.";
+  const allowed = (id) => projectAllowed(role, id) && !!lookup("project", id, lookups);
+  if (method === "artifacts.read" || method === "artifacts.thumbnail")
+    return lookups.projects?.some((p) => allowed(p.id) && p.artifacts?.includes(args[0])) ? "" : "Choose a file attached to a shared project.";
+  if (method === "updateTodo" && (!args[2] || Object.keys(args[2]).some((key) => !["text", "done"].includes(key)))) return "Change the text or check off the item.";
+  if (method === "saveTask") {
+    const data = args[0];
+    if (!allowed(data?.projectId)) return unavailable;
+    if (Object.keys(data).some((key) => !["title", "body", "botId", "priority", "projectId", "status"].includes(key)) || (data.status !== undefined && data.status !== "later"))
+      return "Propose a new task in Later. The owner starts it.";
+    if (data.botId != null && (!lookup("bot", data.botId, lookups) || !taskAllowed(role, data))) return "Choose a bot available to your role.";
+    return "";
+  }
+  if (method === "moveTask") {
+    const task = lookup("task", args[0], lookups);
+    if (!taskAllowed(role, task) || !allowed(task.projectId) || !reviewable(role, task) || !["done", "later"].includes(args[1]))
+      return "Choose a task waiting for a person to review.";
+    return "";
+  }
+  return allowed(args[0]) ? "" : unavailable;
+}
+
+export function roleLimits(role) {
+  const out = {};
+  for (const key of ["pages", "workflows", "isolated"]) if (role?.[key] !== undefined) out[key] = role[key];
+  return out;
+}
+export function pageAllowed(role, path) {
+  return hasAction(role?.perms, "wiki", "view") && (!Array.isArray(role.pages) || (path !== "index.md" && path !== "log.md" && role.pages.includes(path)));
+}
+export function memberPage(role, value) {
+  if (!value || !pageAllowed(role, value.path)) throw new Error("This wiki page is not shared with your role.");
+  const { record, ...page } = value;
+  if (Array.isArray(role.pages)) {
+    for (const key of ["links", "backlinks"]) page[key] = (page[key] ?? []).filter(path => pageAllowed(role, path));
+    page.missing = [];
+  }
+  return page;
+}
+export function memberTree(role, tree) {
+  if (!hasAction(role?.perms, "wiki", "view")) throw new Error("The wiki is not shared with your role.");
+  const pages = tree.pages.filter(p => pageAllowed(role, p.path)).map(p => memberPage(role, p));
+  const folders = tree.folders.filter(f => !Array.isArray(role.pages) || pages.some(p => p.path.startsWith(f + "/")));
+  return { pages, folders, guide: pageAllowed(role, tree.guide) ? tree.guide : "", revision: tree.revision, suggested: { projects: [] } };
+}
+export function workflowVisible(role, workflow, canReadChat) {
+  if (!hasAction(role?.perms, "workflows", "view") || !workflow || isGeofenceWorkflow(workflow)) return false;
+  if (Array.isArray(role.workflows) && !role.workflows.includes(workflow.id)) return false;
+  return (workflow.nodes ?? []).every(({ config = {}, kind }) => {
+    const { botId, botName, chatId, routineChatId } = config;
+    if ((kind === "agent" || botId || botName) && (!hasAction(role.perms, "agents", "view") || !visible(role, botId))) return false;
+    return (!chatId || canReadChat(chatId)) && (!routineChatId || canReadChat(routineChatId));
+  });
+}
+
+export function memberWorkflows(role, workflows, runs, canReadChat) {
+  const list = (workflows ?? []).filter((item) => workflowVisible(role, item, canReadChat));
+  const ids = new Set(list.map((item) => item.id));
+  return { workflows: list, runs: (runs ?? []).filter((item) => item.triggerKind !== "geofence" && ids.has(item.workflowId)) };
+}
+
 const BROWSER_ALLOWED_METHODS = new Set([
   "link.sync",
   "link.follow",
@@ -1523,12 +1684,17 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
   if (principal?.kind !== "member") return "Only a paired owner or team member can do that.";
   const role = roleFor(principal, team);
   if (!role) return "That team membership is no longer available.";
+  if (role.isolated) {
+    if (!SELF_METHODS.has(method) && !ISOLATED_CALLS.has(method)) return "Isolated roles can use text chats and shared work only.";
+    if (method === "send" && (args[2]?.attachments?.length || args[2]?.mentions?.length || args[2]?.delivery === "interrupt" || String(args[1]).trimStart().startsWith("/")))
+      return "Isolated chats accept plain text without commands or uploads.";
+  }
   // A chat's card on a phone (its Live Activity) is for that chat's people.
   if (method === "link.push.activity") {
     // Taking a card's address back (no token) is always a device's own to do, also after it left the chat.
     if (args[1] == null) return "";
     const chat = lookup("chat", args[0], lookups);
-    return chat && inChat(team, chat, principal.memberId) ? "" : "That chat belongs to the owner or another member.";
+    return roleSeesChat(role, chat) && inChat(team, chat, principal.memberId) ? "" : "That chat belongs to the owner or another member.";
   }
   // Typing state in a chat ("chat-typing-v1"): only people in the chat may advertise typing;
   // clearing one's own typing indicator is always allowed (even right after leaving a chat).
@@ -1537,16 +1703,17 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     if (!hasAction(role.perms, "agents", "chat")) return "Your team role can't do that.";
     const chat = lookup("chat", args[0], lookups);
     if (!chat || !inChat(team, chat, principal.memberId)) return "That chat belongs to the owner or another member.";
-    return visible(role, chat.botId) ? "" : "That chat's bot isn't available to your team role.";
+    return roleSeesChat(role, chat) ? "" : "That chat's bot isn't available to your team role.";
   }
   if (SELF_METHODS.has(method)) return "";
-  const policy = TEAM_METHODS[method] ?? "owner";
+  const policy = Object.hasOwn(TEAM_METHODS, method) ? TEAM_METHODS[method] : "owner";
   let [scope, action] = policy === "owner" ? [] : policy;
   if (policy === "owner") return "Only the owner can do that.";
   if (method === "boardAct" && args[1] === "delete") action = "delete";
   else if (method === "boardAct" && (args[1] === "yes" || args[1] === "goal")) action = "create";
   // Taking an alert's offer starts a turn with the bot, as sending a message does.
   else if (method === "proactiveAct" && args[2] === "take") action = "chat";
+  else if (method === "changeSchedule" && args[2] === "delete") action = "delete";
   else if (method === "changePanel" && args[1] === "delete") action = "delete";
   else if (method === "routine" && args[1]?.action === "remove") action = "delete";
   else if (method === "saveSkill" && args[0]?.original) action = "manage";
@@ -1555,7 +1722,24 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     scope = "agents";
     action = "view";
   }
+  // Project grants extend the chat-only artifact reader. The workspace checks the attachment ID again.
+  if ((method === "artifacts.read" || method === "artifacts.thumbnail") && hasAction(role.perms, "projects", "files")
+    && !workRefusal(role, method, args, lookups)) return "";
+  if (method === "moveTask" && memberCanAccessTask(lookup("task", args[0], lookups), principal.memberId)) {
+    scope = "today";
+    action = "view";
+  }
   if (!hasAction(role.perms, scope, action)) return "Your team role can't do that.";
+  if (method === "setModel" && !["chat", "bot"].includes(args[0])) return "Only the owner can change shared model defaults.";
+  if (scope === "agents" && action === "chat" && !hasAction(role.perms, "chats", "view")) return "Your role needs access to chats.";
+  if (scope === "projects" || scope === "tasks") return workRefusal(role, method, args, lookups);
+  if (["wikiPage", "saveWikiPage"].includes(method) && !pageAllowed(role, args[0])) return "This wiki page is not shared with your role.";
+  if (method === "saveWikiPage" && (typeof args[2] !== "string" || !args[2])) return "Open the current page before saving it.";
+  const extra = CHAT_ACTIONS[method];
+  if (extra && !hasAction(role.perms, "chats", "view")) return "Your team role can't open chats.";
+  if (extra && !hasAction(role.perms, "chats", extra)) return "Your team role can't do that in chats.";
+  if (method === "send" && args[2]?.delivery === "interrupt" && !hasAction(role.perms, "chats", "control")) return "Your team role can't interrupt a reply.";
+  if (method === "send" && args[2]?.attachments?.length && !hasAction(role.perms, "chats", "upload")) return "Your team role can't attach files.";
   // A script command runs on the owner's computer, so only the owner removes, switches off, replaces or edits one ("script-commands-v1"),
   // whatever a role may do with other skills. `scriptCommand` names the ones Botkins keeps. (The app checks again, by name, for any call
   // from a paired device: desktop/device-call.mjs.)
@@ -1597,6 +1781,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
       return "Only the owner can manage a geofence workflow run.";
     }
   }
+  if (method === "createRoutine" && (!hasAction(role.perms, "agents", "view") || !hasAction(role.perms, "chats", "view"))) return "Your role needs access to this bot and its chats.";
   // Channel destinations reach the owner's Telegram, iMessage, Slack and Discord ("channel-notify-v1"): only the owner chooses them.
   if ((method === "createRoutine" && args[0]?.notifyChannels != null) || (method === "updateRoutine" && args[1]?.notifyChannels !== undefined)) return "Only the owner can send a routine's notifications to a channel.";
   if ((method === "workflowCreate" || method === "workflowUpdate") && addsWorkflowChannels(method === "workflowCreate" ? null : lookup("workflow", args[0], lookups), (method === "workflowCreate" ? args[0] : args[1])?.nodes)) return "Only the owner can send a workflow's notifications to a channel.";
@@ -1614,6 +1799,17 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     const wfRun = lookup("workflowRun", args[0], lookups);
     const wf = wfRun ? lookup("workflow", wfRun.workflowId, lookups) : null;
     if (hasWorkflowCredentials(wf?.nodes)) return "Only the owner can run a workflow with attached credentials.";
+  }
+  if (scope === "workflows") {
+    const byRun = ["workflowRetryRun", "workflowRespondApproval", "workflowCancelRun"].includes(method);
+    const id = byRun ? lookup("workflowRun", args[0], lookups)?.workflowId : args[0];
+    const targetsWorkflow = !["workflowsList", "workflowCreate", "workflowGithubStatus", "workflowGithubCatalog"].includes(method);
+    const saved = targetsWorkflow && lookup("workflow", id, lookups);
+    const canRead = (id) => memberInChat(team, lookup("chat", id, lookups), principal.memberId);
+    if (targetsWorkflow && lookups.workflow && !workflowVisible(role, saved, canRead)) return "Choose a workflow available to your role.";
+    const draft = method === "workflowCreate" ? args[0] : method === "workflowUpdate" ? args[1] : null;
+    if (method === "workflowCreate" && Array.isArray(role.workflows)) return "Only roles with all workflows can create a workflow.";
+    if (draft?.nodes && !workflowVisible(role, { ...draft, id }, canRead)) return "Choose bots and chats available to your role.";
   }
   // Overriding an uncertain GitHub write (githubUncertain) can double-post on GitHub, so only the owner may force it.
   if (method === "workflowRetryRun" && args[2]?.allowUncertainRetry === true) return "Only the owner can retry an uncertain GitHub action.";
@@ -1672,7 +1868,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     const routine = typeof args[0] === "string" ? lookup("chat", args[0], lookups) : null;
     const maker = routine?.createdBy ?? routine?.schedules?.find((entry) => entry.routine)?.createdBy;
     if (!routine || maker !== principal.memberId) return "That routine belongs to the owner or another member.";
-    if (!visible(role, routine.botId)) return "That bot isn't available to your team role.";
+    if (!roleSeesChat(role, routine)) return "That bot isn't available to your team role.";
   }
   // Task actor roles ("task-roles-v1"): a team member may act on or inspect notes of a task where they are assigned, a reviewer, or the orchestrator.
   if (method === "moveTask" || method === "reviewTask" || method === "taskNotes" || method === "moveTaskStage" || method === "taskStageGate") {
@@ -1712,6 +1908,14 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
     const mine = !!chat && chat.createdBy === principal.memberId;
     const invited = !!chat && !mine && inChat(team, chat, principal.memberId);
     if (!mine && !invited) return "That chat belongs to the owner or another member.";
+    if (method === "send") {
+      const command = /^\/(?:every|after)(?:\s+([\s\S]*))?$/i.exec(String(args[1] ?? "").trim());
+      if (command) {
+        const input = command[1] ?? "";
+        const action = !input || /^list$/i.test(input) ? "view" : /^(stop|cancel|remove)\s/i.test(input) ? "delete" : "create";
+        if (!mine || !hasAction(role.perms, "routines", action)) return "This schedule needs the chat starter and permission for routines.";
+      }
+    }
     if (invited) {
       // Someone invited may leave, never remove another; and may not do what only the chat's starter does.
       if (method === "link.team.removeFromChat") return args[1] === principal.memberId ? "" : "Only the person who started this chat can do that.";
@@ -1719,7 +1923,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
       if (method === "send" && typeof args[1] === "string" && /^\/compact(?:\s|$)/i.test(args[1].trim())) return "Only the person who started this chat can do that.";
     }
     // An invite never widens a role: the chat's bot has to be one the role may use.
-    if (!visible(role, chat.botId)) return "That chat's bot isn't available to your team role.";
+    if (!roleSeesChat(role, chat)) return "That chat's bot isn't available to your team role.";
   } else if (method === "respond" || method === "retry") {
     return "That request is no longer available.";
   } else if (method === "artifacts.resolve" || (CHAT_METHODS.has(method) && args[0] !== undefined)) {
@@ -1836,7 +2040,7 @@ export function teamPart(team, forOwner, principal = { kind: "owner" }, ownerNam
       memberId: principal.memberId,
       name: principal.name,
       group: { id: group?.id ?? principal.groupId, name: group?.name ?? "Everyone" },
-      role: { name: role?.name ?? "", perms: role?.perms ?? {}, bots: role?.bots ?? [] },
+      role: { name: role?.name ?? "", perms: role?.perms ?? {}, ...roleLimits(role), ...(role?.projects?.length && hasAction(role.perms, "projects", "view") && { projects: role.projects }), bots: role?.bots ?? [] },
       ...(Array.isArray(memberDevices) && { devices: memberDevices }),
     },
     team: { name: team?.name ?? "" },
@@ -1881,22 +2085,34 @@ export function filterParts(parts, principal, team, extra = {}) {
   const view = viewOf(team, me);
   // A member's chats: the ones they started, and the ones they were invited to.
   const can = (scope, action = SCOPE_ACTIONS[scope][0]) => hasAction(role?.perms, scope, action);
-  const shared = (parts.chats ?? []).filter(chat => inChat(team, chat, me) && (chat.main
-    ? can("agents", "view") && visible(role, chat.botId)
-    : chat.createdBy === me || visible(role, chat.botId)));
+  const shared = (parts.chats ?? []).filter(chat => inChat(team, chat, me) && roleSeesChat(role, chat));
   const ownChats = new Set(shared.map((chat) => chat.id));
-  const out = { ...parts };
-  // `sections` are the owner's arrangement of Home; a member arranges their own view (below).
-  for (const name of ["credentials", "channels", "phones", "asks", "voice", "host", "projects", "projectPanels", "tasks", "templates", "sections"]) delete out[name];
-  // Tasks assigned to, reviewed by, or orchestrated by this team member ("task-roles-v1") stay visible to them.
-  if (Array.isArray(parts.tasks)) {
-    const memberTasks = parts.tasks.filter((task) => memberCanAccessTask(task, me));
-    if (memberTasks.length) {
-      const parentIds = new Set(memberTasks.map((t) => t.parentId).filter(Boolean));
-      const parentEpics = parentIds.size ? parts.tasks.filter((t) => t.kind === "epic" && parentIds.has(t.id) && !memberTasks.some((m) => m.id === t.id)) : [];
-      out.tasks = [...memberTasks, ...parentEpics];
-    }
+  // Start closed. New workspace parts need an explicit member projection here.
+  const out = {};
+  const waiting = ownerApprovalChats(parts.live);
+  const projectIds = new Set();
+  if (can("projects")) {
+    out.projects = (parts.projects ?? []).filter((p) => projectAllowed(role, p.id)).map(({ id, name, description, color, todos, createdAt, lastUsed, artifacts }) => {
+      projectIds.add(id);
+      return { id, name, description, color, todos: todos ?? [], createdAt, lastUsed, ...(can("projects", "files") && artifacts && { artifacts }) };
+    });
+    const names = new Map((team?.members ?? []).map((m) => [m.id, m.name]));
+    if (can("tasks")) out.tasks = (parts.tasks ?? []).filter((task) => projectIds.has(task.projectId) && taskAllowed(role, task)).map(
+      task => {
+        const { id, title, body, status, botId, reviewerBotId, result, priority, projectId, createdBy, createdAt, updatedAt, chatId } = task;
+        return { id, title, body, status, botId, reviewerBotId, result, priority, projectId, createdBy, createdAt, updatedAt, sharedReview: reviewable(role, task), ...(names.has(createdBy) && { proposedBy: names.get(createdBy) }), ...(ownChats.has(chatId) && { chatId }) };
+      });
   }
+  const assigned = (parts.tasks ?? []).filter((task) => memberCanAccessTask(task, me));
+  if (assigned.length) {
+    const parents = new Set(assigned.map((t) => t.parentId).filter(Boolean));
+    const included = new Set(assigned.map((t) => t.id));
+    const related = parts.tasks.filter((t) => t.kind === "epic" && parents.has(t.id) && !included.has(t.id));
+    out.tasks = [...assigned, ...related, ...(out.tasks ?? []).filter((t) => !included.has(t.id) && !parents.has(t.id))];
+  }
+  const automation = memberWorkflows(role, parts.workflows, parts.workflowRuns, (id) => ownChats.has(id));
+  out.workflows = automation.workflows;
+  out.workflowRuns = automation.runs;
   // A bot as a member sees it: without what the owner wrote for it or where it came from, and with
   // the member's own hidden and pinned marks and order. The owner's marks are the owner's.
   const mayManage = can("agents", "manage");
@@ -1928,6 +2144,10 @@ export function filterParts(parts, principal, team, extra = {}) {
   // chat they never marked follows the workspace when they started it, and is new to them otherwise.
   out.chats = shared.map((chat) => {
     const { pinned: _pinned, archived: _archived, folder: _folder, unread, ...rest } = chat;
+    if (!projectIds.has(rest.projectId)) delete rest.projectId;
+    delete rest.job;
+    if (!can("routines")) delete rest.schedules;
+    if (waiting.has(chat.id)) rest.waitingForOwner = true;
     const own = view.chats[chat.id];
     const mine = chat.createdBy === me;
     const fresh = !isRoutineChat(chat) && (own?.unread === true || (own?.seen !== undefined ? chat.time > own.seen : mine ? !!unread : chat.count > 0));
@@ -1947,7 +2167,6 @@ export function filterParts(parts, principal, team, extra = {}) {
   const filteredTyping = rawTyping ? byChat(rawTyping) : null;
   const filteredCompactions = rawCompactions ? byChat(rawCompactions) : null;
   out.live = {
-    ...restLive,
     streams: byChat(live.streams),
     intents: byChat(live.intents),
     thinking: byChat(live.thinking),
@@ -1964,18 +2183,11 @@ export function filterParts(parts, principal, team, extra = {}) {
   out.runs = (parts.runs ?? []).filter((run) => ownChats.has(run.chatId));
   // Subagents and teammate workers ("child-work-v1") go with their parent chat.
   if (Array.isArray(parts.childWork)) out.childWork = parts.childWork.filter((child) => ownChats.has(child.chatId));
-  const geofenceWorkflowIds = new Set((parts.workflows ?? []).filter(isGeofenceWorkflow).map((w) => w.id));
-  if (Array.isArray(parts.workflows)) {
-    out.workflows = parts.workflows.filter((w) => !isGeofenceWorkflow(w));
-  }
-  if (Array.isArray(parts.workflowRuns)) {
-    out.workflowRuns = parts.workflowRuns.filter(
-      (r) => r?.triggerKind !== "geofence" && !geofenceWorkflowIds.has(r?.workflowId),
-    );
-  }
   for (const name of Object.keys(parts)) {
     const chat = /^chat:(.+)$/.exec(name);
     const run = /^run:(.+)$/.exec(name);
+    const id = chat?.[1] ?? run?.[1] ?? /^context:(.+)$/.exec(name)?.[1];
+    if (id) out[name] = ownChats.has(id) ? parts[name] : null;
     if (chat) {
       const chatObj = (parts.chats ?? []).find((c) => c.id === chat[1]);
       if (!ownChats.has(chat[1]) || isGeofenceRoutineChat(chatObj)) {
@@ -2026,6 +2238,7 @@ export function filterParts(parts, principal, team, extra = {}) {
   // The artifact index's count of changes only: a phone asks again for a picture it looked up before the index had it.
   // `feedBrief` rev signals a person's own Feed Brief changed without putting anyone's brief text in the shared snapshot.
   out.revs = {
+    ...(can("wiki") && { wiki: parts.revs?.wiki ?? 0 }),
     ...(can("agents", "chat") && Number.isFinite(parts.revs?.artifacts) ? { artifacts: parts.revs.artifacts } : {}),
     ...(can("today", "view") && Number.isFinite(parts.revs?.feedBrief) ? { feedBrief: parts.revs.feedBrief } : {}),
   };
@@ -2033,7 +2246,7 @@ export function filterParts(parts, principal, team, extra = {}) {
   out.team = teamPart(team, false, principal, parts.team?.people?.find((person) => person.id === OWNER)?.name ?? parts.meta?.name, extra.memberDevices);
   // Who is on the team is for someone who can start a chat and invite to it. Anyone else gets the
   // owner and the people of the chats they are in.
-  if (!can("agents", "chat")) {
+  if (!can("agents", "chat") || !can("chats", "invite")) {
     const known = new Set([OWNER, me, ...shared.flatMap((chat) => [chat.createdBy || OWNER, ...(team?.chats?.[chat.id] ?? [])])]);
     out.team.people = out.team.people.filter((person) => known.has(person.id));
   }

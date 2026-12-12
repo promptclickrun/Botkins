@@ -15,7 +15,7 @@ import { Touchable } from "react-native-gesture-handler";
 import Animated, { FadeIn, ReduceMotion, type SharedValue, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import type { BoardItem, Bot, Capability, MentionInput } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
-import { useChat, usePart, useSettings } from "@/state/hooks";
+import { useCan, useChat, usePart, useSettings } from "@/state/hooks";
 import { usePickerHost } from "@/features/models/ModelPickerHost";
 import { chatMentionPeople, myPlace, myself } from "./people";
 import { drafts, keepDraft } from "./split";
@@ -522,13 +522,15 @@ export function Composer({
   const mine = !here || myPlace(here, me) === "manages";
   const chatPeople = chatMentionPeople(team?.people, here, me);
   const canTyping = chatPeople.length > 0 && !!capabilities?.includes("chat-typing-v1");
-  const canUpload = !!capabilities?.includes("uploads-v1");
+  const uploadAllowed = useCan("chats", "upload");
+  const mayStop = useCan("chats", "control");
+  const canUpload = uploadAllowed && !!capabilities?.includes("uploads-v1");
   const canListPulls = !!here?.projectId && meta?.you?.kind !== "member" && !!capabilities?.includes("prs-v1");
   // One voice button. Live voice takes it when it is on (Settings › Voice); otherwise it talks by
   // turns: the phone listens, sends what was said, and reads the reply aloud. Neither is for a group chat.
   const liveReady = useLiveVoiceReady(botId);
   const talkReady = useTalkReady();
-  const canVoice = !group && !!botId && (liveReady || talkReady);
+  const canVoice = useCan("chats", "voice") && !group && !!botId && (liveReady || talkReady);
   const talking = useTalk((talk) => talk.chatId === chatId && talk.phase !== "off");
   const teamworkOn = useSettings()?.teamwork;
 
@@ -835,7 +837,7 @@ export function Composer({
     const run = id === "library" ? pickPhotos : id === "camera" ? takePhoto : pickFiles;
     run().catch((error: unknown) => showToast(error instanceof Error ? error.message : "Couldn't open that.", "error"));
   };
-  const attachBlocked = textOnly ? textOnly : group && !allowFiles ? "Group chats take text only." : !canUpload ? "Your computer can't take files yet. Update Botkins there." : null;
+  const attachBlocked = textOnly ? textOnly : group && !allowFiles ? "Group chats take text only." : !uploadAllowed ? "Your team role doesn't allow uploads." : !canUpload ? "Your computer can't take files yet. Update Botkins there." : null;
   const clipboardHasPicture = useClipboardImage(!attachBlocked);
 
   // --- Send
@@ -844,7 +846,7 @@ export function Composer({
   const empty = !value.trim() && ready.length === 0 && !pinned && mentions.length === 0 && refs.length === 0;
   // The main button: Stop while a turn is under way and nothing is written, Live voice when nothing
   // is written and the computer can talk, else Send.
-  const stop = working && empty && files.length === 0;
+  const stop = mayStop && working && empty && files.length === 0;
   const voice = !working && empty && files.length === 0 && canVoice;
   // While a talk is under way and the bot is not working, the button ends the talk.
   const endVoice = voice && talking;
@@ -854,7 +856,9 @@ export function Composer({
     startChatVoice(chatId, botId);
   };
   // While a reply runs, a tap sends the way Settings › Chat says; a hold on Send offers the others.
-  const activeBusyDelivery = useChatPrefs((prefs) => prefs.busyDelivery ?? "steer");
+  const preferred = useChatPrefs((prefs) => prefs.busyDelivery ?? "steer");
+  const activeBusyDelivery = !mayStop && preferred === "interrupt" ? "queue" : preferred;
+  const deliveries = mayStop ? DELIVERIES : DELIVERIES.filter(option => option.id !== "interrupt");
   const submit = async (delivery?: Delivery) => {
     if (empty || uploading) return;
     stopTyping();
@@ -955,7 +959,7 @@ export function Composer({
       testID={voice ? "composer-voice" : "composer-send"}
       accessibilityLabel={mainLabel}
       accessibilityHint={voice && !endVoice ? (liveReady ? "Starts live voice in this chat" : "Listens, sends what you say, and reads the reply aloud") : offersDelivery ? "Hold for other ways to send" : undefined}
-      accessibilityActions={offersDelivery ? DELIVERIES.map((choice) => ({ name: choice.id, label: choice.title })) : undefined}
+      accessibilityActions={offersDelivery ? deliveries.map((choice) => ({ name: choice.id, label: choice.title })) : undefined}
       onAccessibilityAction={offersDelivery ? (name) => void submit(name as Delivery) : undefined}
     >
       {stop ? (
@@ -1174,7 +1178,7 @@ export function Composer({
                 {offersDelivery ? (
                   <HoldMenu
                     title="Send this message"
-                    actions={DELIVERIES.map((choice) => ({ id: choice.id, title: choice.title, subtitle: choice.subtitle, state: choice.id === activeBusyDelivery ? "on" : "off" }))}
+                    actions={deliveries.map((choice) => ({ id: choice.id, title: choice.title, subtitle: choice.subtitle, state: choice.id === activeBusyDelivery ? "on" : "off" }))}
                     onPressAction={({ nativeEvent }) => void submit(nativeEvent.event as Delivery)}
                   >
                     {sendButton}

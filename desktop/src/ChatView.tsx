@@ -279,7 +279,7 @@ export function ChatOptions({
   }
   const more: MenuEntry[] = [
     ...(pickModel ? [{ label: "Model and thinking…", icon: <BrainCircuit size={14} aria-hidden="true" />, onSelect: pickModel }] : []),
-    ...(invite ? [{ label: "Invite…", icon: <UserPlus size={14} aria-hidden="true" />, onSelect: invite }] : []),
+    ...(invite ? [{ label: teamCan(state, "chats", "invite") && chatPeopleView(state, chat)?.mayInvite ? "Invite…" : "People in this chat", icon: <UserPlus size={14} aria-hidden="true" />, onSelect: invite }] : []),
     ...(botSettings ? [{ label: "Bot settings", icon: <SlidersHorizontal size={14} aria-hidden="true" />, onSelect: botSettings }] : []),
     // The transcript in three formats where the chat's computer lays them out ("chat-export-v1"); else the window's own Markdown.
     ...(canExportChat(state, chat)
@@ -463,7 +463,9 @@ function ChatViewBody({
   const group = !!chat.projectChat || (chat.botIds?.length ?? 0) >= 2;
   // A one-bot thread with a name of its own ("New chat" is the name of one that has none yet).
   const threadName = !group && !chat.main && !!chat.title && chat.title !== "New chat";
-  const ownMain = chat.main && chat.createdBy === (state.team && "me" in state.team ? state.team.me.memberId : undefined);
+  const mine = !state.team || !("me" in state.team) || chat.createdBy === state.team.me.memberId;
+  const manageChat = mine && teamCan(state, "chats", "manage");
+  const ownMain = manageChat && chat.main && chat.createdBy === (state.team && "me" in state.team ? state.team.me.memberId : undefined);
   // The model this chat runs on: its own choice, else (a routine's chat) the routines default, else its bot's, else the global default.
   // The chat's own computer's models: its providers run the turn (the unified view shows several computers).
   const chatHost = listHost(state, chat.hostId);
@@ -506,6 +508,9 @@ function ChatViewBody({
     const to = state.bots.find((b) => b.id === m.agent!.botId)?.name ?? "Removed bot";
     return <small className="message-agent">{"To " + to + (m.agent.model ? " · " + modelLabel(m.agent.model, models, defaultProvider) : "")}</small>;
   };
+  const canSend = teamCan(state, "agents", "chat");
+  const canVoice = teamCan(state, "chats", "voice");
+  const canControl = teamCan(state, "chats", "control");
   const canManageAgents = teamCan(state, "agents", "manage");
   // "Invite" in the header, when the computer in use keeps chat people and the team has someone to invite.
   const peopleView = chatPeopleView(state, chat);
@@ -694,7 +699,7 @@ function ChatViewBody({
       return next;
     });
   }, []);
-  const canStop = canStopHelpers(state.remote?.using);
+  const canStop = canControl && canStopHelpers(state.remote?.using);
   const hostId = state.remote?.using?.id;
   const computer = state.remote?.using;
   const [watching, setWatching] = useState<{ hostId: string; chatId: string } | null>(null);
@@ -1254,7 +1259,7 @@ function ChatViewBody({
   };
   // What a message's drawer offers (MessageDrawer.tsx, messageMenu.ts). A reaction is sent at once.
   const reactionsOn = !state.remote?.using || state.remote.using.capabilities.includes("message-reactions-v1");
-  const canRemind = teamCan(state, "today", "create");
+  const canRemind = teamCan(state, "routines", "create");
   const selfDestructOn = !state.remote?.using || state.remote.using.capabilities.includes("routine-self-destruct-v1");
   const me = state.team && "me" in state.team ? "member:" + state.team.me.memberId : "owner";
   const reactNow = async (index: number, time: number | null, emoji: string) => {
@@ -1285,8 +1290,8 @@ function ChatViewBody({
       pinned: !!chat.pinned,
       reading: index >= 0 && reading.key === readKey(index),
       actions: {
-        react: index >= 0 && reactionsOn ? (emoji) => void reactNow(index, m.time ?? null, emoji) : undefined,
-        reply: m.text ? () => act.reply(m) : undefined,
+        react: canSend && index >= 0 && reactionsOn ? (emoji) => void reactNow(index, m.time ?? null, emoji) : undefined,
+        reply: canSend && m.text ? () => act.reply(m) : undefined,
         remind:
           canRemind && index >= 0
             ? {
@@ -1305,15 +1310,15 @@ function ChatViewBody({
                 },
               }
             : undefined,
-        fork: index >= 0 && !group ? () => act.fork(index) : undefined,
+        fork: index >= 0 && !group && teamCan(state, "chats", "create") ? () => act.fork(index) : undefined,
         forkLabel,
         busy,
         // The chat stays unread while it is open (it would be read again at once); opening another chat ends that.
-        markUnread: () => {
+        markUnread: canSend ? () => {
           keptUnread.add(chat.id);
           void window.botkins.setChatFlags(chat.id, { unread: true }).then(() => setNotice("Marked unread")).catch((e) => setNotice(e.message));
-        },
-        pin: () => void window.botkins.setChatFlags(chat.id, { pinned: !chat.pinned }).then(() => setNotice(chat.pinned ? "Unpinned" : "Pinned")).catch((e) => setNotice(e.message)),
+        } : undefined,
+        pin: canSend ? () => void window.botkins.setChatFlags(chat.id, { pinned: !chat.pinned }).then(() => setNotice(chat.pinned ? "Unpinned" : "Pinned")).catch((e) => setNotice(e.message)) : undefined,
         copy: () => act.copy(m),
         copyFormat: m.text ? (format) => act.copyFormat(m, format) : undefined,
         saveCardImage: cardCapture ? () => void saveCard(cardCapture) : undefined,
@@ -1323,7 +1328,7 @@ function ChatViewBody({
               run: () => openerFor(ownerRun.id)(),
             }
           : undefined,
-        read: index >= 0 && m.role !== "user" && m.text ? () => void readAloud(readKey(index), m.text, m.botId ?? bot.id) : undefined,
+        read: canVoice && index >= 0 && m.role !== "user" && m.text ? () => void readAloud(readKey(index), m.text, m.botId ?? bot.id) : undefined,
         stop: index >= 0 ? () => void readAloud(readKey(index), m.text, m.botId ?? bot.id) : undefined,
         // The words become the browser's own selection, so they can be copied in part.
         select: index >= 0 && m.text
@@ -1411,7 +1416,7 @@ function ChatViewBody({
     context: context && context.limit > 0 ? { current: context.current, limit: context.limit, percent } : undefined,
     busy,
     compacting,
-    compact: (context && context.limit > 0) || ownMain ? compactNow : undefined,
+    compact: manageChat && ((context && context.limit > 0) || ownMain) ? compactNow : undefined,
     reset: ownMain ? resetContext : undefined,
     todos,
     people: peopleView
@@ -1429,7 +1434,7 @@ function ChatViewBody({
   while (latestIndex >= 0 && !(chat.messages[latestIndex].role === "assistant" && !chat.messages[latestIndex].interim && chat.messages[latestIndex].text && !isSilentMessage(chat.messages[latestIndex]))) latestIndex--;
   const latestReply = chat.messages[latestIndex];
   useReadAloud(
-    !!state.settings.readAloud,
+    canVoice && !!state.settings.readAloud,
     chat.id,
     latestReply && { key: latestIndex + ":" + latestReply.text.length, text: latestReply.text, index: latestIndex, botId: latestReply.botId ?? bot.id },
     !busy,
@@ -1445,10 +1450,10 @@ function ChatViewBody({
         <button aria-label="Copy message" title="Copy" onClick={() => act.copy(m)}>
           <Copy size={14} />
         </button>
-        <button aria-label="Reply" title="Reply" onClick={() => act.reply(m)}>
+        {canSend && <button aria-label="Reply" title="Reply" onClick={() => act.reply(m)}>
           <Reply size={14} />
-        </button>
-        {m.role !== "user" && m.text && (
+        </button>}
+        {canVoice && m.role !== "user" && m.text && (
           <button
             aria-label={reading.key === readKey(loadedFrom + i) ? "Stop reading" : "Read aloud"}
             title={reading.key === readKey(loadedFrom + i) ? "Stop" : "Read aloud"}
@@ -1458,7 +1463,7 @@ function ChatViewBody({
             {reading.key === readKey(loadedFrom + i) ? <Square size={13} /> : <Volume2 size={14} />}
           </button>
         )}
-        {!group && (
+        {!group && teamCan(state, "chats", "create") && (
           <button
             aria-label={forkLabel}
             title={forkLabel}
@@ -1885,7 +1890,7 @@ function ChatViewBody({
           }}
         />
         {!live && (failed.includes(run.status) || !!groupFailure) && (
-          <div className="error run-error"><span>{groupFailure || (run.ending === "timed-out" ? "Timed out" : run.status) + " · " + (run.detail || "Reply stopped.")}</span>{!groupFailure && run.id === lastUserRun && !busy && <button className="secondary" onClick={() => void window.botkins.retry(run.id).catch((e) => setNotice(e.message))}><RotateCcw size={13} />Try again</button>}</div>
+          <div className="error run-error"><span>{groupFailure || (run.ending === "timed-out" ? "Timed out" : run.status) + " · " + (run.detail || "Reply stopped.")}</span>{canControl && !groupFailure && run.id === lastUserRun && !busy && <button className="secondary" onClick={() => void window.botkins.retry(run.id).catch((e) => setNotice(e.message))}><RotateCcw size={13} />Try again</button>}</div>
         )}
         {/* The turn ended with plan steps open and nothing went on. */}
         {!live && !group && openLine(run) && (
@@ -2180,10 +2185,10 @@ function ChatViewBody({
                   busy={busy}
                   compacting={compacting}
                   close={() => setContextOpen(false)}
-                  compact={() => {
+                  compact={manageChat ? () => {
                     setContextOpen(false);
                     compactNow();
-                  }}
+                  } : undefined}
                   reset={ownMain ? () => {
                     setContextOpen(false);
                     resetContext();
@@ -2213,7 +2218,7 @@ function ChatViewBody({
             pickModel={!group && canManageAgents ? pickModel : undefined}
             invite={!chat.main && peopleView ? () => setShowPeople(true) : undefined}
             botSettings={canManageAgents ? botSettings : undefined}
-            exportMarkdown={chat.messages.length ? exportMarkdown : undefined}
+            exportMarkdown={teamCan(state, "chats", "export") && chat.messages.length ? exportMarkdown : undefined}
             saved={() => setNotice("Exported")}
             onArchive={archiveNow}
             onRestore={restoreNow}
@@ -2491,7 +2496,7 @@ function ChatViewBody({
               {!!m.mentions?.length && <MentionChips sent list={m.mentions} />}
             </article>
           ))}
-          {queued.length > 0 && (
+          {canControl && queued.length > 0 && (
             <section className="queued" aria-label="Queued messages">
               {queued.map((q) => (
                 <div className="queued-row" key={q.id}>
@@ -2594,7 +2599,9 @@ function ChatViewBody({
         {project?.folder && showChanges && (
           <ProjectChanges chatId={chat.id} key={chat.id} state={state} projectId={project.id} close={() => setShowChanges(false)} />
         )}
-        {requests[0] && (
+        {chat.waitingForOwner && <div className="chat-typing-bar" role="status">Waiting for the owner to approve</div>}
+        {!canSend && <div className="chat-typing-bar" role="status">Read-only chat</div>}
+        {canSend && requests[0] && (
           <RequestPanel
             key={requests[0].id}
             req={requests[0]}

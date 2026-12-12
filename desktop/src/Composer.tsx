@@ -60,7 +60,9 @@ type Props = {
   sending: boolean;
   change: (value: string) => void;
   send: (options?: { attachments?: Attachment[]; quote?: string; mentions?: MentionInput[]; delivery?: "steer" | "queue" | "interrupt" }, onDispatch?: () => void) => Promise<boolean | void> | void;
-  stop: () => void;
+  stop?: () => void;
+  canUpload?: boolean;
+  canVoice?: boolean;
   above?: boolean;
   model?: string;
   /** The provider of that model, for the mark on the model button. */
@@ -112,6 +114,8 @@ export default function Composer({
   change,
   send,
   stop,
+  canUpload = true,
+  canVoice = true,
   above,
   model,
   modelProvider,
@@ -273,6 +277,7 @@ export default function Composer({
   const ready = hasContent || files.length > 0;
   const noFiles = noFilesWhy({ textOnly, group: !!members?.length });
   function addFiles(list: Attachment[]) {
+    if (!canUpload) return;
     if (noFiles) {
       setAttachError(noFiles);
       return;
@@ -731,7 +736,7 @@ export default function Composer({
         {/* Under the field, one row (T3 Code's footer): attach and the model at the left; dictate
             and the main button (talk, send or stop) at the right. */}
         <div className="composer-bar">
-          {!members?.length && !textOnly && (
+          {canUpload && !members?.length && !textOnly && (
             <button
               type="button"
               className="composer-icon-button composer-attach"
@@ -772,8 +777,8 @@ export default function Composer({
               e.stopPropagation();
             }}
           >
-            {voice.mic}
-            {busy && !side && (
+            {canVoice && voice.mic}
+            {busy && stop && !side && (
               <button
                 type="button"
                 className={"composer-stop" + (hasContent ? " quiet" : "")}
@@ -799,12 +804,12 @@ export default function Composer({
                 Queue
               </button>
             )}
-            {busy && !side && ready && busyDelivery !== "interrupt" && (
+            {busy && !side && ready && stop && busyDelivery !== "interrupt" && (
               <button type="button" className="composer-control composer-delivery" aria-label="Interrupt and send" title="Stop this reply and send right away" disabled={sending} onClick={() => void submit("interrupt")}>
                 Interrupt
               </button>
             )}
-            {!busy && !side && !ready && voice.live}
+            {!busy && !side && !ready && canVoice && voice.live}
             {(side || (busy ? hasContent : ready)) && (
               <button
                 type="submit"

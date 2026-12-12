@@ -1,8 +1,9 @@
+import { memberCanAccessTask } from "./link/task-roles.mjs";
 // A call from a paired device, on its way to the app's handlers: the link backend's `call`.
 // LinkHost passes only names in REMOTE_METHODS, and has already checked what the caller may do.
 import { deviceArgs } from "./folders.mjs";
 import { checkedAgentFrom, deviceSendOptions, projectPromptOptions } from "./link/methods.mjs";
-import { bundleCreateRefusal, roleOfMember } from "./link/team.mjs";
+import { authorize, bundleCreateRefusal, roleOfMember } from "./link/team.mjs";
 
 /**
  * Makes the link backend's `call(name, args, context)`.
@@ -141,6 +142,23 @@ export function deviceCall({ workspace, handlers, folders }) {
     // A member's menu lists the script commands only when their role may use skills ("script-commands-v1").
     if (member && name === "catalog") return handlers.catalog(checked[0], checked[1], checked[2], member.memberId);
     if (member) {
+      // Check the workspace's current team again after crossing the link boundary.
+      if (["wikiTree", "wikiPage", "saveWikiPage", "workflowRun", "workflowRetryRun", "workflowGithubReplayLast",
+        "workflowRespondApproval", "workflowCancelRun", "workflowCreate", "workflowUpdate", "workflowPause", "workflowResume", "workflowDelete",
+        "saveTask", "moveTask", "addTodo", "updateTodo", "deleteTodo", "moveTodo", "projectArtifacts", "artifacts.read", "artifacts.thumbnail"].includes(name)) {
+        const { bots, projects, tasks } = workspace.state;
+        const refusal = authorize({ kind: "member", memberId: member.memberId }, workspace.teamOf(), name, checked, {
+          bot: bots, project: projects, projects, task: tasks, chat: workspace.state.chats,
+          workflow: workspace.workflows?.all, workflowRun: workspace.workflows?.runs,
+        });
+        if (refusal) throw new Error(refusal);
+      }
+      if (name === "saveTask") return workspace.tasks.save({ ...checked[0], status: "later" }, member.memberId, true);
+      if (name === "moveTask" && !memberCanAccessTask(workspace.tasks.get(checked[0]), member.memberId)) {
+        const task = workspace.tasks.get(checked[0]);
+        if (task.status !== "review" || task.reviewerBotId) throw new Error("This task is no longer waiting for review.");
+        return workspace.tasks.move(task.id, checked[1], { by: member.memberId, note: checked[2]?.note });
+      }
       // The fork can contain private history. Stamp its creator before the first save or snapshot.
       if (name === "forkChat") return workspace.forkChat(checked[0], checked[1], member.memberId);
       if (name === "createChat") return workspace.createChat(checked[0], undefined, undefined, member.memberId);
@@ -151,6 +169,9 @@ export function deviceCall({ workspace, handlers, folders }) {
       if (name === "createRoutine") return workspace.panels.routines.createWithModel(checked[0] ?? {}, undefined, member.memberId);
       if (name === "updateRoutine") return workspace.panels.routines.updateWithModel(checked[0], checked[1] ?? {}, undefined, member.memberId);
       if (name === "duplicateRoutine") return workspace.panels.routines.duplicate(checked[0], checked[1], undefined, member.memberId);
+      if (name === "workflowRun") return workspace.workflows.runManual(checked[0], { ...checked[1], triggeredBy: member.name }, member.memberId);
+      if (name === "workflowRetryRun") return workspace.workflows.retryRun(checked[0], checked[1] ?? null, {}, member.memberId);
+      if (name === "workflowGithubReplayLast") return workspace.workflows.replayLastGithubEvent(checked[0], checked[1] ?? null, member.memberId);
       if (name === "workflowCreate") return workspace.workflows.create(checked[0], { by: "member" });
       if (name === "workflowUpdate") return workspace.workflows.update(checked[0], checked[1], { by: "member" });
     }

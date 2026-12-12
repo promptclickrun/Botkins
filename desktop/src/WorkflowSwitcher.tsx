@@ -19,8 +19,8 @@ interface Props {
   activeId: string;
   runs: WorkflowRun[];
   onSelect: (id: string) => void;
-  onCreate: () => void;
-  onImport: () => void;
+  onCreate?: () => void;
+  onImport?: () => void;
 }
 
 const TRIGGER_LABELS: Record<WorkflowTriggerKind, string> = {
@@ -204,8 +204,8 @@ export function WorkflowSwitcher({ workflows, activeId, runs, onSelect, onCreate
             )}
           </div>
 
-          <div className="wf-switcher-foot">
-            <button
+          {(onCreate || onImport) && <div className="wf-switcher-foot">
+            {onCreate && <button
               type="button"
               className="wf-switcher-foot-btn"
               onClick={() => {
@@ -214,8 +214,8 @@ export function WorkflowSwitcher({ workflows, activeId, runs, onSelect, onCreate
               }}
             >
               <Plus size={13} aria-hidden="true" /> New workflow
-            </button>
-            <button
+            </button>}
+            {onImport && <button
               type="button"
               className="wf-switcher-foot-btn"
               onClick={() => {
@@ -224,8 +224,8 @@ export function WorkflowSwitcher({ workflows, activeId, runs, onSelect, onCreate
               }}
             >
               <Upload size={13} aria-hidden="true" /> Import JSON
-            </button>
-          </div>
+            </button>}
+          </div>}
         </div>
       )}
     </div>

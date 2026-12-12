@@ -1,3 +1,6 @@
+import { teamPeople } from "./link/team.mjs";
+import { ownerHandlers } from "./link/team-events.mjs";
+import { reconcileTeamWork } from "./team-revocation.mjs";
 // The workspace as one running thing: the model providers, the workspace itself, the calls the
 // app's window and a paired phone make (`handlers`), and the phone link. Nothing here knows what
 // program it runs in. Whatever needs a window, a dialog, the keychain or the screen is asked of
@@ -474,7 +477,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
   const told = heldTeam && teamFromCut(heldTeam, (chatId) => workspace.state.chats.find((chat) => chat.id === chatId));
   workspace = new Workspace(dataDir, providers, notify, {
     updates,
-    team: told ? told.team : () => link?.team(),
+    team: told ? told.team : () => link && ({ ...link.teamForApp(), people: teamPeople(link.store.data.team, link.ownerName()) }),
     // A chat's people and whether its alerts are the owner's: the link keeps invites (capability
     // "team-people-v1"). A link without them answers nothing, and a chat has its creator only.
     people: told ? told.people : (chatId) => link?.chatPeople?.(chatId),
@@ -2214,6 +2217,11 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     announcer.update({ on: heard && status.listening && !status.locked, name: status.name, port: status.port, id: status.serverId, protocol: PROTOCOL });
   };
   stopAnnouncing = () => announcer.stop();
+  if (heldTeam) heldTeam.onAccessChange = (before, after) => reconcileTeamWork(workspace, before, after);
+  else link.on("teamAccess", (before, after) => {
+    const counts = reconcileTeamWork(workspace, before, after);
+    for (const [action, count] of Object.entries(counts)) if (count) link.audit("system", action, String(count));
+  });
   link.on("status", () => {
     phoneRevision++;
     announce();
@@ -2378,7 +2386,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     link,
     linkBackend,
     listening,
-    handlers,
+    handlers: ownerHandlers(handlers, link),
     /** Whether this computer can start its own system dictation (a window on another computer's chat uses it too). */
     deviceStt: () => voiceDesk.deviceStt,
     phone,

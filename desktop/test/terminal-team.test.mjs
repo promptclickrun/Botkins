@@ -295,3 +295,38 @@ test("team members rename: a member is renamed by name or id, and the name is th
   const lines = (await changes()).filter((line) => line.startsWith("team.renameMember"));
   assert.deepEqual(lines, ["team.renameMember " + joined.id, "team.renameMember " + joined.id]);
 });
+
+test("team roles require confirmation when adding a project and accept explicit removal", { skip }, async (t) => {
+  const { workspace, botkins } = await service(t);
+  const id = workspace.projects.create({ name: "Launch" });
+  const args = ["team", "roles", "save", "Guest", "--allow", "projects.contribute", "--allow", "tasks.review", "--project", "Launch"];
+  const save = await botkins([...args, "--yes", "--json"]);
+  assert.equal(save.exit, 0, save.err);
+  assert.deepEqual(save.json().projects, [{ id, name: "Launch" }]);
+  assert.deepEqual(save.json().rights.projects, ["view", "contribute"]);
+  assert.deepEqual(save.json().rights.tasks, ["view", "review"]);
+  const remove = await botkins(["team", "roles", "save", "Guest", "--no-projects", "--json"]);
+  assert.equal(remove.exit, 0, remove.err);
+  assert.deepEqual(remove.json().projects, []);
+  const add = await botkins(["team", "roles", "save", "Guest", "--project", id]);
+  assert.notEqual(add.exit, 0);
+  assert.match(add.err, /--yes/);
+});
+
+test("team roles set page and workflow selections, isolation and report changes in the owner log", async t => {
+  const { botkins } = await service(t);
+  const save = await botkins(["team", "roles", "save", "Guest", "--isolated", "--page", "launch.md", "--workflow", "wf", "--allow", "wiki.view", "--allow", "projects.deleteTodo", "--yes", "--json"]);
+  assert.equal(save.exit, 0, save.err);
+  assert.deepEqual(save.json().pages, ["launch.md"]);
+  assert.deepEqual(save.json().workflows, ["wf"]);
+  assert.deepEqual(save.json().rights.projects, ["view", "deleteTodo"]);
+  assert.equal(save.json().isolated, true);
+  for (const flag of ["--all-pages", "--all-workflows", "--standard"]) {
+    const result = await botkins(["team", "roles", "save", "Guest", flag]);
+    assert.notEqual(result.exit, 0);
+    assert.match(result.err, /--yes/);
+  }
+  const audit = await botkins(["team", "audit", "--json"]);
+  assert.equal(audit.exit, 0, audit.err);
+  assert.ok(audit.json().some(e => e.action === "Changed role"));
+});

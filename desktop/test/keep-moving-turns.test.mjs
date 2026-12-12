@@ -239,7 +239,10 @@ test("messages queued by one person are read in one turn; another person's get t
   assert.deepEqual(session.sent[1].attachments.map((a) => a.path), [one, two], "each message keeps its attachments");
   assert.match(prompts[2], /from Ann/);
   assert.doesNotMatch(prompts[2], /The person sent 2 messages/);
-  assert.equal(prompts[3], "and later", "the owner after Ann is not read with the owner before her");
+  // Ann has no shared teammates. Returning to the owner restores their roster in the context update.
+  const [ownerText, restored] = prompts[3].split("\n\n[Botkins: context updated since this session began]");
+  assert.equal(ownerText, "and later", "the owner after Ann is not read with the owner before her");
+  assert.match(restored, /Your team, now also:[\s\S]*Scout/);
   const runs = ws.state.runs.filter((run) => run.chatId === chat);
   assert.equal(runs.length, 4);
   const users = ws.chat(chat).messages.filter((m) => m.role === "user");

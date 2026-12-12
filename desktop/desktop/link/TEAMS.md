@@ -7,7 +7,7 @@ A host's owner can let other people use the host's Botkins. Each person joins wi
 - **Owner**: the person at the host, and every device they paired with a pairing code. Owner devices stay full trust, as in `CONTRACT.md`.
 - **Member**: a person who joined through an invite. A member has one or more **member devices** (a device record with `memberId`). A member device is never full trust.
 - **Group**: a set of members. Each group has exactly one role. A member is in exactly one group.
-- **Role**: permissions per scope, plus which bots are visible.
+- **Role**: permissions per scope, plus the bots and projects members may see.
 - **Principal**: who made a call: `{ kind: "owner" }` or `{ kind: "member", memberId, name, groupId }`.
 
 ## Permissions
@@ -15,7 +15,13 @@ A host's owner can let other people use the host's Botkins. Each person joins wi
 | Scope key | Label | Actions, in order |
 | --- | --- | --- |
 | `agents` | Agents | `view`, `chat`, `create`, `manage`, `delete` |
-| `today` | Today | `view`, `use`, `create`, `manage`, `delete` |
+| `chats` | Chats | `view`, `create`, `invite`, `control`, `manage`, `delete`, `export`, `upload`, `voice` |
+| `routines` | Routines | `view`, `use`, `create`, `manage`, `delete` |
+| `workflows` | Workflows | `view`, `use`, `approve`, `create`, `manage`, `delete` |
+| `projects` | Projects | `view`, `contribute`, `deleteTodo`, `files` |
+| `tasks` | Tasks | `view`, `create`, `review` |
+| `wiki` | Wiki | `view`, `manage` |
+| `today` | Spaces | `view`, `use`, `create`, `manage`, `delete` |
 | `skills` | Skills | `read`, `use`, `create`, `manage`, `delete` |
 | `mcp` | MCP Servers | `view`, `use`, `create`, `manage`, `delete` |
 | `plugins` | Plugins | `view`, `use`, `install`, `manage`, `uninstall` |
@@ -24,18 +30,19 @@ A host's owner can let other people use the host's Botkins. Each person joins wi
 Every action except the first in a row implies the first (`chat` implies `view`; saving a role adds it). Actions are otherwise independent.
 
 ```ts
-type Scope = "agents" | "today" | "skills" | "mcp" | "plugins" | "settings";
+type Scope = "chats" | "routines" | "workflows" | "projects" | "tasks" | "wiki" | "agents" | "today" | "skills" | "mcp" | "plugins" | "settings";
 type Role = {
   id: string;                 // "r_" + 10 base32 chars; built-ins keep fixed ids
   name: string;               // 1–40 chars
   perms: Record<Scope, string[]>;
+  projects?: string[];
   bots: "all" | string[];     // bot ids a member with this role can see
 };
 type Group = { id: string; name: string; roleId: string };          // id "g_…"
 type Member = { id: string; name: string; groupId: string; joinedAt: number; deviceIds: string[] };  // id "m_…"
 ```
 
-Built-in roles (editable, not deletable while a group uses them):
+The built-in Guest and Collaborator inherit chat grants from Agents and automation grants from Today. Project selections start empty. A role is editable and stays in place while a group uses it.
 
 - **Guest** (`r_guest`): agents `view chat`, today `view`, skills `read use`, mcp `view use`, plugins `view use`, settings none. Bots: none until the owner picks.
 - **Collaborator** (`r_collab`): Guest plus agents `create manage`, today `use create manage`, skills `create manage`.
@@ -47,23 +54,23 @@ A new team starts with one group, **Everyone** (`g_everyone`, role Guest).
 
 `mobile/link-host/team.mjs` holds `TEAM_METHODS`: every remote method name mapped to `[scope, action]` or `"owner"`. A member's call is allowed only when its role has that action. **A method that is not in the table is owner only.** A test lists `REMOTE_METHODS` and fails when one is missing from `TEAM_METHODS`.
 
-Always owner only, whatever the role: provider sign-in and keys (`signIn`, `auth`, `providers`, `setProviderEnabled`, `connectProviderService`…), `credentials`, `removeCredential`, every `link.devices.*`, `link.screen.*`, `link.device.*` (the phone tools), `link.push.test`, projects, wiki, tasks, folders (`listFolders`), `setBotAccess`, `setBotIntegrations`, `botMemory`, `setBotMemory`, templates import and export, and every `link.team.*` management call. A member's `setPreferences` with `settings.manage` may change only the display fields listed in `MEMBER_PREFERENCE_FIELDS` (`showRoutineChats` is stored per person in `team.views` and needs only `agents.view`). It never changes `approval`, `access`, `teamwork`, the link or voice keys.
+Always owner only, whatever the role: provider sign-in and keys (`signIn`, `auth`, `providers`, `setProviderEnabled`, `connectProviderService`…), `credentials`, `removeCredential`, every `link.devices.*`, `link.screen.*`, `link.device.*` (the phone tools), `link.push.test`, project administration, task dispatch, wiki organization, folders (`listFolders`), `setBotAccess`, `setBotIntegrations`, `botMemory`, `setBotMemory`, templates import and export, and every `link.team.*` management call. A member's `setPreferences` with `settings.manage` may change only the display fields listed in `MEMBER_PREFERENCE_FIELDS` (`showRoutineChats` is stored per person in `team.views` and needs only `agents.view`). It never changes `approval`, `access`, `teamwork`, the link or voice keys.
 
-Bot-scoped calls (`createChat`, `send`, `updateBot`, `setBotProactive`, `proactiveAct`, `deleteBot`…) also need the bot to be visible to the role. `setBotProactive` and `proactiveAct` need only that (`agents.view`): the app then checks what the person who calls may change (`proactive-rules.mjs`; CONTRACT.md, "Several people, setup and offers"). Chat-scoped calls (`send`, `stop`, `renameChat`, `deleteChat`, `respond`…) also need `chat.createdBy === memberId`. A member never answers a `permission` or `secure` prompt. Those go to the owner (see "Bots and identity").
+Bot-scoped calls (`createChat`, `send`, `updateBot`, `setBotProactive`, `proactiveAct`, `deleteBot`…) also need the bot to be visible to the role. `setBotProactive` and `proactiveAct` need only that (`agents.view`): the app then checks what the person who calls may change (`proactive-rules.mjs`; CONTRACT.md, "Several people, setup and offers"). Chat-scoped calls (`send`, `stop`, `renameChat`, `deleteChat`, `respond`…) require membership and access to each bot. Some actions also require the starter. A member never answers a `permission` or `secure` prompt. Those go to the owner (see "Bots and identity").
 
 ### What a member is sent
 
 The host filters parts for each member session before sealing (`filterParts(parts, principal, team)` in `team.mjs`, pure and tested):
 
 - `bots`: only visible bots. Without `agents.view`, none.
-- `chats`, `live`, `runs`, `run:<id>`, `chat:<id>`: only chats with `createdBy === memberId`.
+- `chats`, `live`, `runs`, `run:<id>`, `chat:<id>`: only eligible chats they started or joined.
 - `panels`, `board`: with `today.view`. Otherwise empty.
 - `skills`, `mcp`, `plugins`: with that scope's first action. Never a secret value, a command line, an env var, a header or a file path.
 - `settings`: with `settings.view`, only `MEMBER_PREFERENCE_FIELDS` (with `showRoutineChats` from the member's own view; `showRoutineChats` is also included with `agents.view`). Otherwise empty.
 - `voice`: only with `agents.manage`, and then only the shared choices and what each provider has (`memberVoice`, no key and no address); it is for setting a bot's own voice (VOICE.md, "A voice of a bot's own"). `link.voice.options` needs `agents.manage` too.
 - `proactive`: the computer's switch and, for each bot their role sees, the settings its people share, the member's own entry in `people` and what their own check did (`memberProactive`). Never another person's entry, log or alerts. An owner device with Admin mode off is sent everyone's entry and no other person's activity (`ownerProactive`). See CONTRACT.md, "A bot's Proactive agent".
-- Never: `credentials`, `phones`, `asks` of the owner's chats, `voice` keys, `host` screen state, `projects`, `tasks`, wiki.
-- `team`: `{ me: { memberId, name, group: { id, name }, role: { name, perms, bots }, devices?: [{ id, name, kind, platform, connected, canNotify }] }, team: { name } }`. Owner devices get the full team (below).
+- Never: `credentials`, `phones`, `asks` of the owner's chats, `voice` keys, `host` screen state or project folders.
+- `team`: `{ me: { memberId, name, group: { id, name }, role: { name, perms, bots, projects? }, devices?: [{ id, name, kind, platform, connected, canNotify }] }, team: { name } }`. Owner devices get the full team (below).
 - `meta.you`: `{ kind: "member", memberId, name }` or `{ kind: "owner" }`.
 
 ## Bots and identity (decided by the owner: "trusted team")
@@ -145,9 +152,9 @@ A **person** is the owner (id `"owner"`) or a member (their member id). The owne
 
 **A chat's people** are its starter (`createdBy`, or the owner when there is none) and those invited. Invites are kept in the link's store (`team.chats`, by chat id), never in the workspace.
 
-- `ChatSummary.invited?: string[]` goes to the owner and to the chat's people. The `team` part has `people: { id, name }[]`: the whole team for the owner and for a member who can start a chat (and so invite); for anyone else only the owner and the people of the chats they are in.
+- `ChatSummary.invited?: string[]` goes to the owner and to the chat's people. The `team` part has `people: { id, name }[]`: the whole team for the owner and for a member with permission to invite people; for anyone else only the owner and the people of the chats they are in.
 - `link.team.inviteToChat(chatId, personId)` and `link.team.removeFromChat(chatId, personId)` answer the invited list afterwards. The chat's starter or the owner invites and removes; someone invited may take themselves out. A chat holds up to 20 people. Chats that hold a person's Proactive alerts or checks cannot be shared.
-- Someone invited sees the chat and may read it, send, stop, answer its questions, fork it and set their own flags on it. An invite never widens a role: a person whose role can't use the chat's bot can't be invited ("That person's role can't use this chat's bot. Change their role in Team settings first."), and loses the chat if their role later loses the bot. They may not rename, compact or delete it, change its model, project or schedule, or invite. Their messages carry their name, and a turn they start runs under the narrower of the starter's limits and their own (the app's `team-turn.mjs`).
+- An invited reader can read the chat. Sending, stopping, answering questions and forking depend on the role. An invite never widens a role: a person whose role can't use the chat's bot can't be invited ("That person's role can't use this chat's bot. Change their role in Team settings first."), and loses the chat if their role later loses the bot. They may not rename, compact or delete it, change its model, project or schedule, or invite. Their messages carry their name, and a turn they start runs under the narrower of the starter's limits and their own (the app's `team-turn.mjs`).
 - Whom the bot is told it is talking to is the host app's own (`team-turn.mjs`); no call or field is added. Every turn starts with one line that names the person it is for by their Botkins name and person id, never by an email or the computer's account; the owner nobody named is left out. In a chat of more than one person each person's message also starts with their name (`[Sam] ...`), and the line lists the chat's people. A routine's, task's or panel refresh's turn is labelled as started on its own, never as the owner's. A teammate asked through `ask_teammate` is told whose request it is. Phones show the name over someone else's message from `author` (and, for the owner's, from `people`) in a chat of more than one person.
 - Removing a member drops their invitations and their view. Deleting a chat through the link drops its people and everyone's marks on it. Taking a person out of a chat ends that chat's card on their phones.
 - For the app on the host: `link.chatPeople(chatId)` → `{ createdBy, invited }` (never throws), `link.inChat(chatId, personId)`, `link.notifiesOwner(chatId)`, `link.inviteToChat`, `link.removeFromChat`, `link.removeChatPeople(chatId)`.
@@ -160,7 +167,7 @@ A **person** is the owner (id `"owner"`) or a member (their member id). The owne
 
 **Routines.** When the app names `routine-owner-v1` (it stamps `createdBy` on a member's routine and its chat), a member may change, run, enable, duplicate or delete only a routine they made.
 
-Not built: projects, tasks and artifacts for members. They are the owner's.
+With `team-permissions-v2`, the owner can share selected project checklists, attached files and tasks. With `team-controls-v1`, a role can select wiki paths and workflow IDs, or opt into all eligible items. See the [Teams permission reference](../../../docs/teams.md).
 
 ## Admin mode: what an owner device is shown
 
@@ -174,7 +181,7 @@ Decided by the owner on 2026-11-20: "the owner should be able to [open a member'
 - **A request only the owner can answer** (`permission`, `secure`) still reaches the owner from any chat. While it waits, its chat is listed for the owner, so it is answered where it is; when it is answered the chat leaves the list again. If the owner is not part of that chat, its Proactive alerts are left out of the approval view, including older pages. Join requests are the owner's as before.
 - `spaces`: the spaces the owner made, and those shared with the owner (a grant for `"owner"`, all members, by link). `panels` and `board`, for older apps, by the same rule.
 - `bots`: without a bot a member made (`createdBy` on the bot, stamped by the app for `addBot` and `duplicateBot` from a member), unless a listed chat or a listed space uses it. A bot from before the mark has none and counts as the owner's.
-- Everything that is the owner's alone stays as it is: settings, credentials, the team and its management, projects, tasks, devices.
+- Everything that is the owner's alone stays as it is: credentials, team administration, device controls and host settings.
 
 **With Admin mode on:** everything, as before, each member's thing marked with its maker, and "From members" in All spaces.
 

@@ -63,6 +63,7 @@ import BotForm from "./BotForm";
 import BotProfile from "./BotProfile";
 import NewChat from "./NewChat";
 import ProjectsPage, { type ProjectsTarget } from "./Projects";
+import { TeamWork, TeamWiki } from "./TeamWork";
 import WikiPage, { type WikiTarget } from "./Wiki";
 import { AllSpaces, SidebarSpaces, SpacePage } from "./SpacePage";
 import AllPage from "./AllPage";
@@ -398,7 +399,7 @@ function App() {
     launched.current = true;
     const primary = state.bots[0];
     const keeps = !state.remote?.using || state.remote.using.capabilities.includes("main-chat-v1");
-    if (!state.settings.onboarded || !primary || !keeps || !teamCan(state, "agents", "chat") || chatId || page !== "Home" || modal || profileId) return;
+    if (!state.settings.onboarded || !primary || !keeps || !teamCan(state, "chats", "create") || chatId || page !== "Home" || modal || profileId) return;
     // The bot Main last showed on this computer, else the primary one: as the phone's first tab does.
     const shown = state.bots.find((b) => b.id === lastMainBot.current && !b.hidden) ?? primary;
     void mainChat(shown.id).catch(() => {});
@@ -866,7 +867,7 @@ function App() {
   function botChat(b: Bot) {
     leave(() => {
       // Settings › Chat › When you select a bot: "Main chat", when this computer keeps one.
-      if (keepsMain && (state?.settings.botTap ?? "main") === "main" && state && teamCan(state, "agents", "chat")) {
+      if (keepsMain && (state?.settings.botTap ?? "main") === "main" && state && teamCan(state, "chats", "create")) {
         markBotRead(b.id);
         void mainChat(b.id).catch(fail);
         return;
@@ -876,7 +877,7 @@ function App() {
       // is that new chat, so selecting the bot twice makes one, not two; so is one that was archived
       // when it was left. It is taken out of the archive first, also when it is not shown as
       // archived yet: the archiving of a chat just left may still be on its way.
-      if (state?.settings.botTap === "new" && teamCan(state, "agents", "chat")) {
+      if (state?.settings.botTap === "new" && teamCan(state, "chats", "create")) {
         markBotRead(b.id);
         const blank = newChatToReuse(state.chats, b.id, state, memberTeam(state)?.me.memberId);
         if (blank) {
@@ -900,7 +901,7 @@ function App() {
         open(c.id, undefined, "Home");
       } else {
         markBotRead(b.id);
-        if (state && teamCan(state, "agents", "chat")) void newChat(b.id, "Home").catch(fail);
+        if (state && teamCan(state, "chats", "create")) void newChat(b.id, "Home").catch(fail);
         else nav("Chats");
       }
     });
@@ -1118,9 +1119,9 @@ function App() {
         placeholder={placeholder}
         model={choice ? modelLabel(choice, composerModels, composerDefault) : "Default"}
         modelProvider={choice?.provider ?? composerDefault}
-        pickModel={canPick ? () => void pickModel(key).catch(fail) : undefined}
+        pickModel={canPick && teamCan(state!, "agents", "manage") && (!memberHost || chat?.createdBy === member?.me.memberId) ? () => void pickModel(key).catch(fail) : undefined}
         busy={state?.streams[key] !== undefined}
-        busyDelivery={state!.settings.busyDelivery ?? "steer"}
+        busyDelivery={!teamCan(state!, "chats", "control") && state!.settings.busyDelivery === "interrupt" ? "queue" : state!.settings.busyDelivery ?? "steer"}
         sending={sending}
         above={key !== "home"}
         change={(value) => setDrafts((prev) => ({ ...prev, [key]: value }))}
@@ -1129,7 +1130,9 @@ function App() {
         refs={draftRefs[key]}
         setRefs={(list) => setDraftRefs((prev) => ({ ...prev, [key]: list }))}
         send={(options, onDispatch) => send(key, options, onDispatch)}
-        stop={() => void api.stop(key).catch(fail)}
+        stop={teamCan(state!, "chats", "control") ? () => void api.stop(key).catch(fail) : undefined}
+        canUpload={teamCan(state!, "chats", "upload")}
+        canVoice={teamCan(state!, "chats", "voice")}
         botName={isGroupChat ? "The group" : (agent ?? target).name}
         botLook={(agent ?? target).look}
         botVoice={(agent ?? target).voice}
@@ -1295,17 +1298,23 @@ function App() {
   const memberHost = !!member || state.remote?.using?.member === true;
   const canViewAgents = teamCan(state, "agents");
   const canChat = teamCan(state, "agents", "chat");
+  const canStart = teamCan(state, "chats", "create");
   const placeAllowed = (place: string): boolean => {
     // The Market adds apps, bots and skills: whoever may manage plugins sees it.
-    if (place === "Market") return teamCan(state, "plugins");
+    if (place === "Market") return teamCan(state, "plugins") || teamCan(state, "skills") || teamCan(state, "mcp") || teamCan(state, "agents", "create");
     // With Spaces, Today is a space, not a place; without them there is no section of spaces.
     if (place === "Today" && spaces) return false;
     if (place === "Spaces") return spaces && (!memberHost || teamCan(state, "today"));
     if (!memberHost) return true;
-    if (place === "Home" || place === "Chats") return canViewAgents;
+    if (place === "Home") return canViewAgents;
+    if (place === "Chats") return teamCan(state, "chats");
     if (place === "Today") return teamCan(state, "today");
-    if (place === "Work" || place === "Tasks" || place === "Routines" || place === "Activity") return teamCan(state, "today", "view") || teamCan(state, "today", "use");
-    // Projects, the wiki and usage belong to the computer's owner.
+    if (place === "Work") return teamCan(state, "projects") || teamCan(state, "routines") || teamCan(state, "workflows");
+    if (place === "Activity") return teamCan(state, "chats");
+    if (place === "Routines") return teamCan(state, "routines") || teamCan(state, "workflows");
+    if (place === "Projects") return teamCan(state, "projects");
+    if (place === "Tasks") return teamCan(state, "tasks");
+    if (place === "Wiki") return teamCan(state, "wiki");
     return false;
   };
   // The places this person may open, in their order: All's tiles. The menu's rows are the ones on
@@ -1346,7 +1355,7 @@ function App() {
   // it last showed, else the primary one. With no bot to show, or no right to chat, it is the bots page.
   const goMain = () => {
     const b = state.bots.find((x) => x.id === lastMainBot.current && !x.hidden) ?? state.bots[0];
-    if (b && canChat) botChat(b);
+    if (b && canStart) botChat(b);
     else nav("Home");
   };
   wikiRef.current = () => wiki();
@@ -1361,9 +1370,12 @@ function App() {
   // Which of Work's pages is open, as its side list names them.
   const workAt: WorkPlace | "" =
     page === "Routines" ? (routineSection === "workflows" ? "Workflows" : "Routines") : page === "Projects" || page === "Tasks" || page === "Activity" || page === "Usage" ? page : "";
-  // Projects belong to the computer's owner; a team member's Work has the other two tabs.
+  // Work follows the current role even after a group change.
   const work: WorkNav = {
-    tabs: memberHost ? WORK_TABS.filter((tab) => tab !== "Projects") : WORK_TABS,
+    tabs: WORK_TABS.filter(placeAllowed),
+    workflows: teamCan(state, "workflows"),
+    routines: teamCan(state, "routines"),
+    member: memberHost,
     // Routines from a tab or the side list is the routines themselves; Workflows is asked for by name.
     go: (tab) => {
       if (tab === "Routines") setRoutineSection("routines");
@@ -1372,11 +1384,12 @@ function App() {
     side: sideShown && !!workAt && !chat,
     section: routineSection,
     setSection: setRoutineSection,
+    activityAllowed: placeAllowed("Activity"),
     activity: () => nav("Activity"),
     usage: () => nav("Usage"),
     waiting: (state.tasks ?? []).filter((t) => t.status === "blocked" || (t.status === "review" && !t.reviewerBotId)).length,
   };
-  const openWork = () => workPage(work.tabs.includes(workTab) ? workTab : work.tabs[0]);
+  const openWork = () => work.tabs.length ? workPage(work.tabs.includes(workTab) ? workTab : work.tabs[0]) : nav("Home");
   // The menu marks the place the page belongs to. A chat shows on Main (beside the bots) or in
   // Threads; Work is the place of every page under it, unless that page is on the menu itself.
   const menuSelected: Place | "All" | "" =
@@ -1486,7 +1499,7 @@ function App() {
           {sideShown ? <FoldSide fold={foldSide} what="side column" /> : (
             <button type="button" className="icon-btn" aria-label="Show side column" title={"Show side column (" + MOD + "B)"} onClick={foldSide}><PanelLeftOpen size={18} /></button>
           )}
-          {canChat && <button type="button" className="icon-btn newchat" aria-label="New chat" title="New chat" onClick={() => setModal("chat")}><SquarePen size={19} /></button>}
+          {canStart && <button type="button" className="icon-btn newchat" aria-label="New chat" title="New chat" onClick={() => setModal("chat")}><SquarePen size={19} /></button>}
         </div>
         <button type="button" className="team-search" aria-label="Search" title={"Search (" + MOD + "K)"} onClick={() => setPalette(true)}>
           <Search size={17} />{sideShown && <>Search<kbd>{MOD}K</kbd></>}
@@ -1687,7 +1700,7 @@ function App() {
             openSpace={openSpace}
             openRoutines={routines}
             openBot={() => botPage(deferredBot.id)}
-            newThread={canChat ? () => void newChat(deferredBot.id).catch(fail) : undefined}
+            newThread={canStart ? () => void newChat(deferredBot.id).catch(fail) : undefined}
           />
           </div>
         ) : deferredProfileBot ? (
@@ -1702,6 +1715,8 @@ function App() {
               routines={routines}
             />
           </div>
+        ) : deferredPage === "Wiki" && memberHost ? (
+          <TeamWiki key={host + ":" + member?.me.memberId + ":" + teamCan(state, "wiki") + ":" + teamCan(state, "wiki", "manage") + JSON.stringify(member?.me.role.pages)} state={state} />
         ) : deferredPage === "Wiki" ? (
           <WikiPage
             key={wikiTarget.n}
@@ -1753,7 +1768,7 @@ function App() {
               <HomePage
                 state={state}
                 actions={actions}
-                composer={canChat ? composer(
+                composer={canStart ? composer(
                   "home",
                   "Ask " + state.bots[0].name + "…",
                 ) : null}
@@ -1777,7 +1792,13 @@ function App() {
             {deferredPage === "Home" && state.bots.length === 0 && (
               <div className="empty">
                 {memberHost ? (
-                  "Your role can't see any bots. Ask the team owner for access."
+                  <div style={{ display: "grid", gap: 10, justifyItems: "center" }}>
+                    <strong>{member?.me.role.name ?? "Team member"}</strong>
+                    <span>No bots are shared with you.</span>
+                    {work.tabs.length > 0 && <button type="button" className="btn primary" onClick={openWork}>Open Work</button>}
+                    {placeAllowed("Wiki") && <button type="button" className="btn" onClick={() => wiki()}>Open Wiki</button>}
+                    <button type="button" className="btn quiet" onClick={() => settings("Team")}>Your access</button>
+                  </div>
                 ) : isNodeHost && state.nodeHost ? (
                   <div style={{ display: "grid", gap: 10, justifyItems: "center", maxWidth: 460 }}>
                     <strong>
@@ -1799,7 +1820,10 @@ function App() {
                 )}
               </div>
             )}
-            {deferredPage === "Projects" && (
+            {memberHost && (deferredPage === "Projects" || deferredPage === "Tasks") && (
+              <TeamWork key={host + ":" + member?.me.memberId} tab={deferredPage} state={state} work={work} openChat={open} />
+            )}
+            {!memberHost && deferredPage === "Projects" && (
               <ProjectsPage
                 key={projectTarget.n}
                 state={state}
@@ -1815,7 +1839,7 @@ function App() {
                 fail={fail}
               />
             )}
-            {deferredPage === "Tasks" && (
+            {!memberHost && deferredPage === "Tasks" && (
               <TasksPage state={state} target={taskTarget} openChat={open} work={work} fail={fail} />
             )}
             {deferredPage === "Routines" && (
@@ -1828,7 +1852,7 @@ function App() {
                 openToday={openToday}
               />
             )}
-            {deferredPage === "Usage" && (
+            {!memberHost && deferredPage === "Usage" && (
               <div className="page work-page usage-page">
                 <WorkBack back={openWork} side={work.side} />
                 <h1 className="page-title">Usage</h1>
@@ -1910,7 +1934,7 @@ function App() {
             )}
           </>
         )}
-        {modal === "chat" && canChat && (
+        {modal === "chat" && canStart && (
           <NewChat
             state={state}
             project={chatProject}

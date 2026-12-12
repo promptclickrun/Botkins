@@ -88,7 +88,7 @@ test("MockBackend and mobile link-host round-trip showRoutineChats per person an
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const team = {
     name: "Team",
-    roles: [{ id: "r_v", name: "Viewer", perms: { agents: ["view"], today: [], skills: [], mcp: [], plugins: [], settings: [] }, bots: "all" }],
+    roles: [{ id: "r_v", name: "Viewer", perms: { agents: ["view"], today: [], routines: ["view"], skills: [], mcp: [], plugins: [], settings: [] }, bots: "all" }],
     groups: [{ id: "g_v", name: "Viewers", roleId: "r_v" }],
     members: [{ id: "m_1", name: "Alex", groupId: "g_v", joinedAt: 1 }],
     invites: [],

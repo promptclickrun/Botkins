@@ -59,13 +59,20 @@ async function jsonFrom(context, path) {
 
 // ── How the team's parts are shown ──
 const botsText = (bots) => (bots === "all" ? "all bots" : bots.length ? bots.map((entry) => safe(entry.name ?? entry.id)).join(", ") : "no bots");
-const rightsLines = (rights) => SCOPES.map((scope) => "  " + scope.padEnd(9) + (rights[scope]?.length ? rights[scope].join(", ") : "none"));
+const rightsLines = (rights) => SCOPES.map((scope) => "  " + scope.padEnd(9) + (scope.length >= 9 ? " " : "") + (rights[scope]?.length ? rights[scope].join(", ") : "none"));
 const rightsShort = (rights) => SCOPES.filter((scope) => rights[scope]?.length).map((scope) => scope + ": " + rights[scope].join(" ")).join("; ") || "none";
+const limitsText = role => [
+  "Chat runtime · " + (role.isolated ? "Isolated" : "Standard"),
+  ...["pages", "workflows"].map(key => key + " · " + (Array.isArray(role[key]) ? role[key].map(safe).join(", ") || "none" : "all eligible")),
+];
+const projectsText = (role) => "Projects: " + (role.projects?.map((p) => safe(p.name ?? p.id)).join(", ") || "none");
 const roleText = (role) =>
   [
     safe(role.name) + "   " + role.id + (role.builtin ? "   (built in)" : ""),
     ...rightsLines(role.rights),
     "Bots: " + botsText(role.bots),
+    projectsText(role),
+    ...limitsText(role),
     role.groups.length ? "Groups: " + role.groups.map((entry) => safe(entry.name)).join(", ") + ". Members: " + role.members + "." : "No group has this role.",
   ].join("\n");
 const rolesTable = (roles) => (roles.length ? table(["NAME", "BOTS", "GROUPS", "MEMBERS", "ID"], roles.map((role) => [safe(role.name), role.bots === "all" ? "all" : role.bots.length, role.groups.map((entry) => safe(entry.name)).join(", "), role.members, role.id])) : "No roles.");
@@ -95,7 +102,10 @@ const teamText = (team) =>
   ].join("\n");
 
 /** What a change adds and takes away, in a line each. */
-const changeLines = (look) => [look.added.length ? "Adds: " + look.added.join(", ") + "." : null, look.removed.length ? "Takes away: " + look.removed.join(", ") + "." : null, look.bots.widens ? "Bots: more can be seen (" + botsText(look.bots.after === "all" ? "all" : look.bots.after.map((id) => ({ id }))) + ")." : null].filter(Boolean);
+const changeLines = (look) => [
+  look.projects && JSON.stringify(look.projects.before) !== JSON.stringify(look.projects.after)
+    ? "Projects: " + (look.projects.after.map(safe).join(", ") || "none") + "." : null,
+  look.added.length ? "Adds: " + look.added.join(", ") + "." : null, look.removed.length ? "Takes away: " + look.removed.join(", ") + "." : null, look.bots.widens ? "Bots: more can be seen (" + botsText(look.bots.after === "all" ? "all" : look.bots.after.map((id) => ({ id }))) + ")." : null].filter(Boolean);
 const MORE_ROOM = "This gives people more room, so it needs a yes.";
 
 export const teamCommands = {
@@ -106,6 +116,14 @@ export const teamCommands = {
       RIGHTS_HELP +
       ") and which bots they see. An invite is for a group. `botkins team invite` makes one and prints its code once: whoever has the code can ask to join, and each request still waits for your approval (`botkins team requests approve`). The commands that give people more room, and the ones that cannot be taken back, show the change first and ask; with no terminal they need --yes.",
     commands: {
+      audit: {
+        summary: "List the last 500 team events, newest first",
+        usage: "botkins team audit",
+        async run(context) {
+          const team = await call(context, "team.get");
+          context.print(team.audit ?? [], rows => rows.length ? table(["WHEN", "PERSON", "ACTION", "ITEM"], rows.map(e => [new Date(e.at).toISOString(), safe(e.name), safe(e.action), safe(e.target)])) : "No team activity yet.");
+        },
+      },
       show: {
         summary: "Show the team: its name, roles, groups, members, open invites and requests",
         usage: "botkins team show",
@@ -141,7 +159,7 @@ export const teamCommands = {
           },
           save: {
             summary: "Make a role, or change one: its name, its rights and its bots",
-            usage: "botkins team roles save [<role>] [--name <text>] [--from <role>] [--allow <right>…] [--deny <right>…] [--all-bots] [--bot <bot>…] [--no-bots] [--file <path>] [--yes]",
+            usage: "botkins team roles save [<role>] [--name <text>] [--from <role>] [--allow <right>…] [--deny <right>…] [--all-bots] [--bot <bot>…] [--no-bots] [--project <project>…] [--no-projects] [--page <path>… | --all-pages | --no-pages] [--workflow <id>… | --all-workflows | --no-workflows] [--isolated | --standard] [--file <path>] [--yes]",
             options: {
               name: { type: "string", value: "text", about: "The role's name (40 characters at most). A new role needs one" },
               from: { type: "string", value: "role", about: "A new role starts with the rights and bots of this role" },
@@ -149,8 +167,18 @@ export const teamCommands = {
               deny: { type: "string", multiple: true, value: "right", about: "Take a right away. The first right of a scope takes the whole scope" },
               "all-bots": { type: "boolean", about: "Members see every bot" },
               bot: { type: "string", multiple: true, value: "bot", about: "Members see only these bots (name or id). Give it more than once for more bots" },
+              project: { type: "string", multiple: true, value: "project", about: "Share selected projects by full name or id. Repeat for more projects" },
+              isolated: { type: "boolean", about: "Use isolated text chats in Docker and remove incompatible permissions" },
+              standard: { type: "boolean", about: "Use the standard host runtime" },
+              page: { type: "string", multiple: true, value: "path", about: "Share a wiki page by exact path. Repeat for more pages" },
+              workflow: { type: "string", multiple: true, value: "id", about: "Share a workflow by ID. Repeat for more workflows" },
+              "all-pages": { type: "boolean", about: "Share all wiki pages" },
+              "no-pages": { type: "boolean", about: "Share no wiki pages" },
+              "all-workflows": { type: "boolean", about: "Share all eligible workflows" },
+              "no-workflows": { type: "boolean", about: "Share no workflows" },
+              "no-projects": { type: "boolean", about: "Clear the selected projects" },
               "no-bots": { type: "boolean", about: "Members see no bot" },
-              file: { type: "string", value: "path", about: "The change as JSON: { name?, from?, perms?, allow?, deny?, bots? } (\"-\" reads standard input)" },
+              file: { type: "string", value: "path", about: "The change as JSON: { name?, from?, perms?, allow?, deny?, bots?, projects? } (\"-\" reads standard input)" },
               ...YES,
             },
             details:
@@ -166,13 +194,23 @@ export const teamCommands = {
               if (o.from !== undefined) change.from = o.from;
               if (o.allow?.length) change.allow = [].concat(change.allow ?? [], o.allow);
               if (o.deny?.length) change.deny = [].concat(change.deny ?? [], o.deny);
+              if (o.isolated && o.standard) throw usage("Choose one runtime.");
+              if (o.isolated || o.standard) change.isolated = !!o.isolated;
+              for (const key of ["page", "workflow"]) {
+                const all = o["all-" + key + "s"], none = o["no-" + key + "s"];
+                if ([all, none, o[key]?.length].filter(Boolean).length > 1) throw usage("Choose one " + key + " selection.");
+                if (all || none || o[key]?.length) change[key + "s"] = all ? "all" : none ? [] : o[key];
+              }
+              if (o.project?.length && o["no-projects"]) throw usage("Give --project or --no-projects.");
+              if (o.project?.length) change.projects = o.project;
+              if (o["no-projects"]) change.projects = [];
               if (o["all-bots"]) change.bots = "all";
               if (o["no-bots"]) change.bots = [];
               if (o.bot?.length) change.bots = o.bot;
               if (!Object.keys(change).length) throw usage("Give what the role has: --name, --allow, --deny, --all-bots, --bot or --no-bots (or --file).");
               const ref = context.args[0] ?? null;
               const look = await call(context, "team.look", "role", ref, change);
-              show(context, [look.isNew ? "A new role" + (look.from ? ", from " + safe(look.from.name) : "") + ", as it will be:" : "The role " + safe(look.before.name) + " (" + look.before.id + "), as it will be:", "  " + safe(look.after.name), ...rightsLines(look.after.rights), "  Bots: " + botsText(look.after.bots), ...(look.before ? [look.before.groups.length ? "Groups that have it: " + look.before.groups.map((entry) => safe(entry.name)).join(", ") + ". Members: " + look.before.members + "." : "No group has this role yet."] : []), ...(look.isNew ? [] : changeLines(look).length ? ["What changes:", ...changeLines(look).map((line) => "  " + line)] : ["No right or bot changes."]), ...(look.widens ? [MORE_ROOM] : [])].join("\n"));
+              show(context, [look.isNew ? "A new role" + (look.from ? ", from " + safe(look.from.name) : "") + ", as it will be:" : "The role " + safe(look.before.name) + " (" + look.before.id + "), as it will be:", "  " + safe(look.after.name), ...rightsLines(look.after.rights), "  Bots: " + botsText(look.after.bots), "  " + projectsText(look.after), ...limitsText(look.after), ...(look.before ? [look.before.groups.length ? "Groups that have it: " + look.before.groups.map((entry) => safe(entry.name)).join(", ") + ". Members: " + look.before.members + "." : "No group has this role yet."] : []), ...(look.isNew ? [] : changeLines(look).length ? ["What changes:", ...changeLines(look).map((line) => "  " + line)] : ["No right or bot changes."]), ...(look.widens ? [MORE_ROOM] : [])].join("\n"));
               if (look.widens && !(await confirm(context, "Save the role?"))) return EXIT.failed;
               const saved = await call(context, "team.saveRole", ref, change, look.widens ? { agreed: true } : undefined);
               context.print(saved, (done) => (done.created ? "Made the role " : "Saved the role ") + safe(done.name) + " (" + done.id + ").");
@@ -317,7 +355,7 @@ export const teamCommands = {
               const ref = one(context, "Name the request (the person's name or its id).");
               const look = await call(context, "team.look", "approve", ref, context.options.group);
               const asked = look.request;
-              show(context, ["This lets " + safe(asked.person ? asked.person + " (" + asked.name + ")" : asked.name) + " into the team, on " + (safe(asked.platform || asked.kind) || "a device") + ", " + ago(asked.at) + ".", look.group ? "Group: " + safe(look.group.name) + (look.role ? ", role " + safe(look.role.name) : "") + "." : "Group: the one of its invite.", ...(look.role ? ["Rights:", ...rightsLines(look.role.rights), "Bots they see: " + botsText(look.role.bots)] : []), "They can then use this computer's bots within those rights."].join("\n"));
+              show(context, ["This lets " + safe(asked.person ? asked.person + " (" + asked.name + ")" : asked.name) + " into the team, on " + (safe(asked.platform || asked.kind) || "a device") + ", " + ago(asked.at) + ".", look.group ? "Group: " + safe(look.group.name) + (look.role ? ", role " + safe(look.role.name) : "") + "." : "Group: the one of its invite.", ...(look.role ? ["Rights:", ...rightsLines(look.role.rights), "Bots they see: " + botsText(look.role.bots), projectsText(look.role)] : []), "They can then use this computer's bots within those rights."].join("\n"));
               if (!(await confirm(context, "Let this person in?"))) return EXIT.failed;
               context.print(await call(context, "team.approve", asked.id, { ...(look.group && context.options.group !== undefined && { group: look.group.id }), agreed: true }), (done) => "Approved. " + (done.member ? safe(done.member.name) + " is a member (" + done.member.id + ")." : "The person is a member now."));
             },

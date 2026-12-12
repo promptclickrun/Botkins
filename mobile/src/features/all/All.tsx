@@ -14,9 +14,9 @@ import { changedSpaces, isChatsPageUnread } from "@/features/chat/unread";
 import type { BoardScroll } from "@/features/home/BotBoard";
 import { SettingsButton } from "@/features/home/Home";
 import { openSearch } from "@/features/home/Search";
-import { useSpaces, useSpacesOn } from "@/features/spaces/data";
+import { useSpaces } from "@/features/spaces/data";
 import { taskCounts } from "@/features/work/overview";
-import { useBots, useCan, useChats, useMember, usePart, useRoutines } from "@/state/hooks";
+import { useBots, useChats, usePart, useRoutines } from "@/state/hooks";
 import { setPrefs, usePrefs } from "@/state/prefs";
 import { useWaitingCount } from "@/features/home/useWorkAccess";
 import { useApp } from "@/state/store";
@@ -24,7 +24,8 @@ import { BAR_MAX } from "@/state/tabs";
 import { BackdropLayer, brand, Glass, HoldMenu, IconButton, IconTile, Label, LinkBanner, radius, space, T, Tap, tint, useShape, useTheme } from "@/ui";
 import { countIn, type GridItem, type GridMetrics, moved, stepped } from "./grid";
 import { openPlace } from "./open";
-import { allItems, type AllState, CAPS, isPin, type PlaceId, placeLines, type PlaceLine, placesFor, placeTitle, savedFrom, type Zone, ZONE_TITLES } from "./places";
+import { usePlaces } from "./usePlaces";
+import { allItems, type AllState, CAPS, isPin, type PlaceId, placeLines, type PlaceLine, placeTitle, savedFrom, type Zone, ZONE_TITLES } from "./places";
 import { TileGrid } from "./TileGrid";
 
 const ICONS: Record<PlaceId, LucideIcon> = {
@@ -224,10 +225,7 @@ export default function All() {
   const bar = usePrefs((prefs) => prefs.bar);
   const order = usePrefs((prefs) => prefs.allOrder);
   const hidden = usePrefs((prefs) => prefs.allHidden);
-  const member = !!useMember();
-  const spacesOn = useSpacesOn();
-  const today = useCan("today", "view");
-  const available = useMemo(() => placesFor({ member, spaces: spacesOn && today, today }), [member, spacesOn, today]);
+  const available = usePlaces();
   const lines = useLines();
   const scroll: BoardScroll = { ref: useAnimatedRef<Animated.ScrollView>(), offset: useSharedValue(0), max: useSharedValue(0), edges: useSharedValue({ top: 0, bottom: 0 }) };
   const [dragging, setDragging] = useState(false);

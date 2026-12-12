@@ -19,6 +19,9 @@ const usePrefs = create(() => ({ ...START }));
 const prefs = { usePrefs, setPrefs: (patch: object) => usePrefs.setState(patch) };
 const workAccess = phoneModule("../src/features/home/useWorkAccess", { "@/state/link": {} });
 const hooks = phoneModule("../src/state/hooks", { "@/ui/useOnShow": {}, "./useAppActive": {}, "./link": {}, "./sessionActivity": activity });
+const places = phoneModule("../src/features/all/usePlaces", {
+  "@/state/hooks": hooks, "@/features/spaces/data": { useSpacesOn: () => true },
+});
 const insets = { top: 0, bottom: 0, right: 0, left: 0, tabRoom: 0 };
 const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24 };
 const ui = {
@@ -62,6 +65,7 @@ test("the bar shows the bot, the person's tabs and All; what waits off the bar i
   const tabs = Object.assign((props: object) => el("Tabs", props), { Trigger: Object.assign((props: object) => el("Trigger", props), { Badge: "Badge", Label: "Label", Icon: "Icon" }) });
   const { default: Layout } = phoneModule("../src/app/(tabs)/_layout", {
     "@/features/home/useWorkAccess": workAccess,
+    "@/features/all/usePlaces": places,
     "expo-router": { router: { navigate: (to: string) => void left.push(to) }, useSegments: () => segments },
     "react-native": { ...native, Platform: { OS: "ios", isPad: false } }, "react-native-safe-area-context": safeArea,
     "expo-symbols": { SymbolView: "Symbol" },
@@ -95,6 +99,13 @@ test("the bar shows the bot, the person's tabs and All; what waits off the bar i
   assert.equal(triggers().find((tab) => tab.name === "all")!.badge, "1", "now what waits in Work");
   await act(async () => usePrefs.setState({ bar: ["chats", "work"] }));
   assert.equal(triggers().find((tab) => tab.name === "all")!.badge, undefined);
+  const before = useApp.getState().parts;
+  const member = { meta: { you: { kind: "member" } }, team: { me: { role: { perms: { projects: ["view"] } } } } };
+  await act(async () => useApp.setState({ parts: member as never }));
+  assert.deepEqual(triggers().filter((tab) => !tab.hidden).map((tab) => tab.name), ["index", "work", "all"]);
+  assert.deepEqual(usePrefs.getState().bar, ["chats", "work"], "switching roles preserves personal pins");
+  await act(async () => useApp.setState({ parts: before }));
+  assert.deepEqual(triggers().filter((tab) => !tab.hidden).map((tab) => tab.name), ["index", "chats", "work", "all"]);
   assert.deepEqual(left, [], "the tab on show is still on the bar");
   segments = ["settings", "tabs"];
   await act(async () => usePrefs.setState({ bar: ["chats"] }));
@@ -111,6 +122,7 @@ test("the bar shows the bot, the person's tabs and All; what waits off the bar i
 test("iPad presents the same ordered tabs and badges at the bottom of the window", async (t) => {
   const { default: Layout } = phoneModule("../src/app/(tabs)/_layout", {
     "@/features/home/useWorkAccess": workAccess,
+    "@/features/all/usePlaces": places,
     "expo-router": { Tabs: Object.assign((p: object) => el("BottomTabs", p), { Screen: "Screen" }), useSegments: () => ["(tabs)", "index"], router: {} },
     "expo-router/native-tabs": { NativeTabs: Object.assign((p: object) => el("NativeTabs", p), { Trigger: Object.assign((p: object) => el("Trigger", p), { Label: "Label", Icon: "Icon", Badge: "Badge" }) }) },
     "expo-symbols": { SymbolView: "Symbol" },
@@ -135,6 +147,7 @@ test("iPad presents the same ordered tabs and badges at the bottom of the window
 test("a wide iPhone window (the Duo opened) keeps the native tabs; the tablet bar goes by isTablet", async (t) => {
   const { default: Layout } = phoneModule("../src/app/(tabs)/_layout", {
     "@/features/home/useWorkAccess": workAccess,
+    "@/features/all/usePlaces": places,
     "expo-router": { Tabs: Object.assign((p: object) => el("BottomTabs", p), { Screen: "Screen" }), useSegments: () => ["(tabs)", "index"], router: {} },
     "expo-router/native-tabs": { NativeTabs: Object.assign((p: object) => el("NativeTabs", p), { Trigger: Object.assign((p: object) => el("Trigger", p), { Label: "Label", Icon: "Icon", Badge: "Badge" }) }) },
     "expo-symbols": { SymbolView: "Symbol" },
@@ -159,6 +172,7 @@ const { TileGrid } = phoneModule("../src/features/all/TileGrid", {
   "react-native-worklets": { scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) }, "@/ui": ui,
 });
 const All = phoneModule("../src/features/all/All", {
+  "./usePlaces": places,
   "@/features/home/useWorkAccess": workAccess,
   "expo-router": { useScrollToTop() {}, router: { navigate: (to: string) => void went.push(to) } }, "lucide-react-native": { Search: "SearchIcon" }, "react-native": native, "react-native-reanimated": animated,
   "react-native-safe-area-context": safeArea, "@/features/home/Home": { SettingsButton: "SettingsButton" }, "@/features/home/Search": { openSearch() {} },

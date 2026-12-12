@@ -6,7 +6,7 @@ import { Alert, View } from "react-native";
 import { openChat as openChatRoute } from "@/features/chat/navigate";
 import type { ChannelNotifyTarget, ModelChoice } from "@/link/types";
 import { defaultProviderOf, describeChoice } from "@/features/models/shared";
-import { type RoutineEntry, useBots, useCan, useMember, useModelsFor, usePart, useProvidersFor, useRoutines, useSettings } from "@/state/hooks";
+import { type RoutineEntry, useBots, useCan, useMember, useModelsFor, useOwnsRoutine, usePart, useProvidersFor, useRoutines, useSettings } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { routineDefault } from "@/state/models";
 import { useApp } from "@/state/store";
@@ -130,10 +130,11 @@ export default function RoutineEditor() {
   const routines = useRoutines();
   const synced = useApp((state) => state.synced);
   const isNew = id === "new";
-  const canCreate = useCan("today", "create");
-  const canManage = useCan("today", "manage");
+  const canCreate = useCan("routines", "create");
+  const canManage = useCan("routines", "manage");
   const routine = routines.find((item) => item.id === id);
-  if (isNew ? !canCreate : !canManage) return <Sheet title="Routine"><EmptyState title="Your team role can't edit routines" /></Sheet>;
+  const owns = useOwnsRoutine(routine);
+  if (isNew ? !canCreate : !canManage || (routine && !owns)) return <Sheet title="Routine"><EmptyState title="Your team role can't edit routines" /></Sheet>;
   if (!isNew && !routine)
     return <Sheet title="Routine">{synced ? <EmptyState title="This routine is gone" action="Close" onAction={() => router.back()} /> : <Loading />}</Sheet>;
   return <Editor key={routine?.id ?? "new"} routine={routine} botId={botId ?? null} />;
@@ -147,8 +148,8 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
   const team = usePart("team");
   const phones = usePart("phones");
   const capabilities = meta?.capabilities;
-  const canUse = useCan("today", "use");
-  const canDelete = useCan("today", "delete");
+  const canUse = useCan("routines", "use");
+  const canDelete = useCan("routines", "delete");
   const [draft, setDraft] = useState<Draft>(() => draftOf(routine, botId ?? (shownBots.length === 1 ? shownBots[0].id : null), capabilities));
   const [saving, setSaving] = useState(false);
   // A saved routine shows its runs on a second tab ("routine-runs-v1"); an older computer has none.
