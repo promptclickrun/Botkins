@@ -8,7 +8,7 @@ import { useProfile } from '@/state/profile';
 import { useAppActive } from '@/state/useAppActive';
 import { Sheet, T, Tap, space, useTheme } from '@/ui';
 import { useMotion } from '@/ui/useMotion';
-import { inboxHeader } from '../../../../desktop/src/shared/inboxSky';
+import { inboxClock, inboxHeader } from '../../../../desktop/src/shared/inboxSky';
 import { INBOX_WEATHER_CREDIT } from '../../../../desktop/src/shared/inboxWeather';
 import { useInboxWeather } from './useInboxWeather';
 import { InboxCoast } from './InboxCoast';
@@ -27,30 +27,28 @@ export function useCoastViewport() {
 export function InboxDaybreak({ viewport, children }: { viewport: ReturnType<typeof useCoastViewport>; children?: ReactNode }) {
   const { colors } = useTheme();
   const focused = useIsFocused();
-  const active = useAppActive(focused && viewport.visible);
+  const active = useAppActive(focused);
+  const showing = active && viewport.visible;
   const [sheet, setSheet] = useState(false);
-  const moving = useMotion(active);
+  const moving = useMotion(showing);
   const you = usePart('meta')?.you;
   const name = useProfile(s => s.session?.name);
   const zone = usePart('settings')?.timezones?.home;
   const { weather, status, enable, disable } = useInboxWeather(active);
-  const [now, setNow] = useState(Date.now);
+  const [now, setNow] = useState(inboxClock);
   useEffect(() => {
-    if (!active) return;
-    const tick = () => setNow(Date.now());
+    if (!showing) return;
+    const tick = () => setNow(inboxClock());
     tick();
     const timer = setInterval(tick, 30000);
     return () => clearInterval(timer);
-  }, [active]);
+  }, [showing]);
   const person = you?.kind === 'member' ? you.name : name;
   const view = useMemo(() => inboxHeader(now, zone, person, weather, status), [now, zone, person, weather, status]);
   const { frame } = view;
   const Icon = !weather ? MapPin : frame.storm ? CloudLightning : frame.snow ? CloudSnow : frame.rain ? CloudRain :
     frame.cloud > 0.5 || frame.fog ? Cloud : frame.daylight < 0.5 ? Moon : Sun;
   const close = () => setSheet(false);
-  const credit = <Tap accessibilityRole="link" style={styles.link} onPress={() => void Linking.openURL(INBOX_WEATHER_CREDIT.url).catch(() => {})}>
-    <T variant="caption" style={{ backgroundColor: colors.canvas, borderRadius: 9, padding: 4, overflow: 'hidden', textDecorationLine: 'underline' }}>{INBOX_WEATHER_CREDIT.label}</T>
-  </Tap>;
   const allow = () => {
     close();
     if (status === 'denied') void Linking.openSettings().catch(() => {});
@@ -72,7 +70,6 @@ export function InboxDaybreak({ viewport, children }: { viewport: ReturnType<typ
       <Icon color={colors.ink} size={18} />
       <T variant="subhead" weight="600" style={{ flexShrink: 1 }}>{view.description}</T>
     </Tap>
-    {weather && <View style={{ marginBottom: -36, alignSelf: 'flex-start' }}>{credit}</View>}
     {sheet && <Modal animationType={moving ? 'slide' : 'none'} presentationStyle="pageSheet" onRequestClose={close} visible>
       <View style={{ flex: 1, backgroundColor: colors.canvas }}>
         <Sheet title="Local weather" onClose={close}>
@@ -80,7 +77,7 @@ export function InboxDaybreak({ viewport, children }: { viewport: ReturnType<typ
           <T color="muted">{view.details}</T>
           {!!view.action && <Tap onPress={allow} style={styles.link}><T weight="600">{status === 'denied' ? 'Open Settings' : view.action}</T></Tap>}
           {status !== 'idle' && <Tap style={styles.link} onPress={disable}><T>Turn off local weather</T></Tap>}
-          {credit}
+          <T variant="caption" color="muted" selectable>{INBOX_WEATHER_CREDIT.label}{'\n'}{INBOX_WEATHER_CREDIT.url}</T>
         </Sheet>
       </View>
     </Modal>}

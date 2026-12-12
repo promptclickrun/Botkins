@@ -3,7 +3,7 @@ import { CloudRain, CloudSnow, CloudLightning, Cloud, Moon, Sun, MapPin, X } fro
 import { memberTeam } from './teamAccess';
 import type { State } from './types';
 import { observeVisibleAnimation } from './visibleAnimation';
-import { inboxHeader } from './shared/inboxSky';
+import { inboxClock, inboxHeader } from './shared/inboxSky';
 import { INBOX_WEATHER_CREDIT } from './shared/inboxWeather';
 import { InboxCoast } from './InboxCoast';
 import { useInboxWeather } from './useInboxWeather';
@@ -14,19 +14,19 @@ export function InboxDaybreak({ state, children }: { state: State; children?: Re
   const sheet = useRef<HTMLDialogElement>(null);
   const [showing, setShowing] = useState(false);
   const [moving, setMoving] = useState(false);
-  const [now, setNow] = useState(Date.now);
+  const [now, setNow] = useState(inboxClock);
   useEffect(() => observeVisibleAnimation(el.current, (play, visible) => {
     setMoving(play === 'running');
     setShowing(visible);
   }), []);
   useEffect(() => {
     if (!showing) return;
-    const tick = () => setNow(Date.now());
+    const tick = () => setNow(inboxClock());
     tick();
     const id = window.setInterval(tick, 30000);
     return () => window.clearInterval(id);
   }, [showing]);
-  const { status, weather, enable, disable } = useInboxWeather(showing);
+  const { status, weather, enable, disable } = useInboxWeather();
   const name = memberTeam(state)?.me.name || state.profile?.profile?.name;
   const zone = state.settings?.timezones?.home;
   const view = useMemo(() => inboxHeader(now, zone, name, weather, status), [now, zone, name, weather, status]);
@@ -43,7 +43,6 @@ export function InboxDaybreak({ state, children }: { state: State; children?: Re
     <button type="button" className="daybreak-weather" aria-haspopup="dialog" onClick={() => sheet.current?.showModal()}>
       <Icon size={18} aria-hidden="true" />{view.description}
     </button>
-    {weather && <button type="button" className="daybreak-credit" onClick={() => void window.botkins.openLink(INBOX_WEATHER_CREDIT.url)}>{INBOX_WEATHER_CREDIT.label}</button>}
     <dialog ref={sheet} className="daybreak-sheet" aria-label="Local weather">
       <button type="button" aria-label="Close" className="daybreak-close" onClick={() => sheet.current?.close()}><X size={18} /></button>
       <h2>Local weather</h2>
@@ -51,7 +50,7 @@ export function InboxDaybreak({ state, children }: { state: State; children?: Re
       <p>{view.details}</p>
       {view.action && <button type="button" className="daybreak-enable" onClick={() => { sheet.current?.close(); enable(); }}>{view.action}</button>}
       {status !== 'idle' && <button type="button" onClick={disable}>Turn off local weather</button>}
-      <button type="button" className="daybreak-credit" onClick={() => void window.botkins.openLink(INBOX_WEATHER_CREDIT.url)}>{INBOX_WEATHER_CREDIT.label}</button>
+      <small className="daybreak-credit">{INBOX_WEATHER_CREDIT.label}<br />{INBOX_WEATHER_CREDIT.url}</small>
     </dialog>
   </section>;
 }

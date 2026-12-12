@@ -40,8 +40,6 @@
 }
 .daybreak-weather svg { flex-shrink: 0; }
 .daybreak-weather:hover { background: var(--canvas); }
-.daybreak > .daybreak-credit { display: block; font-size: 12px; max-width: 100%; margin: 4px 0 -24px; padding: 6px 8px; color: var(--ink); background: color-mix(in srgb,var(--canvas) 78%,transparent); border: none; border-radius: 12px; cursor: pointer; }
-.daybreak > .daybreak-credit:hover { text-decoration: underline; }
 .daybreak-sheet { background: var(--canvas); color: var(--ink); border: none; padding: 24px; margin: auto auto 18px; width: min(440px, calc(100% - 32px)); border-radius: 24px; }
 .daybreak-sheet::backdrop { background: rgb(0 0 0 / 30%); }
 .daybreak-sheet h2 { margin: 0 44px 24px 0; }
@@ -49,7 +47,7 @@
 .daybreak-sheet button { display: block; color: inherit; background: none; border: none; cursor: pointer; min-height: 40px; }
 .daybreak-sheet .daybreak-close { float: right; min-width: 40px; border-radius: 50%; background: var(--surface); }
 .daybreak-sheet .daybreak-enable { background: var(--accent); color: var(--on-accent); padding: 0 16px; border-radius: 20px; }
-.daybreak-sheet .daybreak-credit { padding: 0; color: var(--muted); text-decoration: underline; }
+.daybreak-credit { display: block; margin-top: 12px; color: var(--muted); overflow-wrap: anywhere; user-select: text; }
 @container (max-width: 620px) {
   .daybreak .daybreak-actions { top: 10px; right: 10px; }
   .daybreak h1 { max-width: 85%; margin-top: 18px; }

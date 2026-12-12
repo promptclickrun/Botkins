@@ -140,6 +140,11 @@ export function inboxForecast(data: { tempC: number; highC: number; lowC: number
   return { temperature: temperature(data.tempC) + (fahrenheit ? 'F' : 'C'), range, chance };
 }
 
+// Returning to the header within the same clock tick should not crossfade the entire sky.
+export function inboxClock() {
+  return Math.floor(Date.now() / 30_000) * 30_000;
+}
+
 export function inboxHeader(now: number, zone: string | null | undefined, name: string | undefined,
                             reading: (Conditions & Parameters<typeof inboxForecast>[0] & { observedAt: number }) | null,
                             status: string) {
