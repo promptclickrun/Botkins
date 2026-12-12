@@ -5,6 +5,51 @@ import test from "node:test";
 import { act, createElement } from "react";
 import { mount, phoneModule } from "./render-phone";
 
+test("scrolling past the coast pauses motion without dropping the forecast or repainting the sky", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 12, 12) });
+  const reading = { status: "ready", weather: {
+    observedAt: Date.now(), zone: "UTC", code: 63, cloudPct: 90, precipMm: 2, windKmh: 15, gustKmh: 20,
+    windDegrees: 90, tempC: 12, lowC: 6, highC: 16, precipChance: 70, sunrise: null, sunset: null,
+  } };
+  let focused = true;
+  const { InboxDaybreak } = phoneModule("../src/features/home/InboxDaybreak", {
+    "expo-router": { useIsFocused: () => focused },
+    "expo-linear-gradient": { LinearGradient: "Gradient" },
+    "lucide-react-native": { CloudRain: "Rain", MapPin: "Pin" },
+    "react-native": { View: "View", Modal: "Modal", StyleSheet: { create: s => s } },
+    "@/state/hooks": { usePart: () => undefined },
+    "@/state/profile": { useProfile: () => "Alex" },
+    "@/state/useAppActive": { useAppActive: enabled => enabled },
+    "@/ui": { Sheet: "Sheet", T: "Text", Tap: "Tap", space: {}, useTheme: () => ({ colors: {} }) },
+    "@/ui/useMotion": { useMotion: enabled => enabled },
+    "./InboxCoast": { InboxCoast: "Coast" },
+    "./useInboxWeather": { useInboxWeather: active => active ? reading : { weather: null, status: "idle" } },
+  });
+  const draw = (visible: boolean) => createElement(InboxDaybreak, { viewport: { visible } });
+  const { root, unmount } = await mount(draw(true));
+  t.after(unmount);
+  const coast = () => root.root.findByType("Coast").props;
+  const forecast = () => root.root.findByType("Tap").props;
+  const frame = coast().frame;
+  const label = forecast().accessibilityLabel;
+  assert.match(label, /Rain/);
+  for (const visible of [false, true]) {
+    t.mock.timers.tick(2000);
+    await act(async () => root.update(draw(visible)));
+    assert.equal(coast().active, visible);
+    assert.deepEqual(coast().frame, frame);
+    assert.equal(forecast().accessibilityLabel, label);
+  }
+  const credit = () => root.root.findAllByType("Text").filter(node => node.children.join("").includes("Deutscher Wetterdienst"));
+  assert.equal(credit().length, 0);
+  await act(async () => forecast().onPress());
+  assert.equal(credit().length, 1);
+  await act(async () => root.root.findByType("Sheet").props.onClose());
+  focused = false;
+  await act(async () => root.update(draw(true)));
+  assert.equal(forecast().accessibilityLabel, "Local weather");
+});
+
 function consentStore(saved: string | null = null, marker: string | null = saved) {
   const disk = { saved, marker, markerAtRemoval: undefined as string | null | undefined };
   class File {

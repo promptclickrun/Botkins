@@ -32,7 +32,9 @@ const result = await build({
   ` },
   plugins: [{ name: 'inbox-weather-source', setup(plugin) {
     plugin.onResolve({ filter: /\/useInboxWeather$/ }, () => ({ path: 'test', namespace: 'weather' }));
-    plugin.onLoad({ filter: /.*/, namespace: 'weather' }, () => ({ contents: 'export const useInboxWeather = () => window.demoReading' }));
+    plugin.onLoad({ filter: /.*/, namespace: 'weather' }, () => ({ contents: `
+      export const useInboxWeather = (active = true) => active ? window.demoReading : { status: 'idle', weather: null };
+    ` }));
   } }],
 });
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || chromium.executablePath() });
@@ -73,10 +75,20 @@ try {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.evaluate(() => window.show(10, 63, true, 'light'));
   await page.waitForFunction(() => document.getAnimations().some(a => a.playState === 'running'));
+  const forecast = page.locator('.daybreak-weather');
+  const label = await forecast.innerText();
+  assert.match(label, /Rain/);
+  const credit = page.getByText(/Deutscher Wetterdienst/);
+  assert.equal(await credit.isVisible(), false);
   await page.evaluate(() => window.scrollTo(0, 850));
   await page.waitForFunction(() => !document.getAnimations().some(a => a.playState === 'running'));
+  assert.equal(await forecast.innerText(), label);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.waitForFunction(() => document.getAnimations().some(a => a.playState === 'running'));
+  assert.equal(await forecast.innerText(), label);
+  await forecast.click();
+  assert.equal(await credit.isVisible(), true);
+  assert.equal(await page.getByRole('dialog').getByRole('button', { name: /Deutscher Wetterdienst/ }).count(), 0);
   assert.deepEqual(errors, []);
   console.log('Daybreak passed: 48 width, theme and condition combinations; sheet; motion; offscreen pause and resume.');
 } finally { await browser.close(); }
