@@ -993,7 +993,7 @@ export class Proactive {
     const ownerCtx = check.person === OWNER ? readOwnerProactiveContext(this.ws, botId) : null;
     const evaluation = await evaluateSuggestions(proposals.candidates, evidence, gate.learning, recent, {
       check, botId, now, signal, availablePrimaryDomains, timeZone: this.zone,
-      upkeep: this.ws.upkeep, model: this.ws.state.settings.upkeepModel,
+      upkeep: this.ws.upkeep,
       preferences: ownerCtx?.partsOff ? config.instructions : ownerCtx?.preferences ?? "",
       feedBrief: (this.ws.board?.getFeedBrief?.(check.person)?.text ?? "").trim().slice(0, FEED_BRIEF_MAX),
     });

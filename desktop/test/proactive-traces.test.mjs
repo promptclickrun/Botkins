@@ -183,16 +183,36 @@ test("verification uses the configured, disposable upkeep session and observes t
   assert.equal(ws.proactive.view("pip").log[0].reason, "verifier_unavailable");
 });
 
+test("a bot without an upkeep override verifies on its low-cost model", async (t) => {
+  const { ws, seen } = setup(t);
+  on(ws, "pip");
+  delete ws.state.settings.upkeepModel;
+  ws.bot("pip").model = { provider: "copilot", model: "large" };
+  ws.models = async () => [{ provider: "copilot", id: "little-mini" }];
+  const verify = ws.upkeep.runPassModel;
+  let selected;
+  ws.upkeep.runPassModel = (ctx, options) => {
+    selected = ctx.model;
+    return verify(ctx, options);
+  };
+  failedRun(ws, "nightly", "Nightly job");
+  seen.reply = (prompt) => JSON.stringify({ candidates: [{ method: "alert", refs: [packet(prompt)[0].id],
+    title: "Nightly job failed", why: "The run needs attention.", next: "Check the report." }] });
+  await tick(ws, "pip");
+  assert.deepEqual(selected, { provider: "copilot", model: "little-mini" });
+  assert.equal(ws.proactive.view("pip").log[0].outcome, "alerted");
+});
+
 test("an unavailable verifier holds the alert and reports a safe reason in Settings and the trace", async (t) => {
   const { ws, seen } = setup(t);
   on(ws, "pip");
-  const model = ws.state.settings.upkeepModel;
+  const resolveModel = ws.upkeep.resolveModel.bind(ws.upkeep);
   const privateText = "PRIVATE_CHECK_DATA";
   seen.reply = (prompt) => JSON.stringify({ candidates: [{ method: "alert", refs: [packet(prompt)[0].id],
     title: "Report failed", why: privateText, next: "Check the report." }] });
   let calls = 0;
   for (const mode of ["missing", "exception", "invalid"]) {
-    ws.state.settings.upkeepModel = mode === "missing" ? null : model;
+    ws.upkeep.resolveModel = mode === "missing" ? async () => null : resolveModel;
     ws.upkeep.runPassModel = async () => {
       calls++;
       if (mode === "exception") throw new Error(privateText);

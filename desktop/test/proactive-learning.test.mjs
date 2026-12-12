@@ -7,9 +7,9 @@ import { rememberRead } from "../desktop/proactive-verifier.mjs";
 import { stubVerifier, verdictFor } from "./fixtures/proactive-verdicts.mjs";
 
 function verifier(decide) {
-  const ws = { state: { settings: {} }, upkeep: { enabledFor: () => true } };
+  const ws = { state: { settings: {} }, upkeep: { enabledFor: () => true, resolveModel: async () => ws.state.settings.upkeepModel } };
   const calls = stubVerifier(ws, decide);
-  return { calls, botId: "pip", now, check: {}, upkeep: ws.upkeep, model: ws.state.settings.upkeepModel };
+  return { calls, botId: "pip", now, check: {}, upkeep: ws.upkeep };
 }
 
 const row = (method, vote) => ({ features: [method, "personal"], method, sources: ["memory"], vote });

@@ -117,9 +117,9 @@ function validateVerdict(verdict, candidate, evidence) {
 }
 
 /** One capped, disposable upkeep session per check. Only cited facts enter the packet. */
-export async function verifySuggestions(candidates, byId, { check, upkeep, botId, model, preferences, feedBrief, timeZone, now, signal } = {}) {
+export async function verifySuggestions(candidates, byId, { check, upkeep, botId, preferences, feedBrief, timeZone, now, signal } = {}) {
   const decisions = new Map();
-  if (!candidates.length || !model || !upkeep || signal?.aborted) return decisions;
+  if (!candidates.length || !upkeep || signal?.aborted) return decisions;
   const evidence = new Map();
   const pending = [];
   for (const candidate of candidates) {
@@ -142,6 +142,8 @@ export async function verifySuggestions(candidates, byId, { check, upkeep, botId
     if (!upkeep.enabledFor(botId, pass.id)) return decisions;
     const prompt = JSON.stringify({ now: new Date(now).toISOString(), timeZone, preferences, feedBrief, candidates: pending, evidence: [...evidence.values()] });
     if (prompt.length > 80_000) return decisions;
+    const model = await upkeep.resolveModel(botId, pass);
+    if (!model || signal?.aborted || !upkeep.enabledFor(botId, pass.id)) return decisions;
     const { text } = await upkeep.runPassModel({ botId, pass, model, signal }, { instructions, prompt });
     if (signal?.aborted || !upkeep.enabledFor(botId, pass.id)) return decisions;
     const { verdicts } = JSON.parse(text);
