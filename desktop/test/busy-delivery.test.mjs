@@ -150,6 +150,37 @@ test("project queue keeps different picks separate and interrupt starts the requ
     ["Start", "Do this first", "Wait", "Check it", "Summarize"]);
 });
 
+test("resetting effort or source queues a project message, while an ordinary follow-up steers", async (t) => {
+  const { ws, session } = busyWorkspace(t);
+  const id = ws.projects.projectChat(ws.projects.create({ name: "Site" }), "pip");
+  const model = { model: "model-a", provider: "copilot", source: "work", reasoningEffort: "high" };
+  t.mock.method(ws, "models", async () => [
+    { id: "model-a", provider: "copilot", available: true, efforts: ["high"] },
+    { id: "model-a", provider: "copilot", source: "work", available: true, efforts: ["high"] },
+  ]);
+  const done = ws.submit(id, "Start", { agent: { botId: "pip", model } });
+  await until("project reply", () => session.turns.length === 1);
+  const send = (text, pick) => ws.submit(id, text, { delivery: "steer", agent: { botId: "pip", model: pick } });
+  send("Reset effort", { ...model, reasoningEffort: undefined });
+  send("Reset source", { ...model, source: undefined });
+  send("Same pick", model);
+  send("No new pick");
+  await ws.active.get(id).steering;
+  assert.deepEqual(session.steers, ["Same pick", "No new pick"]);
+  const queued = ws.snapshot().queued[id];
+  assert.deepEqual(queued.map(q => [q.text, q.steerFailed]), [["Reset effort", true], ["Reset source", true]]);
+  session.finishCurrent();
+  await done;
+  for (const [index, expected] of [["work", undefined], [undefined, "high"]].entries()) {
+    await until("reset reply " + index, () => session.turns.length === index + 2);
+    const next = ws.active.get(id);
+    assert.deepEqual([next.route.choice.source, next.route.choice.reasoningEffort], expected);
+    session.finishCurrent();
+    await next.done;
+  }
+  assert.equal(ws.queues.has(id), false);
+});
+
 test("ordinary group chats still queue even with one named speaker", async (t) => {
   const { ws, session } = busyWorkspace(t);
   const id = ws.createGroupChat(["pip", "scout"]);

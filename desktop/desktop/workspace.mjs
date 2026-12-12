@@ -429,8 +429,9 @@ function matchesSteerTarget(task, { agent }) {
   if (!agent) return true;
   if (agent.botId !== task.speaker) return false;
   if (!agent.model) return true;
+  // Within an explicit pick, an omitted effort or source means Default, not a wildcard.
   return [task.run.agent?.model, task.route?.choice].some(choice =>
-    choice && Object.entries(agent.model).every(([key, value]) => choice[key] === value));
+    sameChoice(choice, agent.model) && choice.source === agent.model.source && choice.reasoningEffort === agent.model.reasoningEffort);
 }
 
 function canSteerMessage(task, item) {
