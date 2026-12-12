@@ -137,7 +137,7 @@ try {
   await page.waitForTimeout(250);
 
   // The threads column may start folded: show it.
-  const unfold = page.getByRole("button", { name: "Show threads", exact: true }).first();
+  const unfold = page.getByRole("button", { name: "Show side column", exact: true }).first();
   if (await unfold.isVisible().catch(() => false)) await unfold.click();
   const kids = page.locator(".cw-thread-kids").first();
   await kids.waitFor();

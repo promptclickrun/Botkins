@@ -70,7 +70,7 @@ test("preferences: a fixed list of keys, a value that fits, and a log line with 
   assert.match(shown.out, /^approval +ask$/m);
   assert.match(shown.out, /^clarificationInstructions +""$/m);
   assert.match(shown.out, /^notifications\.quietHours\.from +22:00$/m);
-  assert.match(shown.out, /^sidebar\.collapsed +on$/m);
+  assert.match(shown.out, /^sidebar\.collapsed +off$/m);
   const all = (await botkins(["preferences", "show", "--json"])).json();
   assert.deepEqual(Object.keys(all), PREFERENCE_KEYS);
   assert.equal(all.approval, "ask");
@@ -589,7 +589,7 @@ test("the commands are in `botkins help --json`, and the lists of the command li
   const { botkins } = await service(t);
   const help = (await botkins(["help", "--json"])).json();
   const area = (name) => help.areas.find((entry) => entry.name === name);
-  for (const [name, verbs] of Object.entries({ preferences: ["show", "set", "harnesses"], usage: ["show", "turns", "chat", "job", "prices", "export"], cache: ["show", "clear"], browser: ["clear-profile"], workspace: ["migrate", "status", "export", "stats", "prune"], "mac-tools": ["status", "set"] })) {
+  for (const [name, verbs] of Object.entries({ preferences: ["show", "set", "harnesses"], usage: ["show", "turns", "chat", "cache", "job", "prices", "export"], cache: ["show", "clear"], browser: ["clear-profile"], workspace: ["migrate", "status", "export", "stats", "prune"], "mac-tools": ["status", "set"] })) {
     assert.deepEqual(area(name).commands.map((command) => command.path[1]), verbs, name);
     for (const command of area(name).commands) assert.match(command.usage, /^botkins /);
   }

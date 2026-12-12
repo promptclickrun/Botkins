@@ -1,6 +1,5 @@
 // The side menu smoke, in an isolated data folder with the three test bots. No Copilot turns.
-// A new workspace shows the phone's places down a slim menu: Main, Threads and Work, then All, each
-// its icon from the Botkins navigation pack with its name under it. Settings › Side menu: a switch
+// Check the new expanded sidebar and an existing compact menu with saved pins. Settings › Side menu: a switch
 // puts a place on the menu or keeps it on the All page; the places on the menu are reordered by
 // keyboard (Move up / Move down) and by dragging, and the navigation follows; Reset to the usual
 // menu. Beside the menu is the side column, which lists what the place holds (your bots on Main);
@@ -30,7 +29,7 @@ if (shots) mkdirSync(shots, { recursive: true });
 // tiles on the All page.
 const SAVED = ["Home", "Today", "Chats", "Work", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"];
 const OFF = ["Today", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"];
-// The places a new menu shows: Main, Threads and Work, kept as Home, Chats and Work. On a computer
+// Exercise a saved three-place menu as well as the expanded default. On a computer
 // with Spaces, Today is a space, not a place: it is in what is saved, and not in Settings › Side menu.
 const USUAL = ["Home", "Chats", "Work"];
 /** A place as the window names it. */
@@ -66,7 +65,7 @@ const savedMenu = async () => {
 /** Whether the side column is folded away. */
 const folded = () => page.locator(".shell").evaluate((el) => !el.classList.contains("with-side"));
 const railWidth = () => page.locator(".shell > aside").evaluate((el) => Math.round(el.getBoundingClientRect().width));
-const columnWidth = () => page.locator(".sidecol").evaluate((el) => Math.round(el.getBoundingClientRect().width));
+const columnWidth = railWidth;
 async function shot(name) {
   if (!shots) return;
   for (const mode of ["light", "dark"]) {
@@ -107,7 +106,7 @@ async function fits(label) {
       })
       .map((b) => b.getAttribute("aria-label") || b.textContent);
     // The places scroll by themselves when there are many; what is outside them may not fall off the window.
-    const low = [...aside.querySelectorAll(":scope > .newchat, .sidebar-foot button")]
+    const low = [...aside.querySelectorAll(".team-head button, .sidebar-foot button")]
       .filter((b) => b.getBoundingClientRect().bottom > box.bottom + 0.5 || b.getBoundingClientRect().top < box.top - 0.5)
       .map((b) => b.getAttribute("aria-label") || b.textContent);
     return { out: [...out, ...low], sideways: aside.scrollWidth > aside.clientWidth + 1 };
@@ -164,11 +163,26 @@ async function rail(places, height) {
 try {
   await launch();
   spaces = await showsSpaces(page);
-  assert.deepEqual(await navOrder(), USUAL);
-  // ---- A new workspace: the slim menu, the side column folded away, and nobody has chosen that yet.
+  assert.deepEqual(await navOrder(), [...USUAL, "Projects", "Tasks", ...(spaces ? ["Spaces"] : [])]);
+  assert.equal(await folded(), false);
+  await expect(page.locator(".team-inbox")).toBeVisible();
+  const hostLabel = page.locator(".sidebar-foot .host-name");
+  await expect(hostLabel).toBeVisible();
+  assert.ok((await hostLabel.boundingBox()).width > 40, "computer name is readable in the expanded sidebar");
+  await page.locator(".team-inbox").click();
+  await expect(page.locator("main .inbox")).toBeVisible();
+  await page.locator(".inbox-activity").click();
+  await expect(page.getByRole("heading", { name: "Activity", exact: true, level: 1 })).toBeVisible();
+  await place("Home").click();
+  await expect(page.locator(".sidecol .bots-col")).toBeVisible();
+  await shot("team");
+  await fits("default team sidebar");
+  await page.evaluate((hidden) => window.botkins.setPreferences({ sidebar: { collapsed: true, hidden } }), OFF);
+  await expect.poll(navOrder).toEqual(USUAL);
+  // A previous workspace's compact menu keeps all saved places and their order.
   assert.equal(await folded(), true);
   assert.equal(await railWidth(), 72);
-  assert.deepEqual((await snap()).settings.sidebar, { order: SAVED, hidden: OFF, collapsed: true });
+  assert.deepEqual((await snap()).settings.sidebar, { order: SAVED, hidden: OFF, collapsed: true, picked: true });
   // A place has to be open for one to be the current place: All is.
   await place("All").click();
   await rail(USUAL, 54);
@@ -176,7 +190,7 @@ try {
   assert.deepEqual(await place("All").evaluate((el) => [el.getBoundingClientRect().width, el.getBoundingClientRect().height, el.querySelector("svg").getBoundingClientRect().width]), [56, 54, 20]);
   await fits("the menu 1190×830");
   await shot("sidebar");
-  console.log("A new workspace shows a slim side menu: Main, Threads and Work, then All, each the pack's icon over its name.");
+  console.log("The previous compact menu keeps Main, Threads, Work and All.");
 
   // ---- Settings › Side menu: Move up / Move down by keyboard; the navigation follows at once.
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -187,7 +201,7 @@ try {
   await expect(settings.getByRole("switch", { name: "Hide the side column" })).toBeChecked();
   const places = settings.getByRole("list", { name: "Places" });
   await expect(places.getByRole("listitem")).toHaveCount(shown(SAVED.filter((place) => place !== "Spaces")).length);
-  await expect(settings.getByRole("button", { name: "Reset to the usual menu" })).toBeDisabled();
+  await expect(settings.getByRole("button", { name: "Reset to the usual menu" })).toBeEnabled();
   await expect(settings.getByRole("button", { name: "Move Main up" })).toBeDisabled();
   // The menu's places come first, in its order, then the ones kept off it.
   const listed = () => places.getByRole("listitem").evaluateAll((els) => els.map((el) => el.dataset.place));
@@ -239,17 +253,16 @@ try {
 
   // ---- Reset.
   await settings.getByRole("button", { name: "Reset to the usual menu" }).click();
-  await expect.poll(navOrder).toEqual(shown(USUAL));
-  await expect.poll(savedOrder).toEqual(shown(USUAL));
-  assert.deepEqual((await snap()).settings.sidebar.hidden, OFF);
+  await expect.poll(navOrder).toEqual([...USUAL, "Projects", "Tasks", ...(spaces ? ["Spaces"] : [])]);
+  await expect.poll(savedOrder).toEqual([...USUAL, "Projects", "Tasks"]);
+  assert.deepEqual((await snap()).settings.sidebar.hidden, ["Today", "Routines", "Wiki", "Market", "Activity", "Usage"]);
   await expect(settings.getByRole("button", { name: "Reset to the usual menu" })).toBeDisabled();
   console.log("Reset to the usual menu puts the places back, and the ones it keeps on the All page.");
 
   // Spaces is a switch of its own here: on, it is a place on the menu; off, a tile on the All page.
   if (spaces) {
     const section = settings.getByRole("switch", { name: "Show your spaces" });
-    await expect(section).not.toBeChecked();
-    await section.click();
+    await expect(section).toBeChecked();
     await expect.poll(async () => (await snap()).settings.sidebar.hidden.includes("Spaces")).toBe(false);
     await expect(place("Spaces")).toHaveCount(1);
     await section.click();
@@ -259,6 +272,8 @@ try {
   }
 
   // A menu to keep across the relaunch: Wiki on it, and Main down two places.
+  await onMenu("Projects").click();
+  await onMenu("Tasks").click();
   await onMenu("Wiki").click();
   await expect.poll(navOrder).toEqual(shown([...USUAL, "Wiki"]));
   await settings.getByRole("button", { name: "Move Main down" }).click();
@@ -276,9 +291,9 @@ try {
   assert.equal(await folded(), true);
   await shot("main-row");
   // Opening the column is the person's choice, and is saved as one.
-  await page.getByRole("button", { name: "Show your bots", exact: true }).click();
+  await page.getByRole("button", { name: "Show side column", exact: true }).click();
   await expect.poll(folded).toBe(false);
-  await expect.poll(railWidth).toBe(72);
+  await expect.poll(railWidth).toBe(284);
   await expect.poll(columnWidth).toBe(284);
   await expect.poll(savedMenu).toEqual({ order: kept, collapsed: false, picked: true });
   const bots = page.getByRole("complementary", { name: "Your bots" });
@@ -311,7 +326,7 @@ try {
   await expect(bots.locator(".botcard-wrap.selected")).toContainText(otherName);
   await expect(page.locator(".chathead").getByRole("heading", { name: otherName })).toBeVisible();
   // The column's own button folds it away again.
-  await bots.getByRole("button", { name: "Hide your bots" }).click();
+  await page.getByRole("button", { name: "Hide side column" }).click();
   await expect.poll(folded).toBe(true);
   await expect.poll(async () => (await snap()).settings.sidebar.collapsed).toBe(true);
   await expect(botrow.locator(".botrow-tag")).toContainText(otherName);
@@ -390,7 +405,7 @@ try {
   assert.deepEqual(await navOrder(), kept);
   assert.equal(await folded(), false);
   await expect(page.getByRole("complementary", { name: "Your bots" }).locator(".botcard-wrap.selected")).toContainText("Pip");
-  await page.getByRole("complementary", { name: "Your bots" }).getByRole("button", { name: "Hide your bots" }).click();
+  await page.getByRole("button", { name: "Hide side column" }).click();
   await expect.poll(folded).toBe(true);
   console.log("The places, their order and the open column survive a relaunch, and the window opens on Main, the bot it last showed.");
 

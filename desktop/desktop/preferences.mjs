@@ -256,22 +256,16 @@ export function canvasColor(appearance, dark) {
  * menu, or in Settings › Side menu.
  */
 export const SIDEBAR = ["Home", "Today", "Chats", "Work", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"];
-/**
- * The places a new menu shows: the phone's bar. Home is shown as Main and Chats as Threads
- * (src/places.ts placeLabel); All follows them. Today, Spaces and the rest are tiles on All until
- * the person pins them.
- */
-export const SIDEBAR_USUAL = ["Home", "Chats", "Work"];
+/** Default desktop pins. A saved hidden list always wins, including an empty one. */
+export const SIDEBAR_USUAL = ["Home", "Chats", "Work", "Projects", "Tasks", "Spaces"];
 /** The six places of a side menu from before places could be taken off it: it showed them all, and the spaces. */
 const SIDEBAR_BEFORE = ["Home", "Today", "Chats", "Work", "Wiki", "Market"];
-/** The usual side menu shows icons only; a person opens it with its button, the shortcut or Settings › Side menu. */
-const ICONS_ONLY = true;
+const ICONS_ONLY = false;
 const places = (list) => [...new Set(list.filter((item) => SIDEBAR.includes(item)))];
 
 /**
  * The places off the menu for a setting saved before `hidden` was kept. A person who had put the
- * six places in their own order keeps all six on the menu; one who never did gets the usual, shorter
- * menu. Either way the places added since start off the menu.
+ * six places in their own order keeps all six on the menu; one who never did gets today's menu.
  */
 function hiddenBefore(order) {
   const six = places(order).filter((item) => SIDEBAR_BEFORE.includes(item));

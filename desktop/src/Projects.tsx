@@ -54,6 +54,8 @@ import {
   type DesktopIndexRow,
   type DesktopIndexRowKey,
 } from "./projectLogic";
+import { projectAttention, type AttentionItem } from "./projectWorkspaceLogic";
+import { inboxDecisions } from "./inboxQueue";
 const api = window.botkins;
 const COLORS: ProjectColor[] = ["coral", "amber", "green", "teal", "blue", "violet", "pink", "gray"];
 const clean = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
@@ -105,6 +107,7 @@ export default function Projects({
   const [creating, setCreating] = useState(false);
   const project = state.projects?.find((p) => p.id === selected);
   const projects = sortedProjects(state);
+  const decisions = useMemo(() => inboxDecisions(state), [state.tasks, state.requests, state.team, state.remote]);
   return (
     <div className={"page work-page " + (project ? "project-page-wrap" : "projects-page")}>
       {project ? (
@@ -147,7 +150,7 @@ export default function Projects({
               <ul className="edit-list project-list group">
                 {projects.map((p) => (
                   <li key={p.id} className="link-row">
-                    <ProjectRow state={state} project={p} open={() => choose(p.id)} />
+                    <ProjectRow state={state} project={p} attention={projectAttention(state, p.id, decisions)} open={() => choose(p.id)} />
                   </li>
                 ))}
               </ul>
@@ -169,11 +172,13 @@ export default function Projects({
   );
 }
 
-function ProjectRow({ state, project: p, open }: { state: State; project: Project; open: () => void }) {
+function ProjectRow({ state, project: p, attention, open }: { state: State; project: Project; attention: AttentionItem[]; open: () => void }) {
   const todo = p.todos.filter((t) => !t.done).length;
   // As the project's own page counts them: an archived chat is not listed there.
   const chats = state.chats.filter((c) => c.projectId === p.id && !c.archived && !c.projectChat).length;
+  const openTasks = (state.tasks ?? []).filter((t) => t.projectId === p.id && t.kind !== "epic" && t.status !== "archived" && t.status !== "done").length;
   const panels = state.panels.filter((x) => x.projectId === p.id).length;
+  const blocked = attention.some((item) => item.tone === "negative");
   return (
     <button className="record-row" onClick={open}>
       <span className={"project-tile project-color " + (p.color ?? "")} aria-hidden="true">
@@ -182,11 +187,22 @@ function ProjectRow({ state, project: p, open }: { state: State; project: Projec
       <span className="row-main">
         <span className="row-title">{p.name}</span>
         <span className="row-sub">
-          {[p.folder ? p.folder.split(/[\\/]/).pop() : p.description?.split("\n")[0], plural(chats, "chat"), plural(todo, "open to-do"), panels ? plural(panels, "panel") : ""]
+          {[
+            p.folder ? p.folder.split(/[\\/]/).pop() : p.description?.split("\n")[0],
+            plural(chats, "chat"),
+            openTasks ? plural(openTasks, "open task") : "",
+            plural(todo, "open to-do"),
+            panels ? plural(panels, "panel") : "",
+          ]
             .filter(Boolean)
             .join(" · ")}
         </span>
       </span>
+      {attention.length > 0 && (
+        <span className={"pw-status " + (blocked ? "negative" : "needs-you")}>
+          {attention.length === 1 ? attention[0].badge : attention.length + " need you"}
+        </span>
+      )}
       {p.lastUsed > 0 && (
         <time className="row-value" title="Last used">
           {dateLabel(p.lastUsed)}

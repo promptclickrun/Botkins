@@ -8,11 +8,8 @@
 // (test/places.test.mjs).
 export type Place = "Home" | "Today" | "Chats" | "Work" | "Projects" | "Tasks" | "Routines" | "Spaces" | "Wiki" | "Market" | "Activity" | "Usage";
 export const PLACES: Place[] = ["Home", "Today", "Chats", "Work", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"];
-/**
- * The places a new menu shows: the phone's bar (Main, Threads, Work), and All after them. Today,
- * Spaces and the rest are tiles on All until the person pins them.
- */
-export const USUAL_MENU: Place[] = ["Home", "Chats", "Work"];
+/** Default pins. Inbox and All are fixed destinations outside the editable order. */
+export const USUAL_MENU: Place[] = ["Home", "Chats", "Work", "Projects", "Tasks", "Spaces"];
 
 const isPlace = (name: string): name is Place => (PLACES as string[]).includes(name);
 type Saved = { order?: string[]; hidden?: string[] } | undefined;

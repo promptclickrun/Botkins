@@ -1,0 +1,205 @@
+/* The queue and the reading pane scroll independently. Size against the available pane,
+   not the window: the desktop sidebar can change width without a window resize. */
+.inbox {
+  container: inbox / inline-size;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: calc(14px * var(--text-scale));
+}
+.inbox-queue, .inbox-reader, .inbox-sheet {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.inbox-queue {
+  width: clamp(272px, 34%, 360px);
+  padding: 0 13px;
+  background: color-mix(in srgb, var(--surface) 70%, var(--canvas));
+  border-right: 1px solid var(--line);
+}
+.inbox-queue:only-child { width: 100%; border: 0; }
+.inbox-heading, .inbox-toolbar, .inbox-byline, .inbox-foot, .inbox-actions,
+.inbox-list h2, .inbox-foot > span, .inbox-byline > span:last-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.inbox-heading { padding: 21px 9px 0; }
+.inbox-heading h1 {
+  flex: 1;
+  font: 700 calc(25px * var(--text-scale))/1.25 var(--font-display);
+  letter-spacing: -.03em;
+}
+.inbox-tool {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  color: var(--muted);
+  border-radius: var(--radius-sm);
+}
+.inbox-tool[aria-pressed="true"] { color: var(--accent-text); background: var(--accent-soft); }
+.inbox-tool:disabled, .inbox .btn:disabled, .inbox .request-controls button:disabled { opacity: .55; }
+.inbox-list, .inbox-scroll { flex: 1; overflow: auto; overscroll-behavior: contain; }
+.inbox-list { padding: 20px 0; margin: 0 -5px; padding-inline: 5px; }
+.inbox-list section + section { margin-top: 21px; }
+.inbox-list h2 {
+  padding: 0 12px 8px;
+  font: 600 1em/1.4 var(--font-body);
+  color: var(--muted);
+}
+.inbox [data-group="needs"] { color: var(--warning); }
+.inbox-list h2 span, .inbox-activity svg:last-child, .inbox-foot > span, .inbox-position { margin-left: auto; }
+.inbox-item {
+  width: 100%;
+  min-height: 74px;
+  padding: 10px 9px;
+  text-align: left;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+}
+.inbox-item[aria-current] {
+  border-color: color-mix(in srgb, var(--accent) 15%, var(--line));
+  background: var(--accent-soft);
+}
+.inbox-face { display: inline-grid; place-items: center; color: var(--muted); flex: none; }
+.inbox-item-text, .inbox-byline > div { flex: 1; min-width: 0; }
+.inbox-item strong, .inbox-item small, .inbox-context, .inbox-toolbar .inbox-link span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inbox-item strong { font-weight: 600; }
+.inbox-item small, .inbox-byline small { display: block; margin-top: 2px; font-size: .94em; color: var(--muted); }
+.inbox-item time { align-self: flex-start; margin-top: 6px; font-size: .83em; color: var(--muted); white-space: nowrap; }
+.inbox-item time, .inbox-position, .inbox-list h2 span { font-variant-numeric: tabular-nums; }
+.inbox-activity {
+  min-height: 62px;
+  margin: 0 8px;
+  padding: 0;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}
+.inbox-empty { display: grid; place-items: center; gap: 12px; margin: 12vh 0 0; color: var(--muted); }
+.inbox-reader { flex: 1; overflow-wrap: anywhere; }
+.inbox-reader:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.inbox-toolbar {
+  min-height: 62px;
+  margin: 0 24px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  gap: 6px;
+}
+.inbox-position { flex: none; white-space: nowrap; }
+.inbox-link {
+  color: var(--accent-text);
+  font-weight: 600;
+  min-height: 34px;
+  padding: 4px;
+  border-radius: var(--radius-sm);
+  min-width: 0;
+  gap: 6px;
+}
+.inbox-link svg { flex: none; }
+.inbox-return { display: none; }
+.inbox-scroll { padding: 0 clamp(24px, 4.4cqi, 52px); }
+.inbox-sheet { max-width: 700px; min-height: 100%; margin: auto; padding-top: 32px; }
+.inbox-byline { gap: 12px; min-height: 50px; margin-bottom: 20px; }
+.inbox-byline strong { font-size: 1.15em; font-weight: 600; }
+.inbox-byline > span:last-child { font-size: .9em; }
+.inbox-byline > span[data-group="finished"] { color: var(--muted); }
+.inbox-byline > span[data-group="working"] { color: var(--success); }
+.inbox-subject, .inbox .request-title {
+  font: 700 calc(28px * var(--text-scale))/1.25 var(--font-display);
+  letter-spacing: -.03em;
+  margin: 0 0 10px;
+}
+.inbox-output, .inbox .ask-summary {
+  color: var(--ink-2);
+  font-size: calc(15px * var(--text-scale));
+  line-height: 1.6;
+  white-space: pre-wrap;
+  user-select: text;
+  margin-bottom: 18px;
+}
+.inbox-actions { justify-content: flex-end; flex-wrap: wrap; margin: 12px 0 24px; }
+.inbox-review label { display: grid; gap: 6px; font-weight: 600; }
+.inbox-review textarea { min-width: 0; font-weight: 400; }
+.inbox-foot {
+  margin-top: auto;
+  padding: 15px 0;
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--muted);
+  font-size: .94em;
+}
+.inbox-foot:empty { display: none; }
+.inbox-foot kbd { padding: 0 5px; font-size: .9em; border: 1px solid var(--line); border-radius: 5px; }
+
+/* Let the existing full request panel use the reading pane rather than the composer's short slot. */
+.inbox .request-panel, .inbox .request-panel form, .inbox .request-scroll {
+  flex: none;
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.inbox .request-heading, .inbox .ask-head {
+  justify-content: flex-start;
+  padding: 0;
+  height: auto;
+  min-height: 50px;
+  margin-bottom: 20px;
+  font-size: 1.12em;
+}
+.inbox .request-member { margin: 0 0 12px; }
+.inbox .request-scroll .ask-always { display: flex; width: fit-content; }
+.inbox .request-scroll input[type="checkbox"] { accent-color: var(--accent); }
+.inbox .ask-details div { grid-template-columns: minmax(66px, 96px) minmax(0, 1fr); }
+.inbox .ask-options { margin: 18px 0; }
+.inbox .ask-option {
+  min-height: 56px;
+  padding: 12px 15px;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 12px;
+  font-size: 1em;
+  border-radius: var(--radius);
+}
+.inbox .ask-mark { width: 18px; height: 18px; margin-top: 0; }
+.inbox .ask-option-words small, .inbox .ask-head-words small { font-size: calc(13px * var(--text-scale)); }
+.inbox .request-controls { padding: 6px 0 20px; gap: 8px; }
+.inbox .request-controls button, .inbox .btn {
+  height: auto;
+  min-height: 38px;
+  padding: 7px 14px;
+  border-radius: 10px;
+  font-size: .95em;
+  white-space: normal;
+}
+.inbox .request-scroll pre { max-width: 100%; overflow: auto; user-select: text; }
+.inbox .request-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+@container inbox (max-width: 680px) {
+  .inbox-queue { width: 100%; border: 0; }
+  .inbox[data-reading="true"] .inbox-queue, .inbox[data-reading="false"] .inbox-reader { display: none; }
+  .inbox .inbox-return { display: inline-flex; }
+  .inbox-toolbar { margin: 0 10px; gap: 3px; min-height: 52px; }
+  .inbox-sheet { padding-top: 20px; }
+  .inbox-scroll { padding: 0 18px; }
+  .inbox-subject, .inbox .request-title { font-size: calc(23px * var(--text-scale)); }
+  .inbox .ask-head { flex-wrap: wrap; }
+  .inbox .ask-head-words { flex-basis: 150px; }
+  .inbox-foot > span { display: none; }
+}

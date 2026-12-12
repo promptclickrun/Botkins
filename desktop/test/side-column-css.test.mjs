@@ -68,7 +68,7 @@ test("Main mode side column pins .bots-head above scrollable .bots-scroll so chi
   assert.match(redoCss, /\.sidecol-resizer\s*\{[\s\S]*?cursor:\s*col-resize/);
   // BotCard keeps HostChip and Primary off `.botcard-top` so names own Line 1.
   const topLines = [...pagesTsx.matchAll(/<span className="botcard-top">([\s\S]*?)<\/span>/g)].map((m) => m[1]);
-  assert.ok(topLines.length >= 2, "expected spotlight and row .botcard-top blocks in Pages.tsx");
+  assert.ok(topLines.length, "expected a bot name row");
   for (const block of topLines) {
     assert.doesNotMatch(block, /HostChip|botbadge/, "badges must not share .botcard-top with the bot name");
   }
@@ -92,8 +92,8 @@ test("sideColumnWidth defaults and clamps safely across viewport sizes", () => {
   assert.equal(clampSideColumnWidth(400, 1440), 400);
 
   // Narrow viewport caps max width so the main chat pane keeps at least 360px.
-  assert.equal(maxSideColumnWidth(760), 328);
-  assert.equal(clampSideColumnWidth(450, 760), 328);
+  assert.equal(maxSideColumnWidth(760), 392);
+  assert.equal(clampSideColumnWidth(450, 760), 392);
   assert.equal(maxSideColumnWidth(500), SIDE_COL_MIN);
 });
 

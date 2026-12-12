@@ -59,11 +59,13 @@ test("status: installed with its version, or not installed with Pi's install com
   assert.deepEqual(status.install, { url: "https://pi.dev", command: "curl -fsSL https://pi.dev/install.sh | sh" });
 });
 
-test("a turn starts Pi in RPC mode on Botkins' own folder, streams the reply, and reports usage", { skip }, async () => {
+test("a turn starts Pi in RPC mode on Botkins' own folder, streams the reply, and reports usage", { skip }, async (t) => {
   const { provider, dir, seen } = setup();
+  t.after(() => provider.stop());
   const session = await provider.openSession(spec());
   const events = [];
   session.on((event) => events.push(event));
+  const sentAt = Date.now();
   const { text } = await session.send({ prompt: "hello" });
   assert.equal(text, "echo: hello");
   assert.deepEqual(
@@ -71,7 +73,9 @@ test("a turn starts Pi in RPC mode on Botkins' own folder, streams the reply, an
     ["echo", ": hello"],
   );
   // pi-ai's input is the uncached input; its cache write reaches the run (it was dropped before).
-  assert.deepEqual(events.find((e) => e.type === "assistant.usage").data, { inputTokens: 100, outputTokens: 7, cacheReadTokens: 20, cacheWriteTokens: 3, model: "opus" });
+  const { at, ...usage } = events.find((e) => e.type === "assistant.usage").data;
+  assert.ok(Number.isInteger(at) && at >= sentAt && at <= Date.now());
+  assert.deepEqual(usage, { inputTokens: 100, outputTokens: 7, cacheReadTokens: 20, cacheWriteTokens: 3, model: "opus" });
   assert.deepEqual(events.find((e) => e.type === "session.usage_info").data, { currentTokens: 130, tokenLimit: 1000 });
   const { started } = seen().find((entry) => entry.started);
   assert.equal(started.agentDir, join(dir, "agent"), "the person's own ~/.pi is left alone");
@@ -89,7 +93,6 @@ test("a turn starts Pi in RPC mode on Botkins' own folder, streams the reply, an
   assert.match(started.described.servers.old.headers.Authorization, /^Bearer /);
   assert.equal(started.described.prompt, "You are Testy.");
   await session.close();
-  await provider.stop();
 });
 
 test("the file the extension reads is the user's own, and goes when Pi stops", { skip }, async () => {
@@ -765,5 +768,4 @@ test("Pi rejects sessions with missing model ID cleanly before spawning Pi", { s
   assert.throws(() => session.target(), /no model ID was provided/);
   await session.close();
 });
-
 

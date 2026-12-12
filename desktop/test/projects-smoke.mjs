@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { atHome, home } from "./welcome-helper.mjs";
 import { openToday } from "./spaces-helper.mjs";
-import { seedApp } from "./starter.mjs";
+import { seedApp, Workspace } from "./starter.mjs";
 import { fileDetails } from "../desktop/artifact-files.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-cp-ui-"));
@@ -40,16 +40,14 @@ const errors = [];
 const button = (name, scope = page) => scope.getByRole("button", { name, exact: true });
 const snap = () => page.evaluate(() => window.botkins.snapshot());
 const sidebar = (name) => page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name, exact: true });
-// Projects are the middle tab of Work.
 const openProjects = async () => {
-  await sidebar("Work").click();
-  await page.getByRole("tab", { name: "Projects", exact: true }).click();
-  await expect(page.getByRole("tab", { name: "Projects", exact: true })).toHaveAttribute("aria-selected", "true");
+  await sidebar("Projects").click();
+  await expect(sidebar("Projects")).toHaveAttribute("aria-current", "page");
 };
-// A project's row opens its own chat ("project-chat-v1"); its name at the top of the threads rail opens its details.
+// A project's row opens Studio. Plan leads to its settings.
 const openDetails = async (name) => {
   await page.locator(".record-row", { hasText: name }).click();
-  await page.getByRole("navigation", { name: "Threads in " + name }).getByRole("button", { name, exact: true }).click();
+  await button("Project settings").click();
   await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
 };
 const theme = (mode) => page.evaluate((mode) => window.botkins.setPreferences({ appearance: { theme: mode } }), mode);
@@ -79,13 +77,7 @@ try {
   assert.equal(initial.settings.access.allBots, true, "access is global by default");
 
   // 1. A project, with to-dos.
-  await expect(sidebar("Projects")).toHaveCount(0);
-  await sidebar("Work").click();
-  await expect(page.getByRole("heading", { name: "Work", exact: true })).toBeVisible();
-  await expect(page.getByRole("tablist", { name: "Work" }).getByRole("tab")).toHaveText(["Routines", "Projects", "Tasks"]);
-  await expect(page.getByRole("tab", { name: "Routines", exact: true })).toHaveAttribute("aria-selected", "true");
-  await page.getByRole("tab", { name: "Projects", exact: true }).click();
-  await expect(sidebar("Work")).toHaveAttribute("aria-current", "page");
+  await openProjects();
   await expect(page.getByRole("heading", { name: "Start a project" })).toBeVisible();
   await button("New project").first().click();
   const create = page.getByRole("dialog", { name: "New project" });
@@ -95,9 +87,7 @@ try {
   await create.getByLabel("Description").fill("Move the mailboxes to the cloud by Q3.");
   await button("Create project", create).click();
   // A new project opens on its own chat ("project-chat-v1"); its details are one step further.
-  const threadsRail = page.getByRole("navigation", { name: "Threads in Mail migration" });
-  await expect(threadsRail).toBeVisible();
-  await threadsRail.getByRole("button", { name: "Mail migration", exact: true }).click();
+  await button("Project settings").click();
   await expect(page.getByRole("heading", { name: "Mail migration", level: 1 })).toBeVisible();
   await expect(page.locator(".project-meta")).toHaveCount(0);
   const project = (await snap()).projects.find((p) => p.name === "Mail migration");
@@ -228,12 +218,13 @@ try {
   // 3. Global access off: Scout has no grant and is blocked in the UI and the backend. So is Pip.
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("tab", { name: "Access" }).click();
+  await settings.getByRole("tab", { name: "Permissions", exact: true }).click();
+  await settings.getByRole("button", { name: /^Bots\b/ }).click();
   const global = settings.getByRole("switch", { name: "All bots can use every project" });
   await expect(global).toBeChecked();
   await global.click();
   await expect(global).not.toBeChecked();
-  await expect(settings.getByRole("region", { name: "Access by bot" })).toContainText("No projects");
+  await expect(settings.getByRole("region", { name: "Bots" })).toContainText("No projects");
   assert.equal((await snap()).settings.access.allBots, false);
   await shot("settings-access", settings);
   await settings.getByRole("button", { name: "Close dialog" }).click();
@@ -262,7 +253,8 @@ try {
   await openDetails("Mail migration");
   await menu.getByRole("button", { name: /Access/ }).click();
   await button("Open Scout").click();
-  const card = page.getByRole("region", { name: "Access" });
+  await page.getByRole("button", { name: /^Project access/ }).click();
+  const card = page.getByRole("region", { name: "Access", exact: true });
   await expect(card).toBeVisible();
   await card.getByRole("checkbox", { name: "Mail migration", exact: true }).click();
   await expect(card.getByRole("checkbox", { name: "Mail migration", exact: true })).toBeChecked();
@@ -303,9 +295,8 @@ try {
   // 5. A panel in the project shows on Today with the project's tag, and on the project's Panels.
   // The renderer can't publish panels, so one is written into this test's own data while the app is closed.
   await app.close();
-  const file = join(dir, "app", "data", "workspace.json");
-  const data = JSON.parse(readFileSync(file, "utf8"));
-  data.panels.push({
+  const workspace = new Workspace(join(dir, "app", "data"), async () => { throw Error("No model turns in this fixture"); }, () => {});
+  workspace.state.panels.push({
     id: "panel-1", key: "cutover", botId: "scout", chatId: scoutChat.id, title: "Cutover status", size: "wide", hidden: false,
     revision: 1, updatedAt: Date.now(), routine: null, projectId: project.id,
     blocks: [
@@ -314,7 +305,8 @@ try {
       { type: "list", items: ["Finance moves Friday", "Legal hold review pending"] },
     ],
   });
-  writeFileSync(file, JSON.stringify(data));
+  workspace.save();
+  workspace.close();
   app = await _electron.launch({ args: process.env.BOTKINS_BINARY ? [] : ["."], executablePath: process.env.BOTKINS_BINARY, env });
   page = await home(app);
   page.on("pageerror", (e) => errors.push(e.message));

@@ -347,8 +347,8 @@ test("remote chat -m reports truthful failure when remote turn fails or remote h
   });
   const slowOrbit = scopeId(slow.cloudHostId, slow.orbit.id);
   const pendingChat = slow.botkins(["chat", slowOrbit, "--new", "--json", "-m", "Mid turn drop"]);
-  // Wait until the turn is actively working on Cloud Host, then stop Cloud Host.
-  await until("remote turn started", () => slow.cloudService.runtime.workspace.active.size > 0);
+  // The turn is active before the stand-in starts. Disconnect only once it is streaming.
+  await until("remote reply streaming", () => Object.values(slow.cloudService.runtime.workspace.snapshot().streams).some(Boolean));
   await slow.cloudService.stop("simulated disconnect");
   const dropped = await pendingChat;
   assert.equal(dropped.exit, EXIT.failed, "dropped remote host must fail with non-zero exit");

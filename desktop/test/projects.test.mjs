@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace, readPersistedWorkspace } from "./starter.mjs";
 import { MAX_PROJECT_ARTIFACTS, PROJECT_ARTIFACTS, Projects, parseStatus } from "../desktop/projects.mjs";
-import { CAPABILITIES, PANEL_SQLITE, PANEL_SQLITE_CALLS, linkCapabilities } from "../desktop/runtime.mjs";
+import { CAPABILITIES, MODELS_REFRESH, PROVIDER_CLI_UPDATE, PANEL_SQLITE, PANEL_SQLITE_CALLS, linkCapabilities } from "../desktop/runtime.mjs";
 import { JOB_CALLS, PROJECT_JOBS } from "../desktop/jobs.mjs";
 import { CONTINUITY_MEMORY_METHODS, GOAL_METHODS, MEMORY_IMPORT_METHODS, PAYMENT_METHODS, PERMISSIONS_METHODS, PEOPLE_GRAPH_METHODS, PI_PACKAGE_METHODS, UPKEEP_METHODS, WORKFLOW_METHODS } from "../desktop/link/methods.mjs";
 import { decide } from "../desktop/providers/copilot/permissions.mjs";
@@ -293,6 +293,8 @@ test("artifacts on a project: attach, move to the front, take off, and one that 
   assert.ok(!linkCapabilities(new Set(["usageTurns"])).includes("usage-cost-v2"));
   assert.equal(linkCapabilities(new Set(["agents.template"])).includes("agent-template-bundles-v1"), false);
   assert.ok(linkCapabilities(new Set(["agents.template", "addBot"])).includes("agent-template-bundles-v1"));
+  gated.add(MODELS_REFRESH);
+  gated.add(PROVIDER_CLI_UPDATE);
   const withArtifacts = CAPABILITIES.filter((name) => !gated.has(name));
   const withoutArtifacts = withArtifacts.filter((name) => name !== PROJECT_ARTIFACTS);
   assert.deepEqual(linkCapabilities(new Set()), withoutArtifacts);

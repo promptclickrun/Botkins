@@ -1,7 +1,6 @@
 // Sizing, clamping, and persistence for the desktop side column (Main bots, Threads, Work, Spaces).
 // Kept pure (no DOM/React imports at module top) so desktop/test/side-column-css.test.mjs tests it directly.
 
-export const SIDE_COL_RAIL = 72;
 export const SIDE_COL_MIN = 240;
 export const SIDE_COL_MAX = 480;
 /** Minimum width reserved for the main sheet beside the side column. */
@@ -17,7 +16,7 @@ export function defaultSideColumnWidth(viewportWidth: number): number {
 /** Maximum safe side-column width for the current viewport so the main sheet stays readable. */
 export function maxSideColumnWidth(viewportWidth: number): number {
   if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) return SIDE_COL_MAX;
-  const available = viewportWidth - SIDE_COL_RAIL - SIDE_COL_MAIN_MIN;
+  const available = viewportWidth - SIDE_COL_MAIN_MIN - 8; // The main sheet's outer margin.
   return Math.min(SIDE_COL_MAX, Math.max(SIDE_COL_MIN, Math.floor(available)));
 }
 
@@ -33,7 +32,7 @@ export function clampSideColumnWidth(requested: number | null | undefined, viewp
 
 /**
  * Below this window width, a side pane open beside the chat folds the side column to the menu's
- * rail, so menu, column, chat and pane never squeeze the chat between them. Above it all four fit.
+ * rail so the chat stays readable alongside the pane.
  */
 export const SIDE_COL_AUTO_COMPACT_BELOW = 1440;
 

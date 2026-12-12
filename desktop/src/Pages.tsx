@@ -598,7 +598,7 @@ function BotCard({
   /** The bot's latest conversation, for the quiet line and the time. */
   chat?: Chat;
   unread?: boolean;
-  /** The bot whose chat is open beside the list (Main): drawn larger, with what it is for and how it stands. */
+  /** Keep the active bot in the same position as the rest of the roster. */
   selected?: boolean;
 }) {
   const activity = botActivity(state, b.id);
@@ -607,7 +607,7 @@ function BotCard({
   const hostChip = state.remote?.unified && b.hostName ? <HostChip name={b.hostName} local={b.hostId === "local"} /> : null;
   const last = chat?.messages.at(-1)?.text;
   // What it is doing, else what was said last, else what it is for.
-  const line = status || (last ? previewOf(last) : b.role);
+  const line = status || (selected ? b.role || "Ready" : last ? previewOf(last) : b.role);
   const hasMeta = primary || !!hostChip;
   return (
     <div
@@ -616,56 +616,25 @@ function BotCard({
       onContextMenu={(e) => menu(e, b)}
     >
       <button className="botcard" aria-current={selected ? "true" : undefined} onClick={() => actions.botChat(b)}>
-        {selected ? (
-          <>
-            <span className="botcard-hero-top">
-              <BotAvatar bot={b} state={activity} size={52} />
-              <span className="botcard-text">
-                <span className="botcard-top">
-                  <strong>{b.name}</strong>
-                  {!primary && b.pinned && <Pin size={12} className="botcard-flag" aria-label="Pinned" />}
-                  {b.hidden && <EyeOff size={12} className="botcard-flag" aria-label="Hidden" />}
-                  {chat && <time className={unread ? "unread" : undefined}>{shortTime(chat.time)}</time>}
-                </span>
-                {b.role && <small className="botcard-role">{b.role}</small>}
-              </span>
+        <BotAvatar bot={b} state={activity} size={44} />
+        <span className="botcard-text">
+          <span className="botcard-top">
+            <strong>{b.name}</strong>
+            {!primary && b.pinned && <Pin size={12} className="botcard-flag" aria-label="Pinned" />}
+            {b.hidden && <EyeOff size={12} className="botcard-flag" aria-label="Hidden" />}
+            {chat && <time className={unread ? "unread" : undefined}>{shortTime(chat.time)}</time>}
+          </span>
+          <span className="botcard-line">
+            <small className={status ? "botcard-status " + activity : undefined}>{line}</small>
+            {unread && <i className="unread-dot" aria-label="Unread" />}
+          </span>
+          {hasMeta && (
+            <span className="botcard-meta">
+              {primary && <span className="botbadge">Primary</span>}
+              {hostChip}
             </span>
-            <span className="botcard-hero-foot">
-              <small className={"botcard-state " + (status ? activity : "ready")}>
-                <i aria-hidden="true" />
-                {status || "Ready"}
-              </small>
-              {hasMeta && (
-                <span className="botcard-hero-badges">
-                  {primary && <span className="botbadge">Primary</span>}
-                  {hostChip}
-                </span>
-              )}
-            </span>
-          </>
-        ) : (
-          <>
-            <BotAvatar bot={b} state={activity} size={44} />
-            <span className="botcard-text">
-              <span className="botcard-top">
-                <strong>{b.name}</strong>
-                {!primary && b.pinned && <Pin size={12} className="botcard-flag" aria-label="Pinned" />}
-                {b.hidden && <EyeOff size={12} className="botcard-flag" aria-label="Hidden" />}
-                {chat && <time className={unread ? "unread" : undefined}>{shortTime(chat.time)}</time>}
-              </span>
-              <span className="botcard-line">
-                <small className={status ? "botcard-status " + activity : undefined}>{line}</small>
-                {unread && <i className="unread-dot" aria-label="Unread" />}
-              </span>
-              {hasMeta && (
-                <span className="botcard-meta">
-                  {primary && <span className="botbadge">Primary</span>}
-                  {hostChip}
-                </span>
-              )}
-            </span>
-          </>
-        )}
+          )}
+        </span>
       </button>
       <button
         className="menu-button icon-btn"
