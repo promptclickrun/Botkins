@@ -502,8 +502,10 @@ async function prune(ws, { keepDays, keepRuns, mode, dryRun, now, compact, idleO
   const newestKeptIds = new Set(ranked.slice(0, keepRuns).map((entry) => entry.id));
 
   // Hydrate a run's lazy SQLite steps when needed so dry-run sizing and archives see the full payloads.
-  const hydrateForPrune = (run) => {
-    if (!ws.sqlite || ws.sqlite.closed || !Array.isArray(run?.steps)) return run;
+  const hydrateForPrune = (original) => {
+    if (!ws.sqlite || ws.sqlite.closed) return original;
+    const run = ws.sqlite.runForArchive?.(original) ?? original;
+    if (!Array.isArray(run?.steps)) return run;
     if (!run.steps.some((step) => step?.more === true)) return run;
     const steps = run.steps.map((step) => {
       if (!step?.more) return step;
@@ -548,20 +550,24 @@ async function prune(ws, { keepDays, keepRuns, mode, dryRun, now, compact, idleO
     const run = runs[index];
     const fullRun = hydrateForPrune(run);
     if (mode === "delete") {
-      deleted.add(run.id);
-      originals.set(run.id, run);
       const bytes = Buffer.byteLength(JSON.stringify(fullRun));
-      reclaimed.set(run.id, bytes);
+      if (!dryRun) {
+        deleted.add(run.id);
+        originals.set(run.id, run);
+        reclaimed.set(run.id, bytes);
+      }
       removedBytes += bytes;
       deletedCount++;
       return fullRun;
     }
     const result = trimRun(fullRun);
     if (!result) return null;
-    replaced.set(run.id, result.trimmed);
-    originals.set(run.id, run);
     const bytes = Math.max(0, Buffer.byteLength(JSON.stringify(fullRun)) - Buffer.byteLength(JSON.stringify(result.trimmed)));
-    reclaimed.set(run.id, bytes);
+    if (!dryRun) {
+      replaced.set(run.id, result.trimmed);
+      originals.set(run.id, run);
+      reclaimed.set(run.id, bytes);
+    }
     removedBytes += bytes;
     trimmedCount++;
     return result.removed;
@@ -666,8 +672,13 @@ async function prune(ws, { keepDays, keepRuns, mode, dryRun, now, compact, idleO
       tracked("prune.sql", () => ws.sqlite.pruneRunsSql(batch));
       await yieldLoop();
     }
-    if (mode === "delete" && !ws.sqlite.closed) {
-      tracked("prune.cacheWindows", () => ws.cacheWindows?.pruneBefore?.(cutoff));
+    if (mode === "delete") {
+      const batchSize = 500;
+      while (!ws.sqlite.closed) {
+        const removed = tracked("prune.cacheWindows", () => ws.cacheWindows?.pruneBefore?.(cutoff, batchSize));
+        if (removed !== batchSize) break;
+        await yieldLoop();
+      }
     }
   }
   tracked("prune.save", () => ws.save());

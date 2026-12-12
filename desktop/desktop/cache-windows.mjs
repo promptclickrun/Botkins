@@ -457,13 +457,9 @@ export class CacheWindowTracker {
   }
 
   _hasSessionMismatch(chatId, sessionId) {
+    if (this.sqlite?.hasSessionTtlMismatch) return this.sqlite.hasSessionTtlMismatch(chatId, sessionId);
     const key = this._sessionKey(chatId, sessionId);
     if (this.flaggedSessions.has(key)) return true;
-    if (this.sqlite?.hasSessionTtlMismatch) {
-      const found = this.sqlite.hasSessionTtlMismatch(chatId, sessionId);
-      if (found) this.flaggedSessions.add(key);
-      return found;
-    }
     const list = this.memory.get(chatId) ?? [];
     const found = list.some((r) => r.scope !== "aux" && (r.session_id ?? "") === (sessionId ?? "") && r.ttl_mismatch === 1);
     if (found) this.flaggedSessions.add(key);
@@ -502,12 +498,27 @@ export class CacheWindowTracker {
     return out;
   }
 
+  /** A single usage event. Keep prefix transitions in order, including across auxiliary
+   * requests, and compute the visible state only at the last main request. */
+  recordBatch(requests) {
+    const lastMain = requests.findLastIndex((row) => row.scope === "main");
+    const write = () => {
+      let state = null;
+      for (const [index, row] of requests.entries()) {
+        const result = this.recordRequest(row, { includeState: index === lastMain });
+        if (index === lastMain) state = result.state;
+      }
+      return state;
+    };
+    return requests.length > 1 && this.sqlite?.writeCacheBatch ? this.sqlite.writeCacheBatch(write) : write();
+  }
+
   /**
    * Records one model request into `cache_windows`, keyed by `(chat, provider, model, scope)`.
    * Auxiliary/helper rows (`scope: "aux"`, or non-primary models when `primaryModel` is given) are stored
    * for telemetry without creating breaks, firing false TTL mismatches, or replacing the chat's active window.
    */
-  recordRequest(input) {
+  recordRequest(input, { includeState = true } = {}) {
     if (!input?.chatId) return null;
     const chatId = String(input.chatId);
     const sessionId = input.sessionId ? String(input.sessionId) : null;
@@ -527,20 +538,20 @@ export class CacheWindowTracker {
     if (computed.breakRow) this._insertRaw(computed.breakRow);
     this._insertRaw(computed.row);
     if (computed.isFirstSessionMismatch) {
-      this.flaggedSessions.add(this._sessionKey(chatId, sessionId));
+      if (!this.sqlite?.hasSessionTtlMismatch) this.flaggedSessions.add(this._sessionKey(chatId, sessionId));
       try {
         this.log(
           `cache-windows: 1h prompt cache was requested for ${computed.row.provider}/${computed.row.model} (chat ${chatId}${sessionId ? `, session ${sessionId}` : ""}), but the provider only wrote 5m cache entries (${computed.row.write_tokens} tokens).`,
         );
       } catch {}
     }
-    const coldMisses = this._coldMissCount(chatId);
+    if (!includeState) return { ...computed, scope, state: null };
     const state =
       scope === "aux"
         ? this.chatState(chatId, computed.row.at)
         : stateFromRow(computed.row, {
             now: computed.row.at,
-            coldMisses,
+            coldMisses: this._coldMissCount(chatId),
             sessionMismatch: Boolean(computed.ttlMismatch || alreadyFlagged),
           });
     return {
@@ -595,6 +606,7 @@ export class CacheWindowTracker {
   }
 
   _coldMissCount(chatId) {
+    if (this.sqlite?.countRecentColdMisses) return this.sqlite.countRecentColdMisses(chatId);
     const rows = this._listRaw(chatId, 500);
     let count = 0;
     for (const r of rows) if (r.scope !== "aux" && r.cold_miss) count++;
@@ -646,60 +658,55 @@ export class CacheWindowTracker {
     };
   }
 
-  /**
-   * Aggregates cache-window metrics across chats in `[fromMs, toMs]` for `usageReport()` (Usage > Context tab).
-   * Returns `{ coldMisses, ttlMismatchSessions, ttlMismatches, byChat: Map<chatId, { cache, coldMisses, ttlMismatch, ttlMismatchCount, requests, breaks }> }`.
-   */
-  usageSummary({ fromMs, toMs, chatIds = null, harness = undefined, chatTitles = null, now = Date.now() } = {}) {
-    const rows = this._listRangeRaw(fromMs ?? 0, toMs ?? now);
+  *_usageTotals(fromMs, toMs, chatIds, harness) {
+    if (this.sqlite?.cacheWindowTotals) {
+      yield* this.sqlite.cacheWindowTotals(fromMs, toMs, chatIds, harness);
+      return;
+    }
     const byChat = new Map();
-    const mismatchSessions = new Set();
-    const mismatchByChat = new Map();
-    let totalColdMisses = 0;
-
-    for (const r of rows) {
-      if (r.scope === "aux") continue;
-      if (chatIds && !chatIds.has(r.chat_id)) continue;
+    for (const r of this._listRangeRaw(fromMs, toMs)) {
+      if (r.scope === "aux" || (chatIds && !chatIds.has(r.chat_id))) continue;
       if (harness !== undefined && r.harness && r.harness !== harness) continue;
       let acc = byChat.get(r.chat_id);
       if (!acc) {
-        acc = {
-          chatId: r.chat_id,
-          latest: null,
-          coldMisses: 0,
-          ttlMismatchCount: 0,
-          requests: 0,
-          breaks: 0,
-          sessionMismatch: false,
-        };
+        acc = { chatId: r.chat_id, coldMisses: 0, ttlMismatchCount: 0, requests: 0, breaks: 0, sessions: new Set() };
         byChat.set(r.chat_id, acc);
       }
       acc.latest = r;
       if (r.event_kind === "break") acc.breaks++;
       else acc.requests++;
-      if (r.cold_miss) {
-        acc.coldMisses++;
-        totalColdMisses++;
-      }
+      if (r.cold_miss) acc.coldMisses++;
       if (r.ttl_mismatch) {
         acc.ttlMismatchCount++;
-        mismatchSessions.add(this._sessionKey(r.chat_id, r.session_id));
-        const cur = mismatchByChat.get(r.chat_id) ?? {
-          chatId: r.chat_id,
-          title: chatTitles?.get?.(r.chat_id) ?? "Chat",
-          provider: r.provider,
-          model: r.model,
-          count: 0,
-        };
-        cur.count++;
-        cur.provider = r.provider;
-        cur.model = r.model;
-        mismatchByChat.set(r.chat_id, cur);
+        acc.sessions.add(r.session_id ?? "");
+        acc.lastMismatch = r;
       }
     }
+    for (const acc of byChat.values()) yield { ...acc, mismatchSessions: acc.sessions.size };
+  }
 
+  /**
+   * Aggregates cache-window metrics across chats in `[fromMs, toMs]` for `usageReport()` (Usage > Context tab).
+   * Returns `{ coldMisses, ttlMismatchSessions, ttlMismatches, byChat: Map<chatId, { cache, coldMisses, ttlMismatch, ttlMismatchCount, requests, breaks }> }`.
+   */
+  usageSummary({ fromMs, toMs, chatIds = null, harness = undefined, chatTitles = null, now = Date.now() } = {}) {
     const outByChat = new Map();
-    for (const [chatId, acc] of byChat) {
+    const ttlMismatches = [];
+    let ttlMismatchSessions = 0;
+    let totalColdMisses = 0;
+    for (const acc of this._usageTotals(fromMs ?? 0, toMs ?? now, chatIds, harness)) {
+      const { chatId } = acc;
+      totalColdMisses += acc.coldMisses;
+      ttlMismatchSessions += acc.mismatchSessions;
+      if (acc.lastMismatch) {
+        ttlMismatches.push({
+          chatId,
+          title: chatTitles?.get?.(chatId) ?? "Chat",
+          provider: acc.lastMismatch.provider,
+          model: acc.lastMismatch.model,
+          count: acc.ttlMismatchCount,
+        });
+      }
       const latestGlobal = this._latestMainRaw(chatId) ?? acc.latest;
       const latestSessionMismatch =
         latestGlobal && latestGlobal.event_kind !== "break"
@@ -720,19 +727,19 @@ export class CacheWindowTracker {
       });
     }
 
-    const ttlMismatches = [...mismatchByChat.values()].sort((a, b) => b.count - a.count || a.title.localeCompare(b.title));
+    ttlMismatches.sort((a, b) => b.count - a.count || a.title.localeCompare(b.title));
     return {
       coldMisses: totalColdMisses,
-      ttlMismatchSessions: mismatchSessions.size,
+      ttlMismatchSessions,
       ttlMismatches,
       byChat: outByChat,
     };
   }
 
   /** Removes rows older than `cutoffMs` when the workspace prunes history. */
-  pruneBefore(cutoffMs) {
+  pruneBefore(cutoffMs, limit) {
     if (!Number.isFinite(cutoffMs)) return 0;
-    if (this.sqlite?.pruneCacheWindowsBefore) return this.sqlite.pruneCacheWindowsBefore(cutoffMs);
+    if (this.sqlite?.pruneCacheWindowsBefore) return this.sqlite.pruneCacheWindowsBefore(cutoffMs, limit);
     let removed = 0;
     for (const [chatId, list] of this.memory) {
       const kept = list.filter((r) => r.at >= cutoffMs);

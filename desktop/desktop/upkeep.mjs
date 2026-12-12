@@ -12,7 +12,7 @@ import { botWritten, cheapModel, COSTLY, RETRO_TIMEOUT_MS } from "./hill-climber
 import { billingOf } from "./pricing/index.mjs";
 import { LIVE_CHAT } from "./proactive-context.mjs";
 import { isRouterChoice } from "./router.mjs";
-import { dayKey, runApiCost } from "./usage.mjs";
+import { dayFormatter, dayKey, runApiCost } from "./usage.mjs";
 import {
   appendLedgerRow,
   buildControlledStatusSummary,
@@ -372,7 +372,8 @@ export class Upkeep {
 
   dailySpendUsd(botId, now = this.now()) {
     const key = botId || OWNER_SCOPE;
-    const today = dayKey(now, this.timeZone());
+    const dateOf = dayFormatter(this.timeZone());
+    const today = dateOf(now);
     const rec = this.state.dailySpend[key];
     const tracked = rec && rec.day === today ? Number(rec.usd) || 0 : 0;
 
@@ -381,7 +382,7 @@ export class Upkeep {
     for (const run of this.ws?.state?.runs ?? []) {
       if (!run?.upkeep) continue;
       if ((run.botId || OWNER_SCOPE) !== key) continue;
-      if (!Number.isFinite(run.time) || dayKey(run.time, this.timeZone()) !== today) continue;
+      if (!Number.isFinite(run.time) || dateOf(run.time) !== today) continue;
       const cost = runApiCost(run);
       if (cost !== null) fromRuns += cost;
     }

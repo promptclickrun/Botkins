@@ -722,7 +722,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
         : void routines.setEnabled(chatId, id, action === "resume"),
     testNotification: () => notifier.test(),
     // `options.harness` narrows the report to one harness's turns; an older window or phone sends none.
-    usage: (days, options) => usageReport(workspace.state, { days, timeZone: zone(), ...usageOptions(options), range: usageRange(options), cacheWindows: workspace.cacheWindows }),
+    usage: (days, options) => tracked("usage.report", () => usageReport(workspace.state, { days, timeZone: zone(), ...usageOptions(options), range: usageRange(options), cacheWindows: workspace.cacheWindows })),
     // "usage-cost-v2": the per-turn ledger, one chat's breakdown (the /cost data) and the Prices view (desktop/usage.mjs, pricing/index.mjs).
     usageTurns: (options) => usageTurns(workspace.state, { chatId: options?.chatId, botId: options?.botId, limit: options?.limit }),
     jobUsage: (jobId) => jobUsage(workspace.state, jobId),
@@ -2324,34 +2324,35 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
   // Reminders are about things that have waited 15 minutes: a look twice a minute is often enough.
   let remindedAt = 0;
   const tick = () => {
-    tickChatSchedules(workspace);
+    tracked("scheduler.routines", () => tickChatSchedules(workspace));
     if (Date.now() - remindedAt >= 30_000) {
       remindedAt = Date.now();
       void workspace.teamwork.outgoing.reconcile().catch(error => console.error("Teamwork cancellation:", error.message));
       try {
         // A role, the team or a bot's name may have changed since the routines were last brought in step.
-        if (!workspace.proactive.inStep()) workspace.proactive.sync();
+        tracked("scheduler.proactive", () => {
+          if (!workspace.proactive.inStep()) workspace.proactive.sync();
+        });
       } catch (error) {
         console.error("Proactive routines:", error.message);
       }
       try {
-        workspace.reminders.tick();
+        tracked("scheduler.reminders", () => workspace.reminders.tick());
       } catch (error) {
         console.error("Reminders:", error.message);
       }
     }
     try {
-      workspace.tasks.tick();
+      tracked("scheduler.tasks", () => workspace.tasks.tick());
     } catch (error) {
       console.error("Task dispatcher:", error.message);
     }
     try {
-      workspace.workflows.tick();
+      tracked("scheduler.workflows", () => workspace.workflows.tick());
     } catch (error) {
       console.error("Workflows:", error.message);
     }
-    return workspace.panels
-      .tick()
+    return tracked("scheduler.panels", () => workspace.panels.tick())
       .catch((error) => console.error("Panel scheduler:", error.message));
   };
   let checking = [];
