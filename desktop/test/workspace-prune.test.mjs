@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -10,6 +10,7 @@ import { createRuntime } from "../desktop/runtime.mjs";
 import { headlessHost } from "../desktop/host/headless.mjs";
 import {
   computeWorkspaceStats,
+  runWorkspacePrune,
   defaultWorkspacePrune,
   parsePruneOptions,
   trimRun,
@@ -87,6 +88,32 @@ test("workspacePruneField and parsePruneOptions validate inputs and defaults", (
   assert.deepEqual(parsePruneOptions({}), { keepDays: 30, keepRuns: 200, mode: "trim", dryRun: false });
   assert.throws(() => parsePruneOptions({ keepRuns: -1 }), /keepRuns/);
   assert.throws(() => parsePruneOptions({ dryRun: "yes" }), /dryRun/);
+});
+
+test("a run added to the front during archive streaming cannot shift the trim plan onto another run", async t => {
+  const { ws } = makeWorkspace(t);
+  const current = makeHeavyRun("current", "chat", 1);
+  const old = makeHeavyRun("old", "chat", 45);
+  ws.state.runs = [current, old];
+  const newcomer = makeHeavyRun("new", "chat", 0);
+  const pending = runWorkspacePrune(ws, { mode: "trim", keepDays: 14, keepRuns: 1 }, { now: NOW });
+  ws.state.runs.unshift(newcomer);
+  const result = await pending;
+  assert.equal(result.trimmedCount, 1);
+  assert.deepEqual(ws.state.runs.map(r => r.id), ["new", "current", "old"]);
+  assert.equal(ws.state.runs[1].steps[0].output, current.steps[0].output);
+  assert.equal(ws.state.runs[2].steps[0].output, undefined);
+});
+
+test("automatic pruning yields to a turn starting while the archive is streaming", async t => {
+  const { ws } = makeWorkspace(t);
+  const old = makeHeavyRun("old", "chat", 45);
+  ws.state.runs = [makeHeavyRun("current", "chat", 1), old];
+  const pending = runWorkspacePrune(ws, { mode: "delete", keepDays: 14, keepRuns: 1 }, { now: NOW, idleOnly: true });
+  ws.active.set("new", { runId: "new" });
+  assert.equal(await pending, null);
+  assert.equal(ws.state.runs[1], old);
+  assert.deepEqual(readdirSync(join(ws.dir, "archive")), []);
 });
 
 test("cutoff logic: prunes only runs older than keepDays AND not among newest keepRuns", async (t) => {

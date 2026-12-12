@@ -273,7 +273,7 @@ export const PANEL_SQLITE_CALLS = ["dbQuery", "dbExec", "versions", "rollback", 
  */
 export const isSplitHost = (platform = process.platform, env = process.env) => platform === "linux" && !!env.BOTKINS_WORKSPACE_SOCKET;
 
-export async function createRuntime({ host, dataDir, trial = false, pushed = () => {}, link: linkOptions = {}, copilot: copilotOptions = {}, telemetryConfig = () => undefined }) {
+export async function createRuntime({ host, dataDir, trial = false, stallStacks, pushed = () => {}, link: linkOptions = {}, copilot: copilotOptions = {}, telemetryConfig = () => undefined }) {
   // Usage and diagnostics (desktop/telemetry.mjs, docs/telemetry.md): the Object ID, this computer's Device ID,
   // and the switch. A trial run keeps ids but never sends.
   const telemetry = new Telemetry({ dataDir, source: host.headless ? "host" : "desktop", version: host.version, channel: host.packaged ? "release" : "dev", config: telemetryConfig, trial });
@@ -2410,7 +2410,7 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
     begin() {
       startPerfMonitor();
       // A stall of 2 s or more names what was running in the local log (never in telemetry).
-      stopStallWatch ??= startStallWatch({ describe: () => describeWorkspace(workspace) });
+      stopStallWatch ??= startStallWatch({ stacks: stallStacks, describe: () => describeWorkspace(workspace) });
       telemetry.record("host.started");
       telemetry.record("app.opened", { coldStart: true });
       workspace.events.on("turn", ({ chat, run }) => telemetry.turn(chat, run));
@@ -2438,7 +2438,8 @@ export async function createRuntime({ host, dataDir, trial = false, pushed = () 
       const autoPrune = () => {
         if (pruning || !workspace.state?.settings?.workspacePrune?.auto) return;
         pruning = true;
-        void whenIdle(workspace)
+        // A long-running turn is not permission to start a competing archive.
+        void whenIdle(workspace, { maxWaitMs: Infinity })
           .then((go) => (go && workspace.state?.settings?.workspacePrune?.auto ? workspace.runAutoPrune() : null))
           .catch((error) => console.error("Auto-prune workspace:", error.message))
           .finally(() => (pruning = false));

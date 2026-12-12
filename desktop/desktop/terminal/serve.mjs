@@ -17,6 +17,7 @@ import { createRuntime } from "../runtime.mjs";
 import { loadConfig, saveConfig } from "./config.mjs";
 import { changeCounter, ownFolder, startControl } from "./control-start.mjs";
 import { createLog } from "./logs.mjs";
+import { managedService, startWatchdog } from "./host-watchdog.mjs";
 import { prepareReach } from "./reach.mjs";
 import { installTeamworkPeers } from "../teamwork-peers.mjs";
 import { ProfileManager } from "../profile.mjs";
@@ -59,6 +60,8 @@ export async function startService({ paths, version, trial = false, reach = !tri
   let profile;
   let closeSocket = async () => {};
   let stopping;
+  let stopWatchdog;
+  const managed = !trial && managedService(env);
   const service = {
     paths,
     version,
@@ -92,6 +95,7 @@ export async function startService({ paths, version, trial = false, reach = !tri
       host,
       dataDir: paths.dataDir,
       trial,
+      stallStacks: managed && env.BOTKINS_STALL_STACKS === undefined ? true : undefined,
       pushed: bump,
       // The config's `telemetry.enabled: false` keeps usage and diagnostics off for good (desktop/telemetry.mjs).
       telemetryConfig: () => config,
@@ -217,11 +221,16 @@ export async function startService({ paths, version, trial = false, reach = !tri
     // A bot's shell finds the command and this socket whatever PATH the service's unit or job gave it.
     if (reach && process.platform !== "win32") prepareReach({ dataDir: paths.root, socket: paths.socket, env });
     runtime.begin();
+    if (managed && env.BOTKINS_HOST_WATCHDOG !== "0") {
+      try { stopWatchdog = startWatchdog(line => log.error(line)); }
+      catch (error) { log.error("Host watchdog unavailable: " + error.message); }
+    }
     const status = runtime.link.status();
     log.info("Ready. Control socket: " + paths.socket + (status.listening ? ". Phone link on port " + status.port + (status.relay.enabled ? ", relay on" : "") + "." : ". Phone access is off."));
     if (!status.devices.length && status.listening) log.info("No phone is paired yet. Run `botkins pair` to show a pairing code.");
     return { runtime, api, log, config: () => config, paths, service, stop, stopped: () => stopping };
   } catch (error) {
+    stopWatchdog?.();
     log.error("Botkins could not start: " + (error?.message ?? error));
     await closeSocket().catch(() => {});
     remote?.stopAll();
@@ -232,6 +241,7 @@ export async function startService({ paths, version, trial = false, reach = !tri
   /** Stops for good: the socket first, so nothing new comes in, then the workspace. */
   function stop(reason = "stopping") {
     stopping ??= (async () => {
+      stopWatchdog?.();
       log.info("Botkins is stopping (" + reason + ").");
       await closeSocket().catch(() => {});
       await signIns?.close().catch(() => {});

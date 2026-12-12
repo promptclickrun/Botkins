@@ -10,6 +10,8 @@ import { skillSupport } from "../../skills.mjs";
 import { AGENT, COMPACTION_SYSTEM, connectionRoutes, engineCompaction, sharedCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, projectContext, removeEngineConfig, sessionPrompt, shellEnv, writeEngineConfig } from "./config.mjs";
 import { codeModeEnabled, codeModeTool } from "./code-mode.mjs";
 import { EngineInstall, assetFor } from "./install.mjs";
+import { patchProblem } from "./patch-files.mjs";
+import { usesPatch } from "../session-prompt.mjs";
 import { trustedPrompts } from "../../../harness/next-scrub.mjs";
 import { STABLE_BRIDGE } from "../../../harness/next-names.mjs";
 import { abortBridgeTools, agentStopHook, cancelBridgeTool, errorOccurredHook, hasPreToolHook, hookAskCard, hookedTool, postToolUse, preToolUse, sessionEndHook, sessionStartHook, userPromptHook } from "./hooks.mjs";
@@ -481,7 +483,11 @@ export class NextSession extends OpenCodeSession {
     const readAsks = !this.spec.sourcesOnly && this.spec.approval === "ask" ? NATIVE_READ_TOOLS.map(ask) : [];
     // Botkins' own subagent tool runs helpers on the bridge, as on the Standard engine; the engine's is off.
     // "opencode_*" is the engine's own namespace (worktrees, sessions, artifacts, automations, models).
-    return [...super.rules(), ...readAsks, ...this.hookRules(), ...ENGINE_DENIED.map(deny)];
+    // Patch uses the engine's edit permission on some versions. Intercept the
+    // permit even on approve-all. Never replace a denied action with an ask.
+    const check = this.spec.sourcesOnly || this.mode === "plan" || !usesPatch(this.model?.model) || hasPreToolHook(this.spec) ? [] : ["patch", "edit"]
+      .filter(action => this.baseEffect(action) === "allow").map(ask);
+    return [...super.rules(), ...readAsks, ...check, ...this.hookRules(), ...ENGINE_DENIED.map(deny)];
   }
   bridgeTools() {
     const plan = !this.spec.temporary && !this.spec.sourcesOnly ? [updatePlanTool(this)] : [];
@@ -552,7 +558,8 @@ export class NextSession extends OpenCodeSession {
     return index >= 0;
   }
   async permission(request) {
-    if (!hasPreToolHook(this.spec)) return super.permission(request);
+    const guard = request.action === "patch" || (request.action === "edit" && usesPatch(this.model?.model) && !this.spec.sourcesOnly && this.mode !== "plan");
+    if (!guard && !hasPreToolHook(this.spec)) return super.permission(request);
     // A steer admitted while the hook below still runs voids this request (openAsk).
     const epoch = this.askEpoch ?? 0;
     const api = await this.provider.serverIfRunning();
@@ -563,6 +570,11 @@ export class NextSession extends OpenCodeSession {
     if (!call) return void reply("reject", "Could not verify the tool arguments before running it. Please try again.");
     const [tool, server] = this.toolName(call.name ?? this.tools.get(request.source?.id)?.name ?? request.action);
     const args = call.input;
+    if (!server && (tool === "patch" || request.action === "patch" || args?.patchText !== undefined)) {
+      if (this.mode === "plan" || this.spec.sourcesOnly || this.baseEffect("edit") === "deny") return void reply("reject", "This tool isn't available here.");
+      const problem = await patchProblem(args, this.location?.directory ?? this.spec.folder, effect === "allow" && !hasPreToolHook(this.spec));
+      if (problem) return void reply("reject", problem);
+    }
     const pre = await preToolUse(this, server ? server + "-" + tool : tool, args, request.source?.id ?? "");
     if (pre.deny) return void reply("reject", pre.reason);
     if (!isDeepStrictEqual(pre.input, args)) {

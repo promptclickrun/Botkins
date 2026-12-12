@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { BotkinsHarnessProvider } from "../desktop/providers/botkins/index.mjs";
 import { NextEngine, botkinsWording } from "../desktop/providers/botkins/next/index.mjs";
 import { fileTools, usesPatch } from "../desktop/providers/botkins/next/config.mjs";
@@ -1119,6 +1120,23 @@ test("switching a chat from Next back to Standard drops Standard's stale Pi sess
   await provider.openSession(spec({ handlers: {}, established: true, hasReplies: true, history: () => [] })).catch(() => {});
   assert.deepEqual(deleted, ["chat-1"]);
   assert.equal(provider.engines.get("chat-1").engine, "standard");
+});
+
+test("approve-all still checks GPT patch targets without prompting for normal text", async (t) => {
+  const asks = [];
+  const { provider, log } = await nextSetup(t, async turn => {
+    for (const [id, action, target] of [["p1", "edit", "backup.enc"], ["p2", "patch", "backup.zip"], ["p3", "edit", "note.txt"]]) {
+      const input = { patchText: `*** Begin Patch\n*** Delete File: ${target}\n*** End Patch` };
+      turn.emit("session.tool.called", { id, name: "patch", input });
+      asks.push(await turn.ask("permission.asked", { id: "per-" + id, action, resources: [target], source: { type: "tool", id } }));
+    }
+    turn.say("done");
+  });
+  const session = await provider.openSession(spec({ approval: "all", model: { model: "gpt-5.5", source: "botkins-chatgpt" } }));
+  await session.send({ prompt: "Go" });
+  const [created] = log.sessions.values();
+  for (const action of ["edit", "patch"]) assert.ok(created.permissions.some(r => r.action === action && r.effect === "ask"));
+  assert.deepEqual(asks, ["reject", "reject", "once"]);
 });
 
 test("pre-tool hooks on Next's own tools: a read is denied, a rewritten shell command is refused (never run changed), and approve-all runs the rest", async (t) => {
@@ -2245,7 +2263,7 @@ test("the Next '/' menu lists MCP servers with the tools the session saw and una
 
 test("the Next '/' menu lists every tool of a connected MCP server, not only those already called", async (t) => {
   const { provider } = await nextSetup(t);
-  const local = { type: "stdio", command: process.execPath, args: [new URL("./fixtures/mcp-app-server.mjs", import.meta.url).pathname] };
+  const local = { type: "stdio", command: process.execPath, args: [fileURLToPath(new URL("./fixtures/mcp-app-server.mjs", import.meta.url))] };
   const session = await provider.openSession(spec({ sessionId: "menu-full", mcpServers: { local } }));
   await session.send({ prompt: "Hi" });
   const tools = (choices) => choices.filter((c) => c.kind === "Tool" && c.source === "local").map((c) => c.name);
@@ -2260,7 +2278,7 @@ test("the Next '/' menu lists every tool of a connected MCP server, not only tho
 
 test("a typed command never waits on an MCP server's tool listing, and a failed listing isn't retried at once", async (t) => {
   const { provider } = await nextSetup(t);
-  const local = { type: "stdio", command: process.execPath, args: [new URL("./fixtures/mcp-app-server.mjs", import.meta.url).pathname] };
+  const local = { type: "stdio", command: process.execPath, args: [fileURLToPath(new URL("./fixtures/mcp-app-server.mjs", import.meta.url))] };
   const session = await provider.openSession(spec({ sessionId: "menu-typed", mcpServers: { local } }));
   await session.send({ prompt: "Hi" });
   await session.inventory({ tools: false });

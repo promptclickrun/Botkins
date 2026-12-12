@@ -106,6 +106,9 @@ test("compaction: the automatic prune never runs a full VACUUM; a person's runs 
   const { ws } = makeWorkspace(t);
   const db = ws.sqlite.db;
   const pragma = (name) => Number(Object.values(db.prepare(`PRAGMA ${name}`).get())[0]);
+  assert.equal(pragma("auto_vacuum"), 2, "new databases use incremental compaction immediately");
+  // Exercise upgrades from an existing store with no pointer map.
+  db.exec("PRAGMA auto_vacuum = NONE; VACUUM;");
   assert.equal(pragma("auto_vacuum"), 0);
   // Too little free space: skipped, whoever asked.
   assert.equal((await compactStore(ws, "auto")).kind, "skipped");
@@ -452,4 +455,26 @@ test("a delete prune drains old cache rows in bounded transactions and keeps the
   await ws.pruneWorkspace({ keepDays: 14, keepRuns: 0, mode: "delete", dryRun: false }, { now: NOW });
   assert.deepEqual(batches.mock.calls.map((call) => call.result), [500, 500, 200]);
   assert.deepEqual(ws.sqlite.listCacheWindows("c1").map((row) => row.at), [cutoff]);
+});
+
+test("previewing or archiving lazy teammate transcripts leaves the originals cold", async (t) => {
+  const { ws } = makeWorkspace(t);
+  const old = heavyRun("cold", "c1", 60);
+  const output = "transcript".repeat(15_000);
+  old.teamwork = [{ id: "helper", reply: "ok", steps: [{ id: "nested", name: "bash", output }] }];
+  seed(ws, [old]);
+  ws.state.runs = ws.sqlite.load().runs;
+  const original = ws.state.runs.find((row) => row.id === "cold");
+  const lazy = () => typeof Object.getOwnPropertyDescriptor(original, "teamwork").get === "function";
+  assert.ok(lazy());
+  const options = { keepDays: 14, keepRuns: 0, mode: "trim" };
+  const preview = await ws.pruneWorkspace({ ...options, dryRun: true }, { now: NOW });
+  assert.equal(preview.trimmedCount, 1);
+  assert.ok(lazy(), "preview must not retain every helper payload");
+  const result = await ws.pruneWorkspace({ ...options, dryRun: false }, { now: NOW });
+  assert.ok(lazy(), "streamed payloads should be released after each run");
+  assert.equal(result.trimmedCount, 1);
+  const archive = JSON.parse(gunzipSync(readFileSync(result.archivePath)).toString("utf8"));
+  assert.equal(archive.runs[0].teamwork[0].steps[0].output, output);
+  assert.equal(ws.sqlite.load({ hydrateAllSteps: true }).runs.find((row) => row.id === "cold").teamwork[0].steps[0].output, undefined);
 });
