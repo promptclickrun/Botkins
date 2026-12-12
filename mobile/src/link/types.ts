@@ -956,7 +956,8 @@ export type ChatSummary = {
   context?: ChatContext;
   schedules?: ChatSchedule[];
   count: number;
-  last?: { role: Message["role"]; text: string; time?: number; botId?: string; /** Set when another bot, or an agent outside Botkins, spoke last, so a list never says "You". */ from?: MessageFrom };
+  /** An interim preview identifies its turn so a Live Activity never reuses a previous turn's update. */
+  last?: Pick<Message, "role" | "text" | "time" | "botId" | "from" | "interim" | "runId">;
   hostId?: string;
   hostName?: string;
 };

@@ -6,6 +6,7 @@
 // phone uses the same file for the cards it draws while the app is open (src/state/cards.ts), so the
 // two never show different things. Tests: tests/cards.test.ts.
 import { originalHeadIds } from "./botkin-heads.mjs";
+import { isSilent } from "./silent-reply.mjs";
 
 /** A chat stays on its Botkin's card this long after its turn ends. (push.mjs: ACTIVITY_LINGER_MS.) */
 export const CARD_LINGER_MS = 30 * 60_000;
@@ -33,8 +34,9 @@ export const CARD_AAD = "botkins-card-v1";
 
 /** The longest row title a card carries, in characters as a person counts them (grapheme clusters). */
 export const ROW_TITLE_MAX = 60;
-/** The longest status line ("Waiting for approval", a plan step, a tool's words). */
+/** Status lines stay short except for an assistant update in the focused layout. */
 export const ROW_STATUS_MAX = 48;
+const FOCUS_UPDATE_MAX = 140;
 /** The longest Botkin's name on a row. */
 export const BOT_NAME_MAX = 40;
 
@@ -277,10 +279,10 @@ export function defaultLook(botId) {
 const HIDDEN_STEP = /^(tool_search|tool_get|toolsearch|tool_call)$/i;
 const cardSteps = (run) => (run?.steps ?? []).filter((step) => !HIDDEN_STEP.test(String(step?.name ?? "").trim()));
 const running = (run) => [...cardSteps(run)].reverse().find((step) => step.status === "Running");
-function rowPhase(row, state) {
+function rowPhase(row, state, steps) {
   if (row.request) return "needs-you";
   if (!row.working) return row.run.status === "Completed" ? "done" : "failed";
-  if (state.streams?.[row.chat.id] || cardSteps(row.run).length > 0 || state.intents?.[row.chat.id]) return "working";
+  if (state.streams?.[row.chat.id] || steps > 0 || state.intents?.[row.chat.id]) return "working";
   return "thinking";
 }
 const PLAIN = { "needs-you": "Needs you", thinking: "Thinking", working: "Working", done: "Done", failed: "Stopped" };
@@ -322,14 +324,23 @@ function planStep(row) {
 
 /**
  * What a chat is doing now, in plain words (sealed: they can be the bot's), in this order: it waits
- * for the person ("Waiting for approval", "Waiting for your answer"), the plan step under way, the
- * step that runs, what the computer says the turn is doing, then "Writing…" once the reply streams
+ * for the person ("Waiting for approval", "Waiting for your answer"), a current chat update on the
+ * combined card (the plan step comes first in a list), the running tool, what the computer says
+ * the turn is doing, then "Writing…" once the reply streams
  * and "Thinking…" before it. "Working…" only for a turn the computer no longer says anything about.
  */
-function rowLabel(row, state) {
+function rowLabel(row, state, all, focused) {
   if (row.request) return row.request.kind === "permission" ? "Waiting for approval" : "Waiting for your answer";
   if (!row.working) return endedWord(row.run);
   const plan = planStep(row);
+  if (all && (focused || !plan)) {
+    // A committed update is distinct from a draft, a thought and the previous turn's reply.
+    const last = row.chat.messages?.at(-1) ?? row.chat.last;
+    if (last?.role === "assistant" && last.interim && last.runId === row.run.id) {
+      const update = firstLine(last.text);
+      if (update && !/^MEDIA:/i.test(update) && !isSilent(update)) return clip(update, focused ? FOCUS_UPDATE_MAX : ROW_STATUS_MAX);
+    }
+  }
   if (plan) return clip(plan, ROW_STATUS_MAX);
   const step = running(row.run);
   if (step) return clip(stepWords(step), ROW_STATUS_MAX);
@@ -342,7 +353,7 @@ function rowLabel(row, state) {
 
 /** The newest message of the turn that is the reply (not text written on the way). */
 function defaultReply(chat, run) {
-  const reply = [...(chat.messages ?? [])].reverse().find((message) => message.runId === run.id && message.role !== "user" && !message.interim);
+  const reply = chat.messages?.findLast((message) => message.runId === run.id && message.role === "assistant" && !message.interim);
   return reply?.text;
 }
 
@@ -428,7 +439,7 @@ export function botCard(state, botId, { previews = true, now = Date.now(), linge
       card = drawCard(state, rows, shown, { all, botId, botOf, previews, now, linger, reply, look, nameMax });
       if (card) break;
     }
-    if (card || count === 1) return card ?? drawCard(state, rows, rows.slice(0, 1), { all, botId, botOf, previews: false, now, linger, reply, look, nameMax: BOT_NAME_MAX });
+    if (card || count === 1) return card ?? drawCard(state, rows, rows.slice(0, 1), { all, botId, botOf, previews: null, now, linger, reply, look, nameMax: BOT_NAME_MAX });
   }
 }
 
@@ -436,7 +447,8 @@ export function botCard(state, botId, { previews = true, now = Date.now(), linge
 function drawCard(state, rows, shown, { all, botOf, previews, now, linger, reply, look, nameMax = BOT_NAME_MAX }) {
   const single = shown.length === 1;
   const chats = shown.map((row) => {
-    const phase = rowPhase(row, state);
+    const steps = row.run?.steps ? cardSteps(row.run).length : row.run?.stepCount ?? 0;
+    const phase = rowPhase(row, state, steps);
     const model = row.chat.model ?? botOf(row)?.model ?? state.settings?.model;
     const ask = askOf(row.request);
     const botName = all ? named(botOf(row)?.name) : "";
@@ -446,7 +458,7 @@ function drawCard(state, rows, shown, { all, botOf, previews, now, linger, reply
     return {
       id: row.chat.id,
       phase,
-      steps: cardSteps(row.run).length,
+      steps,
       startedAt: secs(row.run?.time ?? now),
       ...(row.ended !== undefined && { finishedAt: Math.max(secs(row.run.time), secs(row.ended)) }),
       ...(typeof model?.provider === "string" && model.provider && { provider: model.provider }),
@@ -460,6 +472,8 @@ function drawCard(state, rows, shown, { all, botOf, previews, now, linger, reply
   const writing = first.phase === "working" && !!state.streams?.[first.id];
   // The header counts every row, the ones `more` hides too, so its words and "+N more" agree.
   const busy = rows.filter((row) => row.working && !row.request);
+  const stopped = all ? rows.filter((row) => !row.working && !row.request && row.run.status !== "Completed").length : 0;
+  const focused = all && busy.length === 1 && first.phase !== "needs-you";
   const plain = {
     v: 1,
     phase: first.phase,
@@ -472,6 +486,8 @@ function drawCard(state, rows, shown, { all, botOf, previews, now, linger, reply
     working: busy.length,
     asking: rows.filter((row) => row.request).length,
     botkins: new Set(busy.map((row) => row.chat.botId)).size,
+    ...(stopped && { stopped }),
+    ...(all && previews === false && { previewsOff: true }),
   };
   let detail = null;
   if (previews) {
@@ -480,7 +496,7 @@ function drawCard(state, rows, shown, { all, botOf, previews, now, linger, reply
     detail = fit({
       c: shown.map((row) => {
         const model = row.chat.model ?? botOf(row)?.model ?? state.settings?.model;
-        const out = { id: row.chat.id, t: clip(rowTitle(row.chat, botOf(row)?.name, taskTitleOf(state, row.chat, row.run)), ROW_TITLE_MAX), l: rowLabel(row, state) };
+        const out = { id: row.chat.id, t: clip(rowTitle(row.chat, botOf(row)?.name, taskTitleOf(state, row.chat, row.run)), ROW_TITLE_MAX), l: rowLabel(row, state, all, focused) };
         if (all && named(botOf(row)?.name)) out.b = clip(named(botOf(row).name), BOT_NAME_MAX);
         if (typeof model?.model === "string" && model.model) out.m = clip(model.model, 60);
         if (single && row.run) {

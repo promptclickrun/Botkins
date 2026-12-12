@@ -30,7 +30,7 @@ export function cardWorld({ parts, running, texts }: Known): CardWorld {
   const live = parts.live;
   return {
     bots: parts.bots,
-    chats: parts.chats as CardWorld["chats"],
+    chats: parts.chats,
     runs: runs as CardWorld["runs"],
     requests: live?.requests,
     streams: live?.streams,
@@ -46,7 +46,8 @@ export function cardWorld({ parts, running, texts }: Known): CardWorld {
 /** A turn's reply as the phone knows it: the chat's newest message, when the bot wrote it after the turn began. */
 function replyOf(chat: ChatSummary, run: RunSummary) {
   const last = chat.last;
-  if (!last || last.role === "user" || (last.time !== undefined && last.time < run.time)) return undefined;
+  if (!last || last.role !== "assistant" || last.interim) return undefined;
+  if ((last.runId && last.runId !== run.id) || (last.time !== undefined && last.time < run.time)) return undefined;
   return last.text;
 }
 
@@ -55,7 +56,7 @@ function replyOf(chat: ChatSummary, run: RunSummary) {
  * null when it has no chat to show. `look` gives each Botkin's look for the card for all Botkins.
  */
 export function phoneCard(known: Known, botId: string | null, previews: boolean, now = Date.now(), look?: (botId: string) => CardLook | undefined): Card | null {
-  return botCard(cardWorld(known), botId, { previews, now, reply: replyOf as never, look });
+  return botCard(cardWorld(known), botId, { previews, now, reply: replyOf, look });
 }
 
 /** Whether the card for all Botkins should be started now: a chat is at work or waiting for the person. Not for chats that only ended. */

@@ -340,7 +340,11 @@ export function scopePartsForHost(
         ...(c.projectId ? { projectId: s(c.projectId) } : {}),
         ...(c.panelId ? { panelId: s(c.panelId) } : {}),
         ...(c.forkedFrom ? { forkedFrom: { ...c.forkedFrom, chatId: s(c.forkedFrom.chatId) } } : {}),
-        ...(c.last?.botId ? { last: { ...c.last, botId: s(c.last.botId) } } : {}),
+        ...(c.last && { last: {
+          ...c.last,
+          ...(c.last.botId && { botId: s(c.last.botId) }),
+          ...(c.last.runId && { runId: s(c.last.runId) }),
+        } }),
         ...(c.schedules
           ? {
               schedules: c.schedules.map((sch) =>
