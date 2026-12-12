@@ -35,6 +35,7 @@ function presetForDays(days: number): (typeof DAY_PRESETS)[number]["id"] {
 }
 
 type Props = {
+  host: string;
   settings: Preferences;
   cache: { bytes: number; catalogs: number } | null | undefined;
   busy: boolean;
@@ -49,6 +50,7 @@ type Props = {
  * automatic daily/startup pruning preference, and browser cache controls.
  */
 export default function StorageSettings({
+  host,
   settings,
   cache,
   busy,
@@ -173,7 +175,7 @@ export default function StorageSettings({
     if (effectiveDays === null) return;
     setPruning(true);
     try {
-      const result = await api.workspacePrune({ keepDays: effectiveDays, mode, dryRun: false });
+      const result = await api.workspacePrune({ keepDays: effectiveDays, mode, dryRun: false }, { host });
       setConfirmOpen(false);
       await loadStats();
       await runPreview(effectiveDays, mode);

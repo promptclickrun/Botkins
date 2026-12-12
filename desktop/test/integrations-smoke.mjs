@@ -81,10 +81,15 @@ try {
 
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  const tab = (name) => settings.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name, exact: true });
+  const openSettingsPage = async (name) => {
+    const search = settings.getByRole("searchbox", { name: "Search settings" });
+    await search.fill(name);
+    await search.press("Enter");
+    await settings.getByRole("heading", { name, level: 2, exact: true }).first().waitFor();
+  };
 
   // 1. Skills: create, edit, switch off and on, add from folders, unlink, remove.
-  await tab("Skills").click();
+  await openSettingsPage("Skills");
   await settings.getByRole("heading", { name: "Skills", level: 2 }).waitFor();
   await expect(settings.getByText("Loading skills…")).toHaveCount(0);
   await settings.getByRole("button", { name: "Add skill" }).first().click();
@@ -161,8 +166,7 @@ try {
   console.log("Skills: created, edited, switched off and on, linked a folder, copied one in, unlinked and removed.");
 
   // 2. Credentials before anything is saved: how they are protected, and the empty list.
-  await tab("Credentials").click();
-  await settings.getByRole("heading", { name: "Credentials", level: 2 }).waitFor();
+  await openSettingsPage("Credential Vault");
   await expect(settings.getByText("No saved credentials")).toBeVisible();
   // The installed app keeps the vault's key in the system keychain. A run on a data folder of its
   // own, which every smoke is, keeps it in a file there, a packaged build too: a test must never
@@ -174,7 +178,7 @@ try {
   await shot("credentials-empty");
 
   // 3. MCP servers: add with a secret, edit keeping it, switch off, import, remove.
-  await tab("MCP servers").click();
+  await openSettingsPage("MCP servers");
   await expect(settings.getByText("No MCP servers yet")).toBeVisible();
   await shot("mcp-empty");
   await settings.getByRole("button", { name: "Add server" }).first().click();
@@ -419,7 +423,7 @@ try {
   await expect(row("words").locator(".int-auth")).toHaveText(/Signed in/);
 
   // 6. Credentials: what the vault holds, without values; Remove asks first.
-  await tab("Credentials").click();
+  await openSettingsPage("Credential Vault");
   // The MCP vault's own list, under the saved credentials phones share (src/SavedCredentials.tsx).
   const saved = settings.locator("section.set-group", { has: page.getByRole("heading", { name: "Saved for MCP servers" }) });
   await expect(saved.locator(".int-item")).toHaveCount((await credentials()).entries.length);
@@ -440,12 +444,12 @@ try {
   await expect(cred("local-tools · API_KEY")).toHaveCount(0);
   assert.ok(!(await credentials()).entries.some((c) => c.label === "local-tools · API_KEY"));
   // The server says which value must be entered again.
-  await tab("MCP servers").click();
+  await openSettingsPage("MCP servers");
   await expect(row("local-tools")).toContainText("API_KEY has no saved value. Enter it again.");
   assert.deepEqual((await snap()).mcpServers.find((s) => s.name === "local-tools").needs, ["API_KEY"]);
   await shot("mcp-needs-key");
   // Removing a sign-in signs out.
-  await tab("Credentials").click();
+  await openSettingsPage("Credential Vault");
   await settings.getByRole("button", { name: "Remove words sign-in" }).click();
   await page.getByRole("dialog", { name: "Remove words sign-in?" }).getByRole("button", { name: "Remove" }).click();
   await expect(cred("words sign-in")).toHaveCount(0);
@@ -453,7 +457,7 @@ try {
   console.log("Credentials: lists what the vault holds with kind, server and date, never a value; Remove asks, and the server then asks for the value again.");
 
   // 7. Teamwork: the main switch and one bot.
-  await tab("Teamwork").click();
+  await openSettingsPage("Teamwork");
   const main = settings.getByRole("switch", { name: "Bots ask each other for help" });
   await expect(main).toBeChecked();
   await main.click();
@@ -510,10 +514,10 @@ try {
   if (shots) {
     await size(760, 560);
     for (const [name, open] of [
-      ["skills-min", () => tab("Skills").click()],
-      ["mcp-min", () => tab("MCP servers").click()],
-      ["credentials-min", () => tab("Credentials").click()],
-      ["teamwork-min", () => tab("Teamwork").click()],
+      ["skills-min", () => openSettingsPage("Skills")],
+      ["mcp-min", () => openSettingsPage("MCP servers")],
+      ["credentials-min", () => openSettingsPage("Credential Vault")],
+      ["teamwork-min", () => openSettingsPage("Teamwork")],
     ]) {
       await open();
       await page.waitForTimeout(200);
@@ -521,7 +525,7 @@ try {
       assert.equal(wide, false, name + " scrolls sideways");
       await shot(name);
     }
-    await tab("MCP servers").click();
+    await openSettingsPage("MCP servers");
     await settings.getByRole("button", { name: "Edit local-tools" }).click();
     await shot("mcp-sheet-min");
     await page.keyboard.press("Escape");

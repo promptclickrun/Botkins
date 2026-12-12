@@ -5,7 +5,7 @@
 import { DIALOG_CALLS, ownerArgs, updateHost } from "./owner-calls.mjs";
 import { remoteDialogs } from "./remote-dialogs.mjs";
 import { PENDING_GONE, SWITCHED, remoteLive } from "./remote-live.mjs";
-import { parseScopedId } from "./unified-hosts.mjs";
+import { parseScopedId, routeUnifiedCall } from "./unified-hosts.mjs";
 
 const LIVE = new Set(["beginLiveVoice", "startLiveVoice", "liveVoiceTranscript", "liveVoiceTool", "endLiveVoice"]);
 export const LOCAL_LIVE = "local";
@@ -36,6 +36,42 @@ export function remoteWindow({ remote, host, local }) {
   // computer is never started, ended or told about on another.
   const begunOn = new Map();
   const dictations = new Map();
+  // WebRTC is prepared in the window. Its later messages have only a session id, not the bot id.
+  let preview;
+  async function previewVoice(args, settingsHost) {
+    const options = args[0] ?? {};
+    let session = preview;
+    if (options.prepare || (!options.stop && !options.sdp && !options.id)) {
+      const route = remote.isUnified() ? routeUnifiedCall("previewLiveVoice", args, { settingsHost }) : null;
+      if (route?.kind === "unavailable") throw new Error(route.error);
+      const bound = route?.kind === "remote" ? remote.bindHost(route.hostId) : remote.inUse() ? remote.bind() : null;
+      session = { call: bound ? bound.call : local, remote: !!bound, botId: route ? route.args[0]?.botId : options.botId };
+    }
+    if (!session || (options.id && options.id !== session.id)) {
+      if (options.stop) return;
+      throw new Error("That voice preview is no longer active.");
+    }
+    if (options.prepare) {
+      preview = session;
+      if (session.remote) return void host.window.peerToPeer(true);
+    }
+    const finish = () => {
+      if (session !== preview) return;
+      preview = undefined;
+      if (session.remote) host.window.peerToPeer(false);
+    };
+    try {
+      const request = options.botId ? [{ ...options, botId: session.botId }] : args;
+      const result = await session.call("previewLiveVoice", request);
+      if (result?.kind === "webrtc") session.id = result.id;
+      return result;
+    } catch (error) {
+      finish();
+      throw error;
+    } finally {
+      if (options.stop) finish();
+    }
+  }
   /** The view the window saw when the person acted: refused once the window shows another computer or view. */
   const sameView = (selection) => Number.isInteger(selection) && selection === remote.selection;
   async function answer(name, args) {
@@ -178,7 +214,15 @@ export function remoteWindow({ remote, host, local }) {
   }
   return {
     /** `{ handled: true, value }` when this computer answered the call, `{ handled: false }` otherwise. */
-    async call(name, args) {
+    async call(name, args, settingsHost) {
+      if (name === "speak" && args[1]?.hostId && !remote.isUnified()) {
+        const { hostId, ...options } = args[1];
+        const using = remote.inUse();
+        if (hostId !== (using?.id ?? LOCAL_LIVE)) throw new Error("You switched computers. Play the voice sample again.");
+        const request = [args[0], options];
+        return { handled: true, value: await (using ? remote.call(name, request) : local(name, request)) };
+      }
+      if (name === "previewLiveVoice") return { handled: true, value: await previewVoice(args, settingsHost) };
       const value = await answer(name, args);
       return value === NOT_MINE ? { handled: false } : { handled: true, value };
     },

@@ -2,12 +2,17 @@
 // each page's words for search, and where an older tab name opens. No React or DOM, so
 // test/settings-layout.test.mjs reads it as it is. src/Settings.tsx draws it.
 //
-// The owner's cleanup (2026-12-05): the runtime plumbing (harness, tool loading, prompt cache, the
-// node host and its kill switch, the built-in browser, Claude artifacts) is under Advanced, out of
-// General; bots are set up on their own page, so there is no Settings › Bots section; permissions,
-// approvals and the vault are grouped as Safety.
+// Top-level entries and drill-downs use stable ids, independent of the words on the screen.
 
 export type SectionId =
+  | "overview"
+  | "history"
+  | "defaults"
+  | "sliders"
+  | "quiet"
+  | "roster"
+  | "permissions"
+  | "zones"
   | "general"
   | "profile"
   | "people"
@@ -45,62 +50,51 @@ export type SectionId =
 /** The views of a bot's page that older callers opened in Settings ("Capabilities", "Bot", "Memory"…). */
 export type BotView = "profile" | "model" | "tools" | "capabilities" | "memory";
 
-/** A group of the side list. One with no title is drawn with a gap, or a rule (`rule`). */
-export type SectionGroup = { title?: string; tile?: string; rule?: boolean; ids: SectionId[] };
+export type SectionGroup = { title?: string; ids: SectionId[] };
 
 export const GROUPS: SectionGroup[] = [
-  { title: "You", tile: "tide", ids: ["profile", "people", "appearance", "notifications"] },
-  { title: "Computers", tile: "rose", ids: ["computers", "this", "team"] },
-  { title: "Bots", tile: "fern", ids: ["general", "account", "chats", "teamwork", "voice"] },
-  { title: "Safety", tile: "honey", ids: ["access", "credentials"] },
-  { title: "Connections", tile: "clay", ids: ["tools", "channels", "github"] },
-  { rule: true, ids: ["usage", "advanced", "experimental", "about"] },
+  { ids: ["overview"] },
+  { title: "Intelligence", ids: ["general", "account", "router", "usage"] },
+  { title: "Personal", ids: ["appearance", "chats", "voice", "notifications"] },
+  { title: "Workspace", ids: ["roster", "tools", "permissions", "this", "advanced"] },
 ];
 
 /**
- * Side-list entries that hold more than one page, shown as tabs across the top. Each child keeps its
+ * Side-list entries that hold more than one page, shown as rows. Each child keeps its
  * own id, so older callers that name a child ("Storage", "Node host", "MCP servers") still land on it.
  */
 export const CHILDREN: Partial<Record<SectionId, SectionId[]>> = {
-  this: ["running", "phone", "storage"],
-  tools: ["skills", "mcp", "marketplace"],
-  appearance: ["appearance", "sidebar"],
-  advanced: ["harness", "images", "node"],
-  // Botkins Router ("model-router-v1") sits one step under the default models.
-  general: ["general", "router"],
-  about: ["about", "feedback"],
-};
-
-export const TAB_LABELS: Partial<Record<SectionId, string>> = {
-  running: "Running",
-  phone: "Phones",
-  storage: "Storage",
-  node: "Node host",
-  skills: "Skills",
-  mcp: "MCP servers",
-  marketplace: "Marketplace",
-  appearance: "Appearance",
-  sidebar: "Side menu",
-  harness: "Runtime",
-  images: "Image generation",
-  general: "Default models",
-  router: "Botkins Router",
-  about: "About",
-  feedback: "Send feedback",
+  overview: ["history"],
+  general: ["defaults"],
+  appearance: ["sliders", "sidebar"],
+  notifications: ["quiet"],
+  roster: ["profile", "team", "people", "teamwork", "zones"],
+  tools: ["channels", "github", "mcp", "skills", "marketplace"],
+  permissions: ["access", "credentials"],
+  this: ["computers", "phone", "storage"],
+  advanced: ["harness", "running", "images", "node", "experimental", "about", "feedback"],
 };
 
 /** Each page's name, one line about it, and the other words a search finds it by. */
 export const SECTION_TEXT: Record<SectionId, { label: string; about: string; words?: string }> = {
-  general: { label: "General", about: "Default models, home and work time zones, and upkeep.", words: "default model routines subagents compaction compact on resume upkeep background fast mode thinking time zone timezone home work location geofence places" },
-  this: { label: "This computer", about: "How Botkins runs here, its phones and storage.", words: "background startup run keep running tray tasks parallel limits quick chat shortcut option space alt space" },
+  overview: { label: "Overview", about: "Team settings and shortcuts.", words: "home quick settings" },
+  history: { label: "Recent changes", about: "Review and undo recent preferences.", words: "history undo clock restore" },
+  general: { label: "Models & thinking", about: "The team default and thinking level.", words: "general default model fast mode effort reasoning" },
+  defaults: { label: "All defaults", about: "Models for bots, background work and failover.", words: "override model backup failover hold routines subagents compaction compact on resume upkeep background decision classifier routing" },
+  sliders: { label: "Thinking style", about: "Choose how thinking levels look.", words: "slider scene coast current orbit animation" },
+  quiet: { label: "Quiet hours", about: "Schedule when notifications are silent.", words: "notifications schedule silence start end overnight" },
+  roster: { label: "Team & people", about: "Your bots and teammates.", words: "roster" },
+  permissions: { label: "Permissions", about: "Access and sharing.", words: "safety" },
+  zones: { label: "Time zones and location", about: "Your home and work clocks.", words: "timezone home work location geofence places" },
+  this: { label: "Devices", about: "Computers, phones and storage.", words: "this computer" },
   running: { label: "Running", about: "Quick Chat, background, startup, and parallel tasks.", words: "background startup run keep running tray tasks parallel limits quick chat shortcut option space alt space" },
-  tools: { label: "Apps & Skills", about: "Skills, MCP servers, and the marketplace.", words: "tools apps skills mcp servers marketplace" },
+  tools: { label: "Apps & skills", about: "Connections for your bots.", words: "tools connections integrations connected apps" },
   profile: { label: "Profile", about: "Your name, photo, and bio.", words: "name picture photo about me account" },
   people: { label: "People", about: "People and groups your bots know about.", words: "people groups relationships aliases closeness contacts family" },
-  appearance: { label: "Appearance", about: "Theme, color, font, and backdrop.", words: "theme dark light mode color backdrop font text size avatar animations motion thinking style coast current orbit" },
+  appearance: { label: "Appearance", about: "Theme, color, font, and backdrop.", words: "accent theme dark light mode contrast color backdrop mesh grid font text size bubble avatar animations reduce motion link previews" },
   sidebar: { label: "Side menu", about: "Sidebar places and order.", words: "places order hide show sidebar" },
-  chats: { label: "Chat", about: "Chat display, titles, questions, and learning.", words: "work in chat updates thinking tool calls summary approvals clarification completion bubble questions self improvement learning upkeep" },
-  notifications: { label: "Notifications", about: "Alerts and quiet hours.", words: "replies routines questions reminders quiet hours test" },
+  chats: { label: "Chat", about: "Chat display, titles, questions, and learning.", words: "work in chat updates thinking tool calls summary approvals clarification completion position beginning bubble questions self improvement learning upkeep queue steer interrupt usage tokens cost routine chats" },
+  notifications: { label: "Notifications", about: "Alerts and per-bot filters.", words: "replies routines questions reminders test muted goal letters" },
   channels: { label: "Channels", about: "Slack, Telegram, Discord, and iMessage.", words: "channel hooks slack telegram discord imessage pairing allowlist publish" },
   github: { label: "GitHub", about: "Botkins Agent installations and repos.", words: "github app botkins-agent mention repo install webhook pull request issue" },
   skills: { label: "Skills", about: "Installed skills and folders.", words: "skill scripts commands" },
@@ -109,11 +103,11 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   credentials: { label: "Credential Vault", about: "Encrypted API keys and logins.", words: "credentials vault keys secrets passwords proton pass 1password bitwarden" },
   teamwork: { label: "Teamwork", about: "Bot-to-bot handoffs.", words: "handoff delegate together" },
   team: { label: "Team", about: "Members, roles, and requests.", words: "requests invite members groups roles admin" },
-  access: { label: "Permissions", about: "Bots, routines, Spaces, standing recipients and verification codes.", words: "access permissions bots routines spaces recipients codes otp verification approvals computer use simulators projects safety" },
+  access: { label: "Bot access", about: "Bots, routines, Spaces, standing recipients and verification codes.", words: "access permissions bots routines spaces recipients codes otp verification approvals computer use simulators projects safety" },
   computers: { label: "All computers", about: "Every computer, its version, and its updates.", words: "computers and teams remote host pair join link update all version upgrade fleet" },
   node: { label: "Node host", about: "Run remote tasks on this computer.", words: "node host server headless kill switch pause shared folders grants audit" },
   phone: { label: "Phone", about: "Paired phones and devices.", words: "pair devices mobile qr" },
-  voice: { label: "Voice", about: "Engine picker, dictation, reading aloud, and live calls.", words: "speech live voice microphone tts transcription engine picker vibe shortlist hold to dictate accessibility" },
+  voice: { label: "Voice", about: "Engine picker, dictation, reading aloud, and live calls.", words: "speech live voice microphone tts transcription engine picker vibe shortlist hold to dictate accessibility read replies aloud speed playback audio system on device local models sample" },
   usage: { label: "Usage", about: "Token and spend breakdown.", words: "tokens cost spend runs" },
   storage: { label: "Storage", about: "Workspace history and cache.", words: "downloaded faces purge cache clear storage prune workspace trim runs archive" },
   // The id stays "account" so /login and older callers still land here.
@@ -137,13 +131,10 @@ export function parentOf(id: SectionId): SectionId {
   return id;
 }
 
-/** The pages under an entry (itself when it has none). */
-export const pagesOf = (id: SectionId): SectionId[] => CHILDREN[id] ?? [id];
-
-/** What a search reads for one page: its name, its tab name and its words. */
+/** Search public labels only, never profile data, secrets or the contents of a form. */
 export function searchText(id: SectionId): string {
   const s = SECTION_TEXT[id];
-  return (s.label + " " + (TAB_LABELS[id] ?? "") + " " + (s.words ?? "")).toLowerCase();
+  return (s.label + " " + (s.words ?? "") + " " + (id === parentOf(id) ? "" : SECTION_TEXT[parentOf(id)].label)).toLowerCase();
 }
 
 /** Whether a page answers to a search: every word typed is in its text. Every page answers to an empty one. */
@@ -153,13 +144,30 @@ export function pageMatches(id: SectionId, query: string): boolean {
   return terms.every((term) => text.includes(term));
 }
 
-/**
- * The page a search jumps to under an entry, or undefined when nothing under it matches. The entry
- * itself counts, so "advanced" opens Advanced's first page.
- */
-export function pageFor(entry: SectionId, query: string, pages: SectionId[] = pagesOf(entry)): SectionId | undefined {
-  if (!query.trim()) return pages[0];
-  return pages.find((page) => pageMatches(page, query)) ?? (pageMatches(entry, query) ? pages[0] : undefined);
+export function searchPages(query: string, allowed: SectionId[]): SectionId[] {
+  const q = query.trim().toLowerCase();
+  const rank = (id: SectionId) => {
+    const label = SECTION_TEXT[id].label.toLowerCase();
+    if (label === q) return 0;
+    if (label.includes(q)) return 1;
+    return SECTION_TEXT[id].words?.includes(q) ? 2 : 3;
+  };
+  return GROUPS.flatMap(({ ids }) => ids.flatMap((id) => [id, ...(CHILDREN[id] ?? [])]))
+    .filter((id) => allowed.includes(id) && pageMatches(id, q))
+    .sort((a, b) => rank(a) - rank(b));
+}
+
+/** Minutes from midnight; as in desktop/notify.mjs, equal times mean no silence. */
+export function quietRanges(from: string, to: string): [number, number][] {
+  const minutes = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3));
+  const start = minutes(from), end = minutes(to);
+  return start === end ? [] : start < end ? [[start, end]] : [[0, end], [start, 1440]];
+}
+
+export function quietLabel(quiet: { enabled: boolean; from: string; to: string }) {
+  if (!quiet.enabled || quiet.from === quiet.to) return "Off";
+  const time = (value: string) => new Date("2000-01-01T" + value).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return time(quiet.from) + " to " + time(quiet.to);
 }
 
 /** Older names for the bot views, which now open the bot's own page. */
@@ -186,6 +194,12 @@ export function botViewFor(tab: string): BotView | undefined {
 export function sectionFor(tab: string): SectionId {
   const key = tab.trim().toLowerCase();
   const legacy: Record<string, SectionId> = {
+    general: "general",
+    models: "general",
+    "default models": "defaults",
+    "backup model": "defaults",
+    connections: "tools",
+    devices: "this",
     profile: "profile",
     "user profile": "profile",
     "account profile": "profile",
@@ -232,12 +246,12 @@ export function sectionFor(tab: string): SectionId {
     "built-in browser": "harness",
     "image generation": "images",
     images: "images",
-    advanced: "harness",
+    advanced: "advanced",
     router: "router",
     "botkins router": "router",
     "model router": "router",
   };
-  if (legacy[key]) return legacy[key];
+  if (Object.hasOwn(legacy, key)) return legacy[key];
   const match = (Object.keys(SECTION_TEXT) as SectionId[]).find((id) => id === key || SECTION_TEXT[id].label.toLowerCase() === key);
   return match ?? "general";
 }

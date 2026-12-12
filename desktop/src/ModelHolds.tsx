@@ -12,11 +12,13 @@ export default function ModelHolds({
   holds,
   models,
   canClear,
+  onClear,
   fail,
 }: {
   holds: ModelHold[];
   models: ModelInfo[];
   canClear: boolean;
+  onClear?: (holds: ModelHold[]) => void;
   fail: (error: unknown) => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -42,7 +44,8 @@ export default function ModelHolds({
                   if (!window.confirm("Clear the hold on " + holdTitle(hold, models) + "? The next turn tries it again, and it may fail the same way.")) return;
                   setBusy(hold.key);
                   try {
-                    await window.botkins.clearModelHold(hold.key);
+                    const remaining = await window.botkins.clearModelHold(hold.key);
+                    onClear?.(remaining);
                   } catch (error) {
                     fail(error);
                   } finally {

@@ -63,8 +63,8 @@ try {
   await shot(page, "market-page");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
-  await dialog.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "Tools and skills", exact: true }).click();
-  await dialog.getByRole("tablist", { name: "Tools and skills" }).getByRole("tab", { name: "Marketplace", exact: true }).click();
+  await dialog.getByRole("tab", { name: "Apps & skills" }).click();
+  await dialog.getByRole("button", { name: /^Marketplace/ }).click();
   await dialog.getByRole("tablist", { name: "Marketplace" }).waitFor();
 
   // Agents: the local templates, with their categories as chips.

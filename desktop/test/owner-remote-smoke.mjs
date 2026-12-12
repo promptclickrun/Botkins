@@ -76,7 +76,8 @@ try {
   const tab = (name) => settings.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name, exact: true });
 
   // Credentials: the managers load from Cloud, the saved one is listed, and Check reads it there.
-  await tab("Credentials").click();
+  await tab("Permissions").click();
+  await settings.getByRole("button", { name: /^Credential Vault/ }).click();
   await expect(settings.getByText("That can only be done on", { exact: false })).toHaveCount(0);
   await expect(settings.getByRole("button", { name: "Check again" })).toBeVisible({ timeout: 30_000 });
   await expect(settings.getByText("Not installed").first()).toBeVisible({ timeout: 30_000 });
@@ -86,8 +87,8 @@ try {
   assert.ok(saved);
 
   // Skills: Upload skill reads the file here and sends it to Cloud.
-  await tab("Tools and skills").click();
-  await settings.getByRole("tablist", { name: "Tools and skills" }).getByRole("tab", { name: "Skills", exact: true }).click();
+  await tab("Apps & skills").click();
+  await settings.getByRole("button", { name: /^Skills/ }).click();
   await settings.getByRole("button", { name: "Add skill" }).first().click();
   await page.getByRole("menuitem", { name: "Upload skill" }).click();
   await expect(settings.getByText("Added 1 skill.")).toBeVisible({ timeout: 30_000 });

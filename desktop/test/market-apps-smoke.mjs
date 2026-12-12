@@ -25,8 +25,8 @@ let page;
 async function openApps() {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
-  await dialog.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "Tools and skills", exact: true }).click();
-  await dialog.getByRole("tablist", { name: "Tools and skills" }).getByRole("tab", { name: "Marketplace", exact: true }).click();
+  await dialog.getByRole("tab", { name: "Apps & skills" }).click();
+  await dialog.getByRole("button", { name: /^Marketplace/ }).click();
   await dialog.getByRole("tablist", { name: "Marketplace" }).waitFor();
   await dialog.getByRole("tab", { name: "Apps", exact: true }).click();
   return dialog;

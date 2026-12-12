@@ -103,6 +103,54 @@ function computers(t, { live = { "host-a": gemini("voice-A"), "host-b": gemini("
 }
 const toB = (sent) => sent.filter((s) => s.host === "host-b");
 
+test("a Settings speech sample cannot follow a switch to another single computer", async () => {
+  const sent = [];
+  let selected = "a";
+  const remote = {
+    inUse: () => selected ? { id: selected } : null,
+    isUnified: () => false,
+    call: (name, args) => sent.push([selected, name, args]),
+  };
+  const view = remoteWindow({ remote, host: { window: {} }, local: (name, args) => sent.push(["local", name, args]) });
+  const sample = (hostId) => view.call("speak", ["Example", { hostId, speed: 1 }]);
+  await sample("a");
+  selected = "b";
+  await assert.rejects(sample("a"), /computer/i);
+  selected = null;
+  await assert.rejects(sample("a"), /computer/i);
+  await sample("local");
+  assert.deepEqual(sent, [["a", "speak", ["Example", { speed: 1 }]], ["local", "speak", ["Example", { speed: 1 }]]]);
+});
+
+test("unified live preview prepares the local window and keeps the offer, speech and stop on the bot's host", async () => {
+  const peers = [], sent = [];
+  const remote = {
+    inUse: () => null, isUnified: () => true,
+    bindHost: (id) => ({ call: async (method, [options]) => {
+      sent.push([id, method, options]);
+      if (options.sdp === "failed") throw new Error("Offer failed");
+      return options.sdp ? { kind: "webrtc", id: "session" } : { ok: true };
+    } }),
+  };
+  const view = remoteWindow({ remote, host: { window: { peerToPeer: (on) => peers.push(on) } }, local: () => assert.fail("not a local preview") });
+  const preview = (options, selected = "r") => view.call("previewLiveVoice", [options], selected);
+  const botId = "rh~s~b";
+  await preview({ prepare: true, botId });
+  assert.deepEqual(peers, [true]);
+  assert.deepEqual(sent, []);
+  await preview({ sdp: "offer", botId });
+  await preview({ id: "session", say: "sample" }, "local");
+  await preview({ id: "session", stop: true });
+  assert.deepEqual(sent, [
+    ["s", "previewLiveVoice", { sdp: "offer", botId: "b" }],
+    ["s", "previewLiveVoice", { id: "session", say: "sample" }],
+    ["s", "previewLiveVoice", { id: "session", stop: true }],
+  ]);
+  await preview({ prepare: true });
+  await assert.rejects(preview({ sdp: "failed" }), /Offer failed/);
+  assert.deepEqual(peers, [true, false, true, false]);
+});
+
 test("a live call bound on A is never started on B: a switch while the microphone opens cancels it, and B gets nothing", { timeout: 15_000 }, async (t) => {
   const c = computers(t);
   await c.use("host-a");

@@ -219,6 +219,7 @@ try {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("tab", { name: "Permissions", exact: true }).click();
+  await settings.getByRole("button", { name: /^Bot access/ }).click();
   await settings.getByRole("button", { name: /^Bots\b/ }).click();
   const global = settings.getByRole("switch", { name: "All bots can use every project" });
   await expect(global).toBeChecked();

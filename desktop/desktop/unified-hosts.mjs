@@ -8,6 +8,8 @@
 // (bots, chats, approvals, notifications, tasks, routines, spaces) can show which computer owns it
 // and route actions directly to that host without switching computers.
 
+import { OWNER_CALLS, ownerRoute } from "./owner-calls.mjs";
+
 export const LOCAL_HOST_ID = "local";
 export const SCOPED_PREFIX = "rh~";
 
@@ -18,6 +20,27 @@ export const SCOPED_PREFIX = "rh~";
 export function activeSettingsHostId(chosen, remotes = []) {
   if (typeof chosen !== "string" || !chosen || chosen === LOCAL_HOST_ID) return LOCAL_HOST_ID;
   return remotes.some((entry) => entry?.host?.id === chosen) ? chosen : LOCAL_HOST_ID;
+}
+
+// Only Settings follows the selector. The merged chat surface keeps its own local defaults.
+export function settingsViewFor(chosen, remotes) {
+  const entry = remotes.find(({ host }) => host.id === chosen);
+  if (!entry) return undefined;
+  const { settings, team, adminMode, mcpServers, plugins, skills, providers, remotePhones, macTools, proactive } = entry.snapshot;
+  return { host: entry.host, settings, team, adminMode, mcpServers, plugins, skills, providers, remotePhones, macTools,
+    ...(proactive && { proactive: { enabled: proactive.enabled, chatMode: proactive.chatMode } }) };
+}
+
+// A host selection or setting may have changed while a dialog or snapshot was pending.
+// A guard can veto a write, never redirect it. Only the original arguments reach the Link.
+export function checkSettingsTarget(guard, host, settings, member = false) {
+  if (guard.host !== host) throw new Error("The selected computer changed. Reopen this setting and try again.");
+  if (!guard.area) return;
+  if (member) throw new Error("You no longer have permission to undo this change.");
+  const current = guard.area === "quietHours" ? settings?.notifications?.quietHours : guard.area === "general" ? settings : settings?.[guard.area];
+  if (!current || !Object.hasOwn(current, guard.key) || current[guard.key] !== guard.after) {
+    throw new Error("This setting changed elsewhere. Nothing was undone.");
+  }
 }
 export const MERGED_BUILTIN_PREFIX = "unified~builtin~";
 const MERGEABLE_BUILTINS = new Set(["today", "feed", "ideas", "goals"]);
@@ -1095,7 +1118,6 @@ const HOST_SCOPED_CALLS = new Set([
   "chatCache",
   "usagePrices",
   "harnesses",
-  "phoneLink",
   "setPhoneLink",
   "setRelay",
   "setRelayUrl",
@@ -1208,22 +1230,11 @@ const HOST_SCOPED_CALLS = new Set([
   "credentials",
   "removeCredential",
   "savedCredentials",
-  "saveSavedCredential",
-  "removeSavedCredential",
-  "checkSavedCredential",
-  "voiceSettings",
-  "voiceOptions",
   "saveVoiceSettings",
   "listFolders",
   "addProjectFolder",
   "importableAgents",
   "importAgents",
-  "nodeStatus",
-  "nodeSetup",
-  "nodeSetPaused",
-  "nodeSetName",
-  "nodeSetProjects",
-  "nodeDisconnect",
   "addBot",
   "addSection",
   "link.chats.addSection",
@@ -1286,6 +1297,22 @@ const HOST_SCOPED_CALLS = new Set([
   "setRoutineToolScope",
   "spaceToolScopes",
   "setSpaceToolScope",
+]);
+
+// Host-level settings route before scanning arguments. Names and form values are never routes.
+const SETTINGS_ONLY = new Set([
+  ...OWNER_CALLS.filter((name) => {
+    const { capability } = ownerRoute(name);
+    // Grants and audit can name scoped entities, unlike host-level vault forms.
+    return capability === "node-remote-v1" || (capability === "credentials-v1" && !HOST_SCOPED_CALLS.has(name));
+  }),
+  "clearApprovals", "setSourceRecordTypes", "setBackgroundSync",
+  "workspaceStats", "workspacePrune", "cacheInfo", "clearCache", "clearNativeBrowserProfile", "testNotification", "modelHolds", "clearModelHold",
+  "voiceSettings", "voiceOptions", "setVoice", "setVoiceKey", "localVoiceModels", "installLocalVoiceModel",
+  "removeLocalVoiceModel", "cancelLocalVoiceModel", "previewLocalVoiceModel",
+  "phoneLink", "startPhonePairing", "cancelPhonePairing", "setPhonePerson", "removePhone", "renamePhone",
+  "setPhoneRelay", "resetPhoneRelay", "setPhoneScreen", "configureGadget", "gadgetWifi", "restartGadget",
+  "link.team.setAdminMode",
 ]);
 
 /**
@@ -1575,14 +1602,28 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
     return { kind: "local", args };
   }
 
-  // Host-level router & provider configuration calls route strictly by `settingsHost` BEFORE scanning args,
-  // so a catalog model ID or provider payload can never redirect the call to another host.
-  if (name === "consumeProviderResetCredit") {
-    if (hasText(settingsHost) && settingsHost !== LOCAL_HOST_ID) {
-      if (Array.isArray(availableHostIds) && !availableHostIds.includes(settingsHost)) {
-        return { kind: "unavailable", hostId: settingsHost, error: "That computer is not connected." };
+  // Only explicit entity fields can override the selection, never arbitrary form text.
+  if (name === "consumeProviderResetCredit" || name === "previewLiveVoice" || name === "speak" || SETTINGS_ONLY.has(name)) {
+    let hostId = settingsHost;
+    if (name === "speak") {
+      // Chat speech follows the bot, Settings samples pin a host, and plain text stays local.
+      const { hostId: sampleHost, ...options } = args[1] ?? {};
+      hostId = options.botId ? hostOfId(options.botId) : sampleHost ?? LOCAL_HOST_ID;
+      if (options.botId) options.botId = unscopeId(options.botId);
+      if (args[1]) args = [args[0], options];
+    } else if (name === "previewLiveVoice" && args[0]?.botId) {
+      hostId = hostOfId(args[0].botId);
+      args = [{ ...args[0], botId: unscopeId(args[0].botId) }];
+    } else if (name === "nodeShareProject") {
+      const project = parseScopedId(args[0]);
+      if (project && project.hostId !== hostId) return { kind: "unavailable", hostId, error: "The project is on another computer." };
+      if (project) args = [project.rawId, args[1]];
+    }
+    if (hasText(hostId) && hostId !== LOCAL_HOST_ID) {
+      if (Array.isArray(availableHostIds) && !availableHostIds.includes(hostId)) {
+        return { kind: "unavailable", hostId, error: "That computer is not connected." };
       }
-      return { kind: "remote", hostId: settingsHost, name, args };
+      return { kind: "remote", hostId, name, args };
     }
     return { kind: "local", args };
   }

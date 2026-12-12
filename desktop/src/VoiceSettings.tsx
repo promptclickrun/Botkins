@@ -3,6 +3,8 @@ import { ArrowLeft, Check, ChevronDown, ChevronRight, Cpu, ExternalLink, Mic, Pl
 import { Slider } from "glisse";
 import type { DeskVoiceSettings, HoldDictateStatus, LiveProvider, LocalVoiceModel, Preferences, SttProvider, State, TtsProvider, VoiceKeyProvider, VoiceOptions, VoicePatch } from "./types";
 import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
+import { BotAvatar } from "./Avatar";
+import { settingsHostId } from "./settingsHost";
 import { stopCancel } from "./SkillsSettings";
 import { DEFAULT_WORKING_LEVEL, WORKING_LEVEL_NAMES, WORKING_LEVELS, type WorkingLevel } from "./shared/workingSound";
 import { VOICE_ENGINES, buildEnginePatch, describeCustomMix, engineReadiness, resolveVoiceEngine, type CuratedVoiceEngineId } from "./shared/voiceEngines";
@@ -496,6 +498,7 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
     }
   };
 
+  const sampleTarget = { hostId: settingsHostId(state), settings: s };
   const previewEngine = (engineId: CuratedVoiceEngineId) => {
     setEngineNotice("");
     const previewKey = `engine-preview-${engineId}`;
@@ -529,7 +532,7 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
     }
     if (engineId === "azure") {
       if (s.tts.provider === "azure") {
-        void readAloud(previewKey, engine.sampleLine);
+        void readAloud(previewKey, engine.sampleLine, sampleTarget);
       } else {
         setEngineNotice("Select Azure first, then tap Play a sample to hear your Azure voice.");
       }
@@ -568,6 +571,8 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
       : keyNote(s, s.live.provider, "live") || "Your voice goes straight to " + (LIVE.find((p) => p.id === s.live.provider)?.name.replace(/ key$/, "") ?? "it") + " while live voice is on.";
   const azure = s.providers.azure;
   const activeVoiceList = s.tts.provider === "device" ? deviceVoices : tts.options.voices;
+  const sampleBot = state.bots.find((bot) => !bot.hidden);
+  const sampling = reading.key === "voice-sample";
 
   const accPerm = holdStatus?.permissions.accessibility ?? "not-determined";
   const micPerm = holdStatus?.permissions.microphone ?? "not-determined";
@@ -586,7 +591,27 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
         </p>
       )}
 
-      <Group title="Engine" footer="Pick one everyday voice engine for dictation, reading aloud, and live calls. Your keys stay on this computer.">
+      <Group footer={reading.error && reading.errorKey === "voice-sample" ? <span className="error-text" role="alert">{reading.error}</span> : undefined}>
+        <div className="set-row set-voice-sample">
+          {sampleBot && <BotAvatar bot={sampleBot} size={48} state={sampling ? "working" : "idle"} />}
+          <div className="set-voice-wave" aria-hidden="true">
+            {Array.from({ length: 50 }, (_, i) => <i key={i} style={{ height: 5 + 36 * Math.abs(Math.sin(i * .93) * Math.sin(i * .063)) }} />)}
+          </div>
+          <button type="button" className="set-button" aria-label={sampling ? "Stop the sample" : "Play a sample"} onClick={() => sampling ? stopReading() : void readAloud("voice-sample", SAMPLE, sampleTarget)}>
+            {sampling ? <Square size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
+          </button>
+        </div>
+        {activeVoiceList.length > 0 && s.tts.provider !== "azure" ? (
+          <Pick label="Voice" value={s.tts.voice ?? ""} options={activeVoiceList} change={(voice) => void change({ tts: { voice } }).catch(() => {})} />
+        ) : <ValueRow label="Voice" value={s.tts.voice || TTS.find((item) => item.id === s.tts.provider)?.name} />}
+      </Group>
+      <Group title="In chat">
+        <SwitchRow label="Read replies aloud" help="Reads each new reply in the open chat when it finishes."
+          checked={!!(preferences?.readAloud ?? state.settings.readAloud)}
+          onChange={(on) => void (changePreferences ? changePreferences({ readAloud: on }) : api.setPreferences({ readAloud: on })).catch((e) => setError(errorText(e)))} />
+        <WorkingRow level={s.working?.level ?? DEFAULT_WORKING_LEVEL} change={(level) => void change({ working: { level } }).catch(() => {})} />
+      </Group>
+      <Group title="Engine" footer="Pick one everyday voice engine for dictation, reading aloud, and live calls. Your keys stay on the selected computer.">
         {activeEngine === "custom" && (
           <div className="voice-custom-banner" role="status">
             <div className="voice-custom-copy">
@@ -768,27 +793,11 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
         )}
       </Group>
 
-      <Group
-        title="Voice and playback"
-        actions={
-          <button type="button" className="set-button" aria-label={reading.key === "voice-sample" ? "Stop the sample" : "Play a sample"} onClick={() => void readAloud("voice-sample", SAMPLE)}>
-            {reading.key === "voice-sample" ? <Square size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
-            {reading.key === "voice-sample" ? "Stop" : "Play a sample"}
-          </button>
-        }
-        footer={reading.error && reading.errorKey === "voice-sample" ? <span className="error-text" role="alert">{reading.error}</span> : undefined}
-      >
-        {activeVoiceList.length > 0 && s.tts.provider !== "azure" && (
-          <Pick
-            label="Voice"
-            value={s.tts.voice ?? ""}
-            options={activeVoiceList}
-            change={(voice) => void change({ tts: { voice } }).catch(() => {})}
-          />
-        )}
+      <Group title="Voice and playback">
         <div className="voice-vibe-wrap">
           <VibeShortlist
             provider={s.tts.provider}
+            sampleHostId={sampleTarget.hostId}
             activeVoice={s.tts.voice}
             availableVoices={activeVoiceList}
             settings={s}
@@ -816,17 +825,6 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
             </span>
           )}
         </Row>
-        <SwitchRow
-          label="Read replies aloud"
-          help="Reads each new reply in the open chat when it finishes."
-          checked={!!(preferences?.readAloud ?? state.settings.readAloud)}
-          onChange={(on) =>
-            void (changePreferences ? changePreferences({ readAloud: on }) : api.setPreferences({ readAloud: on })).catch((e) =>
-              setError(errorText(e)),
-            )
-          }
-        />
-        <WorkingRow level={s.working?.level ?? DEFAULT_WORKING_LEVEL} change={(level) => void change({ working: { level } }).catch(() => {})} />
         <div className="set-row">
           <div className="set-label">
             <span className="set-name">How you talk in live voice</span>

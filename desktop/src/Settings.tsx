@@ -1,48 +1,17 @@
-import { DecisionModelSetting, hasDecisionRouting } from "./DecisionRouting";
-import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import {
-  Bell,
-  Bug,
-  Boxes,
-  ChartColumn,
-  Cpu,
-  FlaskConical,
-  GitBranch,
-  HardDrive,
-  Info,
-  LockKeyhole,
-  MessageSquareMore,
-  Monitor,
-  MonitorSmartphone,
-  PanelLeft,
-  Wrench,
-  Palette,
-  Radio,
-  Server,
-  Store,
-  Smartphone,
-  Mic,
-  Settings2,
-  ShieldCheck,
-  SlidersHorizontal,
-  ImagePlus,
-  Sparkles,
-  Users,
-  UsersRound,
-  UserCircle,
-  ChevronLeft,
-  ChevronRight,
-  Search,
-  X,
-  type LucideIcon,
-} from "lucide-react";
-import { TAB_LABELS } from "./settingsLayout";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ChevronRight, Clock3 } from "lucide-react";
+import { BotAvatar } from "./Avatar";
+import { SettingsLink, SettingsNavigation } from "./SettingsNavigation";
+import { SettingsModels } from "./SettingsModels";
+import { preferenceChange, undoPatch, type PreferenceChange } from "./settingsHistory";
+import { settingsHostId, settingsState } from "./settingsHost";
+import { parseScopedBotId } from "./botRowOrder";
+import { openBotPage } from "./access";
+import { useAsk } from "./Pages";
 import { GlassTabBar } from "./GlisseUI";
 import type { AppUpdate, AppInfo, TelemetryStatus, Bot, MarketAgentTemplate, Preferences, State, NotificationSettings } from "./types";
-import ModelPicker from "./ModelPicker";
-import ModelHolds from "./ModelHolds";
-import { canRedeemBankedResets, useModelCatalog } from "./providers";
-import { AppearanceSettings, BehaviorSettings, ChatDisplaySettings, CompactOnResumeSettings, BackgroundSettings, HarnessSettings, QuickChatSettings, SelfImprovementSettings, SummarySettings, TaskSettings } from "./Preferences";
+import { canRedeemBankedResets } from "./providers";
+import { AppearanceSettings, AppearanceStudio, ThinkingStyleSettings, BehaviorSettings, ChatDisplaySettings, BackgroundSettings, HarnessSettings, QuickChatSettings, SelfImprovementSettings, SummarySettings, TaskSettings } from "./Preferences";
 import { HARNESS_MIGRATION_NOTICE_TEXT, hasHarnessMigrationNotice } from "./shared/harnessEngine";
 import { OMP_MIGRATED_NOTICE } from "./shared/harness";
 import Usage from "./Usage";
@@ -72,11 +41,11 @@ import { NativeBrowserSection } from "./AccessSettings";
 import { memberTeam, teamCan } from "./teamAccess";
 import { UpdateHost } from "./UpdateHost";
 import { detectClientTimeZone, listIanaTimeZones } from "./shared/timezones";
-import { botViewFor, pageFor, pagesOf, parentOf, SECTION_TEXT, sectionFor, type BotView, type SectionId } from "./settingsLayout";
-import { hasModelRouter, RouterRow, RouterSettings } from "./RouterSettings";
+import { botViewFor, CHILDREN, quietLabel, quietRanges, SECTION_TEXT, sectionFor, type BotView, type SectionId } from "./settingsLayout";
+import { hasModelRouter, RouterSettings } from "./RouterSettings";
 import { CHAT_DISPLAY_SWITCHES_CAP, WORK_IN_CHAT_CAP } from "./shared/workStory";
-import { GROUPS } from "./settingsLayout";
 import "./settings.css";
+import "./settingsStudy.css";
 
 const api = window.botkins;
 
@@ -100,130 +69,89 @@ export function takeBotView(): BotView | undefined {
 /** Whether an older Settings tab name ("Capabilities", "Bot", "Memory") now means a bot's page. */
 export const isBotTab = (tab: string) => !!botViewFor(tab);
 
-const ICONS: Record<SectionId, LucideIcon> = {
-  general: Settings2,
-  this: Monitor,
-  running: Monitor,
-  tools: Wrench,
-  profile: UserCircle,
-  people: UsersRound,
-  appearance: Palette,
-  sidebar: PanelLeft,
-  chats: MessageSquareMore,
-  notifications: Bell,
-  channels: Radio,
-  github: GitBranch,
-  skills: Sparkles,
-  marketplace: Store,
-  mcp: Server,
-  credentials: LockKeyhole,
-  teamwork: UsersRound,
-  team: Users,
-  access: ShieldCheck,
-  computers: MonitorSmartphone,
-  node: Cpu,
-  phone: Smartphone,
-  voice: Mic,
-  usage: ChartColumn,
-  storage: HardDrive,
-  account: Boxes,
-  advanced: SlidersHorizontal,
-  harness: SlidersHorizontal,
-  router: SlidersHorizontal,
-  images: ImagePlus,
-  experimental: FlaskConical,
-  feedback: Bug,
-  about: Info,
-};
-const SECTIONS = (Object.keys(SECTION_TEXT) as SectionId[]).map((id) => ({ id, icon: ICONS[id], ...SECTION_TEXT[id] }));
-
-/**
- * Settings: a full-window page in place of the app's side menu and page. On the left, Back, a
- * search and the sections in the phone's groups; on the right, one column of grouped rows.
- */
-export default function Settings({
-  state,
-  bots,
-  initialBot,
-  initialTab,
-  settings,
-  initialJoin,
-  runCount = 0,
-  close,
-  createBot,
-  openChat,
-}: {
+type SettingsProps = {
   state: State;
-  bots: Bot[];
   initialBot: string;
   initialTab: string;
-  settings: Preferences;
   initialJoin?: string;
   /** Refreshes Usage when runs change. */
-  runCount?: number;
   close?: () => void;
   /** Opens Create a bot filled in from an agent template (Marketplace › Agents). */
   createBot?: (template: MarketAgentTemplate) => void;
   openChat?: (chatId: string) => void;
+};
+
+// In memory only. Reopening Settings in this window keeps the last few eligible edits.
+let recent: PreferenceChange[] = [];
+
+export default function Settings(props: SettingsProps) {
+  const state = useMemo(() => settingsState(props.state), [props.state]);
+  const [problem, setProblem] = useState("");
+  const [page, setPage] = useState<SectionId>(() => /^team:(requests|invite|members|groups|roles)$/i.test(props.initialTab.trim()) ? "team" : sectionFor(props.initialTab));
+  if (!state) return <div className="settings-page settings-study">
+    <div className="set-page">
+      <p role="alert">{problem || "The selected computer is offline."}</p>
+      <button type="button" className="set-button" onClick={() => void api.setSettingsHost("local").catch((e) => setProblem(errorText(e)))}>Use this computer</button>
+      <button type="button" className="set-button" onClick={props.close}>Back to chat</button>
+    </div>
+  </div>;
+  return <HostSettings {...props} state={state} windowState={props.state} key={settingsHostId(state)} page={page} setSection={setPage} />;
+}
+
+function HostSettings({ state, windowState, page, setSection, initialBot, initialTab, initialJoin, close, createBot, openChat }: SettingsProps & {
+  windowState: State; page: SectionId; setSection: (id: SectionId) => void;
 }) {
-  const [start] = useState<{ section: SectionId; teamView?: TeamView }>(() => {
-    const key = initialTab.trim().toLowerCase();
-    const teamView = /^team:(requests|invite|members|groups|roles)$/.exec(key)?.[1] as TeamView | undefined;
-    return teamView ? { section: "team", teamView } : { section: sectionFor(initialTab) };
-  });
-  const [section, setSection] = useState<SectionId>(start.section),
-    [skillToOpen, setSkillToOpen] = useState<string>(),
+  const { settings, bots } = state;
+  const dialogs = useAsk();
+  const host = settingsHostId(state);
+  const [history, setHistory] = useState(() => recent.filter((item) => item.host === host));
+  const teamView = /^team:(requests|invite|members|groups|roles)$/.exec(initialTab.trim().toLowerCase())?.[1] as TeamView | undefined;
+  const [skillToOpen, setSkillToOpen] = useState<string>(),
     // The installed plugin that Skills asked to show: Marketplace opens on its page.
     [pluginToOpen, setPluginToOpen] = useState<string>();
-  useEffect(() => { if (section === "skills") setSkillToOpen(undefined); }, [section]);
-  const teamView = start.teamView ?? "requests";
   const member = memberTeam(state);
   const memberHost = !!member || state.remote?.using?.member === true;
-  // A computer this window reaches over the link may be older: routines have their own models from "routine-models-v1".
-  const routineModels = !state.remote?.using || !!state.remote.using.capabilities?.includes("routine-models-v1");
-  // Subagents have their own default from "subagent-models-v1".
-  const subagentModels = !state.remote?.using || !!state.remote.using.capabilities?.includes("subagent-models-v1");
-  // Compaction has its own default and compact-on-resume window from "compaction-models-v1".
-  const compactionModels = !state.remote?.using || !!state.remote.using.capabilities?.includes("compaction-models-v1");
-  // Background upkeep has its own default model from "upkeep-v1".
-  const upkeepModels = !state.remote?.using || !!state.remote.using.capabilities?.includes("upkeep-v1");
-  // A Backup model, and the holds it covers, from "model-failover-v1".
-  const failover = !state.remote?.using || !!state.remote.using.capabilities?.includes("model-failover-v1");
-  const modelCatalog = useModelCatalog();
-  const sections = SECTIONS.filter((item) => {
-    // An owner's own device does everything the other computer's window does (owner-calls.mjs); an older computer says so in its capabilities.
-    if (item.id === "team" && state.remote?.using && (state.remote.using.member || !state.remote.using.capabilities?.includes("teams-v1"))) return false;
-    if (item.id === "node" && state.remote?.using && (state.remote.using.member || !state.remote.using.capabilities?.includes("node-remote-v1"))) return false;
-    // Advanced is the computer's own plumbing: a member never changes it.
-    if ((item.id === "advanced" || item.id === "harness" || item.id === "router") && memberHost) return false;
-    // A computer reached over the link may be older than this window: it says so in its capabilities.
-    if (item.id === "experimental" && state.remote?.using && !state.remote.using.capabilities?.includes("proactive-agent-v2")) return false;
+  const settingsRemote = state.remote?.using;
+  const supports = (cap: string) => !settingsRemote || settingsRemote.capabilities?.includes(cap);
+  const allowed = (Object.keys(SECTION_TEXT) as SectionId[]).filter((id) => {
+    if (id === "team" && !supports("teams-v1")) return false;
+    if (id === "node" && !supports("node-remote-v1")) return false;
+    if (id === "experimental" && !supports("proactive-agent-v2")) return false;
+    if (id === "router" && !hasModelRouter(state)) return false;
+    if ((id === "quiet" || id === "notifications") && !settings.notifications) return false;
     if (!memberHost) return true;
-    if (item.id === "experimental" || item.id === "node" || item.id === "people" || item.id === "channels" || item.id === "github" ||
-      item.id === "team" || item.id === "credentials" || item.id === "teamwork" || item.id === "access" || item.id === "usage" || item.id === "storage" || item.id === "account" || item.id === "voice") return false;
-    if (item.id === "skills") return teamCan(state, "skills");
-    if (item.id === "marketplace") return teamCan(state, "plugins") || teamCan(state, "skills", "read");
-    if (item.id === "mcp") return teamCan(state, "mcp");
-    if (item.id === "notifications") return teamCan(state, "settings", "manage");
-    return true;
+    if (id === "skills") return teamCan(state, "skills");
+    if (id === "marketplace") return teamCan(state, "plugins") || teamCan(state, "skills", "read");
+    if (id === "mcp") return teamCan(state, "mcp");
+    if (id === "tools") return teamCan(state, "plugins") || teamCan(state, "skills") || teamCan(state, "mcp");
+    return ["overview", "profile", "roster", "history", "appearance", "sliders", "sidebar", "chats", "this", "computers", "advanced", "about", "feedback"].includes(id);
   });
+  const section = allowed.includes(page) ? page : "overview";
+  useEffect(() => { if (section === "skills") setSkillToOpen(undefined); }, [section]);
   // Shown at once as the person changes them, and brought in step whenever the saved settings
   // change, here or from somewhere else (a paired phone, or the app settling a choice).
   const [preferences, setPreferences] = useState(settings);
   useEffect(() => setPreferences(settings), [settings]);
-  async function changePreferences(patch: Parameters<typeof api.setPreferences>[0]) {
+  async function changePreferences(patch: Parameters<typeof api.setPreferences>[0], undo?: PreferenceChange) {
+    const change = !memberHost && !undo && preferenceChange(host, preferences, patch);
     setPreferences((p) => ({
       ...p,
       ...patch,
       appearance: { ...p.appearance, ...patch.appearance },
+      ...(patch.notifications && { notifications: { ...p.notifications, ...patch.notifications,
+        quietHours: { ...p.notifications.quietHours, ...patch.notifications.quietHours } } }),
       ...(p.proactive && patch.proactive && { proactive: { ...p.proactive, ...patch.proactive } }),
       ...(patch.chatDisplay && { chatDisplay: { ...p.chatDisplay, ...patch.chatDisplay } }),
       ...((patch.harness !== undefined || patch.harnessEngine !== undefined) && { harnessMigrationNotice: null, ompMigrated: null }),
     }) as Preferences);
     try {
-      await api.setPreferences(patch);
+      await api.setPreferences(patch, undo ? { host, area: undo.area, key: undo.key, after: undo.after } : { host });
+      if (change || undo) {
+        recent = change ? [change, ...recent].slice(0, 30) : recent.filter((item) => item !== undo);
+        setHistory(recent.filter((item) => item.host === host));
+      }
     } catch (e) {
-      setPreferences((await api.snapshot()).settings);
+      setPreferences(settings);
       throw e;
     }
   }
@@ -242,21 +170,6 @@ export default function Settings({
         .then(setCache)
         .catch((e) => setError(String(e)));
   }, [section]);
-  const menu = useRef<HTMLDivElement>(null);
-  // Open on the chosen section with focus in the side menu, as a native settings window does.
-  useEffect(() => {
-    const focus = () => {
-      const chosen = menu.current?.querySelector<HTMLElement>("[aria-selected=true]");
-      chosen?.focus();
-      chosen?.scrollIntoView({ block: "nearest" });
-    };
-    focus();
-    // The window that holds this page is shown just after it is drawn, and showing it puts focus on
-    // the first thing that can take it. When the menu is too long for the window and scrolls, that
-    // is the menu itself, not a section. So the chosen section takes focus again once it is shown.
-    const frame = requestAnimationFrame(focus);
-    return () => cancelAnimationFrame(frame);
-  }, []);
   async function act(fn: () => Promise<void>) {
     setError("");
     setMessage("");
@@ -269,179 +182,42 @@ export default function Settings({
       setBusy(false);
     }
   }
-  const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
-  // The search over every page, in every group: a page's name, its tab and the words of the rows
-  // inside it ("harness", "cache", "node", "mcp", "vault"). Typing jumps straight to the first page
-  // that matches; the side list keeps only the entries that do.
-  const [find, setFind] = useState("");
-  const query = find.trim().toLowerCase();
-  // The pages under an entry that this person may open; an entry with none is left out.
-  const kidsOf = (id: SectionId) => pagesOf(id).filter((kid) => sections.some((s) => s.id === kid));
-  const entries = sections.filter((s) => GROUPS.some((g) => g.ids.includes(s.id)) && kidsOf(s.id).length > 0);
-  const match = (id: SectionId) => pageFor(id, query, kidsOf(id));
-  const shown = query ? entries.filter((s) => !!match(s.id)) : entries;
-  // An entry opens its first page; a search opens the first page whose words match.
-  const open = (id: SectionId) => setSection(match(id) || kidsOf(id)[0] || id);
-  const searchFor = (text: string) => {
-    setFind(text);
-    const q = text.trim().toLowerCase();
-    if (!q) return;
-    const first = entries.map((s) => pageFor(s.id, q, kidsOf(s.id))).find((page) => !!page);
-    if (first) setSection(first);
+  const fail = useCallback((e: unknown) => setError(errorText(e)), []);
+  const canRefreshModels = !memberHost && supports("models-refresh-v1");
+  const canUpdateCli = !memberHost && supports("provider-cli-update-v1");
+  const shownHistory = memberHost ? [] : history.slice(0, section === "overview" ? 1 : 16);
+  const undo = (item: PreferenceChange) => act(async () => {
+    const fresh = settingsState(await api.snapshot());
+    const patch = fresh && !fresh.remote?.using?.member && !memberTeam(fresh) && undoPatch(item, settingsHostId(fresh), fresh.settings);
+    if (!patch) throw new Error("This setting changed elsewhere. Nothing was undone.");
+    await changePreferences(patch, item);
+    setMessage(item.label + " restored.");
+  });
+  const roster = bots.filter((bot) => !bot.hidden);
+  const previewBot = roster.find((b) => b.id === initialBot) ?? roster[0];
+  const links = (title: string, pages: SectionId[]) => {
+    const visible = pages.filter((id) => allowed.includes(id));
+    return visible.length ? <Group title={title}>{visible.map((id) => (
+      <SettingsLink key={id} page={id} open={setSection} value={summary[id]} detail={summary[id] == null ? SECTION_TEXT[id].about : undefined} />
+    ))}</Group> : null;
   };
-  // A caller may name an entry that is not a page itself ("This computer"): show its first page.
-  useEffect(() => {
-    const kids = kidsOf(section);
-    if (!kids.includes(section) && kids[0]) setSection(kids[0]);
-  }, [section]);
-  const entry = parentOf(section);
-  function move(e: KeyboardEvent<HTMLDivElement>) {
-    const at = shown.findIndex((s) => s.id === entry);
-    const next =
-      e.key === "ArrowDown"
-        ? (at + 1) % shown.length
-        : e.key === "ArrowUp"
-          ? (at - 1 + shown.length) % shown.length
-          : e.key === "Home"
-            ? 0
-            : e.key === "End"
-              ? shown.length - 1
-              : -1;
-    if (next < 0 || !shown.length) return;
-    e.preventDefault();
-    open(shown[next].id);
-    menu.current?.querySelectorAll<HTMLElement>("[role=tab]")[next]?.focus();
-  }
-  const current = sections.find((s) => s.id === entry) ?? sections.find((s) => s.id === section) ?? sections[0];
-  const pages = kidsOf(entry);
-  const focusable = shown.some((s) => s.id === entry) ? entry : shown[0]?.id;
-  const requests = state.team && "requests" in state.team ? state.team.requests.length : 0;
-  const settingsRemote = state.remote?.unified
-    ? state.remote.settingsHost && state.remote.settingsHost !== "local"
-      ? state.remote.unifiedHosts?.find((h) => h.id === state.remote?.settingsHost)
-      : null
-    : state.remote?.using;
-  const cliUpdates = !memberHost && !settingsRemote ? (state.providers?.cliUpdates?.filter((u) => u.updateAvailable).length ?? 0) : 0;
-  const remoteIsMember = !!(settingsRemote && "member" in settingsRemote && settingsRemote.member);
-  const canRefreshModels = !memberHost && (!settingsRemote || (!remoteIsMember && !!settingsRemote.capabilities?.includes("models-refresh-v1")));
-  const canUpdateCli = !memberHost && (!settingsRemote || (!remoteIsMember && !!settingsRemote.capabilities?.includes("provider-cli-update-v1")));
+  const summary: Partial<Record<SectionId, string | number | undefined>> = {
+    profile: state.profile?.profile?.name, team: state.team && "members" in state.team ? state.team.name : undefined,
+    teamwork: preferences.teamwork === false ? "Off" : "On", zones: preferences.timezones?.home ?? undefined,
+    channels: state.channels?.length, mcp: state.mcpServers?.length, computers: state.remote && state.remote.hosts.length + 1,
+    phone: state.remotePhones?.length, harness: preferences.harness, running: preferences.background?.keepRunning ? "Keep running" : undefined,
+    access: preferences.access?.allBots === false ? "By bot" : "All bots", history: !memberHost ? history.length : undefined,
+  };
   return (
-    <div className="settings-page">
-      <nav className="set-sidebar" aria-label="Settings sections">
-        {close && (
-          <button type="button" className="set-back" aria-label="Back to Botkins" onClick={close}>
-            <ChevronLeft size={18} strokeWidth={2} aria-hidden="true" />
-            Back
-          </button>
-        )}
-        <h2 className="set-title">Settings</h2>
-        <label className="set-search">
-          <Search size={15} aria-hidden="true" />
-          <input
-            type="search"
-            aria-label="Search settings"
-            placeholder="Search settings (harness, cache, vault…)"
-            value={find}
-            onChange={(e) => searchFor(e.target.value)}
-            onKeyDown={(e) => {
-              // The first Escape clears the search; the next one closes Settings.
-              if (e.key === "Escape" && find) {
-                e.preventDefault();
-                e.stopPropagation();
-                setFind("");
-              }
-              if (e.key === "ArrowDown" && shown.length) {
-                e.preventDefault();
-                open(shown[0].id);
-                menu.current?.querySelector<HTMLElement>("[role=tab]")?.focus();
-              }
-            }}
-          />
-        </label>
-        <div role="tablist" aria-orientation="vertical" aria-label="Settings" ref={menu} onKeyDown={move}>
-          {GROUPS.map((group, at) => {
-            const items = group.ids.map((id) => shown.find((s) => s.id === id)).filter((s) => !!s);
-            if (!items.length) return null;
-            return (
-              <Fragment key={at}>
-                {!query && group.title && <span className="set-group-label" role="presentation">{group.title}</span>}
-                {!query && group.rule && <span className="set-rule" role="presentation" />}
-                {items.map(({ id: s, label, icon: Icon }) => (
-                  <button
-                    key={s}
-                    type="button"
-                    role="tab"
-                    id={"set-tab-" + s}
-                    aria-selected={entry === s}
-                    aria-controls="set-pane"
-                    tabIndex={focusable === s ? 0 : -1}
-                    onClick={() => open(s)}
-                  >
-                    <span className={"icon-tile set-icon" + (group.tile ? " " + group.tile : "")} aria-hidden="true">
-                      <Icon size={14} strokeWidth={2} />
-                    </span>
-                    <span className="set-tab-label">{label}</span>
-                    {s === "team" && requests > 0 && (
-                      <span className="count-badge set-tab-badge" aria-hidden="true">{requests}</span>
-                    )}
-                    {s === "account" && cliUpdates > 0 && (
-                      <span className="count-badge set-tab-badge" aria-hidden="true">{cliUpdates}</span>
-                    )}
-                  </button>
-                ))}
-              </Fragment>
-            );
-          })}
-        </div>
-        {!shown.length && <p className="set-none" role="status">No settings match “{find.trim()}”.</p>}
-      </nav>
-      <div className="set-pane" id="set-pane" role="tabpanel" aria-labelledby={"set-tab-" + entry}>
-        {/* Escape closes Settings too (the app listens for it). Smokes close Settings by this name. */}
-        {close && (
-          <button type="button" className="icon-btn set-close" aria-label="Close dialog" title="Close (Esc)" onClick={close}>
-            <X size={18} />
-          </button>
-        )}
-        <div className="set-scroll" key={section}>
-          <div className={"set-page" + (section === "marketplace" || section === "usage" ? " wide" : "")}>
-          <div className="page-head set-pane-head">
-            <div className="page-heading">
-              <h2 className="page-title">{current.label}</h2>
-              <p className="page-sub">{current.about}</p>
-            </div>
-          </div>
-          {pages.length > 1 && (
-            <div className="set-toolbar set-views">
-              <GlassTabBar
-                aria-label={current.label}
-                value={section}
-                items={pages.map((page) => ({ value: page, label: TAB_LABELS[page] ?? SECTION_TEXT[page].label }))}
-                onValueChange={(next) => setSection(next as SectionId)}
-              />
-            </div>
-          )}
-          {state.remote?.unified &&
-            (state.remote.unifiedHosts?.length ?? 0) > 1 &&
-            !["computers", "appearance", "sidebar", "profile", "feedback", "about"].includes(section) && (
-              <div className="settings-host-bar">
-                <label htmlFor="settings-target-host">Applying to computer</label>
-                <select
-                  id="settings-target-host"
-                  value={state.remote.settingsHost ?? "local"}
-                  onChange={(e) => {
-                    void api.setSettingsHost(e.target.value).catch(fail);
-                  }}
-                >
-                  {(state.remote.unifiedHosts ?? [])
-                    .filter((h) => h.local || h.state === "online")
-                    .map((h) => (
-                      <option key={h.id} value={h.id}>
-                        {h.local ? h.name + " (this computer)" : h.name}
-                      </option>
-                    ))}
-                </select>
-              </div>
-            )}
+    <SettingsNavigation state={state} section={section} allowed={allowed} open={setSection} close={close} fail={fail}>
+          <header className="set-study-head">
+            <h2>{section === "overview" ? "Team settings" : SECTION_TEXT[section].label}</h2>
+            {section === "overview" && roster.length > 0 && <button className="set-roster" type="button" aria-label="Team and people" onClick={() => setSection("roster")}>
+              {roster.slice(0, 5).map((bot) => <BotAvatar key={bot.id} bot={bot} size={34} />)}
+              {roster.length > 5 && <small>+{roster.length - 5}</small>}<ChevronRight size={16} />
+            </button>}
+          </header>
+          {page !== section && <p role="status" className="set-foot">This page isn't available for your role or computer.</p>}
           {!memberHost && preferences.ompMigrated ? (
             <div className="set-notice" role="status">
               <p>{OMP_MIGRATED_NOTICE}</p>
@@ -479,101 +255,58 @@ export default function Settings({
               </div>
             </div>
           )}
-          {section === "general" && (
-            <>
-              <Group title="Default model">
-                <div className="set-row stacked set-picker">
-                  <ModelPicker scope="global" id={null} value={settings.model} bot={bots[0]} speedSettings={!state.remote?.using || state.remote.using.capabilities.includes("fast-mode-v1") ? { value: settings.fastMode } : undefined} openProviders={() => setSection("account")} />
-                </div>
-              </Group>
-              {routineModels && (
-                <Group title="Default routines model">
-                  <div className="set-row stacked set-picker">
-                    <ModelPicker scope="routines" id={null} value={settings.routineModel} inherited={settings.model} bot={bots[0]} openProviders={() => setSection("account")} />
-                  </div>
-                </Group>
-              )}
-              {subagentModels && (
-                <Group title="Default subagents model" footer="A subagent uses this unless the bot that starts it names a model. With none set, it uses its parent chat's model.">
-                  <div className="set-row stacked set-picker">
-                    <ModelPicker scope="subagents" id={null} value={settings.subagentModel} bot={bots[0]} openProviders={() => setSection("account")} />
-                  </div>
-                </Group>
-              )}
-              {compactionModels && (
-                <Group title="Default compaction model" footer="Compact on resume uses this model to summarize a large idle chat before your next turn. With none set, it uses the chat's model.">
-                  <div className="set-row stacked set-picker">
-                    <ModelPicker scope="compaction" id={null} value={settings.compactionModel} bot={bots[0]} openProviders={() => setSection("account")} />
-                  </div>
-                  <CompactOnResumeSettings settings={preferences} change={changePreferences} fail={fail} />
-                </Group>
-              )}
-              {upkeepModels && !memberHost && (
-                <Group title="Default upkeep model" footer="Background upkeep passes use this model. With none set, each pass uses the cheap model picked from the bot's own model.">
-                  <div className="set-row stacked set-picker">
-                    <ModelPicker scope="upkeep" id={null} value={settings.upkeepModel} bot={bots[0]} openProviders={() => setSection("account")} />
-                  </div>
-                </Group>
-              )}
-              {failover && (
-                <Group title="Backup model" footer="When a model reaches its usage limit or its provider signs out, the turn goes on with this one, also in routines, tasks and workflows. It is used only when it can do what the turn needs: its files, tools, browser and computer control, and pictures. With none set, the turn ends and says why.">
-                  <div className="set-row stacked set-picker">
-                    <ModelPicker scope="backup" id={null} value={settings.backupModel} bot={bots[0]} openProviders={() => setSection("account")} />
-                  </div>
-                </Group>
-              )}
-              {failover && <ModelHolds holds={state.modelHolds ?? []} models={modelCatalog.models} canClear={!memberHost} fail={fail} />}
-              {hasModelRouter(state) && !memberHost && (
-                <Group>
-                  <RouterRow state={state} open={() => setSection("router")} />
-                </Group>
-              )}
-              {hasDecisionRouting(state) && !memberHost && (
-                <Group title="Decision model" footer="Off unless you pick one. A small classifier that reads a project chat message that names no bot and sends it straight to the right specialist when it is sure, instead of spending a full Coordinator turn on routing. Each project can override it under Coordinator.">
-                  <DecisionModelSetting state={state} fail={fail} />
-                </Group>
-              )}
-              {!memberHost && (
-                <TimeZoneLocationSettings
-                  state={state}
-                  timezones={preferences.timezones}
-                  change={(timezones) => changePreferences({ timezones })}
-                  fail={fail}
-                />
-              )}
-              {!memberHost && (
-                <Group>
-                  <button type="button" className="set-row set-row-link" onClick={() => setSection("harness")}>
-                    <span className="set-label">
-                      <span className="set-name">Harness and tool loading</span>
-                      <small>In Advanced</small>
-                    </span>
-                    <ChevronRight size={16} aria-hidden="true" className="set-chevron" />
-                  </button>
-                </Group>
-              )}
-            </>
+          {!memberHost && (section === "general" || section === "overview" || section === "defaults") && (
+            <SettingsModels page={section} state={state} bots={roster} preferences={preferences} bot={previewBot} change={changePreferences} open={setSection} fail={fail} />
           )}
-          {/* Advanced › Runtime: what runs the bots' turns, how tools load, the prompt cache, the
-              built-in browser and Claude artifacts. Kept whole here, out of General. */}
-          {section === "router" && hasModelRouter(state) && !memberHost && <RouterSettings state={state} fail={fail} openDecision={() => setSection("general")} />}
+          {memberHost && section === "overview" && links("Quick settings", ["appearance", "chats", "roster", "this"])}
+          {(section === "history" || section === "overview") && (shownHistory.length ? (
+            <Group title={section === "overview" ? "Last change" : "This window"}>
+              {shownHistory.map((item, index) => <div className="set-row" key={index}>
+                <Clock3 size={17} aria-hidden="true" />
+                <span className="set-label"><span>{item.label}</span><small>{[item.before, item.after].map(preferenceLabel).join(" → ")}</small></span>
+                {undoPatch(item, host, settings) ? <button type="button" className="set-link" disabled={busy} onClick={() => void undo(item)}>Undo</button> : <small>Changed since</small>}
+              </div>)}
+            </Group>
+          ) : (section === "history" || !memberHost) && <p className="set-foot">{section === "history" ? "No changes yet. Reversible owner preferences appear here until you reload this window." : "Use the clock beside Settings to review or undo changes."}</p>)}
+          {section === "roster" && <>
+            {links("People", ["profile", "team", "people", "zones"])}
+            <Group title="Bots">
+              {roster.map((bot) => <button key={bot.id} type="button" className="set-row set-row-link" onClick={() => openBotPage(bot.id)}>
+                <BotAvatar bot={bot} size={34} /><span className="set-label"><span>{bot.name}</span><small>{bot.role}</small></span><ChevronRight size={16} />
+              </button>)}
+              {!roster.length && <p className="set-row">No visible bots on this computer.</p>}
+            </Group>
+            {links("Teamwork", ["teamwork", "access"])}
+          </>}
+          {section === "tools" && <>{links("Connections", ["channels", "github", "mcp"])}{links("Skills and apps", ["skills", "marketplace"])}</>}
+          {section === "permissions" && links("Access and sharing", CHILDREN.permissions!)}
+          {section === "this" && <>{links("Connected devices", ["computers", "phone"])}{links(settingsRemote?.name ?? "This computer", ["storage"])}</>}
+          {section === "advanced" && <>
+            {links("System", ["harness", "storage", "running", "images", "node", "experimental"])}
+            {!memberHost && <BackgroundSettings settings={preferences} change={changePreferences} fail={fail} />}
+            {links("Botkins", ["history", "about", "feedback"])}
+          </>}
+          {section === "zones" && <TimeZoneLocationSettings state={state} timezones={preferences.timezones} change={(timezones) => changePreferences({ timezones })} fail={fail} />}
+          {section === "router" && <RouterSettings state={state} fail={fail} openDecision={() => setSection("defaults")} />}
           {section === "harness" && (
             <>
               <HarnessSettings
                 settings={preferences}
                 change={changePreferences}
                 fail={fail}
-                setup={!state.remote?.using || state.remote.using.capabilities.includes("provider-signin-v1")}
+                setup={supports("provider-signin-v1")}
                 windows={!state.remote?.using && /Windows/i.test(navigator.userAgent)}
               />
+              <TaskSettings settings={preferences} limits={state.taskLimits} change={changePreferences} fail={fail} />
               <div className="access-settings set-advanced-browser">
                 <NativeBrowserSection
+                  remote={!!settingsRemote}
                   enabled={state.settings.nativeBrowser === true}
                   displayMode={state.settings.nativeBrowserDisplay ?? "auto"}
                   persist={state.settings.nativeBrowserPersist !== false}
                 />
               </div>
-              {(!state.remote?.using || state.remote.using.capabilities.includes("claude-artifacts-v1")) && (
+              {supports("claude-artifacts-v1") && (
                 <ClaudeArtifactsSettings bots={bots} providerRevision={state.providers?.revision} fail={fail} />
               )}
             </>
@@ -585,7 +318,10 @@ export default function Settings({
               <TaskSettings settings={preferences} limits={state.taskLimits} change={changePreferences} fail={fail} />
             </>
           )}
-          {section === "profile" && <ProfileSettings state={state} />}
+          {section === "profile" && <>
+            <ProfileSettings state={state} />
+            {links("Preferences", ["zones", "appearance", "notifications"])}
+          </>}
           {section === "people" && (
             <PeopleSettings
               state={state}
@@ -595,21 +331,27 @@ export default function Settings({
             />
           )}
           {section === "appearance" && (
-            <AppearanceSettings settings={preferences} change={changePreferences} fail={fail} />
+            <AppearanceSettings settings={preferences} change={changePreferences} fail={fail} bot={previewBot} open={setSection} manageConversations={teamCan(state, "settings", "manage")} />
           )}
+          {section === "sliders" && <ThinkingStyleSettings settings={preferences} change={changePreferences} fail={fail} bot={previewBot} />}
           {section === "sidebar" && <SidebarSettings settings={state.settings} spaces={hasSpaces(state)} fail={fail} />}
           {section === "chats" && <>
+            {preferences.appearance && <AppearanceStudio appearance={preferences.appearance} bot={previewBot} />}
             <ChatDisplaySettings
               settings={{ ...settings, showUpdates: preferences.showUpdates, showRoutineChats: preferences.showRoutineChats, chatDisplay: preferences.chatDisplay }}
               change={changePreferences}
               chatMode={state.proactive?.chatMode}
-              mainChats={!state.remote?.using || state.remote.using.capabilities.includes("main-chat-v1")}
-              workSync={!state.remote?.using || state.remote.using.capabilities.includes(WORK_IN_CHAT_CAP)}
-              switchSync={!state.remote?.using || state.remote.using.capabilities.includes(CHAT_DISPLAY_SWITCHES_CAP)}
+              mainChats={supports("main-chat-v1")}
+              workSync={supports(WORK_IN_CHAT_CAP)}
+              switchSync={supports(CHAT_DISPLAY_SWITCHES_CAP)}
               owner={!memberHost}
               fail={fail}
             />
-            {(!memberHost || teamCan(state, "settings", "manage")) && <>
+            {!memberHost && <>
+              <Group title="Messages">
+                <SwitchRow label="Bot replies in bubbles" checked={preferences.appearance.agentMessages === "bubbles"} onChange={(on) => void changePreferences({ appearance: { agentMessages: on ? "bubbles" : "canvas" } }).catch(fail)} />
+                <SettingsLink page="appearance" open={setSection} />
+              </Group>
               <SummarySettings settings={preferences} change={changePreferences} fail={fail} />
               <SelfImprovementSettings settings={preferences} change={changePreferences} fail={fail} />
               <BehaviorSettings settings={preferences} change={changePreferences} fail={fail} />
@@ -618,11 +360,13 @@ export default function Settings({
           {section === "notifications" && (
             <NotificationPreferences
               value={preferences.notifications}
-              bots={bots}
+              bots={state.remote?.unified && settingsRemote ? bots.map((bot) => ({ ...bot, id: parseScopedBotId(bot.id)?.rawId ?? bot.id })) : bots}
               change={(notifications) => changePreferences({ notifications })}
+              open={setSection}
               fail={fail}
             />
           )}
+          {section === "quiet" && <QuietHours value={preferences.notifications.quietHours} change={(quietHours) => void changePreferences({ notifications: { quietHours } }).catch(fail)} />}
           {section === "skills" && (
             <SkillsSettings key={state.remote?.using?.id ?? "local"}
               initialSkill={skillToOpen}
@@ -656,7 +400,7 @@ export default function Settings({
             ) : (
               <PhoneSettings state={state} />
             ))}
-          {section === "computers" && <FleetSettings state={state} initialJoin={initialJoin} />}
+          {section === "computers" && <FleetSettings state={windowState} initialJoin={initialJoin} />}
           {section === "node" && <NodeHostSettings state={state} fail={fail} />}
           {section === "channels" && <ChannelsSettings state={state} />}
           {section === "github" && <GithubSettings state={state} />}
@@ -665,8 +409,8 @@ export default function Settings({
           {section === "usage" && (
             <Usage
               key={state.remote?.unified ? (state.remote.settingsHost ?? "local") : (state.remote?.using?.id ?? "local")}
-              runCount={runCount}
-              costReports={!state.remote?.using || state.remote.using.capabilities.includes("usage-cost-v2")}
+              runCount={state.runs.length}
+              costReports={supports("usage-cost-v2")}
               canRedeemResetCredits={canRedeemBankedResets(state)}
               views={preferences.usageViews ?? []}
               saveViews={(usageViews) => changePreferences({ usageViews })}
@@ -675,12 +419,14 @@ export default function Settings({
           )}
           {section === "storage" && (
             <StorageSettings
+              host={host}
               settings={preferences}
               cache={cache}
               busy={busy}
               onClearCache={() =>
                 act(async () => {
-                  await api.clearCache();
+                  if (!await dialogs.ask({ title: "Clear cache on " + (settingsRemote?.name ?? "this computer") + "?", body: "Your chats, bots, panels and routines will stay.", confirm: "Clear cache", danger: true })) return;
+                  await api.clearCache({ host });
                   setCache(await api.cacheInfo());
                   setMessage("Cache cleared.");
                 })
@@ -703,7 +449,7 @@ export default function Settings({
           )}
           {section === "experimental" && <ExperimentalSettings state={state} bots={bots} settings={preferences} change={changePreferences} />}
           {section === "feedback" && <Feedback />}
-          {section === "about" && <About />}
+          {section === "about" && <><About /><Group><SettingsLink page="feedback" open={setSection} /></Group></>}
           {error && (
             <p className="set-status error-text" role="alert">
               {error}
@@ -714,11 +460,15 @@ export default function Settings({
               {message}
             </p>
           )}
-          </div>
-        </div>
-      </div>
-    </div>
+          {dialogs.node}
+    </SettingsNavigation>
   );
+}
+
+function preferenceLabel(value: PreferenceChange["after"]) {
+  if (typeof value === "boolean") return value ? "On" : "Off";
+  if (value === null) return "Same as light mode";
+  return String(value).replace(/^./, (letter) => letter.toUpperCase());
 }
 
 /** Settings › Send feedback: a bug report or a feature request, opened as an issue on the public Botkins repo. */
@@ -964,16 +714,17 @@ function NotificationPreferences({
   value,
   bots,
   change,
+  open,
   fail,
 }: {
   value: NotificationSettings;
   bots: Bot[];
-  change: (v: NotificationSettings) => Promise<void>;
+  change: (v: Partial<NotificationSettings>) => Promise<void>;
+  open: (id: SectionId) => void;
   fail: (e: unknown) => void;
 }) {
   const [sent, setSent] = useState("");
-  const set = (patch: Partial<NotificationSettings>) => void change({ ...value, ...patch }).catch(fail);
-  const quiet = value.quietHours;
+  const set = (patch: Partial<NotificationSettings>) => void change(patch).catch(fail);
   const botsFilter = value.bots ?? { mode: "all" as const, ids: [] as string[] };
   const mutedBots = value.mutedBots ?? [];
   const toggles: [keyof NotificationSettings, string, string][] = [
@@ -999,6 +750,7 @@ function NotificationPreferences({
   };
   return (
     <>
+      <Group title="Schedule"><SettingsLink page="quiet" tile="tide" open={open} value={quietLabel(value.quietHours)} /></Group>
       <Group title="Notify me about">
         {toggles.map(([key, label, hint]) => (
           <SwitchRow key={key} label={label} help={hint} checked={value[key] as boolean} onChange={(on) => set({ [key]: on })} />
@@ -1050,7 +802,7 @@ function NotificationPreferences({
         </Group>
       )}
       <Group
-        title="Quiet hours"
+        title="Delivery"
         actions={
           <>
             {sent && (
@@ -1073,40 +825,29 @@ function NotificationPreferences({
           </>
         }
       >
-        <SwitchRow
-          label="Silence notifications"
-          help="Alerts in these hours are skipped, not sent later."
-          checked={quiet.enabled}
-          onChange={(on) => set({ quietHours: { ...quiet, enabled: on } })}
-        />
-        {quiet.enabled && (
-          <div className="set-row">
-            <div className="set-label">
-              <span className="set-name">Hours</span>
-            </div>
-            <div className="set-control set-times">
-              <label>
-                From
-                <input
-                  type="time"
-                  required
-                  value={quiet.from}
-                  onChange={(e) => e.target.value && set({ quietHours: { ...quiet, from: e.target.value } })}
-                />
-              </label>
-              <label>
-                To
-                <input
-                  type="time"
-                  required
-                  value={quiet.to}
-                  onChange={(e) => e.target.value && set({ quietHours: { ...quiet, to: e.target.value } })}
-                />
-              </label>
-            </div>
-          </div>
-        )}
+        <div className="set-row">Test notifications on the selected computer.</div>
       </Group>
     </>
   );
+}
+
+function QuietHours({ value, change }: {
+  value: NotificationSettings["quietHours"]; change: (patch: Partial<NotificationSettings["quietHours"]>) => void;
+}) {
+  const ranges = quietRanges(value.from, value.to);
+  return <Group footer={value.enabled && !ranges.length ? "Choose different times to silence notifications." : "Alerts in these hours are skipped, not sent later."}>
+    <SwitchRow label="Silence notifications" checked={value.enabled} onChange={(enabled) => change({ enabled })} />
+    {value.enabled && <>
+      <div className="set-row stacked set-schedule">
+        <strong>{quietLabel(value)}</strong>
+        <div className="set-day" aria-hidden="true">
+          {ranges.map(([start, end]) => <span key={start} style={{ left: start / 14.4 + "%", width: (end - start) / 14.4 + "%" }} />)}
+        </div>
+        <div className="set-ticks" aria-hidden="true"><span>12 AM</span><span>6 AM</span><span>12 PM</span><span>6 PM</span><span>12 AM</span></div>
+      </div>
+      {(["from", "to"] as const).map((key) => <Row key={key} label={key === "from" ? "From" : "To"} help={key === "to" && value.to < value.from ? "Next day" : undefined}>
+        {(id, desc) => <input id={id} aria-describedby={desc} type="time" required value={value[key]} onChange={(e) => e.target.value && change({ [key]: e.target.value })} />}
+      </Row>)}
+    </>}
+  </Group>;
 }

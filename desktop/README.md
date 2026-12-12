@@ -8,6 +8,14 @@ Open **Home** to chat with your bots. **Today** holds panels they publish and ma
 
 ## Using Botkins
 
+**Settings** opens on **Overview**. The default model and thinking level apply to bots without a model override. Choose **Manage overrides** for individual bots, routines, subagents, compaction, upkeep, and the backup model. To change the slider scene without changing the model, open **Appearance** and select **Thinking style**.
+
+Press **Command+K** on Mac or **Ctrl+K** on Windows and Linux to search Settings. Use the arrow keys to select a result and press **Enter** to open it. **Escape** clears the search. On narrow windows, the menu button opens the list. **Notifications** includes **Quiet hours**. If the end time is earlier than the start, silence continues into the next day. Equal times leave alerts on.
+
+The clock beside **Settings** shows recent display and notification edits for the selected computer in this window. **Undo** checks the current value before restoring one preference. Closing the window clears the list. The list excludes credentials, permission changes, and destructive actions.
+
+Team members can change the window's appearance, thinking style, and side menu without permission to manage the computer. When an older computer omits a display preference, the window and **Undo** use the local value. Node host, Credential Vault, and approval changes apply to the selected computer. **Voice > Play a sample** uses the selected computer's speech provider. Device voices play locally. A bot's voice preview uses that bot's computer.
+
 The terminal host runs Botkins as a service on a server. Linux installs provision a private desktop with a browser, files and a terminal for paired phones. The default Docker image includes this desktop. [Run Botkins from a terminal](docs/terminal.md)
 
 Open **Settings → Marketplace → Plugins** to search GitHub’s plugin catalogs or add your own marketplace. Review the commands, hooks and remote servers a plugin declares, choose the bots that can use it, then install it. **Add from your computer** copies a local plugin into Botkins and leaves it off until you review and enable it. Installed plugins have controls for settings, bot access, updates and removal. [Create a plugin](docs/PLUGINS.md).
@@ -147,6 +155,8 @@ Alternatively, set `BOTKINS_MCP_OAUTH_CLIENTS_FILE` to an absolute file path in 
 The person chooses **Sign in** and finishes in their browser. A client ID entered under **Advanced** takes precedence over the profile. For a confidential client, use the existing manual configuration, which stores the secret in the credential vault.
 
 ## Development
+
+From `desktop`, run `node --test test/settings*.test.mjs` for navigation, host selection, and Undo. To check the renderer, set `CHROMIUM_PATH` to a local Chromium executable and run `node test/settings-smoke.mjs`. Set `SETTINGS_SHOTS` to an output directory to save the light and dark screenshots. The test uses a separate browser with a test host and does not change your workspace.
 
 Use Node.js 22.12 or newer and npm.
 

@@ -50,8 +50,8 @@ const a = await launch("a", { BOTKINS_LINK_PORT: String(PORT) });
 let b = await launch("b");
 const settingsPhone = async (w) => {
   await w.page.getByRole("button", { name: "Settings", exact: true }).first().click();
-  await w.page.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "This computer", exact: true }).click();
-  await w.page.getByRole("tablist", { name: "This computer" }).getByRole("tab", { name: "Phones", exact: true }).click();
+  await w.page.getByRole("tab", { name: "Devices", exact: true }).click();
+  await w.page.getByRole("button", { name: /^Phone\b/ }).click();
 };
 try {
   // The host is given a name a person would read, so no real computer name is in a picture.
@@ -62,7 +62,8 @@ try {
   const url = (await a.page.evaluate(() => window.botkins.startPhonePairing())).pairing.url;
   // B: Settings › All computers, Connect another computer, paste the link, Connect.
   await b.page.getByRole("button", { name: "Settings", exact: true }).first().click();
-  await b.page.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "All computers", exact: true }).click();
+  await b.page.getByRole("tab", { name: "Devices", exact: true }).click();
+  await b.page.getByRole("button", { name: /^All computers/ }).click();
   const block = b.page.getByRole("dialog").locator("#set-pane");
   await block.getByText("This computer", { exact: true }).waitFor({ timeout: 30000 });
   await b.shot("1-b-settings-computers-empty.png");

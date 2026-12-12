@@ -37,11 +37,13 @@ const NATIVE_DISPLAY_OPTIONS: { value: "auto" | "visible" | "headless"; label: s
 ];
 
 export function NativeBrowserSection({
+  remote = false,
   enabled,
   displayMode = "auto",
   persist = true,
 }: {
   enabled: boolean;
+  remote?: boolean;
   displayMode?: "auto" | "visible" | "headless";
   persist?: boolean;
 }) {
@@ -53,7 +55,7 @@ export function NativeBrowserSection({
   const [clearNote, setClearNote] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    if (!window.botkins?.nativeBrowserStatus) return;
+    if (remote || !window.botkins?.nativeBrowserStatus) return;
     setBusy(true);
     try {
       setStatus(await window.botkins.nativeBrowserStatus());
@@ -62,7 +64,7 @@ export function NativeBrowserSection({
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [remote]);
 
   useEffect(() => {
     void refresh();
@@ -207,13 +209,13 @@ export function NativeBrowserSection({
   );
 }
 
-export function ComputerUseSection({ enabled }: { enabled: boolean }) {
+export function ComputerUseSection({ enabled, remote }: { enabled: boolean; remote?: boolean }) {
   const id = useId();
   const [status, setStatus] = useState<ComputerUseStatus | null>(null);
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(async () => {
-    if (!window.botkins?.computerUseStatus) return;
+    if (remote || !window.botkins?.computerUseStatus) return;
     setBusy(true);
     try {
       setStatus(await window.botkins.computerUseStatus());
@@ -222,7 +224,7 @@ export function ComputerUseSection({ enabled }: { enabled: boolean }) {
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [remote]);
 
   useEffect(() => {
     void refresh();
@@ -904,7 +906,7 @@ export default function AccessSettings({ state }: { state: State }) {
     return (
       <NavPage back="Permissions" title="This computer" onBack={() => setSection(null)}>
         <div className="access-settings">
-          <ComputerUseSection enabled={state.settings.computerUse === true} />
+          <ComputerUseSection enabled={state.settings.computerUse === true} remote={!!state.remote?.using} />
           <DeviceSimulatorsSection
             enabled={state.settings.deviceSimulators === true}
             agentControl={state.settings.deviceSimulatorAgentControl === true}

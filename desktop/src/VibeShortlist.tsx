@@ -12,6 +12,7 @@ type Props = {
   activeVoice?: string;
   availableVoices?: { id: string; name: string }[];
   settings: DeskVoiceSettings;
+  sampleHostId?: string;
   onPick: (suggestion: VoiceVibeSuggestion) => void;
   title?: string;
   compact?: boolean;
@@ -45,6 +46,7 @@ export default function VibeShortlist({
   activeVoice,
   availableVoices,
   settings,
+  sampleHostId,
   onPick,
   title = "Pick by vibe",
   compact = false,
@@ -98,7 +100,7 @@ export default function VibeShortlist({
       void previewLiveVoice(key, { provider: live, voice: item.id });
       return;
     }
-    void readAloud(key, item.sampleLine);
+    void readAloud(key, item.sampleLine, sampleHostId ? { hostId: sampleHostId, settings } : undefined);
   };
 
   return (

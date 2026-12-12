@@ -69,7 +69,8 @@ try {
   await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(size[0], size[1]), [1190, 830]);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("tab", { name: "Team", exact: true }).click();
+  await settings.getByRole("tab", { name: "Team & people" }).click();
+  await settings.getByRole("button", { name: /^Team\b/ }).click();
   await expect(settings.getByRole("heading", { name: "Team", level: 2 })).toBeVisible();
   await expect(settings.getByText("Avery Chen", { exact: true })).toBeVisible();
   await page.screenshot({ path: join(shots, "teams-desktop-requests.png") });
@@ -131,7 +132,8 @@ try {
     assert.equal(await view(), false, "Admin mode is off at first");
     await expect(page.locator(".admin-tag")).toHaveCount(0);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await settings.getByRole("tab", { name: "Team", exact: true }).click();
+    await settings.getByRole("tab", { name: "Team & people" }).click();
+    await settings.getByRole("button", { name: /^Team\b/ }).click();
     const adminSwitch = settings.getByRole("switch", { name: "Admin mode" });
     await expect(adminSwitch).not.toBeChecked();
     await expect(settings).toContainText("See every member's spaces, bots and chats.");
