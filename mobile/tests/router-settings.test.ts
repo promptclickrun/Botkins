@@ -21,7 +21,7 @@ test("Router effort is a draft until selected, writes only the Settings computer
       useListHostMeta: () => ({}),
       useHostMember: () => false,
       useOnline: () => true,
-      useHostCapability: () => true,
+      useHostCapability: (cap: string) => cap !== "decision-routing-v1",
       usePart: () => settings,
     },
     "@/state/store": { useApp: (select: (s: typeof state) => unknown) => select(state) },
@@ -36,6 +36,10 @@ test("Router effort is a draft until selected, writes only the Settings computer
   });
   const screen = await mount(el(Router));
   t.after(screen.unmount);
+  const decision = screen.root.root.findByProps({ title: "Decision model" }).props;
+  assert.match(decision.subtitle, /Update Botkins/);
+  assert.equal(decision.chevron, false);
+  assert.equal(decision.onPress, undefined);
   const slider = () => screen.root.root.findByType("Slider").props;
   const useDefault = () => screen.root.root.findByProps({ title: "Use for new chats" }).props.onPress();
   assert.deepEqual(slider().levels, ["lite", "ultra"]);

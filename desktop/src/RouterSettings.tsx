@@ -165,11 +165,9 @@ function RouterPage({ state, fail, poolOnly }: RouterProps) {
   return (
     <div className="set-stack intelligence" {...detail.pane}>
       {detail.page && <DetailBack to="Botkins Router" back={detail.back} />}
-      {poolOnly ? (
-        <ModelPool status={status} busy={busy} editPool={editPool} />
-      ) : detail.page === "decision" ? (
+      {detail.page === "decision" ? (
         <DecisionModelPage state={state} fail={fail} />
-      ) : detail.page === "pool" ? (
+      ) : poolOnly || detail.page === "pool" ? (
         <ModelPool status={status} busy={busy} editPool={editPool} />
       ) : (
         <>
@@ -231,7 +229,7 @@ function ModelPool({ status, busy, editPool }: { status: RouterStatus; busy: boo
   return (
     <Group
       title="Model pool"
-      footer="Only the models you tick are used. Give a model one or more roles: a model that is Balanced and Frontier works at either level, and a Reviewer never checks its own draft. Roles are guessed from each model's name; change any. Held or unavailable models are skipped until they are back."
+      footer={status.models.length ? "Choose one or more roles per model. Router skips unavailable models and never asks a reviewer to check its own draft." : undefined}
     >
       {poolGroups(status.models).map((g) => (
         <section key={g.provider} className="router-provider" aria-label={g.name}>
@@ -286,7 +284,7 @@ function ModelPool({ status, busy, editPool }: { status: RouterStatus; busy: boo
           ))}
         </section>
       ))}
-      {!status.models.length && <p className="set-foot">No models yet. Connect a provider under Model providers.</p>}
+      {!status.models.length && <div className="set-row">Connect a provider in Model providers to add models.</div>}
     </Group>
   );
 }

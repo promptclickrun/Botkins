@@ -36,7 +36,7 @@ const OTHER_HARNESSES: { id: HarnessId; name: string }[] = [
 ];
 const HARNESS_HELP: Record<HarnessId, string> = {
   copilot: "Runs every model on the Copilot SDK with shared tools and skills.",
-  provider: "Each model uses its provider's own CLI (Codex, Claude Code, Copilot SDK, OpenCode).",
+  provider: "Each model uses its provider's own command-line tools.",
   pi: "Pi runs every model on its own plan (Copilot Auto uses Copilot SDK).",
   botkins: "Botkins' default harness for every model and plan, powered by the Next engine (Copilot Auto uses Copilot SDK).",
 };
