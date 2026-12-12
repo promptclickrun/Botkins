@@ -13,6 +13,16 @@ const project = (messages, runs = []) => withInboxActions([{ id: "c", messages, 
 const vote = { id: "vote", component: "ApprovalCard", title: "Review", approveAction: event("approve") };
 const step = { id: "decision", label: "Decide", child: vote.id };
 const deck = { id: "root", component: "CardDeck", completedPath: "/finished", steps: [step] };
+
+test("acknowledgments stay in chat; a meaningful choice, approval or dispatch still qualifies", () => {
+  const info = { id: "root", component: "ActionRow", actions: [{ label: "Got it!", action: event("confirm") }] };
+  const ok = { ...question, questions: [{ ...question.questions[0], options: [{ label: { "@path": "/ok" } }] }] };
+  const cards = [surface("notice", info), { ...surface("ok", ok), dataModel: { ok: " OK " } },
+    surface("plain", { ...info, actions: [{ label: "OK", action: event("ack") }, { label: "Review", action: event("review") }] }),
+    surface("vote", { ...vote, id: "root", approveLabel: "OK" }), { ...surface("start", { ...info, actions: [{ label: "OK", action: event("dispatch") }] }), dispatch: { prompt: "Start" } }];
+  assert.deepEqual(project([msg(...cards)]).map(row => row.kind), ["action", "approval", "action"]);
+  assert.equal(cards[1].state, undefined);
+});
 const list = { id: "root", component: "List", children: { componentId: vote.id, path: "/items" } };
 
 function liveCard(surfaceId, components, dataModel = {}) {
@@ -77,7 +87,7 @@ test("relative child paths and bound decisions use the rendered row's scope", ()
     { ...list, children: { componentId: "nested", path: "/groups" } },
     { ...list, id: "nested", children: { componentId: "entry", path: "items" } },
     { id: "entry", component: "Column", children: ["choice"] },
-    { id: "choice", component: "ActionRow", title: "Choose", status: { "@path": "state" }, actions: [{ id: "ok", label: "OK", action: event("accept") }] },
+    { id: "choice", component: "ActionRow", title: "Choose", status: { "@path": "state" }, actions: [{ id: "ok", label: "Use this plan", action: event("accept") }] },
   ];
   const card = liveCard("nested", controls, { groups: [{ items: [{ state: "dismissed" }, { state: "pending" }] }, { items: [] }] });
   assert.deepEqual(card.rows().map(r => r.kind), ["action"]);
@@ -131,6 +141,7 @@ test("a new personal turn retires old conversational prompts without answering t
   const runs = [{ id: "r", chatId: "c", status: "Completed", a2uiSurfaces: [old, surface("run-only", question)] }];
   const before = project(messages, runs);
   assert.equal(before.length, 4);
+  assert.ok(before.every(item => item.optional === true));
   messages.push({ role: "user", text: "I took care of that.", time: 20 }, msg(surface("new", question)));
   assert.deepEqual(project(messages, runs).map(r => [r.kind, r.at]), [["question", 2]]);
   assert.equal(old.state, undefined);
@@ -158,6 +169,7 @@ test("a later message keeps explicit decisions, shared cards, workflow actions a
     { ...msg(surface("working", question)), runId: "r" }, { role: "user", text: "Next" }];
   const runs = [{ id: "r", chatId: "c", status: "Working" }];
   assert.deepEqual(project(messages, runs).map(r => r.kind).sort(), ["action", "approval", "question", "question", "question"]);
+  assert.ok(project(messages, runs).every(item => !item.optional));
   runs[0].status = "Completed";
   assert.equal(project(messages, runs).length, 4);
 });

@@ -24,12 +24,13 @@ import {
 import { BotAvatar } from "./Avatar";
 import type { BotTask, Project, State, TaskActor, TaskPriority, TaskStatus } from "./types";
 import { Folded, WorkBar, type WorkNav } from "./WorkBar";
+import { currentTaskInbox } from "./shared/inboxDecisions";
+import { useInboxDay } from "./useInboxDay";
 import { ActorChip, TaskDrawer, type TaskDraft } from "./TaskDrawer";
 import {
   actorDisplayName,
   actorKey,
   buildEpicRollups,
-  buildTaskInbox,
   effectiveAssignee,
   effectiveOrchestrator,
   effectiveReviewers,
@@ -165,15 +166,17 @@ export default function TasksPage({
     [workerTasks, projectFilter, epicFilter, conditions, currentPersonId, epicMap, queryLower],
   );
 
+  const day = useInboxDay();
   const inboxItems = useMemo(
     () =>
-      buildTaskInbox(
+      currentTaskInbox(
         workerTasks.filter(matchesProject),
         currentPersonId,
         state.requests ?? [],
         epicMap,
+        day,
       ),
-    [workerTasks, projectFilter, currentPersonId, state.requests, epicMap],
+    [workerTasks, projectFilter, currentPersonId, state.requests, epicMap, day],
   );
 
   const epicRollups = useMemo(

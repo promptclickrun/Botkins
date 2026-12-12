@@ -38,6 +38,21 @@ test("a cleared update follows its computer between Unified and single view, not
   assert.notEqual(updateRef(single, { ...run, time: 124 }), ref);
 });
 
+test("card clears follow the chat and revision, not its message position or a different member", () => {
+  const card = { key: "chat:a:pick", time: 123, chat: a, action: { key: "pick", kind: "question", revision: 1, at: 2, optional: true } };
+  const single = { remote: { using: host } };
+  const ref = updateRef(single, card);
+  const joined = { ...card, chat: remote, action: { ...card.action, at: 3 } };
+  assert.equal(updateRef(state, joined), ref);
+  assert.notEqual(updateRef(single, { ...card, action: { ...card.action, revision: 2 } }), ref);
+  assert.notEqual(updateRef(single, { ...card, chat: b }), ref);
+  assert.notEqual(updateRef(single, { ...card, action: { ...card.action, key: "other" } }), ref);
+  const team = id => ({ ...state, inboxMembers: { second: { memberId: id } } });
+  assert.notEqual(updateRef(team("p"), joined), ref);
+  assert.notEqual(updateRef(team("p"), joined), updateRef(team("q"), joined));
+  assert.equal(updateRef(team("p"), joined), updateRef({ ...single, team: member("p", ["view"]) }, card));
+});
+
 test("resume only offers real recent conversations, not background work, empty or archived chats", () => {
   const chat = { botId: a.id, id: "active", time: 10, messages: [{ role: "user", text: "Hi" }] };
   const older = { ...chat, id: "older", time: 5 };

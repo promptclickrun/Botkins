@@ -2,6 +2,7 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { Rocket } from "lucide-react-native";
 import { useCapability, useChats, useMember, usePart } from "@/state/hooks";
+import { useProjectLive } from "./useProjectLive";
 import { useApp } from "@/state/store";
 import { EmptyState, Loading, Page } from "@/ui";
 import { Jobs } from "./Jobs";
@@ -16,7 +17,7 @@ export default function ProjectJobsPage() {
   const coordinated = useCapability("project-coordinator-v1") && useCapability("project-chat-v1");
   const member = useMember();
   const chats = useChats();
-  const live = usePart("live");
+  const live = useProjectLive(usePart("live"));
 
   if (!project) {
     return (

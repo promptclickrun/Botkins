@@ -9,6 +9,9 @@ import type { Run, State } from "./types";
 import { Folded, WorkBack } from "./WorkBar";
 import { ActivityViews, showsWorkers, WorkersTable } from "./ChildWork";
 import { workingCount, type ChildWorkRow } from "./shared/childWork";
+import { currentRequest } from "./shared/inboxDecisions";
+import { inboxDay } from "./shared/inboxUpdates";
+import { useInboxDay } from "./useInboxDay";
 import "./activity.css";
 import "./routines.css";
 
@@ -18,9 +21,10 @@ export const ACTIVITY_SPLIT_AT = 560;
 const FILTERS = ["All", "Working", "Needs you", "Completed"] as const;
 
 /** Which Work filter a run belongs to. A run waiting on the person, or a failed scheduled run, needs you. */
-export function workCategory(run: Run, state: Pick<State, "requests">) {
-  if (run.status === "Working") return state.requests.some((r) => r.chatId === run.chatId) ? "Needs you" : "Working";
+export function workCategory(run: Run, state: Pick<State, "requests">, day = inboxDay(Date.now())) {
+  if (run.status === "Working") return state.requests.some((r) => r.chatId === run.chatId && currentRequest(r, day)) ? "Needs you" : "Working";
   if (run.status === "Completed") return "Completed";
+  if (!day.includes(run.finished ?? run.time)) return "Other";
   if (run.status === "Needs you") return "Needs you";
   if ((run.trigger === "scheduled" || run.scheduleId != null) && run.status !== "Stopped") return "Needs you";
   return "Other";
@@ -73,7 +77,8 @@ export function ActivityPage({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const category = new Map(state.runs.map((r) => [r.id, workCategory(r, state)]));
+  const day = inboxDay(useInboxDay());
+  const category = new Map(state.runs.map((r) => [r.id, workCategory(r, state, day)]));
   const counts = Object.fromEntries(
     FILTERS.map((f) => [f, f === "All" ? state.runs.length : state.runs.filter((r) => category.get(r.id) === f).length]),
   );
@@ -309,7 +314,7 @@ function RunDetail({
   const failed = steps.filter((s) => s.status === "Failed").length;
   const took = run.finished !== undefined ? run.finished - run.time : live ? now - run.time : run.usage?.durationMs;
   const tokens = run.usage ? run.usage.input + run.usage.output + (run.usage.cacheRead ?? 0) + (run.usage.cacheWrite ?? 0) : undefined;
-  const asks = state.requests.filter((r) => r.chatId === run.chatId);
+  const asks = live && kind === "Needs you" ? state.requests.filter((r) => r.chatId === run.chatId && currentRequest(r, inboxDay(Date.now()))) : [];
   // The bot's reply in this run, the last thing it said once the run ended.
   const reply = state.chats
     .find((c) => c.id === run.chatId)

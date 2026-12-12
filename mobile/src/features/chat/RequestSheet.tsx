@@ -2,7 +2,7 @@ import { router, useIsFocused, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef } from "react";
 import { useWindowDimensions } from "react-native";
 import { useBot, useChat, useOnline } from "@/state/hooks";
-import { waitingItems } from "@/features/home/briefActivity";
+import { canAnswer } from "../../../../desktop/src/shared/inboxDecisions";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
 import { useApp } from "@/state/store";
 import { EmptyState, LinkBanner, Sheet, T } from "@/ui";
@@ -16,7 +16,7 @@ export default function RequestSheet() {
   const online = useOnline();
   const synced = useApp((state) => state.synced);
   const access = useWorkAccess();
-  const allowed = request && !request.nodeJob && waitingItems({ live: { requests: [request] } }, access).length > 0;
+  const allowed = request && !request.nodeJob && canAnswer(request, access(request.id));
   const focused = useIsFocused();
   const { height } = useWindowDimensions();
   const seen = useRef(false);

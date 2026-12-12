@@ -19,9 +19,10 @@ import { mount, phoneModule } from "./render-phone";
 const owner = { kind: "person", id: "owner" };
 const reviewer = { kind: "person", id: "m_1" };
 const bot = { kind: "bot", id: "b" };
-const question = { id: "q", chatId: "c", botId: "b", kind: "question", title: "Choose", detached: true, time: 2 };
-const approval = { id: "run", workflowId: "flow", status: "waiting_approval", pendingApproval: { nodeId: "step", label: "Confirm", requestedAt: 3 } };
-const task = { id: "review", status: "review", reviewers: [owner, bot], updatedAt: 1 };
+const today = new Date().setHours(0, 0, 0, 0);
+const question = { id: "q", chatId: "c", botId: "b", kind: "question", title: "Choose", time: today + 2 };
+const approval = { id: "run", workflowId: "flow", status: "waiting_approval", pendingApproval: { nodeId: "step", label: "Confirm", requestedAt: today + 3 } };
+const task = { id: "review", status: "review", reviewers: [owner, bot], updatedAt: today + 1 };
 const chat = { id: "c", botId: "b", title: "Thread", messages: [] };
 const empty = { chats: [chat], bots: [{ id: "b" }], requests: [], tasks: [], workflowRuns: [], runs: [] };
 
@@ -164,7 +165,26 @@ test("Unified availability stays unknown or partial until an online member's vie
   assert.deepEqual(read(), { viewer: reviewer.id, availability: "live", count: 1 });
 });
 
-test("one decision per live authority, including detached and protected requests, through resolution", () => {
+test("Work, Inbox and badges exclude stale, detached and acknowledgment-only items without answering them", () => {
+  const old = today - 8 * 86400000;
+  const requests = [
+    { ...question, id: "old", time: old }, { ...question, id: "last night", time: today - 1 },
+    { ...question, id: "detached", detached: true }, { ...question, id: "expired", expiresAt: Date.now() - 1 },
+    { ...question, id: "ack", choices: ["OK!"] }, { ...question, id: "info", options: [{ label: "Got it" }] },
+    { ...question, id: "form", questions: [{ options: [{ label: "Understood" }] }] },
+  ];
+  const tasks = [{ ...task, history: [{ to: "review", at: old }] }, { ...task, id: "gate", gate: { waitingOn: [owner], since: old } }];
+  const workflowRuns = [{ ...approval, pendingApproval: { ...approval.pendingApproval, requestedAt: old } }];
+  const chats = [{ ...chat, time: Date.now(), inboxActions: [{ kind: "approval", key: "old", time: old }, { kind: "action", key: "edited", time: old, revision: Date.now(), optional: true }] }];
+  const state = { ...empty, requests, tasks, workflowRuns, chats };
+  const original = structuredClone(state);
+  check(state, 0);
+  assert.deepEqual(state, original);
+  check({ ...empty, requests: [{ ...question, choices: ["OK", "Make changes"] }, { ...question, id: "secure", kind: "permission", choices: ["OK"] }],
+    tasks: [{ ...task, history: [{ to: "review", at: old }, { from: "working", to: "review", at: today }] }] }, 3);
+});
+
+test("one decision per live authority, including protected requests, through resolution", () => {
   const requests = [question, question, ...["permission", "secure", "form"].map(kind => ({ ...question, detached: false, id: kind, kind }))];
   const tasks = [task, task, { id: "assigned", status: "ready", assignee: owner }, { id: "gate", status: "review", gate: { kind: "merged", waitingOn: [owner] } },
     { id: "block", status: "blocked", assignee: owner }, { id: "retry", status: "blocked", orchestrator: bot },
@@ -181,7 +201,7 @@ test("one decision per live authority, including detached and protected requests
 });
 
 test("unwatched chat references and old waiting workflows reach the phone without copying private content", () => {
-  const inboxActions = [{ key: "1", kind: "question", at: 0, time: 2, members: "chat" }, { key: "2", kind: "connection", at: 1, time: 1 }];
+  const inboxActions = [{ key: "1", kind: "question", at: 0, time: today + 2, members: "chat" }, { key: "2", kind: "connection", at: 1, time: today + 1 }];
   const chats = [{ ...chat, inboxActions }, { ...chat, id: "private", createdBy: "m_2", inboxActions }];
   const workflowRuns = [...Array.from({ length: 100 }, (_, i) => ({ id: String(i), status: "completed" })), approval];
   const base = baseParts({ ...empty, chats, workflowRuns }, {});

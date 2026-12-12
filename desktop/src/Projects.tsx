@@ -55,7 +55,7 @@ import {
   type DesktopIndexRowKey,
 } from "./projectLogic";
 import { projectAttention, type AttentionItem } from "./projectWorkspaceLogic";
-import { inboxDecisions } from "./inboxQueue";
+import { useWorkDecisions } from "./useInboxDay";
 const api = window.botkins;
 const COLORS: ProjectColor[] = ["coral", "amber", "green", "teal", "blue", "violet", "pink", "gray"];
 const clean = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
@@ -107,13 +107,13 @@ export default function Projects({
   const [creating, setCreating] = useState(false);
   const project = state.projects?.find((p) => p.id === selected);
   const projects = sortedProjects(state);
-  const decisions = useMemo(() => inboxDecisions(state), [state.tasks, state.requests, state.team, state.remote]);
+  const { decisions, requests } = useWorkDecisions(state);
   return (
     <div className={"page work-page " + (project ? "project-page-wrap" : "projects-page")}>
       {project ? (
         <ProjectPage
           key={project.id}
-          state={state}
+          state={{ ...state, requests }}
           project={project}
           initial={target.projectId === project.id ? target.details : undefined}
           back={() => setSelected("")}

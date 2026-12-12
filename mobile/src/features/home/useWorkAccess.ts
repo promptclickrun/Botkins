@@ -5,6 +5,7 @@ import { useApp } from "@/state/store";
 import { hostOfId } from "@/state/unified";
 import { availability } from "../../../../desktop/src/shared/inboxDecisions";
 import { type AccessFor, workAccess } from "./briefActivity";
+import { useInboxDay } from "@/state/useInboxDay";
 
 /** In unified view a decision belongs to its own computer, not necessarily the one used by Settings. */
 function useWorkViewers() {
@@ -47,10 +48,11 @@ export function useWaitingAvailability() {
 }
 
 export function useWaitingCount() {
+  const day = useInboxDay();
   const access = useWorkAccess();
   const requests = useApp((state) => state.parts.live?.requests);
   const tasks = useApp((state) => state.parts.tasks);
   const chats = useApp((state) => state.parts.chats);
   const workflowRuns = useApp((state) => state.parts.workflowRuns);
-  return useMemo(() => needsYou({ live: requests && { requests }, tasks, chats, workflowRuns }, access), [requests, tasks, chats, workflowRuns, access]);
+  return useMemo(() => needsYou({ live: requests && { requests }, tasks, chats, workflowRuns }, access, day), [requests, tasks, chats, workflowRuns, access, day]);
 }

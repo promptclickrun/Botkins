@@ -22,6 +22,9 @@ import { HomePins } from "@/features/spaces/HomePins";
 import { makeSeenSignal, TodayContent } from "@/features/today/Today";
 import { addable } from "@/features/bots/agents";
 import { STARTERS } from "../../../link-host/starters.mjs";
+import { currentRequest } from "../../../../desktop/src/shared/inboxDecisions";
+import { inboxDay } from "../../../../desktop/src/shared/inboxUpdates";
+import { useInboxDay } from "@/state/useInboxDay";
 import type { AgentRequest, Bot, ChatSummary } from "@/link/types";
 import { activityLabel, isConversation, useBotActivity, useBots, useCan, useChats, usePart, useCanArrange, useReady } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
@@ -351,7 +354,8 @@ const HomeBody = memo(function HomeBody({
   const todayOpen = usePrefs((prefs) => prefs.todayOpen);
   const spacesOn = useSpacesOn();
   const Fold = todayOpen ? ChevronUp : ChevronDown;
-  const waiting = requests ?? [];
+  const queueDay = inboxDay(useInboxDay(!!requests?.length));
+  const waiting = requests?.filter(request => currentRequest(request, queueDay)) ?? [];
 
   return (
     <>

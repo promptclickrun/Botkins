@@ -76,7 +76,9 @@ test("A pending plan row opens its exact review chat without ticking the to-do; 
 test("Project detail keeps its chat dock across local views and scopes activity to this project's conversations", async (t) => {
   const opened: string[] = [];
   const chats = [{ id: "thread", projectId: "p", title: "Details", botId: "b", time: 12 }];
-  const parts = { runs: [{ id: "run", chatId: "thread", title: "Inside" }, { id: "other", chatId: "elsewhere", title: "Outside" }] };
+  const requests = [{ id: "old", chatId: "thread", time: 12 }, { id: "info", chatId: "thread", kind: "question", choices: ["OK"] },
+    { id: "live", chatId: "thread", kind: "permission", time: Date.now() }];
+  const parts = { live: { requests, streams: {} }, runs: [{ id: "run", chatId: "thread", title: "Inside" }, { id: "other", chatId: "elsewhere", title: "Outside" }] };
   const hooks = {
     useBots: () => [], useChats: () => chats, usePart: (key) => parts[key], useCan: () => true, useOnline: () => true,
     useMember: () => false, useCapability: (key: string) => key === "project-chat-v1",
@@ -99,7 +101,7 @@ test("Project detail keeps its chat dock across local views and scopes activity 
   const screen = await mount(el(ProjectIndex, { project }));
   t.after(screen.unmount);
   const root = screen.root.root;
-  assert.ok(root.findByType("Plan"));
+  assert.deepEqual(root.findByType("Plan").props.waiting.map(item => item.request.id), ["live"]);
   assert.equal(root.findAllByProps({ accessibilityRole: "tab" }).length, 5);
   await act(async () => root.findByProps({ accessibilityLabel: "Activity" }).props.onPress());
   assert.equal(root.findAllByType("Plan").length, 0);

@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import CommandPalette from "./CommandPalette";
 import Inbox, { inboxCount } from "./InboxPage";
+import { useInboxDay } from "./useInboxDay";
 import { readStartScreen } from "./startScreen";
 import InboxSheet from "./InboxSheet";
 import { inboxBots, inboxMain, inboxSession } from "./inboxView";
@@ -458,7 +459,8 @@ function App() {
   // Where Projects opens; `n` remounts the page for each visit (src/Projects.tsx).
   const [projectTarget, setProjectTarget] = useState<ProjectsTarget>({ n: 0 });
   const [visibleProjectChat, setVisibleProjectChat] = useState<string>();
-  const waiting = useMemo(() => state ? inboxCount(state) : 0, [state?.requests, state?.tasks, state?.workflowRuns, state?.team, state?.remote, state?.inboxMembers, state?.chats]);
+  const queueDay = useInboxDay();
+  const waiting = useMemo(() => state ? inboxCount(state, queueDay) : 0, [state?.requests, state?.tasks, state?.workflowRuns, state?.team, state?.remote, state?.inboxMembers, state?.chats, queueDay]);
   // Where Tasks opens: an optional task/epic id or project filter (src/Tasks.tsx).
   const [taskTarget, setTaskTarget] = useState<TasksTarget>({ n: 0 });
   // Where the Wiki opens: a page's path, or its home (src/Wiki.tsx).

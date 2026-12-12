@@ -8,7 +8,9 @@ Open **Home** to chat with your bots. **Today** holds panels they publish and ma
 
 ## Using Botkins
 
-In **Inbox**, **While you were away** shows today's unread updates, at most one per chat. Older conversations stay in **Chats**. When you send a new message, earlier personal question and form cards leave **Needs you** but stay in the chat. Live requests and approvals still need an answer.
+In **Inbox**, choose **Review** under **Needs you** to handle today's decisions one at a time. Select a group to review only those requests. **Skip for now** leaves a decision pending. New requests wait for the next pass. The list starts fresh at local midnight. Older items, questions whose turn has moved on, and simple acknowledgments stay in their original chats or tasks. Nothing is answered automatically.
+
+**Optional** groups chat cards and today's unread updates. **Clear all** hides the listed items on this device without answering requests or changing the original chats. Select **Undo** to bring them back. Hosts that don't identify optional cards keep them in **Needs you**.
 
 Click **Local weather** to turn it on. Click the forecast to see when it was updated, check the source or turn it off. Scrolling through Inbox keeps the current reading in place.
 

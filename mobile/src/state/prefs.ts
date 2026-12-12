@@ -158,7 +158,7 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
     allHidden: ids(saved.allHidden).slice(0, 60),
     carouselOrders: botOrders(saved.carouselOrders),
     inboxOrders: botOrders(saved.inboxOrders),
-    inboxCleared: Array.isArray(saved.inboxCleared) ? [...new Set(saved.inboxCleared.filter((key): key is string => typeof key === "string" && /^[0-9a-f]{32}$/.test(key)))].slice(-INBOX_CLEAR_LIMIT) : [],
+    inboxCleared: Array.isArray(saved.inboxCleared) ? [...new Set(saved.inboxCleared.filter((key): key is string => typeof key === "string" && /^[0-9a-f]{32}$/.test(key)))] : [],
     homeBot: isId(saved.homeBot) ? saved.homeBot : null,
     nameTag: typeof saved.nameTag === "boolean" ? saved.nameTag : defaults.nameTag,
     mainChat: saved.mainChat === "list" || saved.mainChat === "carousel" ? saved.mainChat : defaults.mainChat,

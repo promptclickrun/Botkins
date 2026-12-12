@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { inboxRows, inboxCount } from "../src/inboxQueue.ts";
 
 const now = new Date(2026, 2, 8, 16).getTime();
+mock.timers.enable({ apis: ["Date"], now });
 const chat = { id: "chat", botId: "bot", title: "Trip", projectId: "p", messages: [] };
 const question = { id: "one", chatId: chat.id, botId: "bot", kind: "question", title: "Which train?", time: now, freeform: true };
 const review = { id: "task", title: "Tickets", status: "review", review: "person", botId: "bot", runId: "result", priority: "normal", updatedAt: now - 1 };
@@ -34,6 +35,18 @@ test("one row per decision, not per chat or copy of the waiting run", () => {
 
 const person = { kind: "person", id: "m_me" };
 const member = (agents, today) => ({ me: { memberId: person.id, role: { perms: { agents, today } } } });
+
+test("only opt-in personal cards leave the decision count, never live requests or legacy cards", () => {
+  const card = { key: "draft", kind: "question", time: now, optional: true, revision: 2 };
+  const legacy = { key: "legacy", kind: "form", time: now - 2, members: "chat" };
+  const snapshot = { ...state, chats: [{ ...chat, inboxActions: [card, legacy, card] }] };
+  assert.equal(inboxCount(snapshot), 3);
+  assert.deepEqual(inboxRows(snapshot, now).map(r => [r.group, r.action?.key ?? r.request?.id ?? r.task.id]), [
+    ["needs", question.id], ["needs", review.id], ["needs", legacy.key], ["optional", card.key],
+  ]);
+  assert.deepEqual(inboxRows({ ...snapshot, team: member(["view"], []) }, now), []);
+  assert.deepEqual(inboxRows({ ...snapshot, team: member(["view", "chat"], []) }, now).map(r => r.action?.key ?? r.request.id), [question.id, legacy.key]);
+});
 
 test("chat input, work, owner approvals and project links have separate rights", () => {
   const snapshot = {
@@ -74,10 +87,10 @@ test("a detached question doesn't hide a new turn; finish time sets the local da
     { ...overnight, id: "legacy", chatId: "legacy", time: now - 5, finished: undefined }, { ...overnight, id: "missing", chatId: "gone" }, run,
   ] };
   assert.deepEqual(inboxRows(snapshot, now).map(r => [r.group, r.run?.id]), [
-    ["needs", undefined], ["working", "live"], ["finished", "failed"], ["finished", "legacy"], ["finished", "overnight"],
+    ["working", "live"], ["finished", "failed"], ["finished", "legacy"], ["finished", "overnight"],
   ]);
-  assert.equal(inboxCount(snapshot), 1);
-  assert.equal(inboxRows(snapshot, new Date(now).setDate(9)).length, 2);
+  assert.equal(inboxCount(snapshot), 0);
+  assert.equal(inboxRows(snapshot, new Date(now).setDate(9)).length, 1);
   assert.equal(inboxRows({ ...snapshot, team: member(["view"], []) }, now).length, 0);
 });
 

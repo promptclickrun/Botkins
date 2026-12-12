@@ -26,7 +26,7 @@ const { output } = await build({
     window.draw = state => {
       window.current = state;
       window.count = inboxCount(state);
-      root.render(<Inbox state={state} openTask={t => window.events.push(t.id)} openChat={id => window.events.push(id)}
+      root.render(<Inbox state={state} openTask={t => window.events.push(t.id)} openChat={(id, at) => window.events.push(at == null ? id : [id, at])}
         openMain={b => window.events.push(b.id)} newChat={() => window.events.push("chat")} newGroup={() => window.events.push("group")}
         newTodo={() => window.events.push("todo")}
         openProject={id => window.events.push(id)} fail={e => { throw e }} back={() => {}} openActivity={() => {}} />);
@@ -65,7 +65,11 @@ try {
   await page.evaluate(() => {
     window.events = [];
     window.botkins = {
-      respond: async (id, reply) => window.events.push([id, reply]),
+      respond: async (id, reply) => {
+        if (window.rejectOnce) { window.rejectOnce = false; throw new Error("Try sending again"); }
+        window.events.push([id, reply]);
+      },
+      workflowRespondApproval: async (...args) => window.events.push(args),
       savedCredentials: async () => ({ entries: [] }),
       reviewTask: async (...args) => window.events.push(args),
       setBotFlags: async (id, patch) => window.draw({ ...window.current, bots: window.current.bots.map(b => b.id === id ? { ...b, ...patch } : b) }),
@@ -84,13 +88,24 @@ try {
   await draw({});
   await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
   const sections = () => page.locator(".inbox section[aria-label]:not(.request-panel)").evaluateAll(nodes => nodes.map(n => n.ariaLabel));
-  assert.deepEqual((await sections()).slice(0, 3), ["Needs you", "Your bots", "While you were away"]);
-  const questionRow = button(/Which train/);
-  await expect(questionRow).toHaveAttribute("aria-expanded", "true");
-  await questionRow.click();
+  assert.deepEqual((await sections()).slice(0, 3), ["Needs you", "Optional", "Your bots"]);
+  const needs = page.getByRole("region", { name: "Needs you" });
+  const optional = page.getByRole("region", { name: "Optional" });
+  const category = name => needs.getByRole("button", { name });
+  const away = optional.getByRole("button", { name: /While you were away/ });
+  await expect(category(/Approvals/)).toContainText("1");
+  await expect(category(/Questions/)).toContainText("1");
+  await expect(category(/Tasks/)).toContainText("1");
+  await expect(away).toBeVisible();
+  await expect(button("Clear all 1")).toBeVisible();
   await expect(input).toHaveCount(0);
-  await questionRow.press("Enter");
-  await expect(input).toHaveCount(1);
+  await shot("wide");
+  await category(/Approvals/).press("ArrowDown");
+  await expect(category(/Questions/)).toBeFocused();
+  await category(/Questions/).press("Enter");
+  await expect(page.getByText("1 of 1", { exact: true })).toBeVisible();
+  await button("Skip for now").click();
+  await expect(category(/Questions/)).toBeFocused();
   await button("New").click();
   await expect(page.getByRole("menuitem")).toHaveText(["Chat", "Group chat", "To do"]);
   await shot("menu");
@@ -100,60 +115,73 @@ try {
   await page.keyboard.press("End");
   await page.keyboard.press("Enter");
   assert.deepEqual(await page.evaluate(() => window.events.splice(0)), ["todo"]);
-  await shot("wide");
   assert.equal(await page.evaluate(() => window.count), 3);
+  await button("Review 3").click();
+  await expect(page.getByText("1 of 3", { exact: true })).toBeVisible();
+  await expect(needs.getByText(chat.title, { exact: true })).toBeVisible();
   await page.getByRole("radio", { name: /Morning/ }).click();
   await shot("question");
   await input.pressSequentially("jk");
   await expect(input).toHaveValue("jk");
   const next = { ...question, id: "next", title: "Which ferry?", time: now + 1 };
   await draw({ requests: [next, question, permission] });
-  await expect(button(/Which ferry/)).toBeVisible();
+  await expect(page.getByText("Which ferry?")).toHaveCount(0);
   await expect(input).toHaveValue("jk");
-  await draw({ requests: [next, permission] });
-  await expect(button("Deny")).toBeVisible();
-  await page.keyboard.press("k");
-  await expect(input).toHaveValue("");
   await input.fill("morning");
+  await page.evaluate(() => { window.rejectOnce = true; });
   await button("Send to Scout").click();
-  await button("Next item").click();
+  await expect(page.getByText("Try sending again")).toBeVisible();
+  await expect(input).toHaveValue("morning");
+  await button("Send to Scout").click();
+  await expect(page.getByText("Sent", { exact: true })).toBeVisible();
+  await expect(page.getByText("1 of 3", { exact: true })).toBeVisible();
+  await draw({ requests: [next, permission] });
+  await expect(page.getByText("2 of 3", { exact: true })).toBeVisible();
   const always = page.getByRole("checkbox");
   await always.check();
-  await button("Next item").click();
-  await button("Previous item").click();
+  await button("Skip for now").click();
+  await expect(page.getByText(review.result)).toBeVisible();
+  await page.keyboard.press("k");
   await expect(always).not.toBeChecked();
   assert.equal(await always.evaluate(el => getComputedStyle(el.parentElement).display), "flex");
   await button("Deny").click();
-  await draw({ requests: [{ ...permission, id: "b" }] });
-  await button(/Read schedule/).click();
-  await shot("approval");
-  await button("Approve").click();
-  await draw({ requests: [] });
+  await draw({ requests: [next, { ...permission, id: "b" }] });
+  await expect(page.getByText("3 of 3", { exact: true })).toBeVisible();
   await expect(page.getByText(review.result)).toBeVisible();
   await button("Request changes").click();
   await input.fill("Add the ferry.");
   await button("Send back").click();
-  await button("Next item").click();
+  await expect(page.getByText("3 of 3", { exact: true })).toBeVisible();
+  await draw({ requests: [next, { ...permission, id: "b" }], tasks: [tickets] });
+  await expect(button("Review 2")).toBeVisible();
+  await category(/Approvals/).click();
+  await shot("approval");
+  await button("Approve").click();
+  await draw({ requests: [], tasks: [tickets] });
+  await expect(button("Skip for now")).toHaveCount(0);
+  await away.click();
+  await button(/^Train tickets/).click();
   await expect(page.getByText("The tickets are ready.")).toBeVisible();
   await expect(page.getByText("Not this turn")).toHaveCount(0);
   await button("Open thread").click();
   await button("Open project").click();
   await button("View task").click();
   assert.deepEqual(await page.evaluate(() => window.events), [
-    ["next", { action: "answer", value: "morning" }], ["a", { action: "deny" }], ["b", { action: "approve" }],
-    ["review", "changes_requested", "Add the ferry."], "thread", "coast", "tickets-task",
+    ["q", { action: "answer", value: "morning" }], ["a", { action: "deny" }],
+    ["review", "changes_requested", "Add the ferry."], ["b", { action: "approve" }], "thread", "coast", "tickets-task",
   ]);
-  await page.keyboard.press("j");
-  await expect(page.getByText(review.result)).toBeVisible();
+  await button("Back to Inbox").click();
+  await expect(button(/^Train tickets/)).toBeFocused();
+  await draw({ requests: [] });
   await button("Show decisions only").click();
-  await expect(button(/Train tickets/)).toHaveCount(0);
+  await expect(optional).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 730 });
   await page.evaluate(() => window.appearance("dark"));
-  await button(/Review itinerary/).press("ArrowRight");
+  await category(/Tasks/).press("ArrowRight");
   await expect(page.getByText(review.result)).toBeVisible();
   await shot("small");
-  await button("Back to Inbox").click();
-  await expect(button(/Review itinerary/)).toBeFocused();
+  await button("Done").click();
+  await expect(category(/Tasks/)).toBeFocused();
   assert.equal(await page.evaluate(() => document.body.scrollWidth), 390);
   await button("Show decisions only").click();
   await draw({ requests: [], tasks: [], runs: [] });
@@ -168,25 +196,37 @@ try {
   await expect(page.getByText("The tickets are ready.")).toBeVisible();
   await expect(page.getByText("Another turn")).toHaveCount(0);
   await draw({ requests: [], tasks: [{ ...review, review: "auto", gate: { kind: "person_approval", reason: "setup", waitingOn: [{ kind: "person", id: "owner" }] } }], runs: [] });
+  await button("Review 1").click();
   await expect(button("Approve")).toHaveCount(0);
   await button("Review task").click();
   assert.equal(await page.evaluate(() => window.events.at(-1)), review.id);
-  await draw({ requests: [{ ...base, id: "form", kind: "form", title: "Pick a stop", schema: { properties: { stop: { type: "string" } } } }], tasks: [], runs: [] });
+  const form = { ...base, id: "form", kind: "form", title: "Pick a stop", schema: { properties: { stop: { type: "string" } } } };
+  const nextForm = { ...form, id: "next-form", title: "Station" };
+  await draw({ requests: [form, nextForm], tasks: [], runs: [] });
+  await button("Review 2").click();
   await input.fill("A");
-  await draw({ requests: [{ ...base, id: "next-form", kind: "form", title: "Station", schema: { properties: { stop: { type: "string" } } } }], tasks: [], runs: [] });
+  await draw({ requests: [nextForm], tasks: [], runs: [] });
   await expect(input).toHaveValue("");
   await input.fill("B");
   await button("Send answer").click();
   assert.deepEqual(await page.evaluate(() => window.events.at(-1)), ["next-form", { action: "accept", content: { stop: "B" } }]);
   // No values are entered in protected inputs. Only the standard request panel can submit them.
   await draw({ requests: [{ ...base, id: "private", kind: "secure", title: "Private field", fields: [{ kind: "password", key: "value", label: "Private" }] }], tasks: [], runs: [] });
+  await button("Review 1").click();
   const secure = page.getByRole("region", { name: "Secure input request" });
   await expect(secure.locator('input[type="password"]')).toBeVisible();
   await expect(button("Allow this use")).toBeVisible();
   await draw({ requests: [{ ...permission, id: "script", review: true, detail: "Review the full operation" }], tasks: [], runs: [] });
+  await category(/Approvals/).click();
   await expect(page.getByText("Review the full operation")).toBeVisible();
   await button("Allow once").click();
   assert.deepEqual(await page.evaluate(() => window.events.at(-1)), ["script", { action: "approve", reviewed: true }]);
+  const approval = { id: "wf", workflowName: "Trip", workflowId: "flow", status: "waiting_approval", pendingApproval: { nodeId: "confirm", label: "Publish", requestedAt: now } };
+  await draw({ requests: [], tasks: [], runs: [], workflowRuns: [approval] });
+  await category(/Approvals/).click();
+  await input.fill("Not yet");
+  await button("Reject").click();
+  assert.deepEqual(await page.evaluate(() => window.events.at(-1)), ["wf", "confirm", "rejected", "Not yet"]);
   const second = { ...bot, name: "Fern", id: "f" };
   const clear = { requests: [], tasks: [], bots: [bot, second] };
   await draw(clear);
@@ -208,28 +248,91 @@ try {
   await button(/Fern, Main chat/).dragTo(button(/Scout, Main chat/));
   assert.deepEqual(await names(), ["Scout, Main chat", "Fern, Main chat"]);
   const updates = page.getByRole("region", { name: "While you were away" });
+  await away.click();
   await updates.locator(".inbox-item").press("j");
   await expect(page.locator(".inbox-reader")).toHaveCount(0);
   await button("Clear Train tickets").click();
   await expect(updates).toHaveCount(0);
   await button("Undo").click();
+  await away.click();
   const box = await updates.locator(".inbox-item").boundingBox();
   await page.mouse.move(box.x + box.width - 10, box.y + 25);
   await page.mouse.down();
   await page.mouse.move(box.x + 10, box.y + 25, { steps: 8 });
   await page.mouse.up();
-  await expect(updates).toHaveCount(0);
+  await expect(optional).toHaveCount(0);
   await page.evaluate(() => { window.remount(); window.draw(window.current); });
   await expect(button(/Fern, Main chat/)).toBeVisible();
-  await expect(updates).toHaveCount(0);
+  await expect(optional).toHaveCount(0);
   await draw({ ...clear, profile: { profile: { profileId: "another" } } });
-  await expect(updates).toBeVisible();
+  await expect(away).toBeVisible();
   await draw({ ...clear, requests: Array.from({ length: 27 }, (_, i) => ({ ...permission, id: String(i) })) });
-  await expect(page.locator('[aria-label="Needs you"] .inbox-item')).toHaveCount(27);
+  await expect(category(/Approvals/)).toContainText("27");
+  await expect(button("Review 27")).toBeVisible();
+  await expect(page.locator(".request-panel")).toHaveCount(0);
   assert.equal(await page.evaluate(() => window.count), 27);
-  await expect(updates).toHaveCount(0);
+  await expect(optional).toHaveCount(0);
+
+  // The two Chat cards rows have different actions. Neither clearing nor Undo answers anything.
+  const legacy = { key: "old", kind: "action", time: now, at: 0 };
+  const card = { key: "draft", kind: "form", time: now, at: 1, optional: true, revision: 1 };
+  const other = { ...card, key: "choice", kind: "question" };
+  const mixed = { ...clear, profile: { profile: { profileId: "mixed" } }, requests: state.requests };
+  const withCards = (...inboxActions) => ({ ...mixed, chats: [{ ...chat, inboxActions: [legacy, ...inboxActions] }, state.chats[1]] });
+  await draw(withCards(card, other));
+  await expect(button("Review 3")).toBeVisible();
+  await expect(button("Clear all 3")).toBeVisible();
+  const suggestions = optional.getByRole("button", { name: /Chat cards/ });
+  await expect(suggestions).toContainText("2");
+  await category(/Chat cards/).click();
+  await button("Open request").click();
+  assert.deepEqual(await page.evaluate(() => window.events.at(-1)), [chat.id, 0]);
+  await button("Done").click();
+  await suggestions.click();
+  await button(/^Complete a form/).click();
+  await button("Open request").click();
+  assert.deepEqual(await page.evaluate(() => window.events.at(-1)), [chat.id, 1]);
+  await page.evaluate(() => { window.events = []; });
+  await button("Clear all 2").click();
+  await expect(away).toBeVisible();
+  await button("Undo").click();
+  await suggestions.click();
+  await button(/^Clear Complete a form/).click();
+  await button("Back to Optional").click();
+  await category(/Questions/).click();
+  await input.fill("Unsent draft");
+  await button("Clear all 2").click();
+  await expect(optional).toHaveCount(0);
+  await expect(input).toHaveValue("Unsent draft");
+  await draw(withCards(card, other, { ...other, key: "new" }));
+  await expect(button("Clear all 1")).toBeVisible();
+  await button("Undo").click();
+  await expect(button("Clear all 3")).toBeVisible();
+  await expect(suggestions).toContainText("2");
+  await draw(withCards({ ...card, revision: 2 }, other, { ...other, key: "new" }));
+  await expect(suggestions).toContainText("3");
+  await button("Clear all 4").click();
+  await draw({ ...withCards(card, other), team: { me: { memberId: "viewer", role: { perms: { agents: ["view", "chat"], chats: ["view"], today: ["view"] } } } } });
+  await expect(button("Review 1")).toBeVisible();
+  await expect(button("Undo")).toHaveCount(0);
+  await expect(input).toHaveCount(0);
+  await expect(away).toBeVisible();
+  await expect(suggestions).toHaveCount(0);
+  await draw(withCards(card, other));
+  await expect(button("Review 3")).toBeVisible();
+  await expect(optional).toHaveCount(0);
+  assert.deepEqual(await page.evaluate(() => window.events), []);
+
+  // Large snapshots must stay cleared on remount, including items cleared before this batch.
+  const many = Array.from({ length: 2001 }, (_, i) => ({ ...card, key: `bulk-${i}` }));
+  await draw(withCards(card, ...many));
+  await button("Clear all 2001").click();
+  await expect(optional).toHaveCount(0);
+  await page.evaluate(() => { window.remount(); window.draw(window.current); });
+  await expect(button("Review 3")).toBeVisible();
+  await expect(optional).toHaveCount(0);
   assert.deepEqual(errors, []);
-  console.log("Inbox: selection, answers, approvals, reviews, history, routes, keyboard, filter and narrow layout passed");
+  console.log("Inbox: grouped review, answers, approvals, history, routes, keyboard, optional clear/undo, scope and narrow layout passed");
 } finally {
   await browser.close();
 }

@@ -274,6 +274,18 @@ try {
     if (choice === "carousel") await startup.locator(".botrow").waitFor();
     else await expect(startup.locator(".chathead")).toHaveCount(0);
   }
+  // Work's Activity history and the Inbox queue have distinct counts and a one-click path back.
+  await startup.locator(".inbox-activity").click();
+  await expect(startup.getByRole("heading", { name: "Activity", exact: true, level: 1 })).toBeVisible();
+  await startup.evaluate(() => {
+    window.fixture.chats[0].inboxActions = [
+      { kind: "question", key: "waiting", time: Date.now() }, { kind: "form", key: "draft", time: Date.now(), optional: true },
+    ];
+    window.publish();
+  });
+  await startup.getByRole("button", { name: "Inbox, 1 need you" }).click();
+  await expect(startup.getByRole("button", { name: "Review 1" })).toBeVisible();
+  await expect(startup.getByRole("button", { name: "Clear all 1" })).toBeVisible();
   await startup.close();
   const runs = await Promise.allSettled([...["regular", "local", "remote"].map(exercise), firstOpen(false), firstOpen(true)]);
   const failures = runs.filter(r => r.status === "rejected").map(r => r.reason);

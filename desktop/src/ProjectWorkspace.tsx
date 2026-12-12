@@ -52,6 +52,7 @@ import {
   type StudioTaskFilter,
   type StudioTaskStatus,
 } from "./projectWorkspaceLogic";
+import { useWorkDecisions } from "./useInboxDay";
 import { BriefCard, hasCoordinator } from "./ProjectCoordinator";
 import { ProjectArtifacts, hasProjectArtifacts } from "./ProjectExtras";
 import { FactorySummary } from "./TaskFactory";
@@ -188,19 +189,21 @@ export default function ProjectWorkspace({
   }, [project.id, project.folder]);
 
   const projects = useMemo(() => [...(state.projects ?? [])].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })), [state.projects]);
-  const { own, groups, counts: shown } = useMemo(() => projectThreads(state, project.id, threadFilter), [state, project.id, threadFilter]);
+  const { decisions, requests } = useWorkDecisions(state);
+  const activityState = { ...state, requests };
+  const { own, groups, counts: shown } = useMemo(() => projectThreads(activityState, project.id, threadFilter), [activityState, project.id, threadFilter]);
   const coordinator = coordinated && project.coordinator ? state.bots.find((b) => b.id === project.coordinator!.botId) : undefined;
   const members = useMemo(() => projectMembers(state, project), [state.bots, state.settings, project.id, project.coordinator]);
   const counts = useMemo(() => taskCounts(state.tasks ?? [], project.id), [state.tasks, project.id]);
   const taskSummary = useMemo(() => projectTasksSummary(state.tasks ?? [], project.id, taskFilter), [state.tasks, project.id, taskFilter]);
   const pipeline = useMemo(() => findPipeline(state.workflows, project.defaultPipelineId), [state.workflows, project.defaultPipelineId]);
-  const attention = useMemo(() => projectAttention(state, project.id), [state.chats, state.bots, state.requests, state.tasks, state.team, state.remote, project.id]);
+  const attention = useMemo(() => projectAttention(state, project.id, decisions), [state.chats, state.bots, decisions, project.id]);
   const activity = useMemo(() => tab === "activity" ? projectActivity(state, project, activityLimit) : undefined, [tab, state.chats, state.bots, state.runs, state.tasks, project.id, project.todos, project.brief, activityLimit]);
   const attachedSpaces = useMemo(() => (spacesOn ? (state.spaces ?? []).filter((s) => s.projectId === project.id) : []), [spacesOn, state.spaces, project.id]);
   const projectPanels = useMemo(() => (state.panels ?? []).filter((p) => p.projectId === project.id), [state.panels, project.id]);
 
-  const ownStatus = own ? chatActiveStatus(state, own.id) : null;
-  const currentStatus = chatActiveStatus(state, chat.id);
+  const ownStatus = own ? chatActiveStatus(activityState, own.id) : null;
+  const currentStatus = chatActiveStatus(activityState, chat.id);
   const dock = useMemo(() => projectDockLabel(chat, state.bots, coordinated ? project.coordinator?.botId : undefined), [chat, state.bots, coordinated, project.coordinator?.botId]);
   const folders = project.folders?.length ? project.folders : project.folder ? [project.folder] : [];
   const openTodos = project.todos.filter((t) => !t.done);

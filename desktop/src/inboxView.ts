@@ -13,13 +13,14 @@ export function inboxSession(state: State) {
   return JSON.stringify([inboxViewer(state), remote?.localServerId, remote?.using?.id, remote?.unified, remote?.selection]);
 }
 
-/** A run can be shown with a scoped id in Unified and a plain one on its own computer. */
+/** Unified scopes chat and run IDs. Keep existing run refs, and clear only one revision of a card. */
 export function updateRef(state: State, row: InboxRow) {
-  const id = row.run?.id ?? row.key;
+  const id = row.run?.id ?? row.chat?.id ?? row.key;
   const parsed = parseScopedBotId(id);
   const host = parsed?.hostId ?? row.chat?.hostId ?? row.task?.hostId ?? state.remote?.using?.id ?? "local";
-  return JSON.stringify([host === "local" ? state.remote?.localServerId ?? host : host,
-    memberTeam(state)?.me.memberId ?? "owner", parsed?.rawId ?? id, row.time]);
+  const member = state.remote?.unified && host !== "local" ? state.inboxMembers?.[host]?.memberId : memberTeam(state)?.me.memberId;
+  const ref = [host === "local" ? state.remote?.localServerId ?? host : host, member ?? "owner", parsed?.rawId ?? id, row.time];
+  return JSON.stringify(row.action ? [...ref, row.action.key, row.action.revision] : ref);
 }
 
 // A joined snapshot has the local role, not the chat grants of a remote team member.

@@ -12,6 +12,7 @@ import { Alert, ScrollView, View } from "react-native";
 import type { ChatMode, JobSetup, Project } from "@/link/types";
 import { canUseProject } from "@/features/bots/projectAccess";
 import { useBots, useChats, useOnline, usePart } from "@/state/hooks";
+import { useProjectLive } from "./useProjectLive";
 import { api, attempt } from "@/state/link";
 import { BotAvatar, Button, Chip, Field, Group, IconButton, IconTile, Label, Row, Segmented, space, T, useTheme } from "@/ui";
 import { FolderChoice } from "./ProjectFolders";
@@ -49,7 +50,7 @@ const askYolo = (count: number) =>
 export function Jobs({ project, standalone = false, composer = true }: { project: Project; standalone?: boolean; composer?: boolean }) {
   const { colors } = useTheme();
   const settings = usePart("settings");
-  const live = usePart("live");
+  const live = useProjectLive(usePart("live"));
   const online = useOnline();
   const allBots = useBots();
   const bots = allBots.filter((bot) => canUseProject(settings, bot, project));

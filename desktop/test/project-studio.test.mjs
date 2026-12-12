@@ -26,7 +26,8 @@ test("projectMembers respects global/project access, excludes hidden bots, puts 
   assert.deepEqual(projectMembers({ bots, settings: { access: { allBots: true } } }, { id: "p1", coordinator: { botId: "scout" } }).map((b) => b.id), ["scout", "alfie", "glory"]);
 });
 
-test("projectAttention matches the Tasks Inbox: only what waits on this person, never bot-reviewed tasks", () => {
+test("projectAttention matches the Tasks Inbox: only what waits on this person, never bot-reviewed tasks", t => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const owner = { kind: "person", id: "owner" };
   const state = {
     bots: [bot("pip", "Pip"), bot("glory", "Glory")],
@@ -56,6 +57,8 @@ test("projectAttention matches the Tasks Inbox: only what waits on this person, 
   // A team member sees only what waits on them.
   const member = { ...state, team: { me: { memberId: "m1", role: { perms: { today: ["view"] } } } } };
   assert.deepEqual(projectAttention(member, "p1").map((i) => i.id), []);
+  t.mock.timers.setTime(new Date(NOW).setHours(24, 0, 0, 0));
+  assert.deepEqual(projectAttention(state, "p1"), []);
 });
 
 test("gateReasonLabel turns gate codes into words", () => {

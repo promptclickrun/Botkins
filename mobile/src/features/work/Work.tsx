@@ -10,6 +10,8 @@ import { type ComponentRef, createContext, memo, useContext, useCallback, useDef
 import { Alert, ScrollView, StyleSheet, Switch, useWindowDimensions, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
 import { type AccessFor, type Waiting, waitingItems } from "@/features/home/briefActivity";
+import { InboxUpdates, NeedsYou } from "@/features/home/InboxUpdates";
+import { useInboxDay } from "@/state/useInboxDay";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
 import { projectColor } from "@/features/projects/colors";
 import type { Bot, BotTask, ChatSchedule, ChatSummary, Panel, Project, Workflow, WorkflowRun } from "@/link/types";
@@ -21,7 +23,7 @@ import { showToast, useApp } from "@/state/store";
 import { ago, clockTime, upcoming } from "@/state/time";
 import { hostOfId } from "@/state/unified";
 import { memberCanAccessTask } from "../../../link-host/task-roles.mjs";
-import { BotAvatar, Button, Chip, Dot, EmptyState, Glass, Group, haptic, HoldMenu, IconButton, IconTile, Label, LiquidSegmented, Loading, Mascot, Page, radius, Row, Skeleton, space, switchColors, T, Tap, tint, useFrozenWhenHidden, useTabReady, useTheme } from "@/ui";
+import { BotAvatar, Button, Chip, EmptyState, Glass, Group, haptic, HoldMenu, IconButton, IconTile, Label, LiquidSegmented, Loading, Mascot, Page, radius, Row, Skeleton, space, switchColors, T, Tap, tint, useFrozenWhenHidden, useTabReady, useTheme } from "@/ui";
 import type { PageProps } from "@/ui/Screen";
 import { isFinished, routineName, routineSubtitle, SplitRow, taskSubtitle } from "./bits";
 import { buildNotifyTargetView } from "./notifyTargets";
@@ -39,31 +41,6 @@ const openRuns = (id: string, runId?: string) => router.push({ pathname: "/workf
 // Needs you
 
 export type Need = { key: string; item: Waiting; bot?: Bot; chatId?: string; workflow?: boolean; title: string; caption: string; onPress: () => void };
-
-export function NeedsYou({ needs }: { needs: Need[] }) {
-  const { colors } = useTheme();
-  if (needs.length === 0) return null;
-  return (
-    <View>
-      <Label>{"Needs you · " + needs.length}</Label>
-      <Group inset={space.lg + 40 + space.md}>
-        {needs.map((need) => (
-          <Row
-            key={need.key}
-            leading={need.bot ? <BotAvatar bot={need.bot} still size={40} /> : <IconTile icon={need.workflow ? WorkflowIcon : CircleDashed} color={colors.warning} size={40} />}
-            title={need.title}
-            titleLines={2}
-            subtitle={need.caption}
-            subtitleLines={2}
-            trailing={<Dot tone="warning" />}
-            chevron
-            onPress={need.onPress}
-          />
-        ))}
-      </Group>
-    </View>
-  );
-}
 
 // Routines
 
@@ -593,11 +570,12 @@ function RoutinePart({ routines }: { routines: RoutineEntry[] }) {
 
 /** Open a decision by request ID, not just chat ID. Node jobs retain their own approval flow. */
 export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, access: AccessFor): Need[] {
+  const day = useInboxDay();
   const requests = useFrozenWhenHidden(useApp((state) => state.parts.live?.requests));
   const chats = useFrozenWhenHidden(useChats());
   const workflowRuns = useFrozenWhenHidden(useWorkflowRuns());
   return useMemo(() => {
-    const items = waitingItems({ live: requests && { requests }, tasks, chats, workflowRuns }, access);
+    const items = waitingItems({ live: requests && { requests }, tasks, chats, workflowRuns }, access, day);
     return items.map((item): Need => {
       const { key } = item;
       if ("action" in item) {
@@ -631,7 +609,7 @@ export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, a
       const caption = [bot?.name, task.hostName, task.status === "blocked" ? "Blocked" : item.summary].filter(Boolean).join(" · ");
       return { key, item, bot, title: task.title, caption, onPress: () => task.sharedReview ? router.push({ pathname: "/work/tasks", params: { projectId: task.projectId, taskId: task.id } } as Href) : openTask(task.id) };
     });
-  }, [requests, workflowRuns, tasks, chats, bots, access]);
+  }, [requests, workflowRuns, tasks, chats, bots, access, day]);
 }
 
 /** The plus at the top: New project, New task, New routine, as the person may. */
@@ -681,13 +659,15 @@ const WorkContent = memo(function WorkContent({
     return task.status !== "archived" && viewer && (task.sharedReview !== undefined || memberCanAccessTask(task, viewer.personId));
   }), [allTasks, access]);
   const needs = useNeeds(allTasks, bots, access);
+  const primary = useApp(state => state.pairing?.serverId ?? state.parts.meta?.serverId ?? "");
   const projects = useCan("projects", "view");
   const sharedTasks = useCan("tasks", "view");
   const workflows = useCan("workflows", "view");
   if (!synced) return <Loading />;
   return (
     <>
-      <NeedsYou needs={needs} />
+      <NeedsYou key={primary} needs={needs} />
+      <InboxUpdates chats={chats} tasks={allTasks} access={access} bots={bots} />
       {member && (projects || workflows) && <Group>
         {projects && <Row title="Projects" subtitle="Checklists, chats and attached files" chevron onPress={() => router.push("/projects")} />}
         {sharedTasks && <Row title="Tasks" subtitle={tasks.length + " shared tasks"} chevron onPress={() => router.push("/work/tasks" as Href)} />}
@@ -723,6 +703,7 @@ export default function Work() {
   return (
     <TaskPage
       tab
+      keyboard
       title="Work"
       actions={
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
