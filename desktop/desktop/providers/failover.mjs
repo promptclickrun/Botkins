@@ -2,7 +2,7 @@
 // can't (desktop/workspace.mjs retryHeld and heldRoute use these; this file only decides and keeps
 // the ledger).
 //
-// - Two kinds of trouble count. A quota or rate limit ("quota") holds that model for 6 hours. A
+// - Two kinds of trouble count. A quota or rate limit ("quota") holds that model for up to 6 hours by default. A
 //   sign-in that expired, was revoked or is gone ("signed_out") holds the whole provider for 24
 //   hours, and for 30 days when it happens again with no good turn or sign-in in between. A rate
 //   limit is never read as a sign-out, so a busy provider never earns the long hold.
@@ -23,6 +23,9 @@ import { isContentFilterError } from "./content-filter.mjs";
 export const MODEL_FAILOVER = "model-failover-v1";
 const HOUR = 60 * 60 * 1000;
 export const QUOTA_HOLD_MS = 6 * HOUR;
+// A Claude rejection can apply to a single request. Without a reported reset give
+// the endpoint a short rest, not a six-hour outage across all of the person's chats.
+const CLAUDE_BACKOFF_MS = 60_000;
 export const SIGNED_OUT_HOLD_MS = 24 * HOUR;
 export const SIGNED_OUT_STRETCH_MS = 30 * 24 * HOUR;
 /** A sign-out entry is remembered this long after it ends, to tell a repeat from a first one. */
@@ -80,9 +83,13 @@ const fieldsOf = (error) => {
  * What kind of hold an error earns: "quota", "signed_out", or null for anything else. A content
  * filter is never either, and a rate limit is always "quota", whatever else its words say.
  */
-export function holdKindOf(error) {
+export function holdKindOf(error, provider) {
   if (!error || isContentFilterError(error)) return null;
   const { status, codes, text } = fieldsOf(error);
+  // A charge for extra usage can be refused while the Claude subscription has room.
+  // Gateways sometimes forward only the text of that failure, including "usage limit".
+  if (provider === "claude" && (status === 402 || codes.some(code => /^(billing_error|credits_required)$/.test(code)) ||
+    /billing_error|credits_required|out of (?:extra usage|credits)|credit balance is too low|extra usage (?:limit|is disabled)/i.test(text))) return null;
   if (status === 429 || codes.some((code) => QUOTA_CODES.test(code)) || QUOTA_WORDS.test(text)) return "quota";
   if (status === 401 || codes.some((code) => SIGNED_OUT_CODES.test(code)) || SIGNED_OUT_WORDS.test(text)) return "signed_out";
   return null;
@@ -116,7 +123,14 @@ export class ModelHolds {
     if (!this.file || !existsSync(this.file)) return;
     try {
       const saved = JSON.parse(readFileSync(this.file, "utf8"));
-      for (const entry of Array.isArray(saved?.holds) ? saved.holds : []) if (validEntry(entry)) this.entries.set(entry.key, entry);
+      for (const entry of Array.isArray(saved?.holds) ? saved.holds : []) {
+        if (!validEntry(entry)) continue;
+        // Older versions persisted six hours for every Claude 429, including billing errors.
+        if (entry.provider === "claude" && entry.kind === "quota" && !entry.resetAt) {
+          entry.until = Math.min(entry.until, entry.since + CLAUDE_BACKOFF_MS);
+        }
+        this.entries.set(entry.key, entry);
+      }
     } catch {
       // A damaged ledger is the same as an empty one.
     }
@@ -150,11 +164,11 @@ export class ModelHolds {
   }
 
   /**
-   * Records that `choice` failed with a hold of `kind`. A quota holds 6 hours from now. A sign-out
+   * Records that `choice` failed with a hold of `kind`. A sign-out
    * holds 24 hours, or 30 days when the provider was signed out before and nothing worked since.
    * Returns the entry.
    */
-  record(kind, choice, { reason } = {}) {
+  record(kind, choice, { reason, resetAt } = {}) {
     if ((kind !== "quota" && kind !== "signed_out") || !choice?.provider) return null;
     this.prune();
     const now = this.now();
@@ -163,6 +177,10 @@ export class ModelHolds {
     let entry;
     if (kind === "quota") {
       entry = { kind, key, provider: choice.provider, model: choice.model, since: now, until: now + QUOTA_HOLD_MS, strikes: (before?.strikes ?? 0) + 1 };
+      if (choice.provider === "claude") {
+        if (Number.isFinite(resetAt) && resetAt > now) entry.until = entry.resetAt = resetAt;
+        else entry.until = now + CLAUDE_BACKOFF_MS;
+      }
     } else {
       const repeat = !!before;
       entry = { kind, key, provider: choice.provider, since: now, until: now + (repeat ? SIGNED_OUT_STRETCH_MS : SIGNED_OUT_HOLD_MS), strikes: (before?.strikes ?? 0) + 1, ...(repeat && { stretched: true }) };
@@ -376,6 +394,7 @@ function joinWords(words) {
 export function holdEnds(until, now = Date.now()) {
   const left = until - now;
   if (left <= 0) return "now";
+  if (left <= CLAUDE_BACKOFF_MS) return "within a minute";
   const hours = Math.round(left / HOUR);
   if (hours < 1) return "within the hour";
   if (hours < 48) return "in " + hours + (hours === 1 ? " hour" : " hours");

@@ -6,6 +6,7 @@ export type HoldLike = {
   key: string;
   provider: string;
   model?: string;
+  resetAt?: number;
   until: number;
   stretched?: boolean;
 };
@@ -32,9 +33,11 @@ export function holdEnds(until: number, now: number): string {
   return "on " + new Date(until).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
+const temporary = (hold: HoldLike) => hold.kind === "quota" && hold.provider === "claude" && !hold.resetAt;
+
 /** The line under a hold: why, and until when. */
 export function holdLine(hold: HoldLike, now: number): string {
-  const why = hold.kind === "quota" ? "Reached its usage limit" : hold.stretched ? "Signed out again" : "Signed out";
+  const why = temporary(hold) ? "Temporarily rate limited" : hold.kind === "quota" ? "Reached its usage limit" : hold.stretched ? "Signed out again" : "Signed out";
   return why + " · tried again " + holdEnds(hold.until, now);
 }
 
@@ -42,5 +45,5 @@ export function holdLine(hold: HoldLike, now: number): string {
 export function heldStatus(choice: { model?: string; provider?: string } | null | undefined, holds: readonly HoldLike[] | undefined, now: number): string | null {
   if (!choice?.provider || !holds?.length) return null;
   const hold = holds.find((h) => h.until > now && (h.key === "provider:" + choice.provider || h.key === "model:" + choice.provider + "/" + choice.model));
-  return hold ? (hold.kind === "quota" ? "Usage limit" : "Signed out") + ", on hold " + holdEnds(hold.until, now).replace(/^in /, "for ") : null;
+  return hold ? (temporary(hold) ? "Rate limited" : hold.kind === "quota" ? "Usage limit" : "Signed out") + ", on hold " + holdEnds(hold.until, now).replace(/^in /, "for ") : null;
 }

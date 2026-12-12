@@ -1,11 +1,10 @@
-// The first tab's Brief also opens as a page under PageRoot.
+// Inbox also opens as a page under PageRoot.
 import { router } from "expo-router";
-import { Activity, CircleDashed, LayoutGrid, MessageCircle, Search, SquarePen, Workflow } from "lucide-react-native";
+import { Activity, CircleDashed, MessageCircle, Search, SquarePen, Workflow } from "lucide-react-native";
 import { memo, useMemo } from "react";
 import { View } from "react-native";
 import { openPlace } from "@/features/all/open";
 import { openChat } from "@/features/chat/navigate";
-import { openBotChat } from "@/features/chat/open";
 import { StudioCover } from "@/features/projects/StudioCover";
 import { openProject, openTask, useNeeds } from "@/features/work/Work";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
@@ -14,9 +13,9 @@ import { useBots, useCan, useChats, useMember, usePart, useReady } from "@/state
 import { useApp } from "@/state/store";
 import { ago } from "@/state/time";
 import { offlineComputersNote } from "@/state/unified";
-import { BotAvatar, Dot, Group, IconButton, IconTile, Loading, Page, radius, Row, space, T, Tap, useFrozenWhenHidden, useTheme } from "@/ui";
+import { BotAvatar, Group, IconButton, IconTile, Loading, Page, radius, Row, space, T, Tap, useFrozenWhenHidden, useTheme } from "@/ui";
 import { briefThreads, chatBotId } from "./briefActivity";
-import { homeBots } from "./homeBot";
+import { InboxBots } from "./InboxBots";
 import { openSearch } from "./Search";
 
 function Heading({ title, count, label, onPress }: { title: string; count?: number; label: string; onPress: () => void }) {
@@ -67,7 +66,6 @@ const BriefContent = memo(function BriefContent({ allBots, chats, tasks, project
   const live = useFrozenWhenHidden(useMemo(() => ({ active, streams, speakers, requests }), [active, streams, speakers, requests]));
   const shown = useMemo(() => allBots.filter((bot) => access(bot.id)?.view), [allBots, access]);
   const bots = useMemo(() => new Map(shown.map((bot) => [bot.id, bot])), [shown]);
-  const roster = useMemo(() => homeBots(shown).slice(0, 4), [shown]);
   const needs = useNeeds(tasks, bots, access);
   const preview = needs.slice(0, 2);
   const { progress, resume } = useMemo(() => briefThreads({ chats, tasks, live }, access), [chats, tasks, live, access]);
@@ -77,44 +75,13 @@ const BriefContent = memo(function BriefContent({ allBots, chats, tasks, project
   return (
     <>
       {shown.length > 0 && (
-        <View style={{ flexDirection: "row", marginHorizontal: -space.xs, paddingVertical: space.sm }}>
-          {roster.map((bot) => {
-            const viewer = access(bot.id);
-            const waiting = needs.some((item) => item.bot?.id === bot.id);
-            const working = progress.some((item) => item.botId === bot.id);
-            const status = waiting ? "Needs you" : working ? "Working" : undefined;
-            return (
-              <Tap
-                key={bot.id}
-                onPress={() => viewer?.chat ? void openBotChat(bot.id) : router.push({ pathname: "/bot/[id]", params: { id: bot.id } })}
-                disabled={viewer?.chat && !viewer.live}
-                accessibilityLabel={[bot.name, bot.hostName, status].filter(Boolean).join(", ")}
-                hitSlop={0}
-                style={{ flex: 1, maxWidth: 96, alignItems: "center", gap: space.xs }}
-              >
-                <View>
-                  <BotAvatar bot={bot} size={56} still badge={false} />
-                  {!!status && (
-                    <View style={{ position: "absolute", bottom: 1, right: 0, padding: 2, borderRadius: radius.pill, backgroundColor: colors.canvas }}>
-                      <Dot tone={waiting ? "warning" : "success"} size={11} />
-                    </View>
-                  )}
-                </View>
-                <T variant="footnote" weight="600" numberOfLines={1} style={{ maxWidth: "96%" }}>{bot.name}</T>
-              </Tap>
-            );
-          })}
-          <Tap accessibilityLabel="All bots" onPress={() => router.push({ pathname: "/place/[id]", params: { id: "home" } })} hitSlop={0} style={{ flex: 1, maxWidth: 96, alignItems: "center", gap: space.xs }}>
-            <View style={{ width: 56, height: 56, alignItems: "center", justifyContent: "center", borderRadius: radius.pill, backgroundColor: colors.sunken }}>
-              <LayoutGrid size={22} color={colors.ink2} />
-            </View>
-            <T variant="footnote" color="ink2" weight="600" center>All bots</T>
-          </Tap>
-        </View>
+        <InboxBots bots={shown} access={access} statusOf={(id) =>
+          needs.some((item) => item.bot?.id === id) ? "Needs you" : progress.some((item) => item.botId === id) ? "Working" : undefined
+        } />
       )}
       {needs.length ? (
         <View>
-          <Heading title="Needs you" count={needs.length} label="See all requests" onPress={() => openPlace("work")} />
+          <Heading title="Requests" count={needs.length} label="See all requests" onPress={() => openPlace("work")} />
           <Group flat inset={inset}>
             {preview.map((need) => (
               <Row
@@ -175,7 +142,7 @@ export default function Brief() {
   const ready = useReady();
   const member = useMember();
   const canView = useCan("agents", "view");
-  const canChat = useCan("agents", "chat");
+  const canChat = useCan("chats", "create");
   const online = useApp((state) => state.synced && state.link === "online");
   const offline = useApp((state) => state.unified && state.link === "online"
     ? offlineComputersNote(state.unifiedHosts.filter((host) => host.included && host.state !== "online").length) : undefined);
@@ -185,7 +152,7 @@ export default function Brief() {
   const projects = usePart("projects");
   const data = useFrozenWhenHidden({ allBots, chats, tasks, projects: member ? undefined : projects });
   return (
-    <Page tab title="Your team" contentStyle={{ gap: space.sm }} actions={
+    <Page tab title="Inbox" contentStyle={{ gap: space.sm }} actions={
       <>
         {canView && <IconButton icon={Search} label="Search" variant="glass" onPress={openSearch} />}
         {canChat && <IconButton icon={SquarePen} label="New chat" variant="glass" disabled={!online} onPress={() => router.push("/chat/new")} />}

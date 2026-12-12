@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { paletteResults, quickThread } from "../src/features/home/searchModel";
 
+import { act, createElement as el } from "react";
+import { mount, phoneModule } from "./render-phone";
+
 const source = {
   bots: [{ id: "g", name: "Glory" }, { id: "a", name: "Alfie" }],
   chats: [{ id: "c", title: "Fix the relay", botId: "g", time: 2 }],
@@ -21,4 +24,42 @@ test("@bot prompt starts a thread, only for a person who may chat", () => {
   assert.deepEqual(quickThread("@glory hi there", source.bots), { botId: "g", botName: "Glory", prompt: "hi there" });
   assert.equal(quickThread("@glory hi there", source.bots, false), undefined);
   assert.deepEqual(paletteResults("@a", source).map((i) => i.target), ["a"]);
+});
+
+test("Search keeps its field outside the results, groups matches, clears, and opens a bot from Inbox", async t => {
+  const opened = [];
+  const Search = phoneModule("../src/features/home/Search", {
+    "expo-router": { router: { back: () => opened.push("back") } },
+    "lucide-react-native": new Proxy({}, { get: (_, key) => key }),
+    "react-native": { TextInput: "Input", View: "View", ScrollView: "ScrollView" },
+    "@/features/all/placeIcons": { PLACE_ICONS: {} }, "@/features/all/open": {}, "@/features/chat/navigate": {},
+    "@/features/chat/open": { openBotChat: id => opened.push(id) },
+    "./useWorkAccess": { useWorkAccess: () => () => ({ view: true, chat: true, createChat: true, viewChats: true, projects: true, live: true }) },
+    "@/features/all/usePlaces": { usePlaces: () => ["chats", "projects", "work"] },
+    "@/state/hooks": { useBots: () => source.bots, useChats: () => source.chats, usePart: () => source.projects, useMember: () => false, useCan: () => true },
+    "@/state/link": {}, "@/state/prefs": { usePrefs: pick => pick({ mainChat: "brief" }) },
+    "@/ui": new Proxy({ useTheme: () => ({ colors: {}, control: { field: 44 }, type: {} }), radius: {}, space: {} },
+      { get: (kit, key) => key in kit ? kit[key] : key }),
+  }).default;
+  const screen = await mount(el(Search));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const list = tree.findByType("ScrollView");
+  const input = tree.findByType("Input");
+  const labels = () => list.findAllByType("Label").map(row => row.props.children);
+  assert.equal(list.findAllByType("Input").length, 0);
+  assert.equal(tree.findByType("Sheet").props.scroll, false);
+  assert.equal(input.parent.props.collapsable, false);
+  assert.deepEqual(labels(), ["Recent threads", "Go to"]);
+  const type = text => act(async () => input.props.onChangeText(text));
+  await type("relay");
+  assert.deepEqual(labels(), ["Threads", "Projects"]);
+  await type("@glory hi");
+  assert.equal(list.findByType("Row").props.title, "Ask Glory");
+  await act(async () => tree.findByType("IconButton").props.onPress());
+  assert.equal(input.props.value, "");
+  assert.deepEqual(labels(), ["Recent threads", "Go to"]);
+  await type("glory");
+  list.findByType("Row").props.onPress();
+  assert.deepEqual(opened, ["back", "g"]);
 });

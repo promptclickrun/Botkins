@@ -63,6 +63,7 @@ if (process.argv[3] !== "--fixture") {
       settingSources: [],
       maxTurns: 1,
       model: "sonnet",
+      systemPrompt: "Botkins fixture instructions",
       tools: [],
       persistSession: false,
     };
@@ -73,7 +74,7 @@ if (process.argv[3] !== "--fixture") {
     route = "plan";
     try {
       await claudeTurn(
-        { model: "sonnet", messages: [{ role: "user", content: "Botkins fixture" }], tools: [] },
+        { model: "sonnet", system: "Botkins fixture instructions", messages: [{ role: "user", content: "Botkins fixture" }], tools: [] },
         {
           file: binary,
           env: process.env,
@@ -92,6 +93,9 @@ if (process.argv[3] !== "--fixture") {
         assert.match(req.agent, /\bbotkins\b/i, path + " User-Agent");
         assert.ok(!/\bsdk-(?:cli|ts)\b/.test(req.agent), path + " used a generic SDK entrypoint");
       }
+      const main = matching.find(req => req.system?.includes("Botkins fixture instructions"));
+      assert.ok(main, path + " supplied prompt");
+      assert.match(main.system, /x-anthropic-billing-header:/, path + " preserves Claude Code billing metadata");
       console.log(path + " User-Agent: " + matching[0].agent);
     }
   } finally {

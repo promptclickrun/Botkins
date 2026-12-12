@@ -1,4 +1,4 @@
-// Main and All stay on the bar. The brief sits just after Threads when Threads leads the saved pins.
+// The start screen and All stay on the bar. Every tab can move.
 
 /** Projects uses the studio route so /projects still opens the standalone list. */
 export const TABS = [
@@ -11,7 +11,7 @@ export const TABS = [
   { id: "all", label: "All" },
 ] as const;
 export type TabId = (typeof TABS)[number]["id"];
-/** A tab a person can put on the bar or take off it. The first and the last always stay. */
+/** A tab a person can put on the bar or take off it. The start screen and All always stay. */
 export type PinId = Exclude<TabId, "index" | "all">;
 
 export const PINNABLE: PinId[] = ["chats", "projects", "spaces", "work", "market"];
@@ -33,7 +33,7 @@ export function barFromSidebar(saved: readonly PinId[], incoming: readonly PinId
  */
 const HOME_USUAL = ["home", "work"];
 
-const isPin = (id: unknown): id is PinId => PINNABLE.includes(id as PinId);
+export const isPin = (id: unknown): id is PinId => PINNABLE.includes(id as PinId);
 
 /** A saved bar made whole: names it doesn't know dropped, each tab once, three at most. */
 export function barOf(saved: unknown): PinId[] {
@@ -57,10 +57,38 @@ export function barFromOrder(saved: unknown): PinId[] {
   return barOf(order.filter((id) => id !== "index"));
 }
 
-/** The tabs the bar shows, in order. */
-export function barTabs(bar: readonly PinId[], brief = false): TabId[] {
-  if (brief && bar[0] === "chats") return ["chats", "index", ...bar.slice(1), "all"];
-  return ["index", ...bar, "all"];
+/** Keep the positions of the two permanent tabs local. All and the desktop sidebar can
+ * still change which pins fill the other slots, and in which order. */
+export function barLayoutOf(saved: unknown): TabId[] {
+  if (!Array.isArray(saved)) return [];
+  const layout = saved.filter((id): id is TabId => id === "index" || id === "all" || isPin(id));
+  return layout.includes("index") && layout.includes("all") ? [...new Set(layout)] : [];
+}
+
+export function barTabs(bar: readonly PinId[], brief = false, layout?: readonly TabId[]): TabId[] {
+  if (!layout?.length) {
+    if (brief && bar[0] === "chats") return ["chats", "index", ...bar.slice(1), "all"];
+    return ["index", ...bar, "all"];
+  }
+  let next = 0;
+  const tabs = layout.filter(id => !isPin(id) || bar.includes(id)).map(id => isPin(id) ? bar[next++] : id);
+  // Extra pins go after the last pin, or before a trailing All on a two-tab bar.
+  const last = tabs.findLastIndex(isPin);
+  tabs.splice(last >= 0 ? last + 1 : tabs.at(-1) === "all" ? tabs.length - 1 : tabs.length, 0, ...bar.slice(next));
+  return tabs;
+}
+
+/** A drag or accessibility move in Settings. Only optional tabs can leave the bar. */
+export function moveTab(tabs: readonly TabId[], id: TabId, to: number | null): TabId[] {
+  if (to === null && !isPin(id)) return [...tabs];
+  const next = tabs.filter(tab => tab !== id);
+  if (to === null) return next;
+  next.splice(Math.max(0, to), 0, id);
+  if (next.length > BAR_MAX + 2) {
+    const bumped = next.findLastIndex(tab => tab !== id && isPin(tab));
+    next.splice(bumped, 1);
+  }
+  return next;
 }
 
 /**

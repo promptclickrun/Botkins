@@ -41,7 +41,7 @@ export function directory(a: Access): Section[] {
   intelligence("router", "Botkins Router", "/models/router", "automatic routing pool tier decision", owner && has("model-router-v1"));
   intelligence("usage", "Usage", "/settings/usage", "tokens cost history spend budget", owner);
   const personal = group("Personal");
-  personal("appearance", "Appearance", "/settings/appearance", "theme accent dark light mode color backdrop grid mesh font text size motion animations haptics start screen name tag bubbles");
+  personal("appearance", "Appearance", "/settings/appearance", "theme accent dark light mode color backdrop grid mesh font text size motion animations haptics inbox needs you start screen name tag bubbles");
   personal("chat", "Chat", "/settings/chat", "steps thinking thoughts work updates tool calls rich cards markdown streaming bot tap typing return sends keep keyboard open after send composer style compressed full width threads side menu sticky auto-close sidebar width timestamps", a.chat);
   personal("voice", "Voice", "/settings/voice", "speech microphone speak sound engine", owner);
   personal("notifications", "Notifications", "/settings/notifications", "alerts push replies requests live activities reminders");

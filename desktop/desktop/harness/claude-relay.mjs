@@ -617,7 +617,21 @@ export function transformMessagesBody(payload, queried, { systemPrompt = null, o
     let decoded;
     try { decoded = decodePayload(out); } catch { return out; }
     if (matchesMainRequest(decoded, queried)) {
+      // Claude Code puts its own billing metadata and agent identification before the
+      // supplied prompt. They belong to the CLI, and replacing the entire system array
+      // strips them even when it already contains exactly the prompt we handed over.
+      const system = decoded.system;
+      const native = Array.isArray(system) && system[0]?.type === "text" &&
+        typeof system[0].text === "string" && system[0].text.startsWith("x-anthropic-billing-header:");
       setRequestPrompt(decoded, "messages", systemPrompt);
+      if (native) {
+        // Accept only the native SDK identity and our exact prompt. Any extra
+        // system text still gets replaced, even if it precedes the correct prompt.
+        const identity = system.length === 3 && system[1]?.type === "text" &&
+          system[1].text === "You are a Claude agent, built on Anthropic's Claude Agent SDK.";
+        if (identity && system[2]?.type === "text" && system[2].text === systemPrompt) decoded.system = system;
+        else decoded.system.unshift(system[0]);
+      }
       out = encodePayload(decoded, out);
     }
   }

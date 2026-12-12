@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { isChatsPageUnread } from "@/features/chat/unread";
 import { homeBots, pickHomeBot } from "@/features/home/homeBot";
 import { usePlaces } from "@/features/all/usePlaces";
-import { useMember, usePart } from "@/state/hooks";
+import { usePart } from "@/state/hooks";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { barTabs, botTabLabel, PINNABLE, type TabId } from "@/state/tabs";
@@ -97,10 +97,11 @@ export default function TabsLayout() {
   const available = usePlaces();
   const savedBar = usePrefs((prefs) => prefs.bar);
   const bar = savedBar.filter((id) => available.includes(id));
+  // Pins sync with the sidebar. The start screen and All have phone-only positions.
+  const layout = usePrefs((prefs) => prefs.barLayout);
   const brief = usePrefs((prefs) => prefs.mainChat === "brief");
-  const member = useMember();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
-  // The first tab is named for the bot it shows, when that is one short word (botTabLabel).
+  // The Main tab is named for the bot it shows, when that is one short word (botTabLabel).
   const homeBot = usePrefs((prefs) => prefs.homeBot);
   const bots = usePart("bots");
   const label = useMemo(() => botTabLabel(pickHomeBot(homeBots(bots ?? []), homeBot)?.name), [bots, homeBot]);
@@ -118,9 +119,10 @@ export default function TabsLayout() {
   const elsewhere = (on("chats") ? 0 : unread) + (brief || on("work") ? 0 : waiting);
   // Each tab scrolls its own vertical view when reselected. Settings is a button on Home and on All, not a tab.
   // A tab that is not on the bar is hidden: it can't be shown as a tab then, and opens as a page from All.
-  const titles: Record<TabId, string> = { index: brief ? "Needs you" : label, chats: "Threads", projects: "Projects", spaces: "Spaces", work: "Work", market: "Market", all: "All" };
+  const titles: Record<TabId, string> = { index: brief ? "Inbox" : label, chats: "Threads", projects: "Projects", spaces: "Spaces", work: "Work", market: "Market", all: "All" };
   const counts: Partial<Record<TabId, number>> = { chats: unread, [brief ? "index" : "work"]: waiting, all: elsewhere };
-  const order: TabId[] = [...barTabs(bar, brief), ...PINNABLE.filter((id) => !bar.includes(id))];
+  const arranged = barTabs(savedBar, brief, layout).filter(id => id === "index" || id === "all" || on(id));
+  const order: TabId[] = [...arranged, ...PINNABLE.filter((id) => !bar.includes(id))];
   const tabs = order.map(id => ({
     id, title: titles[id], count: counts[id] ?? 0,
     icon: icons[id === "index" && brief ? "brief" : id],

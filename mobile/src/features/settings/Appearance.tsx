@@ -406,7 +406,7 @@ function FontMenu() {
 }
 
 const MAIN_CHAT: { value: "brief" | "carousel" | "list"; label: string }[] = [
-  { value: "brief", label: "Brief" },
+  { value: "brief", label: "Inbox" },
   { value: "carousel", label: "Carousel" },
   { value: "list", label: "List" },
 ];
@@ -650,7 +650,7 @@ export default function Appearance() {
           {narrow ? MAIN_CHAT.map(choice => <ChoiceRow key={choice.value} title={choice.label} selected={mainChat === choice.value} onPress={() => setPrefs({ mainChat: choice.value })} />)
             : <Segmented options={MAIN_CHAT} value={mainChat} onChange={(next) => setPrefs({ mainChat: next })} />}
           <T variant="footnote" color="muted">
-            {mainChat === "brief" ? "Opens on Needs you with your team and current work." : mainChat === "carousel" ? "Opens on a bot's chat, with your bots in a row above." : "Opens on your list of bots."}
+            {mainChat === "brief" ? "Opens on Inbox with your team and current work." : mainChat === "carousel" ? "Opens on a bot's chat, with your bots in a row above." : "Opens on your list of bots."}
           </T>
         </View>
         <Row

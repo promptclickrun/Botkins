@@ -317,7 +317,7 @@ class ClaudeSession extends ProviderSession {
         }
       } catch (error) {
         if (turn.timeout) throw turn.timeout;
-        if (!turn.stopped) throw new Error(turn.failure || this.problem(error, turn.stderr));
+        if (!turn.stopped) throw this.turnError(turn, this.problem(error, turn.stderr));
       } finally {
         provider.activeTurns = Math.max(0, provider.activeTurns - 1);
         clearTimeout(timer);
@@ -331,9 +331,9 @@ class ClaudeSession extends ProviderSession {
         this.turn = null;
       }
       const text = turn.text.map((t) => t.trim()).filter(Boolean).join("\n\n");
-      if (!turn.stopped && !turn.timeout && result && (result.subtype !== "success" || (result.is_error && !text))) {
+      if (!turn.stopped && !turn.timeout && result && (result.subtype !== "success" || (result.is_error && (!text || turn.errorCode)))) {
         const message = turn.failure || (result.errors ?? []).join(" ") || (typeof result.result === "string" && result.result) || "Claude couldn't finish this reply.";
-        throw new Error(message);
+        throw this.turnError(turn, message);
       }
       return { record, turn, result, text };
     };
@@ -359,9 +359,21 @@ class ClaudeSession extends ProviderSession {
     }
     if (turn.stopped) return { text };
     if (turn.timeout) throw turn.timeout;
-    if (!result) throw new Error(turn.failure || "Claude stopped before it finished this reply.");
+    if (!result) throw this.turnError(turn, "Claude stopped before it finished this reply.");
     this.report(result, turn);
     return { text: text || (typeof result.result === "string" ? result.result.trim() : "") };
+  }
+  /** Keep the SDK's reason and reset time on failed turns. A warning alone is not a failure. */
+  turnError(turn, fallback) {
+    const error = new Error(turn.failure || fallback);
+    const limit = turn.limit;
+    if (limit?.errorCode === "credits_required" || turn.errorCode === "billing_error") error.code = "billing_error";
+    else if (turn.errorCode === "rate_limit" || (limit && !turn.errorCode)) {
+      error.code = "rate_limit";
+      const reset = limit?.resetsAt;
+      if (Number.isFinite(reset)) error.resetAt = reset < 1e12 ? reset * 1000 : reset;
+    }
+    return error;
   }
   /** A plain sentence for a failure of the Claude Code process. */
   problem(error, stderr) {
@@ -412,8 +424,17 @@ class ClaudeSession extends ProviderSession {
         }
         return;
       }
+      case "rate_limit_event":
+        if (!agentId) turn.limit = event.rate_limit_info?.status === "rejected" ? event.rate_limit_info : null;
+        return;
       case "assistant": {
-        if (event.error) turn.failure = event.error === "authentication_failed" ? "Claude isn't signed in. Open Settings › Model providers and sign in to Claude." : turn.failure;
+        if (event.error && !agentId) {
+          // A synthetic error message can contain text. It isn't a successful answer.
+          turn.errorCode = event.error;
+          turn.failure = event.error === "authentication_failed" ? "Claude isn't signed in. Open Settings › Model providers and sign in to Claude."
+            : (event.message?.content ?? []).map(block => block.text ?? "").join("\n").trim();
+          return;
+        }
         if (!agentId && event.uuid) turn.last = event.uuid;
         const usage = event.message?.usage;
         if (!agentId && usage) turn.context = (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.output_tokens ?? 0);

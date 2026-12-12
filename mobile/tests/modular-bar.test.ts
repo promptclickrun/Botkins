@@ -14,7 +14,7 @@ import { useApp } from "../src/state/store";
 import { USUAL_BAR } from "../src/state/tabs";
 import { mount, phoneModule } from "./render-phone";
 
-const START = { carouselOrders: {} as Record<string, string[]>, bar: ["chats", "work"] as typeof USUAL_BAR, allOrder: [] as string[], allHidden: [] as string[], homeBot: null as string | null, nameTag: true, backdrop: "clean", mainChat: "carousel" };
+const START = { barLayout: [] as string[], carouselOrders: {} as Record<string, string[]>, bar: ["chats", "work"] as typeof USUAL_BAR, allOrder: [] as string[], allHidden: [] as string[], homeBot: null as string | null, nameTag: true, backdrop: "clean", mainChat: "carousel" };
 const usePrefs = create(() => ({ ...START }));
 const prefs = { usePrefs, setPrefs: (patch: object) => usePrefs.setState(patch) };
 const workAccess = phoneModule("../src/features/home/useWorkAccess", { "@/state/link": {} });
@@ -115,8 +115,13 @@ test("the bar shows the bot, the person's tabs and All; what waits off the bar i
   assert.deepEqual(left, ["/"], "the tab on show was taken off the bar: the person lands on their bot");
   await act(async () => usePrefs.setState({ mainChat: "brief", bar: USUAL_BAR }));
   assert.deepEqual(triggers().filter((tab) => !tab.hidden).map((tab) => tab.name), ["chats", "index", "studio", "all"]);
-  assert.equal(triggers()[1].label, "Needs you");
+  assert.equal(triggers()[1].label, "Inbox");
   assert.equal(triggers()[1].badge, "1");
+  await act(async () => usePrefs.setState({ barLayout: ["all", "chats", "projects", "index"] }));
+  const visible = triggers().filter(tab => !tab.hidden);
+  assert.deepEqual(visible.map(tab => tab.name), ["all", "chats", "studio", "index"]);
+  assert.equal(visible[3].badge, "1");
+  assert.equal(visible[1].badge, "2");
 });
 
 test("iPad presents the same ordered tabs and badges at the bottom of the window", async (t) => {
@@ -173,6 +178,7 @@ const { TileGrid } = phoneModule("../src/features/all/TileGrid", {
 });
 const All = phoneModule("../src/features/all/All", {
   "./usePlaces": places,
+  "./placeIcons": { PLACE_ICONS: {} },
   "@/features/home/useWorkAccess": workAccess,
   "expo-router": { useScrollToTop() {}, router: { navigate: (to: string) => void went.push(to) } }, "lucide-react-native": { Search: "SearchIcon" }, "react-native": native, "react-native-reanimated": animated,
   "react-native-safe-area-context": safeArea, "@/features/home/Home": { SettingsButton: "SettingsButton" }, "@/features/home/Search": { openSearch() {} },
@@ -554,4 +560,35 @@ test("the first tab shows the bot's chat under the row of bots, and Home while t
 
   await act(async () => useApp.setState({ parts: { meta: { capabilities: [] }, bots, chats: [] } } as never));
   assert.equal(screen.root.root.findByType("Empty").props.action, "Start a chat", "without Main chats, a first chat waits for a tap");
+});
+
+test("Settings arranges every tab including Inbox and All and restores the usual order", async t => {
+  const Tabs = phoneModule("../src/features/settings/Tabs", {
+    "react-native": { ...native, StyleSheet: { hairlineWidth: 1 } }, "react-native-reanimated": animated,
+    "lucide-react-native": new Proxy({}, { get: (_, key) => key }),
+    "@/features/all/usePlaces": places,
+    "@/features/spaces/useSortScroll": { useSortScroll: () => ({}) },
+    "@/features/spaces/sortable": { useSorter: ({ build, onDrop }) => ({ items: build(), sorter: { onDrop } }),
+      SortArea: "Area", SortCell: "Cell", SortHandle: "Handle" },
+    "@/features/spaces/data": { useSpacesOn: () => true }, "@/state/hooks": hooks, "@/state/prefs": prefs,
+    "@/ui": { ...ui, Page: "Page", Button: "Button", useTheme: () => ({ control: { row: 44 }, colors: {} }) },
+  }).default;
+  usePrefs.setState({ ...START, mainChat: "brief", bar: USUAL_BAR });
+  useApp.setState({ parts: {} });
+  const screen = await mount(el(Tabs));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const drop = (id, zone, to) => act(async () => tree.findByType("Area").props.sorter.onDrop(id, zone, to));
+  await drop("all", "bar", 0);
+  assert.deepEqual(usePrefs.getState().barLayout, ["all", "chats", "index", "projects"]);
+  const inbox = tree.findAllByType("View").find(row => row.props.accessibilityLabel?.startsWith("Inbox"));
+  assert.deepEqual(inbox.props.accessibilityActions.map(a => a.name), ["up", "down"]);
+  await act(async () => inbox.props.onAccessibilityAction({ nativeEvent: { actionName: "down" } }));
+  await drop("index", "more", 0);
+  assert.deepEqual(usePrefs.getState().barLayout, ["all", "chats", "projects", "index"]);
+  await drop("projects", "bar", 1);
+  assert.deepEqual(usePrefs.getState().bar, ["projects", "chats"]);
+  await act(async () => tree.findByType("Button").props.onPress());
+  assert.deepEqual(usePrefs.getState().barLayout, []);
+  assert.deepEqual(usePrefs.getState().bar, USUAL_BAR);
 });

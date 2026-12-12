@@ -19,7 +19,12 @@ test("the native chat header guards the bot name and right-hand controls from sc
   const screen = readFileSync(resolve(__dirname, "../src/features/chat/ChatScreen.tsx"), "utf8");
   const barEnd = screen.match(/const barEnd = \(\s*<View[^>]*>(.*?)<\/View>\s*\);/s)?.[1];
   assert.ok(barEnd);
-  assert.match(barEnd, /\{meter\}.*\{menu\}/s);
+  assert.match(barEnd, /\{meter\}.*\{viewsButton\}.*\{menu\}/s);
+  const carousel = screen.match(/\bbar\(\{(.*?)\}\)/s)?.[1];
+  assert.ok(carousel);
+  assert.match(carousel, /\bmenu\b/);
+  assert.doesNotMatch(carousel, /viewsButton/);
+  assert.match(screen, /!bar && viewsOpen && \(\s*<ChatViews/);
   assert.match(screen, /headerRight:\s*\(\) => <ScrollToTopGuard>\{barEnd\}<\/ScrollToTopGuard>/);
   const headerTitle = screen.match(/headerTitle:(.*?)headerRight:/s)?.[1];
   assert.ok(headerTitle);

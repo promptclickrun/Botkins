@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { create } from "zustand";
 import { act, createElement as el } from "react";
 import * as brief from "../src/features/home/briefActivity";
 import { needsYou } from "../src/state/sessionActivity";
@@ -105,30 +106,41 @@ test("a secondary computer's worktree and last speaker don't claim the primary c
   assert.equal(result.resume?.id, "chat");
 });
 
-function screens() {
+function screens(pool = []) {
+  const usePrefs = create(() => ({ backdrop: "clean", inboxOrders: {} }));
+  const prefs = { usePrefs, setPrefs: usePrefs.setState };
   const opened: unknown[] = [];
   const open = (target: unknown) => opened.push(target);
   const hooks = phoneModule("../src/state/hooks", { "@/ui/useOnShow": {}, "./useAppActive": {}, "./link": {} });
   const kit = new Proxy({
     useTheme: () => ({ colors: {}, control: { row: 54, icon: 40 } }),
     useTabReady: () => true, useFrozenWhenHidden: (value) => value, space: {}, radius: {},
-    Page: ({ children, actions }) => el("Page", {}, actions, children),
+    Page: ({ children, actions, title }) => el("Page", { title }, actions, children),
   }, { get: (o, key) => key in o ? o[key] : String(key) });
   const imports = {
-    "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", { "@/state/link": {} }),
+    "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", { "@/state/link": { pooledEntries: () => pool } }),
     "expo-router": { router: { push: open } },
     "react-native": { View: "View", ScrollView: "ScrollView", StyleSheet: { hairlineWidth: 1 } },
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
     "@react-native-menu/menu": { MenuView: "Menu" },
-    "@/ui": kit, "@/state/hooks": hooks, "@/state/link": {}, "@/state/prefs": { usePrefs: (pick) => pick({ backdrop: "clean" }) },
+    "@/ui": kit, "@/state/hooks": hooks, "@/state/link": {}, "@/state/prefs": prefs,
     "@/features/chat/navigate": { openChat: open }, "@/features/chat/open": { openBotChat: open },
     "@/features/projects/colors": { projectColor: () => "blue" }, "@/features/all/open": { openPlace: open },
     "@/features/projects/StudioCover": { StudioCover: "StudioCover" },
     "./Search": { openSearch: () => open("/search") }, "./bits": { SplitRow: "SplitRow", taskSubtitle: () => "" },
   };
   const work = phoneModule("../src/features/work/Work", imports);
-  const loadBrief = () => phoneModule("../src/features/home/Brief", { ...imports, "@/features/work/Work": work }).default;
-  return { Work: work.default, loadBrief, opened };
+  const inbox = phoneModule("../src/features/home/InboxBots", {
+    ...imports,
+    "react-native-reanimated": { ScrollView: "ScrollView" },
+    "@/features/spaces/useSortScroll": { useSortScroll: () => ({}) },
+    "@/features/spaces/sortable": {
+      useSorter: ({ build, onDrop }) => ({ items: build(), sorter: { onDrop } }),
+      SortArea: "SortArea", SortHandle: "SortHandle", SortCell: "SortCell",
+    },
+  });
+  const loadBrief = () => phoneModule("../src/features/home/Brief", { ...imports, "./InboxBots": inbox, "@/features/work/Work": work }).default;
+  return { Work: work.default, loadBrief, opened, usePrefs };
 }
 
 test("Work keeps assigned tasks reachable without owner controls and opens the exact workflow run", async (t) => {
@@ -203,4 +215,58 @@ test("Brief caps the queue, keeps node approvals separate, and resumes a real ch
   assert.equal(tree.findAllByType("IconButton").some((node) => node.props.label === "New chat"), false);
   tap("Pip");
   assert.deepEqual(opened.at(-1), { pathname: "/bot/[id]", params: { id: "pip" } });
+});
+
+test("Inbox keeps unified bots tappable during reconnect and reorders pins with matching local ids", async (t) => {
+  const previous = useApp.getState();
+  const second = scopeId("b", "pip");
+  const pool = ["a", "b"].map((serverId, index) => ({
+    pairing: { serverId }, synced: !index, link: index ? "connecting" : "online", parts: { meta: { you: { kind: "owner" } } },
+  }));
+  const { loadBrief, opened, usePrefs } = screens(pool);
+  const bots = [
+    { id: "pip", hostId: "a", name: "First" },
+    { id: second, hostId: "b", name: "Second", pinned: true },
+    ...["3", "4", "5"].map(id => ({ id, name: id, hostId: "a", pinned: true })),
+  ];
+  useApp.setState({ unified: true, unifiedHosts: [{ id: "a", primary: true }, { id: "b" }], link: "online", synced: true, parts: { bots, chats: [] } });
+  const screen = await mount(el(loadBrief()));
+  t.after(async () => { await screen.unmount(); useApp.setState(previous); });
+  const tree = screen.root.root;
+  const buttons = () => tree.findAllByType("Tap").filter(node => node.props.accessibilityActions);
+  const labels = () => buttons().map(node => node.props.accessibilityLabel);
+  assert.equal(tree.findByType("Page").props.title, "Inbox");
+  assert.deepEqual(labels(), ["First", "Second", "3", "4", "5"]);
+  assert.ok(!buttons()[1].props.disabled);
+  buttons()[1].props.onPress();
+  assert.deepEqual(opened, [second]);
+  await act(async () => buttons()[1].props.onAccessibilityAction({ nativeEvent: { actionName: "left" } }));
+  assert.deepEqual(labels(), ["Second", "First", "3", "4", "5"]);
+  const last = tree.findAllByType("SortHandle").at(-1).props.itemKey;
+  await act(async () => tree.findByType("SortArea").props.sorter.onDrop(last, "bots", 0));
+  assert.deepEqual(labels(), ["5", "Second", "First", "3", "4"]);
+  assert.equal(usePrefs.getState().inboxOrders.unified.length, 5);
+  await act(async () => useApp.setState({ parts: { bots: bots.filter(bot => bot.hostId === "a") } }));
+  await act(async () => useApp.setState({ parts: { bots } }));
+  assert.deepEqual(labels(), ["5", "Second", "First", "3", "4"]);
+});
+
+test("offline bot taps use the right person's cached main thread and avoid writes", async (t) => {
+  const previous = useApp.getState();
+  t.after(() => useApp.setState(previous));
+  const opened = [];
+  const botId = scopeId("second", "pip");
+  const { openBotChat } = phoneModule("../src/features/chat/open", {
+    "expo-router": { router: { push: target => opened.push(target) } },
+    "./navigate": { openChat: id => opened.push(id) }, "@/state/chatPrefs": {}, "@/state/link": {},
+    "@/state/timezones": {}, "./compose": {},
+  });
+  useApp.setState({ parts: { chats: [
+    { botId, id: "wrong", time: 12, main: true },
+    { botId, id: "mine", time: 3, main: true, createdBy: "me" },
+  ] } });
+  const viewer = { live: false, main: true, personId: "me", createChat: true, viewChats: true };
+  await openBotChat(botId, "main", viewer);
+  await openBotChat("other", "main", viewer);
+  assert.deepEqual(opened, ["mine", { pathname: "/bot/[id]", params: { id: "other" } }]);
 });
