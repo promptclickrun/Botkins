@@ -59,12 +59,12 @@ export function DirectoryRows({ rows, summaries = {} }: { rows: Destination[]; s
 
 function SearchField({ value, onChange, submit }: { value: string; onChange: (value: string) => void; submit: (text: string) => void }) {
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
-  const { colors, control, type } = useTheme();
+  const { colors, control, type, dark } = useTheme();
   return (
     <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.md, gap: space.sm, backgroundColor: colors.sunken, borderRadius: radius.md }}>
       <Search size={18} color={colors.muted} />
       <TextInput ref={input} onChangeText={onChange} placeholder="Search settings" accessibilityLabel="Search settings"
-        autoCapitalize="none" autoCorrect={false} returnKeyType="search" onSubmitEditing={event => submit(event.nativeEvent.text)}
+        keyboardAppearance={dark ? "dark" : "light"} autoCapitalize="none" autoCorrect={false} returnKeyType="search" onSubmitEditing={event => submit(event.nativeEvent.text)}
         placeholderTextColor={colors.muted} selectionColor={colors.accent} style={[type.callout, { flex: 1, minHeight: control.field, color: colors.ink }]} />
       {!!value && <IconButton icon={X} label="Clear search" onPress={() => { input.current?.clear(); onChange(""); }} />}
     </View>
@@ -117,7 +117,7 @@ export default function Settings() {
   const { themeId } = useTheme();
   const work = useChatPrefs(s => s.work);
   const voice = usePart("voice");
-  const push = usePush(s => s.status);
+  const push = usePush(s => s.status === "on" ? "On" : s.status === "off" ? (s.wanted ? "Pending" : "Off") : undefined);
   const meta = usePart("meta");
   const providers = useProviders(access.agents);
   const models = useApp(s => s.modelsHostId === meta?.serverId ? s.models : undefined);
@@ -132,7 +132,7 @@ export default function Settings() {
     router: settings?.router?.enabled && settings.router.pool?.length ? "On" : "Off",
     appearance: `${mode === "system" ? "System" : mode === "dark" ? "Dark" : "Light"} · ${themeById(themeId).name}`,
     chat: "Work: " + work, voice: voice && dictationSummary(voice).value,
-    notifications: access.owner && settings?.notifications?.quietHours?.enabled ? "Quiet hours" : push === "on" ? "On" : push === "off" ? "Off" : undefined,
+    notifications: access.owner && access.quiet && settings?.notifications?.quietHours?.enabled ? "Quiet hours" : push,
     peopleHub: requests ? `${requests} pending` : access.agents ? `${bots.length} bot${bots.length === 1 ? "" : "s"}` : undefined,
     security: access.owner && settings?.approval ? APPROVAL_SHORT[settings.approval] : undefined, devices,
   };

@@ -6,22 +6,31 @@ import { Bell, BellRing, CircleHelp, Download, Eye, LayoutGrid, Mail, MessageCir
 import { useState } from "react";
 import { Linking, View } from "react-native";
 import type { PushPrefs } from "@/link/types";
-import { useBots, useCapability, useMember, useOnline, usePart } from "@/state/hooks";
-import { api, attempt } from "@/state/link";
+import { useBots } from "@/state/hooks";
+import { attempt, callHost } from "@/state/link";
 import { disablePush, enablePush, pushDefaults, updatePushPrefs, usePush, usePushPrefs } from "@/state/push";
 import { toggleAllowedBot } from "@/state/pushPrefs";
-import { showToast } from "@/state/store";
+import { showToast, useApp } from "@/state/store";
 import { BotAvatar, Group, IconTile, Label, Page, Row, Segmented, space, T, useTheme } from "@/ui";
 import { ComputerAlerts } from "./ComputerAlerts";
+import { settingsOnline, settingsTarget } from "./SettingsGate";
+import { useHostView } from "./useFleet";
 
 export default function Notifications() {
+  const serverId = useApp(settingsTarget) ?? "";
+  return <PhoneNotifications key={serverId} serverId={serverId} />;
+}
+
+function PhoneNotifications({ serverId }: { serverId: string }) {
   const { colors } = useTheme();
-  const online = useOnline();
-  const supported = usePart("meta")?.capabilities.includes("push-v1");
-  const member = useMember();
-  const canUpdate = useCapability("app-update-v1");
-  const canSpaces = useCapability("space-alerts-v1");
-  const canGoalLetters = useCapability("goal-workspaces-v1");
+  const view = useHostView(serverId);
+  const meta = view.parts.meta;
+  const online = useApp(settingsOnline);
+  const supported = meta?.capabilities.includes("push-v1");
+  const member = view.pairing?.member || meta?.you?.kind === "member";
+  const canUpdate = meta?.capabilities.includes("app-update-v1");
+  const canSpaces = meta?.capabilities.includes("space-alerts-v1");
+  const canGoalLetters = meta?.capabilities.includes("goal-workspaces-v1");
   const bots = useBots();
   const { wanted, status, problem } = usePush();
   const saved = usePushPrefs();
@@ -30,15 +39,21 @@ export default function Notifications() {
   const [pending, setPending] = useState<Partial<PushPrefs>>({});
   const prefs = { ...pushDefaults, ...saved, ...pending };
   const botsFilter = prefs.bots ?? { mode: "all" as const, ids: [] as string[] };
-  const on = wanted && status === "on";
+  const canConfigure = online && !!supported;
+  const on = wanted && (status === "on" || !canConfigure);
 
   const toggle = async (next: boolean) => {
     setBusy(true);
-    if (next) {
-      const result = await enablePush();
-      if (result === "denied") showToast("Notifications are off for Botkins in Settings.", "error");
-    } else await disablePush();
-    setBusy(false);
+    try {
+      if (next) {
+        const result = await enablePush();
+        if (result === "denied") showToast("Notifications are off for Botkins in Settings.", "error");
+      } else await disablePush();
+    } catch {
+      showToast("Couldn't change notifications on this phone. Try again.", "error");
+    } finally {
+      setBusy(false);
+    }
   };
   const set = async (patch: Partial<PushPrefs>) => {
     setPending((held) => ({ ...held, ...patch }));
@@ -56,7 +71,7 @@ export default function Notifications() {
         <T variant="subhead" color="muted">
           Update the app to get notifications.
         </T>
-        {!member && <ComputerAlerts />}
+        {online && !member && <ComputerAlerts />}
       </Page>
     );
 
@@ -66,16 +81,16 @@ export default function Notifications() {
         <Row
           leading={<IconTile icon={on ? BellRing : Bell} color={on ? colors.accent : colors.ink2} />}
           title="Notifications"
-          subtitle={supported === false ? "Update Botkins on your computer" : status === "denied" ? "Off in Settings" : (problem ?? undefined)}
+          subtitle={!online ? "Reconnect to your computer to change alert options" : !supported ? "Update Botkins on your computer" : status === "denied" ? "Off in Settings" : (problem ?? undefined)}
           subtitleLines={2}
           toggled={on}
-          disabled={busy || !online || supported === false}
+          disabled={busy || (!on && !canConfigure)}
           onToggle={(next) => void toggle(next)}
         />
         {status === "denied" && <Row key="settings" title="Open Settings" tone="accent" onPress={() => void Linking.openSettings()} />}
       </Group>
 
-      {on && (
+      {on && canConfigure && (
         <>
           <View>
             <Label>Tell me when</Label>
@@ -148,12 +163,12 @@ export default function Notifications() {
           </View>
 
           {!member && <Group>
-            <Row title="Send a test" tone="accent" disabled={!online} onPress={() => void attempt(api["link.push.test"](), "Sent")} />
+            <Row title="Send a test" tone="accent" disabled={!online} onPress={() => void attempt(callHost(serverId, "link.push.test"), "Sent")} />
           </Group>}
         </>
       )}
 
-      {!member && <ComputerAlerts />}
+      {online && !member && <ComputerAlerts />}
     </Page>
   );
 }

@@ -76,8 +76,8 @@ export const useGeofencePrefs = create<GeofenceStore>((set, get) => ({
       boundHostId,
       places: get().places,
     };
-    set(next);
     await persist(next);
+    set(next);
     return next;
   },
 

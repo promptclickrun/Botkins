@@ -276,21 +276,21 @@ export async function enablePush(): Promise<PushStatus> {
     usePush.setState({ status: "denied" });
     return "denied";
   }
+  await keep(KEY, JSON.stringify({ wanted: true }));
   wantedLocked = false;
   usePush.setState({ wanted: true, problem: null });
-  await keep(KEY, JSON.stringify({ wanted: true })).catch(() => {});
   await register(true);
   return usePush.getState().status;
 }
 
 export async function disablePush() {
+  await keep(KEY, JSON.stringify({ wanted: false }));
   wantedLocked = false;
   usePush.setState({ wanted: false, status: native ? "off" : "unsupported", problem: null });
   registrar.reset();
   savedKeyMap.clear();
   unsealed.clear();
   clearSealRetry();
-  void keep(KEY, JSON.stringify({ wanted: false })).catch(() => {});
   await saveKeys([]).catch(() => {});
   if (useApp.getState().link === "online") await api["link.push.unregister"]().catch(() => {});
   // Every other paired computer has this phone's address too.

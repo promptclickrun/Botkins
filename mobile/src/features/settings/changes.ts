@@ -20,17 +20,26 @@ function save(area: Change["area"], patch: Partial<Prefs & ChatPrefs>, undo?: Ch
   const scope = changeScope(useApp.getState());
   const change = makeChange(area, scope, store.getState(), patch);
   useChanges.setState(({ items, saving }) => ({ items: change && !undo ? [change, ...items].slice(0, 20) : items, saving: saving + 1 }));
-  const done = (ok: boolean) => {
-    const remove = ok ? undo : change;
-    useChanges.setState(({ items, saving }) => ({ items: remove ? items.filter(entry => entry !== remove) : items, saving: saving - 1 }));
+  const current = () => !!scope && scope === changeScope(useApp.getState());
+  const done = (ok: boolean, before: Prefs | ChatPrefs) => {
+    // The previous edit might have failed after this one was already visible.
+    const saved = ok && change && !undo ? makeChange(area, scope, before, patch) : undefined;
+    useChanges.setState(({ items, saving }) => ({
+      items: items.flatMap(entry => {
+        if (undo) return ok && entry === undo ? [] : [entry];
+        if (entry !== change) return [entry];
+        return saved ? [{ ...saved, when: entry.when }] : [];
+      }),
+      saving: saving - 1,
+    }));
     if (!ok) showToast("Couldn't save this preference on this phone.", "error");
   };
-  if (area === "chat") setChatPrefs(patch, done);
-  else setPrefs(patch, done);
+  if (area === "chat") setChatPrefs(patch, { current, done });
+  else setPrefs(patch, { current, done });
 }
 
 export const changeAppearance = (patch: Partial<Prefs>) => save("appearance", patch);
-export const changeChat = (patch: Partial<ChatPrefs>) => save("chat", patch);
+export const changeChat = (patch: Partial<ChatPrefs>) => save("chat", "readAloud" in patch ? { ...patch, readAloudPicked: true } : patch);
 
 export function undoChange(item: Change) {
   const { items, saving } = useChanges.getState();

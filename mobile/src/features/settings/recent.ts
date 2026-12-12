@@ -14,6 +14,7 @@ const labels = {
     richCards: "Rich cards", timestamps: "Timestamps", usageLine: "Show usage", usageLineShows: "Usage details", botTap: "Selecting a bot",
     completionPosition: "Scrolling", markdown: "Markdown", highlight: "Color code", wrapCode: "Wrap code", composerStyle: "Composer style",
     busyDelivery: "Send during a reply", enterSends: "Return sends", keepKeyboardOpenAfterSend: "Keep keyboard open",
+    readAloud: "Read replies aloud", readAloudPicked: "Read replies aloud",
   } satisfies Partial<Record<keyof ChatPrefs, string>>,
 };
 

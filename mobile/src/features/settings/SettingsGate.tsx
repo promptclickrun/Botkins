@@ -11,10 +11,18 @@ export function settingsTarget(state: AppState) {
   return activeSettingsHostId({ unified: state.unified, primaryHostId: state.pairing?.serverId ?? null, settingsHost: state.settingsHostId });
 }
 
-export function useSettingsAccess(): Access {
+// In unified mode another computer can supply the merged parts and keep the link online.
+export function settingsOnline(state: AppState) {
+  const target = settingsTarget(state);
+  if (!state.synced || !target || state.parts.meta?.serverId !== target) return false;
+  return state.unified ? state.unifiedHosts.some(h => h.id === target && h.included && h.state === "online") : state.link === "online";
+}
+
+export function useSettingsAccess(): Access & { online: boolean } {
   const meta = usePart("meta");
   const settings = usePart("settings");
   const target = useApp(settingsTarget);
+  const online = useApp(settingsOnline);
   const here = !!meta && meta.serverId === target;
   const memberPairing = useApp(s => !!s.pairings.find(p => p.serverId === target)?.member);
   const owner = here && !memberPairing && meta.you?.kind !== "member";
@@ -28,7 +36,7 @@ export function useSettingsAccess(): Access {
   const known = here && (!memberPairing || meta.you?.kind === "member");
   return {
     owner, agents: known && agents, manage: known && manage, chat: known && chat, tools: known && tools, skills: known && skills,
-    access, ios: Platform.OS === "ios", quiet: !!settings?.notifications?.quietHours, capabilities: known ? meta.capabilities : [],
+    access, online, ios: Platform.OS === "ios", quiet: online && !!settings?.notifications?.quietHours, capabilities: known ? meta.capabilities : [],
   };
 }
 
@@ -38,6 +46,7 @@ const local = new Set([
   "settings/index", "settings/history", "settings/appearance", "settings/tabs", "settings/thinking-style", "settings/devices",
   "settings/computers", "settings/host/[id]", "settings/gadget/[id]", "settings/desktop", "settings/about", "settings/feedback",
   "settings/energy", "settings/diagnostics", "settings/advanced", "settings/safety", "settings/people",
+  "settings/notifications", "settings/location",
 ]);
 
 function SettingsGate({ name, scope, children }: { name: string; scope?: string; children: ReactNode }) {
@@ -45,7 +54,8 @@ function SettingsGate({ name, scope, children }: { name: string; scope?: string;
   const meta = usePart("meta");
   const target = useApp(settingsTarget);
   if (!meta) return <Page title="Settings"><Loading /></Page>;
-  if (target !== meta.serverId) return <Page title="Settings"><EmptyState title="This computer is offline" /></Page>;
+  const needsLive = name === "settings/quiet-hours" || name === "settings/location-timezone";
+  if (target !== meta.serverId || (needsLive && !access.online)) return <Page title="Settings"><EmptyState title="This computer is offline" /></Page>;
   if (!allowsRoute(access, name, scope)) return <Page title="Settings"><EmptyState title="This setting isn't available" text="Check your role and the app version on your computer." /></Page>;
   return <Fragment key={meta.serverId}>{children}</Fragment>;
 }

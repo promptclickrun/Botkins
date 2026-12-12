@@ -6,13 +6,12 @@ import { AlarmClock, BellOff, BellRing, CircleHelp, Mail, MessageCircle, Repeat 
 import { useState } from "react";
 import { Platform, View } from "react-native";
 import type { NotificationSettings } from "@/link/types";
-import { useCapability } from "@/state/hooks";
 import { attempt, callHost } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { Group, IconTile, Label, Page, Row, space, T, useTheme } from "@/ui";
 import { clockToDate, dateToClock } from "./computer";
 import { useHeld } from "./shared";
-import { settingsTarget } from "./SettingsGate";
+import { settingsOnline, settingsTarget } from "./SettingsGate";
 import { useHostView } from "./useFleet";
 
 type Quiet = NotificationSettings["quietHours"];
@@ -22,14 +21,15 @@ const timeWords = (clock: string) => clockToDate(clock).toLocaleTimeString(undef
 function useComputerAlerts() {
   const serverId = useApp(settingsTarget) ?? "";
   const view = useHostView(serverId);
-  const owner = !!view.parts.meta && view.parts.meta.you?.kind !== "member";
+  const owner = !view.pairing?.member && view.parts.meta?.serverId === serverId && view.parts.meta.you?.kind !== "member";
   const [alerts, hold] = useHeld(owner ? view.parts.settings?.notifications : undefined);
   const online = view.link === "online" && owner;
   const set = (patch: Partial<NotificationSettings>) => {
-    if (!online || !alerts || settingsTarget(useApp.getState()) !== serverId) return showToast("Reconnect to this computer to change notifications.", "error");
+    const state = useApp.getState();
+    if (!online || !alerts || settingsTarget(state) !== serverId || !settingsOnline(state)) return showToast("Reconnect to this computer to change notifications.", "error");
     void hold(patch, () => callHost(serverId, "setPreferences", { notifications: { ...alerts, ...patch } }));
   };
-  return { online, alerts, set, serverId, computer: view.parts.meta?.name };
+  return { online, alerts, set, serverId, computer: view.parts.meta?.name, capabilities: view.parts.meta?.capabilities ?? [] };
 }
 
 export function QuietHours() {
@@ -84,10 +84,10 @@ export function QuietHours() {
 
 export function ComputerAlerts() {
   const { colors } = useTheme();
-  const { online, alerts, set, serverId } = useComputerAlerts();
-  const canTest = useCapability("maintenance-v1");
-  const canRemind = useCapability("proactive-team-v1");
-  const canGoalLetters = useCapability("goal-workspaces-v1");
+  const { online, alerts, set, serverId, capabilities } = useComputerAlerts();
+  const canTest = capabilities.includes("maintenance-v1");
+  const canRemind = capabilities.includes("proactive-team-v1");
+  const canGoalLetters = capabilities.includes("goal-workspaces-v1");
   if (!alerts) return null;
   const quiet = alerts.quietHours;
   return (
