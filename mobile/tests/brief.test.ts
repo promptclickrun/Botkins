@@ -8,8 +8,9 @@ import { useApp } from "../src/state/store";
 import { scopeId } from "../src/state/unified";
 import { mount, phoneModule } from "./render-phone";
 
+const today = new Date().setHours(0, 0, 0, 0);
 const pending = {
-  id: "older", workflowId: "wf", workflowName: "Release", status: "waiting_approval", startedAt: 1, steps: {},
+  id: "older", workflowId: "wf", workflowName: "Release", status: "waiting_approval", startedAt: today, steps: {},
   pendingApproval: { nodeId: "check", label: "Review changes", message: "Ship?" },
 } as const;
 const request = { id: "ask", botId: "pip", chatId: "chat", kind: "question", title: "Which day?" } as const;
@@ -156,7 +157,7 @@ test("Needs you opens a pending card at its message and reconnects only from the
   const { Work, opened } = screens();
   const previous = useApp.getState();
   const chat = { id: "c", botId: "a", title: "Thread" };
-  const inboxActions = [{ key: "one", kind: "form", at: 0, time: 10 }, { key: "two", kind: "connection", at: 7, time: 8 }];
+  const inboxActions = [{ key: "one", kind: "form", at: 0, time: today + 10 }, { key: "two", kind: "connection", at: 7, time: today + 8 }];
   useApp.setState({ link: "online", synced: true, parts: { chats: [{ ...chat, inboxActions }] } });
   const screen = await mount(el(Work));
   t.after(async () => { await screen.unmount(); useApp.setState(previous); });
@@ -207,9 +208,9 @@ test("Review advances on resolution, keeps skipped items pending and routes prot
     bots: [{ id: "hidden", name: "Hidden", hidden: true }, { id: "pip", name: "Pip" }],
     chats: [{ id: "recent", botId: "pip", title: "Route home", count: 2, time: 4 }],
     projects: [{ id: "old", name: "Last trip", todos: [], lastUsed: 2 }, { id: "trip", name: "Weekend", todos: [], lastUsed: 10 }],
-    live: { active: [], streams: {}, speakers: {}, requests: [{ ...request, time: 50 }, { ...request, id: "later", title: "Second question", time: 40 },
-      { ...request, id: "node", chatId: "node-job-1", title: "Computer", nodeJob: true, kind: "permission", time: 10 },
-      { ...request, id: "secure", title: "Sign in", kind: "secure", time: 30 }] },
+    live: { active: [], streams: {}, speakers: {}, requests: [{ ...request, time: today + 50 }, { ...request, id: "later", title: "Second question", time: today + 40 },
+      { ...request, id: "node", chatId: "node-job-1", title: "Computer", nodeJob: true, kind: "permission", time: today + 10 },
+      { ...request, id: "secure", title: "Sign in", kind: "secure", time: today + 30 }] },
     workflowRuns: [pending],
   };
   useApp.setState({ link: "online", synced: true, parts: data });
@@ -227,7 +228,7 @@ test("Review advances on resolution, keeps skipped items pending and routes prot
   await tap("Pip, Main chat, Needs you");
   await tap("Review 5");
   assert.equal(tree.findByType("RequestPanel").props.request.id, "ask");
-  const arrived = { ...request, id: "new", time: 100 };
+  const arrived = { ...request, id: "new", time: today + 100 };
   const sync = requests => act(async () => useApp.setState({ parts: { ...data, live: { ...data.live, requests } } }));
   await sync([arrived, ...data.live.requests]);
   assert.equal(tree.findByType("RequestPanel").props.request.id, "ask");
@@ -300,18 +301,21 @@ test("Inbox keeps unified bots tappable during reconnect and reorders pins with 
   assert.deepEqual(opened.at(-1), { id: "pip", flags: { pinned: true } });
 });
 
-test("While you were away rolls over at local midnight without waiting for a new sync", async t => {
+test("the recap and review queue roll over at local midnight without waiting for a new sync", async t => {
   const now = new Date(2026, 2, 8, 23, 59, 59).getTime();
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now });
   const previous = useApp.getState();
   const { loadBrief } = screens();
   const chat = { id: "c", botId: "bot", title: "Trip", unread: true, last: { role: "assistant", text: "Ready", time: now } };
-  useApp.setState({ link: "online", synced: true, parts: { chats: [chat] } });
+  useApp.setState({ link: "online", synced: true, parts: { chats: [chat], live: { requests: [{ ...request, time: now }] } } });
   const screen = await mount(el(loadBrief()));
   t.after(async () => { await screen.unmount(); useApp.setState(previous); });
   const updates = () => screen.root.root.findAllByType("Row").filter(row => row.props.title === "While you were away").length;
+  const questions = () => screen.root.root.findAllByType("Row").filter(row => row.props.title === "Questions").length;
+  assert.equal(questions(), 1);
   assert.equal(updates(), 1);
   await act(async () => t.mock.timers.tick(1000));
+  assert.equal(questions(), 0);
   assert.equal(updates(), 0);
   assert.equal(useApp.getState().parts.chats[0].unread, true);
 });
@@ -358,7 +362,7 @@ test("Brief slots preserve Search and New actions, scoped swipe clear and Undo i
 test("clear all hides only optional cards and updates across Work and Inbox; Undo preserves earlier clears and new arrivals", async t => {
   const previous = useApp.getState();
   const { Work, loadBrief, usePrefs, opened } = screens();
-  const card = { key: "personal", optional: true, kind: "question", time: 15, revision: 20, at: 0 };
+  const card = { key: "personal", optional: true, kind: "question", time: today + 15, revision: today + 20, at: 0 };
   const chat = { id: "c", botId: "bot", title: "Travel", inboxActions: [card, { ...card, key: "approval", kind: "approval" }] };
   const feed = { botId: "bot", kind: "feed", title: "Update", status: "open", createdAt: Date.now() };
   const board = Array.from({ length: 405 }, (_, i) => ({ ...feed, id: `f${i}` }));

@@ -28,10 +28,10 @@ type WaitingParts = Partial<Pick<PhoneParts, "meta" | "team" | "tasks" | "workfl
 export type Waiting = Decision<AgentRequest, BotTask, WorkflowRun, ChatSummary>;
 
 /** The badge and both lists count the same decisions. In unified view, use the item's own computer. */
-export function waitingItems(parts: WaitingParts, accessFor?: AccessFor): Waiting[] {
+export function waitingItems(parts: WaitingParts, accessFor?: AccessFor, now = Date.now()): Waiting[] {
   const local = workAccess(parts, true);
   const access = accessFor ?? (() => local);
-  return decisionItems({ requests: parts.live?.requests, tasks: parts.tasks, workflowRuns: parts.workflowRuns, chats: parts.chats }, access)
+  return decisionItems({ requests: parts.live?.requests, tasks: parts.tasks, workflowRuns: parts.workflowRuns, chats: parts.chats }, access, now)
     .filter(item => !("action" in item && isOptionalCard(item.action)));
 }
 

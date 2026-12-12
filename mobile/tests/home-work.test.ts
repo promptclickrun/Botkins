@@ -173,7 +173,7 @@ test("one hundred unrelated store changes leave the tab badges' chat and task co
   const requests = ["a", "b"].map(id => ({ id, chatId: "0", kind: "question" }));
   await act(async () => useApp.setState({ parts: { chats: [], tasks: [], live: { requests } } }));
   assert.deepEqual(badges(), ["2"]);
-  const chat = { id: "0", inboxActions: [{ key: "one", kind: "approval", time: 10 }] };
+  const chat = { id: "0", inboxActions: [{ key: "one", kind: "approval", time: Date.now() }] };
   await act(async () => useApp.setState({ parts: { chats: [chat] } }));
   assert.deepEqual(badges(), ["1"]);
   await act(async () => useApp.setState({ parts: { chats: [{ id: "0" }] } }));

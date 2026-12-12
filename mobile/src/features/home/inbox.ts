@@ -72,7 +72,7 @@ export function inboxUpdates({ chats, tasks, live, board, day }: UpdateParts, ac
   for (const chat of chats ?? []) if (isUnreadChat(chat) && !chat.hostDispatch) unread.set(chat.id, chat);
   const occupied = runningChatIds(live);
   for (const request of live?.requests ?? []) occupied.add(request.chatId);
-  for (const item of decisionItems({ chats }, access)) {
+  for (const item of decisionItems({ chats }, access, today.start)) {
     if (!("action" in item) || !isOptionalCard(item.action)) continue;
     const { chat, action, summary } = item;
     const viewer = access(chat.id);

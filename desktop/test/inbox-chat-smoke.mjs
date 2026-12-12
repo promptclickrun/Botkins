@@ -279,7 +279,7 @@ try {
   await expect(startup.getByRole("heading", { name: "Activity", exact: true, level: 1 })).toBeVisible();
   await startup.evaluate(() => {
     window.fixture.chats[0].inboxActions = [
-      { kind: "question", key: "waiting", time: 1 }, { kind: "form", key: "draft", time: 2, optional: true },
+      { kind: "question", key: "waiting", time: Date.now() }, { kind: "form", key: "draft", time: Date.now(), optional: true },
     ];
     window.publish();
   });

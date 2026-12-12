@@ -2,6 +2,7 @@
 // The host owns resolution. Never infer a decision from history, unread state or a run's status.
 import { actorKey, buildTaskInbox, effectiveAssignee, effectiveOrchestrator, effectiveReviewers, type TaskViewTask } from "./taskViews.ts";
 import { allowed, type Scope } from "./teamRoles.ts";
+import { inboxDay } from "./inboxUpdates.ts";
 
 export type InboxAction = {
   key: string;
@@ -55,9 +56,10 @@ export function decisionAccess(hostId: string | undefined, live: boolean, member
 
 type Viewer = ReturnType<typeof decisionAccess>;
 type Source = { id: string; hostId?: string; hostMember?: boolean };
-type Request = Source & { kind: string; chatId: string; nodeJob?: boolean; time?: number };
+type Request = Source & { kind: string; chatId: string; nodeJob?: boolean; time?: number; detached?: boolean; expiresAt?: number;
+  choices?: string[]; options?: { label: string }[]; questions?: { options: { label: string }[] }[] };
 type Task = TaskViewTask & Source & { sharedReview?: boolean; runId?: string };
-type Workflow = Source & { status: string; workflowId: string; pendingApproval?: { nodeId: string; label: string; requestedAt?: number } | null };
+type Workflow = Source & { status: string; workflowId: string; startedAt?: number; pendingApproval?: { nodeId: string; label: string; requestedAt?: number } | null };
 type Thread = Source & { inboxActions?: InboxAction[] };
 export type Decision<R, T, W, C> = { key: string; time: number } & (
   | { request: R } | { run: W; label: string } | { task: T; summary: string } | { chat: C; action: InboxAction; summary: string }
@@ -75,10 +77,47 @@ function humanBlock(task: Task, epic: Task | undefined, me: string) {
   return reviewers.length ? reviewers.some(r => r.id === me) : me === "owner";
 }
 
+// Detached answers wake the chat. Keep them in the transcript, out of the review queue.
+export function currentRequest(request: Request, day: ReturnType<typeof inboxDay>) {
+  if (request.detached || (request.time !== undefined && !day.includes(request.time))) return false;
+  if (request.expiresAt !== undefined && request.expiresAt <= Date.now()) return false;
+  if (request.kind !== "question" || request.nodeJob) return true;
+  const ack = (value: string) => typeof value === "string" && /^(?:ok(?:ay)?|got it|understood|noted|thanks|thank you|ack|acknowledged?|dismiss|close|sounds good|👍)[.!\s]*$/i.test(value.trim());
+  if (request.questions?.length) return !request.questions.every(q => q.options?.length && q.options.every(o => ack(o.label)));
+  const choices = request.options?.length ? request.options.map(o => o.label) : request.choices;
+  return !choices?.length || !choices.every(ack);
+}
+
+export function canAnswer(request: Request, who?: Viewer) {
+  if (!who?.live || !who.chat || !request.id || (!request.nodeJob && !request.chatId)) return false;
+  return who.personId === "owner" ? !request.hostMember : !request.nodeJob && (request.kind === "question" || request.kind === "form");
+}
+
+export function taskDecisionTime(task: Task) {
+  // Editing a task is not a new request for a review.
+  if (task.gate?.since !== undefined) return task.gate.since;
+  const history = task.history ?? [];
+  for (let i = history.length - 1; i >= 0; i--) {
+    const entry = history[i];
+    if (entry.to === task.status && entry.from !== entry.to && entry.at !== undefined) return entry.at;
+  }
+  return task.updatedAt;
+}
+
+export function currentTaskInbox<T extends Task, R extends Request & { title: string; botId: string }>(
+  tasks: T[], person: string, requests: readonly R[], epics: ReadonlyMap<string, T>, now: number,
+) {
+  const day = inboxDay(now);
+  return buildTaskInbox(tasks.filter(task => day.includes(taskDecisionTime(task))), person,
+    requests.filter(request => currentRequest(request, day)), epics);
+}
+
 export function decisionItems<R extends Request, T extends Task, W extends Workflow, C extends Thread>(
   parts: { requests?: readonly R[]; tasks?: readonly T[]; workflowRuns?: readonly W[]; chats?: readonly C[] },
   access: (id: string, source: Source) => Viewer | undefined,
+  now = Date.now(),
 ): Decision<R, T, W, C>[] {
+  const day = inboxDay(now);
   const rows = new Map<string, Decision<R, T, W, C>>();
   const viewer = (item: Source) => {
     const who = item.id && access(item.id, item);
@@ -89,8 +128,7 @@ export function decisionItems<R extends Request, T extends Task, W extends Workf
     JSON.stringify([who.hostId ?? "local", who.personId, kind, id, part]);
   for (const request of parts.requests ?? []) {
     const who = viewer(request);
-    if (!who?.chat || (!request.nodeJob && !request.chatId)) continue;
-    if (who.personId !== "owner" && (request.nodeJob || request.kind !== "question" && request.kind !== "form")) continue;
+    if (!who || !canAnswer(request, who) || !currentRequest(request, day)) continue;
     const key = identity(who, "request", request.id);
     rows.set(key, { key, time: request.time ?? 0, request });
   }
@@ -98,15 +136,17 @@ export function decisionItems<R extends Request, T extends Task, W extends Workf
     if (run.status !== "waiting_approval" || !run.workflowId || !run.pendingApproval?.nodeId) continue;
     const who = viewer(run);
     if (!who?.useWorkflow) continue;
+    const time = run.pendingApproval.requestedAt ?? run.startedAt;
+    if (time === undefined || !day.includes(time)) continue;
     const key = identity(who, "workflow", run.id, run.pendingApproval.nodeId);
-    rows.set(key, { key, time: run.pendingApproval.requestedAt ?? 0, run, label: run.pendingApproval.label });
+    rows.set(key, { key, time, run, label: run.pendingApproval.label });
   }
   for (const chat of parts.chats ?? []) {
     if (!chat.inboxActions?.length) continue;
     const who = viewer(chat);
     if (!who?.chat) continue;
     for (const action of chat.inboxActions) {
-      if (!action.key || !Object.hasOwn(labels, action.kind)) continue;
+      if (!action.key || !Object.hasOwn(labels, action.kind) || !day.includes(action.time)) continue;
       if (who.personId !== "owner" && !(action.members === "chat" || action.members === "workflow" && who.useSpace)) continue;
       const key = identity(who, "chat", chat.id, action.key);
       rows.set(key, { key, time: action.time, chat, action, summary: labels[action.kind] });
@@ -121,10 +161,12 @@ export function decisionItems<R extends Request, T extends Task, W extends Workf
     const who = viewer(task);
     if (!who) continue;
     if (task.kind === "epic") { epics.set(task.id, task); continue; }
+    const time = taskDecisionTime(task);
+    if (time !== undefined && !day.includes(time)) continue;
     if (task.sharedReview !== undefined) {
       if (task.sharedReview && who.review && task.status === "review" && !task.gate) {
         const key = identity(who, "task", task.id, task.runId);
-        rows.set(key, { key, time: task.updatedAt ?? 0, task, summary: "Shared project review" });
+        rows.set(key, { key, time: time ?? 0, task, summary: "Shared project review" });
       }
     } else if (who.work && task.status !== "later") {
       const group = groups.get(who) ?? [];
@@ -149,7 +191,7 @@ export function decisionItems<R extends Request, T extends Task, W extends Workf
         })) continue;
       }
       const key = identity(who, "task", task.id, gate ? JSON.stringify([gate.stageId, gate.since]) : task.runId);
-      rows.set(key, { key, time: task.updatedAt ?? 0, task, summary });
+      rows.set(key, { key, time: taskDecisionTime(task) ?? 0, task, summary });
     }
   }
   return [...rows.values()].sort((a, b) => b.time - a.time);

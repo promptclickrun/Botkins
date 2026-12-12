@@ -79,7 +79,7 @@ test("resolving a card in an unwatched thread clears the phone on a summary-only
   };
   const chat = backend.state.chats.find(c => !c.botIds && !c.createdBy && !c.panelId);
   const card = { id: "one", state: "open", needsYou: true, dispatch: { prompt: "must not travel in the summary" } };
-  chat.messages.push({ role: "assistant", text: "", actionCard: card });
+  chat.messages.push({ role: "assistant", text: "", time: Date.now(), actionCard: card });
   backend.changed();
   const client = await phone({ chatSummaryDeltas: true });
   client.start();

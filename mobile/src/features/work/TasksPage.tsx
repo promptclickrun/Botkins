@@ -50,7 +50,6 @@ import { firstStage, partitionEpics, pipeline, STAGES, type TaskStage } from "./
 import {
   actorDisplayName,
   buildEpicRollups,
-  buildTaskInbox,
   effectiveAssignee,
   effectiveOrchestrator,
   effectiveReviewers,
@@ -62,6 +61,8 @@ import {
   type TasksViewMode,
 } from "./taskViews";
 import { openTask, TaskPage, TaskRow, WorkingFace } from "./Work";
+import { currentTaskInbox } from "../../../../desktop/src/shared/inboxDecisions";
+import { useInboxDay } from "@/features/home/useInboxDay";
 import { allFilters, isEmptyFilter, matchesTaskFilter, NO_LANE, presetActive, removeFilter, renameFilter, saveFilter, SWIMLANE_MODES, swimlanesOf, withPreset, type SavedTaskFilter, type SwimlaneMode, type TaskFilter } from "./factory";
 import { filterPicker, GlassPicker, projectPicker, swimlanePicker, TaskPickerRows } from "./TaskPickers";
 
@@ -291,9 +292,10 @@ export default function TasksPage() {
     [activeAll, projectFilter, epicFilter, conditions, currentPersonId, epicMap],
   );
 
+  const day = useInboxDay();
   const inboxItems = useMemo(
-    () => buildTaskInbox(activeAll.filter((t) => t.kind !== "epic" && matchesProject(t)), currentPersonId, live?.requests ?? [], epicMap),
-    [activeAll, projectFilter, currentPersonId, live?.requests, epicMap],
+    () => currentTaskInbox(activeAll.filter((t) => t.kind !== "epic" && matchesProject(t)), currentPersonId, live?.requests ?? [], epicMap, day),
+    [activeAll, projectFilter, currentPersonId, live?.requests, epicMap, day],
   );
 
   const epicRollups = useMemo(() => buildEpicRollups(activeAll, shownEpics), [activeAll, shownEpics]);

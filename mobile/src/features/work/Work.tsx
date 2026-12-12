@@ -11,6 +11,7 @@ import { Alert, ScrollView, StyleSheet, Switch, useWindowDimensions, View } from
 import { openChat } from "@/features/chat/navigate";
 import { type AccessFor, type Waiting, waitingItems } from "@/features/home/briefActivity";
 import { InboxUpdates, NeedsYou } from "@/features/home/InboxUpdates";
+import { useInboxDay } from "@/features/home/useInboxDay";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
 import { projectColor } from "@/features/projects/colors";
 import type { Bot, BotTask, ChatSchedule, ChatSummary, Panel, Project, Workflow, WorkflowRun } from "@/link/types";
@@ -569,11 +570,12 @@ function RoutinePart({ routines }: { routines: RoutineEntry[] }) {
 
 /** Open a decision by request ID, not just chat ID. Node jobs retain their own approval flow. */
 export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, access: AccessFor): Need[] {
+  const day = useInboxDay();
   const requests = useFrozenWhenHidden(useApp((state) => state.parts.live?.requests));
   const chats = useFrozenWhenHidden(useChats());
   const workflowRuns = useFrozenWhenHidden(useWorkflowRuns());
   return useMemo(() => {
-    const items = waitingItems({ live: requests && { requests }, tasks, chats, workflowRuns }, access);
+    const items = waitingItems({ live: requests && { requests }, tasks, chats, workflowRuns }, access, day);
     return items.map((item): Need => {
       const { key } = item;
       if ("action" in item) {
@@ -607,7 +609,7 @@ export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, a
       const caption = [bot?.name, task.hostName, task.status === "blocked" ? "Blocked" : item.summary].filter(Boolean).join(" · ");
       return { key, item, bot, title: task.title, caption, onPress: () => task.sharedReview ? router.push({ pathname: "/work/tasks", params: { projectId: task.projectId, taskId: task.id } } as Href) : openTask(task.id) };
     });
-  }, [requests, workflowRuns, tasks, chats, bots, access]);
+  }, [requests, workflowRuns, tasks, chats, bots, access, day]);
 }
 
 /** The plus at the top: New project, New task, New routine, as the person may. */

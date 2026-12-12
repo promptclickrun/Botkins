@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { inboxRows, inboxCount } from "../src/inboxQueue.ts";
 
 const now = new Date(2026, 2, 8, 16).getTime();
+mock.timers.enable({ apis: ["Date"], now });
 const chat = { id: "chat", botId: "bot", title: "Trip", projectId: "p", messages: [] };
 const question = { id: "one", chatId: chat.id, botId: "bot", kind: "question", title: "Which train?", time: now, freeform: true };
 const review = { id: "task", title: "Tickets", status: "review", review: "person", botId: "bot", runId: "result", priority: "normal", updatedAt: now - 1 };
@@ -86,10 +87,10 @@ test("a detached question doesn't hide a new turn; finish time sets the local da
     { ...overnight, id: "legacy", chatId: "legacy", time: now - 5, finished: undefined }, { ...overnight, id: "missing", chatId: "gone" }, run,
   ] };
   assert.deepEqual(inboxRows(snapshot, now).map(r => [r.group, r.run?.id]), [
-    ["needs", undefined], ["working", "live"], ["finished", "failed"], ["finished", "legacy"], ["finished", "overnight"],
+    ["working", "live"], ["finished", "failed"], ["finished", "legacy"], ["finished", "overnight"],
   ]);
-  assert.equal(inboxCount(snapshot), 1);
-  assert.equal(inboxRows(snapshot, new Date(now).setDate(9)).length, 2);
+  assert.equal(inboxCount(snapshot), 0);
+  assert.equal(inboxRows(snapshot, new Date(now).setDate(9)).length, 1);
   assert.equal(inboxRows({ ...snapshot, team: member(["view"], []) }, now).length, 0);
 });
 

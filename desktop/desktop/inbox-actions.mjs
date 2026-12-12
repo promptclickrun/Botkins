@@ -6,6 +6,7 @@ import { a2uiPromptKind } from "./link/a2ui-prompt.mjs";
 
 const keyOf = (...ids) => createHash("sha256").update(JSON.stringify(ids)).digest("base64url").slice(0, 22);
 const inputs = new Set(["TextField", "CheckBox", "ChoicePicker", "DateTimeInput", "Slider"]);
+const acknowledgement = value => /^(?:ok(?:ay)?|got it|understood|noted|thanks|thank you|ack|acknowledged?|dismiss|close|sounds good|👍)[.!\s]*$/i.test(value.trim());
 
 function stepResolved(step, completed, model, ctx) {
   const status = resolveDynamicString(step.status, model, ctx).trim();
@@ -92,10 +93,16 @@ function surfaceActions(surface, at, time, rows, superseded, historical) {
     if (inputs.has(c.component)) scope.form = true;
     if (c.component === "Button") scope.buttons.push([id, c.action]);
     if (c.component === "ApprovalCard") pending(ctx, "approval", id, [[`${id}:approve`, c.approveAction], [`${id}:reject`, c.rejectAction]]);
-    if (c.component === "QuestionCard" && resolveDynamicValue(c.questions, surface.dataModel, ctx)?.length) {
+    const label = value => resolveDynamicString(value, surface.dataModel, ctx);
+    const questions = c.component === "QuestionCard" && resolveDynamicValue(c.questions, surface.dataModel, ctx);
+    if (Array.isArray(questions) && questions.length) {
+      if (!surface.workflow && !surface.dispatch && !c.confirm && questions.every(q => Array.isArray(q?.options) &&
+          q.options.length && q.options.every(option => acknowledgement(label(option?.label))))) return;
       pending(ctx, "question", id, [[id, c.submitAction ?? { event: { name: "question_card.submit" } }], [id, c.dismissAction]]);
     }
     if (c.component === "ActionRow" && Array.isArray(c.actions)) {
+      if (!surface.workflow && !surface.dispatch && c.actions.every(a => !a.confirm && a.action?.event?.name !== "dispatch" &&
+          acknowledgement(label(a.label ?? a.labelTemplate) || label(a.action?.event?.name)))) return;
       pending(ctx, "action", id, c.actions.map((a, i) => [`${id}:${a.id ?? i}`, a.action]));
     }
   }

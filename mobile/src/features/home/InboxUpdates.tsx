@@ -1,4 +1,4 @@
-import { router, useIsFocused } from "expo-router";
+import { router } from "expo-router";
 import { CircleCheck, X } from "lucide-react-native";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { I18nManager, StyleSheet, useWindowDimensions, View } from "react-native";
@@ -12,13 +12,12 @@ import type { Bot, BotTask, ChatSummary } from "@/link/types";
 import { INBOX_CLEAR_LIMIT, setPrefs, usePrefs } from "@/state/prefs";
 import { isNodeJobRequest } from "@/state/pushRouting";
 import { useApp } from "@/state/store";
-import { useAppActive } from "@/state/useAppActive";
 import { ago } from "@/state/time";
 import { shownText } from "@/ui/shownText";
 import { BotAvatar, Button, Dot, Group, IconButton, IconTile, radius, Row, space, T, Tap, useFrozenWhenHidden, useTheme } from "@/ui";
 import { edgeSafeHitSlop, shouldCommitEdgeSwipe, trailingDirection } from "@/ui/edgeSwipe";
 import { reviewGroup, reviewGroups, reviewStep } from "../../../../desktop/src/shared/inboxDecisions";
-import { inboxDay } from "../../../../desktop/src/shared/inboxUpdates";
+import { useInboxDay } from "./useInboxDay";
 import type { AccessFor } from "./briefActivity";
 import { type InboxUpdate, inboxUpdates } from "./inbox";
 
@@ -135,15 +134,7 @@ export function InboxUpdates({ chats, tasks, access, bots, renderUpdateArt }: Pr
   const requests = useApp(state => state.parts.live?.requests);
   const board = useApp(state => state.parts.board);
   const parts = useFrozenWhenHidden({ chats, tasks, board, live: { active, streams, requests } });
-  const visible = useAppActive(useIsFocused());
-  const [day, setDay] = useState(() => inboxDay(Date.now()).start);
-  useEffect(() => {
-    if (!visible) return;
-    const today = inboxDay(Date.now());
-    setDay(today.start);
-    const timer = setTimeout(() => setDay(inboxDay(Date.now()).start), Math.max(1, today.end - Date.now()));
-    return () => clearTimeout(timer);
-  }, [day, visible]);
+  const day = useInboxDay();
   const rows = useMemo(() => inboxUpdates({ ...parts, day }, access, primary), [parts, day, access, primary]);
   return <OptionalItems key={primary} rows={rows} bots={bots} renderUpdateArt={renderUpdateArt} />;
 }

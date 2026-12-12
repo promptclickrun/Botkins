@@ -12,6 +12,7 @@ import RequestPanel from "./RequestPanel";
 import { canOpenActivity, inboxAvailability, inboxRows, type InboxRow } from "./inboxQueue";
 import { decisionText } from "./pluginStarts";
 import { reviewGroup, reviewGroups, reviewStep } from "./shared/inboxDecisions";
+import { useInboxDay } from "./useInboxDay";
 import { gateActions } from "./shared/taskPipelines";
 import { reviewProgress } from "./shared/taskViews";
 import { teamCan } from "./teamAccess";
@@ -225,7 +226,7 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
     const timer = window.setTimeout(() => setUndo([]), 6000);
     return () => window.clearTimeout(timer);
   }, [undo]);
-  const [day, setDay] = useState(() => new Date().setHours(0, 0, 0, 0));
+  const day = useInboxDay();
   const root = useRef<HTMLDivElement>(null);
   const decisions = useRef<HTMLElement>(null);
   const optional = useRef<HTMLElement>(null);
@@ -261,12 +262,6 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
       else setReading("");
     }
   }, [detail, items.length, reading, index, updates]);
-  useEffect(() => {
-    const update = () => setDay(new Date().setHours(0, 0, 0, 0));
-    const timer = setTimeout(update, new Date().setHours(24, 0, 0, 0) - Date.now());
-    window.addEventListener("focus", update);
-    return () => { clearTimeout(timer); window.removeEventListener("focus", update); };
-  }, [day]);
 
   function start(items: InboxRow[], group?: ReviewGroup) {
     setReading("");

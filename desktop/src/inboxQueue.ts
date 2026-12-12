@@ -59,9 +59,9 @@ function access(state: State) {
 }
 
 // The sidebar only needs decisions. Don't walk the run history or load any transcripts for it.
-export function inboxDecisions(state: State, rights = access(state)) {
+export function inboxDecisions(state: State, now = Date.now(), rights = access(state)) {
   const rows = new Map<string, InboxRow>();
-  for (const item of decisionItems(state, (_, source) => rights.viewer(source))) {
+  for (const item of decisionItems(state, (_, source) => rights.viewer(source), now)) {
     const { key, time } = item;
     const row: InboxRow = "run" in item ? { key, time, group: "needs", workflow: item.run, summary: item.label } : { ...item, group: "needs" };
     if (isOptionalCard(row.action)) row.group = "optional";
@@ -70,15 +70,15 @@ export function inboxDecisions(state: State, rights = access(state)) {
   return rows;
 }
 
-export function inboxCount(state: State) {
+export function inboxCount(state: State, now = Date.now()) {
   let count = 0;
-  for (const row of inboxDecisions(state).values()) if (row.group === "needs") count++;
+  for (const row of inboxDecisions(state, now).values()) if (row.group === "needs") count++;
   return count;
 }
 
 export function inboxRows(state: State, now = Date.now()): InboxRow[] {
   const rights = access(state);
-  const items = inboxDecisions(state, rights);
+  const items = inboxDecisions(state, now, rights);
   const chats = new Map(rights.view ? state.chats.filter(rights.inScope).map(c => [c.id, c]) : []);
   const projects = new Map(rights.owner ? state.projects?.filter(rights.inScope).map(p => [p.id, p]) : []);
   const bots = new Map(rights.view ? state.bots.filter(rights.inScope).map(b => [b.id, b]) : []);

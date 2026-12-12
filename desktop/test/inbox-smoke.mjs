@@ -221,7 +221,7 @@ try {
   await expect(page.getByText("Review the full operation")).toBeVisible();
   await button("Allow once").click();
   assert.deepEqual(await page.evaluate(() => window.events.at(-1)), ["script", { action: "approve", reviewed: true }]);
-  const approval = { id: "wf", workflowName: "Trip", workflowId: "flow", status: "waiting_approval", pendingApproval: { nodeId: "confirm", label: "Publish" } };
+  const approval = { id: "wf", workflowName: "Trip", workflowId: "flow", status: "waiting_approval", pendingApproval: { nodeId: "confirm", label: "Publish", requestedAt: now } };
   await draw({ requests: [], tasks: [], runs: [], workflowRuns: [approval] });
   await category(/Approvals/).click();
   await input.fill("Not yet");

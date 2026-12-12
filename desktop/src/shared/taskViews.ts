@@ -46,7 +46,7 @@ export type TaskViewTask = {
   chatId?: string;
   result?: string;
   problem?: string;
-  history?: { note?: string }[];
+  history?: { note?: string; to?: string; from?: string; at?: number }[];
   /** Pipeline gate metadata ("task-pipelines-v1"): when present on a review task, Inbox uses gate.waitingOn. */
   gate?: { stageId: string; kind: string; waitingOn: TaskActor[]; since: number; reason?: string };
   stageId?: string;
