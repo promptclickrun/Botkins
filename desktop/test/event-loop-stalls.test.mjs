@@ -106,6 +106,9 @@ test("compaction: the automatic prune never runs a full VACUUM; a person's runs 
   const { ws } = makeWorkspace(t);
   const db = ws.sqlite.db;
   const pragma = (name) => Number(Object.values(db.prepare(`PRAGMA ${name}`).get())[0]);
+  assert.equal(pragma("auto_vacuum"), 2, "new databases use incremental compaction immediately");
+  // Exercise upgrades from an existing store with no pointer map.
+  db.exec("PRAGMA auto_vacuum = NONE; VACUUM;");
   assert.equal(pragma("auto_vacuum"), 0);
   // Too little free space: skipped, whoever asked.
   assert.equal((await compactStore(ws, "auto")).kind, "skipped");

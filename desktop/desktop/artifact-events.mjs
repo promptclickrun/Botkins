@@ -12,6 +12,10 @@ const contained = (root, path) => {
   return r !== ".." && !r.startsWith(".." + sep) && !isAbsolute(r);
 };
 
+// Shell output discovery is best effort. A build or unpack may touch thousands of
+// files. Explicit write tools and message attachments are never capped here.
+const MAX_SHELL_OUTPUTS = 128;
+
 // Some hosts coalesce or omit watcher notifications. Check recent writes in
 // the working tree when a shell command ends. Bound work on large checkouts;
 // the live watcher continues to supply paths beyond this scan.
@@ -20,11 +24,13 @@ function recentWrites(job) {
   if (root?.kind !== "folder") return;
   const queue = [root.path];
   let remaining = 5000;
+  const until = performance.now() + 25;
   for (let i = 0; i < queue.length && remaining > 0; i++) {
     let directory;
     try {
       directory = opendirSync(queue[i]);
       for (let entry; remaining > 0 && (entry = directory.readSync()); ) {
+        if (job.outputs.size >= MAX_SHELL_OUTPUTS || performance.now() >= until) return;
         remaining--;
         const path = join(queue[i], entry.name);
         if (entry.isDirectory()) {
@@ -218,7 +224,7 @@ export class ArtifactEvents {
           // session folder) or prior uploads/writes so a member can't ask a bot to surface
           // arbitrary host files.
           const anywhere = ownerChat;
-          if (file && file.kind !== "folder" && (anywhere || roots.some((root) => contained(root, file.path)) || this.ws.artifacts.rows.some((r) => r.botId === botId && r.path === file.path && r.identity === file.identity))) {
+          if (file && file.kind !== "folder" && (anywhere || roots.some((root) => contained(root, file.path)) || this.ws.artifacts.byPath.get(file.path)?.some((r) => r.botId === botId && r.identity === file.identity))) {
             const recorded = this.ws.artifacts.record(file.path, { ...context, source: "media" });
             if (recorded && botId === projectAttachBotId) attachToProject(recorded);
           }
@@ -279,8 +285,9 @@ export class ArtifactEvents {
         const candidates = [...jobs].filter((j) => j.started <= modified && (!j.finished || modified <= j.finished));
         if (candidates.length !== 1) return;
         const job = candidates[0];
+        if (job.outputs.size >= MAX_SHELL_OUTPUTS || job.outputs.has(path)) return;
+        job.outputs.add(path);
         if (job.finished) job.publish(path);
-        else job.outputs.add(path);
       };
       try {
         const watcher = watch(root, { recursive: true, persistent: false }, changed);

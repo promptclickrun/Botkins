@@ -418,6 +418,22 @@ function sameObjectExcept(snap, obj, omitA, omitB) {
   return idx === snap.keys.length;
 }
 
+// Large finished teammate transcripts live in runs.data, not run_steps. Avoid
+// retaining and walking those trees on every save. The first read materializes a
+// normal enumerable value, so exports, nested edits and pruning still see it.
+function deferTeamwork(run, id, statement) {
+  const put = value => Object.defineProperty(run, "teamwork", { value, enumerable: true, configurable: true, writable: true });
+  const get = () => {
+    const row = statement.get(id);
+    if (!row) throw new Error("The archived run is no longer available.");
+    const value = JSON.parse(row.data).teamwork;
+    put(value);
+    return value;
+  };
+  Object.defineProperty(run, "teamwork", { get, set: put, enumerable: true, configurable: true });
+  return get;
+}
+
 function serializeObjectExcept(obj, omitA, omitB) {
   const copy = {};
   for (const key of Object.keys(obj)) {
@@ -481,6 +497,8 @@ function catalogSearchText(entry) {
 export function openWorkspaceDb(dbPath) {
   mkdirSync(dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
+  // Only a brand new database can opt in without a blocking full VACUUM.
+  if (db.prepare("PRAGMA page_count").get().page_count === 0) db.exec("PRAGMA auto_vacuum = INCREMENTAL;");
   db.exec("PRAGMA journal_mode = WAL;");
   db.exec("PRAGMA synchronous = NORMAL;");
   db.exec("PRAGMA foreign_keys = ON;");
@@ -1657,8 +1675,12 @@ export class SqliteWorkspaceStore {
     const runsById = new Map();
     const workingRunIds = new Set();
     const helperIdsByRun = new Map();
-    for (const row of db.prepare("SELECT id, sort_order, status, data FROM runs ORDER BY sort_order").all()) {
+    const useLazy = this.lazySteps && !hydrateAllSteps;
+    const readRun = db.prepare("SELECT data FROM runs WHERE id = ?");
+    for (const row of db.prepare("SELECT id, sort_order, status, data FROM runs ORDER BY sort_order").iterate()) {
       const run = JSON.parse(row.data);
+      const cold = useLazy && row.status === "Completed" && row.data.length >= 65536 && Array.isArray(run.teamwork)
+        ? deferTeamwork(run, row.id, readRun) : null;
       state.runs.push(run);
       runsById.set(row.id, run);
       if (row.status === "Working") workingRunIds.add(row.id);
@@ -1668,7 +1690,8 @@ export class SqliteWorkspaceStore {
       this._runsOrder.push(row.id);
       this._runSortKey.set(row.id, row.sort_order);
       this._runsSnap.set(row.id, {
-        metaSnap: snapshotObjectExcept(run, "steps"),
+        cold,
+        metaSnap: snapshotObjectExcept(run, "steps", cold ? "teamwork" : undefined),
         stepSnaps: new Map(),
         stepOrder: [],
         hadStepsArray: false,
@@ -1678,7 +1701,6 @@ export class SqliteWorkspaceStore {
       });
     }
 
-    const useLazy = this.lazySteps && !hydrateAllSteps;
     if (useLazy) {
       // Load full input/output ONLY for Working runs, short fields (<= LIGHT_STEP_TEXT),
       // or ask/ask_user steps. Everything else is loaded lazily on demand.
@@ -1721,7 +1743,7 @@ export class SqliteWorkspaceStore {
         FROM run_steps rs
         JOIN runs r ON r.id = rs.run_id
         ORDER BY rs.run_id, rs.seq
-      `).all();
+      `).iterate();
 
       for (const row of stepRows) {
         const run = runsById.get(row.run_id);
@@ -2154,7 +2176,8 @@ export class SqliteWorkspaceStore {
       return;
     }
 
-    if (orderChanged || !sameObjectExcept(tracker.metaSnap, run, "steps")) {
+    const cold = tracker.cold && Object.getOwnPropertyDescriptor(run, "teamwork")?.get === tracker.cold;
+    if (orderChanged || (tracker.cold && !cold) || !sameObjectExcept(tracker.metaSnap, run, "steps", cold ? "teamwork" : undefined)) {
       this._stmt.upsertRun.run(
         runId,
         sortOrder,
@@ -2164,6 +2187,7 @@ export class SqliteWorkspaceStore {
         Number.isFinite(run.finished) ? run.finished : null,
         serializeObjectExcept(run, "steps"),
       );
+      tracker.cold = null;
       tracker.metaSnap = snapshotObjectExcept(run, "steps");
     }
 

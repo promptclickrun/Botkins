@@ -11,6 +11,7 @@
 // MCP servers per folder, not per session, so each session's bridge has a name of its own and the
 // session's rules allow that one and no other session's.
 import { spawn } from "node:child_process";
+import { readEvents, responseText } from "./stream.mjs";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { createServer } from "node:net";
@@ -1200,7 +1201,7 @@ export function client(base, password, { brand = "OpenCode", say = (text) => tex
       ...(body !== undefined && { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(timeoutMs),
     });
-    const text = await response.text();
+    const text = await responseText(response);
     let data = null;
     try {
       data = text ? JSON.parse(text) : null;
@@ -1448,26 +1449,24 @@ export class OpenCodeProvider extends ModelProvider {
       // Connected again after a drop: turns that ended meanwhile are finished from what OpenCode stored.
       if (this.streamFailures) for (const session of this.open.values()) session.resync().catch(() => {});
       this.streamFailures = 0;
-      const decoder = new TextDecoder();
-      let buffer = "";
-      for await (const chunk of response.body) {
-        buffer += decoder.decode(chunk, { stream: true });
-        for (let end = buffer.indexOf("\n\n"); end >= 0; end = buffer.indexOf("\n\n")) {
-          const data = buffer
-            .slice(0, end)
-            .split("\n")
-            .filter((line) => line.startsWith("data:"))
-            .map((line) => line.slice(5).trim())
-            .join("");
-          buffer = buffer.slice(end + 2);
-          if (!data) continue;
-          try {
-            this.dispatch(JSON.parse(data));
-          } catch (error) {
-            console.error(this.brand + " event:", error.message);
-          }
+      await readEvents(response.body, (data) => {
+        try {
+          this.dispatch(JSON.parse(data));
+        } catch (error) {
+          console.error(this.brand + " event:", error.message);
         }
-      }
+      }, () => {
+        if (this.oversizeSync) return;
+        console.warn(this.brand + ": skipping an engine event larger than 8 MiB. Resyncing active sessions.");
+        // Only one bounded recovery at a time, even if a large diff is emitted
+        // repeatedly. Never multiply the body limit by the number of open chats.
+        this.oversizeSync = (async () => {
+          for (const session of [...this.open.values()]) {
+            if (!session.turn || this.stream !== stream) continue;
+            await session.resync().catch(() => {});
+          }
+        })().finally(() => { this.oversizeSync = null; });
+      });
     };
     follow()
       .catch(() => {})
