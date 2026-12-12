@@ -495,7 +495,7 @@ export function ThinkingStyleSettings({ settings, change, fail, bot }: Props & {
  * styles, so it changes with them. Nothing in it moves.
  */
 export function AppearanceStudio({ appearance, bot }: { appearance: Appearance; bot?: Bot }) {
-  const { agentBubble = "theme", agentMessages, avatarAnimations } = appearance;
+  const { agentBubble = "theme", agentMessages } = appearance;
   const backdrop = backdropOf(appearance.backdrop);
   const custom = agentMessages === "bubbles" && agentBubble !== "theme";
   return (
@@ -505,7 +505,7 @@ export function AppearanceStudio({ appearance, bot }: { appearance: Appearance; 
         <div className="studio-chat">
           <article className="user">How far is the beach?</article>
           <div className={"agent-msg-preview" + (agentMessages === "bubbles" ? " is-bubble" : "") + (custom ? " is-custom" : "")} style={custom ? { background: agentBubble, color: inkOn(agentBubble) } : undefined}>
-            {bot && <BotAvatar bot={bot} size={36} animated={avatarAnimations !== false} />}
+            {bot && <BotAvatar bot={bot} size={36} />}
             <span>{bot && <small>{bot.name}</small>}Five minutes on foot.</span>
           </div>
         </div>
