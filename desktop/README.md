@@ -8,7 +8,9 @@ Open **Home** to chat with your bots. **Today** holds panels they publish and ma
 
 ## Using Botkins
 
-In **Inbox**, click **Local weather** to turn it on. Click the forecast to see when it was updated, check the source or turn it off. Scrolling through Inbox keeps the current reading in place.
+In **Inbox**, **While you were away** shows today's unread updates, at most one per chat. Older conversations stay in **Chats**. Pending decisions stay in **Needs you** until resolved.
+
+Click **Local weather** to turn it on. Click the forecast to see when it was updated, check the source or turn it off. Scrolling through Inbox keeps the current reading in place.
 
 **Settings** opens on **Overview**. The default model and thinking level apply to bots without a model override. Choose **Manage overrides** for individual bots, routines, subagents, compaction, upkeep, and the backup model. To change the slider scene without changing the model, open **Appearance** and select **Thinking style**.
 

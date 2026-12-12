@@ -2,11 +2,13 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { runningChatIds } from "@/features/chat/sections";
+import { isUnreadChat } from "@/features/chat/unread";
 import type { Bot, ChatSummary, Run, RunSummary } from "@/link/types";
 import type { PhoneParts, QuietLive } from "@/state/store";
 import { hostOfId, parseScopedId, scopeId, unscopeId } from "@/state/unified";
 import { memberCanAccessTask } from "../../../link-host/task-roles.mjs";
 import { isSilent } from "../../../link-host/silent-reply.mjs";
+import { inboxDay, inboxTaskResult } from "../../../../desktop/src/shared/inboxUpdates";
 import { type AccessFor, chatBotId } from "./briefActivity";
 import { carouselOrder } from "./homeBot";
 
@@ -46,6 +48,7 @@ export type InboxUpdate = {
   title: string; detail: string; botId?: string | null; hostName?: string;
 };
 type UpdateParts = Partial<Pick<PhoneParts, "chats" | "tasks" | "board">> & {
+  day?: number;
   live?: Partial<Pick<QuietLive, "active" | "streams" | "requests">>;
 };
 
@@ -61,8 +64,11 @@ function preview(value?: string) {
   return text && !isSilent(text) ? text : undefined;
 }
 
-export function inboxUpdates({ chats, tasks, live, board }: UpdateParts, access: AccessFor, primary: string, now = Date.now()) {
+export function inboxUpdates({ chats, tasks, live, board, day }: UpdateParts, access: AccessFor, primary: string, now = Date.now()) {
   const rows: InboxUpdate[] = [];
+  const today = inboxDay(day ?? now);
+  const unread = new Map<string, ChatSummary>();
+  for (const chat of chats ?? []) if (isUnreadChat(chat) && !chat.hostDispatch) unread.set(chat.id, chat);
   const occupied = runningChatIds(live);
   for (const request of live?.requests ?? []) occupied.add(request.chatId);
   for (const task of tasks ?? []) {
@@ -70,27 +76,32 @@ export function inboxUpdates({ chats, tasks, live, board }: UpdateParts, access:
     const ids = [task.chatId, task.reviewChatId, task.orchestrationChatId, thread];
     const busy = ids.some(id => id && occupied.has(id));
     for (const id of ids) if (id) occupied.add(id);
-    if (busy || task.kind === "epic" || task.status !== "done") continue;
+    const chatId = task.chatId ?? thread;
+    if (busy || !inboxTaskResult(task) || !chatId) continue;
+    const chat = unread.get(chatId);
+    if (!chat) continue;
+    const time = task.history?.findLast(entry => entry.to === "done")?.at ?? chat.completedAt ?? chat.last?.time;
+    if (time === undefined || !today.includes(time)) continue;
     const viewer = access(task.id);
     if (!viewer || !memberCanAccessTask(task, viewer.personId)) continue;
     const detail = preview(task.result);
     if (!detail) continue;
-    const time = task.history?.findLast(entry => entry.to === "done")?.at ?? task.updatedAt;
     const key = eventKey(task.hostId ?? primary, viewer.personId, "task", task.id, time);
     rows.push({ key, kind: "task", id: task.id, time, title: task.title, detail, botId: task.botId, hostName: task.hostName });
   }
-  for (const chat of chats ?? []) {
-    if (!chat.unread || chat.archived || chat.panelId || chat.hostDispatch || occupied.has(chat.id)) continue;
+  for (const chat of unread.values()) {
+    if (occupied.has(chat.id) || chat.last?.role !== "assistant" || chat.last.interim) continue;
+    const time = chat.last.time ?? chat.completedAt;
+    if (time === undefined || !today.includes(time)) continue;
     const viewer = access(chat.id);
-    if (!viewer?.viewChats || chat.last?.role !== "assistant" || chat.last.interim) continue;
+    if (!viewer?.viewChats) continue;
     const detail = preview(chat.last.text);
     if (!detail) continue;
-    const time = chat.last.time ?? chat.completedAt ?? chat.time;
     const key = eventKey(chat.hostId ?? primary, viewer.personId, "chat", chat.id, time);
     rows.push({ key, kind: "chat", id: chat.id, time, title: chat.title, detail, botId: chat.last.botId ?? chatBotId(chat), hostName: chat.hostName });
   }
   for (const item of board ?? []) {
-    if (item.kind !== "feed" || item.status !== "open" || item.read || (item.snoozedUntil ?? 0) > now || (item.expiresAt ?? Infinity) <= now) continue;
+    if (item.kind !== "feed" || item.status !== "open" || item.read || !today.includes(item.createdAt) || (item.snoozedUntil ?? 0) > now || (item.expiresAt ?? Infinity) <= now) continue;
     const viewer = access(item.id);
     if (!viewer?.view || !item.title.trim()) continue;
     const key = eventKey(item.hostId ?? primary, viewer.personId, "feed", item.id, item.createdAt);
