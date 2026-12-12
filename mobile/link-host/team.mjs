@@ -1738,6 +1738,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
   const extra = CHAT_ACTIONS[method];
   if (extra && !hasAction(role.perms, "chats", "view")) return "Your team role can't open chats.";
   if (extra && !hasAction(role.perms, "chats", extra)) return "Your team role can't do that in chats.";
+  if (method === "send" && args[2]?.delivery === "interrupt" && !hasAction(role.perms, "chats", "control")) return "Your team role can't interrupt a reply.";
   if (method === "send" && args[2]?.attachments?.length && !hasAction(role.perms, "chats", "upload")) return "Your team role can't attach files.";
   // A script command runs on the owner's computer, so only the owner removes, switches off, replaces or edits one ("script-commands-v1"),
   // whatever a role may do with other skills. `scriptCommand` names the ones Botkins keeps. (The app checks again, by name, for any call

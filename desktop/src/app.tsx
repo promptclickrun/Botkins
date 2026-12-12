@@ -1121,7 +1121,7 @@ function App() {
         modelProvider={choice?.provider ?? composerDefault}
         pickModel={canPick && teamCan(state!, "agents", "manage") && (!memberHost || chat?.createdBy === member?.me.memberId) ? () => void pickModel(key).catch(fail) : undefined}
         busy={state?.streams[key] !== undefined}
-        busyDelivery={state!.settings.busyDelivery ?? "steer"}
+        busyDelivery={!teamCan(state!, "chats", "control") && state!.settings.busyDelivery === "interrupt" ? "queue" : state!.settings.busyDelivery ?? "steer"}
         sending={sending}
         above={key !== "home"}
         change={(value) => setDrafts((prev) => ({ ...prev, [key]: value }))}

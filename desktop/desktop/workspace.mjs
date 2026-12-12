@@ -2666,7 +2666,9 @@ export class Workspace {
     // someone else's turn waits its turn instead (keep-moving.mjs senderKey), and so does anyone's
     // message into an agent's turn: neither side cuts the other off mid-reply.
     const running = this.active.get(chat.id);
-    const effectiveDelivery = asked === "interrupt" && running && senderKey(running) !== senderKey(options) ? "queue" : asked;
+    const memberCannotStop = asked === "interrupt" && this.linkedTeam && options.author?.memberId &&
+      !turnGrants(this, chat, options).can("chats", "control");
+    const effectiveDelivery = asked === "interrupt" && (memberCannotStop || (running && senderKey(running) !== senderKey(options))) ? "queue" : asked;
     const queuedTz = this.ownerMessageTz(chat, options);
     const queuedLoc = this.ownerMessageLocation(chat, options);
     const item = {

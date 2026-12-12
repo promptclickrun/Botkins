@@ -189,3 +189,12 @@ test("an isolated role keeps text chat and shared review but strips tool and aut
   assert.deepEqual(next.perms.skills, []);
   assert.equal(expandedRole({ ...role, isolated: undefined }, next).isolated, true);
 });
+
+test("sending a message and interrupting an active turn have separate grants", () => {
+  const { role, may } = fixture();
+  role.perms.chats = ["view"];
+  assert.equal(may("send", "c", "hello", { delivery: "queue" }), "");
+  assert.ok(may("send", "c", "hello", { delivery: "interrupt" }));
+  role.perms.chats.push("control");
+  assert.equal(may("send", "c", "hello", { delivery: "interrupt" }), "");
+});
