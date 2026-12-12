@@ -81,7 +81,12 @@ const config: ExpoConfig = {
       {
         backgroundColor: "#b4cbe4",
         dark: { backgroundColor: "#142a40" },
-        imageWidth: 200,
+        ios: {
+          image: "./assets/cove/cabin-phone-day.jpg",
+          dark: { image: "./assets/cove/cabin-phone-night.jpg" },
+          resizeMode: "cover",
+          enableFullScreenImage_legacy: true,
+        },
       },
     ],
     [

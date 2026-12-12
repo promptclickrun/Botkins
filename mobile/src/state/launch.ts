@@ -1,10 +1,8 @@
 // How a cold launch hands over from the splash screen, and when the link banner speaks. Plain logic
 // with no React Native imports, so tests/launch-smooth.test.ts runs it.
 //
-// A launch with a boot cache (`hydrated`) draws the last session on the first frame: nothing here
-// shows. A launch without one (first boot after pairing, a cleared cache, a computer never cached)
-// keeps a cover that looks like the native splash screen until the link syncs, then cuts once to
-// the app. Connecting is normal on launch and on a short reconnect, so it is not said at once.
+// Cached sessions replace Cabin Light as soon as boot finishes. An uncached pairing can keep
+// the cabin on screen until the link syncs. Never add a wait just to finish the animation.
 import type { LinkState } from "@/link/client";
 
 /** After this long the cover says it is taking longer than usual. */
@@ -20,8 +18,6 @@ export const LINK_BANNER_GRACE_MS = 4000;
 
 /** The splash screen's color (app.config.ts, expo-splash-screen backgroundColor). */
 export const SPLASH_BACKGROUND = "#b4cbe4";
-/** The splash mark's width (app.config.ts, expo-splash-screen imageWidth). */
-export const SPLASH_IMAGE_WIDTH = 200;
 
 export type LaunchFacts = {
   paired: boolean;

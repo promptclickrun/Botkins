@@ -63,8 +63,7 @@ export default function RootLayout() {
   const pathname = usePathname();
   const resumeChecked = useRef(false);
 
-  // A launch with nothing cached keeps the splash's look until the app has something to draw
-  // (src/state/launch.ts). Decided once, when the keychain answers: a cached launch never shows it.
+  // Keep the same cabin mounted across boot. Only an uncached pairing waits for the link.
   const hydrated = useApp((state) => state.hydrated);
   const synced = useApp((state) => state.synced);
   const link = useApp((state) => state.link);
@@ -129,7 +128,6 @@ export default function RootLayout() {
     const timer = setTimeout(() => router.push({ pathname: "/profile", params: { prompt: profilePrompt } }), 0);
     return () => clearTimeout(timer);
   }, [booted, profileLoaded, profilePrompt, pathname]);
-  if (!booted) return <LaunchCover holding onLayout={coverShown} onGone={coverGone} />;
 
   const base = theme.dark ? DarkTheme : DefaultTheme;
   const screenBg = backdropBaseColor(backdrop, theme.dark, colors.canvas);
@@ -173,7 +171,7 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: screenBg }}>
-      <KeyboardProvider>
+      {booted && <KeyboardProvider>
         {/* A measuring probe, in the bundle only when Metro was started with EXPO_PUBLIC_BOTKINS_PERF=1 (src/dev/PerfProbe.tsx). */}
         <PerfProbe where={pathname}>
         <ThemeProvider value={navigation}>
@@ -398,10 +396,10 @@ export default function RootLayout() {
           </Stack>
           </EdgeSwipeHost>
           <ToastHost />
-          {covering && <LaunchCover holding={holding} status={launchStatus({ elapsedMs, unified, name })} onLayout={coverShown} onGone={coverGone} />}
         </ThemeProvider>
         </PerfProbe>
-      </KeyboardProvider>
+      </KeyboardProvider>}
+      {cover !== "off" && <LaunchCover holding={cover === "unknown" || holding} status={launchStatus({ elapsedMs, unified, name })} onLayout={coverShown} onGone={coverGone} />}
     </GestureHandlerRootView>
   );
 }

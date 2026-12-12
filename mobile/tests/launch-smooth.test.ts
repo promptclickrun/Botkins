@@ -15,7 +15,6 @@ import {
   linkBanner,
   linkBannerTone,
   SPLASH_BACKGROUND,
-  SPLASH_IMAGE_WIDTH,
 } from "../src/state/launch";
 import { readFileSync } from "node:fs";
 
@@ -70,7 +69,11 @@ test("the cover matches the native splash screen", () => {
   const config = readFileSync(new URL("../app.config.ts", import.meta.url), "utf8");
   const splash = config.slice(config.indexOf('"expo-splash-screen"'));
   assert.match(splash, new RegExp('backgroundColor: "' + SPLASH_BACKGROUND + '"'));
-  assert.match(splash, new RegExp("imageWidth: " + SPLASH_IMAGE_WIDTH + "\\b"));
+  const cover = readFileSync(new URL("../src/ui/LaunchCover.tsx", import.meta.url), "utf8");
+  for (const mode of ["day", "night"]) {
+    const asset = `assets/cove/cabin-phone-${mode}.jpg`;
+    assert.ok(splash.includes(asset) && cover.includes(asset), `${mode} scene survives the native handoff`);
+  }
 });
 
 test("the link banner says nothing during a normal connect", () => {

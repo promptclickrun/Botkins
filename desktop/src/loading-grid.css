@@ -45,19 +45,22 @@
 .cove-cabin svg {
   position: absolute;
   z-index: -1;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
   height: auto;
   background-size: 100% 100%;
 }
 
 .cove-wide {
+  top: 50%;
+  left: 83%;
+  transform: translate(-83%, -50%);
   width: max(100vw, 177.69vh);
   background-image: url('./cove/cabin-wide-day.webp');
 }
 
 .cove-phone {
+  left: 50%;
+  top: 78%;
+  transform: translate(-50%, -78%);
   display: none;
   width: max(100vw, 46.14vh);
   background-image: url('./cove/cabin-phone-day.webp');
@@ -78,7 +81,7 @@
   stroke-dasharray: .01 101;
   stroke-dashoffset: -.5;
   filter: drop-shadow(0 0 6px #ffac31) drop-shadow(0 0 12px #ffac31);
-  animation: cove-home 3s ease-in-out infinite;
+  animation: cove-home 1.9s ease-in-out both;
 }
 
 @keyframes cove-home {
