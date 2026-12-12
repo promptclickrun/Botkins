@@ -26,7 +26,7 @@ test("Inbox uses only accessible pins across computers, or the first permitted b
 });
 
 const reply = { id: "reply", unread: true, title: "Visit", botId: "one", last: { role: "assistant", text: "Here is the map", time: 12 } };
-const result = { id: "task", status: "done", title: "Notes", botId: "one", result: "Outline complete", updatedAt: 5, chatId: "task-chat" };
+const result = { id: "task", status: "done", title: "Notes", botId: "one", result: "Outline complete", updatedAt: 5, chatId: "task-chat", history: [{ to: "done", at: 5 }] };
 const alert = { id: "alert", kind: "feed", botId: "one", status: "open", title: "Weather", body: "It may rain", proactiveRunId: "run", createdAt: 22 };
 
 test("updates use final replies, real results and open alerts, without repeating pending work or the task thread", () => {
@@ -39,12 +39,28 @@ test("updates use final replies, real results and open alerts, without repeating
     live: { active: ["active"], requests: [{ chatId: "asked" }] },
   }, () => viewer, "a", 30);
   assert.deepEqual(rows.map(row => [row.kind, row.title]), [["feed", "Weather"], ["chat", "Visit"], ["task", "Notes"]]);
-  assert.equal(inboxUpdates({ chats: [reply], tasks: [result], board: [alert] }, () => undefined, "a").length, 0);
-  assert.equal(inboxUpdates({ chats: [reply], tasks: [result] }, () => ({ ...viewer, personId: "member", viewChats: false }), "a").length, 0);
+  assert.equal(inboxUpdates({ chats: [reply], tasks: [result], board: [alert] }, () => undefined, "a", 30).length, 0);
+  assert.equal(inboxUpdates({ chats: [reply], tasks: [result] }, () => ({ ...viewer, personId: "member", viewChats: false }), "a", 30).length, 0);
+});
+
+test("a large history, task edits and delegated jobs do not turn into new Inbox updates", () => {
+  const today = new Date(2026, 10, 1).getTime();
+  const now = new Date(2026, 10, 1, 23, 45).getTime();
+  const fresh = { ...reply, last: { ...reply.last, time: today } };
+  const history = Array.from({ length: 1200 }, (_, i) => ({ ...reply, id: `old-${i}`, time: now, last: { ...reply.last, time: today - i - 1 } }));
+  const task = { ...result, updatedAt: now, history: [{ to: "done", at: now }] };
+  const rows = inboxUpdates({
+    chats: [...history, fresh, { ...fresh, id: "task-chat" }, { ...fresh, id: "read", unread: false },
+      { ...fresh, id: "child" }, { ...fresh, id: "delegated" }, { ...fresh, id: "recent" }, { ...fresh, id: "routine", schedules: [{ routine: true }] }],
+    tasks: [{ ...result, updatedAt: now }, { ...task, id: "seen", chatId: "read" }, { ...task, id: "child", chatId: "child", parentId: "epic" },
+      { ...task, id: "delegated", chatId: "delegated", createdChatId: "parent" }, { ...task, id: "recent", chatId: "recent" }],
+    board: [{ ...alert, createdAt: today - 1 }],
+  }, () => viewer, "a", now);
+  assert.deepEqual(rows.map(row => [row.kind, row.id]), [["task", "recent"], ["chat", "reply"]]);
 });
 
 test("a clear survives rehydration and a primary switch, but not a different viewer, host or new reply", () => {
-  const key = (host: string, chat = reply, personId = "owner") => inboxUpdates({ chats: [chat] }, () => ({ ...viewer, personId }), host)[0].key;
+  const key = (host: string, chat = reply, personId = "owner") => inboxUpdates({ chats: [chat] }, () => ({ ...viewer, personId }), host, 30)[0].key;
   const held = key("b");
   assert.equal(key("a", { ...reply, id: second(reply.id), hostId: "b" }), held);
   assert.notEqual(key("a"), held);

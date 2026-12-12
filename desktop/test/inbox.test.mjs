@@ -67,10 +67,11 @@ test("only this person's pending gates, reviews, blocked and active assigned tas
 
 test("a detached question doesn't hide a new turn; finish time sets the local day and order", () => {
   const midnight = new Date(now).setHours(0, 0, 0, 0);
-  const overnight = { ...run, id: "overnight", time: midnight - 1000, finished: midnight, status: "Completed" };
-  const snapshot = { ...state, requests: [{ ...question, detached: true }], tasks: [], runs: [
-    overnight, run, { ...overnight, id: "old", finished: midnight - 1 }, { ...overnight, id: "failed", status: "Needs you", finished: now },
-    { ...overnight, id: "legacy", time: now - 5, finished: undefined }, { ...overnight, id: "missing", chatId: "gone" }, run,
+  const overnight = { ...run, id: "overnight", chatId: "night", time: midnight - 1000, finished: midnight, status: "Completed" };
+  const chats = [chat.id, "night", "old", "failed", "legacy"].map(id => ({ ...chat, id, unread: true }));
+  const snapshot = { ...state, chats, requests: [{ ...question, detached: true }], tasks: [], runs: [
+    overnight, run, { ...overnight, id: "old", chatId: "old", finished: midnight - 1 }, { ...overnight, id: "failed", chatId: "failed", status: "Needs you", finished: now },
+    { ...overnight, id: "legacy", chatId: "legacy", time: now - 5, finished: undefined }, { ...overnight, id: "missing", chatId: "gone" }, run,
   ] };
   assert.deepEqual(inboxRows(snapshot, now).map(r => [r.group, r.run?.id]), [
     ["needs", undefined], ["working", "live"], ["finished", "failed"], ["finished", "legacy"], ["finished", "overnight"],
@@ -80,14 +81,27 @@ test("a detached question doesn't hide a new turn; finish time sets the local da
   assert.equal(inboxRows({ ...snapshot, team: member(["view"], []) }, now).length, 0);
 });
 
-test("a task review replaces just its own result; other runs still link to that task", () => {
+test("only the newest turn of an unread, idle thread is an update", () => {
+  const done = { ...run, status: "Completed", finished: now };
+  const history = Array.from({ length: 1200 }, (_, i) => ({ ...done, id: `old-${i}`, finished: now - i - 1 }));
+  const snapshot = { ...state, requests: [], tasks: [], chats: [{ ...chat, unread: true }], runs: [...history, done] };
+  assert.deepEqual(inboxRows(snapshot, now).map(row => row.run.id), [done.id]);
+  for (const flags of [{ unread: false }, { archived: true }, { hostDispatch: true }, { schedules: [{ routine: true }] }]) {
+    assert.deepEqual(inboxRows({ ...snapshot, chats: [{ ...chat, unread: true, ...flags }] }, now), []);
+  }
+  for (const newer of [{ status: "Stopped" }, { noOutput: true }, { status: "Working" }]) {
+    const runs = [{ ...done, ...newer, id: "next", finished: now + 1 }, ...history];
+    assert.equal(inboxRows({ ...snapshot, runs }, now).some(row => row.group === "finished"), false);
+  }
+});
+
+test("a review supersedes the task history and the finished task appears once", () => {
   const task = { ...review, threadChatId: chat.id };
   const done = { ...run, id: task.runId, status: "Completed", finished: now };
-  const snapshot = { ...state, requests: [], tasks: [task], runs: [done, { ...done, id: "earlier", finished: now - 100 }] };
+  const snapshot = { ...state, chats: [{ ...chat, unread: true }], requests: [], tasks: [task], runs: [done, { ...done, id: "earlier", finished: now - 100 }] };
   const rows = inboxRows(snapshot, now);
-  assert.deepEqual(rows.map(r => [r.group, r.task?.id, r.chat?.id]), [["needs", task.id, chat.id], ["finished", task.id, chat.id]]);
-  assert.equal(rows[1].run.id, "earlier");
-  assert.equal(inboxRows({ ...snapshot, tasks: [{ ...task, status: "done" }] }, now).length, 2);
+  assert.deepEqual(rows.map(r => [r.group, r.task?.id, r.chat?.id]), [["needs", task.id, chat.id]]);
+  assert.deepEqual(inboxRows({ ...snapshot, tasks: [{ ...task, status: "done" }] }, now).map(r => r.run.id), [done.id]);
 });
 
 test("owner can answer host-only requests without a phantom thread; a joined member host cannot borrow owner rights", () => {

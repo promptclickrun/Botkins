@@ -1,5 +1,7 @@
 import { availability, decisionAccess, decisionItems, type InboxAction } from "./shared/inboxDecisions.ts";
+import { inboxDay, inboxTaskResult } from "./shared/inboxUpdates.ts";
 import { memberTeam, teamCan } from "./teamAccess.ts";
+import { isUnreadChat } from "./unread.ts";
 import type { AgentRequest, Bot, BotTask, Chat, Project, Run, State, WorkflowRun } from "./types";
 
 export type InboxRow = {
@@ -96,21 +98,37 @@ export function inboxRows(state: State, now = Date.now()): InboxRow[] {
     if (task) waitingTasks.add(task.id);
     if (request && !request.detached && !request.nodeJob) asking.add(request.chatId);
   }
-  const midnight = new Date(now).setHours(0, 0, 0, 0);
-  const tomorrow = new Date(now).setHours(24, 0, 0, 0);
+  const today = inboxDay(now);
+  const latest = new Map<string, { chat: Chat; run: Run; time: number }>();
+  const busy = new Set(asking);
   for (const run of rights.work ? state.runs : []) {
     const chat = chats.get(run.chatId);
     if (!chat) continue;
-    const live = run.status === "Working";
-    const time = run.finished ?? run.time;
-    if (live ? asking.has(run.chatId) : time < midnight || time >= tomorrow) continue;
+    if (run.status !== "Working") {
+      if (!isUnreadChat(chat) || chat.hostDispatch) continue;
+      const time = run.finished ?? run.time;
+      if (!today.includes(time) || (chat.completedAt ?? time) > time) continue;
+      const previous = latest.get(chat.id);
+      if (!previous || time > previous.time) latest.set(chat.id, { chat, run, time });
+      continue;
+    }
+    if (asking.has(chat.id)) continue;
+    busy.add(chat.id);
     // In a joined view the chat and run IDs are scoped but task.runId can still be local
     // to its host. Only compare within that same chat, never by a bare ID across computers.
     const task = byChat.get(chat.id);
     if (task?.runId && waitingTasks.has(task.id) &&
         (run.id === task.runId || (chat.id.startsWith("rh~") && run.id.endsWith("~" + task.runId)))) continue;
     const key = "run:" + run.id;
-    items.set(key, { key, group: live ? "working" : "finished", time, run, chat, task });
+    items.set(key, { key, group: "working", time: run.finished ?? run.time, run, chat, task });
+  }
+  // Choose one turn before filtering or applying dismissals. An older turn must never take its place.
+  for (const { chat, run, time } of latest.values()) {
+    if (busy.has(chat.id) || run.status === "Stopped" || run.noOutput || run.panelId) continue;
+    const task = byChat.get(chat.id);
+    if (byChat.has(chat.id) && (!task || !inboxTaskResult(task) || (task.chatId ?? task.threadChatId) !== chat.id)) continue;
+    const key = "run:" + run.id;
+    items.set(key, { key, group: "finished", time, run, chat, task });
   }
 
   const rows = [...items.values()];

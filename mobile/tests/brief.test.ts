@@ -120,6 +120,7 @@ function screens(pool = []) {
   const imports = {
     "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", { "@/state/link": { pooledEntries: () => pool } }),
     "expo-router": { router: { push: open }, useIsFocused: () => true },
+    "@/state/useAppActive": { useAppActive: enabled => enabled },
     "react-native": { View: "View", ScrollView: "ScrollView", StyleSheet: { hairlineWidth: 1 }, useWindowDimensions: () => ({ height: 800 }), I18nManager: { isRTL: false } },
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
     "@react-native-menu/menu": { MenuView: "Menu" },
@@ -285,10 +286,26 @@ test("Inbox keeps unified bots tappable during reconnect and reorders pins with 
   assert.deepEqual(opened.at(-1), { id: "pip", flags: { pinned: true } });
 });
 
+test("While you were away rolls over at local midnight without waiting for a new sync", async t => {
+  const now = new Date(2026, 2, 8, 23, 59, 59).getTime();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now });
+  const previous = useApp.getState();
+  const { loadBrief } = screens();
+  const chat = { id: "c", botId: "bot", title: "Trip", unread: true, last: { role: "assistant", text: "Ready", time: now } };
+  useApp.setState({ link: "online", synced: true, parts: { chats: [chat] } });
+  const screen = await mount(el(loadBrief()));
+  t.after(async () => { await screen.unmount(); useApp.setState(previous); });
+  const updates = () => screen.root.root.findAllByType("GestureDetector").length;
+  assert.equal(updates(), 1);
+  await act(async () => t.mock.timers.tick(1000));
+  assert.equal(updates(), 0);
+  assert.equal(useApp.getState().parts.chats[0].unread, true);
+});
+
 test("Brief slots preserve Search and New actions, scoped swipe clear and Undo in the final row", async t => {
   const previous = useApp.getState();
   const { loadBrief, opened, usePrefs } = screens();
-  const feed = { id: "item", botId: "bot", kind: "feed", title: "Update", body: "Notes", status: "open", createdAt: 15 };
+  const feed = { id: "item", botId: "bot", kind: "feed", title: "Update", body: "Notes", status: "open", createdAt: Date.now() };
   useApp.setState({ link: "online", synced: true, parts: {
     meta: { serverId: "a", capabilities: ["main-chat-v1"] }, bots: [{ id: "bot", name: "A" }, { id: "second", name: "B" }], board: [feed],
   } });

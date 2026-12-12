@@ -37,7 +37,7 @@ const { output } = await build({
 
 const now = Date.now();
 const bot = { id: "b", name: "Scout", role: "Trip planner" };
-const chat = { id: "thread", title: "Weekend", botId: bot.id, projectId: "coast", messages: [
+const chat = { id: "thread", title: "Weekend", unread: true, botId: bot.id, projectId: "coast", messages: [
   { role: "assistant", text: "The tickets are ready.", runId: "tickets" },
   { role: "assistant", text: "Not this turn", runId: "other" },
 ] };
@@ -45,10 +45,11 @@ const base = { time: now, botId: bot.id, chatId: chat.id };
 const question = { ...base, id: "q", kind: "question", title: "Which train?", freeform: true,
   summary: "Both trains arrive before check-in.", options: [{ label: "Morning", description: "Arrives at 10:20" }, { label: "Afternoon", description: "Arrives at 1:30" }] };
 const permission = { ...base, id: "a", time: now - 1, kind: "permission", title: "Read schedule?", remember: "reading" };
-const review = { id: "review", botId: bot.id, title: "Review itinerary", status: "review", review: "person", result: "Two days on the coast.", updatedAt: now - 3, chatId: chat.id };
+const review = { id: "review", botId: bot.id, title: "Review itinerary", status: "review", review: "person", result: "Two days on the coast.", updatedAt: now - 3, chatId: "planning" };
+const tickets = { id: "tickets-task", status: "done", chatId: chat.id, result: "The tickets are ready.", updatedAt: now };
 const state = {
   settings: { showUpdates: true },
-  requests: [question, permission], bots: [bot], chats: [chat], tasks: [review], projects: [{ id: "coast", name: "Coast weekend" }],
+  requests: [question, permission].map(item => ({ ...item, chatId: "planning" })), bots: [bot], chats: [chat, { ...chat, id: "planning", unread: false, messages: [] }], tasks: [review, tickets], projects: [{ id: "coast", name: "Coast weekend" }],
   streams: {}, intents: {}, runs: [{ id: "tickets", status: "Completed", title: "Train tickets", time: now, chatId: chat.id }],
 };
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || chromium.executablePath() });
@@ -140,7 +141,7 @@ try {
   await button("View task").click();
   assert.deepEqual(await page.evaluate(() => window.events), [
     ["next", { action: "answer", value: "morning" }], ["a", { action: "deny" }], ["b", { action: "approve" }],
-    ["review", "changes_requested", "Add the ferry."], "thread", "coast", "review",
+    ["review", "changes_requested", "Add the ferry."], "thread", "coast", "tickets-task",
   ]);
   await page.keyboard.press("j");
   await expect(page.getByText(review.result)).toBeVisible();

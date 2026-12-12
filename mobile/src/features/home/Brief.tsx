@@ -1,8 +1,8 @@
 // Inbox also opens as a page under PageRoot.
-import { router } from "expo-router";
+import { router, useIsFocused } from "expo-router";
 import { MenuView } from "@react-native-menu/menu";
 import { ChevronDown, ChevronUp, CircleDashed, MessageCircle, Plus, Search, Workflow } from "lucide-react-native";
-import { memo, type ReactNode, useMemo, useState } from "react";
+import { memo, type ReactNode, useEffect, useMemo, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
 import { openPlace } from "@/features/all/open";
 import { openChat } from "@/features/chat/navigate";
@@ -16,9 +16,11 @@ import { useBots, useChats, usePart, useReady } from "@/state/hooks";
 import { isNodeJobRequest } from "@/state/pushRouting";
 import { useApp } from "@/state/store";
 import { ago } from "@/state/time";
+import { useAppActive } from "@/state/useAppActive";
 import { offlineComputersNote } from "@/state/unified";
 import { BotAvatar, BreathDot, Button, Glass, Group, IconButton, IconTile, Loading, Page, radius, Row, space, T, Tap, useFrozenWhenHidden, useTheme } from "@/ui";
 import { shownText } from "@/ui/shownText";
+import { inboxDay } from "../../../../desktop/src/shared/inboxUpdates";
 import { type AccessFor, briefThreads, chatBotId } from "./briefActivity";
 import { type InboxUpdate, inboxChatChoices, inboxUpdates, progressText } from "./inbox";
 import { InboxBots } from "./InboxBots";
@@ -143,7 +145,16 @@ const BriefContent = memo(function BriefContent({ allBots, chats, tasks, project
   const bots = useMemo(() => new Map(shown.map((bot) => [bot.id, bot])), [shown]);
   const needs = useNeeds(tasks, bots, access);
   const [selected, setSelected] = useState<string>();
-  const updates = useMemo(() => inboxUpdates({ chats, tasks, board, live }, access, primary), [chats, tasks, board, live, access, primary]);
+  const visible = useAppActive(useIsFocused());
+  const [day, setDay] = useState(() => inboxDay(Date.now()).start);
+  useEffect(() => {
+    if (!visible) return;
+    const today = inboxDay(Date.now());
+    setDay(today.start);
+    const timer = setTimeout(() => setDay(inboxDay(Date.now()).start), Math.max(1, today.end - Date.now()));
+    return () => clearTimeout(timer);
+  }, [day, visible]);
+  const updates = useMemo(() => inboxUpdates({ chats, tasks, board, live, day }, access, primary), [chats, tasks, board, live, day, access, primary]);
   const { progress, resume } = useMemo(() => {
     const running = runningChatIds(live);
     const threads = chats.filter(chat => access(chat.id)?.viewChats && (!chat.unread || running.has(chat.id)));
