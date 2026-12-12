@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -774,7 +775,17 @@ test("the bundled Claude SDK sends current and replayed Botkins skills verbatim 
   const file = join(import.meta.dirname, "../node_modules/@anthropic-ai", `claude-agent-sdk-${process.platform}-${process.arch}`, process.platform === "win32" ? "claude.exe" : "claude");
   if (!existsSync(file)) return t.skip("The optional Claude SDK binary is not installed for this platform");
   const home = mkdtempSync(join(tmpdir(), "botkins-claude-skill-"));
-  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 3 }));
+  // claudeTurn returns at message_stop, before the CLI finishes writing its logs.
+  let closed;
+  const launch = (...args) => {
+    const child = spawn(...args);
+    closed = new Promise((resolve) => child.once("close", resolve));
+    return child;
+  };
+  t.after(async () => {
+    await closed;
+    rmSync(home, { recursive: true, force: true, maxRetries: 3 });
+  });
   const skills = join(home, "skills");
   mkdirSync(join(skills, "weekly-report"), { recursive: true });
   writeFileSync(join(skills, "weekly-report/SKILL.md"), "---\nname: weekly-report\ndescription: Write the weekly report.\n---\nUse the weekly template.");
@@ -815,7 +826,7 @@ test("the bundled Claude SDK sends current and replayed Botkins skills verbatim 
   // Inspect the SDK output before the relay can remove a prepended reminder from the newest turn.
   await claudeTurn(
     { model: "sonnet", system: instructions, messages, tools: [{ name: tool.name, description: tool.description, input_schema: tool.parameters }] },
-    { file, env, cwd: join(home, "cwd"), bridge, relay: false, emit: reply.take, signal: AbortSignal.timeout(30_000) },
+    { file, env, cwd: join(home, "cwd"), bridge, launch, relay: false, emit: reply.take, signal: AbortSignal.timeout(30_000) },
   );
   assert.equal(requests.length, 1);
   const [sent] = requests;
