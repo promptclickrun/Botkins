@@ -148,14 +148,13 @@ function TypingRow({ label }: { label: string }) {
   );
 }
 
-function ChatTitle({ chat, bot, bots, state, model, room, docked }: { chat: ChatSummary; bot?: Bot; bots: Map<string, Bot>; state: AvatarState; model: string; room: number; /** The bot is on the voice dock: the title leaves its face out, so it shows once. */ docked?: boolean }) {
-  const { width } = useWindowDimensions();
+function ChatTitle({ chat, bot, bots, state, model, docked }: { chat: ChatSummary; bot?: Bot; bots: Map<string, Bot>; state: AvatarState; model: string; /** The bot is on the voice dock: the title leaves its face out, so it shows once. */ docked?: boolean }) {
   const group = !!chat.botIds && chat.botIds.length > 1;
   // A project's own chat is named for its project, whoever answers ("project-chat-v1").
   const name = group || chat.projectChat ? chat.title || "Group chat" : (bot?.name ?? chat.title);
   const status = chat.projectChat ? projectChatStatus(chat, [...bots.values()]) : chat.main ? "Main chat" : (!group && chat.title) || model;
   const body = (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, maxWidth: width - room }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, maxWidth: "100%" }}>
       {/* The face of the agent you're with moves (avatarMotion.tsx); the rest of the chat holds still. */}
       {group ? <GroupFace bots={chat.botIds!.slice(0, 2).map((id) => bots.get(id))} size={30} state={state} animated /> : docked ? null : <BotAvatar bot={bot} size={30} state={state} animated />}
       <View style={{ flexShrink: 1 }}>
@@ -1290,7 +1289,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: onList ? space.sm : space.lg, paddingRight: space.sm }}>
           {threadsButton}
           <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
-            <ChatTitle chat={chat} bot={bot} bots={bots} state={headerAvatarState} model={model.name} room={260} docked={docked} />
+            <ChatTitle chat={chat} bot={bot} bots={bots} state={headerAvatarState} model={model.name} docked={docked} />
           </View>
           {barEnd}
         </View>
@@ -1301,8 +1300,13 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
       options={{
         // Keep control taps out of the iOS scroll-to-top gesture, leaving empty bar space active.
         headerTitle: () => {
-          const title = <ChatTitle chat={chat} bot={bot} bots={bots} state={headerAvatarState} model={model.name} room={measured ? 250 : 194} docked={docked} />;
-          return bot && !group ? <ScrollToTopGuard>{title}</ScrollToTopGuard> : title;
+          const title = <ChatTitle chat={chat} bot={bot} bots={bots} state={headerAvatarState} model={model.name} docked={docked} />;
+          // The title slot shrinks as the context label grows. iOS also insets the buttons inside their glass.
+          return (
+            <View style={{ flexShrink: 1, paddingEnd: Platform.OS === "ios" ? space.xxl : space.sm }}>
+              {bot && !group ? <ScrollToTopGuard>{title}</ScrollToTopGuard> : title}
+            </View>
+          );
         },
         headerRight: () => <ScrollToTopGuard>{barEnd}</ScrollToTopGuard>,
         headerTransparent: false,

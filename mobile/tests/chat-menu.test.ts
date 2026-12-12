@@ -3,14 +3,16 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
-import { act } from "react";
+import { act, createElement as el } from "react";
 import {
   archiveChatFromMenu,
   chatArchiveMenuAction,
   inChatManageActions,
   restoreChatFromMenu,
 } from "../src/features/chat/chatMenu";
+import { mount, phoneModule } from "./render-phone";
 import { makeChat, threadsScreen } from "./threads-screen";
+import { findSpills } from "./yoga-layout";
 
 const regen = { id: "regen", title: "Regenerate title", image: "sparkles" };
 
@@ -30,7 +32,23 @@ test("the native chat header guards the bot name and right-hand controls from sc
   assert.ok(headerTitle);
   assert.match(headerTitle, /const title = <ChatTitle\b/);
   // A project chat with one bot also opens its bot page.
-  assert.match(headerTitle, /return bot && !group\s*\?\s*<ScrollToTopGuard>\{title\}<\/ScrollToTopGuard>\s*:\s*title/);
+  assert.match(headerTitle, /bot && !group\s*\?\s*<ScrollToTopGuard>\{title\}<\/ScrollToTopGuard>\s*:\s*title/);
+});
+
+test("the header countdown leaves room for the title and names the cache for screen readers", async (t) => {
+  const { ContextMeter } = phoneModule("../src/features/chat/ContextMeter", {
+    "./useCacheClock": { useCacheClock: () => 0, useCacheVisible: () => true },
+    "expo-router": {}, "react-native": { View: "View" },
+    "react-native-svg": { __esModule: true, default: "Svg", Circle: "Circle" },
+    "@/ui": { Tap: "Tap", T: "T", useTheme: () => ({ colors: {} }) },
+  });
+  const context = { current: 100, limit: 100, cache: { status: "warm", ttlObserved: "1h", expiresAt: 52 * 60_000 } };
+  const screen = await mount(el(ContextMeter, { chatId: "c", context }));
+  t.after(screen.unmount);
+  assert.equal(screen.root.root.findByType("Tap").props.accessibilityLabel, "Context 100% used, cache: 52m left");
+  assert.equal(screen.root.root.findAllByType("T")[1].children.join(""), "52m left");
+  // On a 375 pt phone the controls start at 187 pt or later to leave 107 pt for the title and 8 pt clear.
+  assert.deepEqual(await findSpills(screen.root.toJSON(), 375 - 187 - 20 - 2 * 44), []);
 });
 
 test("in-chat menu offers Archive/Restore and never Delete for Main Chats and regular chats", () => {
