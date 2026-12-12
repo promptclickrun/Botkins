@@ -2,7 +2,7 @@
 import { type KeyboardEvent, type PointerEvent, type ReactNode, useRef, useState } from "react";
 import { Activity, BarChart3, FolderKanban, ListChecks, PanelLeftClose, Repeat, Workflow } from "lucide-react";
 import type { WorkNav, WorkTab } from "./WorkBar";
-import { MOD } from "./places";
+import { MOD, type Place } from "./places";
 import { SIDE_COL_MIN } from "./sideColumnWidth";
 
 /** The button that folds the side column away, for a column's head. */
@@ -110,11 +110,13 @@ export type WorkPlace = WorkTab | "Workflows" | "Activity" | "Usage";
 /** Work's pages as one list: what is being done, then what was. The page beside it names itself. */
 export function WorkColumn({
   work,
+  pinned,
   at,
   workflows,
   counts,
 }: {
   work: WorkNav;
+  pinned: readonly Place[];
   at: WorkPlace | "";
   /** Opens Workflows (a view of Routines' page). */
   workflows: () => void;
@@ -149,13 +151,13 @@ export function WorkColumn({
       <nav className="side-list" aria-label="Work">
         {tabs.map((tab) => (
           <span key={tab} style={{ display: "contents" }}>
-            {row(tab, icons[tab], () => work.go(tab))}
+            {!pinned.includes(tab) && row(tab, icons[tab], () => work.go(tab))}
             {tab === "Routines" && row("Workflows", icons.Workflows, workflows)}
           </span>
         ))}
-        <span className="group-label side-label">Look back</span>
-        {row("Activity", icons.Activity, work.activity)}
-        {row("Usage", icons.Usage, work.usage)}
+        {(!pinned.includes("Activity") || !pinned.includes("Usage")) && <span className="group-label side-label">Look back</span>}
+        {!pinned.includes("Activity") && row("Activity", icons.Activity, work.activity)}
+        {!pinned.includes("Usage") && row("Usage", icons.Usage, work.usage)}
       </nav>
     </>
   );

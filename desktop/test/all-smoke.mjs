@@ -172,7 +172,7 @@ try {
   await page.keyboard.press("ControlOrMeta+b");
   await expect(page.locator(".shell")).toHaveClass(/with-side/);
   const work = page.getByRole("complementary", { name: "Work" });
-  assert.deepEqual(await work.getByRole("navigation", { name: "Work" }).locator(".side-row-name").allTextContents(), ["Tasks", "Routines", "Workflows", "Projects", "Activity", "Usage"]);
+  assert.deepEqual(await work.getByRole("navigation", { name: "Work" }).locator(".side-row-name").allTextContents(), ["Tasks", "Routines", "Workflows", "Projects", "Activity", "Usage"].filter((place) => !kept.includes(place)));
   await expect(page.getByRole("tablist", { name: "Work" })).toHaveCount(0);
   await work.getByRole("button", { name: /^Workflows/ }).click();
   await page.getByRole("heading", { name: "Workflows", exact: true, level: 1 }).waitFor();

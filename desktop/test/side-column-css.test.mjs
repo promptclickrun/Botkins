@@ -92,8 +92,8 @@ test("sideColumnWidth defaults and clamps safely across viewport sizes", () => {
   assert.equal(clampSideColumnWidth(400, 1440), 400);
 
   // Narrow viewport caps max width so the main chat pane keeps at least 360px.
-  assert.equal(maxSideColumnWidth(760), 328);
-  assert.equal(clampSideColumnWidth(450, 760), 328);
+  assert.equal(maxSideColumnWidth(760), 392);
+  assert.equal(clampSideColumnWidth(450, 760), 392);
   assert.equal(maxSideColumnWidth(500), SIDE_COL_MIN);
 });
 

@@ -4,7 +4,7 @@
 // so a phone sees the same ones; what the person does with them goes back through sidePane().
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { AppWindow, ArrowLeft, ArrowRight, ExternalLink, GitFork, File, FileAudio, FileImage, FileText, FileVideo, Folder, FolderTree, Globe, Info, ListTree, Maximize2, Monitor, MonitorUp, Pin, RotateCw, Smartphone, Table2, TriangleAlert, Users, WrapText, X } from "lucide-react";
+import { AppWindow, ArrowLeft, ArrowRight, ExternalLink, GitFork, File, FileAudio, FileImage, FileText, FileVideo, Folder, Globe, Info, Maximize2, Monitor, MonitorUp, Pin, RotateCw, Smartphone, Table2, TriangleAlert, Users, WrapText, X } from "lucide-react";
 import { BotAvatar, type AvatarState } from "./Avatar";
 import { PullRequestPanel } from "./PullRequestPanel";
 import ChatSide, { type CardComputer, type ChatDetails } from "./ChatSide";
@@ -84,7 +84,7 @@ function watchOffScreen() {
  * to open it, true to close it. Only a rise of `seq` counts. A chat seen for the first time takes
  * the `seq` it has as dealt with, unless the turn that asked is still running.
  */
-export function usePaneAsk(state: State, chat: Chat, react: (close: boolean) => void) {
+export function usePaneAsk(state: State, chat: Chat, react: (close: boolean) => void, visible: boolean) {
   const seq = chat.pane?.ask?.seq ?? 0;
   const latest = useRef(react);
   latest.current = react;
@@ -96,19 +96,21 @@ export function usePaneAsk(state: State, chat: Chat, react: (close: boolean) => 
   });
   useEffect(() => {
     watchOffScreen();
+    if (!visible) return;
     onScreen = chat.id;
     return () => {
       if (onScreen === chat.id) onScreen = null;
     };
-  }, [chat.id]);
+  }, [chat.id, visible]);
   useEffect(() => {
+    if (!visible) return;
     const ask = chat.pane?.ask;
     const last = handled.get(chat.id);
     handled.set(chat.id, Math.max(last ?? 0, seq));
     if (!ask) return;
     const fresh = last === undefined ? state.runs.some((r) => r.id === ask.runId && r.status === "Working") : seq > last;
     if (fresh) latest.current(!!ask.close);
-  }, [chat.id, seq]);
+  }, [chat.id, seq, visible]);
 }
 
 /**
@@ -264,27 +266,26 @@ export default function SidePane({
     setPicked(ARTIFACTS);
   }, [preview?.item.id, preview?.local]);
   const showFiles = filesOffered(state);
-  // A missing selection falls back to the thread, or the newest group panel.
-  const shownPanel = panels.find((p) => p.id === wanted) ?? (group ? panels.filter(p => p.kind !== "screen").at(-1) : undefined);
-  const tabs: { id: string; panel?: PanePanel }[] = [
-    ...(group ? [] : [{ id: DETAILS }]),
-    { id: PLAN },
-    ...(showFiles ? [{ id: FILES }] : []),
-    { id: ACTIVITY },
-    { id: ARTIFACTS },
-    ...(workerRow ? [{ id: WORKER }] : []),
-    ...(crew ? [{ id: CREW }] : []),
-    ...(routeRun ? [{ id: ROUTE }] : []),
-    ...(computerTab ? [{ id: COMPUTER }] : []),
-    ...(pull ? [{ id: "pull" }] : []),
-    ...panels.map((panel) => ({ id: panel.id, panel })),
+  const tabs: { id: string; title: string; icon?: typeof File; panel?: PanePanel }[] = [
+    ...(group ? [] : [{ id: DETAILS, title: "Thread" }]),
+    { id: PLAN, title: "Plan" },
+    ...(showFiles ? [{ id: FILES, title: "Files" }] : []),
+    { id: ACTIVITY, title: "Activity" },
+    { id: ARTIFACTS, title: "Artifacts", icon: File },
+    ...(workerRow ? [{ id: WORKER, title: "Agents", icon: Users }] : []),
+    ...(crew ? [{ id: CREW, title: "Crew", icon: Users }] : []),
+    ...(routeRun ? [{ id: ROUTE, title: "Route", icon: GitFork }] : []),
+    ...(computerTab ? [{ id: COMPUTER, title: "Computer", icon: Monitor }] : []),
+    ...(pull ? [{ id: "pull", title: "Pull request", icon: Info }] : []),
+    ...panels.map((panel) => ({ id: panel.id, title: panel.title, icon: KIND_ICONS[panel.kind], panel })),
   ];
-  const front = wanted && tabs.some((t) => t.id === wanted) ? wanted : shownPanel?.id ?? (group ? ARTIFACTS : DETAILS);
+  const selectedTab = tabs.find((t) => t.id === wanted) ?? (group ? tabs.filter((t) => t.panel && t.panel.kind !== "screen").at(-1) : undefined);
+  const front = selectedTab?.id ?? (group ? ARTIFACTS : DETAILS);
+  const shownPanel = selectedTab?.panel;
   const inspecting = front === ACTIVITY || front === CREW || front === ROUTE || front === WORKER;
   const project = front === PLAN && chat.projectId && !memberTeam(state) && !state.remote?.using?.member
     ? state.projects?.find((p) => p.id === chat.projectId)
     : undefined;
-  const showTabs = true;
   const botOf = (id: string) => state.bots.find((b) => b.id === id);
 
   const select = (id: string) => {
@@ -387,64 +388,55 @@ export default function SidePane({
         }
       }}
     >
-      {(showTabs || drawer) && (
-        <div className="pane-head">
-          {showTabs ? (
-            <div
-              className="pane-tabs"
-              role="tablist"
-              aria-label="Side pane tabs"
-              ref={strip}
-              onKeyDown={onKeys}
-              // A mouse wheel scrolls a crowded strip sideways.
-              onWheel={(e) => {
-                if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;
-              }}
-            >
-              {tabs.map(({ id, panel }) => {
-                const selected = id === front;
-                const who = panel ? botOf(panel.botId) : undefined;
-                const Icon = panel ? KIND_ICONS[panel.kind] : id === ARTIFACTS ? File : id === FILES ? FolderTree : id === COMPUTER ? Monitor : id === WORKER ? Users : id === ACTIVITY ? ListTree : id === CREW ? Users : id === ROUTE ? GitFork : Info;
-                const title = panel ? panel.title : id === "pull" ? "Pull request" : id === PLAN ? "Plan" : id === ARTIFACTS ? "Artifacts" : id === FILES ? "Files" : id === COMPUTER ? "Computer" : id === WORKER ? "Agents" : id === ACTIVITY ? "Activity" : id === CREW ? "Crew" : id === ROUTE ? "Route" : "Thread";
-                const name = title + (panel ? ", " + KIND_NAMES[panel.kind].toLowerCase() + " from " + (who?.name ?? "a removed bot") : "") + (panel?.pinned ? ", pinned" : "") + (panel?.unseen && !selected ? ", new" : "");
-                return (
-                  <div key={id} className={"pane-tab" + (selected ? " selected" : "") + (panel?.pinned ? " pinned" : "")}>
-                    <button
-                      type="button"
-                      role="tab"
-                      id={tabId(chat.id, id)}
-                      aria-selected={selected}
-                      aria-controls={bodyId(chat.id, id)}
-                      aria-label={name}
-                      title={title}
-                      tabIndex={selected ? 0 : -1}
-                      onClick={() => select(id)}
-                    >
-                      {(panel || ![DETAILS, PLAN, FILES, ACTIVITY].includes(id)) && <Icon size={14} aria-hidden="true" className="pane-kind" />}
-                      <span className="pane-tab-title">{title}</span>
-                      {id === CREW && crew && <span className="pane-count" aria-hidden="true">{crew.members.length}</span>}
-                      {who && <BotAvatar bot={who} size={16} badge={false} />}
-                      {panel?.pinned && <Pin size={11} aria-hidden="true" className="pane-pinned" />}
-                      {panel?.unseen && !selected && <i className="pane-dot" aria-hidden="true" />}
-                    </button>
-                    {panel && (
-                      // For the pointer; from the keyboard Delete closes the tab, and the bar below has the same button.
-                      <button type="button" className="pane-tab-close" tabIndex={-1} aria-label={"Close tab " + title} title="Close tab" onClick={() => remove(panel)}>
-                        <X size={12} aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <span className="pane-head-title">Details</span>
-          )}
-          <button type="button" className="chathead-icon pane-close" aria-label="Close side pane" title="Close side pane" onClick={close}>
-            <X size={16} aria-hidden="true" />
-          </button>
+      <div className="pane-head">
+        <div
+          className="pane-tabs"
+          role="tablist"
+          aria-label="Side pane tabs"
+          ref={strip}
+          onKeyDown={onKeys}
+          // A mouse wheel scrolls a crowded strip sideways.
+          onWheel={(e) => {
+            if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;
+          }}
+        >
+          {tabs.map(({ id, title, icon: Icon, panel }) => {
+            const selected = id === front;
+            const who = panel ? botOf(panel.botId) : undefined;
+            const name = title + (panel ? ", " + KIND_NAMES[panel.kind].toLowerCase() + " from " + (who?.name ?? "a removed bot") : "") + (panel?.pinned ? ", pinned" : "") + (panel?.unseen && !selected ? ", new" : "");
+            return (
+              <div key={id} className={"pane-tab" + (selected ? " selected" : "") + (panel?.pinned ? " pinned" : "")}>
+                <button
+                  type="button"
+                  role="tab"
+                  id={tabId(chat.id, id)}
+                  aria-selected={selected}
+                  aria-controls={bodyId(chat.id, id)}
+                  aria-label={name}
+                  title={title}
+                  tabIndex={selected ? 0 : -1}
+                  onClick={() => select(id)}
+                >
+                  {Icon && <Icon size={14} aria-hidden="true" className="pane-kind" />}
+                  <span className="pane-tab-title">{title}</span>
+                  {id === CREW && crew && <span className="pane-count" aria-hidden="true">{crew.members.length}</span>}
+                  {who && <BotAvatar bot={who} size={16} badge={false} />}
+                  {panel?.pinned && <Pin size={11} aria-hidden="true" className="pane-pinned" />}
+                  {panel?.unseen && !selected && <i className="pane-dot" aria-hidden="true" />}
+                </button>
+                {panel && (
+                  <button type="button" className="pane-tab-close" tabIndex={-1} aria-label={"Close tab " + title} title="Close tab" onClick={() => remove(panel)}>
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
-      )}
+        <button type="button" className="chathead-icon pane-close" aria-label="Close side pane" title="Close side pane" onClick={close}>
+          <X size={16} aria-hidden="true" />
+        </button>
+      </div>
       {shownPanel && front === shownPanel.id && shownPanel.kind !== "device" && (
         <div className="pane-meta">
           {opener && <BotAvatar bot={opener} size={18} badge={false} />}
@@ -477,7 +469,7 @@ export default function SidePane({
       )}
       <div className="pane-bodies">
         {front === PLAN && (
-          <Body chatId={chat.id} id={PLAN} tabs={showTabs} className="plan">
+          <Body chatId={chat.id} id={PLAN} className="plan chat-side-todos">
             {details?.todos.length ? (
               <section aria-label="Thread plan">
                 <h3 className="group-label">Thread plan</h3>
@@ -496,7 +488,7 @@ export default function SidePane({
           </Body>
         )}
         {!group && front === DETAILS && (
-          <Body chatId={chat.id} id={DETAILS} tabs={showTabs}>
+          <Body chatId={chat.id} id={DETAILS}>
             <ChatSide
               state={state}
               chatId={chat.id}
@@ -524,17 +516,17 @@ export default function SidePane({
             />
           </Body>
         )}
-        {front === "pull" && pull && <Body chatId={chat.id} id="pull" tabs><PullRequestPanel key={pull.url} url={pull.url} /></Body>}
+        {front === "pull" && pull && <Body chatId={chat.id} id="pull"><PullRequestPanel key={pull.url} url={pull.url} /></Body>}
         {front === WORKER && workerRow && (
-          <Body chatId={chat.id} id={WORKER} tabs={showTabs} className="inspect">
+          <Body chatId={chat.id} id={WORKER} className="inspect">
             <WorkerInspectorPanel state={state} rows={chatWorkers} selectedId={selectedWorkerId} select={setSelectedWorkerId} />
           </Body>
         )}
         {front === ACTIVITY && !hasActivity && (
-          <Body chatId={chat.id} id={ACTIVITY} tabs={showTabs} className="plan"><p className="muted">No activity to show for this turn.</p></Body>
+          <Body chatId={chat.id} id={ACTIVITY} className="plan"><p className="muted">No activity to show for this turn.</p></Body>
         )}
         {front === ACTIVITY && hasActivity && filteredActivityRun && (
-          <Body chatId={chat.id} id={ACTIVITY} tabs={showTabs} className="inspect">
+          <Body chatId={chat.id} id={ACTIVITY} className="inspect">
             <ActivityPanel
               key={filteredActivityRun.id}
               run={filteredActivityRun}
@@ -552,7 +544,7 @@ export default function SidePane({
           </Body>
         )}
         {front === CREW && filteredCrewRun && (
-          <Body chatId={chat.id} id={CREW} tabs={showTabs} className="inspect">
+          <Body chatId={chat.id} id={CREW} className="inspect">
             <CrewPanel
               key={filteredCrewRun.id}
               run={filteredCrewRun}
@@ -565,7 +557,7 @@ export default function SidePane({
           </Body>
         )}
         {front === ROUTE && routeRun && (
-          <Body chatId={chat.id} id={ROUTE} tabs={showTabs} className="inspect">
+          <Body chatId={chat.id} id={ROUTE} className="inspect">
             <RoutePanel
               key={routeRun.id}
               run={group ? { ...routeRun, model: undefined } : routeRun}
@@ -577,21 +569,21 @@ export default function SidePane({
             />
           </Body>
         )}
-        {front === ARTIFACTS && <Body chatId={chat.id} id={ARTIFACTS} tabs={showTabs}><ArtifactsPanel bot={bot} chat={chat} state={state} openChat={openChat} preview={made ? { item: made, local: false } : preview} /></Body>}
+        {front === ARTIFACTS && <Body chatId={chat.id} id={ARTIFACTS}><ArtifactsPanel bot={bot} chat={chat} state={state} openChat={openChat} preview={made ? { item: made, local: false } : preview} /></Body>}
         {front === FILES && (
-          <Body chatId={chat.id} id={FILES} tabs={showTabs} className="files">
+          <Body chatId={chat.id} id={FILES} className="files">
             <FilesPanel state={state} chat={chat} preview={(item) => <ArtifactPreview key={item.id} item={item} local={false} />} />
           </Body>
         )}
         {front === COMPUTER && (
-          <Body chatId={chat.id} id={COMPUTER} tabs={showTabs} className="computer">
+          <Body chatId={chat.id} id={COMPUTER} className="computer">
             <ComputerPanel state={state} full={openComputer} watching={!!watching} />
           </Body>
         )}
         {/* A website stays loaded while its tab is behind another, so switching back doesn't reload it. */}
         {panels.map((panel) =>
           panel.id === front || panel.kind === "web" ? (
-            <Body key={panel.id} chatId={chat.id} id={panel.id} tabs={showTabs} away={panel.id !== front} kind={panel.kind}>
+            <Body key={panel.id} chatId={chat.id} id={panel.id} away={panel.id !== front} kind={panel.kind}>
               {panel.id === full ? (
                 <p className="pane-empty pane-full-note">Shown full screen.</p>
               ) : (
@@ -1037,12 +1029,13 @@ function FilePreview({ item, thumbnail, local }: { item: Artifact; thumbnail?: s
   return <TextPreview item={item} text={text.text} shown={text.shown} />;
 }
 
-function Body({ chatId, id, tabs, away, kind, className, children }: { chatId: string; id: string; tabs: boolean; away?: boolean; kind?: PanePanel["kind"]; className?: string; children: ReactNode }) {
+function Body({ chatId, id, away, kind, className, children }: { chatId: string; id: string; away?: boolean; kind?: PanePanel["kind"]; className?: string; children: ReactNode }) {
   return (
     <div
       className={"pane-body" + (className ? " " + className : kind ? " " + kind : " details") + (away ? " away" : "")}
       id={bodyId(chatId, id)}
-      {...(tabs && { role: "tabpanel", "aria-labelledby": tabId(chatId, id) })}
+      role="tabpanel"
+      aria-labelledby={tabId(chatId, id)}
       inert={away || undefined}
     >
       {children}

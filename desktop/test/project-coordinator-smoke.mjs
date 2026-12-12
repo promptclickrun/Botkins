@@ -1,6 +1,6 @@
 // A project's Coordinator ("project-coordinator-v1"), in an isolated data folder. No model turns.
 // Opens a project with a coordinator and a Brief: the composer defaults to the coordinator, result cards show in the
-// project chat and open their thread, the Threads filters narrow the rail, the Brief is edited in place, and the
+// project chat and open their thread, the Threads filters narrow the list, the Brief is edited in place, and the
 // Coordinator section in the project's details picks the bot. Set BOTKINS_PC_SHOTS to a folder to save screenshots.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

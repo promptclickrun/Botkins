@@ -419,6 +419,10 @@ try {
     "the group pane tab precedes bot panels",
   );
   await expect(page.locator(".pane-meta")).toContainText("Opened by Scout");
+  await pane().getByRole("tab", { name: "Plan", exact: true }).click();
+  await expect(page.locator(".pane-meta")).toHaveCount(0);
+  await expect.poll(paneWidth).toBe(316);
+  await tab("Plant list").click();
   await expect(page.getByRole("button", { name: "Chat views", exact: true })).toBeVisible();
   await shot("08-group-light");
 

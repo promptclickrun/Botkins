@@ -79,11 +79,18 @@ export function inboxRows(state: State, now = Date.now()): InboxRow[] {
   const chats = new Map(rights.view ? state.chats.filter(rights.inScope).map(c => [c.id, c]) : []);
   const projects = new Map(rights.owner ? state.projects?.map(p => [p.id, p]) : []);
   const bots = new Map(rights.view ? state.bots.filter(rights.inScope).map(b => [b.id, b]) : []);
-  const byChat = new Map<string, BotTask>();
+  // Several children can share an Epic's review chat. Only link a unique review
+  // destination, and give the task's own thread priority over inherited links.
+  const byChat = new Map<string, BotTask | undefined>();
   for (const task of rights.tasks) {
-    for (const id of [task.chatId, task.threadChatId, task.reviewChatId, task.orchestrationChatId]) {
-      if (id) byChat.set(id, task);
+    for (const id of [task.reviewChatId, task.orchestrationChatId]) {
+      if (id) byChat.set(id, byChat.has(id) && byChat.get(id)?.id !== task.id ? undefined : task);
     }
+  }
+  for (const task of rights.tasks) {
+    if (task.chatId) byChat.set(task.chatId, task);
+    if (task.threadChatId) byChat.set(task.threadChatId, task);
+    if (task.kind === "epic" && task.orchestrationChatId) byChat.set(task.orchestrationChatId, task);
   }
 
   const asking = new Set<string>();

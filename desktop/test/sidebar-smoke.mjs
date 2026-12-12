@@ -1,6 +1,5 @@
 // The side menu smoke, in an isolated data folder with the three test bots. No Copilot turns.
-// A new workspace shows the phone's places down a slim menu: Main, Threads and Work, then All, each
-// its icon from the Botkins navigation pack with its name under it. Settings › Side menu: a switch
+// Check the new expanded sidebar and an existing compact menu with saved pins. Settings › Side menu: a switch
 // puts a place on the menu or keeps it on the All page; the places on the menu are reordered by
 // keyboard (Move up / Move down) and by dragging, and the navigation follows; Reset to the usual
 // menu. Beside the menu is the side column, which lists what the place holds (your bots on Main);
@@ -167,6 +166,13 @@ try {
   assert.deepEqual(await navOrder(), [...USUAL, "Projects", "Tasks", ...(spaces ? ["Spaces"] : [])]);
   assert.equal(await folded(), false);
   await expect(page.locator(".team-inbox")).toBeVisible();
+  const hostLabel = page.locator(".sidebar-foot .host-name");
+  await expect(hostLabel).toBeVisible();
+  assert.ok((await hostLabel.boundingBox()).width > 40, "computer name is readable in the expanded sidebar");
+  await page.locator(".team-inbox").click();
+  await expect(page.locator("main .inbox")).toBeVisible();
+  await page.locator(".inbox-activity").click();
+  await expect(page.getByRole("heading", { name: "Activity", exact: true, level: 1 })).toBeVisible();
   await place("Home").click();
   await expect(page.locator(".sidecol .bots-col")).toBeVisible();
   await shot("team");

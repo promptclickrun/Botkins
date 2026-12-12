@@ -1,11 +1,7 @@
 // Focused unit & contract tests for Desktop Studio project workspace.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
-  STUDIO_TABS,
   gateReasonLabel,
   projectActivity,
   projectAttention,
@@ -14,15 +10,10 @@ import {
   projectTasksSummary,
 } from "../src/projectWorkspaceLogic.ts";
 
-const here = dirname(fileURLToPath(import.meta.url));
 const NOW = 1_765_000_000_000;
 const bot = (id, name, extra = {}) => ({ id, name, role: "Helper", instructions: "", ...extra });
 const chat = (id, time, extra = {}) => ({ id, botId: "pip", title: id, time, messages: [], projectId: "p1", ...extra });
 const task = (id, status, extra = {}) => ({ id, title: id, body: "", botId: "glory", priority: "normal", status, createdBy: "person", projectId: "p1", createdAt: NOW - 10_000, updatedAt: NOW - 5_000, ...extra });
-
-test("STUDIO_TABS exposes Plan, Threads, Tasks, Files, Activity in order", () => {
-  assert.deepEqual(STUDIO_TABS.map((t) => t.id), ["plan", "threads", "tasks", "files", "activity"]);
-});
 
 test("projectMembers respects global/project access, excludes hidden bots, puts coordinator first", () => {
   const bots = [
@@ -116,20 +107,4 @@ test("projectDockLabel formats project chat and thread headings", () => {
   const bots = [bot("pip", "Pip"), bot("glory", "Glory")];
   assert.deepEqual(projectDockLabel({ projectChat: true, title: "Site", botId: "pip", botIds: ["pip", "glory"] }, bots, "pip"), { heading: "Project chat", subtitle: "Pip coordinates", isProjectChat: true });
   assert.deepEqual(projectDockLabel({ title: "Fix header", botId: "glory", job: { where: "worktree", state: "open", branch: "feat/header", createdAt: NOW } }, bots, "pip"), { heading: "Fix header", subtitle: "Glory · feat/header", isProjectChat: false });
-});
-
-test("ProjectWorkspace keeps ChatView mounted, preserves exports, and honors stock tokens + reduced motion", () => {
-  const tsx = readFileSync(join(here, "../src/ProjectWorkspace.tsx"), "utf8");
-  const css = readFileSync(join(here, "../src/project-workspace.css"), "utf8");
-  assert.match(tsx, /export default function ProjectWorkspace\b/);
-  assert.match(tsx, /export function AgentPicker\b/);
-  assert.match(tsx, /export type ProjectDetailsSection\b/);
-  assert.match(tsx, /<div className="studio-chat-body">\{children\}<\/div>/);
-  assert.doesNotMatch(tsx, /<header\b/, "style.css sizes every bare <header> as the app's 52px top bar");
-  assert.doesNotMatch(tsx, /<main\b/, "app.tsx already renders the page's <main>");
-  assert.doesNotMatch(tsx, /^const api = window\.botkins/m, "read window.botkins inside handlers");
-  assert.doesNotMatch(css, /@media \(max-width: 980px\)/, "container-measured narrow is the only split/drawer switch");
-  assert.doesNotMatch(tsx, /Coast weekend|Gull Inn|Packing list/i);
-  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
-  assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b/);
 });

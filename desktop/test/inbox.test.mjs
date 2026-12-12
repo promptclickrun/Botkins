@@ -24,6 +24,17 @@ const state = {
   requests: [question], tasks: [review], runs: [run], streams: {}, intents: {},
 };
 
+test("shared review conversations never link an unrelated child task", () => {
+  const first = { ...review, id: "first", reviewChatId: chat.id, status: "done" };
+  const second = { ...first, id: "second" };
+  const epic = { ...first, id: "parent", kind: "epic", orchestrationChatId: chat.id };
+  for (const tasks of [[first, second], [second, first]]) {
+    assert.equal(inboxRows({ ...state, tasks }, now)[0].task, undefined);
+    const rows = inboxRows({ ...state, requests: [], tasks: [epic, ...tasks] }, now);
+    assert.equal(rows[0].task?.id, epic.id);
+  }
+});
+
 test("one row per decision, not per chat or copy of the waiting run", () => {
   const approval = { ...question, id: "two", kind: "permission", time: now - 2 };
   const snapshot = { ...state, requests: [approval, question, question], tasks: [review, review] };

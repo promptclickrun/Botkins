@@ -113,7 +113,8 @@
 .inbox-sheet { max-width: 700px; min-height: 100%; margin: auto; padding-top: 32px; }
 .inbox-byline { gap: 12px; min-height: 50px; margin-bottom: 20px; }
 .inbox-byline strong { font-size: 1.15em; font-weight: 600; }
-.inbox-byline > span:last-child { font-size: .9em; color: var(--muted); }
+.inbox-byline > span:last-child { font-size: .9em; }
+.inbox-byline > span[data-group="finished"] { color: var(--muted); }
 .inbox-byline > span[data-group="working"] { color: var(--success); }
 .inbox-subject, .inbox .request-title {
   font: 700 calc(28px * var(--text-scale))/1.25 var(--font-display);

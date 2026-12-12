@@ -34,12 +34,6 @@
   padding: 6px 6px 0 8px;
   border-bottom: 1px solid var(--line);
 }
-.pane-head-title {
-  flex: 1;
-  padding: 0 8px;
-  font-weight: 600;
-  font-size: calc(14px * var(--text-scale));
-}
 .pane-tabs {
   flex: 1;
   min-width: 0;
@@ -474,9 +468,6 @@
   width: min(560px, calc(100% - 48px));
   box-shadow: var(--shadow);
   animation: pane-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-.side-pane.drawer:not(.wide):not(:has(.pane-tabs)) {
-  width: min(320px, calc(100% - 48px));
 }
 @keyframes pane-in {
   from {

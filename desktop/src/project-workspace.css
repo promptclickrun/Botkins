@@ -161,6 +161,7 @@
 .studio-chat-body { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; overflow: hidden; }
 .studio-chat-body > .conversation { flex: 1 1 auto; min-width: 0; min-height: 0; height: 100%; }
 .studio-chat-body .conversation .chathead { min-height: 44px; padding: 6px 10px; gap: 6px; }
+.studio-chat-body .chathead .project-label { display: none; }
 .studio-chat-body .conversation .messages { padding-left: 14px; padding-right: 14px; padding-top: 16px; }
 .studio-chat-body .conversation .composewrap { padding-left: 10px; padding-right: 10px; padding-bottom: 12px; }
 .studio-chat-body .conversation .chat-column,

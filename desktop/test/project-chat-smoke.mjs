@@ -1,5 +1,5 @@
 // A project's workspace and its own chat ("project-chat-v1"), in an isolated data folder. No model turns.
-// Opens a project from Work › Projects into its workspace (threads, the project chat, context), checks the
+// Opens a project in Studio, checks the
 // agent chip in the composer and the agent each seeded message went to, opens a thread and the project's
 // details. Set BOTKINS_PC_SHOTS to a folder to save light and dark screenshots.
 import assert from "node:assert/strict";
@@ -18,6 +18,7 @@ seedApp(join(dir, "app"));
   const data = JSON.parse(readFileSync(file, "utf8"));
   const time = Date.now() - 60_000;
   data.projects = [{ id: "p-site", name: "Website relaunch", description: "Ship the new marketing site before the spring launch.", color: "teal", folders: [], todos: [], lastUsed: time, createdAt: time }];
+  data.projects.push({ ...data.projects[0], id: "p-app", name: "App launch", description: "Publish the app." });
   data.chats.push(
     {
       id: "p-site-chat", projectChat: true, projectId: "p-site", botId: "pip", botIds: ["pip", "scout"], lastAgent: "scout",
@@ -74,7 +75,7 @@ try {
   const threads = studio.getByRole("tabpanel", { name: "Threads" });
   const context = studio.getByRole("tabpanel", { name: "Plan" });
   await expect(context).toContainText("Ship the new marketing site");
-  await expect(context).toContainText(/review/i);
+  await expect(context.getByRole("button", { name: /Build templates.*review/i })).toBeVisible();
   // The messages say which agent each went to; the next one goes to the last agent, Scout.
   await expect(page.locator(".message-agent")).toHaveText(["To Pip", "To Scout"]);
   const chip = page.getByRole("button", { name: "Agent for this message: Scout" });
@@ -106,6 +107,25 @@ try {
   await expect(page.getByRole("navigation", { name: "Project sections" }).getByRole("button", { name: /^Jobs/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Project chat" }).click();
   await expect(context).toBeVisible();
+
+  // Narrow windows open a thread in a drawer without resetting the workspace.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(960, 800));
+  await expect(studio.locator(".studio-chat-dock")).toBeHidden();
+  await studio.getByRole("tab", { name: "Threads" }).click();
+  await threads.getByRole("button", { name: /Template components/ }).click();
+  const drawer = studio.locator(".studio-chat-dock.is-drawer");
+  await expect(drawer).toBeVisible();
+  await expect(drawer).toContainText("Started on the hero.");
+  await shot("project-narrow");
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(threads).toBeVisible();
+  await studio.locator(".studio-project-btn").click();
+  await studio.getByRole("menuitemradio", { name: "App launch" }).click();
+  await expect(context).toContainText("Publish the app.");
+  await studio.getByRole("tab", { name: "Tasks" }).click();
+  await studio.getByRole("button", { name: "Open Board" }).click();
+  await expect(page.getByLabel("Project switcher")).toHaveValue("p-app");
 
   assert.deepEqual(errors, []);
   console.log("project chat smoke passed");

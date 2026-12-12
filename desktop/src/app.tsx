@@ -73,7 +73,7 @@ import { ProfileSetupInline } from "./ProfileSettings";
 import RequestPanel from "./RequestPanel";
 import { ProfileMigrationPrompt, useMigrationPrompt } from "./ProfileSettings";
 import type { Attachment, BoardItem, Bot, Chat, MarketAgentTemplate, MentionInput, Message, MessageAgent, ModelChoice, Project, State } from "./types";
-import ProjectWorkspace, { AgentPicker, type StudioTab } from "./ProjectWorkspace";
+import ProjectWorkspace, { AgentPicker } from "./ProjectWorkspace";
 import { hasCoordinator } from "./ProjectCoordinator";
 import { nextAgent } from "./shared/projectCoordinator";
 import { canUseProject } from "./access";
@@ -292,7 +292,9 @@ function App() {
   // When switching between chats, hold the previous thread rendered for up to 150 ms while the
   // target thread commits or hydrates so the viewport never flashes empty/stale for one frame.
   const deferredPage = useDeferredValue(page);
-  const deferredChatId = useDeferredValue(chatId);
+  const pendingChatId = useDeferredValue(chatId);
+  // A loading frame between two Studio threads would unmount the project canvas and its drawer.
+  const deferredChatId = page === "Projects" ? chatId : pendingChatId;
   const deferredSpaceId = useDeferredValue(spaceId);
   const deferredProfileId = useDeferredValue(profileId);
   const lastReadyChat = useRef<Chat | undefined>(undefined);
@@ -437,8 +439,7 @@ function App() {
   const [routineTarget, setRoutineTarget] = useState<{ id?: string; botId?: string; create?: boolean; n: number }>({ n: 0 });
   // Where Projects opens; `n` remounts the page for each visit (src/Projects.tsx).
   const [projectTarget, setProjectTarget] = useState<ProjectsTarget>({ n: 0 });
-  // A deferred chat handoff can unmount the workspace for a loading frame.
-  const [studioView, setStudioView] = useState<{ projectId: string; tab: StudioTab }>();
+  const [visibleProjectChat, setVisibleProjectChat] = useState<string>();
   // Where Tasks opens: an optional task/epic id or project filter (src/Tasks.tsx).
   const [taskTarget, setTaskTarget] = useState<TasksTarget>({ n: 0 });
   // Where the Wiki opens: a page's path, or its home (src/Wiki.tsx).
@@ -615,13 +616,13 @@ function App() {
     if (look) applyAppearance(look);
   }, [look?.theme, look?.colorTheme, look?.darkColorTheme, look?.contrast, look?.textSize, look?.font, look?.bubble, look?.backdrop]);
   // The main process is told which chat is on screen, so a phone isn't pinged for a reply here.
-  const onScreen = (page === "Chats" || page === "Home") && chatId && !modal ? chatId : null;
+  const chatVisible = page === "Chats" || page === "Home" || (page === "Projects" && visibleProjectChat === chatId);
+  const onScreen = chatVisible && chatId && !modal ? chatId : null;
   useEffect(() => {
     void api.viewing(onScreen).catch(() => {});
   }, [onScreen]);
   function nav(p: Page) {
     leave(() => {
-      if (p !== "Projects") setStudioView(undefined);
       setPage(p);
       setChatId("");
       setProfileId("");
@@ -706,7 +707,6 @@ function App() {
     open(id, undefined, "Projects");
   }
   function projects(target: Omit<ProjectsTarget, "n"> = {}) {
-    setStudioView(undefined);
     leave(() => {
       nav("Projects");
       setProjectTarget((t) => ({ ...target, n: t.n + 1 }));
@@ -1414,6 +1414,7 @@ function App() {
         node: (
           <WorkColumn
             work={work}
+            pinned={menuRows}
             at={workAt}
             workflows={() => {
               routines();
@@ -1547,7 +1548,7 @@ function App() {
       </aside>
       <main>
         {!hostDown && <HostBanner state={state} pairAgain={() => settings("Computers")} />}
-        {hostRequests.length > 0 && (
+        {hostRequests.length > 0 && !(deferredPage === "Inbox" && canInbox && !hostDown) && (
           <div style={{ padding: "12px 18px 0" }}>
             <RequestPanel
               key={hostRequests[0].id}
@@ -1572,7 +1573,14 @@ function App() {
             <LoadingGrid label="Loading" />
           </div>
         ) : deferredPage === "Inbox" && canInbox ? (
-          <Inbox state={state} openChat={(id) => open(id)} openTask={(task) => openTask(task.id, task.projectId)} openProject={(id) => projects({ projectId: id })} fail={fail} />
+          <Inbox
+            state={state}
+            openChat={(id) => open(id)}
+            openTask={(task) => openTask(task.id, task.projectId)}
+            openProject={(id) => projects({ projectId: id })}
+            openActivity={work.activity}
+            fail={fail}
+          />
         ) : deferredChat && deferredBot && openWorkerRow?.chatId === deferredChat.id ? (
           <div className="chat-with-list">
             <WorkerThread key={openWorkerRow.id} state={state} row={openWorkerRow} back={() => open(openWorkerRow.chatId)} />
@@ -1583,8 +1591,7 @@ function App() {
             state={state}
             project={workspaceProject}
             chat={deferredChat}
-            tab={studioView?.projectId === workspaceProject.id ? studioView.tab : "plan"}
-            selectTab={(tab) => setStudioView({ projectId: workspaceProject.id, tab })}
+            onVisibleChat={setVisibleProjectChat}
             openProject={(id) => projects({ projectId: id })}
             openChat={(id) => open(id, undefined, "Projects")}
             openProjectChat={() => void openProjectChat(workspaceProject.id).catch(fail)}

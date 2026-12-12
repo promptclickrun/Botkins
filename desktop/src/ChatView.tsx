@@ -617,10 +617,9 @@ function ChatViewBody({
     idleSince: chat.messages.length ? chat.time : undefined,
   });
   const doing = activityLabel(activity);
-  // The side pane's open or closed choice is kept per computer, for every chat. In a narrow window
-  // the pane is a drawer over the conversation instead, open only when asked for.
+  // A chat starts with the whole canvas. A fresh panel request can still open its views.
   const [paneChat, setPaneChat] = useState<string>();
-  // In a project's workspace the rails take the room: the side pane opens over the chat, when asked for.
+  // Studio's chat dock always uses a drawer, even on a wide display.
   const narrow = useNarrow(!!listShown) || !!paneAsDrawer;
   const [pull, setPull] = useState<{ url: string; chatId: string }>();
   const [preview, setPreview] = useState<(FilePreview & { chatId: string })>();
@@ -731,7 +730,7 @@ function ChatViewBody({
     detailsButton.current?.focus();
   };
   // A bot asked for the pane to open on a panel, or to close.
-  usePaneAsk(state, chat, (close) => showPane(!close));
+  usePaneAsk(state, chat, (close) => showPane(!close), !paneAsDrawer || onScreen);
   const unseen = !paneShown && panels.some((p) => p.unseen);
   const userCount = useMemo(() => chat.messages.reduce((count, m) => count + (m.role === "user" ? 1 : 0), 0), [chat.messages]);
   const sentCount = userCount + queued.length + pending.length;

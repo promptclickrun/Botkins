@@ -20,6 +20,9 @@
 :root .shell.collapsed.with-side {
   grid-template-columns: var(--side-col-width, 320px) minmax(0, 1fr);
 }
+:root[data-fullscreen] .shell.collapsed.with-side {
+  grid-template-columns: minmax(0, 1fr);
+}
 :root .shell.resizing-side,
 :root .shell.resizing-side * {
   user-select: none;
@@ -320,6 +323,10 @@
 }
 :root .shell.team-shell.with-side > aside .host-button > .nav-label {
   display: flex;
+  position: static !important;
+  width: auto;
+  height: auto;
+  clip-path: none;
 }
 :root .shell.team-shell.with-side > aside .host-chevron {
   display: block;
@@ -456,9 +463,7 @@
 }
 
 /* Your bots, as Main's column (Pages.tsx BotsSection with `column`). The header and filter chips
-   stay pinned in `.bots-head` while the list scrolls in `.bots-scroll`, matching Threads' column.
-   The bot whose chat is open is drawn as a two-part spotlight card with full-width name and a
-   dedicated status/host footer bar; the rest are clean two-tier rows. */
+   stay pinned in `.bots-head` while the list scrolls in `.bots-scroll`, matching Threads' column. */
 .sidecol .bots-col {
   flex: 1;
   min-height: 0;
@@ -774,7 +779,7 @@
   color: var(--muted);
 }
 .sidecol .spacenav .nav-label {
-  position: static;
+  position: static !important;
   width: auto;
   height: auto;
   clip-path: none;
@@ -842,6 +847,9 @@
   padding: 10px 14px 0 14px;
   margin-bottom: -10px;
   z-index: 3;
+}
+:root .conversation .chathead.with-row > .botrow {
+  grid-column: 2;
 }
 :root .conversation .chathead.with-row > .chathead-tools {
   grid-column: 3;

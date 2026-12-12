@@ -70,7 +70,6 @@ const plural = (n: number, one: string, many = one + "s") => n + " " + (n === 1 
 const STUDIO_DRAWER_WIDTH = 860;
 
 export type ProjectDetailsSection = "overview" | "tasks" | "chats" | "todos" | "artifacts" | "panels" | "changes" | "access" | "jobs" | "coordinator";
-export type { StudioTab };
 
 export type ProjectWorkspaceProps = {
   state: State;
@@ -84,8 +83,7 @@ export type ProjectWorkspaceProps = {
   details: (section?: ProjectDetailsSection) => void;
   openTasks: (taskId?: string, filter?: TaskFilter) => void;
   openProject: (projectId: string) => void;
-  tab: StudioTab;
-  selectTab: (tab: StudioTab) => void;
+  onVisibleChat: (id: string | undefined) => void;
 };
 
 const TAB_ICONS: Record<StudioTab, typeof BookOpen> = {
@@ -107,14 +105,14 @@ export default function ProjectWorkspace({
   details,
   openTasks,
   openProject,
-  tab,
-  selectTab,
+  onVisibleChat,
 }: ProjectWorkspaceProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const [width, setWidth] = useState(() => (typeof window !== "undefined" ? window.innerWidth : 1280));
   const narrow = width <= STUDIO_DRAWER_WIDTH;
 
+  const [tab, selectTab] = useState<StudioTab>("plan");
   const [desktopChatOpen, setDesktopChatOpen] = useState(true);
   const [drawerChatOpen, setDrawerChatOpen] = useState(false);
   const [threadFilter, setThreadFilter] = useState<ThreadFilter>("all");
@@ -152,6 +150,11 @@ export default function ProjectWorkspace({
   }, []);
 
   const chatVisible = narrow ? drawerChatOpen : desktopChatOpen;
+  useEffect(() => {
+    if (!chatVisible) return;
+    onVisibleChat(chat.id);
+    return () => onVisibleChat(undefined);
+  }, [chatVisible, chat.id, onVisibleChat]);
   const setChatVisible = useCallback((next: boolean) => (narrow ? setDrawerChatOpen(next) : setDesktopChatOpen(next)), [narrow]);
   const openInDock = useCallback((id: string) => { openChat(id); if (!chatVisible) setChatVisible(true); }, [openChat, chatVisible, setChatVisible]);
   const openOwnInDock = useCallback(() => { openProjectChat(); if (!chatVisible) setChatVisible(true); }, [openProjectChat, chatVisible, setChatVisible]);
@@ -159,7 +162,7 @@ export default function ProjectWorkspace({
   useEffect(() => {
     if (!narrow || !chatVisible || menu) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open], .context-details, .slash-menu")) return;
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open], .context-details, .slash-menu, .side-pane.drawer")) return;
       e.preventDefault();
       setChatVisible(false);
       toggleRef.current?.focus();
@@ -172,7 +175,7 @@ export default function ProjectWorkspace({
   useEffect(() => {
     if (!hasArtifactsCap || !project.artifacts?.length) return setArtifacts([]);
     let live = true;
-    window.botkins?.projectArtifacts?.(project.id).then((r) => live && setArtifacts(r.items), () => live && setArtifacts([]));
+    window.botkins.projectArtifacts(project.id).then((r) => live && setArtifacts(r.items), (e) => live && setError(clean(e)));
     return () => { live = false; };
   }, [project.id, artifactKey, hasArtifactsCap, state.artifacts?.revision]);
 
@@ -180,7 +183,7 @@ export default function ProjectWorkspace({
     setRepoChanges(null);
     if (!project.folder) return;
     let live = true;
-    window.botkins?.projectChanges?.(project.id).then((r) => live && setRepoChanges(r), () => live && setRepoChanges(null));
+    window.botkins.projectChanges(project.id).then((r) => live && setRepoChanges(r), (e) => live && setError(clean(e)));
     return () => { live = false; };
   }, [project.id, project.folder]);
 
@@ -340,7 +343,7 @@ export default function ProjectWorkspace({
             </div>
           )}
 
-          <div className="studio-scroll">
+          <div key={tab} className="studio-scroll">
             {tab === "plan" && (
               <div className="studio-paper">
                 <div className="studio-doc-head">
