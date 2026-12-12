@@ -1338,7 +1338,6 @@ export class Proactive {
     const gate = this.gate(botId, person);
     if (gate.log.some((l) => l.runId === run.id)) return;
     const failed = run.status !== "Completed" || (check?.choice && !run.delivery) || run.detail?.startsWith("Not delivered:");
-    // An alert the hard silence or verification gate dropped: its keys count as handled below, and it uses none of the day's alerts.
     const outcome = failed
       ? "failed"
       : check?.silenced
@@ -1350,11 +1349,13 @@ export class Proactive {
             : run.noOutput || run.silent
               ? "silent"
               : "alerted";
-    if (check && !check.deferred && outcome !== "failed" && this.current(chat, person)) {
+    const completed = check && !check.deferred && outcome !== "failed" && this.current(chat, person);
+    if (completed && check.sweep) gate.lastSweepAt = check.at;
+    // An unavailable verifier made no decision. Retry local inputs without polling accounts ahead of schedule.
+    if (completed && check.held?.reason !== "verifier_unavailable") {
       for (const key of check.keys) {
         gate.seen[key] = check.at;
       }
-      if (check.sweep) gate.lastSweepAt = check.at;
       if (check.contextKey && this.config(botId).watch.includes("context")) gate.contextKey = check.contextKey;
       if (check.review) {
         gate.seen[check.review.key] = check.at;

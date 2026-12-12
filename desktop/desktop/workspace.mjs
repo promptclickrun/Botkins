@@ -7945,6 +7945,8 @@ export class Workspace {
           }
         });
         if (!task.stopped && !this.closing && this.proactive.current(chat, check.person)) {
+          // Keep the original wake reserved and restartable. Live reads and draft decisions stay in this attempt.
+          run.recovery.proactiveCheck = { ...check };
           check.live = [];
           this.proactive.refreshEvidence(chat.botId, check);
           const result = await session.send({ prompt: this.proactive.prompt(chat.botId, check) });
@@ -8239,6 +8241,27 @@ export class Workspace {
       if ((task.forceFinalized || this.closing) && !retrying && (run.router?.plan || task.routerSandbox)) await this.router.endTurn(run, task).catch(() => {});
       if (task.forceFinalized) return;
       if ((task.retry || this.closing) && !task.stopped && run.status === "Working") return;
+      if (check && proposals && !task.stopped && run.status === "Working") {
+        task.deciding = true;
+        let reply;
+        try {
+          reply = await this.proactive.decide(chat, check, proposals);
+        } catch {
+          // Provider errors can contain private evidence. Report the failure without consuming this wake.
+          if (!task.forceFinalized && !task.stopped && !this.closing) {
+            run.status = "Needs you";
+            run.detail = "The proactive check could not finish. The next check can try again.";
+          }
+        } finally {
+          delete task.deciding;
+        }
+        if (task.forceFinalized || (this.closing && !task.stopped)) return;
+        if (!task.stopped && run.status === "Working") {
+          run.status = "Completed";
+          if (isSilent(reply)) Object.assign(run, { noOutput: true, silent: true });
+          else finishReply(chat, run, task, reply);
+        }
+      }
       delete run.recovery;
       delete run.stopRequested;
       if (task.stopped) { run.status = "Stopped"; run.ending = "stopped"; }
@@ -8264,13 +8287,6 @@ export class Workspace {
         run.router.settled = true;
       }
       if (this.keepsMoving(chat, run, check, routine) && !run.noOutput) this.settlePlan(run);
-      if (check && proposals && run.status === "Working") {
-        run.status = "Completed";
-        // Async: the hard silence may ask a cheap model before anything is delivered (desktop/proactive.mjs).
-        const reply = await this.proactive.decide(chat, check, proposals).catch(() => "[SILENT]");
-        if (isSilent(reply) || task.stopped || this.closing) Object.assign(run, { noOutput: true, silent: true });
-        else finishReply(chat, run, task, reply);
-      }
       // A reaction's turn that never replied leaves no half-written text either; nor does a held Cascade draft.
       if (hiddenRun(run)) task.stream = "";
       if (task.routerHold) dropHeld(task);
@@ -8560,6 +8576,8 @@ export class Workspace {
       activeRunIds.add(run.id);
       const chatId = run.chatId;
       const task = this.active.get(chatId);
+      // A proactive verdict runs after the proposing session has closed.
+      if (task?.run === run && task.deciding) continue;
 
       // 1. Turn watchdog: no live task, task bound to another run, or provider session is dead.
       const hasLiveTask = !!task && task.run === run && !task.ended;
