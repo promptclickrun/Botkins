@@ -14,7 +14,7 @@ import { proactiveChats, proactivePatch, proactiveStart } from "./link/proactive
 import { fact, personalEvidence } from "./proactive-context.mjs";
 import { digest, evaluateSuggestions, learningView, METHODS, rateSuggestion, rememberSuggestion, reviewFrom, skillCatalog, SKILL_STEPS } from "./proactive-learning.mjs";
 import { eligibleRead, rememberRead } from "./proactive-verifier.mjs";
-import { allowBackgroundServer } from "./background-sync.mjs";
+import { allowBackgroundServer, prepareBackgroundReadTools } from "./background-sync.mjs";
 import { COVERAGE_GAP_MESSAGES, SOURCE_RECORD_TYPES } from "./source-record-types.mjs";
 import { appendTrace, extractFetchedUrl } from "./proactive-traces.mjs";
 import { turnLive } from "./child-work.mjs";
@@ -175,7 +175,7 @@ export class Proactive {
     // Saved in an earlier shape (one bot was the agent, then one person per bot), it is brought over once.
     const { settings, state } = migrateProactive(ws.state.settings.proactive, ws.state.proactive);
     ws.state.settings.proactive = settings;
-    // { shape, bots: { [botId]: { people: { [person]: { chatId, seen, told, alerts, lastSweepAt, day, pings, log, learning } } } }, reminders, snoozed: { [person]: { [key]: until } } }
+    // { shape, bots: { [botId]: { people: { [person]: { chatId, seen, localSeen, told, alerts, lastSweepAt, day, pings, log, learning } } } }, reminders, snoozed: { [person]: { [key]: until } } }
     ws.state.proactive = state;
     this.briefQueued = new Set();
     this.movePreferences();
@@ -598,11 +598,12 @@ export class Proactive {
   /** A receipt is committed on completion. In-progress runs reserve their inputs so
    * two bots of the same person do not wake on the same change concurrently. A plain
    * reminder the person already got for a thing (desktop/reminders.mjs) counts as told. */
-  processed(person) {
+  processed(person, sweep) {
     const keys = new Set();
     for (const [, who, gate] of this.gates()) {
       if (who !== person) continue;
       for (const key of Object.keys(gate.seen ?? {})) keys.add(key);
+      if (!sweep) for (const key of Object.keys(gate.localSeen ?? {})) keys.add(key);
     }
     for (const task of this.ws.active.values()) {
       const check = task.run?.recovery?.proactiveCheck;
@@ -742,10 +743,12 @@ export class Proactive {
     const gate = this.gate(botId, person);
     if (!this.canInterrupt(gate, config, now) && trigger !== "manual" && trigger !== "brief") return null;
     for (const [, , g] of this.gates()) {
-      for (const [key, at] of Object.entries(g.seen ?? {})) if (now - at > SEEN_DAYS * 86400_000) delete g.seen[key];
-      for (const [key, at] of Object.entries(g.told ?? {})) if (now - at > SEEN_DAYS * 86400_000) delete g.told[key];
+      for (const history of [g.seen, g.localSeen, g.told]) {
+        for (const [key, at] of Object.entries(history ?? {})) if (now - at > SEEN_DAYS * 86400_000) delete history[key];
+      }
     }
-    const seen = this.processed(person);
+    const sweep = person === OWNER && config.sweepHours > 0 && (trigger === "manual" || trigger === "brief" || now - (gate.lastSweepAt ?? 0) >= config.sweepHours * 3600_000);
+    const seen = this.processed(person, sweep);
     const snoozed = this.snoozes(person, now);
     const fresh = signals(this.ws.state, this.ws.interactions?.snapshot?.() ?? [], config.watch, now, this.scope(person), new Set(Object.keys(snoozed)))
       .filter((s) => !seen.has(s.key) && !(snoozed[s.key] > now)).slice(0, 12);
@@ -766,7 +769,6 @@ export class Proactive {
         });
       }
     }
-    const sweep = person === OWNER && config.sweepHours > 0 && (trigger === "manual" || trigger === "brief" || now - (gate.lastSweepAt ?? 0) >= config.sweepHours * 3600_000);
     if (trigger !== "manual" && trigger !== "brief" && !fresh.length && !sweep && !config.watch.includes("context")) return null;
     const personal = personalEvidence(this.ws, botId, person).filter((e) => !(snoozed[e.key] > now));
     const contextKey = personal.length ? digest(personal.map((e) => e.id).sort().join("\n")) : null;
@@ -854,11 +856,7 @@ export class Proactive {
    * Only the owner's check looks around: the sources are the computer's own accounts. */
   async sourceTools(bot, chat, run, task, check) {
     if (!check.sweep || check.person !== OWNER || !this.current(chat, OWNER)) return [];
-    // The catalog's read-only tools of the servers this bot may use: a server or tool set to off or denied for background sync is left out.
-    const allowServer = (server) => allowBackgroundServer(this.ws, bot, server);
-    const routed = await this.ws.mcpApps.prepare(bot, { readOnly: true, allowServer });
-    const mcp = this.ws.mcpApps.tools(bot, chat, run, task, routed).filter((tool) => !this.ws.policyFor || this.ws.policyFor(bot, chat, run, task, tool.name, { family: tool.family }) !== "off");
-    const tools = [...this.ws.mac.tools(bot, chat, run, task), ...mcp].filter((tool) => eligibleRead(tool.sourceMeta));
+    const tools = (await prepareBackgroundReadTools(this.ws, bot, chat, run, task)).filter((tool) => eligibleRead(tool.sourceMeta));
     check.availablePrimaryDomains = new Set(tools.flatMap((tool) => tool.sourceMeta.ownerRecordTypes ?? []));
     let calls = 0;
     return tools.map((tool) => {
@@ -882,7 +880,13 @@ export class Proactive {
         }
         if (!permitted()) throw new Error("This proactive check has ended.");
         if (!eligibleRead(observed) || rawResult == null || rawResult.isError === true) throw new Error("This read did not return usable evidence.");
-        const text = typeof result === "string" ? result : JSON.stringify(result);
+        // MCP presentation text can be only a count. Show the same records the verifier sees.
+        let text = typeof result === "string" ? result : JSON.stringify(result);
+        const structured = rawResult.structuredContent;
+        if (structured && typeof structured === "object") {
+          const records = this.ws.scrubOutput(JSON.stringify(structured));
+          if (!text.includes(records)) text += "\n" + records;
+        }
         const key = "live-" + digest(JSON.stringify([observed.serverId ?? observed.connector, observed.operation, rawResult]));
         const id = "live-" + digest(run.id + "\n" + key);
         const live = check.live ??= [];
@@ -1236,6 +1240,7 @@ export class Proactive {
       const snoozed = (this.state.snoozed[by] ??= {});
       for (const key of alert.keys ?? []) {
         delete gate.seen[key];
+        if (gate.localSeen) delete gate.localSeen[key];
         if (gate.told) delete gate.told[key];
         snoozed[key] = alert.until;
       }
@@ -1283,9 +1288,15 @@ export class Proactive {
     if (completed && check.sweep) gate.lastSweepAt = check.at;
     // An unavailable verifier made no decision. Retry local inputs without polling accounts ahead of schedule.
     if (completed && check.held?.reason !== "verifier_unavailable") {
-      for (const key of check.keys) {
-        gate.seen[key] = check.at;
+      // An empty local pass should not wake another bot, but a later sweep can add account context.
+      const localOnly = person === OWNER && !check.sweep && outcome === "silent" && !check.trace?.candidates?.length;
+      if (check.sweep && check.keys.length) {
+        for (const [, who, other] of this.gates()) {
+          if (who === person && other.localSeen) for (const key of check.keys) delete other.localSeen[key];
+        }
       }
+      const seen = localOnly ? (gate.localSeen ??= {}) : gate.seen;
+      for (const key of check.keys) seen[key] = check.at;
       if (check.contextKey && this.config(botId).watch.includes("context")) gate.contextKey = check.contextKey;
       if (check.review) {
         gate.seen[check.review.key] = check.at;

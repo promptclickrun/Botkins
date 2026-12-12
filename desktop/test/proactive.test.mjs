@@ -168,6 +168,71 @@ test("the gate wakes the bot once per signal, sweeps on its clock, and keeps qui
   assert.equal(seen.prompts.length, 3, "quiet hours hold it");
 });
 
+test("a quiet local check leaves an unresolved signal for one scheduled account sweep, without waking other bots early", async (t) => {
+  const { ws, seen } = setup(t);
+  for (const id of ["pip", "scout"]) {
+    on(ws, id, { sweepHours: 3, watch: ["tasks"] });
+    ws.proactive.gate(id).lastSweepAt = Date.now();
+  }
+  const blocked = { id: "art", title: "Print posters", status: "blocked", updatedAt: Date.now() - 5 * HOUR };
+  ws.state.tasks.push(blocked, { ...blocked, id: "old", title: "Order paper" });
+  await tick(ws, "pip");
+  assert.match(seen.prompts[0], /Print posters/);
+  assert.equal(ws.proactive.wake("scout", "scheduled"), null);
+  assert.equal(ws.proactive.wake("pip", "scheduled"), null);
+  ws.state.tasks.find((t) => t.id === "old").status = "done";
+  ws.proactive.gate("scout").lastSweepAt = 0;
+  await tick(ws, "scout");
+  assert.match(seen.prompts[1], /Print posters/);
+  assert.doesNotMatch(seen.prompts[1], /Order paper/);
+  await tick(ws, "pip", "manual");
+  assert.doesNotMatch(seen.prompts[2], /Print posters/);
+});
+
+test("an unassigned personal goal reaches the sole context watcher without moving other goals", async (t) => {
+  const { ws, seen } = setup(t);
+  const first = ws.state.bots[0].id;
+  const watcher = first === "pip" ? "scout" : "pip";
+  const original = ws.board.createGoal({ title: "Existing goal" });
+  on(ws, watcher, { watch: ["context"], sweepHours: 0 });
+  const goal = ws.board.createGoal({ title: "Arrange rehearsal", spaceId: original.spaceId });
+  assert.equal(goal.botId, watcher);
+  const assigned = ws.board.createGoal({ title: "Pinned goal", botId: first });
+  assert.equal(assigned.botId, first);
+  assert.equal(ws.board.createGoal({ title: "Child", parentGoalId: original.id }).botId, first);
+  await tick(ws, watcher);
+  assert.match(seen.prompts[0], /Arrange rehearsal/);
+  assert.doesNotMatch(JSON.stringify(packet(seen.prompts[0])), /Existing goal|Pinned goal|Child/);
+  on(ws, first, { watch: ["context"] });
+  assert.equal(ws.board.createGoal({ title: "Two watchers" }).botId, first);
+});
+
+test("deadline and progress changes on an older goal wake only its bot, without disclosing progress notes", async (t) => {
+  const { ws, seen } = setup(t);
+  on(ws, "pip", { sweepHours: 0, watch: ["context"] });
+  const goal = ws.board.post("pip", { kind: "goal", title: "Apply to the show", body: "details ".repeat(80) });
+  for (let i = 0; i < 4; i++) ws.board.post("pip", { kind: "goal", title: `Study ${i}` });
+  ws.board.post("scout", { kind: "goal", title: "Another bot's goal" });
+  await tick(ws, "pip");
+  const deadline = Date.now() + 3 * HOUR;
+  ws.board.update("pip", goal.id, { deadlineAt: deadline });
+  await tick(ws, "pip");
+  assert.equal(seen.prompts.length, 2);
+  const goals = packet(seen.prompts.at(-1)).filter((e) => e.id.startsWith("goal-"));
+  assert.equal(goals.length, 4);
+  assert.ok(goals.some((g) => g.text.includes(goal.title) && g.text.includes(new Date(deadline).toISOString())));
+  assert.doesNotMatch(seen.prompts.at(-1), /Another bot's goal/);
+  ws.board.addGoalProgress(goal.id, { text: "Private progress detail" });
+  await tick(ws, "pip");
+  assert.equal(seen.prompts.length, 3);
+  assert.match(seen.prompts.at(-1), /Progress entries: 1/);
+  assert.doesNotMatch(seen.prompts.at(-1), /Private progress detail/);
+  assert.equal(ws.proactive.wake("pip", "scheduled"), null);
+  ws.board.act(goal.id, "notToday");
+  await tick(ws, "pip", "manual");
+  assert.doesNotMatch(seen.prompts.at(-1), /Apply to the show/);
+});
+
 test("the computer's switch off pauses every proactive bot, and on brings them back as they were", async (t) => {
   const { ws, seen } = setup(t);
   ws.setPreferences({ proactive: { enabled: true } });

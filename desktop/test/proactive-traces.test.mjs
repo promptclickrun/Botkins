@@ -1416,9 +1416,9 @@ test("paired MCP production sweep keeps structuredContent record boundaries when
   assert.equal(readTraces(ws, "pip")[0].outcome, "held");
   assert.equal(readTraces(ws, "pip")[0].candidates[0].reason, "mismatched_primary_evidence");
 
-  // 3) Positive control with BOTH text content parts and structuredContent:
-  //    valid proposal for Order 99 cancelled verifies against record 99 and delivers the verified card.
+  // A display-only count must not hide the records from the proposing model.
   resetGate();
+  currentMcpResult = { content: [{ type: "text", text: "2 results" }], structuredContent: structuredOrders, _meta: { debug: "HOST_ONLY" } };
   proposal = (ref) => ({
     method: "alert",
     title: "Order 99 was cancelled",
@@ -1429,6 +1429,8 @@ test("paired MCP production sweep keeps structuredContent record boundaries when
     verification: { status: "verified", evidenceId: ref },
   });
   await tick(ws, "pip");
+  assert.match(lastToolOutput, /"id":"99","status":"cancelled"/);
+  assert.doesNotMatch(lastToolOutput, /HOST_ONLY/);
   assert.equal(pipAlerts().length, 1, "valid structured order 99 delivers verified card even with text parts present");
   assert.equal(pipAlerts()[0].text, "Order 99 was cancelled\n\nOrder 99 was cancelled in Shopify.\n\nReview the order details.");
   assert.equal(readTraces(ws, "pip").length, 3);

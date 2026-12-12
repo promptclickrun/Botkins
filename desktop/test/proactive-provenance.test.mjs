@@ -137,6 +137,8 @@ test("self-hosted MCP server with read-only list_events/get_tasks + outputSchema
   });
   const srv = ws.integrations.servers.find((s) => s.id === srvId);
   assert.ok(srv);
+  const { chat } = ws.proactive.routine("pip");
+  ws.setRoutineToolScope(chat.id, "mcp", "read");
 
   const serverTools = [
     {
@@ -337,6 +339,9 @@ test("self-hosted MCP server with read-only list_events/get_tasks + outputSchema
   assert.equal(alerts().length, 2, "search_events on same server cannot verify a factual claim");
   assert.equal(ws.proactiveTraces("pip", { limit: 1 })[0].outcome, "held");
   assert.equal(ws.proactiveTraces("pip", { limit: 1 })[0].candidates[0].reason, "mismatched_primary_evidence");
+  ws.setRoutineToolScope(chat.id, "mcp", "off");
+  const tools = await ws.proactive.sourceTools(ws.bot("pip"), chat, { proactive: true }, {}, { person: "owner", sweep: true });
+  assert.ok(!tools.some((tool) => tool.name.startsWith("LocalHub__")));
 });
 
 test("display-name spoof ('Google Calendar' on untrusted host) gets zero trust from the name", (t) => {
