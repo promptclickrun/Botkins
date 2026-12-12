@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { seedApp } from "./starter.mjs";
-import { atHome, setUpHere } from "./welcome-helper.mjs";
+import { atHome, goHome, setUpHere } from "./welcome-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-welcome-"));
 const shots = process.env.WELCOME_SHOTS;
@@ -287,6 +287,10 @@ try {
   await button("Continue").click();
   await atHome(page);
   assert.equal((await page.evaluate(() => window.botkins.snapshot())).settings.onboarded, true);
+  // This seeded fixture stays local. Leave the saved onboarding flag untouched for relaunch.
+  await page.evaluate(async () => {
+    if ((await window.botkins.profileStatus()).migration?.needed) await window.botkins.profileOptOut();
+  });
   await app.close();
 
   // 3. The second launch skips the welcome: the workspace is onboarded and a provider is connected.
@@ -298,6 +302,7 @@ try {
   // Claude stays switched on from the welcome, as the saved setting would keep it.
   await app.evaluate(() => void (globalThis.__welcome.claude = true));
   await page.reload();
+  await goHome(page);
   await atHome(page);
   await expect(welcome()).toHaveCount(0);
 
@@ -374,14 +379,15 @@ try {
   // Old tab names still land in the right place: Bot settings now opens the bot's own page.
   await button("Close dialog").click();
   await expect(dialog).toHaveCount(0);
-  // The sidebar's Models button opens Model providers.
-  await page.locator("aside").getByRole("button", { name: /^Models/ }).click();
+  // The computer menu opens the selected computer's Model providers.
+  await page.getByRole("button", { name: /^Computer: / }).click();
+  await page.getByRole("menuitem", { name: /^Models/ }).click();
   await expect(tabs.getByRole("tab", { name: "Model providers", exact: true })).toHaveAttribute("aria-selected", "true");
   // Signing out asks first and says what else it signs out; Cancel keeps the sign-in.
   await dialog.getByRole("button", { name: /^GitHub Copilot/ }).click();
   await dialog.getByRole("button", { name: "Sign out of GitHub Copilot…", exact: true }).click();
   const question = page.getByRole("dialog", { name: "Sign out of GitHub Copilot?" });
-  await question.getByText("Copilot CLI on this computer is signed out too.", { exact: false }).waitFor();
+  await expect(question).toContainText("Copilot CLI may also sign out if it shares this account.");
   await question.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(question).toHaveCount(0);
   await expect(dialog).toBeVisible();
@@ -402,16 +408,19 @@ try {
   await dialog.getByRole("button", { name: /^GitHub Copilot/ }).click();
   await dialog.locator("[data-provider-card=copilot]").getByRole("button", { name: "Remove GitHub Copilot from Botkins", exact: true }).click();
   await page.getByRole("dialog", { name: "Remove GitHub Copilot from Botkins?" }).getByRole("button", { name: "Remove", exact: true }).click();
-  await dialog.getByRole("alert").getByText("Keep at least one model provider on.").waitFor();
+  await expect(dialog.getByRole("alert").filter({ hasText: "Keep at least one model provider on." })).toBeVisible();
+  await dialog.getByRole("button", { name: "Back to Model providers" }).focus();
+  await page.keyboard.press("Escape");
+  await expect(dialog.getByRole("button", { name: /^GitHub Copilot/ })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 
   // 5. Create a bot: name, role and instructions up front; the Botkin opens Bot Studio.
-  await page.getByRole("button", { name: "Add bot", exact: true }).click();
+  await page.getByRole("button", { name: "Add a bot", exact: true }).first().click();
   const sheet = page.getByRole("dialog", { name: "Create a bot" });
   await sheet.getByLabel("Name", { exact: true }).fill("Juniper");
   await sheet.getByLabel("Role", { exact: true }).fill("Garden planner");
-  await sheet.getByLabel("Instructions", { exact: true }).fill("Plan plantings by season and keep lists short.");
+  await sheet.getByLabel(/^(What should it help with\?|Instructions)$/).fill("Plan plantings by season and keep lists short.");
   await sheet.getByText("Click to change").waitFor();
   await shoot("create-bot");
   await stubTemplate(app);
