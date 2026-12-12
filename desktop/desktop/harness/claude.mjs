@@ -254,6 +254,14 @@ export function frames(messages, names = toolNames([]), { availableTools = null,
     else out.push({ type: role, message: { role, content } });
   }
   if (out.at(-1)?.type !== "user") throw new PlanError(400, "invalid_request_error", "A request to a Claude plan has to end with the person's turn or a tool's result.");
+  // Even with --disable-slash-commands, Claude Code checks each merged user frame's
+  // final block on input and replay. Limit client_composed to command tokens because
+  // it also disables the SDK's normal attachment handling.
+  for (const frame of out) {
+    if (frame.type !== "user") continue;
+    const last = frame.message.content.at(-1);
+    if (last.type === "text" && /^\/\w[\w:-]*(?:\s|$)/.test(last.text)) frame.client_composed = true;
+  }
   return out;
 }
 

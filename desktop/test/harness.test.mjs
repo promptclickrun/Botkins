@@ -73,6 +73,25 @@ test("frames merge turns of one speaker that follow each other", () => {
   assert.deepEqual(out[1].message.content, [{ type: "text", text: "x" }, { type: "text", text: "y" }]);
 });
 
+test("Claude Code parsing is disabled only when the merged user frame ends in a command block", () => {
+  const user = (content) => ({ role: "user", content });
+  const assistant = { role: "assistant", content: "/example" };
+  const messages = [
+    user("/weekly-report first"), assistant,
+    user("Mention /weekly-report here"), assistant,
+    user("/usr/bin/node --version"), assistant,
+    user("/report.txt is a file"), assistant,
+    user("/.config"), assistant,
+    user([{ type: "tool_result", tool_use_id: "t1", content: "/weekly-report" }]), assistant,
+    user("/weekly-report earlier"), user("ordinary follow-up"), assistant,
+    user("context"), user("/notes:weekly_report\nlast"),
+  ];
+  const turns = frames(messages);
+  const composed = turns.filter((frame) => frame.client_composed);
+  assert.deepEqual(composed.map((frame) => frame.message.content.at(-1).text), ["/weekly-report first", "/notes:weekly_report\nlast"]);
+  assert.equal(turns.at(-1).message.content[0].text, "context");
+});
+
 test("frames name a tool the way Claude Code lists it, and leave everything else of the block alone", () => {
   const [, assistant] = frames([
     { role: "user", content: "go" },
