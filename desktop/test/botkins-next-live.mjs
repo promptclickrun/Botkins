@@ -53,10 +53,17 @@ const model = createServer((request, response) => {
       chunk({ id: "x", object: "chat.completion.chunk", created: 1, model: "live-1", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 600, completion_tokens: 20, total_tokens: 620 } });
       return response.end("data: [DONE]\n\n");
     }
-    // The main agent's first request runs one shell command; the next one answers.
+    // Ask the coding session for a shell command and the sources session for two independent searches.
     if (parsed?.tools?.length && !parsed.messages.some((m) => m.role === "tool")) {
       const command = "echo HOME=$HOME; echo XDG=$XDG_CONFIG_HOME; echo PW=$OPENCODE_SERVER_PASSWORD; git config --global user.name; env | grep -c synthetic-live || true";
-      chunk({ id: "x", object: "chat.completion.chunk", created: 1, model: "live-1", choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "shell", arguments: JSON.stringify({ command, description: "Show the environment" }) } }] } }] });
+      const sourcesOnly = parsed.tools.some(t => t.function?.name === "botkins_source_search");
+      const tool_calls = sourcesOnly
+        ? ["alpha", "beta"].map((query, index) => ({
+            index, id: "lookup_" + index, type: "function",
+            function: { name: "botkins_source_search", arguments: JSON.stringify({ query }) },
+          }))
+        : [{ index: 0, id: "call_1", type: "function", function: { name: "shell", arguments: JSON.stringify({ command, description: "Show the environment" }) } }];
+      chunk({ id: "x", object: "chat.completion.chunk", created: 1, model: "live-1", choices: [{ index: 0, delta: { role: "assistant", tool_calls } }] });
       chunk({ id: "x", object: "chat.completion.chunk", created: 1, model: "live-1", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 600, completion_tokens: 20, total_tokens: 620 } });
       return response.end("data: [DONE]\n\n");
     }
@@ -127,9 +134,8 @@ try {
   assert.ok(!/You are opencode|You are OpenCode, the best coding agent/i.test(system), "the engine's own prompt is absent");
   assert.ok(!/PLANTED/.test(all), "nothing planted in the engine's home or project config reached the engine");
   assert.ok(!agents.some((id) => ["build", "plan", "general", "explore"].includes(id)), "the engine's own agents are off");
-  // The complete tool set the model received: the engine's file and shell tools, its question tool,
-  // and Botkins' bridge tools under the stable name. Nothing else (no web fetch, no engine tools).
-  assert.deepEqual([...tools].sort(), ["botkins_note_add", "botkins_update_plan", "edit", "glob", "grep", "question", "read", "shell", "write"], "the complete tool set of a normal session");
+  // Botkins supplies questions through the bridge. The engine's own question tool stays off.
+  assert.deepEqual([...tools].sort(), ["botkins_note_add", "botkins_update_plan", "edit", "glob", "grep", "read", "shell", "write"], "the complete tool set of a normal session");
   assert.equal(chat.auth, "Bearer upstream-key", "the engine held only the gateway's secret; the gateway added the key");
   assert.equal(usage.model, "live-1");
   const contextInfo = events.filter((e) => e.type === "session.usage_info").at(-1)?.data;
@@ -143,17 +149,30 @@ try {
   assert.ok(!shellOutput.includes(engine.dirs.root), "the shell never sees the engine's own folders");
   assert.match(shellOutput, /PW=\n/);
   assert.ok(!/synthetic-live/.test(shellOutput) && /\n0\n?$/.test(shellOutput), "no secret of the app's environment reached the shell");
-  assert.ok(Object.keys(JSON.parse(config).providers).every((id) => id.startsWith("botkins-live--")));
+  assert.deepEqual(Object.keys(JSON.parse(config).providers), ["botkins-live"]);
   await session.close();
 
   // A sources-only session: Botkins' own tools only, nothing of the engine's.
   requests.length = 0;
+  // A single response with two function calls must reach both handlers before
+  // either finishes. The session timeout bounds the check if they serialize.
+  const ready = Promise.withResolvers();
+  const queries = [];
   const sources = await engine.openSession({
     sessionId: "live-sources", established: false, hasReplies: false, temporary: false, folder: work, coding: false, sourcesOnly: true,
     model: { model: "live-1", source: "botkins-live" },
     inference: { providers: [{ name: "botkins-live", config: { name: "Live", baseUrl: gateway + "/key/openrouter", api: "openai-completions", apiKey: SECRET_FOR_ENGINE, authHeader: true, models: [{ id: "live-1", name: "Live One", reasoning: false, input: ["text"], contextWindow: 100000, maxTokens: 4000 }] } }] },
     approval: "all", instructions: "You are Pip.", context: "",
-    tools: [defineTool("source_search", { description: "Search the sources.", parameters: { type: "object", properties: {} }, handler: async () => "ok" })],
+    tools: [defineTool("source_search", {
+      description: "Search the sources.",
+      parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+      handler: async ({ query }) => {
+        queries.push(query);
+        if (queries.length === 2) ready.resolve();
+        await ready.promise;
+        return "found " + query;
+      },
+    })],
     mcpServers: {}, history: () => [],
     handlers: { permission: async () => ({ allow: true }), question: async () => ({ answer: "" }) },
   });
@@ -161,6 +180,12 @@ try {
   const sourceTools = [...new Set(requests.flatMap((r) => (r.body?.tools ?? []).map((t) => t.function?.name)))].sort();
   console.log(JSON.stringify({ sourcesOnlyTools: sourceTools }));
   assert.deepEqual(sourceTools, ["botkins_source_search"], "the complete tool set of a sources-only session");
+  assert.deepEqual(queries.sort(), ["alpha", "beta"]);
+  const replies = requests.flatMap(r => r.body?.messages ?? []).filter(m => m.role === "tool");
+  for (const [index, query] of queries.entries()) {
+    const reply = replies.find(m => m.tool_call_id === "lookup_" + index);
+    assert.ok(reply?.content.includes("found " + query), "the result went to its original tool call");
+  }
   await sources.close();
 
   // Vault secrets and plugin hooks on the engine's own tools and an MCP server, on approve-all.

@@ -779,3 +779,93 @@ test("recorded session token measurement script reports >50% reduction and stabl
     assert.ok(trim.afterDirectChars < trim.beforeChars, `${trim.name} should be smaller after trimming`);
   }
 });
+
+test("tool_call overlaps verified reads, fences writes, and returns results in request order", async (t) => {
+  const ws = makeWorkspace(t);
+  const bot = ws.state.bots[0];
+  const chat = ws.chat(ws.createChat(bot.id));
+  const calls = [];
+  const first = Promise.withResolvers();
+  const events = [];
+  const read = async ({ i }) => {
+    calls.push("read" + i);
+    if (i === 1) await first.promise;
+    if (i === 2) throw new Error("no file");
+    calls.push("done" + i);
+    return i;
+  };
+  const tools = [
+    { name: "node_read_file", handler: read },
+    { name: "docs__lookup", family: "mcp:docs", annotations: { readOnlyHint: true }, handler: read },
+    { name: "docs__write", family: "mcp:docs", annotations: { readOnlyHint: true, destructiveHint: true }, handler: async () => {
+      calls.push("write");
+      await Promise.resolve();
+      calls.push("written");
+    } },
+  ];
+  const bridge = createDeferralBridge({ ws, bot, chat, turnTools: tools, onInnerEvent: e => events.push(e) });
+  const pending = bridge.find(t => t.name === "tool_call").handler({ calls: [
+    { name: "mcp__botkins__node_read_file", args: { i: 1 } },
+    { name: "docs__lookup", args: { i: 2 } },
+    { name: "docs__write" },
+    { name: "node_read_file", args: { i: 3 } },
+  ] });
+  await new Promise(resolve => setImmediate(resolve));
+  const before = calls.slice();
+  first.resolve();
+  const { results } = await pending;
+  assert.deepEqual(before, ["read1", "read2"]);
+  assert.deepEqual(calls, ["read1", "read2", "done1", "write", "written", "read3", "done3"]);
+  assert.deepEqual(results.map(r => r.ok ? r.result : r.error), [1, "no file", undefined, 3]);
+  const ids = type => events.filter(e => e.type === type).map(e => e.data.toolCallId);
+  const starts = ids("tool.execution_start");
+  assert.equal(new Set(starts).size, 4);
+  assert.deepEqual(ids("tool.execution_complete"), [starts[1], starts[0], starts[2], starts[3]]);
+});
+
+test("a stopped tool_call batch never dispatches queued work", async () => {
+  const stop = new AbortController();
+  const wait = Promise.withResolvers();
+  let started = 0;
+  const tools = [{ name: "node_read_file", handler: async (_, { signal }) => {
+    started++;
+    await wait.promise;
+    signal.throwIfAborted();
+  } }];
+  const bridge = createDeferralBridge({ ws: { policyFor: () => "deferred" }, turnTools: tools });
+  const pending = bridge.find(t => t.name === "tool_call").handler({
+    calls: Array.from({ length: 9 }, () => ({ name: "node_read_file" })),
+  }, { signal: stop.signal });
+  await new Promise(resolve => setImmediate(resolve));
+  stop.abort(new Error("Stopped"));
+  wait.resolve();
+  await assert.rejects(pending, /Stopped/);
+  assert.equal(started, 4);
+});
+
+test("queued reads recheck policy and a nested dispatcher always runs alone", async () => {
+  let allowed = true;
+  const dispatched = [];
+  const ws = { policyFor: (_bot, _chat, _run, _task, name) => !allowed && name === "node_read_file" ? "off" : "deferred" };
+  const batch = "apps__COMPOSIO_MULTI_EXECUTE_TOOL";
+  const tools = [
+    { name: "node_read_file", handler: async ({ i }) => {
+      dispatched.push(i);
+      await Promise.resolve();
+      allowed = false;
+      dispatched.push("end" + i);
+    } },
+    { name: batch, annotations: { readOnlyHint: true }, handler: async () => {
+      dispatched.push("nested");
+      await Promise.resolve();
+      dispatched.push("finished");
+    } },
+  ];
+  const bridge = createDeferralBridge({ ws, turnTools: tools });
+  const calls = Array.from({ length: 5 }, (_, i) => ({ name: "node_read_file", args: { i } }));
+  calls.unshift({ name: batch });
+  const { results } = await bridge.find(t => t.name === "tool_call").handler({ calls });
+  assert.deepEqual(dispatched, ["nested", "finished", 0, 1, 2, 3, "end0", "end1", "end2", "end3"]);
+  assert.equal(results[0].ok, true);
+  assert.equal(results[5].ok, false);
+});

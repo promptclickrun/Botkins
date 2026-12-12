@@ -1373,7 +1373,7 @@ export class OpenCodeProvider extends ModelProvider {
       const { url, password } = await this.connect();
       return this.client(url, password);
     }
-    const file = await this.locate();
+    const file = await this.locate({ required: true });
     if (!file) throw new Error(this.missingMessage());
     this.spawnedBinary = file;
     const port = await freePort();

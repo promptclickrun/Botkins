@@ -44,6 +44,33 @@ test("a warmed turn streams text, reports latency and requests long cache retent
   assert.equal(timed.filter(p => Number.isFinite(p.session)).length, 1);
 });
 
+test("Standard runs independent function calls from one offline model response in parallel", async t => {
+  const { session, spec, faux } = await fixture(t, { toolsFor: undefined, gateFor: undefined });
+  const calls = ["alpha", "beta"].map(query => fauxToolCall("source_search", { query }, { id: "lookup_" + query }));
+  const running = new Set();
+  let peak = 0;
+  spec.handlers = { permission: () => ({ allow: true }) };
+  spec.tools = [{
+    name: "source_search", description: "Search the sources.", readOnly: true,
+    parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+    async handler({ query }, { toolCallId }) {
+      running.add(toolCallId);
+      peak = Math.max(peak, running.size);
+      await new Promise(resolve => setImmediate(resolve));
+      running.delete(toolCallId);
+      return "found " + query;
+    },
+  }];
+  let results;
+  faux.setResponses([fauxAssistantMessage(calls, { stopReason: "toolUse" }), ctx => {
+    results = ctx.messages.filter(m => m.role === "toolResult").map(m => [m.toolCallId, m.content[0].text]);
+    return fauxAssistantMessage("Done");
+  }]);
+  await session.send({ prompt: "Search both sources" });
+  assert.equal(peak, 2);
+  assert.deepEqual(results, [["lookup_alpha", "found alpha"], ["lookup_beta", "found beta"]]);
+});
+
 test("a tool denied by the gate produces a failure without running", async t => {
   let attempted = 0;
   let executed = 0;

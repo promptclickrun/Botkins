@@ -193,9 +193,9 @@ export class BotkinsHarnessProvider extends SessionPool {
     // A tool's name only (a fixed string from the registry), never its input: for the stall log.
     return tracked(method === 'call' ? 'tool:' + String(args.toolName).slice(0,60) : method, () => entry.fn(args,s,signal));
   }
-  async warm() {
+  async warm({coding = false} = {}) {
     if (this.engineFor() === 'standard') await this.host();
-    else if (this.engineFor() === 'next') await this.next?.prewarm?.();
+    else if (this.engineFor() === 'next') await this.next?.prewarm?.({coding});
   }
   /**
    * Whether a chat's session can be opened ahead of its next message at little cost: the Next

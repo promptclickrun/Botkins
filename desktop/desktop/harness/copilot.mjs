@@ -273,7 +273,7 @@ export function copilotBody(api, body, text) {
     });
     if (changed) out = { ...out, tools };
   }
-  return changed ? JSON.stringify(out) : text;
+  return changed || text == null ? JSON.stringify(out) : text;
 }
 
 /** The address of a Copilot API endpoint, on the host the lent request was for. */

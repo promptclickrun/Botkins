@@ -315,7 +315,9 @@ export class Gateway {
             if (anthropic) tapCacheWrites(response, (split) => onTiming("cacheWrites", split));
           }
         }
-        raw = JSON.stringify(body);
+        // The original bytes are stale. Plan routes use the object directly,
+        // so only serialize when a route actually forwards JSON text.
+        raw = null;
       }
       // The runtime hanging up ends the work behind the request.
       const gone = new AbortController();
@@ -325,7 +327,7 @@ export class Gateway {
       if (keyRoute) {
         const [, id, endpoint] = keyRoute;
         if (!Object.hasOwn(KEYED, id) || !KEY_PATHS.includes(endpoint)) throw new PlanError(404, "not_found_error", "Not found");
-        return await this.keyedRequest(id, endpoint, raw, request, response, gone.signal);
+        return await this.keyedRequest(id, endpoint, raw ?? JSON.stringify(body), request, response, gone.signal);
       }
       const copilotRoute = path.match(/^\/copilot\/(.+)$/);
       if (copilotRoute) {

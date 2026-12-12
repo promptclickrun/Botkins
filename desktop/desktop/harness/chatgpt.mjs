@@ -71,7 +71,10 @@ export function planRequest(body) {
   const out = { ...body, store: false, stream: true };
   // The plan's endpoint refuses a cache retention ("Unsupported parameter"); it keeps its own.
   delete out.prompt_cache_retention;
-  if (Array.isArray(out.tools)) out.tools = out.tools.map((tool) => (tool?.type === "function" && typeof tool.strict !== "boolean" ? { ...tool, strict: false } : tool));
+  if (Array.isArray(out.tools)) {
+    if (out.tools.some(tool => tool?.type === "function")) out.parallel_tool_calls ??= true;
+    out.tools = out.tools.map((tool) => (tool?.type === "function" && typeof tool.strict !== "boolean" ? { ...tool, strict: false } : tool));
+  }
   const base = typeof out.instructions === "string" ? out.instructions : "";
   delete out.instructions;
   const input = typeof out.input === "string" ? [{ role: "user", content: out.input }] : Array.isArray(out.input) ? out.input : [];

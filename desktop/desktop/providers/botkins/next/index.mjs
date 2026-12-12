@@ -12,7 +12,7 @@ import { EngineInstall, assetFor } from "./install.mjs";
 import { trustedPrompts } from "../../../harness/next-scrub.mjs";
 import { STABLE_BRIDGE } from "../../../harness/next-names.mjs";
 import { abortBridgeTools, agentStopHook, cancelBridgeTool, errorOccurredHook, hasPreToolHook, hookAskCard, hookedTool, postToolUse, preToolUse, sessionEndHook, sessionStartHook, userPromptHook } from "./hooks.mjs";
-import { holdFor, scrubDetails, scrubText } from "../gate.mjs";
+import { scrubDetails, scrubStream, scrubText } from "../gate.mjs";
 import { contentFilterError, isContentFilterError } from "../../content-filter.mjs";
 import { advanceMeterCache, meterLine, priceOf } from "../capabilities/meter.capability.mjs";
 import { capNextRead, capNextShell } from "../output-caps.mjs";
@@ -21,6 +21,12 @@ import { nextTimings } from "../../../harness/next-timing.mjs";
 import { nextContexts } from "../../../harness/next-context.mjs";
 import { nextSessions } from "../../../harness/next-sessions.mjs";
 import { isDeepStrictEqual } from "node:util";
+
+// Load Pi's reader while the person writes or the engine starts. The module
+// is shared by all sessions. Only projectContext reads the files, on each turn.
+function warmProjectReader() {
+  void import("@earendil-works/pi-coding-agent").catch(() => {});
+}
 
 /** Every "provider\nmodel" a set of engine connections gives. */
 function modelPairs(connections) {
@@ -136,31 +142,13 @@ export class NextSession extends OpenCodeSession {
     const clean = data && typeof data === "object" ? scrubDetails(this, data) : data;
     super.emit(type, clean, id, agentId);
   }
-  /**
-   * How many characters of a live stream to hold back: the longest form a known secret can take in
-   * text (credentials.mjs scrub: as it is, JSON-escaped, URL-encoded, base64), less one. Infinity
-   * when the secrets can't be read, so nothing shows before the end (where scrubText withholds it).
-   */
-  streamHold() {
-    try {
-      const { spec } = this;
-      const supplied = typeof spec.scrubSecrets === "function" ? spec.scrubSecrets() : spec.scrubSecrets;
-      return holdFor([...(supplied ?? []), ...(spec.inference?.providers ?? []).map((p) => p.config?.apiKey), ...(this.mcpSecrets ?? [])]);
-    } catch {
-      return Infinity;
-    }
-  }
-  /** Adds one delta to a live stream and returns the scrubbed text that can be shown now. */
+  /** Keep incomplete secrets separate for each shell and each agent's reply. */
   streamText(key, delta, toolCallId, agentId) {
     const streams = (this.liveStreams ??= new Map());
-    const text = (streams.get(key)?.text ?? "") + delta;
-    // A secret that starts before the cut ends inside `text` (the tail is one shorter than any secret),
-    // so it is whole here: move the cut back until scrubbing the two halves hides what scrubbing all does.
-    let cut = Math.max(0, text.length - this.streamHold());
-    const whole = scrubText(this, text);
-    while (cut > 0 && scrubText(this, text.slice(0, cut)) + scrubText(this, text.slice(cut)) !== whole) cut--;
-    streams.set(key, { text: text.slice(cut), toolCallId, agentId });
-    return cut ? scrubText(this, text.slice(0, cut)) : "";
+    const { shown, held } = scrubStream(this, (streams.get(key)?.text ?? "") + delta);
+    if (held) streams.set(key, { text: held, toolCallId, agentId });
+    else streams.delete(key);
+    return shown;
   }
   /**
    * The engine took a steer: the reply before it has ended, so what was held back is shown. Not
@@ -653,9 +641,12 @@ export class NextSession extends OpenCodeSession {
    * chat, a changed context or a new model never rewrites the engine's config.
    */
   async agent() {
-    // The project's own guidance, as the Standard engine reads it (read on every turn, as Standard does).
-    this.project = await projectContext(this.spec, this.provider.dirs.home).catch(() => "");
-    if (this.sessionId) this.register(this.sessionId);
+    // Creation needs only the stable agent name. Read project guidance once,
+    // when the engine has assigned its id, and again for each warm turn.
+    if (this.sessionId) {
+      this.project = await projectContext(this.spec, this.provider.dirs.home).catch(() => "");
+      this.register(this.sessionId);
+    }
     return AGENT;
   }
   /** Puts this session's prompt and addresses where the gateway finds them by the engine's session id. */
@@ -674,7 +665,6 @@ export class NextSession extends OpenCodeSession {
   async instruct(api, info) {
     // A resumed session goes on as the agent whose prompt matches this turn's.
     const agent = await this.agent();
-    this.register(info.id);
     if (info.agent !== agent) await api.post("/api/session/" + info.id + "/agent", { agent });
     this.appliedAgent = agent;
     // Shell commands run with the person's own environment (home, git and gh settings), as on the
@@ -966,10 +956,13 @@ export class NextEngine extends OpenCodeProvider {
   installing() {
     for (const session of this.live) if (session.sending) session.emit("assistant.intent", { intent: "Installing the Botkins harness engine…" });
   }
-  async locate() {
+  // The shared server startup owns the check, including when several chats
+  // arrive at once. Surface the install error on startup, not on CLI probes.
+  async locate({ required = false } = {}) {
     try {
       return (await this.install.locate()).file;
-    } catch {
+    } catch (error) {
+      if (required) throw error;
       return null;
     }
   }
@@ -983,18 +976,14 @@ export class NextEngine extends OpenCodeProvider {
     return "Botkins harness (Next)" + (found?.version ? " " + found.version : "");
   }
   /** Pre-starts the engine server when the verified binary is already installed locally (never triggers a download). */
-  async prewarm() {
+  async prewarm({ coding = false } = {}) {
+    if (coding) warmProjectReader();
     if (this.running || this.starting || this.stopping) return;
     if (!this.connect) {
       const found = await this.install.findInstalled?.().catch(() => null);
       if (!found) return;
     }
     await this.server().catch(() => {});
-  }
-  /** The engine program, located (or installed) and checked first: its errors read the Botkins way. */
-  async server() {
-    if (!this.running && !this.connect) await this.install.locate();
-    return super.server();
   }
   async serverEnv({ password }) {
     for (const dir of [this.dirs.home, this.dirs.config, this.dirs.data, this.dirs.state, this.dirs.cache, this.dirs.server]) mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -1021,6 +1010,8 @@ export class NextEngine extends OpenCodeProvider {
       }
       await warm.dispose().catch(() => {});
     }
+    // A coding turn can also start without opening a chat in the window.
+    if (spec.coding && spec.folder && !spec.sourcesOnly) warmProjectReader();
     const session = new NextSession(this, spec);
     this.addConnections(spec);
     this.live.add(session);

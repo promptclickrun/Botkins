@@ -10,10 +10,12 @@ import { defineTool } from "./providers/provider.mjs";
 import {
   familyForTool as familyFor,
   isMcpServerFamily,
+  isToolVerifiedReadOnly,
   mcpServerFamilyId,
   mcpServerSlug,
   mcpServerSlugFromFamily,
   normalizeFamilyId,
+  rawMcpOperationName,
 } from "./tool-policy.mjs";
 import { markBridgeManaged } from "./activity.mjs";
 
@@ -22,6 +24,7 @@ const isValidToolFamily = (value) => Boolean(normalizeFamilyId(value) || (typeof
 export const BRIDGE_TOOL_NAMES = new Set(["tool_search", "tool_get", "tool_call"]);
 export const MAX_SEARCH_RESULTS = 8;
 export const MAX_BATCH_CALLS = 10;
+const MAX_PARALLEL_READS = 4;
 export const RECENT_RUN_LOOKBACK = 5;
 
 function matchesFamilyFilter(tool, rawFamily) {
@@ -516,16 +519,18 @@ export function createDeferralBridge({
   const turnMap = new Map(turnTools.filter((t) => t?.name && !BRIDGE_TOOL_NAMES.has(t.name)).map((t) => [t.name, t]));
   const deferredList = deferredTools.filter((t) => t?.name && turnMap.has(t.name));
 
+  // A harness may show a prefixed name. Always prefer an exact match.
+  const offeredName = (name) => {
+    const raw = typeof name === "string" ? name.trim() : "";
+    const bare = /^(?:mcp__botkins__|mcp__botkins_|botkins-)(.+)$/.exec(raw)?.[1];
+    return !turnMap.has(raw) && bare && turnMap.has(bare) ? bare : raw;
+  };
   const authorize = (name) => {
-    const toolName = typeof name === "string" ? name.trim() : "";
+    const toolName = offeredName(name);
     if (!toolName) return { ok: false, error: "Tool name is required." };
     if (BRIDGE_TOOL_NAMES.has(toolName)) {
       return { ok: false, error: `${toolName} cannot be invoked recursively through tool_call.` };
     }
-    // A model may pass the name a harness showed it (mcp__botkins__x, mcp__botkins_x, botkins-x).
-    // The bare name is used only when it is the one offered tool it can mean.
-    const bare = /^(?:mcp__botkins__|mcp__botkins_|botkins-)(.+)$/.exec(toolName)?.[1];
-    if (!turnMap.has(toolName) && bare && turnMap.has(bare)) return authorize(bare);
     const candidate = turnMap.get(toolName) ?? null;
     const decision = ws.policyFor(bot, chat, run, task, toolName, {
       ...(candidate ? { tool: candidate, family: candidate.family } : {}),
@@ -539,7 +544,12 @@ export function createDeferralBridge({
     return { ok: true, tool: candidate, name: toolName };
   };
 
-  const invokeOne = async (name, args) => {
+  const checkActive = (signal) => {
+    signal?.throwIfAborted();
+    if (task?.stopped) throw new Error("Stopped by the user.");
+  };
+  const invokeOne = async (name, args, signal) => {
+    checkActive(signal);
     if (args !== undefined && args !== null && (typeof args !== "object" || Array.isArray(args))) {
       throw new Error(`Arguments for "${name}" must be a JSON object.`);
     }
@@ -557,7 +567,7 @@ export function createDeferralBridge({
       },
     });
     try {
-      const result = await auth.tool.handler(innerArgs, { toolCallId: innerCallId });
+      const result = await auth.tool.handler(innerArgs, { toolCallId: innerCallId, signal });
       onInnerEvent?.({
         type: "tool.execution_complete",
         data: {
@@ -633,6 +643,43 @@ export function createDeferralBridge({
     },
   });
 
+  // A dispatcher can mix reads and writes even when its outer tool is
+  // marked read-only. Never run it alongside another call in the batch.
+  const parallelRead = (entry) => {
+    const tool = turnMap.get(offeredName(entry?.name));
+    return tool && isToolVerifiedReadOnly(tool.name, tool) &&
+      rawMcpOperationName(tool.name, tool).toUpperCase() !== "COMPOSIO_MULTI_EXECUTE_TOOL";
+  };
+
+  const invokeBatch = async (calls, signal) => {
+    const results = new Array(calls.length);
+    let next = 0;
+    while (next < calls.length) {
+      // Each write or unknown tool runs alone, after all earlier reads finish.
+      let end = next + 1;
+      if (parallelRead(calls[next])) {
+        while (end < calls.length && parallelRead(calls[end])) end++;
+      }
+      const worker = async () => {
+        while (next < end) {
+          const i = next++;
+          const entry = calls[i];
+          const name = typeof entry?.name === "string" ? entry.name.trim() : "";
+          try {
+            // Authorize when a slot opens, never when planning the batch.
+            const result = await invokeOne(name, entry?.args, signal);
+            results[i] = { name, ok: true, result };
+          } catch (error) {
+            checkActive(signal);
+            results[i] = { name, ok: false, error: error?.message || String(error) };
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(end - next, MAX_PARALLEL_READS) }, worker));
+    }
+    return { results };
+  };
+
   const toolCall = defineTool("tool_call", {
     family: "core",
     defer: "never",
@@ -647,7 +694,7 @@ export function createDeferralBridge({
         calls: {
           type: "array",
           maxItems: MAX_BATCH_CALLS,
-          description: "Batch of up to 10 tool calls to run in order.",
+          description: "Group independent reads together. Adjacent verified reads run in parallel. Other calls run alone in order. Results stay in request order.",
           items: {
             type: "object",
             properties: {
@@ -659,28 +706,18 @@ export function createDeferralBridge({
         },
       },
     },
-    handler: async ({ name, args, calls } = {}) => {
+    handler: async ({ name, args, calls } = {}, { signal } = {}) => {
       if (Array.isArray(calls)) {
         if (!calls.length) throw new Error("calls must contain at least one tool call.");
         if (calls.length > MAX_BATCH_CALLS) {
           throw new Error(`At most ${MAX_BATCH_CALLS} tool calls are allowed in one batch.`);
         }
-        const results = [];
-        for (const entry of calls) {
-          const innerName = typeof entry?.name === "string" ? entry.name.trim() : "";
-          try {
-            const value = await invokeOne(innerName, entry?.args ?? {});
-            results.push({ name: innerName, ok: true, result: value });
-          } catch (error) {
-            results.push({ name: innerName, ok: false, error: error?.message || String(error) });
-          }
-        }
-        return { results };
+        return invokeBatch(calls, signal);
       }
       if (!name || typeof name !== "string") {
         throw new Error("Provide either { name, args } or { calls: [{ name, args }] }.");
       }
-      return invokeOne(name, args ?? {});
+      return invokeOne(name, args, signal);
     },
   });
 

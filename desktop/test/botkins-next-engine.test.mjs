@@ -591,6 +591,10 @@ test("parity: Standard and Next give an unattended, approve-all bot the same sys
   assert.ok(nextPrompt.includes(AUTONOMY_GUIDANCE.trim()), "the exact AUTONOMY_GUIDANCE text is in the Next prompt");
   assert.match(nextPrompt, /Project guidance: run npm test\./);
   assert.doesNotMatch(nextPrompt, /opencode/i);
+  for (const prompt of [standardPrompt, nextPrompt]) {
+    assert.match(prompt, /independent work.*one response.*concurrently/);
+    assert.match(prompt, /Reuse results.*dependent or conflicting calls in order/);
+  }
   assert.equal(withoutTools(nextPrompt), withoutTools(standardPrompt));
 });
 
@@ -2642,4 +2646,65 @@ test("a connect call that fails forgets the server, so the next turn adds it aga
   assert.ok(log.connected.includes("crm"), "the next turn adds and connects it");
   assert.deepEqual([...again.unavailableServers], []);
   await again.close({ discard: true });
+});
+
+test("Next streams safe text immediately and keeps partial secrets separate for each concurrent shell", async (t) => {
+  const { provider } = await nextSetup(t);
+  const key = "a-long-token-" + "T".repeat(2000);
+  let readable = true;
+  const session = await provider.openSession(spec({ scrubSecrets() {
+    if (!readable) throw new Error("locked");
+    return [key];
+  } }));
+  const shown = [];
+  session.on(e => shown.push(e.data.deltaContent ?? e.data.text));
+  session.emit("assistant.message_delta", { deltaContent: "Running tests." });
+  session.emit("tool.shell_output", { toolCallId: "A", text: "Token: a-long-" });
+  session.emit("tool.shell_output", { toolCallId: "B", text: "Build ok." });
+  assert.deepEqual(shown, ["Running tests.", "Token: ", "Build ok."]);
+  session.emit("tool.shell_output", { toolCallId: "A", text: key.slice(7) + "." });
+  assert.equal(shown.at(-1), "•••.");
+  readable = false;
+  session.emit("assistant.message_delta", { deltaContent: "private" });
+  assert.equal(shown.length, 4);
+  session.flushStreams();
+  assert.match(shown.at(-1), /withheld/);
+});
+
+test("concurrent Next sessions share one binary check and retry it after failed startup", async (t) => {
+  let probes = 0;
+  const install = { locate: async () => {
+    probes++;
+    if (probes === 1) throw new Error("Install failed");
+    return { file: join(tempDir(t), "missing"), version: ENGINE.version };
+  } };
+  const next = new NextEngine({ dataDir: tempDir(t), bridge: new ToolBridge(), install, baseEnv: {} });
+  t.after(() => next.stop());
+  const results = await Promise.allSettled([next.server(), next.server(), next.server()]);
+  assert.equal(probes, 1);
+  for (const result of results) assert.equal(result.reason.message, "Install failed");
+  await assert.rejects(next.server(), /couldn't start/);
+  assert.equal(probes, 2);
+});
+
+test("Next registers the coding prompt once at startup and refreshes project guidance on reuse", async (t) => {
+  const { provider, next, dir } = await nextSetup(t);
+  const registrations = t.mock.method(next.registry, "set");
+  const prewarm = t.mock.method(next, "prewarm");
+  await provider.warm({ coding: true });
+  assert.equal(prewarm.mock.calls[0].arguments[0]?.coding, true);
+  assert.equal(registrations.mock.callCount(), 0, "warming the reader does not capture project instructions");
+  const guidance = join(dir, "AGENTS.md");
+  writeFileSync(guidance, "First project instruction.");
+  const session = await provider.openSession(spec({ folder: dir }));
+  await session.send({ prompt: "Start" });
+  assert.equal(registrations.mock.callCount(), 1);
+  assert.match(registered(next, session.engineId).prompt, /First project instruction/);
+  await session.close();
+  writeFileSync(guidance, "Updated project instruction.");
+  const again = await provider.openSession(spec({ folder: dir, established: true, hasReplies: true }));
+  await again.send({ prompt: "Continue" });
+  assert.equal(registrations.mock.callCount(), 2);
+  assert.match(registered(next, again.engineId).prompt, /Updated project instruction/);
+  assert.doesNotMatch(registered(next, again.engineId).prompt, /First project instruction/);
 });
