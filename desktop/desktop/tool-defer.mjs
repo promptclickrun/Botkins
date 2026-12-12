@@ -24,7 +24,13 @@ const isValidToolFamily = (value) => Boolean(normalizeFamilyId(value) || (typeof
 export const BRIDGE_TOOL_NAMES = new Set(["tool_search", "tool_get", "tool_call"]);
 export const MAX_SEARCH_RESULTS = 8;
 export const MAX_BATCH_CALLS = 10;
-const MAX_PARALLEL_READS = 4;
+export const MAX_PARALLEL_READS = 4;
+
+// A dispatcher can mix reads and writes even when its outer tool is marked read-only.
+export function parallelReadTool(tool) {
+  return !!tool && tool.name !== "tool_call" && isToolVerifiedReadOnly(tool.name, tool) &&
+    rawMcpOperationName(tool.name, tool).toUpperCase() !== "COMPOSIO_MULTI_EXECUTE_TOOL";
+}
 export const RECENT_RUN_LOOKBACK = 5;
 
 function matchesFamilyFilter(tool, rawFamily) {
@@ -643,13 +649,7 @@ export function createDeferralBridge({
     },
   });
 
-  // A dispatcher can mix reads and writes even when its outer tool is
-  // marked read-only. Never run it alongside another call in the batch.
-  const parallelRead = (entry) => {
-    const tool = turnMap.get(offeredName(entry?.name));
-    return tool && isToolVerifiedReadOnly(tool.name, tool) &&
-      rawMcpOperationName(tool.name, tool).toUpperCase() !== "COMPOSIO_MULTI_EXECUTE_TOOL";
-  };
+  const parallelRead = entry => parallelReadTool(turnMap.get(offeredName(entry?.name)));
 
   const invokeBatch = async (calls, signal) => {
     const results = new Array(calls.length);

@@ -71,6 +71,8 @@ export const PREFERENCES = {
   deviceSimulators: switches("Allow running, viewing, and controlling local and paired Node Host iOS Simulators and Android Emulators"),
   deviceSimulatorAgentControl: switches("Allow attended owner-chat bots to inspect, screenshot, and send input to running device simulators"),
   selfImprovementMaxChanges: { type: "count", min: 1, max: 10, about: "Changes one self-improvement review may make, for bots without their own number (`botkins bots learning <bot> --max-changes`): 1 to 10, or default (3)" },
+  codeMode: switches("Let Botkins Next use the execute tool to combine allowed tool calls in a JavaScript program (off by default)"),
+  cacheWarming: switches("Keep Next chats warm with a model request every 5 minutes for up to an hour (uses tokens)"),
   longPromptCache: switches("Keep a chat's prompt cache for about an hour where the provider supports it"),
   toolCallTimeoutMinutes: { type: "minutes", min: 1, max: TOOL_CALL_TIMEOUT_MAX, about: "Stop a tool that runs longer than this many minutes without progress: off, or 1 to " + TOOL_CALL_TIMEOUT_MAX },
   compactOnResumeMinutes: { type: "minutes", min: COMPACT_ON_RESUME_MIN, max: COMPACT_ON_RESUME_MAX, about: "Compact a large chat on resume after being idle this many minutes (uses the Default compaction model): off, or " + COMPACT_ON_RESUME_MIN + " to " + COMPACT_ON_RESUME_MAX },

@@ -11,6 +11,7 @@ import { request as httpsRequest } from "node:https";
 import { connect as tlsConnect } from "node:tls";
 import { isDeepStrictEqual } from "node:util";
 import { gunzipSync } from "node:zlib";
+import { setRequestPrompt } from "./request-prompt.mjs";
 import { requestToolSchema } from "../tool-schema-size.mjs";
 
 export const DEFAULT_UPSTREAM = "https://api.anthropic.com";
@@ -73,16 +74,20 @@ function decodePayload(payload) {
 
 // Claude Code can send other requests on the run's route. Only measure the request
 // containing the queried frame. Native reminders and cache markers can surround it.
-function mainRequestSchema(wire, queried) {
-  const payload = decodePayload(wire);
-  const content = payload?.messages?.findLast((msg) => msg?.role === "user")?.content;
+function matchesMainRequest(payload, queried) {
+  if (!Array.isArray(payload?.messages)) return false;
+  const content = payload.messages.findLast((msg) => msg?.role === "user")?.content;
   const blocks = typeof content === "string" ? [{ type: "text", text: content }] : content;
   if (!Array.isArray(blocks) || !queried?.length) return undefined;
   const matches = (block, wanted) => wanted.type === "tool_result"
     ? block?.type === "tool_result" && block.tool_use_id === wanted.tool_use_id
     : isDeepStrictEqual(plain(block), plain(wanted));
-  if (!blocks.some((_, i) => queried.every((wanted, j) => matches(blocks[i + j], wanted)))) return undefined;
-  return requestToolSchema(payload.tools);
+  return blocks.some((_, i) => queried.every((wanted, j) => matches(blocks[i + j], wanted)));
+}
+
+function mainRequestSchema(wire, queried) {
+  const payload = decodePayload(wire);
+  return matchesMainRequest(payload, queried) ? requestToolSchema(payload.tools) : undefined;
 }
 
 function encodePayload(body, original) {
@@ -597,7 +602,7 @@ export function upgradeCacheTtl(payload, ttl) {
 }
 
 /** Runs the full admission transform sequence on a POST /v1/messages body, failing open on errors. */
-export function transformMessagesBody(payload, queried, { oneShot = false, toolReferences = null, cacheTtl = null } = {}) {
+export function transformMessagesBody(payload, queried, { systemPrompt = null, oneShot = false, toolReferences = null, cacheTtl = null } = {}) {
   let out = payload;
   if (oneShot) out = dropMessageBreakpoints(out);
   if (toolReferences) out = restoreToolReferences(out, toolReferences);
@@ -605,6 +610,16 @@ export function transformMessagesBody(payload, queried, { oneShot = false, toolR
     out = restoreQueriedTurn(out, queried);
   } catch (error) {
     if (!(error instanceof QueriedTurnMismatch)) throw error;
+  }
+  // A provider can add its own system text after accepting the session prompt.
+  // Do not give the bot's instructions to unrelated SDK requests on the same route.
+  if (systemPrompt) {
+    let decoded;
+    try { decoded = decodePayload(out); } catch { return out; }
+    if (matchesMainRequest(decoded, queried)) {
+      setRequestPrompt(decoded, "messages", systemPrompt);
+      out = encodePayload(decoded, out);
+    }
   }
   out = stableRequestContext(out, queried);
   out = pinMessageBreakpoint(out, queried);
@@ -747,10 +762,11 @@ export class ClaudeRelay {
    * Sets the queried user frame (and optional tool_reference restoration map) for a registered run
    * before its request is sent. `cacheTtl` ("1h") upgrades the request's cache marks.
    */
-  setQueried(runId, queried, { oneShot = false, toolReferences = null, onDispatch = null, cacheTtl = null } = {}) {
+  setQueried(runId, queried, { systemPrompt = null, oneShot = false, toolReferences = null, onDispatch = null, cacheTtl = null } = {}) {
     const entry = this.runs.get(runId);
     if (!entry) return;
     entry.queried = queried ?? null;
+    entry.systemPrompt = systemPrompt;
     entry.onDispatch = onDispatch;
     entry.oneShot = Boolean(oneShot);
     entry.toolReferences = toolReferences ?? null;
@@ -798,7 +814,7 @@ export class ClaudeRelay {
             decompressed = null;
           }
           if (decompressed) {
-            const transformed = transformMessagesBody(decompressed, entry.queried, { oneShot: entry.oneShot, toolReferences: entry.toolReferences, cacheTtl: entry.cacheTtl });
+            const transformed = transformMessagesBody(decompressed, entry.queried, entry);
             decodedBody = transformed;
             if (transformed !== decompressed) {
               body = transformed;
@@ -810,7 +826,7 @@ export class ClaudeRelay {
             body = raw;
           }
         } else {
-          body = transformMessagesBody(raw, entry.queried, { oneShot: entry.oneShot, toolReferences: entry.toolReferences, cacheTtl: entry.cacheTtl });
+          body = transformMessagesBody(raw, entry.queried, entry);
           decodedBody = body;
         }
         for (const key of Object.keys(headers)) if (key.toLowerCase() === "content-length") delete headers[key];

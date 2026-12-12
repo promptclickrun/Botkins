@@ -14,7 +14,7 @@ export const BRIDGE_NAME = /^botkins-[0-9a-f]{16}$/;
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Renames `<from>_` to `<to>_` wherever a tool name can be: every string in the request. */
-function renameStrings(value, from, to) {
+function renameStrings(value, from, to, codeMode) {
   const pattern = new RegExp("\\b" + escape(from) + "_", "g");
   const walk = (item) => {
     if (typeof item === "string") return item.includes(from + "_") ? item.replace(pattern, to + "_") : item;
@@ -23,7 +23,7 @@ function renameStrings(value, from, to) {
     // engine to the model. Only copy the paths leading to a renamed string.
     let copy;
     for (const key of Object.keys(item)) {
-      const renamed = walk(item[key]);
+      const renamed = codeMode && key === "name" && item[key] === from + "_execute" ? "execute" : walk(item[key]);
       if (renamed === item[key]) continue;
       copy ??= Array.isArray(item) ? item.slice() : { ...item };
       copy[key] = renamed;
@@ -34,9 +34,9 @@ function renameStrings(value, from, to) {
 }
 
 /** The request as the model gets it: the session's bridge name is the stable one everywhere. */
-export function toModelNames(body, bridge) {
+export function toModelNames(body, bridge, codeMode = false) {
   if (!bridge || !BRIDGE_NAME.test(bridge)) return body;
-  return renameStrings(body, bridge, STABLE_BRIDGE);
+  return renameStrings(body, bridge, STABLE_BRIDGE, codeMode);
 }
 
 /**
@@ -51,8 +51,8 @@ export function toModelNames(body, bridge) {
  * Model text is never touched: only a `name` that belongs to a tool call, a tool_use block or a
  * function call is. Returns { push(chunk) -> text, flush() -> text, type(contentType) }.
  */
-export function engineNamer(bridge) {
-  const rename = (name) => (typeof name === "string" && name.startsWith(STABLE_BRIDGE + "_") ? bridge + "_" + name.slice(STABLE_BRIDGE.length + 1) : name);
+export function engineNamer(bridge, codeMode = false) {
+  const rename = (name) => codeMode && name === "execute" ? bridge + "_execute" : (typeof name === "string" && name.startsWith(STABLE_BRIDGE + "_") ? bridge + "_" + name.slice(STABLE_BRIDGE.length + 1) : name);
   const decoder = new TextDecoder();
   let stream = null;
   let buffer = "";
@@ -192,8 +192,8 @@ export function engineNamer(bridge) {
  * answers through writeHead, write and end (directly or by piping), so this covers them all. The
  * length of a renamed body changes, so a content-length is left for Node to work out.
  */
-export function renameAnswer(response, bridge) {
-  const namer = engineNamer(bridge);
+export function renameAnswer(response, bridge, codeMode = false) {
+  const namer = engineNamer(bridge, codeMode);
   const { writeHead, write, end } = response;
   response.writeHead = function (status, ...rest) {
     const headers = rest.find((item) => item && typeof item === "object");

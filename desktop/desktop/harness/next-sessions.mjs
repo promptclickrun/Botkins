@@ -14,6 +14,19 @@ export const SESSION_HEADER = "x-opencode-session-id";
 /** The stable agent's system text in the engine's config; the gateway puts the session's prompt in its place. */
 export const PROMPT_PLACEHOLDER = "<<botkins-session-prompt>>";
 
+// The native warmer appends this transient user message in all three protocols.
+// OpenCode 2.3.2 has no separate request-kind header for a keep-alive.
+export const WARMING_PROMPT = "Botkins cache keep-alive. Do no work and use no tools. Reply only with OK.";
+
+export function isWarmingRequest(body, api) {
+  const history = api === "responses" ? body?.input : body?.messages;
+  const last = Array.isArray(history) && history.at(-1);
+  if (last?.role !== "user") return false;
+  const content = last.content;
+  return content === WARMING_PROMPT || (Array.isArray(content) && content.length === 1 &&
+    (content[0]?.type === "text" || content[0]?.type === "input_text") && content[0].text === WARMING_PROMPT);
+}
+
 export class NextSessions {
   constructor() {
     this.byEngineId = new Map();
@@ -21,7 +34,7 @@ export class NextSessions {
   /**
    * Registers (or updates) one engine session.
    * @param {string} engineId  the engine's session id
-   * @param {{ owner?: object, bridge: string, prompt: string, routes: Map<string, string>, maxOutputTokens?: number }} entry
+   * @param {{ owner?: object, bridge: string, prompt: string, compactionPrompt?: string, codeMode?: boolean, canWarm?: () => boolean, routes: Map<string, string>, maxOutputTokens?: number }} entry
    *   routes: each connection's name → the session's own gateway path for it (e.g. /claude/s/<chat>).
    */
   set(engineId, entry) {

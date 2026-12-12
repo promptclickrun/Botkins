@@ -132,6 +132,7 @@ test("the generated config runs Botkins' prompt as its own agent, turns the engi
   assert.deepEqual(config.compaction, { auto: true, buffer: "30%" });
   assert.equal(config.default_agent, AGENT);
   assert.equal(config.share, "disabled");
+  assert.equal(config.warming, false, "there are no paid keep-alives by default");
   // No engine-wide tool_output limit: it would cut MCP results too, which Standard leaves whole.
   assert.equal(config.tool_output, undefined);
   assert.deepEqual(engineCompaction(undefined), { auto: true });
@@ -307,6 +308,36 @@ async function nextSetup(t, play, options = {}) {
 /** The gateway's registry entry for an engine session (harness/next-sessions.mjs). */
 const registered = (next, engineId) => next.registry.get(engineId);
 
+test("Next uses native five-minute warming for one hour, only for successful interactive chats", async (t) => {
+  const { provider, next, dirs } = await nextSetup(t);
+  const config = () => JSON.parse(readFileSync(dirs.file, "utf8")).warming;
+  assert.equal(next.cacheWarming, false);
+  next.setCacheWarming(true);
+  const chat = await provider.openSession(spec());
+  await chat.warm();
+  assert.equal(registered(next, chat.engineId).canWarm(), false, "opening a chat costs nothing");
+  assert.equal(config().interval, "5 minutes");
+  assert.equal(config().duration, "1 hour");
+  assert.match(config().prompt, /no tools/);
+  await chat.send({ prompt: "Hi" });
+  await chat.close();
+  assert.equal(registered(next, chat.engineId).canWarm(), true);
+  assert.equal(next.idleMs, 60 * 60 * 1000);
+  for (const flag of ["temporary", "unattended", "sourcesOnly"]) {
+    const other = await provider.openSession(spec({ sessionId: flag, [flag]: true }));
+    await other.send({ prompt: "Background work" });
+    assert.equal(registered(next, other.engineId).canWarm(), false, flag);
+    await other.close();
+  }
+  next.setCacheWarming(false);
+  assert.equal(registered(next, chat.engineId).canWarm(), false, "stop existing loops at the gateway too");
+  const again = await provider.openSession(spec());
+  await again.send({ prompt: "Still here" });
+  await again.close();
+  assert.equal(config(), false);
+  assert.equal(registered(next, again.engineId).canWarm(), false);
+});
+
 test("a Next turn runs as Botkins' own agent with the bot's prompt, never as the engine's, and reports its usage as the Botkins harness", async (t) => {
   const { provider, dirs, log } = await nextSetup(t, async (turn) => {
     turn.emit("session.step.ended", { tokens: { input: 120, output: 30, reasoning: 5, cache: { read: 40, write: 0 } }, cost: 0 });
@@ -392,8 +423,9 @@ test("Botkins' tools and update_plan reach the model on the bridge; a plan shows
   const [created] = log.sessions.values();
   const system = registered(provider.options.next, created.id).prompt;
   // The prompt names them with the stable name the model sees (harness/next-names.mjs), never the session's bridge.
-  assert.match(system, /- botkins_note_add: /);
-  assert.match(system, /- botkins_update_plan: /);
+  assert.match(system, /\bbotkins_note_add\b/);
+  assert.match(system, /\bbotkins_update_plan\b/);
+  assert.ok(!system.includes("Leave a note."), "the tool schema already carries its description");
   assert.ok(!system.includes(bridgeName));
   await session.setPlan([{ id: "1", title: "Read", status: "in_progress" }]);
   const plan = await session.todos();
@@ -869,7 +901,7 @@ test("a GPT model's prompt names the engine's patch tool, not edit and write; Cl
   assert.deepEqual(names("claude-sonnet-5-5"), ["read", "shell", "edit", "write", "grep", "glob"]);
   const gpt = sessionPrompt(spec(), { model: { model: "gpt-6.1-sol", source: "botkins-chatgpt" }, instructions: "" });
   assert.match(gpt, /- patch: /);
-  assert.doesNotMatch(gpt, /- edit: |- write: /);
+  assert.doesNotMatch(gpt, /- edit: |- write: |`(?:edit|write|find|bash)`/);
 });
 
 test("the engine's native web fetch is denied in every Next session, approve-all and sources-only included", async (t) => {
@@ -1659,6 +1691,7 @@ test("doDispose recomputes replacement after awaiting DELETE so a concurrent new
 });
 
 test("Next cancelTool ends a hung Botkins bridge tool without ending the turn", async (t) => {
+  const started = Promise.withResolvers();
   let toolResult;
   let releaseTurn;
   let sessionRef;
@@ -1671,7 +1704,7 @@ test("Next cancelTool ends a hung Botkins bridge tool without ending the turn", 
       headers: { "content-type": "application/json", ...cfg.headers },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "slow_tool", arguments: { x: 1 } } }),
     }).then((r) => r.json());
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await started.promise;
     const cancelled = await sessionRef.cancelTool("call-hung", "slow_tool was stopped: timed out");
     assert.equal(cancelled, true);
     toolResult = await mcpCall;
@@ -1682,7 +1715,7 @@ test("Next cancelTool ends a hung Botkins bridge tool without ending the turn", 
   const hungTool = defineTool("slow_tool", {
     description: "Hangs until cancelled.",
     parameters: { type: "object", properties: { x: { type: "number" } } },
-    handler: () => new Promise(() => {}),
+    handler: () => { started.resolve(); return new Promise(() => {}); },
   });
   sessionRef = await provider.openSession(spec({
     sessionId: "cancel-bridge-chat",

@@ -58,6 +58,8 @@ const KEYS = [
   ["deviceSimulators", "on | off", "Run and interact with local or Node Host iOS/Android simulators in the chat side pane"],
   ["deviceSimulatorAgentControl", "on | off", "Allow interactive owner-chat bots to inspect and interact with device simulators"],
   ["selfImprovementMaxChanges", "1 to 10 | default", "Changes one self-improvement review may make, for bots without their own number (default 3)"],
+  ["codeMode", "on | off", "Let Botkins Next use the execute tool to combine allowed tool calls in a JavaScript program (off by default)"],
+  ["cacheWarming", "on | off", "Keep Next chats warm with a model request every 5 minutes for up to an hour (uses tokens)"],
   ["longPromptCache", "on | off", "Keep a chat's prompt cache for about an hour where the provider supports it"],
   ["toolCallTimeoutMinutes", "off | 1 to 240", "Stop a tool that runs longer than this many minutes without progress"],
   ["compactOnResumeMinutes", "off | 5 to 1440", "Compact a large chat on resume after being idle this many minutes (uses the Default compaction model)"],

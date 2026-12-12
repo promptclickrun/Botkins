@@ -100,7 +100,9 @@ test("a session spec becomes grouped SDK 2.0 options, with the turn's handlers b
   assert.deepEqual(Object.keys(options.mcp.servers), ["files"]);
   assert.deepEqual(options.plugins.directories, ["/plugin"]);
   assert.equal(typeof options.hooks.handlers.onSessionStart, "function");
-  assert.deepEqual(options.systemMessage, { mode: "append", content: "You are Pip.\nMemory: likes teal." });
+  assert.equal(options.systemMessage.mode, "replace");
+  assert.match(options.systemMessage.content, /<prohibited_actions>/);
+  assert.ok(options.systemMessage.content.endsWith("You are Pip.\nMemory: likes teal."));
   // The SDK's request reaches Botkins in neutral terms, and the answer goes back as an SDK result.
   assert.deepEqual(await options.permissions.onRequest({ kind: "shell", fullCommandText: "ls" }, {}), {
     kind: "approve-once",

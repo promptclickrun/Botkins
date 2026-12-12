@@ -29,6 +29,7 @@
 //   while one that starts beside open sessions is ready in well under a second. So a model or
 //   approval change is applied to the open session, and nothing here opens a session only to
 //   close it again.
+import { sdkPrompt } from "../botkins/prompt.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -211,7 +212,7 @@ export function sessionOptions(spec, turn) {
       },
     },
     // The bot's instructions, then its memory (`context`), as the session began with them; see signatureOf.
-    systemMessage: { mode: "append", content: spec.instructions + (spec.context ?? "") },
+    systemMessage: { mode: "replace", content: sdkPrompt(spec.instructions + (spec.context ?? "")) },
   };
 }
 

@@ -17,6 +17,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { sdkPrompt } from "../botkins/prompt.mjs";
 import { ModelProvider, ProviderSession, usageData } from "../provider.mjs";
 import { cliEnv, findBinary, run, versionOf } from "../cli.mjs";
 import { buildInventory, resolvePrompt } from "../commands.mjs";
@@ -1350,7 +1351,18 @@ export class OpenCodeProvider extends ModelProvider {
   async serverEnv({ password }) {
     const home = join(this.dataDir, "server");
     mkdirSync(home, { recursive: true });
-    return { cwd: home, env: await cliEnv({ OPENCODE_SERVER_PASSWORD: password }) };
+    const env = await cliEnv({ OPENCODE_SERVER_PASSWORD: password });
+    // The native adapter uses build. Override its preset only in the child
+    // server. The bot's private instructions still go to its session alone.
+    let config;
+    try { config = JSON.parse(env.OPENCODE_CONFIG_CONTENT || "{}"); }
+    catch { return { cwd: home, env }; } // Let OpenCode handle non-JSON config.
+    if (!config || typeof config !== "object" || Array.isArray(config) ||
+        (config.agents != null && (typeof config.agents !== "object" || Array.isArray(config.agents)))) return { cwd: home, env };
+    config.agents ??= {};
+    config.agents.build = { ...config.agents.build, system: sdkPrompt() };
+    env.OPENCODE_CONFIG_CONTENT = JSON.stringify(config);
+    return { cwd: home, env };
   }
   /** Builds the API client for a server address. */
   client(base, password) {

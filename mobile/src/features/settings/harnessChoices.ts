@@ -1,6 +1,8 @@
 // The phone's plain logic for Settings › Harness, kept apart from the screen so it can be tested.
 import type { HarnessStatus, Preferences } from "@/link/types";
 import {
+  CACHE_WARMING_HELP,
+  CODE_MODE_HELP,
   DEFAULT_HARNESS_ENGINE,
   HARNESS_ENGINE_CHOICES,
   HARNESS_ENGINE_HELP,
@@ -13,6 +15,8 @@ import {
 import { isKnownHarness, OMP_MIGRATED_NOTICE, visibleHarnessPrograms } from "../../../../desktop/src/shared/harness";
 
 export {
+  CACHE_WARMING_HELP,
+  CODE_MODE_HELP,
   DEFAULT_HARNESS_ENGINE,
   HARNESS_ENGINE_CHOICES,
   HARNESS_ENGINE_HELP,

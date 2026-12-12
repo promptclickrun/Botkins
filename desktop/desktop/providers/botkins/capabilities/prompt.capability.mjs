@@ -1,23 +1,26 @@
 import { defineCapability } from './index.mjs';
-import { botkinsHarnessPrompt } from '../prompt.mjs';
+import { projectContext, sessionPrompt } from '../session-prompt.mjs';
+import { restorePiPrompt } from '../../../harness/request-prompt.mjs';
 
-export function promptOptionsFor(session) {
-  const spec = session?.spec ?? {};
-  const model = session?.model ?? spec.model;
-  return {
-    model,
-    coding: spec.coding,
-    sourcesOnly: spec.sourcesOnly,
-    unattended: Boolean(spec.unattended),
-    autonomous: Boolean(spec.autonomous),
-  };
+/** Standard's SDK can add system content both before a turn and while encoding a request. */
+export function promptHooks(pi, session) {
+  let prompt;
+  pi.on('before_agent_start', async () => {
+    const spec = session.spec;
+    const project = await projectContext(spec, session.provider?.agentDir).catch(() => "");
+    prompt = sessionPrompt(spec, {
+      standard: true,
+      model: session.model ?? spec.model,
+      instructions: session.instructions,
+      bridgeTools: session.tools?.values() ?? [],
+      project,
+    });
+    return { systemPrompt: prompt };
+  });
+  pi.on('before_provider_request', (event, ctx) => restorePiPrompt(event, ctx, prompt));
 }
 
 export default defineCapability({
   id: 'prompt',
-  extension(pi, ctx) {
-    pi.on('before_agent_start', e => ({
-      systemPrompt: botkinsHarnessPrompt(e.systemPrompt, ctx.session.instructions, promptOptionsFor(ctx.session)),
-    }));
-  },
+  extension(pi, ctx) { promptHooks(pi, ctx.session); },
 });

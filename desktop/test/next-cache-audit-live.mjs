@@ -1,6 +1,6 @@
 // A prompt-cache audit of the Botkins harness's Next engine: the whole app (Workspace, the engine
 // program, the gateway) against a stand-in model that records every request. No account needed.
-// Run by hand:  node test/next-cache-audit-live.mjs [--json]
+// Run by hand:  node test/next-cache-audit-live.mjs [--json] [--standard | --code-mode]
 //   BOTKINS_NEXT_BIN     a folder that keeps the installed engine between runs (about 100 MB)
 //   BOTKINS_NEXT_BINARY  an engine program to use instead of installing one
 //
@@ -25,17 +25,21 @@ import { CLEARED_MARKER } from "../desktop/providers/botkins/micro-compaction.mj
 const asJson = process.argv.includes("--json");
 // --standard runs the same chat on the Standard engine, to compare.
 const standard = process.argv.includes("--standard");
+const codeMode = process.argv.includes("--code-mode");
+assert.ok(!standard || !codeMode, "Code Mode is available only on Next");
 // Read before the fixture replaces the environment.
 const BIN = process.env.BOTKINS_NEXT_BIN;
 const BINARY = process.env.BOTKINS_NEXT_BINARY;
 
 /** A request without its cache marks: the engine moves them from request to request, and they are no part of what is cached. */
-const plain = (value) => JSON.stringify(value, (key, each) => (key === "cache_control" ? undefined : each));
+const plain = (value) => JSON.stringify(value, (key, each) => (key === "cache_control" || key === "copilot_cache_control" ? undefined : each));
 
 /** What a prompt cache reads of a request, in its order: the tools, the system text, then the conversation. */
 function cacheStream(body) {
   const items = body.messages ?? body.input ?? [];
   const system = items.filter((item) => item?.role === "system" || item?.role === "developer");
+  if (body.instructions !== undefined) system.unshift(body.instructions);
+  if (body.system !== undefined) system.unshift(body.system);
   const rest = items.filter((item) => !system.includes(item));
   return [plain(body.tools ?? []), plain(system), ...rest.map(plain)];
 }
@@ -84,6 +88,8 @@ try {
     "botkins",
     async ({ ws, bot, chat, turn }) => {
       ws.state.settings.approval = "all";
+      assert.equal(ws.state.settings.codeMode, false);
+      if (codeMode) ws.setPreferences({ codeMode: true });
       // The model meter adds a line to each tool round's newest result: on, so its lines are in the audit.
       ws.state.settings.modelMeter = "on";
       const named = (tools, name) => {
@@ -95,20 +101,28 @@ try {
       const decide = (answer, call) => {
         let asked = false;
         return ({ tools }) => {
+          assert.equal(tools.some(t => t.name === "execute"), codeMode);
           if (asked) return { text: answer };
           asked = true;
           return call(tools);
         };
       };
-      const search = (tools) => ({ name: named(tools, "wiki_search"), arguments: { query: "greenhouse" } });
+      const search = (tools) => codeMode
+        ? { name: named(tools, "execute"), arguments: { code: 'const pages = await Promise.all([tools.botkins_wiki_search({query:"greenhouse"}), tools.botkins_wiki_read({path:"notes/greenhouse.md"})]); return JSON.stringify(pages).includes("seed trays") ? "found trays" : "missing"' } }
+        : { name: named(tools, "wiki_search"), arguments: { query: "greenhouse" } };
       const read = (page) => (tools) => ({ name: named(tools, "wiki_read"), arguments: { path: page } });
       ws.wiki.write("notes/greenhouse.md", "# Greenhouse\n\n" + "The seed trays are watered at dawn. ".repeat(60) + "\n");
       // Long pages: read one after another, they pass the point where stale tool output is cleared.
       const PAGES = 12;
       for (let i = 0; i < PAGES; i++) ws.wiki.write("notes/bed-" + i + ".md", "# Bed " + i + "\n\n" + ("Row " + i + " holds basil, chard and beans, watered at dawn and checked at dusk. ").repeat(420) + "\n");
       const first = { stream: null };
-      measure("turn 1 (new chat)", (await turn("Check the greenhouse.", decide("Checked.", search))).requests, first);
-      measure("turn 2 (follow-up)", (await turn("Check it again.", decide("Checked again.", search))).requests, first);
+      const one = await turn("Check the greenhouse.", decide("Checked.", search), { tz: "Europe/London" });
+      assert.match(plain(one.requests[0].messages.at(-1)), /Time zone: Europe\/London/);
+      if (codeMode) assert.match(plain(one.requests.at(-1).messages.at(-1)), /found trays/);
+      measure("turn 1 (new chat)", one.requests, first);
+      const two = await turn("Check it again.", decide("Checked again.", search), { tz: "Pacific/Honolulu" });
+      assert.match(plain(two.requests[0].messages.at(-1)), /Time zone: Pacific\/Honolulu/);
+      measure("turn 2 (changed time zone)", two.requests, first);
       // The bot saves something to its memory: an open chat is told with its next message, and its
       // instructions stay as they began (desktop/session-prompts.mjs).
       ws.memory.save(bot.id, "The person waters the seed trays at dawn.");
@@ -141,6 +155,7 @@ try {
   const start = report[0];
   const summary = {
     engine: standard ? "standard" : "next",
+    codeMode,
     requests: report.length,
     charsSent: sent,
     charsACacheCanServe: repeated,
@@ -161,7 +176,7 @@ try {
     console.log("\n" + JSON.stringify(summary, null, 2));
   }
   // Within a chat every request repeats the whole of the one before it, but the one that clears a batch.
-  const broken = steady.filter((row) => row.kept < 0.999 && !row.step.startsWith("new chat"));
+  const broken = steady.filter((row) => row.repeats !== row.of);
   if (broken.length) {
     failed = true;
     console.error("FAILED: " + broken.length + " request(s) did not repeat the request before them: " + broken.map((row) => row.step + " (" + (100 * row.kept).toFixed(1) + "%)").join(", "));

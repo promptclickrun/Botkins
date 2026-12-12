@@ -704,6 +704,16 @@ test("preferences: toolLoading defaults to auto and switches between auto, alway
 test("preferences: harnessEngine defaults to next, records explicit pick on set, and help describes next as default", { skip }, async (t) => {
   const { botkins, workspace } = await service(t);
   assert.deepEqual((await botkins(["preferences", "show", "harnessEngine", "--json"])).json(), { harnessEngine: "next" });
+  assert.deepEqual((await botkins(["preferences", "show", "codeMode", "--json"])).json(), { codeMode: false });
+  assert.equal((await botkins(["preferences", "set", "codeMode", "on"])).exit, 0);
+  assert.equal(workspace.state.settings.codeMode, true);
+  assert.equal((await botkins(["preferences", "set", "codeMode", "off"])).exit, 0);
+  assert.equal(workspace.state.settings.codeMode, false);
+  assert.deepEqual((await botkins(["preferences", "show", "cacheWarming", "--json"])).json(), { cacheWarming: false });
+  assert.equal((await botkins(["preferences", "set", "cacheWarming", "on"])).exit, 0);
+  assert.equal(workspace.state.settings.cacheWarming, true);
+  assert.equal((await botkins(["preferences", "set", "cacheWarming", "off"])).exit, 0);
+  assert.equal(workspace.state.settings.cacheWarming, false);
   assert.equal(workspace.state.settings.harnessEnginePicked, false);
   const help = await botkins(["help", "preferences", "set"]);
   assert.equal(help.exit, 0, help.err);

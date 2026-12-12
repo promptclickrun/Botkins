@@ -1,7 +1,7 @@
 import { saveChatDisplay } from "./chatDisplay";
 import { isKnownHarness, visibleHarnessPrograms } from "./shared/harness";
 import { pairOfWork, type WorkInChat } from "./shared/workStory";
-import { HARNESS_ENGINE_CHOICES, HARNESS_ENGINE_HELP } from "./shared/harnessEngine";
+import { CACHE_WARMING_HELP, CODE_MODE_HELP, HARNESS_ENGINE_CHOICES, HARNESS_ENGINE_HELP } from "./shared/harnessEngine";
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { BotAvatar } from "./Avatar";
@@ -218,6 +218,22 @@ export function HarnessSettings({ settings, change, fail, setup = true, windows 
             <Choices label="Harness engine" value={settings.harnessEngine} options={HARNESS_ENGINE_CHOICES} onChange={(harnessEngine) => void change({ harnessEngine }).catch(fail)} />
           </div>
         </div>
+      )}
+      {harness === "botkins" && settings.harnessEngine === "next" && settings.codeMode !== undefined && (
+        <SwitchRow
+          label="Code Mode"
+          help={CODE_MODE_HELP}
+          checked={settings.codeMode === true}
+          onChange={(codeMode) => void change({ codeMode }).catch(fail)}
+        />
+      )}
+      {harness === "botkins" && settings.harnessEngine === "next" && settings.cacheWarming !== undefined && (
+        <SwitchRow
+          label="Keep chats warm"
+          help={CACHE_WARMING_HELP}
+          checked={settings.cacheWarming}
+          onChange={(cacheWarming) => void change({ cacheWarming }).catch(fail)}
+        />
       )}
       <div className="set-row">
         <div className="set-label">

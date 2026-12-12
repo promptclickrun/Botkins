@@ -128,6 +128,26 @@ test("time zone precedence resolves client message.tz -> settings.timezones.home
   assert.equal(sameMeta.includes("work:"), false);
 });
 
+test("Botkins supplies a per-turn clock without client settings and keeps owner zones private", async (t) => {
+  const { ws } = makeWorkspace(t);
+  const bot = ws.state.bots[0];
+  const chat = ws.chat(ws.createChat(bot.id));
+  const member = ws.chat(ws.createChat(bot.id, "Shared", undefined, "m1"));
+  const sent = [];
+  const session = { providerId: "botkins", send: async ({prompt}) => { sent.push(prompt); return { text: "ok" }; } };
+  const send = (c, message = {}) => ws.sendTurn(session, { id: "run", chatId: c.id, steps: [] }, { message, providerId: "botkins" }, bot, { prompt: "Hello" });
+  await send(chat);
+  assert.match(sent[0], /source: host.*local time: .*\d{4}/);
+  ws.setPreferences({ timezones: { home: "America/Chicago", work: "Asia/Tokyo" } });
+  await send(chat, { tz: "Europe/London" });
+  assert.match(sent[1], /Europe\/London .*source: client/);
+  assert.equal(sent[1].match(/local time:/g).length, 1);
+  await send(member);
+  assert.doesNotMatch(sent[2], /America\/Chicago|Asia\/Tokyo|Europe\/London/);
+  assert.match(sent[2], /UTC.*\d{4}-\d{2}-\d{2}T/);
+  assert.equal(chat.messages.length, 0);
+});
+
 test("owner turns stamp message.tz, inject per-turn metadata outside cached system prompt, expose resolve_location, and isolate non-owner chats", async (t) => {
   const sentPrompts = [];
   const fake = fakeClient(async (_sid, options) => {

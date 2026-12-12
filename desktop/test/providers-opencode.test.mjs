@@ -272,6 +272,24 @@ test("model services are looked up, connected with a key or a sign-in, and remov
   await assert.rejects(provider.disconnectService("google"), /connected outside OpenCode/);
 });
 
+test("the native OpenCode child gets Botkins' build prompt without overwriting other settings", async t => {
+  const provider = new OpenCodeProvider({ dataDir: tempDir(t) });
+  const before = process.env.OPENCODE_CONFIG_CONTENT;
+  t.after(() => {
+    if (before === undefined) delete process.env.OPENCODE_CONFIG_CONTENT;
+    else process.env.OPENCODE_CONFIG_CONTENT = before;
+  });
+  const initial = { share: "disabled", agents: { build: { mode: "primary", system: "FOREIGN" } } };
+  process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify(initial);
+  const { env } = await provider.serverEnv({ password: PASSWORD });
+  const config = JSON.parse(env.OPENCODE_CONFIG_CONTENT);
+  assert.equal(config.share, "disabled");
+  assert.equal(config.agents.build.mode, "primary");
+  assert.match(config.agents.build.system, /Botkins/);
+  assert.doesNotMatch(config.agents.build.system, /FOREIGN/);
+  assert.deepEqual(JSON.parse(process.env.OPENCODE_CONFIG_CONTENT), initial);
+});
+
 test("approval levels and the bridge become an OpenCode session's rules", () => {
   const rule = (action, effect) => ({ action, resource: "*", effect });
   assert.deepEqual(sessionRules("ask", { bridge: "botkins-abc", servers: ["crm"] }), [

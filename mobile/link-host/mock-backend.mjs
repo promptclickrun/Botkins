@@ -561,6 +561,8 @@ export function seed() {
       harnessEngine: "next",
       harnessEnginePicked: false,
       harnessDefaultsVersion: 1,
+      codeMode: false,
+      cacheWarming: false,
       longPromptCache: true,
       toolCallTimeoutMinutes: 15,
       compactOnResumeMinutes: 60,
@@ -3019,6 +3021,8 @@ export class MockBackend {
       }
       if ("harnessEngine" in rest && !["next", "standard"].includes(rest.harnessEngine)) throw new Error("Choose next or standard for the Botkins harness engine.");
       if ("harnessMigrationNotice" in rest && rest.harnessMigrationNotice !== null && rest.harnessMigrationNotice !== false) throw new Error("Invalid harness migration notice.");
+      if ("codeMode" in rest && typeof rest.codeMode !== "boolean") throw new Error("Choose on or off");
+      if ("cacheWarming" in rest && typeof rest.cacheWarming !== "boolean") throw new Error("Choose on or off");
       if ("longPromptCache" in rest && typeof rest.longPromptCache !== "boolean") throw new Error("Choose on or off");
       if ("toolCallTimeoutMinutes" in rest && !(rest.toolCallTimeoutMinutes === 0 || (Number.isInteger(rest.toolCallTimeoutMinutes) && rest.toolCallTimeoutMinutes >= 1 && rest.toolCallTimeoutMinutes <= 240))) throw new Error("Choose off, or 1 to 240 minutes.");
       if ("compactOnResumeMinutes" in rest && !(rest.compactOnResumeMinutes === 0 || (Number.isInteger(rest.compactOnResumeMinutes) && rest.compactOnResumeMinutes >= 5 && rest.compactOnResumeMinutes <= 1440))) throw new Error("Choose off, or 5 to 1440 minutes.");

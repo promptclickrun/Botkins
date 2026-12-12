@@ -75,6 +75,16 @@ test("mock backend omits omp from harnesses and maps incoming omp preferences to
   await backend.call("setPreferences", [{ harness: "omp" }]);
   assert.equal(backend.state.settings.harness, "botkins");
   assert.equal(backend.state.settings.harnessPicked, false);
+  assert.equal(backend.state.settings.codeMode, false);
+  await backend.call("setPreferences", [{ codeMode: true }]);
+  assert.equal(backend.state.settings.codeMode, true);
+  await assert.rejects(backend.call("setPreferences", [{ codeMode: "yes" }]));
+  assert.equal(backend.state.settings.cacheWarming, false);
+  await backend.call("setPreferences", [{ cacheWarming: true }]);
+  assert.equal(backend.state.settings.cacheWarming, true);
+  await backend.call("setPreferences", [{ cacheWarming: false }]);
+  assert.equal(backend.state.settings.cacheWarming, false);
+  await assert.rejects(backend.call("setPreferences", [{ cacheWarming: "yes" }]));
   assert.equal(backend.state.settings.harnessEngine, "next");
   assert.notEqual(backend.state.settings.harnessEnginePicked, true);
   assert.equal(backend.state.settings.ompMigrated, true);

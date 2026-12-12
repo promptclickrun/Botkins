@@ -7,7 +7,8 @@ import {
   resolvePromptProfile,
 } from "../desktop/providers/botkins/prompt.mjs";
 import { botkinsPrompt } from "../desktop/providers/pi/extension-shared.mjs";
-import prompt, { promptOptionsFor } from "../desktop/providers/botkins/capabilities/prompt.capability.mjs";
+import { sessionPrompt } from "../desktop/providers/botkins/session-prompt.mjs";
+import prompt from "../desktop/providers/botkins/capabilities/prompt.capability.mjs";
 
 // Pi's own prompt, cut short: preamble, then each section in its tag.
 const PI = [
@@ -19,8 +20,15 @@ const PI = [
   "<cwd>\n/work\n</cwd>",
 ].join("\n\n");
 
+const SECTIONS = {
+  tools: "<tools>\n- read: Read file contents\n</tools>",
+  rules: "<rules>\n- Use read to examine files instead of cat or sed.\n- Be concise in your responses\n</rules>",
+  project: "<project_context>\nProject rules here.\n</project_context>",
+  cwd: "<cwd>\n/work\n</cwd>",
+};
+
 test("Botkins harness prompt uses Botkins identity, 100-word brevity cap, coding rules, and persistence tail", () => {
-  const out = botkinsHarnessPrompt(PI, "You are Testy.", { model: { model: "claude-sonnet-4.5" } });
+  const out = botkinsHarnessPrompt(SECTIONS, "You are Testy.", { model: { model: "claude-sonnet-4.5" } });
   assert.ok(out.startsWith("You are an AI agent running inside " + HARNESS_IDENTITY + "."));
   assert.doesNotMatch(out, /inside pi\b/i);
   assert.doesNotMatch(out, /\bpi sdk\b/i);
@@ -40,7 +48,7 @@ test("Botkins harness prompt uses Botkins identity, 100-word brevity cap, coding
   assert.match(out, /If an initial approach fails, try alternative tools or methods before concluding the task is impossible/);
   assert.match(out, /Powered by <model name="claude-sonnet-4\.5" id="claude-sonnet-4\.5" \/>/);
 
-  // Preserves Pi's dynamic blocks and places bot instructions before closing task_completion block
+  // Preserves Botkins' dynamic blocks and places bot instructions before closing task_completion block
   assert.match(out, /<tools>\n- read: Read file contents/);
   assert.match(out, /<rules>\n- Use read to examine files instead of cat or sed\.\n- Be concise in your responses\n<\/rules>/);
   assert.ok(out.includes("<project_context>\nProject rules here.\n</project_context>"));
@@ -48,17 +56,16 @@ test("Botkins harness prompt uses Botkins identity, 100-word brevity cap, coding
   assert.ok(out.includes("You are Testy."));
   assert.ok(out.indexOf("You are Testy.") < out.indexOf("<task_completion>"));
 
-  // Non-Pi custom prompt stays untouched
-  assert.equal(botkinsHarnessPrompt("A custom prompt."), "A custom prompt.");
-  assert.equal(botkinsHarnessPrompt("A custom prompt.", "Extra."), "A custom prompt.\n\nExtra.");
-
-  // Earlier Pi 0.x opener is still recognized
-  const older = botkinsHarnessPrompt("You are an expert coding assistant operating inside pi, a coding agent harness.");
-  assert.ok(older.includes(HARNESS_IDENTITY));
+  for (const sdk of ["A custom prompt.", PI + "\n\n<addendum>FOREIGN</addendum>"]) {
+    const built = botkinsHarnessPrompt(sdk, "Extra.");
+    assert.ok(built.includes(HARNESS_IDENTITY));
+    assert.match(built, /Extra\./);
+    assert.doesNotMatch(built, /A custom prompt|FOREIGN|PI_\*|Project rules here/);
+  }
 });
 
 test("unattended mode tells the model there is no user, forbids stopping to ask, and omits interactive progress updates", () => {
-  const out = botkinsHarnessPrompt(PI, "You are Testy.", {
+  const out = botkinsHarnessPrompt(SECTIONS, "You are Testy.", {
     model: { model: "claude-opus-5.5" },
     unattended: true,
     coding: true,
@@ -105,7 +112,7 @@ test("GPT family classification covers GPT-5 codex / 5.3+ / 5.6+ / 6 / 6.1 / 6.2
     assert.equal(p.gptSimplicity, true, `${id} should enable simplicity rule`);
   }
 
-  const g6 = botkinsHarnessPrompt(PI, "You are Testy.", { model: { model: "gpt-6.2-astra" }, coding: true });
+  const g6 = botkinsHarnessPrompt(SECTIONS, "You are Testy.", { model: { model: "gpt-6.2-astra" }, coding: true });
   assert.match(g6, /Lead with the outcome\/main result/);
   assert.doesNotMatch(g6, /limit your response to 100 words or less/);
   assert.match(g6, /<editing_constraints>/);
@@ -147,7 +154,7 @@ test("Claude family classification covers Opus 4.8+, Opus/Sonnet/Haiku/Fable/Myt
     assert.equal(p.progressStyle, "claude");
   }
 
-  const c55 = botkinsHarnessPrompt(PI, "You are Testy.", { model: { model: "claude-fable-5.2" }, coding: true });
+  const c55 = botkinsHarnessPrompt(SECTIONS, "You are Testy.", { model: { model: "claude-fable-5.2" }, coding: true });
   assert.match(c55, /limit your response to 100 words or less\./);
   assert.match(c55, /Prioritize brevity\. Default to the shortest possible response/);
   assert.match(c55, /<user_progress_updates>/);
@@ -181,7 +188,7 @@ test("Gemini family classification covers Argon, Neon, Carbon, 3.5+, and future 
     assert.equal(p.progressStyle, "gemini", `${id} should enable gemini progress updates`);
   }
 
-  const gem = botkinsHarnessPrompt(PI, "You are Testy.", { model: { model: "gemini-4-neon" }, coding: true });
+  const gem = botkinsHarnessPrompt(SECTIONS, "You are Testy.", { model: { model: "gemini-4-neon" }, coding: true });
   assert.match(gem, /limit your response to 100 words or less\./);
   assert.match(gem, /<reduce_aggressive_code_changes>/);
   assert.match(gem, /Prefer explanations over code changes/);
@@ -189,7 +196,7 @@ test("Gemini family classification covers Argon, Neon, Carbon, 3.5+, and future 
 });
 
 test("sourcesOnly / non-coding sessions omit coding-only rules while keeping tone, safety, and persistence", () => {
-  const out = botkinsHarnessPrompt(PI, "You are Testy.", {
+  const out = botkinsHarnessPrompt(SECTIONS, "You are Testy.", {
     model: { model: "gemini-4-carbon" },
     sourcesOnly: true,
     coding: false,
@@ -203,10 +210,10 @@ test("sourcesOnly / non-coding sessions omit coding-only rules while keeping ton
   assert.match(out, /<task_completion>/);
 });
 
-test("standalone Pi keeps Pi's own self-description", () => {
+test("standalone Pi drops its own self-description and rules", () => {
   const out = botkinsPrompt(PI, "You are Testy.");
-  assert.match(out, /running inside pi, a coding agent harness/);
-  assert.match(out, /PI_\* environment variables/);
+  assert.doesNotMatch(out, /running inside pi|PI_\* environment variables/);
+  assert.match(out, /You are Testy\./);
 });
 
 test("the prompt capability passes session model, coding, sourcesOnly, and unattended options", async () => {
@@ -218,13 +225,25 @@ test("the prompt capability passes session model, coding, sourcesOnly, and unatt
   };
   prompt.extension({ on: (name, handler) => (handlers[name] = handler) }, { session });
   const { systemPrompt } = await handlers.before_agent_start({ systemPrompt: PI });
-  assert.equal(systemPrompt, botkinsHarnessPrompt(PI, "You are Testy.", promptOptionsFor(session)));
+  assert.match(systemPrompt, /You are Testy/);
+  assert.doesNotMatch(systemPrompt, /inside pi|Project rules here/);
+  const user = { role: "user", content: "user text" };
+  for (const payload of [
+    { messages: [{ role: "system", content: "FOREIGN" }, user] },
+    { system: "FOREIGN", messages: [user, { role: "system", content: "FOREIGN" }] },
+    { instructions: "FOREIGN", input: [user, { role: "developer", content: "FOREIGN" }] },
+  ]) {
+    const body = await handlers.before_provider_request({ payload });
+    assert.doesNotMatch(JSON.stringify(body), /FOREIGN/);
+    assert.equal(body.instructions ?? body.system ?? body.messages[0].content, systemPrompt);
+    assert.deepEqual((body.input ?? body.messages).at(-1), user);
+  }
   assert.match(systemPrompt, /unattended mode/);
   assert.match(systemPrompt, /Prefer the simplest implementation/);
 });
 
 test("approve-all (autonomous) works as if the user is away, without unattended framing", () => {
-  const out = botkinsHarnessPrompt(PI, "You are Testy.", { model: { model: "claude-opus-5.5" }, autonomous: true, coding: true });
+  const out = botkinsHarnessPrompt(SECTIONS, "You are Testy.", { model: { model: "claude-opus-5.5" }, autonomous: true, coding: true });
   assert.match(out, /may not be at the computer/);
   assert.doesNotMatch(out, /unattended mode/);
   assert.doesNotMatch(out, /Ask for guidance if uncertain/);
@@ -233,22 +252,18 @@ test("approve-all (autonomous) works as if the user is away, without unattended 
   // Progress updates still show for a person who may glance at the chat.
   assert.match(out, /<user_progress_updates>/);
   // Unattended wins when both are set.
-  const both = botkinsHarnessPrompt(PI, "", { model: { model: "claude-opus-5.5" }, autonomous: true, unattended: true });
+  const both = botkinsHarnessPrompt(SECTIONS, "", { model: { model: "claude-opus-5.5" }, autonomous: true, unattended: true });
   assert.match(both, /unattended mode/);
   assert.doesNotMatch(both, /may not be at the computer/);
   // Without approve-all the interactive prompt is unchanged.
-  const ask = botkinsHarnessPrompt(PI, "", { model: { model: "claude-opus-5.5" } });
+  const ask = botkinsHarnessPrompt(SECTIONS, "", { model: { model: "claude-opus-5.5" } });
   assert.match(ask, /Ask for guidance if uncertain/);
-  assert.match(promptOptionsForSpec({ autonomous: true }), /true/);
+  assert.match(sessionPrompt({ autonomous: true }, { standard: true }), /may not be at the computer/);
 });
-
-function promptOptionsForSpec(spec) {
-  return String(promptOptionsFor({ spec, model: { model: "x" } }).autonomous);
-}
 
 test("default-profile models (DeepSeek, Kimi, Qwen, unknown) get the tight brevity line", () => {
   for (const id of ["deepseek-v4", "kimi-k3", "qwen3-coder", "gpt-4.1", "some-new-model"]) {
-    const out = botkinsHarnessPrompt(PI, "", { model: { model: id } });
+    const out = botkinsHarnessPrompt(SECTIONS, "", { model: { model: id } });
     assert.match(out, /Prioritize brevity\. Default to the shortest possible response/, id);
   }
 });

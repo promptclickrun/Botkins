@@ -39,6 +39,25 @@ for eight 40 ms reads, the first visible chunk with a long token, and median tim
 recovery saves with 5,000 completed runs. Run `node test/botkins-next-live.mjs` for the pinned
 engine and real gateway with a local model stub. Neither measurement includes model inference time.
 
+### Code Mode
+
+With Botkins and Next selected, turn on **Code Mode** under Settings › General › Harness
+on the computer or Settings › Harness on the phone. The terminal command is
+`botkins preferences set codeMode on`. The setting defaults to off and applies on the next
+turn. Changing it once changes the tool list and starts a new cache prefix. Chat history stays.
+
+The optional `execute` tool runs a short JavaScript program with `@opencode/codemode` in a
+worker. It can call the current turn's Botkins tools, combine their results and return only
+the data the model needs. For example, in a chat with the wiki tools, a single model call
+can ask for the number of matching pages or combine several searches. Use `search("wiki")`
+in the program to see exact names and arguments. Each nested call goes through its normal
+handler, plugin hooks, permissions and secret filtering. Up to four verified reads can run
+together. Other calls run one at a time. Stop cancels the program and its pending calls.
+
+Each program has up to 32 calls including searches and 16 KiB of output. The worker has no
+direct network, file, shell or engine administration tools. File and shell calls stay in the
+regular tool list. Restricted sources-only turns, Standard and other harnesses never gain this tool.
+
 ### Next engine details
   - *Install.* The pinned release (`next/install.mjs` `ENGINE`, with each archive's SHA-256) is used from
     `botkins-harness/next/bin/<version>` first, then from PATH only when it is exactly that version,
@@ -53,29 +72,31 @@ engine and real gateway with a local model stub. Neither measurement includes mo
     folders, PATH and locale (`shellEnv`, set with the engine's session environment call), so git
     and gh read the person's settings. Both the shell and the engine get only Standard's env
     allowlist: no key or token from the app's environment reaches either.
-  - *Prompt.* Each session runs as its own hidden primary agent whose `system` is `botkinsHarnessPrompt`
-    for its model and flags, with the bot's instructions, skills and memory. `build`, `plan`, `general`
-    and `explore` are disabled. The prompt is built from the same sections as Standard's (Pi's tool
-    rules, the project's AGENTS.md through Pi's own loader, `<cwd>`), so the two engines' prompts
-    differ only in the tool list and tool names (test: `parity:` in botkins-next-engine.test.mjs).
-    Since every agent sets `system`, the engine's model-family prompts never apply.
-  - *Gateway check.* Next's connections use the gateway's `/next/...` routes (harness/next-scrub.mjs,
-    pinned to `ENGINE.version`). A request goes on only when its system content is exactly one
-    prompt the Next engine wrote (the shared `trustedPrompts` registry: each session's agent prompt
-    and the compaction prompt) followed by nothing but the engine's known blocks (`# Your Model`,
-    the date and `<env>` block, the worktree hint), which are taken out. Anything else (unknown
-    text, a missing delimiter, a prompt Botkins didn't write, extra system messages) is refused with
-    a Botkins error and logged by reason only, never forwarded. Tools that name the engine are
-    dropped, and the engine's sentence in the shell tool is taken out. The engine's `title` and
-    `summary` helpers are off; its compaction agent runs Standard's compaction prompt.
-  - *Reach.* The session's rules deny the engine's code runner, skills, web search, web fetch,
+  - *Prompt.* Both engines assemble Botkins' instructions from the bot, model, tool names,
+    skills, memory and the project's own guidance. Standard restores this text at the Pi
+    provider hook. Next runs one hidden agent with a placeholder. Botkins adds the clock to
+    each new turn, outside the reusable system prompt. Owner chats use the sending device's
+    time zone, then the home zone, then the host zone. Shared chats receive UTC.
+  - *Gateway check.* The Next gateway checks the engine session ID and the connection on
+    `/next/c/<name>`. The registered session supplies the prompt. The gateway removes SDK
+    instructions and all system and developer messages before installing that prompt.
+    Compaction uses a separate Botkins summary prompt. The pinned engine's standalone
+    date-change frames are also removed from Chat Completions and Messages. Human messages
+    and tool results stay in order. The legacy route without a session still requires a
+    recognized prompt. The engine's title and summary helpers are disabled.
+  - *Prompt caching.* Next keeps tools in a stable order, with full descriptions in the
+    schemas and a short name index in the prompt. The trailing Anthropic tool cache mark
+    stays at the end when the gateway filters tools. A verified session ID keeps ChatGPT,
+    Copilot Responses and the OpenCode relay on the same cache key across tool rounds.
+    The longer-cache preference still applies only to routes that support it.
+  - *Reach.* The session's rules deny the engine's own code runner, skills, web search, web fetch,
     browser, subagents and `opencode_*` tools (`ENGINE_DENIED`), and the gateway drops them too.
     Botkins' tools (its own web tools included), `update_plan` and `subagent_run` come through the
     bridge. GPT models get the engine's `patch` tool in place of `edit` and `write`, and their prompt
     names it (`fileTools`).
   - *Stable tool names.* The bridge's name is per session, which would make every new chat's request
-    start differently and miss the model's prompt cache. The route carries the session's bridge
-    (`/next/b/<bridge>/...`); the gateway sends the model `botkins_<tool>` (as Standard does) and
+    start differently and miss the model's prompt cache. The gateway looks up the bridge by session ID, sends
+    the model `botkins_<tool>` (or `execute` when Code Mode is enabled) and
     renames tool names in the answer back for the engine (harness/next-names.mjs). The rewrite reads
     the protocol: whole stream events however the network splits them, a chat tool name split over
     several deltas joined and renamed in its first delta, and whole JSON answers.
@@ -91,15 +112,25 @@ engine and real gateway with a local model stub. Neither measurement includes mo
     session opens (`liveOAuth` is off on Next).
   - *Auth.* The engine's providers are Botkins' gateway connections (`engineProviders`), holding only
     the run's gateway secret, in a 0600 config that is removed when the engine stops. A connection
-    whose API the engine can't speak is left out. Each session's connections are its own entries
-    (`<name>--<scope>`), because the gateway address is per session (Claude's `/s/<chat>`, a speed's path).
-  - *Warm pool and release.* Non-temporary sessions stay warm behind an idle TTL (15m) and pool cap
-    (8, LRU) on normal `close()`, keeping their bridge, scoped providers, and agent prompt ready so
+    whose API the engine can't speak is left out. The gateway keeps per-chat routes in its session registry, including Claude's
+    `/s/<chat>` and the chosen speed tier.
+  - *Keep chats warm.* Settings › General › Harness offers this for Next, independently of Code Mode.
+    Both default to off. When enabled, OpenCode's native warmer sends a temporary request every
+    five minutes for up to an hour after the last ordinary model request. A new request resets the
+    hour. A keep-alive doesn't. That's up to 11 extra provider requests per idle chat. They use
+    tokens, count toward rate limits and can cost money. A five-minute cache can expire before a
+    request arrives. The engine stops early when a provider reports more cache writes than reads.
+    The gateway limits requests to successful interactive chats, reuses their cached prefix and
+    blocks queued requests when warming is switched off. No tools run and no reply enters chat
+    history. The separate retention setting requests a longer cache lifetime without extra calls.
+  - *Warm pool and release.* Non-temporary sessions stay warm behind an idle TTL (15m locally,
+    1h for chats opted into provider warming) and pool cap
+    (8, LRU) on normal `close()`, keeping their bridge and agent prompt ready so
     unchanged follow-up turns perform 0 config writes, 0 agent polls, and 0 redundant MCP/bridge PUTs
     while refreshing per-turn handlers and syncing any changed inputs. `close({ discard: true })`,
     `temporary` sessions, `releaseSession`/`releaseSessions`, `deleteSession`, idle/cap eviction, and
-    `stop()` release the bridge and purge scoped providers, agents, trusted prompts, and result/timing
-    filters (rewriting config at once; `stop()` removes the config file). Ephemeral `sourcesOnly`
+    `stop()` release the bridge, registered session and result/timing filters.
+    `stop()` also removes the generated config file. Ephemeral `sourcesOnly`
     turns reuse the server's single empty isolated directory instead of registering unique check dirs.
     `NextSession` and `/next` gateway routes emit first-request `turn.timing` spans (`host`,
     `session`, `request`, `response`) into `turn-timing-*.jsonl`.
@@ -137,13 +168,17 @@ engine and real gateway with a local model stub. Neither measurement includes mo
     a cold cache and no second batch is cleared at once. Its meter lines are kept beside the file,
     in `<session file>.meter.json` (capabilities/meter.capability.mjs).
   - `node test/botkins-next-live.mjs` runs one real turn on the pinned engine against a stand-in model.
+  - `node test/next-warming-live.mjs` checks the opt-in schedule with the pinned engine and a
+    local model. It scales five minutes to one second and verifies the cutoff, history and opt-out.
   - `node test/next-cache-audit-live.mjs` is the prompt-cache audit: the whole app against a
     stand-in model, through tool calls, saved memory, meter lines, a batch of cleared tool output,
     a restart and a second chat. For every request it prints how much of the request before it is
     repeated byte for byte at its start (what a provider's cache can serve), where two requests
     first differ, and how much of a request is tool definitions and instructions. It fails when a
     request other than the one clearing batch repeats less than all of the one before it.
-    `--standard` runs the same chat on the Standard engine. Run it after any change to what a
+    `--standard` runs the same chat on Standard. `--code-mode` exercises scripted lookups on Next.
+    The audit checks prefix reuse, including a time zone change. The provider decides the actual
+    cache hits. Run it after any change to what a
     session is told, to its tools, or to the gateway's /next routes.
   - `node test/cache-turns-live.mjs next:copilot:claude-haiku-5.5` asks a real provider: two turns
     of one chat on this computer's sign-in, printing what the provider read from its cache beside

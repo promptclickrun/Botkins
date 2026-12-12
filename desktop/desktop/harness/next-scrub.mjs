@@ -1,10 +1,8 @@
-// The Botkins harness's Next engine (providers/botkins/next) sends its model requests through the
-// gateway under /next/... . The gateway forwards one only when its system content is exactly a
-// prompt the Next engine wrote (registered in `trustedPrompts`), followed by nothing but the
-// pinned engine's own known blocks, which are taken out. Anything else is not Botkins' prompt:
-// the request is refused (fail closed), so the model never gets a system text Botkins didn't write.
-// The engine's own tools are taken out too. The block shapes are the pinned engine's
-// (next/install.mjs ENGINE.version), and only that version runs.
+// Registered Next sessions supply their own prompt out of band. The gateway discards
+// the engine's system fields and installs Botkins' prompt on every model request.
+// The legacy route has no session registry entry, so it still requires an exact
+// trusted prompt and strips only the pinned engine's known additions.
+import { leadingSystemText, setRequestPrompt } from "./request-prompt.mjs";
 
 /** The engine version whose injected text these shapes match. */
 export const SCRUB_VERSION = "2.3.2";
@@ -105,26 +103,13 @@ function knownBlocks(text) {
  */
 export function scrubSystemText(text, trusted = trustedPrompts) {
   if (typeof text !== "string") throw new UntrustedPrompt("system text that isn't text");
-  const prompt = trusted.prefixOf(text);
-  if (!prompt) throw new UntrustedPrompt("system text that isn't a Botkins prompt");
-  // A session's placeholder becomes its own prompt (sessionPrompts).
-  const kept = trusted.keptFor?.(prompt) ?? prompt;
-  const tail = text.slice(prompt.length);
+  const kept = trusted.prefixOf(text);
+  if (!kept) throw new UntrustedPrompt("system text that isn't a Botkins prompt");
+  const tail = text.slice(kept.length);
   if (!tail) return { kept, dropped: [] };
   const dropped = tail.startsWith("\n") ? knownBlocks(tail.slice(1)) : null;
   if (!dropped) throw new UntrustedPrompt("text after the Botkins prompt that isn't the engine's known blocks");
   return { kept, dropped };
-}
-
-/**
- * What one session's request may carry as its system text: the engine's stable placeholder (which
- * becomes the session's own prompt) or one of the app's own trusted prompts (compaction's).
- */
-export function sessionPrompts(placeholder, prompt, trusted = trustedPrompts) {
-  return {
-    prefixOf: (text) => (typeof prompt === "string" && prompt && text.startsWith(placeholder) ? placeholder : trusted.prefixOf(text)),
-    keptFor: (matched) => (matched === placeholder ? prompt : matched),
-  };
 }
 
 /**
@@ -150,19 +135,35 @@ function scrubParts(parts, trusted, textOf) {
   return { kept: kept[0], dropped };
 }
 
-function scrubTools(tools, dropped) {
+const toolName = (tool) => tool?.function?.name ?? tool?.name;
+
+function scrubTools(tools, dropped, session, api) {
   if (!Array.isArray(tools)) return tools;
   for (const tool of tools) {
     const holder = tool?.function ?? tool;
     if (typeof holder?.description !== "string") continue;
     for (const sentence of TOOL_SENTENCES) holder.description = holder.description.replace(sentence, "");
   }
-  return tools.filter((tool) => {
-    const name = tool?.function?.name ?? tool?.name;
+  const kept = tools.filter((tool) => {
+    const name = toolName(tool);
     const engine = ENGINE_ONLY_TOOLS.has(name) || ENGINE_TOOL.test(JSON.stringify(tool));
     if (engine) dropped.push({ name: "tool", text: tool?.function?.name ?? tool?.name ?? "" });
     return !engine;
   });
+  if (!session || !kept.length || !kept.every(tool => typeof toolName(tool) === "string")) return kept;
+  // Tool schemas precede the entire conversation in a provider's cache. MCP
+  // servers can finish connecting in a different order after a restart. Keep
+  // the engine's single trailing Messages breakpoint at the end, even when
+  // its original tool was filtered out. Leave custom breakpoint layouts alone.
+  const last = tools.at(-1);
+  const marked = api === "messages" && tools.filter(tool => tool?.cache_control);
+  if (marked?.length && (marked.length !== 1 || marked[0] !== last)) return kept;
+  kept.sort((a, b) => toolName(a) < toolName(b) ? -1 : toolName(a) > toolName(b) ? 1 : 0);
+  if (marked?.length && last !== kept.at(-1)) {
+    kept.at(-1).cache_control = last.cache_control;
+    delete last.cache_control;
+  }
+  return kept;
 }
 
 /** Chat or Responses system/developer messages: exactly one, holding the trusted prompt. */
@@ -184,16 +185,22 @@ function scrubMessages(items, trusted, dropped) {
   return items;
 }
 
-/**
- * Checks and cleans one Next request body in place. `api` is the gateway route's format:
- * "messages" (Anthropic), "responses" or "chat". Returns what was dropped (the engine's known
- * blocks and tools). Throws UntrustedPrompt when the system content is anything but one trusted
- * Botkins prompt plus the engine's known blocks.
- */
-export function scrubNextRequest(body, api, trusted = trustedPrompts) {
-  if (!body || typeof body !== "object") throw new UntrustedPrompt("a request that isn't an object");
+/** Restore the registered prompt, or verify a legacy request against its trusted prefix. */
+export function scrubNextRequest(body, api, trusted = trustedPrompts, session = null) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new UntrustedPrompt("a request that isn't an object");
   const dropped = [];
-  if (api === "messages") {
+  if (session) {
+    if (!["chat", "responses", "messages"].includes(api)) throw new UntrustedPrompt("an unknown request format");
+    if (api === "chat" && !Array.isArray(body.messages)) throw new UntrustedPrompt("no messages");
+    const own = session.prompt;
+    if (typeof own !== "string" || !own.trim()) throw new UntrustedPrompt("no Botkins session prompt");
+    // Only the registered compaction prompt can replace the ordinary session prompt.
+    // The bytes sent upstream always come from Botkins, never from the request.
+    const head = leadingSystemText(body, api);
+    const summary = session.compactionPrompt;
+    const compact = summary && trusted.has(summary) && (head === summary || head.startsWith(summary + "\n"));
+    setRequestPrompt(body, api, compact ? summary : own, { next: true });
+  } else if (api === "messages") {
     if (Array.isArray(body.messages) && body.messages.some((m) => m?.role === "system")) throw new UntrustedPrompt("a system message among the messages");
     if (typeof body.system === "string") {
       const result = scrubSystemText(body.system, trusted);
@@ -224,7 +231,7 @@ export function scrubNextRequest(body, api, trusted = trustedPrompts) {
   } else {
     throw new UntrustedPrompt("an unknown request format");
   }
-  body.tools = scrubTools(body.tools, dropped);
+  body.tools = scrubTools(body.tools, dropped, session, api);
   if (Array.isArray(body.tools) && !body.tools.length) delete body.tools;
   return dropped;
 }

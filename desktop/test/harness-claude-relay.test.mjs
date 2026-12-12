@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import {
   breakpoints,
   ClaudeRelay,
@@ -847,4 +847,37 @@ test("the 1h cache upgrade changes only Anthropic's cache marks, never a tool's 
   assert.equal(out.messages[0].content[0].input.cache_control.ttl, "5m", "a tool's input is the model's");
   assert.equal(out.messages[1].content[0].content[0].cache_control.ttl, "1h");
   assert.equal(out.messages[1].content[1].cache_control.ttl, "1h");
+});
+
+test("the Claude relay restores the Botkins system prompt only on the matching model request", async (t) => {
+  const upstream = await startUpstream(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = Buffer.concat(chunks);
+    res.end(req.headers["content-encoding"] === "gzip" ? gunzipSync(body) : body);
+  });
+  t.after(() => upstream.close());
+  const relay = new ClaudeRelay();
+  await relay.start();
+  t.after(() => relay.stop());
+  const { url, runId } = relay.openRun(upstream.url);
+  relay.setQueried(runId, [FRAME], { systemPrompt: "Botkins owns this prompt.", cacheTtl: "1h" });
+  for (const gzip of [false, true]) {
+    const send = async (text) => {
+      const body = wire({
+        system: [{ type: "text", text: "FOREIGN preamble" }, { type: "text", text: "FOREIGN SDK directions", cache_control: { type: "ephemeral" } }],
+        messages: [{ role: "system", content: "FOREIGN system" }, { role: "user", content: text }],
+      });
+      const result = await fetch(url + "/v1/messages", {
+        method: "POST", headers: gzip ? { "content-encoding": "gzip" } : {}, body: gzip ? gzipSync(body) : body,
+      });
+      return result.json();
+    };
+    const other = await send("Unrelated request");
+    assert.doesNotMatch(JSON.stringify(other), /Botkins owns/);
+    const main = await send(FRAME.text);
+    assert.doesNotMatch(JSON.stringify(main), /FOREIGN/);
+    assert.deepEqual(main.system, [{ type: "text", text: "Botkins owns this prompt.", cache_control: MARK }]);
+    assert.deepEqual(main.messages, [{ role: "user", content: FRAME.text }]);
+  }
 });

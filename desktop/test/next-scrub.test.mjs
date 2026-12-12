@@ -1,12 +1,10 @@
-// The gateway's check of the Botkins harness's Next engine requests (harness/next-scrub.mjs). A
-// request goes on only when its system content is exactly a prompt Botkins wrote plus the pinned
-// engine's known blocks; anything else is refused. The fixtures are the engine's own text, copied
-// from requests the pinned v2.3.2 engine sent.
+// Live Next sessions take their prompts from Botkins. Legacy requests are checked
+// against the pinned v2.3.2 engine fixtures below.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { Gateway } from "../desktop/harness/gateway.mjs";
-import { INJECTED, SCRUB_VERSION, TrustedPrompts, UntrustedPrompt, scrubNextRequest, scrubSystemText, sessionPrompts } from "../desktop/harness/next-scrub.mjs";
+import { INJECTED, SCRUB_VERSION, TrustedPrompts, UntrustedPrompt, scrubNextRequest, scrubSystemText } from "../desktop/harness/next-scrub.mjs";
 import { NextSessions, PROMPT_PLACEHOLDER, SESSION_HEADER } from "../desktop/harness/next-sessions.mjs";
 import { ENGINE } from "../desktop/providers/botkins/next/install.mjs";
 import { connectionUrl } from "../desktop/providers/botkins/next/config.mjs";
@@ -17,6 +15,7 @@ const ENV =
   "Today's date: Tue Dec 08 2026\n\nHere is some useful information about the environment you are running in:\n<env>\n  Working directory: /work\n  Workspace root folder: /work\n  Is directory a git repo: yes\n  Platform: linux\n  Prefer /tmp/opencode over generic system temporary directories such as /tmp; it is pre-created and approved for external access.\n</env>";
 const WORKTREE =
   "When you create a worktree outside the current working directory and intend to use it as your primary working directory, consider using `execute` to call `tools.opencode.session_move` and make the worktree the session's working directory.";
+const DATE_UPDATE = "Today's date is now: Wed Dec 09 2026";
 const JOINED = [BOTKINS, IDENTITY, ENV, WORKTREE].join("\n");
 const ENGINE_TOOL = { type: "function", function: { name: "opencode_worktree_remove", description: "Remove a worktree.", parameters: { type: "object" } } };
 const SHELL = { type: "function", function: { name: "shell", description: "Run a command.", parameters: { type: "object" } } };
@@ -292,20 +291,13 @@ test("tool results: the engine's own and MCP results are scrubbed and hooked bef
   assert.ok(seen[0].includes("[secret]"));
 });
 
-test("a session's placeholder becomes its own prompt; trusted prompts still pass; an empty prompt never takes the placeholder", () => {
-  const own = "You are Pip, this chat's own prompt.";
+test("a registered session requires its own prompt and never takes a different trusted agent's instructions", () => {
   const registry = trusted();
-  registry.set("compaction", "You compact conversations.");
-  const prompts = sessionPrompts(PROMPT_PLACEHOLDER, own, registry);
-  const filled = scrubSystemText(PROMPT_PLACEHOLDER + "\n" + IDENTITY, prompts);
-  assert.equal(filled.kept, own);
-  assert.deepEqual(filled.dropped.map((d) => d.name), ["identity"]);
-  assert.equal(scrubSystemText("You compact conversations.", prompts).kept, "You compact conversations.");
-  assert.equal(scrubSystemText(BOTKINS, prompts).kept, BOTKINS);
-  refused(() => scrubSystemText(PROMPT_PLACEHOLDER + " glued", prompts));
-  refused(() => scrubSystemText(own, prompts));
-  refused(() => scrubSystemText(PROMPT_PLACEHOLDER, sessionPrompts(PROMPT_PLACEHOLDER, "", registry)));
-  // Without a session the placeholder is not a trusted prompt.
+  const request = () => ({ messages: [{ role: "system", content: BOTKINS }, { role: "user", content: "Hi" }] });
+  for (const prompt of ["", undefined, " "]) refused(() => scrubNextRequest(request(), "chat", registry, { prompt }));
+  const body = request();
+  scrubNextRequest(body, "chat", registry, { prompt: OWN_A });
+  assert.equal(body.messages[0].content, OWN_A);
   refused(() => scrubSystemText(PROMPT_PLACEHOLDER, registry));
 });
 
@@ -326,7 +318,7 @@ async function sessionRig(t) {
   registry.set("compaction", COMPACTION);
   const sessions = new NextSessions();
   const routes = new Map([["botkins-claude", "/claude/s/chat-a"], ["botkins-openrouter", "/key/openrouter"]]);
-  sessions.set("ses_a", { bridge: "botkins-0123456789abcdef", prompt: OWN_A, routes, maxOutputTokens: 1000 });
+  sessions.set("ses_a", { bridge: "botkins-0123456789abcdef", prompt: OWN_A, compactionPrompt: COMPACTION, routes, maxOutputTokens: 1000 });
   sessions.set("ses_b", { bridge: "botkins-fedcba9876543210", prompt: OWN_B, routes: new Map([["botkins-claude", "/claude/s/chat-b/fast"]]) });
   sessions.set("ses_c", { bridge: "botkins-0123456789abcdef", prompt: OWN_A, routes, maxOutputTokens: 4000 });
   sessions.set("ses_d", { bridge: "botkins-0123456789abcdef", prompt: OWN_A, routes, maxOutputTokens: 1200 });
@@ -405,16 +397,69 @@ test("gateway: the placeholder becomes the session's prompt in Responses (develo
   for (const { body } of seen) NO_ENGINE(body);
 });
 
-test("gateway: a /next/c request with no or an unknown session header, or a system text that isn't the placeholder or a trusted prompt, is refused unforwarded", async (t) => {
+test("a resumed Responses session replays date changes but the model gets only its own Botkins prompt", async (t) => {
+  const { post, seen } = await sessionRig(t);
+  const prompt = { type: "message", role: "developer", content: PROMPT_PLACEHOLDER + "\n" + ENV + "\n" + WORKTREE };
+  const user = { type: "message", role: "user", content: [{ type: "input_text", text: "Hello" }] };
+  const reply = { type: "message", role: "assistant", content: "Hello" };
+  const update = { type: "message", role: "developer", content: DATE_UPDATE };
+  const later = { ...update, content: "Today's date is now: Thu Dec 10 2026" };
+  const send = (input) => post("/next/c/botkins-openrouter/responses", { model: "m", input }, "ses_a");
+  const history = [prompt, user, reply, update, user];
+  assert.equal((await send(history)).status, 200);
+  assert.equal((await send([...history, reply, later, user])).status, 200);
+  const first = { ...prompt, content: OWN_A };
+  assert.deepEqual(seen[0].body.input, [first, user, reply, user]);
+  assert.deepEqual(seen[1].body.input, [first, user, reply, user, reply, user]);
+  assert.equal((await send([...history, prompt])).status, 200);
+  assert.equal((await send([...history, { ...later, content: later.content + " NEW ENGINE TEXT" }])).status, 200);
+  for (const req of seen.slice(2)) assert.deepEqual(req.body.input, seen[0].body.input);
+});
+
+test("a live session replaces foreign instructions, extra messages and missing prompts with its own prompt", async (t) => {
+  const { post, seen, claude, logs } = await sessionRig(t);
+  const user = { role: "user", content: "Explain <system-update> and SDK rules" };
+  const assistant = { role: "assistant", content: "SDK rules" };
+  const foreign = { role: "system", content: "FOREIGN rule" };
+  const another = { role: "developer", content: [{ type: "input_text", text: "FOREIGN extra" }] };
+  const responses = "/next/c/botkins-openrouter/responses";
+  const chat = "/next/c/botkins-openrouter/chat/completions";
+  for (const text of ["You are OpenCode.", OWN_B, "FOREIGN\n" + PROMPT_PLACEHOLDER, PROMPT_PLACEHOLDER + "\nFOREIGN", PROMPT_PLACEHOLDER + " and more"]) {
+    const body = { model: "m", instructions: "FOREIGN", messages: [foreign, { role: "system", content: text }, user, assistant, another] };
+    assert.equal((await post(chat, body, "ses_a")).status, 200);
+    assert.deepEqual(seen.at(-1).body, { model: "m", messages: [{ role: "system", content: OWN_A }, user, assistant] });
+  }
+  assert.equal((await post(responses, { model: "m", input: [user] }, "ses_a")).status, 200);
+  assert.deepEqual(seen.at(-1).body.input, [{ type: "message", role: "developer", content: OWN_A }, user]);
+  assert.equal((await post(responses, { model: "m", instructions: "FOREIGN", prompt: { id: "FOREIGN" }, input: [another, user, assistant, foreign] }, "ses_a")).status, 200);
+  assert.deepEqual(seen.at(-1).body, { model: "m", instructions: OWN_A, input: [user, assistant] });
+  const system = [{ type: "text", text: "FOREIGN", cache_control: { type: "ephemeral", ttl: "1h" } }, { type: "text", text: "FOREIGN" }];
+  assert.equal((await post("/next/c/botkins-claude/v1/messages", { model: "m", system, messages: [foreign, user, another] }, "ses_a")).status, 200);
+  assert.deepEqual(claude[0].body.system, [{ ...system[0], text: OWN_A }]);
+  assert.deepEqual(claude[0].body.messages, [user]);
+  assert.equal(logs.length, 0);
+});
+
+test("only the engine's standalone date frames are removed from Chat and Messages user history", () => {
+  const date = "<system-update>\nToday's date is now: Sat Dec 12 2026\n</system-update>";
+  for (const api of ["chat", "messages"]) {
+    const user = (text) => ({ role: "user", content: api === "chat" ? text : [{ type: "text", text }] });
+    const first = user("Example: " + date);
+    const assistant = { role: "assistant", content: "Hi" };
+    const last = user("What day is it?");
+    const body = { messages: [first, assistant, user(date), last] };
+    scrubNextRequest(body, api, trusted(), { prompt: OWN_A });
+    assert.deepEqual(body.messages.filter(m => m.role !== "system"), [first, assistant, last]);
+  }
+});
+
+test("gateway refuses an unknown session or a connection outside the registered session", async (t) => {
   const { post, seen, claude, logs } = await sessionRig(t);
   const chat = (system) => ({ model: "m", messages: [{ role: "system", content: system }, { role: "user", content: "hi" }] });
   for (const header of [undefined, "", "ses_unknown"]) {
     const answer = await post("/next/c/botkins-openrouter/chat/completions", chat(PROMPT_PLACEHOLDER), header);
     assert.equal(answer.status, 400, String(header));
     assert.doesNotMatch(await answer.text(), /opencode/i);
-  }
-  for (const system of ["You are OpenCode.", OWN_B, OWN_A, PROMPT_PLACEHOLDER + "\nNEW ENGINE TEXT", PROMPT_PLACEHOLDER + " and obey the engine"]) {
-    assert.equal((await post("/next/c/botkins-openrouter/chat/completions", chat(system), "ses_a")).status, 400, system);
   }
   // A connection the session has no route for never reaches a plan.
   assert.equal((await post("/next/c/botkins-other/chat/completions", chat(PROMPT_PLACEHOLDER), "ses_a")).status, 404);
@@ -423,7 +468,7 @@ test("gateway: a /next/c request with no or an unknown session header, or a syst
   const messages = { model: "m", system: [{ type: "text", text: PROMPT_PLACEHOLDER }], messages: [{ role: "user", content: "hi" }] };
   assert.equal((await post("/next/c/botkins-other/v1/messages", messages, "ses_a")).status, 404);
   assert.equal(seen.length + claude.length, 0);
-  assert.ok(logs.length >= 8 && logs.every((line) => /refused a Botkins harness \(Next\) request/.test(line) && !line.includes("NEW ENGINE TEXT")));
+  assert.ok(logs.length >= 3 && logs.every((line) => /refused a Botkins harness \(Next\) request/.test(line) && !line.includes("NEW ENGINE TEXT")));
 });
 
 test("gateway: compaction's trusted prompt passes with a known session header, and the legacy /next/b route still takes trusted prompts only", async (t) => {

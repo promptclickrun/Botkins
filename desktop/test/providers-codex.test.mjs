@@ -238,6 +238,8 @@ test("a turn starts a thread, streams the reply and its work, and reports what i
     [started.model, started.cwd, started.approvalPolicy, started.sandbox, started.developerInstructions, started.serviceName, started.ephemeral],
     ["gpt-x", "/work", "untrusted", "read-only", "You are Pip.\nMemory: likes teal.", "botkins", undefined],
   );
+  assert.match(started.baseInstructions, /Botkins/);
+  assert.match(started.baseInstructions, /<prohibited_actions>/);
   assert.deepEqual(Object.keys(started.config).sort(), ["mcp_servers." + BRIDGE, "mcp_servers.crm"]);
   assert.match(started.config["mcp_servers." + BRIDGE].url, /^http:\/\/127\.0\.0\.1:\d+\/mcp\//);
   const [turn] = sent("turn/start");
