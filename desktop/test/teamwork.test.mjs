@@ -75,7 +75,8 @@ test("asking a teammate runs it in its own session and returns its reply to the 
   const sent = log.sent.find((s) => s[0] === helper)[1];
   assert.equal(sent, "Message from Pip (Everyday helper):\nFind sources on tide tables\n\nWhat they need back: three links");
   assert.doesNotMatch(sent, /Research tide tables/, "the chat itself is not passed on");
-  assert.match(system(log, helper), /^You are Scout, Research partner\./);
+  // Botkins' SDK preamble and safety rules come first, then the teammate's own identity.
+  assert.match(system(log, helper), /^You are an AI agent working in the Botkins app\.\n[\s\S]*\n\nYou are Scout, Research partner\./);
   // The same whoever asks, so the teammate's session keeps one prompt; the message names the asker.
   assert.match(system(log, helper), /A teammate is asking for your help on the person's behalf; each message says which one\./);
   assert.doesNotMatch(system(log, helper), /Pip/);
