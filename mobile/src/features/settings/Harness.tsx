@@ -11,6 +11,8 @@ import { useApp } from "@/state/store";
 import { Button, EmptyState, Group, Label, Loading, Page, Row, space, T, useOnShow, useTheme } from "@/ui";
 import { ChoiceMenu } from "./Chat";
 import {
+  CACHE_WARMING_HELP,
+  CODE_MODE_HELP,
   FEATURED_HARNESS,
   HARNESS_ENGINE_HELP,
   HARNESS_ENGINE_OPTIONS,
@@ -57,6 +59,8 @@ export default function HarnessSettings() {
   const shown = useOnShow();
   const revision = useApp((state) => state.parts.revs?.providers);
   const capable = useCapability(SIGNIN_CAPABILITY);
+  const [code, holdCode] = useHeld(settings && { codeMode: settings.codeMode });
+  const [warming, holdWarming] = useHeld(settings && { cacheWarming: settings.cacheWarming });
   const [cache, holdCache] = useHeld(settings && { longPromptCache: settings.longPromptCache });
   const [programs, setPrograms] = useState<HarnessStatus[]>([]);
   // "Other harnesses" starts open when one of them is in use, so a person never hunts for their own choice.
@@ -158,6 +162,34 @@ export default function HarnessSettings() {
           </Group>
           <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
             {HARNESS_ENGINE_HELP[settings.harnessEngine]}
+          </T>
+        </View>
+      )}
+      {currentHarness === "botkins" && settings.harnessEngine === "next" && settings.codeMode !== undefined && (
+        <View>
+          <Group>
+            <Row
+              title="Code Mode"
+              toggled={code?.codeMode === true}
+              onToggle={(codeMode) => void holdCode({ codeMode }, () => api.setPreferences({ codeMode }))}
+            />
+          </Group>
+          <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
+            {CODE_MODE_HELP}
+          </T>
+        </View>
+      )}
+      {currentHarness === "botkins" && settings.harnessEngine === "next" && settings.cacheWarming !== undefined && (
+        <View>
+          <Group>
+            <Row
+              title="Keep chats warm"
+              toggled={warming?.cacheWarming === true}
+              onToggle={(cacheWarming) => void holdWarming({ cacheWarming }, () => api.setPreferences({ cacheWarming }))}
+            />
+          </Group>
+          <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
+            {CACHE_WARMING_HELP}
           </T>
         </View>
       )}

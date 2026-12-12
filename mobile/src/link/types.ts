@@ -2328,6 +2328,8 @@ export type Preferences = {
   ompMigrated?: boolean | null;
   /** Keep prompt cache longer: on (the default), a chat's prompt cache is kept for about an hour instead of five minutes where the provider supports it. Missing on an older computer. */
   longPromptCache?: boolean;
+  codeMode?: boolean;
+  cacheWarming?: boolean;
   /** Stop a tool that runs longer than this many minutes without progress (default 15, 0 = off). Missing on an older computer. */
   toolCallTimeoutMinutes?: number;
   /** Idle window in minutes before resuming a large chat compacts its prior context with the compaction model (default 60, 0 = off). Missing on an older computer. */

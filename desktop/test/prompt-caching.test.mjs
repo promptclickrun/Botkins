@@ -50,7 +50,8 @@ test("a memory save and a wiki edit between two turns leave the system prompt by
   assert.doesNotMatch(sent[1], /Wiki|Q4|Ship the release/);
   assert.doesNotMatch(sent[2], /context updated/, "what was told isn't told again");
   // The runtime was given the same system message each time it opened the session again.
-  assert.equal(log.configs.get(chatId).systemMessage.content, specs[0].instructions + specs[0].context);
+  assert.equal(log.configs.get(chatId).systemMessage.mode, "replace");
+  assert.ok(log.configs.get(chatId).systemMessage.content.endsWith(specs[0].instructions + specs[0].context));
 });
 
 test("a change to the bot's own instructions starts the session's prompt afresh", async (t) => {

@@ -37,9 +37,9 @@ import { COPILOT_ENDPOINTS, copilotBody, copilotHeaders, copilotUrl } from "./co
 import { completion } from "./opencode.mjs";
 import { KEYED, KEY_PATHS } from "../providers/keyed/config.mjs";
 import { speedLedger } from "../pricing/index.mjs";
-import { scrubNextRequest, sessionPrompts, trustedPrompts as appTrustedPrompts, UntrustedPrompt } from "./next-scrub.mjs";
+import { scrubNextRequest, trustedPrompts as appTrustedPrompts, UntrustedPrompt } from "./next-scrub.mjs";
 import { bridgeRoute, renameAnswer, toModelNames } from "./next-names.mjs";
-import { connectionRoute, nextSessions as appNextSessions, PROMPT_PLACEHOLDER, SESSION_HEADER } from "./next-sessions.mjs";
+import { connectionRoute, isWarmingRequest, nextSessions as appNextSessions, SESSION_HEADER } from "./next-sessions.mjs";
 import { filterResults, resultFilters as appResultFilters, UncheckedResults } from "./next-results.mjs";
 import { nextTimings as appNextTimings } from "./next-timing.mjs";
 import { tapCacheWrites } from "./next-cache-writes.mjs";
@@ -63,13 +63,6 @@ function applyLongCacheTtl(body) {
   }
 }
 
-/**
- * The longer prompt cache (Settings › Keep prompt cache longer) on a Next request, as Pi asks for it
- * on the Standard engine: cache_control ttl "1h" on Anthropic Messages (a Claude plan, Copilot's
- * Claude), prompt_cache_retention "24h" on Copilot's OpenAI APIs (copilot.mjs copilotBody takes it
- * out again where Copilot refuses it, for both engines). ChatGPT's plan and key providers keep the
- * default, as on Standard (harness/index.mjs PI_PLANS, keyCompat).
- */
 /** Caps a request's reply length at a session's own limit (maxOutputTokens), in whichever field the format uses. */
 function clampOutput(body, max) {
   if (!Number.isInteger(max) || max <= 0) return;
@@ -85,6 +78,13 @@ function clampOutput(body, max) {
   else if (typeof thinking.budget_tokens === "number" && thinking.budget_tokens > reply - 1024) body.thinking = { ...thinking, budget_tokens: reply - 1024 };
 }
 
+/**
+ * The longer prompt cache (Settings › Keep prompt cache longer) on a Next request, as Pi asks for it
+ * on the Standard engine: cache_control ttl "1h" on Anthropic Messages (a Claude plan, Copilot's
+ * Claude), prompt_cache_retention "24h" on Copilot's OpenAI APIs (copilot.mjs copilotBody takes it
+ * out again where Copilot refuses it, for both engines). ChatGPT's plan and key providers keep the
+ * default, as on Standard (harness/index.mjs PI_PLANS, keyCompat).
+ */
 function applyLongCache(body, api, path) {
   if (api === "messages" && (path.startsWith("/claude") || path === "/copilot/v1/messages")) applyLongCacheTtl(body);
   else if ((path === "/copilot/responses" || path === "/copilot/chat/completions") && body.prompt_cache_retention === undefined) body.prompt_cache_retention = "24h";
@@ -256,12 +256,22 @@ export class Gateway {
       let nextTiming = null;
       if (next) {
         const api = path.endsWith("/messages") ? "messages" : path.endsWith("/responses") ? "responses" : "chat";
+        const warming = connection && isWarmingRequest(body, api);
+        // The native scheduler is server-wide. A loop can outlive a disabled
+        // setting or a released chat. Never send these requests to the plan.
+        if (warming && !nextSession?.canWarm?.()) throw new PlanError(403, "permission_error", "Cache warming is off for this session.");
         try {
           // A request on a connection route belongs to a session Botkins started, or to none.
           if (connection && !nextSession) throw new UntrustedPrompt("a request from no Botkins session");
           // A known session asking on a connection it wasn't given: there's nowhere to send it.
           if (connection && !nextSession.routes?.has(connection.connection)) throw new PlanError(404, "not_found_error", "Not found");
-          scrubNextRequest(body, api, nextSession ? sessionPrompts(PROMPT_PLACEHOLDER, nextSession.prompt, this.trustedPrompts) : this.trustedPrompts);
+          scrubNextRequest(body, api, this.trustedPrompts, nextSession);
+          // The compatible Chat adapter omits the key, so the OpenCode relay would create
+          // a fresh upstream session on every tool step. Use the verified engine id (also
+          // Next's normal Responses key) only on routes that support conversation affinity.
+          if (nextSession && (path === "/opencode/chat/completions" || path === "/copilot/responses" || path.startsWith("/chatgpt/"))) {
+            body.prompt_cache_key = request.headers[SESSION_HEADER];
+          }
           clampOutput(body, nextSession?.maxOutputTokens);
         } catch (error) {
           if (!(error instanceof UntrustedPrompt)) throw error;
@@ -281,19 +291,19 @@ export class Gateway {
         // Stale tool output cleared and only the newest images sent, per session and in batches so
         // the cached prefix holds, as the Standard engine does (next-context.mjs).
         const retention = bridge ? this.nextTimings?.getRetention?.(bridge) : undefined;
-        const fitted = fitNextRequest(body, api, bridge ? this.nextContexts?.state(bridge) ?? null : null, { cacheRetention: retention ?? "short" });
+        const fitted = fitNextRequest(body, api, bridge ? this.nextContexts?.state(bridge) ?? null : null, { cacheRetention: retention ?? "short", warming });
         // Kept with the chat, so a restart of Botkins sends the same again (next-context.mjs).
-        if (bridge) this.nextContexts?.keep?.(bridge, fitted.changed);
+        if (bridge && !warming) this.nextContexts?.keep?.(bridge, fitted.changed);
         // The model sees one stable name for Botkins' tools, so its prompt cache holds across chats;
         // the engine gets its own names back in the answer.
         if (bridge) {
-          body = toModelNames(body, bridge);
-          renameAnswer(response, bridge);
+          body = toModelNames(body, bridge, nextSession?.codeMode);
+          renameAnswer(response, bridge, nextSession?.codeMode);
           if (retention === "long") {
             applyLongCache(body, api, path);
             longCache = true;
           }
-          const onTiming = this.nextTimings?.get(bridge);
+          const onTiming = !warming && this.nextTimings?.get(bridge);
           if (onTiming) {
             nextTiming = onTiming;
             try { onTiming("request", Date.now()); } catch {}

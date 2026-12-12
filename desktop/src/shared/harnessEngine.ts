@@ -24,6 +24,12 @@ export const HARNESS_ENGINE_CHOICES: { id: HarnessEngine; name: string }[] = [
   { id: "standard", name: "Standard" },
 ];
 
+export const CODE_MODE_HELP =
+  "Lets bots use execute to combine allowed Botkins tools in a short JavaScript program and send only the result to the model. This can save tokens on multi-step tasks.";
+
+export const CACHE_WARMING_HELP =
+  "Sends a request every 5 minutes for up to an hour after a chat goes quiet. This can speed up replies, but uses tokens and may cost extra.";
+
 export const HARNESS_ENGINE_HELP: Record<HarnessEngine, string> = {
   next: "Default. Runs the Botkins harness on the Next engine, installed on first use. A chat's next reply uses it.",
   standard: "Runs the Botkins harness on the Standard engine. A chat's next reply uses it.",

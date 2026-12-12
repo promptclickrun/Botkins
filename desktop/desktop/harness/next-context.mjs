@@ -427,7 +427,7 @@ function conversation(body, api) {
  * session's state nothing is cleared: a sweep that isn't remembered would bust the cache each time.
  * Returns { reapplied, cleared, reason }.
  */
-export function compactNextResults(body, api, state, { cacheRetention = "short", now = Date.now() } = {}) {
+export function compactNextResults(body, api, state, { cacheRetention = "short", now = Date.now(), warming = false } = {}) {
   if (!state || !body || typeof body !== "object") return { reapplied: 0, cleared: 0, reason: null };
   const { entries, results } = conversation(body, api);
   let reapplied = 0;
@@ -438,6 +438,9 @@ export function compactNextResults(body, api, state, { cacheRetention = "short",
     found.msg.content = [{ type: "text", text: stub }];
     reapplied++;
   }
+  // At five minutes a short cache already looks cold. A keep-alive must
+  // replay earlier edits without initiating a new sweep that loses the prefix.
+  if (warming) return { reapplied, cleared: 0, reason: null };
   // Fewer results than at the last sweep: the engine compacted or the chat was rebuilt. The prefix is
   // new (its cache cold), so it may be swept at once, as a fresh session.
   if (state.resultsAtSweep !== null && results.size < state.resultsAtSweep) state.resultsAtSweep = null;
@@ -467,10 +470,10 @@ export function compactNextResults(body, api, state, { cacheRetention = "short",
  * session's (NextContexts.state), or null without a bridge. Returns { reapplied, cleared, reason,
  * imagesLeftOut, changed }.
  */
-export function fitNextRequest(body, api, state, { cacheRetention = "short", now = Date.now() } = {}) {
+export function fitNextRequest(body, api, state, { cacheRetention = "short", now = Date.now(), warming = false } = {}) {
   const mark = () => (state ? state.cleared.size + ":" + state.images.evicted.size + ":" + state.resultsAtSweep : "");
   const before = mark();
-  const compacted = compactNextResults(body, api, state, { cacheRetention, now });
+  const compacted = compactNextResults(body, api, state, { cacheRetention, now, warming });
   const imagesLeftOut = capNextImages(body, api, state?.images ?? null);
   if (state) state.lastAt = now;
   // `changed`: the session's state now says to send something other than before (NextContexts.keep).

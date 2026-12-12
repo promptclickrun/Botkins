@@ -8,8 +8,7 @@ import { buildInventory, resolvePrompt } from "../../commands.mjs";
 import { resumeOrRecover } from "../../sessions.mjs";
 import { skillChoices, skillSupport } from "../../skills.mjs";
 import { capImages, createImageCapState, MAX_IMAGES } from "../../pi/extension-shared.mjs";
-import { botkinsHarnessPrompt } from "../prompt.mjs";
-import { promptOptionsFor } from "../capabilities/prompt.capability.mjs";
+import { promptHooks } from "../capabilities/prompt.capability.mjs";
 import { harnessShell } from "../shell.mjs";
 import { harnessRead } from "../output-caps.mjs";
 import { compactionSettingsForWindow } from "../micro-compaction.mjs";
@@ -97,7 +96,7 @@ export class BotkinsHarnessSession extends ProviderSession {
       return;
     }
     for (const [name, config] of Object.entries(this.servers)) pi.registerMcpServer(name, config);
-    pi.on("before_agent_start", event => ({ systemPrompt: botkinsHarnessPrompt(event.systemPrompt, this.instructions, promptOptionsFor(this)) }));
+    promptHooks(pi, this);
     timingHooks(pi, this);
     meterHooks(pi, this);
     const imageState = createImageCapState();
@@ -218,7 +217,7 @@ export class BotkinsHarnessSession extends ProviderSession {
     const packages = packagesFor(spec);
     const resourceLoader = new DefaultResourceLoader({ cwd, agentDir, settingsManager, noExtensions: true, noSkills: true, noThemes: true,
       additionalExtensionPaths: packages.map(p => p.path),
-      systemPromptOverride: () => undefined, appendSystemPromptOverride: () => [], noPromptTemplates: true, noContextFiles: spec.sourcesOnly || !spec.coding, extensionFactories: factories });
+      systemPromptOverride: () => undefined, appendSystemPromptOverride: () => [], noPromptTemplates: true, noContextFiles: true, extensionFactories: factories });
     await resourceLoader.reload();
     // A package that fails to load is left out, as Pi leaves out a broken `-e` extension. Botkins' own must load.
     const error = resourceLoader.getExtensions().errors.find(e => !packageOf(e.path, packages));

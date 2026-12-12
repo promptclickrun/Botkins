@@ -1,15 +1,5 @@
-import { botkinsPrompt } from "../pi/extension-shared.mjs";
-
 /** How the Botkins harness names itself in the opening line of the system prompt. */
 export const HARNESS_IDENTITY = "the Botkins harness inside the Botkins Agent app";
-
-// Pi's own opener (1.x wording and the earlier "expert ... operating inside pi" one).
-const PI_OPENER = /\b(?:running|operating) inside pi, a coding agent harness\b/i;
-// Pi's bash and PowerShell guideline. Botkins doesn't set PI_* variables in this harness.
-const PI_ENV_RULE = /^[ \t]*-[ \t]+You can inspect PI_\* environment variables[^\n]*(?:\n|$)/gm;
-
-// Pi emits `<tools>...</tools>`, `<rules>...</rules>`, `<project_context>...</project_context>`, `<cwd>...</cwd>`.
-const PI_TAG_BLOCK = (tag) => new RegExp(`<${tag}>[\\s\\S]*?<\\/${tag}>`, "g");
 
 /** Normalizes a model selection or id string down to its lowercase bare model slug (without provider prefixes or `:tags`). */
 function bareModelId(model) {
@@ -182,13 +172,7 @@ export function isGpt5PromptProfile(model) {
   return resolvePromptProfile(model).gptProse;
 }
 
-/** Pulls out a single XML-tagged block from Pi's base prompt, or empty string if absent. */
-function extractBlock(text, tag) {
-  const match = new RegExp(`<${tag}>[\\s\\S]*?<\\/${tag}>`).exec(text);
-  return match ? match[0] : "";
-}
-
-/** Extracts the list of tool names from Pi's `<tools>` section, if present. */
+/** Extracts the list of tool names from the session's `<tools>` section, if present. */
 function extractToolNames(toolsBlock) {
   const names = new Set();
   for (const match of String(toolsBlock ?? "").matchAll(/^\s*-\s+([a-zA-Z0-9_.-]+)\s*:/gm)) {
@@ -234,16 +218,16 @@ function buildIdentitySection({ unattended, autonomous, profile, modelLabel, cod
   const searchAndDelegation = [
     "# Search and delegation",
     "* Give subagents (`subagent_run`) and teammates (`ask_teammate`) comprehensive context; response-brevity rules do not apply to their prompts.",
-    "* Search files/text only in the working directory or its descendants unless absolutely necessary. For code, prefer: `find` > `grep` with a glob > `bash`.",
+    "* Search files/text only in the working directory or its descendants unless absolutely necessary. Prefer file search tools over shell commands.",
   ].join("\n");
 
   const toolEfficiency = [
     "# Tool usage efficiency",
     "CRITICAL: Maximize tool efficiency:",
-    "* For simple searches, reads, or edits requiring only 2-5 direct calls, use `grep`, `find`, `read`, `edit` yourself; delegate only complex/long work that benefits from separate context, since subagents add latency.",
+    "* For simple searches, reads, or edits requiring only 2-5 direct calls, use the available tools yourself. Delegate complex work that benefits from separate context.",
     "* **USE PARALLEL TOOL CALLING** for independent work. Group reads, searches, and checks in one response so they can run concurrently.",
     "* Reuse results to save round trips. Run dependent or conflicting calls in order.",
-    "* Chain related bash commands with `&&` instead of separate calls.",
+    "* Chain related shell commands with `&&` instead of separate calls.",
     "* Suppress verbose output (use `--quiet`, `--no-pager`, pipe to `grep`/`head` when appropriate).",
     "* Batching does not replace investigation; take as many turns as needed to understand before acting.",
     "* Default subagents to waiting for their result (`subagent_run` default); use `async: true` only while doing independent work, not to poll while idle.",
@@ -317,11 +301,11 @@ function buildCodeChangeRules({ profile }) {
   ].join("\n\n");
 }
 
-function buildGuidelines({ unattended, autonomous, coding }) {
+function buildGuidelines({ unattended, autonomous, coding, patch }) {
   const tips = [
     "* Reflect on command output before proceeding to the next step",
     "* Clean up temporary files at end of task",
-    ...(coding ? ["* Use `read`/`edit` for existing files (not `write` - avoid data loss)"] : []),
+    ...(coding && !patch ? ["* Use `read`/`edit` for existing files (not `write` - avoid data loss)"] : []),
     ...(!unattended && !autonomous ? ["* Ask for guidance if uncertain"] : []),
     "* Do not create markdown files for planning, notes, or tracking unless explicitly requested.",
   ];
@@ -345,7 +329,18 @@ function buildSafetySection() {
   ].join("\n\n");
 }
 
-function buildRuntimeGuidance({ profile, coding, unattended, autonomous }) {
+// An SDK with its own native tools gets the bot's instructions and Botkins' safety
+// rules without the SDK's preset persona or the built-in engines' tool-specific advice.
+export function sdkPrompt(instructions = "") {
+  return [
+    "You are an AI agent working in the Botkins app.",
+    buildSafetySection(),
+    "Run independent tool calls concurrently when possible. Keep dependent or conflicting calls in order.",
+    instructions,
+  ].filter(Boolean).join("\n\n");
+}
+
+function buildRuntimeGuidance({ profile, coding, unattended, autonomous, patch }) {
   const blocks = [];
 
   if (coding) {
@@ -355,7 +350,8 @@ function buildRuntimeGuidance({ profile, coding, unattended, autonomous }) {
           "<editing_constraints>",
           "- Default to ASCII; add Unicode only when clearly justified and already used by the file.",
           "- Comment rarely and succinctly when code is not self-explanatory; explain non-obvious logic, never obvious actions.",
-          "- Use `edit` or `write` for manual file creation/edits, not shell commands; use `read`/`edit` instead of Python when they suffice. Formatting commands and bulk-edit tools are exempt.",
+          patch ? "- Read relevant files before making changes with `patch`." :
+            "- Use `edit` or `write` for manual file changes. Prefer `read` and `edit` to Python when they suffice. Formatting commands and bulk-edit tools are exempt.",
           "- The worktree may be dirty: never revert changes you did not make unless explicitly requested. Ignore unrelated changes; in files you touch, read and integrate them. If unexpected changes conflict with the task, stop and ask; otherwise continue.",
           "- Do not amend commits unless explicitly requested.",
           "- Never use destructive commands such as `git reset --hard` or `git checkout --` without explicit user request/approval.",
@@ -520,28 +516,10 @@ function buildLastInstructions({ unattended, autonomous, coding }) {
   return parts.join("\n\n");
 }
 
-/**
- * The system prompt for a Botkins harness session.
- *
- * Replaces Pi's default coding-assistant boilerplate with Botkins' Copilot-CLI-derived harness
- * prompt, adapting tone, code-change rules, progress updates, and guardrails by model family
- * (`resolvePromptProfile`) and execution mode (interactive vs unattended), while preserving Pi's
- * dynamic `<tools>`, `<rules>`, `<project_context>`, `<skills>`, and `<cwd>` blocks and leaving
- * non-Pi custom prompts untouched.
- */
-export function botkinsHarnessPrompt(system, extra = "", options = {}) {
-  const cleaned = botkinsPrompt(system).replace(PI_ENV_RULE, "");
-  if (!PI_OPENER.test(cleaned)) {
-    return extra ? cleaned + "\n\n" + extra : cleaned;
-  }
-
-  const toolsBlock = extractBlock(cleaned, "tools");
-  const rulesBlock = extractBlock(cleaned, "rules");
-  const projectContextBlock = extractBlock(cleaned, "project_context");
-  const skillsBlock = extractBlock(cleaned, "skills");
-  const cwdBlock = extractBlock(cleaned, "cwd");
-  const toolNames = extractToolNames(toolsBlock);
-
+/** Build from Botkins' own structured sections. SDK prompt strings are never an input. */
+export function botkinsHarnessPrompt({ tools, rules, cwd, project, skills } = {}, extra = "", options = {}) {
+  const toolNames = extractToolNames(tools);
+  const patch = toolNames.has("patch");
   const sourcesOnly = options.sourcesOnly === true;
   const coding = options.coding !== undefined
     ? Boolean(options.coding) && !sourcesOnly
@@ -554,28 +532,17 @@ export function botkinsHarnessPrompt(system, extra = "", options = {}) {
     ? options.model.trim()
     : (options.model?.model ? String(options.model.model).trim() : "");
 
-  // Keep any extra blocks Pi or an extension may have appended outside the known tags.
-  const remainder = cleaned
-    .replace(/^[^\n]*\n?/, "") // drop Pi's opener line
-    .replace(PI_TAG_BLOCK("tools"), "")
-    .replace(PI_TAG_BLOCK("rules"), "")
-    .replace(PI_TAG_BLOCK("project_context"), "")
-    .replace(PI_TAG_BLOCK("skills"), "")
-    .replace(PI_TAG_BLOCK("cwd"), "")
-    .trim();
-
   const sections = [
     buildIdentitySection({ unattended, autonomous, profile, modelLabel, coding }),
-    toolsBlock,
-    rulesBlock,
-    cwdBlock,
+    tools,
+    rules,
+    cwd,
     ...(coding ? [buildCodeChangeRules({ profile })] : []),
-    buildGuidelines({ unattended, autonomous, coding }),
+    buildGuidelines({ unattended, autonomous, coding, patch }),
     buildSafetySection(),
-    buildRuntimeGuidance({ profile, coding, unattended, autonomous }),
-    projectContextBlock,
-    skillsBlock,
-    remainder,
+    buildRuntimeGuidance({ profile, coding, unattended, autonomous, patch }),
+    project,
+    skills,
     extra ? String(extra).trim() : "",
     buildLastInstructions({ unattended, autonomous, coding }),
   ].filter(Boolean);

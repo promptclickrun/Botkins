@@ -261,7 +261,9 @@ test("a turn runs Claude Code with Botkins' instructions, tools and servers, and
   assert.deepEqual([o.cwd, o.model, o.effort, o.permissionMode, o.includePartialMessages, o.persistSession, o.strictMcpConfig], ["/work", "opus", "high", "default", true, true, true]);
   assert.deepEqual(o.thinking, { type: "adaptive", display: "summarized" });
   assert.deepEqual(o.settingSources, [], "the person's own Claude Code settings never apply to a bot");
-  assert.deepEqual(o.systemPrompt, { type: "preset", preset: "claude_code", append: "You are Pip.\nMemory: likes teal." });
+  assert.equal(typeof o.systemPrompt, "string");
+  assert.match(o.systemPrompt, /<prohibited_actions>/);
+  assert.ok(o.systemPrompt.endsWith("You are Pip.\nMemory: likes teal."));
   assert.deepEqual([o.sessionId, o.resume], [uuidFor("chat-1"), undefined], "a new conversation is given its id");
   assert.equal(o.mcpServersDelivery, "initialize", "server addresses and secrets stay off the command line");
   assert.deepEqual(Object.keys(o.mcpServers).sort(), [BRIDGE, "crm", "files"]);
@@ -320,13 +322,13 @@ test("a conversation resumes its session, a coding chat reads its project's sett
   const a = log.queries.at(-1).options;
   assert.deepEqual([a.permissionMode, a.allowDangerouslySkipPermissions], ["bypassPermissions", true]);
   assert.deepEqual(a.settingSources, [], "a folder's own settings are never loaded: its rules and hooks could approve or run things without asking");
-  assert.match(a.systemPrompt.append, /in CLAUDE\.md:\n<project-instructions>\nUse tabs, not spaces\.\n<\/project-instructions>/, "its instructions are read by Botkins and passed along");
+  assert.match(a.systemPrompt, /in CLAUDE\.md:\n<project-instructions>\nUse tabs, not spaces\.\n<\/project-instructions>/, "its instructions are read by Botkins and passed along");
   assert.equal(projectInstructions(join(dir, "nowhere")), "");
   writeFileSync(join(dir, "AGENTS.md"), "Be brief.");
   assert.match(projectInstructions(dir), /in AGENTS\.md:[\s\S]*Be brief\./);
   const chat = await provider.openSession(spec({ sessionId: "plain", folder: project }));
   await chat.send({ prompt: "Hi" });
-  assert.doesNotMatch(log.queries.at(-1).options.systemPrompt.append, /project-instructions/, "only a coding chat reads the folder's instructions");
+  assert.doesNotMatch(log.queries.at(-1).options.systemPrompt, /project-instructions/, "only a coding chat reads the folder's instructions");
   assert.equal(a.effort, undefined, "a thinking level the model doesn't have is left to the model");
   assert.equal(a.thinking, undefined, "and summarized thinking is only asked of a model that has it");
 
@@ -346,7 +348,7 @@ test("a conversation resumes its session, a coding chat reads its project's sett
   const c = log.queries.at(-1).options;
   assert.deepEqual([c.resume, c.sessionId], [undefined, uuidFor("chat-1")]);
   // The transcript comes once, before the message, never in the system prompt (sent with every turn).
-  assert.doesNotMatch(c.systemPrompt.append, /earlier-conversation|User: Hi/);
+  assert.doesNotMatch(c.systemPrompt, /earlier-conversation|User: Hi/);
   assert.match(log.queries.at(-1).prompt, /^\[Botkins: this conversation continues from earlier\.[^\n]*\n<earlier-conversation>\nUser: Hi\n\nAssistant: Hello\n<\/earlier-conversation>\n\nStill there\?$/);
   // A first turn that failed after Claude Code saved the session is resumed, not started twice.
   const retry = await provider.openSession(spec({ sessionId: "chat-2" }));
@@ -590,8 +592,8 @@ test("a chat on a Claude model runs through the workspace with Botkins' tools on
   assert.ok(called.names.includes("memory_read") && called.names.includes("wiki_search"));
   assert.equal(called.allowed.behavior, "allow");
   const options = log.queries.at(-1).options;
-  assert.match(options.systemPrompt.append, /Pip/);
-  assert.match(options.systemPrompt.append, /Your skills:\n(?:- .+\n)*- today-panel: /);
+  assert.match(options.systemPrompt, /Pip/);
+  assert.match(options.systemPrompt, /Your skills:\n(?:- .+\n)*- today-panel: /);
   assert.ok(called.names.includes("skill_read"));
   assert.deepEqual(options.skills, [], "the skills of the person's own Claude Code are not a bot's");
   assert.equal(options.effort, "max");

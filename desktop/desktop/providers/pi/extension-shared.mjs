@@ -1,3 +1,5 @@
+import { restorePiPrompt } from "../../harness/request-prompt.mjs";
+import { sdkPrompt } from "../botkins/prompt.mjs";
 import { readFileSync } from "node:fs";
 
 export const ASK = "botkins:permission";
@@ -11,15 +13,9 @@ export const INVENTORY = "botkins:inventory";
 const INVENTORY_POLL_MS = 150;
 const INVENTORY_WATCH_MS = 10000;
 
-/** Keep Botkins' prompt while leaving out a harness section that only describes the harness itself. */
-export function botkinsPrompt(system, extra = "") {
-  const own = (Array.isArray(system) ? system : [String(system ?? "")])
-    .map((section) => String(section)
-      .replace(/(?:\n\n)?<docs>\n[\s\S]*?\n<\/docs>/g, "")
-      .trim())
-    .filter(Boolean)
-    .join("\n\n");
-  return extra ? own + "\n\n" + extra : own;
+/** Ignore Pi's preamble and extensions. The workspace supplies the bot's complete instructions. */
+export function botkinsPrompt(_system, extra = "") {
+  return sdkPrompt(extra);
 }
 
 function sessionReader(file) {
@@ -222,13 +218,16 @@ export function makeBotkinsExtension(file) {
       }
     };
     register(first.servers);
+    let prompt;
     pi.on("before_agent_start", async (event, ctx) => {
       const now = read() ?? first;
       register(now.servers);
       syncSourcesOnlyTools(now);
       publishInventory(ctx);
-      return { systemPrompt: botkinsPrompt(event.systemPrompt, String(now.prompt ?? "")) };
+      prompt = botkinsPrompt(event.systemPrompt, String(now.prompt ?? ""));
+      return { systemPrompt: prompt };
     });
+    pi.on("before_provider_request", (event, ctx) => restorePiPrompt(event, ctx, prompt));
     pi.on("tool_call", async (event, ctx) => {
       const name = String(event.toolName);
       const info = typeof pi.getAllTools === "function" ? pi.getAllTools().find((tool) => tool.name === name) : undefined;

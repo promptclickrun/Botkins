@@ -10,6 +10,7 @@
 // sessions.json remembers which one belongs to which Botkins session, and the message ids a
 // fork needs. Botkins' own tools reach Claude through the tool bridge
 // (desktop/providers/toolbridge.mjs), as an MCP server named "botkins".
+import { sdkPrompt } from "../botkins/prompt.mjs";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -279,11 +280,7 @@ class ClaudeSession extends ProviderSession {
       })();
       const options = await this.options({
         abortController: abort,
-        systemPrompt: {
-          type: "preset",
-          preset: "claude_code",
-          append: spec.instructions + this.skills.instructions + (spec.coding ? projectInstructions(spec.folder) : "") + (spec.context ?? ""),
-        },
+        systemPrompt: sdkPrompt(spec.instructions + this.skills.instructions + (spec.coding ? projectInstructions(spec.folder) : "") + (spec.context ?? "")),
         ...(exists ? { resume: record.ref } : { sessionId: record.ref }),
         ...(spec.handlers && {
           canUseTool: (toolName, toolInput, hints) => this.decide(toolName, toolInput, hints),
@@ -663,7 +660,7 @@ class ClaudeSession extends ProviderSession {
     try {
       const options = await this.options({
         abortController: abort,
-        systemPrompt: { type: "preset", preset: "claude_code", append: this.spec.instructions + (this.spec.context ?? "") },
+        systemPrompt: sdkPrompt(this.spec.instructions + (this.spec.context ?? "")),
         ...(exists && { resume: record.ref, forkSession: true }),
         persistSession: false,
         mcpServers: {},
@@ -697,7 +694,7 @@ class ClaudeSession extends ProviderSession {
     const { query } = await this.provider.sdk();
     const { record, exists } = await this.target();
     if (!exists) return;
-    const options = await this.options({ resume: record.ref, mcpServers: {}, permissionMode: "dontAsk", systemPrompt: { type: "preset", preset: "claude_code", append: this.spec.instructions } });
+    const options = await this.options({ resume: record.ref, mcpServers: {}, permissionMode: "dontAsk", systemPrompt: sdkPrompt(this.spec.instructions) });
     for await (const event of query({ prompt: "/compact", options })) if (event.type === "result") break;
   }
   async todos() {

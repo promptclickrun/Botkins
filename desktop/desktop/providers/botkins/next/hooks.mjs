@@ -149,13 +149,13 @@ export function abortBridgeTools(session, reason = "Stopped by the user.") {
 export function hookedTool(session, tool) {
   return {
     ...tool,
-    handler: async (args) => {
+    handler: async (args, { toolCallId, signal } = {}) => {
       // Registered before the first wait, so Stop (abortBridgeTools) reaches a call still in its
       // hook or approval, and a second call of the same tool can't take this call's id.
       const turn = session.turn;
       const active = (session.activeBridgeCalls ??= new Set());
       const entry = {
-        toolCallId: matchCallId(session, tool.name, args ?? {}),
+        toolCallId: toolCallId ?? matchCallId(session, tool.name, args ?? {}),
         toolName: tool.name,
         input: args ?? {},
         controller: new AbortController(),
@@ -163,6 +163,13 @@ export function hookedTool(session, tool) {
       };
       // Avoid unhandled rejection if cancel happens right as handler resolves.
       entry.cancelled.promise.catch(() => {});
+      // Nested Code Mode calls also end when their program stops or leaves a promise behind.
+      const abort = () => {
+        entry.controller.abort(signal.reason);
+        entry.cancelled.reject(signal.reason);
+      };
+      if (signal?.aborted) abort();
+      else signal?.addEventListener("abort", abort, { once: true });
       active.add(entry);
       // As the Standard engine's Gate rechecks `admitted()` after each wait.
       const admit = () => {
@@ -195,6 +202,7 @@ export function hookedTool(session, tool) {
         const text = typeof result === "string" ? result : result == null ? "" : JSON.stringify(result);
         return postToolUse(session, tool.name, pre.input, text, false, resolvedId);
       } finally {
+        signal?.removeEventListener("abort", abort);
         active.delete(entry);
       }
     },

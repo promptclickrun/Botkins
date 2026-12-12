@@ -718,6 +718,7 @@ export class Workspace {
         this.harnessMigrationPending = true;
       }
     }
+    this.configureNextWarming();
     // Staying on: a workspace from before the choice has the usual one, and a damaged one too.
     try {
       this.state.settings.background = backgroundField(this.state.settings.background);
@@ -1626,6 +1627,10 @@ export class Workspace {
     // Connected, but no models listed yet: asked again at the next look.
     return false;
   }
+  configureNextWarming() {
+    const { harnessEngine, cacheWarming } = this.state.settings;
+    this.providers.byId.get(BOTKINS)?.next?.setCacheWarming?.(harnessEngine === "next" && cacheWarming === true);
+  }
   setPreferences(patch) {
     this.state.settings = changeSettings(this.state.settings, patch);
     if (patch && patch.harness === "omp") {
@@ -1646,6 +1651,7 @@ export class Workspace {
         this.state.settings.harnessDefaultsVersion = HARNESS_DEFAULTS_VERSION;
       }
     }
+    if (patch && (Object.hasOwn(patch, "cacheWarming") || Object.hasOwn(patch, "harnessEngine") || patch.harness === "omp")) this.configureNextWarming();
     if (patch && Object.hasOwn(patch, "pricing")) this.prices.apply(this.state.settings.pricing?.overrides);
     if (patch && Object.hasOwn(patch, "proactive")) this.proactive.sync();
     if (patch && Object.hasOwn(patch, "tasksCreatorReviewExisting") && patch.tasksCreatorReviewExisting === true) {
@@ -2420,16 +2426,15 @@ export class Workspace {
     return Object.keys(out).length ? out : null;
   }
 
-  /**
-   * Per-turn time zone metadata line attached to owner turn messages outside the cached system prompt prefix.
-   * Never included for non-owner-only chats (member, shared, or channel chats).
-   */
-  turnTimeZoneMetadata(chat, run, task) {
-    if (!chat || !isOwnerOnlyChat(this, chat)) return "";
+  /** Keep the clock outside the cached prompt. Shared chats never receive the owner's time zones. */
+  turnTimeZoneMetadata(chat, run, task, { botkins = false, privateContext = true } = {}) {
+    if (!privateContext || !chat || !isOwnerOnlyChat(this, chat)) {
+      return botkins ? "[Botkins time (UTC) " + new Date().toISOString() + "]" : "";
+    }
     const runMsg = run ? chat.messages.find((m) => m.role === "user" && m.runId === run.id) : null;
     const messageTz = task?.message?.tz ?? run?.recovery?.tz ?? runMsg?.tz ?? undefined;
     const tzSettings = this.state.settings?.timezones;
-    if (!messageTz && !tzSettings?.home && !tzSettings?.work) return "";
+    if (!botkins && !messageTz && !tzSettings?.home && !tzSettings?.work) return "";
     return formatTurnTimeZoneMetadata({
       messageTz,
       settings: this.state.settings,
@@ -2737,10 +2742,11 @@ export class Workspace {
           const steerTz = this.ownerMessageTz(chat, item);
           const steerLoc = this.ownerMessageLocation(chat, item);
           if (steerLoc && task.run?.id) this.turnLocations.set(task.run.id, steerLoc);
-          const steerMeta = steerTz && isOwnerOnlyChat(this, chat)
-            ? formatTurnTimeZoneMetadata({ messageTz: steerTz, settings: this.state.settings, hostZone: localZone() }) + "\n\n"
+          const botkins = task.providerId === "botkins";
+          const steerMeta = steerTz || botkins
+            ? this.turnTimeZoneMetadata(chat, null, { message: { tz: steerTz } }, { botkins, privateContext: !agentOriginOf(item) })
             : "";
-          const accepted = await task.deliverSteer({ prompt: steerMeta + quotedPrompt(authored, item.quote) + (refs.context || ""), attachments: [...attachments, ...mentioned] });
+          const accepted = await task.deliverSteer({ prompt: (steerMeta ? steerMeta + "\n\n" : "") + quotedPrompt(authored, item.quote) + (refs.context || ""), attachments: [...attachments, ...mentioned] });
           if (!accepted) {
             if (task.deliverSteer && !task.stopped && !task.ended) {
               item.steer = false;
@@ -5283,6 +5289,7 @@ export class Workspace {
       ...(hosted && { inference: hosted.inference }),
       approval: access.agent ? "ask" : this.effectiveApproval(chat),
       autonomous: !access.agent && this.effectiveApproval(chat) === "all",
+      ...(provider.id === "botkins" && this.state.settings.codeMode === true && { codeMode: true }),
       // How long a provider that can choose keeps the prompt cache (Settings › General › Keep prompt cache longer).
       cacheRetention: this.state.settings.longPromptCache === false ? "short" : "long",
       // Auto-compaction threshold (% of context window, default 50%) and retention floor (% kept verbatim, default 20%).
@@ -5957,6 +5964,7 @@ export class Workspace {
         // Re-check after awaiting: a deliberate user change may have landed while checking.
         if (harnessDefaultsMigrationState(this.state.settings) !== "migrate") return false;
         applyHarnessDefaultsMigration(this.state.settings);
+        this.configureNextWarming();
         if (this.state.settings.ompMigrated) delete this.state.settings.harnessMigrationNotice;
         this.save();
         return true;
@@ -6835,10 +6843,11 @@ export class Workspace {
     // Botkins' own note (a continuation) is not from the person, so no speaker is put in front of it.
     const { note, ...sent } = input;
     let prompt = note ? input.prompt : this.speakerPrompt(input.prompt, chat, run, task, { labelled: isGroup(chat) });
-    if (!note && !agentOriginOf(task) && isOwnerOnlyChat(this, chat)) {
-      const tzMeta = this.turnTimeZoneMetadata(chat, run, task);
-      if (tzMeta) prompt = prompt + "\n\n" + tzMeta;
-    }
+    const tzMeta = this.turnTimeZoneMetadata(chat, run, task, {
+      botkins: session.providerId === "botkins",
+      privateContext: !note && !agentOriginOf(task),
+    });
+    if (tzMeta) prompt = prompt + "\n\n" + tzMeta;
     // The person's goal leads are offered on the person's turns: an outside agent's message neither
     // reads them nor marks one offered.
     if (!note && !agentOriginOf(task) && !run?.scheduleId && !run?.panelId && !run?.taskId && typeof input.prompt === "string") {

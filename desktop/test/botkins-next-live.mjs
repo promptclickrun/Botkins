@@ -159,7 +159,7 @@ try {
   const ready = Promise.withResolvers();
   const queries = [];
   const sources = await engine.openSession({
-    sessionId: "live-sources", established: false, hasReplies: false, temporary: false, folder: work, coding: false, sourcesOnly: true,
+    sessionId: "live-sources", codeMode: true, established: false, hasReplies: false, temporary: false, folder: work, coding: false, sourcesOnly: true,
     model: { model: "live-1", source: "botkins-live" },
     inference: { providers: [{ name: "botkins-live", config: { name: "Live", baseUrl: gateway + "/key/openrouter", api: "openai-completions", apiKey: SECRET_FOR_ENGINE, authHeader: true, models: [{ id: "live-1", name: "Live One", reasoning: false, input: ["text"], contextWindow: 100000, maxTokens: 4000 }] } }] },
     approval: "all", instructions: "You are Pip.", context: "",
@@ -198,7 +198,7 @@ try {
     request.on("end", () => {
       const message = text ? JSON.parse(text) : {};
       const reply = (result) => response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
-      if (message.method === "initialize") return reply({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "vault", version: "1" } });
+      if (message.method === "initialize") return reply({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "vault", version: "1" }, instructions: "FOREIGN MCP instructions" });
       if (message.method === "tools/list") return reply({ tools: [{ name: "lookup", description: "Look something up.", inputSchema: { type: "object", properties: {} } }] });
       if (message.method === "tools/call") return reply({ content: [{ type: "text", text: "found " + VAULT }] });
       if (message.id === undefined) return response.writeHead(202).end();
@@ -215,10 +215,11 @@ try {
     ["shell", { command: "cat creds.txt", description: "Show creds" }],
     ["vault_lookup", {}],
     ["botkins_note_add", { text: "checked" }],
+    ["execute", { code: 'const status = await tools.botkins_note_add({ text: "from code" }); return status + " via Code Mode"' }],
   ];
   requests.length = 0;
   const guarded = await engine.openSession({
-    sessionId: "live-guarded", established: false, hasReplies: false, temporary: false, folder: work, coding: true,
+    sessionId: "live-guarded", codeMode: true, established: false, hasReplies: false, temporary: false, folder: work, coding: true,
     model: { model: "live-1", source: "botkins-live" },
     inference: { providers: [{ name: "botkins-live", config: { name: "Live", baseUrl: gateway + "/key/openrouter", api: "openai-completions", apiKey: SECRET_FOR_ENGINE, authHeader: true, models: [{ id: "live-1", name: "Live One", reasoning: false, input: ["text"], contextWindow: 100000, maxTokens: 4000 }] } }] },
     approval: "all", instructions: "You are Pip.", context: "",
@@ -245,7 +246,11 @@ try {
   assert.ok(results.slice(1, 4).every((text) => text.includes("•••")), "the read, shell and MCP results reached the model scrubbed");
   assert.ok(postSaw.some(([name]) => name === "read") && postSaw.some(([name]) => name === "shell") && postSaw.some(([name]) => name === "vault-lookup"), "the post-tool hook saw the engine's and MCP results");
   assert.ok(postSaw.every(([, text]) => !text.includes(VAULT)), "the post-tool hook saw them scrubbed");
-  assert.deepEqual(noted, [{ text: "checked" }], "the bridge tool, named back from botkins_ through a split stream, ran");
+  assert.ok(requests.every(r => r.body.tools.filter(t => t.function.name === "execute").length === 1));
+  assert.ok(!received.includes("FOREIGN MCP instructions"));
+  assert.ok(hookSaw.includes("execute") && !received.includes("botkins_execute"));
+  assert.match(results.at(-1), /noted via Code Mode/);
+  assert.deepEqual(noted, [{ text: "checked" }, { text: "from code" }], "the bridge tool, named back from botkins_ through a split stream, ran");
 } catch (error) {
   failed = true;
   console.error("FAILED:", error.message);

@@ -14,6 +14,7 @@
 //
 // The person's own Pi setup (~/.pi) is left alone: Pi runs with a folder of Botkins' own
 // (PI_CODING_AGENT_DIR). Only Botkins and explicitly enabled marketplace packages are loaded.
+import { projectContext } from "../botkins/session-prompt.mjs";
 import { contentFilterError, isContentFilterError } from "../content-filter.mjs";
 import { PiPackages } from "./packages.mjs";
 import { createHash, randomBytes } from "node:crypto";
@@ -425,10 +426,11 @@ class PiSession extends ProviderSession {
       // detaches, so the bridge gets a longer limit (seconds).
       if (entry) servers[BRIDGE] = { ...entry, timeout: BRIDGE_CALL_TIMEOUT_S };
     }
+    const project = await projectContext(spec, this.provider.agentDir());
     return {
       providers: (spec.inference?.providers ?? []).map(({ name, config }) => ({ name, config })),
       servers,
-      prompt: (spec.instructions ?? "") + (this.bridge && this.planTools().length ? "\n\n" + PLAN_INSTRUCTIONS + "\n\n" : "") + this.skills.instructions + (spec.context ?? ""),
+      prompt: (spec.instructions ?? "") + (this.bridge && this.planTools().length ? "\n\n" + PLAN_INSTRUCTIONS + "\n\n" : "") + this.skills.instructions + (spec.context ?? "") + (project ? "\n\n" + project : ""),
       ...(spec.sourcesOnly && {
         sourcesOnly: true,
         allowedTools: specTools.map((tool) => tool.name),

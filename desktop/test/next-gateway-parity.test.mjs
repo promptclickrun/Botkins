@@ -9,7 +9,7 @@ import { TrustedPrompts } from "../desktop/harness/next-scrub.mjs";
 import { ResultFilters } from "../desktop/harness/next-results.mjs";
 import { NextTimings } from "../desktop/harness/next-timing.mjs";
 import { compactNextResults, NextContexts } from "../desktop/harness/next-context.mjs";
-import { NextSessions, PROMPT_PLACEHOLDER, SESSION_HEADER } from "../desktop/harness/next-sessions.mjs";
+import { NextSessions, PROMPT_PLACEHOLDER, SESSION_HEADER, WARMING_PROMPT } from "../desktop/harness/next-sessions.mjs";
 import { IMAGE_LEFT_OUT, KEEP_IMAGES, MAX_IMAGES } from "../desktop/providers/pi/extension-shared.mjs";
 import { CLEARED_MARKER } from "../desktop/providers/botkins/micro-compaction.mjs";
 import { engineCompaction, sharedCompaction } from "../desktop/providers/botkins/next/config.mjs";
@@ -21,7 +21,7 @@ const PROMPT = "You are Pip, a careful helper.";
 const BRIDGE = "botkins-0123456789abcdef";
 const ENGINE_SESSION = "ses_parity";
 /** The session's own gateway path for each connection, as connectionRoutes gives them. */
-const ROUTES = new Map([["botkins-copilot", "/copilot"], ["botkins-openrouter", "/key/openrouter"], ["botkins-claude", "/claude/s/chat-1"]]);
+const ROUTES = new Map([["botkins-opencode", "/opencode"], ["botkins-chatgpt", "/chatgpt"], ["botkins-copilot", "/copilot"], ["botkins-openrouter", "/key/openrouter"], ["botkins-claude", "/claude/s/chat-1"]]);
 
 /** A gateway route as the engine sends it: its connection's /next/c route, with its session in the header. */
 function connectionRequest(route) {
@@ -72,15 +72,47 @@ async function rig(t, { retention = "long" } = {}) {
     claudeBodies.push(body);
     response.writeHead(200, { "content-type": "application/json" }).end("{}");
   };
+  gateway.chatgptRequest = gateway.opencodeRequest = async (body, response) => {
+    seen.push({ body });
+    response.writeHead(200, { "content-type": "application/json" }).end("{}");
+  };
+  sessions.set("ses_other", { bridge: "botkins-abcd0123456789ab", prompt: PROMPT, routes: ROUTES });
   const url = await gateway.start();
   t.after(() => gateway.stop());
-  const send = async (route, body) => {
-    const res = await fetch(url + connectionRequest(route), { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + gateway.secret, [SESSION_HEADER]: ENGINE_SESSION }, body: JSON.stringify(asEngineSends(body)) });
+  const send = async (route, body, session = ENGINE_SESSION, status = 200) => {
+    const res = await fetch(url + connectionRequest(route), { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + gateway.secret, [SESSION_HEADER]: session }, body: JSON.stringify(asEngineSends(body)) });
     const text = await res.text();
-    assert.equal(res.status, 200, text);
+    assert.equal(res.status, status, text);
   };
-  return { send, seen, claudeBodies, contexts };
+  return { send, seen, claudeBodies, contexts, sessions, timings };
 }
+
+test("only eligible Next chats can send transient warming requests, on all three protocols", async t => {
+  const { send, seen, sessions, timings } = await rig(t);
+  const chat = sessions.get(ENGINE_SESSION);
+  const phases = [];
+  timings.set(BRIDGE, phase => phases.push(phase));
+  const user = content => ({ role: "user", content });
+  const keep = type => user([{ type, text: WARMING_PROMPT }]);
+  for (const [path, body] of [
+    ["/chatgpt/responses", { model: "gpt-5.5", input: [keep("input_text")] }],
+    ["/copilot/v1/messages", { model: "claude", messages: [keep("text")] }],
+    ["/opencode/chat/completions", { model: "m", messages: [user(WARMING_PROMPT)] }],
+  ]) {
+    const before = seen.length;
+    chat.canWarm = () => false;
+    await send(path, body, ENGINE_SESSION, 403);
+    assert.equal(seen.length, before);
+    chat.canWarm = () => true;
+    await send(path, body);
+    assert.equal(seen.length, before + 1);
+    assert.ok(JSON.stringify(seen.at(-1).body).includes(PROMPT));
+    assert.deepEqual(phases, [], "a keep-alive does not contribute to turn timings");
+  }
+  chat.canWarm = () => false;
+  await send("/opencode/chat/completions", { messages: [user(WARMING_PROMPT), user("Quote that text")] });
+  assert.ok(phases.includes("request"), "a real message following that text is a regular request");
+});
 
 const anthropicImage = (n) => ({ type: "image", source: { type: "base64", media_type: "image/png", data: "img" + n } });
 const chatImage = (n) => ({ type: "image_url", image_url: { url: "data:image/png;base64,img" + n } });
@@ -139,6 +171,47 @@ test("the image cap applies to Chat Completions and Responses requests too", asy
   await send("/key/openrouter/responses", responses);
   assert.equal(imagesIn(seen.at(-1).body).length, KEEP_IMAGES);
   assert.equal(seen.at(-1).body.input[0].content[0].type, "input_text");
+});
+
+test("Next pins supported cache keys to the registered session across tool rounds and isolates chats", async (t) => {
+  const { send, seen } = await rig(t);
+  const user = { role: "user", content: "Hello" };
+  for (const route of ["/opencode/chat/completions", "/chatgpt/responses", "/copilot/responses"]) {
+    const field = route.endsWith("/responses") ? "input" : "messages";
+    const request = { model: "m", [field]: [user] };
+    await send(route, request);
+    assert.equal(seen.at(-1).body.prompt_cache_key, ENGINE_SESSION, route);
+    await send(route, { ...request, prompt_cache_key: "sdk-generated-value", [field]: [user, { role: "assistant", content: "Hi" }, user] });
+    assert.equal(seen.at(-1).body.prompt_cache_key, ENGINE_SESSION, route);
+    await send(route, request, "ses_other");
+    assert.equal(seen.at(-1).body.prompt_cache_key, "ses_other", route);
+  }
+  for (const route of ["/key/openrouter/chat/completions", "/copilot/chat/completions", "/copilot/v1/messages"]) {
+    await send(route, { model: "m", messages: [user] });
+    assert.equal(seen.at(-1).body.prompt_cache_key, undefined, route);
+  }
+});
+
+test("Next keeps tool definitions in a stable order and retains a single trailing Claude cache mark", async (t) => {
+  const { send, seen } = await rig(t);
+  const user = { role: "user", content: "Hello" };
+  const names = ["z_lookup", "a_read", "webfetch"];
+  for (const route of ["/copilot/v1/messages", "/copilot/responses", "/opencode/chat/completions"]) {
+    const bodies = [];
+    for (const order of [names, [...names].reverse()]) {
+      const tools = order.map(name => route.endsWith("completions") ? { type: "function", function: { name } } : { name });
+      if (route.endsWith("messages")) tools.at(-1).cache_control = { type: "ephemeral" };
+      const history = route.endsWith("responses") ? { input: [user] } : { messages: [user] };
+      await send(route, { model: "m", tools, ...history });
+      bodies.push(seen.at(-1).body);
+    }
+    assert.deepEqual(bodies[0], bodies[1], route);
+    assert.equal(bodies[0].tools.length, 2);
+    if (route.endsWith("messages")) {
+      assert.equal(bodies[0].tools[0].cache_control, undefined);
+      assert.deepEqual(bodies[0].tools[1].cache_control, { type: "ephemeral", ttl: "1h" });
+    }
+  }
 });
 
 test("with the longer cache, Next asks every route that takes it for it, as Pi does on Standard", async (t) => {
@@ -346,7 +419,12 @@ test("micro-compaction on Next reads every format and needs a session's state", 
     messages.messages.push({ role: "assistant", content: [{ type: "tool_use", id: "t" + i, name: "bash", input: { command: "ls " + i } }] });
     messages.messages.push({ role: "user", content: [{ type: "tool_result", tool_use_id: "t" + i, content: [{ type: "text", text: big, cache_control: { type: "ephemeral" } }] }] });
   }
+  const ping = structuredClone(messages);
+  assert.equal(compactNextResults(ping, "messages", state, { now: 10 * 60 * 1000, warming: true }).cleared, 0);
+  assert.deepEqual(ping, messages);
   const done = compactNextResults(messages, "messages", state, { now: 10 * 60 * 1000 });
+  assert.equal(compactNextResults(ping, "messages", state, { now: 20 * 60 * 1000, warming: true }).reapplied, 2);
+  assert.deepEqual(ping, messages);
   assert.equal(done.reason, "cache_cold");
   assert.equal(done.cleared, 2);
   assert.match(messages.messages[2].content[0].content[0].text, /^\[Micro-compacted bash output \(`ls 0`\)/);

@@ -22,11 +22,12 @@ const PI = [
   "<cwd>\n/work\n</cwd>",
 ].join("\n\n");
 
-test("botkinsPrompt leaves out Pi's documentation section and keeps the rest in order", () => {
+test("botkinsPrompt ignores SDK instructions even when no familiar section names are present", () => {
   const out = botkinsPrompt(PI, "You are Testy.");
   assert.ok(!out.includes("<docs>") && !out.includes("Pi documentation"));
-  assert.equal(out, [PI.split("\n\n<docs>")[0], "<cwd>\n/work\n</cwd>", "You are Testy."].join("\n\n"));
-  assert.equal(botkinsPrompt("No sections here."), "No sections here.", "a prompt without the section is as it was");
+  assert.doesNotMatch(out, /inside pi|Be concise/);
+  assert.ok(out.endsWith("You are Testy."));
+  assert.doesNotMatch(botkinsPrompt("No sections here."), /No sections here/);
 });
 
 test("the extension sends its own prompt on every run, with no bot instructions as well", async () => {
@@ -35,6 +36,10 @@ test("the extension sends its own prompt on every run, with no bot instructions 
   const result = await handlers.before_agent_start({ systemPrompt: PI });
   assert.ok(result.systemPrompt.endsWith("You are Testy."));
   assert.ok(!result.systemPrompt.includes("<docs>"));
+  const user = { role: "user", content: "Hello" };
+  const payload = { system: "SDK text", messages: [{ role: "developer", content: "other instructions" }, user] };
+  const sent = handlers.before_provider_request({ payload }, { model: { api: "openai-completions" } });
+  assert.deepEqual(sent, { messages: [{ role: "system", content: result.systemPrompt }, user] });
   writeFileSync(file, JSON.stringify({ providers: [], servers: {}, prompt: "" }));
   const bare = await handlers.before_agent_start({ systemPrompt: PI });
   assert.ok(bare && !bare.systemPrompt.includes("<docs>"), "the section goes even when the bot has no instructions");

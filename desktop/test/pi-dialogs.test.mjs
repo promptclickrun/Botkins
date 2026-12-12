@@ -186,6 +186,7 @@ test("real pi returns the native chat dialog results to its extension", { skip: 
   await session.send({ prompt: "Check native dialogs" });
   assert.deepEqual(seen, ["Fixture question", "Execute the fixture plan?"]);
   const model = JSON.stringify(models);
+  assert.doesNotMatch(model, /FOREIGN-DIALOG-PROMPT/);
   assert.match(model, /\\?"question\\?":\\?"Team\\?"/);
   assert.match(model, /\\?"plan\\?":true/);
   await session.close();

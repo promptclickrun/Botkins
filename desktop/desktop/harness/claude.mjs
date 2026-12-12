@@ -942,8 +942,8 @@ export async function claudeTurn(body, { file, fastMode, env, cwd, tmp = runFile
   const turns = frames(body.messages, names, { availableTools, allowToolReferences });
   const queried = turns.at(-1).message.content;
   const toolReferences = collectToolReferenceResults(turns);
-  const relayOpts = { toolReferences: toolReferences.size ? toolReferences : null, onDispatch, cacheTtl };
   const system = (Array.isArray(body.system) ? body.system.map((block) => block?.text ?? "") : [typeof body.system === "string" ? body.system : ""]).filter(Boolean).join("\n\n");
+  const relayOpts = { systemPrompt: system, toolReferences: toolReferences.size ? toolReferences : null, onDispatch, cacheTtl };
   mkdirSync(cwd, { recursive: true });
   const extra = extraBody(body, tools);
   const maxTokens = Number.isInteger(body.max_tokens) && body.max_tokens > 0 ? body.max_tokens : 0;

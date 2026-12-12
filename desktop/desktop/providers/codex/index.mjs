@@ -13,6 +13,7 @@
 // bridge address stays the same from turn to turn, a thread stays loaded for a while after its
 // last turn (the next message then starts at once), and a thread whose settings changed is
 // unloaded first so that it is loaded again with the new ones.
+import { sdkPrompt } from "../botkins/prompt.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -258,7 +259,8 @@ class CodexSession extends ProviderSession {
       approvalPolicy: settings.approvalPolicy,
       approvalsReviewer: settings.approvalsReviewer,
       sandbox: settings.sandbox,
-      ...(isolation && { environments: [], runtimeWorkspaceRoots: [], selectedCapabilityRoots: [], baseInstructions: spec.instructions }),
+      baseInstructions: isolation ? spec.instructions : sdkPrompt(),
+      ...(isolation && { environments: [], runtimeWorkspaceRoots: [], selectedCapabilityRoots: [] }),
       config: {
         ...threadConfig(await serversWithTokens(spec), this.bridge),
         ...(spec.sourcesOnly && { "features.shell_tool": false, "features.unified_exec": false, "features.multi_agent": false,

@@ -507,6 +507,9 @@ export const defaultSettings = {
   // The engine that runs the Botkins harness: "next" (the default, providers/botkins/next) or "standard" (Pi's libraries).
   // Both keep the provider id `botkins`; a change takes effect on the chat's next turn.
   harnessEngine: DEFAULT_HARNESS_ENGINE,
+  codeMode: false,
+  // Next sends real, transient model requests while an interactive chat is idle.
+  cacheWarming: false,
   clarify: ["missing"],
   clarificationInstructions: "",
   notifications: {
@@ -632,6 +635,8 @@ export function changeSettings(settings, patch) {
       case "nativeBrowserPersist":
       case "deviceSimulators":
       case "deviceSimulatorAgentControl":
+      case "codeMode":
+      case "cacheWarming":
       case "longPromptCache":
         if (typeof value !== "boolean") throw new Error("Choose on or off");
         next[key] = value;

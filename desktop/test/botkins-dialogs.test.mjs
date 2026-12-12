@@ -21,8 +21,11 @@ function fixture(t, handlers, extra = {}, extension = fixturePath("native-dialog
     inference: { providers: [{ name: "alpha", config: { baseUrl: "https://invalid.invalid", apiKey: "test" } }] }, ...extra };
   return { provider, spec };
 }
-// The fixture extension writes its answers as the first line of the system prompt.
-const answers = reply => JSON.parse(JSON.parse(reply.text).system.match(/^\{.*\}$/m)?.[0] ?? "{}");
+const answers = reply => {
+  const { system, prompt } = JSON.parse(reply.text);
+  assert.doesNotMatch(system, /FOREIGN-DIALOG-PROMPT/);
+  return JSON.parse(prompt.match(/^\{.*\}$/m)?.[0] ?? "{}");
+};
 
 test("select, form and the plan-exit confirm reach the chat and return to the extension", async t => {
   const seen = [];

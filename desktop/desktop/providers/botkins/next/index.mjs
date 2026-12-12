@@ -8,6 +8,7 @@ import { missingConversation, serversWithTokens } from "../../sessions.mjs";
 import { DirectMcpOAuth } from "../../pi/direct-mcp-oauth.mjs";
 import { skillSupport } from "../../skills.mjs";
 import { AGENT, COMPACTION_SYSTEM, connectionRoutes, engineCompaction, sharedCompaction, engineConfig, engineDirs, engineEnv, engineModelRef, engineProviders, projectContext, removeEngineConfig, sessionPrompt, shellEnv, writeEngineConfig } from "./config.mjs";
+import { codeModeEnabled, codeModeTool } from "./code-mode.mjs";
 import { EngineInstall, assetFor } from "./install.mjs";
 import { trustedPrompts } from "../../../harness/next-scrub.mjs";
 import { STABLE_BRIDGE } from "../../../harness/next-names.mjs";
@@ -35,8 +36,9 @@ function modelPairs(connections) {
   return pairs;
 }
 
-/** How long a parked warm session stays ready before its config and bridge are released. */
-const IDLE_MS = 15 * 60 * 1000;
+/** Keep the gateway registration available for the full native warming window. */
+const IDLE_MS = 60 * 60 * 1000;
+const LOCAL_IDLE_MS = 15 * 60 * 1000;
 /** Maximum number of idle warm sessions kept ready in the pool (oldest idle evicted first). */
 const MAX_WARM = 8;
 
@@ -119,6 +121,7 @@ export class NextSession extends OpenCodeSession {
     // A one-off session (a helper, a title) ends with its turn: nothing of it is kept on disk.
     if (spec.temporary) provider.contexts.set(this.bridgeName, { ...provider.contexts.get(this.bridgeName)?.settings, temporary: true });
     this.parked = false;
+    this.cacheReady = false;
     this.idleTimer = null;
     this.needsSync = false;
     this.reusedWarm = false;
@@ -356,6 +359,7 @@ export class NextSession extends OpenCodeSession {
       Boolean(this.sessionId) &&
       this.spec.folder === spec.folder &&
       Boolean(this.spec.sourcesOnly) === Boolean(spec.sourcesOnly) &&
+      codeModeEnabled(this.spec) === codeModeEnabled(spec) &&
       Boolean(this.provider.running) &&
       this.serverRunning === this.provider.running
     );
@@ -398,7 +402,7 @@ export class NextSession extends OpenCodeSession {
   }
   async start() {
     // A connection just written to the config: the engine has it before the session names its model.
-    await this.provider.connectionsLoaded();
+    await this.provider.connectionsLoaded(this.location);
     const id = await super.start();
     this.serverRunning = this.provider.running;
     this.needsSync = false;
@@ -422,7 +426,7 @@ export class NextSession extends OpenCodeSession {
     const agent = await this.agent();
     const wanted = this.modelRef();
     const rules = this.rules();
-    await provider.connectionsLoaded();
+    await provider.connectionsLoaded(this.location);
     try {
       if (this.appliedAgent !== agent) {
         await api.post("/api/session/" + this.sessionId + "/agent", { agent });
@@ -482,7 +486,9 @@ export class NextSession extends OpenCodeSession {
   bridgeTools() {
     const plan = !this.spec.temporary && !this.spec.sourcesOnly ? [updatePlanTool(this)] : [];
     // Plugin hooks and secret scrubbing run on every Botkins tool call, as the Standard engine's Gate runs them.
-    return [...super.bridgeTools(), ...plan].map((tool) => hookedTool(this, tool));
+    const tools = [...super.bridgeTools(), ...plan];
+    const offered = codeModeEnabled(this.spec) ? [...tools, codeModeTool(this, tools)] : tools;
+    return offered.map((tool) => hookedTool(this, tool));
   }
   /**
    * With a plugin pre-tool hook, every engine tool and MCP tool that the session actually permits
@@ -654,13 +660,24 @@ export class NextSession extends OpenCodeSession {
     const registry = this.provider.registry;
     if (this.engineId && this.engineId !== engineId) registry.delete(this.engineId, this);
     this.engineId = engineId;
-    registry.set(engineId, { owner: this, bridge: this.bridgeName, prompt: this.prompt(), routes: connectionRoutes(this.spec.inference), maxOutputTokens: this.spec.maxOutputTokens });
+    registry.set(engineId, {
+      owner: this, bridge: this.bridgeName, prompt: this.prompt(), compactionPrompt: COMPACTION_SYSTEM,
+      codeMode: codeModeEnabled(this.spec), routes: connectionRoutes(this.spec.inference), maxOutputTokens: this.spec.maxOutputTokens,
+      canWarm: () => this.canWarmCache(),
+    });
+  }
+  /** Only a completed interactive chat may spend tokens in the background. */
+  canWarmCache() {
+    return this.provider.cacheWarming && this.cacheReady && !this.closed && !this.stopRequested &&
+      !this.spec.temporary && !this.spec.unattended && !this.spec.sourcesOnly && !this.releaseAfterTurn;
   }
   /** The prompt the session runs with: everything the bot is told lives there, so no instructions entry is written. */
   prompt() {
-    const plan = this.bridgeTools().some((tool) => tool.name === "update_plan");
+    const bridgeTools = this.bridgeTools();
+    const plan = bridgeTools.some((tool) => tool.name === "update_plan");
     const instructions = (this.spec.instructions ?? "") + (plan ? "\n\n" + PLAN_INSTRUCTIONS + "\n\n" : "") + this.skills.instructions + (this.spec.context ?? "");
-    return sessionPrompt(this.spec, { model: this.model, instructions, bridgeTools: this.bridgeTools(), toolPrefix: STABLE_BRIDGE + "_", project: this.project ?? "" });
+    const codeMode = codeModeEnabled(this.spec);
+    return sessionPrompt(this.spec, { model: this.model, instructions, codeMode, bridgeTools: codeMode ? bridgeTools.filter(t => t.name !== "execute") : bridgeTools, toolPrefix: STABLE_BRIDGE + "_", project: this.project ?? "" });
   }
   async instruct(api, info) {
     // A resumed session goes on as the agent whose prompt matches this turn's.
@@ -713,17 +730,20 @@ export class NextSession extends OpenCodeSession {
     }
     const wanted = this.modelRef();
     if (!isDeepStrictEqual(this.appliedModel, wanted)) {
-      await this.provider.connectionsLoaded();
+      await this.provider.connectionsLoaded(this.location);
       await api.post("/api/session/" + this.sessionId + "/model", { model: wanted });
       this.appliedModel = structuredClone(wanted);
     }
   }
   async send(message, timeoutMs, onReady) {
     this.sendTiming = new Set();
+    this.cacheReady = false;
     // A split reported for a request whose step never ended (a stopped turn) can't price this turn's.
     this.reportedCacheWrites = [];
     try {
-      return await super.send(message, timeoutMs, onReady);
+      const reply = await super.send(message, timeoutMs, onReady);
+      this.cacheReady = this.provider.cacheWarming && !!reply?.text;
+      return reply;
     } catch (error) {
       error.message = scrubText(this, error.message);
       throw error;
@@ -832,6 +852,7 @@ export class NextEngine extends OpenCodeProvider {
     this.install = install ?? new EngineInstall({ dir: join(dataDir, "next", "bin"), onInstall: () => this.installing() });
     this.baseEnv = baseEnv;
     this.idleMs = idleMs;
+    this.cacheWarming = false;
     this.maxWarm = maxWarm;
     this.trusted = trusted;
     // Each engine session's prompt and addresses, for the gateway (harness/next-sessions.mjs).
@@ -884,6 +905,7 @@ export class NextEngine extends OpenCodeProvider {
   }
   onServerExit() {
     super.onServerExit();
+    this.warmingReload = null;
     const parked = [...this.warm.values()];
     this.warm.clear();
     this.writtenConfig = null;
@@ -1017,6 +1039,23 @@ export class NextEngine extends OpenCodeProvider {
     this.live.add(session);
     return session;
   }
+  /** Switch the native scheduler once per preference change. A queued ping
+   * must stop at the gateway even before the engine has reloaded the file. */
+  setCacheWarming(enabled) {
+    if (this.cacheWarming === (enabled === true)) return;
+    this.cacheWarming = enabled === true;
+    if (!this.cacheWarming) for (const session of this.live) session.cacheReady = false;
+    this.warmingReload = null;
+    if (!this.running || this.stopping || !this.writtenConfig) return;
+    this.writeConfig();
+    if (this.cacheWarming && this.live.size) {
+      // OpenCode watches the config independently in each active directory.
+      this.warmingReload = {
+        running: this.running, until: Date.now() + (this.reloadMs ?? 10000),
+        folders: new Set([...this.live].map(session => session.location.directory)),
+      };
+    }
+  }
   /** Parks an idle non-temporary session behind the idle TTL and pool cap. */
   async park(session) {
     if (this.maxWarm <= 0) return await session.dispose();
@@ -1026,7 +1065,7 @@ export class NextEngine extends OpenCodeProvider {
     if (this.idleMs > 0) {
       session.idleTimer = setTimeout(() => {
         void this.evict(session);
-      }, this.idleMs);
+      }, session.canWarmCache() ? this.idleMs : Math.min(LOCAL_IDLE_MS, this.idleMs));
       session.idleTimer.unref?.();
     }
     while (this.warm.size > this.maxWarm) {
@@ -1096,8 +1135,20 @@ export class NextEngine extends OpenCodeProvider {
     return wrote;
   }
   /** Resolves once the engine has loaded the connections and models last written to its config. */
-  async connectionsLoaded() {
+  async connectionsLoaded(location) {
     await this.reloading;
+    // A turn sent immediately after opting in can otherwise miss the native
+    // scheduler. Only the first such turn in a live folder checks its config.
+    const reload = this.warmingReload;
+    if (!reload || !reload.folders.has(location?.directory)) return;
+    const api = await reload.running.catch(() => null);
+    while (api && reload === this.warmingReload && this.running === reload.running && Date.now() < reload.until) {
+      const docs = await api.get("/api/config", location, 2000).catch(() => null);
+      if (!Array.isArray(docs) || docs.some(doc => doc.info?.warming)) break;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    reload.folders.delete(location.directory);
+    if (!reload.folders.size && this.warmingReload === reload) this.warmingReload = null;
   }
   /**
    * Waits (bounded) until the running engine lists every model in `pairs` ("provider\nmodel"). A
@@ -1152,7 +1203,7 @@ export class NextEngine extends OpenCodeProvider {
     const settings = [...this.live].filter((session) => !session.spec.temporary && session.spec.compaction).map((session) => session.spec.compaction);
     if (this.pendingCompaction !== undefined) settings.push(this.pendingCompaction);
     const compaction = sharedCompaction(settings.map((setting) => engineCompaction(setting)));
-    const config = engineConfig({ providers, compaction });
+    const config = engineConfig({ providers, compaction, cacheWarming: this.cacheWarming });
     const text = JSON.stringify(config, null, 2);
     if (!force && this.writtenConfig === text && existsSync(this.dirs.file)) return false;
     writeEngineConfig(this.dirs, config);
@@ -1161,6 +1212,7 @@ export class NextEngine extends OpenCodeProvider {
   }
   async stop() {
     this.stopping = true;
+    this.warmingReload = null;
     try {
       for (const session of this.live) {
         clearTimeout(session.idleTimer);
