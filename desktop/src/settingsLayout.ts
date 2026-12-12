@@ -121,10 +121,10 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   harness: {
     label: "Runtime",
     about: "Harness, tool loading, prompt cache, built-in browser and Claude artifacts.",
-    words: "harness botkins next standard engine pi copilot sdk provider cli codex claude code opencode tool loading deferred always on demand prompt cache keep longer tool timeout built-in browser native browser headless claude artifacts grants",
+    words: "harness botkins next engine standard pi copilot sdk provider cli codex claude code tool loading deferred always on demand prompt cache keep longer tool timeout built-in browser native browser headless claude artifacts grants",
   },
   images: { label: "Image generation", about: "Which provider makes pictures when a bot is asked for one.", words: "image images picture pictures generation generate dall-e gpt image nano banana gemini imagen fal flux stable diffusion automatic1111 forge comfyui chatgpt subscription azure foundry mai" },
-  router: { label: "Botkins Router", about: "Pick the cheapest model and pattern for each turn from a pool of your models.", words: "router botkins router fusion pool lite balanced ultra cascade critique cheapest model tier frontier reviewer decision" },
+  router: { label: "Botkins Router", about: "Choose a model for each request from your pool.", words: "router botkins router pool lite balanced ultra cheapest model tier frontier reviewer decision" },
   experimental: { label: "Experimental", about: "Early features in preview.", words: "proactive beta" },
   feedback: { label: "Send feedback", about: "Report a bug or request a feature.", words: "bug feature issue report diagnostics" },
   about: { label: "About", about: "Version, updates, privacy, and feedback.", words: "version update electron chromium platform privacy telemetry analytics usage diagnostics object id device id" },
