@@ -40,6 +40,8 @@ export type CardState = {
   asking: number;
   /** The distinct Botkins of the chats at work. */
   botkins: number;
+  stopped?: number;
+  previewsOff?: true;
   sealed?: string;
 };
 /** A request as a card and a notification carry it (sealed). */
@@ -53,8 +55,8 @@ export type Card = { state: CardState; detail: CardDetail | null; relevance: num
 /** The parts of a computer's state a card reads. */
 export type CardWorld = {
   bots?: { id: string; name?: string; model?: { provider?: string; model?: string } }[];
-  chats?: { id: string; botId: string; botIds?: string[]; temporary?: boolean; panelId?: string; title: string; model?: { provider?: string; model?: string } }[];
-  runs?: { id: string; chatId: string; status: string; time: number; finished?: number; detail?: string; ending?: string; scheduleId?: number | null; trigger?: string; panelId?: string; taskId?: string; todos?: { title?: string; status?: string }[]; steps?: { name: string; label?: string; status: string; started?: number }[] }[];
+  chats?: { id: string; botId: string; botIds?: string[]; temporary?: boolean; panelId?: string; title: string; model?: { provider?: string; model?: string }; last?: CardMessage; messages?: CardMessage[] }[];
+  runs?: { id: string; chatId: string; status: string; time: number; finished?: number; detail?: string; ending?: string; scheduleId?: number | null; trigger?: string; panelId?: string; taskId?: string; todos?: { title?: string; status?: string }[]; stepCount?: number; steps?: { name: string; label?: string; status: string; started?: number }[] }[];
   /** The Task Board's tasks: a task's title names a row whose chat has none. */
   tasks?: { id: string; title?: string; chatId?: string; threadChatId?: string }[];
   requests?: { id: string; chatId: string; kind: string; dispatch?: true; title: string; label?: string; preview?: string; choices?: string[]; freeform?: boolean; remember?: string }[];
@@ -66,6 +68,7 @@ export type CardWorld = {
   settings?: { model?: { provider?: string; model?: string } };
 };
 
+type CardMessage = { role: string; text: string; interim?: boolean; runId?: string };
 export function firstLine(text: unknown): string;
 export function latestThought(text: unknown, max?: number): string;
 export function stepKind(name: unknown): string;

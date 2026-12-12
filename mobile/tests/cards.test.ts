@@ -8,6 +8,8 @@ import { buildPushKeyEntries, collectPushPairings } from "../src/state/pushKeys"
 import { newKeyPair, b64u } from "../src/link/crypto";
 import { pushKeyOf } from "../src/link/client";
 import { originalHeadIds } from "../link-host/botkin-heads.mjs";
+import { baseParts } from "../link-host/parts.mjs";
+import { scopePartsForHost } from "../src/state/unified";
 import { looksDangerous } from "../src/features/chat/request/logic";
 
 const NOW = 1_795_200_000_000;
@@ -289,6 +291,57 @@ function busyWorld(count: number, bots: string[], ago = MIN) {
     intents: {} as Record<string, string>,
   };
 }
+
+test("one active chat keeps its update alongside four ended chats, even on a phone following none", () => {
+  const state = busyWorld(5, ["patch", "mira"]);
+  for (const run of state.runs.slice(1)) Object.assign(run, { status: "Completed", finished: NOW });
+  state.runs[4].status = "Interrupted";
+  state.runs[0].steps = [{ name: "shell", status: "Done", label: "Ran tests" }];
+  state.runs[0].todos = [{ title: "Check reconnects", status: "in_progress" }];
+  const update = "I found a second send on reconnect. I’m testing the fix on slow Wi-Fi.";
+  state.chats[0]!.messages.push({ role: "assistant", runId: "r0", interim: true, text: `**${update}**\nNext line` });
+  const parts = baseParts(state, {});
+  const scoped = scopePartsForHost(parts, "second", "Second", "first");
+  for (const card of [botCard(state, null, { now: NOW }), ...[parts, scoped].map((parts) => phoneCard({ parts, running: {}, texts: {} }, null, true, NOW))]) {
+    assert.ok(card);
+    assert.equal(card.state.working, 1);
+    assert.equal(card.state.chats.length + card.state.more, 5);
+    assert.equal(card.state.stopped, 1, "the interrupted chat is outside the three rows");
+    assert.equal(card.state.steps, 1);
+    assert.equal(card.detail!.c[0]!.l, update);
+    assert.ok(!JSON.stringify(card.state).includes("reconnect"));
+  }
+  const hidden = botCard(state, null, { now: NOW, previews: false })!;
+  assert.equal(hidden.state.previewsOff, true);
+  assert.equal(hidden.detail, null);
+  assert.ok(!JSON.stringify(hidden).includes("reconnect"));
+});
+
+test("the card only uses this run's assistant update, yielding to requests and final replies", () => {
+  const state = busyWorld(2, ["patch"]);
+  const messages = state.chats[0]!.messages;
+  const row = () => botCard(state, null, { now: NOW })!.detail!.c.find((item) => item.id === "c0")!;
+  state.intents.c0 = "Checking the fix";
+  messages.push({ role: "assistant", runId: "previous", interim: true, text: "Previous run" });
+  assert.equal(row().l, "Checking the fix");
+  messages.push({ role: "user", runId: "r0", interim: true, text: "User input" });
+  assert.equal(row().l, "Checking the fix");
+  messages.push({ role: "assistant", runId: "r0", interim: true, text: "MEDIA: /private/draft.png" });
+  assert.equal(row().l, "Checking the fix");
+  messages.push({ role: "assistant", runId: "r0", interim: true, text: "The phone reconnects twice." });
+  assert.equal(row().l, "The phone reconnects twice.");
+  state.runs[0].todos = [{ title: "Test reconnects", status: "in_progress" }];
+  assert.equal(row().l, "Test reconnects", "a list uses the short plan step");
+  state.requests.push({ id: "q", chatId: "c0", kind: "question", title: "Which network?" });
+  assert.equal(row().l, "Waiting for your answer");
+  state.requests.length = 0;
+  Object.assign(state.runs[0], { status: "Completed", finished: NOW });
+  assert.equal(row().r, undefined);
+  const parts = baseParts(state, {});
+  assert.equal(phoneCard({ parts, running: {}, texts: {} }, null, true, NOW)!.detail!.c.find((item) => item.id === "c0")!.r, undefined);
+  messages.push({ role: "assistant", runId: "r0", text: "Fixed the duplicate." });
+  assert.equal(row().r, "Fixed the duplicate.");
+});
 
 test("the header counts every chat at work, the ones in `more` too: 12 chats of 3 Botkins", () => {
   const card = botCard(busyWorld(12, ["patch", "mira", "gus"]), null, { now: NOW })!;

@@ -1,8 +1,6 @@
 // The card for all Botkins ("activity-all-v1"; docs/live-cards.md), on the Lock Screen and in the
-// Dynamic Island: one row per chat, whichever Botkin it belongs to, each led by its Botkin's face.
-// A chat that needs the person goes on top and opens up with its buttons; the rest stay quiet, and
-// only a chat that needs the person or stopped gets a colored word. Once every chat has ended, each
-// row says how it ended, and the computer ends the card a few minutes later.
+// Dynamic Island. One active chat has room for an update. Several share the space as rows.
+// A request takes priority. Finished chats return when the last active chat ends.
 //
 // The words come from the sealed part (Sealed.swift). A Botkin's name and look come from the card,
 // else from the widgets' snapshot (Snapshot.swift), which the app keeps on this phone.
@@ -37,47 +35,53 @@ extension CardModel {
     named(words(chat)?.t) ?? botName(chat) ?? "Botkins"
   }
 
-  /// What a row is doing now: the sealed words ("Waiting for approval", the plan step, the tool's
-  /// words, "Thinking…", "Writing…"), else the phase's own word. "Working…" only with nothing better.
-  func status(_ chat: CardChat) -> String { label(chat) }
-
   // The counts are the whole card's (the chats in `more` too), from the computer. An older one
   // sends none: then the rows on show are counted.
   private var shownWorking: [CardChat] { chats.filter { $0.phase == "working" || $0.phase == "thinking" } }
   var needYou: Int { state.asking ?? chats.filter { $0.phase == "needs-you" }.count }
   var atWork: Int { state.working ?? shownWorking.count }
-  var botkinsAtWork: Int { state.botkins ?? Set(shownWorking.map { $0.bot ?? $0.id }).count }
   var allEnded: Bool { !chats.isEmpty && chats.allSatisfy { $0.phase == "done" || $0.phase == "failed" } && atWork == 0 && needYou == 0 }
+  var stopped: Int { state.stopped ?? chats.filter { $0.phase == "failed" }.count }
 
-  /// The header's left words: who needs you, who is at work, or how it all ended.
-  var feedTitle: String {
-    if needYou > 0 { return needYou == 1 ? "1 needs you" : "\(needYou) need you" }
-    if allEnded { return chats.allSatisfy { $0.phase == "failed" } ? "Stopped" : "All done" }
-    let botkins = botkinsAtWork
-    if botkins == 1, let first = shownWorking.first, let name = botName(first) { return name + " is at work" }
-    return botkins == 1 ? "1 Botkin at work" : "\(botkins) Botkins at work"
+  var feedChats: [CardChat] {
+    if let first, first.phase == "needs-you" { return [first] }
+    let active = shownWorking
+    return active.isEmpty ? chats : active
   }
 
-  /// The header's right words: how many others, or how long it all took.
+  /// `more` can contain both active and finished chats. Count them separately.
   var feedNote: String {
     if stale && !allEnded { return "Out of date" }
     let more = state.more ?? 0
-    if needYou > 0 { return atWork > 0 ? "\(atWork) still working" : (more > 0 ? "+\(more) more" : "") }
-    if allEnded {
-      let total = chats.count + more
-      let took = tookWords(chats.map(\.startedAt).min() ?? 0, chats.compactMap(\.finishedAt).max())
-      return ([total == 1 ? "1 chat" : "\(total) chats", took].compactMap { $0 }).joined(separator: " · ")
+    if needYou > 0 { return atWork > 0 ? "\(atWork) still working" : "" }
+    if allEnded || state.working == nil { return more > 0 ? "+\(more) more" : "" }
+    let hidden = atWork - shownWorking.count
+    if hidden > 0 { return "+\(hidden) more" }
+    let finished = chats.count + more - atWork - stopped
+    if stopped > 0 { return "\(stopped) stopped" }
+    return finished > 0 ? "\(finished) finished" : ""
+  }
+
+  func feedTitle(_ chat: CardChat) -> String {
+    if let title = named(words(chat)?.t), title != botName(chat) { return title }
+    switch chat.phase {
+    case "done": return "Chat finished"
+    case "failed": return "Chat stopped"
+    default: return atWork == 1 ? "1 chat in progress" : botName(chat) ?? "Botkins"
     }
-    return more > 0 ? "+\(more) more" : ""
   }
 
   /// A row's status line: what the chat is doing, or how it ended (the Botkin's name has its own place).
   func feedLine(_ chat: CardChat) -> String {
-    switch chat.phase {
-    // The word on the right already says how it ended.
-    case "done", "failed": return words(chat)?.r ?? status(chat)
-    default: return status(chat)
+    if stale && !allEnded { return "Open Botkins for the latest" }
+    guard let words = words(chat) else {
+      let hint = state.previewsOff == true ? "Previews off" : "Open Botkins for details"
+      return chat.steps > 0 ? steps(chat) + " · " + hint : hint
     }
+    if chat.phase == "done" || chat.phase == "failed" {
+      return words.r ?? (chat.steps > 0 ? steps(chat) : "Open chat")
+    }
+    return words.l
   }
 }
 
@@ -124,55 +128,81 @@ struct FeedStatus: View {
   }
 }
 
-/// One chat: its Botkin, its title, its Botkin's name and what it is doing (or how it ended), and
-/// the time or a word. The title is one line of its own, so a long one never pushes the Botkin's
-/// name out. The name and the status share the second line: the status is cut first, so the name
-/// always shows (it is at most BOT_NAME_MAX characters). `compact` (the expanded island) is the
-/// same two lines, smaller, in a row tall enough for both.
-struct FeedRow: View {
+/// One working chat, even when several earlier turns are still on the card.
+struct FeedFocus: View {
   let model: CardModel
   let chat: CardChat
-  var compact = false
+  let compact: Bool
 
   var body: some View {
-    let title = model.title(chat)
-    let name = model.botName(chat).flatMap { $0 == title ? nil : $0 }
-    HStack(spacing: compact ? 8 : 10) {
-      FeedFace(model: model, chat: chat, size: compact ? 20 : 28)
-      VStack(alignment: .leading, spacing: 0) {
-        // White, not the tint a Link gives its words.
-        Text(title).font(.system(size: compact ? 13 : 14, weight: .semibold)).foregroundStyle(Color.white).lineLimit(1)
-        HStack(spacing: 0) {
-          if let name {
-            Text(name).lineLimit(1).layoutPriority(2)
-            Text(" · ").layoutPriority(2)
+    HStack(alignment: .top, spacing: compact ? 8 : 12) {
+      FeedFace(model: model, chat: chat, size: compact ? 26 : 38)
+      VStack(alignment: .leading, spacing: compact ? 2 : 4) {
+        HStack(spacing: 5) {
+          Text(model.botName(chat) ?? "Botkins").fontWeight(.semibold)
+          if let duration = tookWords(chat.startedAt, chat.finishedAt) {
+            Text("· " + duration)
+          } else if !model.allEnded && !model.stale {
+            Text("·")
+            Running(since: chat.startedAt, alignment: .leading).frame(width: 60)
           }
-          Text(model.feedLine(chat)).lineLimit(1).layoutPriority(1)
+          Spacer(minLength: 0)
+          if model.allEnded {
+            FeedStatus(model: model, chat: chat)
+          } else if !model.feedNote.isEmpty {
+            if model.stopped > 0 || model.stale {
+              Text(model.feedNote).foregroundStyle(model.stale ? Tone.muted : Tone.bad)
+            } else {
+              Label(model.feedNote, systemImage: "checkmark").foregroundStyle(Tone.ok)
+            }
+          }
         }
-        .font(.system(size: compact ? 11 : 12))
-        .foregroundStyle(chat.phase == "needs-you" ? Tone.amber : Tone.muted)
+        .font(.system(size: compact ? 12 : 13.5))
+        .foregroundStyle(Tone.muted)
+        .lineLimit(1)
+        Text(model.feedTitle(chat)).font(.system(size: compact ? 15 : 18, weight: .semibold)).lineLimit(compact ? 1 : 2)
+        Text(model.feedLine(chat)).font(.system(size: compact ? 13 : 15)).foregroundStyle(Color.white.opacity(0.82)).lineLimit(2)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
-      .layoutPriority(1)
-      FeedStatus(model: model, chat: chat).fixedSize()
     }
-    // Two lines (about 17 and 14 points, or 16 and 13 in the island) fit; three rows stay within the Lock Screen's 160 points.
-    .frame(height: compact ? 32 : 34)
+    .accessibilityElement(children: .combine)
   }
 }
 
-struct FeedHeader: View {
+/// Keep the full width under the timer available for the update.
+struct FeedRow: View {
   let model: CardModel
+  let chat: CardChat
+  let compact: Bool
+  let note: String
 
   var body: some View {
-    HStack {
-      Text(model.feedTitle)
-        .font(.system(size: 13, weight: .bold))
-        .foregroundStyle(model.needYou > 0 ? Tone.amber : model.allEnded ? (model.feedTitle == "Stopped" ? Tone.bad : Tone.ok) : Color.white)
-        .lineLimit(1)
-      Spacer(minLength: 6)
-      Text(model.feedNote).font(.system(size: 12.5)).foregroundStyle(Tone.muted).lineLimit(1)
+    let title = model.feedTitle(chat)
+    let name = model.botName(chat).flatMap { $0 == title ? nil : $0 }
+    HStack(spacing: compact ? 8 : 10) {
+      FeedFace(model: model, chat: chat, size: compact ? 20 : 28)
+      VStack(alignment: .leading, spacing: 1) {
+        HStack(spacing: 6) {
+          Text(title).font(.system(size: compact ? 13 : 15, weight: .semibold)).foregroundStyle(Color.white)
+          Spacer(minLength: 0)
+          if !model.stale || model.allEnded {
+            FeedStatus(model: model, chat: chat).fixedSize()
+          }
+        }
+        HStack(spacing: 5) {
+          Text([name, model.feedLine(chat)].compactMap { $0 }.joined(separator: " · "))
+          if !note.isEmpty {
+            Spacer(minLength: 0)
+            Text(note).layoutPriority(1)
+          }
+        }
+        .font(.system(size: compact ? 11 : 13))
+        .foregroundStyle(Tone.muted)
+      }
+      .lineLimit(1)
     }
+    .frame(minHeight: compact ? 32 : 44)
+    .accessibilityElement(children: .combine)
   }
 }
 
@@ -183,104 +213,49 @@ struct FeedAsk: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      // One line, so the card stays within the Lock Screen's 160 points.
       HStack(spacing: 8) {
-        let title = model.title(chat)
-        FeedFace(model: model, chat: chat, size: 22)
-        Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.white).lineLimit(1).layoutPriority(1)
-        if let name = model.botName(chat), name != title { Text(name).font(.system(size: 12.5)).foregroundStyle(Tone.muted).lineLimit(1) }
-        Spacer(minLength: 0)
+        FeedFace(model: model, chat: chat, size: 30)
+        VStack(alignment: .leading, spacing: 2) {
+          HStack {
+            Text(model.needYou > 1 ? "\(model.needYou) need you" : (model.botName(chat) ?? "Botkins") + " needs you")
+            Spacer(minLength: 4)
+            Text(model.feedNote)
+          }
+          .font(.system(size: 13, weight: .medium)).foregroundStyle(Tone.amber)
+          if model.words(chat) != nil {
+            Text(model.title(chat)).font(.system(size: 16, weight: .semibold))
+          }
+        }
+        .lineLimit(1)
       }
       AskBlock(model: model, chat: chat)
     }
   }
 }
 
-/// The other chats under a request, in one quiet line.
-struct FeedStrip: View {
-  let model: CardModel
-  let chats: [CardChat]
-
-  var body: some View {
-    let others = chats.count + (model.state.more ?? 0)
-    HStack(spacing: 6) {
-      HStack(spacing: -5) {
-        ForEach(Array(chats.prefix(3)), id: \.id) { chat in FeedFace(model: model, chat: chat, size: 16) }
-      }
-      Text(others == 1 ? model.title(chats[0]) + " · " + model.status(chats[0]) : "\(others) other chats").lineLimit(1)
-      if others == 1, chats[0].phase == "working" || chats[0].phase == "thinking" {
-        Text("·")
-        Running(since: chats[0].startedAt).frame(maxWidth: 44, alignment: .leading)
-      }
-      Spacer(minLength: 0)
-    }
-    .font(.system(size: 12))
-    .foregroundStyle(Tone.muted)
-  }
-}
-
-/// What one chat is doing, under its row when the card has only that chat: its last two steps as
-/// they run, and the latest sentence of thinking. Nothing when the phone can't read them.
-struct FeedStream: View {
-  let model: CardModel
-  let chat: CardChat
-  let island: Bool
-
-  var body: some View {
-    let words = model.words(chat)
-    let steps = Array((words?.s ?? []).suffix(island ? 1 : 2))
-    VStack(alignment: .leading, spacing: 2) {
-      ForEach(steps, id: \.self) { step in
-        HStack(spacing: 8) {
-          Image(systemName: stepSymbol(step.k)).font(.system(size: 11)).frame(width: 14)
-          Text(step.l).lineLimit(1)
-          Spacer(minLength: 4)
-          if step.d == 1 {
-            Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Tone.ok)
-          } else if step.d == 2 {
-            Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Tone.bad)
-          }
-        }
-        .font(.system(size: 13, weight: step.d == 0 ? .semibold : .regular))
-        .foregroundStyle(step.d == 0 ? Color.white : Tone.muted)
-        .frame(height: 18)
-      }
-      if let thought = words?.th {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
-          Image(systemName: "sparkle").font(.system(size: 10)).foregroundStyle(Tone.amber)
-          Text(thought).italic().lineLimit(1)
-        }
-        .font(.system(size: 12.5))
-        .foregroundStyle(Tone.muted)
-      }
-    }
-    .padding(.leading, 38)
-  }
-}
-
-/// The rows, or the request and a line for the rest. Shared by the Lock Screen and the expanded
-/// island (`island`: one-line rows, and no line for the rest under a request).
+/// Shared by the Lock Screen and the expanded island. A single chat uses the activity's widgetURL.
 struct FeedBody: View {
   let model: CardModel
   var island = false
 
   var body: some View {
-    if let first = model.first, first.phase == "needs-you" {
-      VStack(alignment: .leading, spacing: 8) {
+    let rows = model.feedChats
+    if let first = rows.first {
+      if first.phase == "needs-you" {
         FeedAsk(model: model, chat: first)
-        let rest = Array(model.chats.dropFirst())
-        if !rest.isEmpty && !island { FeedStrip(model: model, chats: rest) }
+      } else if rows.count == 1 && (model.atWork == 1 || model.others == 0) {
+        FeedFocus(model: model, chat: first, compact: island)
+      } else {
+        VStack(alignment: .leading, spacing: 0) {
+          ForEach(rows, id: \.id) { chat in
+            Link(destination: Links.chat(chat.id, host: model.host)) {
+              FeedRow(model: model, chat: chat, compact: island, note: chat.id == rows.last?.id ? model.feedNote : "")
+            }
+          }
+        }
       }
     } else {
-      VStack(alignment: .leading, spacing: island ? 2 : 4) {
-        ForEach(model.chats, id: \.id) { chat in
-          Link(destination: Links.chat(chat.id, host: model.host)) { FeedRow(model: model, chat: chat, compact: island) }
-        }
-        // One chat at work: what it is doing, step by step.
-        if model.chats.count == 1, let only = model.first, only.phase == "working" || only.phase == "thinking" {
-          FeedStream(model: model, chat: only, island: island)
-        }
-      }
+      Text("Open Botkins").font(.headline)
     }
   }
 }
@@ -291,13 +266,10 @@ struct FeedLock: View {
   let model: CardModel
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 7) {
-      FeedHeader(model: model)
-      FeedBody(model: model)
-    }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 12)
-    .environment(\.colorScheme, .dark)
+    FeedBody(model: model)
+      .padding(.horizontal, 16)
+      .padding(.vertical, model.atWork == 1 && model.needYou == 0 ? 18 : 12)
+      .environment(\.colorScheme, .dark)
   }
 }
 
@@ -350,7 +322,7 @@ struct FeedCompact: View {
     if model.needYou > 0 {
       Text("Your call").font(.system(size: 13, weight: .semibold)).foregroundStyle(Tone.amber).lineLimit(1)
     } else if model.allEnded {
-      Image(systemName: model.feedTitle == "Stopped" ? "exclamationmark.triangle.fill" : "checkmark.circle.fill").foregroundStyle(model.feedTitle == "Stopped" ? Tone.bad : Tone.ok)
+      Image(systemName: model.stopped > 0 ? "exclamationmark.triangle.fill" : "checkmark.circle.fill").foregroundStyle(model.stopped > 0 ? Tone.bad : Tone.ok)
     } else if model.atWork > 1 {
       Text("\(model.atWork)").font(.system(size: 13, weight: .bold)).monospacedDigit().frame(minWidth: 22, minHeight: 22).background(Capsule().fill(Tone.pill))
     } else if let first = model.first {
@@ -363,10 +335,7 @@ func feedIsland(_ context: ActivityViewContext<BotkinActivityAttributes>) -> Dyn
   let model = CardModel(context)
   return DynamicIsland {
     DynamicIslandExpandedRegion(.bottom) {
-      VStack(alignment: .leading, spacing: 6) {
-        FeedHeader(model: model)
-        FeedBody(model: model, island: true)
-      }
+      FeedBody(model: model, island: true)
       .padding(.horizontal, 4)
       .environment(\.colorScheme, .dark)
     }

@@ -56,10 +56,11 @@ func tookWords(_ start: Double, _ end: Double?) -> String? {
 /// A count that runs by itself from `start`, with no updates.
 struct Running: View {
   let since: Double
+  var alignment: TextAlignment = .trailing
   var body: some View {
     Text(timerInterval: Date(timeIntervalSince1970: since)...Date.distantFuture, countsDown: false)
       .monospacedDigit()
-      .multilineTextAlignment(.trailing)
+      .multilineTextAlignment(alignment)
   }
 }
 

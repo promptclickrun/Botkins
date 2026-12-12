@@ -36,6 +36,10 @@ public struct BotkinActivityAttributes: ActivityAttributes {
     public var working: Int?
     public var asking: Int?
     public var botkins: Int?
+    /// Stopped chats, including hidden rows. Absent on older cards and when none stopped.
+    public var stopped: Int?
+    /// Distinguishes a deliberate privacy choice from unavailable preview text.
+    public var previewsOff: Bool?
     /// The chats' titles, steps, thinking and requests, sealed for this phone (opened by the extension).
     public var sealed: String?
     /// Set on the phone only, when the person answered on the card: the answer's words, until the computer's next update.

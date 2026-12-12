@@ -12,9 +12,8 @@ does all of it. Without it, the phone keeps one card per chat, as before.
 
 ## 0. One card for all Botkins (`activity-all-v1`)
 
-The owner's decisions (2026-11-22): one Live Activity for every Botkin's chats, drawn as one row per
-chat ("The Feed", direction B of the mocks; `targets/widgets/FeedCard.swift`). It goes away on its
-own. A request makes its sound through the card; a finished turn still gets its own notification.
+One Live Activity covers every Botkin's chats (`targets/widgets/FeedCard.swift`). A request makes
+its sound through the card. A finished turn still gets its own notification.
 
 - **Asking.** A phone sends `cards: "all"` to a computer that names `activity-all-v1` and a build
   that can draw it (`startAllCard` in the native module). Otherwise it asks for `"bots"` as below.
@@ -37,8 +36,16 @@ own. A request makes its sound through the card; a finished turn still gets its 
   sends only milestones then (a chat's phase changes, a chat is added or gone: `activityMilestone`
   and `cardMarks` in `src/state/activityPace.ts`) and brings the card fully up to date once as the
   app leaves the foreground.
-- **One chat.** With one chat on it, the card shows that chat's last two steps and the latest
-  sentence of thinking under its row (from the sealed `s` and `th`).
+- **Focus and list.** A request takes priority. With one chat at work, the Lock Screen and expanded
+  island show the bot, elapsed time, chat title and up to two lines of progress. With several active
+  chats, up to three rows open their respective chats. `+N more` counts additional active chats.
+  Otherwise the card counts stopped chats, or finished chats when none stopped. Once all work ends,
+  the rows show results. When previews are off or unavailable, the widget uses counts and timing.
+  It never reads a private title from the widget snapshot.
+- **Progress.** The focused chat shows the first nonempty line of its latest assistant update, up to
+  140 characters. A list row prefers the current plan step and has room for a shorter update. The
+  phone receives `last.interim` and `last.runId` in a chat summary for an interim message, including
+  chats it isn't watching. Only an update from the current run qualifies. It is never a final reply.
 - **Ending.** Once every chat on it has ended, the computer sends that as an update and keeps the
   card for a minute (`OVER_HOLD_MS`; a new turn in that minute takes it over), then ends it with its
   final state, which stays on the Lock Screen four more minutes. A card with nothing left on it is
@@ -68,8 +75,8 @@ own. A request makes its sound through the card; a finished turn still gets its 
   row coming or going skip that wait (`cardMarks`); an update equal to the last one sent is not sent. The app declares
   `NSSupportsLiveActivitiesFrequentUpdates`. A push's `timestamp` is the second rounded up, and
   always later than the one before: Apple orders a card's updates by it, the phone's own too.
-- **A row's status** (`l`), the run's real state, in this order: "Waiting for approval" or "Waiting
-  for your answer" (an open request), the plan step under way (the to-do in progress), the step that
+- **A row's status** (`l`): "Waiting for approval" or "Waiting for your answer" for an open request.
+  After the update and plan rules above, the fallbacks in order are the step that
   runs in plain words (`stepWords`: a bot's own sentence about it, else its kind, "Reading files",
   "Running a command", else "Using <tool name in words>"; never a tool's id, an argument or a path),
   what the computer says the turn does (`intents`), "Writing…" once the reply streams, "Thinking…"
@@ -118,7 +125,7 @@ called "Chat". A rename or an automatic title reaches the card's next update. On
 phone's person can see in their own chat list are rows (`visible`): a member's phone never gets the
 owner's private chats, as a row, a title or a count.
 
-**Size.** Titles are cut to `ROW_TITLE_MAX` (60), status lines to `ROW_STATUS_MAX` (48) and a
+**Size.** Titles are cut to `ROW_TITLE_MAX` (60), status lines to `ROW_STATUS_MAX` (48, or 140 for a focused update) and a
 Botkin's name to `BOT_NAME_MAX` (40) characters as a person counts them, ending with "…" and never
 inside an emoji (`clipText`). A push stays under Apple's 4 KB (`CARD_PAYLOAD_MAX`, with
 `CARD_ENVELOPE` for what goes around the state): trimming the sealed part drops thinking, steps and
@@ -149,7 +156,9 @@ the run's own to-dos only, never the chat's, which keep the last turn's.
   // The whole card's counts, the chats in `more` too. The header reads these, never the rows on show.
   "working": 1,                         // chats at work
   "asking": 0,                          // chats that need the person
-  "botkins": 1,                         // distinct Botkins at work ("2 Botkins at work")
+  "botkins": 1,                         // distinct Botkins at work
+  "stopped"?: 1,                        // stopped or failed chats, including those in more
+  "previewsOff"?: true,                 // explicit opt-out, distinct from a missing preview
   "sealed": "<base64>"                  // absent when previews are off
 }
 ```
@@ -174,7 +183,7 @@ The other AAD keeps an alert's box from being shown as a card, and a card's box 
   "id": "<chat id>",                    // the same order as `chats`
   "t": "Fix login refresh",             // the row's title (rowTitle), at most 60
   "m": "claude-fable-5-2",              // the model's id; the phone shows its name when it knows it
-  "l": "Running the tests",             // what it is doing now (section 0, "A row's status"), at most 48
+  "l": "Running the tests",             // status or the current update (section 0)
   // Only when the card shows one chat:
   "s": [{ "k": "search" | "read" | "edit" | "run" | "web" | "helper" | "tool", "l": "Searched for renew(", "d": 0 | 1 | 2, "at": 1795200100 }],  // the last three steps; d: 0 running, 1 done, 2 failed
   "th": "If the retry waits for the first renew, the token rotates once.",          // the latest sentence of thinking, at most 140
