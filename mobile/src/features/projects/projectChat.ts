@@ -63,12 +63,15 @@ export function projectChatStatus(chat: Pick<ChatSummary, "botIds" | "botId">, b
 
 // The model a project chat's composer holds while the Model sheet (`/chat/model?scope=message`) is
 // open: the pick is for the next message only, so the sheet hands it back instead of saving it.
-type HeldModel = { value: ModelChoice | null; set: (choice: ModelChoice | null) => void };
+type HeldModel = { value: ModelChoice | null; set: (choice: ModelChoice | null) => void; coordinator?: ModelChoice };
 let heldModel: HeldModel | null = null;
 
 /** Called by the composer before it opens the sheet. */
-export function holdMessageModel(value: ModelChoice | null, set: (choice: ModelChoice | null) => void) {
-  heldModel = { value, set };
+export function holdMessageModel(value: ModelChoice | null, set: (choice: ModelChoice | null) => void, coordinator?: ModelChoice) {
+  heldModel = { value, set, coordinator };
+}
+export function releaseMessageModel(previous: HeldModel | null) {
+  if (previous === heldModel) heldModel = null;
 }
 
 /** The composer's choice and where its pick goes, or null when no composer opened the sheet. */

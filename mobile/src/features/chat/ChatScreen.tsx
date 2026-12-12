@@ -21,6 +21,7 @@ import { ScrollToTopGuard } from "react-native-screens/experimental";
 import type { Bot, ChatContext, ChatSummary, Message, MessagePin, Preferences, Project, QueuedMessage, Run } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { type AvatarState, useBot, useBots, useCan, useCapability, useChat, useChatActivity, useChatAvatarState, useModelsFor, usePart, useSettings, useWatchedChat } from "@/state/hooks";
+import { usePickerHost } from "@/features/models/ModelPickerHost";
 import { api, attempt, hostView, loadEarlier, primeChat, reactToMessage } from "@/state/link";
 import { parseScopedId } from "@/state/unified";
 import { detectClientTimeZone } from "@/state/timezones";
@@ -915,7 +916,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const coordinator = coordinatorOn ? chatProject?.coordinator : undefined;
   const agentBot = projectChat && chat ? agentFor(chat, agents, agentPick?.botId, coordinator?.botId) : undefined;
   const nextAgent = projectChat ? messageAgent(agentBot?.id, agentPick) : undefined;
-  const choice = projectChat ? (nextAgent?.model ?? coordinatorModel(coordinator, agentBot?.id, effectiveModel(settings, agentBot)) ?? effectiveModel(settings, agentBot)) : effectiveModel(settings, bot, chat);
+  const picker = usePickerHost(chat?.hostId);
+  const coordinatorChoice = coordinatorModel(coordinator, agentBot?.id, effectiveModel(picker.settings, agentBot));
+  const choice = projectChat ? nextAgent?.model ?? coordinatorChoice ?? effectiveModel(picker.settings, agentBot) : effectiveModel(picker.settings, bot, chat);
   const info = models ? findModel(models, choice) : undefined;
   const model: ModelPill = {
     provider: choice?.provider ?? info?.provider,
@@ -1443,8 +1446,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                     model={model}
                     agent={projectChat ? <AgentChip agents={agents} value={agentBot} coordinatorId={coordinator?.botId} pick={(botId) => pickAgent(chatId, { botId, model: undefined })} /> : undefined}
                     dock={workerDock}
-                    onModel={projectChat && agentBot ? () => {
-                      holdMessageModel(nextAgent?.model ?? null, (picked) => pickAgent(chatId, { botId: agentBot.id, model: picked ?? undefined }));
+                    onModel={projectChat && agentBot && picker.live && picker.access.chat ? () => {
+                      holdMessageModel(nextAgent?.model ?? null, (picked) => pickAgent(chatId, { botId: agentBot.id, model: picked ?? undefined }), coordinatorChoice);
                       router.push({ pathname: "/chat/model", params: { scope: "message", id: agentBot.id } });
                     } : undefined}
                     allowFiles={projectChat}

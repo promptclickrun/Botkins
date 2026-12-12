@@ -1,9 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, LayoutGrid, RotateCcw, Search } from "lucide-react";
+import { useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { Check, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, LayoutGrid, RefreshCw, RotateCcw, Search, Star } from "lucide-react";
 import { Button } from "glisse";
 import type { Bot, Chat, FastMode, ModelChoice, ModelInfo, Preferences, ProviderStatus } from "./types";
 import ProviderIcon from "./ProviderIcon";
-import { effortLabel, findModel, modelFacts, modelName, plainError, PROVIDER_NAMES, useModelCatalog, useProviders, useProviderUsage } from "./providers";
+import { effortLabel, findModel, modelFacts, modelName, plainError, PROVIDER_NAMES, refreshModels, useModelCatalog, useProviders, useProviderUsage } from "./providers";
+import { ModelPickerState, pickerHost } from "./ModelPickerHost";
+import { favoriteKey, pickerChange, pickerScopes, pickerTarget, routerAllowed, scopeNames, supports, validSelection, type PickerScope, type PickerTarget } from "./shared/modelPicker";
 import { pickerLine, useNow } from "./ProviderLimits";
 import { moreAccessibilityLabel, moreLabel, PAGE_SIZE, pageGroups, pageMatches } from "./modelPages";
 import { areAllProvidersFolded, isProviderFolded, modelMatchesQuery, readFoldedProviders, toggleAllProvidersFold, toggleProviderFold, writeFoldedProviders } from "./modelFold";
@@ -16,6 +18,7 @@ import { LoadingGrid } from "./LoadingGrid";
 import "./models.css";
 
 const FOLDED_KEY = storageKey("foldedProviders");
+const FAVORITES_KEY = storageKey("favoriteModels");
 const foldListeners = new Set<() => void>();
 let foldedCache: string[] | undefined;
 
@@ -37,6 +40,17 @@ function subscribeFolded(listener: () => void) {
   return () => {
     foldListeners.delete(listener);
   };
+}
+
+let favoritesCache: string[] | undefined;
+function getFavorites() {
+  if (!favoritesCache) favoritesCache = readFoldedProviders(typeof localStorage === "undefined" ? null : localStorage, FAVORITES_KEY);
+  return favoritesCache;
+}
+function toggleFavorite(key: string) {
+  favoritesCache = toggleProviderFold(getFavorites(), key);
+  writeFoldedProviders(favoritesCache, localStorage, FAVORITES_KEY);
+  for (const listener of foldListeners) listener();
 }
 
 /** A model choice as plain text: "Claude Opus 5.5 · High". Pass the catalog for friendly names. */
@@ -125,10 +139,10 @@ function byProvider(groups: Group[]): ProviderGroups[] {
 }
 
 /** Models under their provider, in the catalog's order; a provider with services (OpenCode) is split by service. */
-function groupModels(models: ModelInfo[], query: string): Group[] {
+function groupModels(models: ModelInfo[], query: string, include: (model: ModelInfo) => boolean): Group[] {
   const groups: Group[] = [];
   models.forEach((m, index) => {
-    if (!modelMatchesQuery(m, query)) return;
+    if (!include(m) || !modelMatchesQuery(m, query)) return;
     const provider = m.provider ?? "";
     let g = groups.find((g) => g.provider === provider && g.group === m.group);
     if (!g) {
@@ -151,11 +165,9 @@ function reveal(list: HTMLElement | null, el: HTMLElement | null) {
     list.scrollTop = el.offsetTop + el.offsetHeight - list.clientHeight;
 }
 
-/** The scopes Botkins Router can be chosen for (desktop/router.mjs ROUTER_SCOPES), and a held routine's or message's own choice. */
-const ROUTER_SCOPES: string[] = ["global", "bot", "chat", "routines", "subagents", "routine", "message"];
 /** What the choice of no model of its own is called, by scope. */
 const INHERIT_LABELS = {
-  routines: "Use the global default",
+  routines: "Use each bot's default",
   subagents: "Use the parent chat's model",
   compaction: "Use the chat's model",
   upkeep: "Use the bot's cheap model",
@@ -167,39 +179,20 @@ const INHERIT_LABELS = {
   message: "Use the agent's default",
 } as const;
 
-/**
- * The model and thinking picker for the global default, the Default routines model, the Default
- * subagents model, a bot, a chat
- * or a routine. Models are grouped under their provider; the thinking levels are the chosen model's
- * own. Saves with setModel, except for "routine": a routine's editor holds the choice (`onChange`)
- * and saves it with the routine, so the picker has no form or Save button of its own there.
- */
-export default function ModelPicker({
-  scope,
-  id,
-  value,
-  inherited,
-  inheritLabel,
-  speedSettings,
-  bot,
-  done,
-  onChange,
-  openProviders,
-  rail = false,
-  hostId,
-}: {
+type PickerProps = {
   /** "message": the model for one message in a project chat, held like a routine's and given by `onChange`. */
-  scope: "global" | "routines" | "subagents" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat" | "routine" | "message";
+  scope: PickerScope;
   id: string | null;
   value?: ModelChoice;
   inherited?: ModelChoice;
+  coordinator?: ModelChoice;
   /** The words for "no model of its own", when the scope's usual ones don't fit (a routine's chat). */
   inheritLabel?: string;
   speedSettings?: { value?: FastMode; inherited?: FastMode };
   /** Bot shown on the thinking slider knob. */
   bot?: Bot;
   done?: () => void;
-  /** With scope "routine": each change of the choice (undefined is the routines default). */
+  /** A routine or next message receives its choice only on Apply. */
   onChange?: (choice: ModelChoice | undefined) => void;
   /** Opens Settings › Model providers. Without it the picker names the providers but offers no link. */
   openProviders?: () => void;
@@ -210,18 +203,54 @@ export default function ModelPicker({
    * are listed, since its providers run the turn. None: the computer Settings applies to.
    */
   hostId?: string;
-}) {
-  const held = scope === "routine" || scope === "message";
+};
+
+export default function ModelPicker(props: PickerProps) {
+  const state = useContext(ModelPickerState);
+  const host = pickerHost(state, props.hostId);
+  const chat = props.scope === "chat" ? state?.chats.find((c) => c.id === props.id) : undefined;
+  const botId = chat?.botId ?? (props.scope === "bot" || props.scope === "botBackup" ? props.id : props.bot?.id);
+  const bot = state?.bots.find((b) => b.id === botId) ?? props.bot;
+  const context = { settings: host.settings, chat, bot, routineChat: isRoutineChat(chat), held: props.onChange ? { value: props.value } : null, coordinator: props.coordinator };
+  const scopes = state ? pickerScopes(props.scope, host.access, context) : [props.scope];
+  if (!host.online) return <p role="status">{host.name ?? "This computer"} isn't connected.</p>;
+  if (!scopes.length) return <p role="status">You can't change this model.</p>;
+  const targets = scopes.map((scope) => {
+    const target = pickerTarget(scope, context);
+    if (state) return target;
+    return { ...target, id: props.id, saved: props.value ?? null, inherited: props.inherited, savedSpeed: props.speedSettings?.value, inheritedSpeed: props.speedSettings?.inherited ?? "off" };
+  });
+  const key = JSON.stringify([host.key, host.access.memberId, state?.remote?.selection, props.scope, props.id, bot?.id, scopes]);
+  return <Destination key={key} {...props} bot={bot} host={host} targets={targets} />;
+}
+
+type DestinationProps = PickerProps & { host: ReturnType<typeof pickerHost>; targets: PickerTarget[] };
+function Destination(props: DestinationProps) {
+  const [index, setIndex] = useState(0);
+  const target = props.targets[index];
+  return <Editor key={target.scope} {...props} target={target} switchTo={setIndex} />;
+}
+
+function Editor({ target, host, targets, switchTo, inheritLabel, bot, done, onChange, openProviders, rail = false, hostId, speedSettings: initialSpeed }:
+  DestinationProps & { target: PickerTarget; switchTo: (index: number) => void }) {
+  const { scope, inherited, source, saved: value } = target;
+  const speedSettings = ["global", "chat", "bot"].includes(scope) && (initialSpeed || host.settings) && supports(host.access, "fast-mode-v1")
+    ? { value: target.savedSpeed, inherited: target.inheritedSpeed } : undefined;
   const catalog = useModelCatalog(hostId);
   const { providers } = useProviders(hostId);
   // What is left of each provider's plan, for the line under its name.
   const { usage } = useProviderUsage(hostId);
   const now = useNow();
   // Botkins Router ("model-router-v1") is a model choice for chats, bots and the defaults, never a backup or compaction model.
-  const models = ROUTER_SCOPES.includes(scope) ? catalog.models : catalog.models.filter((m) => m.provider !== "botkins-router");
+  const allowRouter = routerAllowed(scope, host.access);
+  const models = useMemo(() => allowRouter ? catalog.models : catalog.models.filter((m) => m.provider !== "botkins-router"), [allowRouter, catalog.models]);
   const fallback = providers?.find((p) => p.default)?.id;
-  const [draft, setDraft] = useState<ModelChoice | undefined>(value);
-  const [dirty, setDirty] = useState(false);
+  const [edit, setEdit] = useState<ModelChoice | null>();
+  const draft = (edit === undefined ? value : edit) ?? undefined;
+  const [following, setFollowing] = useState<boolean>();
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const favorites = useSyncExternalStore(subscribeFolded, getFavorites);
+  const [refreshing, setRefreshing] = useState(false);
   const [speedEdit, setSpeedEdit] = useState<FastMode | null>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(""),
@@ -236,12 +265,8 @@ export default function ModelPicker({
   const [cursor, setCursor] = useState<string>();
   const uid = useId();
   const list = useRef<HTMLDivElement>(null);
-  // A choice changed elsewhere (the main process moves the default when its provider leaves) shows here
-  // unless the person is in the middle of their own change.
-  const valueKey = JSON.stringify(value ?? null);
-  useEffect(() => {
-    if (!dirty) setDraft(value);
-  }, [valueKey]);
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const info = findModel(models, draft, fallback);
   const inheritedInfo = findModel(models, inherited, fallback);
@@ -256,21 +281,17 @@ export default function ModelPicker({
   const providerOf = (choice?: ModelChoice) => providers?.find((p) => p.id === (choice?.provider ?? fallback));
   // A saved choice whose provider is still starting isn't unavailable yet; its models are on the way.
   const pending = !!draft && !info && !!providerOf(draft)?.starting;
-  const unavailable =
-    !!draft && models.length > 0 && !pending && (!info?.available || (!!level && !info.efforts.includes(level)));
-  const ready = !catalog.loading && !saving;
+  const valid = validSelection(draft, speedSettings ? speedEdit : undefined, effectiveInfo);
+  const unavailable = models.length > 0 && !pending && !valid;
+  const ready = !catalog.loading && !saving && !refreshing;
   const selected = !draft ? INHERIT : info ? keyFor(info) : SAVED;
 
-  const groups = useMemo(() => groupModels(models, query), [models, query]);
+  const groups = useMemo(() => groupModels(models, query, (m) => !favoritesOnly || favorites.includes(favoriteKey(host.key, m))), [models, query, favoritesOnly, favorites, host.key]);
   const allGroups = useMemo(() => byProvider(groups), [groups]);
-  const searching = !!query.trim();
-  // The rail (T3 Code's provider sidebar) opens on the chosen model's provider.
+  const searching = !!query.trim() || favoritesOnly;
   const railList = useMemo(() => railProviders(models, (id) => PROVIDER_NAMES[id] ?? id), [models]);
   const showRail = rail && railList.length > 1;
-  const [railPick, setRailPick] = useState<string | undefined>(() => {
-    const start = value ?? inherited;
-    return start?.model ? (start.provider ?? fallback) : undefined;
-  });
+  const [railPick, setRailPick] = useState<string>();
   const railed = railFilter(allGroups, showRail ? railPick : undefined, searching);
   const providerGroups = railed.groups;
   // One provider on its own, or a search, shows every model with no folding.
@@ -295,11 +316,10 @@ export default function ModelPicker({
     setCursor(undefined);
     if (list.current) list.current.scrollTop = 0;
   }
-  const searchable = models.length > 8;
   // The rows in the order arrow keys move through them: the choices, and the "Show more" rows.
   const order = [
-    ...(scope !== "global" ? [INHERIT] : []),
-    ...(draft && !info ? [SAVED] : []),
+    ...(scope !== "global" && !searching ? [INHERIT] : []),
+    ...(draft && !info && !searching ? [SAVED] : []),
     ...paged.groups.flatMap((p) =>
       isProviderFolded(folded, p.group.provider, unfolded)
         ? []
@@ -340,15 +360,18 @@ export default function ModelPicker({
     setCursor(next ? keyFor(next.m) : key);
   }
 
-  const change = (choice?: ModelChoice) => {
+  const change = (choice?: ModelChoice, fromSlider = false) => {
     setCursor(undefined);
-    setDraft(choice);
-    setDirty(true);
+    setEdit(choice ?? null);
+    if (!fromSlider) {
+      setFollowing(!choice);
+      if (speedEdit && speedEdit !== "off" && !findModel(models, choice ?? inherited, fallback)?.fastModes?.[speedEdit]) setSpeedEdit(undefined);
+    }
     setSaved(false);
     setError("");
-    onChange?.(choice);
   };
-  const inheritText = scope === "global" ? "" : (inheritLabel ?? INHERIT_LABELS[scope]);
+  const inheritText = scope === "global" ? "" : scope === "message" && source === "Project coordinator" ? "Use the project coordinator's model"
+    : scope === "chat" && source === "Routines default" ? "Use the routines default" : (targets.length === 1 && inheritLabel) || INHERIT_LABELS[scope];
   /** Picks a model; a thinking level the new model doesn't have is dropped. */
   function pick(key: string) {
     if (key === INHERIT) return change(undefined);
@@ -359,7 +382,7 @@ export default function ModelPicker({
     change({ model: m.id, provider: m.provider, ...(m.source && { source: m.source }), ...(keep && { reasoningEffort: keep }) });
   }
   function keys(e: KeyboardEvent<HTMLDivElement>) {
-    if ((e.target as HTMLElement).closest(".mp-group-head")) return;
+    if ((e.target as HTMLElement).closest("button")) return;
     if (!ready) return;
     const at = order.indexOf(active);
     const next =
@@ -378,9 +401,9 @@ export default function ModelPicker({
         e.preventDefault();
         if (isMore(active)) showMore(active, true);
         else pick(active);
-      } else if (e.key === "Enter" && !held) {
+      } else if (e.key === "Enter" && visible) {
         e.preventDefault();
-        e.currentTarget.closest("form")?.requestSubmit();
+        void apply();
       }
       return;
     }
@@ -392,19 +415,20 @@ export default function ModelPicker({
   }
   function setLevel(effort: string) {
     const m = effectiveInfo;
-    if (!m) return;
+    if (!m || (effort && !m.efforts.includes(effort))) return;
+    if ((following ?? !value) && inherited && (effort || m.defaultEffort) === (inherited.reasoningEffort ?? m.defaultEffort)) return change(undefined, true);
     change({
       model: m.id,
       provider: m.provider,
       ...(m.source && { source: m.source }),
       ...(effort && { reasoningEffort: effort }),
-    });
+    }, true);
   }
 
   const enabled = providers?.filter((p) => p.enabled) ?? [];
   const waiting = enabled.filter((p) => p.starting);
   const missing = enabled.filter((p) => !p.connected && !p.starting);
-  const empty = !catalog.loading && !catalog.error && models.length === 0 && !waiting.length;
+  const empty = !value && !catalog.loading && !catalog.error && models.length === 0 && !waiting.length;
   const setup = (label: string) =>
     openProviders ? (
       <button type="button" className="set-link" onClick={openProviders}>
@@ -413,34 +437,73 @@ export default function ModelPicker({
     ) : null;
 
   const levels = effectiveInfo?.efforts ?? [];
-  // A routine's picker sits inside the routine's own form, and a form can't hold another.
-  const Frame = held ? "div" : "form";
+  const fast = speedSettings && effectiveInfo?.provider !== "botkins-router";
+  const patch = pickerChange(target, draft ?? null, fast ? speedEdit : undefined);
+  const canApply = ready && !!patch && valid;
+  const cancel = () => {
+    setEdit(undefined);
+    setFollowing(undefined);
+    setSpeedEdit(undefined);
+    setSaved(false);
+    setError("");
+    setQuery("");
+    setFavoritesOnly(false);
+    done?.();
+  };
+  async function apply() {
+    if (!patch || !canApply) return;
+    setSaving(true);
+    setError("");
+    try {
+      if (patch.scope === "routine" || patch.scope === "message") onChange?.(draft);
+      else {
+        const id = patch.id ?? (host.hostId ? { hostId: host.hostId } : null);
+        if (patch.fastMode !== undefined) await window.botkins.setModel(patch.scope, id, patch.value, patch.fastMode);
+        else await window.botkins.setModel(patch.scope, id, patch.value);
+      }
+      if (!mounted.current) return;
+      setEdit(undefined);
+      setFollowing(undefined);
+      setSpeedEdit(undefined);
+      setSaved(true);
+      done?.();
+    } catch (e) {
+      setError(plainError(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+  async function refresh() {
+    setRefreshing(true);
+    setError("");
+    try {
+      if (!host.access.member && supports(host.access, "models-refresh-v1")) await refreshModels(hostId ? { hostId } : undefined);
+      else await catalog.reload();
+    } catch (e) {
+      setError(plainError(e));
+    } finally {
+      setRefreshing(false);
+    }
+  }
   return (
-    <Frame
+    <div
       className="model-picker"
-      onSubmit={async (e) => {
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
         e.preventDefault();
-        if (held || !ready || unavailable || (!!draft && !models.length)) return;
-        setSaving(true);
-        setError("");
-        try {
-          if (speedSettings && speedEdit !== undefined) await window.botkins.setModel(scope, id, draft ?? null, speedEdit);
-          else await window.botkins.setModel(scope, id, draft ?? null);
-          setSpeedEdit(undefined);
-          setSaved(true);
-          setDirty(false);
-          done?.();
-        } catch (e) {
-          setError(plainError(e));
-        } finally {
-          setSaving(false);
-        }
+        e.stopPropagation();
+        cancel();
       }}
     >
       <div className="mp-head">
-        <span className="mp-label" id={uid + "-label"}>
-          Model
-        </span>
+        <span className="visually-hidden" id={uid + "-label"}>Model</span>
+        <div className="mp-summary" aria-live="polite">
+          <span className="mp-label">{[bot && ["chat", "bot", "message", "botBackup", "routine"].includes(scope) && bot.name, host.name, draft || scope === "global" ? scopeNames[scope] : `From: ${source}`].filter(Boolean).join(" · ")}</span>
+          {effective ? <ModelBadge choice={effective} models={models} hostId={hostId} size={18} /> : <strong>{inheritText || "Choose a model"}</strong>}
+        </div>
+        <button type="button" className="mp-fold-all" aria-label="Refresh models" title="Refresh models" disabled={!ready} onClick={() => void refresh()}>
+          <RefreshCw className={refreshing ? "mp-refreshing" : ""} size={16} />
+        </button>
         {canFoldAll && (
           <div className="mp-head-actions">
             <button
@@ -455,6 +518,9 @@ export default function ModelPicker({
           </div>
         )}
       </div>
+      {targets.length > 1 && <div className="mp-scope" role="group" aria-label="Change for">
+        {targets.map((item, i) => <button key={item.scope} type="button" disabled={saving} aria-pressed={scope === item.scope} onClick={() => switchTo(i)}>{scopeNames[item.scope]}</button>)}
+      </div>}
       {empty ? (
         <div className="mp-empty" role="status">
           <strong>No provider connected.</strong>
@@ -508,9 +574,7 @@ export default function ModelPicker({
             </div>
           )}
           <div className="mp-column">
-          {searchable && (
-            // T3 Code's search line: a magnifier and a bare field over a hairline.
-            <label className="mp-find">
+            <div className="mp-find">
               <span className="mp-find-line">
                 <Search size={16} aria-hidden="true" />
                 <input
@@ -527,24 +591,18 @@ export default function ModelPicker({
                     setCursor(undefined);
                   }}
                   onKeyDown={(e) => {
-                    if (e.key === "ArrowDown" || e.key === "Enter") {
+                    if (!e.nativeEvent.isComposing && (e.key === "ArrowDown" || e.key === "Enter")) {
                       e.preventDefault();
-                      if (!visible && order.length && !isMore(order[0])) pick(order[0]);
+                      if (!visible && order.length && !isMore(order[0])) setCursor(order[0]);
                       list.current?.focus();
-                    }
-                    if (e.key === "Escape" && query) {
-                      // Clears the search instead of closing the dialog.
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setQuery("");
-                      setSearchPages(1);
-                      setCursor(undefined);
                     }
                   }}
                 />
+                <button type="button" className="mp-star" aria-label="Favorites only" title="Favorites only" aria-pressed={favoritesOnly} onClick={() => { setFavoritesOnly(!favoritesOnly); setSearchPages(1); }}>
+                  <Star size={17} fill={favoritesOnly ? "currentColor" : "none"} />
+                </button>
               </span>
-            </label>
-          )}
+            </div>
         <div
           ref={list}
           id={uid + "-list"}
@@ -556,7 +614,7 @@ export default function ModelPicker({
           tabIndex={0}
           onKeyDown={keys}
         >
-          {scope !== "global" && (
+          {scope !== "global" && !searching && (
             <div
               role="option"
               id={optionId(INHERIT)}
@@ -574,7 +632,7 @@ export default function ModelPicker({
                 </span>
                 <small id={uid + "-inherit-desc"}>
                   {inherited
-                    ? <ModelBadge choice={inherited} models={models} size={12} />
+                    ? <ModelBadge choice={inherited} models={models} hostId={hostId} size={12} />
                     : scope === "subagents"
                       ? "Whichever model the chat that starts it runs on"
                       : scope === "compaction"
@@ -588,7 +646,7 @@ export default function ModelPicker({
               </span>
             </div>
           )}
-          {draft && !info && (
+          {draft && !info && !searching && (
             <div
               role="option"
               id={optionId(SAVED)}
@@ -600,7 +658,7 @@ export default function ModelPicker({
               <span className="mp-lead" aria-hidden="true" />
               <span className="mp-text">
                 <span className="mp-name">
-                  <ModelBadge choice={draft} models={models} size={13} effort={false} />
+                  <ModelBadge choice={draft} models={models} hostId={hostId} size={13} effort={false} />
                   <Check size={14} className="mp-check" aria-hidden="true" />
                 </span>
                 <small id={uid + "-saved-desc"}>
@@ -681,6 +739,8 @@ export default function ModelPicker({
                         const key = keyFor(m);
                         const on = selected === key;
                         const current = active === key;
+                        const starKey = favoriteKey(host.key, m);
+                        const favorite = favorites.includes(starKey);
                         const facts = modelFacts(m);
                         const meta = [facts[0]?.text, m.description].filter(Boolean).join(" · ");
                         const desc = [
@@ -691,8 +751,8 @@ export default function ModelPicker({
                           .filter(Boolean)
                           .join(" ");
                         return (
+                          <div key={key} className="mp-model-line">
                           <div
-                            key={key}
                             role="option"
                             id={uid + "-m" + index}
                             aria-selected={on}
@@ -724,6 +784,10 @@ export default function ModelPicker({
                               {!m.available && <small id={uid + "-u" + index}>Unavailable</small>}
                             </span>
                           </div>
+                          <button type="button" className="mp-star" aria-pressed={favorite} aria-label={`Favorite ${m.name} from ${entry.group.name}`} onClick={() => toggleFavorite(starKey)}>
+                            <Star size={16} fill={favorite ? "currentColor" : "none"} />
+                          </button>
+                          </div>
                         );
                       })}
                     </div>
@@ -743,9 +807,9 @@ export default function ModelPicker({
           {paged.rest > 0 && (
             <MoreRow id={optionId(MORE)} rest={paged.rest} active={active === MORE} onClick={() => showMore(MORE, false)} />
           )}
-          {!!query.trim() && !groups.length && (
+          {searching && !groups.length && (
             <div className="mp-note" role="status">
-              No models match “{query.trim()}”.
+              {query.trim() ? `No models match “${query.trim()}”.` : "Star a model to see it here."}
             </div>
           )}
         </div>
@@ -784,7 +848,7 @@ export default function ModelPicker({
                   levels={levels}
                   value={levels.includes(level) ? level : ""}
                   defaultEffort={effectiveInfo.defaultEffort}
-                  bot={bot}
+                  bot={scope === "global" ? undefined : bot}
                   disabled={!ready || !effectiveInfo.available}
                   onChange={setLevel}
                 />
@@ -794,7 +858,7 @@ export default function ModelPicker({
                 </div>
               )}
             </div>
-            {speedSettings && (
+            {fast && (
               <div className="mp-fast-wrap">
                 <div className="mp-controls-head mp-fast-head">
                   <span className="mp-controls-title">Fast</span>
@@ -807,10 +871,10 @@ export default function ModelPicker({
                     const next = fastFlip(
                       effectiveSpeed,
                       speedSettings.inherited,
-                      scope === "routine" || scope === "subagents" || scope === "compaction" || scope === "upkeep" || scope === "message" || scope === "backup" || scope === "botBackup" ? "routines" : scope,
+                      scope === "chat" || scope === "bot" ? scope : "global",
                       preferredFast,
                     );
-                    setSpeedEdit(next);
+                    setSpeedEdit((next ?? target.inheritedSpeed) === (target.savedSpeed ?? target.inheritedSpeed) ? undefined : next);
                     setSaved(false);
                     setError("");
                   }}
@@ -818,7 +882,7 @@ export default function ModelPicker({
               </div>
             )}
           </div>
-          {speedSettings && effectiveSpeed !== "off" && (
+          {fast && effectiveSpeed !== "off" && (
             <small role="status" className={speeds?.[effectiveSpeed] ? "mp-speed-note warn" : "mp-speed-note"}>
               {speeds?.[effectiveSpeed]
                 ? "Fast uses plan allowance faster."
@@ -838,22 +902,14 @@ export default function ModelPicker({
           </button>
         </p>
       )}
-      {scope === "message" && done && (
-        <div className="model-save">
-          <Button type="button" variant="filled" className="lg-compact" onClick={done}>
-            Done
-          </Button>
-        </div>
-      )}
-      {!empty && !held && (
-        <div className="model-save">
-          <Button type="submit" variant="filled" className="lg-compact" disabled={!ready || unavailable || (!!draft && !models.length)}>
-            {saving ? "Saving…" : "Save model"}
-          </Button>
-          {saved && <small role="status">Saved.</small>}
-        </div>
-      )}
-    </Frame>
+      <div className="model-save">
+        {saved && <small role="status">Saved.</small>}
+        <button type="button" className="secondary" onClick={cancel} disabled={saving}>Cancel</button>
+        <Button type="button" variant="filled" className="lg-compact" onClick={() => void apply()} disabled={!canApply}>
+          {saving ? "Saving…" : "Apply"}
+        </Button>
+      </div>
+    </div>
   );
 }
 

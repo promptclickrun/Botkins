@@ -13,3 +13,6 @@ export function holdRoutineModel(value: ModelChoice | null, set: (choice: ModelC
 
 /** The editor's choice and where its pick goes, or null when no editor opened the sheet. */
 export const heldRoutineModel = () => held;
+export function releaseRoutineModel(previous: Held | null) {
+  if (previous === held) held = null;
+}

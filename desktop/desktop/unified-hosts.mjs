@@ -513,6 +513,14 @@ export function composeUnifiedDesktopState(localSnap, { localName = "This comput
 
   return {
     ...local,
+    // The merged settings and role belong to this computer. Pickers need just the model
+    // defaults and grants of the computer whose catalog they are showing.
+    modelPickerHosts: Object.fromEntries(remotes.map(({ host, snapshot }) => {
+      const me = snapshot?.team?.me;
+      const keys = ["model", "fastMode", "backupModel", "routineModel", "subagentModel", "compactionModel", "upkeepModel"];
+      const defaults = Object.fromEntries(keys.filter((key) => snapshot?.settings?.[key] !== undefined).map((key) => [key, snapshot.settings[key]]));
+      return [host.id, { defaults, ...(me && { memberId: me.memberId, agents: me.role?.perms?.agents, today: me.role?.perms?.today }) }];
+    })),
     bots,
     sections,
     ...(chatSections && { chatSections }),
@@ -1315,6 +1323,11 @@ const HOST_LIST_CALLS = new Map([
  * out of the arguments: a computer is never sent another computer's id.
  */
 export function hostListRoute(name, args = []) {
+  // A composer can edit its computer's default without switching the Settings computer.
+  // The id slot is null on the wire for defaults. Entity writes still route by their id.
+  if (name === "setModel" && !["bot", "chat", "botBackup"].includes(args[0]) && hasText(args[1]?.hostId)) {
+    return { hostId: args[1].hostId, args: [args[0], null, ...args.slice(2)] };
+  }
   const at = HOST_LIST_CALLS.get(name);
   if (at === undefined) return null;
   const option = args[at];

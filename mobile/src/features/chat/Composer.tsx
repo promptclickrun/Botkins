@@ -15,7 +15,8 @@ import { Touchable } from "react-native-gesture-handler";
 import Animated, { FadeIn, ReduceMotion, type SharedValue, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import type { BoardItem, Bot, Capability, MentionInput } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
-import { useCan, useChat, usePart, useSettings } from "@/state/hooks";
+import { useChat, usePart, useSettings } from "@/state/hooks";
+import { usePickerHost } from "@/features/models/ModelPickerHost";
 import { chatMentionPeople, myPlace, myself } from "./people";
 import { drafts, keepDraft } from "./split";
 import { api, attempt } from "@/state/link";
@@ -498,7 +499,6 @@ export function Composer({
   inputRef: RefObject<ComponentRef<typeof TextInput> | null>;
   keyboardProgress: SharedValue<number>;
 }) {
-  const canManage = useCan("agents", "manage");
   const compactionPill = useCompactionPill(chatId);
   const compacting = compactionPill?.status === "compacting";
   const { colors, dark, type, control } = useTheme();
@@ -516,6 +516,8 @@ export function Composer({
   const team = usePart("team");
   const capabilities = meta?.capabilities;
   const here = useChat(chatId);
+  const picker = usePickerHost(here?.hostId);
+  const canPick = !!here && picker.live && picker.access.manage && !here.projectChat && (!picker.access.member || here.createdBy === picker.access.memberId);
   const me = myself(meta);
   const mine = !here || myPlace(here, me) === "manages";
   const chatPeople = chatMentionPeople(team?.people, here, me);
@@ -617,7 +619,7 @@ export function Composer({
   const slashAtStart = trigger ? trigger.start === 0 : typedSub ? typedSub.start === 0 : true;
   if (sigil === "/") {
     // "/model" and "/compact" change the chat itself: its starter's (and the owner's), not someone's who was invited.
-    options = slashOptions(query, catalog.items, colors.muted, slashAtStart).filter((option) => mine || !option.action);
+    options = slashOptions(query, catalog.items, colors.muted, slashAtStart).filter((option) => option.action === "model" ? !!onModel || canPick : mine || !option.action);
     loading = catalog.loading;
     note = catalog.error || undefined;
   } else if (sigil === "@") {
@@ -702,7 +704,7 @@ export function Composer({
       replace(next.text, next.caret);
       if (option.action === "model") {
         if (onModel) onModel();
-        else if (canManage && mine) router.push({ pathname: "/chat/model", params: { scope: "chat", id: chatId } });
+        else if (canPick) router.push({ pathname: "/chat/model", params: { scope: "chat", id: chatId } });
       } else if (!compacting) {
         void triggerCompaction(chatId, () => api.compact(chatId), { busy: working });
       }
@@ -1163,8 +1165,8 @@ export function Composer({
                       chrome={chrome}
                       model={model}
                       iconOnly={!expanded}
-                      onPress={onModel ?? (canManage && mine ? () => router.push({ pathname: "/chat/model", params: { scope: "chat", id: chatId } }) : undefined)}
-                      disabled={!onModel && !canManage}
+                      onPress={onModel ?? (canPick ? () => router.push({ pathname: "/chat/model", params: { scope: "chat", id: chatId } }) : undefined)}
+                      disabled={!onModel && !canPick}
                       hint={onModel ? "Changes the model for this message" : "Changes the model"}
                     />
                   </View>
