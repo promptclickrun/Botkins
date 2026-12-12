@@ -4,11 +4,26 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { hostListRoute, routeUnifiedCall, scopeId, scopeRemoteSnapshot } from "../desktop/unified-hosts.mjs";
+import { composeUnifiedDesktopState, hostListRoute, routeUnifiedCall, scopeId, scopeRemoteSnapshot } from "../desktop/unified-hosts.mjs";
 
 const { createHostLists, hostListKey, hostListsWatch, listHost, SETTINGS_LIST_KEY } = await import("../src/shared/hostLists.ts");
 
 const source = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+
+test("a composer edits the global default of its own computer, even when Settings points elsewhere", () => {
+  const value = { provider: "claude", model: "opus" };
+  const view = composeUnifiedDesktopState({ settings: { model: { model: "other" } } }, { remotes: [{
+    host: { id: "b", name: "Studio", member: true },
+    snapshot: { settings: { model: value, fastMode: "off", unrelated: true }, team: { me: { memberId: "member", role: { perms: { agents: ["manage"] } } } } },
+  }] });
+  assert.deepEqual(view.modelPickerHosts.b.defaults, { model: value, fastMode: "off" });
+  assert.equal(view.modelPickerHosts.b.memberId, "member");
+  const options = { settingsHost: "a", availableHostIds: ["a", "b"] };
+  const change = (hostId) => routeUnifiedCall("setModel", ["global", { hostId }, value, "off"], options);
+  assert.deepEqual(change("b"), { kind: "remote", hostId: "b", name: "setModel", args: ["global", null, value, "off"] });
+  assert.deepEqual(change("local"), { kind: "local", args: ["global", null, value, "off"] });
+  assert.equal(change("gone").kind, "unavailable");
+});
 
 test("a model list asked for one computer goes to that computer, whichever computer Settings applies to", () => {
   const options = { settingsHost: "host-a", availableHostIds: ["host-a", "host-b"] };

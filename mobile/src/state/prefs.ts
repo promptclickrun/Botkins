@@ -41,6 +41,7 @@ export type Prefs = {
   todayOpen: boolean;
   /** The model providers folded shut in the model picker. */
   foldedProviders: string[];
+  favoriteModels?: string[];
   /** What the Marketplace tab showed last: apps (Composio) or plugins. */
   /** Notices shown one time and closed (a plugin the computer switched off): one key for each computer, plugin and place. */
   toldNotices: string[];
@@ -155,6 +156,7 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
     settingsHost: isId(saved.settingsHost) ? saved.settingsHost : null,
     homePanels: Array.isArray(saved.homePanels) ? saved.homePanels.filter((pin): pin is PanelPin => !!pin && isId((pin as PanelPin).spaceId) && isId((pin as PanelPin).panelId)).map(({ spaceId, panelId }) => ({ spaceId, panelId })).slice(0, 24) : defaults.homePanels,
     foldedProviders: Array.isArray(saved.foldedProviders) ? saved.foldedProviders.filter((id): id is string => typeof id === "string" && id.length <= 100).slice(0, 100) : defaults.foldedProviders,
+    favoriteModels: Array.isArray(saved.favoriteModels) ? saved.favoriteModels.filter((key): key is string => typeof key === "string" && key.length <= 1024) : undefined,
     agentMessages: saved.agentMessages === "bubbles" ? "bubbles" : defaults.agentMessages,
     agentBubbleColor: normalizeAgentBubbleColor(saved.agentBubbleColor),
     threadsMenuMode: saved.threadsMenuMode === "sticky" ? "sticky" : defaults.threadsMenuMode,

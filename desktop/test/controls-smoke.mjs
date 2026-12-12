@@ -126,7 +126,7 @@ try {
   await expect(choice(model)).toHaveAttribute("aria-selected", "true");
   await level("End", "Home");
   await expect(levels()).toHaveAttribute("aria-valuetext", effortLabel(model.efforts[0]));
-  await button("Save model").click();
+  await button("Apply").click();
   await wait(async () => (await snap()).settings.model.reasoningEffort).toBe(
     model.efforts[0],
   );
@@ -188,7 +188,7 @@ try {
   await button("Bot settings").click();
   await choice(model).click();
   await level("End");
-  await button("Save model").click();
+  await button("Apply").click();
   await wait(async () => (await snap()).bots[0].model?.reasoningEffort).toBe(
     model.efforts.at(-1),
   );
@@ -209,7 +209,7 @@ try {
   await choice(model).click();
   await level("End", "Home");
   await record("chat-model");
-  await button("Save model").click();
+  await button("Apply").click();
   await wait(async () => (await snap()).chats[0].model?.reasoningEffort).toBe(
     model.efforts[0],
   );
@@ -298,7 +298,7 @@ try {
   // The composer's model button names the model it shows the provider's mark of.
   await page.getByRole("button", { name: /^Chat model and thinking/ }).click();
   await inherit("Use the bot's default").click();
-  await button("Save model").click();
+  await button("Apply").click();
   const botCheck = "/usage ";
   await send(botCheck);
   await wait(async () => (await snap()).runs[0].model?.reasoningEffort).toBe(
@@ -306,12 +306,12 @@ try {
   );
   await button("Bot settings").click();
   await inherit("Use the global default").click();
-  await button("Save model").click();
+  await button("Apply").click();
   await button("Close dialog").click();
   await button("Settings").click();
   await dialog().getByRole("button", { name: "Reset thinking to default" }).first().click();
   await expect(dialog().locator(".mp-controls-val").first()).toContainText("Default");
-  await button("Save model").click();
+  await button("Apply").click();
   await button("Close dialog").click();
   const count = (await snap()).runs.length;
   await send("/usage");

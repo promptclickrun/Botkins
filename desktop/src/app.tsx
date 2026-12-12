@@ -40,6 +40,7 @@ import { botViewFor, SECTION_TEXT } from "./settingsLayout";
 import MarketPage from "./MarketPage";
 import { warmMarketCache } from "./marketCache";
 import ModelPicker, { chatDefault, isRoutineChat, modelLabel } from "./ModelPicker";
+import { ModelPickerState, pickerHost } from "./ModelPickerHost";
 import ProviderIcon from "./ProviderIcon";
 import { canRedeemBankedResets, isConnected, listHost, useModelCatalog, useProviders } from "./providers";
 import { AvatarAnimations, botActivity } from "./Avatar";
@@ -1070,6 +1071,12 @@ function App() {
     const model = agentPicks[c.id]?.model;
     return { botId: bot.id, ...(model && { model }) };
   }
+  function coordinatorDefault(c: Chat, agent?: Bot) {
+    const setting = hasCoordinator(state!) ? state!.projects?.find((p) => p.id === c.projectId)?.coordinator : undefined;
+    if (!setting || !agent || setting.botId !== agent.id) return;
+    const base = setting.model ?? (setting.thinking ? agent.model ?? pickerHost(state, c.hostId).settings?.model : undefined);
+    return base && { ...base, ...(setting.thinking && { reasoningEffort: setting.thinking }) };
+  }
   function composer(key: string, placeholder: string) {
     if (key !== "home" && chat?.hostDispatch) {
       return state?.streams[key] !== undefined
@@ -1087,10 +1094,12 @@ function App() {
     const projectChat = key !== "home" && chat?.projectChat ? chat : undefined;
     const agent = projectChat ? agentOf(projectChat) : undefined;
     // The coordinator answers on its own model and thinking when the person picks none (desktop/coordinator.mjs).
-    const coordinatorSetting = projectChat && hasCoordinator(state!) ? state!.projects?.find((p) => p.id === projectChat.projectId)?.coordinator : undefined;
-    const coordinatorBase = coordinatorSetting && agent && coordinatorSetting.botId === agent.id ? coordinatorSetting.model ?? (coordinatorSetting.thinking ? chatDefault(state!.settings, undefined, agent) : undefined) : undefined;
-    const coordinatorModel = coordinatorBase ? { ...coordinatorBase, ...(coordinatorSetting?.thinking && { reasoningEffort: coordinatorSetting.thinking }) } : undefined;
-    const agentModel = projectChat ? (agentPicks[projectChat.id]?.model ?? coordinatorModel ?? chatDefault(state!.settings, undefined, agent)) : undefined;
+    const picker = pickerHost(state, key === "home" ? target.hostId : chat?.hostId);
+    const hostDefaults = picker.settings;
+    const canPick = picker.online && (key === "home" || key === chat?.id) && (projectChat ? picker.access.chat : picker.access.manage &&
+      (key === "home" || !picker.access.member || (!!picker.access.memberId && picker.access.memberId === chat?.createdBy)));
+    const choice = projectChat ? agentPicks[projectChat.id]?.model ?? coordinatorDefault(projectChat, agent) ?? agent?.model ?? hostDefaults?.model
+      : (key !== "home" ? chat?.model : undefined) ?? (key !== "home" && isRoutineChat(chat) ? hostDefaults?.routineModel : undefined) ?? target.model ?? hostDefaults?.model;
     const isGroupChat = !projectChat && key !== "home" && (chat?.botIds?.length ?? 0) > 1;
     const chatMembers = isGroupChat
       ? chat!.botIds!.map((id) => state!.bots.find((b) => b.id === id)!).filter(Boolean)
@@ -1107,15 +1116,9 @@ function App() {
         listPulls={key !== "home" && !!chat?.projectId && !memberHost && (!state?.remote?.using || state.remote.using.capabilities.includes("prs-v1"))}
         sourceKey={JSON.stringify([state!.mcpServers, state!.skills, target.skillsOff, target.mcpOff, state!.plugins?.map((p) => [p.id, p.enabled, p.bots])])}
         placeholder={placeholder}
-        model={modelLabel(
-          (projectChat ? agentModel : undefined) ?? (key !== "home" ? chat?.model : undefined) ?? chatDefault(state!.settings, key !== "home" ? chat : undefined, target),
-          composerModels,
-          composerDefault,
-        )}
-        modelProvider={
-          (projectChat ? agentModel : (key !== "home" ? chat?.model : undefined) ?? chatDefault(state!.settings, key !== "home" ? chat : undefined, target))?.provider ?? composerDefault
-        }
-        pickModel={() => void pickModel(key).catch(fail)}
+        model={choice ? modelLabel(choice, composerModels, composerDefault) : "Default"}
+        modelProvider={choice?.provider ?? composerDefault}
+        pickModel={canPick ? () => void pickModel(key).catch(fail) : undefined}
         busy={state?.streams[key] !== undefined}
         busyDelivery={state!.settings.busyDelivery ?? "steer"}
         sending={sending}
@@ -1474,6 +1477,7 @@ function App() {
   const shellStyle: CSSProperties | undefined = sideShown ? ({ "--side-col-width": sideWidth + "px" } as CSSProperties) : undefined;
   return (
     <AvatarAnimations enabled={state.settings.appearance.avatarAnimations !== false}>
+    <ModelPickerState.Provider value={state}>
     <ThinkingAppearance.Provider value={state.settings.appearance}>
     <BackdropLayer backdrop={backdropOf(state.settings.appearance.backdrop)} />
     <div className={"shell collapsed team-shell" + (sideShown ? " with-side" : "") + (resizingSide ? " resizing-side" : "")} style={shellStyle} inert={modal === "settings"}>
@@ -1840,7 +1844,12 @@ function App() {
       <dialog
         ref={dialog}
         className={modal === "settings" ? "settings-window" : modal === "bot" ? "bot-sheet" : modal === "model" ? "model-dialog" : undefined}
-        aria-label={modal === "settings" ? "Settings" : modal === "bot" ? "Create a bot" : undefined}
+        aria-label={modal === "settings" ? "Settings" : modal === "bot" ? "Create a bot" : modal === "model" ? "Model" : undefined}
+        onClick={(event) => {
+          if (modal !== "model" || event.target !== event.currentTarget) return;
+          const box = event.currentTarget.getBoundingClientRect();
+          if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) setModal("");
+        }}
         onCancel={() => setModal("")}
       >
         {modal !== "settings" && <div className="sectionhead">
@@ -1852,7 +1861,7 @@ function App() {
                   ? "New chat in " + (state.projects?.find((p) => p.id === chatProject)?.name ?? "project")
                   : "New chat"
                 : modal === "model"
-                  ? chat?.projectChat ? "Model and thinking for this message" : "Chat model and thinking"
+                  ? "Model"
                   : ""}
           </h2>
           <button aria-label="Close dialog" onClick={() => setModal("")}>
@@ -1863,7 +1872,6 @@ function App() {
           const agent = agentOf(chat);
           return (
             <>
-              <p>{(agent?.name ?? "The agent") + " · next message"}</p>
               <ModelPicker
                 key={chat.id + (agent?.id ?? "")}
                 scope="message"
@@ -1871,6 +1879,7 @@ function App() {
                 rail
                 value={agentPicks[chat.id]?.model}
                 inherited={chatDefault(state.settings, undefined, agent)}
+                coordinator={coordinatorDefault(chat, agent)}
                 bot={agent}
                 hostId={listHost(state, chat.hostId)}
                 onChange={(model) => setAgentPicks((prev) => ({ ...prev, [chat.id]: { ...prev[chat.id], botId: prev[chat.id]?.botId ?? agent?.id, model } }))}
@@ -1882,9 +1891,6 @@ function App() {
         })()}
         {modal === "model" && chat && bot && !chat.projectChat && (
           <>
-            <p>
-              {bot.name} · {chat.title}
-            </p>
             <ModelPicker
               key={chat.id}
               scope="chat"
@@ -1957,6 +1963,7 @@ function App() {
       </div>
     )}
     </ThinkingAppearance.Provider>
+    </ModelPickerState.Provider>
     </AvatarAnimations>
   );
 }

@@ -1758,6 +1758,7 @@ export type ModelHold = {
 };
 
 export type State = {
+  modelPickerHosts?: Record<string, { defaults: import("./shared/modelPicker").PickerDefaults; memberId?: string; agents?: string[]; today?: string[] }>;
   /** Models and providers on hold ("model-failover-v1"), soonest to end first. */
   modelHolds?: ModelHold[];
   /** Which computer's workspace this is: null for this one, else the paired computer in use. */
@@ -2173,7 +2174,7 @@ declare global {
       models(options?: { refresh?: boolean; provider?: string; hostId?: string }): Promise<ModelInfo[]>;
       setModel(
         scope: "global" | "routines" | "subagents" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat",
-        id: string | null,
+        id: string | null | { hostId: string },
         value: ModelChoice | null,
         fastMode?: FastMode | null,
       ): Promise<void>;

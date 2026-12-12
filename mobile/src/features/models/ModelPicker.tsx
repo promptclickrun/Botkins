@@ -2,22 +2,25 @@
 // apps/mobile/src/features/threads/ThreadSettingsRows.shared.tsx, ThreadSettingsRows.tsx and the
 // ProviderHeader in ThreadSettingsSheet.tsx. See THIRD-PARTY-NOTICES.txt.
 import { router, useLocalSearchParams } from "expo-router";
-import { Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, ChevronUp, Info, Search } from "lucide-react-native";
-import { memo, type ReactNode, useMemo, useState } from "react";
+import { Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, ChevronUp, Info, RefreshCw, Search, Star } from "lucide-react-native";
+import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { FastMode, ModelChoice, ModelInfo } from "@/link/types";
-import { useBot, useCan, useChat, useItemListHost, useListHostMeta, useModelsFor, usePart, useProvidersFor, useSettings } from "@/state/hooks";
+import type { Bot, FastMode, ModelChoice, ModelInfo } from "@/link/types";
+import { refreshModels, useBot, useChat, useItemListHost, useListHostMeta, useModelsFor, useProvidersFor } from "@/state/hooks";
+import { unscopeId } from "@/state/unified";
+import { favoriteKey, pickerChange, pickerScopes, pickerTarget, routerAllowed, sameChoice, scopeNames, supports, validSelection, type PickerScope as Scope, type PickerTarget } from "../../../../desktop/src/shared/modelPicker";
+import { usePickerHost } from "./ModelPickerHost";
 import { hostListErrorMessage } from "@/state/hostListError";
-import { api, attempt } from "@/state/link";
+import { attempt, callHost } from "@/state/link";
 import { setPrefs, usePrefs } from "@/state/prefs";
-import { chooseModel, effectiveModel, effortLabel, findModel, groupModels, type ModelGroup, modelKey, routineDefault } from "@/state/models";
-import { heldMessageModel } from "@/features/projects/projectChat";
-import { heldRoutineModel } from "@/features/work/routineModel";
+import { chooseModel, effortLabel, findModel, groupModels, type ModelGroup, modelKey } from "@/state/models";
+import { heldMessageModel, releaseMessageModel } from "@/features/projects/projectChat";
+import { heldRoutineModel, releaseRoutineModel } from "@/features/work/routineModel";
 import { useProviderUsage } from "@/state/providerUsage";
 import { Badge, EmptyState, Group, haptic, IconButton, Label, Loading, ProviderIcon, radius, Row, Sheet, space, T, Tap, useTheme } from "@/ui";
 import { contextFact } from "./facts";
-import { isRouterChoice, LEVEL_TEXT, ROUTER_LEVELS, type RouterLevel } from "./modelRouter";
+import { isRouterChoice, LEVEL_TEXT, ROUTER_LEVELS } from "./modelRouter";
 import { fastCanChange, fastFlip, SLIDER, sliderTarget } from "./thinking";
 import { FastSwitch, ThinkingSlider } from "./ThinkingSlider";
 import { limitLine, limitTone, primaryLimit } from "./limits";
@@ -25,10 +28,7 @@ import { moreAccessibilityLabel, moreLabel, pageGroups, pageMatches } from "./pa
 import { defaultProviderOf, describeChoice } from "./shared";
 
 type Section = ModelGroup["sections"][number];
-type Scope = "global" | "routines" | "subagents" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat" | "routine" | "message";
-const SCOPES = ["routines", "subagents", "compaction", "upkeep", "backup", "botBackup", "bot", "chat", "routine", "message"] as const;
-const same = (a: ModelChoice | null | undefined, b: ModelChoice | null | undefined) =>
-  (a ?? null) === (b ?? null) || (!!a && !!b && a.model === b.model && (a.provider ?? "") === (b.provider ?? "") && (a.reasoningEffort ?? "") === (b.reasoningEffort ?? ""));
+const isScope = (value: string): value is Scope => Object.hasOwn(scopeNames, value);
 
 /**
  * A row in the list: a model, or "Use default" (T3 Code's model row). A 44pt row with the name and a
@@ -43,6 +43,8 @@ function Choice({
   badge,
   onPress,
   onInfo,
+  favorite,
+  onStar,
 }: {
   title: string;
   subtitle?: string;
@@ -52,10 +54,12 @@ function Choice({
   badge?: string;
   onPress: () => void;
   onInfo?: () => void;
+  favorite?: boolean;
+  onStar?: () => void;
 }) {
   const { colors } = useTheme();
   return (
-    <View style={{ minHeight: 44, flexDirection: "row", alignItems: "center", paddingLeft: space.lg, paddingRight: onInfo ? 0 : space.xs }}>
+    <View style={{ minHeight: 44, flexDirection: "row", alignItems: "center", paddingLeft: space.sm, paddingRight: onInfo ? 0 : space.xs, backgroundColor: selected ? colors.sunken : undefined, borderRadius: radius.md }}>
       <Tap
         onPress={onPress}
         disabled={disabled}
@@ -69,8 +73,8 @@ function Choice({
       >
         {leading}
         <View style={{ flex: 1, minWidth: 0, paddingVertical: 6 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-            <T variant="callout" weight="500" numberOfLines={1} style={{ flexShrink: 1 }}>
+          <View style={{ alignItems: "flex-start", gap: space.xs }}>
+            <T variant="callout" weight="500" numberOfLines={2}>
               {title}
             </T>
             {!!badge && <Badge label={badge} tone="accent" />}
@@ -81,8 +85,11 @@ function Choice({
             </T>
           )}
         </View>
-        <View style={{ width: 24, alignItems: "center" }}>{selected && <Check size={16} color={colors.accentText} strokeWidth={2.8} />}</View>
+        {selected && <Check size={16} color={colors.accentText} strokeWidth={2.8} />}
       </Tap>
+      {onStar && <Tap onPress={onStar} feel="select" hitSlop={0} accessibilityRole="button" accessibilityLabel={"Favorite " + title} accessibilityState={{ selected: favorite }} style={{ width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}>
+        <Star size={18} color={favorite ? colors.accentText : colors.muted} fill={favorite ? colors.accentText : "none"} />
+      </Tap>}
       {onInfo && (
         <Tap onPress={onInfo} feel="select" sink={0.9} hitSlop={0} accessibilityRole="button" accessibilityLabel={"About " + title} style={{ width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}>
           <Info size={18} color={colors.faint} strokeWidth={2.2} />
@@ -105,8 +112,16 @@ const openInfo = (model: ModelInfo, hostId?: string | null) =>
  * redraws only the rows that come or go, not every row on screen.
  */
 const ModelRow = memo(function ModelRow({ model, selected, hostId, onPick }: { model: ModelInfo; selected: boolean; hostId?: string | null; onPick: (model: ModelInfo) => void }) {
+  const key = favoriteKey(hostId ?? "", model);
+  const favorite = usePrefs((prefs) => prefs.favoriteModels?.includes(key) ?? false);
   return (
     <Choice
+      leading={<ProviderIcon provider={model.provider} name={model.providerName} size={18} />}
+      favorite={favorite}
+      onStar={() => {
+        const keys = usePrefs.getState().favoriteModels ?? [];
+        setPrefs({ favoriteModels: favorite ? keys.filter((k) => k !== key) : [...keys, key] });
+      }}
       title={model.name}
       subtitle={modelSubtitle(model)}
       badge={model.recommended && model.available ? "Recommended" : undefined}
@@ -139,44 +154,59 @@ function MoreRow({ rest, providerName, onPress }: { rest: number; providerName?:
  * editor, which saves it with the routine; `id` is the routine's bot).
  */
 export default function ModelPicker() {
-  const params = useLocalSearchParams<{ scope?: string }>();
-  const canManage = useCan("agents", "manage");
-  // A routine's model is part of the routine: whoever may make or change routines picks it.
-  const canCreateRoutine = useCan("today", "create");
-  const canChangeRoutine = useCan("today", "manage");
-  const canRoutine = canCreateRoutine || canChangeRoutine;
-  // A project chat's next message ("message", `id` is its agent): whoever may chat there picks it.
-  const canChat = useCan("agents", "chat");
-  if (!(params.scope === "routine" ? canRoutine : params.scope === "message" ? canChat : canManage)) return <Sheet title="Model"><EmptyState title="Your team role can't change models" /></Sheet>;
-  return <Picker />;
+  const { scope = "global", id } = useLocalSearchParams<{ scope?: string; id?: string }>();
+  if (!isScope(scope)) return <Sheet title="Model"><EmptyState title="Unknown model setting" /></Sheet>;
+  return <Picker key={JSON.stringify([scope, id])} scope={scope} id={id} />;
 }
 
-function Picker() {
-  const params = useLocalSearchParams<{ scope?: string; id?: string }>();
-  const scope: Scope = SCOPES.find((name) => name === params.scope) ?? "global";
-  const chat = useChat(scope === "chat" ? params.id : undefined);
-  const bot = useBot(scope === "bot" || scope === "botBackup" || scope === "routine" || scope === "message" ? params.id : chat?.botId);
-  const held = scope === "routine" ? heldRoutineModel() : scope === "message" ? heldMessageModel() : null;
+function Picker({ scope, id }: { scope: Scope; id?: string }) {
+  const chat = useChat(scope === "chat" ? id : undefined);
+  const bot = useBot(scope === "chat" ? chat?.botId : ITEM_SCOPES.includes(scope) ? id : undefined);
+  const [routine] = useState(() => scope === "routine" ? heldRoutineModel() : null);
+  const [message] = useState(() => scope === "message" ? heldMessageModel() : null);
+  useEffect(() => () => {
+    if (routine) releaseRoutineModel(routine);
+    if (message) releaseMessageModel(message);
+  }, [routine, message]);
+  const held = routine ?? message;
+  const itemHost = chat?.hostId ?? bot?.hostId;
+  const host = usePickerHost(itemHost);
+  const [openedOn] = useState(host.id);
+  const context = { settings: host.settings, bot, chat, held, coordinator: message?.coordinator, routineChat: chat?.schedules?.some((entry) => entry.routine) };
+  const scopes = pickerScopes(scope, host.access, context);
+  if (openedOn && openedOn !== host.id) return <Sheet title="Model"><EmptyState title="Computer changed" text="Close this sheet and choose the model again." /></Sheet>;
+  if (!scopes.length) return <Sheet title="Model"><EmptyState title="You can't change this model" /></Sheet>;
+  return <Destination key={JSON.stringify([host.id, host.access.memberId, bot?.id, scopes, host.live])} targets={scopes.map((s) => pickerTarget(s, context))} host={host} itemHost={itemHost} itemHostName={chat?.hostName ?? bot?.hostName} bot={bot} held={held} />;
+}
+
+type DestinationProps = {
+  targets: PickerTarget[]; host: ReturnType<typeof usePickerHost>; bot?: Bot;
+  itemHost?: string; itemHostName?: string; held: ReturnType<typeof heldRoutineModel>;
+};
+
+function Destination(props: DestinationProps) {
+  const [index, setIndex] = useState(0);
+  const target = props.targets[index];
+  return <Editor key={target.scope} {...props} target={target} switchTo={setIndex} />;
+}
+
+function Editor({ targets, target, host, itemHost, itemHostName, bot, held, switchTo }: DestinationProps & { target: PickerTarget; switchTo: (index: number) => void }) {
+  const { scope, saved, inherited, source, savedSpeed, inheritedSpeed } = target;
   const { colors } = useTheme();
-  const settings = useSettings();
-  const speedAllowed = !!usePart("meta")?.capabilities?.includes("fast-mode-v1") && ["chat", "bot", "global"].includes(scope);
+  const settings = host.settings;
+  const speedAllowed = supports(host.access, "fast-mode-v1") && ["chat", "bot", "global"].includes(scope);
   const insets = useSafeAreaInsets();
-  const savedSpeed = scope === "chat" ? chat?.fastMode : scope === "bot" ? bot?.fastMode : settings?.fastMode;
-  const inheritedSpeed = (scope === "chat" ? bot?.fastMode : undefined) ?? settings?.fastMode ?? "off";
   const [speedEdit, setSpeedEdit] = useState<FastMode | null>();
   const speed = speedEdit === undefined ? savedSpeed : speedEdit;
   const effectiveSpeed = speed ?? (scope === "global" ? "off" : inheritedSpeed);
-  // A bot's, chat's or routine's own computer runs its turn, so its models are listed (the unified view
-  // shows several computers); the defaults in Settings are the Settings computer's.
-  const itemHost = ITEM_SCOPES.includes(scope) ? (bot?.hostId ?? chat?.hostId) : undefined;
-  const itemHostName = ITEM_SCOPES.includes(scope) ? (bot?.hostName ?? chat?.hostName) : undefined;
   const listHost = useItemListHost(itemHost);
   const modelsState = useModelsFor(itemHost);
   const providersState = useProvidersFor(itemHost);
   const hostMeta = useListHostMeta(listHost, listHost ? itemHostName : undefined);
   const catalog = modelsState.value;
   // Botkins Router ("model-router-v1") is a model choice for chats, bots and the defaults, never a backup, compaction or upkeep model.
-  const models = useMemo(() => (["backup", "botBackup", "compaction", "upkeep"].includes(scope) ? catalog?.filter((m) => m.provider !== "botkins-router") : catalog), [catalog, scope]);
+  const allowRouter = routerAllowed(scope, host.access);
+  const models = useMemo(() => allowRouter ? catalog : catalog?.filter((m) => m.provider !== "botkins-router"), [catalog, allowRouter]);
   const providers = providersState.value;
   const defaultProvider = defaultProviderOf(providers);
   const retry = () => {
@@ -184,24 +214,15 @@ function Picker() {
     void providersState.reload();
   };
 
-  const saved =
-    (scope === "global" ? settings?.model : scope === "routines" ? settings?.routineModel : scope === "subagents" ? settings?.subagentModel : scope === "compaction" ? settings?.compactionModel : scope === "upkeep" ? settings?.upkeepModel : scope === "backup" ? settings?.backupModel : scope === "botBackup" ? bot?.backupModel : scope === "bot" ? bot?.model : scope === "routine" || scope === "message" ? held?.value : chat?.model) ?? null;
-  const routineChat = !!chat?.schedules?.some((entry) => entry.routine);
-  const inherited =
-    scope === "chat"
-      ? effectiveModel(settings, bot, chat ? { ...chat, model: undefined } : undefined)
-      : scope === "routine"
-        ? routineDefault(settings, bot)
-        : scope === "message"
-          ? effectiveModel(settings, bot)
-        : scope === "bot" || scope === "routines"
-          ? settings?.model
-          : scope === "botBackup"
-            ? settings?.backupModel
-            : undefined;
-  // What "no model of its own" is called here.
-  const inheritTitle = scope === "message" ? "Use the agent's default" : scope === "routines" ? "Use the global default" : scope === "subagents" ? "Use the parent chat's model" : scope === "compaction" ? "Use the chat's model" : scope === "upkeep" ? "Use the bot's cheap model" : scope === "backup" ? "No backup model" : scope === "botBackup" ? "Use the Backup model" : scope === "routine" || routineChat ? "Use the routines default" : "Use default";
-  const [choice, setChoice] = useState<ModelChoice | null>(saved);
+  const inheritTitle = source === "No backup model" ? source : `Use ${scope === "routines" ? "" : "the "}${source.charAt(0).toLowerCase()}${source.slice(1)}`;
+  const [edit, setChoice] = useState<ModelChoice | null>();
+  const choice = edit === undefined ? saved : edit;
+  const [following, setFollowing] = useState<boolean>();
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const favorites = usePrefs((prefs) => prefs.favoriteModels);
+  const [refreshing, setRefreshing] = useState(false);
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [query, setQuery] = useState("");
   // How many pages of models each provider shows, and a search's matches: one each when the
   // picker opens, and a new search starts its matches at one.
@@ -220,15 +241,16 @@ function Picker() {
   const savedMissing = !!saved && !!models && !findModel(models, saved, defaultProvider);
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    const shown = needle ? (models ?? []).filter((m) => [m.name, m.id, m.providerName, m.group, m.description].some((text) => text?.toLowerCase().includes(needle))) : (models ?? []);
+    const shown = (models ?? []).filter((m) => (!favoritesOnly || favorites?.includes(favoriteKey(host.id ?? "", m))) &&
+      (!needle || [m.name, m.id, m.providerName, m.group, m.description].some((text) => text?.toLowerCase().includes(needle))));
     return groupModels(shown);
-  }, [models, query]);
+  }, [models, query, favoritesOnly, favorites, host.id]);
 
   // A provider folds shut to get its models out of the way. A search opens them all while it lasts.
   const folded = usePrefs((prefs) => prefs.foldedProviders);
   // What is left of each provider's plan, shown under its name while a model is chosen.
   const limits = useProviderUsage(listHost ?? undefined);
-  const searching = !!query.trim();
+  const searching = !!query.trim() || favoritesOnly;
   // Only a page of each provider's models is drawn (a provider can list hundreds); the chosen one is
   // always among them. A search pages its matches across every provider.
   const pinned = choice ? chosen : undefined;
@@ -250,17 +272,34 @@ function Picker() {
     setPrefs({ foldedProviders: allFolded ? [] : groups.map((group) => group.provider) });
   };
 
-  const pick = (model: ModelInfo) => setChoice(chooseModel(model, choice?.reasoningEffort));
+  const pick = (model?: ModelInfo) => {
+    setFollowing(!model);
+    setChoice(model ? chooseModel(model, (choice ?? inherited)?.reasoningEffort) : null);
+    if (speedEdit && speedEdit !== "off" && !(model ?? inheritedModel)?.fastModes?.[speedEdit]) setSpeedEdit(undefined);
+  };
+  const fast = speedAllowed && !!models?.length && !isRouterChoice(activeModel);
+  const patch = pickerChange(target, choice, fast ? speedEdit : undefined);
+  const valid = validSelection(choice, fast ? speedEdit : undefined, activeModel);
+  const canApply = !!patch && host.live && !busy && !refreshing && !!models && valid;
+  const refresh = async () => {
+    setRefreshing(true);
+    if (host.access.member || !supports(host.access, "models-refresh-v1")) await modelsState.reload();
+    else await attempt(refreshModels({ hostId: host.id }));
+    setRefreshing(false);
+  };
   const save = async () => {
+    if (!canApply || !patch || !host.id) return;
     if (scope === "routine" || scope === "message") {
-      held?.set(choice);
+      if (!held || held !== (scope === "routine" ? heldRoutineModel() : heldMessageModel())) return;
+      held.set(choice);
       router.back();
       return;
     }
     setBusy(true);
-    const id = scope === "global" || scope === "routines" || scope === "subagents" || scope === "compaction" || scope === "upkeep" || scope === "backup" ? null : (params.id ?? null);
-    const request = speedAllowed && speedEdit !== undefined ? api.setModel(scope, id, choice, speedEdit) : api.setModel(scope, id, choice);
+    const id = host.unified && patch.id ? unscopeId(patch.id) : patch.id;
+    const request = callHost(host.id, "setModel", scope, id, choice, ...(patch.fastMode === undefined ? [] : [patch.fastMode]));
     const done = await attempt(request.then(() => true));
+    if (!mounted.current) return;
     setBusy(false);
     if (done) router.back();
   };
@@ -271,10 +310,10 @@ function Picker() {
   // adjusted right away without picking a model first.
   const slider = sliderTarget(choice, chosen, inherited, inheritedModel);
   const routerSlider = !!slider && isRouterChoice(slider.model);
-  const routerLevel = (routerSlider && ROUTER_LEVELS.includes(slider.level as RouterLevel) ? slider.level : "balanced") as RouterLevel;
+  const routerLevel = ROUTER_LEVELS.find((level) => level === slider?.level);
   const pickLevel = (next: string) => {
-    if (!slider) return;
-    if (slider.inherited) {
+    if (!slider || !slider.levels.includes(next)) return;
+    if (following ?? !saved) {
       const inheritedEffort = inherited?.reasoningEffort ?? slider.model.defaultEffort;
       if (next === inheritedEffort) {
         setChoice(null);
@@ -285,10 +324,9 @@ function Picker() {
   };
   const fastOn = effectiveSpeed !== "off";
   const savedEffective = savedSpeed ?? (scope === "global" ? "off" : inheritedSpeed);
-  const fast = speedAllowed && !!models?.length && !routerSlider;
   const footer = (slider || activeModel || fast) ? (
     <View style={{ paddingTop: space.md, paddingHorizontal: slider && slider.levels.length >= 5 ? space.md : space.xl, paddingBottom: insets.bottom + space.sm, gap: space.sm }}>
-      {routerSlider ? (
+      {routerSlider && routerLevel ? (
         <View style={{ gap: space.sm }}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
             <T variant="label" color="muted" style={{ textTransform: "uppercase" }} accessibilityRole="header">Level</T>
@@ -296,7 +334,7 @@ function Picker() {
               {LEVEL_TEXT[routerLevel].label + (slider.inherited || routerLevel === slider.model.defaultEffort ? " · Default" : "")}
             </T>
           </View>
-          <ThinkingSlider label="Level" levels={slider.levels} value={routerLevel} usual={slider.model.defaultEffort} bot={bot} onChange={pickLevel} />
+          <ThinkingSlider label="Level" levels={slider.levels} value={routerLevel} usual={slider.model.defaultEffort} bot={scope === "global" ? undefined : bot} onChange={pickLevel} />
           <T variant="footnote" color="muted">
             {LEVEL_TEXT[routerLevel].about}
           </T>
@@ -317,7 +355,7 @@ function Picker() {
                 levels={slider.levels}
                 value={slider.level}
                 usual={slider.model.defaultEffort}
-                bot={bot}
+                bot={scope === "global" ? undefined : bot}
                 // Dragging back to what was inherited restores "Use default"; picking the model's own
                 // default on an explicit choice saves no effort override so it follows the model.
                 onChange={pickLevel}
@@ -348,29 +386,45 @@ function Picker() {
     </View>
   ) : null;
 
+  const current = describeChoice(choice ?? inherited, models, defaultProvider);
   return (
-    <Sheet title="Model" action={scope === "routine" || scope === "message" ? "Done" : "Save"} onAction={() => void save()} actionDisabled={!models || (same(choice, saved) && (speed ?? null) === (savedSpeed ?? null)) || (scope === "global" && !choice)} actionLoading={busy} footer={footer}>
+    <Sheet title="Model" action="Apply" onAction={() => void save()} actionDisabled={!canApply} actionLoading={busy} footer={footer} contentStyle={{ gap: space.md, paddingHorizontal: space.lg }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+        <ProviderIcon provider={current.provider} name={current.providerLabel} size={24} />
+        <View style={{ flex: 1 }} accessibilityLiveRegion="polite">
+          <T variant="headline">{choice || inherited ? current.label : scope === "global" ? "Choose a model" : source}</T>
+          <T variant="footnote" color="muted">{[scopeNames[scope], scope !== "global" && bot?.name, !choice && scope !== "global" && `From: ${source}`, hostMeta.name].filter(Boolean).join(" · ")}</T>
+        </View>
+        <IconButton icon={RefreshCw} label={refreshing ? "Refreshing models" : "Refresh models"} disabled={refreshing || !host.live || busy} size={44} onPress={() => void refresh()} />
+      </View>
+      {targets.length > 1 && <View style={{ flexDirection: "row", borderRadius: radius.md, backgroundColor: colors.sunken, padding: 3 }}>
+        {targets.map((item, i) => <Tap key={item.scope} onPress={() => switchTo(i)} feel="select" hitSlop={0} disabled={busy} accessibilityRole="radio" accessibilityState={{ checked: item.scope === scope }} accessibilityLabel={scopeNames[item.scope]}
+          style={{ flex: 1, minHeight: 44, padding: space.xs, justifyContent: "center", borderRadius: radius.md, backgroundColor: scope === item.scope ? colors.surface : undefined }}>
+          <T variant="footnote" weight="600" center color={item.scope === scope ? "ink" : "muted"}>{scopeNames[item.scope]}</T>
+        </Tap>)}
+      </View>}
+      {models && !valid && <T variant="footnote" color="muted" accessibilityLiveRegion="polite">This selection is unavailable. Choose another model or level.</T>}
       {!models ? (
         modelsState.error && !modelsState.loading ? (
           <EmptyState {...hostListErrorMessage(modelsState.error, hostMeta.name, hostMeta.disconnected)} action="Retry" onAction={retry} />
         ) : (
           <Loading label="Loading models" delay={0} />
         )
-      ) : models.length === 0 ? (
+      ) : models.length === 0 && !saved ? (
         <EmptyState title="No models yet" action="Model providers" onAction={() => router.dismissTo("/models")} />
       ) : (
         <>
-          {/* T3 Code's sheet: search first, then the provider sections, then the options under the list. */}
           {models.length > 0 && (
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
               <View style={{ flex: 1 }}>
                 <SearchField value={query} onChange={search} />
               </View>
-              {groups.length > 1 && !searching && <IconButton icon={allFolded ? ChevronsUpDown : ChevronsDownUp} label={allFolded ? "Open every provider" : "Fold every provider"} variant="soft" size={44} onPress={foldAll} />}
+              <IconButton icon={Star} label="Favorites only" variant={favoritesOnly ? "accent" : "soft"} accessibilityState={{ selected: favoritesOnly }} size={44} onPress={() => { setFavoritesOnly(!favoritesOnly); setSearchPages(1); }} />
+              {groups.length > 1 && !searching && <IconButton icon={allFolded ? ChevronsUpDown : ChevronsDownUp} label={allFolded ? "Open every provider" : "Fold every provider"} size={44} onPress={foldAll} />}
             </View>
           )}
 
-          {(fallback || savedMissing) && !query && (
+          {(fallback || savedMissing) && !searching && (
             <Group>
               {fallback && (
                 <Choice
@@ -378,11 +432,11 @@ function Picker() {
                   title={inheritTitle}
                   subtitle={scope === "subagents" ? "Whichever model the chat that starts it runs on" : scope === "compaction" ? "Whichever model the chat runs on" : scope === "upkeep" ? "The cheap model chosen from each bot's model" : scope === "backup" ? "A turn whose model can't answer ends and says why" : scope === "botBackup" && !settings?.backupModel ? "None set in Models" : fallback.label}
                   selected={choice === null}
-                  onPress={() => setChoice(null)}
+                  onPress={() => pick()}
                 />
               )}
               {savedMissing && saved && (
-                <Choice leading={<ProviderIcon provider={saved.provider ?? defaultProvider} size={16} />} title={saved.model} subtitle="Unavailable" selected={same(choice, saved)} onPress={() => setChoice(saved)} />
+                <Choice leading={<ProviderIcon provider={saved.provider ?? defaultProvider} size={16} />} title={saved.model} subtitle="Unavailable" selected={sameChoice(choice, saved)} disabled onPress={() => setChoice(saved)} />
               )}
             </Group>
           )}
@@ -433,7 +487,7 @@ function Picker() {
                     {!!section.title && group.sections.length > 1 && <Label style={{ marginTop: space.xs }}>{section.title}</Label>}
                     <Group>
                       {section.models.map((model) => (
-                        <ModelRow key={modelKey(model)} model={model} selected={!!choice && chosen === model} hostId={listHost} onPick={pick} />
+                        <ModelRow key={modelKey(model)} model={model} selected={!!choice && chosen === model} hostId={host.id} onPick={pick} />
                       ))}
                       {at === sections.length - 1 && rest > 0 && <MoreRow key="more" rest={rest} providerName={group.name} onPress={() => more(group.provider)} />}
                     </Group>
@@ -449,7 +503,7 @@ function Picker() {
           )}
           {groups.length === 0 && (
             <T variant="subhead" color="muted" center style={{ paddingVertical: space.xl }}>
-              No models match
+              {favoritesOnly && !query.trim() ? "Star a model to see it here." : "No models match"}
             </T>
           )}
 
@@ -465,12 +519,13 @@ function Picker() {
 function SearchField({ value, onChange }: { value: string; onChange: (text: string) => void }) {
   const { colors, dark, type } = useTheme();
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, height: 44, paddingHorizontal: space.md, borderRadius: radius.md, backgroundColor: colors.sunken }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 44, paddingHorizontal: space.md, borderRadius: radius.md, backgroundColor: colors.sunken }}>
       <Search size={17} color={colors.muted} strokeWidth={2.2} />
       <TextInput
         value={value}
         onChangeText={onChange}
-        placeholder="Search models"
+        onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === "Escape") router.back(); }}
+        placeholder="Search"
         placeholderTextColor={colors.faint}
         keyboardAppearance={dark ? "dark" : "light"}
         selectionColor={colors.accent}

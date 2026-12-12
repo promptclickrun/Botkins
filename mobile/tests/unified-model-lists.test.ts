@@ -201,7 +201,7 @@ function createHooksHarness(callHost: (hostId: string, method: string, ...args: 
   return { useApp, hooks, resetComputer: () => resets.forEach((fn) => fn()) };
 }
 
-function loadModelPicker(hooks: typeof import("../src/state/hooks"), params: { scope?: string; id?: string }) {
+function loadModelPicker(hooks: typeof import("../src/state/hooks"), params: { scope?: string; id?: string }, overrides: Record<string, unknown> = {}) {
   const ui = {
     Badge: stub("Badge"),
     EmptyState: stub("EmptyState"),
@@ -214,7 +214,7 @@ function loadModelPicker(hooks: typeof import("../src/state/hooks"), params: { s
     radius: { md: 10 },
     Row: stub("Row"),
     Segmented: stub("Segmented"),
-    Sheet: stub("Sheet"),
+    Sheet: ({ children, footer, ...props }: React.PropsWithChildren<{ footer?: React.ReactNode }>) => el("Sheet", props, children, footer),
     space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20 },
     T: stub("T"),
     Tap: stub("Tap"),
@@ -226,8 +226,9 @@ function loadModelPicker(hooks: typeof import("../src/state/hooks"), params: { s
     "react-native": { TextInput: stub("TextInput"), View: stub("View") },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
     "@/state/hooks": hooks,
+    "./ModelPickerHost": { usePickerHost: (id: string) => ({ id, live: true, unified: true, access: { member: false, manage: true, capabilities: [] } }) },
     "@/state/hostListError": require("../src/state/hostListError"),
-    "@/state/link": { api: { setModel: () => Promise.resolve() }, attempt: (p: Promise<unknown>) => p },
+    "@/state/link": { callHost: async () => assert.fail("Unexpected model write"), attempt: (p: Promise<unknown>) => p },
     "@/state/prefs": { setPrefs: () => {}, usePrefs: (sel: (p: { foldedProviders: string[] }) => unknown) => sel({ foldedProviders: [] }) },
     "@/state/models": require("../src/state/models"),
     "@/features/projects/projectChat": { heldMessageModel: () => null },
@@ -236,14 +237,12 @@ function loadModelPicker(hooks: typeof import("../src/state/hooks"), params: { s
     "@/ui": ui,
     "./facts": { contextFact: () => undefined },
     "./modelRouter": { isRouterChoice: () => false, LEVEL_TEXT: {}, ROUTER_LEVELS: [] },
-    "./thinking": { fastCanChange: () => false, fastFlip: () => "off", SLIDER: { height: 32 }, sliderTarget: () => null },
+    "./thinking": require("../src/features/models/thinking"),
     "./ThinkingSlider": { FastSwitch: stub("FastSwitch"), ThinkingSlider: stub("ThinkingSlider") },
     "./limits": { limitLine: () => undefined, limitTone: () => "ok", primaryLimit: () => undefined },
     "./pages": require("../src/features/models/pages"),
-    "./shared": {
-      defaultProviderOf: (providers: ProviderStatus[] | undefined) => providers?.find((p) => p.default)?.id,
-      describeChoice: () => ({ provider: undefined, providerLabel: undefined, label: "Default" }),
-    },
+    "./shared": phoneModule("../src/features/models/shared.ts", { "@/state/hooks": hooks }),
+    ...overrides,
   }).default as React.ComponentType;
 }
 
@@ -371,6 +370,77 @@ test("ModelPicker shows '<computer> isn't connected' with Retry on failed host l
   const rendered = JSON.stringify(view.root.toJSON());
   assert.ok(rendered.includes("B model"), "renders host B's models after Retry succeeds");
   assert.equal(rendered.includes("A model"), false, "never renders host A's models");
+});
+
+test("composer picker isolates drafts, reads the chat computer's permissions and writes only the chosen scope", async (t) => {
+  const models = [
+    { id: "standard", name: "Standard", provider: "claude", available: true, efforts: ["low", "high"], fastModes: { fast: "Fast" } },
+    { id: "other", name: "Other", provider: "claude", available: true, efforts: [] },
+  ];
+  const { useApp, hooks } = createHooksHarness(async (_, method) => method === "models" ? models : []);
+  const writes: unknown[][] = [];
+  const id = "rh~host-b~c2";
+  const chat = { id, botId: "rh~host-b~b2", hostId: "host-b", createdBy: "sam" };
+  useApp.setState({ parts: { ...useApp.getState().parts, chats: [chat] } });
+  const meta = { you: { kind: "member", memberId: "sam" }, capabilities: ["fast-mode-v1"] };
+  const parts = { meta, team: { me: { role: { perms: { agents: ["manage"] } } } }, settings: { model: { model: "standard", provider: "claude", reasoningEffort: "high" } } };
+  const link = {
+    hostView: (host: string) => ({ link: "online", parts: host === "host-b" ? parts : {} }),
+    pooledEntries: () => [{ pairing: { serverId: "host-b" }, synced: true, link: "online" }],
+    callHost: async (...args: unknown[]) => { writes.push(args); }, attempt: (p: Promise<unknown>) => p,
+  };
+  const hostHooks = phoneModule("../src/features/models/ModelPickerHost.ts", { "@/state/link": link, "@/state/store": { useApp } });
+  const Picker = loadModelPicker(hooks, { scope: "chat", id }, { "./ModelPickerHost": hostHooks, "@/state/link": link });
+  const { root, unmount } = await mount(el(Picker));
+  t.after(unmount);
+  const tap = (label: string) => act(async () => root.root.findByProps({ accessibilityLabel: label }).props.onPress());
+  const sheet = () => root.root.findByType("Sheet" as never).props;
+  const slider = () => root.root.findByType("ThinkingSlider" as never).props;
+  assert.equal(slider().value, "high");
+  await act(async () => slider().onChange("low"));
+  assert.equal(sheet().actionDisabled, false);
+  await act(async () => slider().onChange("high"));
+  assert.equal(sheet().actionDisabled, true);
+  await act(async () => root.root.findByType("FastSwitch" as never).props.onChange(true));
+  await tap("Bot default");
+  assert.equal(sheet().actionDisabled, true);
+  await tap("Other");
+  await tap("Global default");
+  assert.equal(slider().value, "high");
+  assert.equal(writes.length, 0);
+  await tap("Other");
+  await act(async () => sheet().onAction());
+  assert.deepEqual(writes, [["host-b", "setModel", "global", null, { model: "other", provider: "claude" }]]);
+  await tap("This chat");
+  await act(async () => useApp.setState({ parts: { ...useApp.getState().parts, chats: [{ ...chat, model: { model: "other", provider: "claude" }, fastMode: "off" }] } }));
+  await tap("Use the global default, Standard · High");
+  assert.equal(slider().value, "high");
+  await act(async () => sheet().onAction());
+  assert.deepEqual(writes[1], ["host-b", "setModel", "chat", "c2", null]);
+  await act(async () => useApp.setState({ parts: { ...useApp.getState().parts, chats: [{ ...chat, createdBy: "elsewhere" }] } }));
+  assert.equal(root.root.findByType("EmptyState" as never).props.title, "You can't change this model");
+});
+
+test("a routine draft is discarded on dismissal and Apply hands it back only to its own editor", async () => {
+  const routine = await import("../src/features/work/routineModel");
+  const model = { id: "new", name: "New model", provider: "claude", efforts: [], available: true };
+  const { hooks } = createHooksHarness(async (_, method) => method === "models" ? [model] : []);
+  const drafts: unknown[] = [];
+  const Picker = loadModelPicker(hooks, { scope: "routine", id: "rh~host-b~b2" }, {
+    "@/features/work/routineModel": routine,
+    "./ModelPickerHost": { usePickerHost: () => ({ id: "host-b", live: true, access: { routine: true, capabilities: ["routine-models-v1"] } }) },
+  });
+  for (const apply of [false, true]) {
+    routine.holdRoutineModel(null, (choice) => drafts.push(choice));
+    const { root, unmount } = await mount(el(Picker));
+    await act(async () => root.root.findByProps({ accessibilityLabel: "New model" }).props.onPress());
+    assert.equal(drafts.length, 0);
+    assert.equal(root.root.findAllByProps({ accessibilityLabel: "Global default" }).length, 0);
+    if (apply) await act(async () => root.root.findByType("Sheet" as never).props.onAction());
+    await unmount();
+    assert.equal(routine.heldRoutineModel(), null);
+  }
+  assert.deepEqual(drafts, [{ model: "new", provider: "claude" }]);
 });
 
 test("ModelInfo shows '<computer> isn't connected' with Retry when its host list fails", async (t) => {
