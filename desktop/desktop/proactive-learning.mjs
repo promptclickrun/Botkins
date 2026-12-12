@@ -323,7 +323,17 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     if (lead) unverifiedDomains.add(domain);
     if (evidenceId) traceEntry.verification = { ...traceEntry.verification, status: lead ? "secondary_lead" : "verified", evidenceId };
     else delete traceEntry.verification;
-    const key = localKey ?? "record-" + digest(JSON.stringify(decision.binding));
+    let key = localKey;
+    if (!key) {
+      // Keep the existing single-record key. Personal context can change across bots without changing the event.
+      const parts = new Set(decision.bindings.map((pair) => "record-" + digest(JSON.stringify(pair))));
+      for (const id of refs) {
+        const fact = byId.get(id);
+        if (fact.kind === "signal") parts.add(fact.key);
+      }
+      const keys = [...parts].sort();
+      key = keys.length === 1 ? keys[0] : "records-" + digest(JSON.stringify(keys));
+    }
     if (!localKey && recent.some((row) => row.key === key)) {
       dedupe(traceEntry);
       continue;

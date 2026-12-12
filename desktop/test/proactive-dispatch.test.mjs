@@ -90,11 +90,13 @@ test("two bots checking the same record deliver one personalized alert through u
       const verdict = verdictFor(candidate, evidence, { domain: "task", quote: "Cut fabric" });
       const goal = evidence.find((e) => e.kind === "goal");
       Object.assign(verdict.claims.find((claim) => claim.field === "next"), { evidenceId: goal.id, quote: "red trim" });
+      Object.assign(verdict.claims.find((claim) => claim.field === "rationale"), { evidenceId: goal.id, quote: "Finish the costume" });
       return { data: { content: JSON.stringify({ verdicts: [verdict] }) } };
     }
     const goal = JSON.parse(prompt.split("\n\n").at(-2)).find((e) => e.id.startsWith("goal-"));
     const [ref] = (await session.tool("Citrine__qzr", {})).split(" ");
-    const idea = { method: "alert", title: "Cut fabric", why: "Cut fabric is still open.", next: "Set aside the red trim.", refs: [ref, goal.id] };
+    const idea = { method: "alert", title: "Cut fabric", why: "Cut fabric is still open.", next: "Set aside the red trim.",
+      rationale: "You want to finish the costume.", refs: [ref, goal.id] };
     return { data: { content: JSON.stringify({ candidates: [idea] }) } };
   });
   const ws = new Workspace(tempDir(t), client, () => {});
@@ -117,6 +119,7 @@ test("two bots checking the same record deliver one personalized alert through u
     return dispatch(ws, chat, entry, "scheduled");
   }));
   assert.equal(calls, 2);
+  for (const bot of bots) assert.ok(!ws.proactive.view(bot).coverageGaps?.length);
   const alerts = ws.state.chats.flatMap((chat) => chat.messages.filter((m) => m.alert));
   assert.equal(alerts.length, 1);
   assert.match(alerts[0].text, /Cut fabric.*Set aside the red trim/s);
