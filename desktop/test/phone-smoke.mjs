@@ -53,8 +53,8 @@ try {
   // ---- Settings › Phone: on, then a code.
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "This computer", exact: true }).click();
-  await settings.getByRole("tablist", { name: "This computer" }).getByRole("tab", { name: "Phones", exact: true }).click();
+  await settings.getByRole("tab", { name: "Devices", exact: true }).click();
+  await settings.getByRole("button", { name: /^Phone\b/ }).click();
   await settings.getByRole("switch", { name: "Let a phone connect" }).click();
   await settings.getByRole("button", { name: "Pair a phone", exact: true }).click();
   const status = await page.evaluate(() => window.botkins.phoneLink());
@@ -137,8 +137,9 @@ try {
     console.log("While phone access is on the computer is announced over Bonjour as " + JSON.stringify(label) + ", and not after it is turned off.");
   }
 
-  // ---- Settings › General: Run at startup, in the test's own folder; and staying on.
-  await settings.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "General", exact: true }).click();
+  // ---- Settings › Advanced › Running: Run at startup, in the test's own folder; and staying on.
+  await settings.getByRole("tab", { name: "Advanced", exact: true }).click();
+  await settings.getByRole("button", { name: /^Running\b/ }).click();
   const harness = settings.getByRole("radiogroup", { name: "Harness" });
   assert.deepEqual(await harness.getByRole("radio").allTextContents(), ["Copilot SDK", "Provider default"]);
   assert.equal(await harness.getByRole("radio", { name: "Copilot SDK" }).getAttribute("aria-checked"), "true", "one harness is the usual choice");

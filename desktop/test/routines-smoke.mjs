@@ -339,14 +339,16 @@ try {
   await wait(async () => (await snap()).runs.find((x) => x.chatId === scripted.chatId).status, 60000).not.toBe("Working");
   await shot("routine-script-detail");
 
-  // Notifications settings persist and validate. General has the Default routines model under the default model.
+  // Notifications settings persist and validate. Models & thinking includes the routines default.
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const dialog = page.getByRole("dialog");
+  await dialog.getByRole("tab", { name: "Models & thinking" }).click();
   await expect(dialog.getByText("Default routines model", { exact: true })).toBeVisible();
   await shot("settings-general");
   await dialog.getByRole("tab", { name: "Notifications", exact: true }).click();
   await dialog.getByLabel(/^Replies/).uncheck();
   await wait(async () => (await snap()).settings.notifications.replies).toBe(false);
+  await dialog.getByRole("button", { name: /^Quiet hours/ }).click();
   await dialog.getByLabel(/^Silence notifications/).check();
   await dialog.getByLabel("From", { exact: true }).fill("21:30");
   await wait(async () => (await snap()).settings.notifications.quietHours).toEqual({ enabled: true, from: "21:30", to: "07:00" });

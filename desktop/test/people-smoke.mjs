@@ -147,7 +147,7 @@ try {
   // Settings › Profile › Your picture.
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("tab", { name: "Profile", exact: true }).click();
+  await settings.getByRole("button", { name: "Profile", exact: true }).click();
   const picture = settings.locator(".your-picture");
   await expect(picture).toContainText("No picture yet");
   await picture.locator('input[type="file"]').setInputFiles(upload);

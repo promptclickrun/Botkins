@@ -289,8 +289,6 @@ try {
     if (change) await app.evaluate((_electron, change) => Object.assign(globalThis.__phone, change), change);
     for (let i = 0; i < 2 && (await page.locator("dialog[open]").count()); i++) await escape();
     await event("botkins-open-settings", "Phone");
-    await phone.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "This computer", exact: true }).click();
-    await phone.getByRole("tablist", { name: "This computer" }).getByRole("tab", { name: "Phones", exact: true }).click();
     await phone.getByRole("switch", { name: "Let a phone connect" }).waitFor();
   };
   const away = phone.getByRole("switch", { name: "Use away from home" });
@@ -409,7 +407,7 @@ try {
   await page.locator('html[data-theme="tidepool"]').waitFor();
   const tide = themes.find((t) => t.id === "tidepool");
   assert.equal((await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim())).toUpperCase(), tide.light.accent);
-  await settings.getByRole("radiogroup", { name: "Text size" }).getByRole("radio", { name: "Larger" }).click();
+  await settings.getByLabel("Text size", { exact: true }).selectOption({ label: "Larger" });
   await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue("--text-scale").trim() === "1.2");
   const snapshot = await page.evaluate(() => window.botkins.snapshot());
   assert.equal(snapshot.settings.appearance.colorTheme, "tidepool");

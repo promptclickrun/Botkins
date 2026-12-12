@@ -3,9 +3,12 @@ import { isKnownHarness, visibleHarnessPrograms } from "./shared/harness";
 import { pairOfWork, type WorkInChat } from "./shared/workStory";
 import { HARNESS_ENGINE_CHOICES, HARNESS_ENGINE_HELP } from "./shared/harnessEngine";
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { Check } from "lucide-react";
+import { Check, Monitor, Moon, Sun } from "lucide-react";
+import { BotAvatar } from "./Avatar";
+import { SettingsLink } from "./SettingsNavigation";
+import type { SectionId } from "./settingsLayout";
 import { Button, Slider } from "glisse";
-import type { Preferences as Values, Appearance, BackdropId, HarnessStatus, QuickChatStatus, TaskLimits } from "./types";
+import type { Preferences as Values, Appearance, Bot, HarnessStatus, QuickChatStatus, TaskLimits } from "./types";
 import { BackdropPreview } from "./Backdrop";
 import { ThinkingSlider } from "./ThinkingSlider";
 import { thinkingStyles, thinkingStyleOf } from "./shared/thinkingScene";
@@ -14,7 +17,7 @@ import { ProviderInstall } from "./ProviderSetup";
 import { formatShortcutForDisplay, keyEventToAccelerator } from "./quickChatShortcut";
 import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
 import { modeOf, previewContrast } from "./appearance";
-import { AGENT_BUBBLE_SWATCHES, BACKDROPS, backdropOf, inkOn, type Mode, TEXT_SIZES, THEMES, type ThemeColors, fontShown, fontsHere, themeFor, themeOf } from "./themes";
+import { AGENT_BUBBLE_SWATCHES, BACKDROPS, backdropOf, inkOn, type Mode, TEXT_SIZES, THEMES, fontShown, fontsHere, themeFor, themeOf } from "./themes";
 
 type Patch = Parameters<typeof window.botkins.setPreferences>[0];
 type Props = {
@@ -283,7 +286,7 @@ export function HarnessSettings({ settings, change, fail, setup = true, windows 
   );
 }
 
-/** Settings › General › Background: keep running when the window is closed, and start with the computer. */
+/** Settings › Advanced › Background: keep running when the window is closed, and start with the computer. */
 export function BackgroundSettings({ settings, change, fail }: Props) {
   const background = settings.background ?? { keepRunning: true, runAtStartup: false };
   const mac = /Mac/.test(navigator.platform);
@@ -475,22 +478,15 @@ const HALVES: { id: Mode; name: string }[] = [
   { id: "dark", name: "Dark mode" },
 ];
 
-/** A theme in miniature, as the app draws it: the side menu, a reply, your bubble, the message box and its send button. */
-function ThemePane({ colors, half }: { colors: ThemeColors; half: "light" | "dark" }) {
-  return (
-    <span className={"theme-pane " + half} style={{ background: colors.canvas }}>
-      <i className="tp-menu" style={{ background: colors.sunken, borderColor: colors.line }} />
-      <i className="tp-mark" style={{ background: colors.primary }} />
-      <i className="tp-row on" style={{ background: colors.raised, borderColor: colors.line }} />
-      <i className="tp-row" style={{ background: colors.ink }} />
-      <i className="tp-bubble" style={{ background: colors.bubble }} />
-      <i className="tp-avatar" style={{ background: colors.accentSoft }} />
-      <i className="tp-text" style={{ background: colors.ink }} />
-      <i className="tp-text short" style={{ background: colors.muted }} />
-      <i className="tp-box" style={{ background: colors.surface, borderColor: colors.line }} />
-      <i className="tp-send" style={{ background: colors.primary }} />
-    </span>
-  );
+export function ThinkingStyleSettings({ settings, change, fail, bot }: Props & { bot?: Bot }) {
+  const [effort, setEffort] = useState("medium");
+  const style = thinkingStyleOf(settings.appearance?.thinkingStyle);
+  return <Group title="Scene" footer="Move the slider to preview it. This doesn't change how much your model thinks.">
+    <div className="set-row stacked ts-preview">
+      <Choices label="Thinking style" options={thinkingStyles} value={style} onChange={(thinkingStyle) => void change({ appearance: { thinkingStyle } }).catch(fail)} />
+      <ThinkingSlider preview={style} label="Thinking preview" levels={["none", "low", "medium", "high", "xhigh"]} value={effort} onChange={setEffort} bot={bot} />
+    </div>
+  </Group>;
 }
 
 /**
@@ -498,28 +494,28 @@ function ThemePane({ colors, half }: { colors: ThemeColors; half: "light" | "dar
  * and text size, so every choice below shows here as it is made. It draws from the page's own
  * styles, so it changes with them. Nothing in it moves.
  */
-function AppearanceStudio({ backdrop, agentMessages, agentBubble, textSize }: { backdrop: BackdropId; agentMessages: "canvas" | "bubbles"; agentBubble: string; textSize: string }) {
+export function AppearanceStudio({ appearance, bot }: { appearance: Appearance; bot?: Bot }) {
+  const { agentBubble = "theme", agentMessages, avatarAnimations } = appearance;
+  const backdrop = backdropOf(appearance.backdrop);
   const custom = agentMessages === "bubbles" && agentBubble !== "theme";
   return (
     <section className="appearance-studio" aria-label="Preview">
       <div className="studio-stage" aria-hidden="true">
         <BackdropPreview id={backdrop} />
         <div className="studio-chat">
+          <article className="user">How far is the beach?</article>
           <div className={"agent-msg-preview" + (agentMessages === "bubbles" ? " is-bubble" : "") + (custom ? " is-custom" : "")} style={custom ? { background: agentBubble, color: inkOn(agentBubble) } : undefined}>
-            Your calendar is clear after 3 PM. Want me to book the call then?
+            {bot && <BotAvatar bot={bot} size={36} animated={avatarAnimations !== false} />}
+            <span>{bot && <small>{bot.name}</small>}Five minutes on foot.</span>
           </div>
-          <article className="user">Yes, and remind me at 2:45.</article>
         </div>
       </div>
-      <small className="studio-caption">
-        {BACKDROPS.find((b) => b.id === backdrop)?.name} · {agentMessages === "bubbles" ? "Bubbles" : "Canvas"} · {textSize} text
-      </small>
     </section>
   );
 }
 
 /** Settings › Appearance: the theme for light and dark, contrast, font, text size, chat bubbles and what a conversation shows. */
-export function AppearanceSettings({ settings, change, fail }: Props) {
+export function AppearanceSettings({ settings, change, fail, bot, open, sidebar }: Props & { bot?: Bot; open: (id: SectionId) => void; sidebar: boolean }) {
   const a = settings.appearance;
   const update = (p: Partial<Appearance>) => change({ appearance: p }).catch(fail);
   const toggle = (p: Patch) => void change(p).catch(fail);
@@ -535,7 +531,6 @@ export function AppearanceSettings({ settings, change, fail }: Props) {
   const agentBubble = a.agentBubble && a.agentBubble !== "theme" ? a.agentBubble : "theme";
   const [agentHex, setAgentHex] = useState(agentBubble === "theme" ? AGENT_BUBBLE_SWATCHES[1].hex : agentBubble);
   const [contrast, setContrast] = useState(a.contrast ?? 0);
-  const [effort, setEffort] = useState("medium");
   const thinkingStyle = thinkingStyleOf(a.thinkingStyle);
   // The slider draws as it moves and saves once it rests. While a save waits, an older saved value
   // coming back never moves the slider under the person's hand.
@@ -575,16 +570,19 @@ export function AppearanceSettings({ settings, change, fail }: Props) {
   const pick = (id: string) => void update(separate && picking === "dark" ? { darkColorTheme: id } : { colorTheme: id });
   return (
     <>
-      <AppearanceStudio backdrop={backdropOf(a.backdrop)} agentMessages={agentMessages} agentBubble={agentBubble} textSize={TEXT_SIZES.find((size) => size.id === a.textSize)?.name ?? "Default"} />
-      <Group title="Theme">
-        <div className="set-row">
-          <div className="set-label">
-            <span>Light or dark</span>
-          </div>
-          <div className="set-control">
-            <Choices label="Light or dark" value={a.theme} options={MODES} onChange={(theme) => void update({ theme })} />
-          </div>
+      <AppearanceStudio appearance={a} bot={bot} />
+      <section className="set-group">
+        <h3>Mode</h3>
+        <div role="radiogroup" className="set-mode" aria-label="Light or dark" onKeyDown={rove}>
+          {MODES.map(({ id, name }) => {
+            const Icon = { system: Monitor, light: Sun, dark: Moon }[id];
+            return <button key={id} role="radio" type="button" tabIndex={a.theme === id ? 0 : -1} aria-checked={a.theme === id}
+              onClick={() => { if (separate) setTarget(modeOf(id)); void update({ theme: id }); }}><Icon size={15} />{name}</button>;
+          })}
         </div>
+      </section>
+      <section className="set-group">
+        <h3>Accent</h3>
         {separate && (
           <div className="set-row">
             <div className="set-label">
@@ -595,11 +593,9 @@ export function AppearanceSettings({ settings, change, fail }: Props) {
             </div>
           </div>
         )}
-        <div className="theme-cards" role="radiogroup" aria-label={separate ? "Theme for " + picking + " mode" : "Theme"} onKeyDown={rove}>
+        <div className="set-accents" role="radiogroup" aria-label={separate ? "Theme for " + picking + " mode" : "Theme"} onKeyDown={rove}>
           {THEMES.map((theme) => {
             const on = theme.id === pickedFor(picking);
-            const light = theme.id === pickedFor("light");
-            const dark = theme.id === pickedFor("dark");
             return (
               <button
                 key={theme.id}
@@ -608,28 +604,37 @@ export function AppearanceSettings({ settings, change, fail }: Props) {
                 aria-checked={on}
                 aria-label={theme.name}
                 tabIndex={on ? 0 : -1}
-                className={"theme-card" + (on ? " on" : "")}
                 onClick={() => pick(theme.id)}
               >
-                {/* The theme's light half and dark half, split on a slant. */}
-                <span className="theme-wire" aria-hidden="true">
-                  <ThemePane colors={theme.light} half="light" />
-                  <ThemePane colors={theme.dark} half="dark" />
+                <span style={{ background: theme[picking].primary, color: inkOn(theme[picking].primary) }}>
+                  {on && <Check size={17} strokeWidth={2.5} aria-hidden="true" />}
                 </span>
-                <span className="theme-name">
-                  {on && <Check size={13} strokeWidth={2.5} aria-hidden="true" />}
-                  {theme.name}
-                  {separate && (light || dark) && (
-                    <span className="theme-uses">
-                      {light && <em>Light</em>}
-                      {dark && <em>Dark</em>}
-                    </span>
-                  )}
-                </span>
+                {theme.name}
               </button>
             );
           })}
         </div>
+      </section>
+      <section className="set-group">
+        <h3>Backdrop</h3>
+        <div className="backdrop-cards" role="radiogroup" aria-label="Backdrop" onKeyDown={rove}>
+          {BACKDROPS.map((item) => {
+            const on = backdropOf(a.backdrop) === item.id;
+            return <button key={item.id} type="button" role="radio" aria-checked={on} aria-label={item.name} title={item.description}
+              tabIndex={on ? 0 : -1} className={"backdrop-card" + (on ? " on" : "")} onClick={() => void update({ backdrop: item.id })}>
+              <BackdropPreview id={item.id} /><span className="backdrop-name">{item.name}</span>
+            </button>;
+          })}
+        </div>
+      </section>
+      <Group title="Display">
+        <Row label="Text size">{(id) => <select id={id} value={a.textSize} onChange={(e) => {
+          const size = TEXT_SIZES.find((item) => item.id === e.target.value);
+          if (size) void update({ textSize: size.id });
+        }}>{TEXT_SIZES.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}</select>}</Row>
+        <SettingsLink page="sliders" open={open} value={thinkingStyles.find((item) => item.id === thinkingStyle)?.name} />
+        <SwitchRow label="Avatar animations" help="Motion in avatars and thinking scenes." checked={a.avatarAnimations !== false} onChange={(avatarAnimations) => void update({ avatarAnimations })} />
+        {sidebar && <SettingsLink page="sidebar" open={open} />}
         <SwitchRow
           label="Use a different theme in dark mode"
           help={separate ? "Light: " + themeOf(a.colorTheme).name + " · Dark: " + themeOf(darkTheme).name : undefined}
@@ -639,7 +644,7 @@ export function AppearanceSettings({ settings, change, fail }: Props) {
             void update({ darkColorTheme: on ? a.colorTheme : null });
           }}
         />
-        <Row label="Contrast" help="Stronger lines and clearer quiet text across the app.">
+        <Row label="Contrast" help="Stronger lines and clearer quiet text across the app." stacked>
           {(id, describedBy) => (
             <Slider
               id={id}
@@ -664,40 +669,6 @@ export function AppearanceSettings({ settings, change, fail }: Props) {
             </select>
           )}
         </Row>
-        <div className="set-row">
-          <div className="set-label">
-            <span>Text size</span>
-          </div>
-          <div className="set-control">
-            <Choices label="Text size" value={a.textSize} options={TEXT_SIZES} onChange={(textSize) => void update({ textSize })} />
-          </div>
-        </div>
-      </Group>
-      <Group title="Backdrop">
-        <div className="backdrop-cards" role="radiogroup" aria-label="Backdrop" onKeyDown={rove}>
-          {BACKDROPS.map((item) => {
-            const on = backdropOf(a.backdrop) === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="radio"
-                aria-checked={on}
-                aria-label={item.name}
-                tabIndex={on ? 0 : -1}
-                className={"backdrop-card" + (on ? " on" : "")}
-                onClick={() => void update({ backdrop: item.id })}
-              >
-                <BackdropPreview id={item.id} />
-                <span className="backdrop-name">
-                  {on && <Check size={13} strokeWidth={2.5} aria-hidden="true" />}
-                  {item.name}
-                </span>
-                <span className="backdrop-desc">{item.description}</span>
-              </button>
-            );
-          })}
-        </div>
       </Group>
       <Group title="Your messages">
         <SwitchRow
@@ -805,22 +776,6 @@ export function AppearanceSettings({ settings, change, fail }: Props) {
           </div>
         </div>
       </Group>
-      <Group title="Avatars">
-        <Row label="Thinking style" stacked>
-          {(id) => (
-            <div id={id} className="ts-preview">
-              <Choices label="Thinking style" options={thinkingStyles} value={thinkingStyle} onChange={(thinkingStyle) => update({ thinkingStyle })} />
-              <ThinkingSlider preview={thinkingStyle} label="Thinking preview" levels={["none", "low", "medium", "high", "xhigh"]}
-                value={effort} onChange={setEffort} bot={{ id: "preview", look: { head: "dune", palette: "original" } }} />
-            </div>
-          )}
-        </Row>
-        <SwitchRow
-          label="Avatar animations"
-          checked={a.avatarAnimations !== false}
-          onChange={(on) => void update({ avatarAnimations: on })}
-        />
-      </Group>
       {/* Steps, Thinking and Updates are in Settings › Chat (ChatDisplaySettings). */}
       <Group title="Conversations">
         <SwitchRow
@@ -877,7 +832,7 @@ export function ChatDisplaySettings({
 }) {
   const syncDisplay = (localPatch: Parameters<typeof saveChatDisplay>[0], hostPatch: NonNullable<Patch["chatDisplay"]>) => {
     saveChatDisplay(localPatch);
-    void change({ chatDisplay: hostPatch }).catch(() => {});
+    void change({ chatDisplay: hostPatch }).catch(fail);
   };
   const work = settings.work ?? "lines";
   const updatesOn = settings.showUpdates !== false;
@@ -890,9 +845,9 @@ export function ChatDisplaySettings({
     if (switchSync) {
       void change({ chatDisplay: { work: nextWork, showThinking: thinkingOn, tools: toolsOn } }).catch(fail);
     } else if (workSync) {
-      void change({ chatDisplay: { work: nextWork } }).catch(() => {});
+      void change({ chatDisplay: { work: nextWork } }).catch(fail);
     } else {
-      void change({ chatDisplay: pairOfWork(nextWork) }).catch(() => {});
+      void change({ chatDisplay: pairOfWork(nextWork) }).catch(fail);
     }
   };
   const syncThinking = (on: boolean) => {
@@ -901,9 +856,9 @@ export function ChatDisplaySettings({
     if (switchSync) {
       void change({ ...(owner ? { showThinking: on } : {}), chatDisplay: { showThinking: on } }).catch(fail);
     } else if (workSync) {
-      if (owner) void change({ showThinking: on }).catch(() => {});
+      if (owner) void change({ showThinking: on }).catch(fail);
     } else {
-      void change({ ...(owner ? { showThinking: on } : {}), chatDisplay: { thinking: legacyThinking } }).catch(() => {});
+      void change({ ...(owner ? { showThinking: on } : {}), chatDisplay: { thinking: legacyThinking } }).catch(fail);
     }
   };
   const syncTools = (on: boolean) => {

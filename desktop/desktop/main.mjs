@@ -28,6 +28,8 @@ import { askable, eachHost, fleetHosts, LOCAL_FLEET_ID, updateTargets } from "./
 import { qrPath } from "./link/index.mjs";
 import {
   activeSettingsHostId,
+  checkSettingsTarget,
+  settingsViewFor,
   combineMergedDesktopSpaceContent,
   composeUnifiedDesktopState,
   hostOfId,
@@ -159,6 +161,7 @@ const appSnapshot = () => {
     // unifiedEntries() rows carry the host as `host.id`. Reading a `hostId` that isn't there always
     // fell back to this computer, so choosing another one in "Applying to computer" never stuck.
     const activeSettingsHost = activeSettingsHostId(settingsHost, remotes);
+    settingsHost = activeSettingsHost;
     const localBots = Array.isArray(localView.bots) ? localView.bots.length : 0;
     const localRequests = Array.isArray(localView.requests) ? localView.requests.length : 0;
     return {
@@ -172,6 +175,7 @@ const appSnapshot = () => {
         localName,
         localServerId,
         settingsHost: activeSettingsHost,
+        settingsView: settingsViewFor(activeSettingsHost, remotes),
         unifiedHosts: [
           { id: LOCAL_HOST_ID, name: localName, state: "online", local: true, bots: localBots, requests: localRequests, providersRevision: localView.providers?.revision ?? 0 },
           ...remote.unifiedHostsStatus(),
@@ -1631,6 +1635,17 @@ else
         // itself stay here; synced settings update both local and remote hosts.
         const here = await remoteHere.call(name, args);
         if (here.handled) return here.value;
+        if (((name === "setPreferences" || name === "workspacePrune") && args.length === 2) || (name === "clearCache" && args.length === 1)) {
+          const guard = args.pop();
+          if (guard) {
+            const using = remote.inUse();
+            const target = using?.id ?? (remote.isUnified() ? settingsHost : LOCAL_HOST_ID);
+            const parts = using ? remote.parts : remote.pool.get(target)?.parts;
+            const own = target === LOCAL_HOST_ID || (remote.isUnified() && SYNCED_SETTINGS.includes(guard.area));
+            const member = using?.member || remote.hosts.some((h) => h.id === target && h.member);
+            checkSettingsTarget(guard, target, own ? workspace.state.settings : parts?.settings, member);
+          }
+        }
         if (remote.inUse() && !HERE.has(name)) {
           if (name === "previewLiveVoice") {
             const opts = args[0] && typeof args[0] === "object" ? args[0] : {};
@@ -1650,13 +1665,14 @@ else
             }
           }
           if (name !== "setPreferences") return remote.call(name, args);
+          const bound = remote.bind();
           const { own, theirs } = splitPreferences(args[0]);
           if (own) await fn(own);
           if (!theirs) return undefined;
           // Older remote hosts may not support newer synced fields (chatDisplay, carouselOrder); keep local save if remote rejects them.
           const remoteOnlyKeys = Object.keys(theirs).filter((k) => !SYNCED_SETTINGS.includes(k));
           try {
-            return await remote.call(name, [theirs]);
+            return await bound.call(name, [theirs]);
           } catch (err) {
             if (remoteOnlyKeys.length) throw err;
             return undefined;
@@ -1672,10 +1688,11 @@ else
             return remoteHere.exportUsageForHost(settingsHost, name, args);
           }
           if (name === "setPreferences") {
+            const target = settingsHost;
             const patch = args[0] && typeof args[0] === "object" ? args[0] : {};
             const syncedPatch = Object.fromEntries(Object.entries(patch).filter(([k]) => SYNCED_SETTINGS.includes(k)));
             const hasSynced = Object.keys(syncedPatch).length > 0;
-            if (settingsHost === LOCAL_HOST_ID) {
+            if (target === LOCAL_HOST_ID) {
               const res = await fn(...asPerson(name, args));
               if (hasSynced) {
                 await Promise.allSettled(
@@ -1688,11 +1705,12 @@ else
             }
             const { own, theirs } = splitPreferences(patch);
             if (own) await fn(own);
-            const res = theirs ? await remote.callHost(settingsHost, name, [theirs]) : undefined;
+            if (target !== settingsHost) throw new Error("The selected computer changed. Reopen this setting and try again.");
+            const res = theirs ? await remote.callHost(target, name, [theirs]) : undefined;
             if (hasSynced) {
               await Promise.allSettled(
                 [...remote.pool.entries()]
-                  .filter(([hostId, slot]) => hostId !== settingsHost && slot.state === "online")
+                  .filter(([hostId, slot]) => hostId !== target && slot.state === "online")
                   .map(([hostId]) => remote.callHost(hostId, name, [syncedPatch])),
               );
             }

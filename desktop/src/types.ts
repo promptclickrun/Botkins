@@ -1776,6 +1776,11 @@ export type State = {
     localServerId?: string;
     /** Target host for host-scoped Settings & creation while unified mode is active ("local" or a host id). */
     settingsHost?: string;
+    /** Selected remote's Settings data, separate from the merged window's local defaults. */
+    settingsView?: Pick<State, "settings" | "team" | "adminMode" | "mcpServers" | "plugins" | "skills" | "providers" | "remotePhones" | "macTools"> & {
+      host: NonNullable<NonNullable<State["remote"]>["using"]>;
+      proactive?: Pick<NonNullable<State["proactive"]>, "enabled" | "chatMode">;
+    };
     /** Live status of each computer included in the unified view. */
     unifiedHosts?: UnifiedHostStatus[];
     hosts: RemoteHost[];
@@ -2185,7 +2190,8 @@ declare global {
       /** Ends one hold early; answers the holds left. */
       clearModelHold(key: string): Promise<ModelHold[]>;
       setPreferences(
-        patch: Partial<Omit<Preferences, "model" | "appearance" | "chatDisplay" | "proactive" | "workspacePrune" | "tasksMax" | "tasksPerBot" | "quickChat" | "holdDictate">> & {
+        patch: Partial<Omit<Preferences, "model" | "appearance" | "notifications" | "chatDisplay" | "proactive" | "workspacePrune" | "tasksMax" | "tasksPerBot" | "quickChat" | "holdDictate">> & {
+          notifications?: Partial<Omit<NotificationSettings, "quietHours">> & { quietHours?: Partial<NotificationSettings["quietHours"]> };
           appearance?: Partial<Appearance>;
           chatDisplay?: Partial<import("../desktop/link/settings-sync.mjs").SyncedChatDisplay>;
           /** null clears the setting: the limit is then the environment's, else the default. */
@@ -2197,6 +2203,7 @@ declare global {
           quickChat?: Partial<{ enabled: boolean; shortcut: string }>;
           holdDictate?: Partial<{ enabled: boolean; key: string }>;
         },
+        guard?: { host: string } | Pick<import("./settingsHistory").PreferenceChange, "host" | "area" | "key" | "after">,
       ): Promise<void>;
       sideQuestion(id: string, question: string): Promise<string>;
       respond(id: string, answer: RequestAnswer): Promise<void>;
@@ -2904,9 +2911,9 @@ declare global {
       changePanel(id: string, action: string): Promise<void>;
       refreshPanel(id: string): Promise<void>;
       cacheInfo(): Promise<{ bytes: number; catalogs: number }>;
-      clearCache(): Promise<void>;
+      clearCache(guard?: { host: string }): Promise<void>;
       workspaceStats(): Promise<WorkspaceStats>;
-      workspacePrune(options?: WorkspacePruneOptions): Promise<WorkspacePruneResult>;
+      workspacePrune(options?: WorkspacePruneOptions, guard?: { host: string }): Promise<WorkspacePruneResult>;
       mainChat(botId: string): Promise<string>;
       changeMainFork(id: string, action: "reset" | "switch", value?: number | string, expected?: string): Promise<string>;
       setProactiveChatMode(mode: "main" | "new"): Promise<void>;

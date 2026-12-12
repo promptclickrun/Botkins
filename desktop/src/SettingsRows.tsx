@@ -69,11 +69,13 @@ export function Sheet({
 /** A titled card of settings rows separated by hairlines, like a grouped list in System Settings. */
 export function Group({
   title,
+  aside,
   footer,
   children,
   actions,
 }: {
   title?: string;
+  aside?: ReactNode;
   /** Help text under the card. */
   footer?: ReactNode;
   /** Buttons along the bottom edge of the card, right-aligned. */
@@ -82,7 +84,7 @@ export function Group({
 }) {
   return (
     <section className="set-group">
-      {title && <h3>{title}</h3>}
+      {title && (aside ? <div className="set-group-heading"><h3>{title}</h3>{aside}</div> : <h3>{title}</h3>)}
       <div className="set-card">
         {children}
         {actions && <div className="set-actions">{actions}</div>}

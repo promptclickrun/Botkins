@@ -365,7 +365,7 @@ function App() {
   }, []);
   // Work's Routines page has two views; the side column's list picks one.
   const [routineSection, setRoutineSection] = useState<"routines" | "workflows">("routines");
-  const [settingsTab, setSettingsTab] = useState("General");
+  const [settingsTab, setSettingsTab] = useState("Overview");
   const [settingsRevision, setSettingsRevision] = useState(0);
   const [teamJoinUrl, setTeamJoinUrl] = useState("");
   const [side, setSide] = useState<Record<string, SideAnswer>>({});
@@ -509,7 +509,7 @@ function App() {
     const shortcut = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === ",") {
         e.preventDefault();
-        settings("General");
+        settings("Overview");
       }
       // ⌘B / Ctrl+B collapses or expands the side menu, unless a text editor uses it (bold in the wiki editor).
       const target = e.target as HTMLElement | null;
@@ -786,8 +786,8 @@ function App() {
     // The detail is a tab name, or { tab, botId } to open a bot's page on that view ("Capabilities", "Memory").
     const show = (e: Event) => {
       const detail = (e as CustomEvent<string | { tab: string; botId?: string }>).detail;
-      if (detail && typeof detail === "object") settingsRef.current(detail.tab || "General", detail.botId);
-      else settingsRef.current(detail || "General");
+      if (detail && typeof detail === "object") settingsRef.current(detail.tab || "Overview", detail.botId);
+      else settingsRef.current(detail || "Overview");
     };
     window.addEventListener("botkins-open-settings", show);
     return () => window.removeEventListener("botkins-open-settings", show);
@@ -923,7 +923,7 @@ function App() {
         command === "settings" ||
         command === "theme"
       ) {
-        settings(command === "theme" ? "Appearance" : "General");
+        settings(command === "theme" ? "Appearance" : "Overview");
         clear();
         return;
       }
@@ -1546,7 +1546,7 @@ function App() {
               open: () => settings("Account"),
             }}
           />
-          <button className="settings-link" aria-label="Settings" title={"Settings (" + MOD + ",)"} onClick={() => settings("General")}>
+          <button className="settings-link" aria-label="Settings" title={"Settings (" + MOD + ",)"} onClick={() => settings("Overview")}>
             <SlidersHorizontal size={19} />
             {settingsBadge > 0 && <span className="settings-badge" aria-hidden="true">{settingsBadge}</span>}
           </button>
@@ -1948,11 +1948,8 @@ function App() {
           key={settingsTab + ":" + settingsRevision}
           state={state}
           close={() => setModal("")}
-          bots={state.bots}
           initialTab={settingsTab}
-          settings={state.settings}
           initialBot={settingsBot || bot?.id || state.bots[0]?.id || ""}
-          runCount={state.runs.length}
           initialJoin={teamJoinUrl}
           createBot={createBot}
           openChat={(id) => {

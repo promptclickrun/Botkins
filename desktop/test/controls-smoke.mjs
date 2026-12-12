@@ -103,6 +103,7 @@ try {
   const model = candidates.find((m) => m.id.includes("sol")) ?? candidates[0];
   assert.ok(model);
   await button("Settings").click();
+  await page.locator(".set-default").click();
   // Models are grouped under their provider, each heading with the provider's mark.
   await choice(model).waitFor();
   const groups = await listbox().getByRole("group").evaluateAll((gs) => gs.map((g) => g.getAttribute("aria-label")));
@@ -131,6 +132,7 @@ try {
     model.efforts[0],
   );
   await page.getByRole("tab", { name: "Appearance", exact: true }).click();
+  await page.getByRole("button", { name: /^Thinking style/ }).click();
   const thinking = dialog().getByRole("radiogroup", { name: "Thinking style" });
   await thinking.getByRole("radio", { name: "Orbit" }).click();
   await wait(async () => (await snap()).settings.appearance.thinkingStyle).toBe("orbit");
@@ -160,6 +162,7 @@ try {
     document.dispatchEvent(new Event("visibilitychange"));
   });
   await expect.poll(async () => hidden !== await picture()).toBe(true);
+  await page.getByRole("tab", { name: "Appearance", exact: true }).click();
   await dialog().getByRole("radiogroup", { name: "Light or dark" }).getByRole("radio", { name: "Dark", exact: true }).click();
   await dialog().getByRole("radiogroup", { name: "Theme" }).getByRole("radio", { name: "Bluebell", exact: true }).click();
   await wait(async () => (await snap()).settings.appearance.colorTheme).toBe("bluebell");
@@ -309,6 +312,7 @@ try {
   await button("Apply").click();
   await button("Close dialog").click();
   await button("Settings").click();
+  await page.locator(".set-default").click();
   await dialog().getByRole("button", { name: "Reset thinking to default" }).first().click();
   await expect(dialog().locator(".mp-controls-val").first()).toContainText("Default");
   await button("Apply").click();

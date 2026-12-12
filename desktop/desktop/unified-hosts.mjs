@@ -19,6 +19,27 @@ export function activeSettingsHostId(chosen, remotes = []) {
   if (typeof chosen !== "string" || !chosen || chosen === LOCAL_HOST_ID) return LOCAL_HOST_ID;
   return remotes.some((entry) => entry?.host?.id === chosen) ? chosen : LOCAL_HOST_ID;
 }
+
+// Only Settings follows the selector. The merged chat surface keeps its own local defaults.
+export function settingsViewFor(chosen, remotes) {
+  const entry = remotes.find(({ host }) => host.id === chosen);
+  if (!entry) return undefined;
+  const { settings, team, adminMode, mcpServers, plugins, skills, providers, remotePhones, macTools, proactive } = entry.snapshot;
+  return { host: entry.host, settings, team, adminMode, mcpServers, plugins, skills, providers, remotePhones, macTools,
+    ...(proactive && { proactive: { enabled: proactive.enabled, chatMode: proactive.chatMode } }) };
+}
+
+// A host selection or setting may have changed while a dialog or snapshot was pending.
+// A guard can veto a write, never redirect it. Only the original arguments reach the Link.
+export function checkSettingsTarget(guard, host, settings, member = false) {
+  if (guard.host !== host) throw new Error("The selected computer changed. Reopen this setting and try again.");
+  if (!guard.area) return;
+  if (member) throw new Error("You no longer have permission to undo this change.");
+  const current = guard.area === "quietHours" ? settings?.notifications?.quietHours : guard.area === "general" ? settings : settings?.[guard.area];
+  if (!current || !Object.hasOwn(current, guard.key) || current[guard.key] !== guard.after) {
+    throw new Error("This setting changed elsewhere. Nothing was undone.");
+  }
+}
 export const MERGED_BUILTIN_PREFIX = "unified~builtin~";
 const MERGEABLE_BUILTINS = new Set(["today", "feed", "ideas", "goals"]);
 
@@ -1095,7 +1116,6 @@ const HOST_SCOPED_CALLS = new Set([
   "chatCache",
   "usagePrices",
   "harnesses",
-  "phoneLink",
   "setPhoneLink",
   "setRelay",
   "setRelayUrl",
@@ -1211,8 +1231,6 @@ const HOST_SCOPED_CALLS = new Set([
   "saveSavedCredential",
   "removeSavedCredential",
   "checkSavedCredential",
-  "voiceSettings",
-  "voiceOptions",
   "saveVoiceSettings",
   "listFolders",
   "addProjectFolder",
@@ -1286,6 +1304,16 @@ const HOST_SCOPED_CALLS = new Set([
   "setRoutineToolScope",
   "spaceToolScopes",
   "setSpaceToolScope",
+]);
+
+// No scoped entity ids in these arguments. A name, voice or device setting is never a route.
+const SETTINGS_ONLY = new Set([
+  "workspaceStats", "workspacePrune", "cacheInfo", "clearCache", "clearNativeBrowserProfile", "testNotification", "modelHolds", "clearModelHold",
+  "voiceSettings", "voiceOptions", "setVoice", "setVoiceKey", "localVoiceModels", "installLocalVoiceModel",
+  "removeLocalVoiceModel", "cancelLocalVoiceModel", "previewLocalVoiceModel", "previewLiveVoice",
+  "phoneLink", "startPhonePairing", "cancelPhonePairing", "setPhonePerson", "removePhone", "renamePhone",
+  "setPhoneRelay", "resetPhoneRelay", "setPhoneScreen", "configureGadget", "gadgetWifi", "restartGadget",
+  "link.team.setAdminMode",
 ]);
 
 /**
@@ -1577,7 +1605,7 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
 
   // Host-level router & provider configuration calls route strictly by `settingsHost` BEFORE scanning args,
   // so a catalog model ID or provider payload can never redirect the call to another host.
-  if (name === "consumeProviderResetCredit") {
+  if (name === "consumeProviderResetCredit" || SETTINGS_ONLY.has(name)) {
     if (hasText(settingsHost) && settingsHost !== LOCAL_HOST_ID) {
       if (Array.isArray(availableHostIds) && !availableHostIds.includes(settingsHost)) {
         return { kind: "unavailable", hostId: settingsHost, error: "That computer is not connected." };

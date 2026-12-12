@@ -77,8 +77,9 @@ try {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1190, 830));
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "Credentials", exact: true }).click();
-  await settings.getByRole("heading", { name: "Credentials", level: 2 }).waitFor();
+  await settings.getByRole("tab", { name: "Permissions", exact: true }).click();
+  await settings.getByRole("button", { name: /^Credential Vault/ }).click();
+  await settings.getByRole("heading", { name: "Credential Vault", level: 2 }).waitFor();
 
   // 1. What these are for, and each manager with its state: none is installed here.
   await expect(settings.getByText("Save a password or key here once", { exact: false })).toBeVisible();

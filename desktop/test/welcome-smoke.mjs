@@ -305,37 +305,31 @@ try {
   await button("Settings").click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
   const sections = [
-    "Profile",
-    "Appearance",
-    "Notifications",
-    "All computers",
-    "This computer",
-    "Team",
-    "General",
+    "Overview",
+    "Models & thinking",
     "Model providers",
-    "Chat",
-    "Teamwork",
-    "Voice",
-    "Permissions",
-    "Credential Vault",
-    "Apps & Skills",
-    "Channels",
-    "GitHub",
+    "Botkins Router",
     "Usage",
+    "Appearance",
+    "Chat",
+    "Voice",
+    "Notifications",
+    "Team & people",
+    "Apps & skills",
+    "Permissions",
+    "Devices",
     "Advanced",
-    "Experimental",
-    "About",
   ];
   const tabs = dialog.getByRole("tablist", { name: "Settings" });
   await expect(tabs.getByRole("tab")).toHaveCount(sections.length);
-  await expect(tabs.getByRole("tab", { name: "General" })).toBeFocused();
+  await expect(tabs.getByRole("tab", { name: "Overview" })).toBeFocused();
   for (const name of sections) {
     await tabs.getByRole("tab", { name, exact: true }).click();
     await expect(tabs.getByRole("tab", { name, exact: true })).toHaveAttribute("aria-selected", "true");
-    await dialog.getByRole("heading", { name, exact: true, level: 2 }).waitFor();
+    await dialog.getByRole("heading", { name: name === "Overview" ? "Team settings" : name, exact: true, level: 2 }).first().waitFor();
     if (name === "Model providers") await dialog.getByText("Signed in as octocat").waitFor();
   }
-  await tabs.getByRole("tab", { name: "About", exact: true }).click();
+  await dialog.getByRole("button", { name: /^About/ }).click();
   const { version } = await page.evaluate(() => window.botkins.appInfo());
   await dialog.getByText("Version " + version, { exact: true }).waitFor();
   // A check for updates that GitHub refuses says why in the app's own words, without the words the
@@ -353,15 +347,15 @@ try {
   assert.ok(!/Error invoking|^Error:/.test(await refused.textContent()), "the reason is said plainly: " + (await refused.textContent()));
   await app.evaluate(() => void (globalThis.fetch = globalThis.__realFetch));
   // Arrow keys move through the menu and wrap.
-  await tabs.getByRole("tab", { name: "Profile", exact: true }).click();
+  await tabs.getByRole("tab", { name: "Usage", exact: true }).click();
   await page.keyboard.press("ArrowDown");
   await expect(tabs.getByRole("tab", { name: "Appearance", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(tabs.getByRole("tab", { name: "Appearance", exact: true })).toBeFocused();
+  await page.keyboard.press("Home");
   await page.keyboard.press("ArrowUp");
-  await page.keyboard.press("ArrowUp");
-  await expect(tabs.getByRole("tab", { name: "About", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(tabs.getByRole("tab", { name: "Advanced", exact: true })).toHaveAttribute("aria-selected", "true");
   // A switch row works and persists.
-  await tabs.getByRole("tab", { name: "Appearance", exact: true }).click();
+  await tabs.getByRole("tab", { name: "Voice", exact: true }).click();
   await dialog.getByRole("switch", { name: "Read replies aloud" }).check();
   await expect.poll(async () => (await page.evaluate(() => window.botkins.snapshot())).settings.readAloud).toBe(true);
   await dialog.getByRole("switch", { name: "Read replies aloud" }).uncheck();

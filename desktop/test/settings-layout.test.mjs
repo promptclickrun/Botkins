@@ -1,33 +1,28 @@
-// Settings' layout after the owner's cleanup (2026-12-05): the runtime plumbing is under Advanced,
-// out of General; there is no Settings › Bots section (a bot is set up on its own page); permissions
-// and the vault are grouped as Safety; and the search jumps to the page a word belongs to.
+// Desktop Settings: the sidebar, nested pages, search and older links.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { CHILDREN, GROUPS, SECTION_TEXT, botViewFor, pageFor, pageMatches, parentOf, sectionFor } from "../src/settingsLayout.ts";
+import { CHILDREN, GROUPS, SECTION_TEXT, botViewFor, searchPages, pageMatches, parentOf, sectionFor, quietRanges } from "../src/settingsLayout.ts";
 import { activityRows, activityWhen, BOT_DETAILS, BOT_GROUPS, detailForView } from "../src/botPageModel.ts";
 
 const all = GROUPS.flatMap((g) => g.ids);
 const pages = (id) => CHILDREN[id] ?? [id];
 
-test("the side list has Safety and Advanced, and no Bots section", () => {
-  assert.deepEqual(GROUPS.map((g) => g.title).filter(Boolean), ["You", "Computers", "Bots", "Safety", "Connections"]);
+test("the sidebar groups permissions and keeps runtime under Advanced", () => {
+  assert.deepEqual(GROUPS.map((g) => g.title).filter(Boolean), ["Intelligence", "Personal", "Workspace"]);
   assert.ok(!all.includes("bots"), "bots are set up on their own page");
-  assert.deepEqual(GROUPS.find((g) => g.title === "Safety").ids, ["access", "credentials"]);
-  assert.ok(all.includes("advanced"));
-  assert.deepEqual(CHILDREN.advanced, ["harness", "images", "node"], "Advanced holds the harness, image generation and the node host");
+  assert.deepEqual(CHILDREN.permissions, ["access", "credentials"]);
+  for (const id of ["harness", "images", "node"]) assert.equal(parentOf(id), "advanced");
   assert.ok(!CHILDREN.this.includes("node"), "the node host moved to Advanced");
-  assert.equal(SECTION_TEXT.access.label, "Permissions");
+  assert.equal(SECTION_TEXT.permissions.label, "Permissions");
   assert.ok(!Object.values(SECTION_TEXT).some((s) => /\bRules\b/.test(s.label)), "Safety, never Rules");
 });
 
 test("every page is reachable from one side-list entry", () => {
   for (const id of Object.keys(SECTION_TEXT)) {
-    // An entry with pages of its own ("This computer", "Advanced") is not a page itself.
-    if (CHILDREN[id] && !CHILDREN[id].includes(id)) continue;
     const entry = parentOf(id);
     assert.ok(all.includes(entry), id + " sits under " + entry + ", which is on the list");
-    assert.ok(pages(entry).includes(id));
+    assert.ok(entry === id || pages(entry).includes(id));
   }
 });
 
@@ -40,7 +35,7 @@ test("General keeps the default models; the runtime words are Advanced's", () =>
 });
 
 test("the search jumps to the page each word belongs to, across every group", () => {
-  const first = (q) => GROUPS.flatMap((g) => g.ids).map((id) => pageFor(id, q)).find(Boolean);
+  const first = (q) => searchPages(q, Object.keys(SECTION_TEXT))[0];
   assert.equal(first("harness"), "harness");
   assert.equal(first("cache"), "storage", "Clear cache comes first, under This computer");
   assert.equal(first("prompt cache"), "harness");
@@ -49,8 +44,19 @@ test("the search jumps to the page each word belongs to, across every group", ()
   assert.equal(first("kill switch"), "node");
   assert.equal(first("mcp"), "mcp");
   assert.equal(first("vault"), "credentials");
-  assert.equal(pageFor("advanced", "advanced"), "harness", "the entry's own name opens its first page");
-  assert.equal(pageFor("tools", "nothing like this"), undefined);
+  assert.equal(first("advanced"), "advanced");
+  assert.equal(first(" HOURS quiet "), "quiet");
+  assert.equal(first("backup"), "defaults");
+  assert.equal(first("thinking style"), "sliders");
+  assert.equal(first("nothing like this"), undefined);
+  assert.deepEqual(searchPages("vault", ["overview", "permissions"]), []);
+  assert.deepEqual(searchPages("cache", ["harness", "storage"]), ["storage", "harness"]);
+});
+
+test("quiet schedule follows the host's half-open interval, including midnight", () => {
+  assert.deepEqual(quietRanges("22:15", "07:20"), [[0, 440], [1335, 1440]]);
+  assert.deepEqual(quietRanges("08:00", "12:30"), [[480, 750]]);
+  assert.deepEqual(quietRanges("07:00", "07:00"), []);
 });
 
 test("older tab names still land: bot views open the bot page, the rest their page", () => {

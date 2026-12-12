@@ -1,0 +1,182 @@
+// Run from desktop with CHROMIUM_PATH and, optionally, SETTINGS_SHOTS. Only the host is a fixture.
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { chromium } from "playwright-core";
+import { build } from "vite";
+import { changeSettings, defaultSettings } from "../desktop/preferences.mjs";
+
+const entry = `
+  import React from 'react';
+  import { createRoot } from 'react-dom/client';
+  import Settings from '/src/Settings';
+  import { ThinkingAppearance } from '/src/ThinkingSlider';
+  import { applyAppearance } from '/src/appearance';
+  import { HEADS } from '/src/botkins';
+  import 'glisse/styles.css';
+  import '/src/style.css';
+  import '/src/glisse.css';
+  import '/src/ui/liquid-glass/liquid-glass.css';
+  import '/src/ui.css';
+  import '/src/sidebar.css';
+  import '/src/redo.css';
+  const root = createRoot(document.querySelector('.settings-host'));
+  window.data.bots.forEach((bot, i) => bot.look = { head: HEADS[i].id, palette: 'original' });
+  window.render = () => {
+    const state = structuredClone(window.data);
+    applyAppearance(state.settings.appearance);
+    root.render(React.createElement(ThinkingAppearance.Provider, {value:state.settings.appearance}, React.createElement(Settings, {
+      state, initialTab:'Overview', initialBot:'b1', close:()=>root.unmount()
+    })));
+  };
+  window.render();`;
+const { output } = await build({
+  logLevel: "error",
+  plugins: [{ name: "settings-test", enforce: "pre", load: id => id.endsWith("/src/app.tsx") ? entry : null,
+    // The standalone entry must take the kit's browser path, just like the app bundle.
+    transform: (code, id) => id === "\0virtual:botkins-kit" ? "const module = undefined;\n" + code : null }],
+  build: { write: false, cssCodeSplit: false },
+});
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+try {
+  const page = await browser.newPage({ viewport: { width: 1050, height: 780 } });
+  page.setDefaultTimeout(4500);
+  const errors = [];
+  page.on("pageerror", (e) => { errors.push(e.message); console.error(e.stack?.slice(0, 580)); });
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== "http://localhost") return route.abort();
+    if (url.pathname === "/icon.png") return route.fulfill({ path: "public/icon.png", contentType: "image/png" });
+    if (url.pathname === "/settings") return route.fulfill({ contentType: "text/html", body: '<!doctype html><div role="dialog" aria-modal="true" class="settings-host"></div>' });
+    const file = output.find(item => "/" + item.fileName === url.pathname);
+    if (!file) return route.abort();
+    return route.fulfill({ contentType: file.code ? "application/javascript" : "application/octet-stream", body: file.code ?? Buffer.from(file.source) });
+  });
+  await page.goto("http://localhost/settings");
+  await page.exposeFunction("savePreferences", changeSettings);
+  await page.evaluate((settings) => {
+    const model = { model: "gpt-5", provider: "codex", reasoningEffort: "medium" };
+    const bots = ["Violet", "Juniper", "Fennel", "Amber", "Bay"].map((name, i) => ({ name, id: "b" + i, role: "Test bot", ...(i === 2 && { model: { ...model, reasoningEffort: "low" } }) }));
+    const voice = { ready: true, live: { provider: null }, device: { tts: true, stt: false }, tts: { provider: "device", speed: 1 }, stt: { provider: "device" },
+      providers: { openai: {}, gemini: {}, elevenlabs: {}, azure: {}, custom: {}, local: { models: [] }, codex: {} } };
+    const data = window.data = { settings: { ...settings, model, modelUnset: false }, bots, channels: [], chats: [], projects: [], mcpServers: [], runs: [],
+      remote: { localName: "Test computer", hosts: [] }, team: { name: "Test team", requests: [], members: [], roles: [], groups: [], invites: [] } };
+    window.writes = [];
+    window.botkins = {
+      subscribe: () => () => {}, snapshot: async () => structuredClone(data), installedFaces: async () => [],
+      models: async () => [{ id: model.model, provider: "codex", providerName: "ChatGPT", name: "GPT-5", available: true, contextWindow: 400000, efforts: ["minimal", "low", "medium", "high"], defaultEffort: "medium" }],
+      providers: async () => [{ id: "codex", name: "ChatGPT", default: true, connected: true, installed: true, enabled: true }], providerUsage: async () => [],
+      decisionModels: async () => [], routerStatus: async () => ({ enabled: false, pool: [] }),
+      setPreferences: async (patch) => { data.settings = await window.savePreferences(data.settings, patch); window.render(); },
+      setModel: async (scope, id, value) => { window.writes.push([scope, id, value]); if (scope === "global") data.settings.model = value; else if (scope === "bot") bots.find(b => b.id === id).model = value; window.render(); },
+      voiceSettings: async () => voice, voiceOptions: async () => ({ models: [], voices: [] }),
+      permissionsOverview: async () => ({ bots: { count: bots.length, allProjects: true }, routines: { count: 0 }, spaces: { count: 0 }, recipients: { count: 0 }, codes: { count: 0 } }),
+      cacheInfo: async () => ({ bytes: 0, catalogs: 0 }), workspaceStats: async () => ({ bytes: 0, runsBytes: 0, chatCount: 0, runCount: 0, trimmedRuns: 0 }),
+      workspacePrune: async ({ dryRun }) => { if (!dryRun) throw new Error("Unexpected prune"); return { dryRun, affectedCount: 0, savedBytes: 0 }; },
+      appInfo: async () => ({ version: "test", platform: "linux" }), appUpdateStatus: async () => ({ status: "current" }), telemetryStatus: async () => null,
+    };
+  }, changeSettings(defaultSettings, { appearance: { colorTheme: "bluebell", backdrop: "botkins", theme: "light" } }));
+  await page.addStyleTag({ content: output.find(file => file.fileName.endsWith(".css")).source });
+  await page.addScriptTag({ type: "module", url: "/" + output.find(file => file.isEntry).fileName });
+  const search = page.getByRole("searchbox", { name: "Search settings" });
+  const go = async (name) => {
+    await page.keyboard.press("Control+k");
+    await search.fill(name);
+    await search.press("Enter");
+    await page.getByRole("heading", { name: name === "Overview" ? "Team settings" : name, exact: true, level: 2 }).first().waitFor();
+  };
+  const slider = page.getByRole("slider", { name: "Thinking level" });
+  await slider.waitFor();
+  await page.getByText("Default for 4 bots").waitFor();
+  await page.keyboard.press("Control+k");
+  await search.fill("missing-123");
+  await page.getByText("No settings found.").waitFor();
+  await search.press("Escape");
+  assert.equal(await search.inputValue(), "");
+  await slider.press("End");
+  assert.deepEqual(await page.evaluate(() => data.bots.map(b => b.model?.reasoningEffort ?? data.settings.model.reasoningEffort)), ["high", "high", "low", "high", "high"]);
+  const box = await slider.boundingBox();
+  await page.mouse.move(box.x + 10, box.y + 25);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * .65, box.y + 25, { steps: 18 });
+  await page.mouse.up();
+  assert.equal(await page.evaluate(() => writes.length), 2, "one save per gesture");
+  await page.locator(".set-default").click();
+  await page.getByRole("dialog", { name: "Default model" }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByText("Manage overrides").click();
+  await page.getByText("Fennel", { exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "Fennel" });
+  await picker.getByRole("slider").first().press("End");
+  assert.equal(await page.evaluate(() => writes.length), 2, "the override stays staged until Apply");
+  await picker.getByRole("button", { name: /^(Apply|Save model)$/ }).click();
+  assert.deepEqual(await page.evaluate(() => writes.at(-1).slice(0, 2)), ["bot", "b2"]);
+  assert.equal(await page.evaluate(() => data.bots[2].model.reasoningEffort), "high");
+  await go("Quiet hours");
+  await page.getByRole("switch", { name: "Silence notifications" }).click();
+  await page.getByLabel("From", { exact: true }).fill("23:30");
+  await page.waitForFunction(() => data.settings.notifications.quietHours.from === "23:30");
+  assert.equal(await page.locator(".set-day span").count(), 2);
+  await go("Overview");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await page.waitForFunction(() => data.settings.notifications.quietHours.from === "22:00");
+  await page.evaluate(() => { data.settings.notifications.quietHours.enabled = false; });
+  await page.getByRole("button", { name: "Undo" }).click();
+  await page.getByText(/Nothing was undone/).waitFor();
+  await page.evaluate(() => { data.settings.notifications.quietHours.enabled = true; window.render(); });
+  const overflow = [];
+  for (const theme of ["Light", "Dark"]) {
+    await go("Appearance");
+    await page.getByRole("radio", { name: theme, exact: true }).click();
+    await page.waitForFunction(mode => document.documentElement.dataset.mode === mode, theme.toLowerCase());
+    for (const width of [1050, 760, 420]) {
+      await page.setViewportSize({ width, height: width === 760 ? 560 : 780 });
+      if (width === 420) {
+        await page.getByRole("button", { name: "Settings menu" }).click();
+        await page.getByRole("tab", { name: "Devices" }).click();
+        await page.getByRole("heading", { name: "Devices", exact: true }).waitFor();
+      }
+      await page.keyboard.press("Control+k");
+      await search.fill("thinking");
+      await search.press("ArrowDown");
+      if (process.env.SETTINGS_SHOTS) await page.screenshot({ path: join(process.env.SETTINGS_SHOTS, `${theme}-${width}-Search.png`) });
+      await search.press("Enter");
+      await page.getByRole("heading", { name: "Thinking style", level: 2 }).waitFor();
+      for (const name of ["Overview", "Models & thinking", "All defaults", "Appearance", "Thinking style", "Chat", "Voice", "Notifications", "Quiet hours", "Team & people", "Team", "Profile", "Apps & skills", "Permissions", "Bot access", "Devices", "Advanced", "Runtime", "Storage", "About", "Recent changes"]) {
+        await page.mouse.move(0, 0);
+        await go(name);
+        await page.waitForTimeout(name === "Storage" ? 180 : 65);
+        const bad = await page.evaluate(() => Array.from(document.querySelectorAll(".set-page,.set-pane,.set-scroll,.set-card,.set-row,.set-nav-list,.set-topline")).filter(e => e.scrollWidth > e.clientWidth + 2).map(e => [e.className, e.innerText.slice(0, 35), e.scrollWidth - e.clientWidth]));
+        if (bad.length) overflow.push([width, name, bad]);
+        assert.equal(await page.locator("img").evaluateAll(images => images.filter(img => img.complete && img.src && !img.naturalWidth).length), 0, name);
+        if (process.env.SETTINGS_SHOTS) await page.screenshot({ path: join(process.env.SETTINGS_SHOTS, `${theme}-${width}-${name}.png`), animations: "disabled" });
+      }
+      console.log(theme, width, "21 views");
+    }
+  }
+  assert.deepEqual(errors, []);
+  assert.deepEqual(overflow, []);
+  await page.setViewportSize({ width: 980, height: 705 });
+  await page.evaluate(() => {
+    const host = { id: "r", name: "Other computer", state: "online", capabilities: [] };
+    const settings = { ...data.settings, notifications: { ...data.settings.notifications, replies: false } };
+    data.bots.push({ ...data.bots[0], name: "Other bot", hostId: "r", id: "rh~r~b0" });
+    data.remote = { ...data.remote, unified: true, settingsHost: "r", settingsView: { host, settings }, unifiedHosts: [{ id: "local", name: "Local", local: true }, host] };
+    window.render();
+  });
+  await go("Notifications");
+  await page.getByText("Other bot", { exact: true }).waitFor();
+  assert.equal(await page.getByText("Violet").count(), 0);
+  assert.equal(await page.getByRole("switch", { name: /^Replies/ }).isChecked(), false);
+  await page.evaluate(() => {
+    data.remote.settingsView.host.member = true;
+    data.remote.settingsView.settings = {};
+    window.render();
+  });
+  await page.getByRole("heading", { name: "Team settings" }).waitFor();
+  assert.equal(await page.getByRole("tab", { name: /Models|Voice|Permissions|Notifications/ }).count(), 0);
+  await search.fill("vault");
+  await page.getByText("No settings found.").waitFor();
+  assert.deepEqual(errors, []);
+} finally {
+  await browser.close();
+}

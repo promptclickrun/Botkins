@@ -745,7 +745,8 @@ try {
   await clearCalls();
   await win.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = win.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("tab", { name: "Team", exact: true }).click();
+  await settings.getByRole("tab", { name: "Team & people" }).click();
+  await settings.getByRole("button", { name: /^Team\b/ }).click();
   const linkSwitch = settings.getByRole("switch", { name: "Members may share by link" });
   await expect(linkSwitch).not.toBeChecked();
   await linkSwitch.check();
@@ -795,7 +796,8 @@ try {
   await clearCalls();
   await win.getByRole("button", { name: "Settings", exact: true }).click();
   const teamSettings = win.getByRole("dialog", { name: "Settings" });
-  await teamSettings.getByRole("tab", { name: "Team", exact: true }).click();
+  await teamSettings.getByRole("tab", { name: "Team & people" }).click();
+  await teamSettings.getByRole("button", { name: /^Team\b/ }).click();
   const adminSwitch = teamSettings.getByRole("switch", { name: "Admin mode" });
   await expect(adminSwitch).toBeChecked();
   await adminSwitch.uncheck();
@@ -809,7 +811,8 @@ try {
   await expect(win.getByText("Team offsite", { exact: true })).toHaveCount(0);
   // On again, and the members' spaces are back under From members.
   await win.getByRole("button", { name: "Settings", exact: true }).click();
-  await teamSettings.getByRole("tab", { name: "Team", exact: true }).click();
+  await teamSettings.getByRole("tab", { name: "Team & people" }).click();
+  await teamSettings.getByRole("button", { name: /^Team\b/ }).click();
   await adminSwitch.check();
   await expect.poll(async () => (await callsOf("link.team.setAdminMode")).at(-1)).toEqual([true]);
   await change(() => {});
