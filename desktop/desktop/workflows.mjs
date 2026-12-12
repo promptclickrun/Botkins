@@ -1325,7 +1325,7 @@ export class Workflows {
   }
 
   /** Replays the most recent started GitHub delivery payload for a trigger node. */
-  replayLastGithubEvent(workflowId, nodeId = null) {
+  replayLastGithubEvent(workflowId, nodeId = null, teamMemberId) {
     this.ensureState();
     const wf = this.get(workflowId);
     const list = (this.ws.state.workflowGithubDeliveries ?? [])
@@ -1363,7 +1363,7 @@ export class Workflows {
     }
     // Keep `manual: false` so untrusted external-event framing, model escaping, and echo guards remain enforced;
     // mark `replay: true` for audit and display only.
-    const run = this.startRun(wf, triggerNode, payload, { manual: false, replay: true });
+    const run = this.startRun(wf, triggerNode, payload, { manual: false, replay: true, teamMemberId });
     this.recordGithubDelivery({
       workflowId: wf.id,
       nodeId: triggerNode.id,
@@ -1999,7 +1999,7 @@ export class Workflows {
   }
 
   /** Starts a workflow manually (works even when the workflow is paused!). */
-  runManual(workflowId, { triggerNodeId = null, inputs = {}, triggeredBy = "person" } = {}) {
+  runManual(workflowId, { triggerNodeId = null, inputs = {}, triggeredBy = "person" } = {}, teamMemberId) {
     const wf = this.get(workflowId);
     let trigger =
       (triggerNodeId ? wf.nodes.find((n) => n.id === triggerNodeId && n.kind === "trigger") : null) ||
@@ -2030,7 +2030,7 @@ export class Workflows {
             ...extraFields,
           };
 
-    return this.startRun(wf, trigger, basePayload, { manual: true });
+    return this.startRun(wf, trigger, basePayload, { manual: true, teamMemberId });
   }
 
   /**
@@ -3137,7 +3137,7 @@ export class Workflows {
   }
 
   /** Creates a run record and begins executing the workflow graph asynchronously. */
-  startRun(wf, triggerNode, triggerPayload, { manual = false, replay = false } = {}) {
+  startRun(wf, triggerNode, triggerPayload, { manual = false, replay = false, teamMemberId } = {}) {
     const now = Date.now();
     const steps = {};
     for (const node of wf.nodes) {
@@ -3158,6 +3158,7 @@ export class Workflows {
       triggerKind: triggerNode.triggerKind,
       manual,
       ...(replay ? { replay: true } : {}),
+      ...(teamMemberId && { teamMemberId }),
       status: "running",
       startedAt: now,
       finishedAt: null,
@@ -3179,7 +3180,7 @@ export class Workflows {
    * Retries a failed (or rejected/cancelled) run from `fromNodeId` (or its first failed step),
    * using the workflow's CURRENT node settings and preserving completed upstream outputs.
    */
-  retryRun(runId, fromNodeId = null, options = {}) {
+  retryRun(runId, fromNodeId = null, options = {}, teamMemberId) {
     const run = this.getRun(runId);
     if (ACTIVE_STATUSES.has(run.status)) throw new Error("This run is already active.");
     const wf = this.get(run.workflowId);
@@ -3237,6 +3238,8 @@ export class Workflows {
     run.githubUncertain = null;
     run.pendingApproval = null;
     run.retriedAt = Date.now();
+    if (teamMemberId) run.teamMemberId = teamMemberId;
+    else delete run.teamMemberId;
     run.retryPass = (Number(run.retryPass) || 0) + 1;
     run.allowUncertainRetry = options?.allowUncertainRetry === true;
     this.ws.save();
@@ -3699,6 +3702,7 @@ export class Workflows {
         try {
           started = this.ws.send(chatId, promptText, {
             workflowRunId: run.id,
+            ...(run.teamMemberId && { also: [run.teamMemberId] }),
             workflowNodeId: node.id,
             workflowName: wf.name,
             workflowNodeLabel: node.label,

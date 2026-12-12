@@ -1314,7 +1314,7 @@ export type TeamScope = "agents" | "today" | "skills" | "mcp" | "plugins" | "set
 export type TeamRole = {
   id: string;
   name: string;
-  perms: Partial<Record<TeamScope, string[]>>; projects?: string[];
+  perms: Partial<Record<TeamScope, string[]>>; projects?: string[]; pages?: "all" | string[]; workflows?: "all" | string[]; isolated?: boolean;
   bots: "all" | string[];
 };
 export type TeamGroup = { id: string; name: string; roleId: string };
@@ -1351,13 +1351,13 @@ export type ChildWorkStep = ChildWorkStepView;
 /** One worker in full, for its Open view. A step's tool text comes from `stepDetail` with the row's `runId`. */
 export type ChildWorkDetail = ChildWorkDetailView;
 
-export type OwnerTeam = { name: string; roles: TeamRole[]; groups: TeamGroup[]; members: TeamMember[]; invites: TeamInvite[]; requests: TeamRequest[]; /** With "team-people-v1": the owner first, then each member. */ people?: TeamPerson[]; /** With "spaces-v1": members may share spaces by link. */ linkSharing?: boolean };
+export type OwnerTeam = { name: string; roles: TeamRole[]; groups: TeamGroup[]; audit?: { id: string; at: number; actor: string; name: string; action: string; target: string }[]; members: TeamMember[]; invites: TeamInvite[]; requests: TeamRequest[]; /** With "team-people-v1": the owner first, then each member. */ people?: TeamPerson[]; /** With "spaces-v1": members may share spaces by link. */ linkSharing?: boolean };
 export type MemberTeam = {
   me: {
     memberId: string;
     name: string;
     group: { id: string; name: string };
-    role: { name: string; perms: Partial<Record<TeamScope, string[]>>; projects?: string[]; bots: "all" | string[] };
+    role: { name: string; perms: Partial<Record<TeamScope, string[]>>; projects?: string[]; pages?: "all" | string[]; workflows?: "all" | string[]; isolated?: boolean; bots: "all" | string[] };
     devices?: TeamDevice[];
   };
   team: { name: string };
@@ -5132,6 +5132,7 @@ export type BotTask = {
   createdBy: string;
   createdByPerson?: string;
   proposedBy?: string;
+  sharedReview?: boolean;
   /** Chat where a bot created this task via task_create, for linking back. */
   createdChatId?: string;
   review?: TaskReviewMode;

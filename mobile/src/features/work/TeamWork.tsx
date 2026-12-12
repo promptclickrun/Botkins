@@ -1,3 +1,4 @@
+import { useLocalSearchParams } from "expo-router";
 import { Check, Plus, Trash2 } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { Alert, View } from "react-native";
@@ -9,7 +10,9 @@ import { api, attempt } from "@/state/link";
 import { Button, EmptyState, Field, Group, IconButton, Label, Page, Row, space, T, useTextPrompt, useTheme } from "@/ui";
 
 export default function TeamWork({ tasks = false }: { tasks?: boolean }) {
-  const [picked, pick] = useState("");
+  const { projectId, taskId } = useLocalSearchParams<{ projectId?: string; taskId?: string }>();
+  const [picked, pick] = useState(projectId ?? "");
+  useEffect(() => pick(projectId ?? ""), [projectId, taskId]);
   const projects = usePart("projects") ?? [];
   const shared = useCan("projects", "view");
   const seeTasks = useCan("tasks", "view");
@@ -24,7 +27,7 @@ export default function TeamWork({ tasks = false }: { tasks?: boolean }) {
             {projects.map((p) => <Row key={p.id} title={p.name} trailing={project.id === p.id ? <Check size={18} /> : undefined} onPress={() => pick(p.id)} />)}
           </Group>
           {!!project.description && <T variant="subhead" color="muted">{project.description}</T>}
-          {tasks ? <SharedTasks key={project.id} project={project} /> : <Checklist key={project.id} project={project} />}
+          {tasks ? <SharedTasks key={project.id} project={project} selected={taskId} /> : <Checklist key={project.id} project={project} />}
         </>
       )}
     </Page>
@@ -70,10 +73,11 @@ function Checklist({ project }: { project: Project }) {
   );
 }
 
-function SharedTasks({ project }: { project: Project }) {
+function SharedTasks({ project, selected }: { project: Project; selected?: string }) {
   const prompt = useTextPrompt();
   const bots = useBots();
-  const tasks = (usePart("tasks") ?? []).filter((task) => task.projectId === project.id && task.status !== "archived");
+  const tasks = (usePart("tasks") ?? []).filter((task) => task.projectId === project.id && task.status !== "archived")
+    .sort((a, b) => Number(b.id === selected) - Number(a.id === selected));
   const propose = useCan("tasks", "create");
   const review = useCan("tasks", "review");
   const online = useOnline();
@@ -116,7 +120,7 @@ function SharedTasks({ project }: { project: Project }) {
             {!!task.result && <T variant="callout">{task.result}</T>}
           </View>}
           {task.chatId && <Row title="Open chat" chevron onPress={() => openChat(task.chatId!)} />}
-          {review && task.status === "review" && !task.reviewerBotId && <View style={{ flexDirection: "row", gap: space.sm, padding: space.lg }}>
+          {review && task.status === "review" && task.sharedReview === true && <View style={{ flexDirection: "row", gap: space.sm, padding: space.lg }}>
             <Button variant="secondary" title="Return to Later" disabled={!online} onPress={() => sendBack(task)} />
             <Button title="Approve" disabled={!online} onPress={() => void attempt(api.moveTask(task.id, "done"), "Approved")} />
           </View>}

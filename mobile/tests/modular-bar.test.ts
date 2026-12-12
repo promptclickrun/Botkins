@@ -147,6 +147,7 @@ test("iPad presents the same ordered tabs and badges at the bottom of the window
 test("a wide iPhone window (the Duo opened) keeps the native tabs; the tablet bar goes by isTablet", async (t) => {
   const { default: Layout } = phoneModule("../src/app/(tabs)/_layout", {
     "@/features/home/useWorkAccess": workAccess,
+    "@/features/all/usePlaces": places,
     "expo-router": { Tabs: Object.assign((p: object) => el("BottomTabs", p), { Screen: "Screen" }), useSegments: () => ["(tabs)", "index"], router: {} },
     "expo-router/native-tabs": { NativeTabs: Object.assign((p: object) => el("NativeTabs", p), { Trigger: Object.assign((p: object) => el("Trigger", p), { Label: "Label", Icon: "Icon", Badge: "Badge" }) }) },
     "expo-symbols": { SymbolView: "Symbol" },

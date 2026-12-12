@@ -33,16 +33,19 @@ const groups = [
 const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const date = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 
-function nameOf({ request, bot, task }: InboxRow) {
+function nameOf({ request, bot, task, workflow }: InboxRow) {
+  if (workflow) return workflow.workflowName;
   return request?.sourceBotName || bot?.name || request?.botName || request?.hostName || (task ? "Task" : "Your bot");
 }
 
-function titleOf({ request, task, run, chat }: InboxRow) {
+function titleOf({ request, task, run, chat, workflow }: InboxRow) {
+  if (workflow) return workflow.pendingApproval?.label || workflow.workflowName;
   if (request) return request.kind === "permission" ? decisionText(request.title) : request.title;
   return run?.title || task?.title || chat?.title || "Activity";
 }
 
-function statusOf({ request, task, run }: InboxRow) {
+function statusOf({ request, task, run, workflow }: InboxRow) {
+  if (workflow) return "Approval";
   if (request) return { permission: "Approval", question: "Question", form: "Form", secure: "Secure input" }[request.kind];
   if (run) return run.status === "Completed" ? "Finished" : run.status === "Needs you" ? "Failed" : run.status;
   return task?.status === "blocked" ? "Blocked" : task?.status === "review" ? "Review" : "Assigned to you";
@@ -63,7 +66,8 @@ function Review({ task, fail }: { task: BotTask; fail: Props["fail"] }) {
     if (busy) return;
     setBusy(true);
     try {
-      if (note === undefined) await window.botkins.reviewTask(task.id, "approved");
+      if (task.sharedReview) await window.botkins.moveTask(task.id, note === undefined ? "done" : "later", note === undefined ? undefined : { note: note.trim() });
+      else if (note === undefined) await window.botkins.reviewTask(task.id, "approved");
       else await window.botkins.reviewTask(task.id, "changes_requested", note.trim());
     } catch (e) {
       setBusy(false);
@@ -92,6 +96,7 @@ function Review({ task, fail }: { task: BotTask; fail: Props["fail"] }) {
 
 function Result({ row, state, openTask, fail }: Pick<Props, "state" | "openTask" | "fail"> & { row: InboxRow }) {
   const { request, task, run, chat } = row;
+  if (row.workflow?.pendingApproval) return <WorkflowDecision key={row.workflow.id + row.workflow.pendingApproval.nodeId} run={row.workflow} fail={fail} />;
   if (request) return <RequestPanel req={request} count={1} bot={nameOf(row)} botInfo={row.bot} />;
 
   const live = row.group === "working";
@@ -114,7 +119,7 @@ function Result({ row, state, openTask, fail }: Pick<Props, "state" | "openTask"
       {text && <p className="inbox-output">{text}</p>}
       {run && run.detail && run.detail !== text && run.status !== "Completed" && <p className="inbox-output">{run.detail}</p>}
       {gate && <p className="inbox-output">{gate.prompt}</p>}
-      {task && !run && task.status === "review" && !task.gate && teamCan(state, "today", "view") && typeof window.botkins.reviewTask === "function"
+      {task && !run && task.status === "review" && !task.gate && (task.sharedReview ? teamCan(state, "tasks", "review") : teamCan(state, "today", "view")) && typeof window.botkins.reviewTask === "function"
         ? <Review task={task} fail={fail} />
         : task && <div className="inbox-actions">
             <button type="button" className={run ? "btn soft" : "btn primary"} onClick={() => openTask(task)}>
@@ -257,4 +262,27 @@ export default function Inbox({ state, openChat, openTask, openProject, fail, ba
       )}
     </div>
   );
+}
+
+function WorkflowDecision({ run, fail }: { run: NonNullable<InboxRow["workflow"]>; fail: Props["fail"] }) {
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const pending = run.pendingApproval;
+  if (!pending) return null;
+  const decide = async (decision: "approved" | "rejected") => {
+    if (busy) return;
+    setBusy(true);
+    try { await window.botkins.workflowRespondApproval(run.id, pending.nodeId, decision, note.trim()); }
+    catch (error) { fail(error); setBusy(false); }
+  };
+  return <div className="inbox-review">
+    <strong>{run.workflowName}</strong>
+    <h2 className="inbox-subject">{pending.label}</h2>
+    <p className="inbox-output">{pending.message}</p>
+    <textarea aria-label="Decision note" placeholder="Optional note" value={note} onChange={e => setNote(e.target.value)} />
+    <div className="inbox-actions">
+      <button type="button" disabled={busy} className="btn soft" onClick={() => void decide("rejected")}>Reject</button>
+      <button type="button" disabled={busy} className="btn primary" onClick={() => void decide("approved")}>Approve</button>
+    </div>
+  </div>;
 }

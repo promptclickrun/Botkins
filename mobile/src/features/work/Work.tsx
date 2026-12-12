@@ -621,7 +621,7 @@ export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, a
       const { task } = item;
       const bot = task.botId ? bots.get(task.botId) : undefined;
       const caption = [bot?.name, task.status === "review" ? "Ready for review" : "Blocked"].filter(Boolean).join(" · ");
-      return { key: "t" + task.id, bot, title: task.title, caption, onPress: () => openTask(task.id) };
+      return { key: "t" + task.id, bot, title: task.title, caption, onPress: () => task.sharedReview ? router.push({ pathname: "/work/tasks", params: { projectId: task.projectId, taskId: task.id } } as Href) : openTask(task.id) };
     });
   }, [requests, workflowRuns, tasks, bots, access]);
 }
@@ -670,7 +670,7 @@ const WorkContent = memo(function WorkContent({
   const bots = useMemo(() => new Map(allBots.filter((bot) => access(bot.id)?.view).map((bot) => [bot.id, bot])), [allBots, access]);
   const tasks = useMemo(() => (allTasks ?? []).filter((task) => {
     const viewer = access(task.id);
-    return task.status !== "archived" && viewer && memberCanAccessTask(task, viewer.personId);
+    return task.status !== "archived" && viewer && (task.sharedReview !== undefined || memberCanAccessTask(task, viewer.personId));
   }), [allTasks, access]);
   const needs = useNeeds(tasks, bots, access);
   const projects = useCan("projects", "view");

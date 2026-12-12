@@ -334,7 +334,7 @@ export type Scope = "agents" | "today" | "skills" | "mcp" | "plugins" | "setting
 export type Role = {
   id: string;
   name: string;
-  perms: Partial<Record<Scope, string[]>>; projects?: string[];
+  perms: Partial<Record<Scope, string[]>>; projects?: string[]; pages?: "all" | string[]; workflows?: "all" | string[]; isolated?: boolean;
   bots: "all" | string[];
 };
 export type Group = { id: string; name: string; roleId: string };
@@ -359,11 +359,11 @@ export type JoinRequest = { id: string; name: string; person?: string; platform:
  */
 export type Person = { id: string; name: string; avatar?: string };
 export type TeamPart =
-  | { name: string; roles: Role[]; groups: Group[]; members: Member[]; invites: Invite[]; requests: JoinRequest[]; people?: Person[]; /** "Members may share by link" ("spaces-v1"). */ linkSharing?: boolean }
+  | { name: string; roles: Role[]; groups: Group[]; audit?: { id: string; at: number; actor: string; name: string; action: string; target: string }[]; members: Member[]; invites: Invite[]; requests: JoinRequest[]; people?: Person[]; /** "Members may share by link" ("spaces-v1"). */ linkSharing?: boolean }
   | {
       people?: Person[];
       linkSharing?: boolean;
-      me: { memberId: string; name: string; group: { id: string; name: string }; role: { name: string; perms: Partial<Record<Scope, string[]>>; projects?: string[]; bots: "all" | string[] }; devices?: MemberDevice[] };
+      me: { memberId: string; name: string; group: { id: string; name: string }; role: { name: string; perms: Partial<Record<Scope, string[]>>; projects?: string[]; pages?: "all" | string[]; workflows?: "all" | string[]; isolated?: boolean; bots: "all" | string[] }; devices?: MemberDevice[] };
       team: { name: string };
     };
 
@@ -1991,6 +1991,7 @@ export type BotTask = {
   createdBy: string;
   createdByPerson?: string;
   proposedBy?: string;
+  sharedReview?: boolean;
   createdChatId?: string;
   review?: TaskReviewMode;
   orchestratorBotId?: string;

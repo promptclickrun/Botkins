@@ -1,4 +1,4 @@
-import { hasAction, projectAllowed, roleOfMember, taskAllowed, visible, workflowVisible, memberInChat } from "./link/team.mjs";
+import { pageAllowed, hasAction, projectAllowed, roleOfMember, taskAllowed, visible, workflowVisible, memberInChat } from "./link/team.mjs";
 import { proactiveSees } from "./link/proactive-rules.mjs";
 
 const oneLine = (value, limit) =>
@@ -173,6 +173,8 @@ export function turnGrants(ws, chat, task) {
   const roles = members.map((id) => roleOfMember(team, id));
   return {
     member: members.length > 0,
+    page: (path) => roles.every((role) => pageAllowed(role, path)),
+    isolated: roles.some(role => role?.isolated),
     can: (scope, action) => roles.every((role) => hasAction(role?.perms, scope, action)),
     bot: (id) => roles.every((role) => hasAction(role?.perms, "agents", "view") && visible(role, id)),
     project: (id) => roles.every((role) => projectAllowed(role, id)),

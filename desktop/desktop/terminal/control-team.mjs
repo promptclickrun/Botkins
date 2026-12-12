@@ -12,7 +12,7 @@
 //    a role that gets more rights or more bots, a group that moves to a role with more, a member that moves to
 //    such a group, an approval, and each remove, revoke and deny. The command shows the change first and asks.
 //  - What a person wrote (a member's name, a request's name) is data: it is never in the log.
-import { BUILTIN_ROLES, cleanRole, formatCode, newInviteCode, SCOPE_ACTIONS, SCOPES } from "../link/team.mjs";
+import { BUILTIN_ROLES, roleLimits, expandedRole, cleanRole, formatCode, newInviteCode, SCOPE_ACTIONS, SCOPES } from "../link/team.mjs";
 import { ControlError } from "./socket.mjs";
 
 const text = (value, max, what) => {
@@ -55,8 +55,10 @@ function compare(before, after) {
   const botsBefore = before ? before.bots : [];
   const botsMore = botsWiden(botsBefore, after.bots);
   const projects = { before: before?.projects ?? [], after: after.projects ?? [] };
+  const limitsMore = !!before && ((before.isolated && !after.isolated) ||
+    ["pages", "workflows"].some(key => Array.isArray(before[key]) && (!Array.isArray(after[key]) || after[key].some(id => !before[key].includes(id)))));
   const projectsMore = projects.after.some((id) => !projects.before.includes(id));
-  return { added, removed, projects, bots: { before: botsBefore, after: after.bots, widens: botsMore }, widens: added.length > 0 || botsMore || projectsMore };
+  return { added, removed, projects, bots: { before: botsBefore, after: after.bots, widens: botsMore }, widens: added.length > 0 || botsMore || projectsMore || limitsMore };
 }
 const status = (invite, now = Date.now()) => (invite.revoked ? "revoked" : invite.expiresAt <= now ? "expired" : invite.uses >= invite.maxUses ? "used up" : "open");
 
@@ -83,6 +85,7 @@ export function teamApi({ workspace, handlers, bot }) {
       name: role.name,
       builtin: BUILTIN_ROLE_IDS.includes(role.id),
       rights: Object.fromEntries(SCOPES.map((scope) => [scope, [...(role.perms?.[scope] ?? [])]])),
+      ...roleLimits(role),
       projects: (role.projects ?? []).map((id) => ({ id, name: state().projects?.find((p) => p.id === id)?.name ?? null })),
       bots: role.bots === "all" ? "all" : role.bots.map((id) => ({ id, name: botName(id) })),
       groups: groups.map((group) => ({ id: group.id, name: group.name })),
@@ -144,6 +147,7 @@ export function teamApi({ workspace, handlers, bot }) {
   };
   const view = (team) => ({
     name: team.name,
+    audit: team.audit ?? [],
     roles: team.roles.map((role) => roleView(team, role)),
     groups: team.groups.map((group) => groupView(team, group)),
     members: team.members.map((member) => memberView(team, member)),
@@ -175,8 +179,9 @@ export function teamApi({ workspace, handlers, bot }) {
     const [scope, action, ...more] = given.split(".");
     if (!SCOPES.includes(scope) || !action || more.length) throw new ControlError(JSON.stringify(given) + " is not a right. A right is <scope>.<action>, <scope>.all or all. The scopes are " + SCOPES.join(", ") + ".", "BAD_ARGUMENT");
     if (action === "all") return SCOPE_ACTIONS[scope].map((each) => [scope, each]);
-    if (!SCOPE_ACTIONS[scope].includes(action)) throw new ControlError("The scope " + scope + " has the rights " + SCOPE_ACTIONS[scope].join(", ") + ", not " + JSON.stringify(action) + ".", "BAD_ARGUMENT");
-    return [[scope, action]];
+    const canonical = SCOPE_ACTIONS[scope].find(name => name.toLowerCase() === action);
+    if (!canonical) throw new ControlError("The scope " + scope + " has the rights " + SCOPE_ACTIONS[scope].join(", ") + ", not " + JSON.stringify(action) + ".", "BAD_ARGUMENT");
+    return [[scope, canonical]];
   };
   /** The role that a change makes, as the link will keep it (its own check cleans it). `base` is the role as it is, or the role to start from, or null. */
   const made = (team, base, change, id) => {
@@ -211,7 +216,7 @@ export function teamApi({ workspace, handlers, bot }) {
     }
     const name = change.name !== undefined ? change.name : base?.name;
     try {
-      return cleanRole({ id, name, perms, projects, bots: bots === "all" ? "all" : [...bots] });
+      return expandedRole(cleanRole({ id, name, perms, projects, ...(!base && { pages: [], workflows: [] }), ...roleLimits(change), bots: bots === "all" ? "all" : [...bots] }), base);
     } catch (error) {
       throw new ControlError(error.message, "BAD_ARGUMENT");
     }

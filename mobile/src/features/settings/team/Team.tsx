@@ -87,6 +87,7 @@ export default function Team() {
       <Members roles={team.roles} members={team.members} groups={team.groups} online={online} />
       <Groups groups={team.groups} roles={team.roles} online={online} />
       <Roles roles={team.roles} groups={team.groups} online={online} />
+      {team.audit && <TeamActivity events={team.audit} />}
     </Page>
   );
 }
@@ -316,4 +317,16 @@ function Roles({ roles, groups, online }: { roles: Role[]; groups: TeamGroup[]; 
       </Group>
     </View>
   );
+}
+
+function TeamActivity({ events }: { events: NonNullable<Extract<import("@/link/types").TeamPart, { roles: Role[] }>["audit"]> }) {
+  const [limit, setLimit] = useState(0);
+  return <View style={{ gap: space.sm }}>
+    <Label>Team activity</Label>
+    <Group>
+      <Row title={limit ? "Hide activity" : "Show activity"} value={String(events.length)} onPress={() => setLimit(limit ? 0 : 20)} />
+      {events.slice(0, limit).map(e => <Row key={e.id} title={e.action + " · " + e.name} subtitle={new Date(e.at).toLocaleString() + (e.target ? " · " + e.target : "")} />)}
+      {limit > 0 && limit < events.length && <Row title="Show more" onPress={() => setLimit(limit + 20)} />}
+    </Group>
+  </View>;
 }

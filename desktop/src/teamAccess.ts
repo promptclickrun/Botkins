@@ -1,4 +1,4 @@
-import { allowed, SCOPE_ACTIONS } from "./shared/teamRoles";
+import { allowed, SCOPE_ACTIONS } from "./shared/teamRoles.ts";
 import type { MemberTeam, State, TeamScope } from "./types";
 
 export function memberTeam(state: State): MemberTeam | undefined {

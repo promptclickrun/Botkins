@@ -144,3 +144,48 @@ test("a legacy editor preserves explicit restrictions and selected projects", ()
   assert.deepEqual(expandedRole(legacy, role).perms.projects, ["view"]);
   assert.deepEqual(expandedRole({ ...legacy, projects: [] }, role).projects, []);
 });
+
+test("selected pages and workflows survive older editors and apply to actions, runs and approval decisions", () => {
+  const { role, may, view } = fixture();
+  role.perms.wiki = ["view", "manage"];
+  role.perms.workflows = ["view", "use", "create", "approve"];
+  role.pages = ["plans/a.md"];
+  role.workflows = ["wf"];
+  assert.equal(may("wikiPage", "plans/a.md"), "");
+  assert.ok(may("wikiPage", "plans/b.md"));
+  assert.ok(may("saveWikiPage", "plans/b.md", "new", "base"));
+  assert.equal(may("workflowRespondApproval", "r", "node", "approved"), "");
+  assert.ok(may("workflowCreate", { nodes: [] }));
+  assert.deepEqual(view().workflows.map((item: any) => item.id), ["wf"]);
+  assert.deepEqual(view().workflowRuns.map((item: any) => item.id), ["r"]);
+  const old = { ...role, pages: undefined, workflows: undefined, isolated: undefined };
+  const edited = expandedRole(cleanRole(old), role);
+  assert.deepEqual(edited.pages, role.pages);
+  assert.deepEqual(edited.workflows, role.workflows);
+  assert.throws(() => cleanRole({ ...role, pages: [false] }));
+  assert.throws(() => cleanRole({ ...role, isolated: "false" }));
+  role.workflows = [];
+  assert.ok(may("workflowRun", "wf"));
+  assert.ok(may("workflowRespondApproval", "r", "node", "approved"));
+  assert.deepEqual(view().workflowRuns, []);
+  assert.deepEqual(view().workflows, []);
+  role.pages = [];
+  assert.ok(may("wikiPage", "plans/a.md"));
+});
+
+test("an isolated role keeps text chat and shared review but strips tool and automation grants", () => {
+  const { team, role, may } = fixture();
+  const next = expandedRole(cleanRole({ ...role, isolated: true, perms: structuredClone(SCOPE_ACTIONS) }));
+  team.roles[0] = next;
+  assert.equal(may("send", "c", "hello"), "");
+  assert.ok(may("send", "c", " /run something"));
+  assert.ok(may("send", "c", "hello", { mentions: [{ id: "a" }] }));
+  assert.ok(may("send", "c", "hello", { attachments: ["f"] }));
+  assert.ok(may("workflowRun", "wf"));
+  assert.deepEqual(next.perms.workflows, ["view"]);
+  assert.ok(next.perms.tasks.includes("review"));
+  assert.deepEqual(next.perms.mcp, []);
+  assert.deepEqual(next.perms.plugins, []);
+  assert.deepEqual(next.perms.skills, []);
+  assert.equal(expandedRole({ ...role, isolated: undefined }, next).isolated, true);
+});

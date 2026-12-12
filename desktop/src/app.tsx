@@ -1716,7 +1716,7 @@ function App() {
             />
           </div>
         ) : deferredPage === "Wiki" && memberHost ? (
-          <TeamWiki key={host + ":" + member?.me.memberId + ":" + teamCan(state, "wiki") + ":" + teamCan(state, "wiki", "manage")} state={state} />
+          <TeamWiki key={host + ":" + member?.me.memberId + ":" + teamCan(state, "wiki") + ":" + teamCan(state, "wiki", "manage") + JSON.stringify(member?.me.role.pages)} state={state} />
         ) : deferredPage === "Wiki" ? (
           <WikiPage
             key={wikiTarget.n}

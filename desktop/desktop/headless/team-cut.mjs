@@ -1,3 +1,4 @@
+import { roleLimits } from "../link/team.mjs";
 // What the workspace container is told about the team, on the two-container host.
 //
 // The team lives in the link container's data: who is on it, each role, who a chat and a space
@@ -63,9 +64,19 @@ export function normalCut(value) {
   only(value, ["v", "name", "roles", "groups", "members", "people", "chats", "spaces"], [], "team");
   if (value.v !== 1) throw new Error("unknown version");
   const roles = byId(list(value.roles, 500, "roles").map((role) => {
-    only(role, ["id", "name", "perms", "bots"], ["projects"], "role");
+    only(role, ["id", "name", "perms", "bots"], ["projects", "pages", "workflows", "isolated"], "role");
     const perms = record(role.perms, "perms");
+    const limits = {};
+    if (role.isolated !== undefined) {
+      if (typeof role.isolated !== "boolean") throw new Error("bad isolation");
+      limits.isolated = role.isolated;
+    }
+    for (const field of ["pages", "workflows"]) {
+      const value = role[field];
+      if (value !== undefined) limits[field] = value === "all" ? value : list(value, 500, field).map(item => text(item, 512, field)).sort();
+    }
     return {
+      ...limits,
       id: id(role.id, "role id"),
       name: text(role.name, 200, "role name"),
       perms: Object.fromEntries(sortedKeys(perms).map((scope) => [id(scope, "scope"), [...list(perms[scope], 50, "actions").map((action) => id(action, "action"))].sort()])),
@@ -113,7 +124,7 @@ export function teamCut(team, people = []) {
   const cut = normalCut({
     v: 1,
     name: typeof team?.name === "string" ? team.name.slice(0, 200) : "",
-    roles: (team?.roles ?? []).map((role) => ({ id: role.id, ...(role.projects?.length && { projects: role.projects }), name: String(role.name ?? "").slice(0, 200), perms: Object.fromEntries(Object.entries(role.perms ?? {}).filter(([, actions]) => Array.isArray(actions))), bots: role.bots === "all" ? "all" : Array.isArray(role.bots) ? role.bots : [] })),
+    roles: (team?.roles ?? []).map((role) => ({ id: role.id, ...roleLimits(role), ...(role.projects?.length && { projects: role.projects }), name: String(role.name ?? "").slice(0, 200), perms: Object.fromEntries(Object.entries(role.perms ?? {}).filter(([, actions]) => Array.isArray(actions))), bots: role.bots === "all" ? "all" : Array.isArray(role.bots) ? role.bots : [] })),
     groups: (team?.groups ?? []).map((group) => ({ id: group.id, name: String(group.name ?? "").slice(0, 200), roleId: group.roleId })),
     members: (team?.members ?? []).map((member) => ({ id: member.id, name: String(member.name ?? "").slice(0, 200), groupId: member.groupId })),
     people: people.map((person) => ({ id: person.id, name: String(person.name ?? "").slice(0, 200) })),
@@ -135,6 +146,7 @@ export class HeldCut {
   }
   /** Takes a whole cut, or refuses it whole. What was held before goes either way: the link has moved on from it. */
   take(value, rev) {
+    const before = this.lastAccepted;
     this.cut = null;
     this.rev = null;
     let cut;
@@ -146,7 +158,8 @@ export class HeldCut {
     } catch {
       throw new Error(REFUSED);
     }
-    Object.assign(this, { cut, rev, heardAt: this.now() });
+    Object.assign(this, { cut, rev, heardAt: this.now(), lastAccepted: cut });
+    this.onAccessChange?.(before, cut);
     return rev;
   }
   /** The link's revision now. Another one than is held means what is held is old: it is dropped. Answers the revision held, or null. */

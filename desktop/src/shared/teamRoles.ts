@@ -17,7 +17,7 @@ export const SCOPE_ACTIONS = {
 } as const;
 export type Scope = keyof typeof SCOPE_ACTIONS;
 type Permissions = Partial<Record<Scope, string[]>>;
-type Role = { name: string; perms: Permissions; bots: "all" | string[]; projects?: string[] };
+type Role = { name: string; perms: Permissions; bots: "all" | string[]; projects?: string[]; pages?: "all" | string[]; workflows?: "all" | string[]; isolated?: boolean };
 const labels: Record<Scope, string> = {
   agents: "Agents", chats: "Chats", today: "Spaces", routines: "Routines", workflows: "Workflows",
   projects: "Projects", tasks: "Tasks", wiki: "Wiki", skills: "Skills", mcp: "Tools", plugins: "Plugins", settings: "Settings",
@@ -30,7 +30,7 @@ export const scopeHelp: Record<Scope, string> = {
   workflows: "Shared automations can act on connected services.",
   projects: "Only selected projects. Folders and private chats stay separate.",
   tasks: "Only tasks in selected projects. The owner starts proposed work.",
-  wiki: "Applies to the entire wiki, including project pages.",
+  wiki: "Share all pages or choose specific pages.",
   skills: "Use lets agents use skills on this person's turns.",
   mcp: "Use lets agents call tools on this person's turns.",
   plugins: "Installing a plugin can run programs on your computer.",
@@ -86,7 +86,7 @@ export function toggleRoleAction<T extends Permissions>(perms: T, scope: Scope, 
   return next;
 }
 
-export function roleGuidance({ bots, perms, projects }: Role) {
+export function roleGuidance({ bots, perms, projects, pages, workflows }: Role) {
   const notes: string[] = [];
   if (perms.agents?.includes("view") && !bots.length) notes.push("Select at least one visible agent to share chats.");
   if (perms.chats?.length && !perms.agents?.includes("view")) notes.push("Chats require View under Agents.");
@@ -95,7 +95,12 @@ export function roleGuidance({ bots, perms, projects }: Role) {
   if (perms.agents?.includes("chat") && perms.chats && !perms.chats.includes("view")) notes.push("Sending requires View under Chats.");
   if (perms.tasks?.length && !perms.projects?.includes("view")) notes.push("Tasks require View under Projects.");
   if (perms.projects?.includes("view") && !projects?.length) notes.push("Select a shared project to make its work visible.");
-  if (perms.wiki?.length) notes.push("The entire wiki is shared, including pages about unselected projects.");
+  if (perms.wiki?.length && Array.isArray(pages) && !pages.length) notes.push("Select at least one wiki page to share.");
+  if (perms.workflows?.length && Array.isArray(workflows)) {
+    if (!workflows.length) notes.push("Select at least one workflow to share.");
+    if (perms.workflows.includes("create")) notes.push("Creating a workflow requires access to all workflows.");
+  }
+  if (perms.wiki?.length && !Array.isArray(pages)) notes.push("The entire wiki is shared, including pages about unselected projects.");
   return notes;
 }
 
@@ -105,7 +110,9 @@ export function roleSummary(role?: Role) {
   const agents = !allowed(perms, "agents", "view") || !bots.length ? "No agents" : bots === "all" ? "All agents" : bots.length + (bots.length === 1 ? " agent" : " agents");
   const chat = agents === "No agents" || !allowed(perms, "chats", "view") ? "No chats" : allowed(perms, "agents", "chat") ? "Can chat" : "Read-only chats";
   const count = allowed(perms, "projects", "view") ? role.projects?.length ?? 0 : 0;
-  return [role.name, agents, chat, count ? count + (count === 1 ? " project" : " projects") : "", allowed(perms, "wiki", "view") && "Entire wiki"].filter(Boolean).join(" · ");
+  return [role.name, agents, chat, count ? count + (count === 1 ? " project" : " projects") : "", allowed(perms, "wiki", "view") && (Array.isArray(role.pages) ? role.pages.length + " wiki pages" : "Entire wiki"),
+    allowed(perms, "workflows", "view") && (Array.isArray(role.workflows) ? role.workflows.length + " workflows" : "All eligible workflows"),
+    role.isolated && "Isolated chats"].filter(Boolean).join(" · ");
 }
 
 export function accessRows(role: Role) {
@@ -130,4 +137,21 @@ export function inviteStatus(team: {
     || ![chat.botId, ...(chat.botIds ?? [])].every((id) => role.bots === "all" || role.bots.includes(id))
     || (chat.schedules?.some((entry) => entry.routine) && !allowed(role.perms, "routines", "view"))) return "No access";
   return allowed(role.perms, "agents", "chat") ? "Can chat" : "Read only";
+}
+
+export const isolationHelp = "Uses a fresh Docker container for each text turn. Requires the runner image and an OpenAI API, OpenRouter or Azure Foundry chat model. Saving clears incompatible permissions.";
+export const reductionHelp = "Reducing access stops affected turns and workflows, clears queued messages and pauses schedules that lose permission.";
+export const isolatedActions: Permissions = {
+  agents: ["view", "chat"], chats: ["view", "create", "export", "control"],
+  projects: ["view", "files", "contribute", "deleteTodo"], tasks: ["view", "create", "review"],
+  wiki: ["view", "manage"], workflows: ["view"],
+};
+export const isolate = (perms: Permissions): Permissions =>
+  Object.fromEntries(roleScopes(true).map(({ id }) => [id, (perms[id] ?? []).filter(action => isolatedActions[id]?.includes(action))]));
+
+export function changeSelection(ids: string[] | "all" | undefined, id: string, on: boolean): string[] {
+  const current = new Set(Array.isArray(ids) ? ids : []);
+  if (on) current.add(id);
+  else current.delete(id);
+  return [...current];
 }

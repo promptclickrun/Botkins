@@ -142,11 +142,14 @@ export function deviceCall({ workspace, handlers, folders }) {
     // A member's menu lists the script commands only when their role may use skills ("script-commands-v1").
     if (member && name === "catalog") return handlers.catalog(checked[0], checked[1], checked[2], member.memberId);
     if (member) {
-      // The link may have authorized against a previous task assignment or project.
-      if (["saveTask", "moveTask", "addTodo", "updateTodo", "deleteTodo", "moveTodo", "projectArtifacts", "artifacts.read", "artifacts.thumbnail"].includes(name)) {
+      // Check the workspace's current team again after crossing the link boundary.
+      if (["wikiTree", "wikiPage", "saveWikiPage", "workflowRun", "workflowRetryRun", "workflowGithubReplayLast",
+        "workflowRespondApproval", "workflowCancelRun", "workflowCreate", "workflowUpdate", "workflowPause", "workflowResume", "workflowDelete",
+        "saveTask", "moveTask", "addTodo", "updateTodo", "deleteTodo", "moveTodo", "projectArtifacts", "artifacts.read", "artifacts.thumbnail"].includes(name)) {
         const { bots, projects, tasks } = workspace.state;
         const refusal = authorize({ kind: "member", memberId: member.memberId }, workspace.teamOf(), name, checked, {
-          bot: bots, project: projects, projects, task: tasks,
+          bot: bots, project: projects, projects, task: tasks, chat: workspace.state.chats,
+          workflow: workspace.workflows?.all, workflowRun: workspace.workflows?.runs,
         });
         if (refusal) throw new Error(refusal);
       }
@@ -166,6 +169,9 @@ export function deviceCall({ workspace, handlers, folders }) {
       if (name === "createRoutine") return workspace.panels.routines.createWithModel(checked[0] ?? {}, undefined, member.memberId);
       if (name === "updateRoutine") return workspace.panels.routines.updateWithModel(checked[0], checked[1] ?? {}, undefined, member.memberId);
       if (name === "duplicateRoutine") return workspace.panels.routines.duplicate(checked[0], checked[1], undefined, member.memberId);
+      if (name === "workflowRun") return workspace.workflows.runManual(checked[0], { ...checked[1], triggeredBy: member.name }, member.memberId);
+      if (name === "workflowRetryRun") return workspace.workflows.retryRun(checked[0], checked[1] ?? null, {}, member.memberId);
+      if (name === "workflowGithubReplayLast") return workspace.workflows.replayLastGithubEvent(checked[0], checked[1] ?? null, member.memberId);
       if (name === "workflowCreate") return workspace.workflows.create(checked[0], { by: "member" });
       if (name === "workflowUpdate") return workspace.workflows.update(checked[0], checked[1], { by: "member" });
     }

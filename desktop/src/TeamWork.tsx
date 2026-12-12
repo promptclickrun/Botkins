@@ -113,7 +113,7 @@ function SharedProject({ state, project, tab, openChat }: Omit<Props, "work"> & 
                   {task.result && <p>{task.result}</p>}
                   {task.chatId && <button className="set-link" onClick={() => openChat(task.chatId!)}>Open chat</button>}
                 </div>
-                {teamCan(state, "tasks", "review") && task.status === "review" && !task.reviewerBotId && (
+                {teamCan(state, "tasks", "review") && task.status === "review" && task.sharedReview === true && (
                   <div className="set-control">
                     <button className="set-button" disabled={busy} onClick={async () => {
                       const note = await dialogs.ask({ title: "Return to Later", field: { label: "What needs to change?", value: "", max: 600 }, confirm: "Return" });

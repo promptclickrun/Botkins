@@ -1,7 +1,7 @@
 import { actorKey, buildTaskInbox } from "./shared/taskViews.ts";
 import { gateWaitsOn } from "./shared/taskPipelines.ts";
 import { memberTeam, teamCan } from "./teamAccess.ts";
-import type { AgentRequest, Bot, BotTask, Chat, Project, Run, State } from "./types";
+import type { AgentRequest, Bot, BotTask, Chat, Project, Run, State, WorkflowRun } from "./types";
 
 export type InboxRow = {
   key: string;
@@ -11,6 +11,7 @@ export type InboxRow = {
   task?: BotTask;
   summary?: string;
   run?: Run;
+  workflow?: WorkflowRun;
   chat?: Chat;
   project?: Project;
   bot?: Bot;
@@ -33,7 +34,7 @@ function access(state: State) {
     view: teamCan(state, "agents"),
     chat: teamCan(state, "agents", "chat"),
     work,
-    tasks: work ? (state.tasks ?? []).filter(inScope) : [],
+    tasks: work || teamCan(state, "tasks") ? (state.tasks ?? []).filter(inScope) : [],
     inScope,
   };
 }
@@ -50,10 +51,22 @@ export function inboxDecisions(state: State, rights = access(state)) {
 
   // The board resolves inherited reviewers and assignments. Later is not a live decision.
   const { tasks, me } = rights;
+  if (teamCan(state, "workflows", "approve")) {
+    for (const workflow of state.workflowRuns ?? []) {
+      if (workflow.status !== "waiting_approval" || !workflow.pendingApproval || !rights.inScope(workflow as { hostId?: string })) continue;
+      const key = "workflow:" + workflow.id;
+      rows.set(key, { key, group: "needs", time: workflow.pendingApproval.requestedAt, workflow, summary: workflow.pendingApproval.label });
+    }
+  }
+  if (teamCan(state, "tasks", "review")) for (const task of tasks) {
+    if (!task.sharedReview || task.status !== "review") continue;
+    const key = "task:" + task.id;
+    rows.set(key, { key, group: "needs", time: task.updatedAt, task, summary: "Shared project review" });
+  }
   const epics = new Map(tasks.filter(t => t.kind === "epic").map(t => [t.id, t]));
   const myKey = actorKey({ kind: "person", id: me });
   for (const { task, reason, summary } of buildTaskInbox(tasks.filter(t => t.status !== "later"), me, [], epics)) {
-    if (!task) continue;
+    if (!task || task.sharedReview !== undefined) continue;
     if (task.gate && reason !== "assigned") {
       if (!gateWaitsOn(task, me)) continue;
       if (task.gate.kind.startsWith("reviewers") && task.reviewDecisions?.[myKey]) continue;

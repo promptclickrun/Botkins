@@ -11,7 +11,7 @@ import { isConversation, useOnline } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { EmptyState, Group, Label, Loading, Page, Row, Sheet, space, T, Tap, useTextPrompt, useTheme } from "@/ui";
-import { forgetPage, loadPage, moveCached, useWikiPage, useWikiTree } from "./data";
+import { forgetPage, loadPage, moveCached, useCanReadPage, useWikiPage, useWikiTree } from "./data";
 import { dateTime, fileOf, folderName, folderOf, fromTemplate, GUIDE, isGenerated, message, NAME_LINK, pageLookup, pageTitle, resolveLink, resolveName, sectionOf, sections, slug, when, withTitle } from "./model";
 import { type LinkKind, Prose } from "./Prose";
 import { editPage, exportWiki, openPage } from "./nav";
@@ -24,7 +24,7 @@ export default function WikiPage() {
   const { tree } = useWikiTree();
   const online = useOnline();
 
-  if (!useCan("wiki", "view")) return <Page><EmptyState title="The wiki isn't shared with your role" /></Page>;
+  if (!useCanReadPage(path)) return <Page><EmptyState title="This page isn't shared with your role" /></Page>;
   if (page === null)
     return (
       <Page>

@@ -167,7 +167,7 @@ A **person** is the owner (id `"owner"`) or a member (their member id). The owne
 
 **Routines.** When the app names `routine-owner-v1` (it stamps `createdBy` on a member's routine and its chat), a member may change, run, enable, duplicate or delete only a routine they made.
 
-With `team-permissions-v2`, the owner can share selected project checklists, attached files and tasks. Wiki permissions cover the entire workspace. See the [Teams permission reference](../../../docs/teams.md).
+With `team-permissions-v2`, the owner can share selected project checklists, attached files and tasks. With `team-controls-v1`, a role can select wiki paths and workflow IDs, or opt into all eligible items. See the [Teams permission reference](../../../docs/teams.md).
 
 ## Admin mode: what an owner device is shown
 

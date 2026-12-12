@@ -93,6 +93,7 @@
     "task-pipelines.mjs",
     "task-roles.d.mts",
     "task-roles.mjs",
+    "team-events.mjs",
     "team.mjs",
     "template-bundle.mjs",
     "tools.mjs",

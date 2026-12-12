@@ -1,3 +1,4 @@
+import { appendEvent, operation, policyState, recordChanges } from "./team-events.mjs";
 import { memberCanAccessTask } from "./task-roles.mjs";
 // The Botkins link: lets a paired phone use the desktop app over the local network or a tailnet.
 //
@@ -45,7 +46,7 @@ import { ChatTyping } from "./typing.mjs";
 import { headCapabilities, cleanLook, deviceKind, LinkStore, personName, SCREEN_MODES } from "./store.mjs";
 import { qrPath } from "./qr.mjs";
 import { chatSectionsOf, withChatSections, messagePinsMapOf, withMessagePins, authorize, chatPeople, cleanGroup, cleanRole, filterParts, ownerParts, inChat, panelOfFrame, panelView, spaceCan, inviteLink, inviteLookup, MAX_CHAT_PEOPLE, newInviteCode, normalizeCode, OWNER, personOf, sharedBotFlags, teamPeople, viewOf, visible, withBotFlags, withChatFlags, hasAction, roleOfMember, seenItemsOf, spacesViewOf } from "./team.mjs";
-import { expandedRole, memberInChat, memberWorkflows, avatarOf, cleanAvatar, ownerApprovalChats, privateProactiveChat, withoutProactiveAlerts } from "./team.mjs";
+import { pageAllowed, memberPage, memberTree, expandedRole, memberInChat, memberWorkflows, avatarOf, cleanAvatar, ownerApprovalChats, privateProactiveChat, withoutProactiveAlerts } from "./team.mjs";
 import { isRoutineChat } from "./routine-chat.mjs";
 import { getA2uiRendererCapabilities } from "./a2ui.mjs";
 import { Failure, searchDirs } from "./tools.mjs";
@@ -119,7 +120,7 @@ const PROFILE_REQUEST_TIMEOUT = 10_000;
 const SPACE_ALERTS_CAPABILITY = "space-alerts-v1";
 /** Install, preview and remove local speech models from a phone (link.voice.models.*). */
 export const LOCAL_VOICE_MODELS = "local-voice-models-v1";
-const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "device-pairing-v1", "maintenance-v1", "teams-v1", "team-permissions-v2", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "pr-panel-v2", "feedback-v1", "chat-summary-deltas-v1", "chat-page-deltas-v1", "sync-stream-v1", "owner-host-v1", "live-endpoint-v1", "stt-destination-v1"];
+const CAPABILITIES = ["sync-push-v1", "credentials-v1", "screen-v1", "prs-v1", "uploads-v1", "relay-v1", "push-v1", "device-v1", BROWSER_CAPABILITY, "voice-v1", "live-voice-preview-v1", "devices-v1", "device-person-v1", "device-pairing-v1", "maintenance-v1", "teams-v1", "team-permissions-v2", "team-controls-v1", "stream-appends-v1", "reasoning-appends-v1", "separate-thinking-v1", "text-streaming-off-v1", "text-chunks-v1", "text-watch-v1", "step-details-v1", "run-step-deltas-v1", "run-summary-deltas-v1", "team-people-v1", "chat-sections-v1", "chat-section-filters-v1", "message-pins-v1", "chat-typing-v1", "activity-bots-v1", "activity-all-v1", "member-rename-v1", "host-rename-v1", "profile-v1", "people-avatars-v1", GADGET_CAPABILITY, GADGET_SETTINGS_CAPABILITY, "pr-panel-v1", "pr-panel-v2", "feedback-v1", "chat-summary-deltas-v1", "chat-page-deltas-v1", "sync-stream-v1", "owner-host-v1", "live-endpoint-v1", "stt-destination-v1"];
 /** A custom view (an html block): the page a bot wrote and its data, at the sizes the desktop app keeps them to. */
 /** Calls that make a chat and answer its id. */
 const MAKES_CHAT = new Set(["createChat", "createGroupChat", "forkChat", "startProjectChat", "projectChat"]);
@@ -611,8 +612,8 @@ export class LinkHost extends EventEmitter {
       "link.team.removeMember": async (_session, a) => this.removeMember(a[0]),
       "link.team.rename": async (_session, a) => this.renameTeam(a[0]),
       "link.team.renameMember": async (_session, a) => this.renameMember(a[0], a[1]),
-      "link.team.inviteToChat": async (_session, a) => this.inviteToChat(a[0], a[1]),
-      "link.team.removeFromChat": async (_session, a) => this.removeFromChat(a[0], a[1]),
+      "link.team.inviteToChat": async (session, a) => this.inviteToChat(a[0], a[1], personOf(session.principal)),
+      "link.team.removeFromChat": async (session, a) => this.removeFromChat(a[0], a[1], personOf(session.principal)),
       // Spaces: sharing, and the caller's own view of the list. The caller is the person.
       "link.spaces.share": async (session, a) => this.spaces.share(personOf(session.principal), a[0], a[1]),
       "link.spaces.newLink": async (session, a) => this.spaces.newLink(personOf(session.principal), a[0]),
@@ -715,6 +716,7 @@ export class LinkHost extends EventEmitter {
     this.partViews = new Map(); // principal id → name → { json, v }
     this.partsRev = 0; // goes up when a part changes
     this.liveRev = 0; // goes up when the full live part changed: growing text changes only that, never its indicators
+    this.previousAccess = policyState(this.store.data.team);
     this.teamRev = 0; // goes up when the team, or anyone's view, changes
     this.texts = new Map();
     this.reasoningParts = new Map();
@@ -1638,6 +1640,7 @@ export class LinkHost extends EventEmitter {
       name: team.name,
       // "Members may share by link" ("spaces-v1"), as the owner's Team settings and `botkins sharing links` show it.
       linkSharing: team.linkSharing === true,
+      audit: structuredClone(team.audit ?? []),
       roles: structuredClone(team.roles),
       groups: structuredClone(team.groups),
       members: team.members.map((member) => ({
@@ -1664,16 +1667,33 @@ export class LinkHost extends EventEmitter {
       })),
     };
   }
-  teamChanged() {
+  audit(actor, action, target) {
+    appendEvent(this.store.data.team, actor, action, target);
+    this.store.save();
+    this.dirty = true;
+    this.teamRev++;
+    this.changed();
+    this.emit("status");
+  }
+  teamChanged(actor = OWNER) {
+    const team = this.store.data.team;
+    const next = policyState(team);
+    const before = this.previousAccess;
+    if (before && JSON.stringify(before) !== JSON.stringify(next)) {
+      this.previousAccess = next;
+      recordChanges(team, before, next, actor);
+      this.store.save();
+      this.emit("teamAccess", before, next);
+    }
     this.dirty = true;
     this.teamRev++;
     for (const session of this.sessions.values()) session.principal = this.principal(session.deviceId);
     this.changed();
     this.emit("status");
   }
-  setTeam(team) {
+  setTeam(team, actor = OWNER) {
     this.store.set({ team });
-    this.teamChanged();
+    this.teamChanged(actor);
   }
   /**
    * Sets or clears one person's own picture ("people-avatars-v1"): "owner" or a member's id, as the caller is.
@@ -1741,6 +1761,7 @@ export class LinkHost extends EventEmitter {
     const now = Date.now();
     const invite = { id: "i_" + newInviteCode(), code, groupId, createdAt: now, expiresAt: now + days * 24 * 60 * 60_000, maxUses, uses: 0, published: false };
     this.store.set({ team: { ...this.store.data.team, invites: [...this.store.data.team.invites, invite] } });
+    this.audit(OWNER, "Created invite", groupId);
     this.scheduleInvite(invite);
     this.dirty = true;
     this.changed();
@@ -1760,6 +1781,7 @@ export class LinkHost extends EventEmitter {
     if (!invite) throw new Failure("That invite no longer exists.");
     const published = invite.published === true;
     invite.revoked = true;
+    appendEvent(this.store.data.team, OWNER, "Revoked invite", invite.groupId);
     invite.published = false;
     clearTimeout(this.inviteTimers.get(id));
     this.inviteTimers.delete(id);
@@ -1941,6 +1963,7 @@ export class LinkHost extends EventEmitter {
     const device = this.store.addDevice({ name: request.name, platform: request.platform, kind: request.kind, publicKey: unb64u(request.publicKey), presenceKey: request.presenceKey, memberId, person: request.person });
     member.deviceIds.push(device.id);
     team.members.push(member);
+    appendEvent(team, OWNER, "Approved join request", member.name);
     Object.assign(request, { status: "approved", approvedAt: Date.now(), memberId, deviceId: device.id });
     if (invite) {
       invite.uses++;
@@ -1959,6 +1982,7 @@ export class LinkHost extends EventEmitter {
   deny(requestId) {
     const request = this.store.data.team.requests.find((item) => item.id === requestId && item.status === "pending");
     if (!request) throw new Failure("That join request is no longer pending.");
+    appendEvent(this.store.data.team, OWNER, "Declined join request");
     request.status = "denied";
     request.deniedAt = Date.now();
     this.store.save();
@@ -2236,7 +2260,7 @@ export class LinkHost extends EventEmitter {
   notifiesOwner(chatId) {
     return this.inChat(chatId, OWNER);
   }
-  inviteToChat(chatId, person) {
+  inviteToChat(chatId, person, actor = OWNER) {
     const team = this.store.data.team;
     const chat = this.chatOf(chatId);
     if (!chat) throw new Failure("That chat is no longer available.");
@@ -2254,15 +2278,15 @@ export class LinkHost extends EventEmitter {
     const known = new Set(this.chatsOf().map((item) => item.id));
     const chats = Object.fromEntries(Object.entries(team.chats ?? {}).filter(([id]) => known.has(id)));
     chats[chatId] = [...people.invited, person];
-    this.setTeam({ ...team, chats });
+    this.setTeam({ ...team, chats }, actor);
     return chats[chatId];
   }
-  removeFromChat(chatId, person) {
+  removeFromChat(chatId, person, actor = OWNER) {
     this.typing.clearPerson(chatId, person);
     const team = this.store.data.team;
     const invited = (team.chats?.[chatId] ?? []).filter((held) => held !== person);
     const { [chatId]: _was, ...rest } = team.chats ?? {};
-    this.setTeam({ ...team, chats: invited.length ? { ...rest, [chatId]: invited } : rest });
+    this.setTeam({ ...team, chats: invited.length ? { ...rest, [chatId]: invited } : rest }, actor);
     // The chat's card on their phones ends with their place in it.
     for (const device of this.store.data.devices) {
       if ((device.memberId ?? OWNER) === person && this.store.push(device.id)?.activities?.[chatId]) this.push.endActivity(device.id, chatId);
@@ -2734,6 +2758,17 @@ export class LinkHost extends EventEmitter {
 
   /** `via` is how the call arrived: "http" straight to this computer, or "relay". */
   async dispatch(session, message, gone, via = "http", push, seq) {
+    const method = message?.m;
+    const args = Array.isArray(message?.a) ? message.a : [];
+    const actor = session.deviceId === undefined ? OWNER : this.principal(session.deviceId)?.memberId ?? OWNER;
+    const value = await this.dispatchChecked(session, message, gone, via, push, seq);
+    if (this.store.data.team.members.length) {
+      const summary = operation(method, args, value);
+      if (summary) this.audit(actor, ...summary);
+    }
+    return value;
+  }
+  async dispatchChecked(session, message, gone, via, push, seq) {
     const method = String(message?.m ?? "");
     const args = Array.isArray(message?.a) ? message.a : [];
     // Only the host's own calls come without a device. A device whose member record is gone gets
@@ -2772,7 +2807,10 @@ export class LinkHost extends EventEmitter {
       panel: (id) => (getState().panels ?? []).find((panel) => panel.id === id),
       card: (id) => (getState().board ?? []).find((item) => item.id === id),
     });
-    if (refusal) throw new Failure(refusal);
+    if (refusal) {
+      if (principal.kind === "member" && operation(method, args)) this.audit(principal.memberId, "Denied · " + method);
+      throw new Failure(refusal);
+    }
     if (method === "link.profile.bind") {
       if (this.store.device(session.deviceId)?.kind === "gadget") throw new Failure("A gadget cannot bind a profile.");
       if (args.length !== 1 || typeof args[0] !== "string") throw new Failure("That profile ticket is invalid.");
@@ -2977,11 +3015,10 @@ export class LinkHost extends EventEmitter {
           return memberWorkflows(roleOfMember(team, principal.memberId), answer.workflows, answer.runs,
             (id) => memberInChat(team, getState().chats?.find((c) => c.id === id), principal.memberId));
         }
-        if (method === "wikiTree") return { ...answer, suggested: { projects: [] } };
-        if (method === "wikiPage" || method === "saveWikiPage") {
-          const { record, ...page } = answer;
-          return page;
-        }
+        const current = roleOfMember(this.store.data.team, principal.memberId);
+        if (method === "wikiTree") return memberTree(current, answer);
+        if (method === "wikiPage" || method === "saveWikiPage") return memberPage(current, answer);
+        if (method === "mentionables" && answer?.wiki) return { ...answer, wiki: answer.wiki.filter(p => pageAllowed(current, p.path)) };
         // Share just the attached file, without the host path, origin chat or bot.
         const file = ({ id, name, kind, mime, size, time, source }) => ({ id, name, kind, mime, size, time, botId: "", path: "", source });
         if (method === "projectArtifacts") return { items: answer.items.filter((item) => item.kind !== "folder").map(file) };

@@ -312,3 +312,21 @@ test("team roles require confirmation when adding a project and accept explicit 
   assert.notEqual(add.exit, 0);
   assert.match(add.err, /--yes/);
 });
+
+test("team roles set page and workflow selections, isolation and report changes in the owner log", async t => {
+  const { botkins } = await service(t);
+  const save = await botkins(["team", "roles", "save", "Guest", "--isolated", "--page", "launch.md", "--workflow", "wf", "--allow", "wiki.view", "--allow", "projects.deleteTodo", "--yes", "--json"]);
+  assert.equal(save.exit, 0, save.err);
+  assert.deepEqual(save.json().pages, ["launch.md"]);
+  assert.deepEqual(save.json().workflows, ["wf"]);
+  assert.deepEqual(save.json().rights.projects, ["view", "deleteTodo"]);
+  assert.equal(save.json().isolated, true);
+  for (const flag of ["--all-pages", "--all-workflows", "--standard"]) {
+    const result = await botkins(["team", "roles", "save", "Guest", flag]);
+    assert.notEqual(result.exit, 0);
+    assert.match(result.err, /--yes/);
+  }
+  const audit = await botkins(["team", "audit", "--json"]);
+  assert.equal(audit.exit, 0, audit.err);
+  assert.ok(audit.json().some(e => e.action === "Changed role"));
+});

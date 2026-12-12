@@ -14,6 +14,7 @@ export function workAccess(parts: Partial<Pick<Parts, "meta" | "team">>, live: b
     view: can(parts, "agents", "view"),
     chat: can(parts, "agents", "chat"),
     useWorkflow: can(parts, "workflows", "approve"),
+    review: can(parts, "tasks", "review"),
   };
 }
 
@@ -40,7 +41,7 @@ export function waitingItems(parts: WaitingParts, accessFor?: AccessFor): Waitin
   for (const task of parts.tasks ?? []) {
     if (task.status !== "blocked" && task.status !== "review") continue;
     const viewer = access(task.id);
-    if (viewer?.live && taskNeedsSpecificPerson(task, viewer.personId)) items.push({ task });
+    if (viewer?.live && (task.sharedReview !== undefined ? task.sharedReview && viewer.review : taskNeedsSpecificPerson(task, viewer.personId))) items.push({ task });
   }
   return items;
 }

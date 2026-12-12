@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
 import { EmptyState, Field, Loading, Segmented, Sheet, space, Tap, useTheme } from "@/ui";
-import { loadPage, useWiki, useWikiTree } from "./data";
+import { loadPage, useCanReadPage, useWiki, useWikiTree } from "./data";
 import { CHANGED, folderName, isGenerated, message, pageTitle, templateFor } from "./model";
 import { openPage } from "./nav";
 import { Prose } from "./Prose";
@@ -23,7 +23,8 @@ export default function WikiEditor() {
   const editing = made ?? path;
   const member = useMember();
   const edit = useCan("wiki", "manage");
-  if (member && (!edit || !editing)) return <Sheet title="Wiki"><EmptyState title="Read-only wiki" /></Sheet>;
+  const read = useCanReadPage(editing ?? "");
+  if (member && (!read || !edit || !editing)) return <Sheet title="Wiki"><EmptyState title="Read-only wiki" /></Sheet>;
   if (editing) return <EditPage key={editing} path={editing} made={!!made} />;
   return <NewPage folder={folder ?? ""} onMade={setMade} />;
 }

@@ -528,3 +528,33 @@ test("two members can share a file and edit a wiki page without losing each othe
     await stop();
   }
 });
+
+test("only selected wiki pages reach either member and the owner receives a content-free activity log", async () => {
+  const { link, owner, ana, ben, stop } = await team();
+  try {
+    const role = structuredClone(link.store.data.team.roles.find((r: any) => r.id === "r_guest"));
+    const path = await owner.call<string>("createWikiPage", { folder: "", title: "Shared notes" });
+    const other = await owner.call<string>("createWikiPage", { folder: "", title: "Other notes" });
+    role.perms.wiki = ["view", "manage"];
+    role.pages = [path];
+    await owner.call("link.team.saveRole", role);
+    const tree = await ana.call<any>("wikiTree");
+    assert.deepEqual(tree.pages.map((p: any) => p.path), [path]);
+    const page = await ana.call<any>("wikiPage", path);
+    await ana.call("saveWikiPage", path, page.content + "\nDo not log this sentence.", page.base);
+    await assert.rejects(ben.call("wikiPage", other), /not shared/);
+    await assert.rejects(ben.call("saveWikiPage", other, "Private text", page.base), /not shared/);
+    role.pages = [];
+    await owner.call("link.team.saveRole", role);
+    await assert.rejects(ana.call("wikiPage", path), /not shared/);
+    const { audit } = await owner.call<any>("link.team.get");
+    assert.ok(audit.some((e: any) => e.name === "Ana" && e.action === "Edited a wiki page"));
+    assert.ok(audit.some((e: any) => e.name === "Ben" && e.action === "Denied · saveWikiPage"));
+    assert.ok(audit.some((e: any) => e.action === "Changed role" && e.target.includes("pages")));
+    assert.doesNotMatch(JSON.stringify(audit), /Private text|Do not log this sentence/);
+    assert.equal(ana.parts.team.audit, undefined);
+    await assert.rejects(ana.call("link.team.get"), /owner|role/);
+  } finally {
+    await stop();
+  }
+});

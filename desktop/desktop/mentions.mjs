@@ -121,7 +121,7 @@ export class Mentions {
         projects: projects.map(({ id, name }) => ({ id, name, hint: "Shared project", current: id === chat.projectId })),
         tasks: (state.tasks ?? []).filter((t) => ids.has(t.projectId) && access.task(t) && t.status !== "archived").slice(0, 60)
           .map(({ id, title, kind, status, priority, projectId }) => ({ id, title, kind: kind ?? "task", status, priority, projectId, hint: status })),
-        wiki: access.can("wiki", "view") ? this.ws.wiki.mentionables(bots) : [],
+        wiki: access.can("wiki", "view") ? this.ws.wiki.mentionables(bots).filter(p => access.page(p.path)) : [],
         files: !access.can("chats", "upload") ? [] : files.sort((a, b) => b.modified - a.modified).slice(0, MAX_FILES),
         bots: isGroup(chat) ? bots.map((b) => ({ id: b.id, name: b.name, hint: b.role })) : [],
       };
@@ -196,7 +196,7 @@ export class Mentions {
       mentions = mentions.filter((m) => {
         if (m?.kind === "file") return access.can("chats", "upload") && mine(String(m.path));
         if (m?.kind === "project") return access.project(m.id);
-        if (m?.kind === "wiki") return access.can("wiki", "view");
+        if (m?.kind === "wiki") return access.page(m.path);
         if (m?.kind === "task") return access.task(state.tasks?.find((t) => t.id === m.id));
         // A card of a space the member cannot open is not there for them, as an unknown id is not.
         if (m?.kind === "board") {

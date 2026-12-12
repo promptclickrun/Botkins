@@ -330,7 +330,7 @@ A **person** is the owner (id `"owner"`) or a member (their member id). The owne
 
 **Routines.** When the app names `routine-owner-v1` (it stamps `createdBy` on a member's routine and its chat), a member may change, run, enable, duplicate or delete only a routine they made.
 
-With `team-permissions-v2`, the owner can share selected project checklists, attached files and tasks. Wiki permissions cover the entire workspace. See the [Teams permission reference](../../docs/teams.md).
+With `team-permissions-v2`, the owner can share selected project checklists, attached files and tasks. With `team-controls-v1`, a role can select wiki paths and workflow IDs, or opt into all eligible items. See the [Teams permission reference](../../docs/teams.md).
 
 ## Admin mode: what an owner device is shown
 
@@ -756,3 +756,9 @@ Throughput and stuck tasks are worked out on each device from `task.stageHistory
 ### Team permissions (`team-permissions-v2`)
 
 The host adds explicit `chats`, `routines`, `workflows`, `projects`, `tasks` and `wiki` action lists to roles and accepts an optional list of selected project IDs on a role (`projects`). Empty lists grant nothing. The six original scopes remain required. Older roles inherit their existing chat and automation actions, with no project, task or wiki access. A client edits the new scopes only when the computer advertises this capability. The role still limits which bots a member sees. Project access never joins a chat or grants the project folder. Member project and task lists are cleared on withdrawal. A member's chat summary may have `waitingForOwner: true` while a private request waits. Request contents and decisions stay with the owner. See `docs/teams.md` at the repository root for the matrix.
+
+### Selected resources and isolated chats (`team-controls-v1`)
+
+Role fields `pages` and `workflows` take `"all"` or an array of exact paths or IDs. An empty array shares nothing. A legacy role without a field keeps the prior all-eligible behavior. Omitting a field in an edit preserves its stored selection. Both the action and the object must be allowed. Clients should discard cached wiki results when the role changes. A projected project task marks whether the member may decide the review with `sharedReview`. Named task assignments retain their own rules.
+
+An `isolated` role has a reduced set of actions and single-bot text chat. The host enforces the runtime, persists it with the chat and stops incompatible work when access changes. Only the owner's team part includes `audit`, a newest-first rolling list of up to 500 events. Members receive their own role's effective selections. Update the link and workspace together on split deployments.

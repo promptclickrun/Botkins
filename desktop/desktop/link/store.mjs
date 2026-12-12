@@ -192,6 +192,7 @@ export class LinkStore {
       name: typeof saved.name === "string" && saved.name.trim() ? saved.name.trim().slice(0, 60) : base.name,
       roles: Array.isArray(saved.roles) ? saved.roles.map((role) => expandedRole(role)) : base.roles,
       groups: Array.isArray(saved.groups) ? saved.groups : base.groups,
+      ...(Array.isArray(saved.audit) && { audit: saved.audit.slice(0, 500) }),
       members: Array.isArray(saved.members) ? saved.members : [],
       invites: Array.isArray(saved.invites) ? saved.invites : [],
       requests: Array.isArray(saved.requests) ? saved.requests : [],
