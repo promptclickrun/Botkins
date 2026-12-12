@@ -8,7 +8,7 @@ Open **Home** to chat with your bots. **Today** holds panels they publish and ma
 
 ## Using Botkins
 
-In **Inbox**, **While you were away** shows today's unread updates, at most one per chat. Older conversations stay in **Chats**. Pending decisions stay in **Needs you** until resolved.
+In **Inbox**, **While you were away** shows today's unread updates, at most one per chat. Older conversations stay in **Chats**. When you send a new message, earlier personal question and form cards leave **Needs you** but stay in the chat. Live requests and approvals still need an answer.
 
 Click **Local weather** to turn it on. Click the forecast to see when it was updated, check the source or turn it off. Scrolling through Inbox keeps the current reading in place.
 

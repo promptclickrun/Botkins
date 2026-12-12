@@ -122,6 +122,46 @@ test("a real action receipt clears just its component in the next snapshot, incl
   assert.deepEqual(project(messages, runs), []);
 });
 
+test("a new personal turn retires old conversational prompts without answering them or reviving run copies", () => {
+  const old = surface("old", question);
+  const form = surface("form", { id: "root", component: "Column", children: ["field", "send"] },
+    { id: "field", component: "TextField" }, { id: "send", component: "Button", action: event("save") });
+  const choices = surface("options", { id: "root", component: "ActionRow", actions: [{ action: event("choose") }] });
+  const messages = [{ ...msg(old, form, choices), runId: "r" }];
+  const runs = [{ id: "r", chatId: "c", status: "Completed", a2uiSurfaces: [old, surface("run-only", question)] }];
+  const before = project(messages, runs);
+  assert.equal(before.length, 4);
+  messages.push({ role: "user", text: "I took care of that.", time: 20 }, msg(surface("new", question)));
+  assert.deepEqual(project(messages, runs).map(r => [r.kind, r.at]), [["question", 2]]);
+  assert.equal(old.state, undefined);
+  old.updatedAt = 21;
+  assert.deepEqual(project(messages, runs).map(r => r.at), [2, 0]);
+  messages.splice(1);
+  assert.deepEqual(project(messages, runs), before);
+});
+
+test("automation, another member, steers and interaction receipts are not new personal turns", () => {
+  const messages = [msg(surface("pick", question))];
+  const click = '[A2UI action "pick" from surface "other"]\n```json\n{"version":"1.0","action":{"name":"pick"}}\n```';
+  for (const extra of [{ automatic: true }, { runId: "auto" }, { from: "bot" }, { author: { memberId: "colleague" } },
+    { receipt: true }, { taskUpdate: true }, { steeredRunId: "live" }, { text: click }]) {
+    messages.push({ role: "user", text: "Follow up", ...extra }, msg());
+    assert.equal(project(messages, [{ id: "auto", scheduleId: 0 }]).length, 1);
+  }
+});
+
+test("a later message keeps explicit decisions, shared cards, workflow actions and live prompts", () => {
+  const dispatch = { id: "root", component: "ActionRow", actions: [{ action: event("dispatch") }] };
+  const messages = [msg(surface("review", { ...vote, id: "root" }),
+    { ...surface("dispatch", dispatch), dispatch: { prompt: "Start" } },
+    { ...surface("team", question), allowMembers: true }, { ...surface("flow", question), workflow: { onAction: "trigger" } }),
+    { ...msg(surface("working", question)), runId: "r" }, { role: "user", text: "Next" }];
+  const runs = [{ id: "r", chatId: "c", status: "Working" }];
+  assert.deepEqual(project(messages, runs).map(r => r.kind).sort(), ["action", "approval", "question", "question", "question"]);
+  runs[0].status = "Completed";
+  assert.equal(project(messages, runs).length, 4);
+});
+
 test("an explicit dispatch and the current expired connection survive pagination, then clear in place", () => {
   const actionCard = { id: "dispatch", state: "open", needsYou: true, dispatch: { prompt: "private content" } };
   const messages = [{ ...msg(), actionCard, runId: "run" }, { ...msg(), actionCard: { ...actionCard, id: "info", needsYou: false } },

@@ -2,6 +2,7 @@
 // decision and where to open it. Actions still go through the original chat controls and ACLs.
 import { createHash } from "node:crypto";
 import { getDataAtPointer, isCardDeckStepResolved, resolveDynamicString, resolveDynamicValue } from "./link/a2ui.mjs";
+import { a2uiPromptKind } from "./link/a2ui-prompt.mjs";
 
 const keyOf = (...ids) => createHash("sha256").update(JSON.stringify(ids)).digest("base64url").slice(0, 22);
 const inputs = new Set(["TextField", "CheckBox", "ChoicePicker", "DateTimeInput", "Slider"]);
@@ -16,7 +17,7 @@ function stepResolved(step, completed, model, ctx) {
   return saved === true || isCardDeckStepResolved(saved);
 }
 
-function surfaceActions(surface, at, time, rows) {
+function surfaceActions(surface, at, time, rows, superseded) {
   // A workflow's resume card is another way to answer the same pendingApproval, even after
   // the run changes state. A deleted or replaced component can remain in the flat catalog.
   if (surface.deleted || surface.state === "dismissed" || surface.state === "dispatched" || surface.workflow?.onAction === "resume") return;
@@ -26,6 +27,7 @@ function surfaceActions(surface, at, time, rows) {
   const pending = (ctx, kind, id, choices) => {
     let actionable = false;
     let shared = false;
+    let dispatch = false;
     for (const [source, action] of choices) {
       const name = action?.event?.name?.trim();
       if (!name || name === "noop") continue;
@@ -34,10 +36,13 @@ function surfaceActions(surface, at, time, rows) {
       if (surface.acted && (Object.hasOwn(surface.acted, receipt) || ctx.itemIndex === undefined && Object.hasOwn(surface.acted, prefix))) return;
       if (name === "dismiss") continue;
       if (name === "dispatch" && !surface.dispatch?.prompt && !action.event.context?.prompt) continue;
+      if (name === "dispatch") dispatch = true;
       actionable = true;
       if (name !== "dispatch" && surface.allowMembers === true) shared = true;
     }
     if (!actionable) return;
+    // Only retire conversational prompts from the queue, never approve, submit or close a card.
+    if (superseded && kind !== "approval" && !dispatch && !surface.workflow && !shared) return;
     const key = keyOf(kind, surface.surfaceId, surface.createdAt, ctx.scopePath ? [id, ctx.scopePath] : id);
     rows.push({ key, kind, time: surface.createdAt ?? time, at, ...(shared && { members: surface.workflow?.onAction ? "workflow" : "chat" }) });
   };
@@ -106,19 +111,29 @@ export function invalidateCardPositions(messages) {
 
 function cardPositions({ messages, layout }) {
   const held = positions.get(messages);
-  if (held && held.length === messages.length && held.layout === layout && held.last === messages.at(-1)) return held.indices;
+  if (held && held.length === messages.length && held.layout === layout && held.last === messages.at(-1)) return held;
   const indices = [];
+  const prompts = [];
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];
     if (message.actionCard || message.a2uiSurfaces?.length) indices.push(i);
+    // Card receipts also use the user role. A tap on one option must not retire its siblings.
+    if (message.role === "user" && !message.from && !message.automatic && !message.taskUpdate &&
+        !message.receipt && !message.answer && !message.steeredRunId &&
+        (!message.author?.memberId || message.author.memberId === "owner")) prompts.push(i);
   }
-  positions.set(messages, { length: messages.length, last: messages.at(-1), layout, indices });
-  return indices;
+  const index = { length: messages.length, last: messages.at(-1), layout, indices, prompts };
+  positions.set(messages, index);
+  return index;
 }
 
 export function withInboxActions(chats, runs) {
   const byChat = new Map();
+  const automatic = new Set();
+  const live = new Set();
   for (const run of runs) {
+    if (run?.id && (run.scheduleId != null || run.panelId || run.taskId || run.workflowRunId || run.reaction || run.proactive || run.internal)) automatic.add(run.id);
+    if (run?.id && run.status === "Working") live.add(run.id);
     if (!run?.connects?.length && !run?.a2uiSurfaces?.length) continue;
     const list = byChat.get(run.chatId) ?? [];
     list.push(run);
@@ -128,15 +143,25 @@ export function withInboxActions(chats, runs) {
     if (!chat.messages || chat.panelId || chat.helper || chat.hostDispatch) return chat;
     const rows = [];
     const seen = new Set();
+    const { indices, prompts } = cardPositions(chat);
+    if (!indices.length && !byChat.has(chat.id)) return chat;
+    const lastPrompt = prompts.find(at => {
+      const message = chat.messages[at];
+      return !automatic.has(message.runId) && !a2uiPromptKind(message.text);
+    });
     const collect = (source, at) => {
+      const laterTurn = lastPrompt !== undefined && at !== undefined && at < lastPrompt;
+      const historical = source.status !== "Working" && !live.has(source.runId);
       for (const surface of source.a2uiSurfaces ?? []) {
         if (!surface?.surfaceId || seen.has(surface.surfaceId)) continue;
         seen.add(surface.surfaceId);
-        surfaceActions(surface, at, source.time ?? 0, rows);
+        // A bot can update an earlier card in place in response to the new prompt.
+        const superseded = historical && (chat.archived || laterTurn && !(surface.updatedAt > chat.messages[lastPrompt].time));
+        surfaceActions(surface, at, source.time ?? 0, rows, superseded);
       }
     };
     // Match findChatSurface: newest message first, then live run, including tombstones.
-    for (const at of cardPositions(chat)) {
+    for (const at of indices) {
       const message = chat.messages[at];
       const card = message.actionCard;
       if (card?.id && card.state === "open" && card.needsYou === true && card.dispatch?.prompt?.trim()) {
