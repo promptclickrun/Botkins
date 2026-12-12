@@ -65,8 +65,8 @@ function setup(t, { team = null, people = undefined } = {}) {
     deleteSession: async () => {},
   });
   const ws = new Workspace(dir, client, () => {}, { team: () => team, ...(people ? { people } : {}) });
-  stubVerifier(ws);
-  return { ws, seen, dir };
+  const verifications = stubVerifier(ws);
+  return { ws, seen, dir, verifications };
 }
 
 const packet = (prompt) => JSON.parse(prompt.split("\n\n").at(-2));
@@ -180,27 +180,27 @@ test("verification uses the configured, disposable upkeep session and observes t
     title: "Another job failed", why: "The second job needs attention.", next: "Open the second job." }] });
   await tick(ws, "pip");
   assert.equal(sessions.length, 1);
-  assert.equal(ws.proactive.view("pip").log[0].reason, "verifier_unavailable");
+  const held = ws.proactive.view("pip").log[0];
+  assert.equal(held.reason, "verifier_unavailable");
+  assert.equal(held.budgetReached, true);
+  assert.equal(ws.proactive.view("pip").pings, 1);
 });
 
 test("a bot without an upkeep override verifies on its low-cost model", async (t) => {
-  const { ws, seen } = setup(t);
+  const { ws, seen, verifications } = setup(t);
   on(ws, "pip");
   delete ws.state.settings.upkeepModel;
   ws.bot("pip").model = { provider: "copilot", model: "large" };
   ws.models = async () => [{ provider: "copilot", id: "little-mini" }];
-  const verify = ws.upkeep.runPassModel;
-  let selected;
-  ws.upkeep.runPassModel = (ctx, options) => {
-    selected = ctx.model;
-    return verify(ctx, options);
-  };
   failedRun(ws, "nightly", "Nightly job");
   seen.reply = (prompt) => JSON.stringify({ candidates: [{ method: "alert", refs: [packet(prompt)[0].id],
     title: "Nightly job failed", why: "The run needs attention.", next: "Check the report." }] });
   await tick(ws, "pip");
-  assert.deepEqual(selected, { provider: "copilot", model: "little-mini" });
+  assert.equal(verifications.length, 1);
+  assert.deepEqual(verifications[0].ctx.model, { provider: "copilot", model: "little-mini" });
+  assert.equal(readTraces(ws, "pip")[0].candidates[0].verification.status, "verified");
   assert.equal(ws.proactive.view("pip").log[0].outcome, "alerted");
+  assert.equal(ws.proactive.view("pip").pings, 1);
 });
 
 test("an unavailable verifier holds the alert and reports a safe reason in Settings and the trace", async (t) => {
@@ -223,11 +223,12 @@ test("an unavailable verifier holds the alert and reports a safe reason in Setti
     const log = ws.proactive.view("pip").log[0];
     assert.equal(log.outcome, "held", mode);
     assert.equal(log.reason, "verifier_unavailable");
+    assert.equal(log.budgetReached, undefined);
     const trace = readTraces(ws, "pip")[0];
     assert.equal(trace.candidates[0].reason, "verifier_unavailable");
     assert.doesNotMatch(JSON.stringify([trace, log]), /PRIVATE_CHECK_DATA/);
   }
-  assert.equal(calls, 2, "no fallback call when the upkeep model is missing");
+  assert.equal(calls, 2, "no provider call when no effective upkeep model exists");
   assert.equal(ws.proactive.view("pip").pings, 0);
 });
 

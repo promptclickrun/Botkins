@@ -188,6 +188,7 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
   const catalog = new Map(skillCatalog(history).map((r) => [r.key, r]));
   const pending = [];
   const verifiedDomains = new Set();
+  let budgetReached = false;
   let winner = null;
   let winnerIndex = -1;
   const candidates = [];
@@ -310,6 +311,7 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     const decision = decisions.get(candidateId);
     if (!decision || decision.error) {
       hold(traceEntry, decision?.error ?? "verifier_unavailable");
+      if (decision?.budgetReached) budgetReached = true;
       if (decision?.missingDomain) unverifiedDomains.add(decision.missingDomain);
       continue;
     }
@@ -375,7 +377,7 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
   }
 
   const held = !winner && counts.verificationHeld > 0
-    ? { count: counts.verificationHeld, reason: firstHoldReason }
+    ? { count: counts.verificationHeld, reason: firstHoldReason, ...(budgetReached && { budgetReached }) }
     : null;
 
   return {

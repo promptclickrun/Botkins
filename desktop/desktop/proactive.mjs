@@ -937,13 +937,15 @@ export class Proactive {
   /** What a check's prompt gives as the person's rules, as one fingerprint: a change to it defers the check. */
   rulesKey(botId, person = OWNER) {
     const settings = this.ws.state.settings;
+    const bot = this.ws.bot(botId);
+    const modelSettings = settings.upkeepModel ?? [bot.model, settings.routineModel, settings.model];
     const brief = this.ws.board?.getFeedBrief?.(person)?.text ?? "";
-    if (person !== OWNER) return digest(JSON.stringify([brief, settings.upkeepModel]));
+    if (person !== OWNER) return digest(JSON.stringify([brief, modelSettings]));
     const partsOff = (settings.continuityParts ?? "on") === "off";
     const prefs = partsOff ? "" : this.preferences(botId).trim();
     const connections = (this.ws.integrations?.servers ?? []).map((s) => [s.id, s.enabled, s.backgroundSync, s.recordTypes]);
     return digest(JSON.stringify([partsOff, prefs, this.config(botId)?.instructions, brief, connections,
-      this.ws.bot(botId).mcpOff, settings.macTools, settings.backgroundSync, settings.sourceRecordTypes, settings.upkeepModel]));
+      bot.mcpOff, settings.macTools, settings.backgroundSync, settings.sourceRecordTypes, modelSettings]));
   }
   recentSuggestions(person, now) {
     return this.gates().filter(([, who]) => who === person).flatMap(([, , gate]) =>
@@ -1304,7 +1306,10 @@ export class Proactive {
     }
     const reply = chat.messages.findLast((m) => m.runId === run.id && m.role === "assistant" && !m.interim)?.text;
     const silenced = outcome === "silenced" && { stage: check.silenced.stage, ...(check.silenced.item && { matched: check.silenced.item }), ...(check.silenced.error && { error: check.silenced.error }) };
-    const held = outcome === "held" && { reason: check.held.reason, heldCount: check.held.count };
+    const held = outcome === "held" && {
+      reason: check.held.reason, heldCount: check.held.count,
+      ...(check.held.budgetReached && { budgetReached: true }),
+    };
     const logOutcome = outcome === "deferred" ? "silent" : outcome;
     gate.log.unshift({ at: check?.at ?? run.time, reason: check?.reason ?? "check", signals: check?.signals ?? 0, outcome: logOutcome, runId: run.id, ...(outcome === "alerted" && reply && { said: firstLine(reply, 160) }), ...(check?.choice && { score: check.choice.score }), ...silenced, ...held });
     gate.log.length = Math.min(gate.log.length, LOG_SIZE);

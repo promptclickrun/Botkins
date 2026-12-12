@@ -10,11 +10,12 @@ export type ProactiveLog = {
   said?: string;
   stage?: "term" | "model" | "error";
   matched?: string;
-} & ({ outcome: "held"; reason: string } | { outcome: Exclude<keyof typeof OUTCOME, "held">; reason: keyof typeof REASON });
+} & ({ outcome: "held"; reason: string; budgetReached?: boolean } | { outcome: Exclude<keyof typeof OUTCOME, "held">; reason: keyof typeof REASON });
 
 export function verificationWarning(line?: ProactiveLog) {
   if (line?.outcome === "held" && line.reason === "verifier_unavailable") {
-    return "Couldn't verify the alert. Check the upkeep model and daily budget.";
+    if (line.budgetReached) return "Alert held. The daily upkeep budget was reached.";
+    return "Couldn't verify the alert. Check the upkeep model in Settings.";
   }
 }
 

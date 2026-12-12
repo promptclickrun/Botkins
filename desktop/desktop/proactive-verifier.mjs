@@ -151,9 +151,10 @@ export async function verifySuggestions(candidates, byId, { check, upkeep, botId
     const indexed = new Map(verdicts.map((v) => [v?.id, v]));
     if (pending.some((c) => !indexed.has(c.id))) return decisions;
     for (const candidate of pending) decisions.set(candidate.id, validateVerdict(indexed.get(candidate.id), candidate, evidence));
-  } catch {
+  } catch (error) {
     // Provider errors may include the private prompt. Expose only the controlled reason to the trace and Settings.
-    for (const candidate of pending) decisions.set(candidate.id, unavailable);
+    const hold = error?.code === "UPKEEP_CAP_REACHED" ? { ...unavailable, budgetReached: true } : unavailable;
+    for (const candidate of pending) decisions.set(candidate.id, hold);
   }
   return decisions;
 }

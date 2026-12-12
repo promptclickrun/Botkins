@@ -370,7 +370,7 @@ export function ModelDefaults() {
             routineModels && "Routines use their own default unless they choose a model. With none set, they use the bot's model, then the default model.",
             subagentModels && "Subagents use their default unless the bot that starts one names a model. With none set, they use their parent chat's model.",
             compactionModels && "Compact on resume summarizes large idle chats on the compaction model before your next turn. With none set, it uses the chat's model.",
-            upkeepModels && !member && "Background upkeep passes use their default model, or each bot's cheap model when none is set.",
+            upkeepModels && !member && "Upkeep and proactive alerts use the bot's low-cost model if you leave this unset.",
             failover && "When a model reaches its usage limit or its provider signs out, the turn goes on with the Backup model, if it can do what the turn needs.",
           ]
             .filter(Boolean)

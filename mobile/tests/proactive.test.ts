@@ -132,15 +132,18 @@ test("a member's setup steps can save their choices without ending the owner's p
   assert.equal(wizardPatch(draft, paused, OWNER).enabled, true);
 });
 
-test("a held alert stays in Recent and only an unavailable verifier points to the upkeep model and budget", () => {
+test("Proactive settings and Recent distinguish budget holds from unavailable verification", () => {
   const held = { at: 3, reason: "verifier_unavailable", signals: 1, outcome: "held", runId: "r3" } as const;
+  const capped = { ...held, budgetReached: true, runId: "r4" };
   const other = { ...held, reason: "missing_primary_evidence", runId: "r2" };
-  const log = recentLog({ enabled: true, log: [held, other] });
-  assert.deepEqual(log, [held, other]);
-  assert.match(logWords(held).detail, /verify.*upkeep model.*daily budget/i);
+  const log = recentLog({ enabled: true, log: [held, capped, other] });
+  assert.deepEqual(log, [held, capped, other]);
+  assert.match(logWords(held).detail, /verify.*upkeep model/i);
   assert.equal(verificationWarning(log[0]), logWords(held).detail);
+  assert.match(logWords(capped).detail, /daily upkeep budget.*reached/i);
+  assert.equal(verificationWarning(log[1]), logWords(capped).detail);
   assert.doesNotMatch(logWords(other).detail, /missing_primary_evidence|daily budget/);
-  assert.equal(verificationWarning(log[1]), undefined);
+  assert.equal(verificationWarning(log[2]), undefined);
   assert.equal(verificationWarning(undefined), undefined);
 });
 

@@ -108,7 +108,7 @@ export function SettingsModels({ page, state, bots, preferences, bot, change, op
     { scope: "subagents", title: "Default subagents model", value: settings.subagentModel, capability: "subagent-models-v1", help: "Otherwise follows the parent chat." },
     { scope: "backup", title: "Backup model", value: settings.backupModel, capability: "model-failover-v1", help: "Takes over at a usage limit or sign-out when it can handle the work." },
     { scope: "compaction", title: "Default compaction model", value: settings.compactionModel, capability: "compaction-models-v1", help: "Otherwise uses the chat's model to summarize it." },
-    { scope: "upkeep", title: "Default upkeep model", value: settings.upkeepModel, capability: "upkeep-v1", help: "Otherwise uses the bot's low-cost model." },
+    { scope: "upkeep", title: "Default upkeep model", value: settings.upkeepModel, capability: "upkeep-v1", help: "Upkeep and proactive alerts use the bot's low-cost model if you leave this unset." },
   ];
   const available = overrides.filter((item) => !item.capability || supports(item.capability));
   const count = bots.filter((item) => !item.model).length;
