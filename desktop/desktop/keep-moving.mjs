@@ -11,6 +11,7 @@
 // Every rule yields to the person: a question to them, an open request, Stop, a message waiting
 // in the queue, or a routine or Proactive run all end the chain instead of continuing it.
 
+import { isDeepStrictEqual } from "node:util";
 import { agentOriginOf } from "./child-work.mjs";
 
 /** Continuations in one chain, of both kinds together. */
@@ -173,8 +174,13 @@ export function takeBatch(list, accepts = () => true) {
   const first = list.shift();
   if (!first) return { first: undefined, rest: [] };
   const rest = [];
-  if (mergeable(first))
-    while (list.length && mergeable(list[0]) && senderKey(list[0]) === senderKey(first) && (list[0].notify === false) === (first.notify === false) && accepts(list[0])) rest.push(list.shift());
+  // Only the first message chooses the project speaker and model for the whole batch.
+  if (mergeable(first)) {
+    while (list.length && mergeable(list[0]) && senderKey(list[0]) === senderKey(first) &&
+      isDeepStrictEqual(list[0].agent, first.agent) && (list[0].notify === false) === (first.notify === false) && accepts(list[0])) {
+      rest.push(list.shift());
+    }
+  }
   return { first, rest };
 }
 

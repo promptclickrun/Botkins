@@ -422,6 +422,22 @@ export function projectAgentChoice(value) {
   };
 }
 
+/** A project steer can guide the current speaker, never change the bot or model mid-reply.
+ * The composer clears a one-message model pick after sending, so an omitted model stays on this turn.
+ * An explicit pick can name the original choice (including the Router) or the resolved model. */
+function matchesSteerTarget(task, { agent }) {
+  if (!agent) return true;
+  if (agent.botId !== task.speaker) return false;
+  if (!agent.model) return true;
+  return [task.run.agent?.model, task.route?.choice].some(choice =>
+    choice && Object.entries(agent.model).every(([key, value]) => choice[key] === value));
+}
+
+function canSteerMessage(task, item) {
+  return !!task?.deliverSteer && !task.stopped && !task.ended && !item.steerFailed && !item.text.startsWith("/") &&
+    senderKey(item) === senderKey(task) && matchesSteerTarget(task, item);
+}
+
 function mergeMessages(first, all) {
   const attachments = [...new Map(all.flatMap((each) => each.attachments).map((a) => [a.path, a])).values()];
   const tz = all.findLast((each) => typeof each.tz === "string" && each.tz.trim())?.tz ?? first.tz;
@@ -1400,20 +1416,23 @@ export class Workspace {
         [...this.queues]
           .map(([id, list]) => [
             id,
-            list.filter(item => {
-              if (item.taskReviewId) return false;
+            list.flatMap(item => {
+              if (item.taskReviewId) return [];
               const task = this.active.get(id);
-              const sameSender = senderKey(item) === senderKey(task);
-              return task?.session?.interruptsForSteering || (item.id !== task?.delivering && !(item.steer && sameSender && task?.deliverSteer && !item.text.startsWith("/")));
-            }).map(({ id, text, attachments, clientMessageId, steerFailed, from }) => ({
-              ...clientMessageTag(clientMessageId),
-              id,
-              text,
-              // An outside agent's waiting message is shown as the agent's, not as the person's own.
-              ...(from && { from }),
-              ...(attachments?.length && { attachments }),
-              ...(steerFailed && { steerFailed: true }),
-            })),
+              if (!task?.session?.interruptsForSteering && (item.id === task?.delivering || (item.steer && canSteerMessage(task, item)))) return [];
+              const { text, attachments, clientMessageId, steerFailed, from } = item;
+              // Both clients use this flag to offer Interrupt & send instead of Steer now. A mismatched
+              // project pick is ineligible for this reply only, so never persist it as a failure.
+              const otherTarget = task?.deliverSteer && !matchesSteerTarget(task, item);
+              return [{
+                ...clientMessageTag(clientMessageId),
+                id: item.id,
+                text,
+                ...(from && { from }),
+                ...(attachments?.length && { attachments }),
+                ...((steerFailed || otherTarget) && { steerFailed: true }),
+              }];
+            }),
           ])
           .filter(([, list]) => list.length),
       ),
@@ -2679,15 +2698,17 @@ export class Workspace {
     // (they must queue for a fresh turn under their own permissions). An outside agent is a sender of its
     // own (desktop/keep-moving.mjs senderKey), so it steers into its own turn and into nobody else's,
     // and the owner does not steer into an agent's either: each waits for a turn under its own name.
-    if (!this.queues.get(chat.id)?.some(q => q.steer && !q.text.startsWith("/") && senderKey(q) === senderKey(task))) return;
+    const pending = item => item.steer && canSteerMessage(task, item);
+    if (!this.queues.get(chat.id)?.some(pending)) return;
     const deliver = async () => {
       while (task.deliverSteer && !task.stopped) {
         const list = this.queues.get(chat.id);
-        const item = list?.find(q => q.steer && !q.text.startsWith("/") && senderKey(q) === senderKey(task));
+        const item = list?.find(pending);
         if (!item) break;
         task.delivering = item.id;
         try {
           this.access.assertChat(chat, this.projects.botsOf(chat));
+          if (chat.projectChat && !this.coordinator.authorCanUseBot(item.author, task.speaker)) throw new Error("Your team role can't use that bot.");
           const refs = this.mentions.resolve(chat, item.mentions, item.author);
           const attachments = validateAttachments(item.attachments);
           const mentioned = refs.list.filter(m => m.kind === "file" && !attachments.some(a => a.path === m.path))
@@ -2711,6 +2732,7 @@ export class Workspace {
           else commitInterim(chat, task.run, task);
           if (steerTz && task.run?.recovery && isOwnerOnlyChat(this, chat)) task.run.recovery.tz = steerTz;
           addUserMessage(chat, { role: "user", text: item.text, ...clientMessageTag(item.clientMessageId), steeredRunId: task.run.id, time: Date.now(),
+            ...(item.agent && { agent: item.agent }),
             ...(steerTz && { tz: steerTz }),
             ...(item.author && { author: item.author }),
             ...((item.from || item.agentOrigin) && { from: item.from ?? item.agentOrigin }),
@@ -2808,9 +2830,7 @@ export class Workspace {
       this.drain(chatId);
       return;
     }
-    const forceInterrupt = options?.mode === "interrupt";
-    const canSteer = !forceInterrupt && !!task.deliverSteer && !task.stopped && !task.ended && !item.text.startsWith("/") && !item.steerFailed;
-    if (canSteer) {
+    if (options?.mode !== "interrupt" && canSteerMessage(task, item)) {
       item.steer = true;
       this.save();
       await this.flushSteering(this.chat(chatId));
@@ -2839,6 +2859,9 @@ export class Workspace {
     if (this.closing || this.active.has(chatId) || this.isCompacting(chatId)) return;
     const list = this.queues.get(chatId);
     const chat = this.state.chats.find((c) => c.id === chatId);
+    // A steer that waited out its project turn is now a queued message. It must not jump
+    // over another bot's message when a later turn happens to have the same speaker.
+    if (chat?.projectChat) for (const item of list ?? []) item.steer = false;
     // Messages from one sender that wait together are read in one turn; someone else's, an outside agent's among them, keeps its own turn, in order.
     const ready = list?.filter(item => !item.heldAfterStop);
     const { first: next, rest } = ready ? takeBatch(ready, (item) => this.canSend(chat, item)) : {};
@@ -6724,7 +6747,8 @@ export class Workspace {
 
   async sendTurn(session, run, task, bot, input) {
     const chat = this.chat(run.chatId);
-    const allowSteer = !isGroup(chat) && run.scheduleId == null && !run.panelId;
+    // A project chat uses group sessions, but only one speaker answers a person's message.
+    const allowSteer = (!isGroup(chat) || (chat.projectChat && !run.reaction)) && run.scheduleId == null && !run.panelId;
     const onReady = allowSteer ? deliver => {
       task.hadSteer = true;
       task.deliverSteer = deliver;
@@ -7645,6 +7669,8 @@ export class Workspace {
       }
       return text;
     } catch (error) {
+      // Interrupt & send already aborted this session. A rejected send is not a second failure.
+      if (task.stopped) return "";
       failed = true;
       if (error?.code === "BOTKINS_SESSION_LOST") {
         const recovered = await this.recoverLost(session, chat, run);
@@ -8588,7 +8614,7 @@ export class Workspace {
       // race. Keep the person's unsent text in the queue, where Send now can release it.
       if (task.session?.interruptsForSteering) {
         for (const item of this.queues.get(chatId) ?? []) {
-          if (item.steer && !item.text.startsWith("/") && item.id !== releaseQueueItemId) {
+          if (item.steer && !item.text.startsWith("/") && matchesSteerTarget(task, item) && item.id !== releaseQueueItemId) {
             item.steer = false;
             item.heldAfterStop = true;
           }
