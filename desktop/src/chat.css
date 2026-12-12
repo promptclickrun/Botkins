@@ -33,7 +33,8 @@
   background: var(--hover);
   color: var(--ink);
 }
-.chathead .chathead-icon[aria-pressed="true"] {
+.chathead .chathead-icon[aria-pressed="true"],
+.chathead .chathead-details[aria-expanded="true"] {
   background: var(--active);
   color: var(--ink);
 }

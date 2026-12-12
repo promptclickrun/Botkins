@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import type { BotTask, Project, State, TaskActor, TaskPriority, TaskStatus } from "./types";
-import { Folded, WorkBar, WorkNeeds, type WorkNav } from "./WorkBar";
+import { Folded, WorkBar, type WorkNav } from "./WorkBar";
 import { ActorChip, TaskDrawer, type TaskDraft } from "./TaskDrawer";
 import {
   actorDisplayName,
@@ -537,7 +537,6 @@ export default function TasksPage({
           label: "New task",
           run: () => openNew({ status: "ready", kind: "task" }),
         }}
-        lede="Assign bots or people, route reviews, and track work across Board, List, Epics, and Inbox."
       />
 
       {/* Unified header: Project switcher, 4-view toggle, New epic */}
@@ -639,8 +638,6 @@ export default function TasksPage({
       {/* BOARD VIEW */}
       {view === "board" && (
         <>
-          <WorkNeeds state={state} openChat={openChat} openTask={(t) => openTask(t)} requestChanges={(t) => openTask(t, true)} fail={fail} />
-
           {/* Collapsible Epics strip */}
           {visibleEpics.length > 0 && (
             <section className="epic-strip-section" aria-label="Epics">

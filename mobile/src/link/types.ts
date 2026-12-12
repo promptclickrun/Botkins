@@ -2157,6 +2157,7 @@ export type Appearance = {
   textSize?: "small" | "default" | "large" | "larger";
   /** Backdrop behind Liquid Glass surfaces, on computers that support it. */
   backdrop?: "clean" | "mesh" | "botkins" | "grid";
+  thinkingStyle?: "coast" | "current" | "orbit";
   /** Missing on older computers means the desktop's usual default: on. */
   avatarAnimations?: boolean;
 };

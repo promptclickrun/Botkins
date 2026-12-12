@@ -24,7 +24,7 @@ try {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 880));
   const snapshot = () => page.evaluate(() => window.botkins.snapshot());
   const task = async (title) => (await snapshot()).tasks.find((t) => t.title === title);
-  const lane = (name) => page.getByRole("region", { name, exact: true });
+  const lane = (name) => page.getByRole("listitem", { name: new RegExp("^" + name + ", ") });
   async function shoot(name) {
     if (!shots) return;
     for (const theme of ["light", "dark"]) {
@@ -35,15 +35,15 @@ try {
     }
     await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "light" } }));
   }
-  await page.getByRole("navigation").getByRole("button", { name: "Work", exact: true }).click();
-  await page.getByRole("tab", { name: "Tasks", exact: true }).click();
-  await expect(page.getByRole("tab", { name: "Tasks", exact: true })).toHaveAttribute("aria-selected", "true");
+  const tasks = page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Tasks", exact: true });
+  await tasks.click();
+  await expect(tasks).toHaveAttribute("aria-current", "page");
 
   // Add a task to Later through the lane's Add button; it waits there.
   await lane("Later").getByRole("button", { name: "Add" }).click();
-  const dialog = page.locator("dialog.task-dialog");
+  const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Title").fill("Write a haiku about lists");
-  await dialog.getByLabel("Details").fill("Three lines. Reply with only the haiku.");
+  await dialog.getByLabel("Description").fill("Three lines. Reply with only the haiku.");
   await dialog.getByLabel("Priority").selectOption("high");
   await dialog.getByRole("button", { name: "Add task" }).click();
   await lane("Later").getByRole("button", { name: /Write a haiku about lists/ }).waitFor();
@@ -59,7 +59,7 @@ try {
   await expect.poll(async () => !!(await task("Write a haiku about task lists"))).toBe(true);
   const id = (await task("Write a haiku about task lists")).id;
   await page.evaluate((id) => window.botkins.moveTask(id, "done"), id);
-  await lane("Done").getByRole("button", { name: /Write a haiku about task lists/ }).waitFor();
+  await expect(lane("Done").locator(".task-tile-open")).toContainText("Write a haiku about task lists");
   await page.evaluate((id) => window.botkins.moveTask(id, "later"), id);
   await assert.rejects(page.evaluate((id) => window.botkins.moveTask(id, "working"), id), /start working on their own/);
 
@@ -73,7 +73,7 @@ try {
     const ran = await task("Write a haiku about task lists");
     assert.equal(ran.status, "review", ran.problem);
     assert.ok(ran.result.trim().length > 10, "the bot's reply is kept as the result");
-    await lane("Needs you").getByRole("button", { name: /Write a haiku about task lists/ }).click();
+    await lane("Review").locator(".task-tile-open", { hasText: "Write a haiku about task lists" }).click();
     await dialog.getByText("Result").waitFor();
     await shoot("tasks-review");
     await dialog.getByRole("button", { name: "Approve" }).click();

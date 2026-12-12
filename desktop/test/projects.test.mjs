@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace, readPersistedWorkspace } from "./starter.mjs";
 import { MAX_PROJECT_ARTIFACTS, PROJECT_ARTIFACTS, Projects, parseStatus } from "../desktop/projects.mjs";
-import { CAPABILITIES, PANEL_SQLITE, PANEL_SQLITE_CALLS, linkCapabilities } from "../desktop/runtime.mjs";
+import { CAPABILITIES, MODELS_REFRESH, PROVIDER_CLI_UPDATE, PANEL_SQLITE, PANEL_SQLITE_CALLS, linkCapabilities } from "../desktop/runtime.mjs";
 import { JOB_CALLS, PROJECT_JOBS } from "../desktop/jobs.mjs";
 import { CONTINUITY_MEMORY_METHODS, GOAL_METHODS, MEMORY_IMPORT_METHODS, PAYMENT_METHODS, PERMISSIONS_METHODS, PEOPLE_GRAPH_METHODS, PI_PACKAGE_METHODS, UPKEEP_METHODS, WORKFLOW_METHODS } from "../desktop/link/methods.mjs";
 import { decide } from "../desktop/providers/copilot/permissions.mjs";
@@ -249,7 +249,7 @@ test("artifacts on a project: attach, move to the front, take off, and one that 
   assert.equal(PROJECT_ARTIFACTS, "project-artifacts-v1");
   assert.ok(CAPABILITIES.includes(PROJECT_ARTIFACTS));
   // A paired device hears of it only when the link carries all three calls.
-  const gated = new Set(["workspace-files-v1", "agent-template-bundles-v1", "message-reactions-v1", "project-folders-v1", "project-mode-v1", "project-clone-v1", "project-jobs-v1", "project-chat-v1", "project-coordinator-v1", "decision-routing-v1", "model-router-v1", "task-roles-v1", "task-interject-v1", "task-pipelines-v1", "spaces-v1", "voice-history-v1", "voice-turns-v1", "market-refresh-v1", "mcp-apps-v1", "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", "marketplace-v2-v1", "a2ui-recipes-market-v1", "script-commands-v1", "mcp-catalog-v1", "chat-title-regeneration-v1", "chat-export-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "routine-runs-v1", "workflows-v1", "claude-artifacts-v1", "image-gen-v1", "channels-v1", "workspace-prune-v1", "tool-policy-v1", "permissions-v1", "payments-v1", "simulators-v1", "usage-export-v1", "usage-cost-v2", "node-remote-v1", "proactive-traces-v1", "background-sync-v1", "bot-voice-context-v1", "feed-brief-v1", "upkeep-v1", "goal-workspaces-v1", "continuity-v1", "panel-sqlite-v1", "timezones-v1", "memory-import-v1", "people-graph-v1", "chatgpt-banked-resets-v1", "models-refresh-v1", "provider-cli-update-v1", "agent-sender-v1"]);
+  const gated = new Set(["workspace-files-v1", "agent-template-bundles-v1", "message-reactions-v1", "project-folders-v1", "project-mode-v1", "project-clone-v1", "project-jobs-v1", "project-chat-v1", "project-coordinator-v1", "decision-routing-v1", "model-router-v1", "task-roles-v1", "task-interject-v1", "task-pipelines-v1", "spaces-v1", "voice-history-v1", "voice-turns-v1", "market-refresh-v1", "mcp-apps-v1", "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", "marketplace-v2-v1", "a2ui-recipes-market-v1", "script-commands-v1", "mcp-catalog-v1", "chat-title-regeneration-v1", "chat-export-v1", "mark-chats-read-v1", "stop-helper-v1", "child-work-v1", "routine-runs-v1", "workflows-v1", "claude-artifacts-v1", "image-gen-v1", "channels-v1", "workspace-prune-v1", "tool-policy-v1", "permissions-v1", "payments-v1", "simulators-v1", "usage-export-v1", "usage-cost-v2", "node-remote-v1", "proactive-traces-v1", "background-sync-v1", "bot-voice-context-v1", "feed-brief-v1", "upkeep-v1", "goal-workspaces-v1", "continuity-v1", "panel-sqlite-v1", "timezones-v1", "memory-import-v1", "people-graph-v1", "chatgpt-banked-resets-v1"]);
   assert.equal(linkCapabilities(new Set()).includes("chatgpt-banked-resets-v1"), false);
   assert.ok(linkCapabilities(new Set(["consumeProviderResetCredit"])).includes("chatgpt-banked-resets-v1"));
   assert.equal(linkCapabilities(new Set()).includes("task-interject-v1"), false);
@@ -293,6 +293,11 @@ test("artifacts on a project: attach, move to the front, take off, and one that 
   assert.ok(!linkCapabilities(new Set(["usageTurns"])).includes("usage-cost-v2"));
   assert.equal(linkCapabilities(new Set(["agents.template"])).includes("agent-template-bundles-v1"), false);
   assert.ok(linkCapabilities(new Set(["agents.template", "addBot"])).includes("agent-template-bundles-v1"));
+  gated.add(MODELS_REFRESH);
+  gated.add(PROVIDER_CLI_UPDATE);
+  gated.add("agent-sender-v1");
+  assert.ok(!linkCapabilities(new Set()).includes("agent-sender-v1"));
+  assert.ok(linkCapabilities(new Set(["send"])).includes("agent-sender-v1"));
   const withArtifacts = CAPABILITIES.filter((name) => !gated.has(name));
   const withoutArtifacts = withArtifacts.filter((name) => name !== PROJECT_ARTIFACTS);
   assert.deepEqual(linkCapabilities(new Set()), withoutArtifacts);
@@ -302,9 +307,6 @@ test("artifacts on a project: attach, move to the front, take off, and one that 
   assert.ok(linkCapabilities(new Set(["exportChatText"])).includes("chat-export-v1"));
   assert.ok(!linkCapabilities(new Set()).includes("chat-export-v1"));
   assert.ok(linkCapabilities(new Set(["markChatsRead"])).includes("mark-chats-read-v1"));
-  // A host keeps an outside agent's mark only when the link carries a send (link/methods.mjs AGENT_SENDER_CAPABILITY).
-  assert.ok(!linkCapabilities(new Set()).includes("agent-sender-v1"));
-  assert.ok(linkCapabilities(new Set(["send"])).includes("agent-sender-v1"));
   // A project's own chat is advertised only when the link can open it.
   assert.ok(!linkCapabilities(new Set()).includes("project-chat-v1"));
   assert.ok(linkCapabilities(new Set(["projectChat"])).includes("project-chat-v1"));

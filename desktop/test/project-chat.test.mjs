@@ -232,14 +232,15 @@ test("project chats accept attachments, pass them to answering agents, and add t
   );
 });
 
-test("project chats allow file mentions while ordinary group chats still refuse attachments", async (t) => {
+test("opening Studio before adding a project folder still allows file mentions", async (t) => {
   const { ws, log, dir } = setup(t);
   const folder = join(dir, "repo");
   mkdirSync(folder, { recursive: true });
   const readme = join(folder, "README.md");
   writeFileSync(readme, "Hello project");
-  const projectId = ws.projects.create({ name: "Repo", folder });
+  const projectId = ws.projects.create({ name: "Repo" });
   const id = ws.projects.projectChat(projectId, "pip");
+  ws.projects.editFolder(projectId, "add", folder);
 
   await ws.send(id, "Summarize #README.md", {
     agent: { botId: "pip" },

@@ -1,6 +1,6 @@
 // A project's Coordinator ("project-coordinator-v1"), in an isolated data folder. No model turns.
 // Opens a project with a coordinator and a Brief: the composer defaults to the coordinator, result cards show in the
-// project chat and open their thread, the Threads filters narrow the rail, the Brief is edited in place, and the
+// project chat and open their thread, the Threads filters narrow the list, the Brief is edited in place, and the
 // Coordinator section in the project's details picks the bot. Set BOTKINS_PC_SHOTS to a folder to save screenshots.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -78,12 +78,13 @@ try {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
 
   // 1. The project opens on its chat; the composer goes to the coordinator, not the last agent.
-  await sidebar("Work").click();
-  await page.getByRole("tab", { name: "Projects", exact: true }).click();
+  await sidebar("Projects").click();
   await page.getByRole("button", { name: /Website relaunch/ }).first().click();
-  const threads = page.getByRole("navigation", { name: "Threads in Website relaunch" });
-  await expect(threads).toBeVisible();
-  await expect(threads.getByRole("button", { name: /Pip coordinates/ })).toBeVisible();
+  const studio = page.locator(".project-workspace");
+  const studioTab = (name) => studio.getByRole("tab", { name, exact: true });
+  const threads = studio.getByRole("tabpanel", { name: "Threads" });
+  await expect(studioTab("Plan")).toHaveAttribute("aria-selected", "true");
+  await expect(studio.getByRole("button", { name: /Pip coordinates/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Agent for this message: Pip" })).toBeVisible();
 
   // 2. Result cards: a thread's and a task's, with their state.
@@ -93,19 +94,32 @@ try {
   await expect(cards.nth(1)).toContainText("started by the coordinator");
   await expect(cards.nth(2)).toContainText("Ready for review");
 
-  // 3. The Brief reads in the right rail, and is edited in place.
-  const context = page.getByRole("complementary", { name: "Project context" });
+  // 3. The Brief is edited in place on the Plan tab.
+  const context = studio.getByRole("tabpanel", { name: "Plan" });
   await expect(context.getByRole("heading", { name: "Brief" })).toBeVisible();
   await expect(context).toContainText("Use the existing CMS.");
   await expect(context).toContainText("by Pip");
   await shot("coordinator-chat");
   await context.getByRole("button", { name: "Edit the brief" }).click();
   await context.getByRole("textbox", { name: "Brief" }).fill("# Goals\nShip before spring.\n\n# Decisions\nUse the existing CMS.\nPricing goes above the fold.");
+  await studioTab("Files").click();
+  await studioTab("Plan").click();
+  await expect(context.getByRole("textbox", { name: "Brief" })).toHaveValue(/Pricing goes above the fold\./);
   await context.getByRole("button", { name: "Save" }).click();
   await expect(context).toContainText("Pricing goes above the fold.");
   await expect(context).toContainText("by you");
 
-  // 4. The Threads filters narrow the rail.
+  // 4. Keep the draft across the five sections and the chat toggle.
+  const draft = studio.locator(".composer-editor textarea");
+  await draft.fill("Keep this draft while I check the project.");
+  await studio.getByRole("button", { name: "Hide project chat" }).click();
+  await studio.getByRole("button", { name: "Show project chat" }).click();
+  for (const label of ["Tasks", "Files", "Activity", "Threads"]) {
+    await studioTab(label).click();
+    await expect(studioTab(label)).toHaveAttribute("aria-selected", "true");
+    await expect(draft).toHaveValue("Keep this draft while I check the project.");
+  }
+  await draft.fill("");
   const filters = threads.getByRole("radiogroup", { name: "Show threads" });
   await filters.getByRole("radio", { name: /Coordinator/ }).click();
   await expect(threads.getByRole("button", { name: /Competitor research/ })).toBeVisible();
@@ -120,11 +134,14 @@ try {
 
   // 5. A thread's card opens the thread.
   await cards.nth(1).getByRole("button").click();
+  await expect(studio.locator(".studio-chat-dock")).toContainText("Three launched redesigns.");
+  await shot("coordinator-research");
   await expect(threads.getByRole("button", { name: /Competitor research/ })).toHaveAttribute("aria-current", "page");
   await threads.getByRole("button", { name: /Project chat/ }).click();
 
   // 6. The Coordinator section in the project's details picks the bot; the composer follows.
-  await threads.getByRole("button", { name: /Pip coordinates/ }).click();
+  await studioTab("Plan").click();
+  await studio.getByRole("button", { name: /Pip coordinates/ }).click();
   await expect(page.getByRole("heading", { name: "Website relaunch", level: 1 })).toBeVisible();
   const picker = page.getByRole("radiogroup", { name: "Coordinator" });
   await expect(picker.getByRole("radio", { name: /Pip/ })).toHaveAttribute("aria-checked", "true");

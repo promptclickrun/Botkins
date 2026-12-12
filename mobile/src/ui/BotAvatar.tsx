@@ -331,18 +331,26 @@ function eyeMarks({ head, ink }: ResolvedLook, eyes: BotkinClip["eyes"]) {
   return { open, drawn, place: `translate(${head.tx} ${head.ty}) scale(${head.scale})` };
 }
 
-/** The same idle artwork without any motion subscriptions, for the short-lived voice melt. */
+/** Still artwork for the voice transition and the slider, without avatar motion subscriptions. */
 export type BotkinTexture = { look: ResolvedLook; decoded: ReadonlyMap<FaceImage, ImageRef> };
 
-export function StillBotkin({ texture, size }: { texture: BotkinTexture; size: number }) {
+export function StillBotkin({ texture, size, sleeping, placeEyes }: {
+  texture: { look: ResolvedLook; decoded?: BotkinTexture["decoded"] };
+  size: number;
+  sleeping?: boolean;
+  placeEyes?: (eyes: ReactNode) => ReactNode;
+}) {
   const { look, decoded } = texture;
-  const { open, drawn, place } = eyeMarks(look, look.eyes);
+  const { open, drawn, place } = eyeMarks(look, sleeping ? "sleepy" : look.eyes);
+  const eyes = (
+    <Svg width={size} height={size} viewBox={BOX} style={fill}>
+      <G transform={place}>{drawn}{open}</G>
+    </Svg>
+  );
   return (
     <View style={{ width: size, height: size }}>
       <Head look={look} size={size} decoded={decoded} />
-      <Svg width={size} height={size} viewBox={BOX} style={fill}>
-        <G transform={place}>{drawn}{open}</G>
-      </Svg>
+      {placeEyes ? placeEyes(eyes) : eyes}
     </View>
   );
 }

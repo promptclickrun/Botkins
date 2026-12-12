@@ -14,7 +14,7 @@ import {
   TOOL_LOADING_VALUES,
   toolLoadingField,
 } from "./tool-defer.mjs";
-import { carouselOrderField, chatChipOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY, usageViewsField } from "./link/settings-sync.mjs";
+import { carouselOrderField, chatChipOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY, THINKING_STYLES, usageViewsField } from "./link/settings-sync.mjs";
 import { taskFiltersField } from "./link/task-factory.mjs";
 import { backgroundSyncField, defaultBackgroundSync } from "./background-sync.mjs";
 import { defaultSourceRecordTypes, sourceRecordTypesField } from "./source-record-types.mjs";
@@ -183,6 +183,7 @@ export const FONT_IDS = THEMES.fonts.map((font) => font.id);
 export const DEFAULT_FONT = THEMES.defaultFont;
 export const TEXT_SIZES = ["small", "default", "large", "larger"];
 export const BACKDROPS = ["clean", "mesh", "botkins", "grid"];
+export { THINKING_STYLES };
 export const DEFAULT_BACKDROP = "clean";
 export const AGENT_MESSAGE_MODES = ["canvas", "bubbles"];
 export const DEFAULT_AGENT_MESSAGES = "canvas";
@@ -223,6 +224,7 @@ export function appearanceField(saved) {
   if (!isContrast(appearance.contrast)) appearance.contrast = 0;
   if (!TEXT_SIZES.includes(appearance.textSize)) appearance.textSize = "default";
   if (!BACKDROPS.includes(appearance.backdrop)) appearance.backdrop = DEFAULT_BACKDROP;
+  if (!THINKING_STYLES.includes(appearance.thinkingStyle)) appearance.thinkingStyle = "coast";
   // The font works the same way, in `fontPicked`: the system's face until the person picks one.
   // Before that was kept, any saved font but the old usual one counts as a pick.
   const font = FONT_IDS.includes(value.font) ? value.font : null;
@@ -254,22 +256,16 @@ export function canvasColor(appearance, dark) {
  * menu, or in Settings › Side menu.
  */
 export const SIDEBAR = ["Home", "Today", "Chats", "Work", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"];
-/**
- * The places a new menu shows: the phone's bar. Home is shown as Main and Chats as Threads
- * (src/places.ts placeLabel); All follows them. Today, Spaces and the rest are tiles on All until
- * the person pins them.
- */
-export const SIDEBAR_USUAL = ["Home", "Chats", "Work"];
+/** Default desktop pins. A saved hidden list always wins, including an empty one. */
+export const SIDEBAR_USUAL = ["Home", "Chats", "Work", "Projects", "Tasks", "Spaces"];
 /** The six places of a side menu from before places could be taken off it: it showed them all, and the spaces. */
 const SIDEBAR_BEFORE = ["Home", "Today", "Chats", "Work", "Wiki", "Market"];
-/** The usual side menu shows icons only; a person opens it with its button, the shortcut or Settings › Side menu. */
-const ICONS_ONLY = true;
+const ICONS_ONLY = false;
 const places = (list) => [...new Set(list.filter((item) => SIDEBAR.includes(item)))];
 
 /**
  * The places off the menu for a setting saved before `hidden` was kept. A person who had put the
- * six places in their own order keeps all six on the menu; one who never did gets the usual, shorter
- * menu. Either way the places added since start off the menu.
+ * six places in their own order keeps all six on the menu; one who never did gets today's menu.
  */
 function hiddenBefore(order) {
   const six = places(order).filter((item) => SIDEBAR_BEFORE.includes(item));
@@ -396,6 +392,7 @@ export const defaultSettings = {
     textSize: "default",
     // Selectable backdrop behind the glass UI: "clean" keeps the solid theme surface.
     backdrop: "clean",
+    thinkingStyle: "coast",
     // One of the fonts in desktop/themes.json: the system's face until the person picks one
     // (fontPicked). "botkins" is the design kit's pairing.
     font: "system",
@@ -573,6 +570,7 @@ export function changeSettings(settings, patch) {
           !isContrast(appearance.contrast) ||
           !TEXT_SIZES.includes(appearance.textSize) ||
           !BACKDROPS.includes(appearance.backdrop) ||
+          !THINKING_STYLES.includes(appearance.thinkingStyle) ||
           !FONT_IDS.includes(appearance.font) ||
           typeof appearance.avatarAnimations !== "boolean" ||
           !Object.hasOwn(LIGHT_BACKGROUNDS, appearance.lightBackground) ||

@@ -1,4 +1,5 @@
 export const SYNC_SETTINGS_CAP: "sync-settings-v1";
+export const THINKING_STYLES: readonly ["coast", "current", "orbit"];
 
 export type SyncedChatDisplay = {
   steps: "open" | "folded" | "failed";

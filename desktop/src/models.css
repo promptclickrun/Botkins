@@ -506,7 +506,8 @@ p.mp-providers {
 }
 .mp-controls-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 8px;
   min-height: 18px;
@@ -520,10 +521,34 @@ p.mp-providers {
   color: var(--muted);
 }
 .mp-controls-val {
+  display: flex;
+  margin-left: auto;
+  align-items: center;
+  min-height: 24px;
+  gap: 3px;
+  text-align: right;
+  overflow-wrap: anywhere;
   font-size: calc(12px * var(--text-scale));
   font-weight: 600;
   color: var(--accent-text);
-  white-space: nowrap;
+}
+.mp-effort-reset {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.mp-effort-reset:hover,
+.mp-effort-reset:focus-visible {
+  color: var(--ink);
+  background: var(--hover);
 }
 .mp-thinking-auto {
   height: 54px;
@@ -545,9 +570,19 @@ p.mp-providers {
   color: var(--warning);
 }
 
-.ts-wrap {
+.ts-preview {
   display: grid;
-  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 12px;
+  padding: 4px;
+}
+.ts-preview > .lg-segmented {
+  justify-self: start;
+}
+.ts-wrap {
+  min-width: 0;
+  container-type: inline-size;
 }
 .ts-wrap.is-disabled {
   opacity: 0.55;
@@ -555,134 +590,78 @@ p.mp-providers {
 }
 .ts-track {
   position: relative;
-  height: 54px;
-  border-radius: 999px;
-  touch-action: none;
-  user-select: none;
-  cursor: pointer;
-}
-.ts-rail {
-  position: absolute;
-  inset: 0;
-  border-radius: 999px;
+  height: clamp(70px, 17cqw, 86px);
+  border-radius: 14px;
   overflow: hidden;
-  pointer-events: none;
-  background: color-mix(in srgb, var(--surface) 78%, var(--canvas));
-  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
-  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--ink) 8%, transparent);
+  touch-action: pan-y;
+  user-select: none;
+  cursor: grab;
 }
-.ts-track.is-dragging {
+.ts-track canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.ts-track:active {
   cursor: grabbing;
 }
-.ts-fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  border-radius: 999px;
-  pointer-events: none;
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--accent) 10%, transparent),
-    color-mix(in srgb, var(--accent) 26%, transparent)
-  );
-  transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
-}
-.ts-track.is-dragging .ts-fill {
-  transition: none;
-}
-.ts-bubble {
-  position: absolute;
-  left: 0;
-  border-radius: 50%;
-  pointer-events: none;
-  background: radial-gradient(
-    circle at 35% 30%,
-    color-mix(in srgb, #fff 55%, var(--accent-soft)),
-    color-mix(in srgb, var(--accent) 24%, transparent)
-  );
-  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
-  will-change: transform, opacity;
-}
-.ts-ticks {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-.ts-tick {
-  position: absolute;
-  top: 50%;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-  background: color-mix(in srgb, var(--ink) 22%, transparent);
-  transition: background 150ms ease, opacity 150ms ease;
-}
-.ts-tick.is-past {
-  background: color-mix(in srgb, var(--accent) 55%, transparent);
-}
-.ts-tick.is-active {
-  opacity: 0;
+.ts-track:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .ts-knob {
   position: absolute;
-  top: 50%;
-  width: 44px;
-  height: 44px;
+  left: 0;
+  top: 56%;
+  width: clamp(44px, 10cqw, 50px);
+  box-sizing: border-box;
+  aspect-ratio: 1;
   border-radius: 50%;
   display: grid;
   place-items: center;
   pointer-events: none;
-  background: var(--raised);
-  border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
-  box-shadow:
-    0 2px 8px color-mix(in srgb, var(--ink) 18%, transparent),
-    inset 0 1px 0 color-mix(in srgb, #fff 35%, transparent);
-  transform: translate(-50%, -50%);
-  transition: left 200ms cubic-bezier(0.22, 1, 0.36, 1), transform 140ms ease, box-shadow 140ms ease;
+  background: linear-gradient(150deg, #fffffff5, #e7e6ff9e);
+  backdrop-filter: blur(6px);
+  border: 1px solid #ffffffcf;
+  box-shadow: 0 0 0 4px #ffffff27, 0 2px 10px #14163470, inset 0 1px 3px #fff;
 }
-.ts-track.is-dragging .ts-knob {
-  transition: transform 120ms ease, box-shadow 120ms ease;
-  transform: translate(-50%, -50%) scale(1.06);
-  box-shadow:
-    0 4px 14px color-mix(in srgb, var(--accent) 30%, transparent),
-    0 2px 6px color-mix(in srgb, var(--ink) 20%, transparent);
+.ts-knob .botkin-face {
+  translate: var(--gaze, 0) 0;
 }
-.ts-knob.is-hot {
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-}
-.ts-dot {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--accent);
+.ts-knob .botkin-typing {
+  display: none;
 }
 .ts-stops {
   display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 2px;
-  padding: 0 2px;
+  padding-top: 3px;
 }
 .ts-stop {
-  flex: 1 1 0;
+  flex: 1 1 auto;
   min-width: 0;
+  max-width: 64px;
   border: 0;
   background: transparent;
-  padding: 3px 2px;
+  padding: 3px 0;
+  min-height: 26px;
   border-radius: 6px;
   font-family: inherit;
-  font-size: calc(11px * var(--text-scale));
-  font-weight: 500;
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
   line-height: 1.2;
   color: var(--muted);
   text-align: center;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: break-word;
   cursor: pointer;
   transition: color 120ms ease, background 120ms ease;
 }
-.ts-stop:hover:not(:disabled) {
+.ts-stop:only-child {
+  margin: auto;
+}
+.ts-stop:hover:not(:disabled),
+.ts-stop:focus-visible {
   color: var(--ink);
   background: var(--hover);
 }
@@ -753,9 +732,6 @@ p.mp-providers {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ts-fill,
-  .ts-knob,
-  .ts-tick,
   .ts-stop,
   .ts-fast-btn {
     transition: none;

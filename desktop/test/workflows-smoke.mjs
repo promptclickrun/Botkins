@@ -194,7 +194,7 @@ try {
   await page.locator("main").getByRole("button", { name: /^Spaces/ }).first().click();
   await page.getByRole("heading", { name: "All spaces", exact: true }).waitFor();
   // Unfold the side column if collapsed so .sidecol .spacenav renders
-  const unfoldSpaces = page.getByRole("button", { name: /Show the spaces/i });
+  const unfoldSpaces = page.getByRole("button", { name: "Show side column", exact: true });
   if (await unfoldSpaces.isVisible().catch(() => false)) {
     await unfoldSpaces.click();
   }
@@ -214,7 +214,7 @@ try {
     await page.screenshot({ path: join(qa, "spaces-sidecol.png") });
   }
   // Fold side column back so the existing Work tablist assertion runs in its default layout
-  const foldSpaces = page.getByRole("button", { name: /Hide the spaces/i });
+  const foldSpaces = page.getByRole("button", { name: "Hide side column", exact: true });
   if (await foldSpaces.isVisible().catch(() => false)) {
     await foldSpaces.click();
   }

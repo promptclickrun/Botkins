@@ -584,6 +584,7 @@ botkins wiki export --format zip --output ~/Documents
 ```sh
 botkins preferences show
 botkins preferences set appearance.theme dark
+botkins preferences set appearance.thinkingStyle orbit
 botkins preferences set clarificationInstructions --file ask-first.txt
 botkins preferences set teamwork on --yes
 botkins usage show --days 7

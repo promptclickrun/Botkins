@@ -3,7 +3,6 @@ import { AudioLines, ChevronRight, CirclePause, Clock, FileText, Monitor, Plus, 
 import { BotAvatar, type AvatarState } from "./Avatar";
 import { activityLabel } from "./botkins";
 import { cadenceSummary, routineItems, whenLabel } from "./Routines";
-import { TodoItems } from "./ChatActivity";
 import { shortTime } from "./Pages";
 import type { Artifact, Bot, State, Todo } from "./types";
 import "./chatside.css";
@@ -54,7 +53,7 @@ function useMade(botId: string, chatId: string, revision: number) {
 
 /**
  * The bot's card beside a one-bot chat: who it is and what it is doing, the ways to reach it (Talk,
- * Thread, Bot page), the computer it works on, then this chat, its todos and people, what is coming
+ * Thread, Bot page), the computer it works on, then this chat, its people, what is coming
  * up and what the bot made here.
  */
 export default function ChatSide({
@@ -93,7 +92,6 @@ export default function ChatSide({
   // Soonest first; paused and finished routines sink to the end.
   const items = routineItems(state, bot.id).sort((a, b) => (a.entry.nextAt ?? Infinity) - (b.entry.nextAt ?? Infinity));
   const d = details;
-  const done = d?.todos.filter((t) => t.status === "done").length ?? 0;
   const showChat = d && (d.model || d.context || d.compact || d.reset);
   const made = useMade(bot.id, chatId ?? "", state.artifacts?.revision ?? 0);
   const doing = activityLabel(face);
@@ -205,17 +203,6 @@ export default function ChatSide({
                 )}
               </div>
             )}
-          </div>
-        </section>
-      )}
-
-      {d && d.todos.length > 0 && (
-        <section className="page-section chat-side-todos" aria-label="Todos">
-          <h3 className="group-label">
-            Todos · {done} of {d.todos.length}
-          </h3>
-          <div className="group padded">
-            <TodoItems todos={d.todos} />
           </div>
         </section>
       )}

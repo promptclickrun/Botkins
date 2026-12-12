@@ -713,6 +713,10 @@ Throughput and stuck tasks are worked out on each device from `task.stageHistory
 - **A task waits on you.** When a task newly waits on a person (a review or pipeline gate they must pass, a task assigned to them, or for a member one of theirs that is blocked), that person's devices get one alert by their "A bot needs me" choice: `{ k: "task", ti: <task id>, c?: <its chat> }`. The same wait is told once; a new one (sent back, the next gate) is told again. A phone from before opens the chat; a newer one opens the task.
 - **Jobs.** With the coordinator, the New jobs composer is retired: work starts from the project chat. The jobs calls stay for worktree threads, Bring in and Catch up.
 
+### Thinking style
+
+`settings.appearance.thinkingStyle` syncs like `backdrop` through `setPreferences`. It accepts `coast`, `current` or `orbit`. Missing or invalid saved values use `coast`. `avatarAnimations` remains local to each device.
+
 ### Work in chat ("work-in-chat-v1")
 
 Settings › Chat › Work in chat replaced the pair Steps and Thinking on both apps (direction C of the work display, 2026-12-09). It is one synced choice in `settings.chatDisplay` (`sync-settings-v1`): `work: "off" | "lines" | "full"`. Off draws no line under a reply (the work stays in the message's menu and the rail); Lines (the default) is one quiet line under a reply that opens in place; Full opens that line by default. How a turn's work is drawn is `desktop/src/shared/workStory.ts`.

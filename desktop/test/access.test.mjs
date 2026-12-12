@@ -111,6 +111,7 @@ test("group chats in a project need access for every member, and can't use a fol
   mkdirSync(repo);
   const coding = ws.projects.add(repo);
   ws.setPreferences({ access: { allBots: true } });
+  assert.throws(() => ws.projects.editFolder(migration, "add", repo), /Group chats take text only/);
   assert.throws(() => ws.projects.setChatProject(group, coding), /Group chats .* project folder/);
   ws.setPreferences({ access: { allBots: false } });
   ws.access.setBotAccess("pip", { projects: [] });

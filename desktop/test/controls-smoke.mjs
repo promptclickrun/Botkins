@@ -41,15 +41,14 @@ const snap = () => page.evaluate(() => window.botkins.snapshot());
 const dialog = () => page.getByRole("dialog");
 const wait = (fn) =>
   expect.poll(fn, { timeout: 120000, intervals: [100, 250, 500] });
-// The model picker (src/ModelPicker.tsx): a listbox of models grouped by provider, and the thinking levels as radios.
+// The model picker (src/ModelPicker.tsx): a listbox grouped by provider and a slider of real effort levels.
 const listbox = () => dialog().getByRole("listbox", { name: "Model", exact: true });
 const choice = (m) =>
   listbox().getByRole("group", { name: m.providerName, exact: true }).getByRole("option", { name: m.name, exact: true });
 const inherit = (name) => listbox().getByRole("option", { name, exact: true });
-const levels = () => dialog().getByRole("radiogroup", { name: "Thinking level" });
-/** Moves the thinking level with the keyboard, from the level that is checked. */
+const levels = () => dialog().getByRole("slider", { name: "Thinking level" }).first();
 async function level(...keys) {
-  await levels().getByRole("radio", { checked: true }).focus();
+  await levels().focus();
   for (const key of keys) await page.keyboard.press(key);
 }
 const EFFORTS = { xhigh: "Extra high", max: "Max", none: "None", minimal: "Minimal" };
@@ -125,13 +124,42 @@ try {
   await dialog().getByLabel("Search models").fill("");
   await choice(model).click();
   await expect(choice(model)).toHaveAttribute("aria-selected", "true");
-  await level("Home", "ArrowRight");
-  await expect(levels().getByRole("radio", { name: effortLabel(model.efforts[0]), exact: true })).toBeChecked();
+  await level("End", "Home");
+  await expect(levels()).toHaveAttribute("aria-valuetext", effortLabel(model.efforts[0]));
   await button("Save model").click();
   await wait(async () => (await snap()).settings.model.reasoningEffort).toBe(
     model.efforts[0],
   );
   await page.getByRole("tab", { name: "Appearance", exact: true }).click();
+  const thinking = dialog().getByRole("radiogroup", { name: "Thinking style" });
+  await thinking.getByRole("radio", { name: "Orbit" }).click();
+  await wait(async () => (await snap()).settings.appearance.thinkingStyle).toBe("orbit");
+  const preview = dialog().getByRole("slider", { name: "Thinking preview" });
+  await preview.scrollIntoViewIfNeeded();
+  await preview.press("End");
+  await preview.press("ArrowLeft");
+  await expect(preview).toHaveAttribute("aria-valuetext", "High");
+  assert.equal((await snap()).settings.model.reasoningEffort, model.efforts[0], "preview leaves the model alone");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await preview.press("Home");
+  const picture = () => preview.locator("canvas").evaluate((c) => c.toDataURL());
+  const still = await picture();
+  await page.waitForTimeout(200);
+  assert.equal(still === await picture(), true, "no idle frames with reduced motion");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect.poll(async () => still !== await picture()).toBe(true);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const hidden = await picture();
+  await page.waitForTimeout(200);
+  assert.equal(hidden === await picture(), true, "a hidden window stops the scene");
+  await page.evaluate(() => {
+    delete document.visibilityState;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect.poll(async () => hidden !== await picture()).toBe(true);
   await dialog().getByRole("radiogroup", { name: "Light or dark" }).getByRole("radio", { name: "Dark", exact: true }).click();
   await dialog().getByRole("radiogroup", { name: "Theme" }).getByRole("radio", { name: "Bluebell", exact: true }).click();
   await wait(async () => (await snap()).settings.appearance.colorTheme).toBe("bluebell");
@@ -179,7 +207,7 @@ try {
   await page.keyboard.press("ArrowUp");
   await expect(inherit("Use the bot's default")).toHaveAttribute("aria-selected", "true");
   await choice(model).click();
-  await level("Home", "ArrowRight");
+  await level("End", "Home");
   await record("chat-model");
   await button("Save model").click();
   await wait(async () => (await snap()).chats[0].model?.reasoningEffort).toBe(
@@ -281,8 +309,8 @@ try {
   await button("Save model").click();
   await button("Close dialog").click();
   await button("Settings").click();
-  await level("Home");
-  await expect(levels().getByRole("radio", { name: "Default", exact: true })).toBeChecked();
+  await dialog().getByRole("button", { name: "Reset thinking to default" }).first().click();
+  await expect(dialog().locator(".mp-controls-val").first()).toContainText("Default");
   await button("Save model").click();
   await button("Close dialog").click();
   const count = (await snap()).runs.length;

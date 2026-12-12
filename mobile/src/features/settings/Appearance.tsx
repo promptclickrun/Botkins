@@ -9,6 +9,8 @@ import { AGENT_BUBBLE_SWATCHES, contrastInk, isValidHexColor, resolveAgentBubble
 import { useMember, usePart, useSettings } from "@/state/hooks";
 import { ANIMATIONS_TITLE, animationsSubtitle } from "@/state/avatarPrefs";
 import { type Prefs, setPrefs, usePrefs } from "@/state/prefs";
+import { ThinkingSlider, useThinkingViewport } from "@/features/models/ThinkingSlider";
+import { thinkingStyles } from "@/features/models/thinkingScene";
 import { BACKDROPS, type BackdropDef, BackdropLayer, BotAvatar, brand, Button, type Colors, DEFAULT_FONT, Field, type FontId, fontsFor, Glass, Group, IconTile, Label, Page, radius, Row, Segmented, Slider, space, T, Tap, TEXT_SIZES, THEMES, type ThemeDef, themeById, tint, useTheme } from "@/ui";
 
 const MODES: { value: Prefs["mode"]; label: string }[] = [
@@ -414,6 +416,9 @@ export default function Appearance() {
   const nameTag = usePrefs((prefs) => prefs.nameTag);
   const mainChat = usePrefs((prefs) => prefs.mainChat);
   const avatarAnimations = usePrefs((prefs) => prefs.avatarAnimations);
+  const thinkingStyle = usePrefs((prefs) => prefs.thinkingStyle);
+  const [effort, setEffort] = useState("medium");
+  const viewport = useThinkingViewport();
   const paired = !!useSettings();
   const member = useMember();
   const computerName = usePart("meta")?.name?.trim();
@@ -437,7 +442,7 @@ export default function Appearance() {
   };
 
   return (
-    <Page title="Appearance" quietLink>
+    <Page title="Appearance" quietLink onScroll={viewport.measure} onViewportChange={viewport.measure}>
       {/* The live preview: every choice below shows here as it is made. */}
       <View style={{ gap: space.xs }}>
         <TextPreview />
@@ -481,6 +486,13 @@ export default function Appearance() {
             </View>
           ))}
         </View>
+      </View>
+
+      <View style={{ gap: space.md }}>
+        <Label style={{ marginBottom: 0 }}>Thinking style</Label>
+        <Segmented options={thinkingStyles.map(({ id, name }) => ({ value: id, label: name }))} value={thinkingStyle} onChange={(thinkingStyle) => setPrefs({ thinkingStyle })} />
+        <ThinkingSlider label="Thinking preview" viewport={viewport} levels={["none", "low", "medium", "high", "xhigh"]} value={effort}
+          bot={{ id: "preview", look: { head: "dune", palette: "original" } }} onChange={setEffort} />
       </View>
 
       <View style={{ gap: space.md }}>

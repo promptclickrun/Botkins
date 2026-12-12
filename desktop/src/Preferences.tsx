@@ -7,6 +7,8 @@ import { Check } from "lucide-react";
 import { Button, Slider } from "glisse";
 import type { Preferences as Values, Appearance, BackdropId, HarnessStatus, QuickChatStatus, TaskLimits } from "./types";
 import { BackdropPreview } from "./Backdrop";
+import { ThinkingSlider } from "./ThinkingSlider";
+import { thinkingStyles, thinkingStyleOf } from "./shared/thinkingScene";
 import { GlassSegmented, tabWidthCss } from "./GlisseUI";
 import { ProviderInstall } from "./ProviderSetup";
 import { formatShortcutForDisplay, keyEventToAccelerator } from "./quickChatShortcut";
@@ -450,7 +452,7 @@ function rove(e: KeyboardEvent<HTMLElement>) {
 }
 
 /** A few choices side by side, one of them on. */
-export function Choices<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { id: T; name: string }[]; onChange: (id: T) => void }) {
+export function Choices<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly { id: T; name: string }[]; onChange: (id: T) => void }) {
   return (
     <GlassSegmented
       aria-label={label}
@@ -533,6 +535,8 @@ export function AppearanceSettings({ settings, change, fail }: Props) {
   const agentBubble = a.agentBubble && a.agentBubble !== "theme" ? a.agentBubble : "theme";
   const [agentHex, setAgentHex] = useState(agentBubble === "theme" ? AGENT_BUBBLE_SWATCHES[1].hex : agentBubble);
   const [contrast, setContrast] = useState(a.contrast ?? 0);
+  const [effort, setEffort] = useState("medium");
+  const thinkingStyle = thinkingStyleOf(a.thinkingStyle);
   // The slider draws as it moves and saves once it rests. While a save waits, an older saved value
   // coming back never moves the slider under the person's hand.
   const pending = useRef<{ timer: number; value: number } | null>(null);
@@ -802,6 +806,15 @@ export function AppearanceSettings({ settings, change, fail }: Props) {
         </div>
       </Group>
       <Group title="Avatars">
+        <Row label="Thinking style" stacked>
+          {(id) => (
+            <div id={id} className="ts-preview">
+              <Choices label="Thinking style" options={thinkingStyles} value={thinkingStyle} onChange={(thinkingStyle) => update({ thinkingStyle })} />
+              <ThinkingSlider preview={thinkingStyle} label="Thinking preview" levels={["none", "low", "medium", "high", "xhigh"]}
+                value={effort} onChange={setEffort} bot={{ id: "preview", look: { head: "dune", palette: "original" } }} />
+            </div>
+          )}
+        </Row>
         <SwitchRow
           label="Avatar animations"
           checked={a.avatarAnimations !== false}

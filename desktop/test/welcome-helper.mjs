@@ -92,7 +92,7 @@ export const opensOnBot = (page) =>
 export async function goHome(page) {
   await page.locator(".chathead").waitFor({ timeout: 15000 }).catch(() => {});
   if (!(await page.locator(".chathead").count())) return page;
-  const show = page.getByRole("button", { name: "Show your bots", exact: true });
+  const show = page.getByRole("button", { name: "Show side column", exact: true });
   if (await show.count()) await show.click();
   await page.getByRole("complementary", { name: "Your bots" }).waitFor();
   return page;

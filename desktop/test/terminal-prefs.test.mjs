@@ -70,7 +70,7 @@ test("preferences: a fixed list of keys, a value that fits, and a log line with 
   assert.match(shown.out, /^approval +ask$/m);
   assert.match(shown.out, /^clarificationInstructions +""$/m);
   assert.match(shown.out, /^notifications\.quietHours\.from +22:00$/m);
-  assert.match(shown.out, /^sidebar\.collapsed +on$/m);
+  assert.match(shown.out, /^sidebar\.collapsed +off$/m);
   const all = (await botkins(["preferences", "show", "--json"])).json();
   assert.deepEqual(Object.keys(all), PREFERENCE_KEYS);
   assert.equal(all.approval, "ask");
@@ -577,6 +577,14 @@ test("mac-tools: on a computer that is not a Mac the app's own answer is passed 
   assert.deepEqual(await changes(), ["macTools.set mail to off"]);
 });
 
+test("preferences set changes the thinking scene and refuses unknown styles", { skip }, async (t) => {
+  const { botkins } = await service(t);
+  const set = (style) => botkins(["preferences", "set", "appearance.thinkingStyle", style, "--json"]);
+  assert.equal((await set("orbit")).json().value, "orbit");
+  assert.equal((await set("flux")).exit, 1);
+  assert.ok((await botkins(["preferences", "set", "--help"])).out.includes("appearance.thinkingStyle"));
+});
+
 test("the commands are in `botkins help --json`, and the lists of the command line are the service's", { skip }, async (t) => {
   const { botkins } = await service(t);
   const help = (await botkins(["help", "--json"])).json();
@@ -710,4 +718,3 @@ test("preferences: harnessEngine defaults to next, records explicit pick on set,
   const bad = await botkins(["preferences", "set", "harnessEngine", "legacy"]);
   assert.notEqual(bad.exit, 0);
 });
-
