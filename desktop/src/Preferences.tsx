@@ -36,7 +36,7 @@ const OTHER_HARNESSES: { id: HarnessId; name: string }[] = [
 ];
 const HARNESS_HELP: Record<HarnessId, string> = {
   copilot: "Runs every model on the Copilot SDK with shared tools and skills.",
-  provider: "Each model uses its provider's own CLI (Codex, Claude Code, Copilot SDK, OpenCode).",
+  provider: "Each model uses its provider's own command-line tools.",
   pi: "Pi runs every model on its own plan (Copilot Auto uses Copilot SDK).",
   botkins: "Botkins' default harness for every model and plan, powered by the Next engine (Copilot Auto uses Copilot SDK).",
 };
@@ -495,7 +495,7 @@ export function ThinkingStyleSettings({ settings, change, fail, bot }: Props & {
  * styles, so it changes with them. Nothing in it moves.
  */
 export function AppearanceStudio({ appearance, bot }: { appearance: Appearance; bot?: Bot }) {
-  const { agentBubble = "theme", agentMessages, avatarAnimations } = appearance;
+  const { agentBubble = "theme", agentMessages } = appearance;
   const backdrop = backdropOf(appearance.backdrop);
   const custom = agentMessages === "bubbles" && agentBubble !== "theme";
   return (
@@ -505,7 +505,7 @@ export function AppearanceStudio({ appearance, bot }: { appearance: Appearance; 
         <div className="studio-chat">
           <article className="user">How far is the beach?</article>
           <div className={"agent-msg-preview" + (agentMessages === "bubbles" ? " is-bubble" : "") + (custom ? " is-custom" : "")} style={custom ? { background: agentBubble, color: inkOn(agentBubble) } : undefined}>
-            {bot && <BotAvatar bot={bot} size={36} animated={avatarAnimations !== false} />}
+            {bot && <BotAvatar bot={bot} size={36} />}
             <span>{bot && <small>{bot.name}</small>}Five minutes on foot.</span>
           </div>
         </div>
@@ -672,7 +672,7 @@ export function AppearanceSettings({ settings, change, fail, bot, open, manageCo
       </Group>
       <Group title="Your messages">
         <SwitchRow
-          label="Use the theme's color"
+          label="Use theme color for your messages"
           checked={a.bubble === "theme"}
           onChange={(on) => void update({ bubble: on ? "theme" : hex })}
         />
@@ -718,7 +718,7 @@ export function AppearanceSettings({ settings, change, fail, bot, open, manageCo
           </div>
         </div>
         <SwitchRow
-          label="Use the theme's color"
+          label="Use theme color for agent replies"
           help="Default color for agent bubbles unless an agent sets its own."
           checked={agentBubble === "theme"}
           onChange={(on) => void update({ agentBubble: on ? "theme" : agentHex })}

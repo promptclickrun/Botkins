@@ -266,6 +266,8 @@ export default function RootLayout() {
               <Stack.Screen name="skills/index" />
               <Stack.Screen name="skills/[name]" options={tall} />
               <Stack.Screen name="models/index" />
+              <Stack.Screen name="models/defaults" />
+              <Stack.Screen name="models/decision" />
               <Stack.Screen name="models/router" />
               <Stack.Screen name="models/router-pool" />
               <Stack.Screen name="models/holds" />
@@ -335,6 +337,8 @@ export default function RootLayout() {
               <Stack.Screen name="settings/github" />
               <Stack.Screen name="settings/teamwork" />
               <Stack.Screen name="settings/usage" />
+              <Stack.Screen name="settings/usage-report" />
+              <Stack.Screen name="settings/limits" />
               <Stack.Screen name="settings/usage-export" options={tall} />
               <Stack.Screen name="settings/usage-range" options={tall} />
               <Stack.Screen name="settings/usage-prices" />

@@ -173,8 +173,8 @@ try {
       ),
     )
     .toBe(true);
-  await dialog().getByLabel("Use the theme's color").uncheck();
-  await dialog().getByLabel("Bubble color").fill("#8bc6b2");
+  await dialog().getByRole("switch", { name: "Use theme color for your messages" }).click();
+  await dialog().getByLabel("Bubble color", { exact: true }).fill("#8bc6b2");
   await wait(async () => (await snap()).settings.appearance.bubble).toBe(
     "#8bc6b2",
   );
@@ -188,14 +188,19 @@ try {
   await button("Close dialog").click();
   await button("New chat").click();
   await dialog().getByRole("button", { name: /Pip/ }).click();
-  await button("Bot settings").click();
+  const openBotDefault = async () => {
+    await page.getByRole("button", { name: /^Chat model and thinking/ }).click();
+    await dialog().getByRole("button", { name: "Bot default", exact: true }).click();
+  };
+  await openBotDefault();
   await choice(model).click();
   await level("End");
   await button("Apply").click();
   await wait(async () => (await snap()).bots[0].model?.reasoningEffort).toBe(
     model.efforts.at(-1),
   );
-  await button("Close dialog").click();
+  await expect(dialog()).toBeHidden();
+  assert.equal((await snap()).settings.model.reasoningEffort, model.efforts[0]);
   await entry().fill("/models");
   await expect(
     page.getByRole("option", { selected: true }).first(),
@@ -218,10 +223,12 @@ try {
   );
   await expect(dialog()).toBeHidden();
   // The side pane's Details names the model with its provider's mark and thinking level (it moved there from the header).
+  await button("Chat views").click();
   const header = page.getByRole("button", { name: /^Model: / });
   await expect(header).toContainText(model.name);
   await expect(header).toContainText(effortLabel(model.efforts[0]));
   await expect(header.locator(".provider-icon[data-provider=copilot]")).toHaveCount(1);
+  await button("Close side pane").click();
   await entry().click();
   await entry().fill("/btw");
   await expect(
@@ -307,10 +314,10 @@ try {
   await wait(async () => (await snap()).runs[0].model?.reasoningEffort).toBe(
     model.efforts.at(-1),
   );
-  await button("Bot settings").click();
+  await openBotDefault();
   await inherit("Use the global default").click();
   await button("Apply").click();
-  await button("Close dialog").click();
+  await expect(dialog()).toBeHidden();
   await button("Settings").click();
   await page.locator(".set-default").click();
   await dialog().getByRole("button", { name: "Reset thinking to default" }).first().click();

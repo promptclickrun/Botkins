@@ -42,7 +42,9 @@ import { memberTeam, teamCan } from "./teamAccess";
 import { UpdateHost } from "./UpdateHost";
 import { detectClientTimeZone, listIanaTimeZones } from "./shared/timezones";
 import { botViewFor, CHILDREN, quietLabel, quietRanges, SECTION_TEXT, sectionFor, type BotView, type SectionId } from "./settingsLayout";
-import { hasModelRouter, RouterSettings } from "./RouterSettings";
+import { DecisionModelPage, hasModelRouter, RouterSettings } from "./RouterSettings";
+import { hasDecisionRouting } from "./DecisionRouting";
+import ProviderLimits from "./ProviderLimits";
 import { CHAT_DISPLAY_SWITCHES_CAP, WORK_IN_CHAT_CAP } from "./shared/workStory";
 import "./settings.css";
 import "./settingsStudy.css";
@@ -104,6 +106,8 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
   const { settings, bots } = state;
   const dialogs = useAsk();
   const host = settingsHostId(state);
+  // Pin reads and reset confirmations to this Settings selection, never a chat's computer.
+  const settingsTarget = state.remote?.unified ? host : undefined;
   const [history, setHistory] = useState(() => recent.filter((item) => item.host === host));
   const teamView = /^team:(requests|invite|members|groups|roles)$/.exec(initialTab.trim().toLowerCase())?.[1] as TeamView | undefined;
   const [skillToOpen, setSkillToOpen] = useState<string>(),
@@ -117,7 +121,9 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
     if (id === "team" && !supports("teams-v1")) return false;
     if (id === "node" && !supports("node-remote-v1")) return false;
     if (id === "experimental" && !supports("proactive-agent-v2")) return false;
-    if (id === "router" && !hasModelRouter(state)) return false;
+    if ((id === "router" || id === "pool") && !hasModelRouter(state)) return false;
+    if (id === "decision" && !hasDecisionRouting(state)) return false;
+    if (id === "limits" && !supports("provider-usage-v1")) return false;
     if ((id === "quiet" || id === "notifications") && !settings.notifications) return false;
     if (!memberHost) return true;
     if (id === "skills") return teamCan(state, "skills");
@@ -287,7 +293,10 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
             {links("Botkins", ["history", "about", "feedback"])}
           </>}
           {section === "zones" && <TimeZoneLocationSettings state={state} timezones={preferences.timezones} change={(timezones) => changePreferences({ timezones })} fail={fail} />}
-          {section === "router" && <RouterSettings state={state} fail={fail} openDecision={() => setSection("defaults")} />}
+          {section === "router" && <RouterSettings key={host} state={state} fail={fail} />}
+          {section === "pool" && <RouterSettings key={host} state={state} fail={fail} poolOnly />}
+          {section === "decision" && <DecisionModelPage key={host} state={state} fail={fail} />}
+          {section === "limits" && <ProviderLimits key={host} hostId={settingsTarget} supported={supports("provider-usage-v1")} canRedeemResetCredits={canRedeemBankedResets(state)} />}
           {section === "harness" && (
             <>
               <HarnessSettings
@@ -408,7 +417,8 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           {section === "images" && (!state.remote?.using || state.remote.using.capabilities.includes("image-gen-v1") ? <ImageGenSettings providerRevision={state.providers?.revision} fail={fail} /> : <UpdateHost name={state.remote.using.name} hostId={state.remote.using.id} what="choose how it makes pictures from here" />)}
           {section === "usage" && (
             <Usage
-              key={state.remote?.unified ? (state.remote.settingsHost ?? "local") : (state.remote?.using?.id ?? "local")}
+              key={host}
+              state={state}
               runCount={state.runs.length}
               costReports={supports("usage-cost-v2")}
               canRedeemResetCredits={canRedeemBankedResets(state)}
@@ -438,8 +448,11 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           )}
           {section === "account" && (
             <ProviderSettings
-              key={state.remote?.unified ? (state.remote.settingsHost ?? "local") : (state.remote?.using?.id ?? "local")}
+              key={host}
+              hostId={settingsTarget}
               setup={!settingsRemote || !!settingsRemote.capabilities?.includes("provider-signin-v1")}
+              canConfigure={supports("keyed-providers-v1")}
+              canViewLimits={supports("provider-usage-v1")}
               windows={!settingsRemote && /Windows/i.test(navigator.userAgent)}
               canRedeemResetCredits={canRedeemBankedResets(state)}
               canRefreshModels={canRefreshModels}

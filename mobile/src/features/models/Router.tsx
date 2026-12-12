@@ -256,9 +256,9 @@ export function DecisionEntryRow() {
       title="Decision model"
       titleLines={0}
       subtitleLines={0}
-      chevron
-      subtitle={on ? (settings?.decisionModel?.model ?? "Off") : "Update Botkins on your computer"}
-      onPress={() => router.push("/models/decision")}
+      chevron={on}
+      subtitle={on ? (settings?.decisionModel?.model ?? "Off") : "Update Botkins on your computer to choose a decision model"}
+      onPress={on ? () => router.push("/models/decision") : undefined}
     />
   );
 }

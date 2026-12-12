@@ -6,7 +6,7 @@ import { isRouterChoice } from "@/features/models/modelRouter";
 import { defaultProviderOf, describeChoice } from "@/features/models/shared";
 import { type SliderTarget, sliderTarget } from "@/features/models/thinking";
 import { ThinkingSlider, useThinkingViewport } from "@/features/models/ThinkingSlider";
-import { DecisionModelRows } from "@/features/projects/DecisionRouting";
+import { DecisionEntryRow } from "@/features/models/Router";
 import type { ModelChoice, ModelInfo } from "@/link/types";
 import { useBots, useModelsFor, usePart, useProvidersFor } from "@/state/hooks";
 import { useApp } from "@/state/store";
@@ -83,7 +83,7 @@ function Models({ defaults = false }: { defaults?: boolean }) {
           {access.owner && access.capabilities.includes("model-failover-v1") && <Row title="On hold" chevron onPress={() => router.push("/models/holds")} />}
         </Group>
       </View>}
-      {defaults && access.owner && access.capabilities.includes("decision-routing-v1") && <Group><DecisionModelRows canManage={editable} /></Group>}
+      {defaults && access.owner && access.manage && access.capabilities.includes("decision-routing-v1") && <Group><DecisionEntryRow /></Group>}
       {defaults && !!bots.length && <View>
         <Label>By bot</Label>
         <Group>{bots.map(bot => <Row key={bot.id} title={bot.name} titleLines={0} leading={<BotAvatar bot={bot} size={36} still badge={false} />}
@@ -92,6 +92,7 @@ function Models({ defaults = false }: { defaults?: boolean }) {
       </View>}
       <Group>
         <Row title="Model providers" subtitle="Accounts and compaction settings" titleLines={0} subtitleLines={0} chevron onPress={() => router.push("/models")} />
+        {access.owner && <Row title="Plans & limits" titleLines={0} chevron onPress={() => router.push("/settings/limits")} />}
         {!defaults && access.owner && <Row title="Harness and tool loading" titleLines={0} chevron onPress={() => router.push("/settings/harness")} />}
       </Group>
     </Page>

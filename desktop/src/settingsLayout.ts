@@ -8,6 +8,9 @@ export type SectionId =
   | "overview"
   | "history"
   | "defaults"
+  | "decision"
+  | "pool"
+  | "limits"
   | "sliders"
   | "quiet"
   | "roster"
@@ -65,7 +68,9 @@ export const GROUPS: SectionGroup[] = [
  */
 export const CHILDREN: Partial<Record<SectionId, SectionId[]>> = {
   overview: ["history"],
-  general: ["defaults"],
+  general: ["defaults", "decision"],
+  account: ["limits"],
+  router: ["pool"],
   appearance: ["sliders", "sidebar"],
   notifications: ["quiet"],
   roster: ["profile", "team", "people", "teamwork", "zones"],
@@ -109,6 +114,9 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   phone: { label: "Phone", about: "Paired phones and devices.", words: "pair devices mobile qr" },
   voice: { label: "Voice", about: "Engine picker, dictation, reading aloud, and live calls.", words: "speech live voice microphone tts transcription engine picker vibe shortlist hold to dictate accessibility read replies aloud speed playback audio system on device local models sample" },
   usage: { label: "Usage", about: "Token and spend breakdown.", words: "tokens cost spend runs" },
+  decision: { label: "Decision model", about: "How Botkins routes requests.", words: "automatic classifier routing project coordinator sensitivity" },
+  pool: { label: "Model pool", about: "Models available to Botkins Router.", words: "routing roles tier fast frontier reviewer" },
+  limits: { label: "Plans & limits", about: "Provider allowances and reset times.", words: "provider usage plan subscription quota credits resets banked" },
   storage: { label: "Storage", about: "Workspace history and cache.", words: "downloaded faces purge cache clear storage prune workspace trim runs archive" },
   // The id stays "account" so /login and older callers still land here.
   account: { label: "Model providers", about: "Provider sign-ins and API keys.", words: "login sign in api key copilot claude openai providers limits subscription" },
@@ -116,10 +124,10 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   harness: {
     label: "Runtime",
     about: "Harness, tool loading, prompt cache, built-in browser and Claude artifacts.",
-    words: "harness botkins next standard engine pi copilot sdk provider cli codex claude code opencode tool loading deferred always on demand prompt cache keep longer tool timeout built-in browser native browser headless claude artifacts grants",
+    words: "harness botkins next engine standard pi copilot sdk provider cli codex claude code tool loading deferred always on demand prompt cache keep longer tool timeout built-in browser native browser headless claude artifacts grants",
   },
   images: { label: "Image generation", about: "Which provider makes pictures when a bot is asked for one.", words: "image images picture pictures generation generate dall-e gpt image nano banana gemini imagen fal flux stable diffusion automatic1111 forge comfyui chatgpt subscription azure foundry mai" },
-  router: { label: "Botkins Router", about: "Pick the cheapest model and pattern for each turn from a pool of your models.", words: "router botkins router fusion pool lite balanced ultra cascade critique cheapest model tier frontier reviewer decision" },
+  router: { label: "Botkins Router", about: "Choose a model for each request from your pool.", words: "router botkins router pool lite balanced ultra cheapest model tier frontier reviewer decision" },
   experimental: { label: "Experimental", about: "Early features in preview.", words: "proactive beta" },
   feedback: { label: "Send feedback", about: "Report a bug or request a feature.", words: "bug feature issue report diagnostics" },
   about: { label: "About", about: "Version, updates, privacy, and feedback.", words: "version update electron chromium platform privacy telemetry analytics usage diagnostics object id device id" },

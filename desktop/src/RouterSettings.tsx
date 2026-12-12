@@ -62,14 +62,16 @@ export function RouterRow({ state, open }: { state: State; open: () => void }) {
 
 type SettingsProps = { state: State; fail: (message: string) => void };
 
-export function RouterSettings({ state, fail }: SettingsProps & { openDecision?: () => void }) {
+type RouterProps = SettingsProps & { poolOnly?: boolean };
+
+export function RouterSettings({ state, fail, poolOnly }: RouterProps) {
   const host = settingsComputer(state);
   if (host && host.state !== "online") return <p role="status">{host.name} is offline.</p>;
   if (!hasModelRouter(state)) return <p role="status">Botkins Router is unavailable on this computer.</p>;
-  return <RouterPage key={host?.id} state={state} fail={fail} />;
+  return <RouterPage key={host?.id} state={state} fail={fail} poolOnly={poolOnly} />;
 }
 
-function RouterPage({ state, fail }: SettingsProps) {
+function RouterPage({ state, fail, poolOnly }: RouterProps) {
   const [status, setStatus] = useState<RouterStatus>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -125,7 +127,8 @@ function RouterPage({ state, fail }: SettingsProps) {
     if (!next || busy) return;
     setBusy(true);
     try {
-      await api.setModel("global", null, next);
+      const target = state.remote?.unified ? { hostId: state.remote.settingsHost ?? "local" } : null;
+      await api.setModel("global", target, next);
       setDraft(undefined);
     } catch {
       fail("Couldn't change the default model. Check the connection and try again.");
@@ -164,7 +167,7 @@ function RouterPage({ state, fail }: SettingsProps) {
       {detail.page && <DetailBack to="Botkins Router" back={detail.back} />}
       {detail.page === "decision" ? (
         <DecisionModelPage state={state} fail={fail} />
-      ) : detail.page === "pool" ? (
+      ) : poolOnly || detail.page === "pool" ? (
         <ModelPool status={status} busy={busy} editPool={editPool} />
       ) : (
         <>
@@ -176,7 +179,7 @@ function RouterPage({ state, fail }: SettingsProps) {
               disabled={busy || (!status.enabled && !status.pool.length)}
               onChange={(enabled) => void save({ enabled })}
             />
-            <DetailRow id="decision" title="Decision model" detail={state.settings.decisionModel?.model ?? "Off"} open={detail.open} />
+            {allowed(state, "decision-routing-v1") && <DetailRow id="decision" title="Decision model" detail={state.settings.decisionModel?.model ?? "Off"} open={detail.open} />}
             <DetailRow id="pool" title="Model pool" detail={modelCountLabel(status.pool.length)} open={detail.open} />
             <SwitchRow
               label="Prefer plan models"
@@ -226,7 +229,7 @@ function ModelPool({ status, busy, editPool }: { status: RouterStatus; busy: boo
   return (
     <Group
       title="Model pool"
-      footer="Only the models you tick are used. Give a model one or more roles: a model that is Balanced and Frontier works at either level, and a Reviewer never checks its own draft. Roles are guessed from each model's name; change any. Held or unavailable models are skipped until they are back."
+      footer={status.models.length ? "Choose one or more roles per model. Router skips unavailable models and never asks a reviewer to check its own draft." : undefined}
     >
       {poolGroups(status.models).map((g) => (
         <section key={g.provider} className="router-provider" aria-label={g.name}>
@@ -281,7 +284,7 @@ function ModelPool({ status, busy, editPool }: { status: RouterStatus; busy: boo
           ))}
         </section>
       ))}
-      {!status.models.length && <p className="set-foot">No models yet. Connect a provider under Model providers.</p>}
+      {!status.models.length && <div className="set-row">Connect a provider in Model providers to add models.</div>}
     </Group>
   );
 }

@@ -87,13 +87,13 @@ function HostSelector() {
 
 function MigrationNotice() {
   const settings = useSettings();
-  const omp = settings?.ompMigrated;
-  if (!omp && !hasHarnessMigrationNotice(settings)) return null;
+  const migrated = settings?.ompMigrated;
+  if (!migrated && !hasHarnessMigrationNotice(settings)) return null;
   return <Group><View style={{ padding: space.lg, gap: space.md }}>
-    <T variant="subhead">{omp ? OMP_MIGRATED_NOTICE : HARNESS_MIGRATION_NOTICE_TEXT}</T>
+    <T variant="subhead">{migrated ? OMP_MIGRATED_NOTICE : HARNESS_MIGRATION_NOTICE_TEXT}</T>
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
       <Button title="Harness" variant="secondary" size="sm" onPress={() => router.push("/settings/harness")} />
-      <Button title="Dismiss" variant="ghost" size="sm" onPress={() => void attempt(api.setPreferences(omp ? { ompMigrated: null } : { harnessMigrationNotice: null }))} />
+      <Button title="Dismiss" variant="ghost" size="sm" onPress={() => void attempt(api.setPreferences(migrated ? { ompMigrated: null } : { harnessMigrationNotice: null }))} />
     </View>
   </View></Group>;
 }

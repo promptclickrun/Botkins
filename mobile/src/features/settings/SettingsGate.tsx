@@ -70,6 +70,6 @@ export function settingsLayout({ route, children }: { route: { name: string; par
   const { name, params } = route;
   const scope = params && "scope" in params && typeof params.scope === "string" ? params.scope : undefined;
   if (name === "chat/model" && scope && itemScopes.includes(scope)) return children;
-  if (!name.startsWith("settings/") && !["models/index", "models/router", "models/router-pool", "models/holds", "chat/model"].includes(name)) return children;
+  if (!name.startsWith("settings/") && !["models/index", "models/defaults", "models/decision", "models/router", "models/router-pool", "models/holds", "chat/model"].includes(name)) return children;
   return <SettingsLayout>{local.has(name) ? children : <SettingsGate name={name} scope={scope}>{children}</SettingsGate>}</SettingsLayout>;
 }

@@ -1222,7 +1222,7 @@ small.error-text {
 /* The sign-in buttons of the three main providers are one size, so none stands out. */
 .welcome-secondary.welcome-signin {
   gap: 7px;
-  min-width: 172px;
+  min-width: calc(190px * var(--text-scale));
   justify-content: center;
 }
 .welcome-secondary:disabled {

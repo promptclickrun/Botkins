@@ -1,5 +1,8 @@
 .DS_Store
 
+# Local screenshots from the desktop Settings smoke test
+/Settings-Chromium-*.zip
+
 # Local credentials and signing files
 .env
 .env.*
