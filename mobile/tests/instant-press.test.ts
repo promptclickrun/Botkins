@@ -36,7 +36,10 @@ test("LoadingGrid stays hidden below 120ms and renders after 120ms with accessib
   let animatedStarted = 0;
   let animatedCancelled = 0;
   const { LoadingGrid, LOADING_GRID_DELAY_MS } = phoneModule("../src/ui/LoadingGrid", {
+    "../../assets/cove/beacon-day.jpg": 1,
+    "../../assets/cove/beacon-night.jpg": 2,
     "react-native": {
+      Image: "Image",
       AccessibilityInfo: {
         addEventListener: () => ({ remove() {} }),
         isReduceMotionEnabled: () => Promise.resolve(false),
@@ -90,9 +93,8 @@ test("LoadingGrid stays hidden below 120ms and renders after 120ms with accessib
   assert.equal(hiddenWrappers.length, 1, "inner grid animation is hidden from accessibility");
   assert.equal(hiddenWrappers[0]!.props.importantForAccessibility, "no-hide-descendants");
 
-  const cells = screen.root.root.findAllByType("AnimatedView" as never);
-  // Each of the 9 bot tiles renders 4 AnimatedViews: tile + eyes wrapper + left eye + right eye.
-  assert.equal(cells.length, 36, "3×3 Brady Bunch grid renders 9 bot tiles with eyes");
+  assert.equal(screen.root.root.findByType("Image" as never).props.source, 1);
+  assert.equal(screen.root.root.findAllByType("AnimatedView" as never).length, 2, "beam and orbit");
   assert.ok(animatedStarted >= 1, "Reanimated loop started");
 
   await screen.unmount();

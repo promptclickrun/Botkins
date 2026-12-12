@@ -1296,7 +1296,7 @@ function App() {
   // made, before its chat: it waits for another launch, and nothing about the profile is decided here.
   const firstRunHere = useRef(false);
   if (firstRun) firstRunHere.current = true;
-  if (!state) return <main>{error ? error : <LoadingGrid label="Loading" caption="Opening Botkins…" />}</main>;
+  if (!state) return <main>{error ? error : <LoadingGrid launch delay={0} label="Opening Botkins" caption="Opening Botkins…" />}</main>;
   if (migrationPrompt.open && !firstRunHere.current) return <ProfileMigrationPrompt state={state} onDismiss={migrationPrompt.dismiss} />;
   // The first run is three steps on one screen (src/FirstRun.tsx): a model provider, the first bot,
   // then its chat. The other ways to use Botkins here are links at its foot, open until the

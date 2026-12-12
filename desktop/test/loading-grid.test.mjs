@@ -1,9 +1,3 @@
-// Desktop LoadingGrid tests:
-// 1. Renders nothing initially with default 120ms delay, and renders the 9-cell CSS-animated
-//    grid when delay={0} or once 120ms elapses, with role="status" aria-label="Loading" and
-//    aria-hidden="true" on the visual grid.
-// 2. loading-grid.css uses theme tokens (light, dark, and glass backdrop) and honors
-//    prefers-reduced-motion.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, unlinkSync } from "node:fs";
@@ -53,23 +47,25 @@ test("desktop LoadingGrid defaults to 120ms delay and hides initial markup befor
   assert.equal(initial, "", "default 120ms delay renders nothing synchronously so fast switches never flash");
 });
 
-test("desktop LoadingGrid renders accessible Loading region and 9 aria-hidden bot tiles with eyes when delay=0", () => {
-  const html = renderToStaticMarkup(React.createElement(LoadingGrid, { delay: 0 }));
+test("compact transitions show a decorative Beacon and preserve the status caption", () => {
+  const html = renderToStaticMarkup(React.createElement(LoadingGrid, { delay: 0, compact: true, caption: 'Loading files' }));
   assert.match(html, /role="status"/);
   assert.match(html, /aria-label="Loading"/);
-  assert.match(html, /class="loading-grid" aria-hidden="true"/);
-  const cells = html.match(/class="loading-grid-cell"/g) ?? [];
-  const eyes = html.match(/class="loading-grid-eye /g) ?? [];
-  assert.equal(cells.length, 9, "3×3 grid renders 9 bot tiles");
-  assert.equal(eyes.length, 18, "each bot tile renders two eyes");
+  assert.match(html, /loading-grid-region compact/);
+  assert.match(html, /class="cove-beacon" aria-hidden="true"/);
+  assert.match(html, />Loading files</);
+  assert.doesNotMatch(html, /cove-cabin/);
 });
 
-test("desktop loading-grid.css uses theme colors for light, dark, glass backdrops and reduced motion", () => {
+test("launch shows Cabin Light instead of the Beacon", () => {
+  const html = renderToStaticMarkup(React.createElement(LoadingGrid, { delay: 0, launch: true, label: 'Opening Botkins' }));
+  assert.match(html, /aria-label="Opening Botkins"/);
+  assert.match(html, /class="cove-cabin" aria-hidden="true"/);
+  assert.doesNotMatch(html, /cove-beacon/);
+});
+
+test("Cove motion pauses when hidden and stops for reduced motion", () => {
   const css = readFileSync(new URL("../src/loading-grid.css", import.meta.url), "utf8");
-  assert.match(css, /@keyframes lg-hero-hop/);
-  assert.match(css, /@keyframes lg-wink-slow/);
-  assert.match(css, /var\(--accent\)/);
-  assert.match(css, /var\(--on-accent\)/);
-  assert.match(css, /:root:not\(\[data-backdrop="clean"\]\)\s+\.loading-grid/);
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
+  assert.match(css, /animation-play-state: paused/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*animation: none/);
 });

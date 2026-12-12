@@ -19,7 +19,7 @@ export const LAUNCH_FADE_MS = 180;
 export const LINK_BANNER_GRACE_MS = 4000;
 
 /** The splash screen's color (app.config.ts, expo-splash-screen backgroundColor). */
-export const SPLASH_BACKGROUND = "#A83519";
+export const SPLASH_BACKGROUND = "#b4cbe4";
 /** The splash mark's width (app.config.ts, expo-splash-screen imageWidth). */
 export const SPLASH_IMAGE_WIDTH = 200;
 

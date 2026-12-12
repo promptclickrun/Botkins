@@ -1,49 +1,45 @@
-// A 3×3 Brady Bunch grid of tiny CSS-animated Botkin faces that glance, blink, wink, tilt, and
-// bounce on independent rhythms on the compositor thread, so it keeps moving while React commits
-// deferred content. Shown only after `delay` ms (default 120ms) so fast clicks never flash a loader.
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState } from "react";
 import "./loading-grid.css";
 
 export const LOADING_GRID_DELAY_MS = 120;
 
-const TILES = [
-  { key: 0, l: "oval", r: "oval" },
-  { key: 1, l: "round", r: "round" },
-  { key: 2, l: "oval", r: "oval" },
-  { key: 3, l: "oval", r: "oval" },
-  { key: 4, l: "oval", r: "oval" },
-  { key: 5, l: "oval", r: "oval" },
-  { key: 6, l: "arc", r: "arc" },
-  { key: 7, l: "round", r: "round" },
-  { key: 8, l: "sleepy", r: "sleepy" },
-] as const;
-
 export type LoadingGridProps = {
-  /** Milliseconds to wait before showing the grid. Set to 0 to show immediately. Defaults to 120ms. */
   delay?: number;
-  /** Accessible name for the loading region. Defaults to "Loading". */
   label?: string;
-  /** Optional visible caption below the grid. */
   caption?: string;
-  /** Tighter vertical padding for side columns / inline sections. */
   compact?: boolean;
-  /** Tile size in px (defaults to 15). */
+  launch?: boolean;
   cellSize?: number;
-  /** Gap between tiles in px (defaults to 4). */
   gap?: number;
   className?: string;
 };
+
+function CabinLight() {
+  return (
+    <div className="cove-cabin" aria-hidden="true">
+      <svg className="cove-wide" viewBox="0 0 1672 941">
+        <path pathLength="100" d="M1428 596 C1271 492 1087 742 774 742 S486 698 366 770" />
+      </svg>
+      <svg className="cove-phone" viewBox="0 0 626 1357">
+        <path pathLength="100" d="M436 1012 C315 953 296 1165 50 1142" />
+      </svg>
+      Botkins
+    </div>
+  );
+}
 
 export function LoadingGrid({
   delay = LOADING_GRID_DELAY_MS,
   label = "Loading",
   caption,
   compact,
+  launch,
   cellSize,
   gap,
   className,
 }: LoadingGridProps) {
   const [shown, setShown] = useState(delay <= 0);
+  const [hidden, setHidden] = useState(false);
 
   useEffect(() => {
     if (delay <= 0) {
@@ -55,38 +51,29 @@ export function LoadingGrid({
     return () => clearTimeout(timer);
   }, [delay]);
 
+  useEffect(() => {
+    if (!shown) return;
+    const sync = () => setHidden(document.hidden);
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => document.removeEventListener("visibilitychange", sync);
+  }, [shown]);
+
   if (!shown) return null;
-
-  const gridStyle: CSSProperties | undefined =
-    cellSize || gap
-      ? ({
-          ...(cellSize
-            ? {
-                "--loading-grid-cell": `${cellSize}px`,
-                "--loading-grid-radius": `${Math.max(3, +(cellSize * 0.3).toFixed(1))}px`,
-              }
-            : {}),
-          ...(gap ? { "--loading-grid-gap": `${gap}px` } : {}),
-        } as CSSProperties)
-      : undefined;
-
+  const width = cellSize || gap ? (cellSize ?? 15) * 3 + (gap ?? 4) * 2 : undefined;
   return (
     <div
-      className={"loading-grid-region" + (compact ? " compact" : "") + (className ? " " + className : "")}
+      className={["loading-grid-region", compact && "compact", launch && "cove-launch", className].filter(Boolean).join(" ")}
+      data-paused={hidden || undefined}
       role="status"
       aria-label={label}
       aria-live="polite"
     >
-      <div className="loading-grid" aria-hidden="true" style={gridStyle}>
-        {TILES.map((tile) => (
-          <span key={tile.key} className="loading-grid-cell" data-i={tile.key}>
-            <span className="loading-grid-eyes">
-              <span className={"loading-grid-eye l " + tile.l} />
-              <span className={"loading-grid-eye r " + tile.r} />
-            </span>
-          </span>
-        ))}
-      </div>
+      {launch ? <CabinLight /> : (
+        <div className="cove-beacon" aria-hidden="true" style={{ width }}>
+          <span className="cove-lighthouse" />
+        </div>
+      )}
       {caption && <span className="loading-grid-label">{caption}</span>}
     </div>
   );

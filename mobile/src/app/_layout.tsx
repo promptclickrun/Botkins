@@ -129,7 +129,7 @@ export default function RootLayout() {
     const timer = setTimeout(() => router.push({ pathname: "/profile", params: { prompt: profilePrompt } }), 0);
     return () => clearTimeout(timer);
   }, [booted, profileLoaded, profilePrompt, pathname]);
-  if (!booted) return null;
+  if (!booted) return <LaunchCover holding onLayout={coverShown} onGone={coverGone} />;
 
   const base = theme.dark ? DarkTheme : DefaultTheme;
   const screenBg = backdropBaseColor(backdrop, theme.dark, colors.canvas);
@@ -149,8 +149,7 @@ export default function RootLayout() {
     headerTransparent: glassHeader,
     headerStyle: { backgroundColor: glassHeader ? "transparent" : screenBg },
     contentStyle: { backgroundColor: screenBg, ...sides },
-    // The cover is the splash's dark red: light icons over it.
-    statusBarStyle: theme.dark || covering ? "light" : "dark",
+    statusBarStyle: theme.dark ? "light" : "dark",
   } as const;
   const isIOS = Platform.OS === "ios";
   const page = ({ route }: { route: { name: string } }) => ({

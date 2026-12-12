@@ -12,7 +12,7 @@ This document is the visual and interaction specification for `promptclickrun/Bo
 - **Native Apple-first typography.** San Francisco (`system-ui`) is the default UI face, paired with **SF Rounded** (`ui-rounded`) for friendly display and rounded identity contexts, and **SF Mono** (`ui-monospace`) for code. Drop the older retro blocky and serif-headline look.
 - **Tactile Liquid Glass over real depth.** Floating controls, overlays, and bars use Liquid Glass (`0kzh/glisse`-inspired `.blg-*` on desktop, native `Glass` on iOS) refracting selectable canvas backdrops (`Clean`, `Mesh`, `Botkins`, `Grid`).
 - **Simple, grouped screens.** Follow the Channels pattern: one short grouped list of rows with counts and a chevron, with details one tap deeper. Never let long lists grow inline on top-level pages.
-- **Instant feedback, safe removals.** Every button, tab, and filter chip responds on press with a loading grid when content needs time. Every delete, remove, or revoke asks for confirmation before running.
+- **Instant feedback, safe removals.** Cabin Light guides a glint home at launch. Beacon sweeps the lighthouse beam while a view loads. Reduce Motion keeps both still. Every delete, remove, or revoke asks for confirmation before running.
 - **Modular by default.** A person chooses light/dark mode, separate light and dark color themes, contrast (0 to 100), font, text size, control size, and backdrop. Build strictly with semantic tokens so every screen works across all 8 themes in both modes.
 
 ---
