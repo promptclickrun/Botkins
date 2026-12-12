@@ -192,7 +192,7 @@ test("Work keeps assigned tasks reachable without owner controls and opens the e
   ]);
 });
 
-test("Brief expands the entire queue ahead of bots, retains protected sheets and drops resolved actions", async (t) => {
+test("Brief shows bots above pending decisions, retains protected sheets and drops resolved actions", async (t) => {
   const { loadBrief, opened } = screens();
   const Brief = loadBrief();
   const previous = useApp.getState();
@@ -214,7 +214,7 @@ test("Brief expands the entire queue ahead of bots, retains protected sheets and
   const press = (label: string) => tree.findAllByType("Button").find(node => node.props.title === label)!.props.onPress();
   const row = (title: string) => tree.findAllByType("Row").find((node) => node.props.title === title);
   const headings = () => tree.findAllByType("T").filter(node => node.props.accessibilityRole === "header").map(node => node.props.children);
-  assert.deepEqual(headings().slice(0, 2), ["Needs you", "Your bots"]);
+  assert.deepEqual(headings().slice(0, 2), ["Your bots", "Needs you"]);
   assert.equal(tree.findAllByType("Tap").filter(node => node.props.accessibilityState?.expanded === false).length, 5);
   assert.ok(tree.findAllByType("BotAvatar").every((node) => node.props.bot.id === "pip" && node.props.still));
   await tap("Pip, Main chat, Needs you");
@@ -234,6 +234,7 @@ test("Brief expands the entire queue ahead of bots, retains protected sheets and
   assert.equal(row("Last trip"), undefined);
   await act(async () => useApp.setState({ parts: { ...data, live: undefined, workflowRuns: [] } }));
   assert.equal(headings()[0], "Your bots");
+  assert.equal(headings().includes("Needs you"), false);
   assert.equal(tree.findAllByType("Button").some(node => node.props.title === "Review request"), false);
   row("Route home")!.props.onPress();
   assert.deepEqual(opened, ["pip", { pathname: "/chat/request", params: { chatId: "chat", id: "secure" } },

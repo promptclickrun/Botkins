@@ -165,6 +165,11 @@ const BriefContent = memo(function BriefContent({ allBots, chats, tasks, project
   const inset = space.lg + 44 + space.md;
   return (
     <>
+      {shown.length > 0 && (
+        <InboxBots bots={shown} chats={chats} primary={primary} access={access} statusOf={(id) =>
+          needs.some((item) => item.bot?.id === id) ? "Needs you" : progress.some((item) => item.botId === id) ? "Working" : undefined
+        } />
+      )}
       {needs.length > 0 && (
         <View style={{ gap: space.sm }}>
           <Heading title="Needs you" count={needs.length} label="See all decisions in Work" onPress={() => openPlace("work")} />
@@ -174,11 +179,6 @@ const BriefContent = memo(function BriefContent({ allBots, chats, tasks, project
               expanded={selected === key} toggle={() => setSelected(selected === key ? undefined : key)} />;
           })}
         </View>
-      )}
-      {shown.length > 0 && (
-        <InboxBots bots={shown} chats={chats} primary={primary} access={access} statusOf={(id) =>
-          needs.some((item) => item.bot?.id === id) ? "Needs you" : progress.some((item) => item.botId === id) ? "Working" : undefined
-        } />
       )}
       <InboxUpdates rows={updates} bots={bots} renderUpdateArt={renderUpdateArt} />
       {todos}
