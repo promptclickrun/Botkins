@@ -317,6 +317,7 @@ export default function Diagnostics() {
                 subtitle={
                   `${native?.appGroup ?? "group.app.botkins.mobile"}` +
                   (native?.widgetSource ? ` · source=${native.widgetSource}` : "") +
+                  (typeof native?.widgetKeyCount === "number" ? ` · card keys ${native.widgetKeyCount}` : "") +
                   (native?.bundleVersion ? ` · build ${native.bundleVersion}` : "")
                 }
                 subtitleLines={2}

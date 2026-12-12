@@ -89,6 +89,8 @@ export type PushKeyDiagnostics = {
   appGroup: string;
   appGroupFolderExists?: boolean;
   widgetFileExists?: boolean;
+  /** Keys in the App Group's `card-keys.json`, the copy a Live Activity opens its sealed part with. */
+  widgetKeyCount?: number;
   bundleVersion?: string;
   widgetSource?: "file" | "userDefaults" | "none";
   activities?: LiveActivityDiagnostic[];

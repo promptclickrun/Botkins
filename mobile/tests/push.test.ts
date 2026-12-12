@@ -1265,6 +1265,9 @@ test("diagnostics plain logic formats OSStatus, detects mismatches, flags mispla
     diagnosticVerdict({ ...baseReport, native: { ...baseReport.native, widget: { ...baseReport.native.widget, outcome: "no key", keyCount: 0, status: -25300 } } }).value,
     "widget: no key",
   );
+  // The keychain has the key but the Live Activity can't reach it: only the App Group copy counts.
+  assert.equal(diagnosticVerdict({ ...baseReport, native: { ...baseReport.native, widgetKeyCount: 0 } }).value, "widget: no key file");
+  assert.equal(diagnosticVerdict({ ...baseReport, native: { ...baseReport.native, widgetKeyCount: 1 } }).value, "ok");
   assert.equal(
     diagnosticVerdict({
       ...baseReport,

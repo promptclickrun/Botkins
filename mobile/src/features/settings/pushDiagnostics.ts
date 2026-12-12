@@ -174,6 +174,14 @@ export function diagnosticVerdict(report: PushDiagnosticReport): { value: string
       ok: false,
     };
   }
+  // A Live Activity can't reach the keychain on a phone, so it opens cards only with the App Group copy.
+  if (native.widgetKeyCount === 0) {
+    return {
+      value: "widget: no key file",
+      note: "The keychain has the key, but the App Group copy the Live Activity reads (card-keys.json) is empty. Turn notifications off and on again.",
+      ok: false,
+    };
+  }
   const widget: WidgetSealedOutcome | undefined = native.widget;
   if (widget && widget.outcome !== "ok") {
     return {

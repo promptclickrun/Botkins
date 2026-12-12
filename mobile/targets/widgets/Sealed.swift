@@ -1,8 +1,9 @@
 // What only this phone sees of a Botkin's card (docs/live-cards.md, section 5): the chats' titles,
 // steps, thinking and requests. The computer (or the app, while it runs) seals them with the push
-// key of the pairing, and they are opened here, as the card is drawn, with the keys the app keeps in
-// the keychain group this extension shares with it. Apple carries only the box. When it can't be
-// opened (no key yet, or another computer's card), the card shows what Apple may see.
+// key of the pairing, and they are opened here, as the card is drawn, with the keys the app writes to
+// the App Group (a Live Activity's process can't reach the keychain; the keychain is the fallback).
+// Apple carries only the box. When it can't be opened (no key yet, or another computer's card), the
+// card shows what Apple may see.
 import CryptoKit
 import Foundation
 import os.log
@@ -59,7 +60,10 @@ enum Sealed {
   private static let log = OSLog(subsystem: "app.botkins.mobile.widgets", category: "sealed")
   private static let defaultsKey = "botkins.widget.sealedOpen.v1"
   private static let diagFileName = "widget-sealed-diag.json"
+  private static let keysFileName = "card-keys.json"
   private static let fallbackAppGroup = "group.app.botkins.mobile"
+  private static let diagnosticLock = NSLock()
+  private static var lastDiagnostic: Data?
 
   private struct LoadedKey {
     let account: String
@@ -141,10 +145,35 @@ enum Sealed {
     return (loaded, items.count)
   }
 
+  /// The keys the app writes to the App Group (`card-keys.json`, BotkinsActivityModule.writeWidgetKeys).
+  /// A Live Activity is drawn in a process that can't reach securityd (the keychain answers -25291 on a
+  /// phone), so this copy is the one a card is opened with; the keychain is only tried without it.
+  private static func fileKeys() -> [LoadedKey] {
+    let appGroup = (Bundle.main.object(forInfoDictionaryKey: "BotkinsAppGroup") as? String).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackAppGroup
+    guard let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup),
+          let data = try? Data(contentsOf: folder.appendingPathComponent(keysFileName)),
+          let file = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+          let rows = file["keys"] as? [[String: Any]] else { return [] }
+    return rows.compactMap { row in
+      guard let host = row["host"] as? String, !host.isEmpty,
+            let base64 = row["key"] as? String, let key = Data(base64Encoded: base64), key.count == 32 else { return nil }
+      return LoadedKey(account: "file:" + host, host: host, key: key, fingerprint: fingerprint(key))
+    }
+  }
+
+  private static func keys() -> LoadedKeys {
+    let group = (Bundle.main.object(forInfoDictionaryKey: "BotkinsKeychainGroup") as? String) ?? ""
+    let fromFile = fileKeys()
+    if !fromFile.isEmpty {
+      return LoadedKeys(keys: fromFile, rawCount: fromFile.count, status: errSecSuccess, unscopedStatus: nil, unscopedCount: nil, usedFallback: false, group: "file")
+    }
+    return keychainKeys(group: group)
+  }
+
   /// Every push key the app keeps: `"key:<serverId>"`, `"key:<serverId>:<deviceId>"`, or legacy `"key"`.
   /// Queries `BotkinsKeychainGroup` first and falls back to an unscoped lookup across the extension's
   /// entitled keychain groups if the scoped lookup yields no keys.
-  private static func keys() -> LoadedKeys {
+  private static func keychainKeys(group: String) -> LoadedKeys {
     let base: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: "app.botkins.push",
@@ -152,7 +181,6 @@ enum Sealed {
       kSecReturnData as String: true,
       kSecMatchLimit as String: kSecMatchLimitAll,
     ]
-    let group = (Bundle.main.object(forInfoDictionaryKey: "BotkinsKeychainGroup") as? String) ?? ""
     var query = base
     if !group.isEmpty {
       query[kSecAttrAccessGroup as String] = group
@@ -216,7 +244,17 @@ enum Sealed {
       payload["matchedAccount"] = matched.account
       payload["matchedFingerprint"] = matched.fingerprint
     }
-    guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
+    // Every render of every Live Activity family opens the card, so an unchanged outcome is not written
+    // again: writing each time passed iOS's daily disk-write limit for the extension (over 1 GB in 5.5 h).
+    var summary = payload
+    summary.removeValue(forKey: "at")
+    guard let data = try? JSONSerialization.data(withJSONObject: payload),
+          let key = try? JSONSerialization.data(withJSONObject: summary, options: .sortedKeys) else { return }
+    diagnosticLock.lock()
+    let unchanged = lastDiagnostic == key
+    lastDiagnostic = key
+    diagnosticLock.unlock()
+    if unchanged { return }
     if let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) {
       let url = folder.appendingPathComponent(diagFileName)
       try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])

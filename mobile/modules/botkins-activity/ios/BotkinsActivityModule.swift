@@ -55,6 +55,8 @@ private let shareKeyService = "app.botkins.share"
 private let shareAccountPrefix = "pairing:"
 private let widgetSealedDefaultsKey = "botkins.widget.sealedOpen.v1"
 private let widgetSealedDiagFileName = "widget-sealed-diag.json"
+/// The push keys as the widget extension reads them (Sealed.swift): it can't reach the keychain.
+private let widgetKeysFileName = "card-keys.json"
 private let fallbackAppGroup = "group.app.botkins.mobile"
 /// What a card's sealed part is authenticated as (link-host/cards.mjs, CARD_AAD).
 private let cardAAD = Data("botkins-card-v1".utf8)
@@ -414,6 +416,8 @@ public final class BotkinsActivityModule: Module {
   private func savePushKeys(_ keys: [[String: String]]) throws {
     keychainLock.lock()
     defer { keychainLock.unlock() }
+    // First, because a keychain error below throws: the Live Activity reads only this copy.
+    writeWidgetKeys(keys, clear: keys.isEmpty)
     var base: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: keyService,
@@ -469,6 +473,35 @@ public final class BotkinsActivityModule: Module {
         SecItemDelete(deleteQuery as CFDictionary)
       }
     }
+  }
+
+  /// A Live Activity is drawn in a process that can't reach the keychain (SecItemCopyMatching answers
+  /// -25291, errSecNotAvailable, on a phone) but can read the App Group, so the keys the widget opens a
+  /// card's sealed part with are also written there (`card-keys.json`, readable once the phone was
+  /// unlocked after a restart, as the keychain items are). The notification extension keeps the keychain.
+  private func writeWidgetKeys(_ keys: [[String: String]], clear: Bool) {
+    let appGroup = (Bundle.main.object(forInfoDictionaryKey: "BotkinsAppGroup") as? String).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackAppGroup
+    guard let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) else { return }
+    let url = folder.appendingPathComponent(widgetKeysFileName)
+    let rows: [[String: String]] = keys.compactMap { entry in
+      guard let host = entry["host"], !host.isEmpty, let base64 = entry["key"], let key = Data(base64Encoded: base64), key.count == 32 else { return nil }
+      return ["host": host, "key": base64]
+    }
+    if rows.isEmpty {
+      if clear { try? FileManager.default.removeItem(at: url) }
+      return
+    }
+    guard let data = try? JSONSerialization.data(withJSONObject: ["v": 1, "keys": rows]) else { return }
+    try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+  }
+
+  /// How many keys the widget can read from `card-keys.json` (never the keys).
+  private func widgetKeyCount(_ folder: URL?) -> Int {
+    guard let folder,
+          let data = try? Data(contentsOf: folder.appendingPathComponent(widgetKeysFileName)),
+          let file = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+          let rows = file["keys"] as? [[String: Any]] else { return 0 }
+    return rows.count
   }
 
   /// Runs the same keychain query as Sealed.swift, optionally tries opening a host probe blob with
@@ -679,6 +712,7 @@ public final class BotkinsActivityModule: Module {
       "appGroup": appGroup,
       "appGroupFolderExists": groupFolder != nil,
       "widgetFileExists": widgetFileExists,
+      "widgetKeyCount": widgetKeyCount(groupFolder),
       "activities": activities,
     ]
     if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String, !version.isEmpty {
