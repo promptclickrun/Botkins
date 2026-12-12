@@ -166,6 +166,19 @@ function loadSurface(
   };
 }
 
+test("a follow-up can delete and replace a mounted chat surface", async (t) => {
+  const { A2uiSurface } = loadSurface(makeCalls());
+  const surface = makeSurface();
+  const render = (deleted: boolean) => el(A2uiSurface, { chatId: "routine", surface: { ...surface, deleted }, rich: true });
+  const screen = await mount(render(false));
+  t.after(screen.unmount);
+  assert.ok(screen.root.toJSON());
+  await act(async () => { screen.root.update(render(true)); });
+  assert.equal(screen.root.toJSON(), null);
+  await act(async () => { screen.root.update(render(false)); });
+  assert.ok(screen.root.toJSON());
+});
+
 function makeSurface(overrides: Partial<A2uiSurfaceData> = {}): A2uiSurfaceData {
   return {
     surfaceId: "deploy-ui",
@@ -2060,6 +2073,5 @@ test("Mobile A2uiSurface preview mode isolates all host fallbacks while keeping 
   });
   assert.equal(tree.findAllByType("Tap" as never).find((n) => n.props.accessibilityRole === "checkbox")!.findAllByType("Polyline" as never).length, 0);
 });
-
 
 
