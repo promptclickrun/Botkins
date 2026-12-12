@@ -21,6 +21,24 @@ Going back to Standard deletes Standard's own copy of the conversation, which is
   `providers/opencode` for sessions, events, approvals, the tool bridge, usage, stop and compaction.
 - **Standard**: the Pi libraries in the harness host process, described below.
 
+### Coding turn performance
+
+Both engines can run independent tool calls from one model response concurrently. Within a
+deferred `tool_call` batch, Botkins runs up to four adjacent verified reads at once. Writes,
+unclassified tools and nested dispatchers run alone, in order. Every call checks the current
+permissions when it starts. Results keep their original order even if a later call finishes first.
+
+Tool listing reads the bot and applicable Space and routine policies once per synchronous pass.
+The workspace commits recovery input before each send and the provider's message ID on arrival
+using the active SQLite turn checkpoint. A pending wider save still includes the whole workspace.
+Both engines show ordinary reply text immediately and hold a possible partial secret across chunks.
+
+From `desktop/`, run `node test/coding-turn-bench.mjs` to measure local overhead with synthetic
+data. It reports median tool setup time with 100 overrides, elapsed time and peak concurrency
+for eight 40 ms reads, the first visible chunk with a long token, and median time for the pair of
+recovery saves with 5,000 completed runs. Run `node test/botkins-next-live.mjs` for the pinned
+engine and real gateway with a local model stub. Neither measurement includes model inference time.
+
 ### Next engine details
   - *Install.* The pinned release (`next/install.mjs` `ENGINE`, with each archive's SHA-256) is used from
     `botkins-harness/next/bin/<version>` first, then from PATH only when it is exactly that version,

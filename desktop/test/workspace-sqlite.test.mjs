@@ -809,3 +809,47 @@ test("mcp_server_state gains fail_key on an older database, and the migration is
   store.setMcpServerState("s", { ...row, fail_key: "k2", failures: 1 });
   assert.equal(store.loadMcpCatalog().states[0].fail_key, "k2");
 });
+
+test("a send commits its recovery input and fork boundary without scanning unrelated history", async (t) => {
+  const dir = tempDir(t);
+  const fixture = makeSyntheticWorkspace({ runCount: 4, chatCount: 2, stepsPerRun: 1 });
+  writeFileSync(join(dir, "workspace.json"), JSON.stringify(fixture));
+  const saved = [];
+  const { client } = fakeClient();
+  const ws = new Workspace(dir, client, () => {});
+  t.after(() => ws.close());
+  const checkpoint = ws.sqlite.checkpoint.bind(ws.sqlite);
+  t.mock.method(ws.sqlite, "checkpoint", (indexMessages) => {
+    checkpoint(indexMessages);
+    // A second reader sees each transaction before the turn finishes.
+    const active = readWorkspaceState(dir).runs.find(r => r.status === "Working");
+    if (active?.recovery?.input) saved.push(active);
+  });
+  await ws.send("chat-1", "Check the diff");
+  assert.equal(saved.length, 2);
+  assert.match(saved[0].recovery.input.prompt, /Check the diff/);
+  assert.equal(saved[0].recovery.eventId, undefined);
+  assert.ok(saved[1].eventId);
+  assert.equal(saved[1].recovery.eventId, saved[1].eventId);
+});
+
+test("a pending wider save is committed alongside the turn's recovery data", t => {
+  const dir = tempDir(t);
+  const fixture = makeSyntheticWorkspace({ runCount: 2, chatCount: 2, stepsPerRun: 1 });
+  writeFileSync(join(dir, "workspace.json"), JSON.stringify(fixture));
+  const ws = new Workspace(dir, fakeClient().client, () => {});
+  t.after(() => ws.close());
+  const run = ws.state.runs[0];
+  run.status = "Working";
+  ws.active.set(run.chatId, { run });
+  t.after(() => ws.active.clear());
+  ws.save();
+  const other = ws.state.chats.find(c => c.id !== run.chatId);
+  other.title = "Unrelated edit";
+  ws.saveSoon();
+  run.recovery = { input: { prompt: "Check the diff" } };
+  ws.saveRecovery(run);
+  const state = readWorkspaceState(dir);
+  assert.equal(state.chats.find(c => c.id === other.id).title, other.title);
+  assert.deepEqual(state.runs.find(r => r.id === run.id).recovery, run.recovery);
+});

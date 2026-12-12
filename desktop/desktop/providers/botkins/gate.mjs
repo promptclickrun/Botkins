@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { scrub } from "../../link/credentials.mjs";
+import { scrub, scrubberFor } from "../../link/credentials.mjs";
 import { displayValue } from "../../display.mjs";
 import { describeRequest } from "../copilot/permissions.mjs";
 import { permissionName } from "../permission-request.mjs";
@@ -32,49 +32,33 @@ export function scrubText(session, text) {
 }
 
 /**
- * How many characters of a live stream to hold back: the longest form a known secret can take in
- * text (credentials.mjs scrub: as it is, JSON-escaped, URL-encoded, base64), less one. Infinity
- * when the secrets can't be read, so nothing shows before the end (where scrubText withholds it).
+ * Release ordinary text as soon as it arrives, even with long tokens in the vault.
+ * Keep only a possible secret prefix. A complete secret can overlap that prefix,
+ * so never split where the halves would redact differently from the whole.
  */
-export function streamHold(session) {
+export function scrubStream(session, text) {
   try {
-    return holdFor(secretsOf(session));
+    const { replace, streamCut } = scrubberFor(secretsOf(session));
+    let cut = streamCut(text);
+    if (cut === text.length) return { shown: replace(text), held: "" };
+    if (cut > 0) {
+      const whole = replace(text);
+      while (cut > 0 && replace(text.slice(0, cut)) + replace(text.slice(cut)) !== whole) cut--;
+    }
+    return { shown: replace(text.slice(0, cut)), held: text.slice(cut) };
   } catch {
-    return Infinity;
-  }
-}
-
-/**
- * How much live text to hold back so no secret in `secrets` is shown split: the longest way one is
- * written, less one. A saved record that is a JSON object (an OAuth sign-in) is listed whole too,
- * but its secret fields are listed on their own (workspace.mjs vaultSecrets), so the record itself
- * doesn't set the hold: holding kilobytes would stall the live reply. Every other value counts.
- */
-export function holdFor(secrets) {
-  let longest = 0;
-  for (const secret of secrets) {
-    if (typeof secret !== "string" || !secret || isJsonRecord(secret)) continue;
-    longest = Math.max(longest, JSON.stringify(secret).length, encodeURIComponent(secret).length, Math.ceil(Buffer.byteLength(secret) / 3) * 4);
-  }
-  return Math.max(0, longest - 1);
-}
-
-function isJsonRecord(text) {
-  if (text[0] !== "{") return false;
-  try {
-    const value = JSON.parse(text);
-    return value !== null && typeof value === "object" && !Array.isArray(value);
-  } catch {
-    return false;
+    // Wait for the vault. The final flush withholds output if it is still unavailable.
+    return { shown: "", held: text };
   }
 }
 
 /** Keeps JSON details useful while removing secrets from nested text and keys. */
 export function scrubDetails(session, details) {
   try {
+    const { replace } = scrubberFor(secretsOf(session));
     return JSON.parse(JSON.stringify(details), (_key, value) => {
-      if (typeof value === "string") return scrubText(session, value);
-      if (object(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [scrubText(session, k), v]));
+      if (typeof value === "string") return replace(value);
+      if (object(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [replace(k), v]));
       return value;
     });
   } catch { return {}; }

@@ -4,6 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Readable } from "node:stream";
+import { defineTool } from "../desktop/providers/provider.mjs";
 import { Workspace, seedBots } from "./starter.mjs";
 import { fakeClient, tempDir } from "./fake-copilot.mjs";
 import { SqliteWorkspaceStore, WORKSPACE_DB_FILENAME, SCHEMA_VERSION } from "../desktop/workspace-sqlite.mjs";
@@ -788,4 +789,40 @@ test("host payments policy persists across SQLite restart and works via botkins 
   assert.equal(parsed.auto, false);
 });
 
+test("tool preparation reads each policy once and never reuses it at dispatch or on the next turn", async (t) => {
+  const { ws } = makeWorkspace(t);
+  const bot = ws.state.bots[0];
+  const chat = ws.chat(ws.createChat(bot.id));
+  chat.spaceId = "space";
+  const run = { id: "setup", botId: bot.id, chatId: chat.id, status: "Working", steps: [] };
+  const botReads = t.mock.method(ws.sqlite, "getBotToolPolicy");
+  const scopeReads = t.mock.method(ws.sqlite, "getScopeToolPolicy");
+  const catalogReads = t.mock.method(ws.sqlite, "listToolCatalog");
+  const prepare = () => ws.prepareTurnTools(bot, chat, run, null, { provider: { id: "botkins" } });
+  const listing = prepare();
+  const routine = listing.allTurnTools.find(t => t.name === "routine_list");
+  const bridge = listing.exposed.find(t => t.name === "tool_call");
+  assert.ok(routine && bridge);
+  assert.equal(botReads.mock.callCount(), 1);
+  assert.equal(scopeReads.mock.callCount(), 1);
+  assert.equal(catalogReads.mock.callCount(), 0, "the prompt already has the in-memory catalog");
 
+  ws.sqlite.setScopeToolPolicy("space", chat.spaceId, "routines", "off");
+  assert.throws(() => routine.handler({}), /disabled/);
+  await assert.rejects(bridge.handler({ name: "routine_list" }), /not allowed/);
+  assert.ok(!prepare().allTurnTools.some(t => t.name === "routine_list"));
+  ws.sqlite.setScopeToolPolicy("space", chat.spaceId, "routines", null);
+  ws.setBotToolPolicy(bot.id, "routine_list", "off", { scope: "tool" });
+  assert.throws(() => routine.handler({}), /turned off/);
+  assert.ok(!prepare().allTurnTools.some(t => t.name === "routine_list"));
+});
+
+test("usage tracking keeps private connector metadata for read-only checks", (t) => {
+  const { ws } = makeWorkspace(t);
+  const bot = ws.state.bots[0];
+  const sourceMeta = { connector: "private", readOnly: false };
+  const tool = defineTool("routine_list", { sourceMeta, handler: () => [] });
+  const [wrapped] = ws.wrapToolsForUsage(bot, [tool]);
+  assert.equal(wrapped.sourceMeta, sourceMeta);
+  assert.ok(!Object.keys(wrapped).includes("sourceMeta"));
+});

@@ -18,9 +18,17 @@ function renameStrings(value, from, to) {
   const pattern = new RegExp("\\b" + escape(from) + "_", "g");
   const walk = (item) => {
     if (typeof item === "string") return item.includes(from + "_") ? item.replace(pattern, to + "_") : item;
-    if (Array.isArray(item)) return item.map(walk);
-    if (item && typeof item === "object") return Object.fromEntries(Object.entries(item).map(([key, inner]) => [key, walk(inner)]));
-    return item;
+    if (!item || typeof item !== "object") return item;
+    // Most of the conversation and tool schemas are identical from the
+    // engine to the model. Only copy the paths leading to a renamed string.
+    let copy;
+    for (const key of Object.keys(item)) {
+      const renamed = walk(item[key]);
+      if (renamed === item[key]) continue;
+      copy ??= Array.isArray(item) ? item.slice() : { ...item };
+      copy[key] = renamed;
+    }
+    return copy ?? item;
   };
   return walk(value);
 }

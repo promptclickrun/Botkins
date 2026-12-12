@@ -276,11 +276,31 @@ test('a refused steer keeps what the host sent while it was being asked',async()
   assert.equal(shown.join(''),'Reply end of the reply.');
 });
 
-test('a long single-value secret still sets the hold; a JSON record does not',async()=>{
-  const {holdFor}=await import('../desktop/providers/botkins/gate.mjs');
+test('a long token holds back only a possible secret, even when it spans many deltas',async()=>{
   const jwt='eyJ'+'a'.repeat(2000);
-  assert.ok(holdFor([jwt])>=2000,'a long token is held whole');
-  assert.equal(holdFor([JSON.stringify({access_token:'short-token-123',extra:'x'.repeat(3000)})]),0,'a JSON record alone sets no hold');
+  const {s,shown,host}=scripted({},{scrubSecrets:()=>[jwt]});
+  const running=s.send({prompt:'hi'});
+  host.event('assistant.message_delta',{deltaContent:'Checking the build. '});
+  assert.equal(shown.join(''),'Checking the build. ');
+  for(let i=0;i<jwt.length;i+=50) host.event('assistant.message_delta',{deltaContent:jwt.slice(i,i+50)});
+  host.reply('');await running;
+  assert.equal(shown.join(''),'Checking the build. •••');
+});
+
+test('streaming protects encoded, nested and overlapping secrets at every split',async()=>{
+  const secret='key +/?"☀️-value';
+  const secrets=[secret,'nested','nested-long','abcd1234','1234xy'];
+  for(const form of [secret, JSON.stringify(secret).slice(1,-1), encodeURIComponent(secret), Buffer.from(secret).toString('base64'), Buffer.from(secret).toString('base64url'), 'nested-long','abcd1234']){
+    for(let i=1;i<form.length;i++){
+      const {s,shown,host}=scripted({},{scrubSecrets:()=>secrets});
+      const running=s.send({prompt:'hi'});
+      host.event('assistant.message_delta',{deltaContent:'Key: '+form.slice(0,i)});
+      assert.equal(shown.join(''),'Key: ');
+      host.event('assistant.message_delta',{deltaContent:form.slice(i)+' done.'});
+      host.reply('');await running;
+      assert.equal(shown.join(''),'Key: ••• done.');
+    }
+  }
 });
 
 test('a side question answers from the conversation and leaves it unchanged',async t=>{
@@ -315,4 +335,15 @@ test('a side question is refused without a question and answers only with text',
   assert.equal(rule.check({id:'chat',lease:'l'}),false);
   assert.equal(rule.reply('answer'),true);
   assert.equal(rule.reply({text:'answer'}),false);
+});
+
+test('the stream checks the current secret list once for all fields of an event',async()=>{
+  const {scrubDetails}=await import('../desktop/providers/botkins/gate.mjs');
+  let reads=0;
+  const session={spec:{scrubSecrets:()=>[++reads===1?'first-token':'second-token']}};
+  const data={name:'tool', nested:[{'first-token':'first-token'}]};
+  assert.deepEqual(scrubDetails(session,data),{name:'tool',nested:[{'•••':'•••'}]});
+  assert.equal(reads,1);
+  assert.equal(scrubDetails(session,{text:'second-token'}).text,'•••');
+  assert.equal(reads,2);
 });

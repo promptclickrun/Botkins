@@ -332,7 +332,7 @@ const SCRUB_CACHE_MAX = 16;
 const SCRUB_REGEX_MAX_CHARS = 200_000;
 const REGEX_META = /[.*+?^${}()|[\]\\]/g;
 const escapeRegex = (s) => s.replace(REGEX_META, "\\$&");
-const IDENTITY_SCRUBBER = { id: 0, replace: (text) => text };
+const IDENTITY_SCRUBBER = { id: 0, replace: (text) => text, streamCut: (text) => text.length };
 let nextScrubberId = 1;
 // Small MRU cache keyed by the exact sequence of secret strings (handles both reused arrays and fresh copies).
 const scrubberCache = [];
@@ -398,7 +398,26 @@ function sameItems(a, b) {
   return true;
 }
 
-/** Memoized `{ id, replace }` matcher for a secret list. `id` changes whenever the secret set changes. */
+/**
+ * First character that could still start a secret completed by the next chunk.
+ * Check only proper prefixes, using the exact same encoded forms as replace().
+ */
+function streamCut(text, encoded) {
+  let cut = text.length;
+  for (const form of encoded) {
+    const from = Math.max(0, text.length - form.length + 1);
+    if (from >= cut) break; // longest forms first
+    for (let i = text.indexOf(form[0], from); i >= 0 && i < cut; i = text.indexOf(form[0], i + 1)) {
+      if (form.startsWith(text.slice(i))) {
+        cut = i;
+        break;
+      }
+    }
+  }
+  return cut;
+}
+
+/** Memoized `{ id, replace, streamCut }` matcher for a secret list. `id` changes whenever the secret set changes. */
 export function scrubberFor(secrets) {
   const list = Array.isArray(secrets) ? secrets : secrets ? [...secrets] : [];
   if (!list.length) return IDENTITY_SCRUBBER;
@@ -414,7 +433,7 @@ export function scrubberFor(secrets) {
   }
   const encoded = forms(list);
   const replace = buildReplacer(encoded);
-  const scrubber = replace ? { id: nextScrubberId++, replace } : IDENTITY_SCRUBBER;
+  const scrubber = replace ? { id: nextScrubberId++, replace, streamCut: (text) => streamCut(text, encoded) } : IDENTITY_SCRUBBER;
   scrubberCache.unshift({ raw: list.slice(), scrubber });
   if (scrubberCache.length > SCRUB_CACHE_MAX) scrubberCache.pop();
   return scrubber;

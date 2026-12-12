@@ -6,7 +6,7 @@ import { transcriptContext } from '../sessions.mjs';
 import { coding } from './capabilities/core-tools.capability.mjs';
 import { skillSupport } from '../skills.mjs';
 import { PLAN_INSTRUCTIONS,toTodoResult } from '../pi/plan.mjs';
-import { scrubText,scrubDetails,streamHold } from './gate.mjs';
+import { scrubText,scrubDetails,scrubStream } from './gate.mjs';
 import { closeMcp } from './mcp.mjs';
 import { Admission } from './capabilities/steering.capability.mjs';
 
@@ -154,14 +154,9 @@ export class BotkinsHarnessSession extends ProviderSession {
   }
   /** Adds one delta to the held reply text and returns the scrubbed text that can be shown now. */
   streamText(delta) {
-    const text = (this.heldText ?? '') + delta;
-    // A secret that starts before the cut ends inside `text` (the tail is one shorter than any secret),
-    // so it is whole here: move the cut back until scrubbing the two halves hides what scrubbing all does.
-    let cut = Math.max(0,text.length - streamHold(this));
-    const whole = scrubText(this,text);
-    while (cut > 0 && scrubText(this,text.slice(0,cut)) + scrubText(this,text.slice(cut)) !== whole) cut--;
-    this.heldText = text.slice(cut);
-    return cut ? scrubText(this,text.slice(0,cut)) : '';
+    const {shown,held} = scrubStream(this,(this.heldText ?? '') + delta);
+    this.heldText = held;
+    return shown;
   }
   /** Shows the reply text held back, scrubbed. */
   flushStream() {

@@ -890,6 +890,13 @@ test("planRequest sends a function tool that doesn't say strict as not strict, a
   assert.deepEqual(out.tools[0].parameters, schema, "the schema is sent as it was");
 });
 
+test("a ChatGPT plan permits parallel function calls and respects an explicit opt-out", () => {
+  const request = { instructions: "Sys", tools: [{ type: "function", name: "read" }] };
+  assert.equal(planRequest(request).parallel_tool_calls, true);
+  assert.equal(planRequest({ ...request, parallel_tool_calls: false }).parallel_tool_calls, false);
+  assert.ok(!("parallel_tool_calls" in planRequest({ instructions: "Sys" })));
+});
+
 test("planRequest does not change the object it was given", () => {
   const body = { store: true, stream: false, instructions: "Base.", input: [{ type: "message", role: "system", content: "S" }, { role: "user", content: "hi" }], tools: [{ type: "function", name: "t", parameters: {} }] };
   const before = structuredClone(body);
@@ -1623,4 +1630,5 @@ test("copilotBody strips unsupported prompt_cache_retention on Responses request
   assert.equal(cleaned.model, "mai-code-2");
   // Non-responses APIs and requests without prompt_cache_retention remain untouched.
   assert.equal(copilotBody("messages", payload, raw), raw);
+  assert.deepEqual(JSON.parse(copilotBody("messages", payload, null)), payload, "Next has no reusable raw body");
 });

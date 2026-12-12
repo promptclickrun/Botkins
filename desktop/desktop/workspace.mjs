@@ -123,6 +123,7 @@ import {
   familyForTool,
   hasNarrowingComposioScope,
   isMcpServerFamily,
+  listingPolicies,
   mcpServerFamilyId,
   mcpServerSlug,
   normalizeFamilyId,
@@ -451,6 +452,14 @@ function mergeMessages(first, all) {
     mentions: all.flatMap((each) => each.refs.list),
     context: all.map((each) => each.refs.context).filter(Boolean).join("") || undefined,
   };
+}
+
+// defineTool keeps connector metadata out of the provider schema. Keep it
+// available to local permission and concurrency checks across both wrappers.
+function withToolHandler(tool, handler) {
+  const wrapped = { ...tool, handler };
+  if (tool.sourceMeta) Object.defineProperty(wrapped, "sourceMeta", { value: tool.sourceMeta, enumerable: false, configurable: true });
+  return wrapped;
 }
 
 const WRAPPED_USAGE_HANDLERS = new WeakSet();
@@ -1075,7 +1084,7 @@ export class Workspace {
     this.saveTimer = setTimeout(() => {
       if (this.fullSavePending) return this.save();
       const artifactRevision = this.artifacts.revision;
-      this.artifacts.batch(() => this.writer.checkpoint(chat => this.artifactEvents.messages(chat)));
+      this.checkpointTurns();
       this.saveTimer = null;
       unsaved.delete(this);
       if (this.artifacts.revision !== artifactRevision) this.notify();
@@ -1088,6 +1097,16 @@ export class Workspace {
         for (const workspace of unsaved) workspace.flushSave();
       });
     }
+  }
+  checkpointTurns() {
+    this.artifacts.batch(() => this.writer.checkpoint(chat => this.artifactEvents.messages(chat)));
+  }
+  /** Commit recovery data before sending and again when the provider assigns
+   * the message id. These changes belong to the active turn alone. */
+  saveRecovery(run) {
+    if (this.batchingSave || this.fullSavePending || !this.sqlite?.mark(run)) return this.save();
+    this.checkpointTurns();
+    this.notify();
   }
   /** Fold a pending or published checkpoint back into the store on orderly shutdown. */
   flushSave() {
@@ -4146,7 +4165,7 @@ export class Workspace {
         return origHandler(...args);
       };
       WRAPPED_USAGE_HANDLERS.add(wrapped);
-      return { ...tool, handler: wrapped };
+      return withToolHandler(tool, wrapped);
     });
   }
 
@@ -4176,7 +4195,7 @@ export class Workspace {
     const chatObj = typeof chat === "string" ? this.state.chats.find((c) => c.id === chat) ?? null : chat;
     const family = this.toolFamilyFor(toolName, opts.family);
     const tool = opts.tool ?? (family ? { name: toolName, family } : null);
-    return computeToolPolicy(this, botObj, chatObj, run, task, toolName, { tool });
+    return computeToolPolicy(this, botObj, chatObj, run, task, toolName, { tool, listing: opts.listing });
   }
 
   /** Structured per-bot tool policy overview grouped by family for desktop, mobile and CLI. */
@@ -4298,6 +4317,15 @@ export class Workspace {
 
   /** Botkins' own tools for one turn. */
   sessionTools(bot, chat, run, task) {
+    const listing = listingPolicies(this, bot, chat, run);
+    return this.#sessionToolCandidates(bot, chat, run, task).filter(tool => {
+      const decision = this.policyFor(bot, chat, run, task, tool.name, { tool, family: tool.family, listing });
+      return decision === "always" || decision === "deferred";
+    });
+  }
+
+  /** Candidates still need the listing policy check. Handlers recheck with live policy. */
+  #sessionToolCandidates(bot, chat, run, task) {
     const access = this.accessForTurn(chat, task);
     const records = [
       // The bot's project to-dos, its memory and the wiki (desktop/projects.mjs, memory.mjs, wiki.mjs).
@@ -4368,29 +4396,14 @@ export class Workspace {
               ]),
         ];
     const turnAllowed = chat.channel ? this.channels.filterToolsForChat(chat, candidates) : candidates;
-    // Per-bot tool policy enforcement: in PR 1, `always` and `deferred` are both sent while
-    // `off` and `denied` omit the tool. Turn-kind and channel cuts always win over bot settings.
-    const allowed = turnAllowed.filter((tool) => {
-      const decision = this.policyFor(bot, chat, run, task, tool.name, { tool, family: tool.family });
-      return decision === "always" || decision === "deferred";
-    });
-    const enforced = allowed.map((tool) => {
+    const enforced = turnAllowed.map((tool) => {
       if (!tool || typeof tool.handler !== "function") return tool;
       const origHandler = tool.handler;
-      const wrapped = {
-        ...tool,
-        handler: (...args) => {
-          const check = evaluateToolScopeDecision(this, bot, chat, run, task, tool.name, { tool });
-          if (!check.allowed) {
-            throw new Error(check.reason || `Tool "${tool.name}" is not allowed in this turn.`);
-          }
-          return origHandler(...args);
-        },
-      };
-      if (tool.sourceMeta) {
-        Object.defineProperty(wrapped, "sourceMeta", { value: tool.sourceMeta, enumerable: false, configurable: true });
-      }
-      return wrapped;
+      return withToolHandler(tool, (...args) => {
+        const check = evaluateToolScopeDecision(this, bot, chat, run, task, tool.name, { tool });
+        if (!check.allowed) throw new Error(check.reason || `Tool "${tool.name}" is not allowed in this turn.`);
+        return origHandler(...args);
+      });
     });
     return this.wrapToolsForUsage(bot, enforced);
   }
@@ -4401,17 +4414,19 @@ export class Workspace {
    * present in this turn) so the fixed prompt stays byte-identical across turns and changes only
    * when the bot's tool policy changes.
    */
-  deferredFamiliesForBot(bot, chat, deferredTools = [], run = null, task = null) {
+  deferredFamiliesForBot(bot, chat, deferredTools = [], run = null, task = null, listing = null) {
     if (!deferredTools.length) return [];
     const families = new Set();
-    const policy = this.getBotToolPolicy(bot.id);
-    const hostPolicy = this.getHostToolPolicy();
-    const catalog = this.toolCatalogEntries();
+    listing ??= listingPolicies(this, bot, chat, run);
+    const { bot: policy, host: hostPolicy } = listing;
+    // rebuildToolCatalog keeps these names and families in memory. No need
+    // to read every full schema back from SQLite for the prompt.
+    const catalog = this.toolCatalog;
     if (!chat?.helper && !chat?.panelId && catalog.length) {
       for (const entry of catalog) {
         if (!entry?.name || BRIDGE_TOOL_NAMES.has(entry.name)) continue;
         const fam = this.toolFamilyFor(entry.name, entry.family);
-        if (fam === "payments" && this.policyFor(bot, chat, run, task, entry.name, { family: fam }) === "denied") continue;
+        if (fam === "payments" && this.policyFor(bot, chat, run, task, entry.name, { family: fam, listing }) === "denied") continue;
         const { setting } = resolveBotToolSetting(policy, entry.name, fam, hostPolicy);
         if (setting === "deferred" && fam) families.add(fam);
       }
@@ -4437,14 +4452,17 @@ export class Workspace {
     task,
     { provider = null, model = null, mcpTools = [], claudeSessionKey = null, hasMcpServers = false, deferredMcpServers = [], loading = null, keepDeferral = false } = {},
   ) {
-    const allTurnTools = [...this.sessionTools(bot, chat, run, task), ...mcpTools];
+    const listing = listingPolicies(this, bot, chat, run);
+    const candidates = [...this.#sessionToolCandidates(bot, chat, run, task), ...mcpTools];
+    const allTurnTools = [];
     const pinnedTools = recentToolsForRun(this.state, { chat, run, task });
     const alwaysTools = [];
     const deferredTools = [];
 
-    for (const tool of allTurnTools) {
-      const decision = this.policyFor(bot, chat, run, task, tool.name, { tool, family: tool.family });
+    for (const tool of candidates) {
+      const decision = this.policyFor(bot, chat, run, task, tool.name, { tool, family: tool.family, listing });
       if (decision !== "always" && decision !== "deferred") continue;
+      allTurnTools.push(tool);
       // A session that already began sends each tool as it first did (sessionLoading).
       const kept = loading?.get(tool.name);
       if (kept === "deferred") deferredTools.push(tool);
@@ -4499,7 +4517,7 @@ export class Workspace {
         gateway: this.harness?.gateway ?? null,
         deferredTools,
       });
-      const families = this.deferredFamiliesForBot(bot, chat, deferredTools, run, task);
+      const families = this.deferredFamiliesForBot(bot, chat, deferredTools, run, task, listing);
       return {
         mode,
         alwaysTools,
@@ -4540,7 +4558,7 @@ export class Workspace {
       deferredTools,
       onInnerEvent,
     });
-    const families = this.deferredFamiliesForBot(bot, chat, deferredTools, run, task);
+    const families = this.deferredFamiliesForBot(bot, chat, deferredTools, run, task, listing);
     return {
       mode,
       alwaysTools,
@@ -5070,15 +5088,7 @@ export class Workspace {
     if (run && !run.panelId && !chat.helper && !access.member && !access.agent && !channelRestricted) {
       await this.claudeArtifacts.primeAvailability().catch(() => {});
     }
-    const mcpTools = allowMcp
-      ? this.wrapToolsForUsage(
-          bot,
-          this.mcpApps.tools(bot, chat, run, task, routed).filter((tool) => {
-            const decision = this.policyFor(bot, chat, run, task, tool.name, { tool, family: tool.family });
-            return decision === "always" || decision === "deferred";
-          }),
-        )
-      : [];
+    const mcpTools = allowMcp ? this.wrapToolsForUsage(bot, this.mcpApps.tools(bot, chat, run, task, routed)) : [];
     const deferredMcpServers = [];
     const alwaysMcpServers = [];
     if (allowMcp) {
@@ -5915,7 +5925,7 @@ export class Workspace {
         void this.mcpApps.prepare(bot, { routeAll, allowServer }).catch(() => {});
       }
       const { provider } = await this.runnerFor(this.effectiveModel(chat));
-      await provider.warm();
+      await provider.warm({ coding: provider.id === BOTKINS && !!this.projects.folderFor(chat) });
     } catch {
       // The turn reports whatever is wrong.
     }
@@ -6820,7 +6830,7 @@ export class Workspace {
       validateAttachments(message?.attachments);
     }
     delete checkpoint.eventId;
-    this.save();
+    this.saveRecovery(run);
     const chat = this.chat(run.chatId);
     // Botkins' own note (a continuation) is not from the person, so no speaker is put in front of it.
     const { note, ...sent } = input;
@@ -7588,7 +7598,7 @@ export class Workspace {
         this.artifactEvents.tool(chat, bot.id, run, event);
         if (type === "user.message" && !agentId && run.recovery?.input) {
           run.recovery.eventId = event.id;
-          this.save();
+          this.saveRecovery(run);
         }
         if ((type === "assistant.message_delta" || type === "assistant.reasoning_delta" || type === "tool.execution_start" || type === "assistant.message") && !agentId) {
           if (task.sentAt && run.firstTokenMs === undefined) run.firstTokenMs = Date.now() - task.sentAt;
@@ -7919,7 +7929,7 @@ export class Workspace {
           // The first user event of a turn is its fork boundary.
           run.eventId ??= event.id;
           if (run.recovery?.input && event.data?.delivery !== "steering") run.recovery.eventId = event.id;
-          this.save();
+          this.saveRecovery(run);
         } else if (event.type === "session.todos_changed") {
           this.readSessionTodos(session, chat, run, task);
         } else if (event.type === "turn.timing") {

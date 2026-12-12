@@ -1129,11 +1129,41 @@ export function resolveRoutineIdsForTurn(chat, run) {
   return ids;
 }
 
+function connectorScopes(context, chat, run) {
+  const scopes = [];
+  const routineIds = resolveRoutineIdsForTurn(chat, run);
+  for (const routineId of routineIds) {
+    const map = context.getRoutineToolScope
+      ? context.getRoutineToolScope(routineId)
+      : context.state?.toolPolicies?.routines?.[routineId];
+    scopes.push({ source: "routine", scopeId: routineId, map });
+  }
+
+  const spaceId = resolveSpaceIdForTurn(context, chat, run);
+  if (spaceId) {
+    const map = context.getSpaceToolScope
+      ? context.getSpaceToolScope(spaceId)
+      : context.state?.toolPolicies?.spaces?.[spaceId];
+    scopes.push({ source: "space", scopeId: spaceId, map });
+  }
+
+  return scopes;
+}
+
+/** For one synchronous listing only. Invocations always read the current policies. */
+export function listingPolicies(context, bot, chat, run) {
+  return {
+    bot: context.getBotToolPolicy(bot.id),
+    host: context.getHostToolPolicy(),
+    scopes: connectorScopes(context, chat, run),
+  };
+}
+
 /**
  * Resolve the strictest active routine/Space connector scope across all matching targets.
  * Returns `{ scope: "inherit" | "off" | "read" | "write", source: "routine" | "space" | null, scopeId, target }`.
  */
-export function resolveEffectiveConnectorScope(context, chat, run, targets) {
+export function resolveEffectiveConnectorScope(context, chat, run, targets, scopes) {
   let best = { scope: "inherit", source: null, scopeId: null, target: null };
   if (!context || !Array.isArray(targets) || !targets.length) return best;
 
@@ -1149,22 +1179,7 @@ export function resolveEffectiveConnectorScope(context, chat, run, targets) {
     }
   };
 
-  const routineIds = resolveRoutineIdsForTurn(chat, run);
-  for (const routineId of routineIds) {
-    const map = context.getRoutineToolScope
-      ? context.getRoutineToolScope(routineId)
-      : context.state?.toolPolicies?.routines?.[routineId];
-    consider("routine", routineId, map);
-  }
-
-  const spaceId = resolveSpaceIdForTurn(context, chat, run);
-  if (spaceId) {
-    const map = context.getSpaceToolScope
-      ? context.getSpaceToolScope(spaceId)
-      : context.state?.toolPolicies?.spaces?.[spaceId];
-    consider("space", spaceId, map);
-  }
-
+  for (const { source, scopeId, map } of scopes ?? connectorScopes(context, chat, run)) consider(source, scopeId, map);
   return best;
 }
 
@@ -1237,7 +1252,7 @@ export function evaluateToolScopeDecision(
   run,
   task,
   toolName,
-  { tool = null, allowMultiExecuteOuter = true } = {},
+  { tool = null, allowMultiExecuteOuter = true, listing = null } = {},
 ) {
   const catalogMap = context?.toolCatalogMap?.() ?? context?.catalogMap ?? null;
   const family = familyForTool(toolName, tool, catalogMap);
@@ -1266,8 +1281,8 @@ export function evaluateToolScopeDecision(
     };
   }
   const botId = typeof bot === "string" ? bot : bot?.id;
-  const policy = botId && context?.getBotToolPolicy ? context.getBotToolPolicy(botId) : emptyBotPolicy();
-  const hostPolicy = context?.getHostToolPolicy ? context.getHostToolPolicy() : null;
+  const policy = listing?.bot ?? (botId && context?.getBotToolPolicy ? context.getBotToolPolicy(botId) : emptyBotPolicy());
+  const hostPolicy = listing?.host ?? (context?.getHostToolPolicy ? context.getHostToolPolicy() : null);
   const baseline = resolveBotToolSetting(policy, toolName, family, hostPolicy).setting;
   const readOnly = isToolVerifiedReadOnly(toolName, tool, catalogMap);
   if (baseline === "off") {
@@ -1283,7 +1298,7 @@ export function evaluateToolScopeDecision(
     };
   }
   const targets = scopeTargetsForTool(toolName, tool, catalogMap);
-  const eff = resolveEffectiveConnectorScope(context, chat, run, targets);
+  const eff = resolveEffectiveConnectorScope(context, chat, run, targets, listing?.scopes);
   if (eff.scope === "off") {
     const kindLabel = eff.source === "routine" ? "routine" : "Space";
     return {
@@ -1424,8 +1439,8 @@ export function evaluateComposioMultiExecuteScopes(
  * - `"deferred"`: allowed on demand.
  * - `"always"`: always included in the turn's tool list.
  */
-export function policyFor(context, bot, chat, run, task, toolName, { tool = null } = {}) {
-  return evaluateToolScopeDecision(context, bot, chat, run, task, toolName, { tool }).setting;
+export function policyFor(context, bot, chat, run, task, toolName, { tool = null, listing } = {}) {
+  return evaluateToolScopeDecision(context, bot, chat, run, task, toolName, { tool, listing }).setting;
 }
 
 /** Clip a tool description to one short human-readable summary line for `tool_catalog.short_description`. */

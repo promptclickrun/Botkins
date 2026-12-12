@@ -136,3 +136,14 @@ test("chat stream: a usage chunk, an empty choices list or model text between na
     assert.ok(out.indexOf('"usage"') < out.indexOf("thinking out loud") && out.indexOf("thinking out loud") < out.indexOf("finish_reason"), "order kept at " + at);
   });
 });
+
+test("renaming a tool leaves unmodified request history and schemas in place", () => {
+  const history = [{ role: "user", content: [{ type: "text", text: "Review the file" }] }];
+  const parameters = { type: "object", properties: { query: { type: "string" } } };
+  const body = { messages: history, tools: [{ name: BRIDGE + "_search", parameters }] };
+  const renamed = toModelNames(body, BRIDGE);
+  assert.equal(renamed.tools[0].name, "botkins_search");
+  assert.equal(body.tools[0].name, BRIDGE + "_search", "the input stays unchanged");
+  assert.equal(renamed.messages, history);
+  assert.equal(renamed.tools[0].parameters, parameters);
+});
