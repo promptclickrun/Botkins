@@ -200,6 +200,25 @@ test("an unknown, replayed, destructive or unconfigured read never reaches the v
   assert.equal(options.calls.length, 0);
 });
 
+test("a verifier may trim spaces between claims but cannot omit a word or punctuation", async () => {
+  const options = verifier();
+  const read = fact();
+  rememberRead(options.check, read, calendar, { events: [scan] });
+  options.upkeep.runPassModel = async (_, { prompt }) => {
+    const { candidates, evidence } = JSON.parse(prompt);
+    const verdict = verdictFor(candidates[0], evidence, scheduled);
+    const title = verdict.claims.shift();
+    verdict.claims.unshift({ ...title, text: "Prep for Wednesday's", verdict: "derived", quote: scan.start },
+      { ...title, text: "scan", quote: "scan" });
+    return { text: JSON.stringify({ verdicts: [verdict] }) };
+  };
+  for (const [separator, expected] of [[" ", "selected"], [" second ", "held"], [": ", "held"]]) {
+    const title = `Prep for Wednesday's${separator}scan`;
+    const result = await evaluateSuggestions([{ ...appointment, title }], [read], undefined, [], options);
+    assert.equal(result.candidates[0].status, expected);
+  }
+});
+
 test("a verdict must bind the exact candidate, evidence, and every word of every field", async () => {
   const options = verifier();
   const read = fact();

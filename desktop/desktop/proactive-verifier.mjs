@@ -84,14 +84,14 @@ function validateVerdict(verdict, candidate, evidence) {
     }
     records.set(source.id, { role: source.role, record, kind });
   }
-  const coverage = new Map(Object.keys(fields).map((key) => [key, ""]));
+  const remaining = new Map(Object.entries(fields));
   let anchor;
   for (const claim of claims) {
     if (claim?.verdict === "unsupported") {
       if (!hasLive) return missing;
       return sources.some((source) => source.role === "primary") ? mismatch : { ...mismatch, missingDomain: domain };
     }
-    if (!claim || !["supported", "derived"].includes(claim.verdict) || !coverage.has(claim.field) ||
+    if (!claim || !["supported", "derived"].includes(claim.verdict) || !remaining.has(claim.field) ||
         typeof claim.text !== "string" || !claim.text.trim() || typeof claim.quote !== "string" || !claim.quote.trim()) return unavailable;
     const source = records.get(claim.evidenceId);
     if (!source || !includesQuote(source.record, claim.quote)) return mismatch;
@@ -107,9 +107,13 @@ function validateVerdict(verdict, candidate, evidence) {
     }
     if ((claim.field === "title" || claim.field === "why") && claim.verdict === "supported" &&
         (hasLive ? kind === "live" : kind === "signal") && (!evidenceId || evidenceId === claim.evidenceId)) anchor = claim.evidenceId;
-    coverage.set(claim.field, coverage.get(claim.field) + claim.text);
+    // Models sometimes trim the space between two claims. Only skip whitespace in the original field.
+    const rest = remaining.get(claim.field);
+    const start = rest.startsWith(claim.text) ? rest : rest.trimStart();
+    if (!start.startsWith(claim.text)) return unavailable;
+    remaining.set(claim.field, start.slice(claim.text.length));
   }
-  for (const [field, text] of coverage) if (text !== fields[field]) return unavailable;
+  for (const rest of remaining.values()) if (rest) return unavailable;
   if (lead && !hasLive) return mismatch;
   if ((method === "alert" || hasLive || lead) && !anchor) return hasLive ? mismatch : missing;
   const binding = hasLive ? [evidence.get(anchor).connection, records.get(anchor).record] : undefined;
