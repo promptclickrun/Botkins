@@ -427,12 +427,18 @@ export class CacheWindowTracker {
   }
 
   /** Only project an accepted follow-up until its own usage arrives. Never write a speculative hit. */
-  previewFollowUp(chatId, { sessionId, toolSetHash, provider, model }, now = Date.now()) {
+  previewFollowUp(chatId, { sessionId, toolSetHash, provider, model, live }, now = Date.now()) {
+    // Next writes the batch at turn end. A steer can arrive after a newer step, even on the first turn.
     const prev = this._latestMainRaw(chatId);
-    if (!prev || prev.event_kind !== "request" || !(prev.expires_at > now) || prev.at > now) return null;
-    if (prev.session_id !== sessionId || (prev.tool_set_hash && prev.tool_set_hash !== toolSetHash)) return null;
-    if (prev.provider !== provider || !isSameModelFamily(prev.model, model)) return null;
-    return { lastAt: now, expiresAt: now + (prev.expires_at - prev.at) };
+    let current = live;
+    if (!live || (prev && prev.at >= live.lastAt)) {
+      if (!prev || prev.event_kind !== "request" || prev.session_id !== sessionId) return null;
+      if (prev.tool_set_hash && prev.tool_set_hash !== toolSetHash) return null;
+      current = stateFromRow(prev, { now });
+    }
+    if (current.provider !== provider || !isSameModelFamily(current.model, model)) return null;
+    if (!(current.lastAt <= now && now < current.expiresAt)) return null;
+    return { lastAt: now, expiresAt: now + (current.expiresAt - current.lastAt) };
   }
 
   /** A parked session has no turn listener. Only its current main prefix can be warmed. */

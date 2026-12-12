@@ -1297,6 +1297,23 @@ test("engineNamer holds interleaved parallel split tool names and SSE heartbeats
   assert.match(out, /: heartbeat\n\n/);
 });
 
+test("Next clears a provisional deadline on the first uncached step, before the final usage batch", async (t) => {
+  const { provider } = await nextSetup(t, async (turn) => {
+    turn.emit("session.step.ended", { tokens: { input: 2000, output: 50, cache: { read: 0, write: 0 } } });
+    turn.say("Done.");
+  });
+  const session = await provider.openSession(spec());
+  const updates = [];
+  session.on(({ type, data }) => {
+    if (type === "session.usage_info") updates.push(data.cache?.status);
+    if (type === "assistant.usage") updates.push("batch");
+  });
+  for (const expiresAt of [Date.now() + 60_000, Date.now() - 60_000]) {
+    await session.send({ prompt: "Follow up", meter: { on: false, cache: { status: "warm", ttlObserved: "5m", expiresAt } } });
+  }
+  assert.deepEqual(updates, ["unknown", "batch", "expired", "batch"]);
+});
+
 test("Next emits session.usage_info per step, tracks switchModel context limits, and ignores child helper steps", async (t) => {
   let round = 0;
   const { provider } = await nextSetup(t, async (turn) => {
