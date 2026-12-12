@@ -207,6 +207,24 @@ test("Usage navigation and limits support in Chromium", async (t) => {
     assert.equal(await page.locator("dialog[open]").count(), 0);
   });
 
+  await t.test("Export stays enabled for Today and Last 24 hours", async (t) => {
+    const page = await open(t, 840);
+    await page.locator('[data-detail="report"]').click();
+    await page.getByRole("tabpanel").waitFor();
+    await page.getByRole("button", { name: "Today", exact: true }).click();
+    const exportBtn = page.getByRole("button", { name: "Export", exact: true });
+    assert.equal(await exportBtn.isDisabled(), false);
+    await exportBtn.click();
+    const dialog = page.locator("dialog[open]");
+    await dialog.getByText(/Overview · Today/).waitFor();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "Custom", exact: true }).click();
+    await page.getByRole("button", { name: "Last 24 hours", exact: true }).click();
+    await page.getByRole("tabpanel").waitFor();
+    assert.equal(await exportBtn.isDisabled(), false);
+  });
+
   await t.test("an old Settings computer is never asked for limits from the summary, detail, or report", async (t) => {
     const page = await open(t, 320);
     const limits = page.locator('[data-detail="limits"]');

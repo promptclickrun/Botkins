@@ -21,9 +21,9 @@ export function fileAnswer(name, data) {
   return typeof data === "string" ? { name, text: data } : { name, base64: Buffer.from(data).toString("base64") };
 }
 
-/** The usage report of the last 7, 30 or 90 days as a CSV file. `csv` makes the text (desktop/usage.mjs usageCsv). */
+/** The usage report of today, or the last 7, 30 or 90 days as a CSV file. `csv` makes the text (desktop/usage.mjs usageCsv). */
 export function usageFile(days, csv) {
-  if (![7, 30, 90].includes(days)) throw new Error("Choose 7, 30 or 90 days");
+  if (![1, 7, 30, 90].includes(days)) throw new Error("Choose today, 7, 30 or 90 days");
   return fileAnswer("botkins-usage-" + days + "d.csv", csv(days));
 }
 

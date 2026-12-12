@@ -18,7 +18,7 @@ export default function UsageExport() {
   const member = useHostMember(params.hostId);
   const can = useHostCapability("usage-export-v1", params.hostId);
   const online = useOnline();
-  const days = [7, 30, 90].includes(Number(params.days)) ? Number(params.days) : 7;
+  const days = [1, 7, 30, 90].includes(Number(params.days)) ? Number(params.days) : 7;
   const tab = isUsageTab(params.tab) ? params.tab : "overview";
   const harness = params.harness || "";
   const botId = params.botId || "";
@@ -36,7 +36,7 @@ export default function UsageExport() {
     setBusy(true);
     try {
       const payload = {
-        days,
+        days: range && days === 1 ? 7 : days,
         tab,
         scope,
         format,
@@ -59,7 +59,7 @@ export default function UsageExport() {
     setBusy(false);
   };
 
-  const viewNote = [hostName, tabLabel(tab), range ? rangeLabel(range) : days + " days", harness ? params.harnessLabel || harness : "", botId ? params.botLabel || botId : ""].filter(Boolean).join(" · ");
+  const viewNote = [hostName, tabLabel(tab), range ? rangeLabel(range) : days === 1 ? "Today" : days + " days", harness ? params.harnessLabel || harness : "", botId ? params.botLabel || botId : ""].filter(Boolean).join(" · ");
   return (
     <Sheet title="Export usage" action="Export" onAction={() => void go()} actionDisabled={member || !can || !online || busy} actionLoading={busy}>
       {member ? (

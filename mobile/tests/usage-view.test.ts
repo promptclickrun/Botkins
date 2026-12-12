@@ -53,9 +53,11 @@ test("Overview's figures name the best cache and what went wrong", () => {
 });
 
 test("the export's choices: a view keeps its harness, the full report doesn't; a picture has a layout", () => {
+  assert.deepEqual(checkExportRequest({ days: 1, tab: "overview", scope: "view", format: "csv" }), { days: 1, tab: "overview", scope: "view", format: "csv" });
   assert.deepEqual(checkExportRequest({ days: 30, tab: "harnesses", scope: "view", format: "png", harness: "codex" }), { days: 30, tab: "harnesses", scope: "view", format: "png", harness: "codex", orientation: "landscape" });
   assert.deepEqual(checkExportRequest({ days: 30, tab: "harnesses", scope: "full", format: "csv", harness: "codex", orientation: "portrait" }), { days: 30, tab: "harnesses", scope: "full", format: "csv" });
   assert.equal(checkExportRequest({ days: 30, tab: "harnesses", scope: "view", format: "pdf" }), "Choose CSV, PNG or HTML.");
+  assert.equal(exportName({ days: 1, tab: "overview", scope: "view", format: "csv" }), "botkins-usage-1d-overview.csv");
   assert.equal(exportName({ days: 7, tab: "bots", scope: "view", format: "html", orientation: "portrait" }), "botkins-usage-7d-bots-portrait.html");
 });
 
@@ -73,6 +75,7 @@ test("custom ranges: the quick spans, what is wrong with a range, and how one re
   assert.deepEqual(viewRange({ last: H }, now), { from: now - H, to: now }, "a saved \"last hour\" is always the last hour");
   assert.equal(viewRange({ days: 30 }, now), null);
   assert.equal(viewRangeLabel({ last: 6 * H }), "Last 6 hours");
+  assert.equal(viewRangeLabel({ days: 1 }), "Today");
   assert.equal(viewRangeLabel({ days: 7 }), "7 days");
   assert.match(rangeLabel({ from: now - 2 * H, to: now }, "en-US"), / – /);
   assert.deepEqual([bucketLabel("2026-12-05T00:00"), bucketLabel("2026-12-05T13:00"), bucketLabel("2026-12-05T12:00")], ["12 AM", "1 PM", "12 PM"]);
