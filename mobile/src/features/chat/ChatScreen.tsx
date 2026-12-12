@@ -1290,7 +1290,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         // Keep control taps out of the iOS scroll-to-top gesture, leaving empty bar space active.
         headerTitle: () => {
           const title = <ChatTitle chat={chat} bot={bot} bots={bots} state={headerAvatarState} model={model.name} room={measured ? 250 : 194} docked={docked} />;
-          return bot && !group && !projectChat ? <ScrollToTopGuard>{title}</ScrollToTopGuard> : title;
+          return bot && !group ? <ScrollToTopGuard>{title}</ScrollToTopGuard> : title;
         },
         headerRight: () => <ScrollToTopGuard>{barEnd}</ScrollToTopGuard>,
         headerTransparent: false,

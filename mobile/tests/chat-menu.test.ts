@@ -24,7 +24,8 @@ test("the native chat header guards the bot name and right-hand controls from sc
   const headerTitle = screen.match(/headerTitle:(.*?)headerRight:/s)?.[1];
   assert.ok(headerTitle);
   assert.match(headerTitle, /const title = <ChatTitle\b/);
-  assert.match(headerTitle, /bot && !group && !projectChat\s*\?\s*<ScrollToTopGuard>\{title\}<\/ScrollToTopGuard>\s*:\s*title/);
+  // A project chat with one bot also opens its bot page.
+  assert.match(headerTitle, /return bot && !group\s*\?\s*<ScrollToTopGuard>\{title\}<\/ScrollToTopGuard>\s*:\s*title/);
 });
 
 test("in-chat menu offers Archive/Restore and never Delete for Main Chats and regular chats", () => {
