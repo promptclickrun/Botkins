@@ -293,7 +293,7 @@ export function Sheet({ title, children, action, onAction, actionDisabled, actio
 export function Loading({ label, delay }: { label?: string; delay?: number }) {
   return (
     <View style={{ paddingVertical: 56, alignItems: "center", gap: space.md }}>
-      <LoadingGrid label={label || "Loading"} delay={delay} />
+      <LoadingGrid size={144} label={label || "Loading"} delay={delay} />
       {!!label && (
         <T variant="footnote" color="muted">
           {label}

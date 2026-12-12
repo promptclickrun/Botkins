@@ -121,7 +121,7 @@ test("Usage navigation and limits support in Chromium", async (t) => {
       loader: "tsx", resolveDir: new URL("../src/", import.meta.url).pathname,
     },
     bundle: true, write: false, jsx: "automatic", outdir: "out",
-    loader: { ".ttf": "empty" },
+    loader: { ".ttf": "empty", ".webp": "dataurl" },
     plugins: [{
       name: "stub-reset-confirmation",
       setup(b) {

@@ -36,24 +36,19 @@ test("LoadingGrid stays hidden below 120ms and renders after 120ms with accessib
   let animatedStarted = 0;
   let animatedCancelled = 0;
   const { LoadingGrid, LOADING_GRID_DELAY_MS } = phoneModule("../src/ui/LoadingGrid", {
+    "../../assets/cove/beacon-day.jpg": 1,
+    "../../assets/cove/beacon-night.jpg": 2,
     "react-native": {
-      AccessibilityInfo: {
-        addEventListener: () => ({ remove() {} }),
-        isReduceMotionEnabled: () => Promise.resolve(false),
-      },
+      Image: "Image",
       View: "View",
-    },
-    "react-native-reanimated": {
-      __esModule: true,
-      default: { View: "AnimatedView" },
       Easing: { linear: "linear" },
-      cancelAnimation: () => { animatedCancelled++; },
-      useAnimatedStyle: (fn: () => unknown) => fn(),
-      useSharedValue: (v: unknown) => ({ value: v }),
-      withRepeat: (v: unknown) => { animatedStarted++; return v; },
-      withTiming: (v: unknown) => v,
+      useAnimatedValue: () => ({ setValue() {}, interpolate: () => "0deg" }),
+      Animated: {
+        View: "AnimatedView",
+        timing: () => ({}),
+        loop: () => ({ start() { animatedStarted++; }, stop() { animatedCancelled++; } }),
+      },
     },
-    "@/state/prefs": { usePrefs: (sel: (p: { backdrop: string }) => unknown) => sel({ backdrop: "clean" }) },
     "./useMotion": { useMotion: (enabled = true) => enabled, useLoopLedger: () => {} },
     "./theme": {
       tint: (color: string) => color,
@@ -90,13 +85,12 @@ test("LoadingGrid stays hidden below 120ms and renders after 120ms with accessib
   assert.equal(hiddenWrappers.length, 1, "inner grid animation is hidden from accessibility");
   assert.equal(hiddenWrappers[0]!.props.importantForAccessibility, "no-hide-descendants");
 
-  const cells = screen.root.root.findAllByType("AnimatedView" as never);
-  // Each of the 9 bot tiles renders 4 AnimatedViews: tile + eyes wrapper + left eye + right eye.
-  assert.equal(cells.length, 36, "3×3 Brady Bunch grid renders 9 bot tiles with eyes");
-  assert.ok(animatedStarted >= 1, "Reanimated loop started");
+  assert.equal(screen.root.root.findByType("Image" as never).props.source, 1);
+  assert.equal(screen.root.root.findAllByType("AnimatedView" as never).length, 2, "beam and orbit");
+  assert.equal(animatedStarted, 1, "beam and orbit share one native clock");
 
   await screen.unmount();
-  assert.ok(animatedCancelled >= 1, "Reanimated animation cancelled on unmount");
+  assert.equal(animatedCancelled, 1, "native animation cancelled on unmount");
 });
 
 test("ChatList chip press with 300 chats commits chip selection before the list's rows", async (t) => {

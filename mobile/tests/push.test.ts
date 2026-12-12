@@ -1017,6 +1017,9 @@ test("routine notification targets route pushes to exact people and devices, sup
     sent.length = 0;
     await call("runRoutine", routineId);
     await until(() => sent.some((item) => item.type === "alert" && item.token === SARAH_TOKEN), "Sarah alert");
+    // The Live Activity and alert use separate delivery paths. Allow both to settle before
+    // checking that no other phone received an alert, including on a busy CI runner.
+    await until(() => sent.some((item) => item.token === ACTIVITY), "the owner's Live Activity");
     await delay(250);
     const alerts1 = sent.filter((item) => item.type === "alert");
     assert.deepEqual(alerts1.map((a) => a.token), [SARAH_TOKEN], "only Sarah's phone gets the routine alert");

@@ -12,7 +12,7 @@ This document is the visual and interaction specification for `promptclickrun/Bo
 - **Native Apple-first typography.** San Francisco (`system-ui`) is the default UI face, paired with **SF Rounded** (`ui-rounded`) for friendly display and rounded identity contexts, and **SF Mono** (`ui-monospace`) for code. Drop the older retro blocky and serif-headline look.
 - **Tactile Liquid Glass over real depth.** Floating controls, overlays, and bars use Liquid Glass (`0kzh/glisse`-inspired `.blg-*` on desktop, native `Glass` on iOS) refracting selectable canvas backdrops (`Clean`, `Mesh`, `Botkins`, `Grid`).
 - **Simple, grouped screens.** Follow the Channels pattern: one short grouped list of rows with counts and a chevron, with details one tap deeper. Never let long lists grow inline on top-level pages.
-- **Instant feedback, safe removals.** Every button, tab, and filter chip responds on press with a loading grid when content needs time. Every delete, remove, or revoke asks for confirmation before running.
+- **Instant feedback, safe removals.** Cabin Light guides a glint home at launch. Beacon sweeps the lighthouse beam while a view loads. Reduce Motion keeps both still. Every delete, remove, or revoke asks for confirmation before running.
 - **Modular by default.** A person chooses light/dark mode, separate light and dark color themes, contrast (0 to 100), font, text size, control size, and backdrop. Build strictly with semantic tokens so every screen works across all 8 themes in both modes.
 
 ---
@@ -230,7 +230,7 @@ Every interactive target under `44px` receives hit slop up to `44px`.
 
 ## 8. Interaction and motion rules
 
-- **Instant press response + loading grid:** Buttons, tabs, and filter chips switch and respond on the frame they are pressed. When data needs time to load, transition immediately and show `LoadingGrid` (or skeleton shimmer) in place instead of freezing the press.
+- **Instant press response:** Buttons, tabs, and filter chips respond on the press frame. When data needs time, show Beacon (`LoadingGrid`) or a list skeleton in place. Never hold the next screen for an animation.
 - **Mandatory confirmation before destructive removal:** Every delete, remove, revoke, or unpair action must show an explicit confirmation popup before executing, even when reached from a swipe action, long-press `HoldMenu`, or overflow menu. Destructive approvals in `RequestPanel` turn red and require press-and-hold.
 - **Legible plan and task steps:** Every `in_progress` step in `TodoList` / `TaskDrawer` shows an `accent-soft` fill, bold title, spinning `LoaderCircle` (static at `0deg` under Reduce Motion), and uppercase `NOW` pill. `blocked` and `failed` rows use `warning-soft`/`BLOCKED` and `danger-soft`/`FAILED`. Summary line reads `Step N of M · <title>` for one active step or `K running · D of M done` for parallel steps.
 - **Context and quota indicators:** Context pill stays fixed-width (`84px`) across normal, nearly full (red warning at `>= 90%`), and unavailable (`N/A`) states, expanding cleanly to a breakdown bar. Weekly plan quota sits separately and never invents numbers the provider did not report.

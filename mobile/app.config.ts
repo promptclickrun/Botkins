@@ -79,9 +79,14 @@ const config: ExpoConfig = {
     [
       "expo-splash-screen",
       {
-        backgroundColor: "#A83519",
-        image: "./assets/images/splash.png",
-        imageWidth: 200,
+        backgroundColor: "#b4cbe4",
+        dark: { backgroundColor: "#142a40" },
+        ios: {
+          image: "./assets/cove/cabin-phone-day.jpg",
+          dark: { image: "./assets/cove/cabin-phone-night.jpg" },
+          resizeMode: "cover",
+          enableFullScreenImage_legacy: true,
+        },
       },
     ],
     [
