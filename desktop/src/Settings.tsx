@@ -106,6 +106,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
   const { settings, bots } = state;
   const dialogs = useAsk();
   const host = settingsHostId(state);
+  const listHost = state.remote?.unified ? host : undefined;
   const [history, setHistory] = useState(() => recent.filter((item) => item.host === host));
   const teamView = /^team:(requests|invite|members|groups|roles)$/.exec(initialTab.trim().toLowerCase())?.[1] as TeamView | undefined;
   const [skillToOpen, setSkillToOpen] = useState<string>(),
@@ -293,7 +294,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           {section === "zones" && <TimeZoneLocationSettings state={state} timezones={preferences.timezones} change={(timezones) => changePreferences({ timezones })} fail={fail} />}
           {section === "router" && <RouterSettings key={host} state={state} fail={fail} />}
           {section === "decision" && <DecisionModelPage key={host} state={state} fail={fail} />}
-          {section === "limits" && <ProviderLimits key={host} supported={supports("provider-usage-v1")} canRedeemResetCredits={canRedeemBankedResets(state)} />}
+          {section === "limits" && <ProviderLimits key={host} hostId={listHost} supported={supports("provider-usage-v1")} canRedeemResetCredits={canRedeemBankedResets(state)} />}
           {section === "harness" && (
             <>
               <HarnessSettings
@@ -414,7 +415,8 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           {section === "images" && (!state.remote?.using || state.remote.using.capabilities.includes("image-gen-v1") ? <ImageGenSettings providerRevision={state.providers?.revision} fail={fail} /> : <UpdateHost name={state.remote.using.name} hostId={state.remote.using.id} what="choose how it makes pictures from here" />)}
           {section === "usage" && (
             <Usage
-              key={state.remote?.unified ? (state.remote.settingsHost ?? "local") : (state.remote?.using?.id ?? "local")}
+              key={host}
+              state={state}
               runCount={state.runs.length}
               costReports={supports("usage-cost-v2")}
               canRedeemResetCredits={canRedeemBankedResets(state)}
@@ -444,7 +446,8 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           )}
           {section === "account" && (
             <ProviderSettings
-              key={state.remote?.unified ? (state.remote.settingsHost ?? "local") : (state.remote?.using?.id ?? "local")}
+              key={host}
+              hostId={listHost}
               setup={!settingsRemote || !!settingsRemote.capabilities?.includes("provider-signin-v1")}
               canConfigure={supports("keyed-providers-v1")}
               canViewLimits={supports("provider-usage-v1")}

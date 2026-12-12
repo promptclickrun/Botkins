@@ -72,7 +72,8 @@ try {
     window.botkins = {
       subscribe: () => () => {}, snapshot: async () => structuredClone(data), installedFaces: async () => [],
       models: async () => [{ id: model.model, provider: "codex", providerName: "ChatGPT", name: "GPT-5", available: true, contextWindow: 400000, efforts: ["minimal", "low", "medium", "high"], defaultEffort: "medium" }],
-      providers: async () => [{ id: "codex", name: "ChatGPT", default: true, connected: true, installed: true, enabled: true }], providerUsage: async () => [],
+      providers: async () => [{ id: "codex", name: "ChatGPT", default: true, connected: true, installed: true, enabled: true }],
+      providerUsage: async options => { window.planHosts.push(options?.hostId); return []; },
       decisionModels: async () => [], routerStatus: async () => ({ enabled: false, pool: [], models: [], levels: ["lite", "balanced", "ultra"], ready: false, preferPlan: true }),
       setRouter: async () => { throw new Error("Unexpected Router edit"); },
       usage: async days => ({ days, byDay: [], byModel: [], byBot: [], totals: { turns: 12, input: 8000, output: 1600, cacheRead: 0, cost: 0, priced: 0 } }),
@@ -100,6 +101,7 @@ try {
       workspacePrune: async ({ dryRun }) => { if (!dryRun) throw new Error("Unexpected prune"); return { dryRun, affectedCount: 0, savedBytes: 0 }; },
       appInfo: async () => ({ version: "test", platform: "linux" }), appUpdateStatus: async () => ({ status: "current" }), telemetryStatus: async () => null,
     };
+    window.planHosts = [];
   }, changeSettings(defaultSettings, { appearance: { colorTheme: "bluebell", backdrop: "botkins", theme: "light" } }));
   await page.addStyleTag({ content: output.find(file => file.fileName.endsWith(".css")).source });
   await page.addScriptTag({ type: "module", url: "/" + output.find(file => file.isEntry).fileName });
@@ -241,6 +243,17 @@ try {
   await page.getByRole("button", { name: "Play a sample", exact: true }).click();
   await page.waitForFunction(() => window.sampleHost !== undefined);
   assert.equal(await page.evaluate(() => window.sampleHost), "r", "the selected computer must synthesize the displayed voice");
+  await search.fill("Plans & limits");
+  await page.getByText("No settings found.").waitFor();
+  await search.press("Escape");
+  await page.evaluate(() => {
+    window.planHosts = [];
+    data.remote.settingsView.host.capabilities.push("provider-usage-v1");
+    window.render();
+  });
+  await go("Plans & limits");
+  await page.waitForFunction(() => window.planHosts.length > 0);
+  assert.deepEqual(await page.evaluate(() => [...new Set(window.planHosts)]), ["r"], "direct Plans must query only the selected computer");
   await go("Notifications");
   await page.getByText("Other bot", { exact: true }).waitFor();
   assert.equal(await page.getByText("Violet").count(), 0);
