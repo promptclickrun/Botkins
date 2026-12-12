@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "esbuild";
+import { renderKitStub } from "./render-kit-stub.mjs";
 
 globalThis.window ??= { botkins: {} };
 globalThis.matchMedia ??= () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
@@ -33,6 +34,7 @@ await build({
   jsx: "automatic",
   external: ["react", "react-dom", "react-dom/server", "react/jsx-runtime"],
   plugins: [
+    renderKitStub,
     {
       name: "test-stubs",
       setup(b) {
