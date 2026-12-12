@@ -83,3 +83,13 @@ test("a paired device may send a range with a usage call and an export, and noth
   assert.deepEqual(remoteArgs("exportUsageFile", [{ days: 7, tab: "overview", scope: "view", format: "csv", range }]), [{ days: 7, tab: "overview", scope: "view", format: "csv", range }]);
   for (const bad of [[7, { range: { from: "a", to: now } }], [7, { range: { from: 1, to: 2, extra: 3 } }], [7, { range, path: "/etc" }]]) assert.throws(() => remoteArgs("usage", bad), undefined, JSON.stringify(bad));
 });
+
+test("a report or CSV allocates date formatters per traversal, independent of the number of runs", (t) => {
+  const formatters = t.mock.method(Intl, "DateTimeFormat");
+  const history = { ...state, runs: Array.from({ length: 500 }, (_, i) => run("r" + i, i / 100)) };
+  const options = { now, timeZone: "America/Chicago" };
+  assert.equal(usageReport(history, options).totals.turns, 500);
+  assert.equal(usageReport(history, { ...options, range: { from: now - D, to: now } }).totals.turns, 499);
+  assert.equal(usageCsv(history, options).trim().split("\n").length, 501);
+  assert.ok(formatters.mock.callCount() < 20, "formatter creation should stay bounded for large histories");
+});

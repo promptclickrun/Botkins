@@ -780,3 +780,65 @@ test("compaction followed by session restart records only one compaction break",
     assert.equal(report.rows.filter((r) => r.eventKind === "break").length, 1);
   });
 });
+
+test("a routine writes every request in one batch and reads the 500-row count once, even with a trailing helper", (t) => {
+  withStore((store) => {
+    const tracker = new CacheWindowTracker({ sqlite: store });
+    const chat = { id: "routine", context: {} };
+    const at = 1_700_000_000_000;
+    const model = "claude-opus-5-5";
+    const row = { chat_id: chat.id, provider: "claude", model, at: at - 1, cold_miss: 1 };
+    store.insertCacheWindow({ ...row, run_id: "old" });
+    store.insertCacheWindow({ ...row, run_id: "keep" });
+    store.insertCacheWindow({ ...row, run_id: "helper", scope: "aux" });
+    const counts = t.mock.method(store, "countRecentColdMisses");
+    const writes = t.mock.method(store, "writeCacheBatch");
+    t.mock.method(store, "listCacheWindows", () => assert.fail("fetched entire request history"));
+    const requests = Array.from({ length: 498 }, (_, i) => ({ at: at + i, model, cacheReadTokens: 5000 }));
+    requests.push({ at: at + 499, model, agentId: "helper" }, null);
+    const state = Workspace.prototype.recordCacheUsage.call(
+      { cacheWindows: tracker, state: { settings: {} } }, chat, { id: "run", model: { provider: "claude", model } },
+      { cacheApi: "anthropic-messages" }, { type: "assistant.usage", data: { requests } },
+    );
+    assert.equal(state, chat.context.cache);
+    assert.equal(state.coldMisses, 1);
+    assert.equal(counts.mock.callCount(), 1);
+    assert.equal(writes.mock.callCount(), 1);
+    assert.equal(store.db.prepare("SELECT count(*) AS n FROM cache_windows").get().n, 502);
+    assert.equal(store.latestCacheWindow(chat.id).at, at + 497);
+    assert.equal(store.countRecentColdMisses(chat.id), 0, "the trailing helper consumes a history slot");
+    assert.throws(() => store.writeCacheBatch(() => {
+      store.insertCacheWindow({ ...row, run_id: "bad", at: at + 501 });
+      throw new Error("write failed");
+    }), /write failed/);
+    assert.equal(store.latestCacheWindow(chat.id).at, at + 497, "failed batch rolled back");
+  });
+});
+
+test("SQLite usage totals match memory across chat, harness, session and timestamp boundaries without loading requests", (t) => {
+  withStore((store) => {
+    const memory = new CacheWindowTracker();
+    const tracker = new CacheWindowTracker({ sqlite: store });
+    const base = { chat_id: "a", session_id: "s", model: "m", provider: "claude", harness: "claude",
+      event_kind: "request", ttl_mismatch: 1, cold_miss: 1, scope: "main" };
+    const rows = [
+      { at: 9 }, { at: 10 }, { at: 11 }, { at: 12, scope: "aux" },
+      { at: 13, session_id: null, harness: null }, { at: 13, session_id: "", harness: "", model: "later" },
+      { at: 14, chat_id: "b" }, { at: 15, harness: "botkins", model: "other" },
+      { at: 16, event_kind: "break", break_reason: "compaction", ttl_mismatch: 0, cold_miss: 0 },
+      { at: 17, model: "latest", session_id: "outside", ttl_mismatch: 0 },
+    ];
+    for (const [i, item] of rows.entries()) {
+      const row = { ...base, ...item, run_id: "r" + i };
+      store.insertCacheWindow(row);
+      memory._insertRaw(row);
+    }
+    t.mock.method(store, "listCacheWindowsSince", () => assert.fail("loaded every row in range"));
+    for (const chatIds of [null, new Set(["a"]), new Set(), new Set(["b", "gone"])]) {
+      for (const harness of [undefined, "claude", "botkins"]) {
+        const options = { fromMs: 10, toMs: 16, chatIds, harness, now: 18, chatTitles: new Map([["a", "Alpha"]]) };
+        assert.deepEqual(tracker.usageSummary(options), memory.usageSummary(options));
+      }
+    }
+  });
+});

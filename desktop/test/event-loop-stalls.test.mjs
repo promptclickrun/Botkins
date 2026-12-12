@@ -201,6 +201,8 @@ test("a stall is logged with what was in flight when it began, the turns and the
   assert.match(lines[0], /ran across it: prune\.vacuum/);
   assert.match(lines[0], /task abc12345 on botkins/);
   assert.match(lines[0], /locks: workspace/);
+  assert.match(lines[0], /RSS: \d+ MB, heap used: \d+ MB, external: \d+ MB/);
+  if (process.platform === "linux" && process.threadCpuUsage) assert.match(lines[0], /main CPU since last beat: \d+ ms/);
 });
 
 test("the stall line holds only fixed names and numbers", () => {
@@ -418,4 +420,36 @@ test("snapshot with 4,000 runs, 150 handoffs, 4,000 artifacts and 10 active secr
   await new Promise((resolve) => setTimeout(resolve, 60));
   assert.equal(snapshotCalls, 0, "idle link.sync polls should not rebuild backend.snapshot()");
   assert.equal(stalls.length, 0, `expected zero stalls when idle, got: ${stalls.join("; ")}`);
+});
+
+test("a prune keeps the right payloads when the newest run is prepended during archival", async (t) => {
+  const { ws } = makeWorkspace(t);
+  const old = Array.from({ length: 12 }, (_, i) => heavyRun("old" + i, "c1", 30 + i));
+  seed(ws, old);
+  const pending = ws.pruneWorkspace({ keepDays: 14, keepRuns: 0, mode: "trim", dryRun: false }, { now: NOW });
+  await new Promise((resolve) => setImmediate(resolve));
+  const changed = { ...old[3], summary: "updated" };
+  ws.state.runs[ws.state.runs.indexOf(old[3])] = changed;
+  ws.state.runs.unshift(heavyRun("arrived", "c1", 0));
+  const result = await pending;
+  assert.equal(result.trimmedCount, old.length - 1);
+  assert.equal(ws.state.runs.find((run) => run.id === changed.id), changed);
+  assert.deepEqual(ws.state.runs.map((run) => run.id), ["arrived", "fresh", ...old.map((run) => run.id)]);
+  const archive = JSON.parse(gunzipSync(readFileSync(result.archivePath)).toString("utf8"));
+  assert.deepEqual(archive.runs.map((run) => run.id), old.map((run) => run.id));
+});
+
+test("a delete prune drains old cache rows in bounded transactions and keeps the cutoff", async (t) => {
+  const { ws } = makeWorkspace(t);
+  seed(ws, [heavyRun("old", "c1", 45)]);
+  const cutoff = NOW - 14 * DAY_MS;
+  ws.sqlite.db.exec("BEGIN");
+  for (let i = 0; i <= 1200; i++) {
+    ws.sqlite.insertCacheWindow({ chat_id: "c1", run_id: "r" + i, at: cutoff - i });
+  }
+  ws.sqlite.db.exec("COMMIT");
+  const batches = t.mock.method(ws.sqlite, "pruneCacheWindowsBefore");
+  await ws.pruneWorkspace({ keepDays: 14, keepRuns: 0, mode: "delete", dryRun: false }, { now: NOW });
+  assert.deepEqual(batches.mock.calls.map((call) => call.result), [500, 500, 200]);
+  assert.deepEqual(ws.sqlite.listCacheWindows("c1").map((row) => row.at), [cutoff]);
 });

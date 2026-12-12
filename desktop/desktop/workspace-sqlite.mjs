@@ -510,6 +510,15 @@ export function openWorkspaceDb(dbPath) {
   db.exec(CACHE_WINDOWS_SQL);
   addMissingColumns(db, MCP_CATALOG_COLUMNS);
   addMissingColumns(db, CACHE_WINDOWS_COLUMNS);
+  // A missing break or warning is the common case. Avoid walking the chat's entire
+  // request history to prove absence on each model request.
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_cache_windows_break ON cache_windows(chat_id, at)
+      WHERE scope = 'main' AND event_kind = 'break';
+    CREATE INDEX IF NOT EXISTS idx_cache_windows_mismatch ON cache_windows(chat_id, COALESCE(session_id, ''))
+      WHERE scope = 'main' AND ttl_mismatch = 1;
+    CREATE INDEX IF NOT EXISTS idx_runs_finished ON runs(finished_at) WHERE finished_at IS NOT NULL;
+  `);
   setPrivateMode(dbPath);
   setPrivateMode(dbPath + "-wal");
   setPrivateMode(dbPath + "-shm");
@@ -1632,7 +1641,7 @@ export class SqliteWorkspaceStore {
         schedSnaps: null,
       });
     }
-    for (const row of db.prepare("SELECT chat_id, data FROM messages ORDER BY chat_id, seq").all()) {
+    for (const row of db.prepare("SELECT chat_id, data FROM messages ORDER BY chat_id, seq").iterate()) {
       const chat = chatsById.get(row.chat_id);
       if (!chat) continue;
       const msg = JSON.parse(row.data);
@@ -1657,7 +1666,7 @@ export class SqliteWorkspaceStore {
     const runsById = new Map();
     const workingRunIds = new Set();
     const helperIdsByRun = new Map();
-    for (const row of db.prepare("SELECT id, sort_order, status, data FROM runs ORDER BY sort_order").all()) {
+    for (const row of db.prepare("SELECT id, sort_order, status, data FROM runs ORDER BY sort_order").iterate()) {
       const run = JSON.parse(row.data);
       state.runs.push(run);
       runsById.set(row.id, run);
@@ -1721,7 +1730,7 @@ export class SqliteWorkspaceStore {
         FROM run_steps rs
         JOIN runs r ON r.id = rs.run_id
         ORDER BY rs.run_id, rs.seq
-      `).all();
+      `).iterate();
 
       for (const row of stepRows) {
         const run = runsById.get(row.run_id);
@@ -1761,7 +1770,7 @@ export class SqliteWorkspaceStore {
         tracker.lastStepRef = step;
       }
     } else {
-      const stepRows = db.prepare("SELECT run_id, id, input, output, data FROM run_steps ORDER BY run_id, seq").all();
+      const stepRows = db.prepare("SELECT run_id, id, input, output, data FROM run_steps ORDER BY run_id, seq").iterate();
       for (const row of stepRows) {
         const run = runsById.get(row.run_id);
         if (!run) continue;
@@ -1858,7 +1867,7 @@ export class SqliteWorkspaceStore {
       state.chats.push(chat);
       chatsById.set(row.id, chat);
     }
-    for (const row of db.prepare("SELECT chat_id, data FROM messages ORDER BY chat_id, seq").all()) {
+    for (const row of db.prepare("SELECT chat_id, data FROM messages ORDER BY chat_id, seq").iterate()) {
       chatsById.get(row.chat_id)?.messages.push(JSON.parse(row.data));
     }
     for (const row of db.prepare("SELECT chat_id, data FROM routines ORDER BY chat_id, seq").all()) {
@@ -1867,12 +1876,12 @@ export class SqliteWorkspaceStore {
     }
 
     const runsById = new Map();
-    for (const row of db.prepare("SELECT id, data FROM runs ORDER BY sort_order").all()) {
+    for (const row of db.prepare("SELECT id, data FROM runs ORDER BY sort_order").iterate()) {
       const run = JSON.parse(row.data);
       state.runs.push(run);
       runsById.set(row.id, run);
     }
-    for (const row of db.prepare("SELECT run_id, input, output, data FROM run_steps ORDER BY run_id, seq").all()) {
+    for (const row of db.prepare("SELECT run_id, input, output, data FROM run_steps ORDER BY run_id, seq").iterate()) {
       const run = runsById.get(row.run_id);
       if (!run) continue;
       const step = JSON.parse(row.data);
@@ -3397,6 +3406,16 @@ export class SqliteWorkspaceStore {
   }
 
   _prepareCacheWindows(db) {
+    const range = `scope = 'main' AND at BETWEEN ? AND ?
+      AND (? IS NULL OR harness IS NULL OR harness = '' OR harness = ?)`;
+    const totals = (scoped) => db.prepare(`
+      SELECT chat_id AS chatId, SUM(cold_miss) AS coldMisses, SUM(ttl_mismatch) AS ttlMismatchCount,
+             COUNT(DISTINCT COALESCE(session_id, '')) FILTER (WHERE ttl_mismatch = 1) AS mismatchSessions,
+             COUNT(*) FILTER (WHERE event_kind = 'break') AS breaks,
+             COUNT(*) FILTER (WHERE event_kind <> 'break') AS requests
+      FROM cache_windows WHERE ${range}
+        ${scoped ? "AND chat_id IN (SELECT value FROM json_each(?))" : ""}
+      GROUP BY chat_id ORDER BY MIN(at), MIN(rowid)`);
     Object.assign(this._stmt, {
       insertCacheWindow: db.prepare(
         `INSERT OR REPLACE INTO cache_windows (
@@ -3421,11 +3440,37 @@ export class SqliteWorkspaceStore {
       selectCacheWindowsRange: db.prepare(
         "SELECT * FROM cache_windows WHERE at >= ? AND at <= ? ORDER BY at ASC, rowid ASC",
       ),
+      selectCacheTotals: totals(false),
+      selectScopedCacheTotals: totals(true),
+      selectLastMismatch: db.prepare(`
+        SELECT provider, model FROM cache_windows WHERE ${range} AND chat_id = ? AND ttl_mismatch = 1
+        ORDER BY at DESC, rowid DESC LIMIT 1`),
+      // Auxiliary requests consume slots in the 500-row history, but never count as misses.
+      countRecentColdMisses: db.prepare(`
+        SELECT COUNT(*) AS n FROM (
+          SELECT scope, cold_miss FROM cache_windows WHERE chat_id = ? ORDER BY at DESC, rowid DESC LIMIT 500
+        ) WHERE scope = 'main' AND cold_miss = 1`),
       selectSessionTtlMismatch: db.prepare(
         "SELECT 1 AS hit FROM cache_windows WHERE chat_id = ? AND COALESCE(session_id, '') = COALESCE(?, '') AND scope = 'main' AND ttl_mismatch = 1 LIMIT 1",
       ),
-      pruneCacheWindowsBefore: db.prepare("DELETE FROM cache_windows WHERE at < ?"),
+      pruneCacheWindowsBefore: db.prepare(
+        "DELETE FROM cache_windows WHERE rowid IN (SELECT rowid FROM cache_windows WHERE at < ? ORDER BY at LIMIT ?)",
+      ),
     });
+  }
+
+  /** One commit per usage event, even when the SDK reports hundreds of requests. */
+  writeCacheBatch(write) {
+    if (this.closed) return null;
+    this.db.exec("SAVEPOINT cache_batch");
+    try {
+      const state = write();
+      this.db.exec("RELEASE cache_batch");
+      return state;
+    } catch (error) {
+      this.db.exec("ROLLBACK TO cache_batch; RELEASE cache_batch");
+      throw error;
+    }
   }
 
   /** Insert or replace one prompt cache window row (request or prefix-break event). */
@@ -3492,6 +3537,24 @@ export class SqliteWorkspaceStore {
     return this._stmt.selectCacheWindowsRange.all(Math.floor(Number(fromMs) || 0), Math.floor(Number(toMs) || Date.now()));
   }
 
+  countRecentColdMisses(chatId) {
+    if (this.closed || !chatId) return 0;
+    return this._stmt.countRecentColdMisses.get(String(chatId)).n;
+  }
+
+  /** One row per chat for Usage. Request payloads and distinct session sets stay in SQLite. */
+  *cacheWindowTotals(fromMs, toMs, chatIds, harness) {
+    if (this.closed || chatIds?.size === 0) return;
+    const args = [fromMs, toMs, harness ?? null, harness ?? null];
+    const rows = chatIds
+      ? this._stmt.selectScopedCacheTotals.iterate(...args, JSON.stringify([...chatIds]))
+      : this._stmt.selectCacheTotals.iterate(...args);
+    for (const row of rows) {
+      if (row.ttlMismatchCount) row.lastMismatch = this._stmt.selectLastMismatch.get(...args, row.chatId);
+      yield row;
+    }
+  }
+
   /** True when a 1h->5m TTL mismatch was already recorded for `(chatId, sessionId)`. */
   hasSessionTtlMismatch(chatId, sessionId) {
     if (this.closed || !chatId) return false;
@@ -3499,9 +3562,9 @@ export class SqliteWorkspaceStore {
   }
 
   /** Delete `cache_windows` rows older than `cutoffMs`; returns count deleted. */
-  pruneCacheWindowsBefore(cutoffMs) {
+  pruneCacheWindowsBefore(cutoffMs, limit = -1) {
     if (this.closed || !Number.isFinite(cutoffMs)) return 0;
-    const res = this._stmt.pruneCacheWindowsBefore.run(Math.floor(cutoffMs));
+    const res = this._stmt.pruneCacheWindowsBefore.run(Math.floor(cutoffMs), limit);
     return Number(res?.changes ?? 0);
   }
 

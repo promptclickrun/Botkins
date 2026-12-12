@@ -187,3 +187,35 @@ test("MCP spans: the server's figure is used only within 3 s of the client's", (
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("scheduled sentinel scans run off the host loop, serialize passes and keep the cursor", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "sentinel-worker-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { db, addRun } = makeDb(dir);
+  const now = 1_800_000_000_000;
+  const input = "g-".repeat(16_000) + " toolu_011abcdef789012";
+  addRun({ id: "r", chatId: "c", time: now - 100, finished: now, status: "Completed" },
+    Array.from({ length: 18 }, (_, i) => ({ id: "s" + i, name: "bash", status: "Failed", input, output: "failed" })));
+  db.close();
+  const timers = {
+    setTimeout(fn) { this.first = fn; return 1; },
+    setInterval(fn) { this.repeat = fn; return 2; },
+    clearTimeout(id) { assert.equal(id, 1); this.first = null; },
+    clearInterval(id) { assert.equal(id, 2); this.repeat = null; },
+  };
+  const sentinel = createSentinel({ dataDir: dir, timers, now: () => now }).start();
+  timers.first();
+  timers.repeat();
+  assert.equal(sentinel.status().passes, 0, "the timer returns before reading the database");
+  await t.waitFor(() => assert.equal(sentinel.status().passes, 1, sentinel.status().lastError ?? undefined), { timeout: 10_000 });
+  assert.equal(sentinel.status().alerts, 2);
+  assert.equal(sentinel.status().skipped, 0);
+  const lines = readFileSync(sentinel.issuesFile, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  assert.equal(lines.length, 2);
+  assert.equal(lines.find((row) => row.detector === "retryLoop").attempts, 18);
+  assert.equal(JSON.parse(readFileSync(join(dir, "sentinel", "state.json"), "utf8")).runHwm, now);
+  assert.equal(createSentinel({ dataDir: dir, now: () => now }).scan().alerts.length, 0);
+  sentinel.stop();
+  assert.equal(timers.first, null);
+  assert.equal(timers.repeat, null);
+});

@@ -317,7 +317,7 @@ import { Templates } from "./templates.mjs";
 import { currentBotBundle, templateBundle } from "./link/template-bundle.mjs";
 import { readWorkspace, WorkspaceWriter } from "./workspace-file.mjs";
 import { computeWorkspaceStats, runWorkspacePrune, workspacePruneField } from "./workspace-prune.mjs";
-import { track } from "./stall-watch.mjs";
+import { track, tracked } from "./stall-watch.mjs";
 import { migrateWorkspaceFile, SqliteWorkspaceStore, WORKSPACE_DB_FILENAME } from "./workspace-sqlite.mjs";
 import { Access } from "./access.mjs";
 import { SessionSearch } from "./session-search.mjs";
@@ -3440,7 +3440,7 @@ export class Workspace {
   }
   /** Storage statistics for workspace.json and run history. */
   workspaceStats() {
-    return computeWorkspaceStats(this);
+    return tracked("workspace.stats", () => computeWorkspaceStats(this));
   }
   /**
    * Prunes old run payloads (`trim`) or old run records (`delete`), serialized via the
@@ -5485,14 +5485,14 @@ export class Workspace {
     const selectedModel = selection?.model && selection.model !== "auto" && selection.model !== "default" ? selection.model : null;
     const primaryModel = selectedModel ?? data.resolvedModel ?? data.model ?? null;
     const rows = Array.isArray(data.requests) && data.requests.length ? data.requests : [data];
-    let lastMainState = null;
+    const requests = [];
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
       if (!row || typeof row !== "object") continue;
       const rowModel = row.resolvedModel ?? row.model ?? data.resolvedModel ?? data.model ?? selection?.model ?? "unknown";
       const isAux = Boolean(row.agentId || row.agent || (primaryModel && !isSameModelFamily(rowModel, primaryModel)));
       const reqRunId = rows.length > 1 ? String(run?.id ?? "req") + "#" + i : String(run?.id ?? "req");
-      const res = this.cacheWindows.recordRequest({
+      requests.push({
         chatId: chat.id,
         sessionId,
         runId: reqRunId,
@@ -5512,8 +5512,8 @@ export class Workspace {
         inputTokens: row.inputTokens ?? 0,
         toolSetHash: isAux ? null : hash,
       });
-      if (!isAux && res?.state) lastMainState = res.state;
     }
+    const lastMainState = tracked("cache.record", () => this.cacheWindows.recordBatch(requests));
     if (lastMainState && chat.context) {
       chat.context = { ...chat.context, cache: lastMainState, updatedAt: Date.now() };
     }

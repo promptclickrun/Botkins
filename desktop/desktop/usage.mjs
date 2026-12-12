@@ -16,9 +16,14 @@ import { pricer } from "./pricing/index.mjs";
 
 const DAY = 86400000;
 
+// ICU formatters own native memory. Bind one per traversal, including custom ranges and CSV.
+export function dayFormatter(timeZone) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format;
+}
+
 /** YYYY-MM-DD for an instant in a time zone. */
 export function dayKey(t, timeZone) {
-  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(t);
+  return dayFormatter(timeZone)(t);
 }
 
 const blank = () => ({ turns: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, aiCredits: 0, priced: 0, apiCost: 0, apiPriced: 0, cacheHitRate: null, billing: {}, fastTurns: 0, fastApiCost: 0, longContext: 0, longContextCost: 0, cacheSaved: 0, unpriced: 0 });
@@ -283,11 +288,12 @@ function harnessFilter(harness) {
 
 /** Runs in the last `days` calendar days, ending today, in `timeZone`. */
 export function usageRuns(state, days, now = Date.now(), timeZone) {
+  const dateOf = dayFormatter(timeZone);
   const keys = new Set();
-  for (let i = 0; i < days; i++) keys.add(dayKey(now - i * DAY, timeZone));
+  for (let i = 0; i < days; i++) keys.add(dateOf(now - i * DAY));
   // Walk extra hours either side so DST days aren't cut off; the day key decides.
   const earliest = now - (days + 1) * DAY;
-  return state.runs.filter((r) => r.time >= earliest && r.time <= now && r.status !== "Working" && keys.has(dayKey(r.time, timeZone)));
+  return state.runs.filter((r) => r.time >= earliest && r.time <= now && r.status !== "Working" && keys.has(dateOf(r.time)));
 }
 
 const HOUR = 3_600_000;
@@ -319,7 +325,7 @@ export function runsBetween(state, from, to) {
  */
 export function rangeBuckets(from, to, timeZone) {
   const unit = to - from <= 2 * DAY ? "hour" : "day";
-  const keyOf = unit === "hour" ? (t) => hourKey(t, timeZone) : (t) => dayKey(t, timeZone);
+  const keyOf = unit === "hour" ? hourFormatter(timeZone) : dayFormatter(timeZone);
   const step = unit === "hour" ? HOUR : DAY;
   const keys = [];
   const seen = new Set();
@@ -330,10 +336,16 @@ export function rangeBuckets(from, to, timeZone) {
   }
   return { unit, keys, keyOf };
 }
+function hourFormatter(timeZone) {
+  const format = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" });
+  return (t) => {
+    const parts = Object.fromEntries(format.formatToParts(t).map((p) => [p.type, p.value]));
+    return parts.year + "-" + parts.month + "-" + parts.day + "T" + parts.hour + ":00";
+  };
+}
 /** "YYYY-MM-DDTHH:00" for an instant in a time zone. */
 export function hourKey(t, timeZone) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" }).formatToParts(t).map((p) => [p.type, p.value]));
-  return parts.year + "-" + parts.month + "-" + parts.day + "T" + parts.hour + ":00";
+  return hourFormatter(timeZone)(t);
 }
 // ── FinOps: ranges, groups, filters ─────────────────────────────────────────────────────────────
 /** The ranges a report can cover: today, or the last 7, 30 or 90 days. */
@@ -483,9 +495,12 @@ export function usageReport(state, { days = 30, now = Date.now(), timeZone, harn
   const byHour = Array.from({ length: 24 }, (_, hour) => ({ hour, turns: 0, tokens: 0 }));
   const hourOf = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" });
   const buckets = custom ? rangeBuckets(custom.from, custom.to, timeZone) : null;
-  const bucketOf = buckets ? buckets.keyOf : (t) => dayKey(t, timeZone);
+  const bucketOf = buckets ? buckets.keyOf : dayFormatter(timeZone);
   if (buckets) for (const key of buckets.keys) byDay.set(key, { date: key, ...blank() });
-  else for (let i = days - 1; i >= 0; i--) byDay.set(dayKey(now - i * DAY, timeZone), { date: dayKey(now - i * DAY, timeZone), ...blank() });
+  else for (let i = days - 1; i >= 0; i--) {
+    const date = bucketOf(now - i * DAY);
+    byDay.set(date, { date, ...blank() });
+  }
   const byModel = new Map(),
     byBot = new Map(),
     byHarness = new Map(),
@@ -654,7 +669,7 @@ export function usageReport(state, { days = 30, now = Date.now(), timeZone, harn
   if (cacheSummary) {
     for (const [cid] of cacheSummary.byChat) {
       if (byChatCtx.has(cid)) continue;
-      const chat = state.chats.find((c) => c.id === cid);
+      const chat = chatOfId.get(cid);
       const runBotId = chat?.botId ?? "deleted";
       byChatCtx.set(cid, {
         chatId: cid,
@@ -835,10 +850,11 @@ function decisionCallsOf(state, { custom, days, now, timeZone, billing, botId })
   if (!Array.isArray(all) || !all.length) return [];
   const keep = (c) => (billing === undefined || (c.billing || "unknown") === billing) && (botId === undefined || c.botId === botId);
   if (custom) return all.filter((c) => c.at >= custom.from && c.at < custom.to && keep(c));
+  const dateOf = dayFormatter(timeZone);
   const keys = new Set();
-  for (let i = 0; i < days; i++) keys.add(dayKey(now - i * DAY, timeZone));
+  for (let i = 0; i < days; i++) keys.add(dateOf(now - i * DAY));
   const earliest = now - (days + 1) * DAY;
-  return all.filter((c) => c.at >= earliest && c.at <= now && keys.has(dayKey(c.at, timeZone)) && keep(c));
+  return all.filter((c) => c.at >= earliest && c.at <= now && keys.has(dateOf(c.at)) && keep(c));
 }
 
 function cell(v) {
@@ -1060,6 +1076,7 @@ export function usageCsv(state, { days = 30, now = Date.now(), timeZone, harness
   const custom = range === undefined || range === null ? null : rangeField(range, now);
   if (typeof custom === "string") throw new Error(custom);
   const chats = new Map(state.chats.map((c) => [c.id, c]));
+  const dateOf = dayFormatter(timeZone);
   const rows = [["time", "date", "bot", "chat", "title", "status", "trigger", "model", "input_tokens", "output_tokens", "cache_read_tokens", "cost", "duration_ms", "provider", "cache_write_tokens", "harness", "billing", "api_cost", "speed", "decision_kind", "estimated_saved_tokens", "estimated_saved_usd"]];
   for (const run of (custom ? runsBetween(state, custom.from, custom.to) : usageRuns(state, days, now, timeZone)).toSorted((a, b) => a.time - b.time)) {
     if (only !== undefined && harnessOf(run) !== only) continue;
@@ -1068,7 +1085,7 @@ export function usageCsv(state, { days = 30, now = Date.now(), timeZone, harness
     const u = run.usage ?? {};
     rows.push([
       new Date(run.time).toISOString(),
-      dayKey(run.time, timeZone),
+      dateOf(run.time),
       state.bots.find((b) => b.id === botId)?.name ?? "",
       chat?.title ?? "",
       run.title,
@@ -1099,7 +1116,7 @@ export function usageCsv(state, { days = 30, now = Date.now(), timeZone, harness
     for (const c of calls.toSorted((a, b) => a.at - b.at)) {
       rows.push([
         new Date(c.at).toISOString(),
-        dayKey(c.at, timeZone),
+        dateOf(c.at),
         state.bots.find((b) => b.id === c.botId)?.name ?? "",
         "",
         "Decision model · " + c.kind,

@@ -12,6 +12,7 @@
 // heartbeat stop and pauses the main thread through the inspector for one look at its call stack,
 // added to the warn line. For a whole profile, start the program with `--cpu-prof` instead.
 import { performance } from "node:perf_hooks";
+import { getHeapStatistics } from "node:v8";
 
 /** A stall this long or longer is logged. The same as telemetry's HANG_MS. */
 export const STALL_LOG_MS = 2_000;
@@ -81,7 +82,7 @@ const list = (items) => {
  * The warn line for one stall. `context` is what `describe()` returned when the stall began:
  * { turns: [{ chat, harness, kind, ms }], locks: [names] }.
  */
-export function stallLine({ ms, before = [], during = [], context = {}, stack = null }) {
+export function stallLine({ ms, before = [], during = [], context = {}, stack = null, resources = null }) {
   const turns = (context.turns ?? []).map((turn) => ({ label: `${turn.kind ?? "chat"} ${turn.chat ?? "?"} on ${turn.harness ?? "?"}`, ms: turn.ms ?? 0 }));
   const parts = [
     `[stall] event loop blocked ${Math.round(ms)} ms`,
@@ -90,8 +91,34 @@ export function stallLine({ ms, before = [], during = [], context = {}, stack = 
     `turns: ${list(turns)}`,
     `locks: ${(context.locks ?? []).length ? context.locks.join(", ") : "none"}`,
   ];
+  if (resources) {
+    const { mainCpuMs, rssMB, heapMB, externalMB } = resources;
+    if (mainCpuMs != null) parts.push(`main CPU since last beat: ${mainCpuMs} ms`);
+    parts.push(`RSS: ${rssMB} MB, heap used: ${heapMB} MB, external: ${externalMB} MB`);
+  }
   if (stack?.length) parts.push(`stack: ${stack.join(" < ")}`);
   return parts.join("; ");
+}
+
+// Thread time separates work on this loop from a descheduled VM or a wait for I/O.
+// Read memory only after a stall. memoryUsage.rss() avoids walking the process's pages.
+function mainCpu() {
+  try {
+    const usage = process.threadCpuUsage?.();
+    return usage ? usage.user + usage.system : null;
+  } catch {
+    return null;
+  }
+}
+
+function stallResources(previous, current) {
+  const heap = getHeapStatistics();
+  return {
+    mainCpuMs: current == null || previous == null ? null : Math.round((current - previous) / 1000),
+    rssMB: Math.round(process.memoryUsage.rss() / 1e6),
+    heapMB: Math.round(heap.used_heap_size / 1e6),
+    externalMB: Math.round(heap.external_memory / 1e6),
+  };
 }
 
 // The watchdog worker's source: plain CommonJS, evaluated, so it needs no file of its own in a package.
@@ -132,6 +159,7 @@ export function startStallWatch({
   beatMs = BEAT_MS,
 } = {}) {
   let last = now();
+  let lastCpu = mainCpu();
   let before = inFlight(last);
   let context = safe(describe);
   let stack = null;
@@ -155,8 +183,9 @@ export function startStallWatch({
   const timer = timers.setInterval(() => {
     const at = now();
     const late = at - last - beatMs;
+    const cpu = lastCpu == null ? null : mainCpu();
     if (late >= thresholdMs) {
-      const entry = { ms: late, before, during: overlapping(last, at), context };
+      const entry = { ms: late, before, during: overlapping(last, at), context, resources: stallResources(lastCpu, cpu) };
       const emit = () => {
         const line = stallLine({ ...entry, stack });
         stack = null;
@@ -167,6 +196,7 @@ export function startStallWatch({
       else emit();
     }
     last = at;
+    lastCpu = cpu;
     before = inFlight(at);
     context = safe(describe);
     if (beat) Atomics.add(beat, 0, 1);

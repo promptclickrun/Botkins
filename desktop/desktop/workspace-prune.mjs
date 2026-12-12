@@ -488,7 +488,9 @@ export async function runWorkspacePrune(ws, rawOptions = {}, { now = Date.now(),
 }
 
 async function prune(ws, { keepDays, keepRuns, mode, dryRun, now, compact }) {
-  const runs = Array.isArray(ws.state?.runs) ? ws.state.runs : [];
+  // A turn can be unshifted while we yield or stream the archive. Plan against
+  // stable references and check each one against the live list before applying.
+  const runs = Array.isArray(ws.state?.runs) ? ws.state.runs.slice() : [];
   const cutoff = now - keepDays * DAY_MS;
 
   const { protectedIds } = protectedRunIds(ws);
@@ -533,10 +535,8 @@ async function prune(ws, { keepDays, keepRuns, mode, dryRun, now, compact }) {
     }
   }
 
-  const nextRuns = runs.slice();
-  const trimRunIds = [];
-  const deleteRunIds = [];
-  const deleteIndexes = new Set();
+  const replaced = new Map();
+  const originals = new Map();
   let trimmedCount = 0;
   let deletedCount = 0;
   let removedBytes = 0;
@@ -546,16 +546,17 @@ async function prune(ws, { keepDays, keepRuns, mode, dryRun, now, compact }) {
     const run = runs[index];
     const fullRun = hydrateForPrune(run);
     if (mode === "delete") {
-      deleteRunIds.push(run.id);
-      deleteIndexes.add(index);
+      if (!dryRun) originals.set(run.id, run);
       removedBytes += Buffer.byteLength(JSON.stringify(fullRun));
       deletedCount++;
       return fullRun;
     }
     const result = trimRun(fullRun);
     if (!result) return null;
-    nextRuns[index] = result.trimmed;
-    trimRunIds.push(run.id);
+    if (!dryRun) {
+      originals.set(run.id, run);
+      replaced.set(run.id, result.trimmed);
+    }
     removedBytes += Math.max(0, Buffer.byteLength(JSON.stringify(fullRun)) - Buffer.byteLength(JSON.stringify(result.trimmed)));
     trimmedCount++;
     return result.removed;
@@ -620,12 +621,6 @@ async function prune(ws, { keepDays, keepRuns, mode, dryRun, now, compact }) {
 
   // Apply in one mutation and one save. Runs that started or changed while the archive streamed
   // are kept as they are now: only the runs planned above are replaced or removed, by id.
-  const replaced = new Map();
-  for (const id of trimRunIds) {
-    const index = runs.findIndex((run) => run?.id === id);
-    if (index >= 0) replaced.set(id, nextRuns[index]);
-  }
-  const deleted = new Set(deleteRunIds);
   const live = Array.isArray(ws.state?.runs) ? ws.state.runs : [];
   const stillProtected = protectedRunIds(ws).protectedIds;
   const appliedTrim = [];
@@ -633,16 +628,14 @@ async function prune(ws, { keepDays, keepRuns, mode, dryRun, now, compact }) {
   const result = [];
   for (const run of live) {
     const id = run?.id;
-    if (id && !stillProtected.has(id) && deleted.has(id)) {
+    if (!id || stillProtected.has(id) || originals.get(id) !== run) {
+      result.push(run);
+    } else if (mode === "delete") {
       appliedDelete.push(id);
-      continue;
-    }
-    if (id && !stillProtected.has(id) && replaced.has(id)) {
+    } else {
       appliedTrim.push(id);
       result.push(replaced.get(id));
-      continue;
     }
-    result.push(run);
   }
   ws.state.runs = result;
   // The store first, in short transactions with yields between (the archive already holds every
@@ -657,8 +650,13 @@ async function prune(ws, { keepDays, keepRuns, mode, dryRun, now, compact }) {
       tracked("prune.sql", () => ws.sqlite.pruneRunsSql(batch));
       await yieldLoop();
     }
-    if (mode === "delete" && !ws.sqlite.closed) {
-      tracked("prune.cacheWindows", () => ws.cacheWindows?.pruneBefore?.(cutoff));
+    if (mode === "delete") {
+      const batchSize = 500;
+      while (!ws.sqlite.closed) {
+        const removed = tracked("prune.cacheWindows", () => ws.cacheWindows?.pruneBefore?.(cutoff, batchSize));
+        if (removed !== batchSize) break;
+        await yieldLoop();
+      }
     }
   }
   tracked("prune.save", () => ws.save());
