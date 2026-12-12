@@ -4152,6 +4152,7 @@ export type Appearance = {
   textSize: "small" | "default" | "large" | "larger";
   /** Backdrop layer rendered behind the glass UI; "clean" keeps the solid theme surface. */
   backdrop?: BackdropId;
+  thinkingStyle?: import("./shared/thinkingScene").ThinkingStyle;
   /** "theme", or a hex color for the person's own messages. */
   bubble: string;
   /** How agent messages display in chats: "canvas" (default) or "bubbles". */

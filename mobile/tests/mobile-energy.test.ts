@@ -1,7 +1,7 @@
 // Exercise the compiled screen effects with native drawing and network I/O replaced by counters.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { act, createElement as el, useImperativeHandle } from "react";
+import { act, createElement as el, useEffect, useImperativeHandle, useRef } from "react";
 import { create } from "zustand";
 import { mount, phoneModule } from "./render-phone";
 import { useApp } from "../src/state/store";
@@ -282,34 +282,81 @@ test("silent or hidden voice strips skip animation without interrupting audio or
   assert.equal(stops, 0);
 });
 
-test("the slider only drifts visible bubbles and keeps exits until the fade finishes", async (t) => {
-  let drifting = false;
-  const { ThinkingSlider } = phoneModule("../src/features/models/ThinkingSlider", {
-    "react-native": { View: "View", useWindowDimensions: () => ({ width: 390 }) },
-    "react-native-gesture-handler": { GestureDetector: "Gesture", useCompetingGestures() {}, usePanGesture() {}, useTapGesture() {} },
-    "react-native-worklets": {}, "lucide-react-native": {},
+test("the thinking scene stops offscreen, under a sheet, in background, with less motion and on close", async () => {
+  const state = create(() => ({ focused: true, active: true, shown: true, setting: true, reduced: false }));
+  let y = 40, loops = 0, taps = 0, springs = 0;
+  const frames = new Set<(event: { timestamp: number }) => void>();
+  const changes: string[] = [];
+  function View({ ref, children, ...props }) {
+    useImperativeHandle(ref, () => ({ measureInWindow: (read) => read(0, y, 224, 70) }));
+    return el("View", props, children);
+  }
+  const { ThinkingSlider, useThinkingViewport } = phoneModule("../src/features/models/ThinkingSlider", {
+    "react-native": { View, useWindowDimensions: () => ({ width: 320, height: 640 }) },
+    "expo-router": { useIsFocused: () => state((s) => s.focused) },
+    "react-native-gesture-handler": { GestureDetector: "Gesture", useCompetingGestures: (pan) => pan, usePanGesture: (pan) => pan, useTapGesture() {} },
+    "react-native-worklets": { scheduleOnRN: (fn, ...args) => fn(...args) }, "lucide-react-native": {},
     "react-native-reanimated": {
-      __esModule: true, default: { View: "Animated" }, Easing: {}, cancelAnimation() {},
-      useSharedValue: (value) => ({ value }), useAnimatedStyle: () => ({}),
-      withTiming: (v) => v, withSpring: (v) => v, withRepeat: (v) => v,
+      __esModule: true, default: { View: "Animated" }, cancelAnimation() {},
+      useSharedValue: (value) => useRef({ value }).current, useAnimatedStyle: (fn) => fn(),
+      withTiming: (v) => v, withSpring: (v) => { springs++; return v; },
+      useFrameCallback: (callback) => useEffect(() => { frames.add(callback); return () => { frames.delete(callback); }; }, [callback]),
     },
-    "@/ui": { useTheme: () => ({ colors: {} }), Glass: "Glass", T: "T", space: {} },
-    "@/ui/useMotion": { useMotion: (enabled = true) => enabled, useLoopLedger: (_, run) => { drifting = run; } },
+    "./ThinkingArt": { ThinkingArt: "Art" },
+    "@/state/prefs": { usePrefs: (read) => read({ thinkingStyle: "coast", avatarAnimations: true }) },
+    "@/ui": { useTheme: () => ({ colors: {} }), Glass: "Glass", T: "T", Tap: "Tap", space: {}, haptic: { select() { taps++; } } },
+    "@/ui/useMotion": {
+      useMotion: (enabled = true) => state((s) => enabled && s.active && s.shown && s.setting && !s.reduced),
+      useLoopLedger: (_, run) => useEffect(() => { if (run) { loops++; return () => { loops--; }; } }, [run]),
+    },
   });
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const slider = (value: string) => el(ThinkingSlider, { levels: ["off", "low", "medium", "high", "max"], value, onChange() {} });
-  const screen = await mount(slider("off"));
-  t.after(screen.unmount);
-  await act(async () => screen.root.root.findByProps({ accessibilityRole: "adjustable" }).props.onLayout({ nativeEvent: { layout: { width: 320 } } }));
-  const count = () => screen.root.root.findByType("Glass").findAllByType("Animated").length;
-  assert.equal(count(), 0);
-  assert.equal(drifting, false);
-  await act(async () => screen.root.update(slider("medium")));
-  assert.equal(count(), 8);
-  assert.equal(drifting, true);
-  await act(async () => screen.root.update(slider("off")));
-  assert.equal(count(), 8);
-  await act(async () => t.mock.timers.tick(140));
-  assert.equal(count(), 0);
-  assert.equal(drifting, false);
+  function Page({ value }) {
+    const viewport = useThinkingViewport();
+    return el("Page", { scroll: viewport.measure }, el(ThinkingSlider, { viewport, levels: ["lite", "balanced", "ultra"], value, onChange: (v) => changes.push(v) }));
+  }
+  const screen = await mount(el(Page, { value: "balanced" }));
+  const slider = () => screen.root.root.findByProps({ accessibilityRole: "adjustable" }).props;
+  const check = (n) => assert.deepEqual([frames.size, loops], [n, n]);
+  await act(async () => slider().onLayout({ nativeEvent: { layout: { width: 224 } } }));
+  check(1);
+  const phase = screen.root.root.findByType("Art").props.phase;
+  const tick = (timestamp) => frames.forEach((f) => f({ timestamp }));
+  tick(100); tick(160);
+  const before = phase.value;
+  tick(180); assert.equal(phase.value, before);
+  tick(220); assert.ok(phase.value > before);
+  const scroll = (top) => act(async () => { y = top; screen.root.root.findByType("Page").props.scroll(); });
+  await scroll(640); check(0);
+  await scroll(-69); check(1);
+  await scroll(-70); check(0);
+  await scroll(100); check(1);
+  for (const key of ["focused", "shown", "active", "setting", "reduced"]) {
+    await act(async () => state.setState({ [key]: key === "reduced" })); check(0);
+    await act(async () => state.setState({ [key]: key !== "reduced" })); check(1);
+  }
+  await act(async () => state.setState({ reduced: true }));
+  const prior = springs;
+  assert.equal(slider().accessibilityValue.text, "Balanced");
+  slider().onAccessibilityAction({ nativeEvent: { actionName: "increment" } });
+  await act(async () => screen.root.update(el(Page, { value: "ultra" })));
+  assert.equal(slider().accessibilityValue.text, "Ultra");
+  slider().onAccessibilityAction({ nativeEvent: { actionName: "increment" } });
+  slider().onAccessibilityAction({ nativeEvent: { actionName: "decrement" } });
+  assert.deepEqual(changes, ["ultra", "balanced"]);
+  assert.equal(taps, 2);
+  const drag = screen.root.root.findByType("Gesture").props.gesture;
+  drag.onActivate({ x: 209, velocityX: 0 });
+  drag.onUpdate({ x: 69, velocityX: -400 });
+  await act(async () => screen.root.update(el(Page, { value: "lite" })));
+  assert.ok(screen.root.root.findByType("Art").props.effort.value > 0, "a parent update during reduced-motion drag doesn't snap early");
+  drag.onUpdate({ x: 66, velocityX: -20 });
+  const effort = screen.root.root.findByType("Art").props.effort;
+  assert.ok(effort.value > 0 && effort.value < 0.25, "direct scrubbing between stops");
+  drag.onFinalize({ x: 59, canceled: false });
+  assert.equal(effort.value, 0);
+  assert.equal(changes.at(-1), "lite");
+  assert.equal(taps, 3, "only a stop change taps");
+  assert.equal(springs, prior);
+  await act(async () => state.setState({ reduced: false })); check(1);
+  await screen.unmount(); check(0);
 });

@@ -2,9 +2,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  SLIDER,
-  bubbles,
-  bubbleShows,
   fastCanChange,
   fastFlip,
   heatOf,
@@ -13,8 +10,9 @@ import {
   shortEffort,
   stopAt,
   stopX,
-  visualHeat,
+  sliderIndex,
 } from "../src/thinking.ts";
+import { coastLight, sceneSpeed, ribbonPath } from "../src/shared/thinkingScene.ts";
 
 test("shortEffort formats default, off, named levels, and unknown fallbacks", () => {
   assert.equal(shortEffort(""), "Default");
@@ -47,17 +45,14 @@ test("stopX and stopAt round-trip every stop and clamp out-of-range inputs", () 
   assert.equal(stopX(0, 1, width), width / 2);
 });
 
-test("heatOf and visualHeat map stops and inherited default effort", () => {
-  const stops = ["", "none", "low", "medium", "high"];
+test("default lands on a real model stop without adding an effort to the scale", () => {
+  const stops = ["lite", "balanced", "ultra"];
+  assert.equal(sliderIndex(stops, "", "balanced"), 1);
+  assert.equal(sliderIndex(stops, "ultra", "balanced"), 2);
+  assert.equal(sliderIndex(stops, "unknown", "missing"), 0);
+  assert.equal(sliderIndex(["low", "medium", "high"], "", "high"), 2);
   assert.equal(heatOf(0, 1), 0);
-  assert.equal(heatOf(0, 5), 0);
-  assert.equal(heatOf(4, 5), 1);
-
-  assert.deepEqual(visualHeat(stops, 0), { heat: 0.25, off: false });
-  assert.deepEqual(visualHeat(stops, 0, "high"), { heat: 1, off: false });
-  assert.deepEqual(visualHeat(stops, 0, "none"), { heat: 0.25, off: true });
-  assert.deepEqual(visualHeat(stops, 1), { heat: 0.25, off: true });
-  assert.deepEqual(visualHeat(stops, 4), { heat: 1, off: false });
+  assert.deepEqual(stops.map((_, i) => heatOf(i, stops.length)), [0, 0.5, 1]);
 });
 
 test("moodAt transitions from sleeping to idle, thinking, and working", () => {
@@ -70,15 +65,13 @@ test("moodAt transitions from sleeping to idle, thinking, and working", () => {
   assert.equal(moodAt(1, false), "working");
 });
 
-test("bubbles produces a deterministic cloud and bubbleShows scales with heat", () => {
-  const first = bubbles();
-  const second = bubbles();
-  assert.equal(first.length, SLIDER.bubbles);
-  assert.deepEqual(first, second);
-  assert.equal(bubbleShows(0, first[0]), 0);
-  assert.equal(bubbleShows(0.02, first[0]), 0);
-  assert.equal(bubbleShows(1, first[0]), 1);
-  assert.ok(bubbleShows(0.5, first[first.length - 1]) < bubbleShows(1, first[first.length - 1]));
+test("still frames follow effort and both moving scenes accelerate without changing phase", () => {
+  const [day, dusk, night] = [0, 0.5, 1].map(coastLight);
+  assert.ok(day.sunY < dusk.sunY && dusk.sunY < night.sunY);
+  assert.deepEqual([day.dusk, dusk.dusk, dusk.night, night.night], [0, 1, 0, 1]);
+  for (const style of ["current", "orbit"]) assert.ok(sceneSpeed(style, 1) > sceneSpeed(style, 0));
+  const height = (effort) => Math.max(...[...ribbonPath(0, effort, 0, 0).matchAll(/,(-?[\d.]+)/g)].map((m) => Math.abs(Number(m[1]) - 35)));
+  assert.ok(height(1) > height(0) * 2);
 });
 
 test("fastCanChange allows turning off even when model lacks fast support", () => {

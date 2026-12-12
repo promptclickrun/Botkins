@@ -11,7 +11,7 @@
 //    person gives the mark itself.
 import { MAX_CHANGES } from "../hill-climber.mjs";
 import { backgroundField } from "../startup.mjs";
-import { AGENT_MESSAGE_MODES, AUTO_COMPACT_PERCENT_MAX, AUTO_COMPACT_PERCENT_MIN, COMPACT_KEEP_PERCENT_MAX, COMPACT_KEEP_PERCENT_MIN, CONTINUITY_PARTS_VALUES, DEFAULT_HARNESS_ENGINE, MODEL_METER_VALUES, HARNESS_ENGINE_VALUES, appearanceField, BACKDROPS, clarificationPrompts, COMPACT_ON_RESUME_MAX, COMPACT_ON_RESUME_MIN, defaultSettings, FONT_IDS, sidebarField, SIDEBAR, TEXT_SIZES, THEME_IDS, TOOL_CALL_TIMEOUT_MAX } from "../preferences.mjs";
+import { AGENT_MESSAGE_MODES, AUTO_COMPACT_PERCENT_MAX, AUTO_COMPACT_PERCENT_MIN, COMPACT_KEEP_PERCENT_MAX, COMPACT_KEEP_PERCENT_MIN, CONTINUITY_PARTS_VALUES, DEFAULT_HARNESS_ENGINE, MODEL_METER_VALUES, HARNESS_ENGINE_VALUES, appearanceField, BACKDROPS, clarificationPrompts, COMPACT_ON_RESUME_MAX, COMPACT_ON_RESUME_MIN, defaultSettings, FONT_IDS, sidebarField, SIDEBAR, TEXT_SIZES, THEME_IDS, THINKING_STYLES, TOOL_CALL_TIMEOUT_MAX } from "../preferences.mjs";
 import { HARNESSES } from "../harness/index.mjs";
 import { AUTO_SUMMARIZE_MAX, AUTO_SUMMARIZE_MIN } from "../summaries.mjs";
 import { MAC_LEVELS, MAC_TOOLS } from "../mactools.mjs";
@@ -46,6 +46,7 @@ export const PREFERENCES = {
   "appearance.theme": choice(["system", "light", "dark"], "Light, dark, or the computer's own"),
   "appearance.colorTheme": choice(THEME_IDS, "The color theme"),
   "appearance.backdrop": choice(BACKDROPS, "The backdrop behind the glass"),
+  "appearance.thinkingStyle": choice(THINKING_STYLES, "The scene on the thinking slider"),
   "appearance.textSize": choice(TEXT_SIZES, "The size of the text"),
   "appearance.font": choice(FONT_IDS, "The font"),
   "appearance.bubble": { type: "color", about: "The color of your messages: theme, or a color such as #3366cc" },

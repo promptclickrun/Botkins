@@ -207,7 +207,7 @@ export default function Settings() {
       key: "phone",
       label: "This phone",
       rows: [
-        row("appearance", "Appearance", <Row leading={<IconTile icon={SunMoon} color={brand.tide} />} title="Appearance" value={themeById(lightTheme).name + " · " + backdropById(backdrop).name} chevron onPress={go("/settings/appearance")} />, { words: "theme dark light mode color backdrop grid font text size motion animations" }),
+        row("appearance", "Appearance", <Row leading={<IconTile icon={SunMoon} color={brand.tide} />} title="Appearance" value={themeById(lightTheme).name + " · " + backdropById(backdrop).name} chevron onPress={go("/settings/appearance")} />, { words: "theme dark light mode color backdrop grid font text size motion animations thinking style coast current orbit" }),
         row("notifications", "Notifications", <Row leading={<IconTile icon={Bell} color={brand.tide} />} title="Notifications" chevron onPress={go("/settings/notifications")} />, { words: "alerts push quiet replies requests live activities" }),
         row("tabs", "Tabs", <Row leading={<IconTile icon={PanelBottom} color={brand.tide} />} title="Tabs" chevron onPress={go("/settings/tabs")} />, { words: "tab bar order pin all" }),
         row("location", "Location", <Row leading={<IconTile icon={MapPin} color={brand.tide} />} title="Location" value={locationSettingSummary({ enabled: geofenceEnabled, boundHostId: geofenceBoundHostId, places: geofencePlaces }, owner ? settings?.timezones?.home : null)} chevron onPress={go("/settings/location")} />, { words: "location timezone time zone home work geofence geofences places arrival departure" }),

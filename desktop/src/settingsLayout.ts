@@ -97,7 +97,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   tools: { label: "Apps & Skills", about: "Skills, MCP servers, and the marketplace.", words: "tools apps skills mcp servers marketplace" },
   profile: { label: "Profile", about: "Your name, photo, and bio.", words: "name picture photo about me account" },
   people: { label: "People", about: "People and groups your bots know about.", words: "people groups relationships aliases closeness contacts family" },
-  appearance: { label: "Appearance", about: "Theme, color, font, and backdrop.", words: "theme dark light mode color backdrop font text size avatar animations motion" },
+  appearance: { label: "Appearance", about: "Theme, color, font, and backdrop.", words: "theme dark light mode color backdrop font text size avatar animations motion thinking style coast current orbit" },
   sidebar: { label: "Side menu", about: "Sidebar places and order.", words: "places order hide show sidebar" },
   chats: { label: "Chat", about: "Chat display, titles, questions, and learning.", words: "work in chat updates thinking tool calls summary approvals clarification completion bubble questions self improvement learning upkeep" },
   notifications: { label: "Notifications", about: "Alerts and quiet hours.", words: "replies routines questions reminders quiet hours test" },

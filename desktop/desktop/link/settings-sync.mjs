@@ -11,6 +11,7 @@
 import { isFaceId } from "./face-market.mjs";
 
 export const SYNC_SETTINGS_CAP = "sync-settings-v1";
+export const THINKING_STYLES = ["coast", "current", "orbit"];
 
 // ── Chat Display ────────────────────────────────────────────────────────────────────────────────
 
@@ -443,6 +444,9 @@ export function hostAppearanceToMobilePrefs(appearance) {
   if (typeof appearance.backdrop === "string" && ["clean", "mesh", "botkins", "grid"].includes(appearance.backdrop)) {
     patch.backdrop = appearance.backdrop;
   }
+  if (appearance.thinkingStyle !== undefined) {
+    patch.thinkingStyle = THINKING_STYLES.includes(appearance.thinkingStyle) ? appearance.thinkingStyle : "coast";
+  }
   if (typeof appearance.font === "string" && appearance.font) {
     patch.font = appearance.font;
     patch.fontPicked = appearance.fontPicked === true || appearance.font !== "botkins";
@@ -478,6 +482,7 @@ export function mobilePrefsToHostAppearance(patch, currentMobile = {}) {
     }
   }
   if (patch.backdrop !== undefined) out.backdrop = patch.backdrop;
+  if (THINKING_STYLES.includes(patch.thinkingStyle)) out.thinkingStyle = patch.thinkingStyle;
   if (patch.font !== undefined) out.font = patch.font;
   if (patch.textSize !== undefined) out.textSize = mobileTextSizeToDesktop(patch.textSize);
   if (patch.agentMessages !== undefined) out.agentMessages = patch.agentMessages;

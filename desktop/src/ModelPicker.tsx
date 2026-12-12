@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, LayoutGrid, Search } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, LayoutGrid, RotateCcw, Search } from "lucide-react";
 import { Button } from "glisse";
 import type { Bot, Chat, FastMode, ModelChoice, ModelInfo, Preferences, ProviderStatus } from "./types";
 import ProviderIcon from "./ProviderIcon";
@@ -771,6 +771,11 @@ export default function ModelPicker({
                       : effectiveInfo?.defaultEffort
                         ? `Default (${effortLabel(effectiveInfo.defaultEffort)})`
                         : "Default"}
+                    {level && levels.includes(level) && (
+                      <button type="button" className="mp-effort-reset" disabled={!ready} onClick={() => setLevel("")} aria-label="Reset thinking to default" title="Use default">
+                        <RotateCcw size={13} aria-hidden="true" />
+                      </button>
+                    )}
                   </span>
                 )}
               </div>

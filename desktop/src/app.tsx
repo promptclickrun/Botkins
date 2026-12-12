@@ -45,6 +45,7 @@ import ModelPicker, { chatDefault, isRoutineChat, modelLabel } from "./ModelPick
 import ProviderIcon from "./ProviderIcon";
 import { canRedeemBankedResets, isConnected, listHost, useModelCatalog, useProviders } from "./providers";
 import { AvatarAnimations, botActivity } from "./Avatar";
+import { ThinkingAppearance } from "./ThinkingSlider";
 import ChatView, { type SideAnswer } from "./ChatView";
 import { WindowState, type HotMessage } from "./hotState";
 import { BotsSection, ChatListColumn, ChatsPage, HomePage, type PageActions, type WorkerLinks } from "./Pages";
@@ -1470,6 +1471,7 @@ function App() {
   const shellStyle: CSSProperties | undefined = sideShown ? ({ "--side-col-width": sideWidth + "px" } as CSSProperties) : undefined;
   return (
     <AvatarAnimations enabled={state.settings.appearance.avatarAnimations !== false}>
+    <ThinkingAppearance.Provider value={state.settings.appearance}>
     <BackdropLayer backdrop={backdropOf(state.settings.appearance.backdrop)} />
     <div className={"shell collapsed" + (sideShown ? " with-side" : "") + (resizingSide ? " resizing-side" : "")} style={shellStyle} inert={modal === "settings"}>
       <aside aria-label="Side menu">
@@ -1969,6 +1971,7 @@ function App() {
         />
       </div>
     )}
+    </ThinkingAppearance.Provider>
     </AvatarAnimations>
   );
 }

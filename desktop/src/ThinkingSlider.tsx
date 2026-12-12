@@ -1,278 +1,212 @@
-// ThinkingSlider and FastSwitch for the desktop ModelPicker — matching mobile's tactile pill slider
-// with the Botkin's live face on the knob and floating thought bubbles behind it, while preserving
-// full keyboard/radiogroup accessibility for desktop & smoke tests.
-
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent } from "react";
 import { Zap } from "lucide-react";
 import { BotAvatar } from "./Avatar";
+import { hasHead } from "./botkins";
+import { useFaces } from "./downloadedFaces";
 import { effortLabel } from "./providers";
-import {
-  SLIDER,
-  bubbles,
-  bubbleShows,
-  fastCanChange,
-  moodAt,
-  shortEffort,
-  stopAt,
-  stopX,
-  visualHeat,
-} from "./thinking";
-import type { Bot, FastMode } from "./types";
+import { IDLE_MS, sceneSpeed, thinkingStyleOf, type ThinkingStyle } from "./shared/thinkingScene";
+import { fastCanChange, heatOf, isOff, moodAt, scrub, shortEffort, sliderIndex, SLIDER, stopAt, stopX } from "./thinking";
+import { paintScene } from "./thinkingCanvas";
+import type { Appearance, Bot, FastMode } from "./types";
+import { observeVisibleAnimation } from "./visibleAnimation";
 
-const BUBBLES = bubbles(SLIDER.bubbles);
+export const ThinkingAppearance = createContext<Pick<Appearance, "thinkingStyle" | "avatarAnimations">>({});
+
+// An intersecting picker can still be underneath another sheet. Only watch for
+// changes to the dialog stack while the track is on screen and motion is on.
+function watchScene(element: HTMLElement, change: (running: boolean) => void) {
+  const selector = 'dialog, [aria-modal="true"]';
+  const check = () => {
+    const sheet = Array.from(document.querySelectorAll('dialog:modal, [aria-modal="true"]')).at(-1);
+    change(!element.closest("[inert]") && (!sheet || sheet.contains(element)));
+  };
+  const containsSheet = (node: Node) => node instanceof Element && (node.matches(selector) || node.querySelector(selector));
+  const sheets = new MutationObserver((records) => {
+    if (records.some((r) => r.type === "attributes" || [...r.addedNodes, ...r.removedNodes].some(containsSheet))) check();
+  });
+  const unwatch = observeVisibleAnimation(element, (state) => {
+    if (state === "running") {
+      sheets.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open", "inert", "aria-modal"], childList: true });
+      check();
+    } else {
+      sheets.disconnect();
+      change(false);
+    }
+  });
+  return () => { sheets.disconnect(); unwatch?.(); };
+}
 
 type SliderProps = {
-  /** Model effort stops (e.g. ["low", "medium", "high", "xhigh"]). "Default" ("") is prepended as stop 0. */
-  levels: string[];
-  /** Current value: "" for model default, or one of `levels`. */
+  levels: readonly string[];
   value: string;
-  /** The model's own default effort (for subtle visual heat when value === ""). */
   defaultEffort?: string;
-  /** Bot shown on the slider knob; falls back to a calm indicator dot when absent. */
-  bot?: Bot;
+  bot?: Pick<Bot, "id" | "look">;
   disabled?: boolean;
   label?: string;
+  preview?: ThinkingStyle;
   onChange: (effort: string) => void;
 };
 
-export function ThinkingSlider({
-  levels,
-  value,
-  defaultEffort,
-  bot,
-  disabled = false,
-  label = "Thinking level",
-  onChange,
-}: SliderProps) {
-  const stops = useMemo(() => ["", ...levels], [levels]);
-  const index = Math.max(0, stops.indexOf(value));
-  const trackRef = useRef<HTMLDivElement>(null);
-  const stopRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const [width, setWidth] = useState(0);
-  const [dragIndex, setDragIndex] = useState<number | null>(null);
-  const [dragging, setDragging] = useState(false);
-  const [dragX, setDragX] = useState<number | null>(null);
-  const [phase, setPhase] = useState(0);
-  const [reducedMotion, setReducedMotion] = useState(() =>
-    typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches,
-  );
+export function ThinkingSlider({ levels, value, defaultEffort, bot, disabled = false, label = "Thinking level", preview, onChange }: SliderProps) {
+  const appearance = useContext(ThinkingAppearance);
+  useFaces();
+  const style = preview ?? thinkingStyleOf(appearance.thinkingStyle);
+  const count = levels.length;
+  const enabled = !disabled && count > 0 && appearance.avatarAnimations !== false;
+  const index = sliderIndex(levels, value, defaultEffort);
+  const target = heatOf(index, count);
+  const track = useRef<HTMLDivElement>(null);
+  const knob = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const pointer = useRef<number | null>(null);
+  const motion = useRef({ position: target, target, tilt: 0, velocity: 0, phase: 0, sparkle: 1, movedAt: 0, paint: () => {} });
 
   useLayoutEffect(() => {
-    const el = trackRef.current;
-    if (!el) return;
-    const measure = () => setWidth(el.clientWidth);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const mq = window.matchMedia?.("(prefers-reduced-motion: reduce)");
-    if (!mq) return;
-    const update = () => setReducedMotion(mq.matches);
-    mq.addEventListener?.("change", update);
-    return () => mq.removeEventListener?.("change", update);
-  }, []);
-
-  const shownIndex = dragIndex ?? index;
-  const { heat, off } = visualHeat(stops, shownIndex, defaultEffort);
-  const mood = moodAt(heat, off);
-
-  // Gently drift the thought bubbles while there is thinking heat and motion is enabled.
-  useEffect(() => {
-    if (reducedMotion || heat <= 0.04) return;
-    let raf = 0;
-    let last = performance.now();
-    const tick = (now: number) => {
-      const dt = Math.min(64, now - last);
-      last = now;
-      // Only repaint at ~24fps to keep CPU whisper-quiet.
-      if (dt >= 38) {
-        setPhase((p) => (p + dt * 0.0014) % (Math.PI * 200));
-      }
-      raf = requestAnimationFrame(tick);
+    const element = track.current, thumb = knob.current, picture = canvas.current;
+    const c = picture?.getContext("2d");
+    if (!element || !thumb || !picture || !c) return;
+    const m = motion.current;
+    let width = 0, height = 0, running = false, last = 0, frame = 0, timer = 0;
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      last = 0;
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [reducedMotion, heat > 0.04]);
-
-  const minCenter = SLIDER.pad + SLIDER.knob / 2;
-  const maxCenter = Math.max(minCenter, width - SLIDER.pad - SLIDER.knob / 2);
-  const targetCenter = width > 0 ? stopX(shownIndex, stops.length, width) : minCenter;
-  const centerX = dragging && dragX !== null ? Math.max(minCenter, Math.min(maxCenter, dragX)) : targetCenter;
-  const fillWidth = Math.max(0, centerX + SLIDER.knob / 2 + SLIDER.pad);
-
-  function localX(e: PointerEvent<HTMLDivElement>) {
-    const rect = trackRef.current?.getBoundingClientRect();
-    return rect ? e.clientX - rect.left : 0;
-  }
-
-  function onPointerDown(e: PointerEvent<HTMLDivElement>) {
-    if (disabled || e.button !== 0 || !width) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const x = localX(e);
-    const next = stopAt(x, stops.length, width);
-    setDragging(true);
-    setDragX(x);
-    setDragIndex(next);
-    if (stops[next] !== value) onChange(stops[next]);
-  }
-
-  function onPointerMove(e: PointerEvent<HTMLDivElement>) {
-    if (!dragging || disabled || !width) return;
-    const x = localX(e);
-    const next = stopAt(x, stops.length, width);
-    setDragX(x);
-    if (next !== dragIndex) {
-      setDragIndex(next);
-      if (stops[next] !== value) onChange(stops[next]);
+    function draw() {
+      if (!width || !height || !c || !thumb) return;
+      const position = Math.max(0, Math.min(m.position, 1));
+      const x = stopX(position * (count - 1), count, width);
+      thumb.style.transform = `translate(-50%, -50%) translateX(${x}px) rotate(${m.tilt}deg)`;
+      thumb.style.setProperty("--gaze", `${(position - 0.5) * 3.8}px`);
+      paintScene(c, width, height, style, count, position, m.phase, m.sparkle);
     }
-  }
-
-  function finishDrag(e: PointerEvent<HTMLDivElement>) {
-    if (!dragging) return;
-    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
+    function tick(now: number) {
+      const dt = last ? Math.min(0.06, Math.max(0, now - last) / 1000) : 0;
+      last = now;
+      m.phase += dt * sceneSpeed(style, m.position);
+      m.sparkle = Math.min(1, m.sparkle + dt / 0.42);
+      m.tilt *= Math.exp(-dt * 13);
+      if (pointer.current === null) {
+        // Short integration steps keep the spring stable after an idle frame.
+        for (let left = dt; left > 0; left -= 0.008) {
+          const step = Math.min(0.008, left);
+          m.velocity += ((m.target - m.position) * 385 - m.velocity * 32) * step;
+          m.position += m.velocity * step;
+        }
+        if (Math.abs(m.velocity) + Math.abs(m.position - m.target) < 0.001) {
+          m.position = m.target;
+          m.velocity = 0;
+        }
+      }
+      draw();
+      const moving = Math.abs(m.tilt) > 0.01 || m.sparkle < 1 || (pointer.current === null && m.position !== m.target);
+      if (moving) frame = requestAnimationFrame(tick);
+      else timer = window.setTimeout(() => { frame = requestAnimationFrame(tick); }, IDLE_MS);
     }
-    setDragging(false);
-    setDragX(null);
-    setDragIndex(null);
-  }
+    m.paint = () => {
+      stop();
+      if (!running) {
+        m.velocity = m.tilt = 0;
+        m.sparkle = 1;
+        if (pointer.current === null) m.position = m.target;
+      }
+      draw();
+      if (running) {
+        last = performance.now();
+        frame = requestAnimationFrame(tick);
+      }
+    };
+    const measure = () => {
+      width = element.clientWidth;
+      height = element.clientHeight;
+      const scale = Math.min(window.devicePixelRatio || 1, 2);
+      picture.width = Math.round(width * scale);
+      picture.height = Math.round(height * scale);
+      c.setTransform(scale, 0, 0, scale, 0, 0);
+      m.paint();
+    };
+    measure();
+    const resize = new ResizeObserver(measure);
+    resize.observe(element);
+    const unwatch = enabled ? watchScene(element, (next) => {
+      if (running === next) return;
+      running = next;
+      m.paint();
+    }) : undefined;
+    return () => {
+      resize.disconnect();
+      unwatch?.();
+      stop();
+      m.paint = () => {};
+    };
+  }, [style, enabled, count]);
 
-  function pickStop(nextIndex: number, focus = false) {
-    if (disabled) return;
-    const clamped = Math.max(0, Math.min(stops.length - 1, nextIndex));
-    if (stops[clamped] !== value) onChange(stops[clamped]);
-    if (focus) stopRefs.current[clamped]?.focus();
-  }
+  useLayoutEffect(() => {
+    const m = motion.current;
+    if (target !== m.target) m.sparkle = 0;
+    m.target = target;
+    m.paint();
+  }, [target]);
 
-  function onRadioKeyDown(e: KeyboardEvent<HTMLButtonElement>, i: number) {
-    if (disabled) return;
-    let next = -1;
-    if (e.key === "ArrowRight" || e.key === "ArrowDown") next = Math.min(stops.length - 1, i + 1);
-    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") next = Math.max(0, i - 1);
-    else if (e.key === "Home") next = 0;
-    else if (e.key === "End") next = stops.length - 1;
-    if (next < 0) return;
+  function pick(i: number) {
+    if (!disabled && levels[i] !== undefined && levels[i] !== value) onChange(levels[i]);
+  }
+  function keys(e: KeyboardEvent) {
+    const next = { ArrowRight: index + 1, ArrowUp: index + 1, ArrowLeft: index - 1, ArrowDown: index - 1, Home: 0, End: count - 1 }[e.key];
+    if (disabled || next === undefined) return;
     e.preventDefault();
-    pickStop(next, true);
+    e.stopPropagation();
+    pick(next);
   }
-
-  const count = stops.length;
-
+  function drag(e: PointerEvent<HTMLDivElement>) {
+    if (disabled || e.pointerId !== pointer.current || count < 2) return;
+    const box = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - box.left;
+    const m = motion.current;
+    const position = scrub(x, box.width);
+    const speed = m.movedAt ? (position - m.position) * box.width / Math.max(4, e.timeStamp - m.movedAt) : 0;
+    m.tilt = Math.max(-10, Math.min(10, speed * 12));
+    m.movedAt = e.timeStamp;
+    m.velocity = 0;
+    m.position = position;
+    m.paint();
+    const next = stopAt(x, count, box.width);
+    if (next !== index) pick(next);
+  }
+  function finish(e: PointerEvent<HTMLDivElement>) {
+    if (pointer.current !== e.pointerId) return;
+    pointer.current = null;
+    motion.current.movedAt = 0;
+    motion.current.paint();
+  }
+  if (!count) return null;
+  const level = levels[index];
   return (
     <div className={"ts-wrap" + (disabled ? " is-disabled" : "")}>
-      <div
-        ref={trackRef}
-        className={"ts-track" + (dragging ? " is-dragging" : "")}
-        style={{ height: SLIDER.height }}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={finishDrag}
-        onPointerCancel={finishDrag}
-      >
-        <div className="ts-rail" aria-hidden="true">
-          {/* Soft tinted fill behind the knob, carrying the floating thought bubbles */}
-          <div
-            className="ts-fill"
-            style={{
-              width: width > 0 ? fillWidth : `${count > 1 ? ((shownIndex + 0.5) / count) * 100 : 100}%`,
-              opacity: heat > 0.02 ? 0.35 + heat * 0.65 : 0,
-            }}
-          >
-            {width > 0 &&
-              BUBBLES.map((b, bi) => {
-                const show = bubbleShows(heat, b);
-                if (show <= 0.01) return null;
-                const usable = Math.max(0, centerX - SLIDER.knob / 2 - 6);
-                const dx = reducedMotion ? 0 : Math.sin(phase + b.phase) * 3.5;
-                const dy = reducedMotion ? 0 : Math.cos(phase * 0.8 + b.phaseY) * 2.5;
-                const bx = 8 + b.u * Math.max(8, usable) + dx;
-                const by = b.y * SLIDER.height + dy;
-                return (
-                  <span
-                    key={bi}
-                    className="ts-bubble"
-                    style={{
-                      width: b.size,
-                      height: b.size,
-                      left: bx - b.size / 2,
-                      top: by - b.size / 2,
-                      opacity: show * b.alpha,
-                    }}
-                  />
-                );
-              })}
-          </div>
-
-          {/* Subtle stop ticks along the rail */}
-          <div className="ts-ticks">
-            {stops.map((s, i) => {
-              const x = width > 0 ? stopX(i, count, width) : 0;
-              const active = i === shownIndex;
-              const past = i < shownIndex;
-              return (
-                <span
-                  key={s || "default"}
-                  className={"ts-tick" + (active ? " is-active" : past ? " is-past" : "")}
-                  style={width > 0 ? { left: x } : { left: `${count > 1 ? (i / (count - 1)) * 100 : 50}%` }}
-                />
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Floating circular knob with the Botkin's live face */}
-        <div
-          className={"ts-knob" + (heat > 0.6 ? " is-hot" : "")}
-          aria-hidden="true"
-          style={{
-            width: SLIDER.knob,
-            height: SLIDER.knob,
-            left: width > 0 ? centerX : `${count > 1 ? (shownIndex / (count - 1)) * 100 : 50}%`,
-          }}
-        >
-          {bot ? (
-            <BotAvatar bot={bot} state={mood} size={SLIDER.face} badge={false} />
-          ) : (
-            <span className={"ts-dot mood-" + mood} />
+      <div ref={track} className="ts-track" role="slider" aria-label={label} tabIndex={disabled ? -1 : 0}
+        aria-valuemin={0} aria-valuemax={count - 1} aria-valuenow={index} aria-valuetext={effortLabel(level)}
+        aria-disabled={disabled} onKeyDown={keys}
+        onPointerDown={(e) => {
+          if (disabled || e.button !== 0 || !e.isPrimary) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          pointer.current = e.pointerId;
+          drag(e);
+        }}
+        onPointerMove={drag} onPointerUp={(e) => { drag(e); finish(e); }} onPointerCancel={finish} onLostPointerCapture={finish}>
+        <canvas ref={canvas} aria-hidden="true" />
+        <div className="ts-knob" ref={knob} aria-hidden="true">
+          {appearance.avatarAnimations !== false && bot?.look && hasHead(bot.look.head) && (
+            <BotAvatar bot={bot} state={moodAt(target, isOff(level))} size={SLIDER.face} badge={false} />
           )}
         </div>
       </div>
-
-      {/* Accessible radiogroup of stops directly under the track */}
-      <div
-        className="ts-stops"
-        role="radiogroup"
-        aria-label={label}
-        aria-disabled={disabled || undefined}
-      >
-        {stops.map((s, i) => {
-          const checked = i === index;
-          const fullName = s ? effortLabel(s) : "Default";
-          const shortName = shortEffort(s);
-          return (
-            <button
-              key={s || "default"}
-              ref={(el) => {
-                stopRefs.current[i] = el;
-              }}
-              type="button"
-              role="radio"
-              aria-checked={checked}
-              aria-label={fullName}
-              tabIndex={checked ? 0 : -1}
-              disabled={disabled}
-              className={"ts-stop" + (checked ? " is-selected" : "")}
-              onClick={() => pickStop(i)}
-              onKeyDown={(e) => onRadioKeyDown(e, i)}
-            >
-              {shortName}
-            </button>
-          );
-        })}
+      <div className="ts-stops">
+        {levels.map((s, i) => (
+          <button key={s} type="button" tabIndex={-1} disabled={disabled} aria-label={effortLabel(s)} aria-pressed={i === index}
+            className={"ts-stop" + (i === index ? " is-selected" : "")} onClick={() => { pick(i); track.current?.focus({ preventScroll: true }); }}>
+            {shortEffort(s)}
+          </button>
+        ))}
       </div>
     </div>
   );

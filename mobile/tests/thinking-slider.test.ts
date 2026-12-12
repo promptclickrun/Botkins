@@ -1,7 +1,7 @@
-// The thinking slider's numbers (src/features/models/thinking.ts): stops, touches, bubbles and the Fast switch.
+// The thinking slider's numbers (src/features/models/thinking.ts): stops, touches and the Fast switch.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bubbles, bubbleShows, fastCanChange, fastFlip, heatOf, isOff, moodAt, shortEffort, SLIDER, sliderTarget, stopAt, stopX } from "../src/features/models/thinking";
+import { fastCanChange, fastFlip, heatOf, isOff, moodAt, shortEffort, SLIDER, sliderTarget, stopAt, stopX } from "../src/features/models/thinking";
 
 const WIDTH = 294;
 
@@ -41,26 +41,13 @@ test("the bot is asleep with thinking off and hard at work at the top", () => {
 
 test("level names under the track are short", () => {
   assert.deepEqual(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"].map(shortEffort), ["Off", "Min", "Low", "Med", "High", "X-High", "Max", "Ultra"]);
-  assert.ok(shortEffort("some-new-level").length <= 6);
+  assert.equal(shortEffort("balanced"), "Balanced");
+  assert.equal(shortEffort("some-new-level"), "Some-new-level");
 });
 
-test("the track fills behind the knob as the level rises, the same way every time", () => {
-  const field = bubbles();
-  assert.deepEqual(field, bubbles());
-  assert.equal(field.length, SLIDER.bubbles);
-  for (const bubble of field) assert.ok(bubble.u > 0 && bubble.u < 1 && bubble.v > 0.1 && bubble.v < 0.9 && bubble.from < 0.9);
-  const shown = (index: number, count: number) => field.filter((bubble) => bubbleShows(bubble, heatOf(index, count), stopX(index, count, WIDTH), WIDTH));
-  assert.equal(shown(0, 8).length, 0);
-  let before = 0;
-  for (let i = 1; i < 8; i++) {
-    const now = shown(i, 8).length;
-    assert.ok(now >= before, "level " + i + " shows no fewer than the one under it");
-    before = now;
-  }
-  assert.ok(before >= 12, "the top level is busy (" + before + ")");
-  // No bubble is under the knob or ahead of it.
-  const knob = stopX(4, 8, WIDTH);
-  for (const bubble of shown(4, 8)) assert.ok(SLIDER.pad + bubble.u * (WIDTH - 2 * SLIDER.pad) < knob - SLIDER.knob / 2);
+test("a removed effort falls back to the current catalog's real default", () => {
+  const router = { id: "router", efforts: ["lite", "balanced", "ultra"], defaultEffort: "balanced" };
+  assert.equal(sliderTarget({ reasoningEffort: "high" }, router, undefined, undefined)?.level, "balanced");
 });
 
 test("the Fast switch saves the model's fast mode or off, and flipping back changes nothing", () => {
