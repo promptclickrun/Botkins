@@ -19,6 +19,7 @@ import { createHash } from "node:crypto";
 import { RESTRICTED_READ_ONLY_TOOLS } from "./channels/security.mjs";
 import { isOwnerOnlyChat } from "./continuity-guard.mjs";
 import { turnAccess } from "./team-turn.mjs";
+import { agentOriginOf } from "./child-work.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
 import { DEVICE_TOOLS } from "./link/device.mjs";
 import {
@@ -498,6 +499,17 @@ const OWNER_ONLY_TOOLS = new Set([
   "resolve_location",
 ]);
 
+// Only named tools may run on another agent's behalf. In particular, board jobs, edits,
+// automation and remote workers cannot carry this restriction to their eventual turns.
+// The remaining role, helper and per-bot checks below can only narrow this list.
+const EXTERNAL_AGENT_TOOLS = new Set([
+  "how_to_botkins", "ask_person", "ask_user", "emote", "react", "update_plan",
+  "memory_read", "memory_search", "memory_explain", "people_read", "people_search",
+  "wiki_read", "wiki_search", "session_search", "session_read", "note_list",
+  "project_info", "todo_list", "thread_status", "thread_start", "task_list",
+  "routine_list", "workflow_list", "workflow_get", "ask_teammate", "subagent_run",
+]);
+
 const MCP_SERVER_FAMILY_RE = /^mcp:([a-z0-9][a-z0-9_-]{0,63})$/i;
 
 /** Stable lowercase slug for an MCP server name, matching `mcp-apps.mjs:proxyPrefix`. */
@@ -788,6 +800,9 @@ export function isDeniedByTurn(context, bot, chat, run, task, toolName, family =
     if (family === "plugins" && access?.plugins === false) return true;
     if (isMcpFamily && access?.mcp === false) return true;
   }
+
+  if ((access?.agent || agentOriginOf(task) || agentOriginOf(run)) &&
+      (isMcpFamily || family === "plugins" || !EXTERNAL_AGENT_TOOLS.has(toolName))) return true;
 
   // Helper chat: only record-reading tools
   if (isHelper) {

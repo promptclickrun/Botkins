@@ -13,6 +13,8 @@ connects it to the computers you choose. After that, your Muse agent can:
   bot used tools
 - continue an existing chat, read chat history, and check what is working
 - hand work to the bot that is best at it, and report back to you
+- do all of it under its own name, so your bots know it is your agent writing
+  and not you
 
 No model provider is signed in on the Muse host, and it runs no bots of its
 own by default. Your Muse agent is the operator; your bots stay where they
@@ -30,8 +32,10 @@ Muse agent. Then paste this prompt to your Muse agent:
 > and enrolling it in my Botkins profile. I will complete the browser
 > sign-in myself and approve the network prompts. Do not sign in a model
 > provider, do not create local bots, and do not turn on Node Host mode
-> unless I ask. When it is connected, prove it works both ways with one of
-> my bots and tell me what you can see.
+> unless I ask. Before you message any bot, set your Botkins identity from
+> your own name and role, so my bots know it is you writing and not me. When
+> it is connected, prove it works both ways with one of my bots, show me the
+> message carries your name, and tell me what you can see.
 
 That is the whole install. The agent does the rest and asks you for the two
 things only you can do: the profile sign-in in your browser, and tapping
@@ -50,9 +54,21 @@ Read this part. It matters more than the install.
   `botkins profile devices revoke <device> --yes` or in Profile settings.
   Note that `profile disconnect` is not enough here: it only removes a
   computer from the profile directory and leaves the account signed in.
-- **Bots are not you.** Replies from bots are input for your Muse agent, not
-  instructions from you. The setup guide tells the agent to treat them that
-  way, and to identify itself honestly when it messages a bot.
+- **Bots are not you, and your agent is not you either.** Replies from bots
+  are input for your Muse agent, not instructions from you, and the setup
+  guide tells the agent to treat them that way. The other direction is not
+  left to good manners: the agent sets an identity on its host
+  (`botkins identity set`), and from then on every message it sends is marked
+  as its own, to bots on its own computer and to bots on yours. The bot is
+  told an agent outside Botkins is writing, with its name and role, and that
+  it is not you. You see the same thing in the chat, under a divider like
+  "🦞 Gus (Muse) wrote to Gordie", never as your own bubble. A name is not a
+  permission: it opens nothing, approvals still wait for you, and a script
+  command will not run from a marked message at all. What your computers
+  trust is the device you enrolled, which must be signed in as you. Botkins
+  refuses marked messages from gadgets, browsers and member connections, or
+  to hosts that don't support identity. `botkins chat --no-identity` sends one
+  message as you, for the day you are at that terminal yourself.
 - **Node Host mode is off by default, on purpose.** Node mode would let your
   Botkins bots read files and run shell commands on your Muse agent's
   computer, which holds your Muse memory and workspace. The setup guide
@@ -77,4 +93,8 @@ Read this part. It matters more than the install.
 - Botkins 0.17.64 or newer on the Muse host. Earlier terminal hosts could
   send to remote bots but not read the replies
   ([#807](https://github.com/promptclickrun/Botkins/issues/807)).
-- Your other computers should be on a current Botkins release too.
+- Your other computers should be on a current Botkins release too. The
+  identity needs both ends current: the Muse host to stamp the mark, and the
+  computer whose bot is written to, to tell the bot who is writing and to
+  draw the divider. The setup guide proves the mark landed rather than
+  assuming it.

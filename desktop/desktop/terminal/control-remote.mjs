@@ -331,7 +331,7 @@ export function createRemoteControl({ service, workspace, link }) {
 
   const newClientMessageId = () => "cli_" + randomUUID().replace(/-/g, "").slice(0, 16);
 
-  const recordPendingSend = (hostId, rawId, { clientMessageId, text, beforeCount, isMain = false }) => {
+  const recordPendingSend = (hostId, rawId, { clientMessageId, text, beforeCount, isMain = false, from }) => {
     prunePending();
     const chatKey = pendingKey(hostId, rawId);
     fallbackPages.delete(chatKey);
@@ -341,7 +341,7 @@ export function createRemoteControl({ service, workspace, link }) {
       clientMessageId,
       text: String(text ?? ""),
       beforeCount: Number.isFinite(beforeCount) ? beforeCount : 0,
-      isSlash: isNoRunSlashCommand(text, isMain),
+      isSlash: !from && isNoRunSlashCommand(text, isMain),
       sentAt: Date.now(),
     });
     latestPendingByChat.set(chatKey, clientMessageId);
@@ -409,6 +409,8 @@ export function createRemoteControl({ service, workspace, link }) {
           ...(message.time && { time: new Date(message.time).toISOString() }),
           ...(tools.length && { tools }),
           ...(message.router && { router: message.router }),
+          ...(message.from && { from: message.from }),
+          ...(message.author && { author: message.author }),
           interim: message.interim,
         };
       })
@@ -540,6 +542,7 @@ export function createRemoteControl({ service, workspace, link }) {
           index: from + i,
           role: message.role,
           text: message.text ?? "",
+          ...(message.from?.kind === "agent" && { from: message.from }),
           ...(message.runId && { runId: message.runId }),
           ...(message.interim && { interim: true }),
         }))
@@ -572,6 +575,7 @@ export function createRemoteControl({ service, workspace, link }) {
             id: displayId(request.id),
             kind: request.kind,
             title: request.title,
+            ...(request.external === true && { external: true }),
             ...(request.dispatch && { dispatch: true }),
             ...(request.review && { review: true }),
             ...((request.dispatch || request.review) && { detail: request.detail, label: request.label }),

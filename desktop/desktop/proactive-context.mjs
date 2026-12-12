@@ -67,7 +67,8 @@ export function personalEvidence(ws, botId, person) {
     const recent = tail
       .map((m, i) => ({ m, index: baseOffset + i }))
       .filter(({ m }) => {
-        if (m.role !== "user" || m.answer || !m.text?.trim() || (m.author?.memberId ?? "owner") !== person) return false;
+        // A marked message is a bot's or an outside agent's, never this person's own interactive turn.
+        if (m.role !== "user" || m.from || m.answer || !m.text?.trim() || (m.author?.memberId ?? "owner") !== person) return false;
         const id = m.runId ?? m.steeredRunId;
         const run = runs.get(id);
         return !id || (run?.status === "Completed" && !run.proactive && run.scheduleId == null && !run.taskId && !run.panelId);

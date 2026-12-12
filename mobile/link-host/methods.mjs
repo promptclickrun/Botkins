@@ -351,6 +351,82 @@ function cleanMentions(mentions) {
   return kept;
 }
 
+// An outside agent's mark on a message: who sent it, when it was not a person
+// and not a bot of this workspace. An agent that lives outside Botkins (Muse, say) can reach a bot
+// through the owner's own devices, and without a mark its words would look like the owner's. The
+// whole marker is { kind: "agent", agentId, name, role?, about?, source?, emoji?, hostName?,
+// via: "external" }: no botId, chatId or hostId, and nothing else, so nothing in it may be read as
+// a bot of this workspace or as a person. `via` is written here, never taken from the caller, so a
+// message from outside can never claim it came by teamwork or a task. A bot's own mark
+// (kind "bot") is Botkins' to make, inside the app: a device that sends one gets nothing.
+const AGENT_ID = /^agent_[a-f0-9]{32}$/;
+/**
+ * A host that keeps an outside agent's mark on a message says so with this name. A sender with an
+ * identity set never sends to a host without it: an older host would drop the mark and the
+ * message would land as the owner's (desktop/terminal/control.mjs chat.send fails closed).
+ */
+export const AGENT_SENDER_CAPABILITY = "agent-sender-v1";
+const AGENT_LIMITS = { name: 60, role: 80, about: 240, source: 40, emoji: 16, hostName: 60 };
+// Control characters, marks that turn text around and characters that take no room: the wide list
+// of desktop/shown-text.mjs, written out again because the link is shared with the phone and reads
+// nothing of the app. Brackets are refused too: they are how a message says who sent it, so a name
+// that held them could be made to look like somebody else's mark. So are < and >, which would let a
+// name close a quoted conversation (canvas.mjs <earlier-conversation>) and speak outside it.
+const AGENT_UNSHOWN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u034f\u115f\u1160\u180e\u3164\uffa0\ufe00-\ufe0f\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}[\]<>]/u;
+
+/**
+ * An outside agent's marker, checked whole, or undefined when it is not one. Nothing is fixed up
+ * quietly beyond trimming a field's ends and writing `via`: a field that is too long, holds a
+ * second line, a bracket or a character that takes no room, a key the marker does not hold, or an
+ * id that is already a bot's or a person's here (`state.bots`, `state.team`, "owner") turns the
+ * whole marker away. An optional field with nothing in it is simply left out. Use checkedAgentFrom
+ * when sending: dropping an agent's mark would turn its words into the owner's.
+ */
+export function agentFrom(raw, state) {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  if (raw.kind !== "agent" || typeof raw.agentId !== "string" || !AGENT_ID.test(raw.agentId)) return undefined;
+  if (!Object.keys(raw).every((key) => ["kind", "agentId", "via", ...Object.keys(AGENT_LIMITS)].includes(key))) return undefined;
+  const taken = new Set(["owner", ...(state?.bots ?? []).map((bot) => bot?.id), ...(state?.team?.members ?? []).map((member) => member?.id), ...(state?.team?.people ?? []).map((person) => person?.id)]);
+  if (taken.has(raw.agentId)) return undefined;
+  const marker = { kind: "agent", agentId: raw.agentId };
+  for (const [field, limit] of Object.entries(AGENT_LIMITS)) {
+    const value = raw[field];
+    if (value === undefined || value === null) continue;
+    if (typeof value !== "string") return undefined;
+    const text = value.trim();
+    if (!text) continue;
+    if (text.length > limit || AGENT_UNSHOWN.test(text)) return undefined;
+    marker[field] = text;
+  }
+  if (!marker.name) return undefined;
+  return { ...marker, via: "external" };
+}
+
+/** Other `from` values are private to Botkins. An agent mark, however, must survive or stop the send. */
+export function checkedAgentFrom(raw, state) {
+  if (raw?.kind !== "agent") return undefined;
+  const from = agentFrom(raw, state);
+  if (!from) throw new Error("The agent identity is invalid or its id is already in use. Nothing was sent.");
+  return from;
+}
+
+/** Both the Link and the receiving app check the caller. Author, script and routing grants are the app's alone. */
+export function deviceSendOptions(options, state, { principal, deviceKind, gadget, browser }) {
+  const { from, agentOrigin: _origin, author: _author, allowScript: _script, routerPolicy: _policy, dispatchModel: _model, ...rest } = options;
+  if (from?.kind !== "agent") return rest;
+  if (principal?.kind !== "owner" || gadget || browser || ![undefined, "phone", "desktop"].includes(deviceKind))
+    throw new Error("Only the owner's phone or computer can send a message from an outside agent.");
+  return { ...rest, from: checkedAgentFrom(from, state) };
+}
+
+/** Project launches have no wire sender. Only the host can supply a sender or a pipeline's turn and topic. */
+export function projectPromptOptions(options) {
+  if (!options || typeof options !== "object" || Array.isArray(options)) return {};
+  const { from, agentOrigin: _origin, author: _author, turn: _turn, topic: _topic, ...prompt } = options;
+  if (from?.kind === "agent") throw new Error("A project prompt cannot take an agent identity from its caller.");
+  return prompt;
+}
+
 // A folder on the computer: its whole path from the top of the disk, with no step that climbs.
 const folderPath = (value) => typeof value === "string" && value.length > 0 && value.length <= 4096 && !value.includes("\0") && !climbs(value) && /^([\\/]|[A-Za-z]:[\\/])/.test(value);
 const refuse = (sentence) => {
@@ -733,9 +809,12 @@ function catalogArgs(method, args) {
  * Arguments as a phone may send them. A call that stands in for a file or folder dialog is cut to
  * the shape above and refused with a sentence when it has another. A message can attach only files this phone uploaded itself
  * (`context.uploads`, for `context.deviceId`); any other attachment is dropped without a word, and the
- * path kept is the file's real one. Its mentions are cleaned to the shapes above.
+ * path kept is the file's real one. Its mentions are cleaned to the shapes above. Who a message
+ * is from is never the device's to say as it likes: `context.principal` and `context.deviceKind`
+ * are what the link itself knows of the caller (server.mjs). An unnamed caller cannot send as an agent.
  */
-export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
+export function remoteArgs(method, args, context = {}) {
+  const { deviceId, uploads } = context;
   // A chat's workspace files: a whole path that never climbs, a query (workspace-paths.mjs).
   const workspaceFiles = workspaceFileArgs(method, args);
   if (workspaceFiles) return workspaceFiles;
@@ -1065,8 +1144,7 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
     return args;
   }
   if (method === "send" && args[2] && typeof args[2] === "object") {
-    // routerPolicy and dispatchModel are Botkins' own (routed work handing on its policy and model): never from a device.
-    const { attachments, mentions, tz: rawTz, location: rawLocation, routerPolicy: _policy, dispatchModel: _model, ...options } = args[2];
+    const { attachments, mentions, tz: rawTz, location: rawLocation, ...options } = deviceSendOptions(args[2], args[2].from?.kind === "agent" ? context.state : undefined, context);
     const own = [];
     for (const item of Array.isArray(attachments) ? attachments : []) {
       const path = uploads?.ownFile(deviceId, item?.path);
@@ -1127,7 +1205,7 @@ export function remoteArgs(method, args, { deviceId, uploads, state } = {}) {
     if (data.attachments !== undefined) {
       if (!Array.isArray(data.attachments)) throw new Error("Attachments must be a list.");
       const kept = [];
-      const existing = data.id ? (state?.tasks ?? []).find((t) => t.id === data.id) : null;
+      const existing = data.id ? (context.state?.tasks ?? []).find((t) => t.id === data.id) : null;
       const existingByPath = new Map((existing?.attachments ?? []).map((a) => [a.path, a]));
       for (const item of data.attachments) {
         if (kept.length >= MAX_ATTACHMENTS) break;
@@ -2203,8 +2281,8 @@ export function coordinatorArgs(method, args) {
     const keep = (key) => (text(m?.[key], 200) ? { [key]: m[key] } : {});
     return [project, { botId: c.botId, ...(m && { model: { model: m.model, ...keep("provider"), ...keep("source") } }), ...(c.thinking && { thinking: c.thinking }), ...(c.routing != null && { routing: routingArg(c.routing) }) }];
   }
-  const o = args[1];
-  if (!o || typeof o !== "object" || Array.isArray(o) || !text(o.botId, 256)) throw new Error("Choose the bot for this thread.");
+  const o = projectPromptOptions(args[1]);
+  if (!text(o.botId, 256)) throw new Error("Choose the bot for this thread.");
   if (typeof o.prompt !== "string" || !o.prompt.trim() || o.prompt.length > 32000) throw new Error("Give the thread a prompt.");
   if (o.where !== undefined && !["worktree", "checkout", "chat"].includes(o.where)) throw new Error("Choose worktree, checkout or chat.");
   if (o.title !== undefined && !text(o.title, 200)) throw new Error("A title is 200 characters at most.");
@@ -2325,8 +2403,8 @@ export function jobArgs(method, args) {
     return [id(args[0], "project"), folder(args[1]), args[2]];
   }
   if (method === "startProjectJob") {
-    const options = args[1];
-    if (!options || typeof options !== "object" || Array.isArray(options)) throw new Error("Give the job a prompt.");
+    if (!args[1] || typeof args[1] !== "object" || Array.isArray(args[1])) throw new Error("Give the job a prompt.");
+    const options = projectPromptOptions(args[1]);
     const bots = Array.isArray(options.botIds) ? options.botIds : [];
     if (!bots.length || bots.length > 6 || !bots.every((bot) => typeof bot === "string" && bot && bot.length <= 200)) throw new Error("Choose 1 to 6 bots.");
     if (typeof options.prompt !== "string" || !options.prompt.trim() || options.prompt.length > 32000) throw new Error("Give the job a prompt.");

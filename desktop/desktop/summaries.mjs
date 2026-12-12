@@ -17,6 +17,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { isGroup } from "./groups.mjs";
+import { agentSpeaker } from "./team-turn.mjs";
 
 export const AUTO_SUMMARIZE_MIN = 5;
 export const AUTO_SUMMARIZE_MAX = 30;
@@ -162,7 +163,7 @@ export class Summaries {
     const said = (chat.messages ?? []).filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.text === "string" && m.text.trim());
     const line = (message) => {
       const text = message.text.trim();
-      const who = message.role === "user" ? "Person" : name(isGroup(chat) ? (message.botId ?? chat.botId) : chat.botId);
+      const who = message.role === "user" ? agentSpeaker(message.from) || "Person" : name(isGroup(chat) ? (message.botId ?? chat.botId) : chat.botId);
       return who + ": " + (text.length > MESSAGE_CHARS ? text.slice(0, MESSAGE_CHARS) + "…" : text);
     };
     const opening = said.find((m) => m.role === "user");

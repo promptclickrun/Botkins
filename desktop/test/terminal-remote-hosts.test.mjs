@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { main } from "../cli/main.mjs";
 import { examine } from "../cli/commands/service.mjs";
 import { EXIT } from "../cli/output.mjs";
+import { render } from "../cli/tui/view.mjs";
 import { terminalPaths } from "../desktop/terminal/paths.mjs";
 import { startService } from "../desktop/terminal/serve.mjs";
 import { controlClient } from "../desktop/terminal/socket.mjs";
@@ -484,4 +485,115 @@ test("remote chats support queued sends, >4 concurrent turns, react, export, rea
     node: "24.1.0",
   });
   assert.equal(revokedDoc.checks.find((c) => c.name === "Model providers")?.ok, false);
+});
+
+test("an external agent identity set on the client host crosses the real link, queue and all", { skip }, async (t) => {
+  // A slower stand-in reply, so the second message really waits in the remote chat's queue
+  // while the first turn runs, instead of arriving after it.
+  const { cloudHostId, orbit, botkins, localControl, cloudService } = await startPairedHosts(t, { pieceMs: "150" });
+  await botkins(["hosts", "unified", "on"]);
+  await until("Cloud Host online", async () => {
+    const status = await localControl.call("hosts.status");
+    return status.hosts.find((h) => h.id === cloudHostId)?.state === "online";
+  });
+
+  // The identity is set on the client host only, through its own command line. The id is
+  // minted there; nothing about Gus is told to Cloud Host before the message itself.
+  const set = await botkins([
+    "identity", "set", "Gus",
+    "--role", "Sam's personal assistant",
+    "--about", "An agent in Muse, asking from outside Botkins.",
+    "--source", "Muse",
+    "--emoji", "🦞",
+    "--json",
+  ]);
+  assert.equal(set.exit, EXIT.ok, set.err);
+  const { identity } = set.json();
+  assert.match(identity.agentId, /^agent_[0-9a-f]{32}$/);
+  // The whole marker a message may carry: no botId, chatId or hostId, so nothing in it can
+  // be read as a bot of Cloud Host's workspace or as the owner.
+  const expectedFrom = {
+    kind: "agent",
+    agentId: identity.agentId,
+    name: "Gus",
+    role: "Sam's personal assistant",
+    about: "An agent in Muse, asking from outside Botkins.",
+    source: "Muse",
+    emoji: "🦞",
+    hostName: "Client Host",
+    via: "external",
+  };
+
+  // Two `chat -m` sends to the scoped remote bot: the first runs, the second is sent while
+  // Cloud Host is busy and waits its turn there.
+  const scopedOrbit = scopeId(cloudHostId, orbit.id);
+  const opened = await localControl.call("chat.open", scopedOrbit);
+  assert.ok(opened.chatId.startsWith("rh~"), "scoped chat id opened: " + opened.chatId);
+  const rawChatId = opened.chatId.split("~").slice(2).join("~");
+  const firstTurn = botkins(["chat", scopedOrbit, "--chat", opened.chatId, "--json", "-m", "Identity crosses the link"]);
+  await until("first turn active on Cloud Host", () => cloudService.runtime.workspace.active.size > 0);
+  const queuedTurn = botkins(["chat", scopedOrbit, "--chat", opened.chatId, "--json", "-m", "Queued identity follow-up"]);
+  // Seen waiting on Cloud Host, marker and all, not merely sent second and hoped about.
+  const waiting = await until("second message queued on Cloud Host", () =>
+    cloudService.runtime.workspace.queues.get(rawChatId)?.find((item) => item.text === "Queued identity follow-up"),
+  );
+  assert.deepEqual(waiting.from, expectedFrom);
+  const [first, queued] = await Promise.all([firstTurn, queuedTurn]);
+
+  // Each send captures its own reply, and the stand-in echoes the speaker line it was given,
+  // so the bot was told Gus wrote it rather than reading the bare words as the owner's.
+  assert.equal(first.exit, EXIT.ok, first.err);
+  assert.equal(first.json().status, "Completed");
+  assert.match(first.json().reply, /\[Gus\] Identity crosses the link/);
+  assert.equal(queued.exit, EXIT.ok, queued.err);
+  assert.equal(queued.json().status, "Completed");
+  assert.match(queued.json().reply, /\[Gus\] Queued identity follow-up/);
+  assert.doesNotMatch(queued.json().reply, /Identity crosses the link/);
+
+  // What Cloud Host itself stored, read on Cloud Host: both messages kept the marker whole
+  // (the queued one through the queue), neither gained an author, and both replies are there.
+  const stored = cloudService.runtime.workspace.chat(rawChatId).messages;
+  const storedSent = stored.filter((m) => m.role === "user");
+  assert.deepEqual(storedSent.map((m) => m.text), ["Identity crosses the link", "Queued identity follow-up"]);
+  for (const message of storedSent) {
+    assert.deepEqual(message.from, expectedFrom);
+    assert.equal(message.author, undefined, "an outside agent's message is nobody's but the agent's");
+  }
+  const storedReplies = stored.filter((m) => m.role === "assistant" && !m.interim);
+  assert.equal(storedReplies.length, 2);
+  assert.match(storedReplies[0].text, /Identity crosses the link/);
+  assert.match(storedReplies[1].text, /Queued identity follow-up/);
+
+  // And the marker comes back over the link: `chats messages --json` on the client host
+  // shows who sent each message, not just its words.
+  const msgsRes = await botkins(["chats", "messages", opened.chatId, "--json"]);
+  assert.equal(msgsRes.exit, EXIT.ok, msgsRes.err);
+  const msgs = msgsRes.json();
+  assert.equal(msgs.chatId, opened.chatId);
+  assert.equal(msgs.hostName, "Cloud Host");
+  assert.deepEqual(msgs.messages.map((m) => m.role), ["user", "assistant", "user", "assistant"]);
+  assert.deepEqual(msgs.messages[0].from, expectedFrom);
+  assert.deepEqual(msgs.messages[2].from, expectedFrom);
+  assert.match(msgs.messages[1].text, /Identity crosses the link/);
+  assert.match(msgs.messages[3].text, /Queued identity follow-up/);
+
+  const reading = await localControl.call("chat.read", opened.chatId, { after: 0 });
+  assert.deepEqual(reading.messages.filter((m) => m.role === "user").map((m) => m.from), [expectedFrom, expectedFrom]);
+  const screen = render({ tab: "Chats", reading: { ...reading, title: "Remote", bot: "Orbit" } }, { width: 100, height: 32 }, { colors: false }).join("\n");
+  assert.match(screen, /Gus \(external agent\)\s+Queued identity follow-up/);
+  assert.doesNotMatch(screen, /you\s+Queued identity follow-up/);
+
+  // A later caller can be reading this chat with no identity. The permission belongs to the task that asked.
+  await localControl.call("identity.clear");
+  const ws = cloudService.runtime.workspace;
+  const decision = ws.interactions.request(ws.chat(rawChatId), { agentOrigin: expectedFrom }, { kind: "permission", title: "Run a command" });
+  const pending = await until("remote approval", async () => (await localControl.call("interactions.list")).find((entry) => entry.chatId === opened.chatId));
+  assert.equal(pending.external, true);
+  assert.equal((await localControl.call("chat.read", opened.chatId)).request.external, true);
+  const unattended = await botkins(["chats", "approve", pending.id, "--json"]);
+  assert.equal(unattended.exit, EXIT.failed);
+  assert.equal(ws.interactions.snapshot().length, 1);
+  const reviewed = await botkins(["chats", "approve", pending.id], { tty: true, input: "n\n" });
+  assert.equal(reviewed.exit, EXIT.ok, reviewed.err);
+  assert.equal((await decision).action, "deny");
 });

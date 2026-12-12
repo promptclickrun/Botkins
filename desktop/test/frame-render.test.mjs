@@ -25,14 +25,21 @@ async function run(pages, probe, { dark = false, message = null } = {}) {
     writeFileSync(
       runner,
       `<!doctype html><meta charset="utf-8"><html style="color-scheme:${dark ? "dark" : "light"};background:${dark ? "#141414" : "#fff"}"><body>` +
-        pages.map((_, i) => `<iframe id="f${i}" src="p${i}.html" style="border:0;width:300px;height:200px"></iframe>`).join("") +
         `<script>
 const probe = ${probe.toString()};
 const out = [];
 let left = ${pages.length};
 const done = () => { if (--left === 0) setTimeout(() => { for (let i = 0; i < ${pages.length}; i++) out[i] = probe(document.getElementById("f" + i).contentWindow); document.title = "R:" + JSON.stringify(out); }, 300); };
 const message = ${JSON.stringify(message)};
-for (let i = 0; i < ${pages.length}; i++) document.getElementById("f" + i).onload = (event) => { if (message) event.target.contentWindow.postMessage(message, "*"); done(); };
+// Set the listener before navigation, including when the local page loads during parsing.
+for (let i = 0; i < ${pages.length}; i++) {
+  const frame = document.createElement("iframe");
+  frame.id = "f" + i;
+  frame.style.cssText = "border:0;width:300px;height:200px";
+  frame.addEventListener("load", () => { if (message) frame.contentWindow.postMessage(message, "*"); done(); }, { once: true });
+  frame.src = "p" + i + ".html";
+  document.body.append(frame);
+}
 </script></body></html>`,
     );
     const args = ["--headless=new", "--no-sandbox", "--disable-gpu", "--allow-file-access-from-files", `--user-data-dir=${join(dir, "profile")}`, "--virtual-time-budget=4000", ...(dark ? ["--force-dark-mode", "--blink-settings=preferredColorScheme=0"] : ["--blink-settings=preferredColorScheme=1"]), "--dump-dom", pathToFileURL(runner).href];
@@ -135,4 +142,3 @@ for (const mode of ["light", "dark"]) {
     });
   });
 }
-

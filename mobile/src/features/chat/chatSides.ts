@@ -3,15 +3,15 @@
 // with their name over it and their badge at its top left, once for each run of their messages.
 // Plain logic (no React Native imports; tested by tests/chat-sides.test.ts).
 import type { Message, RunSummary } from "@/link/types";
-import { isAnswerReceipt } from "./agentRailModel";
+import { isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { OWNER } from "./people";
 
 /** Who wrote a person's message: the member named on it, else the owner. */
 export const authorOf = (message: Pick<Message, "author">): string => message.author?.memberId || OWNER;
 
-/** "right" for this phone's own person's message, "left" for anyone else's and for every bot's. */
-export function sideOf(message: Pick<Message, "role" | "author">, me: string): "left" | "right" {
-  return message.role === "user" && authorOf(message) === me ? "right" : "left";
+/** "right" for this phone's own person's message, "left" for anyone else's, for every bot's, and for an agent outside Botkins. That last one carries no author, and no author means the owner, so without this it would sit on the right as the owner's own. */
+export function sideOf(message: Pick<Message, "role" | "author" | "from">, me: string): "left" | "right" {
+  return message.role === "user" && !isAgentMessage(message) && authorOf(message) === me ? "right" : "left";
 }
 
 /**
@@ -20,12 +20,12 @@ export function sideOf(message: Pick<Message, "role" | "author">, me: string): "
  * from the chat's people, then "Owner" or "Member".
  */
 export function personTag(
-  message: Pick<Message, "role" | "author">,
+  message: Pick<Message, "role" | "author" | "from">,
   run: Pick<RunSummary, "scheduleId" | "panelId"> | undefined,
   me: string,
   names: { get: (id: string) => { name: string } | undefined } | undefined,
 ): string {
-  if (message.role !== "user" || run?.scheduleId != null || run?.panelId) return "";
+  if (message.role !== "user" || isAgentMessage(message) || run?.scheduleId != null || run?.panelId) return "";
   const id = authorOf(message);
   if (id === me) return "";
   const named = typeof message.author?.name === "string" ? message.author.name.trim() : "";
@@ -42,7 +42,7 @@ export function continuingKeys(items: readonly { kind: string; key: string; rece
   for (const item of items) {
     const message = item.kind === "message" ? item.message : undefined;
     const isReceipt = !!item.receipt || isAnswerReceipt(message);
-    if (!message || message.role !== "user" || message.from?.kind === "bot" || isReceipt) {
+    if (!message || message.role !== "user" || isAgentMessage(message) || isReceipt) {
       before = null;
       continue;
     }

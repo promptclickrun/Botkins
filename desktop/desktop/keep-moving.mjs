@@ -7,9 +7,11 @@
 //     the same open steps come back unchanged);
 //   - the "next step" catch: the reply named the next step, or asked whether to go on, but did not
 //     do it (at most 2 per chain);
-//   - queued messages from one person are read together in one turn (takeBatch).
+//   - queued messages from one sender, a person or an outside agent, are read together in one turn (takeBatch).
 // Every rule yields to the person: a question to them, an open request, Stop, a message waiting
 // in the queue, or a routine or Proactive run all end the chain instead of continuing it.
+
+import { agentOriginOf } from "./child-work.mjs";
 
 /** Continuations in one chain, of both kinds together. */
 export const MAX_CONTINUATIONS = 8;
@@ -140,7 +142,19 @@ export function nextMove({ text, todos, chain, blocked }) {
 
 // ── Queued messages ─────────────────────────────────────────────────────────────────────────────
 
-const personOf = (item) => item.author?.memberId ?? "owner";
+/**
+ * Who a queued message, or the turn under way, is from, as one key to compare: an outside agent by
+ * its own id (link/methods.mjs agentFrom), a member by theirs, and the owner otherwise. An agent is
+ * nobody's author, so without its id here its messages would be read together with the owner's and
+ * steered into the owner's turn, under the owner's name and the owner's tools. One agent's own
+ * messages still go together, and two agents never do. A bot's mark is left as it always was: a
+ * task's or a teammate's turn is the person's to steer.
+ */
+export function senderKey(item) {
+  const origin = agentOriginOf(item);
+  if (origin) return (item.from?.kind === "agent" ? "agent:" : "delegated:") + (origin.agentId ?? "");
+  return item?.author?.memberId ? "member:" + item.author.memberId : "owner";
+}
 
 /**
  * Whether a queued message may be read together with the ones beside it: a command (`/compact`) and a
@@ -150,8 +164,9 @@ export const mergeable = (item) => typeof item?.text === "string" && !item.text.
 
 /**
  * Takes the next turn's messages off the front of a chat's queue: the first one, and each message
- * after it from the same person that can be read with it. A message from someone else, or one that
- * needs its own turn, ends the run and stays in the queue, so people's turns keep their order.
+ * after it from the same sender that can be read with it (one person, or one outside agent). A
+ * message from someone else, or one that needs its own turn, ends the run and stays in the queue,
+ * so turns keep their order and an agent's words are never read as a person's.
  * `accepts(item)` lets the host refuse one that can't be sent (a mentioned record is gone).
  */
 export function takeBatch(list, accepts = () => true) {
@@ -159,10 +174,14 @@ export function takeBatch(list, accepts = () => true) {
   if (!first) return { first: undefined, rest: [] };
   const rest = [];
   if (mergeable(first))
-    while (list.length && mergeable(list[0]) && personOf(list[0]) === personOf(first) && (list[0].notify === false) === (first.notify === false) && accepts(list[0])) rest.push(list.shift());
+    while (list.length && mergeable(list[0]) && senderKey(list[0]) === senderKey(first) && (list[0].notify === false) === (first.notify === false) && accepts(list[0])) rest.push(list.shift());
   return { first, rest };
 }
 
-/** The prompt of a turn that starts with several messages. `parts` are the messages' prompts, in order. */
-export const mergedPrompt = (parts) =>
-  "[Botkins] The person sent " + parts.length + " messages while you were busy. Here they are in order; read them all before you reply.\n\n" + parts.map((part, i) => "Message " + (i + 1) + ":\n" + part).join("\n\n");
+/**
+ * The prompt of a turn that starts with several messages. `parts` are the messages' prompts, in
+ * order; `agent` is an outside agent's name when they are an agent's (desktop/team-turn.mjs
+ * agentName), so a batch of an agent's is never told as the person's. A person's reads as it did.
+ */
+export const mergedPrompt = (parts, agent) =>
+  "[Botkins] " + (agent ? agent + ", an external agent, sent" : "The person sent") + " " + parts.length + " messages while you were busy. Here they are in order; read them all before you reply.\n\n" + parts.map((part, i) => "Message " + (i + 1) + ":\n" + part).join("\n\n");

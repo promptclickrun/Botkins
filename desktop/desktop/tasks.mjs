@@ -34,7 +34,7 @@ import { askToSchedule, scriptInvocation } from "./script-commands.mjs";
 import { shownText } from "./shown-text.mjs";
 import { atLimit, taskLimits } from "./task-limits.mjs";
 import { canUseProject, projectRefusal } from "./access.mjs";
-import { turnLive } from "./child-work.mjs";
+import { agentOriginOf, turnLive } from "./child-work.mjs";
 import { scopedChat } from "./scoped-chats.mjs";
 import {
   TASK_ROLES_CAPABILITY,
@@ -2193,6 +2193,7 @@ export class Tasks {
         skipPermission: true,
         defer: "never",
         handler: async (args, invocation) => {
+          if (name !== "task_list" && (agentOriginOf(task) || agentOriginOf(run))) throw new Error("External agents can only list tasks.");
           if (task.stopped || this.ws.closing || !run || !turnLive(this.ws, chat, task))
             throw new Error("This turn is no longer active");
           const result = await handler(args, invocation);

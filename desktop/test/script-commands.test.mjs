@@ -917,7 +917,10 @@ test("only the places that mean a person may mark a message as one: the code nam
   walk(dir);
   // The window and the paired devices (device-call.mjs, main.mjs), the handlers that take it (runtime.mjs), the command line's agreed send
   // (terminal/control.mjs), a routine's own prompt and a task's (routines.mjs, tasks.mjs), a chat's schedule that /every kept (providers/copilot/commands.mjs).
-  assert.deepEqual(found.sort(), ["device-call.mjs", "main.mjs", "providers/copilot/commands.mjs", "routines.mjs", "runtime.mjs", "script-commands.mjs", "tasks.mjs", "terminal/control.mjs", "workspace.mjs"].filter((file) => found.includes(file)).sort());
+  // Link may only strip the flag. It cannot grant permission to run scripts.
+  const link = readFileSync(join(dir, "link/methods.mjs"), "utf8");
+  assert.doesNotMatch(link.replace("allowScript: _script,", ""), /allowScript/);
+  assert.deepEqual(found.sort(), ["device-call.mjs", "link/methods.mjs", "main.mjs", "providers/copilot/commands.mjs", "routines.mjs", "runtime.mjs", "script-commands.mjs", "tasks.mjs", "terminal/control.mjs", "workspace.mjs"].filter((file) => found.includes(file)).sort());
   for (const file of ["proactive.mjs", "spaces.mjs", "voicedesk.mjs", "panels.mjs", "reaction-turns.mjs", "teamwork.mjs", "host-dispatch.mjs", "terminal/control-spaces.mjs", "terminal/control-chats.mjs"]) assert.equal(found.includes(file), false, file + " does not mark a message as a person's");
 });
 

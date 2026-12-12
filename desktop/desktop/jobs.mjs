@@ -29,6 +29,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { assertProject } from "./access.mjs";
+import { projectPromptIdentity } from "./coordinator.mjs";
 import { textField } from "./panels.mjs";
 import { ENV, filterOverrides, SAFE } from "./projects.mjs";
 
@@ -441,6 +442,7 @@ export class Jobs {
    */
   async start(projectId, options = {}, author) {
     const prompt = textField(options?.prompt, 32000, "prompt");
+    const identity = projectPromptIdentity(options, this.ws.state);
     const botIds = [...new Set(Array.isArray(options?.botIds) ? options.botIds : [])];
     if (!botIds.length || botIds.length > MAX_BOTS || botIds.some((id) => typeof id !== "string")) throw new Error("Choose 1 to " + MAX_BOTS + " bots.");
     const where = options.where === "checkout" ? "checkout" : "worktree";
@@ -470,7 +472,7 @@ export class Jobs {
       const chatId = this.ws.projects.startChat([botId], projectId, options.mode, options.folder);
       const chat = this.ws.chat(chatId);
       chat.title = titleOf(prompt);
-      chat.job = { prompt, where, state: "open", createdAt: Date.now(), ...(folder && { folder }), ...(typeof options.topic === "string" && options.topic.trim() && { topic: options.topic.trim().slice(0, 200) }) };
+      chat.job = { prompt, where, state: "open", createdAt: Date.now(), ...(folder && { folder }), ...(typeof options.topic === "string" && options.topic.trim() && { topic: options.topic.trim().slice(0, 200) }), ...identity };
       if (where === "worktree") {
         try {
           await this.makeWorktree(chat, info, carry);
@@ -546,7 +548,8 @@ export class Jobs {
   /** Sends the job's prompt. `context` is a task pipeline's turn (taskId, pipelineStageId, title) when a stage started it. */
   send(chat, author, context) {
     try {
-      const turn = this.ws.submit(chat.id, chat.job.prompt, { delivery: "queue", ...(context && typeof context === "object" && context), ...(author && { author }) });
+      const identity = projectPromptIdentity(chat.job, this.ws.state);
+      const turn = this.ws.submit(chat.id, chat.job.prompt, { delivery: "queue", ...(context && typeof context === "object" && context), ...(author && { author }), ...identity });
       turn?.catch?.((error) => console.error("Job turn:", error?.message ?? error));
     } catch (error) {
       console.error("Job turn:", error?.message ?? error);
@@ -1006,7 +1009,8 @@ export class Jobs {
     const job = chat.job;
     if (job.where !== "worktree" || job.state !== "open") throw new Error("Only an open job in its own worktree can catch up.");
     const conflicts = await conflictsOf(job.root, job.base, job.branch);
-    const turn = this.ws.submit(chat.id, catchUpPrompt(job, conflicts ?? []), { delivery: "queue", ...(author && { author }) });
+    const { agentOrigin } = projectPromptIdentity(job, this.ws.state);
+    const turn = this.ws.submit(chat.id, catchUpPrompt(job, conflicts ?? []), { delivery: "queue", ...(author && { author }), ...(agentOrigin && { agentOrigin }) });
     turn?.catch?.((error) => console.error("Job turn:", error?.message ?? error));
   }
 

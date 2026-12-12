@@ -502,7 +502,9 @@ export class Subagents {
 
         // Router workers cross to a secondary pool provider: keep real author/participants on `task` for local
         // authorization, but send a role-only preamble and scrub the fully assembled prompt before `session.send`.
-        const whose = spec.routerWorker ? "[Helping a user request in this chat]" : this.ws.speakerLine(chat, run, task, { helping: true });
+        const whose = spec.routerWorker
+          ? (task.agentOrigin ? "[Helping an external agent, not the owner]" : "[Helping a user request in this chat]")
+          : this.ws.speakerLine(chat, run, task, { helping: true });
         // The parent turn's plugins hear the child start, once, before its first message, and what
         // they add goes before that message (a Copilot `task` child: test/subagent-hooks-probe-live.mjs).
         const hook = (name, input) => this._hook(task, chat.id, name, { ...this._identity(record, run), ...input });

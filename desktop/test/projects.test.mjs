@@ -295,6 +295,9 @@ test("artifacts on a project: attach, move to the front, take off, and one that 
   assert.ok(linkCapabilities(new Set(["agents.template", "addBot"])).includes("agent-template-bundles-v1"));
   gated.add(MODELS_REFRESH);
   gated.add(PROVIDER_CLI_UPDATE);
+  gated.add("agent-sender-v1");
+  assert.ok(!linkCapabilities(new Set()).includes("agent-sender-v1"));
+  assert.ok(linkCapabilities(new Set(["send"])).includes("agent-sender-v1"));
   const withArtifacts = CAPABILITIES.filter((name) => !gated.has(name));
   const withoutArtifacts = withArtifacts.filter((name) => name !== PROJECT_ARTIFACTS);
   assert.deepEqual(linkCapabilities(new Set()), withoutArtifacts);

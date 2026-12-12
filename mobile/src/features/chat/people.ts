@@ -61,13 +61,14 @@ export function sharedLine(people: Person[], chat: Pick<ChatSummary, "invited">)
  * name the computer left out falls back to the team list, then to "Owner".
  */
 export function speakerLabel(
-  message: Pick<Message, "role" | "author">,
+  message: Pick<Message, "role" | "author" | "from">,
   run: Pick<RunSummary, "scheduleId" | "panelId"> | undefined,
   chat: Pick<ChatSummary, "createdBy" | "invited"> | undefined,
   people: Person[] | undefined,
   me: string,
 ): string {
-  if (message.role !== "user" || !chat || run?.scheduleId != null || run?.panelId) return "";
+  // Another bot's message, or an outside agent's, is named by its own divider, never as a person.
+  if (message.role !== "user" || message.from?.kind === "bot" || message.from?.kind === "agent" || !chat || run?.scheduleId != null || run?.panelId) return "";
   if (new Set([starterOf(chat), ...(chat.invited ?? [])]).size < 2) return "";
   const id = message.author?.memberId || OWNER;
   if (id === me) return "";

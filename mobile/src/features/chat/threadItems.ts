@@ -188,7 +188,8 @@ function face(chat: ChatSummary, bots: ReadonlyMap<string, Bot>): FaceEntry {
 
 function chatItem(chat: ChatSummary, env: ThreadEnv): ChatItem {
   const { bot, first, second, group, title, unread } = face(chat, env.bots);
-  const speaker = chat.last?.role === "user" ? "You" : group && chat.last?.botId ? env.bots.get(chat.last.botId)?.name : undefined;
+  // A message another bot or an outside agent sent is theirs, never "You": it carries no author.
+  const speaker = chat.last?.from?.name?.trim() || (chat.last?.role === "user" ? "You" : group && chat.last?.botId ? env.bots.get(chat.last.botId)?.name : undefined);
   const { label, until } = timeLabel(chat.time, env.now);
   return {
     type: "chat",

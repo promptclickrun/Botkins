@@ -66,7 +66,7 @@ function chatSummary(chat) {
     ...(chat.context && { context: chat.context }),
     ...(chat.schedules?.length && { schedules: chat.schedules }),
     count: messages.length,
-    ...(last && { last: { role: last.role, text: clip(String(last.text ?? "").trim(), PREVIEW), ...(last.time && { time: last.time }), ...(last.botId && { botId: last.botId }) } }),
+    ...(last && { last: { role: last.role, text: clip(String(last.text ?? "").trim(), PREVIEW), ...(last.time && { time: last.time }), ...(last.botId && { botId: last.botId }), ...(last.from && { from: last.from }), ...(last.author && { author: last.author }) } }),
   };
 }
 

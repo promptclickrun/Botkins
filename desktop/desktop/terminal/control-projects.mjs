@@ -17,6 +17,7 @@ import { NOTE_KINDS } from "../notes.mjs";
 import { BUILTIN_TASK_FILTERS, MAX_FILTER_NAME, MAX_SAVED_FILTERS, NO_LANE, cleanSavedFilters, cleanTaskFilter, factoryStats, matchesTaskFilter } from "../link/task-factory.mjs";
 import { PROJECT_COLORS } from "../projects.mjs";
 import { ControlError } from "./socket.mjs";
+import { PROJECT_SENDER } from "./identity.mjs";
 import { needsScriptYes } from "./script-yes.mjs";
 
 const text = (value, max, what) => {
@@ -50,7 +51,7 @@ function pick(list, ref, what, see, label = (entry) => entry.name) {
 /** The mark of a caller that showed the person what happens and got their yes at a terminal or in the app. */
 const personAgreed = (mark) => mark !== null && typeof mark === "object" && !Array.isArray(mark) && mark.agreed === true;
 
-export function projectsApi({ workspace, handlers, bot }) {
+export function projectsApi({ workspace, handlers, bot, sentFrom = () => null }) {
   const state = () => workspace.state;
   const projects = () => state().projects ?? [];
   const project = (ref) => pick(projects(), ref, "project", "botkins projects list");
@@ -405,11 +406,13 @@ export function projectsApi({ workspace, handlers, bot }) {
     /**
      * The project's own chat ("project-chat-v1"), made the first time. With `message`, sends it to one agent:
      * `options` { bot?: name or id (else the agent of the last message there), message?: text, model?: model id }.
-     * A message here is plain text: it is never a script command.
+     * A message here is plain text: it is never a script command. With an agent identity set here
+     * (`botkins identity`) it carries that identity, as `chat.send` does, unless `noIdentity: true`.
      */
     async "projects.talk"([ref, options = {}]) {
       const found = project(ref);
       const chosen = options.bot ? bot(options.bot) : null;
+      const from = options.message !== undefined ? sentFrom(options) : null;
       const chatId = handlers.projectChat(found.id, chosen?.id);
       const chat = workspace.chat(chatId);
       const before = chat.messages.length;
@@ -418,7 +421,7 @@ export function projectsApi({ workspace, handlers, bot }) {
         if (workspace.scriptCommandIn(words)) throw new ControlError("A project chat takes plain messages, not script commands.", "BAD_ARGUMENT");
         const agentId = chosen?.id ?? chat.lastAgent ?? chat.botId;
         const model = options.model !== undefined ? { model: text(options.model, 200, "the model") } : undefined;
-        handlers.send(chatId, words, { delivery: "queue", agent: { botId: agentId, ...(model && { model }) } });
+        handlers.send(chatId, words, { delivery: "queue", agent: { botId: agentId, ...(model && { model }) }, ...(from && { from }) });
       }
       const agentId = chat.lastAgent ?? chat.botId;
       const agent = state().bots.find((entry) => entry.id === agentId);
@@ -492,7 +495,11 @@ export function projectsApi({ workspace, handlers, bot }) {
       const found = project(ref);
       const chosen = bot(options.bot);
       const where = options.where === undefined ? undefined : oneOf(["worktree", "checkout", "chat"], options.where, "Where");
-      const started = await handlers.startProjectThread(found.id, { botId: chosen.id, prompt: text(options.prompt, 32000, "the prompt"), ...(where && { where }), ...(options.title !== undefined && { title: text(options.title, 200, "the title") }) });
+      const started = await handlers.startProjectThread(found.id, {
+        botId: chosen.id, prompt: text(options.prompt, 32000, "the prompt"), ...(where && { where }),
+        ...(options.title !== undefined && { title: text(options.title, 200, "the title") }),
+        [PROJECT_SENDER]: sentFrom(options),
+      });
       return { project: named(found), bot: { id: chosen.id, name: chosen.name }, ...started };
     },
 
@@ -527,7 +534,11 @@ export function projectsApi({ workspace, handlers, bot }) {
       const bots = [...new Map(refs.map((entry) => bot(entry)).map((entry) => [entry.id, entry])).values()];
       const mode = oneOf(["default", "plan", "yolo"], options.mode ?? found.mode ?? "default", "A mode");
       if (mode === "yolo" && options.agreed !== true) throw new ControlError("A job in the mode yolo needs a yes: each request of the bot in it gets a yes with no question. Show that to the person, and give `agreed: true` (on the command line, `--yes`).", "NEEDS_YES");
-      const ids = await handlers.startProjectJob(found.id, { botIds: bots.map((entry) => entry.id), prompt: text(options.prompt, 32000, "the prompt"), where: options.checkout ? "checkout" : "worktree", mode, ...(options.folder && { folder: options.folder }), ...(options.carry && { carry: true }) });
+      const ids = await handlers.startProjectJob(found.id, {
+        botIds: bots.map((entry) => entry.id), prompt: text(options.prompt, 32000, "the prompt"),
+        where: options.checkout ? "checkout" : "worktree", mode, ...(options.folder && { folder: options.folder }), ...(options.carry && { carry: true }),
+        [PROJECT_SENDER]: sentFrom(options),
+      });
       return { project: named(found), jobs: ids.map((id) => jobView(workspace.chat(id))) };
     },
     async "jobs.status"([ref]) {

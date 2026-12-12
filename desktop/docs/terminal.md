@@ -191,6 +191,8 @@ To send one message from a script, use `-m`:
 botkins chat Nova -m "Summarize the notes in the wiki." --json
 ```
 
+When an agent outside Botkins runs that command for you, set an identity on its host first, so the bot and the chat know it was the agent and not you: see "Write as an agent, not as you" below.
+
 Other commands for bots:
 
 - `botkins bots edit <bot>` opens the bot in your editor. With `--name`, `--role`, `--instructions`, `--instructions-file` or `--model`, it changes that field directly. `--reading-provider`, `--reading-model`, `--reading-voice`, `--reading-speed`, `--live-provider`, `--live-model` and `--live-voice` give the bot a voice of its own over Settings › Voice (only what you name changes; an empty value goes back to Settings), and `--same-voice` takes it away. Keys stay in Settings › Voice.
@@ -1200,6 +1202,29 @@ botkins workspace export [--out <path>]
 
 - **Downgrading to an older build:** stop Botkins, run `botkins workspace export` (writes `data/workspace.json` from `data/workspace.db`), then move or remove `data/workspace.db` (`-wal`/`-shm`) before starting the older build.
 
+## Write as an agent, not as you
+
+A message from `botkins chat` is yours. That is right when you typed it, and wrong when an agent outside Botkins runs the command for you: a Muse agent with a host of its own, or a coding agent on a server. Without a mark, your bots read its words as yours, and so does the chat.
+
+Give that host an identity, and every message it sends carries who wrote it:
+
+```sh
+botkins identity set "Gus" --role "Sam's assistant" --about "Runs Sam's day to day work and asks the bots for what they are best at." --source "Muse" --emoji "🦞"
+botkins identity
+botkins identity clear
+```
+
+- **`botkins identity set <name>`** sets it. Only the name is needed. `--role` is what the agent does, `--about` a sentence or two about it, `--source` where it lives ("Muse"), and `--emoji` one mark. Write them as an introduction a stranger may read: they travel with every message, to every bot this host writes to, so nothing private belongs in them.
+- **`botkins identity`** shows what is set, and the agent's id. The id is this host's, and it does not change: `botkins identity clear` takes the name and the rest away and keeps the id, so setting an identity again is the same agent, not a new one. Clearing does not rewrite a chat. A message already sent keeps the mark it was sent with.
+- **The mark goes on by itself.** With an identity set, `botkins chat` stamps each message it sends, at a prompt or with `-m`, to a bot on this computer or to one on another computer in the unified view. There is no flag to remember, which is the point: an agent that has to remember to sign its work will one day forget.
+- **The bot is told who is writing.** It hears that this is an agent outside Botkins, with the name, role, about and source that were set, and that it is not you. Its instructions about you, and what it may do without asking you, do not move to the agent.
+- **You see it too.** In the app and on the phone the message sits under a divider, "🦞 Gus (Muse) wrote to Gordie", with the computer named when it is not already the agent's name. It is never drawn as your own bubble, and a list of chats never says "You" over it. The role and the about stay off the divider: they are for the bot.
+- **`--no-identity` sends one message as you.** `botkins chat Nova --no-identity -m "..."` leaves the identity set and sends that message with no mark, as a person at the terminal. It is for you, on a host an agent usually runs. An agent using it to be read as you is the thing this section exists to stop.
+- **A script command refuses an identity.** A slash command that runs a script on a computer with no model (see "Tools and skills") will not run from a message an identity would stamp. The refusal names `--no-identity`, because a person who means to run it sends it as themselves, and the usual yes for a script command still applies. For an agent the refusal is the answer, not a step to work around: it asks you.
+- **An identity describes the sender.** Botkins accepts it from an owner's paired phone or computer. The name and role come from that device. They don't prove who controls it. External turns can consult local teammates and read project information. They can't run automations, change Task Board jobs, use connected apps or inherit your approvals. Those limits follow delegated work.
+- **Project prompts use the same identity.** This includes `botkins projects talk`, `botkins projects thread-start` and `botkins jobs start`. If the identity is invalid or unreadable, the command stops. Check `botkins identity --json` and correct the file or set the identity again. For a remote chat, the other host needs `agent-sender-v1`. Update it if the command says the host is too old. Botkins won't resend the message under your name.
+- **Both ends need a current Botkins.** The host that sends needs the identity commands, and the computer whose bot is written to needs to know the mark to tell the bot and draw the divider. Check one message after setting it: `botkins chats messages <chat> --json` shows a `from` with `"kind": "agent"` and `"via": "external"` on the message, and the bot can say who it understands is writing.
+
 ## Scripts and JSON
 
 Each command accepts `--json`. It then prints one JSON document, which is the value from the service. A command that follows a stream (`logs -f`, a sign-in) prints one JSON line for each item.
@@ -1267,7 +1292,7 @@ A caller that takes an id from a `--json` answer does both always, and then no i
 
 **Where a bot finds the command.** A bot's shell gets the environment of the process that runs it, and nothing else. When the host starts its control socket, it also makes a launcher, `<data folder>/run/bin/botkins`, and puts that folder at the front of `PATH` for every shell it starts. It sets `BOTKINS_SOCKET` to its own socket, so that the command talks to this host and no other. The launcher runs this installation's own command line with its own Node.js, and works whatever `PATH` the service's unit or job gave. The terminal host (`botkins serve`) does this, and so does the desktop app: its socket is `<the app's data folder>/run/botkins.sock`, mode 0600, with the same calls and the same refusals. It leaves out what only a service has: `stop`, the `config` calls, `relay on` and `relay off`, and `update` (an install). A trial run of the app has no socket, except the workspace container of the two-container host. If the socket cannot start, the app starts without it and writes one line to its log; a bot then has no `botkins` command. The app's launcher also sets `BOTKINS_LAUNCHED_BY=app` for its one command, so that `botkins status` and `botkins doctor` say "The Botkins app is not running. Open it." when the app is not there, not "Start it with `botkins service start`". `botkins doctor` runs `command -v botkins && botkins status --json` in a shell of its own, as a bot's shell would, and says "A bot's shell: Finds `botkins` at …, and it reaches this service". When a shell lacks the command, or reaches another Botkins, that line fails and says what is missing.
 
-**What an agent can do here.** A program that runs as the service's user is the owner already (see the security model below). These commands give it nothing that it could not do. They make it easy and they put it on record.
+**What an agent can do here.** A program that runs as the service's user is the owner already (see the security model below). These commands give it nothing that it could not do. They make it easy and they put it on record. One thing it should not do with that standing is write to a bot as the owner: an agent that operates a host sets an identity first ("Write as an agent, not as you", above), so its messages are marked as its own on this computer and on every computer it reaches.
 
 ### The rule that keeps the command line complete
 

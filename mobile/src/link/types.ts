@@ -378,8 +378,8 @@ export type Mention =
   | { kind: "task"; id: string; label: string; taskKind?: TaskKind; status?: TaskStatus | "archived" }
   | { kind: "file" | "wiki"; path: string; label: string }
   | { kind: "board"; id: string; label: string; board?: BoardItem["kind"]; body?: string; links?: { url: string; title?: string }[] };
-/** Structured sender metadata for bot-to-bot messages (teamwork, task handoffs, remote dispatches). */
-export type MessageFrom = {
+/** Structured sender metadata for a bot-to-bot message (teamwork, a task handoff, a remote dispatch). */
+export type BotMessageFrom = {
   kind: "bot";
   botId: string;
   name: string;
@@ -388,6 +388,28 @@ export type MessageFrom = {
   chatId?: string;
   via: "teamwork" | "task" | "remote";
 };
+/**
+ * Structured sender metadata for a message an agent outside Botkins sent from a terminal
+ * (`botkins identity set`, desktop/docs/terminal.md). `agentId` is the sending computer's stable
+ * id for that agent: clearing the identity keeps it, so setting one again is the same agent.
+ * The name, role and about are what the sending computer says about itself; what the receiving
+ * computer trusts is the device, which must be signed in as the owner. A bot is told this is an
+ * external agent, never the owner.
+ */
+export type AgentMessageFrom = {
+  kind: "agent";
+  agentId: string;
+  name: string;
+  role?: string;
+  about?: string;
+  /** Where the agent lives, in its own words ("Muse"). */
+  source?: string;
+  emoji?: string;
+  hostName?: string;
+  via: "external";
+};
+/** Who sent a message nobody typed: another bot, or an agent outside Botkins. */
+export type MessageFrom = BotMessageFrom | AgentMessageFrom;
 /** A project's thread and task states, as the coordinator's thread_status reads them. */
 export type ProjectThreadStatus = {
   project: { id: string; name: string };
@@ -428,7 +450,7 @@ export type Message = {
   botId?: string;
   /** The team member who sent this user message. Missing on the owner's messages. */
   author?: { memberId: string; name: string };
-  /** Structured sender metadata when another bot sent this message. */
+  /** Structured sender metadata when another bot, or an agent outside Botkins, sent this message. */
   from?: MessageFrom;
   /** A person's message delivered into a turn that was under way (a steer): that turn's run. The desktop app records it today. */
   steeredRunId?: string;
@@ -934,7 +956,7 @@ export type ChatSummary = {
   context?: ChatContext;
   schedules?: ChatSchedule[];
   count: number;
-  last?: { role: Message["role"]; text: string; time?: number; botId?: string };
+  last?: { role: Message["role"]; text: string; time?: number; botId?: string; /** Set when another bot, or an agent outside Botkins, spoke last, so a list never says "You". */ from?: MessageFrom };
   hostId?: string;
   hostName?: string;
 };
@@ -1042,7 +1064,7 @@ export type TeamAsk = {
   toolCallId?: string;
   botId: string;
   fromBotId: string;
-  from?: MessageFrom;
+  from?: BotMessageFrom;
   remote?: { hostId: string; hostName: string; botName: string };
   message: string;
   expecting?: string;
@@ -1060,7 +1082,7 @@ export type TaskHandoff = {
   toolCallId?: string;
   botId: string;
   fromBotId: string;
-  from?: MessageFrom;
+  from?: BotMessageFrom;
   title: string;
   details?: string;
   priority?: TaskPriority;

@@ -76,7 +76,7 @@ export const IncomingAgentRail = memo(function IncomingAgentRail({
   );
   if (!model) return null;
 
-  const senderBot = bots.get(model.senderBotId);
+  const senderBot = model.senderBotId ? bots.get(model.senderBotId) : undefined;
   const stamp = clock(model.time);
   const meta = [model.viaLabel, stamp].filter(Boolean).join(" · ");
 

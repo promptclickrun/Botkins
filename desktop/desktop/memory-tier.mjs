@@ -980,6 +980,10 @@ export function resolveActiveOwnerMessageSource(ws, chat, botId, run) {
     return botWritten(chat, msgRun, msg, msgRun?.recovery?.proactiveCheck) === null;
   };
   if (run?.id) {
+    // A turn a bot or an outside agent wrote the message for has no owner message behind it. Refused
+    // here, before the fallback below: that fallback would otherwise find an older message of the
+    // owner's and keep what an agent said as something the owner said, with the owner's name on it.
+    if (messages.some((m) => m?.role === "user" && m.runId === run.id && m.from)) return { matched: false, rejected: true, source: null };
     for (let i = messages.length - 1; i >= 0; i--) {
       if (messages[i]?.runId === run.id && isOwnerUserMsg(messages[i])) {
         const msg = messages[i];

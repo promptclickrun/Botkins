@@ -105,8 +105,9 @@ function messageId(message: Message, index: number) {
   return message.clientMessageId ?? message.voiceId ?? `${message.role}:${message.time ?? 0}:${index}`;
 }
 
-function messageWho(role: Message["role"]): WatchMessage["who"] {
-  return role === "user" ? "you" : "bot";
+/** The watch has two sides. A message another bot or an outside agent sent goes on the bot's: it is not yours. */
+function messageWho(message: Pick<Message, "role" | "from">): WatchMessage["who"] {
+  return message.role === "user" && !message.from ? "you" : "bot";
 }
 
 function visibleMessages(view: ChatView | undefined, chat: ChatSummary): WatchMessage[] {
@@ -115,7 +116,7 @@ function visibleMessages(view: ChatView | undefined, chat: ChatSummary): WatchMe
     .slice(-WATCH_MESSAGE_LIMIT)
     .map((message, index) => ({
       id: messageId(message, view ? view.from + index : index),
-      who: messageWho(message.role),
+      who: messageWho(message),
       text: clip(message.text),
       ...(message.time !== undefined && { at: message.time }),
       final: !message.voicePartial && !message.interim,
@@ -123,7 +124,7 @@ function visibleMessages(view: ChatView | undefined, chat: ChatSummary): WatchMe
   if (messages.length || !chat.last || chat.last.role === "command") return messages;
   return [{
     id: `${chat.id}:last:${chat.last.time ?? chat.time}`,
-    who: messageWho(chat.last.role),
+    who: messageWho(chat.last),
     text: clip(chat.last.text),
     at: chat.last.time,
     final: true,

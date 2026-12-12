@@ -4,15 +4,16 @@ import type { Message } from "./types";
 
 const KNOWN_RECEIPT_TEXTS = new Set(["Allow once", "Always allow", "Always allow here", "Deny", "Refused", "Approved", "Cancelled", "Answered"]);
 
+/** Another bot's message, or an outside agent's (agentRailModel.ts has the same rule; this file keeps its own copy so it stays plain). */
 function isAgentMessage(message: Pick<Message, "role" | "from">): boolean {
-  return message.role === "user" && message.from?.kind === "bot";
+  return message.role === "user" && (message.from?.kind === "bot" || message.from?.kind === "agent");
 }
 
 function isAnswerReceipt(
   message: Pick<Message, "role" | "text" | "from" | "receipt" | "answer">,
   previous?: (Pick<Message, "role"> & { request?: unknown }) | null,
 ): boolean {
-  if (message.role !== "user" || message.from?.kind === "bot") return false;
+  if (message.role !== "user" || isAgentMessage(message)) return false;
   if (message.receipt === true || !!message.answer) return true;
   return !!previous?.request && KNOWN_RECEIPT_TEXTS.has(message.text);
 }
