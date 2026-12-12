@@ -149,8 +149,9 @@ test("Mobile Limits and ProviderPage show banked resets, confirm with Alert, sho
       StyleSheet: { hairlineWidth: 1 },
       Alert: { alert: (title: string, body?: string, buttons?: Array<{ text: string; onPress?: () => void }>) => alerts.push({ title, body, buttons }) },
     },
-    "@/state/hooks": { useProviders: () => [{ id: "codex", name: "ChatGPT", enabled: true, connected: true, plan: "ChatGPT Pro" }] },
-    "@/state/store": { showToast: (text: string, tone?: string) => toasts.push({ text, tone }) },
+    "@/state/hooks": { useOnline: () => true, useProviders: () => [{ id: "codex", name: "ChatGPT", enabled: true, connected: true, plan: "ChatGPT Pro" }] },
+    "@/state/providerUsage": {},
+    "@/state/store": { useApp: () => true, showToast: (text: string, tone?: string) => toasts.push({ text, tone }) },
     "@/ui": ui,
     "../models/limits": await import("../src/features/models/limits"),
     "../models/resetCredits": resetCredits,
@@ -189,10 +190,13 @@ test("Mobile Limits and ProviderPage show banked resets, confirm with Alert, sho
   assert.equal(alerts.length, 1);
   assert.equal(alerts[0].title, "Use a banked reset?");
   assert.match(alerts[0].body ?? "", /2 banked resets left/);
+  act(() => alerts[0].buttons?.[0]?.onPress?.());
+  assert.equal(calls.length, 0);
+  act(() => button.props.onPress());
 
   // Confirming immediately enters Resetting… state and passes a UUID idempotencyKey.
   act(() => {
-    alerts[0].buttons?.[1]?.onPress?.();
+    alerts[1].buttons?.[1]?.onPress?.();
   });
   assert.match(textOf(), /Resetting…/);
   assert.equal(calls.length, 1);
@@ -249,7 +253,7 @@ test("Mobile Limits and ProviderPage show banked resets, confirm with Alert, sho
       useHostMember: () => false,
       useListHostMeta: () => ({ name: "Mac", disconnected: false }),
       useMember: () => false,
-      useModels: () => [],
+      useModelsFor: () => ({ value: [] }),
       useOnline: () => true,
       useProvidersFor: () => ({
         value: [{ id: "codex", name: "ChatGPT", enabled: true, installed: true, connected: true, signIn: "browser", signOut: true, plan: "ChatGPT Pro" }],
@@ -274,7 +278,8 @@ test("Mobile Limits and ProviderPage show banked resets, confirm with Alert, sho
         of: (id: string) => (id === "codex" ? sampleUsage : undefined),
       }),
     },
-    "@/state/store": { showToast: (text: string, tone?: string) => toasts.push({ text, tone }) },
+    "../settings/Limits": { Limits },
+    "@/state/store": { useApp: () => true, showToast: (text: string, tone?: string) => toasts.push({ text, tone }) },
     "@/ui": ui,
     "./keyed": { KEYED_CAPABILITY: "keyed-providers-v1", keyedParts: () => ({ any: false }) },
     "./KeyedSettings": { KeyedKey: "KeyedKey", KeyedSettings: "KeyedSettings" },
@@ -285,10 +290,9 @@ test("Mobile Limits and ProviderPage show banked resets, confirm with Alert, sho
   }) as { default: () => unknown };
 
   const providerPage = await mount(el(ProviderPage as never));
-  const rowTitles = providerPage.root.root.findAll((n) => (n.type as unknown) === "Row").map((n) => String(n.props.title ?? ""));
+  const rowTitles = providerPage.root.root.findAll((n) => (n.type as unknown) === "T").map((n) => String(n.props.children ?? ""));
   assert.ok(rowTitles.includes("Banked resets: 2 available"));
-  assert.ok(rowTitles.includes("Use banked reset"));
-  const redeemRow = providerPage.root.root.find((n) => (n.type as unknown) === "Row" && n.props.title === "Use banked reset");
+  const redeemRow = providerPage.root.root.findByProps({ accessibilityLabel: "Use banked reset" });
   act(() => {
     redeemRow.props.onPress();
   });
@@ -341,8 +345,9 @@ test("Mobile Limits and ProviderPage keep outcome feedback rendered when refresh
       StyleSheet: { hairlineWidth: 1 },
       Alert: { alert: (_title: string, _body?: string, buttons?: Array<{ text: string; onPress?: () => void }>) => alerts.push({ buttons }) },
     },
-    "@/state/hooks": { useProviders: () => [{ id: "codex", name: "ChatGPT", enabled: true, connected: true, plan: "ChatGPT Pro" }] },
-    "@/state/store": { showToast: () => {} },
+    "@/state/hooks": { useOnline: () => true, useProviders: () => [{ id: "codex", name: "ChatGPT", enabled: true, connected: true, plan: "ChatGPT Pro" }] },
+    "@/state/providerUsage": {},
+    "@/state/store": { useApp: () => true, showToast: () => {} },
     "@/ui": ui,
     "../models/limits": await import("../src/features/models/limits"),
     "../models/resetCredits": resetCredits,
@@ -398,7 +403,7 @@ test("Mobile Limits and ProviderPage keep outcome feedback rendered when refresh
       useHostMember: () => false,
       useListHostMeta: () => ({ name: "Mac", disconnected: false }),
       useMember: () => false,
-      useModels: () => [],
+      useModelsFor: () => ({ value: [] }),
       useOnline: () => true,
       useProvidersFor: () => ({
         value: [{ id: "codex", name: "ChatGPT", enabled: true, installed: true, connected: true, signIn: "browser", signOut: true, plan: "ChatGPT Pro" }],
@@ -423,7 +428,8 @@ test("Mobile Limits and ProviderPage keep outcome feedback rendered when refresh
         of: (id: string) => (id === "codex" ? currentUsage : undefined),
       }),
     },
-    "@/state/store": { showToast: () => {} },
+    "../settings/Limits": { Limits },
+    "@/state/store": { useApp: () => true, showToast: () => {} },
     "@/ui": ui,
     "./keyed": { KEYED_CAPABILITY: "keyed-providers-v1", keyedParts: () => ({ any: false }) },
     "./KeyedSettings": { KeyedKey: "KeyedKey", KeyedSettings: "KeyedSettings" },
@@ -434,16 +440,17 @@ test("Mobile Limits and ProviderPage keep outcome feedback rendered when refresh
   }) as { default: () => unknown };
 
   const page = await mount(el(ProviderPage as never));
-  const row = page.root.root.find((n) => (n.type as unknown) === "Row" && n.props.title === "Use banked reset");
+  const row = page.root.root.findByProps({ accessibilityLabel: "Use banked reset" });
   act(() => {
     row.props.onPress();
   });
   await act(async () => {
     await alerts.at(-1)?.buttons?.[1]?.onPress?.();
   });
+  act(() => page.root.update(el(ProviderPage as never)));
   const pageText = page.root.root.findAll((n) => (n.type as unknown) === "T").map((n) => String(n.props.children ?? "")).join(" | ");
   assert.match(pageText, /ChatGPT usage limits reset\./);
-  assert.equal(page.root.root.findAll((n) => (n.type as unknown) === "Row" && n.props.title === "Use banked reset").length, 0);
+  assert.equal(page.root.root.findAllByProps({ accessibilityLabel: "Use banked reset" }).length, 0);
   await page.unmount();
 });
 

@@ -52,6 +52,7 @@ try {
   await page.getByRole("button", { name: "Not now", exact: true }).click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("tab", { name: "Model providers", exact: true }).click();
+  await page.getByRole("button", { name: /^ChatGPT/ }).click();
   const card = page.locator("[data-provider-card=codex]");
   await expect(card.getByRole("button", { name: "Copy", exact: true })).toBeVisible();
   const install = card.getByRole("button", { name: "Install on your computer", exact: true });

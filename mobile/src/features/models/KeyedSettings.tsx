@@ -14,10 +14,9 @@ import { useApp } from "@/state/store";
 import { Button, Field, Group, haptic, IconButton, IconTile, Label, radius, Row, Segmented, space, T, Tap, useTheme } from "@/ui";
 import { API_CHOICES, configFromForm, EFFORT_CHOICES, formChanged, formFromConfig, formProblems, hasProblems, type KeyedForm, keyedParts, keyedWords, keyPage, MODEL_API_CHOICES, type ModelRow, newRow } from "./keyed";
 
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : "That didn't work. Try again.");
 
 /** The key: add it, replace it or remove it. It is typed only in its sheet and never shown again. */
-export function KeyedKey({ provider, keyed }: { provider: ProviderStatus; keyed: KeyedProvider }) {
+export function KeyedKey({ provider, keyed, sourceHostId }: { provider: ProviderStatus; keyed: KeyedProvider; sourceHostId: string | null }) {
   const { colors } = useTheme();
   const words = keyedWords(provider.id, keyed);
   const page = keyPage(keyed);
@@ -30,12 +29,13 @@ export function KeyedKey({ provider, keyed }: { provider: ProviderStatus; keyed:
         style: "destructive",
         onPress: async () => {
           try {
-            await api.signOut(provider.id);
+            if (sourceHostId) await callHost(sourceHostId, "signOut", provider.id);
+            else await api.signOut(provider.id);
             haptic.success();
-          } catch (error) {
-            Alert.alert("The key wasn't removed", messageOf(error));
+          } catch {
+            Alert.alert("The key wasn't removed", "Check your connection and try again.");
           }
-          await refresh("providers");
+          await refresh("providers", sourceHostId);
         },
       },
     ]);
@@ -102,9 +102,9 @@ export function KeyedSettings({ provider, keyed, sourceHostId }: { provider: Pro
         haptic.success();
         await refresh("providers");
       }
-    } catch (error) {
+    } catch {
       haptic.warn();
-      setProblem("The settings weren't saved. " + messageOf(error));
+      setProblem("The settings weren't saved. Check the provider settings and try again.");
     } finally {
       setSaving(false);
     }

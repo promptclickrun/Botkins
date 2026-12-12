@@ -327,7 +327,7 @@ try {
     await tabs.getByRole("tab", { name, exact: true }).click();
     await expect(tabs.getByRole("tab", { name, exact: true })).toHaveAttribute("aria-selected", "true");
     await dialog.getByRole("heading", { name: name === "Overview" ? "Team settings" : name, exact: true, level: 2 }).first().waitFor();
-    if (name === "Model providers") await dialog.getByText("Signed in as octocat").waitFor();
+    if (name === "Model providers") await dialog.getByRole("button", { name: /^GitHub Copilot/ }).waitFor();
   }
   await dialog.getByRole("button", { name: /^About/ }).click();
   const { version } = await page.evaluate(() => window.botkins.appInfo());
@@ -378,6 +378,7 @@ try {
   await page.locator("aside").getByRole("button", { name: /^Models/ }).click();
   await expect(tabs.getByRole("tab", { name: "Model providers", exact: true })).toHaveAttribute("aria-selected", "true");
   // Signing out asks first and says what else it signs out; Cancel keeps the sign-in.
+  await dialog.getByRole("button", { name: /^GitHub Copilot/ }).click();
   await dialog.getByRole("button", { name: "Sign out of GitHub Copilot…", exact: true }).click();
   const question = page.getByRole("dialog", { name: "Sign out of GitHub Copilot?" });
   await question.getByText("Copilot CLI on this computer is signed out too.", { exact: false }).waitFor();
@@ -385,6 +386,8 @@ try {
   await expect(question).toHaveCount(0);
   await expect(dialog).toBeVisible();
   // Claude, added on the welcome, has a card; Remove asks, then it waits under Add a provider with focus on Add.
+  await dialog.getByRole("button", { name: "Back to Model providers" }).click();
+  await dialog.getByRole("button", { name: /^Claude/ }).click();
   const claudeCard = dialog.locator("[data-provider-card=claude]");
   await claudeCard.getByRole("button", { name: "Sign in to Claude", exact: true }).waitFor();
   await claudeCard.getByRole("button", { name: "Remove Claude from Botkins", exact: true }).click();
@@ -395,6 +398,8 @@ try {
   await dialog.getByRole("button", { name: "Add Claude", exact: true }).click();
   await expect(claudeCard.getByRole("button", { name: "Sign in to Claude", exact: true })).toBeFocused();
   // The last provider can't be removed; the main process says why.
+  await dialog.getByRole("button", { name: "Back to Model providers" }).click();
+  await dialog.getByRole("button", { name: /^GitHub Copilot/ }).click();
   await dialog.locator("[data-provider-card=copilot]").getByRole("button", { name: "Remove GitHub Copilot from Botkins", exact: true }).click();
   await page.getByRole("dialog", { name: "Remove GitHub Copilot from Botkins?" }).getByRole("button", { name: "Remove", exact: true }).click();
   await dialog.getByRole("alert").getByText("Keep at least one model provider on.").waitFor();

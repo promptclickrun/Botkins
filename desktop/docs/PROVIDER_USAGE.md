@@ -4,6 +4,14 @@ Each connected model provider's plan and what is left of its limits. The desktop
 
 The code is `desktop/providerusage.mjs`. Each provider's adapter reads its own answer in `usage()` (`desktop/providers/<id>/index.mjs`). The types for the page are in `src/types.ts` (`ProviderUsage`, `ProviderLimit`).
 
+## Settings on the computer and phone
+
+Open **Model providers** and choose a provider for its account, setup, CLI version, model refresh and limits. **Check for updates** checks the installed tools. Installation is a separate action and waits for the provider to be idle. The list counts available models, excluding the virtual Router. **Plans & limits** also opens from **Usage**. A failed refresh marks the last known limits. Refresh stale limits before spending a banked reset. Only confirmation sends the request.
+
+**Usage** shows input and output for today (where supported), 7 days or 30 days. Input includes cache reads and writes. **Full report** keeps the report filters, custom ranges, saved views, prices and export. The phone's `/settings/usage?tab=limits` still opens the same page as `/settings/limits`.
+
+In **Botkins Router**, open **Model pool** to choose models and their roles. The last role removes a model after confirmation. **Decision model** chooses a connected API model or turns scoring off. The effort slider uses the levels the computer offers. It changes the global choice immediately only if Router is already the default. Otherwise choose **Use for new chats** to save it. Choosing another default leaves bot and chat overrides alone. Turning Router off is different: it replaces routed choices, so the app asks first.
+
 ## The call
 
 `providerUsage(options?: { refresh?: boolean })` returns `ProviderUsage[]`.

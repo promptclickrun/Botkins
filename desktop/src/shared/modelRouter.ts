@@ -154,6 +154,20 @@ const LIMIT_TEXT: Record<string, string> = { depth: "recursion depth reached" };
 
 export const isRouterChoice = (choice?: { provider?: string } | null) => choice?.provider === ROUTER_PROVIDER;
 
+export const ROUTER_OFF_NOTE = "Chats, bots and defaults using Botkins Router will switch to individual models. Turning it back on won't restore those choices.";
+
+/** Effort lives on a model choice, never in the pool or a bot or chat override. */
+export function routerDefault(status: RouterStatus, model?: { provider?: string; model: string; reasoningEffort?: string }, draft?: string) {
+  const selected = isRouterChoice(model);
+  const levels = status.levels.filter((level) => ROUTER_LEVELS.includes(level));
+  const level = levels.find((l) => l === (selected ? model?.reasoningEffort : draft)) ?? levels.find((l) => l === "balanced") ?? levels[0];
+  const choice = (value: string) => {
+    const reasoningEffort = levels.find((l) => l === value);
+    return status.ready && reasoningEffort ? { provider: ROUTER_PROVIDER, model: "router", reasoningEffort } : undefined;
+  };
+  return { levels, selected, level, choice };
+}
+
 function usd(n: number) {
   return "$" + (n < 0.01 ? n.toFixed(4) : n.toFixed(2));
 }

@@ -1,17 +1,19 @@
 import { MenuView } from "@react-native-menu/menu";
-import { router } from "expo-router";
-import { Bookmark, CalendarRange, ChartColumn, ChevronDown, ChevronRight, Download, Monitor } from "lucide-react-native";
-import { useEffect, useState } from "react";
+import { router, Stack, useLocalSearchParams } from "expo-router";
+import { Bookmark, CalendarRange, ChartColumn, ChevronDown, ChevronRight, Clock3, CreditCard, Download, FileChartColumn, Gauge, Monitor } from "lucide-react-native";
+import { useEffect, useMemo, useState } from "react";
 import { ScrollView, View } from "react-native";
 import type { UsageReport } from "@/link/types";
 import { shareFrom } from "@/state/files";
-import { useBots, useCapability, useModels, useOnline, useSettings } from "@/state/hooks";
+import { useBots, useCapability, useHostMember, useModels, useOnline, useSettings } from "@/state/hooks";
 import { BillingFigures, CostBreakdown, DecisionFigures, PriceChart } from "@/features/usage/Cost";
 import { api, attempt, callHost, loadUnifiedUsage } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { exportBotIdForHost, parseScopedId } from "@/state/unified";
-import { BotAvatar, Button, Chip, EmptyState, Group, Label, Loading, Page, ProviderIcon, Row, Segmented, space, T, Tap, useTextPrompt, useTheme } from "@/ui";
+import { BotAvatar, Button, Chip, EmptyState, Group, IconTile, Label, Loading, Page, ProviderIcon, Row, Segmented, space, T, Tap, useTextPrompt, useTheme } from "@/ui";
+import { limitLine } from "@/features/models/limits";
+import { summaryPeriods, type SummaryMeter, usageSummary } from "@/features/usage/summary";
 import { Alert } from "react-native";
 import { useUsageRange } from "@/features/usage/rangeStore";
 import { useProviderUsage } from "@/state/providerUsage";
@@ -56,7 +58,7 @@ import {
   viewRange,
   viewRangeLabel,
 } from "@/features/usage/view";
-import { Limits } from "./Limits";
+import PlansPage, { Limits } from "./Limits";
 import { botChips, harnessChips, tokens, type UsageDay, usageDays } from "./computer";
 import { Card } from "./shared";
 
@@ -68,7 +70,8 @@ const RANGES: { value: Range; label: string }[] = [
   { value: "90", label: "90 days" },
 ];
 
-/** The harness, bot, tab and host filter picked on Usage, kept while the app is open. */
+/** The harness, bot, tab, range and host filter picked on Usage, kept while the app is open. */
+let pickedRange: Range = "7";
 let pickedHarness = "";
 let pickedBot = "";
 let pickedTab: UsageTab = "overview";
@@ -785,11 +788,194 @@ function TabMenu({ tab, onChange }: { tab: UsageTab; onChange: (tab: UsageTab) =
   );
 }
 
+/** The computers Usage reads in unified view and the one picked (or all). */
+function useUsageHosts() {
+  const unified = useApp((s) => s.unified);
+  const storeUnifiedHosts = useApp((s) => s.unifiedHosts);
+  const currentPairing = useApp((s) => s.pairing);
+  const unifiedHosts = unified ? storeUnifiedHosts.filter((h) => h.included).map((h) => ({ id: h.id, name: h.name || "Computer", online: h.state === "online" })) : [];
+  const multiHost = unifiedHosts.length > 1;
+  const effectiveHostFilter = !multiHost ? "all" : pickedHost === "all" || unifiedHosts.some((h) => h.id === pickedHost) ? pickedHost : "all";
+  const poolSig = unified ? unifiedHosts.map((h) => h.id + ":" + (h.online ? "1" : "0")).join(",") : (currentPairing?.serverId ?? "");
+  return { multiHost, effectiveHostFilter, poolSig };
+}
+
+/** One of input and output: its tokens, and a meter of its share of the period's tokens. */
+function SummaryMeterRow({ meter, first }: { meter: SummaryMeter; first: boolean }) {
+  const { colors } = useTheme();
+  const tabular = { fontVariant: ["tabular-nums"] as "tabular-nums"[] };
+  return (
+    <View
+      accessible
+      accessibilityRole="progressbar"
+      accessibilityLabel={meter.label}
+      accessibilityValue={{ min: 0, max: 100, now: meter.percent, text: meter.valueText }}
+      style={[{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: 6 }, !first && { borderTopWidth: 1, borderTopColor: colors.line }]}
+    >
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", columnGap: space.sm }}>
+        <T variant="callout" weight="600">
+          {meter.label}
+        </T>
+        <T variant="callout" weight="600" style={tabular}>
+          {meter.value}
+        </T>
+      </View>
+      <View style={{ height: 6, borderRadius: 3, overflow: "hidden", backgroundColor: colors.sunken }}>
+        <View style={{ width: `${meter.percent}%`, height: "100%", borderRadius: 3, backgroundColor: meter.id === "input" ? colors.accent : colors.ink2 }} />
+      </View>
+      <T variant="caption" color="muted">
+        {meter.note + " · " + meter.percent + "% of tokens"}
+      </T>
+    </View>
+  );
+}
+
 /**
- * Usage in sections, picked from a menu (the computer shows them as tabs): Overview, harnesses,
- * models and bots compared, Activity, and plans and limits. The range and harness narrow every one.
+ * Settings › Usage: the compact summary. Today, 7 days and 30 days; input and output with meters;
+ * the context window and the warmest cache where the computer measures them; then Plans & limits on
+ * its own page and the full report (`/settings/usage-report`) with its filters, views and export.
  */
 export default function Usage() {
+  const { tab } = useLocalSearchParams<{ tab?: string }>();
+  const member = useHostMember();
+  if (member) return <Page title="Usage"><EmptyState title="Only the owner can see usage" /></Page>;
+  return tab === "limits" ? <PlansPage /> : <UsageSummary />;
+}
+
+function UsageSummary() {
+  const online = useOnline();
+  const costReports = useCapability("usage-cost-v2");
+  const { multiHost, effectiveHostFilter, poolSig } = useUsageHosts();
+  const limitsHost = useApp((s) => s.unified ? s.settingsHostId ?? s.pairing?.serverId : null);
+  const { set: setCustom } = useUsageRange();
+  const periods = summaryPeriods(costReports);
+  const [picked, setPicked] = useState<Range>(pickedRange);
+  const period = periods.some((p) => String(p.days) === picked) ? picked : "7";
+  const days = Number(period);
+  const [tries, setTries] = useState(0);
+  const key = period + ":" + effectiveHostFilter + ":" + poolSig;
+  const [loaded, setLoaded] = useState<{ key: string; tries: number; report: UsageReport; failedHosts: string[]; at: number }>();
+  const [failed, setFailed] = useState(false);
+  const [pulling, setPulling] = useState(false);
+  const limits = useProviderUsage(limitsHost);
+  const visible = useCacheVisible();
+  useEffect(() => {
+    if (!online || !visible) return;
+    let live = true;
+    setFailed(false);
+    void loadUnifiedUsage(days, undefined, effectiveHostFilter).then(
+      (answer) => {
+        if (!live) return;
+        if (answer.report) setLoaded({ key, tries, report: answer.report, at: Date.now(), failedHosts: answer.failedHosts });
+        else setFailed(true);
+      },
+      () => { if (live) setFailed(true); },
+    ).finally(() => { if (live) setPulling(false); });
+    return () => {
+      live = false;
+    };
+  }, [online, visible, key, days, effectiveHostFilter, tries]);
+  const shown = loaded?.key === key ? loaded : undefined;
+  const report = shown?.report;
+  const stale = !!shown && (!online || failed || shown.tries !== tries);
+  const first = useMemo(() => report ? usageSummary(asReport(report)) : undefined, [report]);
+  const now = useCacheClock(first?.cache?.state, visible && !!first?.cache?.live);
+  const summary = report && first?.cache?.live ? usageSummary(asReport(report), now) : first;
+  const pick = (next: Range) => {
+    pickedRange = next;
+    setPicked(next);
+    // The full report opens on the same period.
+    setCustom(null);
+  };
+  const openReport = (tab?: UsageTab) => {
+    if (tab) pickedTab = tab;
+    else if (pickedTab === "limits") pickedTab = "overview";
+    router.push("/settings/usage-report");
+  };
+  const pull = async () => {
+    setPulling(true);
+    setTries((n) => n + 1);
+    if (limits.supported) await limits.refresh();
+  };
+  const plan = limits.items?.find((item) => limitLine(item));
+  const plansLine = limits.supported === false ? "Update the app on your computer" : limits.error ? "Couldn't refresh limits" : plan ? `${plan.name || plan.provider} · ${limitLine(plan)}` : undefined;
+  const failedHosts = shown?.failedHosts ?? [];
+  return (
+    <Page title="Usage" onRefresh={online ? pull : undefined} refreshing={pulling}>
+      <Segmented options={periods.map((p) => ({ value: String(p.days) as Range, label: p.label }))} value={period} onChange={pick} />
+      {multiHost && failedHosts.length > 0 && (
+        <T variant="footnote" color="muted">
+          Offline and omitted: {failedHosts.join(", ")}
+        </T>
+      )}
+      {!summary ? (
+        !online ? (
+          <EmptyState icon={ChartColumn} title="Can't reach your computer" text="Usage is read from your computer." />
+        ) : failed ? (
+          <EmptyState icon={ChartColumn} title="Couldn't load usage" action="Try again" onAction={() => setTries((n) => n + 1)} />
+        ) : (
+          <Loading />
+        )
+      ) : (
+        <>
+          <View>
+            <Label>Tokens</Label>
+            {stale && (
+              <T variant="footnote" color="muted" style={{ marginBottom: space.sm, paddingHorizontal: space.xs }} accessibilityLiveRegion="polite">
+                {online && !failed ? "Updating…" : (online ? "Couldn't update" : "Offline") + " · last read " + new Date(shown.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+              </T>
+            )}
+            <Group>
+              {summary.meters.length ? (
+                summary.meters.map((meter, index) => <SummaryMeterRow key={meter.id} meter={meter} first={index === 0} />)
+              ) : (
+                <View style={{ padding: space.lg }}>
+                  <T variant="subhead" color="muted">
+                    {summary.message}
+                  </T>
+                </View>
+              )}
+            </Group>
+          </View>
+          {(summary.context || summary.cache) && (
+            <View>
+              <Label>Context and cache</Label>
+              <Group>
+                {summary.context && (
+                  <Row leading={<IconTile icon={Gauge} />} title="Context window" titleLines={0} subtitle={summary.context.value + " per turn · " + summary.context.note} subtitleLines={0} chevron onPress={() => openReport("context")} />
+                )}
+                {summary.cache && (
+                  <Row leading={<IconTile icon={Clock3} />} title="Cache" titleLines={0} subtitle={summary.cache.value + " · " + summary.cache.note} subtitleLines={0} chevron onPress={() => openReport("context")} />
+                )}
+              </Group>
+            </View>
+          )}
+        </>
+      )}
+      <View>
+        <Label>Plans</Label>
+        <Group>
+          <Row leading={<IconTile icon={CreditCard} />} title="Plans & limits" titleLines={0} subtitle={plansLine} subtitleLines={0} chevron onPress={() => router.push("/settings/limits")} />
+        </Group>
+      </View>
+      <Group>
+        <Row leading={<IconTile icon={FileChartColumn} />} title="Full report" titleLines={0} subtitle="Cost, harnesses, models, bots, activity and export" subtitleLines={0} chevron onPress={() => openReport()} />
+      </Group>
+    </Page>
+  );
+}
+
+/**
+ * The full report (`/settings/usage-report`), in sections picked from a menu (the computer shows them
+ * as tabs): Overview, harnesses, models and bots compared, Activity, and plans and limits. The range
+ * and harness narrow every one.
+ */
+export function FullReport() {
+  const member = useHostMember();
+  return member ? <Page title="Usage report"><EmptyState title="Only the owner can see usage" /></Page> : <ReportPage />;
+}
+
+function ReportPage() {
   const online = useOnline();
   const unified = useApp((s) => s.unified);
   const storeUnifiedHosts = useApp((s) => s.unifiedHosts);
@@ -820,7 +1006,11 @@ export default function Usage() {
         ? settingsHostPref!
         : (currentPairing?.serverId ?? unifiedHosts[0]?.id ?? null)
     : undefined;
-  const [range, setRange] = useState<Range>("7");
+  const [range, setRangeState] = useState<Range>(pickedRange);
+  const setRange = (next: Range) => {
+    pickedRange = next;
+    setRangeState(next);
+  };
   const [group, setGroup] = useState<UsageGroup>("day");
   // The cost reports ("usage-cost-v2"): Today, groups and the FinOps sections. An older computer has none of them.
   const costReports = useCapability("usage-cost-v2");
@@ -980,7 +1170,8 @@ export default function Usage() {
   );
 
   return (
-    <Page title="Usage" onRefresh={online ? pull : undefined} refreshing={pulling}>
+    <Page title="Usage report" onRefresh={online ? pull : undefined} refreshing={pulling}>
+      <Stack.Screen options={{ title: "Usage report" }} />
       <View style={{ flexDirection: "row", gap: space.sm, alignItems: "center" }}>
         <View style={{ flex: 1 }}>
           <TabMenu tab={tab} onChange={setTab} />

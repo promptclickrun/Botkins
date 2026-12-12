@@ -732,3 +732,102 @@
   font-weight: 600;
   color: var(--ink);
 }
+
+/* ---- The summary, Usage's first screen: periods, input and output meters, context, cache, then Plans & limits and the full report ---- */
+.usage-summary {
+  max-width: 720px;
+}
+.usage-periods {
+  margin-bottom: 16px;
+}
+.usage-label {
+  margin: 18px 4px 8px;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.usage-periods + .usage-label {
+  margin-top: 0;
+}
+.usage-meters {
+  display: grid;
+  gap: 14px;
+}
+.usage-meter {
+  display: grid;
+  gap: 6px;
+}
+.usage-meter-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.usage-meter-value {
+  font-variant-numeric: tabular-nums;
+}
+.usage-meter small {
+  color: var(--muted);
+}
+.usage-meter-track {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--sunken);
+  overflow: hidden;
+}
+.usage-meter-track i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--accent);
+}
+.usage-meter-track.output i {
+  background: var(--ink-2);
+}
+.usage-rows .usage-row-link {
+  margin-bottom: 8px;
+}
+.usage-row-value {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.usage-row-value.tone-success {
+  color: var(--success);
+}
+.usage-row-value.tone-warning {
+  color: var(--warning);
+}
+.usage-stale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 4px 8px;
+  color: var(--muted);
+}
+.usage-summary-problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.usage-summary-problem p {
+  margin: 0;
+  flex: 1;
+}
+@media (max-width: 520px) {
+  .usage-row-link small {
+    white-space: normal;
+  }
+  .usage-row-value {
+    max-width: 38%;
+  }
+}

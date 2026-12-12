@@ -1,6 +1,7 @@
 /* Plans and limits: the cards on the Usage page (src/ProviderLimits.tsx). */
 .limits-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -33,11 +34,12 @@
 }
 .limits-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 21em), 1fr));
   gap: 10px;
   margin-top: 10px;
 }
 .limit-card {
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -47,6 +49,7 @@
   background: var(--rail);
 }
 .limit-title {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -54,14 +57,10 @@
 }
 .limit-title strong {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .limit-plan {
   margin-left: auto;
-  flex: none;
-  white-space: nowrap;
+  max-width: 100%;
   font-size: calc(12px * var(--text-scale));
   color: var(--muted);
 }
@@ -79,6 +78,7 @@
   min-width: 0;
 }
 .limit-head {
+  flex-wrap: wrap;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -87,12 +87,9 @@
 }
 .limit-head span {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .limit-head strong {
-  flex: none;
+  max-width: 100%;
   font-variant-numeric: tabular-nums;
 }
 .limit-bar {
@@ -139,6 +136,8 @@
   font-size: calc(13px * var(--text-scale));
 }
 .limit-reset-btn {
+  max-width: 100%;
+  white-space: normal;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -152,16 +151,13 @@
     animation: none;
   }
 }
-.limit-card small.limit-reset-status.success,
-.provider-reset-status.success {
+.limit-card small.limit-reset-status.success {
   color: var(--success);
 }
-.limit-card small.limit-reset-status.warning,
-.provider-reset-status.warning {
+.limit-card small.limit-reset-status.warning {
   color: var(--warning);
 }
-.limit-card small.limit-reset-status.neutral,
-.provider-reset-status.neutral {
+.limit-card small.limit-reset-status.neutral {
   color: var(--muted);
 }
 .limit-card small.limit-foot {
