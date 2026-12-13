@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { BACKGROUND_GRACE_MS, createBackgroundController } from "../src/state/backgroundRelay";
 import { createFollowing, LINGER_MS } from "../src/state/following";
 import { useApp } from "../src/state/store";
 import { setup, settle } from "./smooth-link";
@@ -76,6 +77,32 @@ test("changing the watch on a dead path preserves the wake's original four-secon
   await advance(4000); // The in-flight dead hello also owns a deadline.
   await advance(2000);
   assert.equal(client.state, "online");
+});
+
+test("foreground checks a path lost after a background push synced but before its hold ended", async (t) => {
+  let syncs = 0;
+  const { wire, client, start, advance } = await setup(t, false, { onSync: () => syncs++ });
+  const background = createBackgroundController({ onSleep: () => client.rest(), onWake: () => client.wake() });
+  t.after(() => background.dispose());
+  await start();
+  background.setAppState("background");
+  await advance(BACKGROUND_GRACE_MS);
+  assert.ok(background.sleeping);
+  const beforePush = syncs;
+  const release = background.hold("push");
+  await settle();
+  assert.ok(syncs > beforePush, "the push finished its own check");
+
+  wire.dead = true;
+  background.setAppState("inactive");
+  background.setAppState("active");
+  release();
+  await settle();
+  assert.equal(wire.attempts, 1, "the foreground checks the path again");
+  await advance(4000);
+  assert.equal(client.state, "connecting");
+  await advance(4000);
+  assert.equal(client.state, "offline");
 });
 
 test("a noisy wake cannot postpone recovery or interrupt the offline backoff", async (t) => {
