@@ -67,6 +67,8 @@ import Usage from "./Usage";
 import { HostBanner, HostSwitcher, HostUnreachable } from "./RemoteHosts";
 import BotForm from "./BotForm";
 import BotProfile from "./BotProfile";
+import type { BotPageTarget } from "./access";
+import type { BotDetail } from "./botPageModel";
 import NewChat from "./NewChat";
 import ProjectsPage, { type ProjectsTarget } from "./Projects";
 import { TeamWork, TeamWiki } from "./TeamWork";
@@ -393,6 +395,9 @@ function App() {
   const [side, setSide] = useState<Record<string, SideAnswer>>({});
   // The bot whose page opens on the setup steps of its Proactive agent (`actions.proactiveSetup`).
   const [setupId, setSetupId] = useState("");
+  // A one-shot detail/focus target for a bot's page (such as opening Daily upkeep limit in Self-improvement).
+  const [botTarget, setBotTarget] = useState<(BotPageTarget & { n: number }) | null>(null);
+  const botTargetSeq = useRef(0);
   const [settingsBot, setSettingsBot] = useState("");
   function settings(tab: string, botId = "") {
     // A bot's model, tools, apps and memory are on its own page now, not in Settings.
@@ -652,6 +657,7 @@ function App() {
       setPage(p);
       setChatId("");
       setProfileId("");
+      setBotTarget(null);
       setQuery("");
       setError("");
     });
@@ -717,13 +723,17 @@ function App() {
   }
   // A starter that suggests Proactive (Chief of Staff, Money manager) opens its setup steps once made, where the computer has them.
   const proactiveTeam = !state?.remote?.using || state.remote.using.capabilities.includes("proactive-team-v1");
-  function botPage(id: string, setup = false) {
+  function botPage(id: string, options?: boolean | { setup?: boolean; detail?: BotDetail; focus?: BotPageTarget["focus"] }) {
+    const setup = typeof options === "boolean" ? options : options?.setup === true;
+    const detail = typeof options === "object" ? options.detail : undefined;
+    const focus = typeof options === "object" ? options.focus : undefined;
     leave(() => {
       cancelInboxOpen.current?.();
       setChatId("");
       setModal("");
       setError("");
       setSetupId(setup ? id : "");
+      setBotTarget(detail || focus ? { botId: id, detail, focus, n: ++botTargetSeq.current } : null);
       setProfileId(id);
     });
   }
@@ -868,7 +878,11 @@ function App() {
   const botPageRef = useRef(botPage);
   botPageRef.current = botPage;
   useEffect(() => {
-    const show = (e: Event) => botPageRef.current((e as CustomEvent<string>).detail);
+    const show = (e: Event) => {
+      const detail = (e as CustomEvent<string | BotPageTarget>).detail;
+      if (typeof detail === "string") botPageRef.current(detail);
+      else if (detail && typeof detail.botId === "string") botPageRef.current(detail.botId, { detail: detail.detail, focus: detail.focus });
+    };
     window.addEventListener("botkins-open-bot", show);
     return () => window.removeEventListener("botkins-open-bot", show);
   }, []);
@@ -1806,8 +1820,12 @@ function App() {
               state={state}
               bot={deferredProfileBot}
               actions={actions}
-              back={() => setProfileId("")}
+              back={() => {
+                setBotTarget(null);
+                setProfileId("");
+              }}
               proactiveSetup={setupId === deferredProfileBot.id}
+              target={botTarget?.botId === deferredProfileBot.id ? botTarget : undefined}
               routines={routines}
             />
           </div>

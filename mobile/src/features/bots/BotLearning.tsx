@@ -2,19 +2,20 @@
 // switches, daily upkeep limit, active pass Stop, open repairs, recent upkeep runs with Undo behind a confirm,
 // and Reset behind a confirm. The owner's alone.
 import { router, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, View } from "react-native";
-import type { BotLearning as Learning, LearningChange, LearningPatch, LearningPattern, LearnedSkill, RepairThread, SkillEvidenceLink, UpkeepRun, UpkeepUndoResult } from "@/link/types";
+import type { BotLearning as Learning, LearningChange, LearningPatch, LearningPattern, LearnedSkill, RepairThread, SkillEvidenceLink, UpkeepRun, UpkeepStopResult, UpkeepUndoResult } from "@/link/types";
 import { ChoiceMenu } from "@/features/settings/Chat";
-import { useBot, useCapability, usePart } from "@/state/hooks";
+import { useBot, useHostCapability, useHostMember, usePart } from "@/state/hooks";
 import { api, attempt, callHost } from "@/state/link";
+import { useApp } from "@/state/store";
 import { parseScopedId, scopeId } from "@/state/unified";
 import { EmptyState, Group, Label, Loading, Page, Row, space, T } from "@/ui";
+import { botUpkeepLimitValue, fmtUsd, learningHost, SELF_IMPROVEMENT, UPKEEP, upkeepLimitMenu } from "./upkeepLimit";
 
-export const SELF_IMPROVEMENT = "self-improvement-v1";
-export const UPKEEP = "upkeep-v1";
+export { SELF_IMPROVEMENT, UPKEEP };
 type Detail = "pending" | "open" | "recent" | "skills" | "repairs" | "passes" | "upkeep";
-const TITLES: Record<Detail, string> = {
+const TITLES: Record<Detail | "limit", string> = {
   pending: "Waiting to review",
   open: "Changes being watched",
   recent: "Recently decided",
@@ -22,6 +23,7 @@ const TITLES: Record<Detail, string> = {
   repairs: "Repair threads",
   passes: "Upkeep passes",
   upkeep: "Recent upkeep runs",
+  limit: "Daily upkeep limit",
 };
 const FROM = { bot: "This bot's own number", computer: "The computer's default", default: "The default" } as const;
 const KIND: Record<LearningPattern["kind"], string> = { correction: "Correction", preference: "Preference", tool_failure: "Tool failed", error: "Turn failed" };
@@ -29,8 +31,6 @@ const VERDICT: Record<LearningChange["verdict"], string> = { keep: "Keep", rever
 const UPKEEP_STATUS: Record<string, string> = { promoted: "Promoted", undone: "Undone", skipped: "Skipped", rejected: "Rejected" };
 const SKILL_STATUS: Record<string, string> = { trial: "Trial", kept: "Kept", retired: "Retired" };
 const REPAIR_STATUS: Record<string, string> = { open: "Open", repaired: "Repaired", expired: "Closed" };
-const LIMIT_CHOICES = [0.1, 0.25, 0.5, 1, 2, 5];
-const fmtUsd = (n: number) => "$" + (Number.isFinite(n) ? n : 0).toFixed(2);
 const skillStatus = (s: LearnedSkill) => {
   if (s.measure?.status) return SKILL_STATUS[s.measure.status] ?? s.measure.status;
   if (s.verdict) return s.verdict === "watching" ? "Watching" : s.verdict === "kept" ? "Kept" : "Taken back";
@@ -58,42 +58,123 @@ const runSummary = (r: UpkeepRun) => {
   return r.status === "skipped" ? "Skipped" : "No changes";
 };
 
+function DailyUpkeepLimitSection({
+  view,
+  upkeepEnabled,
+  onChangeLimit,
+}: {
+  view: Learning;
+  upkeepEnabled: boolean;
+  onChangeLimit: (limit: number | null) => void;
+}) {
+  const menu = upkeepLimitMenu(view);
+  return (
+    <Group>
+      {upkeepEnabled ? (
+        <ChoiceMenu
+          title="Daily upkeep limit"
+          subtitle={menu.subtitle}
+          subtitleLines={0}
+          value={menu.value}
+          options={menu.options}
+          onChange={(raw) => {
+            if (raw !== menu.value) onChangeLimit(raw === "default" ? null : Number(raw));
+          }}
+        />
+      ) : (
+        <Row
+          title="Daily upkeep limit"
+          subtitle="Turn on background upkeep in Self-improvement to change this limit."
+          subtitleLines={0}
+          value={botUpkeepLimitValue(view.upkeepLimit)}
+        />
+      )}
+    </Group>
+  );
+}
+
 export default function BotLearning() {
-  const { id, show } = useLocalSearchParams<{ id: string; show?: Detail }>();
+  const params = useLocalSearchParams<{ id?: string | string[]; show?: string | string[] }>();
+  const id = Array.isArray(params.id) ? params.id[0] : params.id;
+  const rawShow = Array.isArray(params.show) ? params.show[0] : params.show;
+  const show = rawShow && Object.hasOwn(TITLES, rawShow) ? (rawShow as keyof typeof TITLES) : undefined;
   const bot = useBot(id);
-  const supported = useCapability(SELF_IMPROVEMENT);
-  const upkeepSupported = useCapability(UPKEEP);
+  const synced = useApp((state) => state.synced);
+  const primaryHostId = useApp((state) => state.pairing?.serverId ?? null);
+  const botHostId = learningHost(bot, primaryHostId);
+  const member = useHostMember(botHostId);
+  const supported = useHostCapability(SELF_IMPROVEMENT, botHostId);
+  const upkeepSupported = useHostCapability(UPKEEP, botHostId);
+  const needsUpkeep = show === "limit" || show === "upkeep" || show === "passes";
+  const canLoad = !!bot && !member && supported && (!needsUpkeep || upkeepSupported);
   const runs = usePart("runs");
-  const [view, setView] = useState<Learning | null>();
+  const [loaded, setLoaded] = useState<{ id: string; view: Learning | null }>();
+  const [savingLimit, setSavingLimit] = useState<{ id: string; value: number | null }>();
   const [busyId, setBusyId] = useState<string>();
   const [stopping, setStopping] = useState(false);
+  const saveSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const activeBotIdRef = useRef<string | undefined>(bot?.id);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    activeBotIdRef.current = bot?.id;
+  }, [bot?.id]);
+  const botId = bot?.id;
+  const rpcTarget = botId ? { hostId: botHostId, rawBotId: parseScopedId(botId)?.rawId ?? botId } : null;
+  const readLearning = useCallback(() => {
+    if (!rpcTarget) return Promise.reject(new Error("This bot is gone."));
+    return rpcTarget.hostId
+      ? callHost<Learning>(rpcTarget.hostId, "botLearning", rpcTarget.rawBotId)
+      : api.botLearning(rpcTarget.rawBotId);
+  }, [rpcTarget?.hostId, rpcTarget?.rawBotId]);
+  const writeLearning = useCallback(
+    (patch: LearningPatch) => {
+      if (!rpcTarget) return Promise.reject(new Error("This bot is gone."));
+      return rpcTarget.hostId
+        ? callHost<Learning>(rpcTarget.hostId, "setBotLearning", rpcTarget.rawBotId, patch)
+        : api.setBotLearning(rpcTarget.rawBotId, patch);
+    },
+    [rpcTarget?.hostId, rpcTarget?.rawBotId],
+  );
   // Read again after each turn: a turn adds signals, and a review changes things.
   const turns = (runs ?? []).filter((r) => r.status !== "Working").length;
   const reload = useCallback(() => {
-    if (!supported) return () => {};
+    if (!canLoad || !botId) return () => {};
     let live = true;
-    void attempt(api.botLearning(id)).then((v) => live && setView(v ?? null));
+    const seq = saveSeqRef.current;
+    void attempt(readLearning()).then((v) => {
+      if (!live || saveSeqRef.current !== seq) return;
+      setLoaded({ id: botId, view: v ?? null });
+    });
     return () => {
       live = false;
     };
-  }, [id, supported]);
+  }, [botId, canLoad, readLearning]);
   useEffect(() => reload(), [reload, turns]);
+  const confirmed = loaded?.id === botId ? loaded?.view : undefined;
+  const view = confirmed && savingLimit && savingLimit.id === botId ? { ...confirmed, upkeepLimit: savingLimit.value } : confirmed;
   const set = (patch: LearningPatch) => {
-    // The control moves at once; the computer's answer then replaces it.
-    if (view && !patch.keepSkill && !patch.retireSkill && !patch.restoreSkill)
-      setView({
-        ...view,
+    if (!canLoad || !botId) return;
+    const seq = ++saveSeqRef.current;
+    if (patch.upkeepLimit !== undefined) setSavingLimit({ id: botId, value: patch.upkeepLimit });
+    else if (confirmed && !patch.keepSkill && !patch.retireSkill && !patch.restoreSkill) {
+      setLoaded({ id: botId, view: {
+        ...confirmed,
         ...(patch.on !== undefined && { on: patch.on }),
         ...(patch.report !== undefined && { report: patch.report }),
         ...(patch.upkeep !== undefined && { upkeep: patch.upkeep }),
-        ...(patch.upkeepLimit === null && { upkeepLimit: null, upkeepDailyCap: 0.25, upkeepLimitFrom: "default" as const }),
-        ...(typeof patch.upkeepLimit === "number" && { upkeepLimit: patch.upkeepLimit, upkeepDailyCap: patch.upkeepLimit, upkeepLimitFrom: "bot" as const }),
-        ...(patch.passes && view.upkeepPasses && {
-          upkeepPasses: view.upkeepPasses.map((p) => (p.id in patch.passes! ? { ...p, enabled: patch.passes![p.id] !== false } : p)),
+        ...(patch.passes && confirmed.upkeepPasses && {
+          upkeepPasses: confirmed.upkeepPasses.map((p) => (p.id in patch.passes! ? { ...p, enabled: patch.passes![p.id] !== false } : p)),
         }),
-        ...(typeof patch.maxChanges === "number" && { maxChanges: patch.maxChanges, maxChangesFrom: "bot" as const }),
-        ...(patch.forgetSkill && { learnedSkills: view.learnedSkills?.filter((s) => s.name !== patch.forgetSkill) }),
-      });
+        ...(typeof patch.maxChanges === "number" && { maxChanges: patch.maxChanges, maxChangesFrom: "bot" }),
+        ...(patch.forgetSkill && { learnedSkills: confirmed.learnedSkills?.filter((s) => s.name !== patch.forgetSkill) }),
+      } });
+    }
     const toast = patch.reset
       ? "Reset"
       : patch.forgetSkill
@@ -105,10 +186,18 @@ export default function BotLearning() {
             : patch.restoreSkill
               ? "Skill restored"
               : undefined;
-    void attempt(api.setBotLearning(id, patch), toast).then((v) => v && setView(v));
+    void attempt(writeLearning(patch), toast).then(async (v) => {
+      if (!mountedRef.current || activeBotIdRef.current !== botId || seq !== saveSeqRef.current) return;
+      setSavingLimit(undefined);
+      // Read back on failure: an earlier, rapid change may already have succeeded.
+      const saved = v ?? await attempt(readLearning());
+      if (!mountedRef.current || activeBotIdRef.current !== botId || seq !== saveSeqRef.current) return;
+      saveSeqRef.current++;
+      setLoaded({ id: botId, view: saved ?? confirmed ?? null });
+    });
   };
   const openEvidenceChat = (link: Extract<SkillEvidenceLink, { type: "chat" }>) => {
-    const scoped = parseScopedId(id);
+    const scoped = parseScopedId(botId ?? id ?? "");
     const chatId = scoped ? scopeId(scoped.hostId, link.chatId) : link.chatId;
     router.push({
       pathname: "/chat/[id]",
@@ -116,13 +205,22 @@ export default function BotLearning() {
     });
   };
   const stopUpkeep = () => {
+    if (!canLoad || !botId || !rpcTarget) return;
     setStopping(true);
-    void attempt(api.upkeepStop(id), "Stopped")
-      .then(() => attempt(api.botLearning(id)))
-      .then((v) => v && setView(v))
-      .finally(() => setStopping(false));
+    const stopReq: Promise<UpkeepStopResult> = rpcTarget.hostId
+      ? callHost<UpkeepStopResult>(rpcTarget.hostId, "upkeepStop", rpcTarget.rawBotId)
+      : api.upkeepStop(rpcTarget.rawBotId);
+    void attempt(stopReq, "Stopped")
+      .then(() => attempt(readLearning()))
+      .then((v) => {
+        if (mountedRef.current && activeBotIdRef.current === botId) {
+          if (v) setLoaded({ id: botId, view: v });
+        }
+      })
+      .finally(() => mountedRef.current && setStopping(false));
   };
   const undoRun = (run: UpkeepRun) => {
+    if (!canLoad || !botId || !rpcTarget) return;
     const what = runSummary(run);
     Alert.alert(
       "Undo " + run.passId + "?",
@@ -134,17 +232,20 @@ export default function BotLearning() {
           style: "destructive",
           onPress: () => {
             setBusyId(run.promoteId);
-            const scoped = parseScopedId(id);
-            const req: Promise<UpkeepUndoResult> = scoped
-              ? callHost<UpkeepUndoResult>(scoped.hostId, "upkeepUndo", run.promoteId)
+            const req: Promise<UpkeepUndoResult> = rpcTarget.hostId
+              ? callHost<UpkeepUndoResult>(rpcTarget.hostId, "upkeepUndo", run.promoteId)
               : api.upkeepUndo(run.promoteId);
             void attempt(req)
               .then((res) => {
                 if (res && !res.ok) Alert.alert("Can't undo", res.reason || "Could not undo this upkeep run.");
-                return attempt(api.botLearning(id));
+                return attempt(readLearning());
               })
-              .then((v) => v && setView(v))
-              .finally(() => setBusyId(undefined));
+              .then((v) => {
+                if (mountedRef.current && activeBotIdRef.current === botId) {
+                  if (v) setLoaded({ id: botId, view: v });
+                }
+              })
+              .finally(() => mountedRef.current && setBusyId(undefined));
           },
         },
       ],
@@ -168,18 +269,59 @@ export default function BotLearning() {
       { text: "Reset", style: "destructive", onPress: () => set({ reset: true }) },
     ]);
   const title = show ? TITLES[show] : "Self-improvement";
-  if (!bot) return <Page title={title}><EmptyState title="This bot is gone" /></Page>;
-  if (!supported)
+  if (!bot) return <Page title={title}>{synced ? <EmptyState title="This bot is gone" /> : <Loading />}</Page>;
+  if (member)
     return (
       <Page title={title}>
         <Group>
-          <Row title="Self-improvement" subtitle="Update the app on your computer" disabled />
+          <Row title={title} subtitle="Only the computer's owner can change this" disabled />
+        </Group>
+      </Page>
+    );
+  if (!supported || (needsUpkeep && !upkeepSupported))
+    return (
+      <Page title={title}>
+        <Group>
+          <Row title={title} subtitle="Update the app on your computer" disabled />
         </Group>
       </Page>
     );
   if (view === undefined) return <Page title={title}><Loading /></Page>;
-  if (view === null) return <Page title={title}><EmptyState title="Self-improvement didn't load" /></Page>;
+  if (view === null)
+    return (
+      <Page title={title}>
+        <EmptyState title={title + " didn't load"} action="Try again" onAction={reload} />
+      </Page>
+    );
   const upkeepEnabled = view.on && view.hostOn && view.upkeep !== false && view.upkeepHostOn !== false;
+  if (show === "limit") {
+    return (
+      <Page title={title}>
+        <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
+          With Proactive on, {bot.name} pauses learning after spending half the limit. Alert checks can use the rest.
+        </T>
+        {view.upkeep !== undefined ? (
+          <DailyUpkeepLimitSection
+            view={view}
+            upkeepEnabled={upkeepEnabled}
+            onChangeLimit={(upkeepLimit) => set({ upkeepLimit })}
+          />
+        ) : (
+          <Group>
+            <Row title="Daily upkeep limit" subtitle="Update the app on your computer" disabled />
+          </Group>
+        )}
+        <Group>
+          <Row
+            title="Self-improvement"
+            subtitle="Switches, passes and recent runs"
+            chevron
+            onPress={() => router.push({ pathname: "/bot/[id]/learning", params: { id: bot.id } })}
+          />
+        </Group>
+      </Page>
+    );
+  }
   if (show)
     return (
       <Page title={title}>
@@ -211,23 +353,9 @@ export default function BotLearning() {
     ...(upkeepSupported ? [["upkeep", upkeepRuns.length] as [Detail, number]] : []),
   ];
   const max = view.maxChanges;
-  const dailyCap = view.upkeepDailyCap ?? 0.25;
-  const spendToday = view.upkeepSpendToday ?? 0;
-  const limitChoices = LIMIT_CHOICES.includes(dailyCap) ? LIMIT_CHOICES : [...LIMIT_CHOICES, dailyCap].sort((a, b) => a - b);
-  const limitOptions = [
-    { value: "default", label: "$0.25 (default)" },
-    ...limitChoices.map((n) => ({ value: String(n), label: fmtUsd(n) })),
-  ];
-  const upkeepStatusLine =
-    view.upkeepHostOn === false
-      ? "Off on this computer: Settings › Chat"
-      : view.upkeepRunning && view.upkeepActivePass
-        ? "Running " + view.upkeepActivePass.passId + " now"
-        : view.upkeepOnBattery
-          ? "Paused while on battery"
-          : view.upkeepBudgetReached
-            ? "Daily upkeep limit reached until midnight"
-            : "Quiet-moment and scheduled upkeep passes";
+  const upkeepStatusLine = view.upkeepHostOn === false ? "Off on this computer: Settings › Chat"
+    : view.upkeepRunning && view.upkeepActivePass ? "Running " + view.upkeepActivePass.passId + " now"
+    : view.upkeepOnBattery ? "Paused while on battery" : "With Proactive on, learning pauses after spending half the daily limit.";
   return (
     <Page title="Self-improvement">
       <T color="muted" style={{ paddingHorizontal: space.xs }}>
@@ -246,6 +374,7 @@ export default function BotLearning() {
           <Row
             title="Background upkeep"
             subtitle={upkeepStatusLine}
+            subtitleLines={0}
             toggled={view.upkeep}
             disabled={!view.on || !view.hostOn || view.upkeepHostOn === false}
             onToggle={(upkeep) => set({ upkeep })}
@@ -262,23 +391,11 @@ export default function BotLearning() {
         </Group>
       )}
       {upkeepSupported && view.upkeep !== undefined && (
-        <Group>
-          {upkeepEnabled ? (
-            <ChoiceMenu
-              title="Daily upkeep limit"
-              subtitle={fmtUsd(spendToday) + " / " + fmtUsd(dailyCap) + " today" + (view.upkeepBudgetReached ? " · Paused until midnight" : "")}
-              value={view.upkeepLimit === null || view.upkeepLimit === undefined ? "default" : String(view.upkeepLimit)}
-              options={limitOptions}
-              onChange={(raw) => set({ upkeepLimit: raw === "default" ? null : Number(raw) })}
-            />
-          ) : (
-            <Row
-              title="Daily upkeep limit"
-              subtitle={fmtUsd(spendToday) + " / " + fmtUsd(dailyCap) + " today"}
-              value={view.upkeepLimit === null || view.upkeepLimit === undefined ? "$0.25" : fmtUsd(view.upkeepLimit)}
-            />
-          )}
-        </Group>
+        <DailyUpkeepLimitSection
+          view={view}
+          upkeepEnabled={upkeepEnabled}
+          onChangeLimit={(upkeepLimit) => set({ upkeepLimit })}
+        />
       )}
       {max !== undefined && (
         <Group>

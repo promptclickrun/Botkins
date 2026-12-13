@@ -516,9 +516,10 @@ A pass is `{ id, scopes: ("bot" | "owner")[], cadence, due(ctx), model, tools: "
 
 - The default is **$0.25 per bot per day**. Cost is priced at API rates by `usage.mjs` (`runApiCost`) for every billing kind, so the cap means the same on a plan as on an API key.
   Why: a cheap model at about 20k tokens a pass, with about a dozen passes a day, costs roughly $0.05 to $0.25. The cap allows a normal day and stops a runaway one.
-- When a bot reaches the cap, its passes stop until local midnight. The ledger records `skipped: budget`, and the Learning inspector says so. Repair threads still open, because they cost nothing.
+- When a bot actively checks for someone and verification is enabled, learning pauses once it spends half of the daily limit. The ledger records `skipped: verification-reserve`. Verification can use the remaining balance, including any unused learning share. Otherwise, learning can use the full limit.
+- The host checks reported costs before each model call, including a citation repair. A call already in progress can cross the threshold. When a bot reaches the limit, the ledger records `skipped: budget`. Further paid passes and verification wait for local midnight or a higher limit. A zero limit blocks both. Local repair threads still open.
 - Upkeep runs carry `run.upkeep = passId`. `usage.mjs` `sourceOf()` returns `"upkeep"`, labeled "Upkeep" in Usage.
-- To change the cap: the bot's page › Learning › Daily upkeep limit, or `botkins bots learning <bot> --upkeep-limit <usd|default>`. There is no host-wide cap beyond the sum of the bots' caps.
+- To change the cap: the bot's page › Self-improvement › Daily upkeep limit, or `botkins bots learning <bot> --upkeep-limit <usd|default>`. There is no host-wide cap beyond the sum of the bots' caps.
   Why: the owner's standing rule is no artificial limits by default. A bot with nothing new spends nothing, because `due()` makes no model call.
 
 ### 7.8 Switches

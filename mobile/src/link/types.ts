@@ -4822,6 +4822,7 @@ export type BotLearning = {
   upkeepDailyCap?: number;
   upkeepSpendToday?: number;
   upkeepBudgetReached?: boolean;
+  upkeepLearningPaused?: boolean;
   upkeepRuns?: UpkeepRun[];
   upkeepPasses?: UpkeepPassInfo[];
   openRepairs?: RepairThread[];

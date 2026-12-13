@@ -8,12 +8,38 @@ import { BookOpen, ChevronRight, Clock, Eye, History, ListChecks, Minus, Plus, R
 import LoadingGrid from "./LoadingGrid";
 import { useAsk } from "./Pages";
 import { errorText } from "./SettingsRows";
+import { memberTeam } from "./teamAccess";
+import { fmtUsd, upkeepLimitMenu } from "./shared/upkeepLimit";
 import type { Bot, BotLearning as Learning, LearningChange, LearningPatch, LearningPattern, LearnedSkill, RepairThread, State, UpkeepRun } from "./types";
 import "./access.css";
 
-/** Whether the computer this window uses has per-bot self-improvement. */
-export const hasLearning = (state: State) => !state.remote?.using || !!state.remote.using.capabilities?.includes("self-improvement-v1");
-const hasUpkeep = (state: State) => !state.remote?.using || !!state.remote.using.capabilities?.includes("upkeep-v1");
+function remoteHostFor(state: State, bot?: Pick<Bot, "hostId" | "hostMember">) {
+  if (state.remote?.using) return state.remote.using;
+  if (state.remote?.unified && bot?.hostId && bot.hostId !== "local") {
+    return state.remote.unifiedHosts?.find((h) => h.id === bot.hostId) ?? state.remote.hosts?.find((h) => h.id === bot.hostId) ?? null;
+  }
+  return undefined;
+}
+
+/** Whether the computer owning this bot has per-bot self-improvement. */
+export function hasLearning(state: State, bot?: Pick<Bot, "hostId" | "hostMember">) {
+  const host = remoteHostFor(state, bot);
+  return host === undefined || (!!host && !!host.capabilities?.includes("self-improvement-v1"));
+}
+
+/** Whether the computer owning this bot has background upkeep controls. */
+export function hasUpkeep(state: State, bot?: Pick<Bot, "hostId" | "hostMember">) {
+  const host = remoteHostFor(state, bot);
+  return host === undefined || (!!host && !!host.capabilities?.includes("upkeep-v1"));
+}
+
+/** Whether the owner can open and change this bot's Daily upkeep limit. */
+export function canManageUpkeepLimit(state: State, bot?: Pick<Bot, "hostId" | "hostMember">) {
+  if (memberTeam(state) || bot?.hostMember) return false;
+  const host = remoteHostFor(state, bot);
+  if (host === null || host?.member) return false;
+  return hasLearning(state, bot) && hasUpkeep(state, bot);
+}
 
 type Detail = "pending" | "open" | "recent" | "skills" | "repairs" | "passes" | "upkeep";
 const TITLES: Record<Detail, string> = {
@@ -30,8 +56,6 @@ const KIND: Record<LearningPattern["kind"], string> = { correction: "Correction"
 const VERDICT: Record<LearningChange["verdict"], string> = { keep: "Keep", revert: "Take back", wait: "Watching", kept: "Kept", reverted: "Taken back" };
 const UPKEEP_STATUS: Record<string, string> = { promoted: "Promoted", undone: "Undone", skipped: "Skipped", rejected: "Rejected" };
 const REPAIR_STATUS: Record<string, string> = { open: "Open", repaired: "Repaired", expired: "Closed" };
-const LIMIT_CHOICES = [0.1, 0.25, 0.5, 1, 2, 5];
-const fmtUsd = (n: number) => "$" + (Number.isFinite(n) ? n : 0).toFixed(2);
 const repairMeta = (r: RepairThread) =>
   [
     REPAIR_STATUS[r.status] ?? r.status,
@@ -61,7 +85,17 @@ const fmtDate = (iso?: string | null) => {
   return Number.isFinite(ms) ? new Date(ms).toLocaleDateString() : "";
 };
 
-export default function BotLearning({ state, bot, openChat }: { state: State; bot: Bot; openChat?: (chatId: string, messageIndex?: number) => void }) {
+export default function BotLearning({
+  state,
+  bot,
+  openChat,
+  focusUpkeepLimit,
+}: {
+  state: State;
+  bot: Bot;
+  openChat?: (chatId: string, messageIndex?: number) => void;
+  focusUpkeepLimit?: number;
+}) {
   const [view, setView] = useState<Learning>();
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState<string>();
@@ -70,15 +104,36 @@ export default function BotLearning({ state, bot, openChat }: { state: State; bo
   const [detail, setDetail] = useState<Detail>();
   const dialogs = useAsk();
   const id = useId();
-  const upkeepSupported = hasUpkeep(state);
+  const upkeepSupported = hasUpkeep(state, bot);
+  const mountedRef = useRef(true);
+  const committedRef = useRef<Learning | undefined>(undefined);
+  const saveSeqRef = useRef(0);
+  const committedSeqRef = useRef(0);
+  const limitSelectRef = useRef<HTMLSelectElement>(null);
+  const limitRowRef = useRef<HTMLDivElement>(null);
+  const handledFocusRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   // Read again after each of this bot's turns: a turn adds signals, and a review changes things.
   const turns = state.runs.filter((r) => state.chats.some((c) => c.id === r.chatId && c.botId === bot.id)).map((r) => r.id + r.status).join();
   const reload = useCallback(() => {
     let live = true;
+    const seq = saveSeqRef.current;
     window.botkins
       .botLearning(bot.id)
-      .then((v) => live && setView(v))
-      .catch((e) => live && setError(errorText(e)));
+      .then((v) => {
+        if (!live || !mountedRef.current || seq < committedSeqRef.current) return;
+        committedSeqRef.current = seq;
+        committedRef.current = v;
+        if (saveSeqRef.current === seq) setView(v);
+      })
+      .catch((e) => {
+        if (live && mountedRef.current && saveSeqRef.current === seq) setError(errorText(e));
+      });
     return () => {
       live = false;
     };
@@ -86,33 +141,48 @@ export default function BotLearning({ state, bot, openChat }: { state: State; bo
   useEffect(() => reload(), [reload, turns]);
   const set = (patch: LearningPatch) => {
     setError("");
-    const prev = view;
+    const seq = ++saveSeqRef.current;
     const skillTarget = patch.keepSkill ?? patch.retireSkill ?? patch.restoreSkill ?? patch.forgetSkill;
     if (skillTarget) setBusySkill(skillTarget);
     // The control moves at once; the computer's answer then replaces it.
-    if (view && !patch.keepSkill && !patch.retireSkill && !patch.restoreSkill)
-      setView({
-        ...view,
-        ...(patch.on !== undefined && { on: patch.on }),
-        ...(patch.report !== undefined && { report: patch.report }),
-        ...(patch.upkeep !== undefined && { upkeep: patch.upkeep }),
-        ...(patch.upkeepLimit === null && { upkeepLimit: null, upkeepDailyCap: 0.25, upkeepLimitFrom: "default" }),
-        ...(typeof patch.upkeepLimit === "number" && { upkeepLimit: patch.upkeepLimit, upkeepDailyCap: patch.upkeepLimit, upkeepLimitFrom: "bot" }),
-        ...(patch.passes && view.upkeepPasses && {
-          upkeepPasses: view.upkeepPasses.map((p) => (p.id in patch.passes! ? { ...p, enabled: patch.passes![p.id] !== false } : p)),
-        }),
-        ...(typeof patch.maxChanges === "number" && { maxChanges: patch.maxChanges, maxChangesFrom: "bot" }),
-        ...(patch.forgetSkill && { learnedSkills: view.learnedSkills?.filter((s) => s.name !== patch.forgetSkill) }),
+    if (!patch.keepSkill && !patch.retireSkill && !patch.restoreSkill) {
+      setView((cur) => {
+        if (!cur) return cur;
+        return {
+          ...cur,
+          ...(patch.on !== undefined && { on: patch.on }),
+          ...(patch.report !== undefined && { report: patch.report }),
+          ...(patch.upkeep !== undefined && { upkeep: patch.upkeep }),
+          ...(patch.upkeepLimit === null && { upkeepLimit: null, upkeepLimitFrom: "default" }),
+          ...(typeof patch.upkeepLimit === "number" && { upkeepLimit: patch.upkeepLimit, upkeepDailyCap: patch.upkeepLimit, upkeepLimitFrom: "bot" }),
+          ...(patch.passes && cur.upkeepPasses && {
+            upkeepPasses: cur.upkeepPasses.map((p) => (p.id in patch.passes! ? { ...p, enabled: patch.passes![p.id] !== false } : p)),
+          }),
+          ...(typeof patch.maxChanges === "number" && { maxChanges: patch.maxChanges, maxChangesFrom: "bot" }),
+          ...(patch.forgetSkill && { learnedSkills: cur.learnedSkills?.filter((s) => s.name !== patch.forgetSkill) }),
+        };
       });
-    void window.botkins
-      .setBotLearning(bot.id, patch)
-      .then(setView)
+    }
+    void Promise.resolve()
+      .then(() => window.botkins.setBotLearning(bot.id, patch))
+      .then((next) => {
+        if (!mountedRef.current) return;
+        if (next && seq >= committedSeqRef.current) {
+          committedSeqRef.current = seq;
+          committedRef.current = next;
+        }
+        if (saveSeqRef.current === seq) {
+          if (next) setView(next);
+          else if (committedRef.current) setView(committedRef.current);
+        }
+      })
       .catch((e) => {
-        if (prev) setView(prev);
+        if (!mountedRef.current || saveSeqRef.current !== seq) return;
+        if (committedRef.current) setView(committedRef.current);
         setError(errorText(e));
       })
       .finally(() => {
-        if (skillTarget) setBusySkill(undefined);
+        if (mountedRef.current && skillTarget) setBusySkill(undefined);
       });
   };
   const stopUpkeep = async () => {
@@ -120,12 +190,17 @@ export default function BotLearning({ state, bot, openChat }: { state: State; bo
     setStopping(true);
     try {
       await window.botkins.upkeepStop(bot.id);
+      const seq = ++saveSeqRef.current;
       const next = await window.botkins.botLearning(bot.id);
-      setView(next);
+      if (mountedRef.current && seq >= committedSeqRef.current) {
+        committedSeqRef.current = seq;
+        committedRef.current = next;
+        if (saveSeqRef.current === seq) setView(next);
+      }
     } catch (e) {
-      setError(errorText(e));
+      if (mountedRef.current) setError(errorText(e));
     } finally {
-      setStopping(false);
+      if (mountedRef.current) setStopping(false);
     }
   };
   const undoRun = async (run: UpkeepRun) => {
@@ -142,12 +217,17 @@ export default function BotLearning({ state, bot, openChat }: { state: State; bo
     try {
       const res = await window.botkins.upkeepUndo(run.promoteId);
       if (!res.ok) setError(res.reason || "Could not undo this upkeep run.");
+      const seq = ++saveSeqRef.current;
       const next = await window.botkins.botLearning(bot.id);
-      setView(next);
+      if (mountedRef.current && seq >= committedSeqRef.current) {
+        committedSeqRef.current = seq;
+        committedRef.current = next;
+        if (saveSeqRef.current === seq) setView(next);
+      }
     } catch (e) {
-      setError(errorText(e));
+      if (mountedRef.current) setError(errorText(e));
     } finally {
-      setBusyId(undefined);
+      if (mountedRef.current) setBusyId(undefined);
     }
   };
   const reset = async () => {
@@ -184,9 +264,8 @@ export default function BotLearning({ state, bot, openChat }: { state: State; bo
       ]
     : [];
   const max = view?.maxChanges;
-  const dailyCap = view?.upkeepDailyCap ?? 0.25;
-  const spendToday = view?.upkeepSpendToday ?? 0;
-  const limitOptions = LIMIT_CHOICES.includes(dailyCap) ? LIMIT_CHOICES : [...LIMIT_CHOICES, dailyCap].sort((a, b) => a - b);
+  const showUpkeepLimit = upkeepSupported && view?.upkeep !== undefined;
+  const limit = upkeepLimitMenu(view ?? {});
   const upkeepEnabled = !!view && view.on && view.hostOn && view.upkeep !== false && view.upkeepHostOn !== false;
   const upkeepStatusLine = !view
     ? ""
@@ -196,9 +275,26 @@ export default function BotLearning({ state, bot, openChat }: { state: State; bo
         ? "Running " + view.upkeepActivePass.passId + " now."
         : view.upkeepOnBattery
           ? "Paused while on battery."
-          : view.upkeepBudgetReached
-            ? "Daily upkeep limit reached until midnight."
-            : "Quiet-moment and scheduled upkeep passes.";
+          : "With Proactive on, learning pauses after spending half the daily limit.";
+  useEffect(() => {
+    if (!focusUpkeepLimit || handledFocusRef.current === focusUpkeepLimit || !showUpkeepLimit) return;
+    const select = limitSelectRef.current;
+    const row = limitRowRef.current;
+    const target = select && !select.disabled ? select : row;
+    if (!target) return;
+    handledFocusRef.current = focusUpkeepLimit;
+    const applyFocus = () => {
+      target.scrollIntoView?.({ block: "nearest" });
+      target.focus();
+    };
+    applyFocus();
+    if (typeof document !== "undefined" && document.activeElement !== target && typeof requestAnimationFrame === "function") {
+      const raf = requestAnimationFrame(() => {
+        if (document.activeElement !== target) applyFocus();
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+  }, [focusUpkeepLimit, showUpkeepLimit, view?.on, view?.hostOn, view?.upkeep, view?.upkeepHostOn]);
   return (
     <section className="profile-card profile-manage" aria-labelledby={id + "-title"}>
       <h2 id={id + "-title"}>Self-improvement</h2>
@@ -249,30 +345,23 @@ export default function BotLearning({ state, bot, openChat }: { state: State; bo
                   </button>
                 </div>
               )}
-              <div className="switch-row compact">
+              <div className="switch-row compact" ref={limitRowRef} tabIndex={-1}>
                 <label htmlFor={id + "-limit"}>
                   <strong>Daily upkeep limit</strong>
-                  <small>
-                    {fmtUsd(spendToday)} / {fmtUsd(dailyCap)} today.
-                    {view.upkeepBudgetReached ? " Paused until midnight." : " Priced at API rates across all billing kinds."}
-                  </small>
+                  <small>{limit.subtitle}</small>
                 </label>
                 <select
+                  ref={limitSelectRef}
                   id={id + "-limit"}
                   aria-label="Daily upkeep limit"
-                  value={view.upkeepLimit === null || view.upkeepLimit === undefined ? "default" : String(view.upkeepLimit)}
+                  value={limit.value}
                   disabled={!view.on || !view.hostOn || view.upkeep === false || view.upkeepHostOn === false}
                   onChange={(e) => {
                     const raw = e.target.value;
                     set({ upkeepLimit: raw === "default" ? null : Number(raw) });
                   }}
                 >
-                  <option value="default">$0.25 (default)</option>
-                  {limitOptions.map((n) => (
-                    <option key={n} value={String(n)}>
-                      {fmtUsd(n)}
-                    </option>
-                  ))}
+                  {limit.options.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
                 </select>
               </div>
             </>

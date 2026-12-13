@@ -1,8 +1,9 @@
 import { useState } from "react";
 import type { Bot, Preferences, ProactiveSettings, State } from "./types";
 import { openBotPage } from "./access";
+import { canManageUpkeepLimit } from "./BotLearning";
 import { proactiveOf } from "./BotProactive";
-import { verificationWarning } from "./shared/proactiveLog";
+import { isBudgetHold, verificationWarning } from "./shared/proactiveLog";
 import { useAsk } from "./Pages";
 import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
 
@@ -33,7 +34,12 @@ export default function ExperimentalSettings({ state, bots, settings, change }: 
     const summary = p.setUp
       ? "Checks every " + minutes(p.every) + (p.sweepHours ? ", looks around every " + minutes(p.sweepHours * 60) : "") + ". Alerts today: " + (p.pings ?? 0) + " of " + p.maxPerDay + "." + (people > 1 ? " Looks out for " + people + " people." : "")
       : "Not set up yet.";
-    return [{ bot, help: [verificationWarning(p.log?.[0]), summary].filter(Boolean).join(" ") }];
+    const latest = p.log?.[0];
+    return [{
+      bot,
+      help: [verificationWarning(latest), summary].filter(Boolean).join(" "),
+      canChangeLimit: isBudgetHold(latest) && canManageUpkeepLimit(state, bot),
+    }];
   });
   return (
     <>
@@ -45,13 +51,28 @@ export default function ExperimentalSettings({ state, bots, settings, change }: 
       </Group>
       <Group title="Bots with a Proactive agent" footer={on ? undefined : "Paused while turned off above."}>
         {proactive.length ? (
-          proactive.map(({ bot, help }) => (
+          proactive.map(({ bot, help, canChangeLimit }) => (
             <Row key={bot.id} label={bot.name} help={help}>
-              {() => (
-                <button type="button" onClick={() => openBotPage(bot.id)}>
-                  Open {bot.name}
-                </button>
-              )}
+              {() =>
+                canChangeLimit ? (
+                  <div className="set-buttons">
+                    <button
+                      type="button"
+                      className="set-button"
+                      onClick={() => openBotPage(bot.id, { detail: "learning", focus: "upkeepLimit" })}
+                    >
+                      Change upkeep limit
+                    </button>
+                    <button type="button" className="set-button" onClick={() => openBotPage(bot.id)}>
+                      Open {bot.name}
+                    </button>
+                  </div>
+                ) : (
+                  <button type="button" onClick={() => openBotPage(bot.id)}>
+                    Open {bot.name}
+                  </button>
+                )
+              }
             </Row>
           ))
         ) : (
