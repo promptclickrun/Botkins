@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
+import { REASONING_CAP } from "../desktop/canvas.mjs";
 import { memberSessionId } from "../desktop/groups.mjs";
 import { decide } from "../desktop/providers/copilot/permissions.mjs";
 
@@ -355,6 +356,25 @@ test("in a group chat, a trailing [SILENT] after a committed interim promotes on
   );
 });
 
+
+test("group members can use the same reasoning id without sharing thoughts, even across the history cap", async (t) => {
+  const previews = [];
+  const { ws } = setup(t, async (member, _options, session) => {
+    const pip = member.endsWith("-pip");
+    const thought = (deltaContent) => session.emit({ type: "assistant.reasoning_delta", data: { reasoningId: "r", deltaContent } });
+    thought(pip ? "p".repeat(REASONING_CAP - 1) : "scout");
+    if (!pip) thought(" only");
+    previews.push(ws.snapshot().thinking[id]);
+    return { data: { content: "Done" } };
+  });
+  const id = ws.createGroupChat(["pip", "scout"]);
+  await ws.send(id, "Hello both");
+  assert.equal(previews[0], "p".repeat(4000));
+  assert.equal(previews[1], "scout only");
+  const { reasoning } = ws.state.runs[0];
+  assert.deepEqual(reasoning.map((r) => [r.botId, r.text.length]), [["pip", REASONING_CAP - 1], ["scout", 1]]);
+  assert.notEqual(reasoning[0].id, reasoning[1].id, "activity rows have distinct keys");
+});
 
 test("a run records how long its first token took, from the first send, once", async (t) => {
   const { ws } = setup(t, async (_id, _options, session) => {

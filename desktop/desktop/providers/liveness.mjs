@@ -18,11 +18,12 @@ export const PROBE_MS = 30 * 1000;
  * could not tell, and rejects with the error to end the turn with when the harness is gone. A
  * live harness is asked again after the next quiet spell, with no limit.
  * @param options.every   Quiet spell before each check.
- * @param options.probe   async () => void. Rejects only for a harness that is gone.
+ * @param options.probe   Resolves true only for a confirmed session. Rejects only for a harness that is gone.
+ * @param options.onCheck Optional (status, startedAt) for a check not superseded by activity or Stop.
  * @param options.onDead  (error) => void: the turn's end, called at most once.
  * @returns {{ touch: () => void, stop: () => void }}
  */
-export function watchQuiet({ every = QUIET_CHECK_MS, probe, onDead, probeMs = PROBE_MS }) {
+export function watchQuiet({ every = QUIET_CHECK_MS, probe, onCheck, onDead, probeMs = PROBE_MS }) {
   let timer;
   let over = false;
   let signs = 0;
@@ -34,10 +35,12 @@ export function watchQuiet({ every = QUIET_CHECK_MS, probe, onDead, probeMs = PR
   };
   const check = async () => {
     const before = signs;
+    const startedAt = Date.now();
+    let connected;
     let gone = null;
     let limit;
     try {
-      await Promise.race([
+      connected = await Promise.race([
         probe(),
         new Promise((resolve) => {
           limit = setTimeout(resolve, Math.max(1, probeMs));
@@ -56,6 +59,7 @@ export function watchQuiet({ every = QUIET_CHECK_MS, probe, onDead, probeMs = PR
       return onDead(gone);
     }
     arm();
+    if (signs === before) onCheck?.(connected === true ? "connected" : "unknown", startedAt);
   };
   arm();
   return {

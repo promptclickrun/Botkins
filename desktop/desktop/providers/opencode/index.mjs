@@ -643,7 +643,12 @@ export class OpenCodeSession extends ProviderSession {
         timer = setTimeout(() => turn.reject(Object.assign(new Error(this.provider.brand + " didn't finish in time."), {code:"BOTKINS_TURN_TIMEOUT"})), timeoutMs);
         timer.unref?.();
       }
-      watching = turn.quiet = watchQuiet({ every: this.provider.quietCheckMs, probe: () => this.alive(), onDead: (error) => turn.reject(error) });
+      watching = turn.quiet = watchQuiet({
+        every: this.provider.quietCheckMs,
+        probe: () => this.alive(),
+        onCheck: this.spec.handlers?.liveCheck,
+        onDead: (error) => turn.reject(error),
+      });
       try {
         const payload = () => this.promptPayload(initialMessage, { includeLost: true, includePlan: true });
         let data;
@@ -746,7 +751,7 @@ export class OpenCodeSession extends ProviderSession {
    */
   async alive() {
     if (!(await this.provider.serverIfRunning?.())) throw Object.assign(new Error(this.provider.brand + " stopped."), { code: "BOTKINS_PROVIDER_EXIT" });
-    await this.resync({ strict: true });
+    return this.resync({ strict: true });
   }
   /**
    * Looks at the session after the event stream was lost and found again: a turn that ended
@@ -761,7 +766,8 @@ export class OpenCodeSession extends ProviderSession {
       if (strict && error.status === 404) throw Object.assign(new Error(this.provider.brand + " no longer has this conversation."), { code: "BOTKINS_SESSION_LOST" });
       return null;
     });
-    if (this.turn !== turn || !turn.posted || !info?.time?.idle || info.time.idle < turn.started) return;
+    if (this.turn !== turn || !turn.posted) return;
+    if (!info?.time?.idle || info.time.idle < turn.started) return info?.id === this.sessionId;
     turn.ended = true;
     if (info.outcome === "failed") {
       void this.formatFailure(turn.failure).then((err) => turn.reject(Object.assign(err, { _formatted: true })));

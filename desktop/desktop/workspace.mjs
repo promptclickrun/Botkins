@@ -1,6 +1,5 @@
 import { isolatedInput, isolatedChat, isolatedReply } from "./team-isolation.mjs";
 import { addUserMessage, recordVoiceLine } from "./link/voice-history.mjs";
-import { reasoningPreview } from "./link/reasoning-preview.mjs";
 import { commitInterim, finishReply, hasCommittedInterim, wholeMessage } from "./transcript.mjs";
 import { changeMainContext, conversations, findMainChat, makeMainChat, migrateMainChats, visibleChat } from "./link/main-chat.mjs";
 import { withInboxActions } from "./inbox-actions.mjs";
@@ -220,6 +219,8 @@ import {
   mapTodos,
   quotedPrompt,
   recordCanvas,
+  recordProgress,
+  liveReasoning,
   validateAttachments,
 } from "./canvas.mjs";
 import { holderSessions, migrateChatSessions, migrateSessionHolder } from "./providers/sessions.mjs";
@@ -383,6 +384,11 @@ export function appendStream(task, data) {
   if (task.streamBreak && task.stream && !/\n\s*$/.test(task.stream)) task.stream += "\n\n";
   task.streamBreak = false;
   task.stream += text;
+}
+
+function recordToolProgress(task, { type, data }) {
+  if (type === "tool.execution_start" || type === "tool.execution_complete" || type === "tool.backgrounded") recordProgress(task);
+  else if (data.text || data.partialOutput || data.progressMessage) recordProgress(task, true);
 }
 
 /** How long the turn's hot path waits to write the state (Workspace.saveSoon). */
@@ -1418,8 +1424,14 @@ export class Workspace {
       // Resolved provider inputs are private restart data and can contain large attachments.
       // A reaction's turn shows only once it really replies (desktop/reaction-turns.mjs).
       runs: shownRuns.map((run) => {
-        if (!run.recovery) return run;
+        const task = run.status === "Working" && this.active.get(run.chatId);
+        if (!run.recovery && !task) return run;
         const { recovery, ...summary } = run;
+        if (task?.run === run && !task.stopped && !task.ended) {
+          summary.lastProgressAt = task.lastProgressAt ?? run.time;
+          if (run.reasoning) summary.reasoning = liveReasoning(run, task);
+          if (task.liveCheck) summary.liveCheck = task.liveCheck;
+        }
         return summary;
       }),
       // The page sees MCP servers without the values of their environment entries and headers.
@@ -5011,6 +5023,13 @@ export class Workspace {
     const channelRestricted = !!chat.channel && (this.channels?.toolProfileForChat(chat) ?? "restricted") === "restricted";
     const handlers = run && {
       cancelForSteer: () => this.interactions.cancel(chat.id),
+      liveCheck: (status, startedAt) => {
+        if (!task || task.stopped || task.ended || chat.helper || this.active.get(run.chatId) !== task) return;
+        // Inner tools can make progress without an event from the provider itself.
+        if (task.lastProgressAt >= startedAt) return;
+        task.liveCheck = { at: Date.now(), status };
+        this.notify();
+      },
       permission: (request) => {
         const channelDecision = this.channels?.evaluatePermissionForChat(chat, request);
         if (access.agent && channelDecision?.allow) return { allow: false };
@@ -6830,7 +6849,10 @@ export class Workspace {
       task.sourceMessageId = data.messageId;
       task.sourceText = (task.sourceText || "") + (data.deltaContent || "");
     }
-    if (data?.deltaContent?.trim()) task.streamTime ??= Date.now();
+    if (data?.deltaContent?.trim()) {
+      task.streamTime ??= Date.now();
+      recordProgress(task, true);
+    }
     const previous = task.stream;
     appendStream(task, data);
     // A Botkins Router Cascade draft is held until its judge accepts it: no live text, no recovery draft.
@@ -6869,6 +6891,7 @@ export class Workspace {
     try {
       return await this.sendOrRecover(session, run, task, bot, input, onReady);
     } finally {
+      delete task.liveCheck;
       delete task.deliverSteer;
       await task.steering;
     }
@@ -7690,7 +7713,9 @@ export class Workspace {
             }
           }
           if (event.type === "assistant.message" && !run.noOutput) {
+            const previous = task.stream;
             wholeMessage(task, event.data);
+            if (task.stream !== previous) recordProgress(task);
             if (run.recovery && !task.routerHold) run.recovery.draft = task.stream;
             if (!task.routerHold) this.notify();
           }
@@ -7721,15 +7746,12 @@ export class Workspace {
           }
           if (recordCanvas(run, chat, task, this.metered(event, run.model ?? chosen, task.claudeSessionKey, task))) {
             if (type === "assistant.usage") this.recordCacheUsage(chat, run, task, event);
-            // Tag this member's reasoning, and show only its own while it thinks.
-            if (type.startsWith("assistant.reasoning")) {
-              const entry = run.reasoning?.find((r) => r.id === data?.reasoningId);
-              if (entry) entry.botId ??= bot.id;
-              task.thinking = reasoningPreview(run.reasoning ?? [], bot.id);
-            }
             this.notify();
           } else {
-            recordActivity(run, event, () => this.notify({ kind: "tool-step", runId: run.id, stepId: data.toolCallId }), { scrubText: (text) => this.scrubOutput(text) });
+            recordActivity(run, event, () => {
+              recordToolProgress(task, event);
+              this.notify({ kind: "tool-step", runId: run.id, stepId: data.toolCallId });
+            }, { scrubText: (text) => this.scrubOutput(text) });
             const step = data?.toolCallId && run.steps?.find((s) => s.id === data.toolCallId);
             if (step) {
               step.botId ??= bot.id;
@@ -8021,7 +8043,9 @@ export class Workspace {
             } else task.stream = "";
           }
           if (event.type === "assistant.message" && !run.noOutput) {
+            const previous = task.stream;
             wholeMessage(task, event.data);
+            if (task.stream !== previous) recordProgress(task);
             if (run.recovery && !task.routerHold) run.recovery.draft = task.stream;
             if (!task.routerHold && this.revealReaction(run, task)) this.notify();
           }
@@ -8063,6 +8087,7 @@ export class Workspace {
             this.notify();
           }
           else recordActivity(run, event, () => {
+            recordToolProgress(task, event);
             if (event.type === "tool.execution_start" || event.type === "tool.execution_complete") this.saveSoon(run);
             else this.notify({ kind: "tool-step", runId: run.id, stepId: event.data.toolCallId });
           }, { scrubText: (text) => this.scrubOutput(text) });
@@ -8937,7 +8962,7 @@ const SECRETS_GUIDANCE =
   "\n- APIs, CLI and Git: https_form, bearer_get, https_header, env_exec or git_read.";
 const REACTION_GUIDANCE =
   "\n\n## Replies\nAnswer in chat by default. When a thanks or an FYI needs no words, react with one emoji (react). You can also animate your avatar directly with emote (for example wave, happy, like, love, laugh, sad, completed, thinking, sleeping) when greeting, celebrating, or reacting. To send nothing, reply with exactly [SILENT]. When the person reacts to your message with an emoji, Botkins gives you a turn that says so; it is not a message from them. Answer only if words add something: each reply is a model turn on their plan. In a chat with more than one person, @Name notifies that person." +
-  "\nWhen a turn uses tools to investigate or change things, send brief user-facing progress updates alongside your tool calls: start with a short one-sentence note naming your next step before your first tool call, and add a short update at meaningful transitions (a new phase, key finding, changed approach, blocker, or slow step) so the person is not left watching in silence. Keep updates plain and direct (never filler or pleasantries), and skip them on [SILENT] or reaction-only turns.";
+  "\nWhen you investigate or change something, send brief user-facing progress updates alongside your tool calls. Before the first call, name your next step in one sentence. After roughly 60-90 seconds of work since your last update, use the next natural break. Share a useful finding, completed step, change of approach or blocker. If nothing changed, skip the update. Never interrupt work, check the clock or make extra calls for an update. Skip updates on unattended, [SILENT] or reaction-only turns.";
 
 /** A reaction's turn that hasn't replied: the apps aren't shown it (desktop/reaction-turns.mjs). */
 const hiddenRun = (run) => !!run?.reaction && !run.revealed;

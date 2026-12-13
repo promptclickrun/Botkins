@@ -485,6 +485,7 @@ class CopilotSession extends ProviderSession {
     watch = watchQuiet({
       every: this.entry.quietCheckMs,
       probe: () => this.alive(),
+      onCheck: this.entry.turn.handlers?.liveCheck,
       onDead: (reason) =>
         rejectOutcome(Object.assign(new Error("Copilot stopped before it finished this reply (" + String(reason?.message ?? reason).trim() + ")."), { code: "BOTKINS_SESSION_LOST" })),
     });
@@ -558,7 +559,8 @@ class CopilotSession extends ProviderSession {
   async alive() {
     if (!this.sdk.rpc?.model?.getCurrent) return;
     try {
-      await this.sdk.rpc.model.getCurrent();
+      const current = await this.sdk.rpc.model.getCurrent();
+      return typeof current?.modelId === "string" && current.modelId.trim().length > 0;
     } catch (error) {
       if (GONE.test(String(error?.message ?? error))) throw error;
     }

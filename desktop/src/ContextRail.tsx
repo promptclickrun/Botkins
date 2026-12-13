@@ -14,9 +14,8 @@
 // Register at module load (an import with side effects): a rail reads the list once when it
 // mounts, so its hooks run in the same order on every render.
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { AppWindow, Brain, Monitor, Users, type LucideIcon } from "lucide-react";
+import { AppWindow, Brain, Monitor, Smartphone, Users, type LucideIcon } from "lucide-react";
 import { paneRailSegment, railFit, railSegments, type RailSegmentWords } from "./shared/contextRail";
-import { Shimmer } from "./Shimmer";
 import { observeVisibleAnimation } from "./visibleAnimation";
 import type { Chat, State } from "./types";
 
@@ -111,7 +110,7 @@ export function useRailChat(chatId: string | undefined): RailChat | undefined {
 
 /* ------------------------------------------------------------------ the side pane's segment */
 
-const PANE_ICONS: Record<string, LucideIcon> = { screen: Monitor, panel: AppWindow };
+const PANE_ICONS: Record<string, LucideIcon> = { screen: Monitor, device: Smartphone, panel: AppWindow };
 
 function usePaneSegment(chat: RailChat | undefined): RailSegment | null {
   const words = paneRailSegment(chat?.chat.pane?.panels, !!chat?.paneShown);
@@ -153,36 +152,39 @@ function useLeaving(segments: RailSegment[]): (RailSegment & { leaving?: boolean
 /** The busy icon pulses only while it is on screen and motion is welcome (visibleAnimation.ts). */
 const pulseRef = (element: HTMLSpanElement | null) => observeVisibleAnimation(element);
 
-function Segment({ segment }: { segment: RailSegment & { leaving?: boolean } }) {
+function Segment({ segment, fit }: { segment: RailSegment & { leaving?: boolean }; fit: ReturnType<typeof railFit> }) {
   const Icon = segment.Icon ?? ICONS[segment.icon] ?? AppWindow;
-  // The turn under way (LiveSegment.tsx): a dot that breathes, its words shimmering while the bot is on it, and its clock.
   const live = segment.icon === "live";
+  const countWidth = fit.counts.get(segment.key);
   return (
     <button
       type="button"
       className={"cw-rail-seg tone-" + (segment.tone ?? "muted") + (live ? " live" : "") + (segment.selected ? " selected" : "") + (segment.leaving ? " leaving" : "")}
       data-key={segment.key}
+      style={live ? undefined : { width: countWidth ?? 44 }}
       aria-label={segment.spoken}
       aria-description={segment.hint}
       aria-pressed={segment.selected ? true : undefined}
-      title={segment.hint}
+      title={segment.spoken + ". " + segment.hint}
       tabIndex={segment.leaving ? -1 : undefined}
       disabled={segment.leaving}
       onClick={segment.onPress}
     >
-      {live ? (
+      {live && fit.brain ? <Brain className="cw-rail-brain" size={18} aria-hidden="true" /> : live ? (
         <>
-          <Brain className="cw-rail-brain" size={18} aria-hidden="true" />
-          <span className={"cw-rail-dot" + (segment.busy ? " busy" : "")} ref={segment.busy ? pulseRef : undefined} aria-hidden="true" />
-          <Shimmer on={!!segment.busy} className="cw-rail-text">{segment.text}</Shimmer>
-          {segment.clock && <span className="cw-rail-clock">{segment.clock}</span>}
+          <span className="cw-rail-dot" aria-hidden="true" />
+          <span className="cw-rail-words">
+            <span className="cw-rail-text">{segment.text}</span>
+            {segment.detail && <span className="cw-rail-detail">{segment.detail}</span>}
+          </span>
+          {fit.showClock && <span className="cw-rail-clock">{segment.clock}</span>}
         </>
       ) : (
         <>
           <span className={"cw-rail-icon" + (segment.busy ? " busy" : "")} ref={segment.busy ? pulseRef : undefined} aria-hidden="true">
             <Icon size={15} strokeWidth={2} />
           </span>
-          {segment.text && <span className="cw-rail-text">{segment.text}</span>}
+          {countWidth && <span className="cw-rail-text">{segment.text}</span>}
         </>
       )}
     </button>
@@ -200,32 +202,28 @@ export function ContextRail({ chatId, own }: { chatId?: string; own: readonly (R
   const extra = entries.map((entry) => entry.use(chat));
   const segments = useLeaving(railSegments([pane, ...own, ...extra]));
   const rail = useRef<HTMLDivElement>(null);
-  const keys = segments.map(s => s.key).join(",");
+  const [space, setSpace] = useState({ width: 0, em: 12 });
+  const shown = segments.length > 0;
   useLayoutEffect(() => {
     const slot = rail.current;
     if (!slot || typeof ResizeObserver === "undefined") return;
-    const controls = Array.from(slot.querySelectorAll<HTMLElement>(".cw-rail-seg:not(.live)"));
-    const clock = slot.querySelector<HTMLElement>(".cw-rail-clock");
     const resize = () => {
-      const width = slot.clientWidth - 2; // capsule border
-      const fixed = controls.reduce((sum, button) => sum + button.getBoundingClientRect().width, 0);
-      const fit = railFit(width, fixed, clock?.offsetWidth ?? 0, clock ? parseFloat(getComputedStyle(clock).fontSize) : 12);
-      slot.classList.toggle("brain", fit.brain);
-      slot.classList.toggle("wrap", clock ? fit.wrap : fixed > width);
+      const width = Math.max(1, slot.clientWidth - 2);
+      const em = parseFloat(getComputedStyle(slot).fontSize);
+      setSpace(old => old.width === width && old.em === em ? old : { width, em });
     };
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(slot);
-    if (clock) observer.observe(clock);
-    for (const button of controls) observer.observe(button);
     return () => observer.disconnect();
-  }, [keys]);
-  if (!segments.length) return null;
+  }, [shown, chat?.state.settings.appearance?.textSize]);
+  if (!shown) return null;
+  const fit = railFit(space.width, segments, space.em);
   return (
     <div ref={rail} className="cw-rail" role="toolbar" aria-label="Attached to this chat">
       <div className="cw-rail-capsule">
         {segments.map((segment) => (
-          <Segment key={segment.key} segment={segment} />
+          <Segment key={segment.key} segment={segment} fit={fit} />
         ))}
       </div>
     </div>

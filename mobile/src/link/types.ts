@@ -1012,6 +1012,7 @@ export type JobStatus = {
   mergedSha?: string;
 };
 export type Step = {
+  lastActivity?: number;
   background?: boolean;
   id: string;
   name: string;
@@ -1160,6 +1161,8 @@ export type RunSummary = {
   usage?: Usage;
 };
 export type Run = RunSummary & {
+  lastProgressAt?: number;
+  liveCheck?: { at: number; status: "connected" | "unknown" };
   model?: ModelChoice;
   /** Persisted 4-part context breakdown snapshot for this turn (system, tools, subagents, conversation). */
   contextBreakdown?: { system: number; tools: number; subagents: number; conversation: number };

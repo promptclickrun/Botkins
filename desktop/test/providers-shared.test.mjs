@@ -174,6 +174,31 @@ test("a quiet turn's harness is asked after each quiet spell: alive or unsure go
   watch.stop();
 });
 
+test("only explicit, current quiet checks count as connected", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const checks = [];
+  let reply;
+  const watch = watchQuiet({ every: 60000, probeMs: 10000, probe: () => new Promise((resolve) => (reply = resolve)), onCheck: (status) => checks.push(status), onDead: assert.fail });
+  await pass(t, 60000);
+  reply(true);
+  await settle();
+  await pass(t, 60000);
+  reply();
+  await settle();
+  await pass(t, 70000);
+  reply(true); // Too late.
+  await settle();
+  await pass(t, 60000);
+  watch.touch();
+  reply(true);
+  await settle();
+  await pass(t, 60000);
+  watch.stop();
+  reply(true);
+  await settle();
+  assert.deepEqual(checks, ["connected", "unknown", "unknown"]);
+});
+
 test("a quiet turn's check that finds the harness gone is not believed when the harness spoke meanwhile, and stop() ends the watching", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const gone = [];

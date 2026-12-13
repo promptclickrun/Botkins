@@ -28,6 +28,7 @@ export type RailSegmentWords = {
   icon: string;
   /** A short count or word beside the icon ("1/2", "3"), or none. */
   text?: string;
+  detail?: string;
   /** What a screen reader says: what it is, and its state. */
   spoken: string;
   /** What a tap does, in words. */
@@ -58,13 +59,87 @@ const spokenSpan = (ms: number) => {
   return [part(Math.floor(seconds / 3600), "hour"), part(Math.floor((seconds % 3600) / 60), "minute")].filter(Boolean).join(" ");
 };
 
-/** Keep a useful word fragment, not just an ellipsis. Measure the slot and the other
- * buttons independently of the live label, so switching to the brain can never latch it shut. */
-export function railFit(width: number, controls: number, clockWidth: number, em: number) {
-  if (width <= 0) return { brain: false, wrap: false }; // not measured yet
-  const room = width - controls;
-  // 10 on each edge, a 7-point dot, two 5-point gaps, and a short readable label.
-  return { brain: room < 37 + clockWidth + 3.5 * em, wrap: room < 44 };
+/** Budget against the composer, never the current (possibly truncated) label.
+ * Reserve every target first. Spend spare width on the clock, then Agents, then other counts. */
+export function railFit(width: number, segments: readonly RailSegmentWords[], em: number) {
+  const live = segments.find(s => s.icon === "live");
+  const controls = segments.filter(s => s !== live);
+  const room = width > 0 ? Math.floor(width) : Infinity;
+  const clockWidth = live?.clock ? Math.ceil(em * 0.7 * live.clock.length) + 8 : 0;
+  const label = 28 + 7 * em;
+  const available = room - 44 * controls.length;
+  const showClock = !!clockWidth && available >= label + clockWidth;
+  const brain = !!live && available < 28 + 3.5 * em;
+  let extra = available - (live ? label + clockWidth : 0);
+  const counts = new Map<string, number>();
+  for (const control of controls.sort((a, b) => Number(b.key === "agents") - Number(a.key === "agents"))) {
+    if (!control.text) continue;
+    const size = Math.max(44, 38 + Math.ceil(control.text.length * em * 0.7));
+    if (size - 44 > extra) continue;
+    counts.set(control.key, size);
+    extra -= size - 44;
+  }
+  return { brain, counts, showClock, scroll: room < 44 * segments.length };
+}
+
+type RailStep = {
+  id: string; status: string; started: number; lastActivity?: number; progress?: string;
+  agentId?: string; background?: boolean;
+};
+
+export function foregroundStep<T extends RailStep>(steps: readonly T[] | undefined) {
+  if (!steps) return;
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i];
+    if (step.status === "Running" && !step.agentId && !step.background) return step;
+  }
+}
+
+type RailProgress = {
+  steps?: readonly RailStep[];
+  teamwork?: readonly { toolCallId?: string; status: string; intent?: string; steps?: readonly RailStep[] }[];
+  todos?: readonly { status: string }[];
+  lastProgressAt?: number;
+  liveCheck?: { at: number; status: "connected" | "unknown" };
+};
+
+const singleLine = (text?: string) => text?.replace(/\s+/g, " ").trim();
+
+/** Resolve changing work separately from clock ticks. Never copy command output into the rail. */
+export function railProgress(run: RailProgress | undefined) {
+  if (!run) return;
+  const step = foregroundStep(run.steps);
+  const ask = step && run.teamwork?.find(a => a.toolCallId === step.id && (a.status === "working" || a.status === "waiting"));
+  const helper = ask && foregroundStep(ask.steps);
+  const plan = run.todos;
+  return {
+    last: Math.max(run.lastProgressAt ?? 0, step?.lastActivity ?? step?.started ?? 0, helper?.lastActivity ?? helper?.started ?? 0),
+    check: run.liveCheck,
+    progress: singleLine(helper?.progress || ask?.intent || step?.progress),
+    plan: plan && plan.length > 1 && plan.some(t => t.status === "in_progress")
+      ? `${plan.filter(t => t.status === "done").length} of ${plan.length} plan steps done` : undefined,
+    started: step?.started,
+  };
+}
+
+function progressLine(turn: RailTurn, now: number, doing: string) {
+  const work = turn.progress;
+  const last = Math.max(turn.since, work?.last ?? 0);
+  const age = Math.floor((now - last) / 1000);
+  const elapsed = age < 60 ? `${age}s` : `${Math.floor(age / 60)}m`;
+  if (turn.disconnected) return { detail: age > 0 ? `Last update ${elapsed} ago` : undefined, busy: false };
+  if (turn.waiting) return { busy: false };
+  if (age >= 30 && work && (work.last || work.check)) {
+    const check = work.check;
+    const known = check?.status === "connected" && check.at >= last && now - check.at < 120_000;
+    const state = age < 120 ? "" : known ? " · Connected" : " · Status unknown";
+    return { detail: `Quiet for ${elapsed}${state}`, busy: false };
+  }
+  if (work?.progress && work.progress !== doing) return { detail: work.progress, busy: true };
+  if (work?.started && now - work.started >= 30_000 && last > work.started) {
+    return { detail: age < 5 ? "Just updated" : `Updated ${elapsed} ago`, busy: true };
+  }
+  return { detail: work?.plan, busy: true };
 }
 
 /** The turn under way as the live segment reads it. */
@@ -75,6 +150,8 @@ export type RailTurn = {
   steps: number;
   /** What it is doing now, in the app's words ("Running tests", a thought's heading); none says Working. */
   doing?: string;
+  progress?: ReturnType<typeof railProgress>;
+  disconnected?: boolean;
   /** It waits on the person (a question, an approval). */
   waiting?: boolean;
   /** The bot's name, for a screen reader. */
@@ -88,20 +165,22 @@ export type RailTurn = {
  */
 export function liveRailSegment(turn: RailTurn | null | undefined, now: number): RailSegmentWords | null {
   if (!turn) return null;
-  const doing = turn.waiting ? "Needs you" : turn.doing?.trim().replace(/(…|\.\.\.)$/, "") || "Working";
+  const doing = turn.disconnected ? "Reconnecting" : turn.waiting ? "Needs you" : singleLine(turn.doing)?.replace(/(…|\.\.\.)$/, "") || "Working";
+  const { detail, busy } = progressLine(turn, now, doing);
   const elapsed = Math.max(0, now - turn.since);
-  const lead = turn.who ? turn.who + (turn.waiting ? " needs you" : " is " + doing[0].toLowerCase() + doing.slice(1)) : doing;
+  const lead = turn.who && !turn.disconnected ? turn.who + (turn.waiting ? " needs you" : " is " + doing[0].toLowerCase() + doing.slice(1)) : doing;
   const count = turn.steps ? turn.steps + (turn.steps === 1 ? " step" : " steps") : "";
   return {
     key: "live",
     order: RAIL_ORDER.live,
     icon: "live",
     text: doing,
+    detail,
     clock: clock(elapsed),
-    spoken: [lead, spokenSpan(elapsed), count].filter(Boolean).join(", "),
+    spoken: [lead, detail, spokenSpan(elapsed), count].filter(Boolean).join(", "),
     hint: "Opens this turn's activity",
-    tone: turn.waiting ? "attention" : "active",
-    busy: !turn.waiting,
+    tone: turn.waiting || turn.disconnected ? "attention" : busy ? "active" : "muted",
+    busy,
   };
 }
 
@@ -146,7 +225,7 @@ export function paneRailSegment(panels: readonly RailPanel[] | undefined, shown:
   return {
     key: "pane",
     order: RAIL_ORDER.pane,
-    icon: newest.kind === "screen" ? "screen" : "panel",
+    icon: newest.kind === "screen" ? "screen" : newest.kind === "device" ? "device" : "panel",
     ...(count > 1 ? { text: String(count) } : {}),
     spoken: "Side pane, " + (count > 1 ? count + " tabs" : name),
     hint: shown ? "The side pane is open" : "Opens the side pane",

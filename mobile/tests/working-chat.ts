@@ -1,4 +1,4 @@
-// The rail's live segment (the turn under way: its dot, shimmering words and clock) and the chat
+// The rail's live segment (the turn under way: its progress and clock) and the chat
 // header avatar with the phone's actual timer and animation effects. Native layout and native animation execution are supplied by the fixture.
 import { createElement as el, Fragment, useState } from "react";
 import { phoneModule } from "./render-phone";
@@ -22,15 +22,11 @@ export const { BotAvatar } = phoneModule("../src/ui/BotAvatar", {
   "@/state/prefs": { usePrefs: (select) => select({ avatarAnimations: true }) },
   "./useOnShow": { useOnShow: (on) => on }, "./avatarMotion": { useAvatarMotion: () => false },
 });
-const { Shimmer } = phoneModule("../src/ui/Shimmer", {
-  "react-native": native, "expo-router": router, "react-native-svg": svg,
-  "@react-native-masked-view/masked-view": "Mask", "./useMotion": { useMotion: (on = true) => on, useLoopLedger() {} },
-});
 const elapsed = phoneModule("../src/features/chat/useElapsedClock", { "expo-router": router, "@/state/useAppActive": foreground });
 const { useLiveSegment } = phoneModule("../src/features/chat/LiveSegment", {
   "expo-router": { router: { push() {} } },
-  "@/ui": { BreathDot: "Dot", T: "T", useTheme: () => ({ colors: { info: "info", warning: "warning" } }) },
-  "@/ui/Shimmer": { Shimmer },
+  "react-native": native,
+  "@/ui": { T: "T", useTheme: () => ({ colors: { info: "info", warning: "warning" }, type: { footnote: { fontSize: 13 } } }) },
   "@/state/chatPrefs": { useChatPrefs: (select) => select({ work: "lines" }) },
   "@/state/hooks": { useChat: () => undefined, useChatActivity: () => "talking" },
   "./ContextRail": { registerRailSegment() {} },
@@ -40,7 +36,7 @@ const { useLiveSegment } = phoneModule("../src/features/chat/LiveSegment", {
 /** What the rail over the message box draws for the turn under way: its live segment (LiveSegment.tsx), as the rail mounts it. */
 function LiveRail({ chatId }) {
   const segment = useLiveSegment(chatId);
-  return segment ? el("RailSegment", { accessibilityLabel: segment.spoken }, segment.content) : null;
+  return segment ? el("RailSegment", { accessibilityLabel: segment.spoken }, segment.content(true)) : null;
 }
 
 export function WorkingChat({ chatId }) {

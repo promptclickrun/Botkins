@@ -21,7 +21,7 @@ const bundle = await build({
     });
     function Chat({ status, crowded, waiting }) {
       const state = stateOf(status);
-      if (crowded) state.runs[0].steps[0].label = 'Running tests for a very long workspace name that keeps streaming';
+      if (crowded) Object.assign(state.runs[0].steps[0], {label: 'Running tests ' + 'x'.repeat(1000), progress: '32 of 40 ' + '界'.repeat(500)});
       if (waiting) state.requests = [{ chatId: 'c1' }];
       if (status === 'Starting') { state.runs = []; state.streams.c1 = ''; }
       usePublishRailChat(state, chat, () => {});
@@ -43,7 +43,7 @@ try {
   await page.route("http://rail.test/", route => route.fulfill({ contentType: "text/html", body: '<main id="root"></main>' }));
   await page.goto("http://rail.test/");
   for (const file of ["canvas.css", "childwork.css"]) await page.addStyleTag({ path: fileURLToPath(new URL("../src/" + file, import.meta.url)) });
-  await page.addStyleTag({ content: ":root{--text-scale:1;--warning:#ae6400}button{font-family:Arial,sans-serif}" });
+  await page.addStyleTag({ content: ":root{--text-scale:1;--warning:#ae6400;--glass-edge:#ccc}button{font-family:Arial,sans-serif}" });
   await page.evaluate(() => {
     window.botkins = {};
     const active = new Set();
@@ -62,7 +62,6 @@ try {
   const segment = page.locator('.cw-rail-seg.live');
   await expect(segment).toBeVisible();
   await expect(segment).toHaveAttribute("aria-label", /^Pip is npm test, \d+ seconds, 1 step$/);
-  // What it is doing (drawn twice while it shimmers, Shimmer.tsx: the line and its lit copy; the button's label is what is read).
   await expect(segment).toContainText("npm test");
   await expect.poll(timerCount).toBe(1);
   const clock = segment.locator(".cw-rail-clock");
@@ -75,16 +74,33 @@ try {
   await expect(controls).toHaveCount(3);
   const full = await widths();
   const fixed = full.reduce((a,b) => a + b, 0);
-  await resize(fixed + 146);
-  const label = segment.locator(':scope > .cw-rail-text');
+  await resize(fixed + 172);
+  const label = segment.locator('.cw-rail-text');
   await expect.poll(() => label.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
   await expect(clock).toBeVisible();
   await expect.poll(widths).toEqual(full);
-  await resize(fixed + 64);
+  await expect(segment.locator('.cw-rail-detail')).toBeVisible();
+  await expect(segment).toHaveAttribute('aria-label', /32 of 40/);
+  for (const w of [420, 361, 320, 260, 221, 178, 144]) {
+    await page.evaluate(scale => document.documentElement.style.setProperty('--text-scale', scale), w === 260 || w === 320 ? '1.5' : '1');
+    await resize(w);
+    await expect.poll(() => page.evaluate(() => {
+      const rail = document.querySelector('.cw-rail-capsule');
+      const slot = document.querySelector('#root').getBoundingClientRect();
+      const box = rail.getBoundingClientRect();
+      return {
+        contained: box.left >= slot.left && box.right <= slot.right && box.height === 46,
+        fits: slot.width < 178 || rail.scrollWidth <= rail.clientWidth,
+        targets: [...rail.querySelectorAll('button')].every(b => b.offsetWidth >= 44 && b.offsetHeight === 44),
+        truncated: [...rail.querySelectorAll('.cw-rail-words > span')].every(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis' && getComputedStyle(el).overflow === 'hidden'),
+      };
+    }), { message: `Rail at ${w}px` }).toEqual({ contained: true, fits: true, targets: true, truncated: true });
+  }
+  await resize(190);
   const brain = segment.locator('.cw-rail-brain');
   await expect(brain).toBeVisible();
   await expect(clock).toBeHidden();
-  await expect.poll(widths).toEqual(full);
+  await expect.poll(widths).toEqual([44,44,44]);
   expect(await segment.evaluate(el => [el.offsetWidth,el.offsetHeight])).toEqual([44,44]);
   await brain.click();
   expect(await page.evaluate(() => window.opened)).toBe('r1');
@@ -94,8 +110,9 @@ try {
   await expect(brain).not.toHaveCSS('color','rgb(174, 100, 0)');
   await brain.click();
   expect(await page.evaluate(() => window.opened)).toBe('');
-  await resize(fixed + 32);
-  await expect(page.locator('.cw-rail.wrap')).toHaveCount(1);
+  await resize(260);
+  await expect(brain).toBeHidden();
+  await expect(clock).toBeHidden();
   expect(await page.locator('.cw-rail-capsule').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await resize(260);
   await page.evaluate(() => window.showTurn('Working'));

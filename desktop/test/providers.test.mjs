@@ -402,6 +402,57 @@ test("a check that gets no answer, or an odd one, is no news: the turn keeps wai
   await copilot.stop();
 });
 
+test("a live run distinguishes quiet Copilot checks from actual progress", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const ready = Promise.withResolvers();
+  let current = { modelId: "auto" };
+  const { ws, log } = warm(t, undefined, { extra: {
+    current: async () => current,
+    send: (id, options, session) => {
+      ready.resolve(session);
+      return quiet.send(id, options, session);
+    },
+  } });
+  const id = ws.createChat("pip");
+  const turn = ws.send(id, "Go");
+  const session = await ready.promise;
+  const run = () => ws.snapshot().runs.find((r) => r.chatId === id);
+  await pass(t, 120000);
+  assert.deepEqual(run().liveCheck, { status: "connected", at: Date.now() });
+  assert.equal(run().lastProgressAt, run().time, "the quiet check is not a progress event");
+  current = {};
+  await pass(t, 120000);
+  assert.deepEqual(run().liveCheck, { status: "unknown", at: Date.now() });
+  session.emit({ type: "assistant.message_delta", data: { deltaContent: "" } });
+  session.emit({ type: "session.usage_info", data: { currentTokens: 100, tokenLimit: 1000 } });
+  assert.equal(run().liveCheck.status, "unknown");
+  const thought = () => session.emit({ type: "assistant.reasoning_delta", data: { reasoningId: "r", deltaContent: "a" } });
+  thought();
+  const first = Date.now();
+  assert.equal(run().liveCheck, undefined);
+  assert.equal(run().lastProgressAt, first);
+  await pass(t, 50);
+  thought();
+  assert.equal(run().lastProgressAt, first, "a fast stream does not replace the run every token");
+  for (const event of [
+    { type: "tool.execution_start", data: { toolCallId: "t", toolName: "read" } },
+    { type: "tool.execution_complete", data: { toolCallId: "t", success: true } },
+    { type: "assistant.message_delta", data: { deltaContent: "Done" } },
+  ]) {
+    await pass(t, 120000);
+    assert.equal(run().liveCheck.status, "unknown");
+    session.emit(event);
+    assert.equal(run().liveCheck, undefined);
+    assert.equal(run().lastProgressAt, Date.now());
+  }
+  assert.equal(log.sent.length, 1);
+  assert.equal(ws.state.runs[0].lastProgressAt, undefined, "progress stays out of saved history");
+  finish(session);
+  await turn;
+  assert.equal(run().status, "Completed");
+  assert.equal(run().lastProgressAt, undefined);
+});
+
 test("a Copilot turn whose session dies during the silence fails with a clear error", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let dead = false;

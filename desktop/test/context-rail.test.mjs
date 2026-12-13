@@ -4,18 +4,43 @@
 // (mobile/tests/context-rail.test.ts imports this file).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { RAIL_ORDER, agentsRailSegment, clock, liveRailSegment, paneRailSegment, pullsRailSegment, railFit, railSegments } from "../src/shared/contextRail.ts";
+import { RAIL_ORDER, agentsRailSegment, clock, liveRailSegment, paneRailSegment, pullsRailSegment, railFit, railProgress, railSegments } from "../src/shared/contextRail.ts";
 
 const T0 = 1_700_000_000_000;
-test("rail budget follows the space left for a readable label and clock, then a 44pt brain", () => {
-  assert.deepEqual(railFit(0, 150, 40, 13), { brain: false, wrap: false });
-  assert.deepEqual(railFit(260, 80, 40, 13), { brain: false, wrap: false });
-  assert.deepEqual(railFit(260, 150, 40, 13), { brain: true, wrap: false });
-  assert.deepEqual(railFit(260, 216, 68, 13), { brain: true, wrap: false });
-  assert.deepEqual(railFit(260, 217, 68, 13), { brain: true, wrap: true });
-  assert.equal(railFit(320, 185, 40, 13).brain, false);
-  assert.equal(railFit(320, 185, 68, 13).brain, true);
-  assert.equal(railFit(320, 185, 40, 18).brain, true);
+test("crowded composer gives up counts and clock before losing a readable action", () => {
+  const segments = [liveRailSegment({ since: T0, steps: 1 }, T0 + 3_729_000),
+    paneRailSegment([{ kind: 'device' }], false), { key: 'agents', text: '10/12' }, pullsRailSegment(3)];
+  assert.equal(segments[1].icon, 'device');
+  assert.equal(railFit(390, segments, 13).counts.has('agents'), true);
+  const compact = railFit(260, segments, 13);
+  assert.equal(compact.brain, false);
+  assert.equal(compact.showClock, false);
+  for (const em of [12, 14, 18, 24]) for (let width = 140; width <= 500; width++) {
+    const fit = railFit(width, segments, em);
+    const required = 44 + segments.slice(1).reduce((sum, s) => sum + (fit.counts.get(s.key) ?? 44), 0);
+    assert.equal(fit.scroll, width < 176);
+    assert.ok(fit.scroll || required <= width);
+  }
+});
+
+test("tool progress, silence and reconnect are distinct; a successful probe never resets the age", () => {
+  const step = { id: 'tests', status: 'Running', started: T0, lastActivity: T0 + 235_000, progress: '32 of 40\nsuites done' };
+  const run = { steps: [step, { ...step, background: true, progress: 'background' }, { ...step, agentId: 'helper', progress: 'child' }] };
+  const turn = { since: T0, steps: 1, doing: 'Tests', progress: railProgress(run) };
+  const live = liveRailSegment(turn, T0 + 240_000);
+  assert.equal(live.detail, '32 of 40 suites done');
+  assert.match(live.spoken, /32 of 40 suites done/);
+  assert.equal(liveRailSegment(turn, T0 + 265_000).detail, 'Quiet for 30s');
+  run.liveCheck = { status: 'connected', at: T0 + 355_000 };
+  turn.progress = railProgress(run);
+  assert.equal(liveRailSegment(turn, T0 + 360_000).detail, 'Quiet for 2m · Connected');
+  assert.match(liveRailSegment(turn, T0 + 480_000).detail, /Status unknown/);
+  assert.equal(liveRailSegment({ ...turn, waiting: true }, T0 + 360_000).detail, undefined);
+  assert.equal(liveRailSegment({ ...turn, disconnected: true }, T0 + 360_000).text, 'Reconnecting');
+  run.lastProgressAt = T0 + 361_000;
+  delete step.progress;
+  turn.progress = railProgress(run);
+  assert.equal(liveRailSegment(turn, T0 + 366_000).detail, 'Updated 5s ago');
 });
 const row = (over) => ({ kind: "subagent", label: over.id, chatId: "c1", runId: "r1", status: "running", started: T0, steps: 0, ...over });
 

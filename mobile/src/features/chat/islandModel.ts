@@ -3,6 +3,7 @@
 // steps a turn counts, a thought's heading, and the heading the rail's live segment says while the
 // bot only thinks (LiveSegment.tsx). No React Native imports, so tests/island.test.ts runs it.
 import type { Run, Step } from "@/link/types";
+import { foregroundStep } from "../../../../desktop/src/shared/contextRail";
 import { isBridgeWrapperTool, isLookupStep, isStepCoveredByRail, stepHeadline } from "./activityModel";
 
 export type IslandLine =
@@ -51,7 +52,7 @@ export function islandSteps(run: Pick<Run, "steps" | "teamwork" | "taskHandoffs"
 
 /** The heading to show while the bot only thinks: the newest line is a thought and no step runs. */
 export function thinkingHeading(run: Pick<Run, "steps" | "reasoning"> | undefined): string | undefined {
-  if (!run || run.steps?.some((step) => step.status === "Running")) return undefined;
+  if (!run || foregroundStep(run.steps)) return undefined;
   const thought = run.reasoning?.findLast((entry) => /\S/.test(entry.text));
   if (!thought) return undefined;
   const lastStep = run.steps?.at(-1);
@@ -61,7 +62,7 @@ export function thinkingHeading(run: Pick<Run, "steps" | "reasoning"> | undefine
 
 /** What the bot is doing now: its running step, else (with Work in chat on) its newest thought's heading, else what the computer says. */
 export function liveDoing(run: Run | undefined, label: string, thoughts: boolean): string | undefined {
-  const running = run?.steps?.findLast((step) => step.status === "Running" && !step.agentId);
+  const running = foregroundStep(run?.steps);
   if (running) return stepHeadline(running);
   return (thoughts ? thinkingHeading(run) : undefined) || label || undefined;
 }
