@@ -218,16 +218,17 @@ export function makeBotkinsExtension(file) {
       }
     };
     register(first.servers);
-    let prompt;
+    let prompt, outputSchema;
     pi.on("before_agent_start", async (event, ctx) => {
       const now = read() ?? first;
       register(now.servers);
       syncSourcesOnlyTools(now);
       publishInventory(ctx);
       prompt = botkinsPrompt(event.systemPrompt, String(now.prompt ?? ""));
+      outputSchema = now.outputSchema;
       return { systemPrompt: prompt };
     });
-    pi.on("before_provider_request", (event, ctx) => restorePiPrompt(event, ctx, prompt));
+    pi.on("before_provider_request", (event, ctx) => restorePiPrompt(event, ctx, prompt, outputSchema));
     pi.on("tool_call", async (event, ctx) => {
       const name = String(event.toolName);
       const info = typeof pi.getAllTools === "function" ? pi.getAllTools().find((tool) => tool.name === name) : undefined;

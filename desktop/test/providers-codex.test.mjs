@@ -978,6 +978,17 @@ test("recovery attaches to the original live Codex turn without starting a secon
   await session.close();
 });
 
+test("a verifier schema travels on its own turn only", async (t) => {
+  const { provider, sent } = setup(t, turns(() => {}));
+  const schema = { type: "object", properties: {} };
+  for (const outputSchema of [schema, undefined]) {
+    const session = await provider.openSession(spec({ temporary: true, sourcesOnly: true, outputSchema }));
+    await session.send({ prompt: "Verify" }, 2000);
+    assert.deepEqual(sent("turn/start").at(-1).outputSchema, outputSchema);
+    await session.close({ discard: true });
+  }
+});
+
 test("fast mode uses the account's model-specific service tier and skips unsupported speeds", async (t) => {
   const normal = turns(() => {});
   const { provider, sent } = setup(t, (method, params, server) => method === "model/list"

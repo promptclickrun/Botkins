@@ -19,6 +19,7 @@ import {
 import { randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { failureWords } from "./upkeep-failure.mjs";
+import { safeStopReason } from "./model-json.mjs";
 
 export const PROACTIVE_TRACES_CAPABILITY = "proactive-traces-v1";
 export const TRACES_FILE = "traces.jsonl";
@@ -270,6 +271,14 @@ function sanitizeSource(entry) {
   return { tool, evidenceId, ...(url && { url }) };
 }
 
+function verificationDetails({ detailCode, stopReason, replyLength }) {
+  if (!VERIFICATION_DETAILS.has(detailCode)) return {};
+  if (["invalid_json", "empty_reply", "invalid_verdict"].includes(detailCode) && Number.isSafeInteger(replyLength) && replyLength >= 0) {
+    return { detailCode, replyLength, stopReason: safeStopReason(stopReason) };
+  }
+  return { detailCode };
+}
+
 function sanitizeCandidate(entry, validSourceIds) {
   if (!entry || typeof entry !== "object") return null;
   const id = cleanOpaqueId(entry.id);
@@ -304,7 +313,7 @@ function sanitizeCandidate(entry, validSourceIds) {
     ...(verification && { verification }),
     ...(entry.refIssue === "uncited_evidence_id" && { refIssue: entry.refIssue }),
     ...(REPAIRS.has(entry.repair) && { repair: entry.repair }),
-    ...(VERIFICATION_DETAILS.has(entry.detailCode) && { detailCode: entry.detailCode }),
+    ...verificationDetails(entry),
     ...(filter && { filter }),
     ...(reason && { reason }),
   };
@@ -334,7 +343,7 @@ function sanitizeFilter(entry) {
     result,
     ...(count !== undefined && { count }),
     ...(stage && { stage }),
-    ...(VERIFICATION_DETAILS.has(entry.detailCode) && { detailCode: entry.detailCode }),
+    ...verificationDetails(entry),
     ...(reason && { reason }),
   };
 }

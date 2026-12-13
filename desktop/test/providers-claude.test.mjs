@@ -708,6 +708,18 @@ test("the plan's limits come from Claude Code's own usage call, and the plan is 
   await assert.rejects(provider.usage(), /isn't signed in/);
 });
 
+test("an upkeep schema requests native output and reads the structured result instead of commentary", async (t) => {
+  const outputSchema = { type: "object", properties: { verdicts: { type: "array" } } };
+  const { provider } = setup(t, (turn) => {
+    assert.deepEqual(turn.options.outputFormat, { type: "json_schema", schema: outputSchema });
+    turn.say("Here is the result.");
+    turn.done({ structured_output: { verdicts: [] }, stop_reason: "end_turn" });
+  });
+  const session = await provider.openSession(spec({ temporary: true, sourcesOnly: true, outputSchema }));
+  assert.deepEqual(await session.send({ prompt: "Verify", includeStopReason: true }), { text: '{"verdicts":[]}', stopReason: "end_turn" });
+  await session.close({ discard: true });
+});
+
 test("fast mode opts supported Claude models in and skips unsupported modes", async (t) => {
   const { provider } = setup(t, () => {}, { models: [{ value: "opus", supportsFastMode: true }, { value: "haiku" }] });
   for (const [model, fastMode, expected] of [["opus", "fast", true], ["opus", "ultrafast", undefined], ["haiku", "fast", undefined]]) {

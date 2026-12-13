@@ -137,6 +137,21 @@ test("`botkins help --json` names every command with its usage, its arguments an
   assert.deepEqual(describe("1.2.3").botkins, "1.2.3");
 });
 
+test("tools.recordTypes logs only the resolved tool id after saving", { skip }, async (t) => {
+  const { client } = await service(t);
+  const tool = await client.call("tools.add", { name: "planner", url: "https://planner.invalid/mcp", enabled: false });
+  const recordTypes = ["calendar", "task"];
+  let output = "";
+  const stream = { write: (text) => void (output += text) };
+  const exit = await main(["tools", "record-types", tool.name, "calendar,task", "--json"], { client, stdout: stream, stderr: stream });
+  assert.equal(exit, 0, output);
+  assert.deepEqual(JSON.parse(output), { kind: "mcp", id: tool.id, recordTypes });
+  assert.deepEqual((await client.call("tools.get", tool.id)).recordTypes, recordTypes);
+  const { entries } = await client.call("logs.read", { tail: 200 });
+  const lines = entries.map((entry) => entry.text).filter((text) => text.includes("from the command line: tools.recordTypes"));
+  assert.deepEqual(lines, ["Changed from the command line: tools.recordTypes " + tool.id]);
+});
+
 test("a change made through the socket leaves a line in the log: which call, which thing, never a value", { skip }, async (t) => {
   const { client } = await service(t);
   const lines = async () => (await client.call("logs.read", { tail: 200 })).entries.map((entry) => entry.text).filter((text) => text.includes("Changed from the command line"));

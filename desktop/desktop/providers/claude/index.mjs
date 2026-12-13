@@ -280,6 +280,7 @@ class ClaudeSession extends ProviderSession {
       })();
       const options = await this.options({
         abortController: abort,
+        ...(spec.outputSchema && { outputFormat: { type: "json_schema", schema: spec.outputSchema } }),
         systemPrompt: sdkPrompt(spec.instructions + this.skills.instructions + (spec.coding ? projectInstructions(spec.folder) : "") + (spec.context ?? "")),
         ...(exists ? { resume: record.ref } : { sessionId: record.ref }),
         ...(spec.handlers && {
@@ -361,7 +362,8 @@ class ClaudeSession extends ProviderSession {
     if (turn.timeout) throw turn.timeout;
     if (!result) throw this.turnError(turn, "Claude stopped before it finished this reply.");
     this.report(result, turn);
-    return { text: text || (typeof result.result === "string" ? result.result.trim() : "") };
+    const structured = spec.outputSchema && result.structured_output != null ? JSON.stringify(result.structured_output) : "";
+    return this.textReply(message, structured || text || (typeof result.result === "string" ? result.result.trim() : ""), result.stop_reason);
   }
   /** Keep the SDK's reason and reset time on failed turns. A warning alone is not a failure. */
   turnError(turn, fallback) {

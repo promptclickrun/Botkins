@@ -46,6 +46,29 @@ test("a signal stays reserved through the decision, including a save before the 
   assert.equal(ws.proactive.wake("scout", "scheduled"), null);
 });
 
+test("a resolved or retimed run cannot deliver a verdict for the old observation", async (t) => {
+  for (const change of [{ status: "Completed" }, { finished: Date.now() - 60_000 }]) {
+    const { ws } = setup(t);
+    const { chat } = ws.proactive.routine("pip");
+    const check = ws.proactive.wake("pip", "scheduled");
+    ws.proactive.prompt("pip", check);
+    let verified = false;
+    ws.upkeep.resolveModel = async () => ({ model: "probe" });
+    ws.upkeep.runPassModel = async (_, { prompt }) => {
+      const { candidates, evidence } = JSON.parse(prompt);
+      Object.assign(ws.state.runs.find((r) => r.id === "pending"), change);
+      verified = true;
+      return { text: JSON.stringify({ verdicts: [verdictFor(candidates[0], evidence)] }) };
+    };
+    const result = await ws.proactive.decide(chat, check, { candidates: [{ method: "alert", title: "Backups",
+      why: "Backups need attention.", next: "Check the run.", refs: [check.evidence[0].id] }] });
+    assert.ok(verified);
+    assert.equal(result, "[SILENT]");
+    assert.equal(check.choice, undefined);
+    assert.equal(check.deferred, true);
+  }
+});
+
 test("an unexpected decision error is visible without leaking provider text or losing the signal", async (t) => {
   const { ws, tick } = setup(t);
   ws.proactive.decide = async () => { throw new Error("private provider text"); };

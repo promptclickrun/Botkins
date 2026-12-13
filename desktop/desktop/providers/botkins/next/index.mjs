@@ -675,6 +675,7 @@ export class NextSession extends OpenCodeSession {
     registry.set(engineId, {
       owner: this, bridge: this.bridgeName, prompt: this.prompt(), compactionPrompt: COMPACTION_SYSTEM,
       codeMode: codeModeEnabled(this.spec), routes: connectionRoutes(this.spec.inference), maxOutputTokens: this.spec.maxOutputTokens,
+      outputSchema: this.spec.outputSchema,
       canWarm: () => this.canWarmCache(),
       onWarm: this.spec.onCacheWarm,
     });

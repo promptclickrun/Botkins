@@ -561,7 +561,7 @@ test("goal-study nightly pass updates study.json, enforces rolling 7-day letter 
   });
 
   ws.upkeep.runPassModel = async () => ({
-    text: JSON.stringify(modelPayload()),
+    text: "Study:\n" + JSON.stringify(modelPayload()) + "\nEnd of study.",
     apiCost: 0.002,
   });
 
@@ -1559,4 +1559,3 @@ test("Round 1 (7, 9): erased lead tombstones survive past 90d, goal-study blocks
   assert.equal(yearLater.some((e) => e.id === erasedEntry.id), true, "erased tombstone must survive pruneGoalLeads indefinitely");
   assert.equal(yearLater.some((e) => e.id === recentDismissed.id), false, "dismissed lead expires past 90d");
 });
-

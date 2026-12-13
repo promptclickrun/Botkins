@@ -59,6 +59,19 @@ test("status: installed with its version, or not installed with Pi's install com
   assert.deepEqual(status.install, { url: "https://pi.dev", command: "curl -fsSL https://pi.dev/install.sh | sh" });
 });
 
+test("Pi only includes a stop reason on a source-only send that asked for it", { skip }, async (t) => {
+  const { provider } = setup();
+  t.after(() => provider.stop());
+  for (const sourcesOnly of [true, false]) {
+    const session = await provider.openSession(spec({ sessionId: `reply-${sourcesOnly}`, sourcesOnly, temporary: true }));
+    assert.deepEqual(await session.send({ prompt: "hello" }), { text: "echo: hello" });
+    assert.deepEqual(await session.send({ prompt: "verify", includeStopReason: true }),
+      sourcesOnly ? { text: "echo: verify", stopReason: "stop" } : { text: "echo: verify" });
+    assert.deepEqual(await session.send({ prompt: "again" }), { text: "echo: again" });
+    await session.close({ discard: true });
+  }
+});
+
 test("a turn starts Pi in RPC mode on Botkins' own folder, streams the reply, and reports usage", { skip }, async (t) => {
   const { provider, dir, seen } = setup();
   t.after(() => provider.stop());
@@ -768,4 +781,3 @@ test("Pi rejects sessions with missing model ID cleanly before spawning Pi", { s
   assert.throws(() => session.target(), /no model ID was provided/);
   await session.close();
 });
-

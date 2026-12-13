@@ -2,7 +2,7 @@
 // the engine's system fields and installs Botkins' prompt on every model request.
 // The legacy route has no session registry entry, so it still requires an exact
 // trusted prompt and strips only the pinned engine's known additions.
-import { leadingSystemText, setRequestPrompt } from "./request-prompt.mjs";
+import { leadingSystemText, setOutputSchema, setRequestPrompt } from "./request-prompt.mjs";
 
 /** The engine version whose injected text these shapes match. */
 export const SCRUB_VERSION = "2.3.2";
@@ -200,6 +200,7 @@ export function scrubNextRequest(body, api, trusted = trustedPrompts, session = 
     const summary = session.compactionPrompt;
     const compact = summary && trusted.has(summary) && (head === summary || head.startsWith(summary + "\n"));
     setRequestPrompt(body, api, compact ? summary : own, { next: true });
+    if (!compact) setOutputSchema(body, api, session.outputSchema);
   } else if (api === "messages") {
     if (Array.isArray(body.messages) && body.messages.some((m) => m?.role === "system")) throw new UntrustedPrompt("a system message among the messages");
     if (typeof body.system === "string") {

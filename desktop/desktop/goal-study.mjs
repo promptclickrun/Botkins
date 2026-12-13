@@ -34,6 +34,8 @@ import {
   readGoalWorkspace,
 } from "./goal-workspaces.mjs";
 import { collectAllErasedHashes, isOwnerBoardSpace, sha256 } from "./upkeep-staging.mjs";
+import { parseModelJson } from "./model-json.mjs";
+export { parseModelJson };
 
 const MAX_ACTIVE_GOALS_PER_RUN = 16;
 const MAX_CHAT_EXCERPTS = 24;
@@ -206,30 +208,6 @@ export function buildGoalStudyReadTools(ws, bot) {
   return filtered;
 }
 
-/** Extracts a JSON object from model output (raw JSON or fenced code block). */
-export function parseModelJson(raw) {
-  const text = String(raw ?? "").trim();
-  if (!text) return null;
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1].trim() : text;
-  try {
-    const parsed = JSON.parse(candidate);
-    return parsed && typeof parsed === "object" ? parsed : null;
-  } catch {
-    const first = candidate.indexOf("{");
-    const last = candidate.lastIndexOf("}");
-    if (first >= 0 && last > first) {
-      try {
-        const parsed = JSON.parse(candidate.slice(first, last + 1));
-        return parsed && typeof parsed === "object" ? parsed : null;
-      } catch {
-        return null;
-      }
-    }
-    return null;
-  }
-}
-
 /** Formats a Goal Briefing Letter markdown document ending with one concrete next step. */
 export function formatGoalBriefingLetter({ goalTitle, date, headline, body, nextStep, secrets = [] }) {
   const safeHeadline = scrubText(headline || `${goalTitle} (${date})`, { multiline: false, secrets }).slice(0, 140);
@@ -392,7 +370,7 @@ export function createGoalStudyPass(ws) {
           maxInputTokens: 24_000,
           maxOutputTokens: 4_000,
         });
-        parsed = parseModelJson(response?.text ?? response?.content ?? "");
+        parsed = parseModelJson(response?.text ?? response?.content, response?.stopReason);
       }
 
       const studiedIds = new Set();

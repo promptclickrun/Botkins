@@ -17,6 +17,7 @@ import {
 } from "./continuity-guard.mjs";
 import { botWritten, fold, repairLabel, scrub } from "./hill-climber.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
+import { parseModelJson } from "./model-json.mjs";
 
 export const DREAM_HEADINGS = Object.freeze([
   "What helped",
@@ -910,27 +911,6 @@ export function findQuietClosableRepairs(ws, botId, openRepairs, now = Date.now(
 
 // ── Formatting & normalization for model output ──
 
-function extractJsonObject(rawText) {
-  const text = String(rawText ?? "").trim();
-  if (!text) return null;
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
-  const candidate = fenced ? fenced[1].trim() : text;
-  try {
-    return JSON.parse(candidate);
-  } catch {
-    const start = candidate.indexOf("{");
-    const end = candidate.lastIndexOf("}");
-    if (start >= 0 && end > start) {
-      try {
-        return JSON.parse(candidate.slice(start, end + 1));
-      } catch {
-        return null;
-      }
-    }
-    return null;
-  }
-}
-
 function cleanBullet(raw) {
   const s = scrub(String(raw ?? ""))
     .replace(HIDDEN, "")
@@ -1434,11 +1414,8 @@ export function createDreamUpkeepPass(ws) {
         prompt,
         maxOutputTokens: 2048,
       });
-      const rawText = completion?.text ?? completion?.content ?? "";
-      if (!rawText) return null;
-
-      const parsed = extractJsonObject(rawText);
-      if (!parsed || typeof parsed !== "object") return null;
+      const parsed = parseModelJson(completion?.text ?? completion?.content, completion?.stopReason);
+      if (!parsed) return null;
 
       const dreamContent = buildDreamMarkdown(parsed.dream, ws, {
         erasedHashes: activity.erasedHashes,

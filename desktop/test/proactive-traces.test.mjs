@@ -188,6 +188,118 @@ test("verification uses the configured, disposable upkeep session and observes t
   assert.equal(ws.proactive.view("pip").pings, 1);
 });
 
+test("a cut-off verdict holds the whole signal, persists only diagnostics and delivers once on recovery", async (t) => {
+  const { ws, seen } = setup(t);
+  on(ws, "pip");
+  delete ws.upkeep.runPassModel;
+  const open = ws.runnerFor.bind(ws);
+  const replies = [];
+  ws.runnerFor = async (model, ...args) => {
+    if (model?.model !== ws.state.settings.upkeepModel.model) return open(model, ...args);
+    return { provider: { openSession(options) {
+      const entry = { options };
+      replies.push(entry);
+      return {
+        async send({ prompt, includeStopReason }) {
+          assert.equal(includeStopReason, true);
+          const { candidates, evidence } = JSON.parse(prompt);
+          const json = JSON.stringify({ verdicts: candidates.map((c) => verdictFor(c, evidence)) });
+          if (replies.length === 1) return { text: entry.text = 'PRIVATE_RESPONSE ' + json.slice(0, -1), stopReason: "max_tokens" };
+          return { text: 'My verdict:\n```json\n' + json + '\n```\nDone.', stopReason: "end_turn" };
+        },
+        async close({ discard }) { entry.discarded = discard; },
+      };
+    } } };
+  };
+  seen.reply = (prompt) => JSON.stringify({ candidates: [{ method: "alert", refs: [packet(prompt)[0].id],
+    title: "Nightly export failed", why: "It needs attention.", next: "Review the job." }] });
+  failedRun(ws, "retry-report", "Nightly export");
+  const alerts = () => ws.state.chats.flatMap((c) => c.messages.filter((m) => m.alert));
+  await tick(ws, "pip");
+  const trace = readTraces(ws, "pip")[0];
+  assert.equal(trace.outcome, "held");
+  assert.equal(trace.candidates[0].detailCode, "invalid_json");
+  for (const entry of [trace.candidates[0], trace.filters.find((f) => f.name === "verification")]) {
+    assert.equal(entry.stopReason, "max_tokens");
+    assert.equal(entry.replyLength, replies[0].text.length);
+  }
+  assert.doesNotMatch(readTracesRaw(ws, "pip"), /PRIVATE_RESPONSE|Nightly export|verdicts/);
+  assert.equal(alerts().length, 0);
+  assert.equal(ws.proactive.view("pip").pings, 0);
+  assert.equal(replies.length, 1);
+  await tick(ws, "pip");
+  assert.equal(readTraces(ws, "pip")[0].outcome, "alerted");
+  assert.equal(alerts().length, 1);
+  assert.match(alerts()[0].text, /Nightly export failed/);
+  assert.equal(ws.proactive.view("pip").pings, 1);
+  assert.equal(ws.proactive.wake("pip", "scheduled"), null);
+  assert.equal(replies.length, 2);
+  for (const { options, discarded } of replies) {
+    assert.ok(options.maxOutputTokens > 4000);
+    assert.equal(options.outputSchema.properties.verdicts.type, "array");
+    assert.deepEqual(options.tools, []);
+    assert.equal(discarded, true);
+  }
+});
+
+test("trace diagnostics cannot carry arbitrary model text", () => {
+  const bad = { detailCode: "invalid_json", stopReason: "PRIVATE_STOP" };
+  const trace = buildTraceRecord("pip", { candidates: [{ id: "c1", ...bad, replyLength: 22 }], filters: [{ name: "verification", ...bad, replyLength: "PRIVATE_BODY" }] });
+  assert.doesNotMatch(JSON.stringify(trace), /PRIVATE/);
+  assert.equal(trace.candidates[0].stopReason, "unknown");
+  assert.equal(trace.filters[0].replyLength, undefined);
+});
+
+test("only an explicit pre-generation schema rejection can retry without a schema", async (t) => {
+  const { ws, seen } = setup(t);
+  on(ws, "pip");
+  delete ws.upkeep.runPassModel;
+  const open = ws.runnerFor.bind(ws);
+  const sessions = [];
+  let mode;
+  ws.runnerFor = async (model, ...args) => {
+    if (model?.model !== ws.state.settings.upkeepModel.model) return open(model, ...args);
+    return { provider: { openSession({ outputSchema }) {
+      const entry = { schema: !!outputSchema };
+      sessions.push(entry);
+      let emit;
+      return {
+        on(listener) { emit = listener; },
+        async send({ prompt }) {
+          if (mode === "timeout") throw Object.assign(new Error("Timed out"), { code: "ETIMEDOUT" });
+          if (mode === "streamed") emit({ type: "assistant.message_delta", data: { deltaContent: "private" } });
+          if (mode === "billed") emit({ type: "assistant.usage", data: { inputTokens: 12, outputTokens: 2 } });
+          if (mode === "priced") emit({ type: "assistant.usage", data: { inputTokens: 0, outputTokens: 0, cost: 0.01 } });
+          if (mode === "reasoning") emit({ type: "assistant.reasoning_delta", data: { deltaContent: "private" } });
+          if (mode === "unsupported" && outputSchema) emit({ type: "assistant.usage", data: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } });
+          if (mode === "extra" && outputSchema) throw new Error("400 output_config.format: Extra inputs are not permitted");
+          if (mode === "argument" && outputSchema) throw new Error("Unrecognized request argument: response_format");
+          if (outputSchema) throw new Error("Unsupported parameter: response_format");
+          const { candidates, evidence } = JSON.parse(prompt);
+          return { text: 'Answer: ' + JSON.stringify({ verdicts: candidates.map((c) => verdictFor(c, evidence)) }) };
+        },
+        async close() { entry.closed = true; },
+      };
+    } } };
+  };
+  failedRun(ws, "retry-format", "Export");
+  seen.reply = (prompt) => JSON.stringify({ candidates: [{ method: "alert", refs: [packet(prompt)[0].id],
+    title: "Export failed", why: "Check the failure.", next: "Review the job." }] });
+  for (mode of ["timeout", "billed", "priced", "streamed", "reasoning", "unsupported", "extra", "argument"]) {
+    sessions.length = 0;
+    const fallback = ["unsupported", "extra", "argument"].includes(mode);
+    if (["extra", "argument"].includes(mode)) {
+      failedRun(ws, "format-" + mode, "Report " + mode);
+      seen.reply = (prompt) => JSON.stringify({ candidates: [{ method: "alert", refs: [packet(prompt)[0].id],
+        title: "Report " + mode, why: "Review " + mode, next: "Check the job." }] });
+    }
+    await tick(ws, "pip");
+    assert.deepEqual(sessions.map((s) => s.schema), fallback ? [true, false] : [true], mode);
+    assert.ok(sessions.every((s) => s.closed));
+    assert.equal(readTraces(ws, "pip")[0].outcome, fallback ? "alerted" : "held", mode);
+  }
+});
+
 test("a bot without an upkeep override verifies on its low-cost model", async (t) => {
   const { ws, seen, verifications } = setup(t);
   on(ws, "pip");

@@ -58,13 +58,23 @@ export function setRequestPrompt(body, api, prompt, { next = false } = {}) {
   }
 }
 
+/** A session can request one structured answer. Select by protocol, never by model name. */
+export function setOutputSchema(body, api, schema) {
+  if (!schema) return;
+  const format = { name: "answer", schema, strict: true };
+  if (api === "messages") body.output_config = { ...body.output_config, format: { type: "json_schema", schema } };
+  if (api === "responses") body.text = { ...body.text, format: { type: "json_schema", ...format } };
+  if (api === "chat") body.response_format = { type: "json_schema", json_schema: format };
+}
+
 /** The final request hook shared by the Standard engine and the standalone Pi extension. */
-export function restorePiPrompt({ payload }, ctx, prompt) {
+export function restorePiPrompt({ payload }, ctx, prompt, outputSchema) {
   if (!prompt || !payload || typeof payload !== "object") return;
   const format = ctx?.model?.api;
   const api = format === "openai-completions" ? "chat" : format === "openai-responses" ? "responses" :
     format === "anthropic-messages" ? "messages" : "input" in payload ? "responses" : "system" in payload ? "messages" : "chat";
   if (api === "responses" ? !("input" in payload) : !Array.isArray(payload.messages)) return;
   setRequestPrompt(payload, api, prompt);
+  setOutputSchema(payload, api, outputSchema);
   return payload;
 }
