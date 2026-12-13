@@ -14,12 +14,17 @@ function standIn(path: string, exports: unknown) {
   load.cache[id] = replacement;
 }
 
-type Options = { onParts(parts: Record<string, unknown>): void; onState(link: string): void };
+type Options = { onParts(parts: Record<string, unknown>): void; onState(link: string): void; onHosts(hosts: string[]): void; onRoute(route: string): void };
 const clients = new Map<string, Options>();
 const usageReads: string[] = [];
 const pairings = ["h1", "h2"].map((serverId) => ({ serverId, secretKey: "s", serverKey: "k", name: serverId, deviceId: "phone", hosts: ["localhost"] }));
 
-standIn("react-native", { AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) }, Platform: { OS: "ios" } });
+const app = { currentState: "active" as string | null, addEventListener: (_: string, listener: (state: string) => void) => {
+  change = listener;
+  return { remove() {} };
+} };
+let change: (state: string) => void;
+standIn("react-native", { AppState: app, Platform: { OS: "ios" } });
 standIn("expo-device", {});
 standIn("expo-network", {});
 standIn("expo-crypto", { getRandomBytes: (n: number) => new Uint8Array(n) });
@@ -29,7 +34,7 @@ standIn("../src/state/presence", {});
 standIn("../modules/botkins-cipher", { nativeCipher: null });
 standIn("../src/state/bootCache", { readBootCache: () => null, writeBootCache: async () => {}, forgetBootCache: () => {} });
 const prefs = { primaryHost: null, unifiedHosts: true, excludedUnifiedHosts: [], settingsHost: null };
-standIn("../src/state/prefs", { usePrefs: { getState: () => prefs }, loadPrefs: async () => {}, setPrefs() {} });
+standIn("../src/state/prefs", { usePrefs: { getState: () => prefs }, loadPrefs: async () => {}, setPrefs: (patch: Partial<typeof prefs>) => Object.assign(prefs, patch) });
 standIn("../src/state/chatPrefs", { useChatPrefs: { subscribe() {}, getState: () => ({ textStreaming: true }) }, textMode: () => "chunks" });
 standIn("../src/state/keep", {
   keep: async () => {},
@@ -129,4 +134,51 @@ test("All computers reads only owner reports and a named member gets no usage ca
   assert.equal(result.report.totals.turns, 1);
   await assert.rejects(loadUnifiedUsage(7, undefined, "h2"));
   assert.deepEqual(usageReads, ["h1"]);
+});
+
+test("late route and address callbacks cannot update a replacement pool", async () => {
+  const { boot, setUnifiedHosts, hostView } = load("../src/state/link");
+  const { useApp } = load("../src/state/store");
+  await boot();
+  const retired = clients.get("h1")!;
+  setUnifiedHosts(false);
+  setUnifiedHosts(true);
+  const current = clients.get("h1")!;
+  assert.notEqual(retired, current);
+  current.onRoute("direct");
+  current.onHosts(["new"]);
+  retired.onState("offline");
+  retired.onRoute("relay");
+  retired.onHosts(["old"]);
+  assert.equal(useApp.getState().route, "direct");
+  assert.deepEqual(useApp.getState().pairing.hosts, ["new"]);
+  assert.equal(hostView("h1").link, "connecting");
+});
+
+test("an unknown launch state and a foreground transition during preferences each start one follow", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const duringLoad of [false, true]) {
+    const events: string[] = [];
+    app.currentState = duringLoad ? "background" : null;
+    prefs.unifiedHosts = false;
+    standIn("../src/state/prefs", { usePrefs: { getState: () => prefs }, loadPrefs: async () => {
+      if (duringLoad) app.currentState = "active";
+    } });
+    standIn("../src/link/client", { LinkClient: class {
+      start({ resting }: { resting: boolean }) { events.push(resting ? "park" : "follow"); }
+      watch() {}
+      watchReasoning() {}
+      rest() { events.push("rest"); }
+      wake() { events.push("wake"); }
+    } });
+    delete load.cache[load.resolve("../src/state/link")];
+    const { boot } = load("../src/state/link");
+    await boot();
+    change(app.currentState = "active");
+    change(app.currentState = "background");
+    t.mock.timers.tick(3100);
+    change(app.currentState = "inactive");
+    change(app.currentState = "active");
+    assert.deepEqual(events, duringLoad ? ["follow", "rest", "wake"] : ["park", "wake", "rest", "wake"]);
+  }
 });

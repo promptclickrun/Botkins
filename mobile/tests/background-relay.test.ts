@@ -230,6 +230,32 @@ test("active voice call or upload keeps the relay socket open in background and 
   assert.equal(env.phoneSocket.closes.at(-1)?.code, 1000);
 });
 
+test("a background hold cannot consume the next foreground wake", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const initialState of ["active", "background", "inactive", "unknown"]) {
+    for (const releaseEarly of [false, true]) {
+      const wakes: string[] = [];
+      const ctrl = createBackgroundController({ initialState, onSleep() {}, onWake: () => wakes.push(ctrl.appState) });
+      if (initialState === "active") {
+        ctrl.setAppState("background");
+        t.mock.timers.tick(3000);
+      }
+      const release = ctrl.hold("watch");
+      assert.equal(wakes.length, 1);
+      if (releaseEarly) release();
+      ctrl.setAppState("inactive");
+      ctrl.setAppState("active");
+      release();
+      ctrl.setAppState("inactive");
+      ctrl.setAppState("active");
+      t.mock.timers.tick(3000);
+      assert.deepEqual(wakes.slice(1), ["active"], `from ${initialState}, early release: ${releaseEarly}`);
+      assert.equal(ctrl.sleeping, false);
+      ctrl.dispose();
+    }
+  }
+});
+
 test("unit: fake timer grace period, hold counts, and idempotent release", () => {
   const timers = new Map<number, () => void>();
   let nextId = 1;

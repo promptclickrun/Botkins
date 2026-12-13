@@ -57,7 +57,12 @@ export function createBackgroundController(options: BackgroundPolicyOptions): Ba
   const cancel = options.clearTimeout ?? globalThis.clearTimeout;
 
   let appState = options.initialState ?? "active";
-  let sleeping = appState === "background";
+  // iOS can launch inactive or before it knows the state. An already active app losing focus
+  // briefly is different: it keeps its current follow and needs no wake on return.
+  let sleeping = appState !== "active";
+  // Waking for background work cannot replace the first active wake. Protected storage may
+  // still be locked, and the foreground chat is only restored while the app is active.
+  let returning = sleeping;
   let graceTimer: ReturnType<typeof setTimeout> | null = null;
   const activeHolds = new Map<symbol, BackgroundReason>();
 
@@ -115,16 +120,15 @@ export function createBackgroundController(options: BackgroundPolicyOptions): Ba
       const previous = appState;
       appState = next;
       if (next === "active") {
-        // Returning from background or inactive while sleeping wakes once.
         clearGrace();
-        if (sleeping) {
+        if (sleeping || returning) {
+          returning = false;
           sleeping = false;
-          options.onWake();
-        } else if (previous === "background") {
-          // Returned within the grace window: link never closed, still tell caller to wake/refresh.
           options.onWake();
         }
       } else if (next === "background") {
+        // iOS can pass through inactive on its way back, even within the grace window.
+        returning = true;
         if (previous !== "background") options.onBackground?.();
         scheduleGrace();
       }

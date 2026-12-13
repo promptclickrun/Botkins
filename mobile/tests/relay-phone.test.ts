@@ -652,7 +652,7 @@ test("LinkClient returns to the direct path once the probe finds a direct addres
     await until(() => s.states.includes("online"), "online");
     s.mode.state = "up";
     await until(() => s.client.route === "direct", "the direct route");
-    assert.deepEqual(s.routes, ["relay", null, "direct"]);
+    assert.deepEqual(s.routes, ["relay", "direct"]);
     // The follow loop carries on over the direct session.
     await until(() => s.computer.seen.some((seen) => seen.route === "rpc" && seen.via === "direct"), "a direct sync request");
     assert.equal(await s.client.call("echo", 7), 7);
@@ -679,10 +679,59 @@ test("wake() probes at once; a direct address that is another computer does not 
     s.computer.impostor = false;
     s.client.wake();
     await until(() => s.client.route === "direct", "the direct route after wake()");
-    assert.deepEqual(s.routes, ["relay", null, "direct"]);
+    assert.deepEqual(s.routes, ["relay", "direct"]);
   } finally {
     s.client.stop();
   }
+});
+
+test("a direct hello without a working session leaves the original relay follow in place", async (t) => {
+  const s = startClient(scene(), 1e9);
+  t.after(() => s.client.stop());
+  await until(() => s.client.state === "online", "following over relay");
+  s.mode.state = "up";
+  s.computer.playsHello = true;
+  assert.equal(await s.client.probeDirect(), false);
+  assert.deepEqual(s.routes, ["relay"]);
+  assert.equal(await s.client.call("echo", "still here"), "still here");
+  assert.equal(s.computer.sessions.size, 1);
+});
+
+test("a stalled session body times out and a late reply cannot replace the next session", async (t) => {
+  const s = scene();
+  await s.host.opened;
+  s.mode.state = "up";
+  const body = Promise.withResolvers<void>();
+  let opens = 0;
+  const transport: FetchLike = async (url, init) => {
+    const reply = await s.fetcher(url, init);
+    if (url.endsWith("/session") && ++opens === 1) return { ...reply, json: async () => { await body.promise; return reply.json(); } };
+    return reply;
+  };
+  const routes: (LinkRoute | null)[] = [];
+  const client = new LinkClient({ ...s.pairing, hosts: [DIRECT] }, { fetch: transport, onParts() {}, onState() {}, onRoute: r => routes.push(r) });
+  t.after(() => client.stop());
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const settle = () => new Promise<void>(resolve => setImmediate(resolve));
+  client.start();
+  await settle();
+  assert.equal(opens, 1);
+  t.mock.timers.tick(10_000);
+  await settle();
+  assert.equal(client.state, "offline");
+  t.mock.timers.tick(500);
+  await settle();
+  assert.equal(opens, 2);
+  t.mock.timers.tick(120);
+  await settle();
+  assert.equal(client.state, "online");
+  const current = [...s.computer.sessions.keys()].at(-1)!;
+  body.resolve();
+  await settle();
+  s.computer.sessions = new Map([[current, s.computer.sessions.get(current)!]]);
+  assert.equal(await client.call("echo", 42), 42);
+  assert.equal(opens, 2);
+  assert.deepEqual(routes, ["direct"]);
 });
 
 test("switching to the direct path does not break a call in flight", async () => {
@@ -821,6 +870,83 @@ test("check() ends a relay socket that looks open but is dead, long before the n
   await until(() => relay.phonesIn(name).length === 0, "the dead socket to close");
 });
 
+for (const retry of [true, false]) test(`a half-open relay with no session recovers ${retry ? "on Retry" : "on its own"}`, async (t) => {
+  const s = scene({ idleMs: 30_000 });
+  await s.host.opened;
+  const other = newToken();
+  await computerSocket(s.relay, other, (_, answer) => answer(200, "{}")).opened;
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: Date.now() });
+  const advance = async (ms = 0) => {
+    t.mock.timers.tick(ms);
+    await new Promise<void>(resolve => setImmediate(resolve));
+  };
+  // Both sockets survive the network transition, but only the peer can still send.
+  const peerRoom = roomOf(other);
+  const ready = Promise.all([s.entry, makeRelayHost(peerRoom, AUTHORITY)].map(host => s.fetcher(relayUrl(host, "hello"))));
+  await advance();
+  await advance();
+  await ready;
+  const peer = s.relay.phonesIn(peerRoom)[0];
+  const sent = peer.sent;
+  const stale = s.relay.phonesIn(s.name)[0];
+  let checks = 0;
+  stale.send = data => { if (data === "ping") checks++; };
+  const client = new LinkClient(s.pairing, {
+    fetch: s.fetcher, onState() {}, onParts() {}, check: entry => s.fetcher.check(undefined, entry),
+  });
+  t.after(() => { client.stop(); s.fetcher.rest({ force: true }); });
+  client.start();
+  await advance();
+  await advance(8000);
+  assert.equal(client.state, "offline");
+  assert.equal(client.route, null);
+  if (retry) {
+    client.wake("retry");
+    assert.equal(checks, 1, "wake checks the existing socket without a session");
+  }
+  await advance();
+  for (let i = 0; i < (retry ? 24 : 72) && client.state !== "online"; i++) await advance(250);
+  assert.equal(client.state, "online");
+  assert.equal(client.route, "relay");
+  assert.notEqual(s.relay.phonesIn(s.name)[0], stale);
+  assert.equal(checks, 1, "the automatic hello and manual wake share a check");
+  assert.equal(peer.sent, sent, "recovery did not check another computer's socket");
+});
+
+test("a direct session checks only its own fallback relay on wake", async (t) => {
+  const s = scene();
+  await s.host.opened;
+  s.mode.state = "up";
+  const checks: string[] = [];
+  const client = new LinkClient(s.pairing, {
+    fetch: s.fetcher, onState() {}, onParts() {}, check: entry => checks.push(entry),
+  });
+  t.after(() => client.stop());
+  client.start();
+  await until(() => client.state === "online", "direct sync");
+  assert.equal(client.route, "direct");
+  client.wake("network");
+  assert.deepEqual(checks, [s.entry]);
+  assert.equal(s.relay.phonesIn(s.name).length, 0, "no connection opened for the check");
+});
+
+test("checking one room on a shared transport sends nothing to its peer", async (t) => {
+  const { relay, token, name, entry } = room();
+  const other = newToken();
+  const echo = (_: Frame, answer: (status: number, body: string) => void) => answer(200, "{}");
+  await Promise.all([computerSocket(relay, token, echo).opened, computerSocket(relay, other, echo).opened]);
+  const fetcher = relayFetch(async () => assert.fail("inner"), { WebSocket: relay.WebSocket });
+  t.after(() => fetcher.rest());
+  await Promise.all([entry, makeRelayHost(roomOf(other), AUTHORITY)].map(host => fetcher(relayUrl(host, "hello"))));
+  const peer = relay.phonesIn(roomOf(other))[0];
+  const sent = peer.sent;
+  const first = relay.phonesIn(name)[0];
+  const before = first.sent;
+  fetcher.check(3000, entry);
+  assert.equal(first.sent, before + 1);
+  assert.equal(peer.sent, sent);
+});
+
 test("check() leaves a healthy relay socket alone", async () => {
   const { relay, token, entry } = room();
   let answerLater: (() => void) | undefined;
@@ -867,6 +993,37 @@ test("every offline attempt reports unreachable, but a recovered blip stays quie
   } finally {
     client.stop();
   }
+});
+
+test("resting during a direct handshake prevents a follow from opening a fallback socket", async (t) => {
+  const s = scene();
+  await s.host.opened;
+  s.mode.state = "up";
+  const gate = Promise.withResolvers<void>();
+  const opening = Promise.withResolvers<void>();
+  let relayRequests = 0;
+  const client = new LinkClient(s.pairing, {
+    fetch: async (url, init) => {
+      if (url.includes("relay!")) relayRequests++;
+      if (url.includes(DIRECT) && url.endsWith("/session")) {
+        opening.resolve();
+        await gate.promise;
+        throw new TypeError("Network request failed");
+      }
+      return s.fetcher(url, init);
+    },
+    onParts() {}, onState() {},
+  });
+  t.after(() => client.stop());
+  client.start();
+  await opening.promise;
+  client.rest();
+  gate.resolve();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(relayRequests, 0);
+  s.mode.state = "down";
+  client.wake();
+  await until(() => client.state === "online", "resumed on relay");
 });
 
 test("a late session answers its caller without publishing after stop", async () => {

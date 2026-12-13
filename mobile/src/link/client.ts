@@ -116,6 +116,7 @@ export async function findHost(
   expect?: { serverId?: string; serverKey?: string },
   timeout?: number,
   relayTimeout = 8000,
+  signal?: AbortSignal,
 ): Promise<{ host: string; hello: Hello }> {
   if (!hosts.length) throw new LinkError("not-found", "No address for this computer.");
   const direct = hosts.filter((host) => !isRelayHost(host));
@@ -123,6 +124,8 @@ export async function findHost(
   let wrong = false;
   // Aborted once there is a winner (or none), so no losing request stays open.
   const done = new AbortController();
+  const cancel = () => done.abort();
+  signal?.addEventListener("abort", cancel);
   const race = (list: string[], ms: number) =>
     Promise.any(
       list.map(async (host) => {
@@ -135,6 +138,7 @@ export async function findHost(
       }),
     );
   try {
+    if (signal?.aborted) throw new Error("The search was cancelled");
     if (!direct.length) return await race(relays, relayTimeout);
     const directTry = race(direct, timeout ?? (relays.length ? 1500 : 4000));
     if (!relays.length) return await directTry;
@@ -163,6 +167,7 @@ export async function findHost(
   } catch {
     throw new LinkError("not-found", wrong ? "A different computer answered at that address." : "Your computer didn't answer. Check that it is on and on the same network.");
   } finally {
+    signal?.removeEventListener("abort", cancel);
     done.abort();
   }
 }
@@ -447,10 +452,11 @@ const deviceKeyOf = (pairing: Pairing) => hkdf(agree(unb64u(pairing.secretKey), 
  */
 export const pushKeyOf = (pairing: Pairing) => hkdf(deviceKeyOf(pairing), utf8(pairing.deviceId), "botkins/push/v1");
 
-type Session = { id: string; toHost: Uint8Array; toPhone: Uint8Array; seq: number; pushCounter: number; base: string };
-const routeOf = (session: Session | null): LinkRoute | null => (session ? (isRelayHost(session.base.replace(/^http:\/\//, "")) ? "relay" : "direct") : null);
+type Session = { id: string; toHost: Uint8Array; toPhone: Uint8Array; seq: number; pushCounter: number; host: string };
+const routeOf = (session: Session | null): LinkRoute | null => (session ? (isRelayHost(session.host) ? "relay" : "direct") : null);
 type SyncNews = { epoch: string; v: Record<string, number> | null; parts: Record<string, unknown> };
 class Retry extends Error {}
+class SessionExpired extends Retry {}
 
 // A dropped reply doesn't tell us whether the computer already acted. Only these reads can be
 // sent again after a transport failure. A new method needs an explicit entry to be replayed.
@@ -595,8 +601,8 @@ export type LinkOptions = {
   probeMs?: number;
   /** The longest wait between direct probes (default 60 s). */
   probeMaxMs?: number;
-  /** Called when the link wakes: the transport proves its open connections are alive (the relay's sockets). */
-  check?(): void;
+  /** Check an existing relay socket for this computer without opening a new one. */
+  check?(entry: string): void;
   /** After a wake, how long the first answer may take before the path is given up (default 4 s). */
   wakeMs?: number;
   /** Each time a sync came back: the phone is in step with the computer now. */
@@ -629,7 +635,7 @@ const MAX_CHAT_PAGE_BASES = 12;
 export class LinkClient {
   state: LinkState = "connecting";
   private session: Session | null = null;
-  private opening: Promise<Session> | null = null;
+  private opening: { result: Promise<Session>; controller: AbortController; forCall: boolean } | null = null;
   private epoch = "";
   private texts = new Map<string, HeldText>();
   private reasonings = new Map<string, ReasoningView>();
@@ -669,7 +675,7 @@ export class LinkClient {
   private deviceKey: Uint8Array;
   /** How the current session reaches the computer. */
   route: LinkRoute | null = null;
-  private probing: Session | null = null;
+  private probing: { session: Session } | null = null;
   /** Direct addresses that answered the hello and then failed to open a session, and until when to leave them be. */
   private distrusted = new Map<string, number>();
   private probeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -713,6 +719,7 @@ export class LinkClient {
     this.running = false;
     this.wakeCheck = null;
     this.lifetime = null;
+    this.cancelFollowOpen();
     this.opening = null;
     this.probing = null;
     clearTimeout(this.probeTimer);
@@ -734,15 +741,18 @@ export class LinkClient {
    */
   wake(reason?: "network" | "retry") {
     if (!this.lifetime) return;
-    this.resting = false;
-    this.probeDelay = this.probeMs;
     // On another network, or a manual retry, an address that failed gets a fresh try.
     if (reason === "network" || reason === "retry") this.distrusted.clear();
     // A manual retry while offline shows as connecting again until the next attempt settles.
     if (reason === "retry" && this.state === "offline") this.setState("connecting");
+    // A burst of lifecycle events must not keep aborting the check and moving its deadline.
+    if (this.wakeCheck) return;
+    this.resting = false;
+    this.probeDelay = this.probeMs;
     this.wakeCheck = {};
-    // A socket can look open long after the system closed it under a suspended app.
-    this.options.check?.();
+    // A previous relay socket can outlive its session, even after a switch to direct.
+    // Only check this pairing's rooms. Other computers share the transport.
+    for (const host of new Set(this.pairing.hosts)) if (isRelayHost(host)) this.options.check?.(host);
     this.wakeUp?.();
     // The waiting sync may be on a path that just died (the phone left the network).
     this.poll?.abort();
@@ -757,6 +767,9 @@ export class LinkClient {
     if (!this.lifetime || this.resting) return;
     this.endPush();
     this.resting = true;
+    this.wakeCheck = null;
+    this.cancelFollowOpen();
+    this.probing = null;
     clearTimeout(this.probeTimer);
     this.probeTimer = undefined;
     this.probeLedger?.release();
@@ -820,6 +833,8 @@ export class LinkClient {
 
   /** Sets the session and reports how it connects. */
   private useSession(session: Session | null) {
+    // A concurrent call can renew the session while the old follow is still waiting.
+    if (this.session && this.session !== session) this.poll?.abort();
     if (this.pushSession && this.pushSession !== session) this.endPush();
     this.session = session;
     this.setRoute(routeOf(session));
@@ -838,7 +853,7 @@ export class LinkClient {
     this.probeTimer = undefined;
     this.probeLedger?.release();
     this.probeLedger = undefined;
-    if (this.running && !this.resting && this.route === "relay" && this.probing !== this.session) {
+    if (this.running && !this.resting && this.route === "relay" && this.probing?.session !== this.session) {
       this.probeLedger = trackResource("timer", "LinkClient:probe", "relay-to-direct", this.pairing.serverId);
       this.probeTimer = setTimeout(() => {
         this.probeLedger?.bump();
@@ -850,15 +865,15 @@ export class LinkClient {
   }
 
   /**
-   * While connected through the relay: asks the direct addresses (3 s, in the background: a phone's
-   * VPN can be slow to wake) and, when one answers as the
-   * right computer, drops the session so the next request opens a direct one. A call in flight keeps
-   * the session it started with; only the waiting sync request is cut short. True when it switched.
+   * Keep following over the relay until a direct session opens. A public hello alone is not proof
+   * that the path works. Calls already in flight finish on their original session.
    */
   async probeDirect(backOff = true): Promise<boolean> {
     const seen = this.session;
-    if (!this.running || !seen || this.probing === seen || routeOf(seen) !== "relay") return false;
-    this.probing = seen;
+    if (!this.running || this.resting || !seen || this.probing?.session === seen || routeOf(seen) !== "relay") return false;
+    const probe = { session: seen };
+    this.probing = probe;
+    const current = () => this.probing === probe && this.session === seen && !this.opening;
     clearTimeout(this.probeTimer);
     this.probeTimer = undefined;
     this.probeLedger?.release();
@@ -868,16 +883,17 @@ export class LinkClient {
     try {
       const direct = this.trusted(this.pairing.hosts.filter((host) => !isRelayHost(host)));
       if (!direct.length) return false;
-      await findHost(this.options.fetch, direct, { serverId: this.pairing.serverId, serverKey: this.pairing.serverKey }, PROBE_HELLO_MS);
-      if (this.resting || this.session !== seen || this.opening) return false;
-      this.useSession(null);
-      this.poll?.abort();
+      const { host } = await findHost(this.options.fetch, direct, { serverId: this.pairing.serverId, serverKey: this.pairing.serverKey }, PROBE_HELLO_MS);
+      if (!current()) return false;
+      const candidate = await this.handshake(host, 4000);
+      if (!current()) return false;
+      this.adopt(candidate);
       this.wakeUp?.();
       return true;
     } catch {
       return false;
     } finally {
-      if (this.probing === seen) {
+      if (this.probing === probe) {
         this.probing = null;
         if (this.session === seen && !this.resting) this.scheduleProbe();
       }
@@ -890,12 +906,26 @@ export class LinkClient {
     this.options.onState(state);
   }
 
-  private async openSession(): Promise<Session> {
+  private cancelFollowOpen() {
+    // An explicit call (including a background upload) can share the follow's handshake.
+    if (this.opening && !this.opening.forCall) {
+      this.opening.controller.abort();
+      this.opening = null;
+    }
+  }
+
+  private async openSession(forCall = false): Promise<Session> {
     const lifetime = this.lifetime;
     // A stopped client opens nothing more: the phone has moved on to another computer, or to none.
     if (!lifetime) throw new LinkError("offline", "Your computer can't be reached right now.");
     if (this.session) return this.session;
-    this.opening ??= (async () => {
+    if (this.opening) {
+      if (forCall) this.opening.forCall = true;
+      return this.opening.result;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    const result = (async () => {
       const { pairing } = this;
       const expect = { serverId: pairing.serverId, serverKey: pairing.serverKey };
       const relays = pairing.hosts.filter(isRelayHost);
@@ -904,23 +934,24 @@ export class LinkClient {
       // so findHost asks it at once while the direct addresses still race.
       const directHosts = this.trusted(pairing.hosts.filter((entry) => !isRelayHost(entry)));
       const hosts = !relays.length ? pairing.hosts : isRelayHost(pairing.hosts[0]) ? [...relays, ...directHosts] : [...directHosts, ...relays];
-      const { host } = await findHost(this.options.fetch, hosts, expect);
+      const { host } = await findHost(this.options.fetch, hosts, expect, undefined, undefined, signal);
       try {
         // A direct address gets little time when the relay is there to take over.
-        return await this.openAt(lifetime, host, relays.length && !isRelayHost(host) ? 4000 : 10_000);
+        return await this.openAt(lifetime, signal, host, relays.length && !isRelayHost(host) ? 4000 : 10_000);
       } catch (error) {
         // A direct address answered the hello and then failed. The hello is public, so anything on
         // the network can play it back: that must not keep the phone off the relay, now or at the
         // next look for a direct path.
-        if (isRelayHost(host) || !relays.length || (error instanceof LinkError && error.code === "revoked")) throw error;
+        if (signal.aborted || isRelayHost(host) || !relays.length || (error instanceof LinkError && error.code === "revoked")) throw error;
         if (this.lifetime === lifetime) this.distrusted.set(host, Date.now() + DISTRUST_MS);
-        const found = await findHost(this.options.fetch, relays, expect);
-        return await this.openAt(lifetime, found.host);
+        const found = await findHost(this.options.fetch, relays, expect, undefined, undefined, signal);
+        return await this.openAt(lifetime, signal, found.host);
       }
     })().finally(() => {
-      if (this.lifetime === lifetime) this.opening = null;
+      if (this.opening?.controller === controller) this.opening = null;
     });
-    return this.opening;
+    this.opening = { result, controller, forCall };
+    return result;
   }
 
   /** The direct addresses that have not just failed to open a session. */
@@ -930,62 +961,62 @@ export class LinkClient {
     return direct.filter((host) => !this.distrusted.has(host));
   }
 
-  /** Opens a session at one address that answered as this phone's computer. */
-  private async openAt(lifetime: object, host: string, timeout = 10_000): Promise<Session> {
-    {
-      const { pairing } = this;
-      const base = "http://" + host;
-      const eph = newKeyPair();
-      const nonce = randomBytes(16);
-      const response = await timed(timeout, undefined, (signal) =>
-        this.options.fetch(base + PREFIX + "session", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            device: pairing.deviceId,
-            eph: b64u(eph.publicKey),
-            box: box(this.deviceKey, { eph: b64u(eph.publicKey), nonce: b64u(nonce) }, "session:" + pairing.serverId),
-          }),
-          signal,
+  private async openAt(lifetime: object, signal: AbortSignal, host: string, timeout = 10_000): Promise<Session> {
+    if (signal.aborted) throw new Error("The connection was cancelled");
+    const candidate = await this.handshake(host, timeout, signal);
+    if (!signal.aborted && this.lifetime === lifetime) this.adopt(candidate);
+    return candidate.session;
+  }
+
+  /** Authentication has no side effects until the caller confirms the connection is still wanted. */
+  private async handshake(host: string, timeout: number, outer?: AbortSignal) {
+    const { pairing } = this;
+    const eph = newKeyPair();
+    const nonce = randomBytes(16);
+    const reply = await timed(timeout, outer, async (signal) => {
+      const response = await this.options.fetch("http://" + host + PREFIX + "session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          device: pairing.deviceId,
+          eph: b64u(eph.publicKey),
+          box: box(this.deviceKey, { eph: b64u(eph.publicKey), nonce: b64u(nonce) }, "session:" + pairing.serverId),
         }),
-      );
+        signal,
+      });
       const body = (await response.json()) as { box?: string; error?: string };
       if (response.status === 403 && body.error === "unknown_device") throw new LinkError("revoked", "This phone was removed from " + pairing.name + ".");
       if (response.status === 403 && body.error === "profile_revoked") throw new LinkError("revoked", "This profile device is no longer active on " + pairing.name + ".");
       if (!response.ok || !body.box) throw new LinkError("protocol", "Your computer refused the connection.");
-      const reply = unbox<{ session: string; eph: string; nonce: string; epoch: string; hosts?: string[] }>(this.deviceKey, body.box, "session-ok:" + pairing.serverId);
-      if (this.lifetime === lifetime && Array.isArray(reply.hosts) && reply.hosts.length) {
-        // The address that just worked stays first; the computer's current ones follow.
-        const hosts = mergeHosts(host, reply.hosts, pairing.hosts, 8);
-        if (hosts.join() !== pairing.hosts.join()) {
-          this.pairing = { ...pairing, hosts };
-          this.options.onHosts?.(hosts);
-        }
+      return unbox<{ session: string; eph: string; nonce: string; epoch: string; hosts?: string[] }>(this.deviceKey, body.box, "session-ok:" + pairing.serverId);
+    });
+    const salt = concat(nonce, unb64u(reply.nonce));
+    const master = hkdf(concat(agree(eph.secretKey, unb64u(reply.eph)), this.deviceKey), salt, INFO.session);
+    const session = { id: reply.session, toHost: hkdf(master, salt, INFO.toHost), toPhone: hkdf(master, salt, INFO.toPhone), seq: 0, pushCounter: 0, host };
+    return { session, epoch: reply.epoch, hosts: reply.hosts };
+  }
+
+  private adopt(candidate: { session: Session; epoch: string; hosts?: string[] }) {
+    if (candidate.epoch !== this.epoch) {
+      this.epoch = candidate.epoch;
+      this.dropBaselines();
+      this.supportsAppends = undefined;
+      this.supportsReasoning = undefined;
+      this.supportsStepDeltas = undefined;
+      this.supportsSummaryDeltas = undefined;
+      this.supportsChatDeltas = undefined;
+      this.supportsChatPageDeltas = undefined;
+      this.supportsPush = false;
+      this.supportsStream = false;
+      this.supportsChunks = undefined;
+    }
+    this.useSession(candidate.session);
+    if (this.session === candidate.session && Array.isArray(candidate.hosts) && candidate.hosts.length) {
+      const hosts = mergeHosts(candidate.session.host, candidate.hosts, this.pairing.hosts, 8);
+      if (hosts.join() !== this.pairing.hosts.join()) {
+        this.pairing = { ...this.pairing, hosts };
+        this.options.onHosts?.(hosts);
       }
-      const salt = concat(nonce, unb64u(reply.nonce));
-      const master = hkdf(concat(agree(eph.secretKey, unb64u(reply.eph)), this.deviceKey), salt, INFO.session);
-      if (this.lifetime === lifetime && reply.epoch !== this.epoch) {
-        // The computer's app restarted: nothing we hold is known to be current.
-        this.epoch = reply.epoch;
-        this.supportsAppends = undefined;
-        this.supportsReasoning = undefined;
-        this.supportsStepDeltas = undefined;
-        this.supportsSummaryDeltas = undefined;
-        this.summaryBase = undefined;
-        this.supportsChatDeltas = undefined;
-        this.chatBase = undefined;
-        this.supportsChatPageDeltas = undefined;
-        this.chatPageBases.clear();
-        this.runBases.clear();
-        this.supportsPush = false;
-        this.supportsStream = false;
-        this.supportsChunks = undefined;
-        this.have = {};
-        this.reasonings.clear();
-      }
-      const session = { id: reply.session, toHost: hkdf(master, salt, INFO.toHost), toPhone: hkdf(master, salt, INFO.toPhone), seq: 0, pushCounter: 0, base };
-      if (this.lifetime === lifetime) this.useSession(session);
-      return session;
     }
   }
 
@@ -995,7 +1026,7 @@ export class LinkClient {
     const sealed = seal(session.toHost, seqNonce(seq), utf8(JSON.stringify({ m: method, a: args })), "rpc:" + session.id);
     let first = true;
     const body = await timed(timeout, signal, async (inner, renew) => {
-      const response = await this.options.fetch(session.base + PREFIX + "rpc", {
+      const response = await this.options.fetch("http://" + session.host + PREFIX + "rpc", {
         method: "POST",
         headers: { "content-type": "application/octet-stream", "x-botkins-session": session.id },
         body: concat(seqBytes(seq), sealed),
@@ -1022,11 +1053,8 @@ export class LinkClient {
           onNews(news);
         } }),
       });
-      if (response.status === 401) {
-        // The computer forgot the session (its app restarted, or the phone was away for long).
-        if (this.session === session) this.useSession(null);
-        throw new Retry();
-      }
+      // Only a caller that still owns this request can retire its session.
+      if (response.status === 401) throw new SessionExpired();
       if (response.status === 403) {
         const denial = await response.json().catch(() => ({})) as { error?: string };
         if (denial.error === "profile_revoked") throw new LinkError("revoked", "This profile device is no longer active.");
@@ -1057,15 +1085,16 @@ export class LinkClient {
       let session: Session | undefined;
       try {
         if (signal?.aborted) throw new Error("The request was cancelled");
-        session = await this.openSession();
+        session = await this.openSession(true);
         // Pi waits for npm to finish installing dependencies on the computer.
         return await this.request<T>(method, args, method === "cloneProjectRepository" ? 300_000 : method === "piPackages.install" ? 150_000 : 60_000, signal, session);
       } catch (error) {
         if (error instanceof LinkError) throw error;
         if (!signal?.aborted) {
           const canRetry = this.lifetime === lifetime && attempt < 2;
-          if (error instanceof Retry) {
-            // For these non-streaming calls, Retry means 401. The host refused the session before dispatch.
+          if (error instanceof SessionExpired) {
+            if (this.session === session) this.useSession(null);
+            // The host refused the session before dispatch.
             if (canRetry) continue;
           } else if (session) {
             if (this.session === session) this.useSession(null);
@@ -1346,6 +1375,7 @@ export class LinkClient {
 
   private async follow(lifetime: object) {
     let failures = 0;
+    let retried = false;
     while (this.lifetime === lifetime) {
       if (this.resting) {
         // At rest until a wake (or a stop, which wakes this too).
@@ -1362,7 +1392,8 @@ export class LinkClient {
       try {
         // After a wake the path has to prove itself: no waiting on the computer's side, and a short deadline.
         const check = this.wakeCheck;
-        const quick = check !== null;
+        // With unchanged versions a new follow could otherwise wait a full heartbeat to report recovery.
+        const quick = check !== null || failures > 0;
         const session = await this.openSession();
         if (poll.signal.aborted) continue;
         const mode = this.textFor(session);
@@ -1436,7 +1467,6 @@ export class LinkClient {
         let streamed = false;
         const accept = (news: SyncNews) => {
           if (this.lifetime !== lifetime || poll.signal.aborted) return;
-          failures = 0;
           this.setState("online");
           if (this.lifetime !== lifetime || poll.signal.aborted) return;
           if (news.epoch !== this.epoch) {
@@ -1481,6 +1511,8 @@ export class LinkClient {
             if (stagedPages) for (const [chat, entry] of stagedPages) this.rememberChatPage(chat, entry);
             this.have = ackedHave = news.v;
           }
+          failures = 0;
+          retried = false;
           this.options.onSync?.();
         };
         const args = { epoch: this.epoch, have: ackedHave, watch: watching, templateVersion: 2, ...(restricted && text !== "whole" && { textWatch: this.replyChats }), ...(this.keptPage && { keepPage: this.keptPage }), ...appends, ...(requestReasoning && { reasoningWatch, ...(this.options.separateThinking && { separateThinking: true }) }), ...(text !== "live" && { text: text === "chunks" ? "chunks" : false }), ...(this.options.lightSteps && { steps: "light" }), ...(requestStepDeltas && { runSteps: "delta" }), ...(requestSummaryDeltas && { runSummaries: "delta" }), ...(requestChatDeltas && { chatSummaries: "delta" }), ...(requestChatPageDeltas && { chatPages: "delta" }), ...(!push && { wait: quick ? 0 : 25_000 }) };
@@ -1523,13 +1555,21 @@ export class LinkClient {
         if (this.lifetime !== lifetime) break;
         // Cut short on purpose (the watched chats changed, or the app went to rest), or a session to renew: go again.
         if (poll.signal.aborted || this.resting) continue;
+        if (error instanceof SessionExpired) this.pushSession = null;
+        // Renew a forgotten session or repair a missing delta once. Repeated refusals must back off.
+        if (error instanceof Retry && !retried) {
+          retried = true;
+          if (error instanceof SessionExpired) this.useSession(null);
+          continue;
+        }
         this.wakeCheck = null;
-        if (error instanceof Retry) continue;
+        retried = false;
         this.useSession(null);
         if (this.lifetime !== lifetime) break;
         const revoked = error instanceof LinkError && error.code === "revoked";
         // One missed answer after being in step is a blip; a second one means the computer is away.
-        const blip = this.state === "online" && failures === 0;
+        const blip = !revoked && this.state === "online" && failures === 0;
+        if (revoked) this.dropBaselines();
         this.setState(revoked ? "revoked" : blip ? "connecting" : "offline");
         if (this.lifetime !== lifetime) break;
         if (!revoked && !blip) this.options.onUnreachable?.();
