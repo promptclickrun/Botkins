@@ -192,11 +192,11 @@ A working run's reasoning travels in a separate `reasoning:<chatId>` part for ea
 
 When the live thinking preview exactly matches the latest 4,000 characters of that reasoning, `text:<chatId>` carries `preview: {run, botId?}` with an empty thinking body. The phone rebuilds the preview from the indicated run and speaker and acknowledges the empty wire body. A provider-specific preview still travels as text. Sliding a reasoning preview leaves the reply cursor intact.
 
-A direct waiting sync in ordinary live mode coalesces text-only changes up to one update per 200 ms. Other changes, including the start of text, an approval or a watched step, use the ordinary pump.
+A direct waiting sync in ordinary live mode coalesces text-only changes up to one update per 250 ms. Other changes, including the start of text, an approval or a watched step, use the ordinary pump.
 
 A host with `text-streaming-off-v1` accepts `text: false`. It sends boolean live indicators and clears any held text cursor once. Text growth alone leaves the long poll open. The finished reply arrives whole in the chat page.
 
-A host with `text-chunks-v1` accepts `text: "chunks"` on either route. The first complete words can go immediately. Later reply appends normally travel every 650 ms, even when another part changes in between. The host cuts at whitespace or at a character in a script written without spaces. Thinking chunks use sentence or line boundaries and a two-second interval. A tail with no boundary can go after six seconds or 1200 UTF-16 units. The phone advances its cursor by the suffix that arrived. These intervals can vary across host versions. With an older appends-capable host that lacks chunks, the phone can request ordinary live text directly. Through the relay it requests whole replies.
+A host with `text-chunks-v1` accepts `text: "chunks"` on either route. The first reply text can go immediately. Later appends normally travel every 250 ms directly or 650 ms through the relay, even when other parts change. Each update includes all available reply text except a trailing high surrogate. The phone advances its cursor only by the suffix it received. Thinking chunks use sentence or line boundaries and a two-second interval. Unfinished thinking can go after six seconds or 1200 UTF-16 units. Older hosts may wait for word boundaries or use different intervals. With an older appends-capable host that lacks chunks, the phone can request ordinary live text directly. Through the relay it requests whole replies.
 
 ### What a client may call
 

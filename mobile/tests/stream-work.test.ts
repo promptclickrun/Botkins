@@ -39,9 +39,9 @@ const { LiveTurn } = phoneModule("../src/features/chat/LiveTurn", {
   "@/state/hooks": { useChatActivity: () => "talking", activityLabel: () => "Replying" }, "./Aside": { Aside: "Aside" }, "./LiveThought": { LiveThought: "LiveThought" },
 });
 
-for (const [on, otherWork] of [[true, false], [true, true], [false, false]]) {
-  test(`ten seconds of reply tokens with streaming ${on ? "on" : "off"} and ${otherWork ? "busy" : "quiet"} other chats`, async (t) => {
-    const { backend, mine, wire, timers, additions, start, client, advance, step } = await setup(t, false, {
+for (const [on, otherWork, relay] of [[true, false, false], [true, true, false], [true, false, true], [true, true, true], [false, false, false], [false, false, true]]) {
+  test(`${relay ? "relay" : "direct"}: ten seconds of reply tokens with streaming ${on ? "on" : "off"} and ${otherWork ? "busy" : "quiet"} other chats`, async (t) => {
+    const { backend, mine, wire, timers, additions, start, client, advance, step } = await setup(t, relay, {
       textStreaming: (route) => prefs.textMode(on, route, useApp.getState().parts.meta?.capabilities),
     });
     backend.state.streams[mine.id] = "Ready ";
@@ -91,12 +91,13 @@ for (const [on, otherWork] of [[true, false], [true, true], [false, false]]) {
     assert.equal(historyRenders, 0);
     assert.equal(clockRenders, 10);
     assert.equal(timers.snapshot().fired["features/chat/useElapsedClock.ts"], 10);
-    assert.ok(perSecond.every((count) => on ? count >= 1 && count <= 2 : count === 0));
     if (on) {
-      assert.ok(received > 0 && received <= 20, "the person sees words regularly without drawing every token");
-      assert.ok(wire.syncs - before.syncs <= 20 && updates <= 20 && selections <= 90);
-      assert.ok(draws > 0 && draws <= 20);
-      assert.ok(lexed > 0 && lexed < 27_000, "the growing paragraph is formatted at word-chunk cadence");
+      const max = relay ? 16 : 40;
+      assert.ok(perSecond.every((count) => relay ? count >= 1 && count <= 2 : count >= 3 && count <= 4));
+      assert.ok(received <= max && draws === received, "one reply render per batch, not per token");
+      assert.ok(wire.pushes - before.pushes + wire.syncs - before.syncs <= max + 1, "bound all deliveries including progress");
+      assert.ok(updates <= max + 1 && selections <= max * 4 + 2);
+      assert.ok(lexed > 0 && lexed < (relay ? 27_000 : 54_000), "format the growing paragraph only at the route cadence");
     } else {
       assert.equal(received, 0);
       assert.equal(draws, 0);
@@ -114,9 +115,9 @@ for (const [on, otherWork] of [[true, false], [true, true], [false, false]]) {
     backend.changed();
     await act(() => advance(100));
     assert.equal(useApp.getState().chats[mine.id]?.messages.at(-1)?.text, reply);
-    const quiet = wire.syncs;
+    const quiet = wire.syncs + wire.pushes;
     await act(() => advance(10_000));
-    assert.equal(wire.syncs, quiet, "the finished turn leaves one quiet long poll");
+    assert.equal(wire.syncs + wire.pushes, quiet, "the finished turn leaves the connection quiet");
   });
 }
 

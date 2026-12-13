@@ -54,11 +54,11 @@ export type ChatPrefs = {
   readAloud: boolean;
   /** The person chose `readAloud` on this phone. Until then it follows the computer's Settings › Voice. */
   readAloudPicked?: boolean;
-  /** A reply as the bot writes it. The link asks for complete words a few times a second; the phone shows each received update whole. */
+  /** Show the latest reply text as the host sends each batch. */
   textStreaming: boolean;
 };
 
-/** Both routes ask for words together so painting a long reply leaves time to scroll. */
+/** The host paces batches by route so painting a long reply leaves time to scroll. */
 export function textMode(on: boolean, route: "direct" | "relay" | null, capabilities?: readonly string[]): "chunks" | "live" | "whole" {
   if (!on || !capabilities?.includes("stream-appends-v1")) return "whole";
   if (capabilities.includes("text-chunks-v1")) return "chunks";
