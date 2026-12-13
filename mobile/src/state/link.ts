@@ -470,7 +470,8 @@ function followActive() {
 const looking = new WeakSet<LinkClient>();
 const nearbyPace = new WeakMap<LinkClient, NearbyPace>();
 async function lookNearby(serverId: string, current: LinkClient) {
-  const needed = () => AppState.currentState === "active" && current.state === "offline" &&
+  // Retry can be connecting to the old address when the nearby search returns the new one.
+  const needed = () => AppState.currentState === "active" && (current.state === "offline" || current.state === "connecting") &&
     current === (pool.size ? pool.get(serverId)?.client : client);
   if (!needed() || looking.has(current)) return;
   const pace = nearbyPace.get(current) ?? new NearbyPace();

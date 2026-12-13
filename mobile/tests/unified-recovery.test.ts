@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import Module, { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { LinkHost } from "../link-host/index.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import { type FetchLike, pair } from "../src/link/client";
@@ -19,7 +19,10 @@ function standIn(path: string, exports: unknown) {
   load.cache[id] = replacement;
 }
 
-test("Unified keeps the primary live while another computer times out, moves and reconnects", async (t) => {
+test("Unified recovers a moved computer discovered during Retry", t => recover(t, 200));
+test("Unified recovers a moved computer discovered after Retry times out", t => recover(t, 4000));
+
+async function recover(t: TestContext, discoveryMs: number) {
   const dir = mkdtempSync(join(tmpdir(), "botkins-unified-"));
   const computers = await Promise.all(["one", "two"].map(async name => {
     const host = new LinkHost({ backend: new MockBackend(), relay: false, port: 0, dir: join(dir, name) });
@@ -77,6 +80,8 @@ test("Unified keeps the primary live while another computer times out, moves and
     t.mock.timers.tick(ms);
     await new Promise<void>(resolve => setImmediate(resolve));
   };
+  delete load.cache[load.resolve("../src/state/link")];
+  delete load.cache[load.resolve("../src/state/store")];
   const link = load("../src/state/link") as typeof import("../src/state/link");
   const { useApp } = load("../src/state/store") as typeof import("../src/state/store");
   t.after(async () => {
@@ -124,10 +129,18 @@ test("Unified keeps the primary live while another computer times out, moves and
   link.wake();
   await advance();
   assert.equal(one.requests, beforeRetry, "retry did not disturb the primary");
-  await advance(4000);
+  assert.deepEqual(states(), ["online", "connecting"]);
+  await advance(discoveryMs);
+  assert.deepEqual(states(), ["online", discoveryMs < 4000 ? "connecting" : "offline"]);
   nearby.resolve(moved);
   await advance();
+  if (discoveryMs < 4000) {
+    // Allow the old address's hello to expire, then the next backoff (2 s plus up to 25% jitter).
+    await advance(4000 - discoveryMs);
+    await advance(2500);
+  }
   assert.deepEqual(states(), ["online", "online"]);
+  assert.deepEqual(looks, [two.id], "the original discovery was enough");
   assert.equal(link.hostView(two.id).pairing?.hosts[0], moved);
   assert.equal(link.hostView(one.id).pairing?.hosts[0], one.address);
   assert.equal(link.hostView(two.id).parts.meta?.serverId, two.id);
@@ -145,4 +158,4 @@ test("Unified keeps the primary live while another computer times out, moves and
   await link.flushBootCache();
   assert.deepEqual(cached, [one.id], "a revoked host does not reappear as a cached offline host");
   assert.ok(await link.callHost(one.id, "models"));
-});
+}
