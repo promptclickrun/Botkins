@@ -1,7 +1,7 @@
-import { AppState } from "react-native";
-import { lastOrNewChat, showChat, whenSynced } from "@/features/open/opening";
-import { api, attempt, switchComputer } from "@/state/link";
+import { showChat } from "@/features/open/opening";
+import { chatForTap } from "@/features/chat/habits";
 import { useApp } from "@/state/store";
+import { shortcutTarget } from "./target";
 
 export type ShortcutChatDestination = "latest" | "new";
 
@@ -13,31 +13,11 @@ export async function startOpenShortcut(
   signal: AbortSignal,
   botHost?: string,
 ) {
-  const initial = useApp.getState();
-  const target = host ?? initial.pairing?.serverId;
-  if (!target || !initial.pairings.some((item) => item.serverId === target)) {
-    throw new Error("Open Botkins and pair with this computer first.");
-  }
-  if (botHost && botHost !== target) throw new Error("Choose an agent from the selected computer.");
-  signal.throwIfAborted();
-  if (target !== initial.pairing?.serverId) await switchComputer(target);
-  if (!(await whenSynced(15_000))) throw new Error("Your computer could not be reached.");
-  signal.throwIfAborted();
-  if (AppState.currentState !== "active") throw new Error("Open Botkins to choose a chat.");
-  if (useApp.getState().pairing?.serverId !== target) throw new Error("The active computer changed. Run the shortcut again.");
-
-  const state = useApp.getState();
-  const agent = bot ? state.parts.bots?.find((item) => item.id === bot && !item.hidden) : state.parts.bots?.find((item) => !item.hidden);
-  if (!agent) throw new Error("Choose an available bot in Botkins.");
-
-  let chat: string | undefined;
-  if (destination === "latest") {
-    chat = await lastOrNewChat(agent.id);
-  } else {
-    chat = await attempt(api.createChat(agent.id));
-  }
-  signal.throwIfAborted();
+  const agent = await shortcutTarget(host, bot, signal, botHost);
+  agent.check();
+  const latest = destination === "latest" ? chatForTap(useApp.getState().parts.chats ?? [], agent.id, "latest") : undefined;
+  const chat = latest?.id ?? await agent.create();
   if (!chat) throw new Error("The chat could not be opened.");
-  if (useApp.getState().pairing?.serverId !== target) throw new Error("The active computer changed. Run the shortcut again.");
+  agent.check();
   showChat(chat);
 }

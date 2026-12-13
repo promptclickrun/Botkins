@@ -1,17 +1,31 @@
 // React hooks over the phone's engines and run-location choices.
 import type { LocalVoiceModel } from "@/link/types";
+import { hostView } from "@/state/link";
 import { useApp } from "@/state/store";
+import { resolveVoiceTarget } from "../host";
 import type { PhoneUse } from "./catalog";
 import { phoneModelHere, phoneModelsHere, usePhoneModels } from "./engine";
 import { applyBotPick, applyPick, HOST_ONLY, localPicks, pickedForBot, pickedLocal } from "./pick";
 import { choiceFor, choiceKey, type RunWhere, setRunChoice, useRunChoices } from "./runLocation";
 
-/** The computer in use: its id scopes the choices, and its name is what a row says. */
-export function useHost(): { id: string | null; name: string } {
-  const id = useApp((state) => state.pairing?.serverId ?? null);
+/** The target computer (or Settings host when omitted): its id scopes the choices, and its name is what a row says. */
+export function useHost(hostId?: string | null): { id: string | null; name: string } {
+  const unified = useApp((state) => state.unified);
+  const primaryId = useApp((state) => state.pairing?.serverId ?? null);
+  const settingsHostId = useApp((state) => state.settingsHostId);
+  const pairings = useApp((state) => state.pairings);
   const paired = useApp((state) => state.pairing?.name);
   const meta = useApp((state) => state.parts.meta?.name);
-  return { id, name: paired || meta || "Your computer" };
+  useApp((state) => state.unifiedHosts);
+  const id = resolveVoiceTarget(hostId !== undefined ? { hostId } : undefined, primaryId, { unified, settingsHostId });
+  if (!id) return { id: null, name: paired || meta || "Your computer" };
+  if (unified) {
+    const view = hostView(id);
+    const name = view.pairing?.name || view.parts.meta?.name || pairings.find((p) => p.serverId === id)?.name || "Your computer";
+    return { id, name };
+  }
+  const name = (primaryId === id ? paired || meta : pairings.find((p) => p.serverId === id)?.name) || "Your computer";
+  return { id, name };
 }
 
 /** Where a catalog model runs for `botId` ("" for every bot), as chosen on this phone. */
@@ -45,7 +59,10 @@ export function useLocalPicks(use: PhoneUse, hostModels: LocalVoiceModel[] | und
  * `pick` saves this phone's choice for the bot and returns the bot's own computer model ("" clears it).
  */
 export function useBotLocalPicks(botId: string, use: PhoneUse, hostModels: LocalVoiceModel[] | undefined, ownHostModel: string | undefined) {
-  const host = useHost();
+  const unified = useApp((state) => state.unified);
+  const primaryId = useApp((state) => state.pairing?.serverId ?? null);
+  const targetHost = resolveVoiceTarget({ botId }, primaryId, { unified });
+  const host = useHost(targetHost);
   const installed = usePhoneModels((state) => state.installed);
   const own = useRunChoices((choices) => (host.id ? choices[choiceKey(host.id, botId, use)] : undefined));
   const isInstalled = (id: string) => !!installed[id] && !!phoneModelHere(id);

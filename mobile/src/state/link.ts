@@ -855,6 +855,19 @@ function retrySavedStorage() {
   return restoring ??= restoreSavedStorage().finally(() => { restoring = undefined; });
 }
 
+/** A foreground Shortcut can arrive while the first unlock is still restoring
+ * the phone's pairings. Join that read instead of treating them as removed. */
+export async function prepareShortcutPairings() {
+  if (savedStorageLocked) await retrySavedStorage();
+  if (savedStorageLocked) throw new Error("Unlock your phone and try again.");
+}
+
+/** A user action can skip the target's offline backoff, never its peers'. */
+export function wakeShortcutHost(serverId: string) {
+  const target = pool.get(serverId)?.client ?? (useApp.getState().pairing?.serverId === serverId ? client : null);
+  if (target?.state === "offline") target.wake("retry");
+}
+
 async function restoreSavedStorage() {
   try {
     // The choices are read alongside; loadPrefs never throws.
@@ -1679,6 +1692,7 @@ export type BoundBotHost = {
   hostId: string | null;
   rawBotId: string;
   isAlive: () => boolean;
+  createChat(signal: AbortSignal): Promise<string>;
   call<K extends MemoryImportMethod>(
     method: K,
     ...rest: Calls[K] extends (botId: string, ...args: infer R) => unknown ? R : never
@@ -1686,7 +1700,7 @@ export type BoundBotHost = {
 };
 
 /**
- * Pin a bot-scoped memory import flow to the exact host LinkClient and unscoped botId resolved
+ * Pin a bot-scoped operation to the exact host LinkClient and unscoped botId resolved
  * before the picker or parse begins. Never scans payload arguments for host prefixes, and fails
  * closed if the pinned host changes, disconnects, or is unpaired mid-flow.
  */
@@ -1712,6 +1726,14 @@ export function bindBotHost(botId: string): BoundBotHost {
     hostId: targetHostId,
     rawBotId,
     isAlive,
+    async createChat(signal) {
+      if (!pinnedClient || !targetHostId || !isAlive()) throw new LinkError("offline", "Reconnect to that computer first.");
+      const chat = await pinnedClient.callWithSignal<string>("createChat", signal, rawBotId);
+      if (signal.aborted || !isAlive() || (unified && currentOf(kept)?.serverId !== primaryHostId)) {
+        throw new LinkError("offline", "The computer changed. Try again.");
+      }
+      return unified ? idForHost(targetHostId, chat, primaryHostId) : chat;
+    },
     call<K extends MemoryImportMethod>(
       method: K,
       ...rest: Calls[K] extends (botId: string, ...args: infer R) => unknown ? R : never

@@ -5,15 +5,16 @@
 // "This phone" for the bot (phone/runLocation.ts) reads here with Phonon, part by part, and the
 // computer reads what it can't, saying so; a cloud provider is never used in its place.
 import { create } from "zustand";
-import type { LiveProvider, TtsProvider } from "@/link/types";
-import { api } from "@/state/link";
+import type { Calls, LiveProvider, TtsProvider } from "@/link/types";
+import { callHost } from "@/state/link";
 import { showToast } from "@/state/store";
+import { unscopeId } from "@/state/unified";
 import { audioModule, fileSystemModule, speechModule, webrtcModule } from "./native";
-import { effectiveTts } from "./botVoice";
+import { BOT_VOICE_CAPABILITY, effectiveTts } from "./botVoice";
 import { usePhoneVoice } from "./prefs";
 import { speakable, splitForSpeech } from "./speakable";
-import { botVoiceOf, botVoiceSupported, ttsProvider, voiceSettings } from "./state";
-import { currentHost, phoneInstalled, planFor, speakOnPhoneModel } from "./phone/engine";
+import { botVoiceOf, isVoiceHostActive, resolveVoiceHost, ttsProvider, voiceCapability, voiceSettings } from "./state";
+import { hostInfo, phoneInstalled, planFor, speakOnPhoneModel } from "./phone/engine";
 import { phoneModel } from "./phone/catalog";
 
 export const NEEDS_APP_UPDATE = "This needs the newest Botkins app.";
@@ -29,8 +30,8 @@ export function canPreviewLiveProvider(provider: LiveProvider | null | undefined
 /** What is being read aloud now, by the id its caller gave, or null. */
 export const useSpeakingNow = create<{ id: string | null }>(() => ({ id: null }));
 
-/** `bot` is the bot reading, for where its local model runs; `botId` is sent to the computer only when it keeps a bot's own voice. */
-type Job = { id: string; text: string; provider?: TtsProvider; voice?: string; speed?: number; quiet?: boolean; botId?: string; bot?: string };
+/** `bot` is the bot reading, for where its local model runs; `botId` is the raw id sent to `hostId` only when it keeps a bot's own voice. */
+type Job = { id: string; text: string; provider?: TtsProvider; voice?: string; speed?: number; quiet?: boolean; botId?: string; bot?: string; hostId?: string };
 type Clip = { uri: string; remove(): void };
 
 class Reading {
@@ -76,7 +77,9 @@ function speakOnPhone(reading: Reading, text: string): Promise<void> {
   if (!Speech || !text) return Promise.resolve();
   const { voice, speed } = usePhoneVoice.getState();
   // A bot may read in a system voice of its own on this phone (the choice is saved here: a system voice isn't portable).
-  const own = reading.job.botId ? usePhoneVoice.getState().bots?.[reading.job.botId] : undefined;
+  const botKey = reading.job.bot ?? reading.job.botId;
+  const bots = usePhoneVoice.getState().bots;
+  const own = botKey ? (bots?.[botKey] ?? bots?.[unscopeId(botKey)]) : undefined;
   const rate = reading.job.provider === "device" && reading.job.speed ? reading.job.speed : (own?.speed ?? speed);
   const chosen = reading.job.provider === "device" && reading.job.voice ? reading.job.voice : (own?.voice ?? voice);
   // Android has a length limit per utterance; the parts are queued by the phone itself.
@@ -178,11 +181,20 @@ const sentence = (error: unknown) => (error instanceof Error && error.message ? 
 
 /** A provider through the computer: parts asked ahead, played in order, the phone's voice if it fails. */
 async function speakThroughComputer(reading: Reading, parts: string[]) {
-  const { voice, speed, botId } = reading.job;
+  const { voice, speed, botId, hostId } = reading.job;
   const asked: (Promise<Clip> | undefined)[] = [];
   const ask = (index: number) => {
     if (index >= parts.length || asked[index]) return;
-    const clip = api["link.voice.speak"]({ text: parts[index]!, voice, speed, ...(botId && { botId }) }).then(async ({ audio, format }) => {
+    const request =
+      !hostId || !isVoiceHostActive(hostId)
+        ? Promise.reject(new Error("That computer is not connected."))
+        : callHost<{ audio: string; format: "mp3" | "wav" }>(hostId, "link.voice.speak", {
+            text: parts[index]!,
+            voice,
+            speed,
+            ...(botId && { botId }),
+          });
+    const clip = request.then(async ({ audio, format }) => {
       const written = await writeClip(index, audio, format);
       if (reading.stopped) written.remove();
       else reading.keep(written);
@@ -237,7 +249,7 @@ async function speakWithPhoneModel(reading: Reading, parts: string[], model: str
       clip = await made[index]!;
     } catch {
       if (reading.stopped) return;
-      showToast("This phone couldn't read that aloud. Using " + currentHost().name + ".", "error");
+      showToast("This phone couldn't read that aloud. Using " + hostInfo(reading.job.hostId).name + ".", "error");
       await speakThroughComputer(reading, parts.slice(index));
       return;
     }
@@ -249,9 +261,9 @@ async function speakWithPhoneModel(reading: Reading, parts: string[], model: str
 
 /** Local models: on this phone when it is chosen for the bot and can, else on the computer (saying why). */
 async function speakLocal(reading: Reading, parts: string[]) {
-  const plan = planFor(reading.job.bot, "reading");
+  const plan = planFor(reading.job.bot, "reading", reading.job.hostId);
   if (plan.where === "phone") {
-    const rate = reading.job.speed ?? voiceSettings()?.tts.speed ?? 1;
+    const rate = reading.job.speed ?? voiceSettings(reading.job.hostId ? { hostId: reading.job.hostId } : undefined)?.tts.speed ?? 1;
     return speakWithPhoneModel(reading, parts, plan.model, plan.voice, rate);
   }
   if (plan.fallback && !reading.job.quiet) showToast(plan.fallback);
@@ -266,7 +278,7 @@ async function run(job: Job) {
     const words = speakable(job.text);
     if (words) {
       await playbackSession();
-      const provider = job.provider ?? ttsProvider();
+      const provider = job.provider ?? ttsProvider(voiceSettings(job.hostId ? { hostId: job.hostId } : undefined));
       if (provider === "device" || !audioModule() || !fileSystemModule()) await speakOnPhone(reading, words);
       else if (provider === "local") await speakLocal(reading, splitForSpeech(words));
       else await speakThroughComputer(reading, splitForSpeech(words));
@@ -293,6 +305,8 @@ export type SpeakOptions = {
   quiet?: boolean;
   /** The bot speaking: it may have a voice of its own ("bot-voice-v1"), which the computer applies over the shared one. */
   botId?: string;
+  /** Target computer id when already resolved (pinned to avoid cross-host fallback). */
+  hostId?: string;
 };
 
 /** Reads `text` (Markdown is cleaned first). Stops what was being read, unless `queue`. */
@@ -301,20 +315,25 @@ export function speakText(id: string, text: string, options: SpeakOptions = {}) 
     if (!options.quiet) showToast(NEEDS_APP_UPDATE, "error");
     return;
   }
-  const settings = voiceSettings()?.tts;
+  const hasTarget = options.hostId !== undefined || !!options.botId;
+  const targetHost = resolveVoiceHost(hasTarget ? { ...(options.hostId !== undefined && { hostId: options.hostId }), ...(options.botId && { botId: options.botId }) } : undefined);
+  const hostTarget = targetHost ? { hostId: targetHost } : hasTarget ? { hostId: null } : undefined;
+  const settings = voiceSettings(hostTarget)?.tts;
   // A bot with a voice of its own: the computer picks the voice and speed (sent with `botId`), so the shared ones aren't sent over them.
   const own = !options.provider && options.botId ? botVoiceOf(options.botId)?.tts : undefined;
   const mine = own && settings ? effectiveTts(settings, own) : undefined;
+  const hasBotVoice = voiceCapability(BOT_VOICE_CAPABILITY, hostTarget);
   const job: Job = {
     id,
     text,
-    provider: options.provider ?? (own?.provider ? mine?.provider : undefined),
+    provider: options.provider ?? (own?.provider ? mine?.provider : settings?.provider),
     // A system voice and speed are this phone's own (above), never the computer's.
     voice: options.voice ?? (options.provider || own?.provider === "device" ? undefined : (mine ?? settings)?.voice),
     speed: options.speed ?? (options.provider || own?.provider === "device" ? undefined : (mine ?? settings)?.speed),
     quiet: options.quiet,
-    ...(options.botId && botVoiceSupported() && { botId: options.botId }),
+    ...(options.botId && hasBotVoice && { botId: unscopeId(options.botId) }),
     ...(options.botId && { bot: options.botId }),
+    ...(targetHost && { hostId: targetHost }),
   };
   if (options.queue && current) {
     if (current.job.id !== id && !waiting.some((item) => item.id === id)) waiting.push(job);
@@ -352,7 +371,15 @@ export function previewLiveVoice(id: string, options: LivePreviewOptions) {
   }
   stopSpeech();
   const sample = options.text?.trim() || LIVE_PREVIEW_SAMPLE;
-  const reading = new Reading({ id, text: sample, ...(options.voice && { voice: options.voice }), ...(options.botId && botVoiceSupported() && { botId: options.botId }) });
+  const targetHost = resolveVoiceHost(options.botId ? { botId: options.botId } : undefined);
+  const hasBotVoice = voiceCapability(BOT_VOICE_CAPABILITY, targetHost ? { hostId: targetHost } : undefined);
+  const reading = new Reading({
+    id,
+    text: sample,
+    ...(options.voice && { voice: options.voice }),
+    ...(options.botId && hasBotVoice && { botId: unscopeId(options.botId) }),
+    ...(targetHost && { hostId: targetHost }),
+  });
   current = reading;
   useSpeakingNow.setState({ id });
   void runLivePreview(reading, options.provider, sample);
@@ -408,14 +435,16 @@ function previewFromComputer(id: string, model: string, voice?: string) {
     return;
   }
   stopSpeech();
-  const reading = new Reading({ id, text: "" });
+  const targetHost = resolveVoiceHost();
+  const reading = new Reading({ id, text: "", ...(targetHost && { hostId: targetHost }) });
   current = reading;
   useSpeakingNow.setState({ id });
   void (async () => {
     try {
       await playbackSession();
       if (!audioModule() || !fileSystemModule()) throw new Error(NEEDS_APP_UPDATE);
-      const result = await api["link.voice.models.preview"](model, voice ? { voice } : {});
+      if (!reading.job.hostId || !isVoiceHostActive(reading.job.hostId)) throw new Error("That computer is not connected.");
+      const result = await callHost<ReturnType<Calls["link.voice.models.preview"]>>(reading.job.hostId, "link.voice.models.preview", model, voice ? { voice } : {});
       if (reading.stopped) return;
       const clip = await writeClip(0, result.audio, result.format);
       if (reading.stopped) return clip.remove();
@@ -444,7 +473,8 @@ async function runLivePreview(reading: Reading, provider: LiveProvider, sample: 
       await previewCodexWebRtc(reading, sample);
     } else {
       if (!audioModule() || !fileSystemModule()) throw new Error(NEEDS_APP_UPDATE);
-      const result = await api["link.voice.previewLive"]({
+      if (!reading.job.hostId || !isVoiceHostActive(reading.job.hostId)) throw new Error("That computer is not connected.");
+      const result = await callHost<ReturnType<Calls["link.voice.previewLive"]>>(reading.job.hostId, "link.voice.previewLive", {
         provider,
         ...(reading.job.voice && { voice: reading.job.voice }),
         ...(reading.job.botId && { botId: reading.job.botId }),
@@ -510,7 +540,9 @@ async function previewCodexWebRtc(reading: Reading, sample: string) {
     }
     const id = sessionId;
     sessionId = null;
-    if (id) void api["link.voice.previewLive"]({ id, stop: true }).catch(() => {});
+    if (id && reading.job.hostId && isVoiceHostActive(reading.job.hostId)) {
+      void callHost(reading.job.hostId, "link.voice.previewLive", { id, stop: true }).catch(() => {});
+    }
   };
 
   reading.playing(() => {
@@ -520,6 +552,11 @@ async function previewCodexWebRtc(reading: Reading, sample: string) {
 
   const triggerSpeak = () => {
     if (done || said || !sessionId || reading.stopped) return;
+    if (!reading.job.hostId || !isVoiceHostActive(reading.job.hostId)) {
+      cleanup();
+      rejectPlay(new Error("That computer is not connected."));
+      return;
+    }
     said = true;
     if (connectTimer) {
       clearTimeout(connectTimer);
@@ -529,7 +566,7 @@ async function previewCodexWebRtc(reading: Reading, sample: string) {
       cleanup();
       resolvePlay();
     }, 12_000);
-    void api["link.voice.previewLive"]({ id: sessionId, say: sample }).then(
+    void callHost<ReturnType<Calls["link.voice.previewLive"]>>(reading.job.hostId, "link.voice.previewLive", { id: sessionId, say: sample }).then(
       (res) => {
         if (!done && res && "ok" in res && !res.ok) {
           cleanup();
@@ -590,7 +627,10 @@ async function previewCodexWebRtc(reading: Reading, sample: string) {
     const offer = (await peer.createOffer({})) as { sdp: string; type: string };
     await peer.setLocalDescription(offer as never);
     if (reading.stopped || done) return;
-    const result = await api["link.voice.previewLive"]({
+    if (!reading.job.hostId || !isVoiceHostActive(reading.job.hostId)) {
+      throw new Error("That computer is not connected.");
+    }
+    const result = await callHost<ReturnType<Calls["link.voice.previewLive"]>>(reading.job.hostId, "link.voice.previewLive", {
       provider: "codex",
       ...(reading.job.voice && { voice: reading.job.voice }),
       ...(reading.job.botId && { botId: reading.job.botId }),

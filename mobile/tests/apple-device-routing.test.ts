@@ -18,20 +18,20 @@ test("the chat shortcut switches computers, opens latest or new, and rejects sta
   const state = {
     pairing: { serverId: "home" },
     pairings: [{ serverId: "home" }, { serverId: "work" }],
-    parts: { bots: [{ id: "archived", hidden: true }, { id: "primary" }, { id: "other" }] },
+    unified: false, synced: true, link: "online",
+    parts: { bots: [{ id: "archived", hidden: true }, { id: "primary" }, { id: "other" }], chats: [{ id: "latest-primary", botId: "primary", time: 1 }] },
   };
   const opened: string[] = [];
   const signal = new AbortController().signal;
   replaceModule("react-native", { AppState: { currentState: "active" } });
   replaceModule("../src/state/store", { useApp: { getState: () => state } });
+  replaceModule("../src/state/prefs", { usePrefs: { getState: () => ({ unifiedHosts: false }) } });
   replaceModule("../src/state/link", {
+    prepareShortcutPairings: async () => {}, wakeShortcutHost: () => {},
     switchComputer: async (id: string) => { state.pairing.serverId = id; },
-    api: { createChat: async (bot: string) => "new-" + bot },
-    attempt: (result: Promise<string>) => result,
+    bindBotHost: (id: string) => ({ hostId: state.pairing.serverId, isAlive: () => true, createChat: async () => "new-" + id }),
   });
   replaceModule("../src/features/open/opening", {
-    whenSynced: async () => true,
-    lastOrNewChat: async (bot: string) => "latest-" + bot,
     showChat: (chat: string) => opened.push(state.pairing.serverId + "/" + chat),
   });
   const { startOpenShortcut } = load("../src/features/shortcuts/open") as typeof import("../src/features/shortcuts/open");

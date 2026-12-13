@@ -10,6 +10,7 @@ import { useBot } from "@/state/hooks";
 import { useApp } from "@/state/store";
 import { BotAvatar, Glass, HoldMenu, IconButton, radius, space, T, Tap, useTheme } from "@/ui";
 import { type DockControl, dockControls, dockMenu } from "./dockControls";
+import { resolveVoiceTarget } from "./host";
 import { endLiveCall, setLiveTyping, useLiveCall } from "./liveCall";
 import { phaseLine, secondLine } from "./phase";
 import { VoiceAvatarAnchor } from "./VoiceAvatarTransition";
@@ -250,7 +251,11 @@ function Dock({ chatId, botId, computer, typing, hero }: { chatId: string; botId
  */
 export function VoiceDock({ chatId, hero }: { chatId: string; /** On the agents home screen, show the larger avatar + voice controls instead of the standard dock bar. */ hero?: boolean }) {
   const call = useLiveCall((state) => state.call);
-  const computer = useApp((state) => state.pairing?.serverId);
+  const primary = useApp((state) => state.pairing?.serverId);
+  const unified = useApp((state) => state.unified);
+  const computer = call
+    ? (resolveVoiceTarget({ chatId, botId: call.botId }, primary ?? null, { unified: unified === true }) ?? undefined)
+    : primary;
   useEffect(() => {
     // A call belongs to the chat on screen: one left over from another chat is dropped.
     const current = useLiveCall.getState().call;

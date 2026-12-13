@@ -1,6 +1,33 @@
 import AppIntents
 import Foundation
 
+/// iOS resolves saved IDs before it brings the app forward. Never boot React or
+/// contact a computer from that path. The existing widget snapshot supplies
+/// display labels only; execution checks the live pairing and agent again.
+private struct ShortcutLabels: Decodable {
+  struct Bot: Decodable { let id, name: String }
+  struct Computer: Decodable { let name: String; let bots: [Bot] }
+  let computers: [String: Computer]
+
+  static func load() -> Self? {
+    guard let group = Bundle.main.object(forInfoDictionaryKey: "BotkinsAppGroup") as? String, !group.isEmpty,
+          let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group),
+          let data = try? Data(contentsOf: folder.appendingPathComponent("widgets.json")) else { return nil }
+    return try? JSONDecoder().decode(Self.self, from: data)
+  }
+
+  func agent(_ id: String) -> (name: String, host: String?)? {
+    guard let split = id.firstIndex(of: "|"), let host = computers[String(id[..<split])] else { return nil }
+    let bot = String(id[id.index(after: split)...])
+    return host.bots.first(where: { $0.id == bot }).map { ($0.name, host.name) }
+  }
+}
+
+private func validAgentID(_ id: String) -> Bool {
+  let parts = id.split(separator: "|", omittingEmptySubsequences: false)
+  return parts.count == 2 && !parts[0].isEmpty && !parts[1].isEmpty
+}
+
 /// Only labels and stable IDs are returned to the picker. Host IDs keep saved shortcuts bound
 /// to the right pairing when two computers have identically named agents or models.
 private struct Catalog: Decodable {
@@ -64,12 +91,13 @@ struct ShortcutHost: AppEntity {
       return [.current] + listed
     }
     func entities(for identifiers: [String]) async throws -> [ShortcutHost] {
-      let options = [.current] + (try await load())
+      let labels = identifiers.contains(where: { $0 != ShortcutHost.current.id }) ? ShortcutLabels.load() : nil
       return try identifiers.map { id in
-        guard let host = options.first(where: { $0.id == id }) else {
+        if id == ShortcutHost.current.id { return .current }
+        guard !id.isEmpty, !id.contains("|") else {
           throw ShortcutError.message("Choose a computer that is still paired in Botkins.")
         }
-        return host
+        return ShortcutHost(id: id, name: labels?.computers[id]?.name ?? "Paired computer")
       }
     }
   }
@@ -111,13 +139,13 @@ struct ShortcutChatAgent: AppEntity {
       return [.primary] + listed
     }
     func entities(for identifiers: [String]) async throws -> [ShortcutChatAgent] {
-      var options: [ShortcutChatAgent] = [.primary]
-      for host in hosts(in: identifiers) { options += try await agents(on: host) }
+      let labels = identifiers.contains(where: { $0 != "primary" }) ? ShortcutLabels.load() : nil
       return try identifiers.map { id in
-        guard let agent = options.first(where: { $0.id == id }) else {
+        if id == "primary" { return .primary }
+        guard validAgentID(id) else {
           throw ShortcutError.message("Choose a Botkin that is still available on the selected computer.")
         }
-        return agent
+        return ShortcutChatAgent(id: id, name: labels?.agent(id)?.name ?? "Saved Botkin")
       }
     }
   }
@@ -168,11 +196,12 @@ struct ShortcutAgent: AppEntity {
       return [primary] + agents(catalog)
     }
     func entities(for identifiers: [String]) async throws -> [ShortcutAgent] {
-      var options: [ShortcutAgent] = [.primary]
-      for host in hosts(in: identifiers) { options += agents(try await Catalog.load(host: host)) }
+      let labels = identifiers.contains(where: { $0 != "primary" }) ? ShortcutLabels.load() : nil
       return try identifiers.map { id in
-        guard let agent = options.first(where: { $0.id == id }) else { throw ShortcutError.message("Choose an available agent in the shortcut.") }
-        return agent
+        if id == "primary" { return .primary }
+        guard validAgentID(id) else { throw ShortcutError.message("Choose an available agent in the shortcut.") }
+        let label = labels?.agent(id)
+        return ShortcutAgent(id: id, name: label?.name ?? "Saved agent", computer: label?.host)
       }
     }
   }

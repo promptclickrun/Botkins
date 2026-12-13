@@ -15,12 +15,15 @@ import type { LiveStatus } from "./live/types";
 import { livePhase, type VoiceCaption } from "./phase";
 import { liveWorkingSound, phoneWorkingLevel } from "./workingSound";
 import { effectiveLive } from "./botVoice";
+import { resolveVoiceTarget, type VoiceHostTarget } from "./host";
 import { createVoicePiPBridge, resolveBotPiPColors } from "./pip";
 import { callRoutes, voicePiP } from "../../../modules/botkins-audio";
 import { audioModule, keepAwakeModule } from "./native";
-import { useVoiceSupported, useVoiceSettings } from "./state";
+import { useVoiceCapability, useVoiceSettings, useVoiceSupported } from "./state";
 
 const UPDATE_APP = "Update the app to use this live voice.";
+const useHostCap: (capability: string, target?: VoiceHostTarget) => boolean =
+  typeof useVoiceCapability === "function" ? useVoiceCapability : (capability: string) => useCapability(capability);
 
 // Avatar clip names, not voice phases: the "talking" clip plays while the bot speaks.
 const AVATAR: Record<LiveStatus, AvatarState> = {
@@ -81,13 +84,22 @@ function sameDisplay(a: ReturnType<typeof display>, b: ReturnType<typeof display
  * tools and audio gate live in LiveSessionController, which the Watch can run without this hook.
  */
 export function useLiveSession({ chatId, botId, computer, typing }: { chatId: string; botId: string; computer?: string; typing: boolean }) {
-  const supported = useVoiceSupported();
-  const voice = useVoiceSettings();
+  const unified = useApp((state) => state.unified);
+  const primaryId = useApp((state) => state.pairing?.serverId ?? null);
+  const host = resolveVoiceTarget(
+    { chatId, botId, ...(computer !== undefined ? { hostId: computer } : {}) },
+    primaryId,
+    { unified },
+  );
+  const target: VoiceHostTarget = { hostId: host };
+  const supported = useVoiceSupported(target);
+  const voice = useVoiceSettings(target);
   const bot = useApp((state) => state.parts.bots?.find((item) => item.id === botId));
-  const own = bot?.voice?.live;
+  const ownOn = useHostCap("bot-voice-v1", target);
+  const own = ownOn ? bot?.voice?.live : undefined;
   const provider = voice ? effectiveLive(voice.live, own).provider : null;
-  const savesTurns = useCapability("voice-turns-v1");
-  const savesHistory = useCapability("voice-history-v1");
+  const savesTurns = useHostCap("voice-turns-v1", target);
+  const savesHistory = useHostCap("voice-history-v1", target);
   const request = useApp((state) => state.parts.live?.requests.find((item) => item.chatId === chatId));
   const { dark } = useTheme();
   const [state, setState] = useState(() => display({ ...INITIAL, savesTurns, savesHistory }));
@@ -104,9 +116,9 @@ export function useLiveSession({ chatId, botId, computer, typing }: { chatId: st
     return () => level.stopAnimation();
   }, [motion, typing, level]);
 
-  const ready = supported && !!computer;
+  const ready = supported && !!host;
   useEffect(() => {
-    if (!ready || !chatId || !botId) return;
+    if (!ready || !host || !chatId || !botId) return;
     if (!provider) {
       setState(display({ ...INITIAL, problem: "Pick a live voice in Settings › Voice.", status: "ended" }));
       return;
@@ -115,7 +127,7 @@ export function useLiveSession({ chatId, botId, computer, typing }: { chatId: st
       if (callRoutes?.setSpeaker) return callRoutes.setSpeaker(speaker);
       await audioModule()?.setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, shouldRouteThroughEarpiece: !speaker }).catch(() => {});
     });
-    const next = new LiveSessionController({ chatId, botId, computer, provider, kit, savesTurns, savesHistory });
+    const next = new LiveSessionController({ chatId, botId, computer: host, provider, kit, savesTurns, savesHistory });
     controller.current = next;
     const { name, look, dark: isDark } = pipMeta.current;
     const resolvedLook = lookOf(look ? { id: botId, look } : { id: botId });
@@ -135,7 +147,7 @@ export function useLiveSession({ chatId, botId, computer, typing }: { chatId: st
     pip.start({ status: INITIAL.status, muted: INITIAL.muted });
     let old = display(INITIAL);
     // The working sound replaces the silence while the bot thinks or runs a tool, and stops as soon as its voice is heard.
-    const workingLevel = phoneWorkingLevel(botId);
+    const workingLevel = phoneWorkingLevel(botId, undefined, undefined, host);
     // The working sound is not the person: the provider never hears it as them talking over the bot.
     const offSound = liveWorkingSound.onSound((ms) => {
       if (controller.current === next) next.holdMic(ms);
@@ -163,7 +175,7 @@ export function useLiveSession({ chatId, botId, computer, typing }: { chatId: st
         setState(current);
       }
     });
-    const micHandle = trackResource("mic", "useLiveSession", `live-voice:${provider}`, computer);
+    const micHandle = trackResource("mic", "useLiveSession", `live-voice:${provider}`, host);
     void next.start();
     return () => {
       pip.stop();
@@ -175,19 +187,19 @@ export function useLiveSession({ chatId, botId, computer, typing }: { chatId: st
       next.end();
       if (!callRoutes?.endCall) void audioModule()?.setAudioModeAsync({ allowsRecording: false, shouldRouteThroughEarpiece: false }).catch(() => {});
     };
-  }, [ready, chatId, botId, provider, savesHistory, savesTurns, computer, level]);
+  }, [ready, chatId, botId, provider, savesHistory, savesTurns, host, level]);
 
   const keepAwake = useAppActive(ready && state.started && state.status !== "ended");
   useEffect(() => {
     if (!keepAwake) return;
-    const awakeHandle = trackResource("keep-awake", "useLiveSession", "live-voice", computer ?? undefined);
+    const awakeHandle = trackResource("keep-awake", "useLiveSession", "live-voice", host ?? undefined);
     const module = keepAwakeModule();
     void module?.activateKeepAwakeAsync("live-voice").catch(() => {});
     return () => {
       awakeHandle.release();
       void module?.deactivateKeepAwake("live-voice").catch(() => {});
     };
-  }, [keepAwake, computer]);
+  }, [keepAwake, host]);
 
   const blocked = !supported ? UPDATE_APP + "." : state.problem;
   const failed = !!blocked && (state.status === "ended" || state.status === "starting" || !controller.current);

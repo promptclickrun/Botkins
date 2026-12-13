@@ -58,11 +58,6 @@ async function run(fields: Fields, signal: AbortSignal): Promise<string> {
     await startOpenShortcut(fields.host, fields.bot, fields.destination ?? "latest", signal, fields.botHost);
     return "";
   }
-  if (fields.action === "voice") {
-    const { startVoiceShortcut } = await import("./voice");
-    await startVoiceShortcut(fields.host, fields.bot, signal);
-    return "";
-  }
   const { shortcutLink } = await import("@/state/link");
   const { host, name, link } = await shortcutLink(fields.host);
   try {
@@ -95,25 +90,51 @@ async function run(fields: Fields, signal: AbortSignal): Promise<string> {
 }
 
 /** Foreground navigation/voice requests are claimed only by a mounted scene. Other work may run with no window. */
-export function listenForShortcuts(voice: boolean) {
+export function listenForShortcuts(voice: boolean, onVoice?: () => void) {
   if (!native) return;
   const bridge = native;
   const active = new Map<string, AbortController>();
+  let disposed = false;
+  let generation = 0;
   async function drain() {
-    if (voice && AppState.currentState !== "active") return;
+    if (disposed || (voice && AppState.currentState !== "active")) return;
+    const epoch = generation;
     for (const request of await bridge.take(voice)) {
+      if (disposed || epoch !== generation) {
+        void bridge.finish(request.id, "", "Shortcut cancelled.");
+        continue;
+      }
       const controller = new AbortController();
       active.set(request.id, controller);
       // A cancellation can arrive between the native claim and its delivery to JS.
       void (async () => {
+        const pending = () => bridge.isPending(request.id);
+        const call = request.action === "voice";
+        const timeout = call ? setTimeout(() => {
+          if (controller.signal.aborted) return;
+          controller.abort();
+          void voiceError("Your computer could not be reached. Try again.");
+        }, 9_000) : undefined;
+        async function voiceError(message: string) {
+          const { showToast } = await import("@/state/store");
+          if (await pending() && !disposed && epoch === generation && AppState.currentState === "active") showToast(message, "error");
+        }
         try {
-          if (await bridge.isPending(request.id)) {
-            const value = await run(request, controller.signal);
-            await bridge.finish(request.id, value, null);
+          if (!(await pending()) || controller.signal.aborted) return;
+          if (call) {
+            onVoice?.();
+            const { startVoiceShortcut } = await import("./voice");
+            await startVoiceShortcut(request.host, request.bot, controller.signal, pending);
+            await bridge.finish(request.id, "", null);
+          } else {
+            await bridge.finish(request.id, await run(request, controller.signal), null);
           }
         } catch (error) {
-          await bridge.finish(request.id, "", error instanceof Error ? error.message : "The shortcut could not finish.");
+          const message = error instanceof Error ? error.message : "The shortcut could not finish.";
+          if (call && !controller.signal.aborted) await voiceError(message);
+          await bridge.finish(request.id, "", message);
         } finally {
+          clearTimeout(timeout);
           active.delete(request.id);
         }
       })();
@@ -123,9 +144,21 @@ export function listenForShortcuts(voice: boolean) {
     if (event.finished) active.get(event.finished)?.abort();
     else void drain();
   });
-  const foreground = voice ? AppState.addEventListener("change", state => { if (state === "active") void drain(); }) : undefined;
+  function cancelForeground() {
+    generation++;
+    for (const [id, controller] of active) {
+      controller.abort();
+      void bridge.finish(id, "", "Shortcut cancelled.");
+    }
+  }
+  const foreground = voice ? AppState.addEventListener("change", state => {
+    if (state === "active") void drain();
+    else if (state === "background") cancelForeground();
+  }) : undefined;
   void drain();
   return () => {
+    disposed = true;
+    if (voice) cancelForeground();
     foreground?.remove();
     sub.remove();
   };

@@ -481,7 +481,7 @@ export function Composer({
   // One voice button. Live voice takes it when it is on (Settings › Voice); otherwise it talks by
   // turns: the phone listens, sends what was said, and reads the reply aloud. Neither is for a group chat.
   const liveReady = useLiveVoiceReady(botId);
-  const talkReady = useTalkReady();
+  const talkReady = useTalkReady(botId);
   const canVoice = useCan("chats", "voice") && !group && !!botId && (liveReady || talkReady);
   const talking = useTalk((talk) => talk.chatId === chatId && talk.phase !== "off");
   const teamworkOn = useSettings()?.teamwork;

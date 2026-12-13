@@ -199,6 +199,10 @@ struct StartBotkinsVoiceChat: AppIntent {
   static let title: LocalizedStringResource = "Start a Voice Chat"
   static let description = IntentDescription("Open a new chat and start talking with the selected bot.")
   static let openAppWhenRun = true
+  #if compiler(>=6.2)
+  @available(iOS 26.0, *)
+  static var supportedModes: IntentModes { .foreground(.immediate) }
+  #endif
   static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
 
   @Parameter(title: "Computer", description: "Which paired computer’s agents to list. Leave empty for the computer in use.")
@@ -210,10 +214,11 @@ struct StartBotkinsVoiceChat: AppIntent {
     }
   }
 
-  func perform() async throws -> some IntentResult {
-    var fields = try agent.fields(computer: computer)
-    fields["action"] = "voice"
-    _ = try await runShortcut(fields)
+  @MainActor func perform() async throws -> some IntentResult {
+    // Shortcuts may keep the scene inactive until perform returns. The authenticated
+    // intent only hands off; the mounted, active app owns navigation and audio.
+    try Task.checkCancellation()
+    try ShortcutRequests.enqueueVoice(agent.fields(computer: computer))
     return .result()
   }
 }

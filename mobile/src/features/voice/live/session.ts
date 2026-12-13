@@ -1,14 +1,15 @@
 // One provider session with one audio endpoint. React UI and the Watch companion both use this
 // controller, so transcript/history, tools and turn control cannot drift between devices.
-import type { LiveProvider } from "@/link/types";
+import type { Calls, LiveProvider } from "@/link/types";
 import { loadDevicePrefs, useDevicePrefs } from "@/state/devicePrefs";
-import { api, holdBackgroundLink } from "@/state/link";
+import { callHost, holdBackgroundLink } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
+import { unscopeId } from "@/state/unified";
 import { VoiceTurns } from "../../../../link-host/voice-history.mjs";
 import { CallOutput } from "./routing";
 import { callRoutes } from "../../../../modules/botkins-audio";
 import { VoiceHistoryWriter } from "./history";
-import { liveContext } from "./context";
+import { boundedLiveContext } from "./context";
 import { chatTools, type Kit, type Line, type LiveStatus, type LiveTransport, planFor, socketTransport, watchRtcTransport, webrtcTransport } from "./index";
 import type { Connect, InputMode, WatchRtcLike } from "./types";
 import { chatAccess } from "../chatAccess";
@@ -16,8 +17,7 @@ import { phoneProblemOf, type VoiceCaption } from "../phase";
 import { readLocation } from "../location";
 import { duplexAudio, webrtcModule } from "../native";
 import { loadPhoneVoice, usePhoneVoice } from "../prefs";
-import { effectiveLive } from "../botVoice";
-import { botVoiceOf, voiceSettings } from "../state";
+import { isVoiceHostActive, liveProviderFor, resolveVoiceHost, voiceSettings } from "../state";
 import { stopSpeech } from "../tts";
 
 const UPDATE_APP = "Update the app to use this live voice.";
@@ -70,8 +70,7 @@ export function companionLiveKit(duplex: LiveAudioEndpoint, watchRtc: WatchRtcLi
 }
 
 export function selectedLiveProvider(botId: string): LiveProvider | null {
-  const voice = voiceSettings();
-  return voice ? effectiveLive(voice.live, botVoiceOf(botId)?.live).provider : null;
+  return liveProviderFor(botId);
 }
 
 export class LiveSessionController {
@@ -80,6 +79,7 @@ export class LiveSessionController {
   private transport: LiveTransport | null = null;
   private offs: (() => void)[] = [];
   private sessionId: string | null = null;
+  private remoteEnded = false;
   private writer: VoiceHistoryWriter | null = null;
   private ended = false;
   private started = false;
@@ -87,8 +87,18 @@ export class LiveSessionController {
   private errorTimer: ReturnType<typeof setTimeout> | null = null;
   private output = new CallOutput();
   private lastMeter = 0;
+  private readonly hostId: string | null;
+  private readonly rawChatId: string;
+  private readonly rawBotId: string;
 
   constructor(private readonly options: LiveSessionOptions) {
+    this.hostId = resolveVoiceHost({
+      chatId: options.chatId,
+      botId: options.botId,
+      hostId: options.computer,
+    });
+    this.rawChatId = unscopeId(options.chatId);
+    this.rawBotId = unscopeId(options.botId);
     this.state = {
       status: "starting",
       problem: null,
@@ -125,11 +135,14 @@ export class LiveSessionController {
     for (const listener of this.listeners) listener(this.state);
   }
 
-  private sameComputer = () => useApp.getState().pairing?.serverId === this.options.computer;
+  private sameComputer = () => isVoiceHostActive(this.hostId);
 
   private endRemote(id: string) {
-    void this.writer?.flush().then(() => {
-      if (this.sameComputer()) return api["link.voice.endLive"](id);
+    const hostId = this.hostId;
+    if (!hostId || this.remoteEnded) return;
+    this.remoteEnded = true;
+    void (this.writer?.flush() ?? Promise.resolve()).then(() => {
+      if (this.sameComputer()) return callHost<void>(hostId, "link.voice.endLive", id);
     }).catch(() => {});
   }
 
@@ -180,24 +193,33 @@ export class LiveSessionController {
   async start() {
     if (this.started || this.ended) return;
     this.started = true;
-    const { chatId, botId, provider } = this.options;
+    const { chatId, provider } = this.options;
+    const hostId = this.hostId;
+    if (!hostId || !this.sameComputer()) {
+      this.end("That computer is not connected.");
+      return;
+    }
     const plan = planFor(provider, this.options.kit);
     if (!plan) {
-      this.update({ status: "ended", problem: UPDATE_APP });
-      void this.options.kit.duplex?.stop().catch(() => {});
+      this.end(UPDATE_APP);
       return;
     }
     stopSpeech();
     this.releaseBackgroundHold ??= holdBackgroundLink(this.options.kit.watchRtc ? "watch" : "voice");
+    this.offs.push(
+      useApp.subscribe(() => {
+        if (!this.ended && !this.sameComputer()) this.end("The computer is no longer connected.");
+      }),
+    );
     this.update({ started: true });
 
     const writer = new VoiceHistoryWriter(
       async (line) => {
         if (!this.sameComputer()) throw new Error("Computer changed.");
         if (line.who === "bot" && this.sessionId) {
-          await api.recordVoiceLine(chatId, line.id, line.text, line.final, { role: "assistant", sessionId: this.sessionId, afterVoiceId: line.afterVoiceId });
+          await callHost<void>(hostId, "recordVoiceLine", this.rawChatId, line.id, line.text, line.final, { role: "assistant", sessionId: this.sessionId, afterVoiceId: line.afterVoiceId });
         } else {
-          await api.recordVoiceLine(chatId, line.id, line.text, line.final);
+          await callHost<void>(hostId, "recordVoiceLine", this.rawChatId, line.id, line.text, line.final);
         }
       },
       () => showToast("Couldn't save a voice message to this chat.", "error"),
@@ -226,7 +248,7 @@ export class LiveSessionController {
     const inputItem = (item: string) => {
       if (this.sessionId && this.options.savesTurns && provider !== "codex") history().start("input-" + item);
     };
-    const run = chatTools(chatAccess(chatId), undefined, (text) => {
+    const run = chatTools(chatAccess(chatId, hostId), undefined, (text) => {
       if (this.options.savesTurns && this.sessionId) return history().claim();
       if (!lastSpeech || lastSpeech.id === claimed || lastSpeech.text.trim() !== text.trim()) return;
       claimed = lastSpeech.id;
@@ -234,39 +256,89 @@ export class LiveSessionController {
     });
     let held: LiveTransport | null = null;
     try {
-      await loadPhoneVoice();
-      const mode = usePhoneVoice.getState().liveInput;
-      this.update({ input: mode });
-      const where = loadDevicePrefs()
-        .then(() => liveContext(useDevicePrefs.getState().sources, readLocation))
-        .catch(() => undefined);
-      if (this.ended || !this.sameComputer()) return;
+      // Load local voice prefs and optional bounded location concurrently so neither serializes call startup.
+      const voicePrefsReady = loadPhoneVoice().catch(() => {});
+      const contextReady = boundedLiveContext(
+        () => loadDevicePrefs().then(() => useDevicePrefs.getState().sources),
+        readLocation,
+      ).catch(() => undefined);
+      // Keep the local track closed until the saved input mode is known. No
+      // peer can receive audio before negotiation has applied that mode.
+      let mode: InputMode = "push";
+      const syncMode = (target: LiveTransport | null) => {
+        const loaded = usePhoneVoice.getState().liveInput;
+        if (loaded !== mode) {
+          mode = loaded;
+          target?.setInput(mode);
+        }
+        if (this.state.input !== mode) this.update({ input: mode });
+      };
+
+      if (this.ended || !this.sameComputer()) {
+        if (!this.ended) this.end("The computer is no longer connected.");
+        return;
+      }
       if (plan === "offer") {
         const negotiate = async (sdp: string) => {
-          const context = await where;
+          const context = await contextReady;
           if (this.ended || !this.sameComputer()) throw new Error("The call has ended.");
-          const session = await api["link.voice.live"]({ chatId, botId, provider, sdp, ...(context && { context }) });
+          const session = await callHost<ReturnType<Calls["link.voice.live"]>>(hostId, "link.voice.live", {
+            chatId: this.rawChatId,
+            botId: this.rawBotId,
+            provider,
+            sdp,
+            ...(context && { context }),
+          });
           this.sessionId = session.id;
-          if (this.ended) {
+          if (this.ended || !this.sameComputer()) {
+            this.endRemote(session.id);
+            throw new Error("The call has ended.");
+          }
+          await voicePrefsReady;
+          syncMode(held);
+          if (this.ended || !this.sameComputer()) {
             this.endRemote(session.id);
             throw new Error("The call has ended.");
           }
           if (session.kind !== "webrtc") throw new Error(UPDATE_APP + ".");
           return session;
         };
+        const language = voiceSettings({ hostId })?.stt.language;
         const next = this.options.kit.watchRtc
-          ? watchRtcTransport(this.options.kit, negotiate, run, voiceSettings()?.stt.language, provider)
-          : webrtcTransport(this.options.kit, negotiate, run, voiceSettings()?.stt.language, provider);
+          ? watchRtcTransport(this.options.kit, negotiate, run, language, provider)
+          : webrtcTransport(this.options.kit, negotiate, run, language, provider);
         held = next;
         next.setInput(mode);
         this.attach(next, { heard, inputItem });
+        void voicePrefsReady.then(() => {
+          if (!this.ended && held === next) syncMode(next);
+        });
         await next.start();
       } else {
-        const context = await where;
-        if (this.ended || !this.sameComputer()) return;
-        const session = await api["link.voice.live"]({ chatId, botId, provider, ...(context && { context }) });
+        const context = await contextReady;
+        if (this.ended || !this.sameComputer()) {
+          if (!this.ended) this.end("The computer is no longer connected.");
+          return;
+        }
+        const session = await callHost<ReturnType<Calls["link.voice.live"]>>(hostId, "link.voice.live", {
+          chatId: this.rawChatId,
+          botId: this.rawBotId,
+          provider,
+          ...(context && { context }),
+        });
         this.sessionId = session.id;
-        if (this.ended) return this.endRemote(session.id);
+        if (this.ended || !this.sameComputer()) {
+          this.endRemote(session.id);
+          if (!this.ended) this.end("The computer is no longer connected.");
+          return;
+        }
+        await voicePrefsReady;
+        syncMode(null);
+        if (this.ended || !this.sameComputer()) {
+          this.endRemote(session.id);
+          if (!this.ended) this.end("The computer is no longer connected.");
+          return;
+        }
         const next = socketTransport(session, this.options.kit, run);
         if (!next) throw new Error(UPDATE_APP);
         held = next;
