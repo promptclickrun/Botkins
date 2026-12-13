@@ -8,12 +8,14 @@ import { useEffect, useId, useState } from "react";
 import { Switch } from "glisse";
 import { personLine, PREFERENCES_HELP, PREFERENCES_TITLE, proactiveStanding, WIZARD, type ProactiveViewer } from "../desktop/link/proactive-words.mjs";
 import { ProfileFileEditor } from "./BotProfileFiles";
+import { openBotPage } from "./access";
 import { hasProactiveTeam } from "./AlertActions";
+import { canManageUpkeepLimit } from "./BotLearning";
 import { useAsk } from "./Pages";
 import ProactiveSetup from "./ProactiveSetup";
 import { errorText } from "./SettingsRows";
 import { memberTeam, teamCan } from "./teamAccess";
-import { logWords } from "./shared/proactiveLog";
+import { isBudgetHold, logWords } from "./shared/proactiveLog";
 import type { Bot, ProactiveBot, ProactiveBotSettings, ProactiveLog, ProactivePatch, ProactivePerson, ProactiveWatch, State } from "./types";
 import "./records.css";
 import "./access.css";
@@ -50,7 +52,17 @@ export const showsProactive = (state: State, bot: Bot) => {
 };
 
 /** The bot page's Proactive card. `setUpNow` opens the setup steps as the card appears (the shell's `proactiveSetup`). */
-export default function BotProactive({ state, bot, setUpNow }: { state: State; bot: Bot; setUpNow?: boolean }) {
+export default function BotProactive({
+  state,
+  bot,
+  setUpNow,
+  openUpkeepLimit,
+}: {
+  state: State;
+  bot: Bot;
+  setUpNow?: boolean;
+  openUpkeepLimit?: () => void;
+}) {
   const learning = !state.remote?.using || state.remote.using.capabilities?.includes("proactive-learning-v1");
   // The rules are the bot's PROACTIVE_PREFERENCES.md, which only the owner edits whole. A computer from before it keeps the rules box.
   const preferences = !state.remote?.using || state.remote.using.capabilities?.includes("bot-profile-files-v1");
@@ -83,6 +95,8 @@ export default function BotProactive({ state, bot, setUpNow }: { state: State; b
   const standing = proactiveStanding(state.proactive, entry, me);
   const paused = standing === "paused";
   const log: ProactiveLog[] = p.log ?? [];
+  const canChangeUpkeepLimit = canManageUpkeepLimit(state, bot);
+  const goUpkeepLimit = () => (openUpkeepLimit ? openUpkeepLimit() : openBotPage(bot.id, { detail: "learning", focus: "upkeepLimit" }));
   const watched = p.watch.filter((w) => learning || w !== "context");
   const watches = WATCH.filter((w) => (learning || w.id !== "context") && (owner || w.id !== "tasks"));
   const names = new Map((state.team?.people ?? []).map((person) => [person.id, person.name]));
@@ -309,10 +323,19 @@ export default function BotProactive({ state, bot, setUpNow }: { state: State; b
             <ul className="muted">
               {log.slice(0, 5).map((line) => {
                 const { title, detail } = logWords(line);
+                const showLimitAction = canChangeUpkeepLimit && isBudgetHold(line);
                 return (
                   <li key={line.runId}>
                     {new Date(line.at).toLocaleString([], { dateStyle: "short", timeStyle: "short" })} · {title} · {detail}
                     {line.said ? " · " + line.said : ""}
+                    {showLimitAction && (
+                      <>
+                        {" "}
+                        <button type="button" className="linkbutton" onClick={goUpkeepLimit}>
+                          Change upkeep limit
+                        </button>
+                      </>
+                    )}
                   </li>
                 );
               })}

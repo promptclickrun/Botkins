@@ -69,6 +69,8 @@ const learningText = (view) => {
     const spend = Number(view.upkeepSpendToday ?? 0).toFixed(2);
     const cap = Number(view.upkeepDailyCap ?? 0.25).toFixed(2);
     lines.push("Background upkeep: " + upkeepState + ". Today's spend: $" + spend + " / $" + cap + (view.upkeepLimitFrom === "bot" ? " (this bot's cap)" : "") + ".");
+    if (view.upkeepLearningPaused) lines.push("Learning paused. Remaining funds are reserved for alerts.");
+    if (view.upkeepBudgetReached) lines.push("Daily upkeep limit reached. To change it: botkins bots learning " + botWord(view.name) + " --upkeep-limit <usd|default>");
   }
   lines.push("Changes per review: " + view.maxChanges + (view.maxChangesFrom === "bot" ? " (this bot's own)" : view.maxChangesFrom === "computer" ? " (the computer's default)" : " (the default)") + ".");
   if (view.lastRetro) lines.push("Last review: " + view.lastRetro.at.slice(0, 16).replace("T", " ") + " (" + view.lastRetro.mode + ", " + (view.lastRetro.status ?? "done") + ")" + (view.lastRetro.error ? ": " + safe(view.lastRetro.error) : "") + ".");
@@ -622,7 +624,8 @@ export const botsCommands = {
               entry.topic ? "Topic: " + safe(entry.topic) : null,
               "Sources: " + (entry.sources?.length ? entry.sources.map((s) => safe(s.tool)).join(", ") : "none"),
               "Candidates: " + (entry.candidates?.length ?? 0),
-              entry.filters?.length ? "Filters: " + entry.filters.map((f) => f.name + "=" + f.result + (f.reason ? "(" + safe(f.reason) + ")" : "")).join(", ") : null,
+              entry.filters?.length ? "Filters: " + entry.filters.map((f) => f.name + "=" + f.result + (f.reason ? "(" + safe(f.reason) + ")" : "") + (f.detailCode ? ": " + safe(f.detailCode) : "")).join(", ") : null,
+              entry.filters?.some((f) => f.detailCode === "budget_reached") ? "To change the daily limit: botkins bots learning " + botWord(ref) + " --upkeep-limit <usd|default>" : null,
             ].filter(Boolean).join("\n") : "No proactive trace found for that run.");
             return;
           }
@@ -646,7 +649,7 @@ export const botsCommands = {
                   entry.outcome,
                   entry.wakeReason,
                   (entry.sources ?? []).map((s) => safe(s.tool)).join(", ") || "-",
-                  (entry.filters ?? []).map((f) => f.name + ":" + f.result).join(", ") || "-",
+                  (entry.filters ?? []).map((f) => f.name + ":" + f.result + (f.detailCode ? ":" + safe(f.detailCode) : "")).join(", ") || "-",
                   entry.runId ?? entry.id,
                 ]),
               )

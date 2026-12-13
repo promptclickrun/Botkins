@@ -1,4 +1,4 @@
-import { Children, isValidElement, useState, type ReactNode } from "react";
+import { Children, isValidElement, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
   AudioLines,
@@ -49,14 +49,14 @@ import { isRoutineChat } from "../desktop/link/routine-chat.mjs";
 import { BotRoutines, routineItems } from "./Routines";
 import BotAccess from "./BotAccess";
 import BotProactive, { showsProactive } from "./BotProactive";
-import BotLearning, { hasLearning } from "./BotLearning";
+import BotLearning, { canManageUpkeepLimit, hasLearning } from "./BotLearning";
 import BotVoiceCard from "./BotVoiceCard";
 import BotCredentials from "./BotCredentials";
 import BotIntegrations from "./BotIntegrations";
 import BotMemory from "./BotMemory";
 import BotProfileFiles from "./BotProfileFiles";
 import BotTools from "./BotTools";
-import { grantSummary } from "./access";
+import { grantSummary, type BotPageTarget } from "./access";
 import { memberTeam, teamCan } from "./teamAccess";
 import { takeBotView } from "./Settings";
 import { activityRows, activityWhen, counted, detailForView, type ActivityRow, type BotDetail, type BotGroup } from "./botPageModel";
@@ -112,7 +112,7 @@ function SettingGroup({ label, children }: { label: BotGroup; children: ReactNod
 /** The bot's Settings as grouped rows: Brain, Knowledge, Actions, Safety and Advanced. */
 function BotSettingsRows({ state, bot, panels, open }: { state: State; bot: Bot; panels: number; open: (detail: BotDetail) => void }) {
   const member = memberTeam(state);
-  const owner = !member && !state.remote?.using?.member;
+  const owner = !member && !state.remote?.using?.member && !bot.hostMember;
   const manages = teamCan(state, "agents", "manage");
   const model = bot.model ? modelName(bot.model) : "Default";
   const routineCount = routineItems(state, bot.id).length;
@@ -173,7 +173,7 @@ function BotSettingsRows({ state, bot, panels, open }: { state: State; bot: Bot;
       </SettingGroup>
       <SettingGroup label="Advanced">
         {owner && <SettingRow icon={SlidersHorizontal} tile="rose" title="Tool loading" value={toolPolicy ? "Always, on demand or off" : "Update the computer"} onClick={() => open("tools")} />}
-        {owner && hasLearning(state) && <SettingRow icon={TrendingUp} tile="rose" title="Self-improvement" value={bot.learning?.on === false ? "Off" : "On"} onClick={() => open("learning")} />}
+        {owner && hasLearning(state, bot) && <SettingRow icon={TrendingUp} tile="rose" title="Self-improvement" value={bot.learning?.on === false ? "Off" : "On"} onClick={() => open("learning")} />}
       </SettingGroup>
     </div>
   );
@@ -307,6 +307,7 @@ export default function BotProfile({
   actions,
   back,
   proactiveSetup,
+  target,
   routines,
 }: {
   state: State;
@@ -315,6 +316,8 @@ export default function BotProfile({
   back: () => void;
   /** Opens the setup steps of the bot's Proactive agent as the page appears (the shell's `actions.proactiveSetup`). */
   proactiveSetup?: boolean;
+  /** Opens a specific bot-page detail (and optional focus target) when requested from outside. */
+  target?: BotPageTarget & { n: number };
   /** Opens the Routines page on a routine, a bot's routines or a new routine. */
   routines?: (target: { id?: string; botId?: string; create?: boolean }) => void;
 }) {
@@ -341,8 +344,34 @@ export default function BotProfile({
   const [saved, setSaved] = useState(false);
   const [templateNote, setTemplateNote] = useState("");
   const dialogs = useAsk();
+  const owner = !memberTeam(state) && !state.remote?.using?.member && !bot.hostMember;
+  const canOpenLearning = owner && hasLearning(state, bot);
+  const canOpenUpkeepLimit = canManageUpkeepLimit(state, bot);
+  const targetDetail = target?.detail && (target.detail !== "learning" || canOpenLearning) ? target.detail : undefined;
   // The detail open in the Settings panel: an older "open Memory / Tools / Capabilities" lands on it, as does Proactive's setup.
-  const [detail, setDetail] = useState<BotDetail | undefined>(() => detailForView(takeBotView()) ?? (proactiveSetup ? "proactive" : undefined));
+  const [detail, setDetail] = useState<BotDetail | undefined>(() => targetDetail ?? detailForView(takeBotView()) ?? (proactiveSetup ? "proactive" : undefined));
+  const [focusLimit, setFocusLimit] = useState(() => (target?.focus === "upkeepLimit" && canOpenUpkeepLimit ? 1 : 0));
+  const handledTargetRef = useRef(target?.n ?? 0);
+  useEffect(() => {
+    if (!target) {
+      handledTargetRef.current = 0;
+      return;
+    }
+    if (target.n === handledTargetRef.current) return;
+    handledTargetRef.current = target.n;
+    if (targetDetail) setDetail(targetDetail);
+    if (target.focus === "upkeepLimit" && canOpenUpkeepLimit) setFocusLimit((n) => n + 1);
+  }, [target, targetDetail, canOpenUpkeepLimit]);
+  const openDetail = (next: BotDetail | undefined) => {
+    if (next !== "learning") setFocusLimit(0);
+    setDetail(next);
+  };
+  const openUpkeepLimit = canOpenUpkeepLimit
+    ? () => {
+        setDetail("learning");
+        setFocusLimit((n) => n + 1);
+      }
+    : undefined;
   const primary = state.bots[0]?.id === bot.id;
   const activity = botActivity(state, bot.id);
   const status = activityLabel(activity);
@@ -479,9 +508,9 @@ export default function BotProfile({
         </div>
 
         <div className="profile-side bot-settings-panel">
-          {detail ? (
+          {detail && (detail !== "learning" || canOpenLearning) ? (
             <section className="bot-detail" aria-labelledby="bot-detail-title">
-              <button type="button" className="link-button bot-detail-back" onClick={() => setDetail(undefined)}>
+              <button type="button" className="link-button bot-detail-back" onClick={() => openDetail(undefined)}>
                 <ArrowLeft size={15} aria-hidden="true" />
                 Settings
               </button>
@@ -682,19 +711,19 @@ export default function BotProfile({
                   <BotProfileFiles bot={bot} />
                 </section>
               )}
-              {detail === "apps" && <BotApps state={state} bot={bot} openTools={() => setDetail("tools")} />}
+              {detail === "apps" && <BotApps state={state} bot={bot} openTools={() => openDetail("tools")} />}
               {detail === "routines" && routines && <BotRoutines state={state} bot={bot} open={routines} />}
-              {detail === "proactive" && <BotProactive state={state} bot={bot} setUpNow={proactiveSetup} />}
+              {detail === "proactive" && <BotProactive state={state} bot={bot} setUpNow={proactiveSetup} openUpkeepLimit={openUpkeepLimit} />}
               {detail === "access" && <BotAccess state={state} bot={bot} />}
               {detail === "tools" && (
                 <section className="profile-card">
                   <BotTools bot={bot} supported={!state.remote?.using || state.remote.using.capabilities.includes("tool-policy-v1")} />
                 </section>
               )}
-              {detail === "learning" && <BotLearning state={state} bot={bot} openChat={actions.open} />}
+              {detail === "learning" && canOpenLearning && <BotLearning state={state} bot={bot} openChat={actions.open} focusUpkeepLimit={focusLimit} />}
             </section>
           ) : (
-            <BotSettingsRows state={state} bot={bot} panels={panels} open={setDetail} />
+            <BotSettingsRows state={state} bot={bot} panels={panels} open={openDetail} />
           )}
           {/* The rest of what the bot's ⋯ menu does, as rows, as on the phone's bot page. */}
           <section className="page-section profile-manage" aria-labelledby="bot-manage-title">

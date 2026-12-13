@@ -1,4 +1,5 @@
 // The renderer's copy of desktop/access.mjs, for showing who can use what. The main process enforces it.
+import type { BotDetail } from "./botPageModel";
 import type { Bot, BotAccessGrant, Chat, Project, State } from "./types";
 
 export const grantOf = (bot: Bot): BotAccessGrant => ({
@@ -37,7 +38,12 @@ export function grantSummary(state: State, bot: Bot) {
   const p = a.projects.filter((id) => state.projects?.some((x) => x.id === id)).length;
   return p ? p + (p === 1 ? " project" : " projects") : "No projects";
 }
+export type BotPageTarget = {
+  botId: string;
+  detail?: BotDetail;
+  focus?: "upkeepLimit";
+};
 /** Asks the app shell to open a bot's page (from Settings, which has no navigation of its own). */
-export function openBotPage(botId: string) {
-  window.dispatchEvent(new CustomEvent("botkins-open-bot", { detail: botId }));
+export function openBotPage(botId: string, target?: Omit<BotPageTarget, "botId">) {
+  window.dispatchEvent(new CustomEvent<string | BotPageTarget>("botkins-open-bot", { detail: target ? { botId, ...target } : botId }));
 }

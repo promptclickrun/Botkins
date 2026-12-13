@@ -183,6 +183,8 @@ test("verification uses the configured, disposable upkeep session and observes t
   const held = ws.proactive.view("pip").log[0];
   assert.equal(held.reason, "verifier_unavailable");
   assert.equal(held.budgetReached, true);
+  assert.equal(held.detailCode, "budget_reached");
+  assert.equal(readTraces(ws, "pip")[0].candidates[0].detailCode, "budget_reached");
   assert.equal(ws.proactive.view("pip").pings, 1);
 });
 
@@ -226,6 +228,8 @@ test("an unavailable verifier holds the alert and reports a safe reason in Setti
     assert.equal(log.budgetReached, undefined);
     const trace = readTraces(ws, "pip")[0];
     assert.equal(trace.candidates[0].reason, "verifier_unavailable");
+    assert.equal(log.detailCode, { missing: "no_model", exception: "provider_failed", invalid: "invalid_json" }[mode]);
+    assert.equal(trace.candidates[0].detailCode, log.detailCode);
     assert.doesNotMatch(JSON.stringify([trace, log]), /PRIVATE_CHECK_DATA/);
   }
   assert.equal(calls, 2, "no provider call when no effective upkeep model exists");
@@ -359,14 +363,15 @@ test("trace JSONL enforces URL hygiene, 30-day retention pruning, and 1 MiB size
         { tool: "calendar__list", evidenceId: "ev-1", url: "https://user:pass@calendar.example/event/1?api_key=secret&q=private#details" },
         { tool: "evil__tool", evidenceId: "ev-2", url: "javascript:alert(1)" },
       ],
-      candidates: [{ id: "c1", status: "selected", verification: { status: "verified" } }],
-      filters: [{ name: "verification", result: "pass" }],
+      candidates: [{ id: "c1", status: "selected", verification: { status: "verified" }, refIssue: "PRIVATE", repair: "PRIVATE", detailCode: "PRIVATE" }],
+      filters: [{ name: "verification", result: "pass", detailCode: "PRIVATE" }],
       outcome: "alerted",
       topic: "Flight check-in",
     },
     now,
   );
   assert.equal(rec.sources[0].url, "https://calendar.example/event/1");
+  assert.doesNotMatch(JSON.stringify(rec), /PRIVATE/);
   assert.equal(rec.sources[1].url, undefined, "unsafe url scheme rejected");
   assert.equal(rec.source.url, "https://calendar.example/event/1");
 

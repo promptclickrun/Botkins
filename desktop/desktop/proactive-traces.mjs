@@ -18,6 +18,7 @@ import {
 } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { failureWords } from "./upkeep-failure.mjs";
 
 export const PROACTIVE_TRACES_CAPABILITY = "proactive-traces-v1";
 export const TRACES_FILE = "traces.jsonl";
@@ -48,6 +49,12 @@ const TRACE_FILTER_NAMES = new Set([
   "run",
 ]);
 const TRACE_FILTER_STAGES = new Set(["term", "model", "error"]);
+const REPAIRS = new Set(["record_path", "quote_mismatch"]);
+const VERIFICATION_DETAILS = new Set([
+  ...Object.keys(failureWords), ...REPAIRS, "invalid_verdict", "repair_changed", "no_primary", "missing_read",
+  "source_role", "source_restricted", "unsupported_claim", "uncited_claim", "other_record", "personal_only",
+  "missing_anchor", "claim_coverage", "upkeep_disabled", "packet_too_large", "no_model", "empty_reply", "invalid_json", "primary_available",
+]);
 export const TRACE_REASON_CODES = new Set([
   "secondary_only",
   "unverified",
@@ -295,6 +302,9 @@ function sanitizeCandidate(entry, validSourceIds) {
     ...(refs.length && { refs }),
     ...(score !== undefined && { score }),
     ...(verification && { verification }),
+    ...(entry.refIssue === "uncited_evidence_id" && { refIssue: entry.refIssue }),
+    ...(REPAIRS.has(entry.repair) && { repair: entry.repair }),
+    ...(VERIFICATION_DETAILS.has(entry.detailCode) && { detailCode: entry.detailCode }),
     ...(filter && { filter }),
     ...(reason && { reason }),
   };
@@ -324,6 +334,7 @@ function sanitizeFilter(entry) {
     result,
     ...(count !== undefined && { count }),
     ...(stage && { stage }),
+    ...(VERIFICATION_DETAILS.has(entry.detailCode) && { detailCode: entry.detailCode }),
     ...(reason && { reason }),
   };
 }
