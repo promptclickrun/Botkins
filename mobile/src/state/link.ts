@@ -1,6 +1,4 @@
-// The app's one link to the computer in use: pairing, the saved pairings, calls, and the watched
-// chats. A phone can be paired with several computers (src/state/computers.ts has the list's logic);
-// it follows one at a time, and the others stay paired.
+// The active link, or one link per included computer in Unified view.
 import * as Crypto from "expo-crypto";
 import * as Device from "expo-device";
 import { fetch as expoFetch } from "expo/fetch";
@@ -78,9 +76,11 @@ type PooledHost = {
 };
 const pool = new Map<string, PooledHost>();
 const allClients = (): LinkClient[] => (pool.size > 0 ? [...pool.values()].map((entry) => entry.client) : client ? [client] : []);
-const stopPool = () => {
-  for (const entry of pool.values()) entry.client.stop();
+const stopFollowing = () => {
+  const retiring = allClients();
   pool.clear();
+  client = null;
+  for (const c of retiring) c.stop();
 };
 function includedPairings(): Pairing[] {
   const excluded = new Set(usePrefs.getState().excludedUnifiedHosts);
@@ -227,7 +227,7 @@ const syncWaiters = new Set<() => void>();
 // resting the link and closing the relay WebSocket cleanly, unless active background work (uploads,
 // voice/call, Watch voice, or a push wake) holds the socket open.
 const background = createBackgroundController({
-  initialState: AppState.currentState ?? "active",
+  initialState: AppState.currentState ?? "unknown",
   onBackground: () => {
     partsBatcher.flush();
     // Nothing scrolls in the background, and the app may not come back: write now.
@@ -240,7 +240,6 @@ const background = createBackgroundController({
     fetcher.rest({ force: true });
   },
   onWake: () => {
-    nearbyPace.reset();
     void retrySavedStorage();
     // Give the returning screen time to reclaim its cached page, and prime the last foreground chat
     // immediately so the single wake sync pulls its delta instead of waiting for React to remount.
@@ -250,7 +249,10 @@ const background = createBackgroundController({
     if (AppState.currentState === "active" && watched.shown().length === 0 && !primed && lastForegroundChat) {
       primeChat(lastForegroundChat.id, { ttlMs: RETURN_GRACE_MS, withReply: false });
     }
-    for (const c of allClients()) c.wake();
+    for (const c of allClients()) {
+      nearbyPace.get(c)?.reset();
+      c.wake();
+    }
   },
 });
 
@@ -268,14 +270,17 @@ export function wakeForNotification() {
   background.wake();
 }
 
+function startResting() {
+  return background.sleeping || (background.appState === "background" && !background.held);
+}
+
 function follow(pairing: Pairing) {
-  stopPool();
-  client?.stop();
+  stopFollowing();
   partsBatcher.clear();
   // A chat kept from the computer followed until now is not one of this computer's.
   watched.release();
   seed = null;
-  client = new LinkClient(pairing, {
+  const active = new LinkClient(pairing, {
     fetch: fetcher,
     streamAppends: true,
     separateThinking: true,
@@ -288,24 +293,28 @@ function follow(pairing: Pairing) {
     textStreaming: (route) => textMode(useChatPrefs.getState().textStreaming && AppState.currentState === "active" && followedReplies().length > 0,
       route, useApp.getState().parts.meta?.capabilities),
     onParts: (incoming) => {
+      if (client !== active) return;
       if (incoming.meta) adoptName(pairing.serverId, incoming);
       partsBatcher.push(incoming);
     },
     onState: (link) => {
+      if (client !== active) return;
       useApp.setState({ link, unified: false, unifiedHosts: [] });
-      if (link === "online") nearbyPace.reset();
+      if (link === "online") nearbyPace.get(active)?.reset();
       // This phone was removed: nothing the computer showed it stays readable on it.
       if (link === "revoked") void chatCache.forgetServer(pairing.serverId);
     },
-    onUnreachable: () => void lookNearby(pairing.serverId),
-    onRoute: (route) => useApp.setState({ route }),
+    onUnreachable: () => void lookNearby(pairing.serverId, active),
+    onRoute: (route) => { if (client === active) useApp.setState({ route }); },
     onSync: () => {
+      if (client !== active) return;
       // Whoever waits for this sync (a wake task) reads the store next: give it the buffered text too.
       if (syncWaiters.size) partsBatcher.flush();
       for (const done of [...syncWaiters]) done();
     },
-    check: () => fetcher.check(),
+    check: (entry) => fetcher.check(undefined, entry),
     onHosts: (hosts) => {
+      if (client !== active) return;
       const next = { ...pairing, hosts };
       if (activeProfilePairing?.serverId === next.serverId) {
         activeProfilePairing = next;
@@ -320,15 +329,14 @@ function follow(pairing: Pairing) {
       void savePairing(next).catch(() => {});
     },
   });
+  client = active;
   publishWatch();
   publishReasoningWatch();
-  client.start({ resting: AppState.currentState !== "active" });
+  client.start({ resting: startResting() });
 }
 
 function followUnified() {
-  stopPool();
-  client?.stop();
-  client = null;
+  stopFollowing();
   partsBatcher.clear();
   watched.release();
   const primary = currentOf(kept);
@@ -339,7 +347,7 @@ function followUnified() {
     follow(primary);
     return;
   }
-  const resting = AppState.currentState !== "active";
+  const resting = startResting();
   for (const pairing of targets) {
     // A computer's boot cache stands in for it until it syncs live (unified.ts isUsableHost).
     const cachedSlice = seed?.hosts.find((host) => host.serverId === pairing.serverId);
@@ -370,7 +378,7 @@ function followUnified() {
           entry.parts.meta?.capabilities,
         ),
       onParts: (incoming) => {
-        if (pool.get(pairing.serverId) !== entry) return;
+        if (pool.get(pairing.serverId) !== entry || entry.link === "revoked") return;
         if (incoming.meta) adoptName(pairing.serverId, incoming);
         const name = (incoming.meta as { name?: string } | undefined)?.name || entry.parts.meta?.name || entry.pairing.name || "Computer";
         const scoped = scopePartsForHost(incoming, pairing.serverId, name, primaryId);
@@ -407,23 +415,31 @@ function followUnified() {
       onState: (link) => {
         if (pool.get(pairing.serverId) !== entry || entry.link === link) return;
         entry.link = link;
-        if (link === "online") nearbyPace.reset();
-        if (link === "revoked") void chatCache.forgetServer(pairing.serverId);
+        if (link === "online") nearbyPace.get(entry.client)?.reset();
+        if (link === "revoked") {
+          entry.synced = false;
+          entry.cached = false;
+          entry.parts = {};
+          forgetCached(pairing.serverId);
+        }
         refreshUnifiedStatus();
         pushMergedUnifiedParts();
       },
-      onUnreachable: () => void lookNearby(pairing.serverId),
+      onUnreachable: () => void lookNearby(pairing.serverId, entry.client),
       onRoute: (route) => {
+        if (pool.get(pairing.serverId) !== entry) return;
         if (pairing.serverId === primaryId) useApp.setState({ route });
         // Another computer's page reads its route (`hostView`): redraw it when the route changes.
         else refreshUnifiedStatus();
       },
       onSync: () => {
+        if (pool.get(pairing.serverId) !== entry) return;
         if (syncWaiters.size) partsBatcher.flush();
         for (const done of [...syncWaiters]) done();
       },
-      check: () => fetcher.check(),
+      check: (host) => fetcher.check(undefined, host),
       onHosts: (hosts) => {
+        if (pool.get(pairing.serverId) !== entry) return;
         const next = { ...entry.pairing, hosts };
         entry.pairing = next;
         if (!kept.list.some((item) => item.serverId === next.serverId)) return;
@@ -451,24 +467,28 @@ function followActive() {
 
 // A computer whose address changed (a new one from the router, another network at home) is found
 // again by its announcement, so a new address never needs a new pairing.
-let looking = false;
-const nearbyPace = new NearbyPace();
-async function lookNearby(serverId: string) {
-  if (looking || !nearbyPace.allowed(Date.now()) || AppState.currentState !== "active") return;
-  looking = true;
-  const current = client;
+const looking = new WeakSet<LinkClient>();
+const nearbyPace = new WeakMap<LinkClient, NearbyPace>();
+async function lookNearby(serverId: string, current: LinkClient) {
+  const needed = () => AppState.currentState === "active" && current.state === "offline" &&
+    current === (pool.size ? pool.get(serverId)?.client : client);
+  if (!needed() || looking.has(current)) return;
+  const pace = nearbyPace.get(current) ?? new NearbyPace();
+  if (!pace.allowed(Date.now())) return;
+  nearbyPace.set(current, pace);
+  looking.add(current);
   try {
     const network = await Network.getNetworkStateAsync().catch(() => undefined);
-    if (!canBrowse(network) || AppState.currentState !== "active" || current !== client || current?.state !== "offline") return;
-    nearbyPace.started(Date.now());
+    if (!canBrowse(network) || !needed()) return;
+    pace.started(Date.now());
     const host = await findNearby(serverId).catch(() => null);
-    if (!host) nearbyPace.missed(Date.now());
-    else if (current === client) {
-      nearbyPace.reset();
+    if (!host) pace.missed(Date.now());
+    else if (needed()) {
+      pace.reset();
       current.learn(host);
     }
   } finally {
-    looking = false;
+    looking.delete(current);
   }
 }
 
@@ -692,6 +712,17 @@ function startBootCacheSaves() {
 /** Deletes a computer's caches once any write in flight has finished. */
 function forgetCached(serverId: string) {
   savedFrom = null;
+  // The next save carries forward unsynced computers. Removal must also retire that in-memory slice.
+  if (lastCache) {
+    const { primaryId, hosts, activeChat, recentChats } = lastCache;
+    const retained = (chat: CachedChat) => hostOfId(chat.chatId, primaryId) !== serverId;
+    lastCache = {
+      ...lastCache,
+      hosts: hosts.filter((host) => host.serverId !== serverId),
+      activeChat: activeChat && retained(activeChat) ? activeChat : undefined,
+      recentChats: recentChats?.filter(retained),
+    };
+  }
   saving = saving.then(() => forgetBootCache(serverId));
   void chatCache.forgetServer(serverId);
 }
@@ -788,7 +819,6 @@ export function chatCacheIdle(): Promise<void> {
  * of it stays in the store or in a cache.
  */
 function startOver() {
-  nearbyPace.reset();
   activeProfilePairing = null;
   savedFrom = null;
   lastForegroundChat = null;
@@ -796,9 +826,7 @@ function startOver() {
   recentChatIds = [];
   chatMarks.clear();
   const pairing = currentOf(kept);
-  stopPool();
-  client?.stop();
-  client = null;
+  stopFollowing();
   forgetComputer();
   chatCache.setScope(chatCacheScope());
   clearTimeout(saveTimer);
@@ -904,6 +932,14 @@ async function startApp() {
   const cached = !savedStorageLocked && pairing && !held.synced ? hydrateFromCache() : {};
   useApp.setState(savedStorageLocked ? { booted: true, pairing, pairings: held.pairings, link: held.link } : { booted: true, pairing, pairings: kept.list, link: "connecting", ...cached });
   startBootCacheSaves();
+  // Native state may have changed while the keychain and preferences were loading.
+  let soon: ReturnType<typeof setTimeout> | undefined;
+  AppState.addEventListener("change", (state) => {
+    if (state === "active") refreshInboxDay();
+    else clearTimeout(soon);
+    background.setAppState(state);
+  });
+  background.setAppState(AppState.currentState ?? "unknown");
   if (pairing) followActive();
   // Notifications, and the tools bots can run on this phone. Loaded here, not at the top, because
   // both use this file.
@@ -914,25 +950,24 @@ async function startApp() {
   void import("./shareSync").then((shareSync) => shareSync.startShareSync()).catch(() => {});
   void import("./device").then((device) => device.startDeviceAnswers()).catch(() => {});
   void import("./watch").then((watch) => watch.startWatchCompanion()).catch(() => {});
-  AppState.addEventListener("change", (state) => {
-    if (state === "active") refreshInboxDay();
-    background.setAppState(state);
-  });
   // The foreground transition may have happened while prefs were loading.
   if (lockedWhileAway && AppState.currentState === "active") void retrySavedStorage();
   // Leaving Wi-Fi, or coming back to it, changes how the computer is reached: look again at once.
   try {
-    // Only a real change counts (the kind of network, or whether it is up), and a burst of them is one.
+    // Internet reachability can fluctuate while the local route is unchanged.
     let last = "";
-    let soon: ReturnType<typeof setTimeout> | undefined;
     Network.addNetworkStateListener((state) => {
-      const now = [state.type, state.isConnected, state.isInternetReachable].join();
+      const now = [state.type, state.isConnected].join();
       if (now === last) return;
       last = now;
-      nearbyPace.reset();
       clearTimeout(soon);
+      if (AppState.currentState !== "active") return;
       soon = setTimeout(() => {
-        if (AppState.currentState === "active") for (const c of allClients()) c.wake("network");
+        if (AppState.currentState !== "active") return;
+        for (const c of allClients()) {
+          nearbyPace.get(c)?.reset();
+          c.wake("network");
+        }
       }, 1500);
     });
   } catch {
@@ -1083,7 +1118,7 @@ export async function dropProfileBoundPairings(serverIds: ReadonlyArray<string>)
 /** Uses an enrolled profile pairing while leaving any manual pairing for the same computer intact. */
 export function activateProfilePairing(pairing: Pairing) {
   if (activeProfilePairing?.serverId === pairing.serverId && activeProfilePairing.secretKey === pairing.secretKey) return;
-  client?.stop();
+  stopFollowing();
   activeProfilePairing = pairing;
   unprime();
   // A profile pairing keeps nothing on the device, as the boot cache keeps nothing of it.
@@ -1126,7 +1161,8 @@ export function setUnifiedHosts(enabled: boolean) {
 /** Includes or excludes one paired computer from the unified view. */
 export function setUnifiedHostIncluded(serverId: string, included: boolean) {
   const prev = usePrefs.getState().excludedUnifiedHosts;
-  const next = included ? prev.filter((id) => id !== serverId) : prev.includes(serverId) ? prev : [...prev, serverId];
+  if (included === !prev.includes(serverId)) return;
+  const next = included ? prev.filter((id) => id !== serverId) : [...prev, serverId];
   setPrefs({ excludedUnifiedHosts: next });
   if (usePrefs.getState().unifiedHosts) startOver();
 }
@@ -1960,7 +1996,8 @@ export async function loadEarlier(chatId: string) {
 }
 
 export function wake() {
-  for (const c of allClients()) c.wake("retry");
+  if (!pool.size) return client?.wake("retry");
+  for (const entry of pool.values()) if (entry.link === "offline") entry.client.wake("retry");
 }
 
 /**
