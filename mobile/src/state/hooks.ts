@@ -1,5 +1,7 @@
 import { useOnShow } from "@/ui/useOnShow";
 import { useAppActive } from "./useAppActive";
+import { useInboxDay } from "./useInboxDay";
+import { inboxDay } from "../../../desktop/src/shared/inboxUpdates";
 // How screens read the computer's state.
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { botActivity, chatActivity, type AvatarState } from "./sessionActivity";
@@ -93,8 +95,10 @@ export function useHostMember(hostId?: string | null): boolean {
 
 export { activityLabel, botActivity, chatActivity, type AvatarState } from "./sessionActivity";
 export function useBotActivity(botId: string): AvatarState {
+  const day = useInboxDay(useApp(state => !!state.parts.live?.requests?.length));
   // The mounted bot rows share many store updates that change neither the chats nor their activity.
   const select = useMemo(() => {
+    const today = inboxDay(day);
     let live: PhoneParts["live"] | undefined;
     let chats: ChatSummary[] | undefined;
     let value: AvatarState = "idle";
@@ -102,11 +106,11 @@ export function useBotActivity(botId: string): AvatarState {
       if (parts.live !== live || parts.chats !== chats) {
         live = parts.live;
         chats = parts.chats;
-        value = botActivity(live, chats ?? NONE, botId);
+        value = botActivity(live, chats ?? NONE, botId, today);
       }
       return value;
     };
-  }, [botId]);
+  }, [botId, day]);
   return useApp(select);
 }
 export const useChatActivity = (chatId: string): AvatarState => useApp((state) => chatActivity(state.parts.live, chatId));

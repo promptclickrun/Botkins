@@ -70,10 +70,12 @@ export function inboxDecisions(state: State, now = Date.now(), rights = access(s
   return rows;
 }
 
+export function inboxNeeds(state: State, now = Date.now()) {
+  return [...inboxDecisions(state, now).values()].filter(row => row.group === "needs");
+}
+
 export function inboxCount(state: State, now = Date.now()) {
-  let count = 0;
-  for (const row of inboxDecisions(state, now).values()) if (row.group === "needs") count++;
-  return count;
+  return inboxNeeds(state, now).length;
 }
 
 export function inboxRows(state: State, now = Date.now()): InboxRow[] {

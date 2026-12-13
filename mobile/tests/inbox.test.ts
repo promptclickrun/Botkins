@@ -36,11 +36,23 @@ test("updates use final replies, real results and open alerts, without repeating
       { ...reply, id: "sent", last: { ...reply.last, role: "user" } }, { ...reply, id: "blank", last: { ...reply.last, text: "[SILENT]" } }],
     tasks: [result, { ...result, id: "missing", result: " " }, { ...result, id: "decision", status: "review" }],
     board: [alert, { ...alert, id: "seen", read: true }, { ...alert, id: "later", snoozedUntil: 90 }, { ...alert, id: "idea", kind: "idea" }],
-    live: { active: ["active"], requests: [{ chatId: "asked" }] },
+    live: { active: ["active"], requests: [{ id: "q", kind: "question", chatId: "asked", time: 12 }] },
   }, () => viewer, "a", 30);
   assert.deepEqual(rows.map(row => [row.kind, row.title]), [["feed", "Weather"], ["chat", "Visit"], ["task", "Notes"]]);
   assert.equal(inboxUpdates({ chats: [reply], tasks: [result], board: [alert] }, () => undefined, "a", 30).length, 0);
   assert.equal(inboxUpdates({ chats: [reply], tasks: [result] }, () => ({ ...viewer, personId: "member", viewChats: false }), "a", 30).length, 0);
+});
+
+test("only a current, answerable request takes precedence over today's unread reply", () => {
+  const now = new Date(2026, 11, 12, 12).getTime();
+  const chat = { ...reply, last: { ...reply.last, time: now } };
+  const request = { id: "q", chatId: chat.id, kind: "question", time: now };
+  const updates = changes => inboxUpdates({ chats: [chat], live: { requests: [{ ...request, ...changes }] } }, () => viewer, "a", now);
+  for (const changes of [{ time: now - 8 * 86400000 }, { detached: true }, { choices: ["Got it"] }, { nodeJob: true }]) {
+    assert.deepEqual(updates(changes).map(row => row.id), [chat.id]);
+  }
+  assert.deepEqual(updates({ choices: ["OK", "Change it"] }), []);
+  assert.equal(chat.unread, true);
 });
 
 test("a large history, task edits and delegated jobs do not turn into new Inbox updates", () => {
