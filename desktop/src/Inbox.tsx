@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, 
 import {
   Activity, ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleCheck,
   ClipboardCheck, ClipboardList, History, ListFilter, MessageSquare, MessagesSquare, Plus,
-  Search, ShieldCheck, SquareCheck, Users, X,
+  Search, ShieldCheck, SquareCheck, UserPlus, Users, X,
 } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import InboxBots, { useInboxList } from "./InboxBots";
@@ -35,6 +35,8 @@ type Props = {
   search?: () => void;
   newChat?: () => void;
   newGroup?: () => void;
+  newBot?: () => void;
+  allBots?: () => void;
   newTodo?: () => void;
   renderHeader?: (actions: ReactNode) => ReactNode;
   todos?: ReactNode;
@@ -144,11 +146,12 @@ function Result({ row, state, openTask, fail }: Pick<Props, "state" | "openTask"
   );
 }
 
-function NewMenu({ newChat, newGroup, newTodo }: Pick<Props, "newChat" | "newGroup" | "newTodo">) {
+function NewMenu({ newChat, newGroup, newBot, newTodo }: Pick<Props, "newChat" | "newGroup" | "newBot" | "newTodo">) {
   const menu = useMenu();
   const items: MenuItem[] = [];
   if (newChat) items.push({ label: "Chat", icon: MessageSquare, run: newChat });
   if (newGroup) items.push({ label: "Group chat", icon: Users, run: newGroup });
+  if (newBot) items.push({ label: "New bot", icon: UserPlus, run: newBot });
   if (newTodo) items.push({ label: "To do", icon: SquareCheck, run: newTodo });
   if (!items.length) return null;
   return <>
@@ -214,7 +217,7 @@ export default function Inbox(props: Props) {
 }
 
 function Daybreak({ state, openChat, openTask, openProject, fail, back, openActivity, openMain, sheetOpen, search,
-  renderHeader, todos, newChat, newGroup, newTodo }: Props) {
+  renderHeader, todos, newChat, newGroup, newBot, allBots, newTodo }: Props) {
   const [onlyNeeds, setOnlyNeeds] = useState(false);
   const [review, setReview] = useState<ReviewPass>();
   const [detail, setDetail] = useState<OptionalGroup>();
@@ -394,7 +397,7 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
     {search && <button type="button" className="inbox-tool blg-surface" aria-label="Search Inbox" onClick={search}><Search size={18} /></button>}
     <button type="button" className="inbox-tool blg-surface" aria-label="Show decisions only" title={onlyNeeds ? "Show all items" : "Show decisions only"}
       aria-pressed={onlyNeeds} onClick={() => setOnlyNeeds(!onlyNeeds)}><ListFilter size={18} /></button>
-    <NewMenu key={`${!!newChat}:${!!newGroup}:${!!newTodo}`} newChat={newChat} newGroup={newGroup}
+    <NewMenu key={`${!!newChat}:${!!newGroup}:${!!newBot}:${!!newTodo}`} newChat={newChat} newGroup={newGroup} newBot={newBot}
       newTodo={newTodo && (() => { setOnlyNeeds(false); newTodo(); })} />
   </div>;
   return <div className="inbox" ref={root} inert={sheetOpen} role="region" aria-label="Inbox">
@@ -436,7 +439,7 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
             </div>}
             <p className="inbox-note">Cleared items stay in their chats.</p>
           </section>}
-          {!onlyNeeds && <InboxBots state={state} openMain={openMain} fail={fail} />}
+          {!onlyNeeds && <InboxBots state={state} openMain={openMain} fail={fail} allBots={allBots} newBot={newBot} />}
         </div>
         {!onlyNeeds && <div className="inbox-extra">
           {todos}

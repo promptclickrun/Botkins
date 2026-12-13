@@ -6,15 +6,17 @@ import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { type BotkinLook, cleanLook, lookForHost, lookOf, randomLook } from "@/data/botLook";
 import { MarketTemplates } from "./MarketTemplates";
 import { TemplateBundle } from "./TemplateBundle";
+import { useWorkViewers } from "@/features/home/useWorkAccess";
 import { AGENT_TEMPLATE_BUNDLES, fromLine } from "@/features/market/agents/logic";
 import type { BotInput, BotTemplate, ImportableAgent, MarketAgentTemplate } from "@/link/types";
 import { pickTextFile, shareFrom } from "@/state/files";
-import { useCan, useCapability, usePart } from "@/state/hooks";
+import { usePart } from "@/state/hooks";
 import { readAgentTemplate } from "@/features/market/agents/calls";
-import { api, attempt } from "@/state/link";
+import { api, attempt, callHost, hostView } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
+import { idForHost } from "@/state/unified";
 import { BotAvatar, Button, Chip, EmptyState, Field, Group, HoldMenu, Label, Row, Sheet, space, T, type TextPromptOptions, useTextPrompt } from "@/ui";
-import { LookEditor, useLookOptions } from "./LookEditor";
+import { LookEditor } from "./LookEditor";
 import { LookStage } from "./LookStage";
 import { addable } from "./agents";
 import { counter, LIMITS } from "./limits";
@@ -71,36 +73,36 @@ function StartRow({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function renameTemplate(template: BotTemplate, ask: (options: TextPromptOptions) => void) {
+function renameTemplate(host: string, template: BotTemplate, ask: (options: TextPromptOptions) => void) {
   ask({
     title: "Rename template",
     value: template.name,
     confirm: "Rename",
     onSubmit: (value) => {
       const name = value.slice(0, LIMITS.name);
-      if (name !== template.name) void attempt(api.renameTemplate(template.id, name));
+      if (name !== template.name) void attempt(callHost(host, "renameTemplate", template.id, name));
     },
   });
 }
 
 /** Makes a bot: a look, a name, a role, a line about it and what it should do. */
 export default function NewBot() {
-  if (!useCan("agents", "create")) return <Sheet title="New bot"><EmptyState title="Your team role can't create bots" /></Sheet>;
-  return <NewBotEditor />;
-}
-
-function NewBotEditor() {
-  const canManage = useCan("agents", "manage");
-  const teams = useCapability(PROACTIVE_TEAM);
-  const bundlesSupported = useCapability(AGENT_TEMPLATE_BUNDLES);
-  const saved = usePart("templates");
+  const { botHosts: hosts } = useWorkViewers();
   const unified = useApp((s) => s.unified);
-  const unifiedHosts = useApp((s) => s.unifiedHosts);
   const primaryId = useApp((s) => s.pairing?.serverId ?? null);
-  const includedHosts = unifiedHosts.filter((h) => h.included);
-  const [targetHost, setTargetHost] = useState<string | null>(() => primaryId ?? includedHosts[0]?.id ?? null);
+  const settingsId = useApp(s => s.settingsHostId) ?? primaryId;
+  // Never move a draft to another computer or person when a role or connection changes.
+  const [choice, choose] = useState(() => hosts.find(host => host.id === primaryId) ?? hosts[0]);
+  const target = hosts.find(host => host.id === choice?.id && host.personId === choice.personId);
+  const hostId = target?.id;
+  const templates = usePart("templates");
+  const saved = target?.personId === "owner" ? (unified ? hostView(target.id).parts.templates : templates) : undefined;
+  const canManage = target?.manage;
+  const capabilities = target?.capabilities;
+  const teams = capabilities?.includes(PROACTIVE_TEAM);
+  const bundlesSupported = !!capabilities?.includes(AGENT_TEMPLATE_BUNDLES);
   const [picker, setPicker] = useState<"templates" | "import">();
-  const options = useLookOptions();
+  const options = { advanced: capabilities?.includes("looks-v2"), capabilities };
   const prompt = useTextPrompt();
   const [look, setLook] = useState<BotkinLook>(() => randomLook({ capabilities: options.capabilities }));
   const [customizing, setCustomizing] = useState(false);
@@ -113,14 +115,18 @@ function NewBotEditor() {
   // A failed provider lookup still leaves file import available.
   const [agents, setAgents] = useState<ImportableAgent[]>([]);
   useEffect(() => {
-    api.importableAgents().then(setAgents, () => {});
-  }, []);
+    setAgents([]);
+    if (!hostId) return;
+    let live = true;
+    callHost<ImportableAgent[]>(hostId, "importableAgents").then(list => live && setAgents(list), () => {});
+    return () => { live = false; };
+  }, [hostId, target?.personId]);
   const providers = [...new Set(agents.map((agent) => agent.providerName))];
   // Install on a template in Marketplace › Agents opens this sheet with its id. Until it arrives, the fields stay as they are.
   const { template, starter } = useLocalSearchParams<{ template?: string; /** A starter's id, from Home's first-run list. */ starter?: string }>();
   const selection = useRef(0);
   useEffect(() => {
-    if (!template) return;
+    if (!template || !hostId || selection.current) return;
     let live = true;
     const initial = selection.current;
     void attempt(readAgentTemplate(template, bundlesSupported)).then((found) => {
@@ -130,7 +136,7 @@ function NewBotEditor() {
     return () => {
       live = false;
     };
-  }, [template, bundlesSupported]);
+  }, [template, bundlesSupported, hostId]);
   useEffect(() => {
     const chosen = starterById(starter);
     if (chosen) pick(starterStart(chosen));
@@ -159,20 +165,21 @@ function NewBotEditor() {
   };
 
   // "Import…": a template file someone shared. The computer makes the template; when it arrives it is chosen, as on the computer.
-  const canFiles = useCapability("files-v1");
+  const canFiles = target?.personId === "owner" && capabilities?.includes("files-v1");
   const importOne = async () => {
+    if (!hostId) return;
     const file = await pickTextFile().catch((error: unknown) => void showToast(error instanceof Error ? error.message : "Couldn't open that.", "error"));
-    const id = file && (await attempt(api.importTemplateText(file)));
+    const id = file && (await attempt(callHost<string>(hostId, "importTemplateText", file)));
     if (!id) return;
     // The template comes back through the link a moment after the call answers.
     for (let tries = 0; tries < 30; tries++) {
-      const template = useApp.getState().parts.templates?.find((item) => item.id === id);
+      const template = hostView(hostId).parts.templates?.find((item) => item.id === id);
       if (template) return pick(savedStart(template));
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   };
 
-  const ready = !!name.trim() && !busy && (!start?.bundle || bundlesSupported);
+  const ready = !!target && !!name.trim() && !busy && (!start?.bundle || bundlesSupported);
   const create = async () => {
     if (!ready) return;
     setBusy(true);
@@ -181,7 +188,8 @@ function NewBotEditor() {
     const agent = start?.agent;
     if (agent) {
       // The bot is made from the agent, then gets what the person changed here. The agent itself stays as it is.
-      id = (await attempt(api.importAgents([agent.key])))?.[0];
+      const raw = (await attempt(callHost<string[]>(target.id, "importAgents", [agent.key])))?.[0];
+      if (raw) id = unified ? idForHost(target.id, raw, primaryId) : raw;
       const patch: Partial<typeof fields> = {};
       if (fields.name !== agent.name) patch.name = fields.name;
       if (fields.role !== agent.role) patch.role = fields.role;
@@ -198,7 +206,7 @@ function NewBotEditor() {
         ...(start?.avatar && { avatar: start.avatar }),
         ...(start?.starter && { starter: start.starter }),
         ...(start?.bundle && { bundle: start.bundle }),
-        ...(unified && targetHost ? { hostId: targetHost } : {}),
+        ...(unified && { hostId: target.id }),
       };
       id = await attempt(api.addBot(bot));
     }
@@ -212,6 +220,8 @@ function NewBotEditor() {
     setBusy(false);
   };
 
+  // Keep the editor mounted across reconnects so the person's draft survives.
+  if (!hosts.length) return <Sheet title="New bot"><EmptyState title="No connected computer allows you to create bots" /></Sheet>;
   if (picker === "templates") return (
     <Sheet title="Start from template" onClose={() => setPicker(undefined)}>
       {prompt.node}
@@ -229,7 +239,7 @@ function NewBotEditor() {
       </View>
       <View>
         <Label>Your templates</Label>
-        {saved?.length ? <Group>
+        {hostId && saved?.length ? <Group>
           {saved.map((template) => {
             const item = savedStart(template);
             return (
@@ -242,11 +252,11 @@ function NewBotEditor() {
                   { id: "delete", title: "Delete", image: "trash", attributes: { destructive: true } },
                 ]}
                 onPressAction={({ nativeEvent }) => {
-                  if (nativeEvent.event === "rename") renameTemplate(template, prompt.ask);
-                  else if (nativeEvent.event === "export") void shareFrom(api.exportTemplateText({ templateId: template.id }), "Template exported. Anyone with Botkins can import it.");
+                  if (nativeEvent.event === "rename") renameTemplate(hostId, template, prompt.ask);
+                  else if (nativeEvent.event === "export") void shareFrom(callHost(hostId, "exportTemplateText", { templateId: template.id }), "Template exported. Anyone with Botkins can import it.");
                   else if (nativeEvent.event === "delete") {
                     if (start?.key === item.key) setStart(undefined);
-                    void attempt(api.deleteTemplate(template.id), "Template deleted");
+                    void attempt(callHost(hostId, "deleteTemplate", template.id), "Template deleted");
                   }
                 }}
               >
@@ -269,7 +279,7 @@ function NewBotEditor() {
             .map((item) => (
               <Chip key={item.key} label={item.agent?.added ? item.name + " · Already a bot" : item.name} selected={start?.key === item.key} onPress={() => pick(item)} icon={BotIcon} />
             ))}
-          {addable(agents.filter((item) => item.providerName === provider)).length > 1 && <Chip label="Add several…" onPress={() => router.replace("/bot/agents" as Href)} />}
+          {(!unified || hostId === settingsId) && addable(agents.filter((item) => item.providerName === provider)).length > 1 && <Chip label="Add several…" onPress={() => router.replace("/bot/agents" as Href)} />}
         </StartRow>
       ))}
       {!canFiles && !providers.length && <EmptyState title="No agents found" />}
@@ -324,14 +334,17 @@ function NewBotEditor() {
         </T>
       )}
 
-      {unified && includedHosts.length > 1 && (
-        <StartRow label="Computer">
-          {includedHosts.map((host) => (
+      {(unified || !target) && (
+        <StartRow label={target ? "Computer" : "Choose a computer"}>
+          {hosts.map((host) => (
             <Chip
               key={host.id}
               label={host.name}
-              selected={(targetHost ?? primaryId) === host.id}
-              onPress={() => setTargetHost(host.id)}
+              selected={target?.id === host.id}
+              onPress={() => {
+                if (agent && host !== target) clearStart();
+                choose(host);
+              }}
             />
           ))}
         </StartRow>

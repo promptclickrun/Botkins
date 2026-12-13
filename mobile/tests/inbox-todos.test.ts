@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, createElement as el } from "react";
+import { create } from "zustand";
 import { mount, phoneModule } from "./render-phone";
 import * as logic from "../src/features/home/inboxTodoLogic";
 import {
@@ -169,6 +170,80 @@ test("shared edits send only currently available bots and retain the original gr
 });
 
 type AlertChoice = { text: string; onPress?: () => void };
+// Use the release compiler for the real fleet hook, not just the sheet. A host
+// ID survives reconnects, but neither its link state nor its permissions do.
+for (const unified of [false, true]) test(`New to-do follows a live ${unified ? "Unified peer" : "single computer"} across first sync and reconnect`, async t => {
+  const id = "studio";
+  const pairing = { serverId: id, name: "Studio" };
+  const parts = { meta: meta() };
+  const statuses = (state: string) => [{ id, state, included: true }];
+  const useApp = create(() => ({
+    pairing: unified ? { serverId: "home", name: "Home" } : pairing,
+    pairings: [pairing], unified, settingsHostId: unified ? id : null,
+    link: unified ? "online" : "connecting", synced: unified, unifiedHosts: statuses("connecting"),
+    parts: unified ? { meta: meta({ serverId: "home" }) } : {},
+  }));
+  let peer = { pairing, parts: {}, synced: false, link: "connecting" };
+  const requests: unknown[][] = [];
+  const errors: string[] = [];
+  const link = {
+    hostView: (key: string) => { assert.equal(key, id); return { ...peer }; },
+    pooledEntries: () => unified ? [peer] : [],
+    callHost: async (...args: unknown[]) => { requests.push(args); return view; },
+  };
+  const modules = {
+    "@/state/store": { useApp }, "@/state/link": link, "@/state/fleet": {}, "@/state/hooks": {}, "@/state/prefs": {},
+    "@/state/useAppActive": { useAppActive: () => true }, "@/state/team": { can: () => true },
+    "@/ui": { T: "T", Tap: "Tap", Sheet: "Sheet", Button: "Button", Field: "Field", IconButton: "IconButton", Segmented: "Segmented",
+      useTheme: () => ({ colors: {} }), space: {}, useOnShow: () => true },
+    "react-native": { Modal: "Modal", View: "View", StyleSheet: { hairlineWidth: 0.5 }, Alert: { alert: (_: string, message: string) => errors.push(message) } },
+  };
+  const fleet = phoneModule("../src/features/settings/useFleet", { ...modules, "./fleet": {} });
+  const settings = phoneModule("../src/features/settings/SettingsGate", { ...modules, "@/ui/List": {}, "./directory": {} });
+  const { InboxTodos } = phoneModule("../src/features/home/InboxTodos", {
+    ...modules, "@/features/settings/SettingsGate": settings, "@/features/settings/useFleet": fleet,
+    "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }), "expo-crypto": { randomUUID: () => "c".repeat(20) }, "./inboxTodoLogic": logic,
+  });
+  const consumed = { current: 0 };
+  const screen = await mount(el(InboxTodos, { newItem: 0, consumed }));
+  t.after(screen.unmount);
+  const status = async (state: string) => act(async () => {
+    peer = { pairing, parts, link: state, synced: true };
+    useApp.setState({ link: unified ? "online" : state, synced: true, unifiedHosts: statuses(state), parts: { ...parts } });
+  });
+  const root = screen.root.root;
+  if (unified) {
+    await act(async () => screen.root.update(el(InboxTodos, { newItem: 1, consumed })));
+    await act(async () => root.findByProps({ title: "Cancel" }).props.onPress());
+    await status("online");
+    assert.equal(root.findAllByType("Field").length, 0, "cancelling a pending tap prevents a delayed editor");
+    peer = { pairing, parts: {}, synced: false, link: "connecting" };
+    await act(async () => useApp.setState({ parts: {}, unifiedHosts: statuses("connecting") }));
+    requests.length = 0;
+    await act(async () => screen.root.update(el(InboxTodos, { newItem: 2, consumed })));
+  }
+  assert.deepEqual(requests, []);
+  await status("online");
+  if (!unified) await act(async () => screen.root.update(el(InboxTodos, { newItem: 1, consumed })));
+  assert.deepEqual(errors, []);
+  assert.equal(consumed.current, unified ? 2 : 1);
+  const field = () => root.findByType("Field").props;
+  const sheet = () => root.findByType("Sheet").props;
+  await act(async () => field().onChangeText("Keep my draft"));
+  await status("connecting");
+  assert.equal(field().value, "Keep my draft");
+  assert.equal(sheet().actionDisabled, true);
+  await act(async () => field().onSubmitEditing());
+  assert.ok(requests.every(([host, , r]) => host === id && (r as InboxTodoRequest).op === "list"));
+  await status("online");
+  assert.equal(field().value, "Keep my draft");
+  await act(async () => sheet().onAction());
+  assert.deepEqual(requests.filter(([, , r]) => (r as InboxTodoRequest).op === "save"), [[id, "inboxTodos", {
+    op: "save", id: "c".repeat(20), revision: 0, title: "Keep my draft", sharedWith: [], remindAt: null,
+  }]]);
+  assert.equal(root.findAllByType("Field").length, 0);
+});
+
 function phoneSheet(callHost: (...args: unknown[]) => Promise<InboxTodoView>, alert = (_title: string, _message: string, _choices: AlertChoice[]) => {}) {
   const state = { target: "studio", active: true };
   const useApp = Object.assign((read: (s: object) => unknown) => read({}), { getState: () => ({}) });

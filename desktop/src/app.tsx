@@ -14,6 +14,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, us
 import { createRoot } from "react-dom/client";
 import {
   Inbox as InboxIcon,
+  ChevronLeft, UserPlus,
   BrainCircuit,
   SlidersHorizontal,
   ChevronRight,
@@ -127,7 +128,7 @@ function readSavedSideWidth(): number | null {
 // Work is three pages with tabs between them (Routines, Projects, Tasks); Activity and Usage open from its top.
 // With Spaces ("spaces-v1"), a space's page and All spaces take the Today page's place (src/SpacePage.tsx).
 // All is the side menu's last place: every place as a tile (src/AllPage.tsx).
-type Page = "Home" | "Inbox" | "Today" | "Chats" | "Wiki" | "Market" | WorkTab | "Activity" | "Usage" | "Space" | "AllSpaces" | "All";
+type Page = "Home" | "Inbox" | "Bots" | "Today" | "Chats" | "Wiki" | "Market" | WorkTab | "Activity" | "Usage" | "Space" | "AllSpaces" | "All";
 const WORK_PAGES: Page[] = [...WORK_TABS, "Activity", "Usage"];
 type Modal = "" | "bot" | "chat" | "group" | "account" | "settings" | "model";
 const personalChat = (chat: Chat) =>
@@ -312,10 +313,11 @@ function App() {
   // target thread commits or hydrates so the viewport never flashes empty/stale for one frame.
   const pendingPage = useDeferredValue(page);
   // Expanding a sheet changes only the frame, not the chat, composer or transcript subtree.
-  const deferredPage = pendingPage === "Inbox" && page === "Home" && chatId ? page : pendingPage;
+  const expandingMain = pendingPage === "Inbox" && page === "Home" && !!chatId;
+  const deferredPage = expandingMain ? page : pendingPage;
   const pendingChatId = useDeferredValue(chatId);
   // A loading frame between two Studio threads would unmount the project canvas and its drawer.
-  const deferredChatId = page === "Projects" || page === "Inbox" ? chatId : pendingChatId;
+  const deferredChatId = page === "Projects" || page === "Inbox" || expandingMain ? chatId : pendingChatId;
   const deferredSpaceId = useDeferredValue(spaceId);
   const deferredProfileId = useDeferredValue(profileId);
   const lastReadyChat = useRef<Chat | undefined>(undefined);
@@ -1375,6 +1377,7 @@ function App() {
   const member = memberTeam(state);
   const memberHost = !!member || state.remote?.using?.member === true;
   const canViewAgents = teamCan(state, "agents");
+  const canCreateBot = teamCan(state, "agents", "create");
   const canChat = teamCan(state, "agents", "chat");
   const canStart = teamCan(state, "chats", "create");
   const placeAllowed = (place: string): boolean => {
@@ -1399,7 +1402,7 @@ function App() {
   // the menu; its section of spaces is drawn under them.
   // All keeps one order, so a tile is where it was after it is pinned or moved on the menu.
   const allowedPlaces = placeOrder(state.settings.sidebar?.order).filter(placeAllowed);
-  const canInbox = canChat || placeAllowed("Work");
+  const canInbox = canViewAgents || canCreateBot || canChat || placeAllowed("Work");
   const menuRows = menuPlaces(state.settings.sidebar).filter(placeAllowed);
   // What the command palette searches. Only built while it is open, so a closed palette costs nothing.
   const paletteSource: PaletteSource | null = palette
@@ -1674,6 +1677,8 @@ function App() {
             openMain={showInboxMain}
             sheetOpen={sheet}
             search={() => setPalette(true)}
+            allBots={canViewAgents && state.bots.length ? () => nav("Bots") : undefined}
+            newBot={canCreateBot ? actions.addBot : undefined}
             newChat={inbox?.createWith.length ? () => setModal("chat") : undefined}
             newGroup={inbox?.createWith.some((a, i, bots) => bots.some((b, j) => j > i && a.hostId === b.hostId)) ? () => setModal("group") : undefined}
             fail={fail}
@@ -1856,6 +1861,15 @@ function App() {
               />
             )}
             {deferredPage === "Inbox" && !canInbox && <AllPage state={state} waiting={waiting} places={allowedPlaces} go={goPlace} arrange={arrange} said={arranged} />}
+            {deferredPage === "Bots" && (
+              <div className="page home-page" role="region" aria-label="All bots">
+                <div className="inbox-directory-head">
+                  <button type="button" className="link-button" onClick={() => nav("Inbox")}><ChevronLeft size={16} />Back to Inbox</button>
+                  {canCreateBot && <button type="button" className="btn primary" onClick={actions.addBot}><UserPlus size={16} />New bot</button>}
+                </div>
+                {canViewAgents && state.bots.length ? <BotsSection state={state} actions={actions} className="main-column" /> : <p>No bots available.</p>}
+              </div>
+            )}
             {deferredPage === "Home" && state.bots.length > 0 && (
               startScreen === "list" && canViewAgents ? <div className="page home-page">
                 <BotsSection state={state} actions={actions} className="main-column" />
@@ -2048,6 +2062,8 @@ function App() {
           <BotForm
             key={botStart?.id ?? "blank"}
             remote={state.remote}
+            members={state.inboxMembers}
+            creationAllowed={canCreateBot}
             start={botStart}
             fail={fail}
             cancel={() => setModal("")}

@@ -66,6 +66,11 @@
 .inbox-extra:empty, .inbox-primary:empty { display: none; }
 .inbox-primary:empty + .inbox-extra { flex: 1; }
 .inbox-title { justify-content: space-between; min-height: 36px; margin-bottom: 9px; }
+.inbox-bots-title, .inbox-directory-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.inbox-bots-title h2 { margin-right: auto; }
+.inbox-bots-title .inbox-link { display: inline-flex; flex: none; align-items: center; }
+.inbox-bots-title .inbox-all-bots { color: var(--accent-text); }
+.inbox-directory-head { justify-content: space-between; margin-bottom: 16px; }
 .inbox-title h2 { font: 700 calc(21px * var(--text-scale))/1.2 var(--font-display); letter-spacing: -.03em; }
 .inbox-queue .inbox-title .inbox-link { flex: none; color: var(--accent-text); }
 .inbox-category:focus-visible { outline-offset: -3px; }

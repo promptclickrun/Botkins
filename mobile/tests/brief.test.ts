@@ -5,7 +5,7 @@ import { act, createElement as el } from "react";
 import * as brief from "../src/features/home/briefActivity";
 import { needsYou } from "../src/state/sessionActivity";
 import { useApp } from "../src/state/store";
-import { scopeId } from "../src/state/unified";
+import { rescopeMobileResult, routeMobileCall, scopeId } from "../src/state/unified";
 import { mount, phoneModule } from "./render-phone";
 
 const today = new Date().setHours(0, 0, 0, 0);
@@ -129,7 +129,8 @@ function screens(pool = []) {
     "@/state/link": { attempt: async result => result, api: { setBotFlags: (id, flags) => open({ id, flags }) } },
     "@/features/chat/navigate": { openChat: (id, params) => open({ id, params }) }, "@/features/chat/open": { openInboxMain: open },
     "@/features/chat/RequestPanel": { RequestPanel: "RequestPanel" },
-    "@/features/projects/colors": { projectColor: () => "blue" }, "@/features/all/open": { openPlace: open },
+    "@/features/projects/colors": { projectColor: () => "blue" },
+    "@/features/all/open": phoneModule("../src/features/all/open", { "expo-router": { router: { push: open } }, "@/state/prefs": prefs }),
     "@/features/projects/StudioCover": { StudioCover: "StudioCover" },
     "./Search": { openSearch: () => open("/search") }, "./bits": { SplitRow: "SplitRow", taskSubtitle: () => "" },
   };
@@ -259,7 +260,31 @@ test("Review advances on resolution, keeps skipped items pending and routes prot
   assert.equal(row("Weekend"), undefined);
   assert.equal(headings().includes("Needs you"), false);
   assert.equal(tree.findAllByType("Menu").length, 0);
-  assert.equal(headings().includes("Your bots"), false);
+  assert.ok(headings().includes("Your bots"), "a viewer without chat access can still browse bots");
+  assert.equal(tree.findAllByProps({ accessibilityLabel: "Edit pinned bots" }).length, 0);
+  await tap("All bots");
+  assert.deepEqual(opened.at(-1), { pathname: "/place/[id]", params: { id: "home" } });
+});
+
+test("All bots pushes the list from the solo row without editing pins or switching the start tab", async t => {
+  const previous = useApp.getState();
+  const { loadBrief, opened, usePrefs } = screens();
+  usePrefs.setState({ mainChat: "brief", bar: ["work", "chats"] });
+  const before = usePrefs.getState();
+  const bots = [{ id: "pip", name: "Pip", pinned: true }, { id: "mira", name: "Mira" }];
+  const meta = { serverId: "a", capabilities: ["main-chat-v1"] };
+  useApp.setState({ synced: true, link: "online", parts: { meta, bots } });
+  const screen = await mount(el(loadBrief()));
+  t.after(async () => { await screen.unmount(); useApp.setState(previous); });
+  const tree = screen.root.root;
+  assert.deepEqual(tree.findAllByType("BotAvatar").map(node => node.props.bot.name), ["Pip"]);
+  await act(async () => tree.findByProps({ accessibilityLabel: "All bots" }).props.onPress());
+  assert.deepEqual(opened, [{ pathname: "/place/[id]", params: { id: "home" } }]);
+  assert.equal(usePrefs.getState(), before);
+  assert.equal(tree.findAllByType("Row").some(row => row.props.onToggle), false);
+  await act(async () => tree.findByProps({ accessibilityLabel: "Edit pinned bots" }).props.onPress());
+  assert.deepEqual(tree.findAllByType("Row").filter(row => row.props.onToggle).map(row => row.props.title), ["Pip", "Mira"]);
+  assert.equal(opened.length, 1);
 });
 
 test("Inbox keeps unified bots tappable during reconnect and reorders pins with matching local ids", async (t) => {
@@ -320,6 +345,103 @@ test("the recap and review queue roll over at local midnight without waiting for
   assert.equal(useApp.getState().parts.chats[0].unread, true);
 });
 
+test("New bot works without a roster and follows the live role, independently of chat permissions", async t => {
+  const previous = useApp.getState();
+  const { loadBrief, opened } = screens();
+  const meta = { serverId: "a", capabilities: [] };
+  useApp.setState({ link: "online", synced: true, parts: { meta, bots: [] } });
+  const screen = await mount(el(loadBrief(), { onNewTodo: () => opened.push("todo") }));
+  t.after(async () => { await screen.unmount(); useApp.setState(previous); });
+  const menu = () => screen.root.root.findByType("Menu").props;
+  const titles = () => menu().actions.map(action => action.title);
+  assert.deepEqual(titles(), ["New bot", "To do"]);
+  menu().onPressAction({ nativeEvent: { event: "bot" } });
+  assert.deepEqual(opened, ["/bot/new"]);
+  const bots = [{ id: "pip", name: "Pip" }];
+  await act(async () => useApp.setState({ parts: { meta, bots } }));
+  assert.deepEqual(titles(), ["Chat", "New bot", "To do"]);
+  await act(async () => useApp.setState({ parts: { ...member, bots } }));
+  assert.deepEqual(titles(), ["To do"]);
+  menu().onPressAction({ nativeEvent: { event: "bot" } });
+  assert.deepEqual(opened, ["/bot/new"]);
+  await act(async () => useApp.setState({ parts: { meta }, synced: false }));
+  assert.deepEqual(titles(), ["To do"]);
+});
+
+test("Unified New bot uses the eligible computer even with no bots and a read-only Settings role", async t => {
+  const previous = useApp.getState();
+  const entry = (serverId, role = { meta: {} }) => ({ pairing: { serverId }, synced: true, link: "online",
+    parts: { ...role, meta: { ...role.meta, serverId, capabilities: [] } } });
+  const creator = { ...member, team: { me: { memberId: "m_1", role: { perms: { agents: ["view", "create"] } } } } };
+  const pool = [entry("a", member), entry("b", creator), entry("c"), entry("d")];
+  const hosts = () => pool.map(({ pairing, link }) => ({ id: pairing.serverId, name: "Computer " + pairing.serverId,
+    included: pairing.serverId !== "d", primary: pairing.serverId === "a", state: link }));
+  pool[2].link = "offline";
+  useApp.setState({ pairing: pool[0].pairing, unified: true, unifiedHosts: hosts(), settingsHostId: "a", synced: true, link: "online",
+    parts: { ...pool[0].parts, bots: [{ id: "pip", name: "Pip", hostId: "a" }] } });
+  const { loadBrief, imports, opened } = screens(pool);
+  const inbox = await mount(el(loadBrief()));
+  t.after(async () => { await inbox.unmount(); await act(async () => useApp.setState(previous)); });
+  const menu = inbox.root.root.findByType("Menu").props;
+  assert.deepEqual(menu.actions.map(action => action.title), ["New bot"]);
+  menu.onPressAction({ nativeEvent: { event: "bot" } });
+  assert.deepEqual(opened, ["/bot/new"]);
+
+  const writes = [];
+  const agentCalls = [];
+  const ctx = { primaryId: "a", settingsHostId: "a", poolIds: ["a", "b", "c"] };
+  const callHost = async (id, method, ...args) => {
+    agentCalls.push([id, method, ...args]);
+    return method === "importAgents" ? ["copy"] : [{ key: "key", name: "Helper", providerName: "Local", role: "", summary: "", instructions: "" }];
+  };
+  const api = { importableAgents: () => callHost("a", "importableAgents"), addBot: async bot => {
+    const route = routeMobileCall("addBot", [bot], ctx);
+    writes.push([route.hostId, route.args[0].name]);
+    return rescopeMobileResult("addBot", "fresh", route.hostId, ctx.primaryId);
+  } };
+  const NewBot = phoneModule("../src/features/bots/NewBot", { ...imports,
+    "expo-router": { router: { replace: target => opened.push(target) }, useLocalSearchParams: () => ({}) },
+    "react-native-reanimated": {}, "@/state/files": {}, "@/features/market/agents/calls": {},
+    "@/data/botLook": { randomLook: () => ({}), lookForHost: look => look },
+    "./LookEditor": {}, "./LookStage": { LookStage: "LookStage" },
+    "./MarketTemplates": {}, "./TemplateBundle": { TemplateBundle: "TemplateBundle" },
+    "@/ui": Object.assign(imports["@/ui"], { useTextPrompt: () => ({}) }),
+    "@/state/link": { api, callHost, hostView: id => pool.find(entry => entry.pairing.serverId === id), attempt: async result => result },
+  }).default;
+  const editor = await mount(el(NewBot));
+  t.after(editor.unmount);
+  const tree = editor.root.root;
+  const choices = () => tree.findAllByType("Chip").filter(chip => chip.props.label.startsWith("Computer "));
+  assert.deepEqual(choices().map(chip => chip.props.label), ["Computer b"]);
+  assert.ok(choices()[0].props.selected);
+  assert.deepEqual(agentCalls, [["b", "importableAgents"]]);
+  await act(async () => tree.findByProps({ label: "Name" }).props.onChangeText("Mira"));
+  pool[1].link = "offline";
+  await act(async () => useApp.setState({ unifiedHosts: hosts() }));
+  assert.equal(tree.findByType("Sheet").props.onAction, undefined);
+  pool[1].link = "online";
+  await act(async () => useApp.setState({ unifiedHosts: hosts() }));
+  assert.equal(tree.findByProps({ label: "Name" }).props.value, "Mira", "a reconnect must not discard a draft");
+  await act(async () => tree.findByType("Sheet").props.onAction());
+  assert.deepEqual(writes, [["b", "Mira"]]);
+  assert.deepEqual(opened.at(-1), { pathname: "/bot/[id]", params: { id: scopeId("b", "fresh") } });
+  await act(async () => tree.findByProps({ title: "Import" }).props.onPress());
+  await act(async () => tree.findByProps({ label: "Helper" }).props.onPress());
+  await act(async () => tree.findByType("Sheet").props.onAction());
+  assert.deepEqual(agentCalls.at(-1), ["b", "importAgents", ["key"]]);
+  assert.deepEqual(opened.at(-1), { pathname: "/bot/[id]", params: { id: scopeId("b", "copy") } });
+  pool[1] = entry("b", member);
+  pool[2].link = "online";
+  await act(async () => useApp.setState({ unifiedHosts: hosts() }));
+  assert.equal(tree.findByType("Sheet").props.actionDisabled, true, "do not silently retarget an open draft");
+  await act(async () => tree.findByType("Sheet").props.onAction());
+  assert.equal(writes.length, 1);
+  pool[2].link = "offline";
+  await act(async () => useApp.setState({ unifiedHosts: hosts() }));
+  assert.equal(inbox.root.root.findAllByType("Menu").length, 0);
+  assert.equal(tree.findByType("Sheet").props.onAction, undefined);
+});
+
 test("Brief slots preserve Search and New actions, scoped swipe clear and Undo in the final row", async t => {
   const previous = useApp.getState();
   const { loadBrief, opened, usePrefs } = screens();
@@ -338,9 +460,9 @@ test("Brief slots preserve Search and New actions, scoped swipe clear and Undo i
   const header = tree.findByType("Header");
   header.findByProps({ label: "Search" }).props.onPress();
   const menu = header.findByType("Menu");
-  assert.deepEqual(menu.props.actions.map(action => action.title), ["Chat", "Group chat", "To do"]);
-  for (const event of ["one", "group", "todo"]) menu.props.onPressAction({ nativeEvent: { event } });
-  assert.deepEqual(opened, ["viewport", "/search", { pathname: "/chat/new", params: { inbox: "one" } }, { pathname: "/chat/new", params: { inbox: "group" } }, "todo"]);
+  assert.deepEqual(menu.props.actions.map(action => action.title), ["Chat", "Group chat", "New bot", "To do"]);
+  for (const event of ["one", "group", "bot", "todo"]) menu.props.onPressAction({ nativeEvent: { event } });
+  assert.deepEqual(opened, ["viewport", "/search", { pathname: "/chat/new", params: { inbox: "one" } }, { pathname: "/chat/new", params: { inbox: "group" } }, "/bot/new", "todo"]);
   assert.equal(tree.findAllByType("Todos").length, 1);
   const showUpdates = () => act(async () => tree.findByProps({ title: "While you were away" }).props.onPress());
   await showUpdates();

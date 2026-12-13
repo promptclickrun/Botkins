@@ -3,6 +3,7 @@ import { ChevronRight, Pin } from "lucide-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { View } from "react-native";
 import Animated from "react-native-reanimated";
+import { openAllBots } from "@/features/all/open";
 import { openInboxMain } from "@/features/chat/open";
 import { SortArea, SortCell, SortHandle, type SortItem, useSorter } from "@/features/spaces/sortable";
 import { useSortScroll } from "@/features/spaces/useSortScroll";
@@ -74,17 +75,28 @@ export function InboxBots({ bots, chats, primary, access, statusOf }: Props) {
     ],
     onDrop: (key, _, to) => move(key, to),
   });
-  if (!roster.length) return null;
-  return (
-    <View onLayout={event => setWidth(event.nativeEvent.layout.width)}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-        <T variant="title2" accessibilityRole="header" style={{ flex: 1 }}>Your bots</T>
-        <Tap accessibilityLabel={editing ? "Done editing pins" : "Edit pinned bots"} onPress={() => setEditing(!editing)}
+  // Browsing only needs view access. A bot need not have a Main chat to appear in the list.
+  const heading = (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.md }}>
+      <T variant="title2" accessibilityRole="header" style={{ flexGrow: 1 }}>Your bots</T>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: space.lg, maxWidth: "100%" }}>
+        <Tap accessibilityLabel="All bots" feel="select" onPress={openAllBots}
           style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.xs }}>
+          <T variant="subhead" weight="600" color="accentText">All bots</T>
+          <ChevronRight size={15} color={colors.accentText} />
+        </Tap>
+        {roster.length > 0 && <Tap accessibilityLabel={editing ? "Done editing pins" : "Edit pinned bots"} onPress={() => setEditing(!editing)}
+          style={{ minWidth: 44, minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: space.xs }}>
           <T variant="subhead" weight="500" color="ink2">{editing ? "Done" : "Edit"}</T>
           {!editing && <Pin size={15} color={colors.ink2} />}
-        </Tap>
+        </Tap>}
       </View>
+    </View>
+  );
+  if (!roster.length) return heading;
+  return (
+    <View onLayout={event => setWidth(event.nativeEvent.layout.width)}>
+      {heading}
       <SortArea sorter={sorter}>
         <Animated.ScrollView {...scrollProps} horizontal showsHorizontalScrollIndicator={false}
           style={{ flexGrow: 0 }} contentContainerStyle={{ paddingVertical: space.sm, flexGrow: 1 }}>

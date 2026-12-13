@@ -52,6 +52,15 @@ async function openInbox(unified, clock = false) {
       snapshot: async () => structuredClone(state), subscribe(cb) { subscribers.add(cb); return () => subscribers.delete(cb); },
       providers: async () => [{ id: "codex", default: true, enabled: true, connected: true, installed: true, name: "ChatGPT" }],
       models: async () => [], installedFaces: async () => [],
+      importableAgents: async () => [],
+      addBot: async input => {
+        const id = input.hostId === "second" ? "rh~second~added" : "added";
+        events.push(["createBot", input.name, input.hostId]);
+        state.bots.push({ ...input, id });
+        state.chats.push({ ...main, id: "added-main", botId: id, messages: [] });
+        notify();
+        return id;
+      },
       mainChat: async id => { events.push(["main", id]); return state.chats.find(c => c.main && c.botId === id)?.id; },
       createChat: async id => { events.push(["new", id]); return "recent"; },
       createGroupChat: async ids => { events.push(["group", ...ids]); return "recent"; },
@@ -265,7 +274,67 @@ async function firstOpen(unified) {
   assert.equal(await page.evaluate(id => window.calls.filter(([op, to]) => op === "view" && to === id).length, id), 1);
 }
 
+async function directory() {
+  const page = await openInbox(true);
+  const inbox = page.locator(".inbox");
+  const list = page.getByRole("region", { name: "All bots", exact: true });
+  const botMenu = page.getByRole("menuitem", { name: "New bot", exact: true });
+  const form = page.locator(".botform");
+  const target = form.locator("#botform-target-host");
+  const submit = form.getByRole("button", { name: "Create bot", exact: true });
+  const before = await page.evaluate(() => localStorage.getItem("botkins.startScreen.v1"));
+  await page.setViewportSize({ width: 760, height: 580 });
+  await expect(inbox.locator(".inbox-roster").getByText("Fern", { exact: true })).toHaveCount(0);
+  await inbox.getByRole("button", { name: "All bots" }).click();
+  for (const name of ["Scout", "Fern", "Reed"]) await expect(list).toContainText(name);
+  await list.getByRole("button", { name: "New bot" }).click();
+  await target.selectOption("second");
+  await page.evaluate(() => { window.fixture.remote.unifiedHosts[1].state = "offline"; window.publish(); });
+  await expect(submit).toBeDisabled();
+  await page.evaluate(() => { window.fixture.remote.unifiedHosts[1].state = "online"; window.publish(); });
+  await expect(target).toHaveValue("second");
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await list.getByRole("button", { name: "Back to Inbox" }).click();
+  await expect(inbox.locator(".inbox-bot")).toHaveCount(2);
+  assert.equal(await page.evaluate(() => localStorage.getItem("botkins.startScreen.v1")), before);
+  await inbox.getByRole("button", { name: "New", exact: true }).click();
+  await botMenu.click();
+  await target.selectOption("second");
+  await form.locator('[name="name"]').fill("Piper");
+  await form.locator('[name="role"]').fill("Writer");
+  await form.locator('[name="instructions"]').fill("Draft headlines for review.");
+  await submit.click();
+  await expect.poll(() => page.evaluate(() => window.calls.filter(x => x[0] === "createBot"))).toEqual([["createBot", "Piper", "second"]]);
+  await expect(form).toHaveCount(0);
+  await page.close();
+
+  const solo = await openInbox(false);
+  await solo.evaluate(() => { window.fixture.bots.length = 1; window.publish(); });
+  await expect(solo.locator('.inbox-roster[data-solo="true"]')).toBeVisible();
+  await expect(solo.getByRole("button", { name: "All bots", exact: true })).toBeVisible();
+  await solo.evaluate(() => {
+    const m = window.fixture;
+    m.team = { me: { memberId: "member", role: { name: "Viewer", perms: { agents: ["view"], chats: [] } } } };
+    m.remote.using = { id: "shared", member: true, name: "Shared", state: "online", capabilities: [] };
+    window.publish();
+  });
+  await expect(solo.locator(".inbox-bot")).toHaveCount(0);
+  await solo.locator(".inbox").getByRole("button", { name: "All bots" }).click();
+  await expect(solo.locator(".home-page")).toContainText("Scout");
+  await expect(solo.getByRole("button", { name: "New bot", exact: true })).toHaveCount(0);
+  await solo.getByRole("button", { name: "Back to Inbox" }).click();
+  await solo.locator(".inbox").getByRole("button", { name: "New", exact: true }).click();
+  await expect(solo.getByRole("menuitem", { name: "New bot" })).toHaveCount(0);
+  await solo.keyboard.press("Escape");
+  // Empty local workspaces show FirstBot; an empty paired workspace uses Inbox.
+  await solo.evaluate(() => { const m = window.fixture; delete m.team; m.remote.using.member = false; m.bots = []; m.chats = []; window.publish(); });
+  await solo.locator(".inbox").getByRole("button", { name: "New bot", exact: true }).click();
+  await expect(solo.locator(".botform")).toBeVisible();
+  await solo.close();
+}
+
 try {
+  await directory();
   const startup = await openInbox(false);
   for (const [choice, selector] of [["carousel", ".chathead"], ["list", ".home-page #home-bots-title"], ["inbox", ".inbox"], ["invalid", ".inbox"]]) {
     await startup.evaluate(value => localStorage.setItem("botkins.startScreen.v1", value), choice);

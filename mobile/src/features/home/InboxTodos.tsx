@@ -15,9 +15,11 @@ import {
   removedSharing, saveRequest, todoError, todoGate, type Access, type Reminder, type TodoDraft, type TodoGate,
 } from "./inboxTodoLogic";
 
-function gateFor(target: string, online: boolean, host: ReturnType<typeof hostView>) {
+function gateFor(target: string, host: ReturnType<typeof hostView>) {
   const { team, meta } = host.parts;
-  return todoGate({ target, online: online && host.link === "online", meta, memberPairing: !!host.pairing?.member,
+  // Identity and permissions determine the lifetime of a draft. Connectivity
+  // determines whether that same computer can read or write right now.
+  return todoGate({ target, online: host.link !== null && host.link !== "revoked", meta, memberPairing: !!host.pairing?.member,
     isolated: !!(team && "me" in team && team.me.role.isolated), canView: can(host.parts, "agents", "view") });
 }
 
@@ -25,7 +27,9 @@ function gateFor(target: string, online: boolean, host: ReturnType<typeof hostVi
 function currentKey() {
   const state = useApp.getState();
   const id = settingsTarget(state) ?? "";
-  const gate = gateFor(id, settingsOnline(state), hostView(id));
+  const host = hostView(id);
+  if (!settingsOnline(state) || host.link !== "online") return;
+  const gate = gateFor(id, host);
   return gate.kind === "ready" ? gate.key : undefined;
 }
 
@@ -33,25 +37,54 @@ function currentKey() {
 export function InboxTodos({ newItem = 0, consumed: page }: { newItem?: number; consumed?: { current: number } }) {
   const id = useApp(settingsTarget) ?? "";
   const host = useHostView(id);
-  const gate = gateFor(id, useApp(settingsOnline), host);
+  const online = useApp(settingsOnline) && host.link === "online";
+  const gate = gateFor(id, host);
   const local = useRef(0);
   const consumed = page ?? local;
+  const name = host.parts.meta?.name || host.pairing?.name || "your computer";
+  const [waiting, wait] = useState<{ id: string; item: number }>();
+  const known = gate.kind === "ready";
+  const cancel = () => { consumed.current = newItem; wait(undefined); };
   useEffect(() => {
-    if (!newItem || newItem === consumed.current || gate.kind === "ready") return;
+    if (!newItem || newItem === consumed.current) return;
+    // A tap during first sync belongs to that computer only. Do not replay it
+    // after navigation, a target change, a cancellation or a failed connection.
+    if (waiting?.item === newItem && waiting.id !== id) { cancel(); return; }
+    if (known) return;
+    if (id && gate.kind === "loading" && (host.link === "connecting" || host.link === "online")) {
+      if (waiting?.item !== newItem) wait({ id, item: newItem });
+      return;
+    }
     consumed.current = newItem;
+    wait(undefined);
     Alert.alert("My to-dos", gate.kind === "update" ? `Update the app on ${gate.name} to use My to-dos.`
-      : gate.kind === "denied" ? "Your role can’t open My to-dos." : "Reconnect to that computer and try again.");
-  }, [gate, newItem, consumed]);
-  if (gate.kind !== "ready") return null;
-  return <List key={gate.key} scope={gate} name={host.parts.meta?.name} newItem={newItem} consumed={consumed} />;
+      : gate.kind === "denied" ? "Your role can’t open My to-dos." : `Reconnect to ${name} to open My to-dos.`);
+  }, [gate.kind, newItem, consumed, known, id, host.link, name, waiting]);
+  useEffect(() => {
+    if (!waiting || known || waiting.id !== id || waiting.item !== newItem) return;
+    const timer = setTimeout(() => {
+      if (consumed.current === waiting.item) return;
+      consumed.current = waiting.item;
+      wait(undefined);
+      Alert.alert("My to-dos", `Couldn’t reach ${name}. Check the connection and try again.`);
+    }, 8_000);
+    return () => clearTimeout(timer);
+  }, [waiting, id, newItem, known, consumed, name]);
+  if (waiting?.item === newItem && waiting.id !== id) return null;
+  // Avoid dismissing one native modal and presenting another in the same frame.
+  if (!known) return waiting?.item === newItem && consumed.current !== newItem ? <View style={line}>
+    <T style={{ flex: 1 }} accessibilityLiveRegion="polite">Connecting to {name}…</T>
+    <Button title="Cancel" variant="secondary" onPress={cancel} />
+  </View> : null;
+  return <List key={JSON.stringify([gate.key, host.pairing?.deviceId])} scope={gate} name={name} online={online} newItem={newItem} consumed={consumed} />;
 }
 
 type Editor = { item?: InboxTodo; draft: TodoDraft; now: number };
 const date = (at: number) => new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const line = { flexDirection: "row", alignItems: "center", gap: space.sm } as const;
 
-function List({ scope, name, newItem, consumed }: {
-  scope: Extract<TodoGate, { kind: "ready" }>; name?: string; newItem: number; consumed: { current: number };
+function List({ scope, name, online, newItem, consumed }: {
+  scope: Extract<TodoGate, { kind: "ready" }>; name: string; online: boolean; newItem: number; consumed: { current: number };
 }) {
   const { colors } = useTheme();
   const { hostId, key } = scope;
@@ -93,7 +126,7 @@ function List({ scope, name, newItem, consumed }: {
     live.current = true;
     return () => { live.current = false; latest.reset(); };
   }, [latest]);
-  useEffect(() => { if (visible) refresh(); }, [visible, refresh]);
+  useEffect(() => { if (visible && online) refresh(); }, [visible, online, refresh]);
   useEffect(() => {
     if (!undo) return;
     const timer = setTimeout(() => setUndo(undefined), 8000);
@@ -108,7 +141,7 @@ function List({ scope, name, newItem, consumed }: {
     open();
   }, [consumed, newItem, open]);
   const close = () => { if (!writing.current) { edit(undefined); if (error) refresh(); } };
-  const rows = view?.items ?? [];
+  const rows = online ? view?.items ?? [] : [];
   const bots = view?.bots ?? [];
   const toggle = (item: InboxTodo) => void call(completeRequest(item, !item.done));
   const retry = <View style={line}><T accessibilityRole="alert" color="danger" style={{ flex: 1 }}>{error}</T>
@@ -119,9 +152,9 @@ function List({ scope, name, newItem, consumed }: {
   const update = (patch: Partial<TodoDraft>) => { if (editor && !busy) edit({ ...editor, draft: { ...editor.draft, ...patch } }); };
   const assign = draft?.access === "assign" && !item?.taskId;
   const assignment = assignWords(view?.assignment ?? "none");
-  const stale = !!item && !rows.some(row => row.id === item.id && row.revision === item.revision);
+  const stale = online && !!item && !rows.some(row => row.id === item.id && row.revision === item.revision);
   // Save and keyboard submission must agree even when a refresh changed the picker.
-  const request = editor && view && !stale ? saveRequest(editor.draft, item, editor.now, view) : undefined;
+  const request = online && editor && view && !stale ? saveRequest(editor.draft, item, editor.now, view) : undefined;
   const save = () => {
     if (!request || "error" in request || writing.current) return;
     const send = () => void call(request);
@@ -160,7 +193,7 @@ function List({ scope, name, newItem, consumed }: {
         </Tap>
       </View>;
     })}
-    {!!undo && <View style={line}><T accessibilityLiveRegion="polite" style={{ flex: 1 }}>To-do completed</T>
+    {online && !!undo && <View style={line}><T accessibilityLiveRegion="polite" style={{ flex: 1 }}>To-do completed</T>
       <Button title="Undo" onPress={() => toggle(undo)} disabled={busy} variant="secondary" /></View>}
     {!!error && !editor && retry}
     {draft && <Modal visible presentationStyle="pageSheet" animationType="slide" onRequestClose={close}>
@@ -170,7 +203,7 @@ function List({ scope, name, newItem, consumed }: {
         <Field accessibilityLabel="To-do" label="To-do" autoFocus={!item?.taskId} value={draft.title} maxLength={TITLE_MAX} editable={!busy && !item?.taskId}
           onChangeText={title => update({ title })} onSubmitEditing={assign ? undefined : save} returnKeyType="done" />
         {stale ? <T accessibilityRole="alert" color="danger">This to-do changed. Close and reopen it.</T> : !!error && retry}
-        {!view ? <T color="muted">Opening My to-dos…</T> : item?.taskId ? <T color="muted">Task created. Checking off this to-do won’t change the task.</T> : <>
+        {!online ? <T color="muted" accessibilityLiveRegion="polite">Waiting for {name} to reconnect. Your draft hasn’t been saved.</T> : !view ? <T color="muted">Opening My to-dos…</T> : item?.taskId ? <T color="muted">Task created. Checking off this to-do won’t change the task.</T> : <>
           <Segmented value={draft.access} options={accessOptions} onChange={access => update({ access })} />
           <T color="muted" variant="subhead">{draft.access === "shared" && draft.title.trim() && request && "error" in request
             ? request.error : assign ? assignment.line : ACCESS_LINES[draft.access]}</T>

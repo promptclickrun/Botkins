@@ -12,6 +12,7 @@ import { useOnShow } from "@/ui";
 import { type FleetHost, fleetHosts } from "./fleet";
 
 export function useFleetHosts(): FleetHost[] {
+  "use no memo"; // pooledEntries reads mutable Link clients, not just the selected ID.
   const unified = useApp((state) => state.unified);
   const unifiedHosts = useApp((state) => state.unifiedHosts);
   const pairings = useApp((state) => state.pairings);
@@ -27,6 +28,7 @@ export function useFleetHosts(): FleetHost[] {
 
 /** A computer's own `meta`: from its link in unified view, else the one the phone holds when it is that computer. */
 export function useHostMeta(id: string | undefined): Meta | undefined {
+  "use no memo";
   const meta = usePart("meta");
   const current = useApp((state) => state.pairing?.serverId);
   useApp((state) => state.unifiedHosts);
@@ -41,16 +43,20 @@ export function useHostMeta(id: string | undefined): Meta | undefined {
  * the computer's page reads so it shows and changes that computer, never the one Settings is for.
  */
 export function useHostView(id: string) {
+  "use no memo"; // The compiler otherwise caches hostView(id) across sync and reconnect.
   useApp((state) => state.parts);
   useApp((state) => state.link);
   useApp((state) => state.route);
   useApp((state) => state.unifiedHosts);
   useApp((state) => state.pairings);
-  return hostView(id);
+  const view = hostView(id);
+  // Unified updates fields in place. Consumers need an immutable snapshot as well.
+  return { ...view, parts: { ...view.parts } };
 }
 
 /** `meta` for every known computer, keyed by serverId. */
 export function useHostMetas(): Record<string, Meta | undefined> {
+  "use no memo";
   const meta = usePart("meta");
   const current = useApp((state) => state.pairing?.serverId);
   useApp((state) => state.unifiedHosts);

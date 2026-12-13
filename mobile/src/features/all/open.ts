@@ -30,11 +30,12 @@ export function backToChats() {
   router.dismissTo((onBar("chats") ? "/chats" : "/") as Href);
 }
 
-/**
- * The first tab's other look, as a page to come back from: the list of bots (Home) from the row of
- * bots, and the row of bots from the list. Which of the two the tab itself shows is `prefs.mainChat`.
- */
+/** Push the full list over Inbox or Carousel without changing the first tab. */
+export function openAllBots() {
+  router.push({ pathname: "/place/[id]", params: { id: "home" } } as Href);
+}
+
 export function openOtherMain(now: "carousel" | "list") {
-  if (now === "carousel") router.push({ pathname: "/place/[id]", params: { id: "home" } } as unknown as Href);
+  if (now === "carousel") openAllBots();
   else router.push("/main" as Href);
 }
