@@ -513,6 +513,8 @@ test("sweep with no source that can verify a domain records a coverage gap once 
         why: "Your memory mentions a dentist appointment at 2:00 PM on Thursday.",
         next: "Check your calendar.",
         refs: [ref],
+        verification: { status: "verified", evidenceId: ref },
+        deadlineAt: Date.now() + 3600000,
         timeSensitive: true,
       }],
     });

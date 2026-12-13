@@ -59,10 +59,11 @@ function boundRecord(result, path) {
 }
 
 // Quotes must occur in values, not keys, schemas, or another element of a result list.
-function includesQuote(value, quote, acrossLists = false) {
-  if (value == null || (!acrossLists && Array.isArray(value))) return false;
+function includesQuote(value, quote, lists = "none") {
+  if (value == null) return false;
+  if (Array.isArray(value) && (lists === "none" || (lists === "scalars" && value.some((item) => item != null && typeof item === "object")))) return false;
   if (typeof value !== "object") return String(value).includes(quote);
-  return Object.values(value).some((part) => includesQuote(part, quote, acrossLists));
+  return Object.values(value).some((part) => includesQuote(part, quote, lists));
 }
 
 // A path to a wrapper (rather than one of its rows) can only be narrowed
@@ -83,7 +84,7 @@ function validateVerdict(verdict, candidate, evidence, previous) {
   const mismatch = (detailCode) => ({ error: lead ? "unverified_lead" : "mismatched_primary_evidence", detailCode });
   // The second pass can only fix citations. Never let it recast a claim, upgrade a
   // source, move a previously bound record, or promote a rejected suggestion.
-  if (previous && (domain !== previous.domain || claims.length !== previous.claims.length)) return mismatch("repair_changed");
+  if (previous && domain !== previous.domain) return mismatch("repair_changed");
   const hasLive = refs.some((id) => evidence.get(id).kind === "live");
   let citationError;
   let restricted = false;
@@ -110,13 +111,15 @@ function validateVerdict(verdict, candidate, evidence, previous) {
   const missing = { error: "missing_primary_evidence", detailCode: "no_primary", ...gap };
   const secondary = { error: "secondary_only", detailCode: "source_role", ...gap };
   if (restricted) return { ...secondary, detailCode: "source_restricted" };
+  // A negative verdict may use one unsupported claim for the entire proposal.
+  if (claims.some((claim) => claim?.verdict === "unsupported")) {
+    if (!hasLive) return { ...missing, detailCode: "unsupported_claim" };
+    return { ...mismatch("unsupported_claim"), ...gap };
+  }
+  if (previous && claims.length !== previous.claims.length) return mismatch("repair_changed");
   const remaining = new Map(Object.entries(fields));
   let anchor;
   for (const [index, claim] of claims.entries()) {
-    if (claim?.verdict === "unsupported") {
-      if (!hasLive) return { ...missing, detailCode: "unsupported_claim" };
-      return { ...mismatch("unsupported_claim"), ...gap };
-    }
     if (!claim || !["supported", "derived"].includes(claim.verdict) || !remaining.has(claim.field) ||
         typeof claim.text !== "string" || !claim.text.trim()) return invalid;
     if (previous && ["field", "text", "verdict", "evidenceId"].some((key) => previous.claims[index][key] !== claim[key])) return mismatch("repair_changed");
@@ -127,21 +130,23 @@ function validateVerdict(verdict, candidate, evidence, previous) {
     for (const quote of quotes) {
       if (source.record == null || includesQuote(source.record, quote)) continue;
       // A literal found only under a list still needs an explicit row path.
-      if (includesQuote(source.record, quote, true)) {
+      if (includesQuote(source.record, quote, "all")) {
         citationError = "record_path";
         continue;
       }
       // Searching other rows can only veto a repair, never justify an alert.
-      if (includesQuote(evidence.get(claim.evidenceId).result, quote, true)) return mismatch("other_record");
+      if (includesQuote(evidence.get(claim.evidenceId).result, quote, "all")) return mismatch("other_record");
       citationError ??= "quote_mismatch";
     }
     if (previous && source.record != null) {
       const old = previous.claims[index].quote;
       const result = evidence.get(claim.evidenceId).result;
-      // A corrected path still has to explain every original literal found in
-      // the response. Never let a second attempt discard a conflicting row.
+      // A label list belongs to this row. An array of records still needs
+      // an explicit row path. New quotes must pass the exact check above.
       for (const quote of Array.isArray(old) ? old : [old]) {
-        if (!includesQuote(source.record, quote) && includesQuote(result, quote, true)) return mismatch("other_record");
+        if (includesQuote(source.record, quote, "scalars")) continue;
+        if (includesQuote(source.record, quote, "all")) return mismatch("record_path");
+        if (includesQuote(result, quote, "all")) return mismatch("other_record");
       }
     }
     const { role, kind } = source;

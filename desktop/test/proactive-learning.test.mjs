@@ -382,6 +382,62 @@ test("#916: an evidence repair is limited to the broken citation and cannot reve
   }
 });
 
+test("#916: a quote inside a label list can be corrected without borrowing from a sibling", async () => {
+  for (const [label, allowed] of [["urgent", true], ["routine", false]]) {
+    const options = verifier();
+    const read = fact();
+    rememberRead(options.check, read, calendar, { items: [
+      { title: "Review invoice", labels: ["urgent"], priority: "high" },
+      { title: "Check inventory", labels: ["routine"], priority: "low" },
+    ] });
+    let calls = 0;
+    options.upkeep.runPassModel = async (_, { prompt }) => {
+      const { candidates: [c], evidence } = JSON.parse(prompt);
+      const v = verdictFor(c, evidence, { domain: "task", record: ["items", 0], quote: "Review invoice",
+        quotes: { why: ++calls === 1 ? label : "high" } });
+      return { text: JSON.stringify({ verdicts: [v] }) };
+    };
+    const p = { ...proposal("alert", read.id), title: "Review invoice", why: "High priority", next: "Check the invoice." };
+    const result = await evaluateSuggestions([p], [read], null, [], options);
+    assert.equal(calls, allowed ? 2 : 1);
+    assert.equal(!!result.winner, allowed);
+    if (!allowed) assert.equal(result.held.detailCode, "other_record");
+  }
+});
+
+test("#916: a repair cannot replace a quote from a nested row with a wrapper's summary", async () => {
+  const options = verifier();
+  const read = fact();
+  rememberRead(options.check, read, calendar, { summary: "Schedule", events: [scan, { summary: "Rehearsal" }] });
+  let calls = 0;
+  options.upkeep.runPassModel = async (_, { prompt }) => {
+    const { candidates: [c], evidence } = JSON.parse(prompt);
+    const v = verdictFor(c, evidence, { domain: "calendar", record: [], quote: ++calls === 1 ? scan.summary : "Schedule" });
+    return { text: JSON.stringify({ verdicts: [v] }) };
+  };
+  const result = await evaluateSuggestions([appointment], [read], null, [], options);
+  assert.equal(calls, 2);
+  assert.equal(result.winner, null);
+  assert.equal(result.held.detailCode, "record_path");
+});
+
+test("#916: a single unsupported claim on recheck explains the hold without authorizing it", async () => {
+  const options = verifier();
+  const read = fact();
+  rememberRead(options.check, read, calendar, { events: [scan] });
+  let calls = 0;
+  options.upkeep.runPassModel = async (_, { prompt }) => {
+    const { candidates: [c], evidence } = JSON.parse(prompt);
+    const v = verdictFor(c, evidence, { ...scheduled, quote: "not a literal" });
+    if (++calls === 2) v.claims = [{ verdict: "unsupported" }];
+    return { text: JSON.stringify({ verdicts: [v] }) };
+  };
+  const result = await evaluateSuggestions([appointment], [read], null, [], options);
+  assert.equal(calls, 2);
+  assert.equal(result.winner, null);
+  assert.equal(result.held.detailCode, "unsupported_claim");
+});
+
 test("cancelled or disabled verification never makes a repair call", async () => {
   for (const stop of ["cancel", "disable", "changed"]) {
     const options = verifier();
