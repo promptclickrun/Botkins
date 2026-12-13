@@ -11,7 +11,7 @@
 // MCP servers per folder, not per session, so each session's bridge has a name of its own and the
 // session's rules allow that one and no other session's.
 import { spawn } from "node:child_process";
-import { readEvents, responseText } from "./stream.mjs";
+import { missingText, readEvents, responseText } from "./stream.mjs";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { createServer } from "node:net";
@@ -627,6 +627,7 @@ export class OpenCodeSession extends ProviderSession {
       if (this.provider.unsettled.delete(sessionId)) await api.post("/api/experimental/session/" + sessionId + "/wait", undefined, undefined, 20000).catch(() => {});
       const turn = (this.turn = {
         text: [],
+        sectionText: "",
         any: false,
         usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 },
         failure: "",
@@ -705,7 +706,7 @@ export class OpenCodeSession extends ProviderSession {
           turn.ended = false;
           turn.text = [];
           turn.any = false;
-          turn.sectionDelta = false;
+          turn.sectionText = "";
           turn.finish = null;
           turn.stopReason = null;
           const nextFinished = new Promise((resolve, reject) => Object.assign(turn, { resolve, reject }));
@@ -799,19 +800,23 @@ export class OpenCodeSession extends ProviderSession {
         }
         return;
       case "session.text.started":
-        if (turn && !child) turn.sectionDelta = false;
+        if (turn && !child) turn.sectionText = "";
         if (turn && !child && turn.any) this.emit("assistant.message_delta", { deltaContent: "\n\n" });
         return;
       case "session.text.delta":
-        if (turn && !child) turn.sectionDelta = turn.any = true;
+        if (turn && !child && data.delta) {
+          turn.sectionText += data.delta;
+          turn.any = true;
+        }
         if (data.delta) this.emit("assistant.message_delta", { deltaContent: data.delta }, undefined, agentId);
         return;
       case "session.text.ended":
-        if (turn && !child && data.text) {
+        if (turn && !child) {
+          const suffix = missingText(turn.sectionText, data.text);
+          turn.sectionText = "";
+          if (!data.text) return;
           turn.text.push(data.text);
-          // Text that arrived whole, without deltas, is shown now.
-          if (!turn.sectionDelta) this.emit("assistant.message_delta", { deltaContent: data.text });
-          turn.sectionDelta = false;
+          if (suffix) this.emit("assistant.message_delta", { deltaContent: suffix });
           turn.any = true;
         }
         return;

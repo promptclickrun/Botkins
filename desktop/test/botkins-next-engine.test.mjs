@@ -2451,6 +2451,23 @@ test("a secret split across two streamed deltas never shows whole in the live te
   assert.doesNotMatch(reply.text, new RegExp(SECRET_VAL));
 });
 
+test("a suffix recovered from the end event passes through the same stream scrubber", async (t) => {
+  const sample = "synthetic-split-value-123456";
+  const { provider } = await nextSetup(t, async (turn) => {
+    const part = { assistantMessageID: "a", ordinal: 0 };
+    turn.emit("session.text.started", part);
+    turn.emit("session.text.delta", { ...part, delta: "Here: " + sample.slice(0, 12) });
+    turn.emit("session.text.ended", { ...part, text: "Here: " + sample + " done." });
+  });
+  const session = await provider.openSession(spec({ sessionId: "end-suffix", scrubSecrets: () => [sample] }));
+  const live = [];
+  session.on((ev) => ev.type === "assistant.message_delta" && live.push(ev.data.deltaContent));
+  const reply = await session.send({ prompt: "Hi" });
+  assert.equal(live.join(""), reply.text);
+  assert.ok(!reply.text.includes(sample));
+  assert.ok(reply.text.endsWith(" done."));
+});
+
 test("a cleared checklist stays cleared, and a lost engine session keeps the saved plan", async (t) => {
   const { provider, next, log } = await nextSetup(t, async (turn) => turn.say("ok"));
   const session = await provider.openSession(spec({ sessionId: "plan-clear" }));

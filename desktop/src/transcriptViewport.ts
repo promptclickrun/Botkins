@@ -310,18 +310,14 @@ export const PACE_CATCHUP_MS = 90;
 export const PACE_MIN_CHARS_PER_SEC = 140;
 export const PACE_STALE_FRAME_MS = 250;
 
-/**
- * Holds back any trailing incomplete word while streaming (`!done`) so partial tokens
- * cannot slip past secret redaction before the whole token is available.
- * Words that terminate with sentence punctuation (`.`, `!`, `?`, `,`, `;`, `:`, `)`, `]`, `}`, `"`, `'`)
- * are also complete unless they look like an in-progress token/secret prefix (e.g. `sk-...`, `eyJ...`,
- * `ghp_...`, `https://user:pass@`, or a value following an explicit `keyword[:=]` assignment).
- */
+// Hold possible credentials before their value starts, even inside Markdown. A URL's
+// authority can contain credentials; its path can stream once the authority ends.
 const SECRET_PREFIX_TAIL =
-  /^(?:(?:sk[-_]|pk[-_]|rk[-_]|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_|hf_|shpat_|whsec_|ya29\.)|(?:AKIA|ASIA)[A-Z0-9]{4,}|AIza[0-9A-Za-z_-]{4,}|eyJ[A-Za-z0-9_-]{4,}|https?:\/\/|-----BEGIN)/;
+  /\b(?:sk[-_]|pk[-_]|rk[-_]|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_|hf_|shpat_|whsec_|ya29\.|AKIA|ASIA|AIza|eyJ)|-----BEGIN/;
+const URL_AUTHORITY_TAIL = /\bhttps?:\/\/[^\s/@]*$/i;
 
 const KEYWORD_ASSIGNMENT_TAIL =
-  /\b(?:(?:authorization\s*[:=]\s*(?:bearer|basic|token)\s+)|(?:bearer|token|password|passwd|pwd|secret|api[_-]?key|access[_-]?key|client[_-]?secret|authorization)\s*[:=]\s*)$/i;
+  /\b(?:(?:authorization\s*[:=]\s*(?:bearer|basic|token)\s+)|(?:bearer|token|password|passwd|pwd|secret|api[_-]?key|access[_-]?key|client[_-]?secret|authorization)\s*[:=]\s*)\S*$/i;
 
 export function wordBoundary(text: string, done: boolean): string {
   if (done || !text) return text;
@@ -333,14 +329,11 @@ export function wordBoundary(text: string, done: boolean): string {
   );
   const tail = idx < 0 ? text : text.slice(idx + 1);
   if (!tail) return text;
-  // Hold trailing words when preceded by an explicit secret assignment (`password: `,
-  // `api_key=`, `Authorization: Bearer `) or when the tail itself resembles a real vendor/JWT/URL token.
-  const before = idx >= 0 ? text.slice(Math.max(0, idx - 48), idx + 1) : "";
-  const afterSecretAssignment = KEYWORD_ASSIGNMENT_TAIL.test(before);
-  if (!afterSecretAssignment && /^[A-Za-z][A-Za-z0-9']*[.!?,;:)\]}]+$/.test(tail) && !SECRET_PREFIX_TAIL.test(tail)) {
-    return text;
+  if (SECRET_PREFIX_TAIL.test(tail) || URL_AUTHORITY_TAIL.test(tail) || KEYWORD_ASSIGNMENT_TAIL.test(text)) {
+    return text.slice(0, idx + 1);
   }
-  return idx < 0 ? "" : text.slice(0, idx + 1);
+  const last = text.charCodeAt(text.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? text.slice(0, -1) : text;
 }
 
 /**
@@ -366,10 +359,7 @@ export function redactStreamingSecrets(text: string): string {
     );
 }
 
-/**
- * Holds back any incomplete trailing word while streaming (`!done`) and applies secret redaction
- * only to completed words, preventing mid-word secret flashes.
- */
+/** Keep incomplete sensitive values out of the renderer and redact completed ones. */
 export function safeStreamingText(text: string, done: boolean): string {
   return redactStreamingSecrets(wordBoundary(text, done));
 }
