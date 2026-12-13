@@ -17,7 +17,7 @@ export function promptHooks(pi, session) {
     });
     return { systemPrompt: prompt };
   });
-  pi.on('before_provider_request', (event, ctx) => restorePiPrompt(event, ctx, prompt));
+  pi.on('before_provider_request', (event, ctx) => restorePiPrompt(event, ctx, prompt, session.spec.outputSchema));
 }
 
 export default defineCapability({

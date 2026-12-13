@@ -26,6 +26,7 @@
 //   model         { model, source?, reasoningEffort? } chosen for this conversation.
 //   approval      "ask" | "read" | "assisted" | "all".
 //   instructions  Text added to the system prompt.
+//   outputSchema  Optional JSON Schema for the final answer. Adapters without native support return text as usual.
 //   context       More system prompt text that changes often (the bot's memory). A provider that keeps
 //                 sessions open between turns need not reopen one because this changed.
 //   tools         Tools from defineTool().
@@ -358,8 +359,14 @@ export class ProviderSession {
   on(_handler) {
     return () => {};
   }
+  // Source restrictions also apply to ordinary conversations. Never carry
+  // diagnostic opt-in from one send to the next.
+  textReply(message, text, stopReason) {
+    return this.spec?.sourcesOnly && message.includeStopReason === true && stopReason ? { text, stopReason } : { text };
+  }
   /**
-   * Sends one message and resolves with { text } when the reply is complete. A turn has no time
+   * Resolves with { text }. On source-only sessions, upkeep can set includeStopReason
+   * on the message to also get stopReason when available. A turn has no time
    * limit (see liveness.mjs): it ends when the reply is done, when the person stops it (abort), or
    * when the harness is gone (its process exited, its connection closed, its session no longer
    * exists), which rejects with that error. `_timeoutMs` is for a caller with nobody to stop it,

@@ -2035,6 +2035,41 @@ test("Next runs onAgentStop continuation rounds, emits usage on failed turns, an
   await s3.close({ discard: true });
 });
 
+test("Next preserves ordinary chat results with or without source restrictions", async (t) => {
+  const { provider } = await nextSetup(t, async (turn) => {
+    turn.say("Reply");
+    turn.emit("session.step.ended", { finish: "stop" });
+  });
+  for (const sourcesOnly of [true, false]) {
+    const session = await provider.openSession(spec({ sessionId: `chat-${sourcesOnly}`, sourcesOnly, temporary: true }));
+    assert.deepEqual(await session.send({ prompt: "Hi" }), { text: "Reply" });
+    if (!sourcesOnly) assert.deepEqual(await session.send({ prompt: "Hi", includeStopReason: true }), { text: "Reply" });
+    await session.close({ discard: true });
+  }
+});
+
+test("interruption overrides a previous finished step for a verifier", async (t) => {
+  const { provider } = await nextSetup(t, async (turn) => {
+    turn.say('{"verdicts":[]}');
+    turn.emit("session.step.ended", { finish: "stop" });
+    turn.emit("session.execution.interrupted", { reason: "user" });
+    return false; // The fake server must not also emit execution.succeeded for this turn.
+  });
+  const session = await provider.openSession(spec({ sessionId: "stopped-verifier", sourcesOnly: true, temporary: true }));
+  assert.equal((await session.send({ prompt: "Verify", includeStopReason: true })).stopReason, "interrupted");
+  await session.close({ discard: true });
+});
+
+test("Next reports the final step stop reason for a nonempty, incomplete verifier reply", async (t) => {
+  const { provider } = await nextSetup(t, async (turn) => {
+    turn.say('{"verdicts":[');
+    turn.emit("session.step.ended", { finish: "length" });
+  });
+  const session = await provider.openSession(spec({ sessionId: "verifier", sourcesOnly: true, temporary: true }));
+  assert.deepEqual(await session.send({ prompt: "Verify", includeStopReason: true }), { text: '{"verdicts":[', stopReason: "length" });
+  await session.close({ discard: true });
+});
+
 test("Next enforces ask-mode reads, readOnly MCP metadata, persistent plans + hidden todowrite, attached folders, reasoning none, mcpSecrets scrubbing, and warm()", async (t) => {
   // 1. todowrite denied + stripped; reasoningEffort "none" and "off" map to variant "none"
   assert.ok(ENGINE_DENIED.includes("todowrite"), "todowrite is denied on Next");

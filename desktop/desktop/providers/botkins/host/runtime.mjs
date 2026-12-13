@@ -57,7 +57,7 @@ export class BotkinsHarnessSession extends ProviderSession {
    */
   compatible(spec) {
     const sent = tools => (tools ?? []).map(({ name, description, parameters }) => ({ name, description: description ?? "", parameters: parameters ?? null }));
-    return ["folder", "sourcesOnly", "temporary", "coding", "unattended", "autonomous", "skills", "instructions", "context", "cacheRetention", "compaction", "inference", "mcpServers", "servers", "skillList", "packages", "model", "maxOutputTokens"].every(key => isDeepStrictEqual(this.spec[key], spec[key])) &&
+    return ["folder", "sourcesOnly", "temporary", "coding", "unattended", "autonomous", "skills", "instructions", "context", "cacheRetention", "compaction", "inference", "mcpServers", "servers", "skillList", "packages", "model", "maxOutputTokens", "outputSchema"].every(key => isDeepStrictEqual(this.spec[key], spec[key])) &&
       isDeepStrictEqual(sent(this.spec.tools), sent(spec.tools));
   }
 
@@ -322,7 +322,7 @@ export class BotkinsHarnessSession extends ProviderSession {
         throw Error(/out of extra usage/i.test(said) ? said + EXTRA_USAGE : said);
       }
       if (!text && turn.stopReason === "length") throw new Error("Botkins ran out of room before it could answer.");
-      return { text };
+      return this.textReply(message, text, turn.stopReason);
     } finally {
       clearTimeout(timer);
       admitting?.ack.resolve(false);

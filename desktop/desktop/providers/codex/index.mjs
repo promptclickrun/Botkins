@@ -419,6 +419,7 @@ class CodexSession extends ProviderSession {
           }),
           model: this.model.model,
           effort: this.model.reasoningEffort ?? null,
+          ...(this.spec.outputSchema && { outputSchema: this.spec.outputSchema }),
           // Reasoning only streams when a summary is asked for.
           summary: "auto",
           approvalPolicy: settings.approvalPolicy,

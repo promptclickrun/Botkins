@@ -83,10 +83,17 @@ test("one bot is proactive and another is not: only its routine exists, runs and
 
   const chat = ws.createChat("scout");
   failedRun(ws, "bad", chat, "Bills");
+  const failedAt = ws.state.runs[0].finished = Date.now() - 15 * 60_000;
   seen.reply = proposal("Bills routine is failing.");
   await tick(ws, "pip");
   assert.equal(seen.prompts.length, 1);
   assert.match(seen.prompts[0], /Routine “Bills” needs the person/);
+  assert.equal(packet(seen.prompts[0])[0].kind, "signal");
+  assert.equal(packet(seen.prompts[0])[0].occurredAt, new Date(failedAt).toISOString());
+  assert.equal(packet(seen.prompts[0])[0].observed, undefined);
+  assert.equal(packet(seen.prompts[0])[0].ageMinutes, 15);
+  assert.doesNotMatch(seen.prompts[0].split("Return only JSON ").at(-1), /"deadlineAt"/);
+  assert.match(seen.prompts[0], /A failure that already happened is not a pending record/);
   assert.equal(ws.state.proactive.bots.pip.people.owner.log[0].outcome, "alerted");
   assert.equal(ws.state.proactive.bots.scout, undefined, "a bot that is not proactive has no gate state");
   assert.deepEqual(ws.snapshot().proactive.bots.scout, undefined);
@@ -319,6 +326,43 @@ test("older and damaged shapes are tolerated", () => {
   assert.deepEqual(kept.settings.bots.other.people, { owner: { on: false, notify: true } });
   assert.equal(kept.state.bots.pip.people.m_a.pings, 1);
   assert.deepEqual(mig(kept.settings, kept.state), kept, "migrating twice changes nothing");
+});
+
+test("a stopped plan keeps its age through verification and cannot alert after the run changes", async (t) => {
+  const { ws } = setup(t);
+  ws.setPreferences({ proactive: { enabled: true } });
+  on(ws, "pip", { watch: ["runs"], sweepHours: 0 });
+  const now = Date.now();
+  const stopped = { id: "unfinished", chatId: ws.createChat("scout"), status: "Stopped", title: "Report",
+    stoppedOpen: true, plan: { open: 2 }, time: now - 5 * HOUR, finished: now - 4 * HOUR };
+  ws.state.runs.unshift(stopped);
+  const check = ws.proactive.wake("pip", "scheduled", now);
+  const [item] = packet(ws.proactive.prompt("pip", check));
+  assert.equal(item.occurredAt, new Date(stopped.finished).toISOString());
+  assert.equal(item.ageMinutes, 240);
+  assert.equal(item.observed, undefined);
+  let inspected;
+  const verify = ws.upkeep.runPassModel;
+  ws.upkeep.runPassModel = async (_, { prompt }) => {
+    [inspected] = JSON.parse(prompt).evidence;
+    const verdict = await verify(_, { prompt });
+    stopped.finished = now - HOUR;
+    return verdict;
+  };
+  const { chat } = ws.proactive.routine("pip");
+  const reply = await ws.proactive.decide(chat, check, { candidates: [candidate("Report stopped", [item.id])] });
+  assert.equal(inspected.occurredAt, item.occurredAt);
+  assert.equal(inspected.ageMinutes, 240);
+  assert.equal(reply, "[SILENT]");
+  assert.equal(check.deferred, true);
+  assert.equal(check.choice, undefined);
+});
+
+test("missing finish times use start time but invalid times cannot become fresh run alerts", () => {
+  const run = { id: "delayed", chatId: "c", status: "Stopped", stoppedOpen: true, plan: { open: 1 }, time: NOW - HOUR };
+  const collect = (finished) => signals({ runs: [{ ...run, finished }] }, [], ["runs"], NOW, { run: () => true }, new Set(["stopped:delayed"]));
+  assert.equal(collect(undefined)[0].when, run.time);
+  for (const bad of [0, -1, NaN, Infinity, 9e15]) assert.deepEqual(collect(bad), []);
 });
 
 test("signals come from failed routine runs, waiting tasks and unanswered requests, within a person's scope", () => {

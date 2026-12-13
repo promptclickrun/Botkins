@@ -390,7 +390,7 @@ test("dream promotes S7/S8/state.json, isolates member and erased text, prunes t
   });
   ws.upkeep.now = () => Date.UTC(2026, 11, 12, 3, 5, 0);
   ws.upkeep.runPassModel = async () => ({
-    text: JSON.stringify(validDreamPayload({ stateItems: [] })),
+    text: "Summary:\n```json\n" + JSON.stringify(validDreamPayload({ stateItems: [] })) + "\n```\nDone.",
     apiCost: 0.001,
   });
   const night2 = await ws.upkeep.runPass("dream", { botId: "pip", trigger: "nightly" });
@@ -1227,4 +1227,3 @@ test("safeResolveUnder reads synthesis through a symlinked workspace ancestor wh
   symlinkSync(outside, join(realRoot, "memory", "evil", "alignment", "SYNTHESIS.md"));
   assert.equal(readSynthesisMarkdown({ dir: aliasRoot }, "evil"), "");
 });
-

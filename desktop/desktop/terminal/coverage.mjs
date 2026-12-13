@@ -721,7 +721,7 @@ export const CHANGES = {
   "tools.remove": (args, value) => value?.name ?? args?.[0],
   "tools.enable": (args, value) => value?.name ?? args?.[0],
   "tools.backgroundSync": (args, value) => levelOf(value?.id ?? args?.[0]?.id, value?.setting === "allow" || value?.setting === "deny" ? value.setting : null),
-  "tools.recordTypes": (args, value) => ({ target: id(value?.id ?? args?.[0]?.id) }),
+  "tools.recordTypes": (args, value) => levelOf(value?.id ?? args?.[0]?.id, null),
   // A test starts the tool's program: it is in the log, though it changes nothing that is kept.
   "tools.test": (args, value) => value?.name ?? args?.[0],
   "tools.import": (args, value) => some(value?.added),

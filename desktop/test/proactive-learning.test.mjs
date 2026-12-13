@@ -286,6 +286,28 @@ test("a verifier may trim spaces between claims but cannot omit a word or punctu
   }
 });
 
+test("an abbreviated decline cannot verify a record or create an outage; an incomplete approval stays held", async () => {
+  const options = verifier();
+  const read = fact();
+  rememberRead(options.check, read, calendar, { events: [scan] });
+  for (const [notify, abbreviated] of [[false, true], [true, true], [false, false], [true, false]]) {
+    options.upkeep.runPassModel = async (_, { prompt }) => {
+      const { candidates, evidence } = JSON.parse(prompt);
+      const v = verdictFor(candidates[0], evidence, { ...scheduled, notify });
+      if (abbreviated) v.claims.length = 1;
+      else v.claims[1].text += ".";
+      return { text: JSON.stringify({ verdicts: [v] }) };
+    };
+    const result = await evaluateSuggestions([appointment], [read], undefined, [], options);
+    assert.equal(result.winner, null);
+    assert.equal(result.verifiedDomains.size, 0);
+    assert.equal(result.candidates[0].verification.status, "unverified");
+    assert.equal(result.candidates[0].status, notify ? "held" : "rejected");
+    if (notify) assert.equal(result.held.detailCode, "claim_coverage");
+    else assert.equal(result.held, null);
+  }
+});
+
 test("a verdict must bind the exact candidate, evidence, and every word of every field", async () => {
   const options = verifier();
   const read = fact();

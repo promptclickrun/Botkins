@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { SOURCE_RECORD_TYPES } from "./source-record-types.mjs";
 import { verifySuggestions } from "./proactive-verifier.mjs";
+import { parseModelJson } from "./model-json.mjs";
 
 export const METHODS = {
   prepare: "Work back from a commitment to something the person can prepare ahead of time.",
@@ -103,12 +104,8 @@ const shortText = (value, limit) => typeof value === "string" && value.trim().le
 export function proposalsFrom(reply) {
   if (reply == null || (typeof reply === "string" && ["", "[SILENT]"].includes(reply.trim()))) return { candidates: [] };
   if (typeof reply === "string" && reply.length <= 16000) {
-    try {
-      const { candidates, revisit } = JSON.parse(reply.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1"));
-      if (Array.isArray(candidates) && candidates.length <= 4) return { candidates, revisit };
-    } catch {
-      // Report the format error without copying rejected proposals into the run log.
-    }
+    const { candidates, revisit } = parseModelJson(reply) ?? {};
+    if (Array.isArray(candidates) && candidates.length <= 4) return { candidates, revisit };
   }
   throw new Error("The model didn't return a list of proactive suggestions. The next check can try again.");
 }
@@ -196,9 +193,9 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
   const unverifiedDomains = new Set();
   let firstHold;
 
-  const hold = (trace, reason, detailCode) => {
+  const hold = (trace, reason, detailCode, diagnostics) => {
     counts.verificationHeld++;
-    const cause = { reason, ...(detailCode && { detailCode }) };
+    const cause = { reason, ...(detailCode && { detailCode }), ...diagnostics };
     if (!firstHold || (reason === "verifier_unavailable" && !budgetReached)) firstHold = cause;
     Object.assign(trace, { status: "held", filter: "verification", ...cause });
   };
@@ -319,9 +316,15 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     const decision = decisions.get(candidateId);
     if (decision?.repair) traceEntry.repair = decision.repair;
     if (!decision || decision.error) {
-      hold(traceEntry, decision?.error ?? "verifier_unavailable", decision?.detailCode);
+      hold(traceEntry, decision?.error ?? "verifier_unavailable", decision?.detailCode, decision?.diagnostics);
       if (decision?.budgetReached) budgetReached = true;
       if (decision?.missingDomain) unverifiedDomains.add(decision.missingDomain);
+      continue;
+    }
+    if (decision.declined) {
+      counts.weak++;
+      traceEntry.filter = "weak_priority";
+      traceEntry.score = decision.priority;
       continue;
     }
     const { lead, evidenceId, domain } = decision;

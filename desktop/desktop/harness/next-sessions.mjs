@@ -34,7 +34,7 @@ export class NextSessions {
   /**
    * Registers (or updates) one engine session.
    * @param {string} engineId  the engine's session id
-   * @param {{ owner?: object, bridge: string, prompt: string, compactionPrompt?: string, codeMode?: boolean, canWarm?: () => boolean, onWarm?: (usage: object) => void, routes: Map<string, string>, maxOutputTokens?: number }} entry
+   * @param {{ owner?: object, bridge: string, prompt: string, compactionPrompt?: string, codeMode?: boolean, canWarm?: () => boolean, onWarm?: (usage: object) => void, routes: Map<string, string>, maxOutputTokens?: number, outputSchema?: object }} entry
    *   routes: each connection's name → the session's own gateway path for it (e.g. /claude/s/<chat>).
    */
   set(engineId, entry) {

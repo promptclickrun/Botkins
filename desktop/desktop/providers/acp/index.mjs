@@ -219,7 +219,7 @@ class AcpSession extends ProviderSession {
       const reply = turn.text.join("").trim();
       if (result?.stopReason === "refusal" && !reply) throw new Error(provider.name + " declined to answer this.");
       if (result?.stopReason === "max_tokens" && !reply) throw new Error(provider.name + " ran out of room before it could answer.");
-      return { text: reply };
+      return this.textReply(message, reply, result?.stopReason);
     } finally {
       this.turn = null;
       this.sending = false;

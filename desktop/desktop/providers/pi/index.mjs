@@ -429,6 +429,7 @@ class PiSession extends ProviderSession {
     const project = await projectContext(spec, this.provider.agentDir());
     return {
       providers: (spec.inference?.providers ?? []).map(({ name, config }) => ({ name, config })),
+      ...(spec.outputSchema && { outputSchema: spec.outputSchema }),
       servers,
       prompt: (spec.instructions ?? "") + (this.bridge && this.planTools().length ? "\n\n" + PLAN_INSTRUCTIONS + "\n\n" : "") + this.skills.instructions + (spec.context ?? "") + (project ? "\n\n" + project : ""),
       ...(spec.sourcesOnly && {
@@ -678,7 +679,7 @@ class PiSession extends ProviderSession {
         throw new Error(/out of extra usage/i.test(said) ? said + EXTRA_USAGE : said);
       }
       if (!reply && turn.stopReason === "length") throw new Error(this.provider.name + " ran out of room before it could answer.");
-      return { text: reply };
+      return this.textReply(message, reply, turn.stopReason);
     } finally {
       // A call that never ran (stopped, or the process went away) must not stay Running.
       this.cancelOAuthCalls();

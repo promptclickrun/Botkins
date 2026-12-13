@@ -321,6 +321,7 @@ async function sessionRig(t) {
   sessions.set("ses_a", { bridge: "botkins-0123456789abcdef", prompt: OWN_A, compactionPrompt: COMPACTION, routes, maxOutputTokens: 1000 });
   sessions.set("ses_b", { bridge: "botkins-fedcba9876543210", prompt: OWN_B, routes: new Map([["botkins-claude", "/claude/s/chat-b/fast"]]) });
   sessions.set("ses_c", { bridge: "botkins-0123456789abcdef", prompt: OWN_A, routes, maxOutputTokens: 4000 });
+  sessions.set("ses_json", { bridge: "botkins-0123456789abcdef", prompt: OWN_A, routes, compactionPrompt: COMPACTION, outputSchema: { type: "object", properties: {} } });
   sessions.set("ses_d", { bridge: "botkins-0123456789abcdef", prompt: OWN_A, routes, maxOutputTokens: 1200 });
   const results = new (await import("../desktop/harness/next-results.mjs")).ResultFilters();
   for (const bridge of ["botkins-0123456789abcdef", "botkins-fedcba9876543210"]) results.set(bridge, async ({ text }) => text);
@@ -359,6 +360,23 @@ test("gateway: a /next/c Anthropic request gets its session's prompt (cache mark
   assert.equal(claude[1].sessionKey, "chat-b");
   assert.equal(claude[1].body.system[0].text, OWN_B);
   assert.equal(claude[1].body.max_tokens, 32000, "no cap set for this session");
+});
+
+test("gateway: the verifier schema follows the request protocol, not the model or a different session", async (t) => {
+  const { post, seen, claude } = await sessionRig(t);
+  const schema = { type: "object", properties: {} };
+  const user = { role: "user", content: "Verify" };
+  const messages = { model: "m", system: PROMPT_PLACEHOLDER, messages: [user], output_config: { effort: "low" } };
+  assert.equal((await post("/next/c/botkins-claude/v1/messages", messages, "ses_json")).status, 200);
+  assert.deepEqual(claude[0].body.output_config, { effort: "low", format: { type: "json_schema", schema } });
+  await post("/next/c/botkins-claude/v1/messages", messages, "ses_b");
+  await post("/next/c/botkins-claude/v1/messages", { ...messages, system: COMPACTION }, "ses_json");
+  for (const entry of claude.slice(1)) assert.deepEqual(entry.body.output_config, { effort: "low" });
+  assert.equal(claude.length, 3);
+  await post("/next/c/botkins-openrouter/responses", { model: "m", input: [user], instructions: PROMPT_PLACEHOLDER, text: { verbosity: "low" } }, "ses_json");
+  await post("/next/c/botkins-openrouter/chat/completions", { model: "m", messages: [user] }, "ses_json");
+  assert.deepEqual(seen[0].body.text, { verbosity: "low", format: { type: "json_schema", name: "answer", schema, strict: true } });
+  assert.deepEqual(seen[1].body.response_format, { type: "json_schema", json_schema: { name: "answer", schema, strict: true } });
 });
 
 test("gateway: the reply clamp keeps Anthropic's thinking budget below max_tokens, as Pi does", async (t) => {

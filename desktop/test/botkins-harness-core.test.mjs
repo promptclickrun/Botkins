@@ -44,6 +44,14 @@ test("a warmed turn streams text, reports latency and requests long cache retent
   assert.equal(timed.filter(p => Number.isFinite(p.session)).length, 1);
 });
 
+test("Standard returns diagnostics only for the source-only send that requested them", async t => {
+  const { session, faux } = await fixture(t);
+  faux.setResponses([fauxAssistantMessage("First"), fauxAssistantMessage("Second"), fauxAssistantMessage("Third")]);
+  assert.deepEqual(await session.send({ prompt: "Chat" }), { text: "First" });
+  assert.deepEqual(await session.send({ prompt: "Verify", includeStopReason: true }), { text: "Second", stopReason: "stop" });
+  assert.deepEqual(await session.send({ prompt: "Chat again" }), { text: "Third" });
+});
+
 test("Standard runs independent function calls from one offline model response in parallel", async t => {
   const { session, spec, faux } = await fixture(t, { toolsFor: undefined, gateFor: undefined });
   const calls = ["alpha", "beta"].map(query => fauxToolCall("source_search", { query }, { id: "lookup_" + query }));

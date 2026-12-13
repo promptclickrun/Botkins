@@ -727,7 +727,8 @@ export class OpenCodeSession extends ProviderSession {
       const text = this.scrubOutput(turn.text.map((t) => t.trim()).filter(Boolean).join("\n\n"));
       this.emitUsage(turn);
       if (!text && !this.stopRequested && turn.finish === "length") throw this.outOfRoom();
-      return { text };
+      const stopReason = turn.stopReason === "interrupted" ? turn.stopReason : turn.finish;
+      return this.textReply(message, text, stopReason);
     } finally {
       clearTimeout(timer);
       watching?.stop();
