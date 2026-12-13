@@ -6,6 +6,12 @@ import { setImmediate as yieldLoop } from "node:timers/promises";
 const EVENT_BYTES = 8 * 1024 * 1024;
 const RESPONSE_BYTES = 32 * 1024 * 1024;
 
+// An end event can contain the last part of a section even after several deltas.
+// An append-only consumer cannot apply a rewrite. Never replay it as a suffix.
+export function missingText(streamed, final) {
+  return typeof final === "string" && final.startsWith(streamed) ? final.slice(streamed.length) : "";
+}
+
 export async function readEvents(body, receive, oversized, limit = EVENT_BYTES) {
   let bytes = Buffer.allocUnsafe(Math.min(8192, limit));
   let used = 0, line = 0, last = -1, drained = 0, skipping = false;

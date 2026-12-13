@@ -29,6 +29,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PlanError } from "./claude.mjs";
+import { missingText } from "../providers/opencode/stream.mjs";
 
 /** The agent a relay session runs as: one line of its own, so OpenCode's prompt is left out. */
 export const RELAY_AGENT = "botkins-model";
@@ -431,7 +432,7 @@ export class OpenCodeRelay {
     done.catch(() => {});
     let step = null;
     let began = false;
-    let sectionDelta = false;
+    let sectionText = "";
     const calls = new Map();
     let streamed = false;
     let over = false;
@@ -493,16 +494,20 @@ export class OpenCodeRelay {
         }
         switch (type) {
           case "session.text.started":
-            sectionDelta = false;
+            sectionText = "";
             return;
           case "session.text.delta":
-            sectionDelta = true;
-            if (data.delta) say({ content: data.delta });
+            if (data.delta) {
+              sectionText += data.delta;
+              say({ content: data.delta });
+            }
             return;
-          case "session.text.ended":
-            if (!sectionDelta && data.text) say({ content: data.text });
-            sectionDelta = false;
+          case "session.text.ended": {
+            const suffix = missingText(sectionText, data.text);
+            sectionText = "";
+            if (suffix) say({ content: suffix });
             return;
+          }
           case "session.reasoning.delta":
             if (data.delta) say({ reasoning_content: data.delta });
             return;

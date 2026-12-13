@@ -185,7 +185,29 @@ test("rAF scroll chaser cancels on frame 1 when user scroll diverges by > 1 px",
 
 /* ------------------- 3. Word-Boundary Secret Hold & Grapheme Burst Pacer */
 
-test("word-boundary secret hold withholds incomplete trailing words while streaming and redacts completed secrets", () => {
+test("ordinary reply fragments display as they arrive, including spaceless text and paths", () => {
+  for (const value of ["/workspace/replies/streaming.txt", "**unfinished**", "42.76", "日本語の文章です", "ordinary", "`foo.bar()`", "🪴"]) {
+    let text = "See ";
+    for (const char of value) {
+      text += char;
+      assert.equal(safeStreamingText(text, false), text);
+    }
+  }
+  assert.equal(safeStreamingText("See \ud83e", false), "See ");
+  assert.equal(safeStreamingText("See https://example.org/a/b", false), "See https://example.org/a/b");
+});
+
+test("sensitive values stay hidden at every split, including within Markdown and assignments", () => {
+  for (const prefix of ["`sk-", "(ghp_", "API_KEY=", "password :", "password: ", "token=\"", "Authorization: Bearer ", "[link](https://user:", "?token="]) {
+    let text = "See " + prefix;
+    for (const char of "sensitive123456") {
+      text += char;
+      assert.ok(!safeStreamingText(text, false).includes(prefix + "s"), prefix);
+    }
+  }
+});
+
+test("sensitive tails stay hidden while streaming and completed secrets are redacted", () => {
   const partial = "Use token sk-live-1234567890abcd";
   // Still streaming: trailing word has no terminating whitespace, so it is withheld completely.
   assert.equal(wordBoundary(partial, false), "Use token ");
@@ -194,8 +216,8 @@ test("word-boundary secret hold withholds incomplete trailing words while stream
 
   // Once trailing whitespace lands, the full token is evaluated and redacted before ever flashing raw.
   const withSpace = partial + " now";
-  assert.equal(wordBoundary(withSpace, false), partial + " ");
-  assert.equal(safeStreamingText(withSpace, false), "Use token [redacted] ");
+  assert.equal(wordBoundary(withSpace, false), withSpace);
+  assert.equal(safeStreamingText(withSpace, false), "Use token [redacted] now");
 
   // When done=true, trailing text is released and redacted.
   assert.equal(wordBoundary(partial, true), partial);

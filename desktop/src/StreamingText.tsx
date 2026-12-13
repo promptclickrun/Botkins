@@ -2,10 +2,8 @@
 // open last block is parsed again on each tick (src/markdownBlocks.ts says where the blocks end, and
 // its splitter looks only at the text that arrived since the last tick). A code fence that is still
 // open is shown as plain text in its box until it closes, then parsed and colored once.
-// While streaming (`!done`), trailing incomplete words are held back before secret redaction so
-// partial tokens cannot flash unredacted, and bursts > 96 chars are paced via rAF at >= 140 ch/s
-// (90 ms catchup) on whitespace/grapheme-safe boundaries.
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+// Render ordinary fragments immediately. Only large bursts need a frame loop.
+import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { OpenCodeBlock, RichBody } from "./RichText";
 import { createBlockSplitter, streamParts } from "./markdownBlocks";
 import type { ChatFiles } from "./ChatFileLink";
@@ -28,12 +26,11 @@ export const StreamingText = memo(function StreamingText({
 }: {
   text: string;
   files?: ChatFiles;
-  /** True once the stream has finalized; releases any held trailing partial word immediately. */
+  /** Once the stream has finalized, show the full redacted reply immediately. */
   done?: boolean;
   /** Called after each paced reveal frame so the viewport chaser can follow height growth. */
   onReveal?: () => void;
 }) {
-  // Hold trailing incomplete words while streaming and redact secret-like tokens before render.
   const target = useMemo(() => safeStreamingText(text, done), [text, done]);
 
   const [shownLen, setShownLen] = useState<number>(() => {
@@ -44,30 +41,21 @@ export const StreamingText = memo(function StreamingText({
   });
 
   const targetRef = useRef(target);
-  targetRef.current = target;
   const shownRef = useRef(shownLen);
-  shownRef.current = shownLen;
   const onRevealRef = useRef(onReveal);
-  onRevealRef.current = onReveal;
+  const pacing = !done && target.length - shownLen > PACE_BURST_CHARS &&
+    !(typeof document !== "undefined" && document.hidden) && !prefersReducedMotion();
+  useLayoutEffect(() => {
+    targetRef.current = target;
+    onRevealRef.current = onReveal;
+    shownRef.current = pacing ? shownLen : target.length;
+    if (!pacing && shownLen !== target.length) setShownLen(target.length);
+  }, [target, shownLen, pacing, onReveal]);
 
-  useEffect(() => {
-    const curTarget = targetRef.current;
-    // Reset if stream restarted or shrank.
-    if (shownRef.current > curTarget.length) {
-      shownRef.current = curTarget.length;
-      setShownLen(curTarget.length);
-      return;
-    }
-    const hidden = typeof document !== "undefined" && document.hidden;
-    const reduced = prefersReducedMotion();
-    if (done || hidden || reduced || curTarget.length - shownRef.current <= PACE_BURST_CHARS) {
-      if (shownRef.current !== curTarget.length) {
-        shownRef.current = curTarget.length;
-        setShownLen(curTarget.length);
-      }
-      return;
-    }
-
+  // A new delta changes the destination, not the clock. Restarting the loop on
+  // each append can cancel the pending frame before it gets a chance to run.
+  useLayoutEffect(() => {
+    if (!pacing) return;
     let rafId = 0;
     let lastTime = typeof performance !== "undefined" ? performance.now() : Date.now();
     const tick = (now: number) => {
@@ -107,9 +95,9 @@ export const StreamingText = memo(function StreamingText({
         document.removeEventListener("visibilitychange", onVisibility);
       }
     };
-  }, [target, done]);
+  }, [pacing]);
 
-  const visibleText = shownLen >= target.length ? target : target.slice(0, shownLen);
+  const visibleText = pacing ? target.slice(0, shownLen) : target;
 
   useLayoutEffect(() => {
     onRevealRef.current?.();

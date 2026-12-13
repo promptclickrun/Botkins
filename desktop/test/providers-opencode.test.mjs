@@ -305,6 +305,25 @@ test("approval levels and the bridge become an OpenCode session's rules", () => 
   assert.deepEqual(sessionRules("read", { plan: true }).filter((r) => r.action === "edit"), [rule("edit", "ask"), rule("edit", "deny")], "plan mode: the later rule wins, nothing is changed");
 });
 
+test("an end event fills only the missing part of a streamed answer after an interim", async (t) => {
+  const { provider } = await setup(t, async (turn) => {
+    turn.say("Checking.");
+    const part = { assistantMessageID: "answer", ordinal: 1 };
+    turn.emit("session.text.started", part);
+    turn.emit("session.text.delta", { ...part, delta: "Bu" });
+    turn.emit("session.text.delta", { ...part, delta: "ild " });
+    turn.emit("session.text.ended", { ...part, text: "Build finished." });
+  });
+  const session = await provider.openSession(spec());
+  const live = [];
+  session.on(({ type, data }) => { if (type === "assistant.message_delta") live.push(data.deltaContent); });
+  const { text } = await session.send({ prompt: "Build?" });
+  assert.equal(text, "Checking.\n\nBuild finished.");
+  assert.equal(live.join(""), text);
+  assert.equal(live.at(-1), "finished.");
+  await session.close();
+});
+
 test("a turn creates a session in the bot's folder, streams the reply and its work, and reports what it used", async (t) => {
   const { provider, log, sent } = await setup(t, async (turn) => {
     const bridge = [...log.mcp.keys()].find((name) => name.startsWith(BRIDGE_PREFIX));

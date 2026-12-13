@@ -735,6 +735,23 @@ const relayOf = (provider, name = "relay-" + Math.random().toString(36).slice(2)
 const TOOLS = [{ type: "function", function: { name: "add", description: "Adds", parameters: { type: "object", properties: { a: { type: "number" } } } } }];
 const step = (extra = {}) => ({ assistantMessageID: "m1", ...extra });
 
+test("the model bridge fills a missing text suffix without appending rewrites or replaying complete sections", async () => {
+  const provider = fakeOpenCode(() => [
+    ["session.text.started", step()],
+    ["session.text.delta", step({ delta: "Build " })],
+    ["session.text.ended", step({ text: "Build finished." })],
+    ["session.text.started", step()],
+    ["session.text.delta", step({ delta: " OK" })],
+    ["session.text.ended", step({ text: " Changed" })],
+    ["session.text.started", step()],
+    ["session.text.ended", step({ text: "!" })],
+    ["session.step.ended", step({ finish: "stop" })],
+  ]);
+  const chunks = [];
+  await relayOf(provider).turn({ model: "google/gemini-3.5-flash-lite", messages: [{ role: "user", content: "Build?" }] }, { emit: c => chunks.push(c) });
+  assert.deepEqual(chunks.flatMap(c => c.choices.map(choice => choice.delta.content)).filter(Boolean), ["Build ", "finished.", " OK", "!"]);
+});
+
 test("an OpenCode text reply streams back as Chat Completions chunks, with its usage", async () => {
   const provider = fakeOpenCode(() => [
     ["session.step.started", step()],

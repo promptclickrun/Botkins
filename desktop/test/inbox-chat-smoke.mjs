@@ -67,7 +67,6 @@ async function openInbox(unified, clock = false) {
       viewing: async id => events.push(["view", id]),
       send: async (id, text) => {
         events.push(["send", id, text]);
-        // StreamingText holds back an unfinished word until its trailing space arrives.
         state.streams[id] = "Live answer ";
         state.runs = [{ id: id.startsWith("rh~") ? "rh~second~live" : "live", chatId: id, status: "Working", title: "Checking", time: Date.now(), detail: "" }];
         notify();
@@ -121,10 +120,11 @@ async function exercise(mode) {
   await composer.press("Enter");
   await expect.poll(() => page.evaluate(id => window.fixture.streams[id], target)).toBe("Live answer ");
   await expect(sheet, `${mode} Main must render its live reply`).toContainText("Live answer");
-  // While still streaming, only the complete words should render. This tests the done flag too.
+  // No whitespace or end event is needed to see the latest fragment.
   await page.evaluate(id => { window.fixture.streams[id] += "continues unfinished"; window.publish(); }, target);
-  await expect(sheet).toContainText("Live answer continues");
-  await expect(sheet).not.toContainText("unfinished");
+  await expect(sheet).toContainText("Live answer continues unfinished");
+  await page.evaluate(id => { window.fixture.streams[id] += " /workspace/replies/streaming.txt"; window.publish(); }, target);
+  await expect(sheet).toContainText("/workspace/replies/streaming.txt");
   await composer.fill("Next draft");
   const before = await composer.elementHandle();
   const handle = await button("Expand Main chat").boundingBox();
