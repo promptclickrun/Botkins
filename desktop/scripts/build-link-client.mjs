@@ -51,6 +51,22 @@ const entry = [
   'export { DEFAULT_PORT, formatCode, normalizeCode, normalizeHost, parseJoinUrl, parsePairingUrl } from "./client/pairing";',
 ].join("\n");
 const result = await build({
+  absWorkingDir: root,
+  preserveSymlinks: true,
+  // Phone-only battery instrumentation has no ledger in the desktop process.
+  // Keep the transport sources byte-identical and execute measured work once.
+  plugins: [{
+    name: "desktop-ledger",
+    setup(b) {
+      b.onResolve({ filter: /^\.\.\/state\/ledger$/ }, () => ({ path: "ledger", namespace: "desktop" }));
+      b.onLoad({ filter: /^ledger$/, namespace: "desktop" }, () => ({ contents: `
+        const noop = Object.freeze({ bump() {}, fail() {}, release() {} });
+        export const trackResource = () => noop;
+        export function count() {}
+        export function measure(_, perform) { return perform(); }
+      ` }));
+    },
+  }],
   stdin: { contents: entry, resolveDir: join(root, "desktop", "remote"), loader: "ts", sourcefile: "link-client.ts" },
   bundle: true,
   format: "esm",

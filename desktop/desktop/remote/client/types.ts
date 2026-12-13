@@ -1,5 +1,20 @@
 // The desktop's data, as the phone sees it. These mirror the desktop app's own types
 // (desktop/src/types.ts); a chat arrives as a summary and its messages come separately.
+import type { AgentCall } from "../../../desktop/src/shared/agentCalls";
+import type { InboxTodoRequest, InboxTodoView } from "../../../desktop/src/shared/inboxTodos";
+export type { InboxTodo, InboxTodoRequest, InboxTodoView } from "../../../desktop/src/shared/inboxTodos";
+import type { RouteStep, RouterModelEdit, RouterRun, RouterSetting, RouterStatus, RouterTrace, TurnMode } from "../../../desktop/src/shared/modelRouter";
+import type { ChildWorkDetailView, ChildWorkRow, ChildWorkStepView } from "../../../desktop/src/shared/childWork";
+import type { PullRequestCheck, PullRequestMore } from "../../../desktop/src/shared/pullRequest";
+import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "../../../desktop/src/shared/projectCoordinator";
+export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "../../../desktop/src/shared/projectCoordinator";
+import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../desktop/src/shared/taskPipelines";
+export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../desktop/src/shared/taskPipelines";
+import type { ProtonCalls, ProtonStatusFields } from "./proton-pass";
+type LinkProtonCall<K extends keyof ProtonCalls> = (...args: Parameters<ProtonCalls[K]>) => Awaited<ReturnType<ProtonCalls[K]>>;
+import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "../../../desktop/src/shared/askCard";
+import type { RoutineRunDetail, RoutineRunList } from "../../../desktop/src/shared/routineRuns";
+import type { ImageGen, ImageSettings, ImageSettingsPatch, ImageTestResult } from "../../../desktop/src/shared/imageGen";
 
 export type SkillUpload = { filename: string; data: string; replace?: string[] };
 export type SkillImportResult = { added: string[]; conflicts: string[] };
@@ -46,6 +61,8 @@ export type McpCatalogEntry = {
   signingIn?: boolean;
   /** Key entries: every key is in the vault. */
   keysSet?: boolean;
+  /** A program that holds this entry's keys but runs an older command: moving it to the catalog's version needs every key typed again. */
+  commandChanged?: true;
 };
 export type McpCatalog = { entries: McpCatalogEntry[]; categories: { id: string; name: string; count: number }[] };
 /** What adding an app answers: its tool server, and whether the browser sign-in (signInMcpServer) comes next. */
@@ -56,6 +73,8 @@ export type FastMode = "off" | "fast" | "ultrafast";
 export type ModelInfo = {
   fastModes?: Partial<Record<Exclude<FastMode, "off">, string>>;
   id: string;
+  /** For a family alias ("opus"), the concrete model it stands for today ("claude-opus-5-5"). */
+  resolvedModel?: string;
   name: string;
   provider?: string;
   providerName?: string;
@@ -103,8 +122,10 @@ export type HarnessStatus = {
 };
 /** Which of OpenAI's APIs a model is spoken to in ("keyed-providers-v1"). */
 export type KeyApi = "responses" | "completions";
+/** Per-model API mode, including "decisions" for System One / Decisions models. */
+export type KeyModelApi = KeyApi | "decisions";
 /** A model a person names for Azure Foundry (a deployment) or an OpenAI endpoint. */
-export type KeyedModel = { id: string; name?: string; api?: KeyApi; contextWindow?: number; maxOutput?: number; efforts?: string[] };
+export type KeyedModel = { id: string; name?: string; api?: KeyModelApi; contextWindow?: number; maxOutput?: number; efforts?: string[] };
 /** The settings of OpenRouter (none), Azure Foundry and an OpenAI endpoint. Never a key. */
 export type KeyedConfig = { name?: string; endpoint?: string; baseUrl?: string; api?: KeyApi; apiVersion?: string; models?: KeyedModel[] };
 /** What the app shows for a provider that answers on a key (`ProviderStatus.keyed`; its `signIn` is "key"). */
@@ -120,6 +141,32 @@ export type KeyedProvider = {
   needs: string | null;
   /** Where to get a key. */
   keyUrl?: string;
+};
+export type ProviderCliUpdate = {
+  installedVersion?: string;
+  latestVersion?: string;
+  updateAvailable: boolean;
+  binaryPath?: string;
+  realPath?: string;
+  binarySource: "npm" | "homebrew" | "native" | "bundled" | "unknown";
+  canUpdate: boolean;
+  checkedAt?: number;
+  state?: "idle" | "waiting-for-idle" | "updating" | "restarting" | "error";
+  message?: string;
+  error?: string;
+  updatedAt?: number;
+};
+export type ProviderCliUpdateResult = {
+  id: string;
+  name: string;
+  state: "idle" | "waiting-for-idle" | "updating" | "restarting" | "error";
+  message?: string;
+  version?: string | null;
+  previousVersion?: string | null;
+  binaryPath?: string | null;
+  binarySource?: string;
+  modelsRefreshed?: boolean;
+  modelCount?: number;
 };
 export type ProviderStatus = {
   id: string;
@@ -147,6 +194,8 @@ export type ProviderStatus = {
   signInWays?: { guided: boolean; token: boolean };
   /** For a provider whose signIn is "key" (OpenRouter, Azure Foundry, an OpenAI endpoint): its settings and what is missing ("keyed-providers-v1"). */
   keyed?: KeyedProvider;
+  /** Version check and wait-for-idle update state for CLI-backed providers ("provider-cli-update-v1"). */
+  cliUpdate?: ProviderCliUpdate;
 };
 /**
  * What a sign-in or an install run on the computer says, in order ("provider-signin-v1"): a page
@@ -201,22 +250,40 @@ export type Bot = {
   clarificationInstructions?: string;
   face: string;
   model?: ModelChoice;
+  /** This bot's own backup model ("model-failover-v1"), before Settings' Backup model. */
+  backupModel?: ModelChoice;
   skillsOff?: string[];
   mcpOff?: string[];
   teamwork?: boolean;
+  /** Self-improvement and background upkeep: only overrides are kept; on is the default (the computer's desktop/hill-climber.mjs, desktop/upkeep.mjs). */
+  learning?: { on?: false; report?: false; maxChanges?: number; protectedSkills?: string[]; upkeep?: false; upkeepLimit?: number; passes?: Record<string, false> };
+  /** Per-bot continuity bank sharing override ("continuity-v1"): "on", "off", or null/omitted to follow host preference. */
+  continuityShare?: "on" | "off" | null;
+  /** Skills this bot's self-improvement wrote for itself: in its sessions only, never in a template or a copy. */
+  learnedSkills?: { name: string; description: string; instructions: string; at?: string }[];
   avatar?: BotAvatarSpec;
   /** The Botkin chosen for this bot on a phone. Without one, the bot shows its default character. */
   look?: BotkinLook;
   /** A voice of this bot's own ("bot-voice-v1"). A field it leaves out is the same as Settings › Voice. */
   voice?: BotVoice;
+  /** Optional per-agent message bubble color (#rrggbb). */
+  bubbleColor?: string;
   summary?: string;
   pinned?: boolean;
   hidden?: boolean;
   sectionId?: string | null;
   access?: BotAccessGrant;
   origin?: { provider: string; agent: string; file?: string };
+  /** The starter this bot was made from (link-host/starters.mjs), kept after a rename. */
+  starter?: string;
+  /** Made from a starter that should be offered the Proactive agent (link-host/starters.mjs). */
+  suggestProactive?: boolean;
+  /** Unified multi-host metadata when viewing bots across connected computers. */
+  hostId?: string;
+  hostName?: string;
 };
-export type BotInput = Pick<Bot, "name" | "role" | "instructions" | "face"> & Partial<Pick<Bot, "avatar" | "summary" | "bundle">>;
+/** `starter` names the starter the bot was made from; an older computer leaves it out. */
+export type BotInput = Pick<Bot, "name" | "role" | "instructions" | "face"> & Partial<Pick<Bot, "avatar" | "summary" | "starter" | "bundle">> & { hostId?: string; bubbleColor?: string | null };
 /** An agent the person already has in a provider's own tool (a Copilot or Codex agent), which can become a bot. */
 export type ImportableAgent = {
   key: string;
@@ -246,6 +313,8 @@ export type ProjectChanges = { repo: false; files: [] } | { repo: true; root: st
 /** The computer's app, for About. */
 export type AppInfo = { version: string; electron: string; chrome: string; platform: string };
 export type Section = { id: string; name: string };
+export type ChatSectionFilters = { keywords?: string[]; botIds?: string[] };
+export type ChatSection = Section & { filters?: ChatSectionFilters };
 /** Content copied to the new bot by a computer with agent-template-bundles-v1. */
 export type AgentTemplateBundle = {
   skills?: { name: string; description: string; instructions: string }[];
@@ -263,11 +332,11 @@ export type BotTemplate = {
   source: "saved" | "imported";
   createdAt: number;
 };
-export type Scope = "agents" | "today" | "skills" | "mcp" | "plugins" | "settings";
+export type Scope = "agents" | "today" | "skills" | "mcp" | "plugins" | "settings" | "chats" | "routines" | "workflows" | "projects" | "tasks" | "wiki";
 export type Role = {
   id: string;
   name: string;
-  perms: Record<Scope, string[]>;
+  perms: Partial<Record<Scope, string[]>>; projects?: string[]; pages?: "all" | string[]; workflows?: "all" | string[]; isolated?: boolean;
   bots: "all" | string[];
 };
 export type Group = { id: string; name: string; roleId: string };
@@ -286,14 +355,17 @@ export type Invite = {
   link?: string;
 };
 export type JoinRequest = { id: string; name: string; person?: string; platform: string; kind: "phone" | "desktop"; at: number; inviteId: string };
-/** Someone a chat can be shared with ("team-people-v1"): the owner (id "owner", named after the computer) or a member. */
-export type Person = { id: string; name: string };
+/**
+ * Someone a chat can be shared with ("team-people-v1"): the owner (id "owner", named after the computer) or a member.
+ * `avatar` is the picture they chose ("people-avatars-v1"): a square 256 × 256 JPEG as a data URL, at most 96 KB of base64.
+ */
+export type Person = { id: string; name: string; avatar?: string };
 export type TeamPart =
-  | { name: string; roles: Role[]; groups: Group[]; members: Member[]; invites: Invite[]; requests: JoinRequest[]; people?: Person[]; /** "Members may share by link" ("spaces-v1"). */ linkSharing?: boolean }
+  | { name: string; roles: Role[]; groups: Group[]; audit?: { id: string; at: number; actor: string; name: string; action: string; target: string }[]; members: Member[]; invites: Invite[]; requests: JoinRequest[]; people?: Person[]; /** "Members may share by link" ("spaces-v1"). */ linkSharing?: boolean }
   | {
       people?: Person[];
       linkSharing?: boolean;
-      me: { memberId: string; name: string; group: { id: string; name: string }; role: { name: string; perms: Record<Scope, string[]>; bots: "all" | string[] }; devices?: MemberDevice[] };
+      me: { memberId: string; name: string; group: { id: string; name: string }; role: { name: string; perms: Partial<Record<Scope, string[]>>; projects?: string[]; pages?: "all" | string[]; workflows?: "all" | string[]; isolated?: boolean; bots: "all" | string[] }; devices?: MemberDevice[] };
       team: { name: string };
     };
 
@@ -308,15 +380,69 @@ export type Mention =
   | { kind: "task"; id: string; label: string; taskKind?: TaskKind; status?: TaskStatus | "archived" }
   | { kind: "file" | "wiki"; path: string; label: string }
   | { kind: "board"; id: string; label: string; board?: BoardItem["kind"]; body?: string; links?: { url: string; title?: string }[] };
+/** Structured sender metadata for a bot-to-bot message (teamwork, a task handoff, a remote dispatch). */
+export type BotMessageFrom = {
+  kind: "bot";
+  botId: string;
+  name: string;
+  hostId?: string;
+  hostName?: string;
+  chatId?: string;
+  via: "teamwork" | "task" | "remote";
+};
+/**
+ * Structured sender metadata for a message an agent outside Botkins sent from a terminal
+ * (`botkins identity set`, desktop/docs/terminal.md). `agentId` is the sending computer's stable
+ * id for that agent: clearing the identity keeps it, so setting one again is the same agent.
+ * The name, role and about are what the sending computer says about itself; what the receiving
+ * computer trusts is the device, which must be signed in as the owner. A bot is told this is an
+ * external agent, never the owner.
+ */
+export type AgentMessageFrom = {
+  kind: "agent";
+  agentId: string;
+  name: string;
+  role?: string;
+  about?: string;
+  /** Where the agent lives, in its own words ("Muse"). */
+  source?: string;
+  emoji?: string;
+  hostName?: string;
+  via: "external";
+};
+/** Who sent a message nobody typed: another bot, or an agent outside Botkins. */
+export type MessageFrom = BotMessageFrom | AgentMessageFrom;
+/** A project's thread and task states, as the coordinator's thread_status reads them. */
+export type ProjectThreadStatus = {
+  project: { id: string; name: string };
+  coordinator: (CoordinatorSetting & { name: string | null }) | null;
+  threads: { chatId: string; title: string; bot: string | null; botId: string; kind: "job" | "task" | "epic" | "chat"; state: string; startedBy?: "coordinator" | "person"; where?: string; branch?: string; lastReply?: string; updatedAt: number }[];
+  tasks: { id: string; title: string; kind: string; status: string; bot: string | null; chatId?: string; problem?: string; result?: string }[];
+};
 export type Message = {
+  /** In a project chat: a result card about a thread or a task of the project ("project-coordinator-v1"). */
+  projectCard?: ProjectCard;
+  /** In a project chat: the agent (and model) the person handed this message to ("project-chat-v1"). */
+  agent?: { botId: string; model?: ModelChoice };
+  /** In a project chat: who a decision model routed this message to, and how sure it was ("decision-routing-v1"). */
+  routed?: RoutedTrace;
+  /** Botkins Router ("model-router-v1"): how this reply was made (pattern, models, estimated saving). */
+  router?: RouterTrace;
   reactions?: { actor: string; emoji: string }[];
   clientMessageId?: string;
+  promptTags?: string[];
   /** One utterance in live voice, identified across partials and the final transcript. */
   voiceId?: string;
   voicePartial?: true;
   voiceCaption?: string;
+  /** The text only repeats this message's A2UI cards (for notifications and search): show just the cards. */
+  textFromCards?: boolean;
+  /** A "<previous> → <selected>" model-switch divider (a "command" line, never sent to a model). */
+  modelSwitch?: { from: ModelSwitchSide; to: ModelSwitchSide; cause?: "picker" | "command" | "bot-default" | "router" };
   role: "assistant" | "user" | "command";
   text: string;
+  /** Validated IANA time zone of the client device when the owner sent this message ("timezones-v1"). */
+  tz?: string;
   mentions?: Mention[];
   plain?: boolean;
   runId?: string;
@@ -327,13 +453,21 @@ export type Message = {
   botId?: string;
   /** The team member who sent this user message. Missing on the owner's messages. */
   author?: { memberId: string; name: string };
+  /** Structured sender metadata when another bot, or an agent outside Botkins, sent this message. */
+  from?: MessageFrom;
   /** A person's message delivered into a turn that was under way (a steer): that turn's run. The desktop app records it today. */
   steeredRunId?: string;
+  /** A proactive alert the bot sent on its own: the run that made it (a 👍 or 👎 on it teaches the bot). */
+  proactiveRunId?: string;
+  /** That alert's actions ("proactive-team-v1"): what the bot offers to do, and what the person chose. */
+  alert?: ProactiveAlert;
   /**
    * Text a bot wrote during a turn before a step, a steer or a request, or before the turn ended
    * without a reply ("turn-timeline-v1", docs/turn-timeline.md). `time` is when its first words came.
    */
   interim?: true;
+  /** True when the message is a system receipt for a request answer (rendered as a muted line, not a person bubble). */
+  receipt?: boolean;
   /** What the person answered to a request in a turn ("turn-timeline-v1"): `text` is the answer in words, never a secret. */
   answer?: { runId: string; requestId: string; kind: AgentRequest["kind"]; title: string };
   /** Metadata when this message was posted by a Workflow Output step. */
@@ -368,6 +502,7 @@ export type A2uiSurface = {
   components: A2uiComponent[];
   dataModel: Record<string, unknown>;
   metadata?: { extensions?: Record<string, unknown> };
+  recipe?: { recipeId: string; version: string; sha256: string };
   ownerBotId?: string;
   workflow?: {
     workflowId: string;
@@ -518,14 +653,18 @@ export type Mentionables = {
   bots: { id: string; name: string; hint: string }[];
 };
 /** One entry of the "/" menu: a skill, a tool or a command of the chat's model provider. */
-export type Capability = { name: string; kind: "Skill" | "Tool" | "Command"; aliases?: string[]; hint?: string; duringTurn?: boolean; options?: { name: string; description: string }[]; command: string; source: string; description: string };
+/** One subcommand in the "/" menu: its name, what it does, what to type after it, and its own subcommands. */
+export type CommandOption = { name: string; description: string; hint?: string; options?: CommandOption[] };
+export type Capability = { name: string; kind: "Skill" | "Tool" | "Command"; aliases?: string[]; hint?: string; duringTurn?: boolean; options?: CommandOption[]; command: string; source: string; description: string };
 export type Catalog = { choices: Capability[]; servers: { name: string; status: string }[]; plugins: { name: string; enabled: boolean }[] };
 /** A file the phone uploaded to the computer for a message. */
-export type UploadedFile = { id: string; name: string; path: string; size: number };
+/** `uploadId` comes back from a host that keeps files by the phone's own id (a retry returns the same file). */
+export type UploadedFile = { id: string; uploadId?: string; name: string; path: string; size: number };
 /** A pull request of the repository a chat's project works in. */
-export type PullRequestDetail = PullRequest & {
+/** "pr-panel-v2" adds the optional fields of `PullRequestMore` and a check's `url`, times and workflow (desktop/src/shared/pullRequest.ts). */
+export type PullRequestDetail = PullRequest & PullRequestMore & {
   body: string; createdAt: string; summary: string; review: string;
-  checks: { name: string; result: string }[];
+  checks: PullRequestCheck[];
   files: { path: string; additions: number; deletions: number }[];
 };
 export type PullAnswer<T> = ({ available: true } & T) | { available: false; reason: string };
@@ -534,29 +673,74 @@ export type PullRequest = { number: number; title: string; url: string; state: "
 // Credentials. Values stay on the computer: the phone can save one, and can name one in a call
 // with a CredentialRef, but can never read one back.
 export type CredentialSource = "vault" | "onepassword" | "bitwarden" | "protonpass";
-export type CredentialKind = "api-key" | "login" | "note";
+export type CredentialKind = "api-key" | "login" | "note" | "totp" | "payment-card" | "id-card";
+export type PaymentCardType = "credit" | "debit" | "prepaid" | "other";
+export type IdCardType = "drivers-license" | "state-id" | "passport" | "national-id" | "other";
+export type PaymentCardMeta = {
+  cardType?: PaymentCardType;
+  brand?: string;
+  cardholderName?: string;
+  expiryMonth?: string;
+  expiryYear?: string;
+  billingZip?: string;
+  billingAddress?: string;
+  last4?: string;
+};
+export type IdCardMeta = {
+  idType?: IdCardType;
+  holderName?: string;
+  issuer?: string;
+  state?: string;
+  country?: string;
+  issueDate?: string;
+  expiryDate?: string;
+  dateOfBirth?: string;
+  address?: string;
+  last4?: string;
+};
 export type Credential = {
   id: string;
   name: string;
   kind: CredentialKind;
   username?: string;
   website?: string;
+  aliases?: string[];
   notes?: string;
   /** "vault": kept encrypted on the computer. Otherwise the password manager it is read from at the moment of use. */
   source: CredentialSource;
   /** For a credential linked to a password manager: what is read, as text ("Work / GitHub / token"). Never the value. */
   reference?: string;
+  hasTotp?: boolean;
+  /** Non-secret display metadata for payment-card entries (never PAN, CVV, or PIN). */
+  card?: PaymentCardMeta;
+  /** Non-secret display metadata for id-card entries (never full license/ID/passport number). */
+  idCard?: IdCardMeta;
+  /** Available logical field names for multi-field payment-card / id-card entries. */
+  fields?: string[];
   createdAt: number;
   updatedAt: number;
 };
 /** `value: null` keeps the saved value. */
-export type CredentialInput = { id?: string; name: string; kind?: CredentialKind; username?: string; website?: string; notes?: string; value?: string | null };
+export type CredentialInput = {
+  id?: string;
+  name: string;
+  kind?: CredentialKind;
+  username?: string;
+  website?: string;
+  aliases?: string[];
+  notes?: string;
+  value?: string | null;
+  totpSecret?: string | null;
+  card?: PaymentCardMeta;
+  idCard?: IdCardMeta;
+  fields?: Record<string, string | null | undefined>;
+};
 export type PasswordManagerId = Exclude<CredentialSource, "vault">;
-export type PasswordManagerStatus = {
+export type PasswordManagerStatus = ProtonStatusFields & {
   id: PasswordManagerId;
   name: string;
   /** ready: signed in and readable. locked: needs unlocking. signed-out: needs a sign-in on the computer. missing: its command-line tool isn't installed. */
-  state: "ready" | "locked" | "signed-out" | "missing" | "error";
+  state: "ready" | "locked" | "signed-out" | "missing" | "error" | "installing" | "signing-in" | "expiring" | "expired";
   version?: string;
   account?: string;
   /** One line about what to do next. */
@@ -571,7 +755,7 @@ export type PasswordManagerItem = { id: string; title: string; subtitle?: string
  * Stands in for a credential's value inside a call. The computer puts the value in; it never reaches
  * the phone. `prefix` is a scheme word and a space to put in front, as an Authorization header needs ("Bearer ").
  */
-export type CredentialRef = { $credential: string; prefix?: string };
+export type CredentialRef = { $credential: string; field?: string; prefix?: string };
 
 // The computer's screen.
 /** off: phones can't see the screen. view: they can watch. control: they can also click and type. Set on the computer. */
@@ -593,23 +777,51 @@ export type HostPart = {
 /** A ticket to turn the screen on: the phone signs it and sends it back within the minute it lasts. */
 export type ScreenTicket = { ticket: string; expiresAt: number };
 export type ScreenDisplay = { id: string; label: string; width: number; height: number; primary: boolean };
-export type ScreenInfo = { mode: ScreenMode; displays: ScreenDisplay[]; canView: boolean; canControl: boolean; /** Why it can't, in one line ("Allow screen recording for Botkins on your computer"). */ problem?: string };
+export type ScreenInfo = {
+  mode: ScreenMode;
+  displays: ScreenDisplay[];
+  canView: boolean;
+  canControl: boolean;
+  /** The host offers a continuous encoded stream on this connection. */
+  video?: boolean;
+  /** The host accepts the Windows/Super modifier as a distinct key. */
+  superKey?: boolean;
+  pointer?: { display: string; x: number; y: number };
+  /** The host's explanation when viewing or input is unavailable. */
+  problem?: string;
+};
+/** Live bot action marker piggybacked on ScreenFrame while native computer use runs. */
+export type ScreenBotActivity = {
+  at: number;
+  botId?: string;
+  botName?: string;
+  action: string;
+  app?: string;
+  windowTitle?: string;
+  elementToken?: string;
+  deliveryMode?: "background" | "foreground";
+  pointerUntouched?: boolean;
+  effect?: unknown;
+  escalation?: unknown;
+};
 /** One picture of a display. `jpeg` (base64) is left out when nothing changed since frame `after`. */
-export type ScreenFrame = { seq: number; display: string; width: number; height: number; jpeg?: string };
+export type ScreenFrame = { seq: number; display: string; width: number; height: number; jpeg?: string; activity?: ScreenBotActivity };
 /** Positions are fractions (0 to 1) of the display, so the picture's size doesn't matter. */
 export type ScreenInput =
   | { type: "move" | "down" | "up" | "click" | "doubleClick" | "rightClick"; x: number; y: number }
   | { type: "scroll"; x: number; y: number; dx: number; dy: number }
   | { type: "text"; text: string }
-  | { type: "key"; key: string; modifiers?: ("cmd" | "ctrl" | "alt" | "shift")[] };
+  | { type: "key"; key: string; modifiers?: ("cmd" | "ctrl" | "alt" | "shift" | "super")[] };
 
 export type ChatMode = "default" | "plan" | "yolo";
 export type Cadence =
   | { kind: "once"; date: string; time: string }
   | { kind: "daily" | "weekdays"; time: string }
   | { kind: "weekly"; time: string; days: number[] }
-  | { kind: "custom"; cron: string };
+  | { kind: "custom"; cron: string }
+  | { kind: "geofence"; label: string; event: "enter" | "exit" | "both" };
 export type ChatSchedule = {
+  createdBy?: string;
   id: number;
   prompt: string;
   nextAt: number | null;
@@ -628,12 +840,22 @@ export type ChatSchedule = {
   notify?: boolean;
   /** Specific people ("owner" or member ids) and/or device ids ("host" or paired device ids) to notify ("routine-notify-targets-v1"). */
   notifyTargets?: RoutineNotifyTargets;
+  /** Approved channel conversations also notified when a run finishes ("channel-notify-v1"). The owner's only. */
+  notifyChannels?: ChannelNotifyTarget[];
   createdAt?: number;
   finishedAt?: number;
   /** A script routine's script: it runs on the computer with no model ("routine-scripts-v1"). */
   script?: string;
   /** On a script routine: after the script, the bot follows `prompt` with the script's output. */
   followUp?: boolean;
+  /** Owner-approved opt-in: lets this routine create Ready tasks assigned to a bot. */
+  allowReadyTasks?: boolean;
+  /** On a one-time routine: delete the routine automatically after its scheduled run completes ("routine-self-destruct-v1"). */
+  deleteAfterRun?: boolean;
+  /** Timestamp when a completed self-destructing one-time routine is scheduled to be removed. */
+  deleteAfterRunAt?: number;
+  /** Opt-in: run with a lighter system context (skips AGENTS.md, USER.md, IDENTITY.md and MEMORY.md) ("routine-light-context-v1"). */
+  lightContext?: boolean;
 };
 /** Explicit routine notification targets ("routine-notify-targets-v1"). Absent means everyone allowed. */
 export type RoutineNotifyTargets = { people?: string[]; devices?: string[] };
@@ -659,16 +881,44 @@ export type RoutineInput = {
   notify?: boolean;
   /** Specific notification targets ("routine-notify-targets-v1"). null resets to everyone; omitted on an edit keeps the existing targets. */
   notifyTargets?: RoutineNotifyTargets | null;
+  /** Approved channel conversations to notify too ("channel-notify-v1"). null or [] removes them; omitted keeps them. Owner only. */
+  notifyChannels?: ChannelNotifyTarget[] | null;
   /** A script that runs on the computer with no model ("routine-scripts-v1"; the owner's only). null on an edit takes it away. */
   script?: string | null;
   followUp?: boolean;
   /** The routine's own model, kept on its chat ("routine-models-v1"). null on an edit goes back to the Default routines model. */
+  /** Owner-approved opt-in: lets this routine create Ready tasks assigned to a bot. */
+  allowReadyTasks?: boolean;
+  /** On a one-time routine: delete the routine automatically after its scheduled run completes ("routine-self-destruct-v1"). */
+  deleteAfterRun?: boolean;
+  /** Opt-in: run with a lighter system context (skips AGENTS.md, USER.md, IDENTITY.md and MEMORY.md) ("routine-light-context-v1"). */
+  lightContext?: boolean;
   model?: ModelChoice | null;
 };
-export type ChatContext = { current: number; limit: number; system?: number; tools?: number; conversation?: number; messages?: number; updatedAt?: number };
+export type ChatContext = {
+  current: number;
+  limit: number;
+  system?: number;
+  tools?: number;
+  subagents?: number;
+  conversation?: number;
+  messages?: number;
+  toolCount?: number;
+  subagentCount?: number;
+  cache?: import("../features/chat/cacheWindow").ChatCacheState;
+  updatedAt?: number;
+};
+/** A person's saved message pin in a chat ("message-pins-v1"). */
+export type MessagePin = { index: number; preview: string; time?: number; fork?: string; pinnedAt: number };
 /** A chat as lists show it. Its messages arrive in a ChatDetail when the chat is open. */
 export type ChatSummary = {
+  /** Only navigation references to outstanding decisions, never the form or its data. */
+  inboxActions?: import("../../../desktop/src/shared/inboxDecisions").InboxAction[];
+  waitingForOwner?: boolean;
   hostDispatch?: true;
+  main?: boolean;
+  activeFork?: string;
+  forks?: { id: string; name: string }[];
   fastMode?: FastMode;
   id: string;
   botId: string;
@@ -676,27 +926,90 @@ export type ChatSummary = {
   panes?: number;
   /** Set on a group chat: its 2 to 6 members, in answer order. */
   botIds?: string[];
+  /** A project's own chat ("project-chat-v1"): the person picks the agent, and its model, per message. */
+  projectChat?: true;
+  /** In a project chat: the agent of the last message, who answers the next by default. */
+  lastAgent?: string;
+  /** A project thread: who started it, the person or the project's coordinator ("project-coordinator-v1"). */
+  thread?: { by: "person" | "coordinator" };
   /** The member who created it. Missing on an owner chat. */
   createdBy?: string;
   /** The people invited to it ("team-people-v1"): "owner" or a member's id. The owner and the chat's people get it. */
   invited?: string[];
   title: string;
+  /** The chat's last change. */
   time: number;
+  /** When the chat was made; never changes. An older computer leaves it out, and `time` stands in. */
+  createdAt?: number;
+  /** When the chat's last turn ended; set only as a turn ends. An older computer leaves it out, and `time` stands in. */
+  completedAt?: number;
   pinned?: boolean;
   archived?: boolean;
   unread?: boolean;
   /** The section the person put it in on their Chats screen ("chat-sections-v1"). Their own: nobody else sees it. */
   sectionId?: string;
+  /** Automatic matches for this person (chat-section-filters-v1). */
+  matchedSectionIds?: string[];
+  /** The caller's private message pins. Capable hosts send an empty array when none are saved ("message-pins-v1"). */
+  messagePins?: MessagePin[];
   projectId?: string;
   folder?: string;
   mode?: ChatMode;
+  /** Set on a chat that a job started ("project-jobs-v1"). */
+  job?: JobSummary;
   panelId?: string;
   model?: ModelChoice;
   forkedFrom?: { chatId: string; messageIndex: number };
   context?: ChatContext;
   schedules?: ChatSchedule[];
   count: number;
-  last?: { role: Message["role"]; text: string; time?: number; botId?: string };
+  /** An interim preview identifies its turn so a Live Activity never reuses a previous turn's update. */
+  last?: Pick<Message, "role" | "text" | "time" | "botId" | "from" | "interim" | "runId">;
+  hostId?: string;
+  hostName?: string;
+};
+/** A job ("project-jobs-v1"): a prompt that started its own chat, on its own branch in a git worktree, or in the checkout. Never a path on the computer. */
+export type JobSummary = {
+  where: "worktree" | "checkout";
+  state: "open" | "brought-in" | "removed";
+  createdAt: number;
+  branch?: string;
+  base?: string;
+  /** 7 characters. */
+  baseSha?: string;
+  setup?: "waiting" | "running" | "done" | "failed" | "skipped" | "none";
+  setupError?: string;
+  mergedSha?: string;
+  carryFailed?: true;
+};
+export type JobStart = { botIds: string[]; prompt: string; where?: "worktree" | "checkout"; folder?: string; mode?: ChatMode; carry?: boolean };
+/** Where a project's jobs start: the checkout's branch and commit, and the setup commands from .botkins/worktrees.json. */
+export type JobSetup =
+  | { repo: false; folder?: string }
+  | { repo: true; folder: string; root: string; base: string | null; sha: string | null; short: string | null; changed: number; setup: string[]; branch: string; file: boolean; hash: string; error?: string; approved: boolean };
+/** What a job changed, how far the checkout's branch moved since, what clashes, and whether it can be brought in. */
+export type JobStatus = {
+  where: "worktree" | "checkout";
+  state: JobSummary["state"];
+  working: boolean;
+  canBringIn: boolean;
+  /** Why it can't be brought in yet, in words; "" when it can. */
+  reason: string;
+  branch?: string;
+  base?: string;
+  baseSha?: string;
+  exists?: boolean;
+  ahead?: number;
+  behind?: number;
+  uncommitted?: number;
+  files?: { path: string; added: number; removed: number; new?: true }[];
+  added?: number;
+  removed?: number;
+  conflicts?: string[];
+  conflictsUnknown?: true;
+  checkout?: string | null;
+  checkoutChanged?: number;
+  mergedSha?: string;
 };
 export type Step = {
   background?: boolean;
@@ -715,6 +1028,8 @@ export type Step = {
   agentId?: string;
   /** The step has a longer input or output than it carries here ("step-details-v1"): `link.step` reads them. */
   more?: boolean;
+  /** The computer can stop this helper or background command on its own: `stopHelper` ("stop-helper-v1"). Set only while it runs. */
+  stoppable?: boolean;
   /** How this step was invoked when run through a deferral bridge (e.g. "tool_call"). */
   via?: string;
 };
@@ -733,15 +1048,34 @@ export type ReasoningView = { run: string; items: Reasoning[] };
  * "turn-timeline-v1": `prompt` is what it was asked, `intent` what it says it is doing now, and
  * `result` what it came back with (each cut short by the computer).
  */
-export type Subagent = { id: string; name: string; description?: string; status: "Running" | "Done" | "Failed" | "Stopped"; started: number; finished?: number; detail?: string; prompt?: string; intent?: string; result?: string };
+export type Subagent = { id: string; name: string; description?: string; status: "Running" | "Done" | "Failed" | "Stopped"; started: number; finished?: number; detail?: string; prompt?: string; intent?: string; result?: string; /** The computer can stop it on its own (`stopHelper`, "stop-helper-v1"). Set only while it runs. */ stoppable?: boolean };
 /** `input` is the input that was neither read from nor written to the prompt cache. */
-export type Usage = { input: number; output: number; cacheRead?: number; cacheWrite?: number; cost?: number; model?: string; durationMs?: number };
+export type Usage = {
+  input: number;
+  output: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  /** USD really charged: none for a plan or a local model (the computer leaves it out). */
+  cost?: number;
+  aiCredits?: number;
+  model?: string;
+  durationMs?: number;
+  /** The turn's tokens at API list price in USD. Absent from an older computer or run. */
+  apiCost?: number;
+  /** False when a request's model had no known price. */
+  priced?: boolean;
+  billing?: "plan" | "api" | "credits" | "local";
+  speed?: "fast" | "ultrafast";
+};
 export type TeamAsk = {
   id: string;
+  toolCallId?: string;
   botId: string;
   fromBotId: string;
+  from?: BotMessageFrom;
   remote?: { hostId: string; hostName: string; botName: string };
   message: string;
+  expecting?: string;
   status: "waiting" | "working" | "answered" | "failed" | "stopped";
   started: number;
   finished?: number;
@@ -749,6 +1083,24 @@ export type TeamAsk = {
   error?: string;
   intent?: string;
   steps?: Step[];
+};
+export type TaskHandoff = {
+  id: string;
+  taskId: string;
+  toolCallId?: string;
+  botId: string;
+  fromBotId: string;
+  from?: BotMessageFrom;
+  title: string;
+  details?: string;
+  priority?: TaskPriority;
+  status: TaskStatus | "archived";
+  chatId?: string;
+  started: number;
+  /** When the task first ended (done, blocked, stopped or archived): where its end divider goes. */
+  finished?: number;
+  /** The person stopped the task's turn: the chat that handed it off says "stopped", in the board's grace period and after. */
+  stopped?: boolean;
 };
 export type PanelBlock =
   | { type: "markdown"; text: string }
@@ -790,6 +1142,8 @@ export type RunSummary = {
   chatId: string;
   title: string;
   time: number;
+  /** Milliseconds from send until the first visible token, thought, or tool call of this turn. */
+  firstTokenMs?: number;
   /** "Working", "Completed", "Needs you" (failed), "Stopped" or "Interrupted". */
   status: string;
   detail?: string;
@@ -806,6 +1160,14 @@ export type RunSummary = {
 };
 export type Run = RunSummary & {
   model?: ModelChoice;
+  /** Persisted 4-part context breakdown snapshot for this turn (system, tools, subagents, conversation). */
+  contextBreakdown?: { system: number; tools: number; subagents: number; conversation: number };
+  /** Botkins Router ("model-router-v1"): what it decided and ran for this turn. */
+  router?: RouterRun;
+  /** Every handoff of this turn in order: router decisions and workers, a judge's verdict, failovers. */
+  route?: RouteStep[];
+  /** The chat's mode for this turn when it was not the default. */
+  mode?: TurnMode;
   usedTools?: string[];
   steps?: Step[];
   cards?: Card[];
@@ -815,17 +1177,30 @@ export type Run = RunSummary & {
   connects?: ConnectCard[];
   /** Tools with an MCP App view that ran in this turn. */
   mcpApps?: McpAppCard[];
+  /** Pictures a bot made in this turn ("image-gen-v1"; docs/link-contract.md, "Image generation"), in the order they started. */
+  images?: ImageGen[];
   /** Private Claude artifacts published or updated in this turn. */
   claudeArtifacts?: { id: string; title: string; url: string; size?: number; action?: "publish" | "update"; time: number; private?: boolean }[];
   options?: { label: string; prompt: string; description?: string }[];
+  /** The active run has reasoning available when its detail is opened. */
+  hasReasoning?: boolean;
   reasoning?: Reasoning[];
   todos?: Todo[];
   agents?: Subagent[];
   speakers?: string[];
   failures?: { botId: string; detail: string }[];
   teamwork?: TeamAsk[];
+  taskHandoffs?: TaskHandoff[];
+  /** Bots called to answer this group or project turn (an @mention, a pick, the coordinator's routing). */
+  calls?: AgentCall[];
   /** How a turn ended without finishing ("turn-timeline-v1"). Missing: the phone reads it from `status` and `detail`. */
   ending?: "failed" | "timed-out" | "interrupted" | "stopped";
+  /** The turn's plan when it ended: how many steps are open, of how many. Older computers send none. */
+  plan?: { open: number; total: number };
+  /** The computer gave the bot more turns in this run by itself (it kept the work moving): how many so far (at most `limit`), why, and how many plan steps were open at the last one. */
+  continued?: { count: number; limit: number; reason: "plan" | "next-step"; open?: number };
+  /** The turn ended with plan steps open and nothing went on (the limit, the same steps again, Stop, a waiting message or request). */
+  stoppedOpen?: true;
 };
 /**
  * A tab in the side pane a bot opened beside a chat ("side-pane-v1"; the contract is the desktop
@@ -834,7 +1209,7 @@ export type Run = RunSummary & {
  */
 export type PanePanel = {
   id: string;
-  kind: "rich_ui" | "table" | "web" | "screen";
+  kind: "rich_ui" | "table" | "web" | "screen" | "device";
   title: string;
   botId: string;
   createdAt: number;
@@ -845,7 +1220,70 @@ export type PanePanel = {
   columns?: string[];
   rows?: string[][];
   url?: string;
+  hostId?: string;
+  hostName?: string;
+  deviceId?: string;
+  deviceName?: string;
+  platform?: "ios" | "android";
 };
+export type SimulatorHost = {
+  id: string;
+  name: string;
+  local: boolean;
+  platform: string;
+  online: boolean;
+  ios: boolean;
+  android: boolean;
+};
+export type SimulatorDevice = {
+  id: string;
+  name: string;
+  platform: "ios" | "android";
+  state: string;
+  os?: string;
+  hostId: string;
+  hostName: string;
+  local: boolean;
+  emulator?: boolean;
+};
+export type SimulatorStatus = {
+  enabled: boolean;
+  agentControl: boolean;
+  platform: string;
+  capabilities: {
+    platform: string;
+    ios: boolean;
+    android: boolean;
+    emulator: boolean;
+    ffmpeg: boolean;
+  };
+  toolchain: {
+    installed: boolean;
+    installing: boolean;
+    dir: string;
+    versions: Record<string, string>;
+    hub: { available: boolean; bin: string };
+    agentDevice: { available: boolean; bin: string };
+    lastError: string;
+  };
+  hubRunning: boolean;
+};
+export type SimulatorFrame = {
+  mime: string;
+  data: string;
+  bytes: number;
+  width: number;
+  height: number;
+  capturedAt: number;
+  hostId: string;
+  deviceId: string;
+  platform: "ios" | "android";
+};
+export type SimulatorInputAction =
+  | { kind: "tap"; x: number; y: number }
+  | { kind: "swipe"; x1: number; y1: number; x2: number; y2: number; durationMs?: number }
+  | { kind: "text"; text: string }
+  | { kind: "key"; key: "home" | "back" | "lock" | "enter" | "backspace" | "volume_up" | "volume_down" };
 /** A chat's side pane: its tabs, the one in front (null: the chat's own details), the latest time a bot asked something of it, and whether the person closed it. */
 export type ChatPane = {
   panels: PanePanel[];
@@ -854,7 +1292,7 @@ export type ChatPane = {
   closed?: { runId: string | null; at: number };
 };
 /** One page of a chat's messages. `from` is the index of the first one in the whole chat. */
-export type ChatDetail = { id: string; from: number; total: number; messages: Message[]; runs: Run[]; todos?: Todo[]; pane?: ChatPane };
+export type ChatDetail = { id: string; activeFork?: string; /** Goes up when a message was taken out (a project card moved to the end). */ layout?: number; from: number; total: number; messages: Message[]; runs: Run[]; todos?: Todo[]; pane?: ChatPane };
 
 export type FormField = {
   type: string;
@@ -874,46 +1312,204 @@ export type FormField = {
  * key. text: shown as typed (a username, an account id). Whatever the kind, the value goes to the
  * computer only and never lands in the chat.
  */
+export type SecureFieldKind =
+  | "password"
+  | "code"
+  | "secret"
+  | "text"
+  | "card-number"
+  | "card-expiry"
+  | "card-cvv"
+  | "card-holder"
+  | "id-number"
+  | "date";
+export type SecurePreset = "payment-card" | "id-card";
 export type SecureField = {
   /** The name in the answer. */
   key: string;
   /** The field's header, as the bot wrote it: "Password", "One-time code". */
   label: string;
-  kind: "password" | "code" | "secret" | "text";
+  kind: SecureFieldKind;
   /** One short line under the label. */
   hint?: string;
   optional?: true;
+  /** Optional logical field on a payment-card or id-card credential (e.g. "number", "cvv", "expiry"). */
+  credentialField?: string;
 };
-/** A cross-host permission is scoped to the source and target bots and hosts shown on the card. */
-export type DispatchAction = "approve" | "today" | "remember" | "deny";
+/** A cross-host or credential permission is scoped to the bot, credential and destination shown on the card. */
+export type DispatchAction = "approve" | "today" | "remember" | "deny" | "deny_always";
 export type RequestAnswer = {
   action: DispatchAction | "cancel" | "answer" | "accept";
   /** A saved credential's reference instead of text: the computer puts the value in. */
   value?: string | CredentialRef;
   content?: Record<string, unknown>;
+  /** A card of several questions: each answer by its question's id. */
+  answers?: Record<string, string>;
+  /** Only the in-app request panel sends it, after it showed a `review` request whole (a script command's script). The computer refuses a yes to one without it. */
+  reviewed?: true;
+};
+export type CredentialGrantLevel = "ask" | "today" | "always" | "deny";
+export type CredentialGrant = {
+  id: string;
+  botId: string;
+  botName?: string;
+  credentialId: string;
+  credentialName?: string;
+  destination: string;
+  destinationLabel?: string;
+  operation: string;
+  level: CredentialGrantLevel;
+  createdAt: number;
+  updatedAt: number;
+  expiresAt?: number | null;
+  lastUsedAt?: number | null;
+};
+export type LinkSpendLimitWindow = {
+  limit: number | null;
+  used?: number;
+  remaining?: number | null;
+};
+
+export type LinkWalletStatus = {
+  connected: boolean;
+  vaultLocked?: boolean;
+  email?: string | null;
+  name?: string | null;
+  scope?: string;
+  connectedAt?: number | null;
+  defaultCurrency?: string;
+  spendLimits?: {
+    per_transaction?: { limit: number | null };
+    daily?: LinkSpendLimitWindow;
+    thirty_day?: LinkSpendLimitWindow;
+  } | null;
+  verificationRequirement?: {
+    status: string;
+    actionUrl?: string | null;
+  } | null;
+  lastCheckedAt?: number | null;
+  error?: string;
+  toolPolicy?: HostToolFamilyPolicy;
+  pending?: {
+    id: string;
+    userCode: string;
+    verificationUrl: string;
+    verificationUrlComplete: string;
+    expiresAt: number;
+    intervalSec: number;
+    status: string;
+    error?: string | null;
+  } | null;
+};
+
+export type LinkPaymentAuditEntry = {
+  id: string;
+  spendRequestId: string;
+  merchant: string;
+  merchantUrl?: string;
+  amount: number;
+  currency: string;
+  credentialType: "link_pay_token" | "card";
+  status: string;
+  action?: string;
+  chatId?: string;
+  botId?: string;
+  botName?: string;
+  cardBrand?: string;
+  cardLast4?: string;
+  note?: string;
+  at: number;
+};
+
+export type CredentialAuditEntry = {
+  id: string;
+  at: number;
+  botId: string;
+  botName?: string;
+  credentialId?: string;
+  credentialName?: string;
+  source?: string;
+  destination?: string;
+  operation: string;
+  outcome: string;
+  grantLevel?: string;
+  reason?: string;
 };
 export type AgentRequest = {
   dispatch?: true;
+  /** True on a bot credential-use approval card (scoped to bot, credential, destination and operation). */
+  credentialGrant?: true;
+  credentialName?: string;
+  credentialSource?: string;
+  destination?: string;
+  /** True on an outbound single-recipient standing approval card (email or iMessage). */
+  recipientGrant?: true;
+  recipient?: string;
+  recipientLabel?: string;
+  channel?: "email" | "imessage";
+  connector?: string;
+  account?: string;
+  /** True on a one-tap protected OTP code fill approval card (single-use, never standing). */
+  otpGrant?: true;
+  otpSubmit?: true;
+  otpOrigin?: string;
+  otpSource?: string;
+  otpSender?: string;
   artifactGrant?: true;
   rememberScope?: "bot";
   botName?: string;
+  /** Raised by this computer's node host for an incoming remote node operation (not backed by a chat). */
+  nodeJob?: true;
+  operation?: string;
+  resourceId?: string;
+  resourceName?: string;
+  sourceBotName?: string;
+  sourceHostName?: string;
+  targetHostName?: string;
+  /** Its words (a script command's whole script) are read in the app: never answered from a notification, a card or a gadget. */
+  review?: true;
   id: string;
   chatId: string;
   botId: string;
   /** "secure" needs "secure-input-v1": what is typed goes to the computer only, and the bot gets a handle it can pass to its tools, never the value. */
   kind: "permission" | "question" | "form" | "secure";
+  preset?: SecurePreset;
   title: string;
   label?: string;
   preview?: string;
   detail?: string;
   /** Set when "Always allow in this chat" is on offer. */
   remember?: string;
+  /** A rich question's and approval's optional fields (desktop/desktop/ask.mjs, approval-fields.mjs; src/shared/askCard.ts). */
+  options?: AskOption[];
+  questions?: AskQuestion[];
+  multiSelect?: true;
+  topic?: string;
+  summary?: string;
+  context?: AskSection[];
+  links?: AskLink[];
+  defaultIfSkipped?: string;
+  risk?: Risk;
+  toolName?: string;
+  action?: string;
+  cwd?: string;
+  host?: string;
+  reason?: string;
+  undo?: string;
+  changes?: string;
+  expiresAt?: number;
   choices?: string[];
   freeform?: boolean;
   schema?: { properties: Record<string, FormField>; required?: string[] };
   url?: string;
   /** A secure input's fields: 1 is a single value, 2 to 8 a multi-value. Answered with `{ action: "accept", content: { [key]: string | CredentialRef } }`. */
   fields?: SecureField[];
+  /** When the computer raised it (milliseconds). */
+  time?: number;
+  /** A question that waited ten minutes: its turn went on without an answer. It stays open as waiting, and an answer starts a new turn that quotes it. */
+  detached?: true;
+  hostId?: string;
+  hostName?: string;
 };
 export type CompactionState = {
   status: "compacting" | "compacted" | "failed";
@@ -932,6 +1528,10 @@ export type Live = {
   intents: Record<string, string>;
   thinking: Record<string, string>;
   speakers: Record<string, string>;
+  /** Ephemeral avatar emotes per chat (bot `emote` tool, emoji reactions, greetings). */
+  emotes?: Record<string, { state: string; botId?: string; at: number; seq: number; ttlMs?: number }>;
+  /** People currently typing in a chat, per chat ("chat-typing-v1"). */
+  typing?: Record<string, { id: string; name: string }[]>;
   /** Transient chat compaction status per chat (never persisted). */
   compactions?: Record<string, CompactionState>;
   queued: Record<string, QueuedMessage[]>;
@@ -970,15 +1570,64 @@ export type Panel = {
   last?: { by: string; name: string; label?: string; at: number };
   /** Up to 3 things worth asking its bot next, in the bot's own words: plain text, at most 60 characters each. Never made up by an app. */
   asks?: string[];
+  /** Unified multi-host metadata: which computer owns this panel. */
+  hostId?: string;
+  hostName?: string;
 };
 export type PanelNote = { id: string; by: string; name: string; text: string; at: number };
 /**
  * A panel as a device is sent it ("spaces-v1"). A member gets it without its project, without its
  * chats unless they are in them, and without its routine's prompt unless they may change the space.
  */
+export type PanelVersionEntry = {
+  id: string;
+  version: number;
+  createdAt: number;
+  title?: string;
+  revision?: number;
+  hasDbSnapshot: boolean;
+  dbBytes?: number;
+  live: boolean;
+};
+export type PanelVersionsResult = {
+  frameId: string | null;
+  liveVersion: number | null;
+  hasSqlite: boolean;
+  versions: PanelVersionEntry[];
+};
+export type PanelDbQueryResult = {
+  rows: Record<string, unknown>[];
+  columns: string[];
+  truncated?: boolean;
+};
+export type PanelDbExecResult = {
+  changes: number | string;
+  lastInsertRowid: number | string | null;
+};
+export type PanelSnapshotExport = {
+  name: string;
+  title: string;
+  html: string;
+  capturedAt: number;
+};
 export type PanelView = Omit<Panel, "chatId" | "routine"> & {
   chatId?: string;
   routine: (Omit<NonNullable<Panel["routine"]>, "prompt"> & { prompt?: string; setBy?: string; promptBy?: string }) | null;
+  sqlite?: boolean;
+  liveVersion?: number;
+  versionCount?: number;
+  frameRev?: number;
+};
+/** One source host's built-in space rolled into a merged virtual space in unified mode. */
+export type MergedSpaceSource = {
+  hostId: string;
+  hostName: string;
+  /** Scoped space id on that host (raw on primary, `rh~...` on secondary). */
+  spaceId: string;
+  /** Raw space id on that host. */
+  rawSpaceId: string;
+  rev: number;
+  online: boolean;
 };
 /** Who can open a space: only its maker, members the maker picked, all members, or anyone with the link. */
 export type SpaceAccess = "private" | "members" | "team" | "link";
@@ -1015,16 +1664,221 @@ export type SpaceSummary = {
   /** Of those, changed since the person last opened it (99 at most). */
   changed: number;
   pinned: boolean;
+  /** Canonical cross-host pin order rank when synced across unified hosts. */
+  pinRank?: number;
   notify: SpaceNotify;
   /** Other people looking at it now. */
   here: (Person & { panelId?: string })[];
   rev: number;
   updatedAt: number;
+  /** Unified multi-host metadata: owning computer for single-host spaces. */
+  hostId?: string;
+  hostName?: string;
+  /** Unified multi-host merged built-in space: the per-host spaces combined into this virtual space. */
+  merged?: {
+    sources: MergedSpaceSource[];
+    offlineCount: number;
+  };
 };
 /** A space's content, asked for with `spaces.read`. Read again when the `rev` in the `spaces` part passes this one. */
-export type SpaceContent = { id: string; rev: number; /** When the person last opened it before this read. */ seenAt: number; /** When they opened a panel or card on its own since (item id → time). Absent from an older computer. */ seenItems?: Record<string, number>; panels: PanelView[]; cards: BoardItem[] };
+export type SpaceContent = {
+  id: string;
+  rev: number;
+  /** When the person last opened it before this read. */
+  seenAt: number;
+  /** When they opened a panel or card on its own since (item id → time). Absent from an older computer. */
+  seenItems?: Record<string, number>;
+  panels: PanelView[];
+  cards: BoardItem[];
+  /** Unified merged built-in space metadata from `spaces.read` fan-out. */
+  offlineCount?: number;
+  contributingHosts?: number;
+};
 export type PanelStart = "checklist" | "tracker" | "chart" | "table" | "notes" | "app";
 export type SpaceShareInput = { access: SpaceAccess; grants?: { id: string; can: "view" | "edit" }[]; teamCan?: "view" | "edit" };
+export type ProvenanceSource =
+  | { type: "chat"; chatId: string; message: number; messageTime: number; botId: string; runId?: string }
+  | { type: "import"; importId: string; provider: "summary" | "chatgpt" | "claude" | "gemini" | "mail" | "calendar"; file?: string; line?: number }
+  | { type: "legacy"; file: "MEMORY.md" | "USER.md" | "AGENTS.md" | "IDENTITY.md" | "proactive.instructions"; line: number; botId: string }
+  | { type: "derived"; from: string[] }
+  | { type: "tool"; tool: string; evidenceId: string; at: number; url?: string };
+
+export type CardProvenance = {
+  rationale: string;
+  evidence: ProvenanceSource[];
+};
+
+export type FeedBriefState = {
+  text: string;
+  updatedAt: number;
+};
+
+export type FeedBriefSaveResult = FeedBriefState & {
+  changed: boolean;
+  queued: boolean;
+};
+
+export type GoalLetterSummary = {
+  latestBriefDate: string;
+  latestBriefTitle: string;
+  latestBriefPreview: string;
+  latestBriefNextStep?: string;
+  latestBriefRead: boolean;
+  unreadBriefCount: number;
+  briefCount: number;
+};
+
+export type GoalStudyState = {
+  version?: number;
+  goalId?: string;
+  botId?: string;
+  updatedAt?: number;
+  standing?: string;
+  category?: string;
+  focus?: string;
+  mastery?: string;
+  mode?: string;
+  nextStep?: string;
+  nextReviewAt?: number | null;
+  rationale?: string;
+  valueContext?: string;
+  lastStudiedAt?: number;
+  lastLetterDate?: string | null;
+  lastLetterAt?: number | null;
+};
+
+export type GoalProgressEntry = {
+  id: string;
+  v?: number;
+  kind: string;
+  text: string;
+  confidence?: number;
+  sensitivity?: "normal" | "sensitive";
+  tags?: string[];
+  source?: ProvenanceSource;
+  by?: string;
+  bots?: string[];
+  observedAt?: number;
+  createdAt: number;
+  updatedAt?: number;
+};
+
+export type GoalBriefLetter = {
+  date: string;
+  filename: string;
+  title: string;
+  preview: string;
+  nextStep?: string;
+  bytes: number;
+  updatedAt?: number;
+  archived?: boolean;
+  read: boolean;
+  readAt?: number | null;
+  content?: string;
+};
+
+export type GoalNoteFile = {
+  path: string;
+  bytes: number;
+  updatedAt: number;
+  content?: string;
+};
+
+export type GoalBinaryFile = {
+  path: string;
+  bytes: number;
+  updatedAt: number;
+};
+
+export type GoalSubgoalSummary = {
+  id: string;
+  botId?: string;
+  spaceId?: string;
+  parentGoalId?: string;
+  title: string;
+  body?: string;
+  status: BoardItem["status"];
+  category?: string;
+  progressCount: number;
+  lastProgressAt: number | null;
+  createdAt?: number;
+  updatedAt: number;
+};
+
+export type GoalWorkspaceDetail = {
+  goal: BoardItem;
+  subgoals: GoalSubgoalSummary[];
+  latestBrief: GoalLetterSummary | null;
+  exists: boolean;
+  goalId: string;
+  goalMd: string;
+  study: GoalStudyState | null;
+  progress: { total: number; entries: GoalProgressEntry[] };
+  briefs: GoalBriefLetter[];
+  archivedBriefCount: number;
+  unreadBriefCount: number;
+  notes: { totalBytes: number; files: GoalNoteFile[] };
+  files: { totalBytes: number; files: GoalBinaryFile[] };
+};
+
+export type GoalCreateInput = {
+  title: string;
+  body?: string;
+  category?: string;
+  parentGoalId?: string;
+  linkedRoutineIds?: string[];
+  spaceId?: string;
+  botId?: string;
+  links?: { url: string; title?: string }[];
+  goalMd?: string;
+};
+
+export type GoalReadOptions = {
+  progressLimit?: number;
+  briefLimit?: number;
+  includeBriefContent?: boolean;
+  includeArchivedBriefs?: boolean;
+  notesLimit?: number;
+  includeNoteContent?: boolean;
+  filesLimit?: number;
+};
+
+export type GoalProgressAddInput = {
+  text: string;
+  tags?: string[];
+  sensitivity?: "normal" | "sensitive";
+  source?: ProvenanceSource;
+  botId?: string;
+};
+
+export type GoalProgressAddResult = {
+  entry: GoalProgressEntry;
+  progressCount: number;
+  lastProgressAt: number;
+};
+
+export type GoalLeadEntry = {
+  id: string;
+  v?: number;
+  kind: "goal-lead";
+  botId?: string;
+  text: string;
+  title: string;
+  rationale: string;
+  confidence: number;
+  category?: string;
+  evidence?: ProvenanceSource[];
+  whatWouldConfirm?: string[];
+  whatWouldReject?: string[];
+  gentleNextMoment?: string;
+  leadState: "pending" | "offered" | "converted" | "dismissed";
+  createdAt: number;
+  updatedAt: number;
+  offeredAt?: number;
+  resolvedAt?: number;
+  convertedGoalId?: string;
+};
+
 export type BoardItem = {
   id: string;
   botId: string;
@@ -1033,27 +1887,117 @@ export type BoardItem = {
   body: string;
   links?: { url: string; title: string }[];
   category?: string;
-  status: "open" | "done" | "cleared";
+  /** Optional space ID when the item lives in a space. */
+  spaceId?: string;
+  /** Optional level-1 parent goal ID (strictly 1 level deep). */
+  parentGoalId?: string;
+  /** Linked routine IDs working toward this goal. */
+  linkedRoutineIds?: string[];
+  /** Count of §4 progress entries in `<data>/goals/<id>/progress.jsonl`. */
+  progressCount?: number;
+  /** Epoch ms of the most recent progress entry. */
+  lastProgressAt?: number;
+  /** Number of level-1 subgoals under this top-level goal. */
+  subgoalCount?: number;
+  /** Summary of the latest Goal Briefing Letter and unread count. */
+  latestBrief?: GoalLetterSummary | null;
+  status: "open" | "done" | "cleared" | "retired";
   answer?: "yes" | "goal";
   read: boolean;
   rating?: "up" | "down";
   snoozedUntil?: number;
+  /** Optional deadline timestamp in epoch ms. */
+  deadlineAt?: number;
+  /** Optional expiry timestamp in epoch ms (ideas default to 14 days). */
+  expiresAt?: number;
+  /** When an idea was quietly retired. */
+  retiredAt?: number;
+  /** Why an idea was quietly retired (expired, task_done, task_cancelled, event_passed). */
+  retiredReason?: string;
+  /** Linked task ID for early idea auto-retire. */
+  linkedTaskId?: string;
+  /** Linked calendar event timestamp in epoch ms for early idea auto-retire. */
+  linkedEventAt?: number;
+  /** Why this card appeared, using unified provenance sources. */
+  provenance?: CardProvenance;
+  /** A proactive alert's run and its actions ("proactive-team-v1"), as on a chat message. */
+  proactiveRunId?: string;
+  alert?: ProactiveAlert;
   createdAt: number;
   updatedAt: number;
+  /** Unified multi-host metadata: which computer owns this card. */
+  hostId?: string;
+  hostName?: string;
 };
 export type TaskKind = "task" | "epic";
 export type TaskStatus = "later" | "ready" | "working" | "review" | "blocked" | "done";
 export type TaskPriority = "low" | "normal" | "high" | "urgent";
 export type TaskReviewMode = "person" | "creator" | "auto" | "bot";
+export type TaskActorKind = "bot" | "person";
+export type TaskActor = { kind: TaskActorKind; id: string };
+export type TaskReviewRule = "all" | "any";
+export type TaskReviewDecision = {
+  decision: "approved" | "changes_requested";
+  note?: string;
+  at: number;
+  byName?: string;
+};
+export type TaskWorkingNote = {
+  id: string;
+  kind: "finding" | "decision" | "blocker" | "handoff";
+  text: string;
+  by: string;
+  botId?: string;
+  at: string;
+  unattended?: boolean;
+  task?: { id: string; title: string; status: string };
+  project?: string;
+  resolved?: { by: string; at: string; reason?: string };
+};
+export type TaskHistoryEntry = {
+  at: number;
+  by: string;
+  byName?: string;
+  from: TaskStatus | "archived";
+  to: TaskStatus | "archived";
+  note?: string;
+};
+export type TaskUpdateKind = "update" | "correction" | "details" | "priority" | "title" | "attachments" | "target_date" | "reviewers" | "gate" | "send_back";
+export type TaskUpdateDelivery = "steered" | "queued" | "coalescing" | "next_turn";
+export type TaskUpdate = {
+  id: string;
+  seq?: number;
+  at: number;
+  by: string;
+  byName: string;
+  byRole?: "owner" | "member" | "bot" | "system";
+  roleDesc?: string;
+  text: string;
+  kind: TaskUpdateKind;
+  delivery?: TaskUpdateDelivery;
+  deliveryNote?: string;
+};
+
 export type BotTask = {
   id: string;
   kind?: TaskKind;
   title: string;
   body: string;
   botId: string | null;
+  assignee?: TaskActor;
+  orchestrator?: TaskActor;
+  reviewers?: TaskActor[];
+  reviewRule?: TaskReviewRule;
+  reviewDecisions?: Record<string, TaskReviewDecision>;
+  targetDate?: string;
+  todoId?: string;
   priority: TaskPriority;
   status: TaskStatus | "archived";
   createdBy: string;
+  createdByPerson?: string;
+  proposedBy?: string;
+  sharedReview?: boolean;
+  createdChatId?: string;
   review?: TaskReviewMode;
   orchestratorBotId?: string;
   reviewerBotId?: string;
@@ -1062,12 +2006,35 @@ export type BotTask = {
   projectId?: string;
   parentId?: string;
   dependsOn?: string[];
+  attachments?: { name: string; path: string; kind?: "file" | "directory" }[];
   createdAt: number;
   updatedAt: number;
   chatId?: string;
   runId?: string;
+  stoppedAt?: number;
   result?: string;
   problem?: string;
+  pendingNote?: { text: string; by: string; byName?: string; from: TaskStatus | "archived"; at: number };
+  history?: TaskHistoryEntry[];
+  updates?: TaskUpdate[];
+  seenUpdateId?: string;
+  hostId?: string;
+  hostName?: string;
+  /** Its task pipeline ("task-pipelines-v1"), the stage it is in, every stage it entered, and an open gate. */
+  pipelineId?: string;
+  stageId?: string;
+  stageHistory?: StageHistoryEntry[];
+  gate?: TaskGate;
+  /** Its worktree thread from a pipeline's Build stage, and that thread's branch. */
+  threadChatId?: string;
+  branch?: string;
+  mergeCommit?: string;
+  mergedSha?: string;
+  /** The pull request Ship opened or reused for its branch (a GitHub link). */
+  prUrl?: string;
+  verifier?: TaskActor;
+  /** Per-task override for autonomous Ship branch-rule bypass (`undefined` inherits the project's setting). */
+  shipBypassRules?: boolean;
 };
 export type TaskInput = {
   id?: string;
@@ -1075,17 +2042,35 @@ export type TaskInput = {
   title: string;
   body?: string;
   botId?: string | null;
+  assignee?: TaskActor | null;
   orchestratorBotId?: string | null;
+  orchestrator?: TaskActor | null;
+  reviewers?: TaskActor[];
+  reviewRule?: TaskReviewRule | null;
+  targetDate?: string | null;
   projectId?: string | null;
   parentId?: string | null;
   dependsOn?: string[];
   priority?: TaskPriority;
   status?: "later" | "ready";
   review?: TaskReviewMode;
+  attachments?: { name: string; path: string; kind?: "file" | "directory" }[];
+  pipelineId?: string | null;
+  verifier?: TaskActor | null;
+  /** Per-task override for Ship branch-rule bypass: `true` bypasses, `false` requires rules, `null` inherits the project setting. */
+  shipBypassRules?: boolean | null;
 };
 export type ProjectTodo = { id: string; text: string; done: boolean; createdAt: number; doneAt?: number };
 export type ProjectColor = "coral" | "amber" | "green" | "teal" | "blue" | "violet" | "pink" | "gray";
 export type Project = {
+  /** The bot wearing the project's Coordinator role, and its model and thinking ("project-coordinator-v1"). */
+  coordinator?: CoordinatorSetting;
+  /** The project's living Brief: goals, decisions and conventions ("project-coordinator-v1"). */
+  brief?: ProjectBrief;
+  /** The task pipeline new tasks in the project move through ("task-pipelines-v1"). */
+  defaultPipelineId?: string;
+  /** Opt-in: allow Ship to retry once via GitHub's merge API as a ruleset bypass actor after required checks pass. */
+  shipBypassRules?: boolean;
   folders?: string[];
   mode?: ChatMode;
   id: string;
@@ -1103,11 +2088,21 @@ export type Project = {
 export type McpAuth =
   | { type: "none" | "header" }
   | { type: "oauth"; signedIn: boolean; needsSignIn?: boolean; signingIn: boolean; expiresAt?: number; canRenew: boolean; scope?: string; issuer?: string; clientId?: string; clientSecret: boolean };
+export type BackgroundSyncSetting = "allow" | "deny";
+export type BackgroundSyncSettings = {
+  mac?: { imessage?: BackgroundSyncSetting; mail?: BackgroundSyncSetting };
+  composio?: Record<string, BackgroundSyncSetting>;
+};
+export type SourceRecordType = import("../../../desktop/src/shared/sourceTrust").SourceRecordType;
+export type ProactiveCoverageGap = { domain: SourceRecordType; message: string; firstSeenAt: number; lastSeenAt: number; count: number };
 export type McpServer = {
   id: string;
   name: string;
   type: "stdio" | "http" | "sse";
   enabled: boolean;
+  backgroundSync?: BackgroundSyncSetting;
+  /** Owner's primary record types (omitted = upkeep model decides, empty = lead only). */
+  recordTypes?: SourceRecordType[];
   command?: string;
   args?: string[];
   /** Names only, never values. */
@@ -1123,6 +2118,8 @@ export type McpServerInput = {
   name: string;
   type: "stdio" | "http" | "sse";
   enabled?: boolean;
+  backgroundSync?: BackgroundSyncSetting;
+  recordTypes?: SourceRecordType[] | null;
   command?: string;
   args?: string[];
   /** null keeps the stored value. */
@@ -1142,8 +2139,14 @@ export type SkillInfo = {
   enabled: boolean;
   editable?: boolean;
   folderId?: string;
+  /** Why no bot gets this skill on the computer, as the computer says it. */
+  unavailable?: string;
+  /** "script": a slash command that runs a script on the computer with no model ("script-commands-v1"). */
+  command?: "script";
 };
 export type SkillDetail = { name: string; description: string; instructions: string };
+/** A script command, whole ("script-commands-v1"; the owner's alone): what /name runs on the computer. */
+export type ScriptCommand = { name: string; description: string; script: string; hint?: string; options?: CommandOption[] };
 
 /**
  * How the app on the computer looks (the phone has its own look, in `prefs.ts`). `colorTheme`,
@@ -1154,33 +2157,115 @@ export type Appearance = {
   lightBackground: string;
   darkBackground: string;
   bubble: string;
+  agentMessages?: "canvas" | "bubbles";
+  agentBubble?: string;
   colorTheme?: string;
+  darkColorTheme?: string | null;
   themePicked?: boolean;
   font?: string;
   fontPicked?: boolean;
   textSize?: "small" | "default" | "large" | "larger";
+  /** Backdrop behind Liquid Glass surfaces, on computers that support it. */
+  backdrop?: "clean" | "mesh" | "botkins" | "grid";
+  thinkingStyle?: "coast" | "current" | "orbit";
   /** Missing on older computers means the desktop's usual default: on. */
   avatarAnimations?: boolean;
 };
-export type NotificationSettings = { replies: boolean; routines: boolean; requests: boolean; quietHours: { enabled: boolean; from: string; to: string } };
+export type BotNotificationFilter = { mode: "all" | "only"; ids: string[] };
+export type NotificationSettings = {
+  replies: boolean;
+  routines: boolean;
+  requests: boolean;
+  /** One plain reminder when something is left waiting on a person, with no model. On from the start. Missing on a computer without "proactive-team-v1". */
+  reminders?: boolean;
+  /** Opt-in alerts when an overnight Goal Briefing Letter arrives ("goal-workspaces-v1"). Defaults to off. */
+  goalLetters?: boolean;
+  quietHours: { enabled: boolean; from: string; to: string };
+  bots?: BotNotificationFilter;
+  mutedBots?: string[];
+};
+/** A model (quota) or provider (sign-out) the computer won't ask again until `until` ("model-failover-v1"). */
+export type ModelHold = {
+  kind: "quota" | "signed_out";
+  key: string;
+  provider: string;
+  model?: string;
+  since: number;
+  resetAt?: number;
+  until: number;
+  strikes?: number;
+  stretched?: boolean;
+  reason?: string;
+};
+
+export type MessageLocation =
+  | string
+  | {
+      label?: string;
+      name?: string;
+      city?: string;
+      region?: string;
+      country?: string;
+      address?: string;
+      street?: string;
+      postalCode?: string;
+      latitude?: number;
+      longitude?: number;
+    };
+/** Owner home and optional work IANA time zones ("timezones-v1"). */
+export type Timezones = { home?: string | null; work?: string | null };
+/** Opt-in phone geofence transition event sent to host ("geofences-v1"). Never includes coordinates or radius. */
+export type GeofenceEvent = { label: string; event: "enter" | "exit"; at: number };
+export type GeofenceEventResult = {
+  ok: boolean;
+  deduped: boolean;
+  event: GeofenceEvent;
+  routines: string[];
+  workflows: { workflowId: string; runId: string }[];
+  proactive: { delivered: boolean; reason?: string; bots?: string[] };
+};
+
 export type Preferences = {
+  /** Owner home and optional work IANA time zones ("timezones-v1", owner-only). */
+  timezones?: Timezones;
   fastMode?: FastMode;
   model: ModelChoice;
   /** The Default routines model ("routine-models-v1"): routines without their own use it before their bot's. */
   routineModel?: ModelChoice;
+  /** The Default subagents model ("subagent-models-v1"): a subagent uses it when its bot names no model, before the parent chat's. */
+  subagentModel?: ModelChoice;
+  /** The Decision model ("decision-routing-v1"): routes project messages that name no bot. Off when unset. */
+  decisionModel?: DecisionModel;
+  decisionSensitivity?: DecisionSensitivity;
+  /** Botkins Router ("model-router-v1"): off unless turned on, with its pool. */
+  router?: RouterSetting;
+  /** The Default compaction model ("compaction-models-v1"): compact-on-resume uses it before falling back to the chat's model. */
+  compactionModel?: ModelChoice;
+  /** The Default upkeep model ("upkeep-v1"): background upkeep passes use it before falling back to each bot's cheap model. */
+  upkeepModel?: ModelChoice;
+  /** The Backup model ("model-failover-v1"): a turn goes on with it when its model reaches a usage limit or its provider signs out. */
+  backupModel?: ModelChoice;
   appearance: Appearance;
-  /** Off by default: allows interactive owner-chat bots to browse public web pages with the built-in isolated Chromium engine. */
+  /** Off by default: lets bots in owner chats inspect and click native apps on this computer via CUA driver. */
+  computerUse?: boolean;
+  /** Off by default: lets bots in interactive owner chats browse public web pages with the built-in isolated Chromium engine. */
   nativeBrowser?: boolean;
   /** Display mode for the built-in Chromium browser: "auto" (visible on Linux X11 Screen, headless elsewhere), "visible", or "headless". */
   nativeBrowserDisplay?: "auto" | "visible" | "headless";
   /** Keep cookies, logins, and site data in Botkins' built-in Chromium profile across restarts (default true). */
   nativeBrowserPersist?: boolean;
+  /** Off by default: live iOS Simulator & Android Emulator viewer and Node Host forwarding. */
+  deviceSimulators?: boolean;
+  /** Off by default: opt-in bot tools (simulator_list/open/screenshot/input/close) in attended owner chats only. */
+  deviceSimulatorAgentControl?: boolean;
   foldTools: boolean;
   showThinking: boolean;
   foldThinking?: boolean;
   showUpdates?: boolean;
   linkPreviews?: boolean;
   readAloud?: boolean;
+  /** Show routine-owned chats in the chat list (off by default; per person). */
+  showRoutineChats?: boolean;
   onboarded?: boolean;
   /** ask: every request. read: reads are allowed. assisted: the model decides. all: nothing asks. */
   approval: "ask" | "read" | "assisted" | "all";
@@ -1190,13 +2275,57 @@ export type Preferences = {
   access?: { allBots: boolean };
   /** The computer's app: keep running when its window is closed, and start with the computer. Missing on an older computer. */
   background?: { keepRunning: boolean; runAtStartup: boolean };
-  /** The side menu of the computer's own window: the order of its places, and icons only. */
-  sidebar?: { order: string[]; collapsed: boolean; picked?: boolean };
+  /** The side menu of the computer's own window: the order of its places, hidden places, and icons only. */
+  sidebar?: { order: string[]; hidden?: string[]; collapsed: boolean; picked?: boolean };
+  /** Synced chat display choices across desktop and mobile ("sync-settings-v1"). */
+  chatDisplay?: {
+    /** The old pair, which an older device reads; Work in chat (`work`, "work-in-chat-v1") replaced it. */
+    steps?: "open" | "folded" | "failed";
+    thinking?: "open" | "folded" | "hidden";
+    /** Settings › Chat › Work in chat ("work-in-chat-v1"). Absent when only the old pair was ever saved. */
+    work?: "off" | "lines" | "full";
+    updates?: boolean;
+    /** Settings › Chat › Thinking ("chat-display-switches-v1"). Absent until set, migrating from `work`. */
+    showThinking?: boolean;
+    /** Settings › Chat › Tool calls ("chat-display-switches-v1"). Absent until set, migrating from `work`. */
+    tools?: boolean;
+    foldFinishedSteps?: boolean;
+    completionPosition?: "latest" | "beginning";
+    botTap?: "main" | "latest" | "new";
+    busyDelivery?: "steer" | "queue" | "interrupt";
+    richCards?: boolean;
+    markdown?: boolean;
+    highlight?: boolean;
+    wrapCode?: boolean;
+    timestamps?: boolean;
+    /** The usage line under each reply ("usage-cost-v2"): off by default. */
+    usageLine?: boolean;
+    usageLineShows?: "tokens" | "cost";
+  };
+  /** Synced agent carousel order ("sync-settings-v1"): bot IDs or canonical `serverId::botId` refs. */
+  carouselOrder?: string[];
+  /** Saved views of the Usage screen, synced across devices: a name, tab, harness and range each. */
+  usageViews?: import("../features/usage/view").UsageView[];
+  /** Synced order of the chips over Threads ("sync-settings-v1"): "all", "unread", "running", "archived", "section:<id>". The leftmost is the view Threads opens on. */
+  chatChipOrder?: string[];
+  /** The person's saved task filters ("task-factory-v1"), synced with the desktop app. */
+  taskFilters?: import("../features/work/factory").SavedTaskFilter[];
   teamwork?: boolean;
+  /** On (the default): bots learn from the owner's corrections and their own failures. Each bot has its own switch too. Missing on an older computer. */
+  selfImprovement?: boolean;
+  /** On (the default): background upkeep passes run on this computer. Each bot has its own switch too. Missing on an older computer. */
+  upkeep?: boolean;
+  /** Whether owner-scoped bank memories are shared across bots ("continuity-v1"): "off" (default), "people", or "all". */
+  continuityShare?: "off" | "people" | "all";
+  /** Include personal continuity context parts in owner-only prompts ("continuity-v1"): "on" (default) or "off". */
+  continuityParts?: "on" | "off";
+  /** Changes one self-improvement review may make, for bots without their own number (1 to 10). Missing until set or on an older computer. */
+  selfImprovementMaxChanges?: number;
   /** Turns between a chat's summaries into a new title, on the Default routines model: 5 to 30, or 0 for off. Missing on an older computer. */
   autoSummarize?: number;
   /** Settings › Experimental › Proactive agent: the computer's switch. Each bot's own is the `proactive` part. Missing on a computer without "proactive-agent-v2". */
   proactive?: ProactiveSettings;
+  workspacePrune?: WorkspacePruneSettings;
   providers?: Record<string, { enabled: boolean }>;
   /**
    * What runs a bot's turn around the model. "copilot": one harness (the Copilot SDK) for every plan.
@@ -1204,13 +2333,38 @@ export type Preferences = {
    * built into Botkins, running every model and plan with no extra program. "pi" runs
    * ChatGPT and Claude plans (harnesses() says whether it is installed). Missing on an older computer.
    */
-  harness?: "botkins" | "copilot" | "provider" | "pi";
+  harness?: "copilot" | "provider" | "pi" | "botkins";
   /** Set once when a saved workspace, bot, or chat migrated off retired OMP onto the default harness. */
   ompMigrated?: boolean | null;
   /** Keep prompt cache longer: on (the default), a chat's prompt cache is kept for about an hour instead of five minutes where the provider supports it. Missing on an older computer. */
   longPromptCache?: boolean;
+  codeMode?: boolean;
+  cacheWarming?: boolean;
+  /** Stop a tool that runs longer than this many minutes without progress (default 15, 0 = off). Missing on an older computer. */
+  toolCallTimeoutMinutes?: number;
+  /** Idle window in minutes before resuming a large chat compacts its prior context with the compaction model (default 60, 0 = off). Missing on an older computer. */
+  compactOnResumeMinutes?: number;
+  /** Context window percentage that triggers auto-compaction (25 to 95, default 50). Missing on an older computer. */
+  autoCompactPercent?: number;
+  /** Context window percentage kept verbatim as the compaction retention floor (5 to 50, default 20). Missing on an older computer. */
+  compactKeepPercent?: number;
+  /** How allowed tools load on each turn: "always" (default, all allowed tools up front) or "deferred" (on-demand tools behind tool_search). Missing on an older computer. */
+  toolLoading?: "auto" | "always" | "deferred";
+  /** The Botkins harness's model meter ("usage-cost-v2"): auto (frontier models), on or off. */
+  modelMeter?: "auto" | "on" | "off";
+  /** The engine that runs the Botkins harness: next (the default) or standard. Missing on an older computer. */
+  harnessEngine?: import("../../../desktop/src/shared/harnessEngine").HarnessEngine;
+  harnessPicked?: boolean;
+  harnessEnginePicked?: boolean;
+  harnessDefaultsVersion?: number;
+  harnessMigrationNotice?: import("../../../desktop/src/shared/harnessEngine").HarnessMigrationNotice | null;
+  /** Per-model price overrides, USD per 1M tokens ("usage-cost-v2"). */
+  pricing?: { overrides?: Record<string, { input: number; output: number; cacheRead?: number; cacheWrite?: number }> };
   /** Tools that run in Botkins on a Mac, switched there only: iMessage and Mail. Missing on an older computer or one that isn't a Mac. */
   macTools?: { imessage?: DeviceLevel; mail?: DeviceLevel };
+  /** Per-connector Background Sync ("background-sync-v1"): allow (default when omitted) or deny for Mac sources and Composio toolkits. */
+  backgroundSync?: BackgroundSyncSettings;
+  sourceRecordTypes?: { composio?: Record<string, SourceRecordType[]>; mac?: Partial<Record<"imessage" | "mail", SourceRecordType[]>> };
   /** Model used by headless Claude Code artifact sub-runs. */
   claudeArtifactModel?: "haiku" | "sonnet" | "opus";
 };
@@ -1317,30 +2471,60 @@ export type Artifact = {
 export type ArtifactPage = { items: Artifact[]; nextCursor: string | null };
 /** A piece of a file, as base64. `nextOffset` is where the next piece starts; null at the end. A folder has no data. */
 export type ArtifactChunk = { artifact: Artifact; data: string; encoding: "base64"; offset: number; nextOffset: number | null };
+
+/**
+ * A chat's workspace files, read-only ("workspace-files-v1"; docs/link-contract.md, "A chat's workspace
+ * files"): a browser that opens at the chat's working folder and can go up to the top of the disk.
+ * Every path is whole. A file is read with `artifacts.read` by its path.
+ */
+export type FilePlace = { path: string; name: string; kind: "working" | "project" | "home" | "disk" };
+export type FilePlaces = { start: string; places: FilePlace[] };
+/** An entry of a folder. Hidden: its name starts with a dot. Ignored: the folder's git repository ignores it. */
+export type FileEntry = { name: string; path: string; kind: "file" | "folder"; size: number | null; mtime: number; hidden?: true; ignored?: true; link?: true };
+/** A folder's entries, folders first, at most 2,000; `omitted` counts the rest. `parent` is null at the top of a disk. */
+export type FileListing = { path: string; name: string; parent: string | null; repo: boolean; entries: FileEntry[]; omitted: number };
+export type FileMatch = { name: string; path: string; kind: "file" | "folder" };
+/** Best first. `more`: more matched than were sent. `partial`: the search stopped early. */
+export type FileFind = { path: string; query: string; items: FileMatch[]; more: boolean; partial: boolean };
 /** `cacheHitRate`: read from cache ÷ (uncached input + read + written), null when no run counts it. Both cache fields are absent from an older computer. */
-export type UsageTotals = { turns: number; input: number; output: number; cacheRead: number; cacheWrite?: number; cost: number; priced: number; cacheHitRate?: number | null };
+/** How the turns of a usage row went. Absent from an older computer. */
+export type UsagePerformance = { medianMs: number | null; firstTokenMs: number | null; firstTokenSamples?: number; toolsPerTurn: number | null; finished: number; failed: number; stopped: number; interrupted: number };
+export type UsageTotals = { turns: number; input: number; output: number; cacheRead: number; cacheWrite?: number; cost: number; aiCredits?: number; priced: number; cacheHitRate?: number | null; performance?: UsagePerformance } & Partial<Pick<import("../features/usage/view").Totals, "apiCost" | "apiPriced" | "billing" | "fastTurns" | "fastApiCost" | "longContext" | "longContextCost" | "cacheSaved" | "unpriced">>;
 export type UsageReport = {
   days: number;
   totals: UsageTotals;
-  byDay: (UsageTotals & { date: string })[];
-  byModel: (UsageTotals & { model: string })[];
+  byDay: (UsageTotals & { date: string; harnessTokens?: Record<string, number>; avgFirstTokenMs?: number | null; ttftSamples?: number; ttftSumMs?: number })[];
+  byModel: (UsageTotals & { model: string; provider?: string })[];
   byBot: (UsageTotals & { botId: string; name: string })[];
   /** Turns by the harness they ran in (`harness` is its id, "unknown" when a turn didn't record it). An older computer leaves it out. */
   byHarness?: (UsageTotals & { harness: string; label: string })[];
+  /** Turns by what started them (chats, routines, tasks, workflows, panels). An older computer leaves it out. */
+  bySource?: (UsageTotals & { source: string; label: string })[];
+  /** Turns and tokens by the hour of the day they started, 0 to 23. An older computer leaves it out. */
+  byHour?: { hour: number; turns: number; tokens: number }[];
   /** Every harness with turns in the range, whatever the filter, for the picker. An older computer leaves it out. */
   harnesses?: { id: string; label: string }[];
+  /** Every bot with turns in the range, whatever the filter, for the picker. An older computer leaves it out. */
+  bots?: { id: string; name: string }[];
   /** The harness the report was narrowed to, when one was. */
   harness?: string;
   /** The custom range the report covers, and whether its chart is by hour or by day. */
   range?: { from: number; to: number };
   bucket?: "hour" | "day";
-};
-/** What a usage report or its export is narrowed to. */
-export type UsageFilter = { harness?: string; /** A custom range ("usage-range-v1"): ms since 1970. */ range?: { from: number; to: number } };
+} & Pick<import("../features/usage/view").Report, "group" | "byGroup" | "topChats" | "tips" | "botId" | "chatId" | "billing" | "decisions" | "context" | "byChatContext">;
+/** What a usage report or its export is narrowed to, and its grouping ("usage-cost-v2": more than a harness). */
+export type UsageFilter = { harness?: string; botId?: string; chatId?: string; billing?: import("../features/usage/view").BillingKind; group?: import("../features/usage/view").UsageGroup; /** A custom range ("usage-range-v1"): ms since 1970. */ range?: { from: number; to: number } };
+/** One turn of the ledger ("usage-cost-v2", desktop/usage.mjs turnRow). `apiCost` null is unpriced. */
+export type UsageTurn = { runId: string; chatId: string; title?: string; botId?: string; time: number; model: string; harness: string; billing: import("../features/usage/view").BillingKind; input: number; output: number; cacheRead: number; cacheWrite: number; cacheHitRate: number | null; requests: number | null; apiCost: number | null; cost: number | null; aiCredits?: number; speed?: "fast" | "ultrafast"; cacheSaved?: number; durationMs: number | null };
+/** One chat's usage ("usage-cost-v2"): the /cost data. */
+export type ChatUsage = { chatId: string; title: string; botId: string; botName: string; totals: UsageTotals; latest: UsageTurn | null; turns: UsageTurn[] };
+/** The Usage screen's export ("usage-export-v1"): this view or the full report, as CSV, PNG or HTML, portrait or landscape. */
+export type UsageExportRequest = { days: number; harness?: string; botId?: string; range?: { from: number; to: number }; tab: "overview" | "context" | "harnesses" | "models" | "bots" | "activity" | "limits"; scope: "view" | "full"; format: "csv" | "png" | "html"; orientation?: "portrait" | "landscape"; dark?: boolean };
 
 /**
  * `capabilities` names what this computer's link can do beyond the basics: "credentials-v1",
  * "pr-panel-v1" (owner-only pull request details and per-file patches),
+ * "pr-panel-v2" (the same details with mergeability, labels, reviewers, totals, check links and a timeline),
  * "screen-v1", "prs-v1", "uploads-v1", "relay-v1" (the computer keeps a relay open, so a phone away
  * from its network can reach it), "push-v1" (notifications and Live Activities), "device-v1" (tools
  * that run on a phone), "voice-v1" (speech through the computer's providers, and live voice),
@@ -1354,7 +2538,9 @@ export type UsageFilter = { harness?: string; /** A custom range ("usage-range-v
  * "adoptMcpSignIn", and what the computer's app supports itself: "looks-v2" (eyes and custom colors),
  * "botkin-heads-v2" and "botkin-heads-v3" (the 23- and 30-character catalogs in Bot Studio),
  * "routine-delivery-v1" (where a routine's result lands, and whether it notifies), "models-v2"
- * (context window and other model details), "files-v1" (a file out or in without a dialog on the
+ * (context window and other model details), "models-refresh-v1" (manual model list refresh via
+ * `models({ refresh, provider })`), "provider-cli-update-v1" (CLI version check and wait-for-idle
+ * update via `updateProviderCli`), "files-v1" (a file out or in without a dialog on the
  * computer: a template, the usage table, a wiki export), "folders-v1" (the folder browser, and
  * choosing a folder from it), the link's own "maintenance-v1" (clear the cache, and the
  * computer's own test notification), and "screen-grant-v1" (a headless host: a phone may set what
@@ -1373,11 +2559,24 @@ export type UsageFilter = { harness?: string; /** A custom range ("usage-range-v
  * `removeFromChat`, `team.people`; a chat's alerts go to its people only; and each member's own
  * view of bots and chats, kept by the computer for them).
  * "member-rename-v1" (the owner renames a member: `link.team.renameMember`).
+ * "host-rename-v1" (the owner renames the computer itself for every device: `link.host.rename`).
  * "project-folders-v1" (ordered folders and chat folder choice), "project-mode-v1" (saved project mode),
  * "project-clone-v1" (clone from GitHub on the computer),
+ * "project-jobs-v1" (a project's jobs: a prompt per bot, each in its own chat and git worktree; `ChatSummary.job` and eight calls),
  * "project-artifacts-v1" (artifacts attached to a project: `Project.artifacts` and three calls).
+ * "workspace-files-v1" (a read-only file browser beside a chat, the owner's: it starts at the chat's working folder and reaches the top of the disk; `files.places`, `files.list`, `files.find`; contents through `artifacts.read`).
+ * "project-chat-v1" (a project's own chat: `projectChat`, `ChatSummary.projectChat` and `lastAgent`, and `send`'s `agent`: the agent, and its model, per message).
+ * "project-coordinator-v1" (a project's Coordinator and Brief: `Project.coordinator` and `brief`, `ChatSummary.thread`, `Message.projectCard`, and five calls).
+ * "model-router-v1" (Botkins Router: a virtual model `{ provider: "botkins-router", model: "router", reasoningEffort: lite|balanced|ultra }` for chats, bots and defaults; `Settings.router`, `Message.router`, `routerStatus` and `setRouter`),
+ * "decision-routing-v1" (a Decision model routes un-addressed project-chat messages: `Settings.decisionModel`, `CoordinatorSetting.routing`, `Message.routed`, `setModel("decision")`, `decisionModels` and `testProjectRouting`).
  * "sync-push-v1" (sealed sync updates on an open relay request),
- * "stream-appends-v1" (boolean live indicators and cursor-based reply and thinking text for watched chats).
+ * "sync-stream-v1" (sealed follow updates on one streamed direct HTTP response with x-botkins-stream: frames-v1),
+ * "stream-appends-v1" (boolean indicators and cursor-based text), "text-chunks-v1" (word chunks), and
+ * "text-watch-v1" (restrict text to the conversations that display replies).
+ * "run-summary-deltas-v1" (incremental visible run summaries with runSummaries: "delta").
+ * "chat-summary-deltas-v1" (only the changed chat rows with chatSummaries: "delta", rows without `context`,
+ * and a watched chat's context window alone in "context:<chatId>").
+ * "run-step-deltas-v1" (incremental working-run steps for a client that requests light steps and runSteps: "delta").
  * "step-details-v1" (steps without their long input and output for a client that asks; `link.step` reads one).
  * "turn-timeline-v1" (a turn in the order it happened: text before a step, a steer or a request
  * as interim messages, answers to requests as messages, a time on every reply, each helper's own
@@ -1388,8 +2587,12 @@ export type UsageFilter = { harness?: string; /** A custom range ("usage-range-v
  * "agent-templates-v1" (the app's: agent templates from the plugin marketplaces, to start a bot
  * from: `agents.browse` and `agents.template`; docs/agent-templates.md).
  * "skill-upload-v1" accepts Markdown and zip files. "skills-catalog-v1" searches, previews and installs skills.
+ * "script-commands-v1" (the owner's: a skill that is a slash command running a script on the computer with no model;
+ * `skills.saveScript` and `skills.readScript`; the computer adds enabled ones to the "/" menu (`catalog`), source "Script").
  * "market-refresh-v1" (the app's: `plugins.refresh` reads every marketplace again now, so new
  * plugins and agent templates show without waiting for the hour; docs/plugins.md).
+ * "people-avatars-v1" (each person may have a picture, `Person.avatar`, and sets their own with
+ * `setMyAvatar`).
  */
 export type Meta = {
   app: string;
@@ -1403,19 +2606,61 @@ export type Meta = {
    * Who this device is. For an owner device, `admin` says whether Admin mode is on: with it off the
    * device is sent what the owner is part of, not every member's chats, spaces and bots.
    */
-  you?: { kind: "owner"; admin?: boolean } | { kind: "member"; memberId: string; name: string };
+  you?: { kind: "owner"; admin?: boolean; avatar?: string } | { kind: "member"; memberId: string; name: string; avatar?: string };
 };
 
 /** Everything the phone keeps in step with the desktop, by part name. */
 export type ProactiveWatch = "runs" | "tasks" | "requests" | "context";
 /** The computer's switch for the Proactive agent. Off pauses every bot's agent without forgetting its settings. */
 export type ProactiveSettings = { enabled: boolean };
-/** What a bot's Proactive agent is set to. */
-export type ProactiveBotSettings = { enabled: boolean; every: number; sweepHours: number; maxPerDay: number; deliver: "chat" | "feed"; watch: ProactiveWatch[]; instructions: string };
+export type WorkspacePruneMode = "trim" | "delete";
+export type WorkspacePruneSettings = { auto: boolean; keepDays: number; mode: WorkspacePruneMode };
+export type WorkspaceStats = {
+  bytes: number;
+  runsBytes: number;
+  runCount: number;
+  chatCount: number;
+  trimmedRuns: number;
+  oldestRunAt: number | null;
+  newestRunAt: number | null;
+  archiveDir: string | null;
+};
+export type WorkspacePruneOptions = {
+  keepDays?: number;
+  keepRuns?: number;
+  mode?: WorkspacePruneMode;
+  dryRun?: boolean;
+};
+export type WorkspacePruneResult = {
+  mode: WorkspacePruneMode;
+  keepDays: number;
+  keepRuns: number;
+  dryRun: boolean;
+  beforeBytes: number;
+  afterBytes: number;
+  savedBytes: number;
+  trimmedCount: number;
+  deletedCount: number;
+  affectedCount: number;
+  archivePath: string | null;
+};
+/** One person a bot looks out for ("proactive-team-v1"): `on` is their own check, `notify: false` delivers their alerts with no notification. */
+export type ProactivePerson = { on: boolean; notify: boolean };
+/** What a delivered proactive alert carries: its run, the label of what the bot offers to do, and what the person chose. Never the offer's own request. */
+export type ProactiveAlert = { runId: string; offer?: string; chosen?: "take" | "later" };
 /**
- * One bot's agent as this phone is sent it. The owner is sent `person` ("owner", or the member it works for). A member is sent
- * `mine` for their own agents and, for another person's, only `{ enabled, taken }`: every other field may be missing, and a
- * computer may add more.
+ * What a bot's Proactive agent is set to. Everything but `people` is shared by everyone the bot looks out for. With
+ * "proactive-team-v1": `setUp` says its setup steps were finished (until then it never wakes), and `people` holds each
+ * person's own entry, by "owner" or a member's id.
+ */
+export type ProactiveBotSettings = { enabled: boolean; pausedBy?: "owner"; setUp?: boolean; every: number; sweepHours: number; maxPerDay: number; deliver: "chat" | "feed"; watch: ProactiveWatch[]; instructions: string; people?: Record<string, ProactivePerson> };
+/** A change to a bot's agent: only what it names. In `people` an entry changes what it names, and null takes that person out. */
+export type ProactivePatch = Partial<Omit<ProactiveBotSettings, "people" | "pausedBy">> & { people?: Record<string, Partial<ProactivePerson> | null> };
+/**
+ * One bot's agent as this phone is sent it. The owner is sent everyone in `people` and their own activity (`log`, `pings`…).
+ * A member is sent the shared settings, only their own entry in `people`, and their own activity: never another person's.
+ * Every field may be missing, and a computer may add more. `person` and `taken` are from a computer without
+ * "proactive-team-v1", where a bot's agent worked for one person.
  */
 export type ProactiveBot = Partial<ProactiveBotSettings> & {
   enabled: boolean;
@@ -1429,22 +2674,479 @@ export type ProactiveBot = Partial<ProactiveBotSettings> & {
   day?: string;
   log?: ProactiveLog[];
   nextReviewAt?: number;
+  coverageGaps?: ProactiveCoverageGap[];
   learning?: { rated: number; preferred: string[]; retired: string[];
     evaluation?: { trained: number; tested: number; baseline: number; previous: number; challenger: number; promoted: boolean };
   };
 };
-export type ProactivePart = { enabled: boolean; bots: Record<string, ProactiveBot | undefined> };
-export type ProactiveLog = { at: number; reason: "signals" | "sweep" | "check" | "context" | "review"; score?: number; signals: number; outcome: "alerted" | "silent" | "failed"; runId: string; said?: string };
+export type ProactivePart = { chatMode?: "main" | "new"; enabled: boolean; bots: Record<string, ProactiveBot | undefined> };
+export type ProactiveLog = import("../../../desktop/src/shared/proactiveLog").ProactiveLog;
+export type ProactiveTraceSource = { tool: string; evidenceId: string; url?: string };
+export type ProactiveTraceVerification = {
+  status?: string;
+  evidenceId?: string;
+  pending?: boolean;
+  rechecked?: boolean;
+};
+export type ProactiveTraceCandidate = {
+  id: string;
+  status: "selected" | "held" | "silenced" | "deduped" | "outranked" | "rejected";
+  method?: string;
+  refs?: string[];
+  score?: number;
+  verification?: ProactiveTraceVerification;
+  filter?: string;
+  reason?: string;
+};
+export type ProactiveTraceFilter = {
+  name: string;
+  result: "pass" | "hold" | "drop" | "defer";
+  count?: number;
+  stage?: string;
+  reason?: string;
+};
+export type ProactiveTrace = {
+  v: 1;
+  id: string;
+  kind: "trace";
+  text: string;
+  confidence: number;
+  sensitivity: string;
+  source: { type: "tool"; url?: string };
+  by: string;
+  bots: string[];
+  createdAt: string;
+  observedAt: string;
+  updatedAt: string;
+  runId: string;
+  person: string;
+  wakeReason: "signal" | "signals" | "sweep" | "check" | "context" | "review" | "scheduled" | "manual" | "retry";
+  sources: ProactiveTraceSource[];
+  candidates: ProactiveTraceCandidate[];
+  filters: ProactiveTraceFilter[];
+  outcome: "alerted" | "silent" | "silenced" | "held" | "deferred" | "failed";
+  delivery?: { to?: "chat" | "feed"; chatId?: string; itemId?: string };
+};
+export type ProactiveTraceQuery = {
+  runId?: string;
+  itemId?: string;
+  cardId?: string;
+  chatId?: string;
+  query?: string;
+  topic?: string;
+  date?: string;
+  outcome?: string;
+  since?: string | number;
+  until?: string | number;
+  limit?: number;
+};
+export type ChannelKind = "slack" | "telegram" | "discord" | "imessage";
+export type ChannelDmPolicy = "pairing" | "allowlist" | "open" | "off";
+export type ChannelGroupMode = "mention" | "all";
+export type ChannelToolProfile = "restricted" | "standard";
+export type ChannelStatusState =
+  | "connected"
+  | "reconnecting"
+  | "auth_error"
+  | "disabled"
+  | "paused"
+  | "waiting_permission"
+  | "disconnected";
+
+export type ChannelPairing = {
+  code: string;
+  connectionId?: string;
+  connectionLabel?: string;
+  label?: string;
+  kind?: ChannelKind;
+  senderId: string;
+  display?: string;
+  conversationId: string;
+  createdAt: number;
+  expiresAt: number;
+};
+
+export type ChannelAllowlistEntry = {
+  senderId: string;
+  display?: string;
+  addedAt?: number;
+  source?: string;
+};
+
+export type ChannelLimits = {
+  senderPerMinute: number;
+  connectionPerMinute: number;
+  maxInboundLength: number;
+  maxAttachmentBytes: number;
+  allowedAttachmentTypes: string[];
+  dailyTurnCap: number;
+};
+
+export type ChannelPolicy = {
+  dm: ChannelDmPolicy;
+  allowlist: ChannelAllowlistEntry[];
+  groups: {
+    enabled: boolean;
+    mode: ChannelGroupMode;
+    channels: string[];
+  };
+  toolProfile: ChannelToolProfile;
+  ignoreBots?: boolean;
+  notifyPhone?: boolean;
+  /** Send the bot's lines before tool calls as their own messages. Off by default on every channel. */
+  interimMessages?: boolean;
+  limits: ChannelLimits;
+};
+
+export type ChannelPolicyPatch = Partial<Omit<ChannelPolicy, "groups" | "limits">> & {
+  groups?: Partial<ChannelPolicy["groups"]>;
+  limits?: Partial<ChannelLimits>;
+};
+
+export type ChannelRemoteBot = {
+  id: string;
+  name: string;
+  role?: string;
+};
+
+export type ChannelRemoteBotHost = {
+  hostId: string;
+  hostName: string;
+  online: boolean;
+  route?: string | null;
+  error?: string | null;
+  bots: ChannelRemoteBot[];
+};
+
+export type ChannelBindOptions = {
+  botHostId?: string | null;
+  botName?: string | null;
+  botHostName?: string | null;
+};
+
+export type ChannelConnection = {
+  id: string;
+  kind: ChannelKind;
+  label: string;
+  transport: string;
+  enabled: boolean;
+  paused?: boolean;
+  botId: string;
+  botHostId?: string;
+  botName?: string;
+  botHostName?: string;
+  hostId?: string;
+  hostName?: string;
+  nodeHostId?: string;
+  webhookRouteId?: string;
+  configuredSecrets?: string[];
+  policy?: Partial<ChannelPolicy>;
+  pendingPairings?: ChannelPairing[];
+  dailyUsage?: { date: string; turns: number };
+  status?: {
+    state: ChannelStatusState;
+    detail?: string;
+    backoffMs?: number;
+    nextRetryAt?: number;
+    connectedAt?: number;
+    lastEventAt?: number;
+    updatedAt?: number;
+  };
+  createdAt?: number;
+  updatedAt?: number;
+};
+
+export type ChannelInput = {
+  kind?: ChannelKind;
+  label?: string;
+  transport?: string;
+  botId?: string | null;
+  botHostId?: string | null;
+  botName?: string | null;
+  botHostName?: string | null;
+  nodeHostId?: string | null;
+  enabled?: boolean;
+  policy?: ChannelPolicyPatch;
+  secrets?: Record<string, string>;
+};
+
+/** One approved conversation a routine or a workflow Notification step may notify ("channel-notify-v1"). */
+export type ChannelNotifyTarget = { connectionId: string; conversationId: string; threadId?: string };
+/** A conversation a connection serves: an allowlisted DM or a listed group channel. */
+export type ChannelNotifyDestination = ChannelNotifyTarget & { kind: ChannelKind | string; label: string; type: "dm" | "group"; display: string; paused: boolean; hostId?: string };
+
+export type ChannelAuditEntry = {
+  time: number;
+  connectionId: string;
+  kind: ChannelKind | string;
+  senderId?: string;
+  conversationId?: string;
+  threadId?: string;
+  decision: string;
+  reason?: string;
+  turnId?: string;
+  replyParts?: number;
+};
+
+export type WorkflowTriggerKind = "task" | "schedule" | "manual" | "routine" | "chat" | "webhook" | "github" | "channel" | "geofence";
+
+export type WorkflowGithubSignIn = {
+  status: "idle" | "starting" | "waiting" | "done" | "failed";
+  code: string | null;
+  url: string | null;
+  error: string | null;
+  login: string | null;
+};
+
+export type WorkflowGithubRepoAccess = {
+  fullName: string;
+  writable?: boolean;
+  events?: boolean;
+  isPrivate?: boolean;
+};
+
+export type WorkflowGithubLabelOption = {
+  name: string;
+  color: string;
+  description?: string;
+};
+
+export type WorkflowGithubAssigneeOption = {
+  login: string;
+  type?: string;
+};
+
+export type WorkflowGithubCatalog = {
+  repos: string[];
+  labels: WorkflowGithubLabelOption[];
+  assignees: WorkflowGithubAssigneeOption[];
+};
+
+export type WorkflowGithubDelivery = {
+  workflowId: string;
+  nodeId: string;
+  deliveryId: string;
+  event: string;
+  repository: string | null;
+  number: number | null;
+  pullRequest: boolean | null;
+  title: string | null;
+  url?: string | null;
+  receivedAt: string;
+  outcome: "waiting" | "started" | "skipped";
+  reason: "filter" | "self" | "chain" | "offline" | "refused" | null;
+  reasonDetail?: string | null;
+  runId: string | null;
+  waitsForRunId?: string | null;
+  replayable?: boolean;
+};
+
+export type GithubAgentRepoPermission = {
+  fullName: string;
+  pull: boolean;
+  push: boolean;
+  admin: boolean;
+};
+
+export type GithubAgentInstallation = {
+  installationId: number;
+  accountLogin: string;
+  accountType: string;
+  installerLogin: string;
+  repositorySelection: "all" | "selected";
+  repos: string[];
+  repoPermissions?: GithubAgentRepoPermission[];
+  suspended: boolean;
+  updatedAt: number;
+  boundAt?: number;
+  manageUrl?: string;
+};
+
+export type GithubAgentRepoConfig = {
+  fullName: string;
+  installationId: number | null;
+  accountLogin: string;
+  canWrite?: boolean;
+  answerMentions: boolean;
+  defaultBotId: string | null;
+  allowlist: string[];
+};
+
+export type GithubAgentStatus = {
+  appSlug: string;
+  mentionHandle: string;
+  relayConnected: boolean;
+  eventsOn: boolean;
+  /** True only when an installation is suspended or GitHub ended a binding ("revoked"). Bindings don't expire by age. */
+  hasExpiredBindings?: boolean;
+  /** Bindings GitHub ended (uninstall, suspension, member removal), until the installation is bound again. */
+  revoked?: GithubAgentRevoked[];
+  relayUserTokenFallback?: boolean;
+  installations: GithubAgentInstallation[];
+  repos: GithubAgentRepoConfig[];
+  lastDelivery: {
+    deliveryId: string;
+    event: string;
+    action: string | null;
+    repository: string;
+    receivedAt: string;
+  } | null;
+  manageAppUrl: string;
+};
+
+export type GithubAgentRevoked = {
+  installationId: number;
+  accountLogin: string;
+  reason: "removed" | "suspended";
+  repos: string[];
+  at: number;
+};
+
+export type GithubAgentInstallUrl = {
+  url: string;
+  expiresAt: number;
+  appSlug: string;
+};
+
+export type WorkflowGithubStatus = {
+  installed: boolean;
+  authenticated: boolean;
+  login: string | null;
+  scopes: string[];
+  repos: string[];
+  repoAccess?: WorkflowGithubRepoAccess[];
+  webhookEventsEnabled?: boolean;
+  installUrl: string;
+  signIn: WorkflowGithubSignIn;
+};
+export type WorkflowNode = {
+  id: string;
+  kind: "trigger" | "agent" | "model" | "condition" | "approval" | "output";
+  triggerKind?: WorkflowTriggerKind;
+  label: string;
+  position: { x: number; y: number };
+  config: Record<string, any>;
+};
+export type WorkflowEdge = { id: string; from: string; to: string; branch?: string };
+export type Workflow = {
+  id: string;
+  name: string;
+  description?: string;
+  enabled: boolean;
+  nodes: WorkflowNode[];
+  edges: WorkflowEdge[];
+  createdAt: number;
+  updatedAt: number;
+  lastRunAt?: number | null;
+  /** Set when GitHub ended the binding this workflow's GitHub trigger rides on. */
+  githubRevoked?: { installationId: number; accountLogin: string; reason: "removed" | "suspended" };
+  /** Scoped to a project, and a task pipeline of stages ("task-pipelines-v1"). */
+  projectId?: string;
+  mode?: "graph" | "pipeline";
+  stages?: PipelineStage[];
+};
+export type WorkflowGithubUncertainInfo = {
+  nodeId?: string;
+  stepLabel?: string;
+  action: string;
+  repository: string;
+  number?: number | null;
+  pullRequest?: boolean | null;
+  url?: string | null;
+};
+export type WorkflowCredentialAttachment = {
+  id: string;
+  name: string;
+  source: string;
+  kind?: string;
+  /** Hosts or https:// prefixes this step may send the credential to. Absent: anywhere the prompt names. */
+  destinations?: string[];
+};
+export type WorkflowCredentialChoice = {
+  id: string;
+  name: string;
+  source: CredentialSource | string;
+  kind?: string;
+  username?: string;
+  website?: string;
+  reference?: string;
+  directPm?: boolean;
+};
+export type WorkflowCredentialChoicesResponse = {
+  items: WorkflowCredentialChoice[];
+  managers: PasswordManagerStatus[];
+  locked?: boolean;
+  vaultSupported?: boolean;
+};
+export type WorkflowCredentialUseAudit = {
+  id?: string;
+  at: number;
+  credentialId: string;
+  credentialName: string;
+  operation: string;
+  operationLabel?: string;
+  destination?: string;
+  outcome: string;
+  grantLevel?: string;
+  reason?: string;
+};
+export type WorkflowStepRun = {
+  nodeId: string;
+  kind: WorkflowNode["kind"];
+  label: string;
+  status: "pending" | "running" | "waiting_approval" | "completed" | "failed" | "skipped" | "cancelled";
+  startedAt?: number | null;
+  finishedAt?: number | null;
+  summary?: string;
+  outputs?: Record<string, unknown>;
+  error?: string;
+  errorCode?: string | null;
+  githubUncertain?: WorkflowGithubUncertainInfo | null;
+  credentialUses?: WorkflowCredentialUseAudit[];
+  branch?: string | null;
+};
+export type WorkflowRun = {
+  id: string;
+  workflowId: string;
+  workflowName: string;
+  status: "running" | "waiting_approval" | "completed" | "failed" | "cancelled";
+  triggerNodeId?: string | null;
+  triggerKind?: string | null;
+  manual?: boolean;
+  replay?: boolean;
+  startedAt: number;
+  finishedAt?: number | null;
+  error?: string | null;
+  errorCode?: string | null;
+  githubUncertain?: WorkflowGithubUncertainInfo | null;
+  context?: Record<string, unknown>;
+  steps: Record<string, WorkflowStepRun>;
+  pendingApproval?: { nodeId: string; label: string; message: string; requestedAt?: number; noteField?: string | null } | null;
+};
+
+/**
+ * A subagent or teammate worker that runs now or ended lately ("child-work-v1"): one row in Activity,
+ * and a child of its parent chat in Threads. `chatId` is the chat that started it. Stop it with
+ * `stopHelper(chatId, id)` while `stoppable`; open it with `childWorkDetail(chatId, id)`. The shape
+ * is written once, in desktop/src/shared/childWork.ts.
+ */
+export type ChildWork = ChildWorkRow;
+export type ChildWorkStep = ChildWorkStepView;
+/** One worker in full, for its Open view. A step's tool text comes from `stepDetail` with the row's `runId`. */
+export type ChildWorkDetail = ChildWorkDetailView;
+
 export type Parts = {
   meta: Meta;
   settings: Preferences;
   bots: Bot[];
   sections: Section[];
   /** The person's own sections for their chats, in their order ("chat-sections-v1"). */
-  chatSections?: Section[];
+  chatSections?: ChatSection[];
   chats: ChatSummary[];
   live: Live;
   runs: RunSummary[];
+  /** Subagents and teammate workers that run now or ended lately ("child-work-v1"). A computer without the list sends none. */
+  childWork?: ChildWork[];
   panels: Panel[];
   /** Owner devices, "spaces-v1": every panel that has a project, in whichever space it is. A project's "Spaces and panels" is drawn from it. */
   projectPanels?: PanelView[];
@@ -1452,6 +3154,11 @@ export type Parts = {
   /** The spaces this person can open ("spaces-v1"). An app that has it ignores `panels` and `board`. */
   spaces?: SpaceSummary[];
   tasks: BotTask[];
+  /** Event-based workflows and recent runs ("workflows-v1"). */
+  workflows?: Workflow[];
+  workflowRuns?: WorkflowRun[];
+  /** External messaging Channel Hooks ("channels-v1", owner only). */
+  channels?: ChannelConnection[];
   /** The Proactive agent: the computer's switch and each bot's agent ("proactive-agent-v2"). A member is sent only their own. */
   proactive?: ProactivePart;
   projects: Project[];
@@ -1459,7 +3166,7 @@ export type Parts = {
   skills: { folders: { id: string; path: string }[]; plugins: { id: string; path: string }[]; disabled: string[] };
   templates: BotTemplate[];
   /** Each number goes up when what it names changes. `artifacts` (what bots made, "artifacts-v1") is missing on a computer without that index. */
-  revs: { wiki: number; providers: number; artifacts?: number };
+  revs: { wiki: number; providers: number; artifacts?: number; feedBrief?: number };
   /** The credentials saved or linked on the computer (never their values). */
   credentials?: Credential[];
   /** Choices made on the computer about what phones may do. */
@@ -1696,7 +3403,18 @@ export type PluginConfigValue = string | CredentialRef | null;
 /** What a phone wants to be told about. `previews` off shows "New message" with no text. */
 /** `updates`: a newer Botkins for the computer is out ("app-update-v1"). A computer from before leaves it out; it counts as on. */
 /** `spaces`: notes and changes in the person's spaces ("space-alerts-v1"). A computer from before leaves it out; it counts as on. */
-export type PushPrefs = { replies: boolean; requests: boolean; routines: boolean; previews: boolean; activities: boolean; updates?: boolean; spaces?: boolean };
+export type PushPrefs = {
+  replies: boolean;
+  requests: boolean;
+  routines: boolean;
+  previews: boolean;
+  activities: boolean;
+  updates?: boolean;
+  spaces?: boolean;
+  goalLetters?: boolean;
+  bots?: BotNotificationFilter;
+  mutedBots?: string[];
+};
 /**
  * The computer's own Botkins and its updates ("app-update-v1"; docs/link-contract.md). `message` is
  * the computer's sentence (why it can't install, what failed), shown as it comes. `auto` is there
@@ -1741,6 +3459,19 @@ export type PairedDevice = {
   connected: boolean;
   canNotify?: boolean;
   current?: boolean;
+};
+/**
+ * A single-use pairing code opened from a trusted owner device ("device-pairing-v1",
+ * "link.devices.pairStart"): its code, expiry, `botkins://pair?...` link, and network hints.
+ */
+export type RemotePairing = {
+  code: string;
+  expiresAt: number;
+  url: string;
+  name: string;
+  port: number;
+  addresses: { address: string; label?: string }[];
+  relay: boolean;
 };
 /**
  * What a gadget is handed once a trusted device named it by its key ("gadgets-v1",
@@ -1842,9 +3573,32 @@ export type LiveProvider = "codex" | "openai" | "azure" | "gemini" | "elevenlabs
 export type BotVoice = {
   tts?: { provider?: TtsProvider; model?: string; voice?: string; speed?: number };
   live?: { provider?: LiveProvider; model?: string; voice?: string };
+  /** The working sound in voice mode ("voice-working-sound-v1"), over the shared level. */
+  working?: WorkingLevel;
 };
+export type WorkingLevel = "off" | "subtle" | "normal";
 export type VoiceKeyProvider = "openai" | "azure" | "elevenlabs" | "gemini" | "custom";
-export type LocalVoiceModel = { id: string; name: string; kind: "stt" | "tts"; installed: boolean; sizeMB?: number; voices?: { id: string; name: string }[] };
+export type LocalVoiceModel = {
+  id: string;
+  name: string;
+  kind: "stt" | "tts";
+  installed: boolean;
+  sizeMB?: number;
+  voices?: { id: string; name: string; language?: string }[];
+  /** With "local-voice-models-v1": what Settings › Voice › Local models shows. */
+  detail?: string;
+  license?: string;
+  licenseUrl?: string;
+  attribution?: string;
+  languages?: string[];
+  sizeBytes?: number;
+  /** The computer can run it (its engine is bundled for that OS and CPU). */
+  supported?: boolean;
+  preview?: boolean;
+  minPhoneRamMB?: number;
+  /** A download that is running or failed; it moves with each new `voice` part. */
+  job?: { id: string; state: "downloading" | "failed" | "done" | "canceled"; received: number; total: number; error?: string };
+};
 export type VoiceSettings = {
   /** "device" is the phone's or the computer's own speech, and the default. */
   stt: { provider: SttProvider; model?: string; language?: string };
@@ -1852,6 +3606,8 @@ export type VoiceSettings = {
   tts: { provider: TtsProvider; model?: string; voice?: string; speed?: number; auto?: boolean };
   /** null until the person picks one. */
   live: { provider: LiveProvider | null; model?: string; voice?: string };
+  /** The working sound in voice mode ("voice-working-sound-v1"): a soft chime, then a quiet tick, while the bot works. A computer without it sends none: Normal. */
+  working?: { level: WorkingLevel };
   providers: {
     openai: { baseUrl: string; hasKey: boolean };
     azure: { kind: "openai" | "speech"; endpoint?: string; region?: string; sttDeployment?: string; ttsDeployment?: string; apiVersion?: string; hasKey: boolean };
@@ -1864,7 +3620,7 @@ export type VoiceSettings = {
     codex: { available: boolean; signedIn: boolean };
   };
 };
-export type VoicePatch = { stt?: Partial<VoiceSettings["stt"]>; tts?: Partial<VoiceSettings["tts"]>; live?: Partial<VoiceSettings["live"]>; providers?: { openai?: { baseUrl?: string }; azure?: Partial<Omit<VoiceSettings["providers"]["azure"], "hasKey">>; elevenlabs?: { agentId?: string }; custom?: { baseUrl?: string } } };
+export type VoicePatch = { stt?: Partial<VoiceSettings["stt"]>; tts?: Partial<VoiceSettings["tts"]>; live?: Partial<VoiceSettings["live"]>; working?: { level?: WorkingLevel | null }; providers?: { openai?: { baseUrl?: string }; azure?: Partial<Omit<VoiceSettings["providers"]["azure"], "hasKey">>; elevenlabs?: { agentId?: string }; custom?: { baseUrl?: string } } };
 export type VoiceOptions = { models: { id: string; name: string }[]; voices: { id: string; name: string; language?: string; preview?: string }[] };
 /**
  * What a phone tells the computer about itself for a live call. `place` is at most 120 characters;
@@ -1936,10 +3692,107 @@ export type BotToolsSummary = {
   };
 };
 
+export type MarketRecipeCompatibility = {
+  compatible: boolean;
+  hostSupported: boolean;
+  clientSupported: boolean;
+  minCatalogVersion: number;
+  hostCatalogVersion: number;
+  clientCatalogVersion: number;
+  reason: string;
+};
+
+export type MarketRecipeSummary = {
+  id: string;
+  publisher: string;
+  slug: string;
+  version: string;
+  versions: string[];
+  title: string;
+  description: string;
+  author: { id: string; name: string };
+  license: string;
+  tags: string[];
+  minCatalogVersion: number;
+  publishedAt: string;
+  sha256: string;
+  bytes: number;
+  installed: boolean;
+  installedVersion: string | null;
+  installedSha256: string | null;
+  identicalInstalled: boolean;
+  updateAvailable: boolean;
+  delisted: boolean;
+  compatible: boolean;
+  updateRequired: boolean;
+  compatibility: MarketRecipeCompatibility;
+};
+
+export type MarketRecipeListResult = {
+  origin: string;
+  revision: string;
+  publishedAt: string;
+  hostCatalogVersion: number;
+  clientCatalogVersion: number;
+  error?: string;
+  recipes: MarketRecipeSummary[];
+};
+
+export type MarketRecipePreview = {
+  reviewToken: string | null;
+  expiresAt: number | null;
+  hostId: string;
+  actor: string;
+  id: string;
+  version: string;
+  title: string;
+  description: string;
+  author: { id: string; name: string };
+  license: string;
+  tags: string[];
+  minCatalogVersion: number;
+  sha256: string;
+  bytes: number;
+  recipe: Record<string, unknown>;
+  sampleData: Record<string, unknown>;
+  surface: A2uiSurface | null;
+  updateRequired: boolean;
+  compatibility: MarketRecipeCompatibility;
+  fallbackText: string;
+  installed: boolean;
+  installedVersion: string | null;
+  installedSha256: string | null;
+  identicalInstalled: boolean;
+  updateAvailable: boolean;
+  delisted: boolean;
+};
+
+export type MarketRecipeInstallResult = {
+  status: "installed" | "updated" | "unchanged";
+  unchanged: boolean;
+  id: string;
+  version: string;
+  sha256: string;
+  bytes: number;
+  path: string;
+};
+
+export type MarketRecipeUninstallResult = {
+  id: string;
+  removed: boolean;
+};
+
+/** Usage and diagnostics on a computer (desktop/telemetry.mjs). `locked` names what keeps it off for good. */
+export type TelemetryStatus = { enabled: boolean; chosen: boolean; locked: "DO_NOT_TRACK" | "BOTKINS_TELEMETRY" | "config" | null; objectId: string; deviceId: string; source: "desktop" | "host"; trial?: boolean };
+
 /** The desktop's calls a phone may make (link-host/methods.mjs), with their arguments and answers. */
 export type Calls = {
-  setPreferences(patch: Partial<Omit<Preferences, "model" | "appearance" | "providers" | "proactive">> & { appearance?: Partial<Appearance>; proactive?: Partial<ProactiveSettings> }): void;
+  setPreferences(patch: Partial<Omit<Preferences, "model" | "appearance" | "sidebar" | "providers" | "proactive" | "workspacePrune">> & { appearance?: Partial<Appearance>; sidebar?: Partial<NonNullable<Preferences["sidebar"]>>; proactive?: Partial<ProactiveSettings>; workspacePrune?: Partial<WorkspacePruneSettings> }): void;
   appInfo(): { version: string; electron: string; chrome: string; platform: string };
+  // ---- Usage and diagnostics ("telemetry-v1"; the owner's devices only).
+  telemetryStatus(): TelemetryStatus;
+  /** `by: "phone"` may turn it off, and back on only if a phone turned it off. A computer locked off stays off. */
+  setTelemetry(on: boolean, options?: { by?: "phone" }): TelemetryStatus;
   // ---- The computer's own updates ("app-update-v1"; the owner's devices only). None takes a version or an address.
   appUpdateStatus(): AppUpdate;
   checkAppUpdate(): AppUpdate;
@@ -1948,7 +3801,7 @@ export type Calls = {
   /** Installing by itself, on a host that can (`auto` present). Refused elsewhere. */
   setAppUpdateAuto(on: boolean): AppUpdate;
   addBot(bot: BotInput): string;
-  updateBot(id: string, patch: Partial<Pick<Bot, "role" | "instructions" | "name" | "clarificationInstructions" | "summary" | "avatar">> & { voice?: BotVoice | null }): void;
+  updateBot(id: string, patch: Partial<Pick<Bot, "role" | "instructions" | "name" | "clarificationInstructions" | "summary" | "avatar">> & { voice?: BotVoice | null; bubbleColor?: string | null }): void;
   setBotFlags(id: string, flags: Partial<Pick<Bot, "pinned" | "hidden" | "sectionId" | "teamwork">>): void;
   makePrimary(id: string): void;
   reorderBots(ids: string[]): void;
@@ -1961,24 +3814,90 @@ export type Calls = {
   hostToolPolicy(family: string): HostToolFamilyPolicy;
   setHostToolPolicy(family: string, setting: BotToolSetting | "default" | null): HostToolFamilyPolicy;
   /**
-   * Changes what a bot's Proactive agent is set to (only what `patch` names), or with null forgets it. Needs "proactive-agent-v2".
-   * A role that manages the bot may; the agent works for the person who set it up, and is theirs alone to change (the owner may change any).
+   * Changes what a bot's Proactive agent is set to (only what `patch` names), or with null forgets it. Needs "proactive-agent-v2";
+   * `setUp` and `people` need "proactive-team-v1". The computer checks who calls: the owner changes anything and adds or takes out
+   * anyone whose role sees the bot; a member changes only their own entry in `people`, and adds themselves or changes what the
+   * people share only when their role manages the bot (never look-around, the tasks watch or the bot's switch to off). A member's
+   * null takes only that member out.
    */
-  setBotProactive(botId: string, patch: Partial<ProactiveBotSettings> | null): void;
+  setBotProactive(botId: string, patch: ProactivePatch | null): void;
+  /**
+   * What a person does with a proactive alert they were sent ("proactive-team-v1"). "take" starts a normal turn in their chat with
+   * the bot, with what the bot offered as their message (its tools ask for approval as usual), and answers that chat. "later" holds
+   * what the alert was about back for a day. Only the person the alert was for has it; anyone else is told it is gone.
+   */
+  proactiveAct(botId: string, runId: string, action: "take" | "later"): { chatId?: string; until?: number };
+  /** Sets per-connector Background Sync ("background-sync-v1", owner only). */
+  setBackgroundSync(kind: "mcp" | "mac" | "composio", target: string, setting: BackgroundSyncSetting): void;
+  /** Sets or resets per-connection proactive verification record types (owner only). */
+  setSourceRecordTypes(kind: "mcp" | "mac" | "composio", target: string, recordTypes: SourceRecordType[] | null): void;
+  /** Queries proactive run traces for a bot ("proactive-traces-v1", owner only). */
+  proactiveTraces(botId: string, query?: ProactiveTraceQuery): ProactiveTrace[];
+  /** Looks up one proactive run trace by runId or trace id ("proactive-traces-v1", owner only). */
+  proactiveTrace(botId: string, runId: string): ProactiveTrace | null;
   botMemory(botId: string): string;
   setBotMemory(botId: string, text: string): void;
+  /** Tiered memory history, search, explain, forget, undo, and owner-only permanent erase ("continuity-v1"). */
+  botMemoryHistory(botId: string, options?: MemoryHistoryOptions): MemoryHistoryView;
+  botMemorySearch(botId: string, options?: MemorySearchOptions): MemorySearchView;
+  botMemoryExplain(botId: string, options?: MemoryExplainOptions): MemoryExplainView;
+  botMemoryForget(botId: string, entryId: string): MemoryForgetResult;
+  botMemoryUndoForget(botId: string, entryId: string): MemoryUndoForgetResult;
+  botMemoryErase(botId: string, target: string | { id?: string; text?: string }): MemoryEraseResult;
+  setBotContinuityShare(botId: string, share: "on" | "off" | "default" | null): { botId: string; continuityShare: "on" | "off" | null };
+  /** Memory import with owner review ("memory-import-v1"). */
+  botMemoryImportConnectors(botId: string): MemoryImportConnectorsStatus;
+  botMemoryImportUploadChunk(botId: string, chunk: MemoryImportUploadChunk): MemoryImportUploadChunkResult;
+  botMemoryImportParse(botId: string, input: MemoryImportParseInput): MemoryImportParseResult | MemoryImportPendingResult;
+  botMemoryImportStatus(botId: string, operationId: string): MemoryImportStatusResult;
+  botMemoryImportConfirm(botId: string, importId: string, acceptedIds: string[]): MemoryImportConfirmResult;
+  botMemoryImportCancel(botId: string, targetId: string): { ok: true };
+  /** Owner relationships graph (people/ and groups/, "people-graph-v1"). */
+  peopleList(options?: PeopleListOptions): PeopleListView;
+  peopleRead(kind: PeopleEntityKind, slug: string): PersonPage;
+  peopleSearch(options?: PeopleSearchOptions): PeopleSearchView;
+  peopleSave(input: PeopleSaveInput): PeopleSaveResult;
+  peopleMerge(input: { kind?: PeopleEntityKind; sourceSlug: string; targetSlug: string }): { ok: true; kind: PeopleEntityKind; mergedFrom: string; targetSlug: string };
+  peopleForgetFact(entryId: string): { ok: true; forgottenIds: string[]; affectedBots: string[] };
+  peopleDelete(kind: PeopleEntityKind, slug: string): { ok: true; kind: PeopleEntityKind; slug: string; deletedFacts: number };
+  peopleErase(target: string | { id: string } | { kind: PeopleEntityKind; slug: string }): MemoryEraseResult;
+  peopleExplain(options?: MemoryExplainOptions): MemoryExplainView;
+  /** A bot's profile files, the owner's alone. Needs "bot-profile-files-v1". */
+  botProfile(botId: string): BotProfileFiles;
+  /**
+   * Saves one profile file over the text it had when it was read (`previous`). When it changed since, the computer
+   * refuses with a sentence that says to reload. Needs "bot-profile-files-v1".
+   */
+  setBotProfile(botId: string, file: BotProfileFileName, previous: string, text: string): { file: BotProfileFileName; text: string };
+  /** A bot's compiled voice context digest, the owner's alone. Needs "bot-voice-context-v1". */
+  botVoiceContext(botId: string): BotVoiceContext;
+  /** Rebuilds a bot's compiled voice context digest now. Owner-only; needs "bot-voice-context-v1". */
+  rebuildBotVoiceContext(botId: string): BotVoiceContext & { rebuilt?: boolean };
+  /** What a bot learned, and its switch. Needs "self-improvement-v1". */
+  botLearning(botId: string): BotLearning;
+  setBotLearning(botId: string, patch: LearningPatch): BotLearning;
+  /** Background upkeep runs, undo, and stop. Needs "upkeep-v1". */
+  upkeepRuns(botId?: string, limit?: number): UpkeepRunsView;
+  upkeepUndo(promoteId: string): UpkeepUndoResult;
+  upkeepStop(botId?: string): UpkeepStopResult;
   saveTemplate(botId: string, name?: string): string;
   deleteTemplate(id: string): void;
   /** A template, or a bot as one, as the text of its file. Needs "files-v1". */
   exportTemplateText(target: { templateId: string } | { botId: string }): SharedFile;
   /** Makes a template from a shared file's text and answers its id. Needs "files-v1". */
   importTemplateText(file: { name?: string; text: string }): string;
+  mainChat(botId: string): string;
+  changeMainFork(id: string, action: "reset" | "switch", value?: number | string, expected?: string): string;
+  setProactiveChatMode(mode: "main" | "new"): void;
   createChat(botId: string): string;
   createGroupChat(botIds: string[], title?: string): string;
   setChatFlags(id: string, flags: Partial<Pick<ChatSummary, "pinned" | "archived" | "unread">>): void;
+  markChatsRead(ids: string[]): void;
   renameChat(id: string, title: string): void;
   /** Generates and saves a title from the chat's messages ("chat-title-regeneration-v1"). */
   regenerateChatTitle(id: string): string;
+  /** A chat's transcript as a file the phone shares ("chat-export-v1"). The computer lays it out; only a chat the caller is in. */
+  exportChatText(id: string, options?: { format?: "md" | "txt" | "csv"; fork?: string; includeTools?: boolean; timeZone?: string }): SharedFile;
   deleteChat(id: string): void;
   reactToMessage(chatId: string, index: number, time: number | null, emoji: string): NonNullable<Message["reactions"]>;
   "chat.cardAction"(chatId: string, target: number | string, action: "dispatch" | "dismiss"): ChatCardActionResult;
@@ -1988,23 +3907,60 @@ export type Calls = {
   forkChat(chatId: string, messageIndex: number): string;
   warmChat(chatId: string): void;
   startProjectChat(botIds: string[], projectId: string, mode?: ChatMode, folder?: string | null): string;
-  /** While the chat works, `delivery: "steer"` hands the message to the turn under way where the provider can take it (the desktop app's default), and "queue" keeps it for after. */
+  /** A project's own chat, made the first time ("project-chat-v1"). Returns its id. */
+  projectChat(projectId: string, botId?: string): string;
+  /** A project's Coordinator ("project-coordinator-v1", owner only): the bot wearing the role, or null for none. */
+  setProjectCoordinator(projectId: string, coordinator: CoordinatorSetting | null): CoordinatorSetting | null;
+  /** Decision-model routing ("decision-routing-v1", owner only): the decision models to pick from, and Test routing (sends nothing). */
+  decisionModels(): DecisionModelEntry[];
+  /** Botkins Router ("model-router-v1", owner only): its settings and pool, and changing them. */
+  routerStatus(): RouterStatus;
+  setRouter(patch: Partial<RouterSetting> | { edit: RouterModelEdit }): RouterStatus;
+  testProjectRouting(projectId: string, message: string, model?: DecisionModel): RoutingTest;
+  projectBrief(projectId: string): ProjectBrief;
+  /** Replaces the project's Brief ("" empties it). */
+  setProjectBrief(projectId: string, text: string): ProjectBrief;
+  projectThreadStatus(projectId: string): ProjectThreadStatus;
+  /** Opens a thread for a bot in the project: a worktree (the default with a folder), the checkout, or a plain chat. */
+  startProjectThread(projectId: string, options: { botId: string; prompt: string; where?: "worktree" | "checkout" | "chat"; title?: string }): { chatId: string; where: string; branch?: string };
+  /** Jobs ("project-jobs-v1", owner only; docs/link-contract.md). */
+  projectJobSetup(projectId: string, folder?: string): JobSetup;
+  /** The person saw the setup commands and said yes: `hash` is from projectJobSetup. */
+  approveJobSetup(projectId: string, folder: string | undefined, hash: string): string;
+  /** One job per bot (1 to 6): the new chats' ids. */
+  startProjectJob(projectId: string, options: JobStart): string[];
+  projectJobStatus(chatId: string): JobStatus;
+  bringInJob(chatId: string, message?: string): { ok: true; commit: string } | { ok: false; conflicts: string[] };
+  catchUpJob(chatId: string): void;
+  removeJobWorktree(chatId: string): void;
+  startJobTurn(chatId: string): void;
+  /** While the chat works, `delivery` picks "steer" (default), "queue", or "interrupt" (stops the active reply and sends right away). */
   recordVoiceLine(chatId: string, id: string, text: string, final: boolean, options?: { role: "assistant"; sessionId: string; afterVoiceId?: string }): void;
-  send(chatId: string, text: string, options?: { clientMessageId?: string; voiceId?: string; notify?: false; quote?: string; mentions?: MentionInput[]; attachments?: { name: string; path: string }[]; delivery?: "steer" | "queue" }): void;
+  send(chatId: string, text: string, options?: { clientMessageId?: string; promptTags?: string[]; voiceId?: string; notify?: false; quote?: string; mentions?: MentionInput[]; attachments?: { name: string; path: string }[]; delivery?: "steer" | "queue" | "interrupt"; agent?: { botId: string; model?: ModelChoice }; tz?: string; location?: MessageLocation }): void;
   mentionables(chatId: string | undefined, botId?: string): Mentionables;
+  /** Sets or clears ("people-avatars-v1") the caller's own picture: a 256 × 256 JPEG data URL, or null. Answers what is kept. */
+  setMyAvatar(image: string | null): { avatar?: string };
   catalog(botId: string, chatId?: string, refresh?: boolean): Catalog;
   stop(chatId: string): void;
+  /** Stops one helper or background command of the chat's turn, by its id (a helper's id is the id of the step that started it). "stop-helper-v1". */
+  stopHelper(chatId: string, id: string): void;
+  /** One subagent or teammate worker in full, or null when it is gone ("child-work-v1"). */
+  childWorkDetail(chatId: string, id: string): ChildWorkDetail | null;
   unqueue(chatId: string, itemId: string): void;
-  sendNow(chatId: string, itemId: string): void;
+  sendNow(chatId: string, itemId: string, options?: { mode?: "steer" | "interrupt" }): void;
   retry(runId: string): void;
   compact(chatId: string): void;
   sideQuestion(chatId: string, question: string): string;
   /** A value (or a form field's value) may be a CredentialRef: the computer fills the secret in. */
   respond(requestId: string, answer: RequestAnswer): void;
   clearApprovals(chatId?: string): void;
-  models(): ModelInfo[];
-  /** "routines" is the Default routines model ("routine-models-v1"); null clears it. */
-  setModel(scope: "global" | "routines" | "bot" | "chat", id: string | null, value: ModelChoice | null, fastMode?: FastMode | null): void;
+  models(options?: { refresh?: boolean; provider?: string }): ModelInfo[];
+  /** "routines" is the Default routines model ("routine-models-v1"), "subagents" the Default subagents model ("subagent-models-v1"), "compaction" the Default compaction model ("compaction-models-v1"), "upkeep" the Default upkeep model ("upkeep-v1"), "backup" the Backup model and "botBackup" a bot's own ("model-failover-v1"); null clears them. */
+  setModel(scope: "global" | "routines" | "subagents" | "compaction" | "upkeep" | "backup" | "botBackup" | "bot" | "chat" | "decision", id: string | null, value: ModelChoice | DecisionModel | null, fastMode?: FastMode | null): void;
+  /** Models and providers on hold for a quota or a sign-out ("model-failover-v1"), soonest to end first. */
+  modelHolds(): ModelHold[];
+  /** Ends one hold early, by its key (the owner's); answers the holds left. */
+  clearModelHold(key: string): ModelHold[];
   providers(refresh?: boolean): ProviderStatus[];
   /** The program harnesses (Pi): installed, version, and how to install. Unknown on an older computer. */
   harnesses(): HarnessStatus[];
@@ -2012,6 +3968,22 @@ export type Calls = {
   "claudeArtifacts.setModel"(model: "haiku" | "sonnet" | "opus"): { available: boolean; installed: boolean; signedIn: boolean; subscription: boolean; version?: string; account?: string; plan?: string; reason?: string; model: "haiku" | "sonnet" | "opus"; models: ("haiku" | "sonnet" | "opus")[]; grants: { botId: string; botName: string; grantedAt: number }[] };
   "claudeArtifacts.setBotApproval"(botId: string, allowed: boolean): { available: boolean; installed: boolean; signedIn: boolean; subscription: boolean; version?: string; account?: string; plan?: string; reason?: string; model: "haiku" | "sonnet" | "opus"; models: ("haiku" | "sonnet" | "opus")[]; grants: { botId: string; botName: string; grantedAt: number }[] };
   "claudeArtifacts.revokeBotApproval"(botId: string): { available: boolean; installed: boolean; signedIn: boolean; subscription: boolean; version?: string; account?: string; plan?: string; reason?: string; model: "haiku" | "sonnet" | "opus"; models: ("haiku" | "sonnet" | "opus")[]; grants: { botId: string; botName: string; grantedAt: number }[] };
+  /** Image generation ("image-gen-v1"): its settings, a provider's key (in, never out), a test picture, and Try again on a chat's item. */
+  "images.settings"(refresh?: boolean): ImageSettings;
+  "images.set"(patch: ImageSettingsPatch): ImageSettings;
+  "images.setKey"(provider: "openai" | "gemini" | "fal" | "compatible", key: string | null): ImageSettings;
+  "images.test"(): ImageTestResult;
+  "images.retry"(chatId: string, runId: string, id: string): { ok: true };
+  /** Live iOS Simulator and Android Emulator host/node management ("simulators-v1", owner-only). */
+  "simulators.status"(options?: { chatId?: string; force?: boolean }): SimulatorStatus;
+  "simulators.install"(options?: { chatId?: string }): SimulatorStatus;
+  "simulators.hosts"(options?: { chatId?: string }): SimulatorHost[];
+  "simulators.list"(options?: { chatId?: string; hostId?: string }): { devices: SimulatorDevice[]; errors: { hostId: string; hostName: string; error: string }[] };
+  "simulators.boot"(options: { chatId?: string; hostId?: string; deviceId: string; platform?: "ios" | "android" }): { ok: boolean; hostId: string; deviceId: string; platform: "ios" | "android"; state: string };
+  "simulators.shutdown"(options: { chatId?: string; hostId?: string; deviceId: string; platform?: "ios" | "android" }): { ok: boolean; hostId: string; deviceId: string; platform: "ios" | "android"; state: string };
+  "simulators.frame"(options: { chatId?: string; hostId?: string; deviceId: string; platform?: "ios" | "android"; maxWidth?: number; quality?: number }): SimulatorFrame;
+  "simulators.input"(options: { chatId?: string; hostId?: string; deviceId: string; platform?: "ios" | "android"; action: SimulatorInputAction }): { ok: boolean; hostId: string; deviceId: string; action: SimulatorInputAction };
+  "simulators.open"(options: { chatId: string; hostId?: string; hostName?: string; deviceId?: string; deviceName?: string; platform?: "ios" | "android"; query?: string; boot?: boolean }): { panel: PanePanel };
   setProviderEnabled(id: string, enabled: boolean): void;
   signIn(providerId?: string): void;
   cancelSignIn(providerId?: string): void;
@@ -2042,6 +4014,7 @@ export type Calls = {
   providerConfigure(providerId: string, config: KeyedConfig): ProviderStatus;
   /** Installs a provider's command-line tool with the command the computer names for it (`install.command`). Read it like a sign-in. */
   installProvider(providerId: string): { session: string };
+  updateProviderCli(providerId: string): ProviderCliUpdateResult;
   providerServices(id: string, query?: string): ProviderService[];
   connectProviderService(id: string, serviceId: string, how: { key: string } | { method: string }): { done?: boolean; instructions?: string; code?: { attempt: string; instructions: string } };
   disconnectProviderService(id: string, serviceId: string): void;
@@ -2051,18 +4024,103 @@ export type Calls = {
   deleteRoutine(id: string): void;
   runRoutine(id: string): void;
   duplicateRoutine(id: string, botId: string): string;
+  /** A routine's runs, newest first, for its Runs tab; null when the chat holds no routine ("routine-runs-v1"). */
+  routineRuns(id: string, limit?: number): RoutineRunList | null;
+  /** One of its runs in full: the script's output and the reply. */
+  routineRunDetail(id: string, runId: string): RoutineRunDetail | null;
   previewCadence(cadence: Cadence, timezone?: string): { nextAt: number | null; summary: string; timezone: string };
   saveTask(task: TaskInput): string;
-  moveTask(id: string, status: TaskStatus | "archived"): void;
+  moveTask(id: string, status: TaskStatus | "archived", options?: { note?: string }): void;
+  reviewTask(id: string, decision: "approved" | "changes_requested", note?: string): BotTask;
+  interjectTask(id: string, text: string, options?: { kind?: "update" | "correction" }): { id: string; update: TaskUpdate; delivery: TaskUpdateDelivery; deliveryNote?: string };
+  /** Task pipelines ("task-pipelines-v1"). */
+  taskPipelines(projectId?: string | null): TaskPipeline[];
+  saveTaskPipeline(pipeline: { id?: string; name: string; description?: string; projectId?: string | null; stages: PipelineStage[] }): TaskPipeline;
+  deleteTaskPipeline(id: string): void;
+  setProjectPipeline(projectId: string, pipelineId: string | null): string | null;
+  setProjectShipBypassRules(projectId: string, enabled: boolean): boolean;
+  setTaskPipeline(taskId: string, pipelineId: string | null): string;
+  moveTaskStage(taskId: string, stageId: string, note?: string): string;
+  taskStageGate(taskId: string, decision: "approve" | "send_back" | "ship", note?: string): string;
+  taskNotes(id: string): TaskWorkingNote[];
   startTask(id: string): void;
   deleteTask(id: string): void;
+  workflowsList(): { workflows: Workflow[]; runs: WorkflowRun[] };
+  workflowCreate(data: { name: string; description?: string; enabled?: boolean; nodes: WorkflowNode[]; edges: WorkflowEdge[] }): Workflow;
+  workflowUpdate(id: string, patch: { name?: string; description?: string; enabled?: boolean; nodes?: WorkflowNode[]; edges?: WorkflowEdge[] }): Workflow;
+  workflowPause(id: string): Workflow;
+  workflowResume(id: string): Workflow;
+  workflowRun(id: string, options?: { triggerNodeId?: string; inputs?: Record<string, unknown> }): WorkflowRun;
+  workflowRetryRun(runId: string, nodeId?: string | null, options?: { allowUncertainRetry?: boolean }): WorkflowRun;
+  workflowRespondApproval(runId: string, nodeId: string | null, decision: "approved" | "rejected", note?: string): WorkflowRun;
+  workflowCancelRun(runId: string): WorkflowRun;
+  workflowDelete(id: string): boolean;
+  workflowRotateWebhookSecret(workflowId: string, nodeId: string): { routeId: string; secret: string };
+  workflowSetWebhookSecret(workflowId: string, nodeId: string, secret: string): { ok: boolean; routeId: string; hasSecret: boolean };
+  workflowGithubStatus(options?: { includeRepos?: boolean }): WorkflowGithubStatus;
+  workflowGithubSignInStart(): WorkflowGithubSignIn;
+  workflowGithubSignInCancel(): WorkflowGithubStatus;
+  workflowGithubCatalog(options?: { repos?: string[]; repo?: string; includeLabels?: boolean; includeAssignees?: boolean }): WorkflowGithubCatalog;
+  workflowGithubDeliveries(workflowId: string, nodeId?: string): WorkflowGithubDelivery[];
+  workflowGithubReplayLast(workflowId: string, nodeId?: string): WorkflowRun;
+  workflowCredentialChoices(options?: { query?: string; refresh?: boolean }): WorkflowCredentialChoicesResponse;
+  githubAgentStatus(): GithubAgentStatus;
+  githubAgentInstallUrl(): GithubAgentInstallUrl;
+  githubAgentRefresh(): GithubAgentStatus;
+  githubAgentSetRepo(
+    repo: string,
+    patch: { answerMentions?: boolean; defaultBotId?: string | null; allowlist?: string[] | string },
+  ): GithubAgentStatus;
+  githubAgentSetSettings(patch: { relayUserTokenFallback?: boolean }): GithubAgentStatus;
+  githubAgentUnbind(installationId: number): GithubAgentStatus;
+  channelsList(): ChannelConnection[];
+  channelRemoteBots(ref?: string | { hostId?: string } | null): ChannelRemoteBotHost[];
+  channelAdd(input: ChannelInput): ChannelConnection;
+  channelUpdate(id: string, patch: ChannelInput): ChannelConnection;
+  channelRemove(id: string): { removed: boolean; id: string };
+  channelBind(id: string, botId: string, options?: ChannelBindOptions | string): ChannelConnection;
+  channelSetPolicy(id: string, policy: ChannelPolicyPatch): ChannelConnection;
+  channelPause(id: string): ChannelConnection;
+  channelResume(id: string): ChannelConnection;
+  channelPairList(id?: string | null): ChannelPairing[];
+  channelPairApprove(code: string, id?: string | null): { approved: boolean; senderId: string; display?: string; connectionId: string };
+  channelPairDeny(code: string, id?: string | null): { denied: boolean; senderId: string; connectionId: string };
+  channelTest(id: string): { ok: boolean; state: string; detail: string; identity?: string };
+  channelLogs(id?: string | null, options?: { limit?: number }): ChannelAuditEntry[];
+  /** The conversations a routine or a workflow step may notify ("channel-notify-v1"); owner only. `hint` routes the call to a bot's computer. */
+  channelNotifyDestinations(id?: string | null, hint?: string): ChannelNotifyDestination[];
   refreshPanel(id: string): void;
   changePanel(id: string, action: "delete" | "hide" | "show" | "small" | "wide" | "tall" | "earlier" | "later"): void;
   boardAct(id: string, action: "read" | "unread" | "clear" | "done" | "reopen" | "yes" | "goal" | "notToday" | "up" | "down" | "delete", value?: string): string | undefined;
+  /** Reads this person's steerable Feed Brief ("feed-brief-v1"). */
+  feedBrief(): FeedBriefState;
+  /** inbox-todos-v1. Use callHost on one live computer, never a merged list. */
+  inboxTodos(request: InboxTodoRequest): InboxTodoView;
+  /** Saves this person's steerable Feed Brief ("feed-brief-v1") and queues one fresh Feed post when text changed. */
+  setFeedBrief(text: string): FeedBriefSaveResult;
+  /** Creates a top-level goal or 1-level subgoal ("goal-workspaces-v1"). */
+  goalCreate(input: GoalCreateInput): BoardItem;
+  /** Reads a goal's board record, subgoals, study state, progress, letters, notes and files ("goal-workspaces-v1"). */
+  goalRead(goalId: string, options?: GoalReadOptions): GoalWorkspaceDetail;
+  /** Appends a §4 provenance progress entry to a goal workspace ("goal-workspaces-v1"). */
+  goalProgressAdd(goalId: string, input: GoalProgressAddInput): GoalProgressAddResult;
+  /** Saves a goal's GOAL.md brief ("goal-workspaces-v1"). */
+  goalDocSave(goalId: string, content: string): { goalId: string; path: string; bytes: number };
+  /** Saves a markdown note inside a goal workspace ("goal-workspaces-v1"). */
+  goalNoteSave(goalId: string, name: string, content: string): { goalId: string; name: string; bytes: number; totalBytes: number };
+  /** Marks a Goal Briefing Letter as read or unread ("goal-workspaces-v1"). */
+  goalLetterRead(goalId: string, date: string, read?: boolean): { goalId: string; date: string; read: boolean; readAt: number | null; unreadCount: number };
+  /** Lists owner-only inferred goal leads ("goal-workspaces-v1"). */
+  goalLeads(botId?: string | null, includeResolved?: boolean): GoalLeadEntry[];
+  /** Converts or dismisses an inferred goal lead ("goal-workspaces-v1"). */
+  goalLeadRespond(botId: string, leadId: string, decision: "convert" | "dismiss", options?: { category?: string; title?: string; body?: string; parentGoalId?: string }): { lead: GoalLeadEntry; goal?: BoardItem };
   skills(): { skills: SkillInfo[] };
   readSkill(name: string): SkillDetail;
   saveSkill(skill: { name: string; description: string; instructions: string; original?: string }): string;
   removeSkill(name: string): void;
+  /** Creates a script command, or rewrites one when `original` is its current name ("script-commands-v1"). Returns its name. */
+  "skills.saveScript"(command: ScriptCommand & { original?: string }): string;
+  "skills.readScript"(name: string): ScriptCommand;
   setSkillEnabled(name: string, enabled: boolean): void;
   saveMcpServer(server: McpServerInput): string;
   setMcpServerEnabled(id: string, enabled: boolean): void;
@@ -2077,7 +4135,7 @@ export type Calls = {
   setChatFolder(id: string, path: string | null): void;
   cloneProjectRepository(repository: string, parent?: string, id?: string, data?: { name?: string; description?: string }): string;
   /** `folder: null` unlinks the project's folder (the folder itself is left alone). */
-  updateProject(id: string, patch: { name?: string; description?: string; color?: ProjectColor | null; folder?: string | null; mode?: ChatMode }): void;
+  updateProject(id: string, patch: { name?: string; description?: string; color?: ProjectColor | null; folder?: string | null; mode?: ChatMode; shipBypassRules?: boolean }): void;
   /** The folders inside `path`, or inside the home folder. Needs "folders-v1". */
   listFolders(path?: string): FolderList;
   /** A project for a folder chosen in the folder browser (or the one it already has); answers its id. Needs "folders-v1". */
@@ -2095,8 +4153,17 @@ export type Calls = {
   updateTodo(projectId: string, todoId: string, patch: { text?: string; done?: boolean }): void;
   deleteTodo(projectId: string, todoId: string): void;
   usage(days: number, filter?: UsageFilter): UsageReport;
+  /** The per-turn ledger, newest first. Needs "usage-cost-v2". */
+  usageTurns(options?: { chatId?: string; botId?: string; limit?: number }): UsageTurn[];
+  /** One chat's usage, the /cost data. Needs "usage-cost-v2". */
+  chatUsage(chatId: string, options?: { limit?: number }): ChatUsage;
+  chatCache(chatId: string, options?: { limit?: number }): import("../features/chat/cacheWindow").ChatCacheReport;
+  /** Where prices come from, the overrides, and with a model its price. Needs "usage-cost-v2". */
+  usagePrices(model?: string): import("../features/usage/view").PriceInfo;
   /** The usage table of 7, 30 or 90 days as the text of a .csv file. Needs "files-v1". */
   exportUsageText(days: number, filter?: UsageFilter): SharedFile;
+  /** The Usage screen's export as a file. Needs "usage-export-v1". */
+  exportUsageFile(request: UsageExportRequest): SharedFile;
   // The calls below were always allowed to a phone; they got their types when the phone got their screens.
   /** Agents in the providers' own tools that can become bots, and making bots of some of them (answers the new bots' ids). */
   importableAgents(): ImportableAgent[];
@@ -2105,6 +4172,8 @@ export type Calls = {
   addSection(name: string): string;
   renameSection(id: string, name: string): void;
   deleteSection(id: string): void;
+  /** Puts the bot sections on Home in this order. */
+  orderSections(ids: string[]): void;
   renameTemplate(id: string, name: string): void;
   /** Changes a chat's project or mode. Moving a started chat carries its transcript into the next session. */
   setChatProject(chatId: string, projectId: string | null, mode?: ChatMode, folder?: string | null): void;
@@ -2125,13 +4194,15 @@ export type Calls = {
   addSkillFolderAt(path: string): { kind: "skill" | "plugin" | "folder"; name: string; count?: number; id?: string; enabled?: boolean };
   renameProject(id: string, name: string): void;
   /** What changed in a project's folder, one file's changes as text, and committing all of it. */
-  projectChanges(id: string, folder?: string): ProjectChanges;
+  projectChanges(id: string, folder?: string, detail?: "counts"): ProjectChanges;
   projectDiff(id: string, file: string, folder?: string): { text: string; truncated: boolean };
   projectCommit(id: string, message: string, folder?: string): string;
   moveTodo(projectId: string, todoId: string, delta: -1 | 1): void;
   /** Makes the wiki page for a project that has none yet; answers the page's path. */
   createWikiPageFor(record: { kind: "project"; id: string }): string;
   cacheInfo(): { bytes: number; catalogs: number };
+  workspaceStats(): WorkspaceStats;
+  workspacePrune(options?: WorkspacePruneOptions): WorkspacePruneResult;
   /** A bot's artifacts, newest first, 50 a page. `folder` (a folder artifact's id) lists what is directly in it. Needs "artifacts-v1". */
   "artifacts.list"(query: { botId: string; chatId?: string; kind?: "files" | "media"; folder?: string; cursor?: string }): ArtifactPage;
   /** A piece of an artifact (512 KiB at most), by its id. */
@@ -2140,6 +4211,12 @@ export type Calls = {
   "artifacts.thumbnail"(id: string, options?: { size?: number }): { data: string; mime: string } | null;
   /** The artifacts behind paths written in a chat's messages, in the order asked (20 at most). Null: not available. */
   "artifacts.resolve"(query: { chatId: string; paths: string[] }): { items: (Artifact | null)[] };
+  /** Where a chat's file browser starts, and its quick places ("workspace-files-v1", the owner's). */
+  "files.places"(chatId: string): FilePlaces;
+  /** One folder by its whole path; the chat's start without one. */
+  "files.list"(query: { chatId: string; path?: string; after?: { kind: "file" | "folder"; name: string }; offset?: number; limit?: number; prefetch?: boolean }): FileListing;
+  /** Files and folders found by name (1 to 200 characters) under a folder (the chat's start without one), best first; `limit` 1 to 200, 50 unless said. */
+  "files.find"(query: { chatId: string; path?: string; query: string; limit?: number }): FileFind;
   /** Clears the workspace cache. Chats, bots, panels and routines stay. Needs "maintenance-v1". */
   clearCache(): void;
   /** Stops the built-in Chromium browser if running and deletes its persistent profile data. */
@@ -2186,6 +4263,11 @@ export type Calls = {
   "skillsCatalog.install"(token: string, replace?: string[]): SkillImportResult;
   /** The featured shelf ("skills-featured-v1"): upstream skills pinned to a commit. Preview and install them by id. */
   "skillsCatalog.featured"(): FeaturedSkill[];
+  /** Signed Marketplace A2UI recipes ("a2ui-recipes-market-v1"). */
+  "market.recipeList"(options?: { refresh?: boolean; clientCatalogVersion?: number }): MarketRecipeListResult;
+  "market.recipePreview"(id: string, versionOrOpts?: string | { version?: string; clientCatalogVersion?: number }): MarketRecipePreview;
+  "market.recipeInstall"(token: string, options?: { expectedHostId?: string }): MarketRecipeInstallResult;
+  "market.recipeUninstall"(id: string): MarketRecipeUninstallResult;
   /** The direct apps catalog ("mcp-catalog-v1"). */
   "mcpCatalog.list"(): McpCatalog;
   /** Adds an app as a tool server, or sets its keys again. A stdio app needs `confirm`: its exact `command`. Owner only. */
@@ -2195,6 +4277,7 @@ export type Calls = {
   "piPackages.list"(): InstalledPiPackage[];
   "piPackages.install"(name: string, version: string): InstalledPiPackage;
   "piPackages.setEnabled"(name: string, version: string, enabled: boolean): InstalledPiPackage;
+  "piPackages.remove"(name: string, version: string): void;
   "agents.browse"(query?: { query?: string; category?: string; marketplace?: string }): { agents: MarketAgent[]; categories: MarketAgentCategory[] };
   /** Refused with a sentence when the template is gone. */
   "agents.template"(id: string, version?: 2): MarketAgentTemplate;
@@ -2207,7 +4290,24 @@ export type Calls = {
   /** What the view is shown with; `html` asks for the page too. Showing it never runs the tool again. */
   "mcpApps.view"(chatId: string, cardId: string, options?: { html?: boolean }): McpAppView;
   /** A call from the view to its own server: the tool's result, or `needsApproval` when the person must allow it first (then call again with `approved`). */
-  "mcpApps.callTool"(chatId: string, cardId: string, name: string, args: Record<string, unknown>, options?: { approved?: boolean }): { result: McpToolResult } | { needsApproval: { tool: string; title: string; server: string } };
+  "mcpApps.callTool"(
+    chatId: string,
+    cardId: string,
+    name: string,
+    args: Record<string, unknown>,
+    options?: { approved?: boolean; approvalId?: string },
+  ):
+    | { result: McpToolResult }
+    | {
+        needsApproval: {
+          tool: string;
+          title: string;
+          server: string;
+          recipients?: string[];
+          account?: string;
+          approvalId?: string;
+        };
+      };
   "mcpApps.readResource"(chatId: string, cardId: string, uri: string): { contents: Record<string, unknown>[] };
   // Spaces ("spaces-v1"; docs/spaces.md). The app's calls, then the link's own.
   "spaces.read"(id: string): SpaceContent;
@@ -2228,24 +4328,33 @@ export type Calls = {
   "spaces.patchState"(panelId: string, patch: Record<string, unknown>, label?: string): { rev: number };
   "spaces.note"(panelId: string, text: string): string;
   "spaces.removeNote"(panelId: string, noteId: string): void;
+  "spaces.dbQuery"(panelId: string, sql: string, params?: unknown[] | Record<string, unknown>): PanelDbQueryResult;
+  "spaces.dbExec"(panelId: string, sql: string, params?: unknown[] | Record<string, unknown>): PanelDbExecResult;
+  "spaces.versions"(panelId: string): PanelVersionsResult;
+  "spaces.rollback"(panelId: string, versionId: string): { version: number; versionId: string; revision: number; frameRev: number; restoredDb: boolean };
+  "spaces.exportSnapshot"(panelId: string): PanelSnapshotExport;
   /** Who can open a space. "link" makes a link when there is none. */
   /**
    * Sections on the Chats screen ("chat-sections-v1"): the caller's own way to group their chats.
    * A name is 1 to 40 characters and no two of a person's sections share one; 30 sections at most.
    */
-  "link.chats.addSection"(name: string): string;
-  "link.chats.renameSection"(id: string, name: string): null;
+  "link.chats.addSection"(name: string, filters?: ChatSectionFilters, chatId?: string): string;
+  "link.chats.renameSection"(id: string, name: string, filters?: ChatSectionFilters): null;
   /** Its chats stay in the list, in no section. */
   "link.chats.deleteSection"(id: string): null;
   /** The caller's order of their sections. */
   "link.chats.orderSections"(ids: string[]): null;
   /** Puts one of the caller's chats in a section, or in none (`null`). */
   "link.chats.setSection"(chatId: string, sectionId: string | null): null;
+  /** Adds or removes the caller's private pin for a message. Null optional args arrive as omitted values. */
+  "link.chats.setMessagePin"(chatId: string, index: number, pinned: boolean, time?: number, fork?: string): null;
+  /** Whether the caller is typing in this chat ("chat-typing-v1"). Ephemeral, in memory only. */
+  "link.chat.typing"(chatId: string, typing: boolean): null;
   "link.spaces.share"(id: string, input: SpaceShareInput): { link?: string };
   /** A fresh link; the old one stops working. */
   "link.spaces.newLink"(id: string): { link: string };
   /** The caller's own order and pins. */
-  "link.spaces.arrange"(input: { order: string[]; pinned: string[] }): null;
+  "link.spaces.arrange"(input: { order: string[]; pinned: string[]; pinOrder?: string[] }): null;
   /** With `itemId`, only that panel or card was seen (opened). An older computer takes it as the whole space. */
   "link.spaces.seen"(id: string, itemId?: string): null;
   "link.spaces.notify"(id: string, mode: SpaceNotify): null;
@@ -2274,10 +4383,16 @@ export type Calls = {
   "link.gadgets.restart"(id: string): null;
   /** Renames a paired device (this one or another). Answers the list as it is afterwards. */
   "link.devices.rename"(id: string, name: string): PairedDevice[];
+  /** Renames the computer itself, for every device and the profile directory. Owner only; needs "host-rename-v1". */
+  "link.host.rename"(name: string): { name: string };
   /** Names the person a paired device belongs to (a team member's device names the member). Needs "device-person-v1". Answers the list as it is afterwards. */
   "link.devices.setPerson"(id: string, person: string): PairedDevice[];
   /** Removes a paired device: it can't reach the computer any more. Removing this device is unpairing. Answers the devices that are left. */
   "link.devices.remove"(id: string): PairedDevice[];
+  /** Owner only: opens a single-use pairing code on this computer so another device can pair ("device-pairing-v1"). */
+  "link.devices.pairStart"(): RemotePairing;
+  /** Owner only: cancels an open pairing code on this computer ("device-pairing-v1"). */
+  "link.devices.pairCancel"(): { ok: true };
   // ---- Teams ("teams-v1")
   "link.team.get"(): Extract<TeamPart, { roles: Role[] }>;
   "link.team.saveRole"(role: Role): Extract<TeamPart, { roles: Role[] }>;
@@ -2296,7 +4411,7 @@ export type Calls = {
   "link.frame.page"(frame: string): { html: string; data: unknown };
   /** The chat a custom view's answer goes to, for a view in a Today panel. */
   "link.frame.chat"(frame: string): { chatId: string | null };
-  "link.upload"(file: { id?: string; name: string; data: string; last?: boolean }): UploadedFile;
+  "link.upload"(file: { id?: string; uploadId?: string; name: string; data: string; last?: boolean; type?: string }): UploadedFile;
   /** Pull requests of the repository behind a chat's project. `available: false` says why there are none to offer. */
   "link.pullRequest"(input: { url: string }): PullAnswer<{ pull: PullRequestDetail }>;
   "link.pullRequestDiff"(input: { url: string; path: string }): PullAnswer<{ text: string }>;
@@ -2306,6 +4421,13 @@ export type Calls = {
   /** Whether a credential can be read right now. Never returns the value. */
   "link.credentials.check"(id: string): { ok: boolean; message?: string };
   "link.credentials.managers"(refresh?: boolean): PasswordManagerStatus[];
+  "link.credentials.protonPassInstallPlan": () => Awaited<ReturnType<ProtonCalls["plan"]>>;
+  "link.credentials.protonPassInstall": LinkProtonCall<"install">;
+  "link.credentials.protonPassSignInStart": LinkProtonCall<"start">;
+  "link.credentials.protonPassSignInRead": LinkProtonCall<"read">;
+  "link.credentials.protonPassSignInInput": LinkProtonCall<"input">;
+  "link.credentials.protonPassSignInCancel": LinkProtonCall<"cancel">;
+  "link.credentials.protonPassDisconnect": LinkProtonCall<"disconnect">;
   "link.credentials.unlock"(manager: PasswordManagerId, secret: { password: string }): PasswordManagerStatus;
   "link.credentials.lock"(manager: PasswordManagerId): PasswordManagerStatus;
   "link.credentials.vaults"(manager: PasswordManagerId): PasswordManagerVault[];
@@ -2314,7 +4436,120 @@ export type Calls = {
   "link.credentials.item"(manager: PasswordManagerId, vaultId: string, itemId: string): PasswordManagerItem;
   /** Links a field of a password manager item as a credential. Returns the new credential's id. */
   "link.credentials.link"(input: { manager: PasswordManagerId; vaultId: string; itemId: string; fieldId: string; name: string }): string;
-  "link.screen.info"(): ScreenInfo;
+  /** Explicitly copies a field from a password manager into the Botkins vault. */
+  "link.credentials.copy"(input: { manager: PasswordManagerId; vaultId: string; itemId: string; fieldId: string; name: string }): string;
+  /** Lists standing bot credential grants (metadata only; never values). */
+  "link.credentials.grants"(filter?: { botId?: string; credentialId?: string }): CredentialGrant[];
+  /** Creates or updates a standing bot credential grant. */
+  "link.credentials.setGrant"(input: { botId: string; botName?: string; credentialId: string; credentialName?: string; destination: string; operation: string; level: CredentialGrantLevel }): CredentialGrant;
+  /** Revokes one standing credential grant. */
+  "link.credentials.revokeGrant"(id: string): boolean;
+  /** Lists recent credential use audit entries (never values). */
+  "link.credentials.audit"(options?: { limit?: number; botId?: string; credentialId?: string }): CredentialAuditEntry[];
+  /** Lists standing per-recipient outbound email/iMessage approvals (owner-device-only). */
+  "link.recipients.grants"(filter?: { botId?: string; channel?: "email" | "imessage"; connector?: string }): Array<{
+    id: string;
+    botId: string;
+    botName: string;
+    channel: "email" | "imessage";
+    connector: string;
+    recipient: string;
+    account?: string;
+    createdAt: number;
+    updatedAt: number;
+    lastUsedAt: number | null;
+    useCount: number;
+  }>;
+  /** Creates or updates a standing per-recipient approval (owner-device-only). */
+  "link.recipients.setGrant"(input: {
+    botId: string;
+    botName?: string;
+    channel: "email" | "imessage";
+    connector: string;
+    recipient: string;
+    account?: string;
+  }): {
+    id: string;
+    botId: string;
+    botName: string;
+    channel: "email" | "imessage";
+    connector: string;
+    recipient: string;
+    account?: string;
+    createdAt: number;
+    updatedAt: number;
+    lastUsedAt: number | null;
+    useCount: number;
+  };
+  /** Immediately revokes one standing per-recipient approval. */
+  "link.recipients.revokeGrant"(id: string): boolean;
+  /** Lists recent recipient approval audit entries (no message content). */
+  "link.recipients.audit"(options?: { limit?: number; botId?: string; channel?: string; connector?: string }): Array<{
+    id: string;
+    at: number;
+    botId: string;
+    botName: string;
+    channel: string;
+    connector: string;
+    recipient: string;
+    account?: string;
+    outcome: string;
+    grantId?: string;
+    reason?: string;
+  }>;
+  /** Lists active in-memory protected OTP handles (safe metadata only — never digits). */
+  "link.otp.list"(): Array<{
+    id: string;
+    handle: string;
+    origin: string;
+    source: string;
+    sender: string;
+    botId: string;
+    botName: string;
+    chatId: string;
+    receivedAt: number;
+    createdAt: number;
+    expiresAt: number;
+    paymentHandle?: string;
+  }>;
+  /** Immediately wipes and discards an active in-memory protected OTP handle. */
+  "link.otp.revoke"(id: string): boolean;
+  /** Grouped overview counts for the unified Permissions screen ("permissions-v1"). */
+  permissionsOverview(): {
+    bots: { count: number; allProjects: boolean };
+    routines: { count: number; scopedCount: number };
+    spaces: { count: number; scopedCount: number };
+    recipients: { count: number };
+    codes: { count: number };
+  };
+  /** Routine connector scopes (all routines or one routine with bot narrowing caps). */
+  routineToolScopes(routineId?: string): Record<string, unknown>;
+  /** Sets or clears one routine's connector scope (inherit, off, read, write). */
+  setRoutineToolScope(routineId: string, target: string, level: "inherit" | "off" | "read" | "write"): Record<string, unknown>;
+  /** Space connector scopes (all Spaces or one Space). */
+  spaceToolScopes(spaceId?: string): Record<string, unknown>;
+  /** Sets or clears one Space's connector scope (inherit, off, read, write). */
+  setSpaceToolScope(spaceId: string, target: string, level: "inherit" | "off" | "read" | "write"): Record<string, unknown>;
+  /** Stripe Link Agent Wallet connection status, spend limits, and verification status (never tokens). */
+  linkWalletStatus(options?: { refresh?: boolean }): LinkWalletStatus;
+  /** Start Link OAuth device-flow sign-in (returns public URL + user_code only). */
+  linkWalletConnectStart(): NonNullable<LinkWalletStatus["pending"]>;
+  /** Poll active Link OAuth device-flow sign-in once. */
+  linkWalletConnectPoll(id?: string): { status: string; intervalSec?: number; error?: string; wallet?: LinkWalletStatus };
+  /** Cancel pending Link OAuth device-flow sign-in. */
+  linkWalletConnectCancel(): { cancelled: boolean };
+  /** Revoke and wipe connected Link wallet tokens from the vault. */
+  linkWalletDisconnect(): { disconnected: boolean; revoked: boolean; toolPolicy?: HostToolFamilyPolicy };
+  /** List recent spend requests from Link (metadata only). */
+  linkWalletList(options?: { includeHistory?: boolean }): Array<Record<string, unknown>>;
+  /** Cancel an open Link spend request by ID. */
+  linkWalletCancel(id: string): Record<string, unknown>;
+  /** Local agent payment audit log entries (never contains PAN, CVC, or tokens). */
+  linkWalletAudit(options?: { limit?: number }): LinkPaymentAuditEntry[];
+  "link.screen.video.open"(id: string, options: { display: string; maxWidth: number; fps: number; mimeTypes: string[] }): { mimeType: string };
+  "link.screen.video.read"(id: string, sequence: number): string;
+  "link.screen.video.close"(id: string): void;
+  "link.screen.info"(options?: { pointer?: boolean }): ScreenInfo;
   /** The newest picture of a display. With `after`, waits a moment for a change and leaves `jpeg` out when there is none. */
   "link.screen.frame"(options: { display?: string; maxWidth?: number; quality?: number; after?: number; wait?: boolean }): ScreenFrame;
   "link.screen.input"(display: string, events: ScreenInput[]): void;
@@ -2342,6 +4577,11 @@ export type Calls = {
   "link.push.activity"(chatId: string, token: string | null): void;
   /** Sends one notification to this phone, to see that it arrives. */
   "link.push.test"(): void;
+  /** Returns a sealed `{ probe: 1 }` card blob plus the 4-byte SHA-256 push-key fingerprint (never the raw key). */
+  "link.push.sealTest"(): { sealed: string; fingerprint: string; aad: string; deviceId: string; serverId: string | null };
+  /** A bug report or feature request becomes an issue on the Botkins repo ("feedback-v1"). */
+  /** With `diagnostics` (default true) the issue lists app, version, platform, Object ID and Device ID; false sends none of them. */
+  "link.feedback.send"(report: { kind: "bug" | "feature"; title: string; body: string; app?: string; version?: string; platform?: string; diagnostics?: boolean; objectId?: string; deviceId?: string }): { number: number; url: string };
   // ---- Device access ("device-v1")
   /** What bots may use on this phone. The phone holds the switches; the computer offers bots the matching tools. */
   "link.device.sources"(sources: DeviceSources): void;
@@ -2349,6 +4589,8 @@ export type Calls = {
   "link.device.answer"(id: string, answer: DeviceAnswer): void;
   /** The file an ask sends along (a picture to save), as base64. Only for the phone the ask is addressed to, while it is open. */
   "link.device.file"(id: string): { name: string; data: string };
+  /** Opt-in owner phone geofence transition ("geofences-v1"): carries only place label, enter/exit, and timestamp. */
+  "link.device.geofence"(event: GeofenceEvent): GeofenceEventResult;
   // ---- Voice ("voice-v1")
   "link.voice.set"(patch: VoicePatch): void;
   /** Saves a provider's key on the computer (a string, or a saved credential), or removes it with null. It is never sent back. */
@@ -2359,6 +4601,16 @@ export type Calls = {
   "link.voice.transcribe"(input: { audio: string; format: "wav" | "m4a" | "mp3" | "webm"; language?: string }): { text: string };
   /** Text to speech on the computer's provider: base64 audio to play. At most 4,000 characters; split long text by sentence. */
   "link.voice.speak"(input: { text: string; voice?: string; speed?: number; botId?: string }): { audio: string; format: "mp3" | "wav" };
+  /** Local speech models ("local-voice-models-v1"). Install, cancel and remove are the owner's. */
+  "link.voice.models.list"(): LocalVoiceModel[];
+  "link.voice.models.plan"(id: string): { id: string; name: string; sizeBytes: number; destination: string; license: string; files: number; supported: boolean };
+  /** Starts or resumes a download; progress is in the `voice` part (providers.local.models[].job). */
+  "link.voice.models.install"(id: string): { jobId: string | null; installed?: boolean };
+  "link.voice.models.status"(jobId: string): { jobId: string; model?: string; state: string; received?: number; total?: number; error?: string };
+  "link.voice.models.cancel"(id: string): { canceled: boolean };
+  "link.voice.models.remove"(id: string): { removed: boolean };
+  /** base64 WAV: the verified sample before install, live synthesis after. */
+  "link.voice.models.preview"(id: string, options?: { voice?: string }): { audio: string; format: "wav"; source: "sample" | "live" };
   /** Sets up a live voice session for a chat with a bot. `sdp` is this phone's WebRTC offer, for the providers that use WebRTC. */
   /**
    * `context` is what the phone says about itself for the voice: roughly where the person is, only
@@ -2380,6 +4632,14 @@ export type Calls = {
   }): { kind: "audio"; audio: string; format: "mp3" | "wav" } | { kind: "webrtc"; id: string; sdp: string } | { ok: boolean };
   /** Hands the desktop a sign-in the phone finished, for an MCP server that signs in with OAuth. */
   "link.adoptMcpSignIn"(serverId: string, grant: { clientId: string; accessToken: string; refreshToken?: string; expiresIn?: number; scope?: string; redirectUri: string }): { status: string; tools: string[] };
+  /** Starts a tool's OAuth sign-in for the phone's own browser (capability "startMcpSignIn"): the page to open and the app address it comes back to. */
+  "link.startMcpSignIn"(serverId: string): { url: string; redirect: string; code?: string; expiresIn?: number };
+  /**
+   * The address the phone's browser came back to. Answers the tool's sign-in state once the computer keeps the tokens.
+   * After a start that gave a `code` (Microsoft Entra), the address is "" and this waits a short while for the computer to see the
+   * sign-in done: `{ pending: true }` means it hasn't yet, so ask again.
+   */
+  "link.finishMcpSignIn"(serverId: string, address: string): McpAuth | { pending: true } | undefined;
   // ---- The wiki. Paths are relative to the wiki and use "/". Every change bumps revs.wiki.
   wikiTree(): WikiTree;
   /** What an export of the whole wiki, or of one page and the pages around it, would hold. Needs "files-v1". */
@@ -2450,3 +4710,518 @@ export type WikiPage = WikiPageInfo & {
 };
 /** An earlier version: the page as it was until `by` changed it at `time`. */
 export type WikiVersion = { id: string; time: number; by: string };
+
+/** The files of a bot's profile, in the order the computer lists them (desktop/bot-profile-files.mjs). */
+export type BotProfileFileName = "AGENTS.md" | "USER.md" | "IDENTITY.md" | "TOOLS.md" | "PROACTIVE_PREFERENCES.md";
+/** A bot's profile files as `botProfile` answers them: each with what it is for, its text, and a sentence when it can't be read. */
+export type BotProfileFiles = { maxBytes: number; files: { file: BotProfileFileName; purpose: string; text: string; error?: string }[] };
+/** A bot's compiled voice context digest (desktop/voice-context.mjs). */
+export type BotVoiceContext = {
+  body: string;
+  generatedAt: string | null;
+  formatVersion: number | null;
+  bytes: number;
+  maxBytes: number;
+  stale: boolean;
+  building: boolean;
+  sourceKeys: string[];
+  lastError: string | null;
+};
+
+/** A pattern of friction a bot noted and has not reviewed yet (the computer's desktop/hill-climber.mjs). */
+export type LearningPattern = { key: string; kind: "correction" | "preference" | "tool_failure" | "error"; count: number; chats: string[]; first: string; last: string; samples: string[]; rule?: boolean; costly?: boolean };
+/** A change a bot made to improve, with its verdict: keep, revert or wait while it is watched; kept or reverted once decided. */
+export type LearningChange = { id: string; at: string; target: string; change: string; undo?: string; scope: "own" | "shared"; verdict: "keep" | "revert" | "wait" | "kept" | "reverted"; reason?: string; note?: string };
+/** One registered upkeep pass and its status for a bot. */
+export type UpkeepPassInfo = { id: string; scopes: ("bot" | "owner")[]; cadence: string; enabled: boolean; lastRun: string | null };
+/** A currently running upkeep pass. */
+export type UpkeepActiveRun = { passId: string; botId: string | null; startedAt: string; trigger: string };
+/** One summarized change in a promoted upkeep run. */
+export type UpkeepRunChange = { target: string; op: string; summary: string };
+/** One file target touched by an upkeep run. */
+export type UpkeepRunTarget = { path: string; op: string; created: boolean };
+/** One entry in the background upkeep ledger as returned to the Learning inspector. */
+export type UpkeepRun = {
+  promoteId: string;
+  runId: string;
+  passId: string;
+  botId: string | null;
+  scope: string;
+  at: string;
+  status: string;
+  reason: string | null;
+  summary: string;
+  model: string;
+  cost: number;
+  recovered: boolean;
+  undone: boolean;
+  canUndo: boolean;
+  changes: UpkeepRunChange[];
+  targets: UpkeepRunTarget[];
+};
+/** Full upkeep status and recent runs for a bot or the owner scope (`upkeepRuns`). */
+export type UpkeepRunsView = {
+  scope: string;
+  botId: string | null;
+  enabled: boolean;
+  globalEnabled: boolean;
+  botEnabled: boolean;
+  onBattery: boolean;
+  running: boolean;
+  activePass: UpkeepActiveRun | null;
+  dailySpendUsd: number;
+  dailyCapUsd: number;
+  capReached: boolean;
+  quietRunsToday: number;
+  quietMaxPerDay: number;
+  upkeepModel: ModelChoice | null;
+  passes: UpkeepPassInfo[];
+  runs: UpkeepRun[];
+};
+/** Result of `upkeepUndo(promoteId)`. */
+export type UpkeepUndoResult = { ok: boolean; promoteId?: string; restored?: string[]; revertedOps?: number; reason?: string };
+/** Result of `upkeepStop(botId?)`. */
+export type UpkeepStopResult = { stopped: { passId: string; botId: string | null }[]; id?: string; name?: string };
+/** A content-free repair thread record (the computer's desktop/hill-climber.mjs). */
+export type RepairThread = {
+  id: string;
+  label: string;
+  openedAt: string;
+  status: string;
+  closedAt?: string;
+  changed?: string;
+  source?: { type: string; chatId?: string; message?: number; messageTime?: number }[];
+};
+/** A bot's self-improvement and background upkeep view, as `botLearning` answers it. */
+export type BotLearning = {
+  id: string;
+  name: string;
+  on: boolean;
+  report: boolean;
+  hostOn: boolean;
+  running: boolean;
+  turns30: number;
+  /** Changes one review may make (1 to 10), and whose number it is. Missing on an older computer. */
+  maxChanges?: number;
+  maxChangesFrom?: "bot" | "computer" | "default";
+  learnedSkills?: LearnedSkill[];
+  pending: LearningPattern[];
+  open: LearningChange[];
+  recent: LearningChange[];
+  lastRetro?: { at: string; mode: "quick" | "full"; reasons: string[]; status: string; changes?: number; error?: string };
+  reviewedThrough?: string;
+  /** Background upkeep fields ("upkeep-v1"). */
+  upkeep?: boolean;
+  upkeepHostOn?: boolean;
+  upkeepLimit?: number | null;
+  upkeepLimitFrom?: "bot" | "computer" | "default";
+  passes?: Record<string, false>;
+  upkeepRunning?: boolean;
+  upkeepActivePass?: UpkeepActiveRun | null;
+  upkeepOnBattery?: boolean;
+  upkeepDailyCap?: number;
+  upkeepSpendToday?: number;
+  upkeepBudgetReached?: boolean;
+  upkeepRuns?: UpkeepRun[];
+  upkeepPasses?: UpkeepPassInfo[];
+  openRepairs?: RepairThread[];
+  repairs?: RepairThread[];
+};
+/** A §4.2 provenance reference attached to a learned skill's measure.evidence. */
+export type SkillEvidenceSource =
+  | { type: "chat"; chatId: string; message: number; messageTime: number; botId: string; runId?: string }
+  | { type: "tool"; tool: string; evidenceId: string; at: number }
+  | { type: "import"; importId: string; provider: "summary" | "chatgpt" | "claude" | "gemini" | "mail" | "calendar"; file?: string; line?: number }
+  | { type: "legacy"; file: "MEMORY.md" | "USER.md" | "AGENTS.md" | "IDENTITY.md" | "proactive.instructions"; line: number; botId: string }
+  | { type: "derived"; from: string[] };
+/** Measurement metadata stored on bot.learnedSkills[i].measure (§4, §9). */
+export type SkillMeasure = {
+  evidence: SkillEvidenceSource[];
+  proxy: string;
+  successCriterion: string;
+  windowDays: number;
+  reviewAfter: string;
+  status: "trial" | "kept" | "retired";
+  rationale: string;
+};
+/** Proxy-metric trend computed from Hill Climber's friction ledger. */
+export type SkillTrend = {
+  verdict: "keep" | "revert" | "wait";
+  reason: string;
+  metric: "watched" | "friction";
+  beforeRate: number | null;
+  afterRate: number | null;
+  beforeCount: number;
+  afterCount: number;
+  beforeTurns: number;
+  afterTurns: number;
+  minTurns: number;
+  summary: string;
+};
+/** Resolved evidence link for the Learning inspector (clickable when the owner chat message still exists). */
+export type SkillEvidenceLink =
+  | {
+      type: "chat";
+      chatId: string;
+      chatTitle?: string;
+      message: number;
+      messageTime: number;
+      botId: string;
+      runId?: string;
+      available: boolean;
+      status?: string;
+    }
+  | {
+      type: "tool" | "import" | "legacy" | "derived";
+      label: string;
+      available: false;
+    };
+/** A skill a bot's self-improvement wrote for itself, with measurement metadata, trend and evidence links. */
+export type LearnedSkill = {
+  name: string;
+  description: string;
+  instructions: string;
+  at?: string;
+  updatedAt?: string;
+  measure?: SkillMeasure;
+  trend?: SkillTrend;
+  evidenceLinks?: SkillEvidenceLink[];
+  nextReview?: string | null;
+  verdict?: "watching" | "kept" | "reverted";
+  changeId?: string;
+};
+/** What setBotLearning changes: only what it names. maxChanges or upkeepLimit null goes back to the default. */
+export type LearningPatch = {
+  on?: boolean;
+  report?: boolean;
+  maxChanges?: number | null;
+  upkeep?: boolean;
+  upkeepLimit?: number | null;
+  passes?: Record<string, boolean>;
+  forgetSkill?: string;
+  keepSkill?: string;
+  retireSkill?: string;
+  restoreSkill?: string;
+  reset?: true;
+};
+
+/** One side of a model-switch divider: the choice and its label as the model picker names it. */
+export type ModelSwitchSide = { model: string; provider?: string; reasoningEffort?: string; label: string };
+
+/** Tiered personal memory types ("continuity-v1", desktop/memory-tier.mjs). */
+export type MemoryKind = "world" | "experience" | "opinion" | "rule" | "reflection" | "episode" | "person";
+export type MemorySensitivity = "normal" | "sensitive";
+export type MemoryTombstone = { at: number; by: string; reason: "forget" | "erased"; textDroppedAt?: number };
+export type MemorySourceView = {
+  type: string;
+  status: "found" | "missing";
+  chatId?: string;
+  chatTitle?: string;
+  message?: number;
+  messageTime?: number;
+  botId?: string;
+  excerpt?: string;
+  file?: string;
+  line?: number;
+  provider?: string;
+  importId?: string;
+  from?: string[];
+  note?: string;
+};
+export type MemoryHistoryEntry = {
+  id: string;
+  store: "bank" | "daily" | "people";
+  kind: MemoryKind;
+  text: string;
+  confidence: number;
+  sensitivity: MemorySensitivity;
+  by?: string;
+  bots?: string[];
+  day?: string;
+  createdAt: number;
+  updatedAt: number;
+  status: "live" | "forgotten" | "superseded" | "erased";
+  canUndo: boolean;
+  tombstone?: MemoryTombstone;
+  supersedes?: string[];
+  supersededBy?: string;
+  source: MemorySourceView;
+};
+export type MemoryHistoryOptions = {
+  query?: string;
+  kind?: string;
+  includeDaily?: boolean;
+  includeForgotten?: boolean;
+  includeSuperseded?: boolean;
+  limit?: number;
+};
+export type MemoryHistoryView = {
+  botId: string;
+  total: number;
+  entries: MemoryHistoryEntry[];
+};
+export type MemorySearchOptions = {
+  query?: string;
+  kind?: string;
+  since?: string | number;
+  until?: string | number;
+  includeDaily?: boolean;
+  includeSensitive?: boolean;
+  limit?: number;
+};
+export type MemorySearchEntry = {
+  id: string;
+  store: "bank" | "daily" | "people";
+  kind: MemoryKind;
+  text: string;
+  confidence: number;
+  sensitivity: MemorySensitivity;
+  day?: string;
+  createdAt: number;
+  updatedAt: number;
+  source: MemorySourceView;
+};
+export type MemorySearchView = {
+  note: string;
+  query: string;
+  mode: "fts" | "scan";
+  count: number;
+  entries: MemorySearchEntry[];
+};
+export type MemoryExplainOptions = {
+  id?: string;
+  query?: string;
+  limit?: number;
+};
+export type MemoryExplainStep = {
+  id: string;
+  store: "bank" | "daily";
+  kind: MemoryKind;
+  text: string;
+  confidence: number;
+  sensitivity: MemorySensitivity;
+  by?: string;
+  createdAt: number;
+  updatedAt: number;
+  source: MemorySourceView;
+  supersedes?: string[];
+  supersededBy?: string;
+  tombstone?: MemoryTombstone;
+};
+export type MemoryExplainEntry = {
+  id: string;
+  store: "bank" | "daily";
+  kind: MemoryKind;
+  text: string;
+  status: "live" | "forget" | "superseded" | "erased";
+  confidence: number;
+  sensitivity: MemorySensitivity;
+  by?: string;
+  bots?: string[];
+  day?: string;
+  createdAt: number;
+  updatedAt: number;
+  source: MemorySourceView;
+  chain: MemoryExplainStep[];
+};
+export type MemoryExplainView = {
+  note: string;
+  query: string;
+  count: number;
+  entries: MemoryExplainEntry[];
+};
+export type MemoryForgetResult = {
+  ok: true;
+  id: string;
+  tombstone?: MemoryTombstone;
+  alreadyForgotten?: boolean;
+};
+export type MemoryUndoForgetResult = {
+  ok: true;
+  entry: { id: string; text: string; kind: MemoryKind };
+};
+export type MemoryEraseResult = {
+  ok: true;
+  erasedIds?: string[];
+  erasedId?: string;
+  erasedCount?: number;
+  restartedChats?: number;
+};
+export type MemoryImportConnectorsStatus = {
+  available: boolean;
+  mail: string[];
+  calendar: string[];
+  blockedByBackgroundSync: string[];
+  modelLabel?: string;
+};
+export type MemoryImportUploadChunk = {
+  uploadId: string;
+  name: string;
+  offset: number;
+  data: string;
+  last?: boolean;
+};
+export type MemoryImportUploadChunkResult = {
+  uploadId: string;
+  name: string;
+  size: number;
+  done: boolean;
+};
+export type MemoryImportParseInput =
+  | { mode: "summary"; text: string; filename?: string; operationId?: string; background?: boolean }
+  | { mode: "zip"; uploadId: string; provider?: "auto" | "chatgpt" | "claude" | "gemini"; operationId?: string; background?: boolean }
+  | { mode: "connectors"; days?: number; operationId?: string; background?: boolean };
+export type MemoryImportPendingResult = {
+  pending: true;
+  operationId: string;
+  botId: string;
+};
+export type MemoryImportStatusResult = {
+  status: "running" | "ready" | "error" | "cancelled" | "missing";
+  operationId: string;
+  result?: MemoryImportParseResult;
+  error?: string;
+};
+export type MemoryImportCandidateView = {
+  id: string;
+  group: "facts" | "people" | "preferences" | "projects";
+  kind: "world" | "experience" | "opinion" | "rule" | "person";
+  text: string;
+  confidence: number;
+  sensitivity: "normal";
+  source: {
+    type: "import";
+    importId: string;
+    provider: "summary" | "chatgpt" | "claude" | "gemini" | "mail" | "calendar";
+    file?: string;
+    line?: number;
+  };
+  person?: { name: string; slug: string; relation?: string; aliases?: string[] };
+  domain?: string;
+};
+export type MemoryImportStats = {
+  chunksProcessed: number;
+  totalExtracted: number;
+  filteredGuard: number;
+  filteredSensitive: number;
+  filteredErased: number;
+  filteredDuplicate: number;
+  entriesScanned?: number;
+  itemsScanned?: number;
+  bytesRead?: number;
+  connectorsUsed?: string[];
+};
+export type MemoryImportConnectorError = {
+  connector: string;
+  message: string;
+};
+export type MemoryImportParseResult = {
+  importId: string;
+  botId: string;
+  mode: "summary" | "zip" | "connectors";
+  provider: "summary" | "chatgpt" | "claude" | "gemini" | "mail" | "calendar" | "connectors";
+  detectedProvider?: "chatgpt" | "claude" | "gemini" | "unknown";
+  ambiguousProvider?: boolean;
+  filename?: string;
+  uploadId?: string;
+  noConnectorsAvailable?: boolean;
+  emptyReason?: string;
+  connectorErrors?: MemoryImportConnectorError[];
+  stats: MemoryImportStats;
+  candidates: MemoryImportCandidateView[];
+};
+export type MemoryImportConfirmResult = {
+  ok: true;
+  importId: string;
+  savedBank: number;
+  savedPeople: number;
+  duplicates: number;
+  rejected: number;
+  savedIds: string[];
+};
+
+/** Owner relationships graph types ("people-graph-v1", desktop/people-graph.mjs). */
+export type PeopleEntityKind = "person" | "group";
+export type PeopleClosenessTier = "Close" | "Regular" | "Occasional";
+export type PeopleListOptions = { kind?: PeopleEntityKind | "all"; query?: string; botId?: string };
+export type PersonSummary = {
+  kind: PeopleEntityKind;
+  slug: string;
+  name: string;
+  aliases: string[];
+  relation: string;
+  isChild: boolean;
+  summary: string;
+  lastSeen: number;
+  mentionCount: number;
+  closeness: number;
+  closenessTier: PeopleClosenessTier;
+  factCount: number;
+  bots: string[];
+};
+export type PeopleListView = {
+  total: number;
+  peopleCount: number;
+  groupsCount: number;
+  items: PersonSummary[];
+};
+export type PersonFact = {
+  id: string;
+  kind: PeopleEntityKind;
+  text: string;
+  confidence: number;
+  sensitivity: MemorySensitivity;
+  by?: string;
+  bots: string[];
+  createdAt: number;
+  updatedAt: number;
+  observedAt?: number;
+  supersedes?: string[];
+  source: MemorySourceView;
+};
+export type PersonPage = {
+  found: boolean;
+  note: string;
+  kind?: PeopleEntityKind;
+  slug?: string;
+  name?: string;
+  aliases?: string[];
+  relation?: string;
+  isChild?: boolean;
+  summary?: string;
+  lastSeen?: number;
+  mentionCount?: number;
+  closeness?: number;
+  closenessTier?: PeopleClosenessTier;
+  bots?: string[];
+  markdown?: string;
+  facts?: PersonFact[];
+  forgottenFacts?: { id: string; text: string; forgottenAt: number; bots: string[] }[];
+};
+export type PeopleSearchOptions = { query?: string; kind?: PeopleEntityKind | "all"; limit?: number };
+export type PeopleSearchView = {
+  note: string;
+  total: number;
+  results: (PersonSummary & { matchingFacts: { id: string; text: string; confidence: number; sensitivity: MemorySensitivity }[] })[];
+};
+export type PeopleSaveInput = {
+  kind?: PeopleEntityKind;
+  slug?: string;
+  name?: string;
+  aliases?: string[];
+  relation?: string;
+  isChild?: boolean;
+  summary?: string;
+  fact?: string;
+  replaces?: string;
+  confidence?: number;
+  sensitivity?: MemorySensitivity;
+  botId?: string;
+  bots?: string[];
+};
+export type PeopleSaveResult = {
+  ok: true;
+  created: boolean;
+  kind: PeopleEntityKind;
+  slug: string;
+};

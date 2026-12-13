@@ -23,7 +23,7 @@ const digest = (folder) => {
   return hash.digest("hex");
 };
 
-test("the compiled link client matches the five phone sources approved for this release", () => {
+test("the compiled link client matches the phone sources approved for this release", () => {
   const made = /^\/\/ sources: ([0-9a-f]{64})$/m.exec(readFileSync(join(root, "desktop/remote/link-client.mjs"), "utf8"))?.[1];
   assert.equal(made, digest(join(root, "desktop/remote/client")), "run `node scripts/build-link-client.mjs` after the copy changes");
   const folder = join(root, "desktop/remote/client");
@@ -370,6 +370,31 @@ test("choosing the host in use again while it isn't online is Try again: the sam
   wakes = [];
   b.remote.use(id);
   assert.deepEqual(wakes, [], "online: nothing to try again");
+});
+
+test("a Unified retry only wakes the selected computer, even when an old retry arrives after exclusion", async (t) => {
+  const home = await host(t);
+  const work = await host(t);
+  const { remote } = client(t);
+  t.after(() => remote.stopAll());
+  const pair = async h => (await remote.pair({ address: h.address, code: h.link.startPairing().code })).id;
+  const a = await pair(home);
+  const b = await pair(work);
+  remote.setUnified(true);
+  await until("both Unified computers", () => [a, b].every(id => remote.pool.get(id)?.state === "online"));
+  const wakes = [];
+  const original = remote.pool.get(a).client;
+  for (const [id, { client }] of remote.pool) {
+    const wake = client.wake.bind(client);
+    client.wake = reason => { wakes.push([id, reason]); wake(reason); };
+  }
+  remote.retryHost(b);
+  remote.setHostIncluded(b, false);
+  remote.retryHost(b);
+  assert.deepEqual(wakes, [[b, "retry"]]);
+  assert.equal(remote.pool.get(a).client, original);
+  assert.equal(remote.pool.get(a).state, "online");
+  assert.deepEqual(await remote.callHost(a, "usage", [30]), { days: 30 });
 });
 
 test("the paired hosts and the one in use are remembered when the app is opened again", async (t) => {
