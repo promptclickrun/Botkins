@@ -855,6 +855,19 @@ function retrySavedStorage() {
   return restoring ??= restoreSavedStorage().finally(() => { restoring = undefined; });
 }
 
+/** A foreground Shortcut can arrive while the first unlock is still restoring
+ * the phone's pairings. Join that read instead of treating them as removed. */
+export async function prepareShortcutPairings() {
+  if (savedStorageLocked) await retrySavedStorage();
+  if (savedStorageLocked) throw new Error("Unlock your phone and try again.");
+}
+
+/** A user action can skip the target's offline backoff, never its peers'. */
+export function wakeShortcutHost(serverId: string) {
+  const target = pool.get(serverId)?.client ?? (useApp.getState().pairing?.serverId === serverId ? client : null);
+  if (target?.state === "offline") target.wake("retry");
+}
+
 async function restoreSavedStorage() {
   try {
     // The choices are read alongside; loadPrefs never throws.
@@ -1716,10 +1729,10 @@ export function bindBotHost(botId: string): BoundBotHost {
     async createChat(signal) {
       if (!pinnedClient || !targetHostId || !isAlive()) throw new LinkError("offline", "Reconnect to that computer first.");
       const chat = await pinnedClient.callWithSignal<string>("createChat", signal, rawBotId);
-      if (signal.aborted || !isAlive() || currentOf(kept)?.serverId !== primaryHostId) {
+      if (signal.aborted || !isAlive() || (unified && currentOf(kept)?.serverId !== primaryHostId)) {
         throw new LinkError("offline", "The computer changed. Try again.");
       }
-      return idForHost(targetHostId, chat, primaryHostId);
+      return unified ? idForHost(targetHostId, chat, primaryHostId) : chat;
     },
     call<K extends MemoryImportMethod>(
       method: K,

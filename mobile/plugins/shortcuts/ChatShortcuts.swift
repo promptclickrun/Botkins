@@ -199,8 +199,10 @@ struct StartBotkinsVoiceChat: AppIntent {
   static let title: LocalizedStringResource = "Start a Voice Chat"
   static let description = IntentDescription("Open a new chat and start talking with the selected bot.")
   static let openAppWhenRun = true
+  #if compiler(>=6.2)
   @available(iOS 26.0, *)
   static var supportedModes: IntentModes { .foreground(.immediate) }
+  #endif
   static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
 
   @Parameter(title: "Computer", description: "Which paired computer’s agents to list. Leave empty for the computer in use.")

@@ -27,6 +27,7 @@ test("the chat shortcut switches computers, opens latest or new, and rejects sta
   replaceModule("../src/state/store", { useApp: { getState: () => state } });
   replaceModule("../src/state/prefs", { usePrefs: { getState: () => ({ unifiedHosts: false }) } });
   replaceModule("../src/state/link", {
+    prepareShortcutPairings: async () => {}, wakeShortcutHost: () => {},
     switchComputer: async (id: string) => { state.pairing.serverId = id; },
     bindBotHost: (id: string) => ({ hostId: state.pairing.serverId, isAlive: () => true, createChat: async () => "new-" + id }),
   });
