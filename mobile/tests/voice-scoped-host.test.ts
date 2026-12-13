@@ -828,9 +828,21 @@ test("linked Talk mode on a secondary host routes STT, chat send, and TTS strict
   assert.equal(env.rpcCalls.length, 0);
 });
 
-// ---- 6. Startup optimization: consent, fast-read preservation, slow geocode/GPS bounding, and before/after comparison
+// Advance the injected delays, not time spent compiling fixtures or waiting on
+// other CI jobs. Drain promise continuations before advancing each clock tick.
+async function timed<T>(t: import("node:test").TestContext, work: Promise<T>): Promise<T> {
+  let done = false;
+  void work.then(() => { done = true; }, () => { done = true; });
+  for (let i = 0; i <= 400; i++) {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    if (done) return work;
+    t.mock.timers.tick(5);
+  }
+  throw new Error("Voice startup did not finish in two seconds of simulated time");
+}
 
-test("readLocation preserves consent/fast reads and bounds slow reverse-geocoding without losing coordinates", async () => {
+test("readLocation preserves consent/fast reads and bounds slow reverse-geocoding without losing coordinates", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
   let permissionState: "granted" | "denied" = "denied";
   let lastKnown: { coords: { latitude: number; longitude: number } } | null = { coords: { latitude: 37.7749, longitude: -122.4194 } };
   let geocodeDelayMs = 15;
@@ -862,7 +874,7 @@ test("readLocation preserves consent/fast reads and bounds slow reverse-geocodin
   // Fast fix + fast geocode: returns full location + place promptly.
   permissionState = "granted";
   const fastStart = Date.now();
-  const fast = await locMod.readLocation();
+  const fast = await timed(t, locMod.readLocation());
   const fastElapsed = Date.now() - fastStart;
   assert.deepEqual(fast, { latitude: 37.77, longitude: -122.42, place: "San Francisco, CA, USA" });
   assert.ok(fastElapsed < 150, `fast read took ${fastElapsed}ms`);
@@ -870,7 +882,7 @@ test("readLocation preserves consent/fast reads and bounds slow reverse-geocodin
   // Fast fix + slow geocode (800ms): bounds geocode tightly (~100ms) and STILL keeps rounded coordinates!
   geocodeDelayMs = 800;
   const slowGeoStart = Date.now();
-  const slowGeo = await locMod.readLocation();
+  const slowGeo = await timed(t, locMod.readLocation());
   const slowGeoElapsed = Date.now() - slowGeoStart;
   assert.deepEqual(slowGeo, { latitude: 37.77, longitude: -122.42 });
   assert.ok(slowGeoElapsed < 220, `slow geocode should be tightly bounded (was ${slowGeoElapsed}ms, old GEOCODE_MS was 1000ms)`);
@@ -878,7 +890,7 @@ test("readLocation preserves consent/fast reads and bounds slow reverse-geocodin
   // No cached fix + slow GPS (1000ms): bounded tightly (<220ms) instead of 1500ms.
   lastKnown = null;
   const slowGpsStart = Date.now();
-  const slowGps = await locMod.readLocation();
+  const slowGps = await timed(t, locMod.readLocation());
   const slowGpsElapsed = Date.now() - slowGpsStart;
   assert.equal(slowGps, null);
   assert.ok(slowGpsElapsed < 220, `slow GPS should be tightly bounded (was ${slowGpsElapsed}ms)`);
@@ -903,6 +915,7 @@ test("boundedLiveContext enforces one shared deadline and never bypasses Locatio
 });
 
 test("LiveSessionController startup parallelizes prefs, transport, and bounded location (synthetic before/after)", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
   const PREFS_MS = 120;
   const DEVICE_PREFS_MS = 80;
   const OFFER_SETUP_MS = 120;
@@ -1002,7 +1015,8 @@ test("LiveSessionController startup parallelizes prefs, transport, and bounded l
       savesHistory: true,
     });
 
-    await ctrl.start();
+    await timed(t, ctrl.start());
+    assert.equal(fakeTrack.enabled, false, "a late push-to-talk preference must close the actual track");
     const totalMs = Date.now() - t0;
     const finalInput = ctrl.current.input;
     ctrl.end();
@@ -1103,7 +1117,7 @@ test("LiveSessionController startup parallelizes prefs, transport, and bounded l
       savesTurns: true,
       savesHistory: true,
     });
-    await ctrl.start();
+    await timed(t, ctrl.start());
     const totalMs = Date.now() - t0;
     const finalInput = ctrl.current.input;
     ctrl.end();

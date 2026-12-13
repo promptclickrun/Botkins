@@ -262,15 +262,16 @@ export class LiveSessionController {
         () => loadDevicePrefs().then(() => useDevicePrefs.getState().sources),
         readLocation,
       ).catch(() => undefined);
-      let mode = usePhoneVoice.getState().liveInput;
-      this.update({ input: mode });
+      // Keep the local track closed until the saved input mode is known. No
+      // peer can receive audio before negotiation has applied that mode.
+      let mode: InputMode = "push";
       const syncMode = (target: LiveTransport | null) => {
         const loaded = usePhoneVoice.getState().liveInput;
         if (loaded !== mode) {
           mode = loaded;
-          this.update({ input: mode });
           target?.setInput(mode);
         }
+        if (this.state.input !== mode) this.update({ input: mode });
       };
 
       if (this.ended || !this.sameComputer()) {

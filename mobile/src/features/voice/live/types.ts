@@ -162,7 +162,11 @@ export abstract class LiveBase implements LiveTransport {
   protected abstract close(): void;
 
   setInput(mode: InputMode) {
+    if (mode === this.gate.mode) return;
     this.gate = this.gate.withMode(mode);
+    // Preferences may finish loading after the local WebRTC track is attached.
+    // Apply push-to-talk to that track before the answer can enable media.
+    this.micChanged();
   }
 
   holdMic(ms: number) {
