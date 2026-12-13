@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Pin, PinOff } from "lucide-react";
+import { ChevronLeft, ChevronRight, Pin, PinOff, Plus } from "lucide-react";
 import { BotAvatar, botActivity } from "./Avatar";
 import { desktopCarouselRef } from "./botRowOrder";
 import { inboxBots, inboxViewer } from "./inboxView";
@@ -29,8 +29,10 @@ export function useInboxList(state: State, name: "order" | "cleared") {
   }] as const;
 }
 
-export default function InboxBots({ state, openMain, fail }: {
+export default function InboxBots({ state, openMain, fail, allBots, newBot }: {
   state: State;
+  allBots?: () => void;
+  newBot?: () => void;
   openMain: (bot: Bot) => Promise<void> | void;
   fail: (error: unknown) => void;
 }) {
@@ -41,7 +43,8 @@ export default function InboxBots({ state, openMain, fail }: {
   const dragged = useRef<Bot | null>(null);
   const [over, setOver] = useState<Bot>();
   const solo = shown.length === 1;
-  if (!shown.length) return null;
+  // The roster also includes bots without Main chat access and the Hidden filter.
+  if (!shown.length && !allBots && !newBot) return null;
 
   async function act(bot: Bot, pin = false) {
     if (busy && (pin || busy === bot.id)) return;
@@ -64,9 +67,11 @@ export default function InboxBots({ state, openMain, fail }: {
   }
   const label = (b: Bot) => b.hostName ? `${b.name}, ${b.hostName}` : b.name;
   return <section aria-label="Your bots">
-    <div className="inbox-title"><h2>Your bots</h2>
-      <button type="button" className="inbox-link" aria-label="Edit pinned bots" onClick={() => dialog.current?.showModal()}>Edit <Pin size={15} /></button>
+    <div className="inbox-title inbox-bots-title"><h2>Your bots</h2>
+      {!!all.length && <button type="button" className="inbox-link" aria-label="Edit pinned bots" onClick={() => dialog.current?.showModal()}>Edit <Pin size={15} /></button>}
+      {allBots && <button type="button" className="inbox-link inbox-all-bots" onClick={allBots}>All bots <ChevronRight size={15} /></button>}
     </div>
+    {!shown.length && newBot && <button type="button" className="btn" onClick={newBot}><Plus size={16} />New bot</button>}
     <div className="inbox-roster" data-solo={solo}>
       {shown.map((bot, i) => <button type="button" className="inbox-bot" key={bot.id} aria-busy={busy === bot.id}
         aria-label={`${bot.name}, Main chat${bot.hostName ? `, ${bot.hostName}` : ""}`} title={`${label(bot)} · Main chat`}

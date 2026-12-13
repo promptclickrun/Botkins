@@ -11,6 +11,7 @@ import { useMarketAgents } from "./marketCache";
 import { errorText } from "./SettingsRows";
 import { type Starter, starterById, STARTERS } from "../desktop/starters.mjs";
 import { suggestedNamesForStarter } from "./shared/starterPrompts";
+import { allowed } from "./shared/teamRoles";
 import "./agents.css";
 import "./settings.css";
 import "./botpage.css";
@@ -26,6 +27,8 @@ export default function BotForm({
   agents: given,
   taken,
   remote,
+  members,
+  creationAllowed = true,
   start,
   starter: firstStarter,
 }: {
@@ -41,6 +44,8 @@ export default function BotForm({
   /** The looks of the bots there already are, so the new bot starts as a character few of them have. */
   taken?: (BotLook | undefined)[];
   remote?: State["remote"];
+  members?: State["inboxMembers"];
+  creationAllowed?: boolean;
   /** An agent template from Marketplace › Agents to start from: the form opens filled in from it. */
   start?: MarketAgentTemplate;
   /** A starter's id (desktop/starters.mjs) to start from, when there is no `start`. */
@@ -76,13 +81,16 @@ export default function BotForm({
   const [role, setRole] = useState(filled?.role ?? "");
   const [summary, setSummary] = useState(filled?.summary ?? "");
   const [instructions, setInstructions] = useState(filled?.instructions ?? "");
-  const onlineUnifiedHosts = remote?.unified ? (remote.unifiedHosts ?? []).filter((h) => h.local || h.state === "online") : [];
-  const [targetHost, setTargetHost] = useState(remote?.settingsHost ?? "local");
+  const onlineUnifiedHosts = remote?.unified ? (remote.unifiedHosts ?? []).filter(h =>
+    h.local || h.state === "online" && (!h.member || allowed(members?.[h.id]?.perms, "agents", "create"))) : [];
+  const [targetHost, setTargetHost] = useState(() => onlineUnifiedHosts.find(h => h.id === remote?.settingsHost)?.id ?? "local");
+  // Keep a draft on the chosen computer even if its connection or grants change.
+  const lostTarget = targetHost !== "local" && !onlineUnifiedHosts.some(h => h.id === targetHost);
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState<Picker>();
   const bundle = market?.bundle ?? chosen?.bundle;
   const bundlesSupported = supportsTemplateBundles(remote);
-  const canCreate = !busy && (!bundle || bundlesSupported);
+  const canCreate = creationAllowed && !lostTarget && !busy && (!bundle || bundlesSupported);
   const fromScratch = !starter && !market && !chosen && !agent;
   const nameSuggestions = suggestedNamesForStarter(starterId);
   function useStarter(s: Starter) {
@@ -160,7 +168,7 @@ export default function BotForm({
             ...(agent && { agent: agent.key }),
             ...(starter && { starter: starter.id }),
             ...(bundle && { bundle }),
-            ...(onlineUnifiedHosts.length > 1 && { hostId: targetHost }),
+            ...(remote?.unified && { hostId: targetHost }),
           });
           created(id, { setUp: !!starter?.suggestProactive });
         } catch (e) {
@@ -211,10 +219,11 @@ export default function BotForm({
           {agent.ownTools && " It sets its own tools there. This bot uses Botkins' Skills, MCP servers and approvals instead."}
         </p>
       )}
-      {onlineUnifiedHosts.length > 1 && (
+      {(onlineUnifiedHosts.length > 1 || lostTarget) && (
         <div className="settings-host-bar">
           <label htmlFor="botform-target-host">Create bot on</label>
           <select id="botform-target-host" value={targetHost} onChange={(e) => setTargetHost(e.target.value)}>
+            {lostTarget && <option value={targetHost} disabled>Computer unavailable</option>}
             {onlineUnifiedHosts.map((h) => (
               <option key={h.id} value={h.id}>
                 {h.local ? h.name + " (this computer)" : h.name}
