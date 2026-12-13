@@ -136,8 +136,8 @@ function screens(pool = []) {
   };
   const inbox = phoneModule("../src/features/home/InboxBots", {
     ...imports,
-    "react-native-reanimated": { ScrollView: "ScrollView" },
-    "@/features/spaces/useSortScroll": { useSortScroll: () => ({}) },
+    "react-native-reanimated": { ScrollView: "ScrollView", View: "AnimatedView", useReducedMotion: () => false, useAnimatedStyle: style => style() },
+    "@/features/spaces/useSortScroll": { useSortScroll: () => ({ scroll: { ref: { current: null }, offset: { value: 0 } } }) },
     "@/features/spaces/sortable": {
       useSorter: ({ build, onDrop }) => ({ items: build(), sorter: { onDrop } }),
       SortArea: "SortArea", SortHandle: "SortHandle", SortCell: "SortCell",
@@ -296,7 +296,7 @@ test("Inbox keeps unified bots tappable during reconnect and reorders pins with 
   const { loadBrief, opened, usePrefs } = screens(pool);
   const bots = [
     { id: "pip", hostId: "a", name: "First" },
-    { id: second, hostId: "b", name: "Second", pinned: true },
+    { id: second, hostId: "b", hostName: "Laptop", name: "Second", pinned: true },
     ...["3", "4", "5"].map(id => ({ id, name: id, hostId: "a", pinned: true })),
   ];
   useApp.setState({ unified: true, unifiedHosts: [{ id: "a", primary: true }, { id: "b" }], link: "online", synced: true, parts: { bots, chats: [] } });
@@ -307,6 +307,13 @@ test("Inbox keeps unified bots tappable during reconnect and reorders pins with 
   const labels = () => buttons().map(node => node.props.accessibilityLabel.split(",")[0]);
   assert.equal(tree.findByType("Page").props.title, "Inbox");
   assert.deepEqual(labels(), ["Second", "3", "4", "5"]);
+  const area = tree.findByType("SortArea");
+  await act(async () => area.parent.props.onLayout({ nativeEvent: { layout: { width: 360 } } }));
+  const strip = () => area.findByType("ScrollView").props;
+  assert.ok(strip().snapToInterval >= 96);
+  assert.equal(buttons()[0].findByType("BotAvatar").props.size, 96);
+  assert.match(buttons()[0].props.accessibilityLabel, /Laptop/);
+  assert.deepEqual(buttons()[0].findAllByType("T").map(node => node.props.children), ["Second"]);
   assert.ok(!buttons()[0].props.disabled);
   buttons()[0].props.onPress();
   assert.deepEqual(opened, [second]);
@@ -317,6 +324,8 @@ test("Inbox keeps unified bots tappable during reconnect and reorders pins with 
   assert.deepEqual(labels(), ["5", "3", "Second", "4"]);
   assert.equal(usePrefs.getState().inboxOrders.unified.length, 4);
   await act(async () => useApp.setState({ parts: { bots: bots.filter(bot => bot.hostId === "a") } }));
+  assert.equal(strip().scrollEnabled, false);
+  assert.equal(strip().snapToInterval, undefined);
   await act(async () => useApp.setState({ parts: { bots } }));
   assert.deepEqual(labels(), ["5", "3", "Second", "4"]);
   await act(async () => tree.findByProps({ accessibilityLabel: "Edit pinned bots" }).props.onPress());
