@@ -248,7 +248,7 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
               (cli.canUpdate ? (
                 <Row title="Install when idle" titleLines={0} tone="accent" disabled={startingUpdate || !online} onPress={() => void handleUpdateCli()} />
               ) : (
-                <Row title="Use the tool's installer to update it" titleLines={0} />
+                <Row title={cli.binarySource === "bundled" ? "Updates with Botkins" : "Use the tool's installer to update it"} titleLines={0} />
               ))}
           </Group>
           {!canUpdateCli && cli.updateAvailable && (

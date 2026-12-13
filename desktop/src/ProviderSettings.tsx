@@ -411,7 +411,7 @@ export default function ProviderSettings({
                   {cli.updateAvailable && cli.latestVersion && !cliBusy && ` · ${cli.latestVersion}`}
                 </span>
                 {!!cli.checkedAt && <small>Checked {ago(cli.checkedAt, now)}</small>}
-                {cli.updateAvailable && !cli.canUpdate && <small>Use the tool's installer to update it.</small>}
+                {cli.updateAvailable && !cli.canUpdate && <small>{cli.binarySource === "bundled" ? "Updates with Botkins" : "Use the tool's installer to update it."}</small>}
               </div>
               {canUpdateCli && cli.updateAvailable && cli.canUpdate && !cliBusy && (
                 <div className="set-control">
