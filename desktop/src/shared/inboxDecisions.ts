@@ -78,7 +78,7 @@ function humanBlock(task: Task, epic: Task | undefined, me: string) {
 }
 
 // Detached answers wake the chat. Keep them in the transcript, out of the review queue.
-export function currentRequest(request: Request, day: ReturnType<typeof inboxDay>) {
+export function currentRequest(request: Request, day = inboxDay(Date.now())) {
   if (request.detached || (request.time !== undefined && !day.includes(request.time))) return false;
   if (request.expiresAt !== undefined && request.expiresAt <= Date.now()) return false;
   if (request.kind !== "question" || request.nodeJob) return true;

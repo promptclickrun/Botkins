@@ -51,6 +51,24 @@ const Home = phoneModule("../src/features/home/Home", {
   "./BotBoard": { BotBoard: "Board", BotMenu: "Menu" }, "./computers": {}, "./ServerLinkStatus": { ServerLinkStatus },
 }).default;
 
+test("a bot's attention indicator clears at midnight even if no snapshot arrives", async t => {
+  const now = new Date(2026, 11, 12, 23, 59, 59).getTime();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now });
+  const previous = useApp.getState();
+  const request = { id: "q", botId: "one", kind: "question", chatId: "thread", time: now };
+  const requests = [request, { ...request, id: "ack", botId: "two", choices: ["OK"] }];
+  useApp.setState({ parts: { live: { requests, streams: {} } } });
+  function Probe() {
+    return el("Probe", { first: hooks.useBotActivity("one"), second: hooks.useBotActivity("two") });
+  }
+  const screen = await mount(el(Probe));
+  t.after(async () => { await screen.unmount(); useApp.setState(previous); });
+  const states = () => screen.root.root.findByType("Probe").props;
+  assert.deepEqual(states(), { first: "needs-input", second: "idle" });
+  await act(async () => t.mock.timers.tick(1000));
+  assert.deepEqual(states(), { first: "idle", second: "idle" });
+});
+
 test("Home opens a pending chat through openChat and a node job through the approval sheet", async (t) => {
   const previous = useApp.getState();
   useApp.setState({

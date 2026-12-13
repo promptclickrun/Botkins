@@ -83,6 +83,7 @@ import { useStableFunctions } from "./stable";
 import "./chatlist.css";
 import Skeleton from "./Skeleton";
 import type { Bot, Chat, ChatSection, Section, State } from "./types";
+import type { InboxRow } from "./inboxQueue";
 import { memberTeam, teamCan } from "./teamAccess";
 import { CHAT_EXPORT_FORMATS, canExportChat, exportChat } from "./chatExport";
 import { skipReason, skippedLine, splitBulkSelection, toggleSelected, type SkipReason } from "./chatSelection";
@@ -1484,43 +1485,23 @@ function greeting() {
 
 type Need = { key: string; bot?: Bot; title: string; sub: string; action: string; go?: () => void };
 
-/**
- * What is waiting on the person: a bot's open question or approval, a turn that stopped for them, and
- * tasks on the board in review or blocked. One row each, newest kind first.
- */
-function needsYou(state: State, actions: PageActions, openWork?: () => void): Need[] {
+function needsYou(state: State, decisions: InboxRow[], actions: PageActions, openInbox: () => void, openTask: (id: string, projectId?: string) => void): Need[] {
   const chats = new Map(state.chats.map((c) => [c.id, c]));
   const botOf = (id?: string | null) => (id ? state.bots.find((b) => b.id === id) : undefined);
   const out: Need[] = [];
-  const asked = new Set<string>();
-  for (const r of state.requests ?? []) {
-    const chat = chats.get(r.chatId);
-    if (r.nodeJob || !chat) continue;
-    asked.add(r.chatId);
-    const bot = botOf(r.botId);
-    out.push({ key: "r:" + r.id, bot, title: r.title, sub: (bot?.name ?? "A bot") + " needs you · " + chat.title, action: "Open", go: () => actions.open(r.chatId) });
-  }
-  for (const r of state.runs) {
-    // A turn that stopped for the person, once per chat (the newest run comes first).
-    if (r.status !== "Needs you" || asked.has(r.chatId) || state.runs.find((x) => x.chatId === r.chatId) !== r) continue;
-    const chat = chats.get(r.chatId);
-    if (!chat) continue;
-    asked.add(r.chatId);
-    const bot = botOf(chat.botId);
-    out.push({ key: "u:" + r.id, bot, title: r.title, sub: (bot?.name ?? "A bot") + " needs you · " + chat.title, action: "Open", go: () => actions.open(r.chatId) });
-  }
-  for (const t of state.tasks ?? []) {
-    if (t.status !== "review" && t.status !== "blocked") continue;
-    const bot = botOf(t.botId);
-    const chatId = t.chatId && chats.has(t.chatId) ? t.chatId : undefined;
-    out.push({
-      key: "t:" + t.id,
-      bot,
-      title: t.title,
-      sub: (bot?.name ?? "Unassigned") + " · " + (t.status === "review" ? "task ready for review" : "task blocked" + (t.problem ? ": " + t.problem : "")),
-      action: t.status === "review" ? "Review" : "Open",
-      go: openWork ?? (chatId ? () => actions.open(chatId) : undefined),
-    });
+  for (const { key, request, task, chat, workflow, summary } of decisions) {
+    if (request) {
+      const thread = !request.nodeJob && chats.get(request.chatId);
+      const bot = botOf(request.botId);
+      const sub = thread ? (bot?.name ?? "A bot") + " needs you · " + thread.title : "Inbox";
+      out.push({ key, bot, title: request.title, sub, action: "Open", go: thread ? () => actions.open(thread.id) : openInbox });
+    } else if (task) {
+      const bot = botOf(task.botId);
+      out.push({ key, bot, title: task.title, sub: (bot?.name ?? "Unassigned") + " · " + summary,
+        action: task.status === "review" ? "Review" : "Open", go: () => openTask(task.id, task.projectId) });
+    } else if (workflow || chat) {
+      out.push({ key, bot: botOf(chat?.botId), title: workflow?.workflowName ?? chat?.title ?? "Inbox", sub: summary ?? "Inbox", action: "Review", go: openInbox });
+    }
   }
   return out;
 }
@@ -1554,21 +1535,24 @@ export function HomePage({
   state,
   actions,
   composer,
-  openWork,
+  decisions,
+  openInbox,
+  openTask,
   openRoutines,
   openToday,
 }: {
   state: State;
   actions: PageActions;
   composer: ReactNode;
-  /** Opens Work, where tasks in review or blocked are handled. */
-  openWork?: () => void;
+  decisions: InboxRow[];
+  openInbox: () => void;
+  openTask: (id: string, projectId?: string) => void;
   /** Opens Routines, on one routine (its chat's id) or on the list. */
   openRoutines?: (target: { id?: string }) => void;
   /** Opens Today. */
   openToday?: () => void;
 }) {
-  const needs = needsYou(state, actions, openWork);
+  const needs = needsYou(state, decisions, actions, openInbox, openTask);
   const now = Date.now();
   const today = teamCan(state, "today")
     ? (state.board ?? [])

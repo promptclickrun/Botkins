@@ -13,6 +13,7 @@ import { useWaitingAvailability, useWorkAccess } from "@/features/home/useWorkAc
 import type { Bot, BotTask, ChatSummary, Project } from "@/link/types";
 import { useBots, useChats, usePart, useReady } from "@/state/hooks";
 import { useApp } from "@/state/store";
+import { useInboxDay } from "@/state/useInboxDay";
 import { ago } from "@/state/time";
 import { offlineComputersNote } from "@/state/unified";
 import { BotAvatar, BreathDot, Glass, Group, IconButton, IconTile, Loading, Page, Row, space, T, Tap, useFrozenWhenHidden, useTheme } from "@/ui";
@@ -104,11 +105,12 @@ const BriefContent = memo(function BriefContent({ allBots, chats, tasks, project
   const shown = useMemo(() => allBots.filter((bot) => access(bot.id)?.view), [allBots, access]);
   const bots = useMemo(() => new Map(shown.map((bot) => [bot.id, bot])), [shown]);
   const needs = useNeeds(tasks, bots, access);
+  const day = useInboxDay(!!live.requests?.length);
   const { progress, resume } = useMemo(() => {
     const running = runningChatIds(live);
     const threads = chats.filter(chat => access(chat.id)?.viewChats && (!chat.unread || running.has(chat.id)));
-    return briefThreads({ chats: threads, tasks, live }, access);
-  }, [chats, tasks, live, access]);
+    return briefThreads({ chats: threads, tasks, live }, access, day);
+  }, [chats, tasks, live, access, day]);
   const recent = useMemo(() => projects?.filter((project) => access(project.id)?.personId === "owner").sort((a, b) => b.lastUsed - a.lastUsed), [projects, access]);
   const resumeBot = resume && bots.get(chatBotId(resume));
   const inset = space.lg + 44 + space.md;

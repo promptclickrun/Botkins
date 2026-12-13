@@ -10,7 +10,7 @@ import { memberCanAccessTask } from "../../../link-host/task-roles.mjs";
 import { isSilent } from "../../../link-host/silent-reply.mjs";
 import { inboxDay, inboxTaskResult } from "../../../../desktop/src/shared/inboxUpdates";
 import { decisionItems, isOptionalCard } from "../../../../desktop/src/shared/inboxDecisions";
-import { type AccessFor, chatBotId } from "./briefActivity";
+import { type AccessFor, chatBotId, waitingChatIds } from "./briefActivity";
 import { carouselOrder } from "./homeBot";
 
 export function inboxChatChoices(bots: Bot[], access: AccessFor) {
@@ -71,7 +71,7 @@ export function inboxUpdates({ chats, tasks, live, board, day }: UpdateParts, ac
   const unread = new Map<string, ChatSummary>();
   for (const chat of chats ?? []) if (isUnreadChat(chat) && !chat.hostDispatch) unread.set(chat.id, chat);
   const occupied = runningChatIds(live);
-  for (const request of live?.requests ?? []) occupied.add(request.chatId);
+  for (const id of waitingChatIds(live?.requests, access, today)) occupied.add(id);
   for (const item of decisionItems({ chats }, access, today.start)) {
     if (!("action" in item) || !isOptionalCard(item.action)) continue;
     const { chat, action, summary } = item;

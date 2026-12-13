@@ -6,11 +6,19 @@ import type { State } from "./types";
 export function useInboxDay() {
   const [day, setDay] = useState(() => inboxDay(Date.now()).start);
   useEffect(() => {
-    const update = () => setDay(inboxDay(Date.now()).start);
-    const timer = setTimeout(update, Math.max(1, inboxDay(day).end - Date.now()));
+    let timer: ReturnType<typeof setTimeout>;
+    const update = () => {
+      clearTimeout(timer);
+      const now = Date.now();
+      const today = inboxDay(now);
+      setDay(today.start);
+      // A timer can fire before midnight, in which case React won't rerender.
+      timer = setTimeout(update, Math.max(1, today.end - now));
+    };
+    update();
     window.addEventListener("focus", update);
     return () => { clearTimeout(timer); window.removeEventListener("focus", update); };
-  }, [day]);
+  }, []);
   return day;
 }
 

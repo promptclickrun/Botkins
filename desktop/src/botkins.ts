@@ -1,6 +1,7 @@
 // Desktop and phone use the design kit's characters, palettes, eye styles and activity clips.
 // The kit draws the colored shell and expression. Avatar.tsx plays the catalog's poses.
 import { STATE_META } from "./avatarEngine";
+import { currentRequest } from "./shared/inboxDecisions";
 import { activeEmoteState, busyStateFromIntent, requestAvatarState } from "../desktop/link/avatar-activity.mjs";
 import { isFaceId } from "../desktop/link/face-market.mjs";
 import { getFaces } from "./downloadedFaces";
@@ -294,7 +295,7 @@ type Live = Pick<State, "requests" | "streams" | "chats"> & Partial<Pick<State, 
 
 /** What a bot is doing right now: waiting for the person, expressing an emote, writing a reply, some kind of work, or nothing. */
 export function botActivity(state: Live, botId: string): AvatarState {
-  const reqState = requestAvatarState(state.requests?.filter((r) => r.botId === botId));
+  const reqState = requestAvatarState(state.requests?.filter((r) => r.botId === botId && currentRequest(r)));
   if (reqState) return reqState as AvatarState;
   for (const [chatId, entry] of Object.entries(state.emotes ?? {})) {
     const emote = activeEmoteState(entry);

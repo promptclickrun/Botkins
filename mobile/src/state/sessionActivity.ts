@@ -2,6 +2,8 @@ import type { QuietLive } from "./store";
 import type { BotkinState } from "@/data/botkinMotion";
 import type { ChatSummary } from "@/link/types";
 import { type AccessFor, waitingItems } from "@/features/home/briefActivity";
+import { currentRequest } from "../../../desktop/src/shared/inboxDecisions";
+import type { inboxDay } from "../../../desktop/src/shared/inboxUpdates";
 import { byId } from "./byId";
 import { activeEmoteState, busyStateFromIntent, requestAvatarState } from "../../link-host/avatar-activity.mjs";
 
@@ -29,9 +31,9 @@ export function chatActivity(live: QuietLive | undefined, chatId: string): Avata
 const chatById = (chats: ChatSummary[], id: string) => byId(chats, id);
 
 /** The same across all of a bot's chats. */
-export function botActivity(live: QuietLive | undefined, chats: ChatSummary[], botId: string): AvatarState {
+export function botActivity(live: QuietLive | undefined, chats: ChatSummary[], botId: string, day?: ReturnType<typeof inboxDay>): AvatarState {
   if (!live) return "idle";
-  const reqState = requestAvatarState(live.requests.filter((request) => request.botId === botId));
+  const reqState = requestAvatarState(live.requests.filter((request) => request.botId === botId && currentRequest(request, day)));
   if (reqState) return reqState as AvatarState;
   for (const [chatId, entry] of Object.entries(live.emotes ?? {})) {
     const emote = activeEmoteState(entry);

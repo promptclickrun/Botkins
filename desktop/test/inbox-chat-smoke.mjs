@@ -286,6 +286,32 @@ try {
   await startup.getByRole("button", { name: "Inbox, 1 need you" }).click();
   await expect(startup.getByRole("button", { name: "Review 1" })).toBeVisible();
   await expect(startup.getByRole("button", { name: "Clear all 1" })).toBeVisible();
+  await startup.evaluate(() => {
+    const base = { botId: "one", chatId: "recent", title: "Notice", kind: "question", time: Date.now() };
+    window.fixture.requests = [{ ...base, id: "ack", choices: ["OK"] }, { ...base, id: "detached", detached: true },
+      { ...base, id: "old", time: base.time - 8 * 86400000 }];
+    window.fixture.tasks = [{ id: "stale", status: "blocked", title: "Old task", updatedAt: base.time - 8 * 86400000 }];
+    window.publish();
+  });
+  await startup.locator('button[data-place="All"]').click();
+  const work = startup.locator('.all-tile[data-place="Work"] .all-line');
+  await expect(work).toHaveText("1 needs you");
+  await startup.evaluate(() => { window.fixture.chats[0].inboxActions = []; window.publish(); });
+  await expect(work).toHaveText("Nothing waiting");
+  await expect(startup.locator(".team-inbox")).toHaveAccessibleName("Inbox");
+  // Let a real timer fire while the wall clock still says yesterday. No further focus or sync.
+  const midnight = await startup.evaluate(() => new Date().setHours(24, 0, 0, 0));
+  await startup.clock.setFixedTime(midnight - 200);
+  await startup.evaluate(() => {
+    window.dispatchEvent(new Event("focus"));
+    window.fixture.requests = [{ id: "live", botId: "one", chatId: "recent", title: "Choose", kind: "question", time: Date.now() }];
+    window.publish();
+  });
+  await expect(work).toHaveText("1 needs you");
+  await startup.evaluate(() => new Promise(resolve => setTimeout(resolve, 250)));
+  await startup.clock.setFixedTime(midnight);
+  await expect(work).toHaveText("Nothing waiting");
+  await expect(startup.locator(".team-inbox")).toHaveAccessibleName("Inbox");
   await startup.close();
   const runs = await Promise.allSettled([...["regular", "local", "remote"].map(exercise), firstOpen(false), firstOpen(true)]);
   const failures = runs.filter(r => r.status === "rejected").map(r => r.reason);

@@ -26,7 +26,8 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import CommandPalette from "./CommandPalette";
-import Inbox, { inboxCount } from "./InboxPage";
+import Inbox from "./InboxPage";
+import { inboxNeeds } from "./inboxQueue";
 import { useInboxDay } from "./useInboxDay";
 import { readStartScreen } from "./startScreen";
 import InboxSheet from "./InboxSheet";
@@ -460,7 +461,8 @@ function App() {
   const [projectTarget, setProjectTarget] = useState<ProjectsTarget>({ n: 0 });
   const [visibleProjectChat, setVisibleProjectChat] = useState<string>();
   const queueDay = useInboxDay();
-  const waiting = useMemo(() => state ? inboxCount(state, queueDay) : 0, [state?.requests, state?.tasks, state?.workflowRuns, state?.team, state?.remote, state?.inboxMembers, state?.chats, queueDay]);
+  const needs = useMemo(() => state ? inboxNeeds(state, queueDay) : [], [state?.requests, state?.tasks, state?.workflowRuns, state?.team, state?.remote, state?.inboxMembers, state?.chats, queueDay]);
+  const waiting = needs.length;
   // Where Tasks opens: an optional task/epic id or project filter (src/Tasks.tsx).
   const [taskTarget, setTaskTarget] = useState<TasksTarget>({ n: 0 });
   // Where the Wiki opens: a page's path, or its home (src/Wiki.tsx).
@@ -1464,7 +1466,7 @@ function App() {
     activityAllowed: placeAllowed("Activity"),
     activity: () => nav("Activity"),
     usage: () => nav("Usage"),
-    waiting: (state.tasks ?? []).filter((t) => t.status === "blocked" || (t.status === "review" && !t.reviewerBotId)).length,
+    waiting: needs.filter(row => row.task).length,
   };
   const openWork = () => work.tabs.length ? workPage(work.tabs.includes(workTab) ? workTab : work.tabs[0]) : nav("Home");
   // The menu marks the place the page belongs to. A chat shows on Main (beside the bots) or in
@@ -1835,7 +1837,7 @@ function App() {
           />
         ) : (
           <div className="content">
-            {deferredPage === "All" && <AllPage state={state} places={allowedPlaces} go={goPlace} arrange={arrange} said={arranged} />}
+            {deferredPage === "All" && <AllPage state={state} waiting={waiting} places={allowedPlaces} go={goPlace} arrange={arrange} said={arranged} />}
             {deferredPage === "AllSpaces" && <AllSpaces state={state} openSpace={openSpace} fail={fail} />}
             {/* The Market: apps, bots, skills, plugins and Pi packages to add (Settings › Marketplace has the same). */}
             {deferredPage === "Market" && <MarketPage state={state} bots={state.bots} createBot={createBot} />}
@@ -1853,7 +1855,7 @@ function App() {
                 }
               />
             )}
-            {deferredPage === "Inbox" && !canInbox && <AllPage state={state} places={allowedPlaces} go={goPlace} arrange={arrange} said={arranged} />}
+            {deferredPage === "Inbox" && !canInbox && <AllPage state={state} waiting={waiting} places={allowedPlaces} go={goPlace} arrange={arrange} said={arranged} />}
             {deferredPage === "Home" && state.bots.length > 0 && (
               startScreen === "list" && canViewAgents ? <div className="page home-page">
                 <BotsSection state={state} actions={actions} className="main-column" />
@@ -1864,7 +1866,9 @@ function App() {
                   "home",
                   "Ask " + state.bots[0].name + "…",
                 ) : null}
-                openWork={openWork}
+                decisions={needs}
+                openInbox={() => nav("Inbox")}
+                openTask={openTask}
                 openRoutines={routines}
                 openToday={openToday}
               />

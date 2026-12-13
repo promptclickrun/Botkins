@@ -17,9 +17,8 @@ import "./all.css";
 const count = (n: number, one: string, many: string, none: string) => (n === 0 ? none : n === 1 ? "1 " + one : n + " " + many);
 
 /** What each tile says now: a count the app has, or a few plain words. What waits for the person comes first. */
-export function placeLines(state: State): Record<Place, { text: string; waiting?: boolean }> {
+export function placeLines(state: State, waiting: number): Record<Place, { text: string; waiting?: boolean }> {
   const tasks = (state.tasks ?? []).filter((task) => task.status !== "archived");
-  const waiting = state.requests.length + tasks.filter((task) => task.status === "blocked" || (task.status === "review" && !task.reviewerBotId)).length;
   const active = tasks.filter((task) => !["done", "later", "backlog"].includes(task.status)).length;
   const unread = chatsPageUnreadChats(state.chats).length;
   const changed = (state.spaces ?? []).filter((space) => space.changed > 0).length;
@@ -42,12 +41,14 @@ export function placeLines(state: State): Record<Place, { text: string; waiting?
 
 export default function AllPage({
   state,
+  waiting,
   places,
   go,
   arrange,
   said,
 }: {
   state: State;
+  waiting: number;
   /** The places this person may open. */
   places: Place[];
   go: (place: Place) => void;
@@ -57,7 +58,7 @@ export default function AllPage({
 }) {
   const sidebar = state.settings.sidebar;
   const hidden = hiddenPlaces(sidebar);
-  const lines = placeLines(state);
+  const lines = placeLines(state, waiting);
   const dragged = usePlaceDrag();
   // A row of the side menu held over this page: dropped here, it comes off the menu.
   const taking = dragged?.from === "menu";

@@ -5,7 +5,8 @@ import { can } from "@/state/team";
 import { parseScopedId, scopeId } from "@/state/unified";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { memberCanAccessTask } from "../../../link-host/task-roles.mjs";
-import { type Decision, decisionAccess, decisionItems, isOptionalCard } from "../../../../desktop/src/shared/inboxDecisions";
+import { type Decision, canAnswer, currentRequest, decisionAccess, decisionItems, isOptionalCard } from "../../../../desktop/src/shared/inboxDecisions";
+import { inboxDay } from "../../../../desktop/src/shared/inboxUpdates";
 
 export function workAccess(parts: Partial<Pick<Parts, "meta" | "team">>, live: boolean) {
   const you = parts.meta?.you;
@@ -41,9 +42,17 @@ type ThreadParts = Pick<PhoneParts, "chats"> & { tasks?: BotTask[]; live?: Parti
 // Unlike chat.botId, lastAgent and threadChatId arrive as local IDs in a unified list.
 export const chatBotId = (chat: ChatSummary) => chat.lastAgent ? scopeId(parseScopedId(chat.id)?.hostId ?? "", chat.lastAgent) : chat.botId;
 
+export function waitingChatIds(requests: QuietLive["requests"] | undefined, access: AccessFor, today: ReturnType<typeof inboxDay>) {
+  const waiting = new Set<string>();
+  for (const request of requests ?? []) {
+    if (!request.nodeJob && currentRequest(request, today) && canAnswer(request, access(request.id))) waiting.add(request.chatId);
+  }
+  return waiting;
+}
+
 /** A task and the turn doing it are one row. A question takes precedence over either. */
-export function briefThreads({ chats, tasks, live }: ThreadParts, access: AccessFor) {
-  const waiting = new Set(live?.requests?.filter(request => !request.detached && !request.nodeJob).map(request => request.chatId));
+export function briefThreads({ chats, tasks, live }: ThreadParts, access: AccessFor, now = Date.now()) {
+  const waiting = waitingChatIds(live?.requests, access, inboxDay(now));
   const occupied = new Set(waiting);
   const running = runningChatIds(live);
   const progress: Thread[] = [];
