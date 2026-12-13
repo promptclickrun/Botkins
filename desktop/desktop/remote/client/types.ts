@@ -1,20 +1,20 @@
 // The desktop's data, as the phone sees it. These mirror the desktop app's own types
 // (desktop/src/types.ts); a chat arrives as a summary and its messages come separately.
-import type { AgentCall } from "../../../desktop/src/shared/agentCalls";
-import type { InboxTodoRequest, InboxTodoView } from "../../../desktop/src/shared/inboxTodos";
-export type { InboxTodo, InboxTodoRequest, InboxTodoView } from "../../../desktop/src/shared/inboxTodos";
-import type { RouteStep, RouterModelEdit, RouterRun, RouterSetting, RouterStatus, RouterTrace, TurnMode } from "../../../desktop/src/shared/modelRouter";
-import type { ChildWorkDetailView, ChildWorkRow, ChildWorkStepView } from "../../../desktop/src/shared/childWork";
-import type { PullRequestCheck, PullRequestMore } from "../../../desktop/src/shared/pullRequest";
-import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "../../../desktop/src/shared/projectCoordinator";
-export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "../../../desktop/src/shared/projectCoordinator";
-import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../desktop/src/shared/taskPipelines";
-export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../desktop/src/shared/taskPipelines";
+import type { AgentCall } from "../../../src/shared/agentCalls";
+import type { InboxTodoRequest, InboxTodoView } from "../../../src/shared/inboxTodos";
+export type { InboxTodo, InboxTodoRequest, InboxTodoView } from "../../../src/shared/inboxTodos";
+import type { RouteStep, RouterModelEdit, RouterRun, RouterSetting, RouterStatus, RouterTrace, TurnMode } from "../../../src/shared/modelRouter";
+import type { ChildWorkDetailView, ChildWorkRow, ChildWorkStepView } from "../../../src/shared/childWork";
+import type { PullRequestCheck, PullRequestMore } from "../../../src/shared/pullRequest";
+import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "../../../src/shared/projectCoordinator";
+export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "../../../src/shared/projectCoordinator";
+import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../src/shared/taskPipelines";
+export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../src/shared/taskPipelines";
 import type { ProtonCalls, ProtonStatusFields } from "./proton-pass";
 type LinkProtonCall<K extends keyof ProtonCalls> = (...args: Parameters<ProtonCalls[K]>) => Awaited<ReturnType<ProtonCalls[K]>>;
-import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "../../../desktop/src/shared/askCard";
-import type { RoutineRunDetail, RoutineRunList } from "../../../desktop/src/shared/routineRuns";
-import type { ImageGen, ImageSettings, ImageSettingsPatch, ImageTestResult } from "../../../desktop/src/shared/imageGen";
+import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "../../../src/shared/askCard";
+import type { RoutineRunDetail, RoutineRunList } from "../../../src/shared/routineRuns";
+import type { ImageGen, ImageSettings, ImageSettingsPatch, ImageTestResult } from "../../../src/shared/imageGen";
 
 export type SkillUpload = { filename: string; data: string; replace?: string[] };
 export type SkillImportResult = { added: string[]; conflicts: string[] };
@@ -905,7 +905,7 @@ export type ChatContext = {
   messages?: number;
   toolCount?: number;
   subagentCount?: number;
-  cache?: import("../features/chat/cacheWindow").ChatCacheState;
+  cache?: import("../../../src/shared/cacheWindow").ChatCacheState;
   updatedAt?: number;
 };
 /** A person's saved message pin in a chat ("message-pins-v1"). */
@@ -913,7 +913,7 @@ export type MessagePin = { index: number; preview: string; time?: number; fork?:
 /** A chat as lists show it. Its messages arrive in a ChatDetail when the chat is open. */
 export type ChatSummary = {
   /** Only navigation references to outstanding decisions, never the form or its data. */
-  inboxActions?: import("../../../desktop/src/shared/inboxDecisions").InboxAction[];
+  inboxActions?: import("../../../src/shared/inboxDecisions").InboxAction[];
   waitingForOwner?: boolean;
   hostDispatch?: true;
   main?: boolean;
@@ -2093,7 +2093,7 @@ export type BackgroundSyncSettings = {
   mac?: { imessage?: BackgroundSyncSetting; mail?: BackgroundSyncSetting };
   composio?: Record<string, BackgroundSyncSetting>;
 };
-export type SourceRecordType = import("../../../desktop/src/shared/sourceTrust").SourceRecordType;
+export type SourceRecordType = import("../../../src/shared/sourceTrust").SourceRecordType;
 export type ProactiveCoverageGap = { domain: SourceRecordType; message: string; firstSeenAt: number; lastSeenAt: number; count: number };
 export type McpServer = {
   id: string;
@@ -2305,11 +2305,11 @@ export type Preferences = {
   /** Synced agent carousel order ("sync-settings-v1"): bot IDs or canonical `serverId::botId` refs. */
   carouselOrder?: string[];
   /** Saved views of the Usage screen, synced across devices: a name, tab, harness and range each. */
-  usageViews?: import("../features/usage/view").UsageView[];
+  usageViews?: import("../../../src/shared/usageView").UsageView[];
   /** Synced order of the chips over Threads ("sync-settings-v1"): "all", "unread", "running", "archived", "section:<id>". The leftmost is the view Threads opens on. */
   chatChipOrder?: string[];
   /** The person's saved task filters ("task-factory-v1"), synced with the desktop app. */
-  taskFilters?: import("../features/work/factory").SavedTaskFilter[];
+  taskFilters?: import("../../../src/shared/taskFactory").SavedTaskFilter[];
   teamwork?: boolean;
   /** On (the default): bots learn from the owner's corrections and their own failures. Each bot has its own switch too. Missing on an older computer. */
   selfImprovement?: boolean;
@@ -2353,11 +2353,11 @@ export type Preferences = {
   /** The Botkins harness's model meter ("usage-cost-v2"): auto (frontier models), on or off. */
   modelMeter?: "auto" | "on" | "off";
   /** The engine that runs the Botkins harness: next (the default) or standard. Missing on an older computer. */
-  harnessEngine?: import("../../../desktop/src/shared/harnessEngine").HarnessEngine;
+  harnessEngine?: import("../../../src/shared/harnessEngine").HarnessEngine;
   harnessPicked?: boolean;
   harnessEnginePicked?: boolean;
   harnessDefaultsVersion?: number;
-  harnessMigrationNotice?: import("../../../desktop/src/shared/harnessEngine").HarnessMigrationNotice | null;
+  harnessMigrationNotice?: import("../../../src/shared/harnessEngine").HarnessMigrationNotice | null;
   /** Per-model price overrides, USD per 1M tokens ("usage-cost-v2"). */
   pricing?: { overrides?: Record<string, { input: number; output: number; cacheRead?: number; cacheWrite?: number }> };
   /** Tools that run in Botkins on a Mac, switched there only: iMessage and Mail. Missing on an older computer or one that isn't a Mac. */
@@ -2489,7 +2489,7 @@ export type FileFind = { path: string; query: string; items: FileMatch[]; more: 
 /** `cacheHitRate`: read from cache ÷ (uncached input + read + written), null when no run counts it. Both cache fields are absent from an older computer. */
 /** How the turns of a usage row went. Absent from an older computer. */
 export type UsagePerformance = { medianMs: number | null; firstTokenMs: number | null; firstTokenSamples?: number; toolsPerTurn: number | null; finished: number; failed: number; stopped: number; interrupted: number };
-export type UsageTotals = { turns: number; input: number; output: number; cacheRead: number; cacheWrite?: number; cost: number; aiCredits?: number; priced: number; cacheHitRate?: number | null; performance?: UsagePerformance } & Partial<Pick<import("../features/usage/view").Totals, "apiCost" | "apiPriced" | "billing" | "fastTurns" | "fastApiCost" | "longContext" | "longContextCost" | "cacheSaved" | "unpriced">>;
+export type UsageTotals = { turns: number; input: number; output: number; cacheRead: number; cacheWrite?: number; cost: number; aiCredits?: number; priced: number; cacheHitRate?: number | null; performance?: UsagePerformance } & Partial<Pick<import("../../../src/shared/usageView").Totals, "apiCost" | "apiPriced" | "billing" | "fastTurns" | "fastApiCost" | "longContext" | "longContextCost" | "cacheSaved" | "unpriced">>;
 export type UsageReport = {
   days: number;
   totals: UsageTotals;
@@ -2511,11 +2511,11 @@ export type UsageReport = {
   /** The custom range the report covers, and whether its chart is by hour or by day. */
   range?: { from: number; to: number };
   bucket?: "hour" | "day";
-} & Pick<import("../features/usage/view").Report, "group" | "byGroup" | "topChats" | "tips" | "botId" | "chatId" | "billing" | "decisions" | "context" | "byChatContext">;
+} & Pick<import("../../../src/shared/usageView").Report, "group" | "byGroup" | "topChats" | "tips" | "botId" | "chatId" | "billing" | "decisions" | "context" | "byChatContext">;
 /** What a usage report or its export is narrowed to, and its grouping ("usage-cost-v2": more than a harness). */
-export type UsageFilter = { harness?: string; botId?: string; chatId?: string; billing?: import("../features/usage/view").BillingKind; group?: import("../features/usage/view").UsageGroup; /** A custom range ("usage-range-v1"): ms since 1970. */ range?: { from: number; to: number } };
+export type UsageFilter = { harness?: string; botId?: string; chatId?: string; billing?: import("../../../src/shared/usageView").BillingKind; group?: import("../../../src/shared/usageView").UsageGroup; /** A custom range ("usage-range-v1"): ms since 1970. */ range?: { from: number; to: number } };
 /** One turn of the ledger ("usage-cost-v2", desktop/usage.mjs turnRow). `apiCost` null is unpriced. */
-export type UsageTurn = { runId: string; chatId: string; title?: string; botId?: string; time: number; model: string; harness: string; billing: import("../features/usage/view").BillingKind; input: number; output: number; cacheRead: number; cacheWrite: number; cacheHitRate: number | null; requests: number | null; apiCost: number | null; cost: number | null; aiCredits?: number; speed?: "fast" | "ultrafast"; cacheSaved?: number; durationMs: number | null };
+export type UsageTurn = { runId: string; chatId: string; title?: string; botId?: string; time: number; model: string; harness: string; billing: import("../../../src/shared/usageView").BillingKind; input: number; output: number; cacheRead: number; cacheWrite: number; cacheHitRate: number | null; requests: number | null; apiCost: number | null; cost: number | null; aiCredits?: number; speed?: "fast" | "ultrafast"; cacheSaved?: number; durationMs: number | null };
 /** One chat's usage ("usage-cost-v2"): the /cost data. */
 export type ChatUsage = { chatId: string; title: string; botId: string; botName: string; totals: UsageTotals; latest: UsageTurn | null; turns: UsageTurn[] };
 /** The Usage screen's export ("usage-export-v1"): this view or the full report, as CSV, PNG or HTML, portrait or landscape. */
@@ -2680,7 +2680,7 @@ export type ProactiveBot = Partial<ProactiveBotSettings> & {
   };
 };
 export type ProactivePart = { chatMode?: "main" | "new"; enabled: boolean; bots: Record<string, ProactiveBot | undefined> };
-export type ProactiveLog = import("../../../desktop/src/shared/proactiveLog").ProactiveLog;
+export type ProactiveLog = import("../../../src/shared/proactiveLog").ProactiveLog;
 export type ProactiveTraceSource = { tool: string; evidenceId: string; url?: string };
 export type ProactiveTraceVerification = {
   status?: string;
@@ -4157,9 +4157,9 @@ export type Calls = {
   usageTurns(options?: { chatId?: string; botId?: string; limit?: number }): UsageTurn[];
   /** One chat's usage, the /cost data. Needs "usage-cost-v2". */
   chatUsage(chatId: string, options?: { limit?: number }): ChatUsage;
-  chatCache(chatId: string, options?: { limit?: number }): import("../features/chat/cacheWindow").ChatCacheReport;
+  chatCache(chatId: string, options?: { limit?: number }): import("../../../src/shared/cacheWindow").ChatCacheReport;
   /** Where prices come from, the overrides, and with a model its price. Needs "usage-cost-v2". */
-  usagePrices(model?: string): import("../features/usage/view").PriceInfo;
+  usagePrices(model?: string): import("../../../src/shared/usageView").PriceInfo;
   /** The usage table of 7, 30 or 90 days as the text of a .csv file. Needs "files-v1". */
   exportUsageText(days: number, filter?: UsageFilter): SharedFile;
   /** The Usage screen's export as a file. Needs "usage-export-v1". */

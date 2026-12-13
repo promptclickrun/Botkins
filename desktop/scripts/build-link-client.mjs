@@ -1,8 +1,8 @@
 // Makes desktop/remote/link-client.mjs: the link's client library, for this app as a client of
 // another computer's Botkins (desktop/link/CONTRACT.md).
 //
-// The library is the phone app's (`src/link/` in its repo). It is copied here as it is, into
-// desktop/remote/client/, and never edited: a change is made there, then this script is run again.
+// The library is the phone app's (`src/link/` in its repo). Never edit the copy in
+// desktop/remote/client/. Only the type-only paths to shared desktop sources differ.
 // The main process is plain JavaScript, so the copy is compiled into one file together with the
 // small crypto packages it uses (taken from the phone repo's own node_modules, so both apps run
 // the same versions). The file says which sources it was made from; test/remote.test.mjs checks
@@ -27,7 +27,17 @@ const source = process.argv[2] ? from : copy;
 const names = readdirSync(source).filter((name) => name.endsWith(".ts")).sort();
 assert.deepEqual(names, Object.keys(approved).sort(), "The approved link client file list changed.");
 const files = names.map((name) => {
-  const bytes = readFileSync(join(source, name));
+  let bytes = readFileSync(join(source, name));
+  if (name === "types.ts" && source !== copy) {
+    assert.equal(createHash("sha256").update(bytes).digest("hex"), "6ea262489e250c907533ca52588e02a4e5c5e9fd3dff640838e909b3cba2fc1e", "Review changed phone type imports before updating the desktop copy");
+    // The phone re-exports these three modules. The desktop build needs the
+    // original shared definitions, even when there is no sibling mobile tree.
+    bytes = Buffer.from(bytes.toString("utf8")
+      .replaceAll('"../../../desktop/src/shared/', '"../../../src/shared/')
+      .replaceAll('"../features/chat/cacheWindow"', '"../../../src/shared/cacheWindow"')
+      .replaceAll('"../features/usage/view"', '"../../../src/shared/usageView"')
+      .replaceAll('"../features/work/factory"', '"../../../src/shared/taskFactory"'));
+  }
   assert.equal(createHash("sha256").update(bytes).digest("hex"), approved[name], "Unapproved link client source: " + name);
   return { name, bytes };
 });
