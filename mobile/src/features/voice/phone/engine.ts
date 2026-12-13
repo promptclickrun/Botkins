@@ -4,8 +4,11 @@
 // older iPhone build) nothing runs here and every plan is the computer.
 import { create } from "zustand";
 import { PhoneSpeech } from "../../../../modules/botkins-speech";
+import { hostView } from "@/state/link";
 import { useApp } from "@/state/store";
+import { unscopeId } from "@/state/unified";
 import { setPhoneHasLocal } from "../choices";
+import { resolveVoiceHost } from "../state";
 import { fitsPhone, installPlan, PHONE_MODELS, type PhoneModel, phoneModel, type PhoneUse } from "./catalog";
 import { choiceFor, resolveRun, type RunPlan, useRunChoices } from "./runLocation";
 
@@ -76,16 +79,33 @@ const without = <T,>(jobs: Record<string, T>, id: string) => {
   return next;
 };
 
+/** A specific computer (or the active Settings host when omitted): its id scopes choices and its name is shown in fallbacks. */
+export function hostInfo(hostId?: string | null): { id: string | null; name: string } {
+  const id = hostId !== undefined ? hostId : resolveVoiceHost();
+  const state = useApp.getState();
+  if (!id) return { id: null, name: state.pairing?.name || state.parts.meta?.name || "Your computer" };
+  if (state.unified) {
+    const view = hostView(id);
+    const name = view.pairing?.name || view.parts.meta?.name || state.pairings.find((p) => p.serverId === id)?.name || "Your computer";
+    return { id, name };
+  }
+  const paired = state.pairing?.serverId === id ? state.pairing : state.pairings.find((p) => p.serverId === id);
+  const metaName = state.pairing?.serverId === id ? state.parts.meta?.name : undefined;
+  return { id, name: paired?.name || metaName || "Your computer" };
+}
+
 /** The computer this phone is using: its id scopes the choices, its name is what a row says. */
 export function currentHost(): { id: string | null; name: string } {
-  const state = useApp.getState();
-  return { id: state.pairing?.serverId ?? null, name: state.pairing?.name || state.parts.meta?.name || "Your computer" };
+  return hostInfo();
 }
 
 /** Where `use` runs for this bot now. Not a local model on the computer's side: the caller asks only when the provider is local. */
-export function planFor(botId: string | undefined, use: PhoneUse): RunPlan & { modelName?: string } {
-  const host = currentHost();
-  const choice = choiceFor(useRunChoices.getState(), host.id, botId, use);
+export function planFor(botId: string | undefined, use: PhoneUse, hostId?: string | null): RunPlan & { modelName?: string } {
+  const targetHost = resolveVoiceHost(hostId !== undefined || botId ? { ...(hostId !== undefined && { hostId }), ...(botId && { botId }) } : undefined);
+  const host = hostInfo(targetHost);
+  const choices = useRunChoices.getState();
+  const rawBotId = botId ? unscopeId(botId) : undefined;
+  const choice = choiceFor(choices, host.id, botId, use) ?? (rawBotId && rawBotId !== botId ? choiceFor(choices, host.id, rawBotId, use) : undefined);
   const plan = resolveRun(
     choice,
     {

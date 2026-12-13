@@ -5,8 +5,8 @@
 import type { DeviceSources, LiveContext } from "@/link/types";
 
 export type LiveLocation = NonNullable<LiveContext["location"]>;
-/** The most the call waits for the location. */
-export const LOCATION_WAIT_MS = 1500;
+/** Tight bound for optional location context on live call startup. */
+export const LOCATION_WAIT_MS = 250;
 const PLACE_MAX = 120;
 
 /** Whether this phone lets live voice say where the person is. */
@@ -37,12 +37,52 @@ export function locationFor(latitude: number, longitude: number, address?: Addre
  * The context for a call. `read` finds the location; it is asked only when the switch is on, and
  * only what it gives within `wait` is used. Never throws.
  */
-export async function liveContext(sources: DeviceSources | undefined, read: () => Promise<LiveLocation | null>, wait = LOCATION_WAIT_MS): Promise<LiveContext | undefined> {
+export async function liveContext(
+  sources: DeviceSources | undefined,
+  read: (waitMs?: number) => Promise<LiveLocation | null>,
+  wait = LOCATION_WAIT_MS,
+): Promise<LiveContext | undefined> {
   if (!locationOn(sources)) return undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const location = await Promise.race([read().catch(() => null), new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), wait)))]);
+    const location = await Promise.race([
+      Promise.resolve().then(() => read(wait)).catch(() => null),
+      new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), wait))),
+    ]);
     return location ? { location } : undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Loads consent prefs and optional location under one shared deadline so slow storage or GPS
+ * never serializes call startup, while strictly preserving Location consent.
+ */
+export async function boundedLiveContext(
+  loadSources: () => Promise<DeviceSources | undefined>,
+  read: (remainingMs: number) => Promise<LiveLocation | null>,
+  wait = LOCATION_WAIT_MS,
+): Promise<LiveContext | undefined> {
+  const deadline = Date.now() + wait;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+  try {
+    const sources = await Promise.race([
+      loadSources().catch(() => undefined),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          resolve(undefined);
+        }, wait);
+      }),
+    ]);
+    clearTimeout(timer);
+    timer = undefined;
+    if (timedOut || !locationOn(sources)) return undefined;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return undefined;
+    return await liveContext(sources, () => read(remaining), remaining);
   } finally {
     clearTimeout(timer);
   }

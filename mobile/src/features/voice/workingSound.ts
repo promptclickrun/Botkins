@@ -2,9 +2,9 @@
 // desktop/src/shared/workingSound.ts. This file adds the phone's player: expo-audio, in the voice
 // audio session (the one a reply plays in), so the reply never ducks it or is cut by a change of session.
 import type { BotVoice, VoiceSettings } from "@/link/types";
-import { useApp } from "@/state/store";
 import { DEFAULT_WORKING_LEVEL, WORKING_SOUND_CAPABILITY, WorkingSound, workingLevelFor, type WorkingLevel, type WorkingPlayer } from "../../../../desktop/src/shared/workingSound";
 import { audioModule } from "./native";
+import { voiceBotsFor, voiceCapability, voiceSettings, type VoiceHostTarget } from "./state";
 
 export * from "../../../../desktop/src/shared/workingSound";
 
@@ -80,11 +80,19 @@ export const talkWorkingSound = new WorkingSound(new PhonePlayer(replySession));
 /** For live voice: it plays in the call's own session. */
 export const liveWorkingSound = new WorkingSound(new PhonePlayer(null));
 
-export const workingSoundSupported = () => !!useApp.getState().parts.meta?.capabilities?.includes(WORKING_SOUND_CAPABILITY);
+export const workingSoundSupported = (target?: VoiceHostTarget) => voiceCapability(WORKING_SOUND_CAPABILITY, target);
 
-/** The level for a bot: its own over Settings › Voice, both kept on the computer. Normal when the computer has neither. */
-export function phoneWorkingLevel(botId: string | undefined, voice: VoiceSettings | undefined = useApp.getState().parts.voice, bots: { id: string; voice?: BotVoice }[] | undefined = useApp.getState().parts.bots): WorkingLevel {
-  if (!workingSoundSupported()) return DEFAULT_WORKING_LEVEL;
-  const own = botId ? bots?.find((bot) => bot.id === botId)?.voice?.working : undefined;
-  return workingLevelFor(voice?.working?.level, own);
+/** The level for a bot: its own over Settings › Voice, both kept on its computer. Normal when the computer has neither. */
+export function phoneWorkingLevel(
+  botId: string | undefined,
+  voice?: VoiceSettings,
+  bots?: { id: string; voice?: BotVoice }[],
+  hostId?: string | null,
+): WorkingLevel {
+  const target: VoiceHostTarget | undefined = hostId !== undefined || botId ? { ...(hostId !== undefined && { hostId }), ...(botId && { botId }) } : undefined;
+  if (!workingSoundSupported(target)) return DEFAULT_WORKING_LEVEL;
+  const resolvedVoice = voice !== undefined ? voice : voiceSettings(target);
+  const resolvedBots = bots !== undefined ? bots : voiceBotsFor(target);
+  const own = botId ? resolvedBots?.find((bot) => bot.id === botId)?.voice?.working : undefined;
+  return workingLevelFor(resolvedVoice?.working?.level, own);
 }

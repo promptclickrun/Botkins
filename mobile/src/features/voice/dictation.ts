@@ -5,15 +5,15 @@
 // recording here with Parakeet; when it can't, the computer reads it and the person is told.
 import { useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
-import { api } from "@/state/link";
+import { callHost } from "@/state/link";
 import { showToast } from "@/state/store";
 import { hasSpeech } from "./clip";
 import { audioModule, canRecognize, canRecord, fileSystemModule, recognitionModule } from "./native";
 import { nextPhrase } from "./speakable";
 import { stopSpeech } from "./tts";
-import { sttProvider, useSttProvider, voiceSettings } from "./state";
+import { isVoiceHostActive, resolveVoiceHost, sttProvider, useSttProvider, voiceSettings } from "./state";
 import { encodeWav, pcm16ToMono, STT_RATE } from "../../../link-host/wav.mjs";
-import { currentHost, planFor, transcribeOnPhone } from "./phone/engine";
+import { hostInfo, planFor, transcribeOnPhone } from "./phone/engine";
 import { phoneProblem, phoneProblemOf, type VoiceProblem } from "./phase";
 
 /** The longest recording sent to the computer, in seconds. */
@@ -39,8 +39,17 @@ function fail(handlers: Handlers, problem: VoiceProblem) {
   sayFailed(handlers, phoneProblem(problem));
 }
 
+/** Sends audio to the pinned computer for transcription without falling back across computers. */
+async function transcribeOnHost(
+  hostId: string | null,
+  payload: { audio: string; format: "wav" | "m4a"; language?: string },
+): Promise<{ text: string }> {
+  if (!hostId || !isVoiceHostActive(hostId)) throw new Error("That computer is not connected.");
+  return callHost<{ text: string }>(hostId, "link.voice.transcribe", payload);
+}
+
 /** The phone's recognizer. */
-async function startOnPhone(handlers: Handlers): Promise<Session | null> {
+async function startOnPhone(handlers: Handlers, hostId?: string | null): Promise<Session | null> {
   const module = recognitionModule()?.ExpoSpeechRecognitionModule;
   if (!module) return null;
   const permission = await module.requestPermissionsAsync().catch(() => null);
@@ -55,7 +64,7 @@ async function startOnPhone(handlers: Handlers): Promise<Session | null> {
   let onDevice = false;
   let heard = false;
   let restarting = false;
-  const language = voiceSettings()?.stt.language;
+  const language = voiceSettings(hostId !== undefined ? { hostId } : undefined)?.stt.language;
   const begin = (local: boolean) =>
     module.start({
       lang: language || undefined,
@@ -162,7 +171,7 @@ export const needsPcmRecording = (os: string, provider: string) => os === "andro
  * here (link-host/wav.mjs). The computer also converts any other WAV, so a phone that gets another
  * rate from its microphone still works.
  */
-async function startPcmRecording(handlers: Handlers): Promise<Session | null> {
+async function startPcmRecording(handlers: Handlers, hostId: string | null): Promise<Session | null> {
   const audio = audioModule();
   const StreamClass = (audio?.AudioModule as unknown as { AudioStream?: new (options: { sampleRate: number; channels: number; encoding: string }) => PcmStream } | undefined)?.AudioStream;
   if (!audio || !StreamClass) {
@@ -227,8 +236,8 @@ async function startPcmRecording(handlers: Handlers): Promise<Session | null> {
         at += part.length;
       }
       const wav = encodeWav(joined, rate);
-      const language = voiceSettings()?.stt.language;
-      const { text } = await api["link.voice.transcribe"]({ audio: toBase64(wav), format: "wav", language: language || undefined });
+      const language = voiceSettings(hostId ? { hostId } : undefined)?.stt.language;
+      const { text } = await transcribeOnHost(hostId, { audio: toBase64(wav), format: "wav", language: language || undefined });
       if (text.trim()) handlers.onText(text.trim(), true);
     } catch (error) {
       sayFailed(handlers, phoneProblemOf(error, "transcribe-failed"));
@@ -264,23 +273,36 @@ function toBase64(bytes: Uint8Array): string {
  * The text of a recording: Parakeet on this phone when a local model runs here for the bot, else
  * the computer. A phone that fails hands the same recording to the computer and says so.
  */
-async function readRecording(uri: string, data: () => Promise<string>, format: "wav" | "m4a", botId: string | undefined): Promise<string> {
-  const language = voiceSettings()?.stt.language || undefined;
-  const plan = sttProvider() === "local" && format === "wav" ? planFor(botId, "dictation") : ({ where: "host" } as const);
+async function readRecording(
+  uri: string,
+  data: () => Promise<string>,
+  format: "wav" | "m4a",
+  botId: string | undefined,
+  hostId: string | null,
+): Promise<string> {
+  const voice = voiceSettings(hostId ? { hostId } : undefined);
+  const language = voice?.stt.language || undefined;
+  const plan = sttProvider(voice) === "local" && format === "wav" ? planFor(botId, "dictation", hostId) : ({ where: "host" } as const);
   if (plan.where === "phone") {
     try {
       return await transcribeOnPhone(plan.model, uri, language);
     } catch {
-      showToast("This phone couldn't read that. Using " + currentHost().name + ".");
+      showToast("This phone couldn't read that. Using " + hostInfo(hostId).name + ".");
     }
   } else if ("fallback" in plan && plan.fallback) showToast(plan.fallback);
-  const { text } = await api["link.voice.transcribe"]({ audio: await data(), format, language });
+  const { text } = await transcribeOnHost(hostId, { audio: await data(), format, language });
   return text;
 }
 
 /** Records and sends the recording to the computer, or reads it on this phone. */
-async function startRecording(handlers: Handlers, botId?: string): Promise<Session | null> {
-  if (needsPcmRecording(Platform.OS, sttProvider())) return startPcmRecording(handlers);
+async function startRecording(handlers: Handlers, botId?: string, hostId?: string | null): Promise<Session | null> {
+  const targetHost = hostId !== undefined ? hostId : resolveVoiceHost(botId ? { botId } : undefined);
+  if (!targetHost || !isVoiceHostActive(targetHost)) {
+    sayFailed(handlers, "That computer is not connected.");
+    return null;
+  }
+  const provider = sttProvider(voiceSettings({ hostId: targetHost }));
+  if (needsPcmRecording(Platform.OS, provider)) return startPcmRecording(handlers, targetHost);
   const audio = audioModule();
   const fs = fileSystemModule();
   if (!audio || !fs) return null;
@@ -356,7 +378,7 @@ async function startRecording(handlers: Handlers, botId?: string): Promise<Sessi
       }
       // A tap, or a clip as quiet as the room: a speech model would make up a word for it. Without metering only the length is known.
       if (!hasSpeech(Date.now() - started, metered ? peak : 1)) return;
-      const text = await readRecording(uri, () => new fs.File(uri).base64(), Platform.OS === "ios" ? "wav" : "m4a", botId);
+      const text = await readRecording(uri, () => new fs.File(uri).base64(), Platform.OS === "ios" ? "wav" : "m4a", botId, targetHost);
       if (text.trim()) handlers.onText(text.trim(), true);
     } catch (error) {
       sayFailed(handlers, phoneProblemOf(error, "transcribe-failed"));
@@ -378,12 +400,26 @@ async function startRecording(handlers: Handlers, botId?: string): Promise<Sessi
 }
 
 /** Whether this build can listen with the chosen provider (the phone's recognizer, or a recording for the computer). */
-export const canListen = () => (sttProvider() === "device" ? canRecognize() : canRecord());
+export function canListen(botId?: string, hostId?: string | null): boolean {
+  if (botId !== undefined || hostId !== undefined) {
+    const targetHost = resolveVoiceHost({ ...(hostId !== undefined && { hostId }), ...(botId && { botId }) });
+    if (!targetHost || !isVoiceHostActive(targetHost)) return false;
+    return sttProvider(voiceSettings({ hostId: targetHost })) === "device" ? canRecognize() : canRecord();
+  }
+  return sttProvider() === "device" ? canRecognize() : canRecord();
+}
 
 /** Starts listening with the chosen provider, for `botId` when a bot is listening. Resolves to null when it could not start (`failed`, or a toast, said why). */
-export function listen(handlers: Handlers, botId?: string): Promise<Session | null> {
+export function listen(handlers: Handlers, botId?: string, hostId?: string | null): Promise<Session | null> {
   stopSpeech();
-  return sttProvider() === "device" ? startOnPhone(handlers) : startRecording(handlers, botId);
+  const hasTarget = botId !== undefined || hostId !== undefined;
+  const targetHost = resolveVoiceHost(hasTarget ? { ...(hostId !== undefined && { hostId }), ...(botId && { botId }) } : undefined);
+  if (hasTarget && (!targetHost || !isVoiceHostActive(targetHost))) {
+    sayFailed(handlers, "That computer is not connected.");
+    return Promise.resolve(null);
+  }
+  const provider = sttProvider(voiceSettings(targetHost ? { hostId: targetHost } : undefined));
+  return provider === "device" ? startOnPhone(handlers, targetHost) : startRecording(handlers, botId, targetHost);
 }
 
 export type DictationState = { available: boolean; listening: boolean; level: number; start(): void; stop(): void };

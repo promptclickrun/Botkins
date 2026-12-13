@@ -12,7 +12,7 @@ import { chatAccess } from "./chatAccess";
 import { canListen, type Handlers, listen, type Session } from "./dictation";
 import { askBot } from "./live/askBot";
 import { LOOK_AT_PHONE, NO_REPLY, STILL_WORKING } from "./live/askBot";
-import { sttProvider } from "./state";
+import { isVoiceHostActive, resolveVoiceHost, sttProviderFor } from "./state";
 import { speakText, stopSpeech, useSpeakingNow } from "./tts";
 import { phoneWorkingLevel, talkWorkingSound } from "./workingSound";
 import type { TalkPhase } from "./phase";
@@ -33,20 +33,30 @@ const LOUD = 0.5;
 let generation = 0;
 let session: Session | null = null;
 let releaseBackgroundHold: (() => void) | null = null;
+let releaseHostWatch: (() => void) | null = null;
 
-export const canTalk = canListen;
+export const canTalk = (botId?: string) => canListen(botId);
 
 /** Starts talking in a chat (ending a talk somewhere else). */
-export function startTalk(chatId: string) {
+export function startTalk(chatId: string, botId?: string) {
   endTalk();
-  if (!canListen()) {
+  const resolvedBotId = botId ?? useApp.getState().parts.chats?.find((chat) => chat.id === chatId)?.botId;
+  const hostId = resolveVoiceHost({ chatId, botId: resolvedBotId });
+  if (!hostId || !isVoiceHostActive(hostId)) {
+    showToast("That computer is not connected.", "error");
+    return;
+  }
+  if (!canListen(resolvedBotId, hostId)) {
     showToast("This needs the newest Botkins app.", "error");
     return;
   }
   const mine = ++generation;
   releaseBackgroundHold ??= holdBackgroundLink("voice");
+  releaseHostWatch = useApp.subscribe(() => {
+    if (generation === mine && !isVoiceHostActive(hostId)) failTalk("That computer is not connected.");
+  });
   useTalk.setState({ chatId, phase: "listening", heard: "", level: 0, problem: "" });
-  void loop(chatId, () => generation === mine);
+  void loop(chatId, hostId, resolvedBotId, () => generation === mine && isVoiceHostActive(hostId));
 }
 
 /** Ends the talk: stops listening and stops what is being read. */
@@ -69,6 +79,8 @@ export function clearTalkProblem() {
 
 function stopTalk() {
   generation++;
+  releaseHostWatch?.();
+  releaseHostWatch = null;
   releaseBackgroundHold?.();
   releaseBackgroundHold = null;
   session?.cancel();
@@ -82,13 +94,13 @@ export function skipToListening() {
   if (useTalk.getState().phase === "speaking") stopSpeech();
 }
 
-async function loop(chatId: string, alive: () => boolean) {
+async function loop(chatId: string, hostId: string, initialBotId: string | undefined, alive: () => boolean) {
   // The bot reads in its own voice when it has one.
-  const botId = useApp.getState().parts.chats?.find((chat) => chat.id === chatId)?.botId;
+  const botId = initialBotId ?? useApp.getState().parts.chats?.find((chat) => chat.id === chatId)?.botId;
   let silent = 0;
   while (alive()) {
     useTalk.setState({ phase: "listening", heard: "", level: 0, problem: "" });
-    const said = await hearOnce(alive, botId);
+    const said = await hearOnce(alive, hostId, botId);
     if (!alive()) return;
     const failed = useTalk.getState().problem;
     if (failed) return failTalk(failed);
@@ -100,10 +112,10 @@ async function loop(chatId: string, alive: () => boolean) {
     silent = 0;
     useTalk.setState({ phase: "thinking", heard: said, level: 0 });
     // The bot works: a chime, then a quiet tick, unless the reply comes within the grace window.
-    talkWorkingSound.start(phoneWorkingLevel(botId));
+    talkWorkingSound.start(phoneWorkingLevel(botId, undefined, undefined, hostId));
     let reply: string;
     try {
-      reply = await askBot(said, chatAccess(chatId));
+      reply = await askBot(said, chatAccess(chatId, hostId));
     } finally {
       // The reply waits for the fade, so the two never overlap.
       await talkWorkingSound.stop();
@@ -113,18 +125,18 @@ async function loop(chatId: string, alive: () => boolean) {
     useTalk.setState({ phase: "speaking" });
     if (reply === LOOK_AT_PHONE) {
       // The bot asked for an approval or an answer: it is on the screen, and the talk stops for it.
-      await say("I need your answer on the screen.", alive, botId);
+      await say("I need your answer on the screen.", alive, hostId, botId);
       break;
     }
-    await say(reply === NO_REPLY ? "Done." : reply === STILL_WORKING ? "I'm still working on it. The answer will be in the chat." : reply, alive, botId);
+    await say(reply === NO_REPLY ? "Done." : reply === STILL_WORKING ? "I'm still working on it. The answer will be in the chat." : reply, alive, hostId, botId);
   }
   if (alive()) endTalk();
 }
 
 /** Listens for one turn of speech. Resolves with what was said, or "" when nothing was. */
-function hearOnce(alive: () => boolean, botId?: string): Promise<string> {
+function hearOnce(alive: () => boolean, hostId: string, botId?: string): Promise<string> {
   return new Promise((resolve) => {
-    const onPhone = sttProvider() === "device";
+    const onPhone = sttProviderFor({ hostId }) === "device";
     const finals: string[] = [];
     let partial = "";
     let spoke = false;
@@ -180,7 +192,7 @@ function hearOnce(alive: () => boolean, botId?: string): Promise<string> {
       if (!spoke) session?.cancel();
     }, NOTHING_MS);
     const longest = setTimeout(() => session?.stop(), LONGEST_MS);
-    void listen(handlers, botId).then(
+    void listen(handlers, botId, hostId).then(
       (started) => {
         if (!started) return finish();
         if (done || !alive()) return started.cancel();
@@ -192,7 +204,7 @@ function hearOnce(alive: () => boolean, botId?: string): Promise<string> {
 }
 
 /** Reads `text` aloud and resolves when it is over (or was stopped). */
-function say(text: string, alive: () => boolean, botId?: string): Promise<void> {
+function say(text: string, alive: () => boolean, hostId: string, botId?: string): Promise<void> {
   return new Promise((resolve) => {
     const id = "talk:" + Date.now();
     let started = false;
@@ -216,7 +228,7 @@ function say(text: string, alive: () => boolean, botId?: string): Promise<void> 
       if (!started) finish();
     }, 6000);
     const limit = setTimeout(finish, 10 * 60_000);
-    speakText(id, text, { quiet: true, botId });
+    speakText(id, text, { quiet: true, botId, hostId });
     check();
   });
 }

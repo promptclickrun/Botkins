@@ -1,10 +1,10 @@
 // What the rest of the app uses from voice: dictation into a field, reading text aloud, and
 // opening live voice. The chat composer and the messages call these; the screens are in this folder.
 import { router } from "expo-router";
-import { useApp } from "@/state/store";
+import { showToast } from "@/state/store";
 import { useDictationImpl } from "./dictation";
 import { canRecognize, canRecord } from "./native";
-import { liveProviderFor, useSttProvider, useVoiceSettings, useVoiceSupported, useBotVoiceSupported, voiceSupported } from "./state";
+import { isVoiceHostActive, liveProviderFor, resolveVoiceHost, useBotVoice, useBotVoiceSupported, useSttProvider, useVoiceSettings, useVoiceSupported, voiceSupported } from "./state";
 import { speakText, stopSpeech, useSpeakingNow } from "./tts";
 import { startLiveCall } from "./liveCall";
 import { startTalk } from "./talk";
@@ -45,24 +45,30 @@ export function useSpeaker(): Speaker {
 export { endTalk, skipToListening, startTalk, useTalk } from "./talk";
 export { TalkBar } from "./TalkBar";
 /** This build can listen with the chosen dictation, so the voice button can talk by turns. */
-export function useTalkReady(): boolean {
-  const provider = useSttProvider();
+export function useTalkReady(botId?: string): boolean {
+  const provider = useSttProvider(botId ? { botId } : undefined);
   return provider === "device" ? canRecognize() : canRecord();
 }
 
-/** Live voice can be opened: the computer supports voice and a live provider is chosen, for this bot or in Settings. */
+/** Live voice can be opened: the bot's computer supports voice and a live provider is chosen, for this bot or in Settings. */
 export function useLiveVoiceReady(botId?: string): boolean {
-  const supported = useVoiceSupported();
-  const voice = useVoiceSettings();
-  const own = useApp((state) => (botId ? state.parts.bots?.find((bot) => bot.id === botId)?.voice?.live : undefined));
-  const ownOn = useBotVoiceSupported();
+  const target = botId ? { botId } : undefined;
+  const supported = useVoiceSupported(target);
+  const voice = useVoiceSettings(target);
+  const ownOn = useBotVoiceSupported(target);
+  const own = useBotVoice(botId)?.live;
   return supported && !!voice && !!(ownOn && own?.provider ? own.provider : voice.live.provider);
 }
 
 /** The chat's voice button and the voice shortcut use the same mode. */
 export function startChatVoice(chatId: string, botId: string) {
+  const hostId = resolveVoiceHost({ chatId, botId });
+  if (!hostId || !isVoiceHostActive(hostId)) {
+    showToast("That computer is not connected.", "error");
+    return;
+  }
   if (liveProviderFor(botId)) openLiveVoice(chatId, botId);
-  else startTalk(chatId);
+  else startTalk(chatId, botId);
 }
 
 /**
@@ -70,7 +76,12 @@ export function startChatVoice(chatId: string, botId: string) {
  * the message box (VoiceDock.tsx). When live voice isn't set up yet, opens Settings › Voice instead.
  */
 export function openLiveVoice(chatId: string, botId: string) {
-  if (!voiceSupported() || !liveProviderFor(botId)) {
+  const hostId = resolveVoiceHost({ chatId, botId });
+  if (!hostId || !isVoiceHostActive(hostId)) {
+    showToast("That computer is not connected.", "error");
+    return;
+  }
+  if (!voiceSupported({ hostId }) || !liveProviderFor(botId)) {
     router.push("/settings/voice");
     return;
   }
