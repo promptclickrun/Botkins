@@ -7,6 +7,8 @@ import { Workspace } from "./starter.mjs";
 import { MAX_TASK_DETAILS, Tasks, STOP_IDLE_MS, taskNeedsPerson } from "../desktop/tasks.mjs";
 import { uploadReferences } from "../desktop/upload-references.mjs";
 import { remoteArgs } from "../desktop/link/methods.mjs";
+import { chatPart } from "../desktop/link/parts.mjs";
+import { callDividers } from "../src/shared/agentCalls.ts";
 
 function setup(t, reply = (prompt) => "Done: " + prompt.split("\n")[2]) {
   const dir = mkdtempSync(join(tmpdir(), "botkins-tasks-"));
@@ -1231,6 +1233,7 @@ test("a stale running handoff cannot revive a Later worker on restart", (t) => {
   const { ws, tasks, pip } = setup(t);
   const id = tasks.save({ title: "Parked", botId: pip, status: "ready" });
   const { origin, run } = handOff(ws, id, pip, Date.now() - 52 * 60 * 60 * 1000);
+  ws.chat(origin).messages.push({ role: "assistant", text: "Handed off", runId: run.id, time: run.time });
   const cached = ws.snapshot().childWork;
   assert.equal(cached[0].status, "running");
 
@@ -1243,10 +1246,40 @@ test("a stale running handoff cannot revive a Later worker on restart", (t) => {
   const again = new Workspace(ws.dir, async () => ({}), () => {});
   t.after(() => again.close());
   assert.equal(again.tasks.get(id).status, "later");
-  assert.deepEqual(again.snapshot().childWork, []);
+  const parked = again.snapshot();
+  assert.deepEqual(parked.childWork, []);
   assert.equal(again.childWorkDetail(origin, "h-" + id), null);
+  const dividers = (source) => callDividers(source, parked.bots).map(({ edge, live }) => [edge, live]);
+  const source = parked.runs.find((r) => r.id === run.id);
+  assert.deepEqual(dividers(source), [["called", false]]);
+  assert.equal(source.taskHandoffs[0].status, "later");
+  assert.deepEqual(dividers(chatPart(parked, origin).runs[0]), [["called", false]]);
   again.tasks.move(id, "ready");
-  assert.deepEqual(again.snapshot().childWork.map((row) => row.id), ["h-" + id]);
+  const ready = again.snapshot();
+  assert.deepEqual(ready.childWork.map((row) => row.id), ["h-" + id]);
+  assert.deepEqual(dividers(ready.runs.find((r) => r.id === run.id)), [["called", true]]);
+});
+
+test("a Later handoff tracks in-flight pipeline work, never an unrelated turn in its old chat", async (t) => {
+  const { ws, tasks, pip } = setup(t);
+  const id = tasks.save({ title: "Parked build", botId: pip, status: "later" });
+  const { origin } = handOff(ws, id, pip);
+  const chatId = ws.createChat(pip);
+  const run = { id: "unrelated", chatId, status: "Working", time: Date.now(), steps: [{ id: "other", name: "read" }] };
+  tasks.get(id).chatId = chatId;
+  ws.state.runs.unshift(run);
+  ws.active.set(chatId, { run });
+  t.after(() => ws.active.delete(chatId));
+  assert.deepEqual(ws.snapshot().childWork, []);
+  ws.pipelines.starting.add(id);
+  const [row] = ws.snapshot().childWork;
+  assert.equal(row?.status, "running");
+  assert.equal(row.stoppable, undefined);
+  assert.deepEqual(ws.childWorkDetail(origin, row.id).log, []);
+  await assert.rejects(ws.stopHelper(origin, row.id), /isn't working/);
+  ws.pipelines.starting.delete(id);
+  assert.deepEqual(ws.snapshot().childWork, []);
+  assert.equal(ws.childWorkDetail(origin, row.id), null);
 });
 
 test("a handed-off task that is deleted drops its notch row; the list never throws and other rows stay", async (t) => {
@@ -1268,7 +1301,6 @@ test("a handed-off task that is deleted drops its notch row; the list never thro
 
 test("Stop on a handed-off task from the chat that handed it off: the row and divider read stopped, in the grace period and after", async (t) => {
   const { childWorkList } = await import("../desktop/child-work.mjs");
-  const { callDividers } = await import("../src/shared/agentCalls.ts");
   const { ws, tasks, pip, waitForSend } = setupControllable(t);
   const id = tasks.save({ title: "Long job", botId: pip, status: "ready" });
   tasks.tick();

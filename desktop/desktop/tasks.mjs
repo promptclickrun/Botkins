@@ -207,7 +207,9 @@ export class Tasks {
     // A working task follows its recovered run through the normal completion listener.
     // A task stopped by the person keeps its idle grace window across restart unless already expired.
     const now = Date.now();
+    const parked = new Map();
     for (const task of ws.state.tasks) {
+      if (task.status === "later") parked.set(task.id, task);
       if (task.status !== "working") continue;
       if (ws.state.runs?.some((run) => (run.taskId === task.id || run.chatTaskId === task.id) && run.status === "Working")) continue;
       if (ws.pipelines?.canResumeShip?.(task)) continue;
@@ -218,6 +220,16 @@ export class Tasks {
         continue;
       }
       Object.assign(task, { status: "blocked", problem: "Botkins closed before this task finished." });
+    }
+    // An older origin run can still mark a parked task live. Repair it before either app reads the chat.
+    if (parked.size) {
+      for (const run of ws.state.runs ?? []) {
+        if (!run.taskHandoffs?.length) continue;
+        for (const handoff of run.taskHandoffs) {
+          const task = parked.get(handoff.taskId);
+          if (task) this.syncHandoff(task, handoff);
+        }
+      }
     }
     ws.events?.on("turn", ({ run }) => (run.taskId || run.chatTaskId) && this.finished(run));
     // A task's scratch folder goes when the task is done; a task sent back keeps it.
@@ -501,16 +513,18 @@ export class Tasks {
   syncHandoffs(task) {
     for (const r of this.ws.state.runs) {
       const handoff = r.taskHandoffs?.find((h) => h.taskId === task.id);
-      if (!handoff) continue;
-      Object.assign(handoff, { status: task.status, ...(task.chatId && { chatId: task.chatId }) });
-      // Stopped by the person: the board keeps it Working for a grace period, then Blocked. The chat that handed it
-      // off says "stopped" all along (desktop/child-work.mjs taskStopped).
-      if (taskStopped(task)) handoff.stopped = true;
-      else delete handoff.stopped;
-      // When the task first ended, so its end divider in the chat that handed it off keeps its place.
-      if (task.status === "done" || task.status === "archived" || task.status === "blocked" || handoff.stopped) handoff.finished ??= Date.now();
-      else delete handoff.finished;
+      if (handoff) this.syncHandoff(task, handoff);
     }
+  }
+  syncHandoff(task, handoff) {
+    Object.assign(handoff, { status: task.status, ...(task.chatId && { chatId: task.chatId }) });
+    // Stopped by the person: the board keeps it Working for a grace period, then Blocked. The chat that handed it
+    // off says "stopped" all along (desktop/child-work.mjs taskStopped).
+    if (taskStopped(task)) handoff.stopped = true;
+    else delete handoff.stopped;
+    // When the task first ended, so its end divider in the chat that handed it off keeps its place.
+    if (task.status === "done" || task.status === "archived" || task.status === "blocked" || handoff.stopped) handoff.finished ??= Date.now();
+    else delete handoff.finished;
   }
   /** The tasks a task waits on that are not finished yet: neither Done nor archived. One that was deleted is waited on no more. */
   waitingOn(task) {

@@ -430,9 +430,18 @@ function callRow(ws, run, call, ctx = null) {
   return row;
 }
 
-/** The newest run of a task's own chat: the work the called bot does for it. */
-const taskRun = (ws, task, hIdx = null) => {
-  if (!task) return undefined;
+/** A task chat can be reused for an unrelated turn. Only the linked turn can be stopped from the handoff. */
+export function activeHandoffRun(ws, task) {
+  const active = task?.chatId && ws.active?.get(task.chatId);
+  const run = active?.run;
+  if (!run || active.stopped || active.ended || run.status !== "Working") return;
+  if (run.chatId !== task.chatId || (task.runId && task.runId !== run.id)) return;
+  if (run.taskId === task.id || run.chatTaskId === task.id) return run;
+}
+
+/** History can supply steps for a queued or finished task, but cannot revive a parked worker. */
+const lastTaskRun = (ws, task, hIdx = null) => {
+  if (!task || task.status === "later") return undefined;
   if (hIdx) {
     return (
       (task.runId && hIdx.runsById.get(task.runId)) ||
@@ -458,18 +467,19 @@ export const taskStopped = (task) => (task.status === "working" && task.stoppedA
 function handoffRow(ws, run, handoff, ctx = null) {
   const hIdx = ctx ? ctx.handoffIndex() : null;
   const task = hIdx ? hIdx.tasksById.get(handoff.taskId) : handedTask(ws, handoff);
-  // The board lane takes precedence over an older handoff or cached row. Later keeps only the history.
-  if (!task || task.status === "later") return null;
-  const work = taskRun(ws, task, hIdx);
+  if (!task) return null;
+  const active = activeHandoffRun(ws, task);
+  const inFlight = !!active || ws.pipelines?.starting?.has(task.id);
+  // A follow-up can move its own task to Later before the turn ends.
+  if (task.status === "later" && !inFlight) return null;
+  const work = active ?? lastTaskRun(ws, task, hIdx);
   const steps = work?.steps ?? EMPTY_LIST;
   const last = steps.at(-1);
   const chat = ctx ? ctx.chatsById.get(run.chatId) : ws.state.chats.find((entry) => entry.id === run.chatId);
   const thread = task.threadChatId ? (ctx ? ctx.chatsById.get(task.threadChatId) : ws.state.chats.find((entry) => entry.id === task.threadChatId)) : undefined;
-  const working = !!task.chatId && ws.active?.get(task.chatId)?.run === work && work?.status === "Working";
-  const shipActive = Boolean(ws.pipelines?.starting?.has(task.id));
   const cacheKey = ctx?.cache ? `h:${run.id}:${handoff.id}` : null;
   if (cacheKey && ctx.seen) ctx.seen.add(cacheKey);
-  if (cacheKey && !working && !shipActive) {
+  if (cacheKey && !inFlight) {
     const hit = ctx.cache.get(cacheKey);
     if (hit) {
       const s = hit.sig;
@@ -516,7 +526,7 @@ function handoffRow(ws, run, handoff, ctx = null) {
     task.status === "done" ||
     task.prMerged === true ||
     String(task.prState ?? "").toUpperCase() === "MERGED" ||
-    ((Boolean(task.mergeCommit) || Boolean(task.mergedSha) || thread?.job?.state === "brought-in") && !working && !shipActive);
+    ((Boolean(task.mergeCommit) || Boolean(task.mergedSha) || thread?.job?.state === "brought-in") && !inFlight);
   const gate = !merged ? personGateOf(task) : null;
   // A stopped task reads stopped on the row that handed it off, in the grace period and after it.
   // A merged or finished task reads done; a person gate reads waiting with its reason.
@@ -526,7 +536,7 @@ function handoffRow(ws, run, handoff, ctx = null) {
   else if (task.status === "archived") status = "stopped";
   else if (task.status === "blocked") status = "failed";
   else if (gate) status = "waiting";
-  else if (task.status === "working" && !working && !shipActive && work && work.status !== "Working") {
+  else if (task.status === "working" && !inFlight && work && work.status !== "Working") {
     status = work.status === "Stopped" ? "stopped" : work.status === "Needs you" || work.status === "Failed" ? "failed" : "done";
   } else {
     status = TASK_STATUS[task.status] ?? "running";
@@ -559,10 +569,10 @@ function handoffRow(ws, run, handoff, ctx = null) {
     steps: steps.length,
     ...(detail && { detail }),
     ...(status === "waiting" && gate && { gateReason: gate.reason }),
-    ...(working && { stoppable: true }),
+    ...(active && { stoppable: true }),
     ...(resultPreview && { resultPreview }),
   };
-  if (cacheKey && ended && !working && !shipActive) {
+  if (cacheKey && ended && !inFlight) {
     ctx.cache.set(cacheKey, {
       sig: {
         scrubKey: ctx.scrubKey,
@@ -862,7 +872,7 @@ function handoffDetail(ws, run, handoff) {
   if (!row) return null;
   const scrub = scrubber(ws);
   const task = handedTask(ws, handoff);
-  const work = taskRun(ws, task);
+  const work = activeHandoffRun(ws, task) ?? lastTaskRun(ws, task);
   const prompt = scrub([task.title, task.body].filter(Boolean).join("\n\n"));
   const result = scrub(task.result);
   // The steps run in the task's own chat, which this chat's people may not see: no tool text crosses over (`more` is left off).
