@@ -194,13 +194,13 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
   const candidates = [];
   const counts = { verificationHeld: 0, deduped: 0, weak: 0, invalid: 0 };
   const unverifiedDomains = new Set();
-  let firstHoldReason = "";
+  let firstHold;
 
-  const hold = (trace, reason) => {
+  const hold = (trace, reason, detailCode) => {
     counts.verificationHeld++;
-    if (!firstHoldReason || reason === "verifier_unavailable") firstHoldReason = reason;
-    Object.assign(trace, { status: "held", filter: "verification", reason });
-    if (trace.verification?.status === "verified") trace.verification.status = "unverified";
+    const cause = { reason, ...(detailCode && { detailCode }) };
+    if (!firstHold || (reason === "verifier_unavailable" && !budgetReached)) firstHold = cause;
+    Object.assign(trace, { status: "held", filter: "verification", ...cause });
   };
   const dedupe = (trace) => {
     counts.deduped++;
@@ -214,15 +214,19 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     const validMethod = typeof proposal?.method === "string" && Object.hasOwn(METHODS, proposal.method) ? proposal.method : "";
     const candidateId = "cand_" + digest(String(i) + "\n" + validMethod + "\n" + validRefs.join(","));
     const verification = normalizeVerification(proposal);
-    const validEvidenceId = verification?.evidenceId && byId.has(verification.evidenceId) ? verification.evidenceId : "";
+    // The proposer can suggest which of its refs to inspect first. It can't add
+    // another source, veto a good binding or certify a claim with that hint.
+    const validEvidenceId = validRefs.includes(verification?.evidenceId) ? verification.evidenceId : "";
     const traceEntry = {
       id: candidateId,
       ...(validMethod && { method: validMethod }),
       refs: validRefs,
       status: "rejected",
+      ...(verification?.evidenceId && !validEvidenceId && { refIssue: "uncited_evidence_id" }),
       ...(verification && {
         verification: {
-          status: verification.status,
+          // Only a matching independent verdict below may mark a trace verified.
+          status: verification.status === "verified" ? "unverified" : verification.status,
           ...(validEvidenceId && { evidenceId: validEvidenceId }),
           ...(verification.pending && { pending: true }),
           ...(verification.rechecked && { rechecked: true }),
@@ -266,16 +270,19 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
       traceEntry.filter = "invalid";
       continue;
     }
-    if (verification?.evidenceId && !validRefs.includes(verification.evidenceId)) {
-      hold(traceEntry, "mismatched_primary_evidence");
-      continue;
-    }
     if (verification?.pending && !verification.rechecked && !isLead) {
       hold(traceEntry, "pending_unrechecked");
       continue;
     }
     if (["secondary_only", "unverified", "failed"].includes(verification?.status)) {
       hold(traceEntry, verification.status);
+      continue;
+    }
+    // Don't pay to verify an explicitly factual preparation idea from notes.
+    // Keep personal advice rankable and let alerts identify missing source domains.
+    if (!sources.includes("live") && !sources.includes("signal") &&
+        (isLead || (method === "prepare" && (verification?.status === "verified" || proposal.deadlineAt != null || proposal.timeSensitive === true)))) {
+      hold(traceEntry, isLead ? "unverified_lead" : "missing_primary_evidence", "personal_only");
       continue;
     }
     // A live read may contain many records. Wait for the verifier to bind the one in the alert.
@@ -296,7 +303,8 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     const fields = { title, why, next, ...(rationale && { rationale }), ...(offer && { offer: offer.label, request: offer.prompt }),
       ...(deadlineAt && { deadline: new Date(deadlineAt).toISOString() }) };
     const feedback = features.map((name) => [name, learning?.weights?.[name]]).filter(([, weight]) => weight);
-    const input = { id: candidateId, method, refs: validRefs, fields, lead: isLead, evidenceId: validEvidenceId || undefined,
+    const input = { id: candidateId, method, refs: validRefs, fields, lead: isLead,
+      evidenceId: validEvidenceId && (!sources.includes("live") || byId.get(validEvidenceId).kind === "live") ? validEvidenceId : undefined,
       recipe: recipe?.status, feedback: Object.fromEntries(feedback) };
     pending.push({ i, input, traceEntry, offer, deadlineAt, steps, features, localKey, wording });
   }
@@ -309,15 +317,16 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     const { id: candidateId, method, refs, fields: { title, why, next, rationale } } = input;
     const { sources } = traceEntry;
     const decision = decisions.get(candidateId);
+    if (decision?.repair) traceEntry.repair = decision.repair;
     if (!decision || decision.error) {
-      hold(traceEntry, decision?.error ?? "verifier_unavailable");
+      hold(traceEntry, decision?.error ?? "verifier_unavailable", decision?.detailCode);
       if (decision?.budgetReached) budgetReached = true;
       if (decision?.missingDomain) unverifiedDomains.add(decision.missingDomain);
       continue;
     }
     const { lead, evidenceId, domain } = decision;
     if (lead && (verifiedDomains.has(domain) || options.availablePrimaryDomains?.has(domain))) {
-      hold(traceEntry, "missing_primary_evidence");
+      hold(traceEntry, "missing_primary_evidence", "primary_available");
       continue;
     }
     if (lead) unverifiedDomains.add(domain);
@@ -375,7 +384,7 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
     filters.push({
       name: "verification",
       result: counts.verificationHeld > 0 ? "hold" : "pass",
-      ...(counts.verificationHeld > 0 && { count: counts.verificationHeld, reason: firstHoldReason }),
+      ...(counts.verificationHeld > 0 && { count: counts.verificationHeld, ...firstHold }),
     });
     filters.push({
       name: "dedupe",
@@ -387,7 +396,7 @@ export async function evaluateSuggestions(proposals, evidence, learning, recent 
   }
 
   const held = !winner && counts.verificationHeld > 0
-    ? { count: counts.verificationHeld, reason: firstHoldReason, ...(budgetReached && { budgetReached }) }
+    ? { count: counts.verificationHeld, ...firstHold, ...(budgetReached && { budgetReached }) }
     : null;
 
   return {

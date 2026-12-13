@@ -1654,6 +1654,7 @@ export class HillClimber {
         upkeepDailyCap: upkeepView.dailyCapUsd,
         upkeepSpendToday: upkeepView.dailySpendUsd,
         upkeepBudgetReached: upkeepView.capReached,
+        upkeepLearningPaused: upkeepView.learningPaused,
         upkeepRuns: upkeepView.runs,
         upkeepPasses: upkeepView.passes,
       }),

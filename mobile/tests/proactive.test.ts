@@ -12,6 +12,7 @@ import { proactivePatch } from "../link-host/proactive-rules.mjs";
 import { type FetchLike, LinkClient, checkJoin, pair, startJoin } from "../src/link/client";
 import { ALERT, isPaused, logWords, peopleOf, personLine, proactiveBots, proactiveOf, proactiveRules, proactiveStanding, proactiveSummary, recentLog, verificationWarning, WIZARD, WIZARD_STEPS, wizardPatch, wizardPeople, wizardReady, wizardStart } from "../src/features/bots/proactive";
 import type { ProactiveBot, ProactivePart } from "../src/link/types";
+import { isBudgetHold } from "../../desktop/src/shared/proactiveLog";
 
 const OWNER = { id: "owner", manages: true };
 
@@ -142,6 +143,14 @@ test("Proactive settings and Recent distinguish budget holds from unavailable ve
   assert.equal(verificationWarning(log[0]), logWords(held).detail);
   assert.match(logWords(capped).detail, /daily upkeep budget.*reached/i);
   assert.equal(verificationWarning(log[1]), logWords(capped).detail);
+  assert.match(logWords(capped).detail, /Self-improvement.*Daily upkeep limit/);
+  assert.equal(isBudgetHold(capped), true);
+  assert.equal(isBudgetHold({ ...held, detailCode: "budget_reached" }), true);
+  assert.equal(isBudgetHold(held), false);
+  assert.equal(isBudgetHold({ ...other, budgetReached: true }), false);
+  assert.match(verificationWarning({ ...held, detailCode: "provider_timeout" })!, /timed out/);
+  assert.match(logWords({ ...other, detailCode: "other_record" }).detail, /outside the cited record/);
+  for (const detailCode of ["toString", "PRIVATE"]) assert.equal(logWords({ ...held, detailCode }).detail, logWords(held).detail);
   assert.doesNotMatch(logWords(other).detail, /missing_primary_evidence|daily budget/);
   assert.equal(verificationWarning(log[2]), undefined);
   assert.equal(verificationWarning(undefined), undefined);
@@ -206,6 +215,13 @@ test("through the link: the owner sets anyone, a member only their own entry, ea
     const patId = idOf("Pat");
     await until(() => Array.isArray(sam.parts.bots) && !!sam.parts.proactive && !!pat.parts.proactive, "the members' parts");
     assert.ok(ownerParts.meta.capabilities.includes("proactive-team-v1"));
+    assert.ok(ownerParts.meta.capabilities.includes("upkeep-v1"));
+    for (const upkeepLimit of [0, 1.25, null]) {
+      await owner.call("setBotLearning", "bot-mira", { upkeepLimit });
+      const view = await owner.call<{ upkeepDailyCap: number }>("botLearning", "bot-mira");
+      assert.equal(view.upkeepDailyCap, upkeepLimit ?? 0.25);
+    }
+    await assert.rejects(sam.client.call("setBotLearning", "bot-mira", { upkeepLimit: 5 }));
     assert.deepEqual(sam.parts.proactive, { enabled: true, bots: {}, chatMode: "main" }, "the computer's switch is on from the start; no bot is set up");
 
     const ownMain = await owner.call<string>("mainChat", "bot-mira");

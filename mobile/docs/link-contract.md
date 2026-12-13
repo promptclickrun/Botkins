@@ -535,6 +535,8 @@ type AppUpdate = {
 
 ## A bot's Proactive agent (`proactive-agent-v2`)
 
+Held log entries and trace candidates can include a host-defined `detailCode`. For a budget hold (`budgetReached: true` or `detailCode: "budget_reached"`), owners with `self-improvement-v1` and `upkeep-v1` can open the bot's Daily upkeep limit. `botLearning` reports `upkeepLearningPaused: true` when learning has spent its share but verification can still run. Older hosts may omit these fields. Treat unknown codes as generic holds. Never show raw provider text.
+
 `setSourceRecordTypes(kind, target, types)` is owner-only. Use `mcp` with a server ID, `composio` with a toolkit slug or `mac` with a Mac source when `settings.sourceRecordTypes.mac` is present. `null` lets the upkeep model decide. An empty array permits leads only. A nonempty array selects primary record types. This does not enable background reads. A held check with `reason: "verifier_unavailable"` means the upkeep model could not return a usable verdict. The log entry includes `budgetReached: true` when the bot has reached its daily upkeep limit. The Link never sends its private evidence packet.
 
 Experimental. Each proactive bot has its own recipient, managed routine and gate. A clock tick checks for relevant changes and due work without using a model. Hosts with `proactive-learning-v1` also ground suggestions in personal context and learn from ratings.
