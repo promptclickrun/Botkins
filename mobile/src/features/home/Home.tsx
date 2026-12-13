@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { openChat } from "@/features/chat/navigate";
 import { openBotChat } from "@/features/chat/open";
+import { useWorkViewers } from "@/features/home/useWorkAccess";
 import { looksDangerous } from "@/features/chat/request/logic";
 import { isUnreadChat } from "@/features/chat/unread";
 import { openPlace } from "@/features/all/open";
@@ -129,22 +130,23 @@ function Placeholder() {
  * them in comes first, as in the app on the computer; otherwise the three starters
  * (link-host/starters.mjs), each opening New bot filled in, or a bot of the person's own.
  */
-export function FirstBot() {
+export function FirstBot({ canCreate }: { canCreate: boolean }) {
   const places = usePlaces();
-  const online = useApp((state) => state.link === "online");
-  const canCreate = useCan("agents", "create");
-  const [found, setFound] = useState(0);
+  // The separate bulk importer uses the computer selected in Settings.
+  const canImport = useCan("agents", "create") && canCreate;
+  const [count, setCount] = useState(0);
+  const found = canImport && count;
   useEffect(() => {
-    if (!online || !canCreate) return;
+    if (!canImport) return;
     let live = true;
     api.importableAgents().then(
-      (list) => live && setFound(addable(list).length),
-      () => live && setFound(0),
+      (list) => live && setCount(addable(list).length),
+      () => live && setCount(0),
     );
     return () => {
       live = false;
     };
-  }, [online, canCreate]);
+  }, [canImport]);
   if (!canCreate) {
     const work = places.includes("projects") || places.includes("routines");
     const wiki = places.includes("wiki");
@@ -287,6 +289,7 @@ function useDropOrder(bots: Bot[]) {
 
 const HomeBody = memo(function HomeBody({
   bots,
+  canCreate,
   chats,
   synced,
   requests,
@@ -299,6 +302,7 @@ const HomeBody = memo(function HomeBody({
   seen,
 }: {
   bots: Bot[];
+  canCreate: boolean;
   chats: ChatSummary[];
   synced: boolean;
   requests: AgentRequest[] | undefined;
@@ -311,7 +315,6 @@ const HomeBody = memo(function HomeBody({
   seen: ReturnType<typeof makeSeenSignal>;
 }) {
   const { colors } = useTheme();
-  const canCreate = useCan("agents", "create");
   const canArrange = useCanArrange();
   const canSeeToday = useCan("today", "view");
   const shown = useMemo(() => bots.filter((bot) => !bot.hidden).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned)), [bots]);
@@ -373,7 +376,7 @@ const HomeBody = memo(function HomeBody({
       {!synced ? (
         <Placeholder />
       ) : bots.length === 0 ? (
-        <FirstBot />
+        <FirstBot canCreate={canCreate} />
       ) : shown.length === 0 ? (
         <EmptyState art={<Mascot size={104} state="completed" />} title={canCreate ? "Make your first bot" : "No bots are available yet"} action={canCreate ? "Create a bot" : undefined} onAction={canCreate ? () => router.push("/bot/new") : undefined} />
       ) : (
@@ -474,7 +477,7 @@ export default function Home({ onMain }: { /** Opens the row of bots over a chat
   const rawBoard = usePart("board");
   const rawPanels = usePart("panels");
   const rawSections = usePart("sections");
-  const canCreate = useCan("agents", "create");
+  const canCreate = useWorkViewers().botHosts.length > 0;
   // Freeze heavy body inputs while another tab is active so background chat/board updates don't
   // re-render the hidden Home tab.
   const frozen = useFrozenWhenHidden({
@@ -536,6 +539,7 @@ export default function Home({ onMain }: { /** Opens the row of bots over a chat
 
       <HomeBody
         bots={frozen.bots}
+        canCreate={canCreate}
         chats={frozen.chats}
         synced={frozen.synced}
         requests={frozen.requests}

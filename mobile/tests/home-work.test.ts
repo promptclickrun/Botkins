@@ -36,8 +36,10 @@ const pushed: unknown[] = [];
 const openedChats: string[] = [];
 // A drop's held order (useHeldOrder), with the same link the test gives Home.
 const heldOrder = phoneModule("../src/features/home/useHeldOrder", { "@/state/link": {} });
+const pool = [];
 const Home = phoneModule("../src/features/home/Home", {
   "@/features/all/usePlaces": places, "@/features/all/open": { openPlace: (id: string) => pushed.push(id) },
+  "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", { "@/state/link": { pooledEntries: () => pool } }),
   "./useHeldOrder": heldOrder,
   "expo-router": { useScrollToTop() {}, router: { push: (target: unknown) => pushed.push(target) } },
   "lucide-react-native": {}, "react-native": native, "react-native-reanimated": animated,
@@ -45,11 +47,29 @@ const Home = phoneModule("../src/features/home/Home", {
   "@react-native-menu/menu": { MenuView: "MenuView" }, "@/features/chat/request/logic": { looksDangerous: () => false },
   "@/features/chat/navigate": { openChat: (id: string) => openedChats.push(id) }, "@/features/chat/open": {},
   "@/features/spaces/data": { useSpacesOn: () => true }, "@/features/spaces/HomePins": { HomePins: "Pins" },
-  "@/features/today/Today": { makeSeenSignal: () => ({}) }, "@/state/link": {}, "@/state/hooks": hooks,
+  "@/features/today/Today": { makeSeenSignal: () => ({}) }, "@/state/link": { api: { importableAgents: async () => [] } }, "@/state/hooks": hooks,
   "@/state/prefs": { usePrefs: (select) => select({ backdrop: "clean", computerOrder: [] }) },
-  "@/state/profile": { useProfileHosts: () => [] }, "@/features/bots/agents": {}, "@/ui": ui,
+  "@/state/profile": { useProfileHosts: () => [] }, "@/ui": ui,
   "./BotBoard": { BotBoard: "Board", BotMenu: "Menu" }, "./computers": {}, "./ServerLinkStatus": { ServerLinkStatus },
 }).default;
+
+test("the empty first tab keeps setup on a computer where creation is allowed", async t => {
+  const previous = useApp.getState();
+  const meta = { serverId: "a", capabilities: [], you: { kind: "member", memberId: "m" } };
+  pool.push({ pairing: { serverId: "a", member: true }, synced: true, link: "online", parts: { meta } },
+    { pairing: { serverId: "b" }, synced: true, link: "online", parts: { meta: { serverId: "b", capabilities: [] } } });
+  const unifiedHosts = pool.map(({ pairing }, i) => ({ id: pairing.serverId, included: true, primary: !i, state: "online" }));
+  useApp.setState({ pairing: pool[0].pairing, parts: { meta, bots: [] }, synced: true, link: "online", unified: true, unifiedHosts });
+  const screen = await mount(el(Home));
+  t.after(async () => { await screen.unmount(); pool.length = 0; pushed.length = 0; useApp.setState(previous); });
+  const tree = screen.root.root;
+  tree.findByProps({ label: "New bot" }).props.onPress();
+  tree.findByProps({ title: "Make your own" }).props.onPress();
+  assert.deepEqual(pushed, ["/bot/new", "/bot/new"]);
+  await act(async () => useApp.setState({ unifiedHosts: unifiedHosts.slice(0, 1) }));
+  assert.equal(tree.findAllByProps({ label: "New bot" }).length, 0);
+  assert.equal(tree.findAllByProps({ title: "Make your own" }).length, 0);
+});
 
 test("a bot's attention indicator clears at midnight even if no snapshot arrives", async t => {
   const now = new Date(2026, 11, 12, 23, 59, 59).getTime();

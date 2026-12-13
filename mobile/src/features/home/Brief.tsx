@@ -9,7 +9,7 @@ import { openChat } from "@/features/chat/navigate";
 import { runningChatIds } from "@/features/chat/sections";
 import { StudioCover } from "@/features/projects/StudioCover";
 import { openProject, openTask, useNeeds } from "@/features/work/Work";
-import { useWaitingAvailability, useWorkAccess } from "@/features/home/useWorkAccess";
+import { useWorkViewers } from "@/features/home/useWorkAccess";
 import type { Bot, BotTask, ChatSummary, Project } from "@/link/types";
 import { useBots, useChats, usePart, useReady } from "@/state/hooks";
 import { useApp } from "@/state/store";
@@ -31,12 +31,13 @@ export type BriefProps = {
   onNewTodo?: () => void;
 };
 
-function NewMenu({ bots, access, onNewTodo }: { bots: Bot[]; access: AccessFor; onNewTodo?: () => void }) {
+function NewMenu({ bots, access, canCreateBot, onNewTodo }: { bots: Bot[]; access: AccessFor; canCreateBot: boolean; onNewTodo?: () => void }) {
   const { colors } = useTheme();
   const { one, group } = inboxChatChoices(bots, access);
   const actions = [
     ...(one.length ? [{ id: "one", title: "Chat", image: "bubble.left" }] : []),
     ...(group.length ? [{ id: "group", title: "Group chat", image: "person.2" }] : []),
+    ...(canCreateBot ? [{ id: "bot", title: "New bot", image: "person.badge.plus" }] : []),
     ...(onNewTodo ? [{ id: "todo", title: "To do", image: "checkmark.square" }] : []),
   ];
   if (!actions.length) return null;
@@ -44,6 +45,7 @@ function NewMenu({ bots, access, onNewTodo }: { bots: Bot[]; access: AccessFor; 
     <MenuView title="New" actions={actions} onPressAction={({ nativeEvent: { event } }) => {
       if (!actions.some(action => action.id === event)) return;
       if (event === "todo") onNewTodo?.();
+      else if (event === "bot") router.push("/bot/new");
       else router.push({ pathname: "/chat/new", params: { inbox: event } });
     }}>
       <View accessible accessibilityRole="button" accessibilityLabel="New">
@@ -166,8 +168,7 @@ const BriefContent = memo(function BriefContent({ allBots, chats, tasks, project
 
 export default function Brief({ renderHeader, onViewportChange, todos, onNewTodo, renderUpdateArt }: BriefProps) {
   const ready = useReady();
-  const availability = useWaitingAvailability();
-  const access = useWorkAccess();
+  const { access, status: availability, botHosts } = useWorkViewers();
   const offline = useApp((state) => state.unified && state.link === "online"
     ? offlineComputersNote(state.unifiedHosts.filter((host) => host.included && host.state !== "online").length) : undefined);
   const allBots = useBots();
@@ -178,7 +179,7 @@ export default function Brief({ renderHeader, onViewportChange, todos, onNewTodo
   const actions = (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
       {data.allBots.some(bot => data.access(bot.id)?.view) && <IconButton icon={Search} label="Search" size={44} variant="glass" onPress={openSearch} />}
-      <NewMenu bots={data.allBots} access={data.access} onNewTodo={onNewTodo} />
+      <NewMenu bots={data.allBots} access={data.access} canCreateBot={botHosts.length > 0} onNewTodo={onNewTodo} />
     </View>
   );
   return (
