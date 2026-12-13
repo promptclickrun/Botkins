@@ -256,7 +256,7 @@ export default function SidePane({
     () => (activityRun ? chat.messages.flatMap((m, i) => (m.interim && !isVoiceTranscriptInterim(m) && m.runId === activityRun.id && m.text.trim() ? [{ key: "interim-" + i, at: m.time ?? activityRun.time, text: m.text }] : [])) : []),
     [chat.messages, activityRun?.id],
   );
-  const hasActivity = !!filteredActivityRun && (storySteps(filteredActivityRun.steps, filteredActivityRun).length > 0 || !!filteredActivityRun.reasoning?.some((t) => t.text.trim()) || updates.length > 0 || hasDispatches(filteredActivityRun));
+  const hasActivity = !!filteredActivityRun && (filteredActivityRun.status === "Working" || storySteps(filteredActivityRun.steps, filteredActivityRun).length > 0 || !!filteredActivityRun.reasoning?.some((t) => t.text.trim()) || updates.length > 0 || hasDispatches(filteredActivityRun));
   // The Computer tab is there once the card's Computer control button opened it.
   const [computerTab, setComputerTab] = useState(false);
   // An artifact picked on the card, shown in the Artifacts tab as a click in the chat shows one.
@@ -535,6 +535,12 @@ export default function SidePane({
             <ActivityPanel
               key={filteredActivityRun.id}
               run={filteredActivityRun}
+              botName={bot.name}
+              workers={chatWorkers}
+              onWorker={(id) => {
+                setSelectedWorkerId(id);
+                setPicked(WORKER);
+              }}
               updates={updates}
               files={files}
               bots={state.bots}

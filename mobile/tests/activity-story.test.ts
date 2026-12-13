@@ -2,7 +2,7 @@
 // file as the desktop app's src/activityStory.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { crewLanes, crewLine, crewOf, storyChapters, thoughtHeading, type StoryRun, type StoryStep } from "../src/features/chat/activityStory";
+import { activityView, crewLanes, crewLine, crewOf, storyChapters, thoughtHeading, type StoryRun, type StoryStep } from "../src/features/chat/activityStory";
 
 const T0 = 1_700_000_000_000;
 const at = (seconds: number) => T0 + seconds * 1000;
@@ -35,6 +35,28 @@ test("each thought opens a chapter with the steps and updates after it, in order
   assert.deepEqual(chapters[1].counts, [{ kind: "read", count: 1 }, { kind: "search-files", count: 1 }]);
   assert.deepEqual([chapters[2].failed, chapters[2].running], [1, true]);
   assert.equal(chapters[0].thought, undefined);
+});
+
+test("Activity pins parallel work once and reverses only the inspector history", () => {
+  const running = { status: "Running", finished: undefined };
+  const run = {
+    time: T0, status: "Working", reasoning: [thought("t", 2, "Checking the result")],
+    agents: [{ id: "helper", name: "Reviewer", started: at(3), ...running }],
+    steps: [step("old", 1), step("helper", 3, running), step("a", 4, running), step("b", 6, running),
+      step("child", 7, { ...running, agentId: "helper" }), step("cmd", 8, { ...running, background: true })],
+  };
+  const chapters = storyChapters(run, [{ key: "u", at: at(5), text: "Update" }]);
+  const crew = crewOf(run);
+  const view = activityView(run, chapters, crew);
+  assert.deepEqual(view.active.map(s => s.id), ["b", "a"]);
+  assert.deepEqual(view.members.map(m => m.id), ["helper", "cmd"]);
+  assert.deepEqual(view.recent.map(c => c.items.map(i => i.key)), [["step-b", "update-u", "step-a", "step-helper"], ["step-old"]]);
+  assert.equal(chapters[0].items[0].key, "step-old");
+  assert.equal(chapters[1].items[0].key, "step-helper");
+  assert.equal(view.thought, undefined);
+  assert.equal(activityView(run, [], null).thought?.id, "t");
+  const ended = activityView({ ...run, finished: at(9) }, chapters, crew);
+  assert.deepEqual([ended.active, ended.members, ended.thought], [[], [], undefined]);
 });
 
 test("thoughts with nothing between them make one chapter", () => {

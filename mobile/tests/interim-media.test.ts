@@ -258,12 +258,14 @@ test("mobile RunActivity sheet renders InlineMedia for MEDIA: in interim updates
   let requested: string | undefined = "r1";
   let pending = false;
   const { default: RunActivity } = phoneModule("../src/features/chat/RunActivity", {
+    "./workers": { useChatWorkers: () => [], activeWorkersOf: (rows) => rows },
+    "./useElapsedClock": { useElapsedClock: () => 0 },
     "./AgentMessageRail": { AgentMessageRail: "AgentMessageRail" },
-    "react-native": native,
+    "react-native": { ...native, ScrollView: "ScrollView" },
     "expo-router": { router: { push: () => {} }, useLocalSearchParams: () => ({ chatId: "chat-1", runId: requested }) },
     "lucide-react-native": { ChevronDown: "ChevronDown", ChevronRight: "ChevronRight", CircleDashed: "CircleDashed", MessageCircle: "MessageCircle" },
     "@/state/chatPrefs": prefs,
-    "@/state/hooks": { useBots: () => [], useModels: () => [], useWatchedChat: () => ({ messages }) },
+    "@/state/hooks": { useBots: () => [], useChat: () => undefined, useChatActivity: () => "working", useModels: () => [], useWatchedChat: () => ({ messages }) },
     "@/state/link": { api: {} },
     "@/state/models": { modelName: (m: string) => m },
     "@/state/store": {

@@ -73,6 +73,71 @@
   padding: 14px 16px 12px;
   border-bottom: 1px solid var(--line);
 }
+.insp-now {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 45%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 12px;
+}
+.insp-now-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 4px;
+  text-align: left;
+  color: var(--ink);
+}
+.insp-now-row + .insp-now-row {
+  border-top: 1px solid var(--line);
+}
+.insp-now-row::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success);
+}
+.insp-now-label {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  font-weight: 500;
+}
+.insp-now-label small {
+  display: block;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 400;
+}
+.insp-history {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  color: var(--muted);
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+.insp-now + .insp-history {
+  border-top: 1px solid var(--line);
+}
+.insp-history .insp-chips {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding: 3px;
+}
+.insp-history .insp-chip {
+  flex: none;
+}
+.insp-now ~ .insp-dispatches:not(.only) {
+  max-height: 18%;
+}
 .insp-dispatches {
   flex: none;
   padding: 8px 16px;

@@ -217,6 +217,20 @@ const lastLine = (text?: string) =>
 /** A helper or command still at work. */
 export const isLive = (status: string) => status === "Running";
 
+/** Keep the source timeline chronological for chat folds, links and the crew lanes. */
+export function activityView<S extends StoryStep>(run: StoryRun<S>, chapters: Chapter<S>[], crew: Crew<S> | null) {
+  const recent = chapters.slice().reverse().map((chapter) => ({ ...chapter, items: chapter.items.slice().reverse() }));
+  const live = run.status === "Working" && run.finished === undefined;
+  const members = live ? (crew?.members ?? []).filter((member) => isLive(member.status) && member.finished === undefined) : [];
+  const crewIds = new Set(members.map((member) => member.id));
+  const active = live ? recent.flatMap(({ items }) => items.flatMap((item) =>
+    item.kind === "step" && isLive(item.step.status) && item.step.finished === undefined && !crewIds.has(item.step.id) ? [item.step] : []
+  )) : [];
+  const last = run.reasoning?.at(-1);
+  const thought = live && !active.length && last && last.finished === undefined && last.text.trim() ? last : undefined;
+  return { recent, active, members, thought };
+}
+
 /**
  * The helpers and background commands a turn started, in the order they started, or null when it
  * started none. A helper's line is what it says it is doing while it runs, and what it came back
