@@ -80,6 +80,7 @@ export type RelayFetch = FetchLike & { supportsPush: true; check(ms?: number, en
 const ROUTES: Record<string, number> = { hello: 1, pair: 2, session: 3, rpc: 4, join: 5, profile: 6 };
 const URL_SHAPE = /^https?:\/\/([^/?#]+)\/botkins\/v1\/(hello|pair|session|rpc|join|profile)$/;
 const OPEN = 1;
+const CHECK_MS = 3000;
 type Timer = ReturnType<typeof setTimeout>;
 type Pending = { onPart?(part: Uint8Array): void; resolve(response: RelayResponse): void; reject(error: Error): void; frame: Uint8Array; settle(): void };
 type RelayResponse = Awaited<ReturnType<FetchLike>>;
@@ -105,6 +106,7 @@ class Conn {
   dead = false;
   /** A check is under way: the socket must be heard from before its deadline. */
   private checking = false;
+  private unansweredHello = false;
   pending = new Map<number, Pending>();
   nextId = 0;
   private timers: { connect?: Timer; idle?: Timer; ping?: ReturnType<typeof setInterval>; dead?: Timer } = {};
@@ -147,11 +149,16 @@ class Conn {
 
   add(id: number, pending: Pending) {
     this.pending.set(id, pending);
+    // Short hellos can expire before the first keepalive on every automatic retry. Check
+    // the socket on reuse, not when a faster direct path cancels the relay attempt.
+    if (this.unansweredHello && pending.frame[5] === ROUTES.hello) this.check(CHECK_MS);
+    if (this.dead) return;
     if (this.opened) this.transmit(id, pending);
     this.watch();
   }
 
   forget(id: number) {
+    if (this.opened && this.pending.get(id)?.frame[5] === ROUTES.hello) this.unansweredHello = true;
     this.pending.delete(id);
     this.watch();
   }
@@ -178,6 +185,7 @@ class Conn {
   private message(data: unknown) {
     if (this.dead) return;
     // Anything at all from the relay shows the socket is alive.
+    this.unansweredHello = false;
     this.checking = false;
     clearTimeout(this.timers.dead);
     this.timers.dead = undefined;
@@ -261,7 +269,7 @@ class Conn {
    * a request waits on it until the next regular ping.
    */
   check(ms: number) {
-    if (this.dead || !this.opened) return;
+    if (this.dead || !this.opened || this.checking) return;
     try {
       this.socket?.send("ping");
     } catch {
@@ -363,7 +371,7 @@ export function relayFetch(fetcher: FetchLike, options: RelayOptions = {}): Rela
   };
   return Object.assign(send, {
     supportsPush: true as const,
-    check: (ms = 3000, entry?: string) => {
+    check: (ms = CHECK_MS, entry?: string) => {
       if (entry !== undefined) return conns.get(entry)?.check(ms);
       for (const conn of [...conns.values()]) conn.check(ms);
     },

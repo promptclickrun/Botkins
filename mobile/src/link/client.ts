@@ -601,7 +601,7 @@ export type LinkOptions = {
   probeMs?: number;
   /** The longest wait between direct probes (default 60 s). */
   probeMaxMs?: number;
-  /** Check only this computer's relay socket when it wakes. */
+  /** Check an existing relay socket for this computer without opening a new one. */
   check?(entry: string): void;
   /** After a wake, how long the first answer may take before the path is given up (default 4 s). */
   wakeMs?: number;
@@ -750,8 +750,9 @@ export class LinkClient {
     this.resting = false;
     this.probeDelay = this.probeMs;
     this.wakeCheck = {};
-    // A socket can look open long after the system closed it under a suspended app.
-    if (this.route === "relay" && this.session) this.options.check?.(this.session.host);
+    // A previous relay socket can outlive its session, even after a switch to direct.
+    // Only check this pairing's rooms. Other computers share the transport.
+    for (const host of new Set(this.pairing.hosts)) if (isRelayHost(host)) this.options.check?.(host);
     this.wakeUp?.();
     // The waiting sync may be on a path that just died (the phone left the network).
     this.poll?.abort();
