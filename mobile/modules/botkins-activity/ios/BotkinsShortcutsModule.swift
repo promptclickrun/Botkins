@@ -1,17 +1,36 @@
 import ExpoModulesCore
 import Foundation
 
-/// App Intents and the app's JS run in the same process. Hold work only while Shortcuts is
-/// awaiting it. A cold launch can claim a request after registering its listener.
+/// App Intents and the app's JS run in the same process. A cold launch can claim
+/// work after registering its listener. Never persist permission to start a call.
 @MainActor
 public enum ShortcutRequests {
   nonisolated fileprivate static let changed = Notification.Name("app.botkins.shortcuts.changed")
   private struct Request {
     let fields: [String: String]
-    let completion: CheckedContinuation<String, Error>
+    let completion: CheckedContinuation<String, Error>?
+    var expires: Date? = nil
     var claimed = false
   }
   private static var requests: [String: Request] = [:]
+
+  /// Unlike a prompt or a workflow there is no result for Shortcuts to wait for.
+  /// Never let an older or unclaimed intent start audio on a later foreground.
+  public static func enqueueVoice(_ fields: [String: String]) {
+    for (id, request) in requests where request.fields["action"] == "voice" {
+      finish(id, error: "Superseded by a new voice chat.")
+    }
+    let id = UUID().uuidString
+    var parameters = fields
+    parameters["id"] = id
+    parameters["action"] = "voice"
+    requests[id] = Request(fields: parameters, completion: nil, expires: Date().addingTimeInterval(12))
+    NotificationCenter.default.post(name: changed, object: nil)
+    Task {
+      try? await Task.sleep(nanoseconds: 12_000_000_000)
+      finish(id, error: "Voice chat timed out.")
+    }
+  }
 
   public static func run(_ fields: [String: String]) async throws -> String {
     let id = UUID().uuidString
@@ -39,6 +58,10 @@ public enum ShortcutRequests {
   }
 
   fileprivate static func take(foreground: Bool) -> [[String: String]] {
+    // Timers can be suspended while the device is asleep.
+    for (id, request) in requests where request.expires.map({ $0 <= Date() }) == true {
+      finish(id, error: "Voice chat timed out.")
+    }
     let pending = requests.filter {
       !$0.value.claimed && (["voice", "open"].contains($0.value.fields["action"] ?? "")) == foreground
     }
@@ -46,14 +69,17 @@ public enum ShortcutRequests {
     return pending.values.map(\.fields)
   }
 
-  fileprivate static func isPending(_ id: String) -> Bool { requests[id] != nil }
+  fileprivate static func isPending(_ id: String) -> Bool {
+    guard let request = requests[id] else { return false }
+    return request.expires.map { $0 > Date() } ?? true
+  }
 
   fileprivate static func finish(_ id: String, value: String = "", error: String? = nil) {
     guard let request = requests.removeValue(forKey: id) else { return }
     if let error {
-      request.completion.resume(throwing: NSError(domain: "Botkins.Shortcuts", code: 1, userInfo: [NSLocalizedDescriptionKey: error]))
+      request.completion?.resume(throwing: NSError(domain: "Botkins.Shortcuts", code: 1, userInfo: [NSLocalizedDescriptionKey: error]))
     } else {
-      request.completion.resume(returning: value)
+      request.completion?.resume(returning: value)
     }
     NotificationCenter.default.post(name: changed, object: nil, userInfo: ["finished": id])
   }

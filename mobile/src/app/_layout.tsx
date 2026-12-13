@@ -117,8 +117,10 @@ export default function RootLayout() {
     }, () => {});
   }, [booted]);
   useEffect(() => {
-    if (booted) return listenForShortcuts(true);
-  }, [booted]);
+    // A voice request targets its own computer. Never hold it under the cover
+    // while a different computer's Home bot is still connecting.
+    if (booted) return listenForShortcuts(true, coverGone);
+  }, [booted, coverGone]);
   useEffect(() => {
     if (booted) void loadProfile(pairings.length);
   }, [booted, pairings.length]);
