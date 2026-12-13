@@ -2,13 +2,15 @@
 // It pairs with a computer, opens encrypted sessions, makes calls, and follows the computer's
 // state by polling or receiving sealed relay updates. Nothing here depends on React Native, so the same
 // code runs in the tests.
-import { agree, b64u, box, cleanCode, concat, fromUtf8, hkdf, INFO, newKeyPair, open, randomBytes, seal, pushNonce, seqBytes, seqNonce, unb64u, unbox, utf8 } from "./crypto";
+import { count, measure, type ResourceHandle, trackResource } from "../state/ledger";
+import { agree, b64u, box, cleanCode, concat, hkdf, INFO, newKeyPair, openText, randomBytes, seal, pushNonce, seqBytes, seqNonce, unb64u, unbox, utf8 } from "./crypto";
 import type { PairTarget } from "./pairing";
 import type { ProfileHost } from "./profile";
 import { normalizeCode } from "./pairing";
 import { isRelayHost } from "./relay";
+import { StreamUnavailable } from "./stream";
 import { sha256 } from "@noble/hashes/sha2.js";
-import type { ReasoningDelta, ReasoningView } from "./types";
+import type { ChatDetail, ChatPane, ChatSummary, Message, ReasoningDelta, ReasoningView, Run, RunSummary, Step, Todo } from "./types";
 
 const PREFIX = "/botkins/v1/";
 export const PROTOCOL = 1;
@@ -87,8 +89,8 @@ async function timed<T>(ms: number, outer: AbortSignal | undefined, run: (signal
   }
 }
 
-async function hello(fetcher: FetchLike, host: string, timeout: number): Promise<Hello> {
-  return timed(timeout, undefined, async (signal) => {
+async function hello(fetcher: FetchLike, host: string, timeout: number, outer?: AbortSignal): Promise<Hello> {
+  return timed(timeout, outer, async (signal) => {
     const response = await fetcher("http://" + host + PREFIX + "hello", { signal });
     const body = (await response.json()) as Hello;
     if (!response.ok || typeof body?.serverId !== "string" || typeof body.publicKey !== "string") throw new Error("Not a Botkins computer");
@@ -96,11 +98,17 @@ async function hello(fetcher: FetchLike, host: string, timeout: number): Promise
   });
 }
 
+/** How long the direct addresses get on their own before the relay is asked as well. */
+export const RELAY_HEAD_START_MS = 250;
+
 /**
  * Finds the computer: asks the direct addresses at once and takes the first that answers as the
- * computer we expect. A relay entry is tried only when none of them did (they get `timeout`, 1.5 s
- * when there is a relay entry to fall back on and 4 s when there is not; the relay gets `relayTimeout`).
- * An answer from the wrong computer does not stop the relay from being tried.
+ * computer we expect. The relay entries join the race after `RELAY_HEAD_START_MS`, or at once when
+ * every direct address has already failed or when the list starts with a relay entry (the last route
+ * that worked). The first right answer wins, so a direct answer inside the head start always beats
+ * the relay, and the requests that lost are aborted. The direct addresses get `timeout` (1.5 s when
+ * there is a relay entry and 4 s when there is not); the relay gets `relayTimeout`. An answer from
+ * the wrong computer counts as a failure, so it does not hold the relay back.
  */
 export async function findHost(
   fetcher: FetchLike,
@@ -108,15 +116,20 @@ export async function findHost(
   expect?: { serverId?: string; serverKey?: string },
   timeout?: number,
   relayTimeout = 8000,
+  signal?: AbortSignal,
 ): Promise<{ host: string; hello: Hello }> {
   if (!hosts.length) throw new LinkError("not-found", "No address for this computer.");
   const direct = hosts.filter((host) => !isRelayHost(host));
   const relays = hosts.filter(isRelayHost);
   let wrong = false;
+  // Aborted once there is a winner (or none), so no losing request stays open.
+  const done = new AbortController();
+  const cancel = () => done.abort();
+  signal?.addEventListener("abort", cancel);
   const race = (list: string[], ms: number) =>
     Promise.any(
       list.map(async (host) => {
-        const found = await hello(fetcher, host, ms);
+        const found = await hello(fetcher, host, ms, done.signal);
         if ((expect?.serverKey && found.publicKey !== expect.serverKey) || (expect?.serverId && found.serverId !== expect.serverId)) {
           wrong = true;
           throw new Error("A different computer answered");
@@ -125,16 +138,37 @@ export async function findHost(
       }),
     );
   try {
-    if (direct.length) {
-      try {
-        return await race(direct, timeout ?? (relays.length ? 1500 : 4000));
-      } catch (error) {
-        if (!relays.length) throw error;
+    if (signal?.aborted) throw new Error("The search was cancelled");
+    if (!direct.length) return await race(relays, relayTimeout);
+    const directTry = race(direct, timeout ?? (relays.length ? 1500 : 4000));
+    if (!relays.length) return await directTry;
+    const headStart = isRelayHost(hosts[0]) ? 0 : RELAY_HEAD_START_MS;
+    const relayTry = new Promise<{ host: string; hello: Hello }>((resolve, reject) => {
+      let started = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const go = () => {
+        if (started) return;
+        started = true;
+        clearTimeout(timer);
+        if (done.signal.aborted) return reject(new Error("Found already"));
+        race(relays, relayTimeout).then(resolve, reject);
+      };
+      done.signal.addEventListener("abort", () => {
+        clearTimeout(timer);
+        if (!started) reject(new Error("Found already"));
+      }, { once: true });
+      if (headStart <= 0) go();
+      else {
+        timer = setTimeout(go, headStart);
+        directTry.catch(go);
       }
-    }
-    return await race(relays, relayTimeout);
+    });
+    return await Promise.any([directTry, relayTry]);
   } catch {
     throw new LinkError("not-found", wrong ? "A different computer answered at that address." : "Your computer didn't answer. Check that it is on and on the same network.");
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+    done.abort();
   }
 }
 
@@ -399,7 +433,7 @@ export async function findInvite(
   try {
     const sealed = unb64u(body.card);
     if (sealed.length > 4096 || sealed.length < 28) throw new Error("card");
-    card = JSON.parse(fromUtf8(open(cardKey, sealed.subarray(0, 12), sealed.subarray(12), ""))) as InviteCard;
+    card = JSON.parse(openText(cardKey, sealed.subarray(0, 12), sealed.subarray(12), "")) as InviteCard;
   } catch {
     throw new LinkError("join_closed", "That invite code couldn't be opened.");
   }
@@ -418,14 +452,105 @@ const deviceKeyOf = (pairing: Pairing) => hkdf(agree(unb64u(pairing.secretKey), 
  */
 export const pushKeyOf = (pairing: Pairing) => hkdf(deviceKeyOf(pairing), utf8(pairing.deviceId), "botkins/push/v1");
 
-type Session = { id: string; toHost: Uint8Array; toPhone: Uint8Array; seq: number; pushCounter: number; base: string };
-const routeOf = (session: Session | null): LinkRoute | null => (session ? (isRelayHost(session.base.replace(/^http:\/\//, "")) ? "relay" : "direct") : null);
+type Session = { id: string; toHost: Uint8Array; toPhone: Uint8Array; seq: number; pushCounter: number; host: string };
+const routeOf = (session: Session | null): LinkRoute | null => (session ? (isRelayHost(session.host) ? "relay" : "direct") : null);
 type SyncNews = { epoch: string; v: Record<string, number> | null; parts: Record<string, unknown> };
 class Retry extends Error {}
+class SessionExpired extends Retry {}
+
+// A dropped reply doesn't tell us whether the computer already acted. Only these reads can be
+// sent again after a transport failure. A new method needs an explicit entry to be replayed.
+const REPLAYABLE_READS = new Set([
+  "link.sync", "link.messages", "link.step", "link.devices.list", "link.team.get",
+]);
 
 // Same preview as the host. The portable client is bundled independently of the host modules.
 function reasoningPreview(items: ReasoningView["items"], botId?: string) {
-  return items.filter(item => item.text && (!botId || item.botId === botId)).map(item => item.text).join("\n\n").slice(-4000);
+  const tail = [];
+  let remaining = 4000;
+  for (let index = items.length - 1; index >= 0 && remaining; index--) {
+    const item = items[index];
+    if (!item.text || (botId && item.botId !== botId)) continue;
+    if (tail.length) {
+      const separator = "\n\n".slice(-remaining);
+      tail.push(separator);
+      remaining -= separator.length;
+      if (!remaining) break;
+    }
+    const suffix = item.text.slice(-remaining);
+    tail.push(suffix);
+    remaining -= suffix.length;
+  }
+  return tail.reverse().join("");
+}
+
+type RowPatch<T> = { base: number; set?: T[]; remove?: string[]; order?: string[] };
+type RunStepPatch = RowPatch<Step> & { patch: "steps"; run: string; metadata?: Omit<Run, "steps"> };
+type RunSummaryPatch = RowPatch<RunSummary> & { patch: "summaries" };
+type ChatSummaryPatch = RowPatch<ChatSummary> & { patch: "chats" };
+type ChatPagePatch = {
+  patch: "chat";
+  base: number;
+  from: number;
+  total: number;
+  set?: { at: number; message: Message }[];
+  append?: Message[];
+  runs?: Omit<RowPatch<Run>, "base">;
+  todos?: Todo[] | null;
+  pane?: ChatPane | null;
+};
+
+function patchedRows<T extends { id: string }>(held: T[], patch: Omit<RowPatch<T>, "base">): T[] | null {
+  if (!patch.set?.length && !patch.remove?.length && !patch.order) return held;
+  const byId = new Map(held.map(row => [row.id, row]));
+  for (const id of patch.remove ?? []) if (!byId.delete(id)) return null;
+  for (const row of patch.set ?? []) byId.set(row.id, row);
+  if (!patch.order) return [...byId.values()];
+  if (patch.order.length !== byId.size || new Set(patch.order).size !== byId.size || patch.order.some(id => !byId.has(id))) return null;
+  return patch.order.map(id => byId.get(id)!);
+}
+
+/** Reconstruct the phone's existing run shape, retaining references to all untouched steps. */
+function patchedRun(held: Run, patch: RunStepPatch): Run | null {
+  if (held.id !== patch.run || held.status !== "Working" || !Array.isArray(held.steps)) return null;
+  if (patch.metadata && (patch.metadata.id !== held.id || patch.metadata.chatId !== held.chatId || patch.metadata.status !== "Working")) return null;
+  const steps = patchedRows(held.steps, patch);
+  return steps && { ...(patch.metadata ?? held), steps };
+}
+
+/** Reconstruct a watched chat's page from a patch, retaining references to untouched messages and runs. */
+function patchedChatPage(held: ChatDetail, patch: ChatPagePatch): ChatDetail | null {
+  if (!Number.isInteger(patch.from) || !Number.isInteger(patch.total) || patch.from < held.from || patch.total < held.total) return null;
+  const shift = patch.from - held.from;
+  if (shift < 0 || shift > held.messages.length) return null;
+  const messages = held.messages.slice(shift);
+  if (patch.set !== undefined) {
+    if (!Array.isArray(patch.set)) return null;
+    for (const entry of patch.set) {
+      if (!entry || !Number.isInteger(entry.at) || entry.at < patch.from || entry.at >= patch.from + messages.length) return null;
+      messages[entry.at - patch.from] = entry.message;
+    }
+  }
+  if (patch.append !== undefined) {
+    if (!Array.isArray(patch.append)) return null;
+    messages.push(...patch.append);
+  }
+  if (patch.from + messages.length !== patch.total) return null;
+  const runs = patch.runs ? patchedRows(held.runs, patch.runs) : held.runs;
+  if (!runs) return null;
+  const todos = Object.hasOwn(patch, "todos") ? (patch.todos ?? undefined) : held.todos;
+  const pane = Object.hasOwn(patch, "pane") ? (patch.pane ?? undefined) : held.pane;
+  return {
+    id: held.id,
+    ...(held.activeFork !== undefined && { activeFork: held.activeFork }),
+    ...(held.layout !== undefined && { layout: held.layout }),
+    from: patch.from,
+    total: patch.total,
+    messages,
+    runs,
+    ...(todos !== undefined && { todos }),
+    ...(pane !== undefined && { pane }),
+  };
 }
 
 type PreviewSource = { run: string; botId?: string };
@@ -436,11 +561,32 @@ type TextDelta = { id: string; stream: Append; thinking: Append; preview?: Previ
 export type LinkOptions = {
   /** Opt in to boolean live indicators and expanded text:<chatId> parts for watched chats. */
   streamAppends?: boolean;
+  /** Request detailed reasoning only for explicit consumers, independently of reply streaming. */
+  separateThinking?: boolean;
   /**
    * Ask for steps without their long input and output ("step-details-v1"): such a step says
    * `more: true`, and `link.step` reads it when it is opened. A computer without it sends them whole.
    */
   lightSteps?: boolean;
+  /** Negotiate incremental working-run steps with a compatible host. Requires lightSteps. */
+  runStepDeltas?: boolean;
+  /** Receive keyed edits to the visible run summary list ("run-summary-deltas-v1"). */
+  runSummaryDeltas?: boolean;
+  /**
+   * Receive keyed edits to the chat list ("chat-summary-deltas-v1"). Its rows then come without
+   * `context`: a watched chat's comes alone in "context:<id>". A computer without it sends whole rows.
+   */
+  chatSummaryDeltas?: boolean;
+  /**
+   * Receive incremental updates to watched chat pages ("chat-page-deltas-v1") and retain a bounded
+   * LRU of recently visited page baselines so re-opening an active chat pulls only new deltas.
+   */
+  chatPageDeltas?: boolean;
+  /**
+   * Reports whether the consumer's store still holds the chat's page for `chatId` (raw host ID).
+   * Prevents re-acknowledging a retained page version after the store evicted or cleared that chat.
+   */
+  hasChatPage?(chatId: string): boolean;
   fetch: FetchLike;
   /** Parts that changed on the computer, by name. A chat's detail is "chat:<id>", its running turn "run:<id>". */
   onParts(parts: Record<string, unknown>): void;
@@ -455,8 +601,8 @@ export type LinkOptions = {
   probeMs?: number;
   /** The longest wait between direct probes (default 60 s). */
   probeMaxMs?: number;
-  /** Called when the link wakes: the transport proves its open connections are alive (the relay's sockets). */
-  check?(): void;
+  /** Check an existing relay socket for this computer without opening a new one. */
+  check?(entry: string): void;
   /** After a wake, how long the first answer may take before the path is given up (default 4 s). */
   wakeMs?: number;
   /** Each time a sync came back: the phone is in step with the computer now. */
@@ -472,6 +618,8 @@ export type LinkOptions = {
   textStreaming?(route: LinkRoute): boolean | TextMode;
 };
 
+/** After a direct stream failed, how long the phone polls before it tries one again. */
+const STREAM_RETRY_MS = 5 * 60_000;
 /** How a reply's text is followed: as it is written, in whole words now and then, or whole when it ends. */
 export type TextMode = "live" | "chunks" | "whole";
 
@@ -481,25 +629,43 @@ const DISTRUST_MS = 10 * 60_000;
 /** How long a direct probe waits for its hello. Longer than the first look's 1.5 s: nobody waits on it. */
 const PROBE_HELLO_MS = 3000;
 
+/** Bounded LRU of retained chat page baselines per client for zero-byte or delta re-opens. */
+const MAX_CHAT_PAGE_BASES = 12;
+
 export class LinkClient {
   state: LinkState = "connecting";
   private session: Session | null = null;
-  private opening: Promise<Session> | null = null;
+  private opening: { result: Promise<Session>; controller: AbortController; forCall: boolean } | null = null;
   private epoch = "";
   private texts = new Map<string, HeldText>();
   private reasonings = new Map<string, ReasoningView>();
   private supportsAppends: boolean | undefined;
   private supportsReasoning: boolean | undefined;
+  private supportsStepDeltas: boolean | undefined;
+  private supportsSummaryDeltas: boolean | undefined;
+  private summaryBase?: { version: number; rows: RunSummary[] };
+  private supportsChatDeltas: boolean | undefined;
+  private chatBase?: { version: number; rows: ChatSummary[] };
+  private supportsChatPageDeltas: boolean | undefined;
+  private chatPageBases = new Map<string, { version: number; detail: ChatDetail }>();
+  private runBases = new Map<string, { version: number; run: Run }>();
   private receivedFullLive = false;
   /** What the last sync asked for, as the option said it and as it was sent. */
   private sentMode: TextMode = "live";
   private sentText: TextMode = "live";
   private supportsPush = false;
+  /** Whether the computer streams a follow on a direct address ("sync-stream-v1"), once it has said. */
+  private supportsStream = false;
+  /** Until when a direct follow is not tried: a stream that could not open or went silent polls instead. */
+  private streamOffUntil = 0;
   private pushSession: Session | null = null;
   /** Whether the computer sends text in chunks ("text-chunks-v1"), once it has said. */
   private supportsChunks: boolean | undefined;
+  private supportsTextWatch = false;
   private have: Record<string, number> = {};
   private watching: string[] = [];
+  private keptPage?: string;
+  private replyChats: string[] = [];
   private reasoningWatching: string[] = [];
   private running = false;
   // A late answer belongs to the lifetime that asked, even after a stop and restart.
@@ -509,15 +675,16 @@ export class LinkClient {
   private deviceKey: Uint8Array;
   /** How the current session reaches the computer. */
   route: LinkRoute | null = null;
-  private probing: Session | null = null;
+  private probing: { session: Session } | null = null;
   /** Direct addresses that answered the hello and then failed to open a session, and until when to leave them be. */
   private distrusted = new Map<string, number>();
   private probeTimer: ReturnType<typeof setTimeout> | undefined;
+  private probeLedger: ResourceHandle | undefined;
   private probeDelay: number;
   private readonly probeMs: number;
   private readonly probeMaxMs: number;
   /** Set by a wake: the path in use may have died while the phone was away, so the next sync proves it quickly. */
-  private suspect = false;
+  private wakeCheck: { deadline?: number } | null = null;
   /** Set by `rest`: the app is in the background, so nothing is followed until `wake`. */
   private resting = false;
 
@@ -532,9 +699,10 @@ export class LinkClient {
   }
 
   /** Starts following the computer. Keeps trying while it can't be reached. */
-  start() {
+  start({ resting = false }: { resting?: boolean } = {}) {
     if (this.running) return;
     this.running = true;
+    this.resting = resting;
     this.lifetime ??= {};
     this.scheduleProbe();
     void this.follow(this.lifetime);
@@ -549,10 +717,15 @@ export class LinkClient {
   stop() {
     this.endPush();
     this.running = false;
+    this.wakeCheck = null;
     this.lifetime = null;
+    this.cancelFollowOpen();
     this.opening = null;
     this.probing = null;
     clearTimeout(this.probeTimer);
+    this.probeTimer = undefined;
+    this.probeLedger?.release();
+    this.probeLedger = undefined;
     this.probeDelay = this.probeMs;
     this.poll?.abort();
     this.wakeUp?.();
@@ -560,20 +733,26 @@ export class LinkClient {
     this.setRoute(null);
   }
   /**
-   * Try again now: the app came to the front, or the network changed. The path in use is not
-   * trusted after that. The next sync asks for an answer at once and gives it a few seconds; when
-   * none comes the session is dropped and the computer is looked for afresh, on every address. So a
-   * phone that was away comes back in seconds, not when a 40-second wait runs out.
+   * Try again now: the app came to the front, the network changed, or the user tapped refresh. The
+   * path in use is not trusted after that. The next sync asks for an answer at once and gives it a
+   * few seconds; when none comes the session is dropped and the computer is looked for afresh, on
+   * every address. So a phone that was away comes back in seconds, not when a 40-second wait runs
+   * out.
    */
-  wake(reason?: "network") {
+  wake(reason?: "network" | "retry") {
     if (!this.lifetime) return;
+    // On another network, or a manual retry, an address that failed gets a fresh try.
+    if (reason === "network" || reason === "retry") this.distrusted.clear();
+    // A manual retry while offline shows as connecting again until the next attempt settles.
+    if (reason === "retry" && this.state === "offline") this.setState("connecting");
+    // A burst of lifecycle events must not keep aborting the check and moving its deadline.
+    if (this.wakeCheck) return;
     this.resting = false;
     this.probeDelay = this.probeMs;
-    // On another network, an address that failed on the last one gets a fresh try.
-    if (reason === "network") this.distrusted.clear();
-    this.suspect = true;
-    // A socket can look open long after the system closed it under a suspended app.
-    this.options.check?.();
+    this.wakeCheck = {};
+    // A previous relay socket can outlive its session, even after a switch to direct.
+    // Only check this pairing's rooms. Other computers share the transport.
+    for (const host of new Set(this.pairing.hosts)) if (isRelayHost(host)) this.options.check?.(host);
     this.wakeUp?.();
     // The waiting sync may be on a path that just died (the phone left the network).
     this.poll?.abort();
@@ -588,9 +767,16 @@ export class LinkClient {
     if (!this.lifetime || this.resting) return;
     this.endPush();
     this.resting = true;
+    this.wakeCheck = null;
+    this.cancelFollowOpen();
+    this.probing = null;
     clearTimeout(this.probeTimer);
     this.probeTimer = undefined;
+    this.probeLedger?.release();
+    this.probeLedger = undefined;
     this.poll?.abort();
+    // Clear any pending reconnect backoff timer immediately so the follow loop parks at rest.
+    this.wakeUp?.();
   }
   /**
    * An address for this computer that was found another way (it announced itself on the network).
@@ -614,13 +800,20 @@ export class LinkClient {
     this.wake();
   }
   /** The chats whose messages and running turn should be kept in step (the open ones). */
-  watch(chatIds: string[]) {
+  watch(chatIds: string[], keptPage?: string, replyChats = chatIds) {
     const next = [...new Set(chatIds)].sort();
-    if (next.join("\n") === this.watching.join("\n")) return;
-    this.watching = next;
+    const replies = next.filter((id) => replyChats.includes(id));
+    const watchChanged = next.join("\n") !== this.watching.join("\n");
+    const keptChanged = keptPage !== this.keptPage;
+    const repliesChanged = replies.join("\n") !== this.replyChats.join("\n");
+    if (!watchChanged && !keptChanged && !repliesChanged) return;
+    this.replyChats = replies;
+    this.keptPage = keptPage;
+    if (watchChanged) this.watching = next;
     if (this.options.streamAppends && this.supportsAppends) delete this.have.live;
-    // The waiting request is for the old set: ask again.
-    this.poll?.abort();
+    // Do not abort an in-flight quick wake check when the watched chat set already matches:
+    // it completes immediately with the page deltas and the following stream picks up `replyChats`.
+    if (watchChanged || keptChanged || this.wakeCheck === null) this.poll?.abort();
   }
   /** Requests detailed reasoning for these chats even when reply text is whole/off. */
   watchReasoning(chatIds: string[]) {
@@ -640,6 +833,8 @@ export class LinkClient {
 
   /** Sets the session and reports how it connects. */
   private useSession(session: Session | null) {
+    // A concurrent call can renew the session while the old follow is still waiting.
+    if (this.session && this.session !== session) this.poll?.abort();
     if (this.pushSession && this.pushSession !== session) this.endPush();
     this.session = session;
     this.setRoute(routeOf(session));
@@ -656,39 +851,51 @@ export class LinkClient {
   private scheduleProbe() {
     clearTimeout(this.probeTimer);
     this.probeTimer = undefined;
-    if (this.running && !this.resting && this.route === "relay" && this.probing !== this.session) {
-      this.probeTimer = setTimeout(() => void this.probeDirect(), this.probeDelay);
+    this.probeLedger?.release();
+    this.probeLedger = undefined;
+    if (this.running && !this.resting && this.route === "relay" && this.probing?.session !== this.session) {
+      this.probeLedger = trackResource("timer", "LinkClient:probe", "relay-to-direct", this.pairing.serverId);
+      this.probeTimer = setTimeout(() => {
+        this.probeLedger?.bump();
+        this.probeLedger?.release();
+        this.probeLedger = undefined;
+        void this.probeDirect();
+      }, this.probeDelay);
     }
   }
 
   /**
-   * While connected through the relay: asks the direct addresses (3 s, in the background: a phone's
-   * VPN can be slow to wake) and, when one answers as the
-   * right computer, drops the session so the next request opens a direct one. A call in flight keeps
-   * the session it started with; only the waiting sync request is cut short. True when it switched.
+   * Keep following over the relay until a direct session opens. A public hello alone is not proof
+   * that the path works. Calls already in flight finish on their original session.
    */
   async probeDirect(backOff = true): Promise<boolean> {
     const seen = this.session;
-    if (!this.running || !seen || this.probing === seen || routeOf(seen) !== "relay") return false;
-    this.probing = seen;
+    if (!this.running || this.resting || !seen || this.probing?.session === seen || routeOf(seen) !== "relay") return false;
+    const probe = { session: seen };
+    this.probing = probe;
+    const current = () => this.probing === probe && this.session === seen && !this.opening;
     clearTimeout(this.probeTimer);
+    this.probeTimer = undefined;
+    this.probeLedger?.release();
+    this.probeLedger = undefined;
     // Keep this wait if a direct hello answers but the next session still needs the relay.
     if (backOff) this.probeDelay = Math.min(this.probeDelay * 2, this.probeMaxMs);
     try {
       const direct = this.trusted(this.pairing.hosts.filter((host) => !isRelayHost(host)));
       if (!direct.length) return false;
-      await findHost(this.options.fetch, direct, { serverId: this.pairing.serverId, serverKey: this.pairing.serverKey }, PROBE_HELLO_MS);
-      if (this.session !== seen || this.opening) return false;
-      this.useSession(null);
-      this.poll?.abort();
+      const { host } = await findHost(this.options.fetch, direct, { serverId: this.pairing.serverId, serverKey: this.pairing.serverKey }, PROBE_HELLO_MS);
+      if (!current()) return false;
+      const candidate = await this.handshake(host, 4000);
+      if (!current()) return false;
+      this.adopt(candidate);
       this.wakeUp?.();
       return true;
     } catch {
       return false;
     } finally {
-      if (this.probing === seen) {
+      if (this.probing === probe) {
         this.probing = null;
-        if (this.session === seen) this.scheduleProbe();
+        if (this.session === seen && !this.resting) this.scheduleProbe();
       }
     }
   }
@@ -699,34 +906,52 @@ export class LinkClient {
     this.options.onState(state);
   }
 
-  private async openSession(): Promise<Session> {
+  private cancelFollowOpen() {
+    // An explicit call (including a background upload) can share the follow's handshake.
+    if (this.opening && !this.opening.forCall) {
+      this.opening.controller.abort();
+      this.opening = null;
+    }
+  }
+
+  private async openSession(forCall = false): Promise<Session> {
     const lifetime = this.lifetime;
     // A stopped client opens nothing more: the phone has moved on to another computer, or to none.
     if (!lifetime) throw new LinkError("offline", "Your computer can't be reached right now.");
     if (this.session) return this.session;
-    this.opening ??= (async () => {
+    if (this.opening) {
+      if (forCall) this.opening.forCall = true;
+      return this.opening.result;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    const result = (async () => {
       const { pairing } = this;
       const expect = { serverId: pairing.serverId, serverKey: pairing.serverKey };
       const relays = pairing.hosts.filter(isRelayHost);
       // With a relay to fall back on, an address that let the phone down a moment ago is left out.
-      const hosts = relays.length ? [...this.trusted(pairing.hosts.filter((entry) => !isRelayHost(entry))), ...relays] : pairing.hosts;
-      const { host } = await findHost(this.options.fetch, hosts, expect);
+      // When the relay was the last route that worked (it is saved first), it goes first here too,
+      // so findHost asks it at once while the direct addresses still race.
+      const directHosts = this.trusted(pairing.hosts.filter((entry) => !isRelayHost(entry)));
+      const hosts = !relays.length ? pairing.hosts : isRelayHost(pairing.hosts[0]) ? [...relays, ...directHosts] : [...directHosts, ...relays];
+      const { host } = await findHost(this.options.fetch, hosts, expect, undefined, undefined, signal);
       try {
         // A direct address gets little time when the relay is there to take over.
-        return await this.openAt(lifetime, host, relays.length && !isRelayHost(host) ? 4000 : 10_000);
+        return await this.openAt(lifetime, signal, host, relays.length && !isRelayHost(host) ? 4000 : 10_000);
       } catch (error) {
         // A direct address answered the hello and then failed. The hello is public, so anything on
         // the network can play it back: that must not keep the phone off the relay, now or at the
         // next look for a direct path.
-        if (isRelayHost(host) || !relays.length || (error instanceof LinkError && error.code === "revoked")) throw error;
+        if (signal.aborted || isRelayHost(host) || !relays.length || (error instanceof LinkError && error.code === "revoked")) throw error;
         if (this.lifetime === lifetime) this.distrusted.set(host, Date.now() + DISTRUST_MS);
-        const found = await findHost(this.options.fetch, relays, expect);
-        return await this.openAt(lifetime, found.host);
+        const found = await findHost(this.options.fetch, relays, expect, undefined, undefined, signal);
+        return await this.openAt(lifetime, signal, found.host);
       }
     })().finally(() => {
-      if (this.lifetime === lifetime) this.opening = null;
+      if (this.opening?.controller === controller) this.opening = null;
     });
-    return this.opening;
+    this.opening = { result, controller, forCall };
+    return result;
   }
 
   /** The direct addresses that have not just failed to open a session. */
@@ -736,64 +961,72 @@ export class LinkClient {
     return direct.filter((host) => !this.distrusted.has(host));
   }
 
-  /** Opens a session at one address that answered as this phone's computer. */
-  private async openAt(lifetime: object, host: string, timeout = 10_000): Promise<Session> {
-    {
-      const { pairing } = this;
-      const base = "http://" + host;
-      const eph = newKeyPair();
-      const nonce = randomBytes(16);
-      const response = await timed(timeout, undefined, (signal) =>
-        this.options.fetch(base + PREFIX + "session", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            device: pairing.deviceId,
-            eph: b64u(eph.publicKey),
-            box: box(this.deviceKey, { eph: b64u(eph.publicKey), nonce: b64u(nonce) }, "session:" + pairing.serverId),
-          }),
-          signal,
+  private async openAt(lifetime: object, signal: AbortSignal, host: string, timeout = 10_000): Promise<Session> {
+    if (signal.aborted) throw new Error("The connection was cancelled");
+    const candidate = await this.handshake(host, timeout, signal);
+    if (!signal.aborted && this.lifetime === lifetime) this.adopt(candidate);
+    return candidate.session;
+  }
+
+  /** Authentication has no side effects until the caller confirms the connection is still wanted. */
+  private async handshake(host: string, timeout: number, outer?: AbortSignal) {
+    const { pairing } = this;
+    const eph = newKeyPair();
+    const nonce = randomBytes(16);
+    const reply = await timed(timeout, outer, async (signal) => {
+      const response = await this.options.fetch("http://" + host + PREFIX + "session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          device: pairing.deviceId,
+          eph: b64u(eph.publicKey),
+          box: box(this.deviceKey, { eph: b64u(eph.publicKey), nonce: b64u(nonce) }, "session:" + pairing.serverId),
         }),
-      );
+        signal,
+      });
       const body = (await response.json()) as { box?: string; error?: string };
       if (response.status === 403 && body.error === "unknown_device") throw new LinkError("revoked", "This phone was removed from " + pairing.name + ".");
       if (response.status === 403 && body.error === "profile_revoked") throw new LinkError("revoked", "This profile device is no longer active on " + pairing.name + ".");
       if (!response.ok || !body.box) throw new LinkError("protocol", "Your computer refused the connection.");
-      const reply = unbox<{ session: string; eph: string; nonce: string; epoch: string; hosts?: string[] }>(this.deviceKey, body.box, "session-ok:" + pairing.serverId);
-      if (this.lifetime === lifetime && Array.isArray(reply.hosts) && reply.hosts.length) {
-        // The address that just worked stays first; the computer's current ones follow.
-        const hosts = mergeHosts(host, reply.hosts, pairing.hosts, 8);
-        if (hosts.join() !== pairing.hosts.join()) {
-          this.pairing = { ...pairing, hosts };
-          this.options.onHosts?.(hosts);
-        }
+      return unbox<{ session: string; eph: string; nonce: string; epoch: string; hosts?: string[] }>(this.deviceKey, body.box, "session-ok:" + pairing.serverId);
+    });
+    const salt = concat(nonce, unb64u(reply.nonce));
+    const master = hkdf(concat(agree(eph.secretKey, unb64u(reply.eph)), this.deviceKey), salt, INFO.session);
+    const session = { id: reply.session, toHost: hkdf(master, salt, INFO.toHost), toPhone: hkdf(master, salt, INFO.toPhone), seq: 0, pushCounter: 0, host };
+    return { session, epoch: reply.epoch, hosts: reply.hosts };
+  }
+
+  private adopt(candidate: { session: Session; epoch: string; hosts?: string[] }) {
+    if (candidate.epoch !== this.epoch) {
+      this.epoch = candidate.epoch;
+      this.dropBaselines();
+      this.supportsAppends = undefined;
+      this.supportsReasoning = undefined;
+      this.supportsStepDeltas = undefined;
+      this.supportsSummaryDeltas = undefined;
+      this.supportsChatDeltas = undefined;
+      this.supportsChatPageDeltas = undefined;
+      this.supportsPush = false;
+      this.supportsStream = false;
+      this.supportsChunks = undefined;
+    }
+    this.useSession(candidate.session);
+    if (this.session === candidate.session && Array.isArray(candidate.hosts) && candidate.hosts.length) {
+      const hosts = mergeHosts(candidate.session.host, candidate.hosts, this.pairing.hosts, 8);
+      if (hosts.join() !== this.pairing.hosts.join()) {
+        this.pairing = { ...this.pairing, hosts };
+        this.options.onHosts?.(hosts);
       }
-      const salt = concat(nonce, unb64u(reply.nonce));
-      const master = hkdf(concat(agree(eph.secretKey, unb64u(reply.eph)), this.deviceKey), salt, INFO.session);
-      if (this.lifetime === lifetime && reply.epoch !== this.epoch) {
-        // The computer's app restarted: nothing we hold is known to be current.
-        this.epoch = reply.epoch;
-        this.supportsAppends = undefined;
-        this.supportsReasoning = undefined;
-        this.supportsPush = false;
-        this.supportsChunks = undefined;
-        this.have = {};
-        this.reasonings.clear();
-      }
-      const session = { id: reply.session, toHost: hkdf(master, salt, INFO.toHost), toPhone: hkdf(master, salt, INFO.toPhone), seq: 0, pushCounter: 0, base };
-      if (this.lifetime === lifetime) this.useSession(session);
-      return session;
     }
   }
 
-  private async request<T>(method: string, args: unknown[], timeout: number, signal?: AbortSignal, active?: Session, onNews?: (news: SyncNews) => void): Promise<T> {
-    const session = active ?? await this.openSession();
+  private async request<T>(method: string, args: unknown[], timeout: number, signal: AbortSignal | undefined, session: Session, onNews?: (news: SyncNews) => void): Promise<T> {
     if (signal?.aborted) throw new Error("The request was cancelled");
     const seq = ++session.seq;
     const sealed = seal(session.toHost, seqNonce(seq), utf8(JSON.stringify({ m: method, a: args })), "rpc:" + session.id);
     let first = true;
     const body = await timed(timeout, signal, async (inner, renew) => {
-      const response = await this.options.fetch(session.base + PREFIX + "rpc", {
+      const response = await this.options.fetch("http://" + session.host + PREFIX + "rpc", {
         method: "POST",
         headers: { "content-type": "application/octet-stream", "x-botkins-session": session.id },
         body: concat(seqBytes(seq), sealed),
@@ -807,7 +1040,10 @@ export class LinkClient {
           const aad = "push:" + session.id + ":" + seq + ":" + (first ? "first" : "more");
           let news: SyncNews;
           try {
-            news = JSON.parse(fromUtf8(open(session.toPhone, pushNonce(counter), part.subarray(8), aad)));
+            count("linkMessages");
+            count("linkBytes", part.length);
+            const plain = measure("decryptMs", () => openText(session.toPhone, pushNonce(counter), part.subarray(8), aad));
+            news = measure("parseMs", () => JSON.parse(plain));
           } catch {
             throw new Retry();
           }
@@ -817,11 +1053,8 @@ export class LinkClient {
           onNews(news);
         } }),
       });
-      if (response.status === 401) {
-        // The computer forgot the session (its app restarted, or the phone was away for long).
-        if (this.session === session) this.useSession(null);
-        throw new Retry();
-      }
+      // Only a caller that still owns this request can retire its session.
+      if (response.status === 401) throw new SessionExpired();
       if (response.status === 403) {
         const denial = await response.json().catch(() => ({})) as { error?: string };
         if (denial.error === "profile_revoked") throw new LinkError("revoked", "This profile device is no longer active.");
@@ -831,7 +1064,10 @@ export class LinkClient {
       return response.arrayBuffer();
     });
     const bytes = new Uint8Array(body);
-    const answer = JSON.parse(fromUtf8(open(session.toPhone, seqNonce(seq), bytes, "ok:" + session.id))) as { r?: T; e?: { message: string } };
+    count("linkMessages");
+    count("linkBytes", bytes.length);
+    const plain = measure("decryptMs", () => openText(session.toPhone, seqNonce(seq), bytes, "ok:" + session.id));
+    const answer = measure("parseMs", () => JSON.parse(plain)) as { r?: T; e?: { message: string } };
     if (answer.e) throw new LinkError("remote", answer.e.message);
     return answer.r as T;
   }
@@ -843,14 +1079,32 @@ export class LinkClient {
 
   async callWithSignal<T>(method: string, signal: AbortSignal | undefined, ...args: unknown[]): Promise<T> {
     const lifetime = this.lifetime;
+    const replayable = REPLAYABLE_READS.has(method);
+    let retriedTransport = false;
     for (let attempt = 0; ; attempt++) {
+      let session: Session | undefined;
       try {
         if (signal?.aborted) throw new Error("The request was cancelled");
+        session = await this.openSession(true);
         // Pi waits for npm to finish installing dependencies on the computer.
-        return await this.request<T>(method, args, method === "cloneProjectRepository" ? 300_000 : method === "piPackages.install" ? 150_000 : 60_000, signal);
+        return await this.request<T>(method, args, method === "cloneProjectRepository" ? 300_000 : method === "piPackages.install" ? 150_000 : 60_000, signal, session);
       } catch (error) {
-        if (!signal?.aborted && this.lifetime === lifetime && error instanceof Retry && attempt < 2) continue;
         if (error instanceof LinkError) throw error;
+        if (!signal?.aborted) {
+          const canRetry = this.lifetime === lifetime && attempt < 2;
+          if (error instanceof SessionExpired) {
+            if (this.session === session) this.useSession(null);
+            // The host refused the session before dispatch.
+            if (canRetry) continue;
+          } else if (session) {
+            if (this.session === session) this.useSession(null);
+            if (!replayable) throw new LinkError("offline", "The computer's reply was lost. Your action may have gone through.");
+            if (!retriedTransport && canRetry) {
+              retriedTransport = true;
+              continue;
+            }
+          }
+        }
         throw new LinkError("offline", "Your computer can't be reached right now.");
       }
     }
@@ -884,6 +1138,133 @@ export class LinkClient {
       cleared["reasoning:" + chat] = null;
     }
     if (Object.keys(cleared).length) this.options.onParts(cleared);
+  }
+
+  private retryRunSync(): never {
+    // A part of this poll or pushed frame was lost. Replay everything in this batch from a fresh
+    // baseline, including any text cursor or reasoning already expanded before the failure.
+    this.dropBaselines();
+    throw new Retry();
+  }
+
+  /** Forget every version and delta base, so the next sync asks for a whole snapshot. */
+  private dropBaselines() {
+    this.have = {};
+    this.runBases.clear();
+    this.summaryBase = undefined;
+    this.chatBase = undefined;
+    this.chatPageBases.clear();
+    this.texts.clear();
+    this.reasonings.clear();
+  }
+
+  private rememberChatPage(chat: string, entry: { version: number; detail: ChatDetail } | null) {
+    this.chatPageBases.delete(chat);
+    if (!entry) return;
+    this.chatPageBases.set(chat, entry);
+    while (this.chatPageBases.size > MAX_CHAT_PAGE_BASES) {
+      const oldest = this.chatPageBases.keys().next().value;
+      if (oldest === undefined) break;
+      this.chatPageBases.delete(oldest);
+    }
+  }
+
+  /**
+   * Expands incoming chat page patches ("chat-page-deltas-v1") against `ackedHave` and returns
+   * staged baseline updates to commit only after `onParts` succeeds.
+   */
+  private expandChatPages(
+    parts: Record<string, unknown>,
+    versions: Record<string, number>,
+    ackedHave: Record<string, number>,
+    watching: string[],
+  ): Array<[string, { version: number; detail: ChatDetail } | null]> {
+    const staged: Array<[string, { version: number; detail: ChatDetail } | null]> = [];
+    for (const [name, value] of Object.entries(parts)) {
+      if (!name.startsWith("chat:")) continue;
+      const chat = name.slice(5);
+      if (value === null || value === undefined) {
+        staged.push([chat, null]);
+        continue;
+      }
+      const wire = value as ChatDetail | ChatPagePatch;
+      let detail: ChatDetail;
+      if ("patch" in wire && wire.patch === "chat") {
+        const base = this.chatPageBases.get(chat);
+        const patched = base && ackedHave[name] === wire.base && base.version === wire.base ? patchedChatPage(base.detail, wire) : null;
+        if (!patched) this.retryRunSync();
+        detail = patched;
+        parts[name] = detail;
+      } else {
+        detail = wire as ChatDetail;
+      }
+      const version = versions[name];
+      if (version !== undefined) staged.push([chat, { version, detail }]);
+    }
+    // Zero-change re-watch: host moved the page's version without sending bytes.
+    for (const chat of watching.slice(0, 4)) {
+      const key = "chat:" + chat;
+      if (Object.hasOwn(parts, key)) continue;
+      const version = versions[key];
+      const base = this.chatPageBases.get(chat);
+      if (base && version !== undefined && version !== base.version && ackedHave[key] === base.version) {
+        staged.push([chat, { version, detail: base.detail }]);
+      }
+    }
+    return staged;
+  }
+
+  private expandRunSummaries(parts: Record<string, unknown>, versions: Record<string, number>) {
+    if (!Object.hasOwn(parts, "runs")) return;
+    const wire = parts.runs as RunSummary[] | RunSummaryPatch;
+    let rows: RunSummary[];
+    if (Array.isArray(wire)) rows = wire;
+    else {
+      const base = this.summaryBase;
+      if (wire.patch !== "summaries" || !base || base.version !== wire.base || this.have.runs !== wire.base) this.retryRunSync();
+      rows = patchedRows(base.rows, wire) ?? this.retryRunSync();
+      parts.runs = rows;
+    }
+    this.summaryBase = { version: versions.runs!, rows };
+  }
+
+  /**
+   * The chat list as rows by id ("chat-summary-deltas-v1"). A patch applies to the rows held at the
+   * version it names; any other base asks again from nothing. When only a chat's context changed the
+   * computer sends no list, and the rows held are the ones at the new version.
+   */
+  private expandChatSummaries(parts: Record<string, unknown>, versions: Record<string, number>) {
+    const base = this.chatBase;
+    if (!Object.hasOwn(parts, "chats")) {
+      if (base && versions.chats !== undefined && base.version === this.have.chats) this.chatBase = { version: versions.chats, rows: base.rows };
+      return;
+    }
+    const wire = parts.chats as ChatSummary[] | ChatSummaryPatch;
+    let rows: ChatSummary[];
+    if (Array.isArray(wire)) rows = wire;
+    else {
+      if (wire?.patch !== "chats" || !base || base.version !== wire.base || this.have.chats !== wire.base) this.retryRunSync();
+      rows = patchedRows(base.rows, wire) ?? this.retryRunSync();
+      parts.chats = rows;
+    }
+    this.chatBase = { version: versions.chats!, rows };
+  }
+
+  private expandRunSteps(parts: Record<string, unknown>, versions: Record<string, number>) {
+    for (const [name, value] of Object.entries(parts)) {
+      if (!name.startsWith("run:")) continue;
+      const chat = name.slice(4);
+      const wire = value as RunStepPatch | Run | null;
+      let run: Run | null;
+      if (wire && "patch" in wire && wire.patch === "steps") {
+        const base = this.runBases.get(chat);
+        run = base && this.have[name] === wire.base && base.version === wire.base ? patchedRun(base.run, wire) : null;
+        if (!run) this.retryRunSync();
+        parts[name] = run;
+      } else run = wire as Run | null;
+      if (run?.status === "Working" && Array.isArray(run.steps)) this.runBases.set(chat, { version: versions[name]!, run });
+      else this.runBases.delete(chat);
+    }
   }
 
   private expandReasoning(parts: Record<string, unknown>) {
@@ -994,6 +1375,7 @@ export class LinkClient {
 
   private async follow(lifetime: object) {
     let failures = 0;
+    let retried = false;
     while (this.lifetime === lifetime) {
       if (this.resting) {
         // At rest until a wake (or a stop, which wakes this too).
@@ -1009,12 +1391,17 @@ export class LinkClient {
       this.poll = poll;
       try {
         // After a wake the path has to prove itself: no waiting on the computer's side, and a short deadline.
-        const quick = this.suspect;
-        this.suspect = false;
+        const check = this.wakeCheck;
+        // With unchanged versions a new follow could otherwise wait a full heartbeat to report recovery.
+        const quick = check !== null || failures > 0;
         const session = await this.openSession();
         if (poll.signal.aborted) continue;
         const mode = this.textFor(session);
-        const text: TextMode = mode === "chunks" && this.supportsChunks === false ? "whole" : mode;
+        const watching = this.watching;
+        const restricted = this.replyChats.length < watching.length;
+        // Older computers can turn off text for all watches together. Keep a detail-only chat quiet there too.
+        const text: TextMode = (restricted && (!this.supportsTextWatch || !this.replyChats.length)) ||
+          (mode === "chunks" && this.supportsChunks === false) ? "whole" : mode;
         // Text back on: the computer sends each held body again from its start.
         if (text !== "whole" && this.sentText === "whole") {
           this.texts.clear();
@@ -1022,56 +1409,167 @@ export class LinkClient {
         }
         this.sentMode = mode;
         this.sentText = text;
-        const watching = this.watching;
         const detailed = this.reasoningWatching;
         const requestText = !!this.options.streamAppends && this.supportsAppends !== false &&
           watching.slice(0, 4).every((id) => id.length > 0 && id.length <= 128);
         const appends = requestText ? { appends: this.cursors() } : {};
         const requestReasoning = requestText && this.supportsReasoning !== false;
-        const reasoningWatch = requestReasoning ? [...new Set([...detailed, ...(text !== "whole" ? watching.slice(0, 4) : [])])].slice(0, 4) : [];
+        const reasoningWatch = requestReasoning ? [...new Set([...detailed, ...(!this.options.separateThinking && text !== "whole" ? watching.slice(0, 4) : [])])].slice(0, 4) : [];
         this.releaseReasoning(reasoningWatch);
+        for (const chat of this.runBases.keys()) if (!watching.includes(chat) && !reasoningWatch.includes(chat)) {
+          this.runBases.delete(chat);
+          delete this.have["run:" + chat];
+        }
+        const requestSummaryDeltas = this.options.runSummaryDeltas && this.supportsSummaryDeltas !== false;
+        const requestChatDeltas = this.options.chatSummaryDeltas && this.supportsChatDeltas !== false;
+        const requestChatPageDeltas = this.options.chatPageDeltas && this.supportsChatPageDeltas !== false;
+        const requestStepDeltas = this.options.runStepDeltas && this.options.lightSteps && this.supportsStepDeltas !== false;
         if (poll.signal.aborted) continue;
-        const push = !quick && routeOf(session) === "relay" && this.supportsPush &&
-          "supportsPush" in this.options.fetch && this.options.fetch.supportsPush === true;
+        // Re-inject retained chat page versions for watched chats only when the store still holds them.
+        // Only strip an existing version when we held a non-null baseline that the store evicted —
+        // never strip a version the host assigned to a deliberate `null` (missing/revoked chat), or
+        // poll mode would spin re-fetching `null`.
+        let ackedHave = this.have;
+        let copiedHave = false;
+        const ensureCopy = () => {
+          if (!copiedHave) {
+            ackedHave = { ...ackedHave };
+            copiedHave = true;
+          }
+        };
+        if (requestChatPageDeltas && this.chatPageBases.size) {
+          for (const chat of watching.slice(0, 4)) {
+            const base = this.chatPageBases.get(chat);
+            if (!base) continue;
+            const key = "chat:" + chat;
+            if (this.options.hasChatPage && !this.options.hasChatPage(chat)) {
+              this.chatPageBases.delete(chat);
+              if (ackedHave[key] !== undefined) {
+                ensureCopy();
+                delete ackedHave[key];
+              }
+              continue;
+            }
+            if (ackedHave[key] === undefined) {
+              ensureCopy();
+              ackedHave[key] = base.version;
+            }
+          }
+        }
+        // Pushed parts on one channel: the relay's socket, or on a direct address a streamed answer
+        // ("sync-stream-v1"). A wake's quick check always polls, and so does a direct path whose stream failed.
+        const transport = this.options.fetch as { supportsPush?: boolean; supportsStream?: boolean };
+        const route = routeOf(session);
+        const push = !quick && (route === "relay"
+          ? this.supportsPush && transport.supportsPush === true
+          : this.supportsStream && transport.supportsStream === true && Date.now() >= this.streamOffUntil);
+        const streaming = push && route === "direct";
+        let streamed = false;
         const accept = (news: SyncNews) => {
           if (this.lifetime !== lifetime || poll.signal.aborted) return;
-          failures = 0;
           this.setState("online");
           if (this.lifetime !== lifetime || poll.signal.aborted) return;
           if (news.epoch !== this.epoch) {
             this.epoch = news.epoch;
+            this.runBases.clear();
+            this.summaryBase = undefined;
+            this.chatBase = undefined;
+            this.chatPageBases.clear();
             this.have = {};
+            ackedHave = {};
           }
-          if (this.options.streamAppends && (watching !== this.watching || detailed !== this.reasoningWatching)) return;
+          if ((this.options.streamAppends || this.options.runStepDeltas) && (watching !== this.watching || detailed !== this.reasoningWatching)) return;
           if (news.v) {
             const meta = news.parts.meta as { capabilities?: string[] } | undefined;
             if (meta) {
               this.supportsPush = meta.capabilities?.includes("sync-push-v1") === true;
+              this.supportsStream = meta.capabilities?.includes("sync-stream-v1") === true;
+              this.supportsTextWatch = meta.capabilities?.includes("text-watch-v1") === true;
               this.supportsChunks = meta.capabilities?.includes("text-chunks-v1") === true;
+              this.supportsStepDeltas = meta.capabilities?.includes("run-step-deltas-v1") === true;
+              this.supportsSummaryDeltas = meta.capabilities?.includes("run-summary-deltas-v1") === true;
+              this.supportsChatDeltas = meta.capabilities?.includes("chat-summary-deltas-v1") === true;
+              this.supportsChatPageDeltas = meta.capabilities?.includes("chat-page-deltas-v1") === true;
             }
+            if (requestChatDeltas && this.supportsChatDeltas) this.expandChatSummaries(news.parts, news.v);
+            if (requestSummaryDeltas && this.supportsSummaryDeltas) this.expandRunSummaries(news.parts, news.v);
+            if (requestStepDeltas && this.supportsStepDeltas) this.expandRunSteps(news.parts, news.v);
+            const stagedPages = requestChatPageDeltas && this.supportsChatPageDeltas
+              ? this.expandChatPages(news.parts, news.v, ackedHave, watching)
+              : null;
             if (this.options.streamAppends) this.expandText(news.parts, watching.slice(0, 4), requestText);
             if (this.options.streamAppends) this.expandReasoning(news.parts);
             if (requestReasoning && text !== "whole") this.publishThinkingPreviews(news.parts, watching);
-            this.have = news.v;
-            this.options.onParts(news.parts);
+            // The versions count as held only once the app has taken the parts. If applying them fails, the
+            // next sync starts from nothing, so the computer sends a whole snapshot instead of the next deltas.
+            try {
+              this.options.onParts(news.parts);
+            } catch (error) {
+              this.dropBaselines();
+              throw error;
+            }
+            if (stagedPages) for (const [chat, entry] of stagedPages) this.rememberChatPage(chat, entry);
+            this.have = ackedHave = news.v;
           }
+          failures = 0;
+          retried = false;
           this.options.onSync?.();
         };
-        const args = { epoch: this.epoch, have: this.have, watch: watching, templateVersion: 2, ...appends, ...(requestReasoning && { reasoningWatch }), ...(text !== "live" && { text: text === "chunks" ? "chunks" : false }), ...(this.options.lightSteps && { steps: "light" }), ...(!push && { wait: quick ? 0 : 25_000 }) };
+        const args = { epoch: this.epoch, have: ackedHave, watch: watching, templateVersion: 2, ...(restricted && text !== "whole" && { textWatch: this.replyChats }), ...(this.keptPage && { keepPage: this.keptPage }), ...appends, ...(requestReasoning && { reasoningWatch, ...(this.options.separateThinking && { separateThinking: true }) }), ...(text !== "live" && { text: text === "chunks" ? "chunks" : false }), ...(this.options.lightSteps && { steps: "light" }), ...(requestStepDeltas && { runSteps: "delta" }), ...(requestSummaryDeltas && { runSummaries: "delta" }), ...(requestChatDeltas && { chatSummaries: "delta" }), ...(requestChatPageDeltas && { chatPages: "delta" }), ...(!push && { wait: quick ? 0 : 25_000 }) };
         if (push) this.pushSession = session;
-        const news = await this.request<SyncNews>(push ? "link.follow" : "link.sync", [args],
-          quick ? (this.options.wakeMs ?? 4000) : 40_000, poll.signal, session, push ? accept : undefined);
+        const pollLedger = trackResource("poll", "LinkClient:sync", push ? "link.follow" : "link.sync", this.pairing.serverId);
+        let news: SyncNews;
+        try {
+          // Watching another chat replaces this poll. Both attempts must fit in the same wake check.
+          let timeout = 40_000;
+          if (check) {
+            check.deadline ??= Date.now() + (this.options.wakeMs ?? 4000);
+            timeout = check.deadline - Date.now();
+            if (timeout <= 0) throw new Error("The wake check expired");
+          }
+          news = await this.request<SyncNews>(push ? "link.follow" : "link.sync", [args],
+            timeout, poll.signal, session, push ? (part) => {
+              streamed = true;
+              accept(part);
+            } : undefined);
+        } catch (error) {
+          // A direct stream that could not open, carried nothing, or went silent past its deadline (it
+          // stalled; the computer sends at least a heartbeat every 25 s): something on the way won't
+          // stream. Poll on this path for a while. A stream that worked and then broke is a lost
+          // connection, handled below like any other.
+          const stalled = error instanceof Error && error.name === "AbortError";
+          if (streaming && !poll.signal.aborted && !(error instanceof Retry) && (error instanceof StreamUnavailable || !streamed || stalled)) {
+            this.streamOffUntil = Date.now() + STREAM_RETRY_MS;
+            if (this.pushSession === session) this.pushSession = null;
+            if (error instanceof StreamUnavailable) throw new Retry();
+          }
+          throw error;
+        } finally {
+          pollLedger.release();
+        }
+        if (this.lifetime !== lifetime || poll.signal.aborted) continue;
+        this.wakeCheck = null;
         if (push && this.pushSession === session) this.pushSession = null;
         accept(news);
       } catch (error) {
         if (this.lifetime !== lifetime) break;
-        // Cut short on purpose (the watched chats changed), or a session to renew: go again.
-        if (poll.signal.aborted || error instanceof Retry) continue;
+        // Cut short on purpose (the watched chats changed, or the app went to rest), or a session to renew: go again.
+        if (poll.signal.aborted || this.resting) continue;
+        if (error instanceof SessionExpired) this.pushSession = null;
+        // Renew a forgotten session or repair a missing delta once. Repeated refusals must back off.
+        if (error instanceof Retry && !retried) {
+          retried = true;
+          if (error instanceof SessionExpired) this.useSession(null);
+          continue;
+        }
+        this.wakeCheck = null;
+        retried = false;
         this.useSession(null);
         if (this.lifetime !== lifetime) break;
         const revoked = error instanceof LinkError && error.code === "revoked";
         // One missed answer after being in step is a blip; a second one means the computer is away.
-        const blip = this.state === "online" && failures === 0;
+        const blip = !revoked && this.state === "online" && failures === 0;
+        if (revoked) this.dropBaselines();
         this.setState(revoked ? "revoked" : blip ? "connecting" : "offline");
         if (this.lifetime !== lifetime) break;
         if (!revoked && !blip) this.options.onUnreachable?.();

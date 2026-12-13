@@ -511,8 +511,10 @@ export class RemoteHosts {
         continue;
       }
       const slot = { host, client: null, parts: {}, state: "connecting", route: null, watching: [], initialized: false };
+      const transport = this.transport();
       const client = new this.lib.LinkClient(host.pairing, {
-        fetch: this.transport(),
+        fetch: transport,
+        check: (entry) => transport.check?.(undefined, entry),
         onParts: (parts) => {
           if (this.pool.get(host.id)?.client !== client) return;
           const prev = slot.initialized ? { live: slot.parts.live, runs: slot.parts.runs } : null;
@@ -560,16 +562,11 @@ export class RemoteHosts {
     this.stop();
     this.stopPool();
   }
-  /** Wakes all pooled connections (or the single active connection) to reconnect right away. */
+  /** A stale retry from a removed computer must not interrupt its peers. */
   retryHost(id) {
-    if (this.unified && id) {
-      const slot = this.pool.get(id);
-      if (slot) {
-        slot.client.wake("network");
-        return;
-      }
-    }
-    this.wake();
+    if (!id) return this.wake();
+    if (this.unified) return this.pool.get(id)?.client.wake("retry");
+    if (this.current === id) this.client?.wake("retry");
   }
   /** Per-host snapshots and metadata for unified composition. */
   unifiedEntries(own = {}) {
@@ -1080,8 +1077,10 @@ export class RemoteHosts {
     this.state = "connecting";
     this.save();
     let initialized = false;
+    const transport = this.transport();
     const client = (this.client = new this.lib.LinkClient(host.pairing, {
-      fetch: this.transport(),
+      fetch: transport,
+      check: (entry) => transport.check?.(undefined, entry),
       onParts: (parts) => {
         if (this.client !== client) return;
         const prev = initialized ? { live: this.parts.live, runs: this.parts.runs } : null;
