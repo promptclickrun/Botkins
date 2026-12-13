@@ -4792,7 +4792,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                           justifyContent: "center",
                         }}
                       >
-                        <T variant="caption" weight="700" style={{ color: pal.accent, fontSize: 10 }}>
+                        <T variant="caption" weight="700" style={{ color: pal.accent, fontSize: 10, lineHeight: 14 }}>
                           {avatarText}
                         </T>
                       </View>
@@ -6069,8 +6069,8 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                   >
                     <View
                       style={{
-                        width: 19,
-                        height: 19,
+                        minWidth: 19,
+                        minHeight: 19,
                         marginTop: 1,
                         borderRadius: 999,
                         borderWidth: 1,
@@ -6083,7 +6083,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                       {selected ? (
                         <Check size={11} color="#fff" strokeWidth={2.75} />
                       ) : (
-                        <T variant="caption" color="muted" weight="600" style={{ fontSize: 10.5, fontVariant: ["tabular-nums"] }}>
+                        <T variant="caption" color="muted" weight="600" style={{ fontSize: 10.5, lineHeight: 14, fontVariant: ["tabular-nums"] }}>
                           {idx + 1}
                         </T>
                       )}
@@ -6138,8 +6138,8 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                 >
                   <View
                     style={{
-                      width: 19,
-                      height: 19,
+                      minWidth: 19,
+                      minHeight: 19,
                       borderRadius: 999,
                       borderWidth: 1,
                       borderColor: currentAns?.customText && !currentAns?.optionId ? colors.accent : colors.line,
@@ -6151,7 +6151,7 @@ function LiveA2uiSurface({ chatId, surface, rich, preview = false, previewResetK
                     {currentAns?.customText && !currentAns?.optionId ? (
                       <Check size={11} color="#fff" strokeWidth={2.75} />
                     ) : (
-                      <T variant="caption" color="muted" weight="600" style={{ fontSize: 11 }}>
+                      <T variant="caption" color="muted" weight="600" style={{ fontSize: 11, lineHeight: 14 }}>
                         +
                       </T>
                     )}

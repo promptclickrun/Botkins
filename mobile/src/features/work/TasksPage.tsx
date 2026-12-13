@@ -896,7 +896,8 @@ function StageStrip({ stages, stage, onPick }: { stages: Record<TaskStage, unkno
             >
               <View
                 style={{
-                  height: 62,
+                  minHeight: 62,
+                  paddingVertical: space.sm,
                   alignItems: "center",
                   justifyContent: "center",
                   gap: 1,
@@ -957,7 +958,8 @@ function PipelineStrip({ pipeline, lanes, lane, onPick }: { pipeline: TaskPipeli
                 <View
                   style={{
                     minWidth: 76,
-                    height: 62,
+                    minHeight: 62,
+                    paddingVertical: space.sm,
                     paddingHorizontal: space.sm,
                     alignItems: "center",
                     justifyContent: "center",

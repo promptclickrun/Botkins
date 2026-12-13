@@ -270,7 +270,7 @@ export function LiquidChip({
         <View
           style={{
             minWidth: 18,
-            height: 18,
+            minHeight: 18,
             paddingHorizontal: 5,
             borderRadius: 999,
             backgroundColor: selected ? "rgba(255,255,255,0.22)" : tint(colors.ink, 0.1),

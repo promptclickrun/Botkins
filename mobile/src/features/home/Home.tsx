@@ -205,7 +205,7 @@ export function SettingsButton() {
     <View>
       <IconButton icon={Settings} label={asking > 0 ? "Settings, " + asking + (asking === 1 ? " request" : " requests") : "Settings"} variant="soft" size={44} onPress={() => router.push("/settings")} />
       {asking > 0 && (
-        <View pointerEvents="none" style={{ position: "absolute", top: -3, right: -3, minWidth: 18, height: 18, paddingHorizontal: 5, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: badge.background }}>
+        <View pointerEvents="none" style={{ position: "absolute", top: -3, right: -3, minWidth: 18, minHeight: 18, paddingHorizontal: 5, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: badge.background }}>
           <T variant="caption" color={badge.text} maxFontSizeMultiplier={1}>
             {String(asking)}
           </T>
@@ -520,7 +520,7 @@ export default function Home({ onMain }: { /** Opens the row of bots over a chat
               feel="select"
               accessibilityLabel={computer + (pillOnline ? ", connected" : ", not connected") + (adminOn ? ", Admin mode" : "")}
               accessibilityHint={computers.length + directoryHosts.length > 1 ? "Hold to switch computers" : "Hold to connect another computer"}
-              style={{ flexShrink: 1, flexDirection: "row", alignItems: "center", gap: 7, height: 32, paddingHorizontal: 12, borderRadius: 16, backgroundColor: colors.surface }}
+              style={{ flexShrink: 1, flexDirection: "row", alignItems: "center", gap: 7, minHeight: 32, paddingVertical: space.xs, paddingHorizontal: 12, borderRadius: 16, backgroundColor: colors.surface }}
             >
               <Dot tone={pillOnline ? "success" : "warning"} size={7} />
               <T variant="footnote" weight="600" color="ink2" numberOfLines={1} style={{ flexShrink: 1 }}>

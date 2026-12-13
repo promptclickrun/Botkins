@@ -31,9 +31,14 @@ const MAX_SCALE = 2;
 const PAD = 120;
 const CANVAS_SPRING = { damping: 24, stiffness: 260, mass: 0.9 };
 
-export function Canvas({ graph, analysis, direction, botName, editable, onOpen, onAdd, onMove, onTidy }: Props) {
-  const { colors } = useTheme();
-  const { width: windowWidth } = useWindowDimensions();
+export function Canvas({ graph: saved, analysis, direction, botName, editable, onOpen, onAdd, onMove, onTidy }: Props) {
+  const { colors, type } = useTheme();
+  const { width: windowWidth, fontScale } = useWindowDimensions();
+  // Keep stored positions in graph units. Stretch only the display, including edges and drop offsets.
+  const textScale = Math.min(1.35, Math.max(1, fontScale));
+  const nodeHeight = Math.max(NODE_H, 2 * space.sm + 3 + 6 + Math.ceil(type.footnote.lineHeight * textScale) + 2 * Math.ceil(type.caption.lineHeight * textScale));
+  const stretch = nodeHeight / NODE_H;
+  const graph = useMemo(() => ({ ...saved, nodes: saved.nodes.map(n => ({ ...n, position: { ...n.position, y: n.position.y * stretch } })) }), [saved, stretch]);
   const [view, setView] = useState({ w: 0, h: 0 });
   const scale = useSharedValue(1);
   const x = useSharedValue(0);
@@ -44,7 +49,10 @@ export function Canvas({ graph, analysis, direction, botName, editable, onOpen, 
   const dragId = useSharedValue<string | null>(null);
   const dragOffset = useSharedValue({ dx: 0, dy: 0 });
   const [isDraggingNode, setIsDraggingNode] = useState(false);
-  const box = useMemo(() => bounds(graph), [graph]);
+  const box = useMemo(() => {
+    const b = bounds(saved);
+    return { ...b, y: b.y * stretch, h: b.h * stretch };
+  }, [saved, stretch]);
 
   const fit = (animate = true) => {
     if (!view.w || !view.h) return;
@@ -137,9 +145,9 @@ export function Canvas({ graph, analysis, direction, botName, editable, onOpen, 
     const a = byId.get(e.from);
     const b = byId.get(e.to);
     if (!a || !b) return null;
-    const across = b.position.x >= a.position.x + NODE_W * 0.75 || (b.position.x > a.position.x && Math.abs(b.position.y - a.position.y) < NODE_H);
-    const [sx, sy] = across ? [a.position.x + NODE_W, a.position.y + NODE_H / 2] : [a.position.x + NODE_W / 2, a.position.y + NODE_H];
-    const [tx, ty] = across ? [b.position.x, b.position.y + NODE_H / 2] : [b.position.x + NODE_W / 2, b.position.y];
+    const across = b.position.x >= a.position.x + NODE_W * 0.75 || (b.position.x > a.position.x && Math.abs(b.position.y - a.position.y) < nodeHeight);
+    const [sx, sy] = across ? [a.position.x + NODE_W, a.position.y + nodeHeight / 2] : [a.position.x + NODE_W / 2, a.position.y + nodeHeight];
+    const [tx, ty] = across ? [b.position.x, b.position.y + nodeHeight / 2] : [b.position.x + NODE_W / 2, b.position.y];
     const bend = across ? Math.max(40, Math.abs(tx - sx) / 2) : Math.max(30, Math.abs(ty - sy) / 2);
     const d = across ? `M${sx},${sy} C${sx + bend},${sy} ${tx - bend},${ty} ${tx},${ty}` : `M${sx},${sy} C${sx},${sy + bend} ${tx},${ty - bend} ${tx},${ty}`;
     const branch = branchOf(e, a);
@@ -155,7 +163,7 @@ export function Canvas({ graph, analysis, direction, botName, editable, onOpen, 
   const handleDragDrop = (nodeId: string, baseX: number, baseY: number, dx: number, dy: number) => {
     setIsDraggingNode(false);
     if (Math.abs(dx) + Math.abs(dy) > 2) {
-      onMove(nodeId, { x: baseX + dx, y: baseY + dy });
+      onMove(nodeId, { x: baseX + dx, y: (baseY + dy) / stretch });
     }
   };
 
@@ -184,6 +192,7 @@ export function Canvas({ graph, analysis, direction, botName, editable, onOpen, 
               <CanvasNode
                 key={n.id}
                 node={n}
+                nodeHeight={nodeHeight}
                 color={kindColor(n.kind)}
                 caption={summary(n, botName)}
                 problems={(analysis[n.id]?.problems.length ?? 0) + (analysis[n.id] && !analysis[n.id].reachable ? 1 : 0)}
@@ -205,7 +214,7 @@ export function Canvas({ graph, analysis, direction, botName, editable, onOpen, 
                   const taken = graph.edges.some((e) => e.from === n.id && branchOf(e, n) === b);
                   const offset = ways.length > 1 ? (i === 0 ? -0.22 : 0.22) : 0;
                   const px = direction === "across" ? n.position.x + NODE_W + 14 : n.position.x + NODE_W * (0.5 + offset) - 14;
-                  const py = direction === "across" ? n.position.y + NODE_H * (0.5 + offset) - 14 : n.position.y + NODE_H + 10;
+                  const py = direction === "across" ? n.position.y + nodeHeight * (0.5 + offset) - 14 : n.position.y + nodeHeight + 10;
                   return (
                     <Tap
                       key={n.id + b}
@@ -278,6 +287,7 @@ export function Canvas({ graph, analysis, direction, botName, editable, onOpen, 
 
 function CanvasNode({
   node,
+  nodeHeight,
   color,
   caption,
   problems,
@@ -291,6 +301,7 @@ function CanvasNode({
   onDrop,
 }: {
   node: WorkflowNode;
+  nodeHeight: number;
   color: string;
   caption: string;
   problems: number;
@@ -369,7 +380,7 @@ function CanvasNode({
             left: node.position.x,
             top: node.position.y,
             width: NODE_W,
-            height: NODE_H,
+            height: nodeHeight,
             borderRadius: radius.md,
             backgroundColor: colors.surface,
             borderWidth: 1.5,

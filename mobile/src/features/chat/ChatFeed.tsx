@@ -337,7 +337,7 @@ function EarlierMessages({ loading, onPress }: { loading: boolean; onPress: () =
       {loading ? (
         <ActivityIndicator color={colors.muted} accessibilityLabel="Loading earlier messages" />
       ) : (
-        <Tap onPress={onPress} feel="select" sink={1} hitSlop={{ top: 6, bottom: 6, left: 12, right: 12 }} accessibilityLabel="Load earlier messages" style={{ height: 32, paddingHorizontal: space.md, borderRadius: 16, justifyContent: "center", backgroundColor: colors.sunken }}>
+        <Tap onPress={onPress} feel="select" sink={1} hitSlop={{ top: 6, bottom: 6, left: 12, right: 12 }} accessibilityLabel="Load earlier messages" style={{ minHeight: 32, paddingVertical: space.xs, paddingHorizontal: space.md, borderRadius: 16, justifyContent: "center", backgroundColor: colors.sunken }}>
           <T variant="footnote" weight="600" color="muted">
             Earlier messages
           </T>

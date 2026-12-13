@@ -89,7 +89,7 @@ function NotesButton({ count, onPress }: { count: number; onPress: () => void })
     <Tap onPress={onPress} sink={0.9} hitSlop={slopFor(GLASS_ITEM)} accessibilityLabel={count ? "Notes, " + count : "Notes"} accessibilityHint="Opens the panel's notes" style={{ width: GLASS_ITEM, height: GLASS_ITEM, alignItems: "center", justifyContent: "center" }}>
       <StickyNote size={18} color={colors.ink} strokeWidth={2.2} />
       {!!badge && (
-        <View pointerEvents="none" style={{ position: "absolute", top: 2, right: 1, minWidth: 16, height: 16, paddingHorizontal: 3, borderRadius: 8, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" }}>
+        <View pointerEvents="none" style={{ position: "absolute", top: 2, right: 1, minWidth: 16, minHeight: 16, paddingHorizontal: 3, borderRadius: 8, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" }}>
           <T variant="caption" weight="700" color="onAccent" numberOfLines={1} maxFontSizeMultiplier={1}>
             {badge}
           </T>

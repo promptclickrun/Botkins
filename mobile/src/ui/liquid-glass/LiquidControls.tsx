@@ -312,7 +312,7 @@ export function LiquidSegmented<V extends string = string>({
                 <View
                   style={{
                     minWidth: 17,
-                    height: 17,
+                    minHeight: 17,
                     paddingHorizontal: 5,
                     borderRadius: 999,
                     backgroundColor: colors.accent,

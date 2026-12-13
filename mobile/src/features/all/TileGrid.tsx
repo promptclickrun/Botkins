@@ -154,7 +154,7 @@ export function TileGrid({ build, metrics, caps = [], scroll, onDrop, onDragging
   const items = build(!!dragging);
   const rest = width > 0 ? layoutOf(items, width, metrics) : NOWHERE;
 
-  const model = useSharedValue<{ items: GridItem[]; width: number }>({ items: [], width: 0 });
+  const model = useSharedValue<{ items: GridItem[]; width: number; metrics: GridMetrics }>({ items: [], width: 0, metrics });
   const target = useSharedValue<GridLayout>(NOWHERE);
   const active = useSharedValue("");
   const zone = useSharedValue("");
@@ -168,7 +168,7 @@ export function TileGrid({ build, metrics, caps = [], scroll, onDrop, onDragging
 
   // The list goes to the UI thread as it is drawn. Between drags the places on show are the list's own.
   useLayoutEffect(() => {
-    model.value = { items, width };
+    model.value = { items, width, metrics };
     if (!dragging) {
       target.value = rest;
       active.value = "";
@@ -215,7 +215,7 @@ export function TileGrid({ build, metrics, caps = [], scroll, onDrop, onDragging
     atY.value = y;
     const layout = target.value;
     const self = indexOf(layout.keys, key);
-    const pick = pickPlace(m.items, m.width, metrics, caps, key, x + (layout.ws[self] ?? 0) / 2, y + (layout.hs[self] ?? 0) / 2);
+    const pick = pickPlace(m.items, m.width, m.metrics, caps, key, x + (layout.ws[self] ?? 0) / 2, y + (layout.hs[self] ?? 0) / 2);
     if (!pick || (!again && pick.zone === zone.value && pick.index === index.value)) return;
     if (pick.zone !== zone.value) scheduleOnRN(haptic.select);
     zone.value = pick.zone;
@@ -233,7 +233,7 @@ export function TileGrid({ build, metrics, caps = [], scroll, onDrop, onDragging
     "worklet";
     if (active.value) return;
     const m = model.value;
-    const layout = layoutOf(m.items, m.width, metrics);
+    const layout = layoutOf(m.items, m.width, m.metrics);
     const self = indexOf(layout.keys, key);
     let item: GridItem | undefined;
     for (let i = 0; i < m.items.length; i++) if (m.items[i].key === key) item = m.items[i];
@@ -262,7 +262,7 @@ export function TileGrid({ build, metrics, caps = [], scroll, onDrop, onDragging
     if (active.value !== key || dropping.value) return;
     dropping.value = true;
     if (canceled) {
-      const { items, width } = model.value;
+      const { items, width, metrics } = model.value;
       active.value = "";
       lifted.value = 0;
       target.value = layoutOf(items, width, metrics);

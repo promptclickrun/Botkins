@@ -24,7 +24,7 @@ export function ModelPill({ choice, onPress, style }: ModelPillProps) {
       hitSlop={8}
       accessibilityLabel={"Model, " + shown.name + (shown.effort ? (routerModel ? ", level " : ", thinking ") + shown.effort : "")}
       accessibilityHint="Changes the model"
-      style={[{ height: 32, maxWidth: 260, paddingLeft: 10, paddingRight: 9, borderRadius: radius.pill, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong, flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start" }, style]}
+      style={[{ minHeight: 32, paddingVertical: 4, maxWidth: 260, paddingLeft: 10, paddingRight: 9, borderRadius: radius.pill, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong, flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start" }, style]}
     >
       {!!shown.provider && <ProviderIcon provider={shown.provider} name={shown.providerLabel} size={15} />}
       <T variant="footnote" weight="600" numberOfLines={1} style={{ flexShrink: 1 }}>

@@ -470,7 +470,7 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
           {otherAttachments.map((file) => {
             const artifact = resolvedAttachments[file.path];
             const chip = (
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", height: 32, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: colors.sunken }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", minHeight: 32, paddingVertical: space.xs, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: colors.sunken }}>
                 <FileText size={14} color={colors.muted} strokeWidth={2.2} />
                 <T variant="footnote" weight="600" color="ink2" numberOfLines={1} style={{ flexShrink: 1 }}>
                   {file.name}
@@ -520,7 +520,7 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
                       : null;
             const key = mention.kind + ":" + ("path" in mention ? mention.path : mention.id);
             const chipBody = (
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", height: 32, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: colors.sunken }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", minHeight: 32, paddingVertical: space.xs, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: colors.sunken }}>
                 {Icon && <Icon size={14} color={colors.muted} strokeWidth={2.2} />}
                 <T variant="footnote" weight="600" color="ink2" numberOfLines={1} style={{ flexShrink: 1 }}>
                   {mention.label}
