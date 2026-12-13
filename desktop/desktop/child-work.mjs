@@ -291,7 +291,7 @@ export function childWorkList(ws, now = Date.now()) {
 const scrubber = (ws) => (value) => (typeof value === "string" && value && typeof ws.scrubOutput === "function" ? ws.scrubOutput(value) : value);
 const CALL_STATUS = { running: "running", done: "done", failed: "failed", stopped: "stopped" };
 /** A task's board status as a worker's: still on it, answered, or ended without an answer. */
-const TASK_STATUS = { later: "running", ready: "running", working: "running", review: "running", blocked: "failed", done: "done", archived: "stopped" };
+const TASK_STATUS = { ready: "running", working: "running", review: "running", blocked: "failed", done: "done", archived: "stopped" };
 const GATE_REASON_WORDS = {
   bring_in: "Ready to bring in",
   merged: "Waiting for merge confirmation",
@@ -321,7 +321,7 @@ function personGateOf(task) {
   if (!task.gate && task.status === "review" && !task.reviewerBotId && task.review !== "auto") {
     return { reason: "review", text: GATE_REASON_WORDS.review };
   }
-  if (task.assignee?.kind === "person" && (task.status === "ready" || task.status === "working" || task.status === "later")) {
+  if (task.assignee?.kind === "person" && (task.status === "ready" || task.status === "working")) {
     return { reason: "work", text: GATE_REASON_WORDS.work };
   }
   return null;
@@ -454,11 +454,12 @@ const handedTask = (ws, handoff) => ws.state.tasks?.find((t) => t.id === handoff
 /** The person stopped the task's turn: Working in the board's grace period, Blocked "Stopped" after it. */
 export const taskStopped = (task) => (task.status === "working" && task.stoppedAt != null) || (task.status === "blocked" && task.problem === "Stopped");
 
-/** A task this chat's bot handed to another bot on the Task Board (`run.taskHandoffs`). Null when the task is gone. */
+/** A task this chat's bot handed to another bot on the Task Board (`run.taskHandoffs`). */
 function handoffRow(ws, run, handoff, ctx = null) {
   const hIdx = ctx ? ctx.handoffIndex() : null;
   const task = hIdx ? hIdx.tasksById.get(handoff.taskId) : handedTask(ws, handoff);
-  if (!task) return null;
+  // The board lane takes precedence over an older handoff or cached row. Later keeps only the history.
+  if (!task || task.status === "later") return null;
   const work = taskRun(ws, task, hIdx);
   const steps = work?.steps ?? EMPTY_LIST;
   const last = steps.at(-1);

@@ -1220,18 +1220,40 @@ test("every bot is told to keep scratch work off /tmp", (t) => {
 
 // A task handed off from a chat (`run.taskHandoffs`): its Workers notch row and end divider in the chat that handed it off
 // (desktop/child-work.mjs, src/shared/agentCalls.ts).
-const handOff = (ws, id, botId) => {
+const handOff = (ws, id, botId, at = Date.now()) => {
   const origin = ws.createChat(botId);
-  const run = { id: "r-origin-" + id, chatId: origin, time: Date.now(), finished: Date.now(), status: "Completed", taskHandoffs: [{ id: "h-" + id, taskId: id, botId, fromBotId: botId, title: "t", status: ws.tasks.get(id).status, started: Date.now() }] };
+  const run = { id: "r-origin-" + id, chatId: origin, time: at, finished: at, status: "Completed", taskHandoffs: [{ id: "h-" + id, taskId: id, botId, fromBotId: botId, title: "t", status: ws.tasks.get(id).status, started: at }] };
   ws.state.runs.push(run);
   return { origin, run };
 };
 
+test("a stale running handoff cannot revive a Later worker on restart", (t) => {
+  const { ws, tasks, pip } = setup(t);
+  const id = tasks.save({ title: "Parked", botId: pip, status: "ready" });
+  const { origin, run } = handOff(ws, id, pip, Date.now() - 52 * 60 * 60 * 1000);
+  const cached = ws.snapshot().childWork;
+  assert.equal(cached[0].status, "running");
+
+  tasks.move(id, "later");
+  // Simulate an old snapshot whose worker list and origin run lag behind the board.
+  ws.state.childWork = cached;
+  run.taskHandoffs[0].status = "working";
+  ws.save();
+  ws.close();
+  const again = new Workspace(ws.dir, async () => ({}), () => {});
+  t.after(() => again.close());
+  assert.equal(again.tasks.get(id).status, "later");
+  assert.deepEqual(again.snapshot().childWork, []);
+  assert.equal(again.childWorkDetail(origin, "h-" + id), null);
+  again.tasks.move(id, "ready");
+  assert.deepEqual(again.snapshot().childWork.map((row) => row.id), ["h-" + id]);
+});
+
 test("a handed-off task that is deleted drops its notch row; the list never throws and other rows stay", async (t) => {
   const { childWorkList } = await import("../desktop/child-work.mjs");
   const { ws, tasks, pip } = setup(t);
-  const gone = tasks.save({ title: "Gone soon", botId: pip, status: "later" });
-  const kept = tasks.save({ title: "Kept", botId: pip, status: "later" });
+  const gone = tasks.save({ title: "Gone soon", botId: pip, status: "ready" });
+  const kept = tasks.save({ title: "Kept", botId: pip, status: "ready" });
   const a = handOff(ws, gone, pip);
   const b = handOff(ws, kept, pip);
   assert.equal(childWorkList(ws).filter((r) => r.kind === "task").length, 2);

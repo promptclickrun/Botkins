@@ -533,6 +533,7 @@ botkins files ls <chat> /Users/me/Code
 botkins files find <chat> header --in /Users/me/Code
 ```
 
+- A task handed to another bot stays on the board in **Later**. It does not appear in `botkins workers list` or count as a worker until it leaves **Later**. Use `botkins tasks list --status later` to find it.
 - Use `botkins projects folder <project> <add|remove|default> <path>` to manage the ordered list. `botkins projects clone <owner/repo> [--parent <path>] [--project <project>]` clones on this host, creating a project when none is given. The default parent is the host user's home directory.
 - Save a project's mode with `projects edit <project> --mode plan` (or `default` or `yolo`). `projects chat` and `chats project` accept `--folder <path>`. A moved chat carries its transcript to the next session. `projects changes`, `diff` and `commit` also accept `--folder`.
 - **A project's folder is a path on this computer.** It must be one that the window's folder chooser can show a paired phone: in the home folder of the user that runs Botkins, or on a plugged-in disk (`botkins folders` lists what you can choose). `projects add <folder>`, `projects edit --folder` use the app's own check and its own refusal; there is no second rule. A folder that has a project is not added twice. `projects edit --no-folder` takes the folder away.
