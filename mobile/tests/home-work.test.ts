@@ -71,6 +71,42 @@ test("the empty first tab keeps setup on a computer where creation is allowed", 
   assert.equal(tree.findAllByProps({ title: "Make your own" }).length, 0);
 });
 
+test("empty Home waits for a live role while connecting or offline and reserves access help for restricted members", async t => {
+  const previous = useApp.getState();
+  const meta = { serverId: "studio", capabilities: [], you: { kind: "owner" } };
+  useApp.setState({ pairing: { serverId: "studio" }, unified: false, hydrated: true, synced: false, link: "connecting", parts: { meta, bots: [] } });
+  const screen = await mount(el(Home));
+  t.after(async () => { await screen.unmount(); useApp.setState(previous); });
+  const tree = screen.root.root;
+  const has = props => tree.findAllByProps(props).length > 0;
+  const state = patch => act(async () => useApp.setState(patch));
+  const pending = (offline = false) => {
+    assert.equal(has({ title: "No bots are shared with you" }), false);
+    assert.equal(has({ action: "Your access" }), false);
+    assert.equal(has({ label: "New bot" }), false);
+    assert.equal(has({ title: "Make your own" }), false);
+    if (offline) assert.ok(has({ title: "Reconnect to see your bots" }));
+    else assert.ok(tree.findAllByType("Loading").length);
+  };
+  pending();
+  await state({ link: "online" });
+  pending();
+  await state({ synced: true, parts: { bots: [] } });
+  pending();
+  await state({ parts: { meta, bots: [] } });
+  assert.ok(has({ title: "Make your own" }) && has({ label: "New bot" }));
+  await state({ link: "offline" });
+  pending(true);
+  await state({ link: "online" });
+  assert.ok(has({ title: "Make your own" }));
+  const member = { ...meta, you: { kind: "member", memberId: "me" } };
+  await state({ parts: { meta: member, bots: [] } });
+  pending();
+  await state({ parts: { meta: member, bots: [], team: { me: { memberId: "me", role: { perms: { agents: ["view"] } } } } } });
+  assert.ok(has({ title: "No bots are shared with you" }) && has({ action: "Your access" }));
+  assert.equal(has({ label: "New bot" }), false);
+});
+
 test("a bot's attention indicator clears at midnight even if no snapshot arrives", async t => {
   const now = new Date(2026, 11, 12, 23, 59, 59).getTime();
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now });

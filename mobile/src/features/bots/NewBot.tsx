@@ -1,17 +1,17 @@
 import { type Href, router, useLocalSearchParams } from "expo-router";
 import { Bot as BotIcon, FileUp, LayoutTemplate, Palette, Shuffle, Sparkles } from "lucide-react-native";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { type BotkinLook, cleanLook, lookForHost, lookOf, randomLook } from "@/data/botLook";
 import { MarketTemplates } from "./MarketTemplates";
 import { TemplateBundle } from "./TemplateBundle";
 import { useWorkViewers } from "@/features/home/useWorkAccess";
-import { AGENT_TEMPLATE_BUNDLES, fromLine } from "@/features/market/agents/logic";
+import { AGENTS_CAPABILITY, AGENT_TEMPLATE_BUNDLES, fromLine, templateAvailability } from "@/features/market/agents/logic";
 import type { BotInput, BotTemplate, ImportableAgent, MarketAgentTemplate } from "@/link/types";
 import { pickTextFile, shareFrom } from "@/state/files";
 import { usePart } from "@/state/hooks";
-import { readAgentTemplate } from "@/features/market/agents/calls";
+import { botTemplateSource } from "@/features/market/agents/calls";
 import { api, attempt, callHost, hostView } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { idForHost } from "@/state/unified";
@@ -101,6 +101,11 @@ export default function NewBot() {
   const capabilities = target?.capabilities;
   const teams = capabilities?.includes(PROACTIVE_TEAM);
   const bundlesSupported = !!capabilities?.includes(AGENT_TEMPLATE_BUNDLES);
+  const unavailable = templateAvailability(!!capabilities?.includes(AGENTS_CAPABILITY), !!target);
+  // The live creation target disappears on disconnect or loss of permission. A reconnect
+  // starts with a new source even when the computer and template ids are unchanged.
+  const source = useMemo(() => hostId && !unavailable ? botTemplateSource(hostId, bundlesSupported) : undefined,
+    [hostId, target?.personId, unavailable, bundlesSupported]);
   const [picker, setPicker] = useState<"templates" | "import">();
   const options = { advanced: capabilities?.includes("looks-v2"), capabilities };
   const prompt = useTextPrompt();
@@ -126,17 +131,19 @@ export default function NewBot() {
   const { template, starter } = useLocalSearchParams<{ template?: string; /** A starter's id, from Home's first-run list. */ starter?: string }>();
   const selection = useRef(0);
   useEffect(() => {
-    if (!template || !hostId || selection.current) return;
+    if (!template || !source || selection.current) return;
     let live = true;
     const initial = selection.current;
-    void attempt(readAgentTemplate(template, bundlesSupported)).then((found) => {
+    void source.read(template).then((found) => {
       if (!live || !found || selection.current !== initial) return;
       pick(marketStart(found));
+    }, (error: unknown) => {
+      if (live && selection.current === initial) showToast(error instanceof Error ? error.message : "Couldn't read the marketplace.", "error");
     });
     return () => {
       live = false;
     };
-  }, [template, bundlesSupported, hostId]);
+  }, [template, source]);
   useEffect(() => {
     const chosen = starterById(starter);
     if (chosen) pick(starterStart(chosen));
@@ -235,7 +242,8 @@ export default function NewBot() {
       </View>
       <View>
         <Label>Marketplace</Label>
-        <MarketTemplates pick={(template) => pick(marketStart(template))} />
+        {source ? <MarketTemplates key={`${hostId}:${target?.personId}:${bundlesSupported}`} source={source} pick={(template) => pick(marketStart(template))} />
+          : <EmptyState title={unavailable ?? "Choose a computer"} />}
       </View>
       <View>
         <Label>Your templates</Label>

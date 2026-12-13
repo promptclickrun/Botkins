@@ -1,5 +1,5 @@
 // Market's lists from the computer: the direct apps catalog, the featured skills and the bot
-// templates, each shared across the landing, the section pages and Create a bot so switching tabs
+// templates, each shared across the landing and the section pages so switching tabs
 // or revisiting Market renders immediately without waiting on another round trip.
 import { useEffect } from "react";
 import { create } from "zustand";

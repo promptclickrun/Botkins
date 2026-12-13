@@ -1,46 +1,34 @@
 import { useEffect, useEffectEvent, useState } from "react";
-import type { MarketAgentTemplate } from "@/link/types";
-import { useCapability, useOnline } from "@/state/hooks";
-import { readAgentTemplate } from "@/features/market/agents/calls";
-import { useTemplates } from "@/features/market/data";
+import type { MarketAgent, MarketAgentTemplate } from "@/link/types";
+import type { botTemplateSource } from "@/features/market/agents/calls";
 import { BotAvatar, EmptyState, Group, Loading, Row } from "@/ui";
-import { AGENT_TEMPLATE_BUNDLES, AGENTS_CAPABILITY, templateAvailability } from "@/features/market/agents/logic";
 
-export function MarketTemplates({ pick }: { pick: (template: MarketAgentTemplate) => void }) {
-  const unavailable = templateAvailability(useCapability(AGENTS_CAPABILITY), useOnline());
-  const bundlesSupported = useCapability(AGENT_TEMPLATE_BUNDLES);
-  const templates = useTemplates();
+export function MarketTemplates({ source, pick }: { source: ReturnType<typeof botTemplateSource>; pick: (template: MarketAgentTemplate) => void }) {
+  const [agents, setAgents] = useState<MarketAgent[]>();
   const [id, setId] = useState("");
   const [readError, setReadError] = useState("");
   const [tries, setTries] = useState(0);
   const apply = useEffectEvent(pick);
 
   useEffect(() => {
-    if (unavailable || !id) return;
     let live = true;
     setReadError("");
-    readAgentTemplate(id, bundlesSupported)
-      .then((template) => live && apply(template))
-      .catch((e: unknown) => live && setReadError(e instanceof Error ? e.message : "Couldn't read the marketplace."));
+    const failed = (e: unknown) => live && setReadError(e instanceof Error ? e.message : "Couldn't read the marketplace.");
+    if (id) void source.read(id).then(template => live && apply(template), failed);
+    else void source.browse().then(page => live && setAgents(page.agents), failed);
     return () => { live = false; };
-  }, [unavailable, id, tries, bundlesSupported]);
+  }, [source, id, tries]);
 
-  if (unavailable) return <EmptyState title={unavailable} />;
-  const error = readError || templates.error;
-  if (error) {
+  if (readError) {
     return (
       <EmptyState
         title="Couldn't read the marketplace"
-        text={error}
+        text={readError}
         action="Try again"
-        onAction={() => {
-          if (id) setTries(tries + 1);
-          else void templates.retry();
-        }}
+        onAction={() => setTries(tries + 1)}
       />
     );
   }
-  const agents = templates.value;
   if (!agents || id) return <Loading label={id ? "Reading the template…" : "Loading agents…"} />;
   if (!agents.length) return <EmptyState title="No agents here yet" />;
   return (
