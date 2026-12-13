@@ -573,7 +573,7 @@ export class ProviderCliUpdates {
       if (!this.providers.isEnabled(p)) continue;
       const entry = this.byProvider.get(p.id);
       if (!entry) continue;
-      if (entry.updateAvailable || (entry.state && entry.state !== "idle")) {
+      if ((entry.updateAvailable && (entry.binarySource !== "bundled" || entry.canUpdate)) || (entry.state && entry.state !== "idle")) {
         out.push({
           id: p.id,
           name: p.name,
@@ -752,6 +752,8 @@ export class ProviderCliUpdates {
     const provider = this.providers?.require?.(providerId);
     if (!provider || provider.harness) throw new Error("Unknown model provider");
 
+    // Inspection yields while probing the binary. Another client may claim the job in that gap.
+    const inspected = this.jobs.has(provider.id) ? null : await this.inspectProvider(provider);
     const existing = this.jobs.get(provider.id);
     if (existing) {
       if (wait) return existing.promise;
@@ -763,7 +765,6 @@ export class ProviderCliUpdates {
       };
     }
 
-    const inspected = await this.inspectProvider(provider);
     if (!inspected) throw new Error(provider.name + " doesn't use a separate CLI tool.");
     if (!inspected.copy.binaryPath && !inspected.installedVersion && inspected.copy.binarySource !== "bundled") {
       throw new Error(provider.name + " isn't installed on this computer.");

@@ -525,7 +525,8 @@ test("outdated fake CLI shows update, caches 12h, stays quiet offline, waits for
   assert.equal(fetchCount, 1);
 
   // 3. Busy-turn update waits for idle and never runs installer while busy!
-  const started = await updates.update("codex", { wait: false });
+  const [started, joined] = await Promise.all([updates.update("codex"), updates.update("codex")]);
+  assert.deepEqual(joined, started);
   assert.equal(started.state, "waiting-for-idle");
   assert.equal(started.message, "Updating when idle...");
   await new Promise((r) => setTimeout(r, 80));
@@ -540,6 +541,7 @@ test("outdated fake CLI shows update, caches 12h, stays quiet offline, waits for
   assert.equal(finalResult.version, "0.177.1");
   assert.equal(finalResult.modelsRefreshed, true);
   assert.equal(finalResult.modelCount, 2);
+  assert.equal(ranTools.filter((c) => c.args.includes("install")).length, 1);
   assert.equal(codex.stopCalls, 1, "provider restarted after CLI install");
   assert.equal(codex.refreshCalls, 1, "models refreshed after restart");
 
@@ -689,6 +691,22 @@ test("CLI update reports EACCES permission failures and shadowed duplicate binar
   await shadowUpdates.checkOne("codex", { force: true });
   await assert.rejects(() => shadowUpdates.update("codex", { wait: true }), /still running 0\.171\.0.*duplicate copies on PATH/i);
   assert.equal(shadowUpdates.snapshot("codex")?.state, "error");
+});
+
+test("Copilot checks the bundled SDK before sign-in without advertising a standalone install", async () => {
+  const provider = new CopilotProvider();
+  const providers = new Providers([provider]);
+  providers.configure({ enabled: () => true });
+  const updates = new ProviderCliUpdates({ providers, fetchImpl: async (url) => {
+    assert.match(url, /@microsoft%2Fcopilot-sdk\/dist-tags$/);
+    return { ok: true, json: async () => ({ latest: "999.0.0" }) };
+  } });
+  const status = await updates.checkOne(provider.id);
+  assert.match(status.installedVersion, /^\d+\.\d+\.\d+/);
+  assert.equal(status.updateAvailable, true);
+  assert.equal(status.canUpdate, false);
+  assert.deepEqual(updates.summary(), []);
+  await assert.rejects(updates.update(provider.id), /Bundled with Botkins/);
 });
 
 test("Windows npm .cmd shim detects npm prefix and package cleanly", (t) => {

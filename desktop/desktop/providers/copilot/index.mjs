@@ -31,7 +31,7 @@
 //   close it again.
 import { sdkPrompt } from "../botkins/prompt.mjs";
 import { createHash, randomUUID } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CopilotClient, CopilotRequestHandler, CopilotWebSocketCloseStatus, CopilotWebSocketHandler, RuntimeConnection, defineTool as sdkTool } from "@microsoft/copilot-sdk";
 import { ModelProvider, ProviderSession, typedSchema, usageData } from "../provider.mjs";
@@ -714,12 +714,12 @@ export class CopilotProvider extends ModelProvider {
     return {
       command: "copilot",
       bundled: true,
+      install: { channel: { kind: "npm", package: "@microsoft/copilot-sdk" } },
       binary: async () => ({ file: null, bundled: true }),
+      // Compare the shipped SDK with its own releases, even before the first connection.
       version: async () => {
-        const client = this.connection ? await this.connection.catch(() => null) : null;
-        if (!client || typeof client.getStatus !== "function") return "";
-        const info = await client.getStatus().catch(() => null);
-        return versionOf(info?.version ?? "");
+        const manifest = new URL("../package.json", import.meta.resolve("@microsoft/copilot-sdk"));
+        return JSON.parse(readFileSync(manifest, "utf8")).version;
       },
     };
   }

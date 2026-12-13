@@ -106,6 +106,8 @@ For an installation for the whole computer, run `botkins` with `sudo`. The comma
 
 ## Sign a model provider in
 
+`botkins providers list` shows provider versions. GitHub Copilot uses the Microsoft SDK bundled with Botkins. Its version check compares that SDK with the latest published SDK. Only a Botkins update can replace it. `botkins providers update codex` updates the Codex CLI when idle. Concurrent requests for the same provider share one update.
+
 A bot uses a model from a provider: GitHub Copilot, Codex (ChatGPT), Claude Code, OpenCode, an agent that speaks ACP, or an endpoint that takes a key (OpenRouter, Azure Foundry, an OpenAI endpoint). Each provider signs in to your own account or key. You do not need a browser on the host.
 
 ```sh

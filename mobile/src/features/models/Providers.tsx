@@ -72,7 +72,7 @@ export default function Providers() {
   useEffect(() => {
     if (!canCheck || !live || !providers) return;
     const hostKey = providersHostId ?? "primary";
-    const outdated = providers.filter((p) => p.enabled && p.cliUpdate?.updateAvailable && p.cliUpdate.latestVersion);
+    const outdated = providers.filter((p) => p.enabled && p.cliUpdate?.updateAvailable && p.cliUpdate.latestVersion && (p.cliUpdate.binarySource !== "bundled" || p.cliUpdate.canUpdate));
     const fresh = outdated.filter((p) => !seenCliUpdateNotices.has(`${hostKey}:${p.id}@${p.cliUpdate!.latestVersion}`));
     if (!fresh.length) return;
     for (const p of fresh) seenCliUpdateNotices.add(`${hostKey}:${p.id}@${p.cliUpdate!.latestVersion}`);
