@@ -10,6 +10,8 @@ import { fakeClient, tempDir, tick } from "./fake-copilot.mjs";
 import { childWorkList } from "../desktop/child-work.mjs";
 import { beginCall, endCall } from "../desktop/groups.mjs";
 import { callDividers, dividerSlot, incomingCallLine } from "../src/shared/agentCalls.ts";
+import { workingCount } from "../src/shared/childWork.ts";
+import { baseParts } from "../desktop/link/parts.mjs";
 
 function setup(t, reply = async () => ({ data: { content: "ok" } })) {
   const fake = fakeClient(reply);
@@ -107,37 +109,81 @@ test("beginCall is idempotent per run and bot, and endCall never rewrites an end
   assert.equal(run.calls.length, 1);
 });
 
-test("a teammate ask and a task handoff are notch rows too; a task row follows its task's status", (t) => {
-  const { ws } = setup(t);
-  const chatId = ws.createChat("pip");
-  const now = Date.now();
-  const taskId = ws.tasks.save({ title: "Ship the patch", botId: "scout", status: "later" });
-  const task = ws.tasks.get(taskId);
-  ws.state.runs.unshift({
-    id: "r-h",
-    chatId,
-    time: now - 1000,
-    finished: now - 500,
-    status: "Completed",
-    taskHandoffs: [{ id: taskId, taskId, botId: "scout", fromBotId: "pip", title: "Ship the patch", status: "later", started: now - 900 }],
+test("a task handoff leaves Workers in Later and comes back once when queued again", async (t) => {
+  const { ws } = setup(t, async (_id, _options, session) => {
+    await session.tool("task_create", { title: "Ship the patch", bot: "Scout", status: "later" });
+    return { data: { content: "Saved for later" } };
   });
-  let [row] = childWorkList(ws).filter((r) => r.chatId === chatId);
+  const chatId = ws.createChat("pip");
+  await ws.send(chatId, "Hand this to Scout for later");
+  const run = ws.state.runs[0];
+  const [handoff] = run.taskHandoffs;
+  const { taskId } = handoff;
+  const task = ws.tasks.get(taskId);
+  const rows = () => ws.snapshot().childWork;
+  const dividers = () => callDividers(run, ws.state.bots).map(({ edge, live }) => [edge, live]);
+  assert.deepEqual(dividers(), [["called", false]], "the handoff stays in chat history without a live mark");
+  assert.deepEqual(rows(), []);
+  assert.equal(ws.childWorkDetail(chatId, handoff.id), null);
+
+  ws.tasks.move(taskId, "ready");
+  assert.deepEqual(dividers(), [["called", true]]);
+  const [row] = rows();
   assert.equal(row.kind, "task");
   assert.equal(row.label, "Ship the patch");
   assert.equal(row.taskId, taskId);
   assert.equal(row.status, "running");
-  const detail = ws.childWorkDetail(chatId, taskId);
+  const detail = ws.childWorkDetail(chatId, handoff.id);
   assert.equal(detail.prompt, "Ship the patch");
 
-  task.status = "done";
-  ws.tasks.syncHandoffs(task);
-  [row] = childWorkList(ws).filter((r) => r.chatId === chatId);
-  assert.equal(row.status, "done");
-  const handoff = ws.state.runs[0].taskHandoffs[0];
+  ws.tasks.move(taskId, "later");
+  const parked = ws.snapshot();
+  assert.equal(workingCount(parked.childWork), 0);
+  assert.deepEqual(baseParts(parked, {}).childWork, [], "the phone receives an empty list");
+  assert.equal(task.history.at(-1).to, "later");
+  assert.equal(handoff.finished, undefined);
+  await assert.rejects(ws.stopHelper(chatId, handoff.id), /isn't working/);
+
+  ws.tasks.move(taskId, "ready");
+  assert.deepEqual(rows().map((r) => [r.id, r.status]), [[handoff.id, "running"]]);
+  ws.tasks.move(taskId, "done");
+  assert.equal(rows()[0].status, "done");
   assert.ok(handoff.finished, "the task's end is recorded once, for its divider");
   const first = handoff.finished;
   ws.tasks.syncHandoffs(task);
   assert.equal(handoff.finished, first, "a later sync keeps the first end");
+  ws.tasks.move(taskId, "later");
+  assert.deepEqual(rows(), [], "a cached finished row also stays off the list");
+});
+
+test("a follow-up that parks its own handoff stays stoppable until the turn ends", async (t) => {
+  let handoff, during;
+  const { ws } = setup(t, async (_id, { prompt }, session) => {
+    if (prompt.includes("Hand this off")) {
+      await session.tool("task_create", { title: "Draft notes", bot: "Scout", status: "ready", pipeline: "none", review: "person" });
+    } else if (prompt.includes("Park this task")) {
+      await session.tool("task_update", { id: handoff.taskId, status: "later" });
+      during = { lane: ws.tasks.get(handoff.taskId).status, rows: ws.snapshot().childWork, detail: ws.childWorkDetail(origin, handoff.id) };
+    }
+    return { data: { content: "Done." } };
+  });
+  t.after(() => ws.close());
+  const origin = ws.createChat("pip");
+  await ws.send(origin, "Hand this off to Scout");
+  [handoff] = ws.state.runs[0].taskHandoffs;
+  const task = ws.tasks.get(handoff.taskId);
+  ws.tasks.start(task.id);
+  await Promise.all(ws.locks.values());
+  assert.equal(task.status, "review");
+
+  await ws.send(task.chatId, "Park this task");
+  assert.equal(during.lane, "later");
+  assert.deepEqual(during.rows.map((row) => [row.id, row.status, row.stoppable]), [[handoff.id, "running", true]]);
+  assert.equal(during.detail.id, handoff.id);
+  assert.equal(during.detail.stoppable, true);
+  assert.equal(task.status, "later");
+  assert.deepEqual(ws.snapshot().childWork, []);
+  assert.equal(ws.childWorkDetail(origin, handoff.id), null);
 });
 
 test("nested Router pre-work never gets a row of its own beside an agent call", (t) => {

@@ -1,6 +1,6 @@
 // Agent calls in a chat: one bot called another (ask_teammate, a Task Board handoff to another bot,
-// an @mention or a project chat's pick of who answers). Each call is a row in the chat's Workers
-// notch (desktop/desktop/child-work.mjs) and two dividers in the chat history: "Alfie called Glory"
+// an @mention or a project chat's pick of who answers). A handoff in Later keeps its history without
+// a worker row (desktop/desktop/child-work.mjs). The dividers in the chat show "Alfie called Glory"
 // where it was sent and "Glory responded" where the answer came. Both dividers are drawn with the
 // same ChatDivider as a model handoff (desktop/src/TurnRoute.tsx, mobile/src/features/chat/TurnRoute.tsx).
 // Pure logic only: the phone imports it through a re-export.
@@ -40,7 +40,7 @@ const nameOf = (bots: readonly Named[], id: string | undefined, fallback: string
 /** The second divider's word: an answer, or how the call ended without one. */
 const endWord = (status: string) => (status === "failed" ? "failed" : status === "stopped" ? "stopped" : "responded");
 
-/** A task handoff ends when the task is done, blocked or put away; until then it still works. */
+/** Later pauses a handoff without adding an end divider. */
 const TASK_ENDED: Record<string, "done" | "failed" | "stopped"> = { done: "done", blocked: "failed", archived: "stopped" };
 /** An ask ends when it is answered, failed or stopped. */
 const ASK_ENDED: Record<string, "done" | "failed" | "stopped"> = { answered: "done", failed: "failed", stopped: "stopped" };
@@ -53,8 +53,8 @@ const ASK_ENDED: Record<string, "done" | "failed" | "stopped"> = { answered: "do
  */
 export function callDividers(run: CallRun, bots: readonly Named[], person = "You"): CallDivider[] {
   const out: CallDivider[] = [];
-  const add = (callId: string, from: string, to: string, started: number, status: string | undefined, finished: number | undefined) => {
-    out.push({ id: callId + ":called", callId, at: started, edge: "called", text: from + " called " + to, live: !status });
+  const add = (callId: string, from: string, to: string, started: number, status: string | undefined, finished: number | undefined, deferred = false) => {
+    out.push({ id: callId + ":called", callId, at: started, edge: "called", text: from + " called " + to, live: !status && !deferred });
     if (status) out.push({ id: callId + ":ended", callId, at: finished ?? started, edge: "ended", text: to + " " + endWord(status), live: false });
   };
   for (const call of run.calls ?? []) {
@@ -67,7 +67,7 @@ export function callDividers(run: CallRun, bots: readonly Named[], person = "You
     add(ask.id, nameOf(bots, ask.fromBotId ?? run.botId, "A bot"), to, ask.started, ASK_ENDED[ask.status], ask.finished);
   }
   for (const handoff of run.taskHandoffs ?? []) {
-    add(handoff.id, nameOf(bots, handoff.fromBotId ?? run.botId, "A bot"), nameOf(bots, handoff.botId, "A bot"), handoff.started, handoff.stopped ? "stopped" : TASK_ENDED[handoff.status], handoff.finished);
+    add(handoff.id, nameOf(bots, handoff.fromBotId ?? run.botId, "A bot"), nameOf(bots, handoff.botId, "A bot"), handoff.started, handoff.stopped ? "stopped" : TASK_ENDED[handoff.status], handoff.finished, handoff.status === "later");
   }
   // Same moment: a call's start before its end, then the order the calls were recorded in.
   return out.map((d, i) => ({ d, i })).sort((a, b) => a.d.at - b.d.at || a.i - b.i).map(({ d }) => d);

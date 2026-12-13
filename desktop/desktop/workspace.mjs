@@ -92,7 +92,7 @@ import { DEFAULT_PREFERENCES, PREFERENCES_FILE } from "./proactive-preferences.m
 import { Memory } from "./memory.mjs";
 import { MemoryImporter } from "./memory-import.mjs";
 import { Teamwork, helperSessionId } from "./teamwork.mjs";
-import { agentOriginOf, ChildWork, childWorkDetail, childWorkList } from "./child-work.mjs";
+import { activeHandoffRun, agentOriginOf, ChildWork, childWorkDetail, childWorkList } from "./child-work.mjs";
 import { SUBAGENT_TYPE, Subagents } from "./subagents.mjs";
 import { Mentions } from "./mentions.mjs";
 import { Summaries } from "./summaries.mjs";
@@ -7090,7 +7090,7 @@ export class Workspace {
     if (!run) return false;
     const taskId = run.taskHandoffs.find((h) => h.id === id).taskId;
     const task = this.state.tasks?.find((t) => t.id === taskId);
-    if (!task?.chatId || !this.active.has(task.chatId)) throw new Error("That task isn't working right now.");
+    if (!activeHandoffRun(this, task)) throw new Error("That task isn't working right now.");
     void this.stop(task.chatId);
     return true;
   }
