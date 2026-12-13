@@ -5,7 +5,7 @@ import { useApp } from "../src/state/store";
 import { scopeId } from "../src/state/unified";
 import { mount, phoneModule } from "./render-phone";
 
-test("Inbox resolves only this viewer’s Main chat, never a newer thread or a preference, and does not create offline", async t => {
+for (const inboxPinView of ["half", "full"]) test(`Inbox ${inboxPinView} chat resolves only this viewer’s Main and does not create offline`, async t => {
   const previous = useApp.getState();
   t.after(() => useApp.setState(previous));
   const events = [];
@@ -19,7 +19,8 @@ test("Inbox resolves only this viewer’s Main chat, never a newer thread or a p
   let current = true;
   const api = { mainChat: async id => { events.push(id); return scopeId("b", "created"); } };
   const { openInboxMain } = phoneModule("../src/features/chat/open", {
-    "expo-router": {}, "./navigate": { openChat: (...args) => events.push(args) }, "@/state/chatPrefs": {},
+    "expo-router": {}, "./navigate": { openChat: (...args) => events.push(args) },
+    "@/state/chatPrefs": { useChatPrefs: { getState: () => ({ inboxPinView, botTap: "new" }) } },
     "@/state/link": { boundApi: () => ({ api, isCurrent: () => current }), attempt: async p => p, hostView: () => ({ link: "online", parts: { meta, team } }) },
     "@/state/timezones": {}, "./compose": {},
   });
@@ -27,14 +28,15 @@ test("Inbox resolves only this viewer’s Main chat, never a newer thread or a p
   await open({ live: false, createChat: false });
   await open({ viewChats: false });
   await open({ chat: false });
-  assert.deepEqual(events, [[held.id, { sheet: "1" }]]);
+  const presentation = inboxPinView === "full" ? { sheet: "1", expanded: "1" } : { sheet: "1" };
+  assert.deepEqual(events, [[held.id, presentation]]);
   useApp.setState({ parts: { ...useApp.getState().parts, chats: others } });
   await open({ live: false });
   await open({ main: false });
   await open({ createChat: false });
   assert.equal(events.length, 1);
   await open();
-  assert.deepEqual(events.slice(1), [botId, [scopeId("b", "created"), { sheet: "1" }]]);
+  assert.deepEqual(events.slice(1), [botId, [scopeId("b", "created"), presentation]]);
   const pending = open();
   current = false;
   await pending;
@@ -45,9 +47,9 @@ test("Inbox resolves only this viewer’s Main chat, never a newer thread or a p
 test("an open Inbox sheet never follows a raw chat ID into another computer or viewer", async t => {
   const previous = useApp.getState();
   const { default: Route } = phoneModule("../src/app/chat/[id]", {
-    "expo-router": { useLocalSearchParams: () => ({ id: "same", sheet: "1" }) },
+    "expo-router": { useLocalSearchParams: () => ({ id: "same", sheet: "1", expanded: "1" }) },
     "@/features/chat/ChatScreen": "Chat",
-    "@/features/chat/InboxChatSheet": { InboxChatSheet: ({ children }) => children(550) },
+    "@/features/chat/InboxChatSheet": { InboxChatSheet: ({ children, initiallyExpanded }) => children(initiallyExpanded ? 756 : 550) },
     "@/features/home/useInboxViewer": phoneModule("../src/features/home/useInboxViewer", {
       "./useWorkAccess": phoneModule("../src/features/home/useWorkAccess", { "@/state/link": {} }),
     }),
@@ -60,14 +62,14 @@ test("an open Inbox sheet never follows a raw chat ID into another computer or v
   const screen = await mount(el(Route));
   t.after(async () => { await screen.unmount(); useApp.setState(previous); });
   const tree = screen.root.root;
-  assert.ok(tree.findByType("Chat"));
+  assert.equal(tree.findByType("Chat").props.sheet.height, 756);
   await act(async () => show("b", "m_1"));
   assert.ok(tree.findByType("Unavailable"));
   await act(async () => show("a", "m_2"));
   assert.ok(tree.findByType("Unavailable"));
 });
 
-async function mountedSheet(t) {
+async function mountedSheet(t, initiallyExpanded = false) {
   const events = [];
   const ui = { space: {}, radius: { xl: 28 }, Tap: "Tap", IconButton: "IconButton", useTheme: () => ({ colors: {} }) };
   let keyboard = false;
@@ -103,7 +105,7 @@ async function mountedSheet(t) {
     const [state] = useState(() => ({ instance: ++mounts, draft: "", scroll: 0, stream: [] }));
     return el("Chat", { state });
   }
-  const render = () => el(InboxChatSheet, {}, () => el(Chat));
+  const render = () => el(InboxChatSheet, { initiallyExpanded }, () => el(Chat));
   const screen = await mount(render());
   t.after(() => screen.unmount());
   const tree = screen.root.root;
@@ -130,6 +132,18 @@ async function mountedSheet(t) {
   const expand = () => tree.findAllByProps({ label: "Expand chat" });
   return { events, expand, drag, state, frame, move, setKeyboard };
 }
+
+test("Full chat starts expanded on the first frame, stays full after typing and closes once", async t => {
+  const { events, frame, expand, setKeyboard, drag, state } = await mountedSheet(t, true);
+  assert.deepEqual(frame(0), [0, 800]);
+  assert.equal(expand().length, 0);
+  await setKeyboard(true);
+  await setKeyboard(false);
+  assert.deepEqual(frame(1), [0, 800]);
+  assert.equal(state().instance, 1);
+  await drag(100);
+  assert.deepEqual(events, ["dismiss", "back"]);
+});
 
 test("sheet drags stay on the same mounted chat, preserve reading state, and dismiss once", async t => {
   const { events, expand, drag, state, frame } = await mountedSheet(t);

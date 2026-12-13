@@ -21,6 +21,8 @@ export type ChatDisplay = {
   foldFinishedSteps: boolean;
   /** What selecting a bot does on this device. Main chat is the default. */
   botTap: "main" | "latest" | "new";
+  /** Initial size of Main chat from an Inbox pin, local to this device. */
+  inboxPinView: "half" | "full";
   /** What sending a message while a reply is running does by default. Steer is the default. */
   busyDelivery: "steer" | "queue" | "interrupt";
 };
@@ -75,6 +77,7 @@ export function settleChatDisplay(saved: Saved, showThinking = true): ChatDispla
     // missing new toggle turn that choice into a fold; all other old choices keep the new default.
     foldFinishedSteps: typeof saved?.foldFinishedSteps === "boolean" ? saved.foldFinishedSteps : !oldOpen,
     botTap: saved?.botTap === "new" || saved?.botTap === "latest" ? saved.botTap : "main",
+    inboxPinView: saved?.inboxPinView === "full" ? "full" : "half",
     busyDelivery: saved?.busyDelivery === "queue" || saved?.busyDelivery === "interrupt" ? saved.busyDelivery : "steer",
   };
 }

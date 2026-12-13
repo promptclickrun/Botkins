@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { makeChange, restoreLatest, type Change } from "../src/features/settings/recent";
-import { phoneModule } from "./render-phone";
+import { act, createElement } from "react";
+import { mount, phoneModule } from "./render-phone";
 import { create } from "zustand";
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -88,6 +89,31 @@ function phone() {
   }
   return { open, rejectNext, errors, useApp };
 }
+
+test("Chat settings let a member choose the Inbox pin view on this phone and undo it", async t => {
+  const { open } = phone();
+  const { chat, changes, prefs, ready } = open();
+  await ready;
+  const { default: Chat } = phoneModule("../src/features/settings/Chat", {
+    "@react-native-menu/menu": { MenuView: "Menu" }, "react-native": { View: "View" },
+    "expo-router": {}, "lucide-react-native": { ChevronsUpDown: "Arrows" },
+    "@/state/hooks": { useSettings: () => ({}), usePart: key => key === "meta" ? { you: { kind: "member" }, capabilities: [] } : undefined,
+      useOnline: () => false, useCan: () => false },
+    "@/state/chatPrefs": chat, "@/state/prefs": prefs, "./changes": changes, "./Settings": {}, "@/state/link": {},
+    "@/ui": { Group: "Group", Label: "Label", Row: "Row", Page: "Page", useTheme: () => ({ colors: {} }) },
+  });
+  const screen = await mount(createElement(Chat));
+  t.after(() => screen.unmount());
+  const menu = () => screen.root.root.findAllByType("Menu").find(m => m.props.title === "Pinned bots in Inbox")!;
+  assert.deepEqual(menu().props.actions.map(a => [a.title, a.state]), [["Half chat", "on"], ["Full chat", "off"]]);
+  await act(async () => { menu().props.onPressAction({ nativeEvent: { event: "full" } }); await settle(); });
+  assert.equal(menu().props.actions[1].state, "on");
+  assert.equal(chat.useChatPrefs.getState().botTap, "main");
+  const [change] = changes.useChanges.getState().items;
+  assert.equal(change.title, "Pinned bots in Inbox");
+  await act(async () => { changes.undoChange(change); await settle(); });
+  assert.equal(menu().props.actions[0].state, "on");
+});
 
 for (const area of ["appearance", "chat"] as const) {
   test(`${area}: the next queued write and a restart both exclude the rejected edit`, async () => {

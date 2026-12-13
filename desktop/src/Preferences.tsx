@@ -988,6 +988,14 @@ export function ChatDisplaySettings({
           <option value="new">Start a new chat</option>
         </select>}
       </Row>
+      <Row label="Pinned bots in Inbox">
+        {id => <select id={id} value={settings.inboxPinView ?? "half"} onChange={e => {
+          saveChatDisplay({ inboxPinView: e.target.value === "full" ? "full" : "half" });
+        }}>
+          <option value="half">Half chat</option>
+          <option value="full">Full chat</option>
+        </select>}
+      </Row>
       {chatMode && <Row label="Proactive signals" help="Where your bots send alerts delivered to chat.">
         {id => <select id={id} value={chatMode} onChange={e => void window.botkins.setProactiveChatMode(e.target.value === "new" ? "new" : "main").catch(fail)}>
           <option value="main">Main chat</option>

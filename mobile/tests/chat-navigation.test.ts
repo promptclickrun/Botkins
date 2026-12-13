@@ -131,6 +131,23 @@ for (const child of [false, true]) {
   });
 }
 
+test("a full Inbox pin opens one expanded sheet and keeps it on return from a child", () => {
+  const stack = createStackHarness([{ name: "(tabs)" }]);
+  const { openChat } = phoneModule("../src/features/chat/navigate", {
+    "expo-router": { router: stack.nav },
+    "expo-router/build/global-state/navigationRef": { navigationRef: { isReady: () => true, getRootState: () => stack.state } },
+    "@/features/spaces/logic": {}, "@/state/link": { primeChat() {} },
+  });
+  openChat("c", { sheet: "1", expanded: "1" });
+  const params = { id: "c", sheet: "1", expanded: "1" };
+  assert.deepEqual(stack.state.routes[1].params, params);
+  stack.nav.pushScreen("chat/context");
+  openChat("c");
+  assert.deepEqual(stack.state.routes[1].params, params);
+  stack.nav.goBack();
+  assert.deepEqual(stack.routeIds(), ["(tabs)"]);
+});
+
 test("Inbox presentation is an initial choice only. Returning to a chat preserves its route and presentation", () => {
   for (const sheet of [undefined, "1"] as const) {
     const stack = createStackHarness([{ name: "(tabs)" }]);
