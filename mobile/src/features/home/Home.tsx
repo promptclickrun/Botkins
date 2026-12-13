@@ -23,7 +23,7 @@ import { HomePins } from "@/features/spaces/HomePins";
 import { makeSeenSignal, TodayContent } from "@/features/today/Today";
 import { addable } from "@/features/bots/agents";
 import { STARTERS } from "../../../link-host/starters.mjs";
-import { currentRequest } from "../../../../desktop/src/shared/inboxDecisions";
+import { currentRequest, type InboxAvailability } from "../../../../desktop/src/shared/inboxDecisions";
 import { inboxDay } from "../../../../desktop/src/shared/inboxUpdates";
 import { useInboxDay } from "@/state/useInboxDay";
 import type { AgentRequest, Bot, ChatSummary } from "@/link/types";
@@ -290,6 +290,7 @@ function useDropOrder(bots: Bot[]) {
 const HomeBody = memo(function HomeBody({
   bots,
   canCreate,
+  availability,
   chats,
   synced,
   requests,
@@ -303,6 +304,7 @@ const HomeBody = memo(function HomeBody({
 }: {
   bots: Bot[];
   canCreate: boolean;
+  availability: InboxAvailability;
   chats: ChatSummary[];
   synced: boolean;
   requests: AgentRequest[] | undefined;
@@ -375,6 +377,8 @@ const HomeBody = memo(function HomeBody({
 
       {!synced ? (
         <Placeholder />
+      ) : !shown.length && !canCreate && availability !== "live" ? (
+        availability === "unknown" ? <Loading label="Checking access…" /> : <EmptyState title="Reconnect to see your bots" />
       ) : bots.length === 0 ? (
         <FirstBot canCreate={canCreate} />
       ) : shown.length === 0 ? (
@@ -477,7 +481,8 @@ export default function Home({ onMain }: { /** Opens the row of bots over a chat
   const rawBoard = usePart("board");
   const rawPanels = usePart("panels");
   const rawSections = usePart("sections");
-  const canCreate = useWorkViewers().botHosts.length > 0;
+  const { botHosts, status } = useWorkViewers();
+  const canCreate = botHosts.length > 0;
   // Freeze heavy body inputs while another tab is active so background chat/board updates don't
   // re-render the hidden Home tab.
   const frozen = useFrozenWhenHidden({
@@ -540,6 +545,7 @@ export default function Home({ onMain }: { /** Opens the row of bots over a chat
       <HomeBody
         bots={frozen.bots}
         canCreate={canCreate}
+        availability={status}
         chats={frozen.chats}
         synced={frozen.synced}
         requests={frozen.requests}

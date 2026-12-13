@@ -26,9 +26,9 @@ export function useWorkViewers() {
   return useMemo(() => {
     if (!hosts) {
       const viewer = workAccess({ meta, team }, synced && link === "online");
-      const botHosts = !meta || (pairing?.member && viewer.personId === "owner")
-        ? [] : botTarget(pairing?.serverId ?? meta.serverId, meta.name, viewer, { meta, team });
-      return { access: () => viewer, status: availability([link === "online" && !viewer.live ? undefined : link]), botHosts };
+      const known = meta?.serverId && (!pairing || pairing.serverId === meta.serverId) && !(pairing?.member && viewer.personId === "owner");
+      const botHosts = known ? botTarget(meta.serverId, meta.name, viewer, { meta, team }) : [];
+      return { access: () => viewer, status: availability([link === "online" && (!known || !viewer.live) ? undefined : link]), botHosts };
     }
     const primary = hosts.find((host) => host.primary)?.id ?? null;
     const pool = new Map(pooledEntries().map(entry => [entry.pairing.serverId, entry]));
@@ -45,7 +45,7 @@ export function useWorkViewers() {
       viewer.hostId = host.id;
       viewers.set(host.id, viewer);
       botHosts.push(...botTarget(host.id, host.name, viewer, entry.parts));
-      return state === "online" && !viewer.live ? undefined : state;
+      return state === "online" && (!viewer.live || entry.parts.meta.serverId !== host.id) ? undefined : state;
     });
     return { access: (id: string) => viewers.get(hostOfId(id, primary) ?? ""), status: availability(states), botHosts };
   }, [meta, team, synced, link, hosts, pairing]);
