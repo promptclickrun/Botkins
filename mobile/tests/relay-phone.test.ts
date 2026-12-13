@@ -870,6 +870,66 @@ test("check() ends a relay socket that looks open but is dead, long before the n
   await until(() => relay.phonesIn(name).length === 0, "the dead socket to close");
 });
 
+for (const retry of [true, false]) test(`a half-open relay with no session recovers ${retry ? "on Retry" : "on its own"}`, async (t) => {
+  const s = scene({ idleMs: 30_000 });
+  await s.host.opened;
+  const other = newToken();
+  await computerSocket(s.relay, other, (_, answer) => answer(200, "{}")).opened;
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: Date.now() });
+  const advance = async (ms = 0) => {
+    t.mock.timers.tick(ms);
+    await new Promise<void>(resolve => setImmediate(resolve));
+  };
+  // Both sockets survive the network transition, but only the peer can still send.
+  const peerRoom = roomOf(other);
+  const ready = Promise.all([s.entry, makeRelayHost(peerRoom, AUTHORITY)].map(host => s.fetcher(relayUrl(host, "hello"))));
+  await advance();
+  await advance();
+  await ready;
+  const peer = s.relay.phonesIn(peerRoom)[0];
+  const sent = peer.sent;
+  const stale = s.relay.phonesIn(s.name)[0];
+  let checks = 0;
+  stale.send = data => { if (data === "ping") checks++; };
+  const client = new LinkClient(s.pairing, {
+    fetch: s.fetcher, onState() {}, onParts() {}, check: entry => s.fetcher.check(undefined, entry),
+  });
+  t.after(() => { client.stop(); s.fetcher.rest({ force: true }); });
+  client.start();
+  await advance();
+  await advance(8000);
+  assert.equal(client.state, "offline");
+  assert.equal(client.route, null);
+  if (retry) {
+    client.wake("retry");
+    assert.equal(checks, 1, "wake checks the existing socket without a session");
+  }
+  await advance();
+  for (let i = 0; i < (retry ? 24 : 72) && client.state !== "online"; i++) await advance(250);
+  assert.equal(client.state, "online");
+  assert.equal(client.route, "relay");
+  assert.notEqual(s.relay.phonesIn(s.name)[0], stale);
+  assert.equal(checks, 1, "the automatic hello and manual wake share a check");
+  assert.equal(peer.sent, sent, "recovery did not check another computer's socket");
+});
+
+test("a direct session checks only its own fallback relay on wake", async (t) => {
+  const s = scene();
+  await s.host.opened;
+  s.mode.state = "up";
+  const checks: string[] = [];
+  const client = new LinkClient(s.pairing, {
+    fetch: s.fetcher, onState() {}, onParts() {}, check: entry => checks.push(entry),
+  });
+  t.after(() => client.stop());
+  client.start();
+  await until(() => client.state === "online", "direct sync");
+  assert.equal(client.route, "direct");
+  client.wake("network");
+  assert.deepEqual(checks, [s.entry]);
+  assert.equal(s.relay.phonesIn(s.name).length, 0, "no connection opened for the check");
+});
+
 test("checking one room on a shared transport sends nothing to its peer", async (t) => {
   const { relay, token, name, entry } = room();
   const other = newToken();

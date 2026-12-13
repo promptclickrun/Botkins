@@ -60,7 +60,9 @@ export function createBackgroundController(options: BackgroundPolicyOptions): Ba
   // iOS can launch inactive or before it knows the state. An already active app losing focus
   // briefly is different: it keeps its current follow and needs no wake on return.
   let sleeping = appState !== "active";
-  let returning = false;
+  // Waking for background work cannot replace the first active wake. Protected storage may
+  // still be locked, and the foreground chat is only restored while the app is active.
+  let returning = sleeping;
   let graceTimer: ReturnType<typeof setTimeout> | null = null;
   const activeHolds = new Map<symbol, BackgroundReason>();
 
@@ -95,7 +97,6 @@ export function createBackgroundController(options: BackgroundPolicyOptions): Ba
   function wakeNow() {
     clearGrace();
     if (!sleeping) return;
-    returning = false;
     sleeping = false;
     options.onWake();
   }
