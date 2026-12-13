@@ -19,7 +19,7 @@ function gateFor(target: string, host: ReturnType<typeof hostView>) {
   const { team, meta } = host.parts;
   // Identity and permissions determine the lifetime of a draft. Connectivity
   // determines whether that same computer can read or write right now.
-  return todoGate({ target, online: true, meta, memberPairing: !!host.pairing?.member,
+  return todoGate({ target, online: host.link !== null && host.link !== "revoked", meta, memberPairing: !!host.pairing?.member,
     isolated: !!(team && "me" in team && team.me.role.isolated), canView: can(host.parts, "agents", "view") });
 }
 
@@ -43,8 +43,7 @@ export function InboxTodos({ newItem = 0, consumed: page }: { newItem?: number; 
   const consumed = page ?? local;
   const name = host.parts.meta?.name || host.pairing?.name || "your computer";
   const [waiting, wait] = useState<{ id: string; item: number }>();
-  const available = host.link === "online" || host.link === "connecting" || host.link === "offline";
-  const known = available && gate.kind === "ready";
+  const known = gate.kind === "ready";
   const cancel = () => { consumed.current = newItem; wait(undefined); };
   useEffect(() => {
     if (!newItem || newItem === consumed.current) return;
@@ -72,9 +71,11 @@ export function InboxTodos({ newItem = 0, consumed: page }: { newItem?: number; 
     return () => clearTimeout(timer);
   }, [waiting, id, newItem, known, consumed, name]);
   if (waiting?.item === newItem && waiting.id !== id) return null;
-  if (!known) return waiting?.item === newItem && consumed.current !== newItem ? <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={cancel}>
-    <Sheet title="New to-do" onClose={cancel}><T accessibilityLiveRegion="polite">Connecting to {name}…</T></Sheet>
-  </Modal> : null;
+  // Avoid dismissing one native modal and presenting another in the same frame.
+  if (!known) return waiting?.item === newItem && consumed.current !== newItem ? <View style={line}>
+    <T style={{ flex: 1 }} accessibilityLiveRegion="polite">Connecting to {name}…</T>
+    <Button title="Cancel" variant="secondary" onPress={cancel} />
+  </View> : null;
   return <List key={JSON.stringify([gate.key, host.pairing?.deviceId])} scope={gate} name={name} online={online} newItem={newItem} consumed={consumed} />;
 }
 

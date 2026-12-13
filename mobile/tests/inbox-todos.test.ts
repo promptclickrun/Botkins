@@ -212,12 +212,21 @@ for (const unified of [false, true]) test(`New to-do follows a live ${unified ? 
     useApp.setState({ link: unified ? "online" : state, synced: true, unifiedHosts: statuses(state), parts: { ...parts } });
   });
   const root = screen.root.root;
-  if (unified) await act(async () => screen.root.update(el(InboxTodos, { newItem: 1, consumed })));
+  if (unified) {
+    await act(async () => screen.root.update(el(InboxTodos, { newItem: 1, consumed })));
+    await act(async () => root.findByProps({ title: "Cancel" }).props.onPress());
+    await status("online");
+    assert.equal(root.findAllByType("Field").length, 0, "cancelling a pending tap prevents a delayed editor");
+    peer = { pairing, parts: {}, synced: false, link: "connecting" };
+    await act(async () => useApp.setState({ parts: {}, unifiedHosts: statuses("connecting") }));
+    requests.length = 0;
+    await act(async () => screen.root.update(el(InboxTodos, { newItem: 2, consumed })));
+  }
   assert.deepEqual(requests, []);
   await status("online");
   if (!unified) await act(async () => screen.root.update(el(InboxTodos, { newItem: 1, consumed })));
   assert.deepEqual(errors, []);
-  assert.equal(consumed.current, 1);
+  assert.equal(consumed.current, unified ? 2 : 1);
   const field = () => root.findByType("Field").props;
   const sheet = () => root.findByType("Sheet").props;
   await act(async () => field().onChangeText("Keep my draft"));
