@@ -1,8 +1,8 @@
 import { useIsFocused } from "expo-router";
 import { ChevronRight, Pin } from "lucide-react-native";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { View } from "react-native";
-import Animated from "react-native-reanimated";
+import Animated, { type SharedValue, useAnimatedStyle, useReducedMotion } from "react-native-reanimated";
 import { openAllBots } from "@/features/all/open";
 import { openInboxMain } from "@/features/chat/open";
 import { SortArea, SortCell, SortHandle, type SortItem, useSorter } from "@/features/spaces/sortable";
@@ -15,9 +15,39 @@ import { useApp } from "@/state/store";
 import { BotAvatar, Dot, Group, radius, Row, space, T, Tap, useTheme } from "@/ui";
 import type { AccessFor } from "./briefActivity";
 import { movedOrder, rememberCarousel } from "./homeBot";
-import { inboxRoster } from "./inbox";
+import { inboxPinLayout, inboxRoster, PIN_SIZE } from "./inbox";
 
 type Props = { bots: Bot[]; chats: ChatSummary[]; primary: string; access: AccessFor; statusOf: (id: string) => "Needs you" | "Working" | undefined };
+
+type Strip = { offset: SharedValue<number>; cell: number };
+
+function PinFace({ offset, cell, index, middle, active, children }: Strip & { index: number; middle: number; active: boolean; children: ReactNode }) {
+  const reduced = useReducedMotion();
+  const style = useAnimatedStyle(() => {
+    const distance = active ? Math.abs(index - offset.value / cell - middle) : 0;
+    return {
+      transform: [{ scale: reduced ? 1 : 1 - 0.1 * Math.min(1, distance) }],
+      opacity: 1 - 0.52 * Math.min(1, Math.max(0, distance - middle)),
+    };
+  });
+  return <Animated.View style={style}>{children}</Animated.View>;
+}
+
+function PinPosition({ offset, cell, steps }: Strip & { steps: number }) {
+  const { colors } = useTheme();
+  const span = Math.min(steps, 8) * 12;
+  const marker = useAnimatedStyle(() => ({
+    transform: [{ translateX: span * Math.max(0, Math.min(1, offset.value / (steps * cell))) }],
+  }));
+  return (
+    <View style={{ alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6, height: 6 }}>
+      {steps <= 8 ? Array.from({ length: steps + 1 }, (_, i) => (
+        <View key={i} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.ink, opacity: 0.25 }} />
+      )) : <View style={{ width: span + 6, height: 3, borderRadius: 2, backgroundColor: colors.ink, opacity: 0.25 }} />}
+      <Animated.View style={[{ position: "absolute", left: -3, width: 12, height: 6, borderRadius: 3, backgroundColor: colors.ink }, marker]} />
+    </View>
+  );
+}
 
 function PinRow({ bot, host, viewer }: ReturnType<typeof inboxRoster>["entries"][number]) {
   const personal = useHostCapability("team-people-v1", host);
@@ -47,7 +77,8 @@ export function InboxBots({ bots, chats, primary, access, statusOf }: Props) {
   const saved = usePrefs(prefs => prefs.inboxOrders[scope]);
   const { entries, roster } = useMemo(() => inboxRoster(bots, chats, access, primary, saved), [bots, chats, access, primary, saved]);
   const single = roster.length === 1;
-  const cell = Math.min(100, Math.max(82, width / 3.8));
+  const { cell, steps, middle, inset } = inboxPinLayout(width, roster.length);
+  const overflow = width > 0 && steps > 0;
   const focused = useIsFocused();
   const opening = useRef<string | null>(null);
   useEffect(() => () => { opening.current = null; }, [focused]);
@@ -67,7 +98,7 @@ export function InboxBots({ bots, chats, primary, access, statusOf }: Props) {
     setPrefs({ inboxOrders: { ...orders, [scope]: rememberCarousel(orders[scope] ?? [], next) } });
   };
   const { scroll, scrollProps, onDragging } = useSortScroll(true);
-  const { sorter, items } = useSorter({
+  const { sorter, items, dragging } = useSorter({
     across: true, scroll, onDragging,
     build: () => [
       { key: "start", kind: "head", zone: "bots" } as SortItem,
@@ -75,6 +106,14 @@ export function InboxBots({ bots, chats, primary, access, statusOf }: Props) {
     ],
     onDrop: (key, _, to) => move(key, to),
   });
+  const { ref, offset } = scroll;
+  const reduced = useReducedMotion();
+  useEffect(() => {
+    if (!overflow || dragging) return;
+    // Edge scrolling during a reorder bypasses native momentum and snapping.
+    const x = cell * Math.max(0, Math.min(steps, Math.round(offset.value / cell)));
+    if (Math.abs(x - offset.value) > 0.5) ref.current?.scrollTo({ x, animated: !reduced });
+  }, [cell, steps, overflow, dragging, ref, offset, reduced]);
   // Browsing only needs view access. A bot need not have a Main chat to appear in the list.
   const heading = (
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.md }}>
@@ -99,7 +138,8 @@ export function InboxBots({ bots, chats, primary, access, statusOf }: Props) {
       {heading}
       <SortArea sorter={sorter}>
         <Animated.ScrollView {...scrollProps} horizontal showsHorizontalScrollIndicator={false}
-          style={{ flexGrow: 0 }} contentContainerStyle={{ paddingVertical: space.sm, flexGrow: 1 }}>
+          scrollEnabled={overflow && !dragging} snapToInterval={overflow ? cell : undefined} decelerationRate="fast"
+          style={{ flexGrow: 0 }} contentContainerStyle={{ paddingVertical: space.sm, paddingHorizontal: single ? 0 : inset, flexGrow: 1 }}>
           <SortCell item={items[0]} look="chip" />
           {roster.map((entry, index) => {
             const { bot, id } = entry;
@@ -122,19 +162,19 @@ export function InboxBots({ bots, chats, primary, access, statusOf }: Props) {
                     hitSlop={0}
                     style={{ alignItems: "center", flexDirection: single ? "row" : "column", gap: single ? space.md : space.xs }}
                   >
-                    <View>
-                      <BotAvatar bot={bot} size={single ? 80 : 66} still badge={false} />
+                    <PinFace offset={offset} cell={cell} index={index} middle={middle} active={overflow && !dragging}>
+                      <BotAvatar bot={bot} size={single ? 80 : PIN_SIZE} still badge={false} />
                       {!!status && (
                         <View style={{ position: "absolute", bottom: 1, right: 0, padding: 2, borderRadius: radius.pill, backgroundColor: colors.canvas }}>
                           <Dot tone={status === "Needs you" ? "warning" : "success"} size={11} />
                         </View>
                       )}
-                    </View>
+                    </PinFace>
                     <View style={single ? { flex: 1, gap: 2 } : { maxWidth: "96%", alignItems: "center", gap: 2 }}>
                       <T variant={single ? "title3" : "footnote"} weight="600" numberOfLines={single ? 2 : 1}>{bot.name}</T>
-                      {!!(single ? bot.role || bot.hostName : bot.hostName) && (
-                        <T variant={single ? "subhead" : "caption"} color="ink2" numberOfLines={single ? 2 : 1}>
-                          {single ? [bot.role, bot.hostName].filter(Boolean).join(" · ") : bot.hostName}
+                      {single && !!(bot.role || bot.hostName) && (
+                        <T variant="subhead" color="ink2" numberOfLines={2}>
+                          {[bot.role, bot.hostName].filter(Boolean).join(" · ")}
                         </T>
                       )}
                     </View>
@@ -148,6 +188,7 @@ export function InboxBots({ bots, chats, primary, access, statusOf }: Props) {
           })}
         </Animated.ScrollView>
       </SortArea>
+      {overflow && <PinPosition offset={offset} cell={cell} steps={steps} />}
       {editing && (
         <View style={{ gap: space.sm, marginTop: space.sm }}>
           <T variant="footnote" color="ink2">Without pins, you’ll see the primary bot on each connected computer.</T>

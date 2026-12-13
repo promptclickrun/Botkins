@@ -24,6 +24,16 @@ export function inboxChatChoices(bots: Bot[], access: AccessFor) {
   return { one, group: one.filter(bot => (counts.get(bot.hostId) ?? 0) > 1) };
 }
 
+export const PIN_SIZE = 96;
+
+export function inboxPinLayout(width: number, count: number) {
+  const visible = Math.max(1, Math.min(count, Math.floor(width / (PIN_SIZE + 4))));
+  const steps = Math.max(0, count - visible);
+  // Equal insets keep a full group at both ends and leave a glimpse of the next face.
+  const cell = steps ? Math.max(PIN_SIZE, Math.floor(width / (visible + 0.65))) : Math.min(134, width / visible);
+  return { cell, steps, middle: (visible - 1) / 2, inset: Math.max(0, (width - visible * cell) / 2) };
+}
+
 export function inboxRoster(bots: Bot[], chats: ChatSummary[], access: AccessFor, primary: string, saved?: string[]) {
   const held = new Set(chats.filter(chat => chat.main && !chat.archived && !chat.hostDispatch && !chat.botIds && !chat.panelId &&
     !chat.schedules?.some(schedule => schedule.routine) && (chat.createdBy ?? "owner") === access(chat.id)?.personId).map(chat => chat.botId));

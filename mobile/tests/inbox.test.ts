@@ -1,12 +1,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { workAccess } from "../src/features/home/briefActivity";
-import { inboxRoster, inboxUpdates, progressText } from "../src/features/home/inbox";
+import { inboxPinLayout, inboxRoster, inboxUpdates, progressText } from "../src/features/home/inbox";
 import { scopeId } from "../src/state/unified";
 import { phoneModule } from "./render-phone";
 
 const viewer = { ...workAccess({}, true), main: true };
 const second = (id: string) => scopeId("b", id);
+
+test("Inbox centers small teams and snaps to a full last group when the row overflows", () => {
+  for (const [width, count, visible] of [[400, 2, 2], [400, 3, 3], [360, 4, 3], [360, 7, 3], [280, 7, 2], [768, 7, 7]]) {
+    const { inset, cell, steps } = inboxPinLayout(width, count);
+    assert.ok(cell >= 96);
+    assert.equal(steps, count - visible);
+    assert.equal(2 * inset + count * cell - width, steps * cell);
+    if (steps) assert.ok(inset > 0 && inset < cell / 2);
+  }
+});
 
 test("Inbox uses only accessible pins across computers, or the first permitted bot on each live computer", () => {
   const bots = [
