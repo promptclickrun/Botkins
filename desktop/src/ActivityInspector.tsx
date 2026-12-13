@@ -17,7 +17,8 @@ import type { ChatFiles } from "./ChatFileLink";
 import { RichText } from "./RichText";
 import { Shimmer } from "./Shimmer";
 import { classifyStep, parseStepInput, stepHeadline, summarizeSteps } from "./activityModel";
-import { crewLanes, crewLine, crewOf, isLive, storyChapters, thoughtHeading, type Chapter, type ChapterItem, type Crew, type CrewMember, type StoryUpdate } from "./activityStory";
+import { activityView, crewLanes, crewLine, crewOf, isLive, storyChapters, thoughtHeading, type Chapter, type ChapterItem, type Crew, type CrewMember, type StoryUpdate } from "./activityStory";
+import { isWorking, latestWords, type ChildWorkRow } from "./shared/childWork";
 import { FILTER_NAMES, clock, crewColor, filterChips, filterOf, initial, laneTicks, linkWords, outputLinks, pickSelection, thoughtBefore, took, type Filter } from "./inspector";
 import { duration } from "./island";
 import { useAsk } from "./Pages";
@@ -98,8 +99,25 @@ function storyRows(chapters: Chapter<Step>[], filter: Filter): Row[] {
   return rows;
 }
 
-export function ActivityPanel({ run, updates, files, target, bots = [], tasks, openChat, onCrew }: { run: Run; updates: StoryUpdate[]; files?: ChatFiles; target?: InspectTarget; bots?: Bot[]; tasks?: BotTask[]; openChat?: (id: string) => void; /** Opens the Crew tab, on a helper when given its id. */ onCrew?: (id?: string) => void }) {
+function WorkingRow({ title, name, started, open }: { title: string; name: string; started: number; open?: () => void }) {
+  const content = <>
+    <span className="insp-now-label">{title}<small>{name}</small></span>
+    <span className="insp-mark"><Since from={started} /></span>
+    {open && <ChevronRight size={14} aria-hidden="true" />}
+  </>;
+  return open ? <button type="button" className="insp-now-row" onClick={open}>{content}</button> : <div className="insp-now-row">{content}</div>;
+}
+
+export function ActivityPanel({ run, updates, files, target, bots = [], tasks, openChat, onCrew, botName, workers, onWorker }: {
+  run: Run; updates: StoryUpdate[]; files?: ChatFiles; target?: InspectTarget; bots?: Bot[]; tasks?: BotTask[];
+  openChat?: (id: string) => void; onCrew?: (id?: string) => void;
+  botName: string; workers: ChildWorkRow[]; onWorker: (id: string) => void;
+}) {
   const chapters = useMemo(() => storyChapters(run, updates), [run.steps, run.reasoning, run.teamwork, run.taskHandoffs, updates]);
+  const { recent, active, members, thought } = useMemo(() => activityView(run, chapters, crewOf(run)), [run, chapters]);
+  const currentWorkers = workers.filter((worker) => worker.runId === run.id && isWorking(worker));
+  const workerIds = new Set(currentWorkers.map((worker) => worker.id));
+  const speaker = (id = run.speakers?.at(-1)) => bots.find((bot) => bot.id === id)?.name ?? botName;
   const dispatchInfo = useMemo(() => buildTurnDispatches(run, { bots, tasks }), [run, bots, tasks]);
   const chips = useMemo(() => filterChips(chapters), [chapters]);
   const [filter, setFilter] = useState<Filter>("all");
@@ -113,21 +131,22 @@ export function ActivityPanel({ run, updates, files, target, bots = [], tasks, o
     setFilter("all");
     if (target.select) setShowing("detail");
   }, [target?.seq, run.id]);
-  const rows = useMemo(() => storyRows(chapters, filter), [chapters, filter]);
+  const rows = useMemo(() => storyRows(recent, filter), [recent, filter]);
   const selectable = useMemo(() => rows.filter((row) => !(row.kind === "item" && row.item.kind === "update")), [rows]);
-  const chosen = pickSelection(chapters, picked);
+  const chosen = picked ? pickSelection(chapters, picked) : undefined;
   const selected = rows.find((row) => row.key === chosen) ?? rows.find((row) => row.kind === "item" && row.item.kind === "step") ?? selectable[0] ?? rows[0];
   const focusedKey = selectable.some((row) => row.key === selected?.key) ? selected?.key : selectable[0]?.key;
   const list = useRef<HTMLDivElement>(null);
   // The selected row stays in view in the list. Only the list scrolls: scrollIntoView would move the pane too.
   useLayoutEffect(() => {
+    if (!picked) return;
     const box = list.current;
     const row = selected ? box?.querySelector<HTMLElement>(`[data-key="${CSS.escape(selected.key)}"]`) : null;
     if (!box || !row) return;
     const top = row.offsetTop - box.offsetTop;
     if (top < box.scrollTop) box.scrollTop = top - 8;
     else if (top + row.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = top + row.offsetHeight - box.clientHeight + 8;
-  }, [selected?.key, showing]);
+  }, [picked, selected?.key, showing, target?.seq]);
   const choose = (key: string, focus = false) => {
     setPicked(key);
     if (!focus) setShowing("detail");
@@ -145,15 +164,19 @@ export function ActivityPanel({ run, updates, files, target, bots = [], tasks, o
   const live = run.finished === undefined && run.status === "Working";
   const end = run.finished ?? (live ? undefined : run.time + (run.usage?.durationMs ?? 0));
   const crew = !!onCrew;
+  const reveal = (key: string) => {
+    setFilter("all");
+    choose(key);
+  };
   return (
     <div className={"inspector activity-inspector" + (showing === "detail" ? " showing-detail" : "")}>
       <div className="insp-head">
-        <p className="insp-title" title={run.title}>{run.title || "This turn"}</p>
+        {!live && <p className="insp-title" title={run.title}>{run.title || "This turn"}</p>}
         <div className="insp-meta">
-          <span className={"insp-pill " + statusTone(run.status)}>
+          {live ? <strong>Working now</strong> : <span className={"insp-pill " + statusTone(run.status)}>
             {statusTone(run.status) === "ok" && <Check size={12} aria-hidden="true" />}
             {statusWord(run.status)}
-          </span>
+          </span>}
           <span className="insp-muted">
             <Since from={run.time} to={end} /> · {steps} {steps === 1 ? "step" : "steps"}
             {dispatchInfo ? ` · ${dispatchInfo.receiptLine}` : ""}
@@ -165,6 +188,21 @@ export function ActivityPanel({ run, updates, files, target, bots = [], tasks, o
             </button>
           )}
         </div>
+      </div>
+      {live && (
+        <section className="insp-now" aria-label="Working now">
+          {active.filter((step) => !workerIds.has(step.id)).map((step) => <WorkingRow key={step.id} title={headline(step, run)} name={speaker(step.botId)} started={step.started} open={() => reveal("step-" + step.id)} />)}
+          {thought && <WorkingRow title={thoughtHeading(thought.text).heading} name={speaker(run.reasoning?.at(-1)?.botId)} started={thought.started} open={() => reveal("thought-" + thought.id)} />}
+          {!active.length && !thought && <WorkingRow title={run.detail || "Working"} name={speaker()} started={run.time} />}
+          {currentWorkers.map((worker) => <WorkingRow key={"worker-" + worker.id} title={latestWords(worker)} name={worker.label} started={worker.started} open={() => onWorker(worker.id)} />)}
+          {members.map((member) => <WorkingRow key={member.kind + member.id}
+            title={member.kind === "helper" ? member.doing || member.helper.description || "Working" : headline(member.step, run)}
+            name={member.kind === "helper" ? member.name : speaker(member.step.botId)} started={member.started}
+            open={onCrew && (() => onCrew(member.id))} />)}
+        </section>
+      )}
+      <div className="insp-history">
+        <strong>Recent activity</strong>
         {chips.length > 1 && (
           <div className="insp-chips" role="toolbar" aria-label="Show">
             {chips.map(({ filter: f, count }) => (
@@ -185,11 +223,10 @@ export function ActivityPanel({ run, updates, files, target, bots = [], tasks, o
         !dispatchInfo && <p className="insp-empty">{chapters.length ? "Nothing of this kind." : live ? "Nothing yet. Steps show here as the bot works." : "No steps were recorded for this turn."}</p>
       ) : (
         <div className="insp-body">
-          <div className="insp-list" ref={list} role="listbox" aria-label="How it went" onKeyDown={onKeys}>
+          <div className="insp-list" ref={list} role="listbox" aria-label="Recent activity" onKeyDown={onKeys}>
             {rows.map((row) => {
               const on = row.key === selected?.key;
               const common = {
-                key: row.key,
                 type: "button" as const,
                 role: "option",
                 "aria-selected": on,
@@ -199,7 +236,7 @@ export function ActivityPanel({ run, updates, files, target, bots = [], tasks, o
               };
               if (row.kind === "chapter")
                 return (
-                  <button {...common} className={"insp-chapter" + (on ? " on" : "")}>
+                  <button key={row.key} {...common} className={"insp-chapter" + (on ? " on" : "")}>
                     {row.chapter.thought ? <Brain size={14} aria-hidden="true" /> : <ListChecks size={14} aria-hidden="true" />}
                     <span className="insp-text">{row.chapter.heading}</span>
                     <span className="insp-mark">{clock(row.chapter.at - run.time)}</span>
@@ -218,7 +255,7 @@ export function ActivityPanel({ run, updates, files, target, bots = [], tasks, o
               const failed = item.step.status === "Failed";
               const command = classifyStep(item.step) === "command";
               return (
-                <button {...common} className={"insp-row" + (on ? " on" : "") + (failed ? " failed" : "") + (item.step.status === "Running" ? " running" : "")}>
+                <button key={row.key} {...common} className={"insp-row" + (on ? " on" : "") + (failed ? " failed" : "") + (item.step.status === "Running" ? " running" : "")}>
                   <StepIcon step={item.step} />
                   <span className={"insp-text" + (command ? " mono" : "")}>{headline(item.step, run)}</span>
                   <StepMark step={item.step} />

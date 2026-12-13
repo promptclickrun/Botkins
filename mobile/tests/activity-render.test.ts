@@ -163,6 +163,63 @@ test("a turn whose only activity was an update keeps its line, which opens to th
   assert.deepEqual(rows.map((row) => row.props.accessibilityLabel), ["Said: Halfway there"]);
 });
 
+test("the phone pins current work separately from newest-first history until the run ends", async (t) => {
+  const pushed: unknown[] = [];
+  const running = { status: "Running", finished: undefined };
+  const run = {
+    id: "r", chatId: "c", title: "Check the build", status: "Working", time: 0,
+    steps: [step("old", 1, { input: '{"command":"npm ci"}' }), step("new", 8, { ...running, input: '{"command":"npm test","description":"Testing"}' }), step("bg", 9, { ...running, background: true, label: "Watching" })],
+    agents: [{ id: "h", name: "Glory", intent: "Checking logs", started: 4_000, ...running }],
+    todos: [{ id: "t", title: "Check", status: "in_progress" }],
+  };
+  const state = create(() => ({ running: { c: run }, chats: {}, parts: {} }));
+  const native = { View: "View", ScrollView: "ScrollView", StyleSheet: { hairlineWidth: 0.5 } };
+  const router = { router: { push: (to: unknown) => pushed.push(to) }, useLocalSearchParams: () => ({ chatId: "c", runId: "r", stepId: "old" }) };
+  const common = { "expo-router": router, "lucide-react-native": { ChevronDown: "Down", ChevronRight: "Right" }, "react-native": native, "./bits": { StepMark: "Mark" } };
+  const { default: RunActivity } = phoneModule("../src/features/chat/RunActivity", {
+    "./workers": { useChatWorkers: () => [], activeWorkersOf: (rows) => rows },
+    ...common, "@/ui": { ...ui, Sheet: "Sheet", Badge: "Badge", Label: "Label", Row: "Row", Markdown: "Markdown" },
+    "@/state/hooks": { useBots: () => [{ id: "a", name: "Alfie" }], useChat: () => ({ botId: "a" }), useChatActivity: () => "talking", useWatchedChat: () => undefined, useModels: () => [] },
+    "@/state/store": { useApp: state }, "@/state/chatPrefs": { useChatPrefs: () => true }, "@/state/link": {}, "@/state/models": {},
+    "./useElapsedClock": { useElapsedClock: () => 12_000 }, "./useWatchedReasoning": { useWatchedReasoning() {} },
+    "./ActivityWidgets": { KindIcon: "Icon", CommandCard: "Command" }, "./Aside": {}, "./AgentMessageRail": {},
+    "./HelperRail": phoneModule("../src/features/chat/HelperRail", { ...common, "@/ui": ui }),
+    "./TodoList": { TodoSummaryLine: "Summary", TodoList: "Tasks" },
+  });
+  const screen = await mount(el(RunActivity));
+  t.after(screen.unmount);
+  const scrollers = () => screen.root.root.findAllByType("ScrollView");
+  const [pin, log] = scrollers();
+  assert.equal(screen.root.root.findByType("Sheet").props.scroll, false);
+  assert.equal(pin.parent, log.parent);
+  assert.ok(pin.props.style.maxHeight);
+  assert.equal(pin.findByType("Label").props.children, "Working now");
+  const rows = pin.findAllByType("Tap");
+  assert.deepEqual(rows.map((row) => row.findAllByType("T").map((text) => text.props.children)), [
+    ["Testing", "Alfie", "4s"], ["Checking logs", "Glory", "8s"], ["Watching", "Alfie", "3s"],
+  ]);
+  await act(async () => rows[0].props.onPress());
+  assert.equal(pin.findByType("Command").props.step.id, "new");
+  await act(async () => rows[1].props.onPress());
+  await act(async () => rows[2].props.onPress());
+  assert.deepEqual(pushed, [
+    { pathname: "/chat/helper", params: { chatId: "c", runId: "r", helperId: "h" } },
+    { pathname: "/chat/command", params: { chatId: "c", runId: "r", stepId: "bg" } },
+  ]);
+  const history = log.findAllByType("T").map((node) => node.props.children);
+  assert.ok(history.indexOf("Testing") >= 0 && history.indexOf("Testing") < history.indexOf("npm ci"));
+  assert.equal(log.findByType("Command").props.step.id, "old", "the linked step stays open");
+  assert.equal(log.findByType("Tasks").props.todos, run.todos);
+  const idle = { ...run, steps: [], agents: [] };
+  await act(async () => state.setState({ running: { c: { ...idle, reasoning: [{ id: "t", text: "**Reading results**\nDetails", started: 10_000 }] } } }));
+  assert.equal(pin.findAllByType("T").some((node) => node.props.children === "Reading results"), true);
+  await act(async () => state.setState({ running: { c: idle } }));
+  assert.equal(pin.findAllByType("T").some((node) => node.props.children === "Replying…"), true);
+  await act(async () => state.setState({ running: { c: { ...run, finished: 12_000 } } }));
+  assert.equal(scrollers().length, 1, "even a stale Working snapshot with an end time has no pin");
+  assert.equal(scrollers()[0].findByType("Command").props.step.id, "old");
+});
+
 test("a covered conversation releases its reasoning and the focused sheet can read its own", async (t) => {
   const focus = create(() => true);
   const active = create(() => true);

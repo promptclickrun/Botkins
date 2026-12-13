@@ -1,17 +1,15 @@
-// A turn's activity (route /chat/activity, a sheet), as a story: its header, its tasks, then "How
-// it went" in chapters (activityStory.ts): each thought a heading on a quiet rail, the work it led
-// to as one line that opens to its steps, and the bot's updates where they came. A chapter with a
-// failed step, the one still running and the one holding a step tapped in the chat start open.
-// Then the turn's crew (its helpers and background commands, each opening its own sheet) and its
-// teamwork. Settings › Chat decides whether thoughts and updates show.
+// A turn's activity (route /chat/activity). Current work stays above the independently scrolling
+// history. Chapters and their steps read newest first, including work still in progress.
 import { router, useLocalSearchParams } from "expo-router";
 import { ChevronDown, ChevronRight, CircleDashed } from "lucide-react-native";
-import { memo, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { memo, type ReactNode, useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, ScrollView, StyleSheet, View } from "react-native";
 import type { Step, StepDetail } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
-import { useBots, useModels, useWatchedChat } from "@/state/hooks";
+import { useBots, useChat, useChatActivity, useModels, useWatchedChat } from "@/state/hooks";
 import { api } from "@/state/link";
+import { activityLabel } from "@/state/sessionActivity";
+import { useElapsedClock } from "./useElapsedClock";
 import { useWatchedReasoning } from "./useWatchedReasoning";
 import { modelName } from "@/state/models";
 import { useApp } from "@/state/store";
@@ -21,12 +19,14 @@ import { hasDispatches } from "./agentRailModel";
 import { UpdateBody } from "./Aside";
 import { Badge, EmptyState, Group, Label, Markdown, Row, Sheet, space, T, Tap, type Tone, useTheme } from "@/ui";
 import { CommandCard, DiffCard, KindIcon, StepDetailView } from "./ActivityWidgets";
-import { formatLookupLine, isCodingKind, isLookupStep, lookupSteps, parseStepInput, stepHeadline, summarizeSteps, visibleSteps } from "./activityModel";
-import { type Chapter, crewOf, isLive, storyChapters, type StoryUpdate } from "./activityStory";
+import { formatLookupLine, formatWorkingDuration, isCodingKind, isLookupStep, lookupSteps, parseStepInput, stepHeadline, summarizeSteps, visibleSteps } from "./activityModel";
+import { activityView, type Chapter, type CrewMember, crewOf, isLive, storyChapters, type StoryUpdate, thoughtHeading } from "./activityStory";
 import { clockOffset, countWords, failedTail, openChapters } from "./crew";
 import { TodoList, TodoSummaryLine } from "./TodoList";
 import { StepMark } from "./bits";
 import { commandSheet, helperSheet } from "./HelperRail";
+import { activeWorkersOf, openWorker, useChatWorkers } from "./workers";
+import { latestWords } from "./childWork";
 import { isVoiceTranscriptInterim } from "./turn";
 
 const STATUS_TONE: Record<string, Tone> = { Working: "accent", Completed: "success", "Needs you": "danger", Stopped: "neutral", Interrupted: "warning" };
@@ -88,11 +88,42 @@ function StepDetailContent({ step, effectiveStep, detail, fetches, follow }: { s
   );
 }
 
-/** One step's detail, read from the computer first when it came without it. The island's inspector mounts it only once opened. */
+/** A pinned step reads its detail from the computer only when opened. */
 export function StepDetailBody({ step, chatId, runId }: { step: Step; chatId?: string; runId?: string }) {
   const fetches = !!step.more && !!chatId && !!runId;
   const { detail, effectiveStep } = useStepDetail(step, chatId, runId, fetches);
-  return <StepDetailContent step={step} effectiveStep={effectiveStep} detail={detail} fetches={fetches} follow={false} />;
+  return <StepDetailContent step={step} effectiveStep={effectiveStep} detail={detail} fetches={fetches} follow={step.status === "Running"} />;
+}
+
+/** Only the visible clocks tick, not the history or the expanded details. */
+function LiveTime({ started }: { started: number }) {
+  const now = useElapsedClock(true);
+  return <T variant="footnote" color="success" style={{ fontVariant: ["tabular-nums"] }}>{formatWorkingDuration(now - started)}</T>;
+}
+
+function WorkingRow({ title, name, started, onPress, children }: { title: string; name: string; started: number; onPress?: () => void; children?: ReactNode }) {
+  const { colors } = useTheme();
+  const [open, setOpen] = useState(false);
+  const head = (
+    <View style={{ flexDirection: "row", alignItems: "center", minHeight: 52, gap: space.md, paddingVertical: space.sm, paddingHorizontal: space.xs }}>
+      <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: colors.success }} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <T variant="callout" weight="500" numberOfLines={open ? undefined : 2}>{title}</T>
+        <T variant="footnote" color="muted" numberOfLines={1}>{name}</T>
+      </View>
+      <LiveTime started={started} />
+      {(onPress || children) && (open ? <ChevronDown size={16} color={colors.muted} /> : <ChevronRight size={16} color={colors.muted} />)}
+    </View>
+  );
+  if (!children && !onPress) return head;
+  return (
+    <View>
+      <Tap onPress={onPress ?? (() => setOpen(!open))} sink={1} feel="select" hitSlop={0} accessibilityState={children ? { expanded: open } : undefined}>
+        {head}
+      </Tap>
+      {open && <View style={{ paddingBottom: space.md, gap: space.sm }}>{children}</View>}
+    </View>
+  );
 }
 
 /**
@@ -271,8 +302,11 @@ function ChapterItems({ chapter, stepId, chatId, runId }: { chapter: Chapter<Ste
     if (item.kind === "update") runs.push({ kind: "update", key: item.key, text: item.update.text });
     else {
       const held = runs.at(-1);
-      if (held?.kind === "steps") held.steps.push(item.step);
-      else runs.push({ kind: "steps", key: item.key, steps: [item.step] });
+      if (held?.kind === "steps") {
+        // Keep the group's key on its oldest step so prepending work doesn't close open details.
+        held.key = item.key;
+        held.steps.push(item.step);
+      } else runs.push({ kind: "steps", key: item.key, steps: [item.step] });
     }
   }
   return (
@@ -313,6 +347,10 @@ export default function RunActivity() {
   // Open the step the person tapped in the canvas or its fold.
   const { chatId, runId: requested, stepId } = useLocalSearchParams<{ chatId: string; runId?: string; stepId?: string }>();
   const chat = useWatchedChat(chatId);
+  const chatBot = useChat(chatId)?.botId;
+  const speaker = useApp((state) => state.parts.live?.speakers?.[chatId]);
+  const workers = useChatWorkers(chatId);
+  const status = useChatActivity(chatId);
   const running = useApp((state) => state.running[chatId]);
   // The rail can open before the first run snapshot. Pin the first working turn, never the last finished one.
   const awaiting = useApp((state) => !requested && Object.hasOwn(state.parts.live?.streams ?? {}, chatId));
@@ -324,7 +362,7 @@ export default function RunActivity() {
   const saved = useApp((state) => state.chats[chatId]?.runs[runId]);
   const run = running?.id === runId ? running : saved;
   const markdown = useChatPrefs((prefs) => prefs.markdown);
-  const live = running?.id === runId && running?.status === "Working";
+  const live = running?.id === runId && running.status === "Working" && running.finished === undefined;
   // The activity is the whole log: thoughts, tool calls, and updates always show regardless of chat switches.
   const thinking = true;
   // A turn under way sends its thoughts' text only to a screen that watches them.
@@ -342,98 +380,134 @@ export default function RunActivity() {
   );
   const chapters = useMemo(() => (run ? storyChapters(run, updates) : []), [run, updates]);
   const crew = useMemo(() => (run ? crewOf(run) : null), [run]);
+  const view = useMemo(() => run && activityView(run, chapters, crew), [run, chapters, crew]);
   const botMap = useMemo(() => new Map(allBots.map((bot) => [bot.id, bot])), [allBots]);
 
-  if (!run)
+  if (!run || !view)
     return (
       <Sheet title="Activity">
         {awaiting && !runId ? <ActivityIndicator accessibilityLabel="Loading activity" /> : <EmptyState icon={CircleDashed} title="Nothing to show" />}
       </Sheet>
     );
 
+  const { recent, active, members, thought } = view;
+  const currentWorkers = activeWorkersOf(workers).filter((worker) => worker.runId === runId);
+  const workerIds = new Set(currentWorkers.map((worker) => worker.id));
+  const botName = (id?: string) => botMap.get(id ?? speaker ?? run.speakers?.at(-1) ?? chatBot ?? "")?.name ?? "The bot";
+  const openMember = (member: CrewMember<Step>) => router.push(member.kind === "helper" ? helperSheet(chatId, runId, member.id) : commandSheet(chatId, runId, member.id));
   const took = run.finished ? duration(run.finished - run.time) : run.usage?.durationMs ? duration(run.usage.durationMs) : undefined;
   const model = run.usage?.model ? modelName({ model: run.usage.model, provider: run.model?.provider }, models) : run.model ? modelName(run.model, models) : undefined;
   const counted = visibleSteps(run.steps);
   const failed = counted.filter((step) => step.status === "Failed").length;
-  const facts = [took, counted.length ? (counted.length === 1 ? "1 step" : counted.length + " steps") : undefined, model, run.usage ? compactNumber(run.usage.input) + " in · " + compactNumber(run.usage.output) + " out" : undefined].filter(Boolean).join(" · ");
+  const stepCount = counted.length ? (counted.length === 1 ? "1 step" : counted.length + " steps") : undefined;
+  const facts = [took, !live && stepCount, model, run.usage ? compactNumber(run.usage.input) + " in · " + compactNumber(run.usage.output) + " out" : undefined].filter(Boolean).join(" · ");
   // Which chapters start open: each reads it once, when it first shows.
   const opened = openChapters(chapters, stepId);
   // A step tapped elsewhere that belongs to a helper or the background: it opens at the top of Crew.
   const outside = stepId && !chapters.some((chapter) => chapter.steps.some((step) => step.id === stepId)) ? run.steps?.find((step) => step.id === stepId) : undefined;
 
-  return (
-    <Sheet title="Activity">
-      <View style={{ gap: space.sm }}>
-        <T variant="title3" numberOfLines={3}>
-          {run.title}
-        </T>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flexWrap: "wrap" }}>
-          <Badge label={run.status} tone={STATUS_TONE[run.status] ?? "neutral"} />
-          {failed > 0 && <Badge label={failed + " failed"} tone="danger" />}
-          {!!facts && (
-            <T variant="footnote" color="muted" numberOfLines={2} style={{ flexShrink: 1 }}>
-              {facts}
-            </T>
-          )}
-        </View>
-        {run.status === "Needs you" && !!run.detail && (
-          <T variant="footnote" color="danger">
-            {run.detail}
-          </T>
-        )}
+  const summary = (
+    <View style={{ gap: space.sm }}>
+      <T variant="title3" numberOfLines={3}>{run.title}</T>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flexWrap: "wrap" }}>
+        <Badge label={run.status} tone={STATUS_TONE[run.status] ?? "neutral"} />
+        {failed > 0 && <Badge label={failed + " failed"} tone="danger" />}
+        {!!facts && <T variant="footnote" color="muted" numberOfLines={2} style={{ flexShrink: 1 }}>{facts}</T>}
       </View>
+      {run.status === "Needs you" && !!run.detail && <T variant="footnote" color="danger">{run.detail}</T>}
+    </View>
+  );
 
-      {!!run.todos?.length && (
-        <View>
-          <View style={{ flexDirection: "row", alignItems: "baseline", gap: space.sm, flexWrap: "wrap", paddingHorizontal: space.xs, marginBottom: space.sm }}>
-            <T variant="label" color="muted" style={{ textTransform: "uppercase" }} accessibilityRole="header">
-              Tasks
-            </T>
-            <TodoSummaryLine todos={run.todos} />
+  return (
+    <Sheet title="Activity" scroll={false} contentStyle={{ gap: space.md }}>
+      {live && (
+        <ScrollView style={{ flexGrow: 0, flexShrink: 0, maxHeight: "61%", borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.line }} alwaysBounceVertical={false} scrollsToTop={false}>
+          <View style={{ flexDirection: "row", alignItems: "baseline", flexWrap: "wrap", gap: space.sm }}>
+            <Label style={{ marginRight: "auto", marginBottom: 0 }}>Working now</Label>
+            <LiveTime started={run.time} />
+            {!!stepCount && <T variant="footnote" color="muted">{stepCount}</T>}
           </View>
-          <TodoList todos={run.todos} />
-        </View>
-      )}
-
-      {chapters.length > 0 && (
-        <View>
-          <Label>How it went</Label>
-          <View style={{ paddingTop: space.xs }}>
-            {chapters.map((chapter, i) => (
-              <ChapterView key={chapter.key} chapter={chapter} start={run.time} startOpen={opened.has(chapter.key)} stepId={stepId} chatId={chatId} runId={runId} thinking={thinking} markdown={markdown} last={i === chapters.length - 1} />
+          <Group flat style={{ marginHorizontal: 0 }} inset={space.xxl}>
+            {active.filter((step) => !workerIds.has(step.id)).map((step) => (
+              <WorkingRow key={step.id} title={stepHeadline(step)} name={botName(step.botId)} started={step.started}>
+                <StepDetailBody step={step} chatId={chatId} runId={runId} />
+              </WorkingRow>
             ))}
-          </View>
-        </View>
-      )}
-
-      {(!!crew || !!outside) && (
-        <View>
-          <Label>Crew</Label>
-          <Group>
-            {outside && <StepRow step={outside} chatId={chatId} runId={runId} startOpen helperName={run.agents?.find((agent) => agent.id === outside.agentId)?.name} />}
-            {crew?.members.map((member) => {
-              const line = isLive(member.status) ? member.doing : member.kind === "helper" ? member.done : member.doing;
-              return (
-                <Row
-                  key={member.id}
-                  leading={<StepMark status={member.status} />}
-                  title={member.name}
-                  subtitle={[line, member.kind === "helper" && member.steps ? (member.steps === 1 ? "1 step" : member.steps + " steps") : ""].filter(Boolean).join(" · ") || member.status}
-                  chevron
-                  onPress={() => router.push(member.kind === "helper" ? helperSheet(chatId, run.id, member.id) : commandSheet(chatId, run.id, member.id))}
-                />
-              );
-            })}
+            {thought && (
+              <WorkingRow key={thought.id} title={thoughtHeading(thought.text).heading} name={botName(run.reasoning?.find((item) => item.id === thought.id)?.botId)} started={thought.started}>
+                <Markdown text={thought.text} size="small" plain={!markdown} color={colors.ink2} />
+              </WorkingRow>
+            )}
+            {!active.length && !thought && <WorkingRow title={activityLabel(status) || run.status} name={botName()} started={run.time} />}
+            {currentWorkers.map((worker) => (
+              <WorkingRow key={"worker-" + worker.id} title={latestWords(worker)} name={worker.label} started={worker.started} onPress={() => openWorker(worker)} />
+            ))}
+            {members.filter((member) => !workerIds.has(member.id)).map((member) => (
+              <WorkingRow
+                key={member.kind + member.id}
+                title={member.kind === "helper" ? member.doing || member.helper.description || "Working" : stepHeadline(member.step)}
+                name={member.kind === "helper" ? member.name : run.agents?.find((agent) => agent.id === member.step.agentId)?.name ?? botName(member.step.botId)}
+                started={member.started}
+                onPress={() => openMember(member)}
+              />
+            ))}
           </Group>
-        </View>
+        </ScrollView>
       )}
 
-      {hasDispatches(run) && (
-        <View>
-          <Label>Dispatches</Label>
-          <AgentMessageRail run={run} bots={botMap} embedded defaultOpen={!chapters.length} />
-        </View>
-      )}
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: space.xl }}>
+        {!live && summary}
+        {recent.length > 0 && (
+          <View>
+            <Label>Recent activity</Label>
+            <View style={{ paddingTop: space.xs }}>
+              {recent.map((chapter, i) => (
+                <ChapterView key={chapter.key} chapter={chapter} start={run.time} startOpen={opened.has(chapter.key)} stepId={stepId} chatId={chatId} runId={runId} thinking={thinking} markdown={markdown} last={i === recent.length - 1} />
+              ))}
+            </View>
+          </View>
+        )}
+
+        {(!!crew || !!outside) && (
+          <View>
+            <Label>Crew</Label>
+            <Group>
+              {outside && <StepRow step={outside} chatId={chatId} runId={runId} startOpen helperName={run.agents?.find((agent) => agent.id === outside.agentId)?.name} />}
+              {crew?.members.map((member) => {
+                const line = isLive(member.status) ? member.doing : member.kind === "helper" ? member.done : member.doing;
+                return (
+                  <Row
+                    key={member.id}
+                    leading={<StepMark status={member.status} />}
+                    title={member.name}
+                    subtitle={[line, member.kind === "helper" && member.steps ? (member.steps === 1 ? "1 step" : member.steps + " steps") : ""].filter(Boolean).join(" · ") || member.status}
+                    chevron
+                    onPress={() => openMember(member)}
+                  />
+                );
+              })}
+            </Group>
+          </View>
+        )}
+
+        {hasDispatches(run) && (
+          <View>
+            <Label>Dispatches</Label>
+            <AgentMessageRail run={run} bots={botMap} embedded defaultOpen={!chapters.length} />
+          </View>
+        )}
+
+        {!!run.todos?.length && (
+          <View>
+            <View style={{ flexDirection: "row", alignItems: "baseline", gap: space.sm, flexWrap: "wrap", paddingHorizontal: space.xs, marginBottom: space.sm }}>
+              <T variant="label" color="muted" style={{ textTransform: "uppercase" }} accessibilityRole="header">Tasks</T>
+              <TodoSummaryLine todos={run.todos} />
+            </View>
+            <TodoList todos={run.todos} />
+          </View>
+        )}
+        {live && summary}
+      </ScrollView>
     </Sheet>
   );
 }

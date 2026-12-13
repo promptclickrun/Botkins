@@ -189,7 +189,8 @@ try {
   const chips = await page.locator(".canvas-chips .canvas-chip").allInnerTexts();
   assert.equal(chips.some((c) => /In the background/.test(c)), false, "no background helper bar above the message box");
   const story = await activity.locator(".insp-list").innerText();
-  assert.ok(inOrder(story, ["Read the workspace before writing", "I checked the first file.", "Read file", "Inspect result"]), "the story is in the order it happened: " + story);
+  assert.ok(inOrder(story, ["Read the workspace before writing", "Inspect result", "Read file", "I checked the first file."]), "newest work first under its thought: " + story);
+  await expect(activity.locator(".insp-now")).toHaveCount(0);
   assert.doesNotMatch(story, /Build in background/, "a background command belongs to Crew, not Activity");
   // Once finished, the crew is said in the turn's line: no crew card.
   await expect(page.getByRole("region", { name: "Crew" })).toHaveCount(0);
@@ -204,6 +205,7 @@ try {
   await taskRail.click();
   const activeRun = current.runs.find((run) => run.id === runId);
   activeRun.status = "Working";
+  delete activeRun.finished;
   // A turn under way has its stream open, as the computer sends it (the rail's Agents follows the turn's workers then).
   current.streams = { ...current.streams, [chatId]: "" };
   await publish();
@@ -224,10 +226,22 @@ try {
   await expect(page.locator(".side-pane")).toContainText("File reader");
   await liveSegment.click();
   await expect(page.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
-  await expect(activity.locator(".insp-row").last()).toContainText("Inspect result");
+  await expect(activity.locator(".insp-row").first()).toContainText("Inspect result");
+  for (let i = 0; i < 50; i++) activeRun.steps.push({ id: `read-${i}`, name: "view", label: `File ${i}`, status: "Done", started: now + 30 });
   activeRun.steps.push({ id: "live", name: "bash", label: "Check result", status: "Running", started: now + 31 });
   await publish();
-  await expect(activity.locator(".insp-row").last()).toContainText("Check result");
+  await expect(activity.locator(".insp-row").first()).toContainText("Check result");
+  const pin = activity.getByRole("region", { name: "Working now" });
+  await expect(pin).toContainText("Check result");
+  const history = activity.locator(".insp-list");
+  assert.ok(await history.evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop > 0; }));
+  activeRun.steps.at(-1).status = "Done";
+  activeRun.steps.push({ id: "again", name: "view", label: "Verify output", status: "Running", started: now + 32 });
+  await publish();
+  await expect(pin).toContainText("Verify output");
+  await expect(pin).not.toContainText("Check result");
+  await expect(pin).toBeInViewport();
+  assert.ok(await history.evaluate(el => el.scrollTop > 0));
   const activeChat = current.chats.find((chat) => chat.id === chatId);
   activeRun.status = "Completed";
   delete current.streams[chatId];

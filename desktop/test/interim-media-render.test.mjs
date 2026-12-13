@@ -106,17 +106,26 @@ test("ActivityPanel forwards ChatFiles to RichText and shows full interim update
   const liveHtml = renderToStaticMarkup(
     React.createElement(ActivityPanel, {
       run: workingRun,
+      botName: "Pip",
+      workers: [
+        { id: "s1", runId: "run-1", label: "Reviewer", status: "running", started: 1200, intent: "Reviewing chart" },
+        { id: "s2", runId: "other", label: "Other worker", status: "running", started: 1100 },
+      ],
       updates,
       files: sampleFiles,
       target: { runId: "run-1", select: "update-interim-1", seq: 1 },
     }),
   );
   assert.match(liveHtml, /data-has-files="yes"/, "ActivityPanel must pass files to RichText for live interim updates");
+  assert.match(liveHtml, /Reviewing chart/);
+  assert.doesNotMatch(liveHtml, /Other worker/);
+  assert.equal(liveHtml.match(/class="insp-now-row"/g)?.length, 1, "a worker and its launch step share one pin");
 
   const doneRun = { ...workingRun, status: "Completed", finished: 2000, steps: [{ ...workingRun.steps[0], status: "Done", finished: 1800 }] };
   const doneHtml = renderToStaticMarkup(
     React.createElement(ActivityPanel, {
       run: doneRun,
+      workers: [],
       updates: [{ key: "interim-1", at: 1100, text: longUpdate }],
       files: sampleFiles,
     }),
