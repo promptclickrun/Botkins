@@ -1,4 +1,4 @@
-// All: the tab, where every workspace place is a tile with one line of what is going on
+// All: the tab, where every workspace place is a tile with a summary of what is going on
 // there. "On your bar" holds the tabs a person pins; "More" the rest;
 // "Hidden" what they put away. Hold a tile, then move, to put it in order, onto the bar or off it
 // (TileGrid.tsx); a still hold opens its menu with the same choices, and VoiceOver has them as
@@ -44,14 +44,32 @@ const COLORS: Record<PlaceId, string> = {
   usage: brand.espresso,
 };
 
-const METRICS: GridMetrics = { columns: 2, gap: space.md, tile: 108, head: 26, section: space.lg };
+const PAD = space.md + 2;
+const ICON = 36;
+
+function useTileMetrics() {
+  const { type } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const shape = useShape();
+  const scale = Math.min(1.35, Math.max(1, fontScale));
+  const half = (width - shape.left - shape.right - 2 * space.xl - space.md) / 2 - 2 * PAD;
+  const columns = half < type.headline.fontSize * scale * 5 ? 1 : 2;
+  const available = columns === 2 ? half : 2 * half + space.md + 2 * PAD;
+  const lines = available < type.footnote.fontSize * scale * 10 ? 2 : 1;
+  const metrics: GridMetrics = {
+    columns, gap: space.md, section: space.lg,
+    head: Math.max(26, Math.ceil(type.label.lineHeight * scale) + space.sm),
+    tile: 2 * PAD + ICON + space.sm + Math.ceil(type.headline.lineHeight * scale) + lines * Math.ceil(type.footnote.lineHeight * scale),
+  };
+  return { metrics, lines };
+}
 
 /** A tile's ground: glass over a backdrop, the surface color without one (as the Spaces tab's tiles). */
-function Ground({ children }: { children: ReactNode }) {
+function Ground({ children, height }: { children: ReactNode; height: number }) {
   const { colors, dark } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   // A set height, not `flex`: the menu's own view between the cell and the tile takes its size from what it holds.
-  const frame = { height: METRICS.tile, borderRadius: radius.lg, padding: space.md + 2, overflow: "hidden" as const };
+  const frame = { height, borderRadius: radius.lg, padding: PAD, overflow: "hidden" as const };
   if (hasBackdrop) return <Glass tintColor={tint(colors.surface, dark ? 0.3 : 0.42)} style={frame}>{children}</Glass>;
   return <View style={[frame, { backgroundColor: colors.surface }]}>{children}</View>;
 }
@@ -59,7 +77,7 @@ function Ground({ children }: { children: ReactNode }) {
 /** What a tile's menu and VoiceOver offer: the same moves a drag makes. */
 type Choice = "pin" | "unpin" | "earlier" | "later" | "hide" | "show";
 
-function PlaceTile({ id, zone, line, choices, onChoice }: { id: PlaceId; zone: Zone; line: PlaceLine; choices: Choice[]; onChoice: (choice: Choice) => void }) {
+function PlaceTile({ id, zone, line, layout, choices, onChoice }: { id: PlaceId; zone: Zone; line: PlaceLine; layout: ReturnType<typeof useTileMetrics>; choices: Choice[]; onChoice: (choice: Choice) => void }) {
   const title = placeTitle(id);
   const words: Record<Choice, { title: string; image: string }> = {
     pin: { title: "Pin to bar", image: "pin" },
@@ -81,14 +99,14 @@ function PlaceTile({ id, zone, line, choices, onChoice }: { id: PlaceId; zone: Z
         accessibilityActions={choices.map((choice) => ({ name: choice, label: words[choice].title }))}
         onAccessibilityAction={(event) => onChoice(event.nativeEvent.actionName as Choice)}
       >
-        <Ground>
+        <Ground height={layout.metrics.tile}>
           <View style={{ marginBottom: space.sm }}>
-            <IconTile icon={PLACE_ICONS[id]} color={COLORS[id]} size={36} />
+            <IconTile icon={PLACE_ICONS[id]} color={COLORS[id]} size={ICON} />
           </View>
           <T variant="headline" numberOfLines={1}>
             {title}
           </T>
-          <T variant="footnote" color={line.tone === "warning" ? "warning" : "muted"} numberOfLines={1}>
+          <T variant="footnote" color={line.tone === "warning" ? "warning" : "muted"} numberOfLines={layout.lines}>
             {line.text}
           </T>
         </Ground>
@@ -171,9 +189,9 @@ function AllFrame({ children, scroll, scrollEnabled }: { children: ReactNode; sc
         <LinkBanner />
         {/* Search, and "@bot" to start a thread (features/home/Search.tsx). */}
         <Tap onPress={openSearch} feel="select" accessibilityRole="search" accessibilityLabel="Search, or @bot to start a thread">
-          <Glass style={{ flexDirection: "row", alignItems: "center", gap: space.sm, height: 44, paddingHorizontal: space.md, borderRadius: 22, overflow: "hidden" }}>
+          <Glass style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 44, paddingVertical: space.sm, paddingHorizontal: space.md, borderRadius: 22, overflow: "hidden" }}>
             <SearchIcon size={17} color={colors.muted} strokeWidth={2.3} />
-            <T variant="callout" color="faint" numberOfLines={1}>
+            <T variant="callout" color="faint" numberOfLines={1} style={{ flex: 1 }}>
               Search, or @bot to start a thread
             </T>
           </Glass>
@@ -210,6 +228,7 @@ function useLines() {
 }
 
 export default function All() {
+  const layout = useTileMetrics();
   const bar = usePrefs((prefs) => prefs.bar);
   const order = usePrefs((prefs) => prefs.allOrder);
   const hidden = usePrefs((prefs) => prefs.allHidden);
@@ -251,14 +270,14 @@ export default function All() {
     <AllFrame scroll={scroll} scrollEnabled={!dragging}>
       <TileGrid
         build={(lifted) => allItems(state, available, lifted)}
-        metrics={METRICS}
+        metrics={layout.metrics}
         caps={CAPS}
         scroll={scroll}
         onDrop={save}
         onDragging={setDragging}
         renderHead={(zone) => <Label style={{ marginBottom: 0 }}>{zone === "bar" ? ZONE_TITLES.bar + " · " + onBar + " of " + BAR_MAX : ZONE_TITLES[zone as Zone]}</Label>}
         renderEmpty={(zone) => <EmptyPlace zone={zone as Zone} />}
-        renderTile={(key, zone) => <PlaceTile id={key as PlaceId} zone={zone as Zone} line={lines[key as PlaceId]} choices={choicesFor(key as PlaceId, zone as Zone, shown)} onChoice={(choice) => choose(key as PlaceId, choice)} />}
+        renderTile={(key, zone) => <PlaceTile layout={layout} id={key as PlaceId} zone={zone as Zone} line={lines[key as PlaceId]} choices={choicesFor(key as PlaceId, zone as Zone, shown)} onChoice={(choice) => choose(key as PlaceId, choice)} />}
       />
     </AllFrame>
   );

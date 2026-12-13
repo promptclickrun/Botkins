@@ -36,7 +36,7 @@ export function HostChips({ hosts }: { hosts: readonly FleetHost[] }) {
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
       {hosts.slice(0, 6).map((host) => (
-        <View key={host.id} style={{ flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 8, height: 24, borderRadius: 12, backgroundColor: colors.sunken, maxWidth: 160 }}>
+        <View key={host.id} style={{ flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 8, minHeight: 24, paddingVertical: 3, borderRadius: 12, backgroundColor: colors.sunken, maxWidth: 160 }}>
           <Dot tone={stateTone(host.state)} size={6} />
           <T variant="caption" color="ink2" numberOfLines={1} style={{ flexShrink: 1 }}>
             {host.name}

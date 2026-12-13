@@ -25,7 +25,7 @@ const places = phoneModule("../src/features/all/usePlaces", {
 const insets = { top: 0, bottom: 0, right: 0, left: 0, tabRoom: 0 };
 const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24 };
 const ui = {
-  useTheme: () => ({ colors: {}, dark: false }), useShape: () => insets, space, radius: { lg: 20 }, tint: () => "", badgeColors: () => ({}), brand: {}, haptic: { tap() {}, select() {} },
+  useTheme: () => ({ colors: {}, dark: false, type: { headline: { fontSize: 16, lineHeight: 22 }, footnote: { fontSize: 13, lineHeight: 18 }, label: { lineHeight: 16 } } }), useShape: () => insets, space, radius: { lg: 20 }, tint: () => "", badgeColors: () => ({}), brand: {}, haptic: { tap() {}, select() {} },
   BackdropLayer: "Backdrop", BotAvatar: "Avatar", Dot: "Dot", EmptyState: "Empty", Glass: "Glass", HoldMenu: "Menu", IconButton: "IconButton", IconTile: "IconTile",
   Label: "Label", LinkBanner: "Banner", Loading: "Loading", T: "T", Tap: "Tap",
 };
@@ -40,12 +40,12 @@ const animated = {
 };
 // React Native's own Animated, as far as the row's tuck uses it: a value, a timing, and views that take both.
 const still = { interpolate: () => 0 };
-const native = { ScrollView: "ScrollView", View: "View", useWindowDimensions: () => ({ height: 800, width: 390 }),
+const native = { ScrollView: "ScrollView", View: "View", useWindowDimensions: () => ({ height: 800, width: 390, fontScale: 1 }),
   Animated: { View: "View", timing: () => ({ start() {}, stop() {} }) }, Easing: { out: (curve: unknown) => curve, cubic: () => 0 }, useAnimatedValue: () => still };
 const gestures = { GestureDetector: "Detector", GestureStateManager: {}, usePanGesture: (config: unknown) => config };
 const safeArea = { useSafeAreaInsets: () => insets };
 
-const M: GridMetrics = { columns: 2, gap: space.md, tile: 108, head: 26, section: space.lg };
+const M: GridMetrics = { columns: 2, gap: space.md, tile: 112, head: 26, section: space.lg };
 const WIDTH = 350;
 const OWNER = placesFor({ member: false, spaces: true, today: true });
 
@@ -223,6 +223,19 @@ test("All shows every place as a tile with its line, and a tap opens it", async 
   threads.props.onPress();
   menu("Wiki").findByType("Tap").props.onPress();
   assert.deepEqual(opened.splice(0), ["chats", "wiki"]);
+});
+
+test("All leaves bottom padding for a wrapped summary and uses the same height for dragging", async (t) => {
+  t.mock.method(native, "useWindowDimensions", () => ({ height: 800, width: 390, fontScale: 1.6 }));
+  t.mock.method(ui, "useTheme", () => ({ colors: {}, type: { headline: { fontSize: 20, lineHeight: 28 }, footnote: { fontSize: 16, lineHeight: 23 }, label: { lineHeight: 20 } } }));
+  const { screen, menu } = await showAll(t);
+  const tile = menu("Wiki");
+  const frame = tile.findAllByType("View").map(node => [node.props.style].flat()[0]).find(style => style?.padding);
+  const metrics = screen.root.root.findByType(TileGrid).props.metrics;
+  assert.equal(tile.findAllByType("T")[1].props.numberOfLines, 2);
+  assert.equal(metrics.tile, frame.height);
+  assert.ok(frame.height - frame.padding - 36 - space.sm - 38 - 2 * 32 >= frame.padding);
+  assert.ok(metrics.head >= 27 + space.sm);
 });
 
 test("a tile dragged onto the bar is pinned there, and a full bar gives up its last tab", async (t) => {
