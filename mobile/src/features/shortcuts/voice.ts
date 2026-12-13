@@ -8,7 +8,7 @@ import { shortcutTarget } from "./target";
 export async function startVoiceShortcut(host: string | undefined, bot: string | undefined, signal: AbortSignal, pending: () => Promise<boolean>) {
   const agent = await shortcutTarget(host, bot, signal);
   agent.check();
-  if (!liveProviderFor(agent.id) && !canTalk()) throw new Error("Choose a live voice or turn on dictation in Botkins first.");
+  if (!liveProviderFor(agent.id) && !canTalk(agent.id)) throw new Error("Choose a live voice or turn on dictation in Botkins first.");
   const chat = await agent.create();
   if (!chat || !(await pending())) return;
   agent.check();
