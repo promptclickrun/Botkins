@@ -240,7 +240,6 @@ test("a turn keeps streaming when the phone moves from direct to relay and back"
   assert.equal(useApp.getState().texts[mine.id]?.stream, "one");
   // The phone leaves the network: the direct address stops answering, and the relay takes over.
   wire.directDown = true;
-  (client as unknown as { session: unknown }).session = null;
   client.wake("network");
   await advance(5000);
   backend.state.streams[mine.id] += " two";

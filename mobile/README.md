@@ -100,7 +100,7 @@ Set `TEAM_ID`, `ASC_KEY_ID`, and `ASC_ISSUER_ID` in your shell. Set `BOTKINS_BUI
 
 **Voice.** Speech providers (OpenAI, Azure, ElevenLabs, Gemini, your own server, and models your computer runs) are called from your computer, and their keys stay there. The phone dictates with its own recognizer or sends a recording to your computer, plays replies through the computer or its own voice, and for live voice gets at most a short-lived secret for one session. `link-host/VOICE.md` has each provider's routes.
 
-**Coming back to the app.** When the app comes to the front or the network changes, the phone doesn't trust the connection it had: iOS may have closed it. The connection has to answer within a few seconds, or the phone looks for your computer again on every address.
+**Coming back to the app.** After a return from the background or a change of network, the phone gives each existing connection four seconds to answer. In Unified view, the phone looks for an unreachable computer without interrupting the others. It keeps the relay connected until it opens a direct session with the paired computer.
 
 **State.** The computer sends its state as named parts (bots, chats, live activity, tasks and so on), and a phone asks only for the parts it doesn't have. A streaming reply resends only the small "live" part. A chat's messages travel when the chat is open.
 

@@ -78,6 +78,79 @@ test("changing the watch on a dead path preserves the wake's original four-secon
   assert.equal(client.state, "online");
 });
 
+test("a noisy wake cannot postpone recovery or interrupt the offline backoff", async (t) => {
+  const { wire, client, start, advance } = await setup(t);
+  await start();
+  client.rest();
+  await settle();
+  wire.dead = true;
+  client.wake();
+  await settle();
+  for (let i = 0; i < 3; i++) {
+    await advance(1000);
+    client.wake("network");
+    await settle();
+  }
+  assert.equal(wire.attempts, 1, "one check for the existing path");
+  await advance(1000);
+  assert.equal(client.state, "connecting", "the original four seconds elapsed");
+  await advance(4000);
+  assert.equal(client.state, "offline", "the new hello also timed out");
+  const attempts = wire.attempts;
+  await advance(749);
+  assert.equal(wire.attempts, attempts, "at least 75% of the one-second backoff");
+  wire.dead = false;
+  await advance(501);
+  assert.equal(client.state, "online", "recovered by 125% of the backoff");
+});
+
+test("repeated session refusals back off instead of opening sessions in a loop", async (t) => {
+  const { client, link, start, advance } = await setup(t);
+  await start();
+  const serve = link.serve.bind(link);
+  let denied = 0;
+  link.serve = async (request) => {
+    if (request.route === "rpc" && denied < 10) {
+      denied++;
+      return { status: 401, body: Buffer.alloc(0) };
+    }
+    return serve(request);
+  };
+  client.wake();
+  await settle();
+  assert.equal(client.state, "offline");
+  assert.ok(denied <= 4, "only one immediate renewal per attempt");
+  link.serve = serve;
+  await advance(1250);
+  assert.equal(client.state, "online");
+});
+
+test("an abandoned poll's late 401 cannot drop a healthy resumed session", async (t) => {
+  const { client, link, start, mine } = await setup(t);
+  await start();
+  const stale = Promise.withResolvers<void>();
+  const serve = link.serve.bind(link);
+  let held = false;
+  link.serve = async (request) => {
+    if (!held && request.route === "rpc") {
+      held = true;
+      await stale.promise;
+      return { status: 401, body: Buffer.alloc(0) };
+    }
+    return serve(request);
+  };
+  client.watch([mine.id]);
+  await settle();
+  assert.ok(held);
+  client.wake();
+  await settle();
+  stale.resolve();
+  await settle();
+  assert.equal(client.route, "direct");
+  await client.call("models");
+  assert.equal(link.sessions.size, 1);
+});
+
 test("five quick returns to a chat use the original page, and a later return fetches a fresh one", async (t) => {
   const { backend, wire, additions, client, start, advance, mine } = await setup(t);
   const follow = createFollowing({ send: (ids, kept) => client.watch(ids, kept), away: () => false });
