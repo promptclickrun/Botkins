@@ -85,6 +85,13 @@ test("helper steps carry only an explicitly associated helper id", async () => {
   assert.equal(run.agents[0].prompt,"Read the file");
 });
 
+test("Inbox pins open half chat unless this device chose full chat", () => {
+  assert.equal(settleChatDisplay({ inboxPinView: "full", botTap: "new" }).inboxPinView, "full");
+  for (const inboxPinView of ["half", "unexpected", null, 1, undefined]) {
+    assert.equal(settleChatDisplay({ inboxPinView }).inboxPinView, "half");
+  }
+});
+
 test("selecting a bot opens its latest chat unless this device chose a new chat", () => {
   assert.equal(settleChatDisplay({}).botTap, "main");
   assert.equal(settleChatDisplay({ botTap: "new" }).botTap, "new");
@@ -216,4 +223,3 @@ test("an A2UI card rendered before a trailing [SILENT] still commits and attache
   assert.ok(reply, "card reply is committed");
   assert.equal(reply.a2uiSurfaces?.[0]?.surfaceId, "s1");
 });
-

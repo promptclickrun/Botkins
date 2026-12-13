@@ -12,13 +12,13 @@ import { scheduleOnRN } from "react-native-worklets";
 import { IconButton, radius, space, Tap, useTheme } from "@/ui";
 import { shouldDismissSheetDown } from "@/ui/edgeSwipe";
 
-export function InboxChatSheet({ children }: { children: (height: number) => ReactNode }) {
+export function InboxChatSheet({ children, initiallyExpanded = false }: { children: (height: number) => ReactNode; initiallyExpanded?: boolean }) {
   const { colors } = useTheme();
   const { height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const focused = useIsFocused();
   const closing = useRef(false);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(initiallyExpanded);
   const keyboard = useKeyboardState(state => state.isVisible);
   const reduced = useReducedMotion();
   // The composer already follows the keyboard. Give it room without adding another inset.

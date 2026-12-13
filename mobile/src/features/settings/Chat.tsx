@@ -101,6 +101,9 @@ export default function Chat() {
         <Label>Opening</Label>
         <Group>
           <ChoiceMenu title="When you select a bot" value={!mainChats && prefs.botTap === "main" ? "latest" : prefs.botTap} options={mainChats ? BOT_TAPS : BOT_TAPS.filter(t => t.value !== "main")} onChange={(botTap) => setChatPrefs({ botTap })} stacked />
+          <ChoiceMenu title="Pinned bots in Inbox" value={prefs.inboxPinView} stacked
+            options={[{ value: "half", label: "Half chat" }, { value: "full", label: "Full chat" }]}
+            onChange={inboxPinView => setChatPrefs({ inboxPinView })} />
           {chatMode && <ChoiceMenu title="Proactive signals" subtitle="Where your bots send alerts delivered to chat." value={chatMode}
             options={[{ value: "main", label: "Main chat" }, { value: "new", label: "New chat every time" }]}
             onChange={mode => void attempt(api.setProactiveChatMode(mode))} />}

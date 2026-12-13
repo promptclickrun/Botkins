@@ -28,6 +28,7 @@ export function openChat(id: string, extra?: Omit<ChatParams, "id">, options?: {
     ...(extra?.at !== undefined && { at: extra.at }),
     ...(extra?.pin !== undefined && { pin: extra.pin }),
     ...(extra?.sheet === "1" && { sheet: extra.sheet }),
+    ...(extra?.sheet === "1" && extra.expanded === "1" && { expanded: extra.expanded }),
   };
   navigateToChat(params, router, rootStackState(), options);
 }

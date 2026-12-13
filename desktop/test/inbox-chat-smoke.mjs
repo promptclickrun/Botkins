@@ -272,6 +272,51 @@ async function firstOpen(unified) {
   await expect(sheet).toContainText("Newly delivered Main");
   await expect(page.getByRole("alert")).toHaveCount(0);
   assert.equal(await page.evaluate(id => window.calls.filter(([op, to]) => op === "view" && to === id).length, id), 1);
+  await page.getByRole("button", { name: "Close Main chat" }).click();
+  await page.evaluate(() => {
+    window.early = false;
+    localStorage.setItem("botkins.chatDisplay", JSON.stringify({ inboxPinView: "full", botTap: "new" }));
+    window.dispatchEvent(new Event("botkins.chatDisplay"));
+  });
+  await begin();
+  await page.evaluate(() => window.deliver());
+  await expect(page.locator(".conversation")).toContainText("Newly delivered Main");
+  await expect(sheet).toHaveCount(0);
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(([op]) => op !== "view")), [["main", prefix + "lake"]]);
+}
+
+async function pinnedView() {
+  const page = await openInbox(true);
+  const pin = page.getByRole("button", { name: "Reed, Main chat, Studio" });
+  const sheet = page.getByRole("dialog", { name: "Main chat" });
+  const choose = async (before, after) => {
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("tab", { name: "Chat", exact: true }).click();
+    const picker = settings.getByLabel("Pinned bots in Inbox", { exact: true });
+    await expect(picker.getByRole("option")).toHaveText(["Half chat", "Full chat"]);
+    await expect(picker).toHaveValue(before);
+    await picker.selectOption(after);
+    await expect(picker).toHaveValue(after);
+    if (process.env.INBOX_SHOTS) {
+      await picker.scrollIntoViewIfNeeded();
+      await settings.screenshot({ path: `${process.env.INBOX_SHOTS}/pin-${after}.png` });
+    }
+    await settings.getByRole("button", { name: "Close dialog" }).click();
+  };
+  await choose("half", "full");
+  await page.reload();
+  await pin.click();
+  await expect(page.locator(".conversation")).toContainText("Studio Main");
+  await expect(sheet).toHaveCount(0);
+  await expect(page.locator(".inbox")).toHaveCount(0);
+  await page.locator(".team-inbox").click();
+  await expect(pin).toBeVisible();
+  await choose("full", "half");
+  await pin.click();
+  await expect(sheet).toContainText("Studio Main");
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(([what]) => what === "main" || what === "new")), []);
+  await page.close();
 }
 
 async function directory() {
@@ -334,6 +379,7 @@ async function directory() {
 }
 
 try {
+  await pinnedView();
   await directory();
   const startup = await openInbox(false);
   for (const [choice, selector] of [["carousel", ".chathead"], ["list", ".home-page #home-bots-title"], ["inbox", ".inbox"], ["invalid", ".inbox"]]) {

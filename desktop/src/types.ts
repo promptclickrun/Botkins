@@ -4295,6 +4295,7 @@ export type Preferences = {
   completionPosition?: import("./chatDisplay").ChatDisplay["completionPosition"];
   /** What selecting a bot does on this device: open Main chat (the usual), its latest chat, or a new one. */
   botTap?: import("./chatDisplay").ChatDisplay["botTap"];
+  inboxPinView?: import("./chatDisplay").ChatDisplay["inboxPinView"];
   /** Default action when sending a message while a reply is running: steer (default), queue, or interrupt. */
   busyDelivery?: import("./chatDisplay").ChatDisplay["busyDelivery"];
   /** Settings › Chat › Work in chat (chatDisplay.ts): how finished work folds after a turn ends. */

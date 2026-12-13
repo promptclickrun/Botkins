@@ -77,7 +77,9 @@ export async function openInboxMain(botId: string, viewer: ReturnType<typeof wor
   if (!viewer.view || !viewer.chat || !viewer.viewChats || !visible() || !currentHost(botId)) return;
   const { chats = [] } = useApp.getState().parts;
   const held = chatForTap(chats.filter(chat => !chat.archived), botId, "main", viewer.personId);
-  if (held && currentHost(held.id)) return openChat(held.id, { sheet: "1" });
+  const presentation = useChatPrefs.getState().inboxPinView === "full"
+    ? { sheet: "1", expanded: "1" } as const : { sheet: "1" } as const;
+  if (held && currentHost(held.id)) return openChat(held.id, presentation);
   if (!viewer.live || !viewer.createChat || !viewer.main) {
     showToast(viewer.live ? "Main chat isn’t available on this computer." : "Reconnect to open Main chat.");
     return;
@@ -87,7 +89,7 @@ export async function openInboxMain(botId: string, viewer: ReturnType<typeof wor
   if (!id || !visible() || !isCurrent() || !currentHost(id)) return;
   const source = hostView(host);
   const now = workAccess(source.parts, source.link === "online");
-  if (source.parts.meta && now.live && now.view && now.chat && now.viewChats && now.personId === viewer.personId) openChat(id, { sheet: "1" });
+  if (source.parts.meta && now.live && now.view && now.chat && now.viewChats && now.personId === viewer.personId) openChat(id, presentation);
 }
 
 /** Starts a fresh chat with a bot. */

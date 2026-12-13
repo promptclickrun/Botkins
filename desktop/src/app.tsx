@@ -906,8 +906,10 @@ function App() {
     cancelInboxOpen.current?.();
     setError("");
     const session = inboxSession(state);
+    const full = state.settings.inboxPinView === "full";
     function show(id: string) {
-      setSheetSession(session);
+      if (full) setPage("Home");
+      else setSheetSession(session);
       setWorker(undefined);
       setMessageTarget(null);
       setChatId(id);
