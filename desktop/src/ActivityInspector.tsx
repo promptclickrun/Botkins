@@ -17,7 +17,7 @@ import type { ChatFiles } from "./ChatFileLink";
 import { RichText } from "./RichText";
 import { Shimmer } from "./Shimmer";
 import { classifyStep, parseStepInput, stepHeadline, summarizeSteps } from "./activityModel";
-import { activityView, crewLanes, crewLine, crewOf, isLive, storyChapters, thoughtHeading, type Chapter, type ChapterItem, type Crew, type CrewMember, type StoryUpdate } from "./activityStory";
+import { activityView, crewLanes, crewLine, crewOf, helperActivity, isLive, storyChapters, thoughtHeading, type Chapter, type ChapterItem, type Crew, type CrewMember, type StoryUpdate } from "./activityStory";
 import { isWorking, latestWords, type ChildWorkRow } from "./shared/childWork";
 import { FILTER_NAMES, clock, crewColor, filterChips, filterOf, initial, laneTicks, linkWords, outputLinks, pickSelection, thoughtBefore, took, type Filter } from "./inspector";
 import { duration } from "./island";
@@ -395,7 +395,7 @@ function useStop(chatId: string, botName: string) {
 }
 
 export function CrewPanel({ run, chatId, botName, botFace, target, canStop }: { run: Run; chatId: string; botName: string; botFace: ReactNode; target?: InspectTarget; canStop: boolean }) {
-  const crew = useMemo(() => crewOf(run), [run.steps, run.agents]);
+  const crew = useMemo(() => crewOf(run), [run.steps, run.agents, run.teamwork]);
   const live = run.finished === undefined || !!crew?.running;
   const now = useNow(live);
   const lanes = useMemo(() => crewLanes(run, now, botName), [run, now, botName]);
@@ -495,7 +495,7 @@ function MemberHead({ member, face, now, mono }: { member: CrewMember<Step>; fac
 function HelperView({ run, member, index, botName, botFace, now }: { run: Run; member: Extract<CrewMember<Step>, { kind: "helper" }>; index: number; botName: string; botFace: ReactNode; now: number }) {
   const helper = member.helper;
   const running = isLive(member.status);
-  const own = useMemo(() => (run.steps ?? []).filter((step) => step.agentId === member.id && classifyStep(step)), [run.steps, member.id]);
+  const { steps: own, reasoning } = useMemo(() => helperActivity(run, helper), [run, helper]);
   const asked = helper.prompt || helper.description;
   return (
     <>
@@ -507,6 +507,9 @@ function HelperView({ run, member, index, botName, botFace, now }: { run: Run; m
           <div className="crew-bubble asked"><RichText text={asked} /></div>
         </div>
       )}
+      {reasoning?.map(thought => thought.text.trim() && (
+        <div className="insp-thought" key={thought.id} aria-label="Thinking"><RichText text={thought.text} /></div>
+      ))}
       {own.length > 0 ? (
         <ol className="crew-steps" aria-label={member.name + "'s steps"}>
           {own.map((step) => (
@@ -665,7 +668,7 @@ export const CrewCard = memo(
 );
 
 function CrewRows({ run, openMember, botName, canStop }: { run: Run; openMember: (runId: string, id: string) => void; botName: string; canStop: boolean }) {
-  const crew = useMemo(() => crewOf(run), [run.steps, run.agents]);
+  const crew = useMemo(() => crewOf(run), [run.steps, run.agents, run.teamwork]);
   const now = useNow(!!crew?.running);
   const { stop, node, error } = useStop(run.chatId, botName);
   if (!crew) return null;

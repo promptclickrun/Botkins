@@ -2,9 +2,9 @@
 // history. Chapters and their steps read newest first, including work still in progress.
 import { router, useLocalSearchParams } from "expo-router";
 import { ChevronDown, ChevronRight, CircleDashed } from "lucide-react-native";
-import { memo, type ReactNode, useEffect, useMemo, useState } from "react";
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, View } from "react-native";
-import type { Step, StepDetail } from "@/link/types";
+import type { Step, StepDetail, TeamAsk } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { useBots, useChat, useChatActivity, useModels, useWatchedChat } from "@/state/hooks";
 import { api } from "@/state/link";
@@ -18,7 +18,7 @@ import { AgentMessageRail } from "./AgentMessageRail";
 import { hasDispatches } from "./agentRailModel";
 import { UpdateBody } from "./Aside";
 import { Badge, EmptyState, Group, Label, Markdown, Row, Sheet, space, T, Tap, type Tone, useTheme } from "@/ui";
-import { CommandCard, DiffCard, KindIcon, StepDetailView } from "./ActivityWidgets";
+import { CommandCard, DiffCard, KindIcon, StepDetailView, ThinkingBlock } from "./ActivityWidgets";
 import { formatLookupLine, formatWorkingDuration, isCodingKind, isLookupStep, lookupSteps, parseStepInput, stepHeadline, summarizeSteps, visibleSteps } from "./activityModel";
 import { activityView, type Chapter, type CrewMember, crewOf, isLive, storyChapters, type StoryUpdate, thoughtHeading } from "./activityStory";
 import { clockOffset, countWords, failedTail, openChapters } from "./crew";
@@ -382,6 +382,15 @@ export default function RunActivity() {
   const crew = useMemo(() => (run ? crewOf(run) : null), [run]);
   const view = useMemo(() => run && activityView(run, chapters, crew), [run, chapters, crew]);
   const botMap = useMemo(() => new Map(allBots.map((bot) => [bot.id, bot])), [allBots]);
+  const askActivity = useCallback((ask: TeamAsk) => (
+    <>
+      {!!ask.intent && <T variant="footnote" color="muted">{ask.intent}</T>}
+      {ask.reasoning?.map(thought => (
+        <ThinkingBlock key={thought.id} title="Thinking" text={thought.text} running={ask.status === "working" && !thought.finished} fold={false} />
+      ))}
+      {ask.steps?.map(step => <StepRow key={step.id} step={step} chatId={chatId} runId={runId} />)}
+    </>
+  ), [chatId, runId]);
 
   if (!run || !view)
     return (
@@ -394,7 +403,12 @@ export default function RunActivity() {
   const currentWorkers = activeWorkersOf(workers).filter((worker) => worker.runId === runId);
   const workerIds = new Set(currentWorkers.map((worker) => worker.id));
   const botName = (id?: string) => botMap.get(id ?? speaker ?? run.speakers?.at(-1) ?? chatBot ?? "")?.name ?? "The bot";
-  const openMember = (member: CrewMember<Step>) => router.push(member.kind === "helper" ? helperSheet(chatId, runId, member.id) : commandSheet(chatId, runId, member.id));
+  const openMember = (member: CrewMember<Step>) => {
+    if (member.kind === "command") return router.push(commandSheet(chatId, runId, member.id));
+    const worker = workers.find(row => row.runId === runId && row.id === member.id);
+    if (worker) return openWorker(worker);
+    router.push(helperSheet(chatId, runId, member.id));
+  };
   const took = run.finished ? duration(run.finished - run.time) : run.usage?.durationMs ? duration(run.usage.durationMs) : undefined;
   const model = run.usage?.model ? modelName({ model: run.usage.model, provider: run.model?.provider }, models) : run.model ? modelName(run.model, models) : undefined;
   const counted = visibleSteps(run.steps);
@@ -493,7 +507,7 @@ export default function RunActivity() {
         {hasDispatches(run) && (
           <View>
             <Label>Dispatches</Label>
-            <AgentMessageRail run={run} bots={botMap} embedded defaultOpen={!chapters.length} />
+            <AgentMessageRail run={run} bots={botMap} activity={askActivity} embedded defaultOpen={!chapters.length} />
           </View>
         )}
 

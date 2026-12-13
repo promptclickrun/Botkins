@@ -163,6 +163,33 @@ test("a turn whose only activity was an update keeps its line, which opens to th
   assert.deepEqual(rows.map((row) => row.props.accessibilityLabel), ["Said: Halfway there"]);
 });
 
+test("the helper sheet follows the picked teammate ask, not the parent's work or another ask to that bot", async t => {
+  const ask = { id: "second", botId: "scout", intent: "Reviewing tests", steps: [step("mine", 5)], reasoning: [{ id: "t", text: "Checking coverage", started: 4 }] };
+  const run = {
+    time: 0, steps: [step("parent", 1)], agents: [{ id: ask.id, name: "Scout", started: 2, status: "Running" }],
+    teamwork: [{ ...ask, id: "first", steps: [step("other", 3)], reasoning: [] }, ask],
+  };
+  const state = create(() => run);
+  const Helper = phoneModule("../src/features/chat/HelperActivity", {
+    "expo-router": { useLocalSearchParams: () => ({ chatId: "c", runId: "r", helperId: ask.id }) },
+    "react-native": { View: "View", StyleSheet: {} }, "lucide-react-native": {}, "react-native-safe-area-context": { useSafeAreaInsets: () => ({}) },
+    "@/state/hooks": { useBot: () => null, useChat: () => null, useWatchedChat() {}, useCapability: () => true },
+    "@/ui": { ...ui, Sheet: "Sheet", Badge: "Badge", Label: "Label", Markdown: "Markdown", useOnShow: () => true },
+    "@/ui/Shimmer": { Shimmer: "Shimmer" }, "./bits": { StepMark: "Mark" }, "./CrewCard": { Elapsed: "Time", useRun: () => state() },
+    "./ActivityWidgets": { ThinkingBlock: "Thought" }, "./RunActivity": { StepRow: "Step" },
+  }).default;
+  const screen = await mount(el(Helper));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  assert.equal(tree.findByType("Thought").props.text, "Checking coverage");
+  assert.equal(tree.findByType("Step").props.step.id, "mine");
+  assert.ok(tree.findByProps({ accessibilityLabel: "Now: Reviewing tests" }));
+  await act(async () => state.setState({ agents: [{ ...run.agents[0], status: "Done", result: "Passed" }], teamwork: [{ ...ask, steps: [...ask.steps, step("last", 6)] }] }));
+  assert.deepEqual(tree.findAllByType("Step").map(row => row.props.step.id), ["mine", "last"]);
+  assert.equal(tree.findByType("Thought").props.running, false);
+  assert.equal(tree.findByType("Markdown").props.text, "Passed");
+});
+
 test("the phone pins current work separately from newest-first history until the run ends", async (t) => {
   const pushed: unknown[] = [];
   const running = { status: "Running", finished: undefined };
@@ -176,8 +203,9 @@ test("the phone pins current work separately from newest-first history until the
   const native = { View: "View", ScrollView: "ScrollView", StyleSheet: { hairlineWidth: 0.5 } };
   const router = { router: { push: (to: unknown) => pushed.push(to) }, useLocalSearchParams: () => ({ chatId: "c", runId: "r", stepId: "old" }) };
   const common = { "expo-router": router, "lucide-react-native": { ChevronDown: "Down", ChevronRight: "Right" }, "react-native": native, "./bits": { StepMark: "Mark" } };
+  const workers = create(() => []);
   const { default: RunActivity } = phoneModule("../src/features/chat/RunActivity", {
-    "./workers": { useChatWorkers: () => [], activeWorkersOf: (rows) => rows },
+    "./workers": { useChatWorkers: () => workers(), activeWorkersOf: (rows) => rows.filter(row => row.status === "running"), openWorker: row => pushed.push(row) },
     ...common, "@/ui": { ...ui, Sheet: "Sheet", Badge: "Badge", Label: "Label", Row: "Row", Markdown: "Markdown" },
     "@/state/hooks": { useBots: () => [{ id: "a", name: "Alfie" }], useChat: () => ({ botId: "a" }), useChatActivity: () => "talking", useWatchedChat: () => undefined, useModels: () => [] },
     "@/state/store": { useApp: state }, "@/state/chatPrefs": { useChatPrefs: () => true }, "@/state/link": {}, "@/state/models": {},
@@ -210,6 +238,10 @@ test("the phone pins current work separately from newest-first history until the
   assert.ok(history.indexOf("Testing") >= 0 && history.indexOf("Testing") < history.indexOf("npm ci"));
   assert.equal(log.findByType("Command").props.step.id, "old", "the linked step stays open");
   assert.equal(log.findByType("Tasks").props.todos, run.todos);
+  const worker = { id: "h", runId: "r", chatId: "c", status: "done" };
+  await act(async () => workers.setState([worker], true));
+  await act(async () => log.findByProps({ title: "Glory" }).props.onPress());
+  assert.equal(pushed.at(-1), worker, "Crew opens the matching worker even after it leaves Working now");
   const idle = { ...run, steps: [], agents: [] };
   await act(async () => state.setState({ running: { c: { ...idle, reasoning: [{ id: "t", text: "**Reading results**\nDetails", started: 10_000 }] } } }));
   assert.equal(pin.findAllByType("T").some((node) => node.props.children === "Reading results"), true);

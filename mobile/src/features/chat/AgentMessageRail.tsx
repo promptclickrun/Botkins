@@ -1,7 +1,7 @@
 // Quiet hairline cards for bot-to-bot messages on phone (incoming, grouped outgoing asks,
 // grouped task handoffs, and folded node calls).
 import { ArrowUpRight, Bot as BotIcon, Check, ChevronDown, ChevronRight, CircleAlert, Globe, X as XIcon } from "lucide-react-native";
-import { memo, useMemo, useState } from "react";
+import { memo, type ReactNode, useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import type { Bot, Message, Run, TeamAsk } from "@/link/types";
 import { useChats, usePart } from "@/state/hooks";
@@ -155,7 +155,9 @@ export const IncomingAgentRail = memo(function IncomingAgentRail({
   );
 });
 
-const AskRow = memo(function AskRow({ ask, bots }: { ask: TeamAsk; bots: Map<string, Bot> }) {
+type AskActivity = (ask: TeamAsk) => ReactNode;
+
+const AskRow = memo(function AskRow({ ask, bots, activity }: { ask: TeamAsk; bots: Map<string, Bot>; activity: AskActivity }) {
   const { colors } = useTheme();
   const [expanded, setExpanded] = useState(false);
 
@@ -224,11 +226,7 @@ const AskRow = memo(function AskRow({ ask, bots }: { ask: TeamAsk; bots: Map<str
               </T>
             </View>
           )}
-          {model.stepCount > 0 && (
-            <T variant="caption" color="muted">
-              {model.stepCount === 1 ? "1 tool step" : model.stepCount + " tool steps"}
-            </T>
-          )}
+          {activity(ask)}
         </View>
       )}
     </View>
@@ -332,10 +330,12 @@ const TaskHandoffRow = memo(function TaskHandoffRow({
 const DispatchSubSection = memo(function DispatchSubSection({
   section,
   bots,
+  activity,
   onOpenChat,
 }: {
   section: TurnDispatchSection;
   bots: Map<string, Bot>;
+  activity: AskActivity;
   onOpenChat?: (chatId: string) => void;
 }) {
   const { colors } = useTheme();
@@ -398,7 +398,7 @@ const DispatchSubSection = memo(function DispatchSubSection({
           ? section.items.map((model) => (
               <TaskHandoffRow key={model.id} model={model} bots={bots} onOpenChat={onOpenChat} />
             ))
-          : section.asks.map((ask) => <AskRow key={ask.id} ask={ask} bots={bots} />))}
+          : section.asks.map((ask) => <AskRow key={ask.id} ask={ask} bots={bots} activity={activity} />))}
     </View>
   );
 });
@@ -407,12 +407,14 @@ const DispatchSubSection = memo(function DispatchSubSection({
 export const AgentMessageRail = memo(function AgentMessageRail({
   run,
   bots,
+  activity,
   onOpenChat = openChatRoute,
   defaultOpen = false,
   embedded = false,
 }: {
   run: Pick<Run, "id" | "teamwork" | "taskHandoffs">;
   bots: Map<string, Bot>;
+  activity: AskActivity;
   onOpenChat?: (chatId: string) => void;
   defaultOpen?: boolean;
   embedded?: boolean;
@@ -493,11 +495,11 @@ export const AgentMessageRail = memo(function AgentMessageRail({
                 <TaskHandoffRow key={item.id} model={item} bots={bots} onOpenChat={onOpenChat} />
               ))
             ) : (
-              singleSection.asks.map((ask) => <AskRow key={ask.id} ask={ask} bots={bots} />)
+              singleSection.asks.map((ask) => <AskRow key={ask.id} ask={ask} bots={bots} activity={activity} />)
             )
           ) : (
             model.sections.map((section) => (
-              <DispatchSubSection key={section.id} section={section} bots={bots} onOpenChat={onOpenChat} />
+              <DispatchSubSection key={section.id} section={section} bots={bots} onOpenChat={onOpenChat} activity={activity} />
             ))
           ))}
       </View>

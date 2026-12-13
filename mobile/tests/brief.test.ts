@@ -534,8 +534,10 @@ async function newChatPicker(t, inbox, bots, projects = [], pool = []) {
   const update = parts => act(async () => useApp.setState(s => ({ parts: { ...s.parts, ...parts } })));
   const checked = () => tree.findAllByType("Tap").filter(node => node.props.accessibilityState?.checked).map(node => node.props.accessibilityLabel);
   const start = () => act(async () => tree.findByType("Sheet").props.onAction());
-  const chip = label => act(async () => tree.findByProps({ label }).props.onPress());
-  return { tree, pick, update, checked, start, chip, calls };
+  const menu = () => tree.findByType("Menu").props;
+  const projectChoice = title => menu().actions.find(action => action.title === title);
+  const select = title => act(async () => menu().onPressAction({ nativeEvent: { event: projectChoice(title).id } }));
+  return { tree, pick, update, checked, start, projectChoice, select, calls };
 }
 
 test("New group chat opens in group mode and only submits bots on the same permitted computer", async t => {
@@ -580,20 +582,31 @@ test("loss of group availability offers an explicit switch to a single chat", as
   assert.deepEqual(calls, [["one", "1"]]);
 });
 
-test("a vanished sole project clears its folder and mode, leaves None visible and allows a normal chat", async t => {
+test("the project menu selects and clears a project before starting a chat", async t => {
+  const { tree, pick, select, projectChoice, calls } = await newChatPicker(t, "one", pickerBots, [{ id: "p", name: "First" }]);
+  await select("First");
+  assert.equal(projectChoice("First").state, "on");
+  assert.equal(tree.findByType("Row").props.value, "First");
+  await select("No project");
+  assert.equal(projectChoice("No project").state, "on");
+  await pick("2");
+  assert.deepEqual(calls, [["one", "2"]]);
+});
+
+test("a vanished sole project clears its folder and mode, leaves No project visible and allows a normal chat", async t => {
   const project = { id: "p", name: "First", folders: ["a", "b"], folder: "a" };
-  const { tree, pick, update, chip, calls } = await newChatPicker(t, "one", pickerBots, [project]);
-  await chip("First");
+  const { tree, pick, update, projectChoice, select, calls } = await newChatPicker(t, "one", pickerBots, [project]);
+  await select("First");
   await act(async () => tree.findByType("FolderChoice").props.change("b"));
   await act(async () => tree.findAllByType("Segmented").at(-1).props.onChange("plan"));
   await update({ projects: [] });
-  assert.equal(tree.findByProps({ label: "None" }).props.selected, true);
+  assert.equal(projectChoice("No project").state, "on");
   assert.equal(tree.findByProps({ accessibilityLabel: "2" }).props.disabled, false);
   await pick("2");
   assert.deepEqual(calls, [["one", "2"]]);
   await update({ projects: [project, { ...project, id: "q", name: "Second" }] });
-  assert.equal(tree.findByProps({ label: "First" }).props.selected, false);
-  await chip("Second");
+  assert.equal(projectChoice("First").state, "off");
+  await select("Second");
   assert.equal(tree.findByType("FolderChoice").props.value, undefined);
   assert.equal(tree.findAllByType("Segmented").at(-1).props.value, "default");
   await pick("1");
@@ -602,21 +615,21 @@ test("a vanished sole project clears its folder and mode, leaves None visible an
 
 test("a replacement computer with the same local ids cannot inherit selected bots or project", async t => {
   const project = { id: "p", name: "First" };
-  const { tree, pick, chip, checked, calls } = await newChatPicker(t, "group", pickerBots, [project]);
-  await chip("First");
+  const { tree, pick, select, projectChoice, checked, calls } = await newChatPicker(t, "group", pickerBots, [project]);
+  await select("First");
   await pick("1");
   await pick("2");
   await act(async () => useApp.setState({ pairing: { serverId: "b" }, parts: { bots: pickerBots, projects: [project] } }));
   assert.deepEqual(checked(), []);
-  assert.equal(tree.findByProps({ label: "None" }).props.selected, true);
+  assert.equal(projectChoice("No project").state, "on");
   assert.equal(tree.findByType("Sheet").props.actionDisabled, true);
   assert.deepEqual(calls, []);
 });
 
 test("a removed folder cannot be submitted when the selected project remains", async t => {
   const project = { id: "p", name: "First", folders: ["a", "b"], folder: "a" };
-  const { tree, pick, update, chip, calls } = await newChatPicker(t, "one", pickerBots, [project]);
-  await chip("First");
+  const { tree, pick, update, select, calls } = await newChatPicker(t, "one", pickerBots, [project]);
+  await select("First");
   await act(async () => tree.findByType("FolderChoice").props.change("b"));
   await update({ projects: [{ ...project, folders: ["a"] }] });
   await pick("1");

@@ -137,10 +137,10 @@ export function IncomingAgentRail({
 }
 
 /** One compact expandable ask row inside a grouped card. */
-function AskRow({ ask, bots }: { ask: TeamAsk; bots: Bot[] }) {
+function AskRow({ ask, bots, run }: { ask: TeamAsk; bots: Bot[]; run: Run }) {
   const model = useMemo(() => buildOutgoingRail(ask, bots), [ask, bots]);
   const [expanded, setExpanded] = useState(false);
-  const [stepsOpen, setStepsOpen] = useState(false);
+  const [stepsOpen, setStepsOpen] = useState(true);
   const detailId = useId();
   const now = useNow(model.live);
   const targetBot = ask.remote ? undefined : bots.find((b) => b.id === ask.botId);
@@ -193,6 +193,10 @@ function AskRow({ ask, bots }: { ask: TeamAsk; bots: Bot[] }) {
               <span>{model.error}</span>
             </p>
           )}
+          {model.intent && <p className="agent-rail-text">{model.intent}</p>}
+          {ask.reasoning?.map(thought => thought.text.trim() && (
+            <div className="insp-thought" key={thought.id} aria-label="Thinking"><RichText text={thought.text} /></div>
+          ))}
           {steps.length > 0 && (
             <div className="agent-rail-steps">
               <button
@@ -208,7 +212,7 @@ function AskRow({ ask, bots }: { ask: TeamAsk; bots: Bot[] }) {
               </button>
               {stepsOpen && (
                 <div className="tool-trail work-done team-steps">
-                  <StepList steps={steps} />
+                  <StepList steps={steps} chatId={run.chatId} runId={run.id} />
                 </div>
               )}
             </div>
@@ -303,10 +307,12 @@ function TaskHandoffRow({
 function DispatchSubSection({
   section,
   bots,
+  run,
   openChat,
 }: {
   section: TurnDispatchSection;
   bots: Bot[];
+  run: Run;
   openChat?: (chatId: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -357,7 +363,7 @@ function DispatchSubSection({
             ? section.items.map((model) => (
                 <TaskHandoffRow key={model.id} model={model} bots={bots} openChat={openChat} />
               ))
-            : section.asks.map((ask) => <AskRow key={ask.id} ask={ask} bots={bots} />)}
+            : section.asks.map((ask) => <AskRow key={ask.id} ask={ask} bots={bots} run={run} />)}
         </div>
       )}
     </div>
@@ -449,11 +455,11 @@ export function AgentMessageRail({
                   <TaskHandoffRow key={item.id} model={item} bots={bots} openChat={openChat} />
                 ))
               ) : (
-                singleSection.asks.map((ask) => <AskRow key={ask.id} ask={ask} bots={bots} />)
+                singleSection.asks.map((ask) => <AskRow key={ask.id} ask={ask} bots={bots} run={run} />)
               )
             ) : (
               model.sections.map((section) => (
-                <DispatchSubSection key={section.id} section={section} bots={bots} openChat={openChat} />
+                <DispatchSubSection key={section.id} section={section} bots={bots} openChat={openChat} run={run} />
               ))
             )}
           </div>

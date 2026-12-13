@@ -11,7 +11,7 @@
 // - A teammate can't ask further teammates, so requests never loop.
 // - Up to 8 asks per reply, and the same message is never sent to the same teammate twice.
 // - Anything a teammate needs approved is asked in the chat it was called from.
-import { agentOriginOf, bounded, recordChildReasoning, turnLive } from "./child-work.mjs";
+import { agentOriginOf, bounded, listenChild, recordChildReasoning, turnLive } from "./child-work.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { validateSelection } from "./preferences.mjs";
 import { ROUTER_PATTERNS } from "./router.mjs";
@@ -864,7 +864,7 @@ export class Teamwork {
       if (over()) throw stopped();
       const liveModel = await session.currentModel?.().catch(() => null);
       if (agent && liveModel?.reasoningEffort && !agent.reasoningEffort) agent.reasoningEffort = liveModel.reasoningEffort;
-      off = session.on((event) => {
+      off = listenChild(task, session, (event) => {
         this.ws.artifactEvents.tool(chat, asker.id, run, event, entry);
         if (event.type === "user.message" && !event.agentId && rootEventId == null) rootEventId = event.id;
         this.ws.compacted(session, event);

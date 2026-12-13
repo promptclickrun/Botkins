@@ -1048,7 +1048,7 @@ export type ReasoningView = { run: string; items: Reasoning[] };
  * "turn-timeline-v1": `prompt` is what it was asked, `intent` what it says it is doing now, and
  * `result` what it came back with (each cut short by the computer).
  */
-export type Subagent = { id: string; name: string; description?: string; status: "Running" | "Done" | "Failed" | "Stopped"; started: number; finished?: number; detail?: string; prompt?: string; intent?: string; result?: string; /** The computer can stop it on its own (`stopHelper`, "stop-helper-v1"). Set only while it runs. */ stoppable?: boolean };
+export type Subagent = { id: string; name: string; description?: string; status: "Running" | "Done" | "Failed" | "Stopped"; started: number; finished?: number; detail?: string; prompt?: string; intent?: string; result?: string; reasoning?: Reasoning[]; /** The computer can stop it on its own (`stopHelper`, "stop-helper-v1"). Set only while it runs. */ stoppable?: boolean };
 /** `input` is the input that was neither read from nor written to the prompt cache. */
 export type Usage = {
   input: number;
@@ -1083,6 +1083,7 @@ export type TeamAsk = {
   error?: string;
   intent?: string;
   steps?: Step[];
+  reasoning?: Reasoning[];
 };
 export type TaskHandoff = {
   id: string;

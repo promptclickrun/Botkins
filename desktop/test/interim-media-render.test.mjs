@@ -21,7 +21,7 @@ await build({
   stdin: {
     contents: [
       `export { InterimUpdate } from "./ChatActivity";`,
-      `export { ActivityPanel, ChapterSummary } from "./ActivityInspector";`,
+      `export { ActivityPanel, ChapterSummary, CrewPanel } from "./ActivityInspector";`,
       `export { storyChapters } from "./activityStory";`,
     ].join("\n"),
     resolveDir: srcDir,
@@ -86,6 +86,18 @@ const longUpdate = [
   "",
   "I am checking the renewal path next, including the case where a customer changes plans.",
 ].join("\n");
+
+test("Crew shows the teammate's own tool and shared thinking when the worker has left Agents", () => {
+  const run = {
+    id: "r", chatId: "c", time: 1, finished: 10, status: "Completed",
+    agents: [{ id: "ask", name: "Scout", status: "Done", started: 2, finished: 9 }],
+    teamwork: [{ id: "ask", steps: [{ id: "s", name: "bash", label: "Checking tests", input: '{"command":"npm test"}', started: 4, finished: 8, status: "Done" }],
+      reasoning: [{ id: "t", text: "Reviewing coverage", started: 3 }] }],
+  };
+  const html = renderToStaticMarkup(React.createElement(mod.CrewPanel, { run, chatId: "c", botName: "Pip", canStop: false }));
+  assert.match(html, /Reviewing coverage/);
+  assert.match(html, /npm test/);
+});
 
 test("InterimUpdate forwards ChatFiles to RichText so MEDIA: resolves instead of showing raw text", () => {
   const html = renderToStaticMarkup(React.createElement(InterimUpdate, { text: mediaLine, files: sampleFiles }));

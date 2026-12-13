@@ -15,7 +15,7 @@ import { isAbsolute, resolve } from "node:path";
 import { defineTool } from "./providers/provider.mjs";
 import { recordActivity } from "./activity.mjs";
 import { recordCanvas } from "./canvas.mjs";
-import { bounded, recordChildReasoning, turnLive } from "./child-work.mjs";
+import { bounded, listenChild, recordChildReasoning, turnLive } from "./child-work.mjs";
 import { validateSelection } from "./preferences.mjs";
 import { canonicalModelId } from "./model-ids.mjs";
 import { ROUTER_PATTERNS } from "./router.mjs";
@@ -483,7 +483,7 @@ export class Subagents {
         const liveModel = await session.currentModel?.().catch(() => null);
         if (liveModel?.reasoningEffort && !agent.reasoningEffort) agent.reasoningEffort = liveModel.reasoningEffort;
 
-        off = session.on((event) => {
+        off = listenChild(task, session, (event) => {
           this.ws.artifactEvents.tool(chat, bot.id, run, event);
           if (event.type === "user.message" && !event.agentId && rootEventId == null) rootEventId = event.id;
           if (event.type === "assistant.intent" && !event.agentId) {

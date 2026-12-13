@@ -1,7 +1,8 @@
+import { type MenuAction, MenuView } from "@react-native-menu/menu";
 import { router, useLocalSearchParams } from "expo-router";
-import { Check } from "lucide-react-native";
+import { Check, ChevronsUpDown } from "lucide-react-native";
 import { useMemo, useState } from "react";
-import { ActivityIndicator, ScrollView, View } from "react-native";
+import { ActivityIndicator, View } from "react-native";
 import type { Bot, ChatMode } from "@/link/types";
 import { inboxChatChoices } from "@/features/home/inbox";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
@@ -10,7 +11,7 @@ import { useBots, useCan, useHostCapability, usePart } from "@/state/hooks";
 import { api, attempt, boundApi } from "@/state/link";
 import { useApp } from "@/state/store";
 import { hostOfId, parseScopedId, unscopeId } from "@/state/unified";
-import { BotAvatar, Chip, EmptyState, Group, Label, Mascot, Segmented, Sheet, space, T, Tap, useTheme } from "@/ui";
+import { BotAvatar, EmptyState, Group, Label, Mascot, Row, Segmented, Sheet, space, T, Tap, useTheme } from "@/ui";
 
 const MAX_GROUP = 6;
 const sameComputer = (a: string, b: string) => parseScopedId(a)?.hostId === parseScopedId(b)?.hostId;
@@ -45,6 +46,7 @@ function BotChoice({ bot, multi, selected, busy, disabled, onPress }: { bot: Bot
 }
 
 export default function NewChat() {
+  const { colors } = useTheme();
   // `project`: "New chat in this project" on a project's page starts with it chosen.
   const { botId, project, inbox } = useLocalSearchParams<{ botId?: string; project?: string; inbox?: Kind }>();
   const access = useWorkAccess();
@@ -136,16 +138,26 @@ export default function NewChat() {
 
       {(!!projects?.length || projectLost) && (
         <View style={{ gap: space.md }}>
-          <View>
-            <Label>Project</Label>
-            {projectLost && <T variant="footnote" color="ink2" accessibilityLiveRegion="polite">That project is no longer available. No project is selected.</T>}
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -space.xl }} contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.sm }}>
-              <Chip label="None" selected={!projectId} onPress={() => chooseProject(null)} />
-              {projects?.map((project) => (
-                <Chip key={project.id} label={project.name} selected={projectId === project.id} onPress={() => chooseProject(project.id)} />
-              ))}
-            </ScrollView>
-          </View>
+          <Group>
+            <MenuView
+              title="Project"
+              actions={[
+                { id: "project:", title: "No project", state: chosen ? "off" : "on" },
+                ...(projects ?? []).map((p): MenuAction => ({ id: "project:" + keyFor(p.id), title: p.name, state: p === chosen ? "on" : "off" })),
+              ]}
+              onPressAction={({ nativeEvent: { event } }) => {
+                const next = projects?.find(p => "project:" + keyFor(p.id) === event);
+                if (event === "project:") chooseProject(null);
+                else if (next && next !== chosen) chooseProject(next.id);
+              }}
+              isAnchoredToRight
+            >
+              <View accessible accessibilityRole="button" accessibilityLabel={"Project, " + (chosen?.name ?? "No project")}>
+                <Row title="Project" value={chosen?.name ?? "No project"} trailing={<ChevronsUpDown size={16} color={colors.muted} />} />
+              </View>
+            </MenuView>
+          </Group>
+          {projectLost && <T variant="footnote" color="ink2" accessibilityLiveRegion="polite">That project is no longer available. No project is selected.</T>}
           <FolderChoice project={chosen} value={folder} change={setFolder} />
           {!!projectId && (!savedMode || !!chosen?.folder) && (
             <Segmented

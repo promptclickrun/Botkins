@@ -4592,6 +4592,7 @@ export class Workspace {
         task.emitInnerToolEvent(event);
         return;
       }
+      if (task?.childId) return; // A late completion must not move to the parent after the child detaches.
       if (run) {
         recordActivity(run, event, () => this.notify({ kind: "tool-step", runId: run.id, stepId: event?.data?.toolCallId }), { scrubText: (text) => this.scrubOutput(text) });
         if (event.type === "tool.execution_start" || event.type === "tool.execution_complete") {

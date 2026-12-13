@@ -521,7 +521,11 @@ export function createDeferralBridge({
   deferredTools = [],
   onInnerEvent = null,
 } = {}) {
-  if (run && onInnerEvent) markBridgeManaged(run);
+  if (run && onInnerEvent) {
+    // Teammates record provider events on their own ask. Suppress the wrapper there, too.
+    const ask = task?.childId && run.teamwork?.find(entry => entry.id === task.childId);
+    markBridgeManaged(ask || run);
+  }
   const turnMap = new Map(turnTools.filter((t) => t?.name && !BRIDGE_TOOL_NAMES.has(t.name)).map((t) => [t.name, t]));
   const deferredList = deferredTools.filter((t) => t?.name && turnMap.has(t.name));
 
@@ -796,4 +800,3 @@ export function createClaudeGatewaySearchTool({
     },
   });
 }
-

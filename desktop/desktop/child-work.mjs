@@ -104,6 +104,16 @@ const stepView = (step, scrub) => {
   };
 };
 
+/** A deferred tool reports through the task instead of the provider's session. Both belong to this child. */
+export function listenChild(task, session, handle) {
+  const off = session.on(handle);
+  task.emitInnerToolEvent = handle;
+  return () => {
+    if (task.emitInnerToolEvent === handle) delete task.emitInnerToolEvent;
+    off?.();
+  };
+}
+
 /** Records reasoning events for one child worker (subagent or teammate ask), capped per worker. */
 export function recordChildReasoning(holder, { type, data } = {}, { scrubText } = {}) {
   if (!holder || !data?.reasoningId) return false;
@@ -791,12 +801,17 @@ export function childWorkDetail(ws, chatId, id) {
   if (!run) return null;
   const agent = run.agents.find((entry) => entry.id === id);
   const ask = run.teamwork?.find((entry) => entry.id === id);
-  const nestedIds = new Set((run.agents ?? []).filter((entry) => entry.parentAgentId === id).map((entry) => entry.id));
+  const nested = run.agents.filter(entry => entry.parentAgentId === id);
+  const nestedIds = new Set(nested.map(entry => entry.id));
   const ownSteps = ask ? ask.steps ?? [] : (run.steps ?? []).filter((step) => step.agentId === id);
   const nestedSteps = nestedIds.size ? (run.steps ?? []).filter((step) => nestedIds.has(step.agentId)) : [];
   const steps = nestedSteps.length ? [...nestedSteps, ...ownSteps].sort((a, b) => (a.started ?? 0) - (b.started ?? 0)) : ownSteps;
   const scrub = (value) => (typeof value === "string" && value && typeof ws.scrubOutput === "function" ? ws.scrubOutput(value) : value);
-  const rawReasoning = (ask?.reasoning ?? agent.reasoning ?? []).filter((r) => typeof r?.text === "string" && r.text.trim());
+  // Rolled-up workers can reuse reasoning IDs from another session.
+  const nestedReasoning = nested.flatMap(child => (child.reasoning ?? []).map(r => ({ ...r, id: child.id + ":" + r.id })));
+  const rawReasoning = [...nestedReasoning, ...(ask?.reasoning ?? agent.reasoning ?? [])]
+    .filter(r => typeof r?.text === "string" && r.text.trim())
+    .sort((a, b) => (a.started ?? 0) - (b.started ?? 0));
   const reasoning = rawReasoning.map((r) => ({ id: r.id, text: clip(scrub(r.text), 4000) ?? "", started: r.started, ...(r.finished && { finished: r.finished }) }));
   // Only include messages that belong to this specific teammate ask. Never read the shared chat-wide
   // helper transcript for fresh or scoped (project/task/epic) asks, or across multiple asks in a chat.

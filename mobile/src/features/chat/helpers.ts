@@ -1,6 +1,7 @@
 // The helpers a turn started (the desktop app's "In the background"): the line above the composer,
 // and one helper's activity. No React Native imports, so tests/turn.test.ts runs it.
 import type { Message, Run, Step, Subagent } from "@/link/types";
+import { helperActivity } from "./activityStory";
 import { inputField } from "./turn";
 
 /** "In the background · 2 running", or "… · 3 finished" (the desktop app's words). Running background commands count as running. */
@@ -51,6 +52,7 @@ export function helperDetail(run: Run, helperId: string, timeline: boolean, now 
   const finished = helper.status !== "Running";
   const asked = helper.prompt?.trim() || inputField(start?.input, "prompt", "task", "message", "description") || helper.description?.trim() || undefined;
   const answer = finished ? helper.result?.trim() || start?.output?.trim() || (helper.status === "Failed" ? helper.detail : undefined) || undefined : undefined;
-  const known = timeline || all.some((step) => !!step.agentId);
-  return { helper, asked, answer, steps: known ? all.filter((step) => step.agentId === helper.id).reverse().sort((a, b) => b.started - a.started) : null, took: Math.max(0, (helper.finished ?? now) - helper.started) };
+  const { steps, reasoning, intent } = helperActivity(run, helper);
+  const known = timeline || steps.length > 0 || all.some((step) => !!step.agentId);
+  return { helper: { ...helper, reasoning, intent }, asked, answer, steps: known ? [...steps].reverse().sort((a, b) => b.started - a.started) : null, took: Math.max(0, (helper.finished ?? now) - helper.started) };
 }
