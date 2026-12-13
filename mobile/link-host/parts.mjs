@@ -316,13 +316,7 @@ export function quietLive(live) {
  * (the phone's request and the computer's answer, 20 to 1; relay/README.md, "Pricing notes").
  */
 export const CHUNK_MS = 2000;
-/**
- * The reply's own text goes this often, cut after a whole word, and the first words of a reply go at
- * once. At 650 ms a phone that follows a reply costs the relay about 9 requests a minute (0.15 a
- * second), against 3 a minute at 2 s. The Free plan's 100,000 a day is then about 10,000 minutes
- * of following a reply, for every phone and computer on the relay together. A phone draws each chunk
- * whole, with no animation between two.
- */
+/** Keep relay traffic bounded even when a model emits many tiny reply deltas. */
 export const CHUNK_LIVE_MS = 650;
 /** Text held for want of a complete sentence goes anyway after this long, or once it is this long. */
 export const CHUNK_HOLD_MAX_MS = 6000;
@@ -365,19 +359,6 @@ export function completeUpTo(text, from, to) {
   return from;
 }
 
-/** Text with no spaces between words (Han and kana, and the full-width marks) may be cut after any one of its characters. */
-const spaceless = (code) => (code >= 0x3000 && code <= 0x30ff) || (code >= 0x3400 && code <= 0x9fff) || (code >= 0xf900 && code <= 0xfaff) || (code >= 0xff00 && code <= 0xffef);
-
-/**
- * Where to cut `text` between `from` and `to` after a whole word: after the last whitespace, or after
- * a character of a script written without spaces. Not after a word that may not be finished (the one
- * at the end, which only a space after it completes). `from` when there is none.
- */
-export function wordUpTo(text, from, to) {
-  for (let i = to - 1; i >= from; i--) if (isSpace(text[i]) || spaceless(text.charCodeAt(i))) return i + 1;
-  return from;
-}
-
 /** The cut when nothing complete came for too long: after the last whitespace, or all of it. Never inside a surrogate pair. */
 export function looseUpTo(text, from, to) {
   let cut = to;
@@ -392,13 +373,10 @@ export function looseUpTo(text, from, to) {
 }
 
 /**
- * A `textDelta` cut to complete sentences and lines, for a phone that asked for chunks. `loose` (held
- * too long) cuts at a word instead when nothing is complete. `live` cuts the reply's own text
- * (`stream`) after any whole word instead, so it can go every `CHUNK_LIVE_MS`; thinking keeps to
- * sentences and lines. `held` says text is left for later; `delta` is undefined when nothing is worth
- * sending yet.
+ * Send the available reply on each tick. Only thinking waits for a sentence or line boundary.
+ * `held` asks the host to retry that thinking on a timer, even if no more tokens arrive.
  */
-export function chunkDelta(text, delta, cursor, loose, live = false) {
+export function chunkDelta(text, delta, cursor, loose) {
   if (!delta) return { delta, held: false };
   let held = false;
   let any = false;
@@ -406,9 +384,15 @@ export function chunkDelta(text, delta, cursor, loose, live = false) {
     const { from, add } = delta[field];
     const body = text[field];
     const to = from + add.length;
-    let at = live && field === "stream" ? wordUpTo(body, from, to) : completeUpTo(body, from, to);
-    if (at === from && add && (loose || add.length > CHUNK_HOLD_MAX_CHARS)) at = looseUpTo(body, from, to);
-    if (at < to) held = true;
+    let at = to;
+    if (field === "stream") {
+      // Only another append can complete a surrogate pair. Don't schedule a retry for it.
+      if (add && isHigh(body.charCodeAt(to - 1))) at--;
+    } else {
+      at = completeUpTo(body, from, to);
+      if (at === from && add && (loose || add.length > CHUNK_HOLD_MAX_CHARS)) at = looseUpTo(body, from, to);
+      if (at < to) held = true;
+    }
     if (at > from) any = true;
     return { from, add: body.slice(from, at) };
   };

@@ -327,8 +327,7 @@ export class LinkHost extends EventEmitter {
     super();
     Object.assign(this, { backend, log, portOverride: port, extraHosts, credentialGrants, recipientGrants, fetch: fetch ?? globalThis.fetch, profileFetch: profileFetch ?? fetch ?? globalThis.fetch });
     this.botkins = botkins === undefined ? botkinRenderer() : botkins;
-    // How often a phone that asked for text in chunks gets thinking and sentences (`every`) and the reply's own text (`live`), and how long text may wait for a sentence's end (tests set shorter ones).
-    this.chunkTiming = { every: CHUNK_MS, live: CHUNK_LIVE_MS, holdMax: CHUNK_HOLD_MAX_MS, ...chunkTiming };
+    this.chunkTiming = { every: CHUNK_MS, direct: TEXT_PUMP_MS, relay: CHUNK_LIVE_MS, holdMax: CHUNK_HOLD_MAX_MS, ...chunkTiming };
     this.relayOptions = relay === false ? null : relay && typeof relay === "object" ? relay : {};
     this.relayLink = null;
     this.store = new LinkStore(dir, { protect, reveal });
@@ -3385,16 +3384,14 @@ export class LinkHost extends EventEmitter {
     return part.plainTemplates;
   }
   /** Missing parts as JSON, null when caught up, or milliseconds until the next eligible flush. */
-  news(known, watching, cursors, session, throttle, interval = 0, advance, runBases) {
+  news(known, watching, cursors, session, throttle, interval = 0, advance, runBases, replyMs = this.chunkTiming.relay) {
     const partWatching = [...new Set([...watching, ...(session.reasoningWatch ?? [])])];
     // A phone that asked for no text streaming ("text-streaming-off-v1") gets the indicators only, and no text:
     // text growing alone wakes nothing. The reply comes whole in its chat's page.
     const quiet = !!cursors || session.noText;
     const values = this.viewParts(session, partWatching, quiet);
-    // A phone that asked for chunks ("text-chunks-v1") gets the reply's own text after each whole word, at most
-    // once per `live` ms, and the first words of a reply at once; thinking and the rest of the text waits for
-    // a sentence's end or a line's, at most once per `every` ms. Both are far fewer relay messages than the
-    // 200 ms of a direct phone. Text with no end in sight goes after `holdMax`.
+    // The first reply text goes immediately. Later appends use the route's own clock, independent
+    // of other updates. Only the thinking preview can wait for a sentence or the hold deadline.
     const chunks = session.textMode === "chunks";
     const now = Date.now();
     const loose = chunks && session.heldSince !== undefined && now - session.heldSince >= this.chunkTiming.holdMax;
@@ -3463,14 +3460,15 @@ export class LinkHost extends EventEmitter {
         const text = session.separateThinking && !followsReasoning ? raw?.reply : (followsReasoning && raw?.projected ? raw.projected : raw);
         let delta = textDelta(text, cursor);
         if (chunks && delta) {
-          const cut = chunkDelta(text, delta, cursor, loose, true);
+          const cut = chunkDelta(text, delta, cursor, loose);
           delta = cut.delta;
           held ||= cut.held;
           if (delta?.stream.add) {
             // A structural change can go at once without also repainting a growing paragraph.
             // Leave the cursor where it is until the next words are actually sent.
-            const wait = (session.lastWords ?? -Infinity) + this.chunkTiming.live - now;
-            if (throttle && delta.stream.from > 0 && wait > 0) {
+            const wait = (session.lastWords ?? -Infinity) + replyMs - now;
+            // The first frame of a follow may continue a reply from the initial sync.
+            if ((throttle || advance) && delta.stream.from > 0 && wait > 0) {
               wordsIn = wait;
               delta = undefined;
             } else {
@@ -3517,7 +3515,7 @@ export class LinkHost extends EventEmitter {
       const remaining = Math.max((session.lastProgress ?? -Infinity) + SUMMARY_PUMP_MS, throttle && interval ? (session.lastNews ?? 0) + interval : 0) - now;
       if (remaining > 0) return Math.min(remaining, pending);
     } else {
-      const gap = chunks && textOnly ? (live ? this.chunkTiming.live : this.chunkTiming.every) : textOnly ? Math.max(interval, TEXT_PUMP_MS) : interval || TEXT_PUMP_MS;
+      const gap = chunks && textOnly ? (live ? replyMs : this.chunkTiming.every) : textOnly ? Math.max(interval, TEXT_PUMP_MS) : interval || TEXT_PUMP_MS;
       const last = chunks && live && textOnly ? session.lastWords : session.lastNews;
       const remaining = (last ?? 0) + gap - now;
       if (throttle && (textOnly || interval) && remaining > 0 && !(first && textOnly)) return Math.min(remaining, pending);
@@ -3639,6 +3637,8 @@ export class LinkHost extends EventEmitter {
     let known = epoch === this.epoch && have && typeof have === "object" ? have : {};
     this.refresh(watching, session.reasoningWatch);
     const cursors = acceptsAppends ? Object.assign(Object.create(null), epoch === this.epoch ? appends : {}) : null;
+    // Both routes support follows and long polls. Use the transport of this request, not the sync mode.
+    const replyMs = via === "relay" ? this.chunkTiming.relay : this.chunkTiming.direct;
     if (push) {
       const advance = (versions, deltas) => {
         known = versions;
@@ -3649,10 +3649,10 @@ export class LinkHost extends EventEmitter {
           };
         }
       };
-      return this.follow(session, push, (throttle) => this.news(known, watching, cursors, session, throttle, FOLLOW_PUMP_MS, advance, runBases));
+      return this.follow(session, push, (throttle) => this.news(known, watching, cursors, session, throttle, FOLLOW_PUMP_MS, advance, runBases, replyMs));
     }
     const interval = via === "relay" ? RELAY_POLL_MS : 0;
-    const news = () => this.news(known, watching, cursors, session, Number(wait) > 0 || interval > 0, interval, undefined, runBases);
+    const news = () => this.news(known, watching, cursors, session, Number(wait) > 0 || interval > 0, interval, undefined, runBases, replyMs);
     const now = news();
     const quiet = () => ({ epoch: this.epoch, v: null, parts: {} });
     if (now instanceof Json) return now;

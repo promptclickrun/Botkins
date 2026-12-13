@@ -220,19 +220,36 @@ test("a detail sheet can follow another chat's steps while only the visible conv
   assert.ok(useApp.getState().running[sheet], "the detail sheet still has its run");
 });
 
-test("an unfinished word reaches a visible chat even while other bots keep changing the summaries", async (t) => {
-  const { backend, mine, client, start, advance, step } = await setup(t, false, { textStreaming: () => "chunks" });
-  client.watch([mine.id]);
-  backend.state.streams[mine.id] = "unfinished";
-  backend.changed();
-  await start();
-  for (let second = 0; second < 7; second++) {
+for (const [route, relay, stream, gap] of [["direct follow", false, true, 250], ["direct poll", false, false, 250], ["relay", true, true, 650]] as const) {
+  test(`${route}: reply tails arrive on the next tick without waiting for a space or another token`, async (t) => {
+    const { backend, mine, client, start, advance, step, additions, wire } = await setup(t, relay, { textStreaming: () => "chunks" }, { stream });
+    client.watch([mine.id]);
+    const shown = () => useApp.getState().texts[mine.id]?.stream;
+    const initial = "Here is the last word.";
+    backend.state.streams[mine.id] = initial;
+    backend.changed();
+    await start();
+    assert.equal(shown(), initial);
+    const suffix = "\nhttps://example.org/" + "x".repeat(180);
+    backend.state.streams[mine.id] += suffix + "\ud83d";
     step();
-    await advance(1000);
-  }
-  await advance(16);
-  assert.equal(useApp.getState().texts[mine.id]?.stream, "unfinished");
-});
+    await advance(100);
+    await advance(gap - 101);
+    assert.equal(additions.length, 1, "other work did not bypass the route budget");
+    await advance(1);
+    await advance(16);
+    assert.equal(shown(), initial + suffix);
+    backend.state.streams[mine.id] += "\ude00";
+    backend.changed();
+    await advance(gap);
+    await advance(16);
+    assert.equal(shown(), initial + suffix + "😀");
+    assert.deepEqual(additions.map(({ add }) => add), [initial, suffix, "😀"]);
+    const sent = wire.pushes + wire.syncs;
+    await advance(7000);
+    assert.equal(wire.pushes + wire.syncs, sent, "a quiet reply needs no periodic catch-up");
+  });
+}
 
 
 test("a page that changed while kept sends the new messages on return", async (t) => {

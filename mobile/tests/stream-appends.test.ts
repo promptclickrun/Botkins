@@ -20,7 +20,7 @@ async function until(check: () => boolean) {
   }
 }
 
-async function setup(t: TestContext, appends = true, chunkTiming?: { every?: number; live?: number; holdMax?: number }) {
+async function setup(t: TestContext, appends = true, chunkTiming?: { every?: number; direct?: number; holdMax?: number }) {
   const saved = process.env.BOTKINS_DEV_APPENDS;
   process.env.BOTKINS_DEV_APPENDS = appends ? "on" : "off";
   let backend;
@@ -571,9 +571,9 @@ test("with text streaming off a phone gets indicators only, is not woken by text
   await until(() => held()?.stream === "next");
 });
 
-test("the first words of a reply go at once, and the next chunk waits for the live clock", async (t) => {
+test("the first reply fragment goes at once, and the next chunk waits for the live clock", async (t) => {
   // A slow clock, so a first chunk that waited for it could not be mistaken for one that did not.
-  const { backend, link, phone } = await setup(t, true, { every: 1500, live: 1500, holdMax: 6000 });
+  const { backend, link, phone } = await setup(t, true, { every: 1500, direct: 1500, holdMax: 6000 });
   const client = await phone(true, applyParts, { textStreaming: () => "chunks" });
   const chat = backend.state.chats.find((c) => !c.botIds);
   const id = chat.id;
@@ -582,25 +582,18 @@ test("the first words of a reply go at once, and the next chunk waits for the li
   client.watch([id]);
   client.start();
   await until(() => link.waiters.size === 1);
-  // The stream starts: indicators go at once (not text news), which starts the clock.
+  // The first fragment can ride along with the indicators, even without a space.
+  const since = Date.now();
   stream[id] = "Hel";
   backend.changed();
-  await until(() => useApp.getState().parts.live?.streams[id] === true);
-  const session = [...link.sessions.values()][0];
-  await sleep(80);
-  assert.equal(held() ?? "", "", "half a word is not sent");
-  const since = Date.now();
-  assert.ok(since - session.lastNews < 400, "the clock was started by the indicators");
-  stream[id] = "Hello wor";
-  backend.changed();
-  await until(() => held() === "Hello ");
-  assert.ok(Date.now() - since < 400, "the first words waited for the clock");
+  await until(() => held() === "Hel");
+  assert.ok(Date.now() - since < 400, "the first fragment waited for the clock");
   // Not the first words any more: this one waits for the 1.5 s clock.
   await until(() => link.waiters.size === 1);
   stream[id] = "Hello world is big and wide ";
   backend.changed();
   await sleep(700);
-  assert.equal(held(), "Hello ", "the second chunk came before the live clock");
+  assert.equal(held(), "Hel", "the second chunk came before the live clock");
   await until(() => held() === "Hello world is big and wide ");
   assert.ok(Date.now() - since >= 1300, "the second chunk came before the live clock");
   // A new reply (a new text) is first words again.
@@ -615,8 +608,8 @@ test("the first words of a reply go at once, and the next chunk waits for the li
   assert.ok(Date.now() - again < 400, "the first words of the next reply waited for the clock");
 });
 
-test("reply text in chunks comes every live clock after a whole word, thinking at sentence ends, and no-space text is held", async (t) => {
-  const { backend, link, phone } = await setup(t, true, { every: 700, live: 250, holdMax: 800 });
+test("reply text uses the live clock even without spaces, thinking still waits for sentence ends", async (t) => {
+  const { backend, link, phone } = await setup(t, true, { every: 700, direct: 250, holdMax: 800 });
   const received: { at: number; news: Record<string, any> }[] = [];
   const syncs: Record<string, unknown>[] = [];
   const client = await phone(true, (news) => {
@@ -650,8 +643,7 @@ test("reply text in chunks comes every live clock after a whole word, thinking a
   const texts = received.filter((r) => r.news["text:" + id]);
   assert.ok(texts.length >= 3, "the text came in several chunks");
   for (const r of texts) {
-    // Everything the phone holds ends after a whole word: a space or a line end, or a Han character.
-    assert.match(r.news["text:" + id].stream, /(\s|[\u3400-\u9fff\u3000-\u303f])$/, "ended inside a word: " + JSON.stringify(r.news["text:" + id].stream));
+    assert.ok(stream[id].startsWith(r.news["text:" + id].stream));
     assert.doesNotMatch(r.news["text:" + id].stream, /[\ud800-\udbff]$/, "split an emoji");
   }
   for (let i = 1; i < texts.length; i++) assert.ok(texts[i].at - texts[i - 1].at >= 230, "two chunks closer than the live clock");
@@ -659,14 +651,12 @@ test("reply text in chunks comes every live clock after a whole word, thinking a
   assert.ok(texts.some((r, i) => i > 0 && r.at - texts[i - 1].at < 600), "no chunk came sooner than the slow clock");
   assert.ok(texts.some((r) => !/([.!?\u3002]\s*|\n)$/.test(r.news["text:" + id].stream)), "every chunk waited for a sentence's end");
   assert.ok(texts.length <= 1 + Math.ceil((typed.length / 3 * 20 + 400) / 230), "far more chunks than the clock allows");
-  // The last word has no space after it: held, then sent after the hold.
+  // The last word has no space after it. No further event wakes the host.
   const before = Date.now();
   stream[id] += "tail";
   backend.changed();
-  await sleep(300);
-  assert.equal(held(), stream[id].slice(0, -4), "a word that may not be finished was sent");
   await until(() => held() === stream[id]);
-  assert.ok(Date.now() - before >= 600, "the held word waited for the hold");
+  assert.ok(Date.now() - before < 600, "the held word waited for the thinking deadline");
   // Thinking is not the reply: it waits for a sentence's end and for the slower clock.
   const base = Date.now();
   backend.state.thinking[id] = "Plan one. Plan tw";
