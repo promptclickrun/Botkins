@@ -10,6 +10,7 @@ import { useBot, useCapability, useChat, useWatchedChat } from "@/state/hooks";
 import { Badge, BotAvatar, Button, EmptyState, Group, Label, Markdown, Sheet, space, T, type Tone, useOnShow, useTheme } from "@/ui";
 import { Shimmer } from "@/ui/Shimmer";
 import { StepMark } from "./bits";
+import { ThinkingBlock } from "./ActivityWidgets";
 import { clockOffset } from "./crew";
 import { confirmStop, Elapsed, STOP_HELPER, useRun } from "./CrewCard";
 import { helperDetail } from "./helpers";
@@ -85,6 +86,9 @@ export default function HelperActivity() {
         </View>
       )}
 
+      {helper.reasoning?.map(thought => (
+        <ThinkingBlock key={thought.id} title="Thinking" text={thought.text} running={live && !thought.finished} fold={false} />
+      ))}
       <View>
         <Label>{steps ? (steps.length === 1 ? "1 step" : steps.length + " steps") : "Steps"}</Label>
         {steps === null ? (

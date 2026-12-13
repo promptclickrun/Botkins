@@ -196,6 +196,41 @@ test("child-work-v1 is advertised only with its calls", () => {
   assert.ok(linkCapabilities().includes("child-work-v1"), "the Link's own methods include both calls");
 });
 
+test("a teammate and subagent keep their own deferred tools and thinking live and after completion", async (t) => {
+  const { ws } = setup(t, async (id, options, session) => {
+    if (!/-team-|-sub-/.test(id)) {
+      await session.tool("ask_teammate", { teammate: "Scout", message: "Check the wiki" });
+      await session.tool("subagent_run", { task: "Check the wiki" });
+    } else {
+      const run = ws.state.runs[0];
+      const agent = run.agents.at(-1);
+      const args = { name: "wiki_search", args: { query: "build" } };
+      session.emit({ type: "assistant.reasoning_delta", data: { reasoningId: "r", deltaContent: "Checking the wiki" } });
+      session.emit({ type: "tool.execution_start", data: { toolCallId: "outer-" + agent.id, toolName: "tool_call", arguments: args } });
+      await session.tool("tool_call", args);
+      session.emit({ type: "tool.execution_complete", data: { toolCallId: "outer-" + agent.id, success: true } });
+      observed.push(ws.childWorkDetail(run.chatId, agent.id));
+    }
+    return { data: { content: "Done" } };
+  });
+  const observed = [];
+  ws.setPreferences({ toolLoading: "deferred" });
+  const chatId = ws.createChat("pip");
+  await ws.send(chatId, "Check");
+  assert.deepEqual(observed.map(row => row.kind), ["teammate", "subagent"]);
+  for (const live of observed) {
+    assert.equal(live.status, "running");
+    const finished = ws.childWorkDetail(chatId, live.id);
+    assert.equal(finished.status, "done");
+    for (const detail of [live, finished]) {
+      assert.equal(detail.reasoning[0].text, "Checking the wiki");
+      assert.deepEqual(detail.log.map(step => [step.name, step.status]), [["wiki_search", "Done"]]);
+      assert.ok(ws.stepDetail(chatId, detail.runId, detail.log[0].id).input.includes("build"));
+    }
+  }
+  assert.ok(!ws.state.runs[0].steps.some(step => step.name === "wiki_search" && !step.agentId));
+});
+
 test("teammate tool labels, inputs, outputs, reasoning, and helper messages scrub active secrets before persistence and in childWorkDetail/stepDetail", async (t) => {
   const secret = "sk-live-super-secret-token-987654";
   const { ws } = setup(t, async (id, options, session) => {
@@ -459,8 +494,10 @@ test("nested Router pre-work rolls up into the parent worker row instead of show
     status: "Working",
     agents: [
       { id: "sub-parent", childWork: true, name: "Voice lookup controls", status: "Running", model: "codex/gpt-6.2-astra", started: now - 5000 },
-      { id: "sub-draft", childWork: true, parentAgentId: "sub-parent", name: "Router · Draft", status: "Done", model: "codex/gpt-6.2-sol", started: now - 4900, finished: now - 2000 },
-      { id: "sub-rev1", childWork: true, parentAgentId: "sub-parent", name: "Router · Review 1", status: "Running", model: "claude/fable", started: now - 1900 },
+      { id: "sub-draft", childWork: true, parentAgentId: "sub-parent", name: "Router · Draft", status: "Done", model: "codex/gpt-6.2-sol", started: now - 4900, finished: now - 2000,
+        reasoning: [{ id: "r", text: "Reading voice.ts", started: now - 4600 }] },
+      { id: "sub-rev1", childWork: true, parentAgentId: "sub-parent", name: "Router · Review 1", status: "Running", model: "claude/fable", started: now - 1900,
+        reasoning: [{ id: "r", text: "Checking cancellation", started: now - 1600 }] },
     ],
     steps: [
       { id: "s1", agentId: "sub-draft", name: "read", label: "read voice.ts", status: "Done", started: now - 4500, finished: now - 4400 },
@@ -479,6 +516,8 @@ test("nested Router pre-work rolls up into the parent worker row instead of show
   const detail = ws.childWorkDetail(chatId, "sub-parent");
   assert.equal(detail?.log.length, 2, "childWorkDetail includes rolled-up pre-work steps in chronological order");
   assert.deepEqual(detail?.log.map((s) => s.label), ["read voice.ts", "grep cancelVoice"]);
+  assert.deepEqual(detail.reasoning.map(r => r.text), ["Reading voice.ts", "Checking cancellation"]);
+  assert.notEqual(detail.reasoning[0].id, detail.reasoning[1].id);
 });
 
 test("handoffRow reports waiting with gate reason at a person gate, done when merged, and never running after work ended", (t) => {

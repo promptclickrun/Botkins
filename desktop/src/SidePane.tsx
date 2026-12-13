@@ -574,6 +574,11 @@ export default function SidePane({
               run={group ? { ...routeRun, model: undefined } : routeRun}
               name={(id) => modelLabel({ model: id }, models, defaultProvider)}
               openAgent={crewOf(routeRun) ? (id) => {
+                if (chatWorkers.some(row => row.runId === routeRun.id && row.id === id)) {
+                  setSelectedWorkerId(id);
+                  setPicked(WORKER);
+                  return;
+                }
                 setTargets((old) => ({ ...old, crew: { runId: routeRun.id, select: id, seq: (old.crew?.seq ?? 0) + 1 } }));
                 setPicked(CREW);
               } : undefined}

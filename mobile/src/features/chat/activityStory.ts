@@ -25,6 +25,7 @@ export type StoryStep = {
 };
 export type StoryThought = { id: string; text: string; started: number; finished?: number };
 export type StoryHelper = {
+  reasoning?: StoryThought[];
   id: string;
   name: string;
   description?: string;
@@ -44,7 +45,7 @@ export type StoryRun<S extends StoryStep = StoryStep> = {
   steps?: S[];
   reasoning?: StoryThought[];
   agents?: StoryHelper[];
-  teamwork?: { id?: string; toolCallId?: string; botId?: string; message?: string; expecting?: string; reply?: string; remote?: { hostId?: string; botName?: string } }[];
+  teamwork?: { id?: string; toolCallId?: string; botId?: string; message?: string; expecting?: string; reply?: string; remote?: { hostId?: string; botName?: string }; intent?: string; steps?: S[]; reasoning?: StoryThought[] }[];
   taskHandoffs?: { id?: string; taskId?: string; toolCallId?: string }[];
 };
 /** Text the bot wrote before it moved on (an interim message), with its time. */
@@ -231,6 +232,16 @@ export function activityView<S extends StoryStep>(run: StoryRun<S>, chapters: Ch
   return { recent, active, members, thought };
 }
 
+/** A teammate records work on the individual ask, not the parent tool call or the bot's other asks. */
+export function helperActivity<S extends StoryStep>(run: StoryRun<S>, helper: StoryHelper) {
+  const ask = run.teamwork?.find(entry => entry.id === helper.id);
+  return {
+    steps: ask?.steps ?? (run.steps ?? []).filter(step => step.agentId === helper.id),
+    reasoning: ask?.reasoning ?? helper.reasoning,
+    intent: ask?.intent || helper.intent,
+  };
+}
+
 /**
  * The helpers and background commands a turn started, in the order they started, or null when it
  * started none. A helper's line is what it says it is doing while it runs, and what it came back
@@ -239,6 +250,8 @@ export function activityView<S extends StoryStep>(run: StoryRun<S>, chapters: Ch
 export function crewOf<S extends StoryStep>(run: StoryRun<S>): Crew<S> | null {
   const steps = run.steps ?? [];
   const helpers = (run.agents ?? []).map((helper): CrewMember<S> => {
+    const activity = helperActivity(run, helper);
+    const doing = activity.intent || helper.detail;
     const live = isLive(helper.status);
     const done = !live ? firstSentence(helper.result) ?? firstSentence(helper.detail) : undefined;
     return {
@@ -248,9 +261,9 @@ export function crewOf<S extends StoryStep>(run: StoryRun<S>): Crew<S> | null {
       status: helper.status,
       started: helper.started,
       finished: helper.finished,
-      ...(live && (helper.intent || helper.detail) ? { doing: helper.intent || helper.detail } : {}),
+      ...(live && doing ? { doing } : {}),
       ...(done ? { done } : {}),
-      steps: steps.filter((step) => step.agentId === helper.id).length,
+      steps: activity.steps.length,
       stoppable: live && !!helper.stoppable,
       helper,
     };

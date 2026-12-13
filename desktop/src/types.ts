@@ -1144,6 +1144,7 @@ export type TeamAsk = {
   intent?: string;
   /** The tools the teammate used. */
   steps?: Step[];
+  reasoning?: Reasoning[];
   usedTools?: string[];
 };
 /** A Task Board job a bot created for another bot during a turn. */
@@ -1181,6 +1182,7 @@ export type Todo = {
   dependsOn?: string[];
 };
 export type Subagent = {
+  reasoning?: Reasoning[];
   prompt?: string;
   intent?: string;
   result?: string;
