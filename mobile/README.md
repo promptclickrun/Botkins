@@ -59,7 +59,7 @@ Three scripts rebuild pictures from the design kit and need macOS: `node scripts
 
 In the simulator, choose **Connect to my computer**, then **Enter a code instead**, then **Type an address instead**, and type `127.0.0.1:47620` and the code that `npm run dev-host` printed. (The demo computer does not announce itself on the network; the desktop app does.)
 
-`AGENTS.md` describes the code layout, how screens read and change the computer's state, and the design rules.
+See [AGENTS.md](AGENTS.md) for project rules and [DEVELOPMENT.md](DEVELOPMENT.md) for the code layout, state updates, design details and device checks.
 
 The demo computer reads these environment variables:
 
