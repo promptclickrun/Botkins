@@ -9,13 +9,14 @@ import { Alert, View } from "react-native";
 import { myself } from "@/features/chat/people";
 import { ChoiceMenu } from "@/features/settings/Chat";
 import type { ProactivePatch } from "@/link/types";
-import { useBot, useCan, useCapability, useChats, usePart } from "@/state/hooks";
+import { useBot, useCan, useCapability, useChats, useHostCapability, useHostMember, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
 import { Button, EmptyState, Field, Group, Label, Loading, Page, Row, space, T } from "@/ui";
-import { CAP, EVERY, logWords, minutes, personLine, PREFERENCES_HELP, PREFERENCES_TITLE, proactiveOf, proactiveRules, proactiveStanding, PROACTIVE_CAPABILITY, PROACTIVE_TEAM, recentLog, SWEEP, WIZARD } from "./proactive";
+import { CAP, EVERY, isBudgetHold, logWords, minutes, personLine, PREFERENCES_HELP, PREFERENCES_TITLE, proactiveOf, proactiveRules, proactiveStanding, PROACTIVE_CAPABILITY, PROACTIVE_TEAM, recentLog, SWEEP, WIZARD } from "./proactive";
 import { ProfileFileField } from "./ProfileFiles";
 import { PROFILE_FILES_CAPABILITY } from "./profileFileTabs";
+import { learningHost, SELF_IMPROVEMENT, UPKEEP, upkeepLimitHref } from "./upkeepLimit";
 
 const everyOptions = EVERY.map((m) => ({ value: String(m), label: "Every " + minutes(m) }));
 const sweepOptions = SWEEP.map((h) => ({ value: String(h), label: h ? "Every " + minutes(h * 60) : "Never" }));
@@ -36,9 +37,15 @@ export default function BotProactive() {
   const meta = usePart("meta");
   const chats = useChats();
   const synced = useApp((state) => state.synced);
+  const primaryHostId = useApp((state) => state.pairing?.serverId ?? null);
+  const botHostId = learningHost(bot, primaryHostId);
+  const hostMember = useHostMember(botHostId);
   const learning = useCapability("proactive-learning-v1");
   const supported = useCapability(PROACTIVE_CAPABILITY);
   const teams = useCapability(PROACTIVE_TEAM);
+  const learningSupported = useHostCapability(SELF_IMPROVEMENT, botHostId);
+  const upkeepSupported = useHostCapability(UPKEEP, botHostId);
+  const canOpenUpkeepLimit = !hostMember && learningSupported && upkeepSupported;
   // The rules are the bot's PROACTIVE_PREFERENCES.md, which only the owner edits whole. A computer from before it keeps the rules box.
   const preferences = useCapability(PROFILE_FILES_CAPABILITY);
   const manages = useCan("agents", "manage");
@@ -200,9 +207,21 @@ export default function BotProactive() {
             {log.length ? log.map((line) => {
               const { title, detail } = logWords(line);
               const time = new Date(line.at).toLocaleString();
-              return line.outcome === "held"
-                ? <Row key={line.runId} title={title} subtitle={detail + "\n" + time} subtitleLines={0} />
-                : <Row key={line.runId} title={title} subtitle={line.said ?? time} value={detail} />;
+              if (line.outcome === "held") {
+                const linkLimit = canOpenUpkeepLimit && isBudgetHold(line);
+                return (
+                  <Row
+                    key={line.runId}
+                    title={title}
+                    subtitle={detail + "\n" + time}
+                    subtitleLines={0}
+                    value={linkLimit ? "Daily limit" : undefined}
+                    chevron={linkLimit}
+                    onPress={linkLimit ? () => router.push(upkeepLimitHref(bot.id)) : undefined}
+                  />
+                );
+              }
+              return <Row key={line.runId} title={title} subtitle={line.said ?? time} value={detail} />;
             }) : <Row title="Nothing yet" />}
             <Row title="Check now" disabled={standing !== "on"} onPress={() => void attempt(api.runRoutine(routine.id))} />
           </Group>

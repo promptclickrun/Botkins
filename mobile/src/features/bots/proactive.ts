@@ -7,7 +7,7 @@ import type { ProactiveBot, ProactiveBotSettings, ProactiveLog, ProactivePart, P
 import type { ProactiveViewer } from "../../../link-host/proactive-words.mjs";
 import { OUTCOME, REASON } from "../../../../desktop/src/shared/proactiveLog";
 
-export { logWords, OUTCOME, REASON, verificationWarning } from "../../../../desktop/src/shared/proactiveLog";
+export { isBudgetHold, logWords, OUTCOME, REASON, verificationWarning } from "../../../../desktop/src/shared/proactiveLog";
 export { ALERT, BACKGROUND_SYNC, personLine, PREFERENCES_HELP, PREFERENCES_TITLE, PROACTIVE_TRACES, proactiveStanding, TRACE_FILTER_REASON, TRACE_OUTCOME, TRACE_REASON, WIZARD, WIZARD_STEPS, wizardPatch, wizardPeople, wizardReady, wizardStart } from "../../../link-host/proactive-words.mjs";
 export type { ProactiveViewer, WizardDraft, WizardPerson, WizardStep } from "../../../link-host/proactive-words.mjs";
 

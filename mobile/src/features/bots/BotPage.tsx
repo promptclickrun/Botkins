@@ -16,6 +16,7 @@ import {
   EyeOff,
   Folder,
   FolderKanban,
+  Gauge,
   KeyRound,
   LayoutGrid,
   LibraryBig,
@@ -45,8 +46,8 @@ import { newBotChat, openBotChat } from "@/features/chat/open";
 import { defaultProviderOf, describeChoice } from "@/features/models/shared";
 import type { Bot } from "@/link/types";
 import { shareFrom } from "@/state/files";
-import { useBot, useBotActivity, useBots, useCan, useCapability, useChats, useMember, useModelsFor, useOnline, useProvidersFor, usePart, useRoutines, useSettings, useSkills, useCanArrange } from "@/state/hooks";
-import { api, attempt } from "@/state/link";
+import { useBot, useBotActivity, useBots, useCan, useCapability, useChats, useHostCapability, useHostMember, useMember, useModelsFor, useOnline, useProvidersFor, usePart, useRoutines, useSettings, useSkills, useCanArrange } from "@/state/hooks";
+import { api, attempt, hostView } from "@/state/link";
 import { setBotNotificationsMuted, usePush, usePushPrefs } from "@/state/push";
 import { isBotMuted } from "@/state/pushPrefs";
 import { useApp } from "@/state/store";
@@ -62,7 +63,7 @@ import { useSupported as useCredentialVault } from "@/features/credentials/share
 import { botSkills } from "@/features/skills/shared";
 import { myself } from "@/features/chat/people";
 import { peopleOf, PROACTIVE_CAPABILITY, proactiveStanding } from "./proactive";
-import { SELF_IMPROVEMENT } from "./BotLearning";
+import { botUpkeepLimitValue, learningHost, SELF_IMPROVEMENT, UPKEEP, upkeepLimitHref } from "./upkeepLimit";
 import { PROFILE_FILES_CAPABILITY } from "./profileFileTabs";
 import { TOOL_POLICY_CAPABILITY } from "./BotTools";
 import { moveToSection, runSectionChoice, toggleHidden } from "./menus";
@@ -185,9 +186,16 @@ function BotDetail({ bot }: { bot: Bot }) {
   const phoneVoice = usePhoneVoice((prefs) => prefs.bots?.[bot.id]);
   const canCreateToday = useCan("today", "create");
   const member = useMember();
+  const unified = useApp((state) => state.unified);
+  const primaryHostId = useApp((state) => state.pairing?.serverId ?? null);
+  const botHostId = learningHost(bot, primaryHostId);
+  const botHostMember = useHostMember(botHostId);
   const mainChats = useCapability("main-chat-v1");
   const proactiveSupported = useCapability(PROACTIVE_CAPABILITY);
-  const learningSupported = useCapability(SELF_IMPROVEMENT);
+  const learningSupported = useHostCapability(SELF_IMPROVEMENT, botHostId);
+  const upkeepSupported = useHostCapability(UPKEEP, botHostId);
+  const canOpenLearning = !botHostMember && learningSupported;
+  const botHostSettings = unified && botHostId ? hostView(botHostId).parts.settings : settings;
   const profileFilesSupported = useCapability(PROFILE_FILES_CAPABILITY);
   const toolPolicySupported = useCapability(TOOL_POLICY_CAPABILITY);
   const credentialVault = useCredentialVault();
@@ -476,7 +484,17 @@ function BotDetail({ bot }: { bot: Bot }) {
               />
             )}
             {/* What the bot learned is the owner's, as its memory is (desktop/src/BotLearning.tsx). The route is new: typed routes learn it the next time Metro starts. */}
-            {!member && learningSupported && <Row leading={<IconTile icon={TrendingUp} color={colors.success} />} title="Self-improvement" value={settings?.selfImprovement === false ? "Off on computer" : bot.learning?.on === false ? "Off" : "On"} chevron onPress={() => router.push(("/bot/" + encodeURIComponent(bot.id) + "/learning") as Href)} />}
+            {canOpenLearning && <Row leading={<IconTile icon={TrendingUp} color={colors.success} />} title="Self-improvement" value={botHostSettings?.selfImprovement === false ? "Off on computer" : bot.learning?.on === false ? "Off" : "On"} chevron onPress={() => router.push({ pathname: "/bot/[id]/learning", params: { id: bot.id } })} />}
+            {canOpenLearning && upkeepSupported && (
+              <Row
+                leading={<IconTile icon={Gauge} color={brand.honey} />}
+                title="Daily upkeep limit"
+                subtitle="Background upkeep and alert checks"
+                value={botUpkeepLimitValue(bot.learning?.upkeepLimit)}
+                chevron
+                onPress={() => router.push(upkeepLimitHref(bot.id))}
+              />
+            )}
           </Section>
 
           {(canCreate || canManage || canArrange || canDelete || !member) && (

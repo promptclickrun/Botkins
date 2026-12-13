@@ -307,6 +307,117 @@ test("a verdict must bind the exact candidate, evidence, and every word of every
   }
 });
 
+test("#916: discard a stale proposer hint, never a missing required ref or a pending check", async () => {
+  const options = verifier(() => scheduled);
+  const read = fact();
+  rememberRead(options.check, read, calendar, { events: [scan] });
+  const facts = [read, { id: "m", kind: "memory", key: "m", text: "PRIVATE MEMORY" }];
+  const check = (patch) => evaluateSuggestions([{ ...appointment, ...patch }], facts, null, [], options);
+  for (const evidenceId of ["PRIVATE STALE ID", "m"]) {
+    const result = await check({ verification: { status: "verified", evidenceId } });
+    assert.equal(result.winner?.verification.evidenceId, read.id);
+    assert.equal(result.candidates[0].refIssue, "uncited_evidence_id");
+    assert.doesNotMatch(JSON.stringify([result.candidates, options.calls.at(-1).packet]), /PRIVATE/);
+  }
+  assert.equal((await check({ refs: [read.id, "missing"] })).winner, null);
+  assert.equal((await check({ verification: { status: "verified", evidenceId: "bad", pending: true } })).held.reason, "pending_unrechecked");
+  assert.equal(options.calls.length, 2);
+});
+
+test("a cited personal preference is not an anchor and a proposer can't mark a held claim verified", async () => {
+  const options = verifier(() => ({ ...scheduled, record: [] }));
+  const read = fact();
+  rememberRead(options.check, read, calendar, scan);
+  const facts = [read, { id: "m", kind: "memory", key: "m", text: "Prefer a reminder" }];
+  const p = { ...appointment, refs: [read.id, "m"], verification: { status: "verified", evidenceId: "m" } };
+  const result = await evaluateSuggestions([p], facts, null, [], options);
+  assert.equal(result.winner?.verification.evidenceId, read.id);
+  const failed = await evaluateSuggestions([p], facts, null, [], { ...options, upkeep: null });
+  assert.equal(failed.candidates[0].verification.status, "unverified");
+  assert.equal(failed.held.detailCode, "upkeep_disabled");
+});
+
+test("#916: an evidence repair is limited to the broken citation and cannot reverse negative decisions", async () => {
+  for (const mode of ["split", "wrong-row", "still-wrong", "unsupported", "other-record", "declined", "over-budget", "wrapper", "mixed", "changed"]) {
+    const options = verifier();
+    const read = fact();
+    const signal = { id: "s", kind: "signal", key: "run:s", text: "Export failed" };
+    rememberRead(options.check, read, calendar, { events: [scan, { summary: "Afternoon rehearsal" }] });
+    const packets = [];
+    options.upkeep.runPassModel = async (_, { prompt }) => {
+      const data = JSON.parse(prompt);
+      packets.push(data);
+      const retry = packets.length > 1;
+      if (retry && mode === "over-budget") throw Object.assign(new Error("PRIVATE"), { code: "UPKEEP_CAP_REACHED" });
+      return { text: JSON.stringify({ verdicts: data.candidates.map((c) => {
+        if (c.refs[0] === "s") return verdictFor(c, data.evidence, { priority: 30 });
+        const v = verdictFor(c, data.evidence, { ...scheduled, notify: mode !== "declined" });
+        v.ignored = "PRIVATE_EXTRA";
+        v.claims[0].quote = retry && mode !== "still-wrong" ? [scan.summary, scan.start] : scan.summary + " " + scan.start;
+        if (!retry && ["wrapper", "mixed"].includes(mode)) {
+          v.sources[0].record = [];
+          v.claims[0].quote = mode === "mixed" ? "Afternoon rehearsal" : scan.start;
+        }
+        if (retry && mode === "changed") v.claims[0].text = "Changed claim";
+        if (mode === "unsupported") v.claims.at(-1).verdict = "unsupported";
+        if (mode === "other-record") v.claims[0].quote = "Afternoon rehearsal";
+        if (retry && mode === "wrong-row") {
+          v.sources[0].record = ["events", 1];
+          for (const claim of v.claims) claim.quote = "Afternoon rehearsal";
+        }
+        return v;
+      }) }) };
+    };
+    const result = await evaluateSuggestions([appointment, proposal("alert", "s")], [read, signal], null, [], options);
+    assert.equal(packets.length, ["unsupported", "other-record", "declined"].includes(mode) ? 1 : 2, mode);
+    if (packets[1]) {
+      assert.deepEqual(packets[1].evidence.map((e) => e.id), [read.id]);
+      assert.equal(packets[1].candidates.length, 1);
+      assert.doesNotMatch(JSON.stringify(packets[1]), /PRIVATE_EXTRA/);
+    }
+    assert.equal(result.winner?.verification.evidenceId, ["split", "wrapper"].includes(mode) ? read.id : "s", mode);
+    if (mode === "mixed") assert.equal(result.candidates[0].detailCode, "other_record");
+    if (mode === "still-wrong") assert.equal(result.candidates[0].detailCode, "quote_mismatch");
+    if (mode === "over-budget") assert.equal(result.candidates[0].detailCode, "budget_reached");
+  }
+});
+
+test("cancelled or disabled verification never makes a repair call", async () => {
+  for (const stop of ["cancel", "disable", "changed"]) {
+    const options = verifier();
+    const read = fact();
+    rememberRead(options.check, read, calendar, { events: [scan] });
+    const abort = new AbortController();
+    let calls = 0;
+    options.upkeep.runPassModel = async (_, { prompt }) => {
+      calls++;
+      const { candidates, evidence } = JSON.parse(prompt);
+      if (stop === "cancel") abort.abort();
+      if (stop === "disable") options.upkeep.enabledFor = () => false;
+      return { text: JSON.stringify({ verdicts: [verdictFor(candidates[0], evidence, { ...scheduled, record: ["missing"] })] }) };
+    };
+    const result = await evaluateSuggestions([appointment], [read], null, [], {
+      ...options, signal: abort.signal, current: () => stop !== "changed" || !calls,
+    });
+    assert.equal(calls, 1);
+    assert.equal(result.winner, null);
+    assert.equal(result.held.detailCode, stop === "disable" ? "upkeep_disabled" : "cancelled");
+  }
+});
+
+test("#916: skip external claims backed only by personal context without bypassing advice verification", async () => {
+  const options = verifier();
+  const facts = [{ id: "m", key: "m", kind: "memory", text: "Personal preference" }];
+  for (const p of [{ ...proposal("prepare", "m"), timeSensitive: true }, { ...proposal("prepare", "m"), deadlineAt: now + 1000 },
+    { ...proposal("prepare", "m"), verification: { status: "verified", evidenceId: "m" } }]) {
+    const result = await evaluateSuggestions([p], facts, null, [], options);
+    assert.equal(result.held?.detailCode, "personal_only");
+  }
+  assert.equal(options.calls.length, 0);
+  assert.ok((await evaluateSuggestions([proposal("prepare", "m")], facts, null, [], options)).winner);
+  assert.equal(options.calls.length, 1);
+});
+
 test("verification is independent of vendors, connector IDs and operation classifiers", () => {
   for (const name of ["proactive-verifier", "proactive-learning", "proactive", "source-record-types"]) {
     const code = readFileSync(new URL(`../desktop/${name}.mjs`, import.meta.url), "utf8");

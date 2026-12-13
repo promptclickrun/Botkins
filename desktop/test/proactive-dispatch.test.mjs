@@ -78,6 +78,44 @@ test("a verifier outage leaves local signals eligible without repeating the conn
   assert.equal(next.sweep, false);
 });
 
+test("#916: an upcoming calendar record survives a stale hint and one path repair through scheduled delivery", async (t) => {
+  const event = { summary: "Costume fitting", start: new Date(Date.now() + 3600000).toISOString(), room: "Studio B" };
+  const packets = [];
+  const { client } = fakeClient(async (id, { prompt }, session) => {
+    if (id.startsWith("upkeep-")) {
+      const packet = JSON.parse(prompt);
+      packets.push(packet);
+      const v = verdictFor(packet.candidates[0], packet.evidence, { domain: "calendar", quote: event.summary,
+        record: packets.length === 1 ? ["items", 0] : ["results", 0, "data", "items", 0],
+        quotes: { why: event.room, next: event.start, deadline: event.start } });
+      return { data: { content: JSON.stringify({ verdicts: [v] }) } };
+    }
+    const [ref] = (await session.tool("Atlas__window", {})).split(" ");
+    return { data: { content: JSON.stringify({ candidates: [{ method: "prepare", title: event.summary, why: event.room,
+      next: "Leave time to get there.", deadlineAt: event.start, refs: [ref], verification: { status: "verified", evidenceId: "private-old-ref" } }] }) } };
+  });
+  const ws = new Workspace(tempDir(t), client, () => {});
+  t.after(() => ws.stop());
+  ws.state.settings.upkeepModel = { model: "auto" };
+  ws.proactive.setBot("pip", { enabled: true, setUp: true, people: { owner: { on: true } }, sweepHours: 1 });
+  ws.upkeep.recordSpend("pip", 0.15);
+  ws.mac.tools = () => [{ name: "Atlas__window", parameters: { type: "object", properties: {} },
+    sourceMeta: { ownerConfigured: true, readOnly: true, serverId: "atlas", operation: "window" },
+    handler: async () => ({ structuredContent: { results: [{ data: { items: [event] } }] } }) }];
+  const { chat, entry } = ws.proactive.routine("pip");
+  await dispatch(ws, chat, entry, "scheduled");
+  const trace = ws.proactiveTraces("pip", { limit: 1 })[0];
+  assert.equal(trace.outcome, "alerted");
+  assert.equal(packets.length, 2);
+  assert.equal(trace.candidates[0].repair, "record_path");
+  assert.equal(trace.candidates[0].refIssue, "uncited_evidence_id");
+  assert.equal(trace.candidates[0].verification.evidenceId, packets[0].evidence[0].id);
+  assert.doesNotMatch(JSON.stringify(trace), /Costume fitting|Studio B|private-old-ref/);
+  const alerts = ws.state.chats.flatMap((c) => c.messages.filter((m) => m.alert));
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0].text, /Costume fitting.*Studio B/s);
+});
+
 test("two bots checking the same record deliver one personalized alert through upkeep", async (t) => {
   const together = Promise.withResolvers();
   let calls = 0;

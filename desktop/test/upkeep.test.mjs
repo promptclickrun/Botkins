@@ -10,6 +10,7 @@ import { continuityTextHash, OWNER_SCOPE } from "../desktop/continuity-guard.mjs
 import { liveContextFor } from "../desktop/live-context.mjs";
 import { MEMORY_MAX } from "../desktop/memory.mjs";
 import { sourceOf } from "../desktop/usage.mjs";
+import { createSentinel } from "../desktop/sentinel.mjs";
 import {
   appendLedgerRow,
   ledgerFile,
@@ -1544,6 +1545,80 @@ test("Sentinel 1: production Workspace registers ideas-retire, feed-taste (per-b
   assert.equal(existsSync(voiceFile), false);
 });
 
+test("#916: learning leaves half the daily allowance for active verification, including after restart", async (t) => {
+  let now = Date.parse("2026-12-12T12:00:00Z");
+  const { ws } = setupWorkspace(t, { now: () => now });
+  ws.proactive.setBot("pip", { enabled: true, setUp: true, people: { owner: { on: true } } });
+  const u = ws.upkeep;
+  const verify = { id: "proactive-verification", tools: "none" };
+  const ctx = { botId: "pip", pass: verify, model: { model: "fixture" } };
+  let opened = 0;
+  ws.runnerFor = async () => ({ provider: { async openSession() {
+    opened++;
+    return { send: async () => ({ text: "OK" }), close: async () => {} };
+  } } });
+  u.registerPass({ id: "learning-fixture", scopes: ["bot"], run: async () => null });
+  u.recordSpend("pip", .125);
+  assert.equal((await u.runPass("learning-fixture", { botId: "pip" })).skipped, "verification-reserve");
+  assert.equal(u.view("pip").runs[0].reason, "verification-reserve");
+  assert.equal(ws.hillClimber.view("pip").upkeepLearningPaused, true);
+  assert.equal(ws.hillClimber.view("pip").upkeepBudgetReached, false);
+  await assert.rejects(u.runPassModel({ ...ctx, pass: { id: "learning-fixture" } }, { prompt: "" }), { code: "UPKEEP_RESERVED" });
+  await u.runPassModel(ctx, { prompt: "" });
+  assert.equal(opened, 1);
+  u.recordSpend("pip", .125, now, verify.id);
+  await assert.rejects(u.runPassModel(ctx, { prompt: "" }), { code: "UPKEEP_CAP_REACHED" });
+  assert.equal(ws.hillClimber.view("pip").upkeepBudgetReached, true);
+  ws.bot("pip").learning = { upkeepLimit: .4 };
+  const reopened = new Upkeep(ws, { noAutoTick: true, now: () => now });
+  t.after(() => reopened.close());
+  assert.equal(reopened.dailySpendUsd("pip"), .25);
+  assert.equal(reopened.view("pip").learningPaused, false, "past verification does not consume the learning share");
+  reopened.recordSpend("pip", .075);
+  assert.equal(reopened.view("pip").learningPaused, true);
+  assert.equal(reopened.view("scout").learningPaused, false);
+  ws.bot("pip").learning.passes = { [verify.id]: false };
+  assert.equal(reopened.view("pip").learningPaused, false);
+  delete ws.bot("pip").learning.passes;
+  ws.proactive.setBot("pip", { enabled: false });
+  assert.equal(reopened.view("pip").learningPaused, false);
+  now += 86400000;
+  assert.equal(reopened.dailySpendUsd("pip"), 0);
+  ws.bot("pip").learning.upkeepLimit = 0;
+  await assert.rejects(reopened.runPassModel(ctx, { prompt: "" }), { code: "UPKEEP_CAP_REACHED" });
+  assert.equal(opened, 1);
+});
+
+test("#916: failed upkeep sessions retain only controlled diagnostics, including setup failures", async (t) => {
+  const { ws } = setupWorkspace(t);
+  for (const [stage, reason] of [["runner", "provider_setup"], ["open", "provider_setup"], ["send", "provider_timeout"], ["blank", "provider_failed"], ["status", "provider_limit"], ["access", "provider_access"]]) {
+    const failure = Object.assign(new Error(stage === "blank" ? "" : "PRIVATE_PROMPT"), { code: stage === "send" ? "BOTKINS_TURN_TIMEOUT" : "PRIVATE_CODE" });
+    ws.runnerFor = async () => {
+      if (stage === "runner") throw failure;
+      return { provider: { async openSession() {
+        if (stage === "open") throw failure;
+        return { async send() {
+          if (stage === "status") return { status: "failed", error: { statusCode: 429, message: "PRIVATE" } };
+          if (stage === "access") throw Object.assign(failure, { data: { errorType: "authentication_error" } });
+          throw failure;
+        }, async close() {} };
+      } } };
+    };
+    const before = ws.state.runs.length;
+    await assert.rejects(ws.upkeep.runPassModel({ botId: "pip", pass: { id: "proactive-verification" }, model: { model: "fixture" } }, { prompt: "PRIVATE_PROMPT" }));
+    assert.equal(ws.state.runs.length, before + 1, stage);
+    const run = ws.state.runs.at(-1);
+    assert.equal(run.reason, reason);
+    assert.ok(run.detail?.length);
+    assert.doesNotMatch(JSON.stringify(run), /PRIVATE/);
+  }
+  ws.save();
+  const stops = createSentinel({ dataDir: ws.dir }).scan().alerts.filter((a) => a.detector === "turnStop");
+  assert.equal(stops.length, 6);
+  assert.ok(stops.every((s) => s.reason && !s.reason.includes("PRIVATE")));
+  assert.ok(stops.some((s) => /timed out/.test(s.reason)));
+});
+
 test("Sentinel 2: ctx.askModel uses ProviderSession.on(fn) + send()->{text}, prices usage, and enforces cap after failures", async (t) => {
   const { ws } = setupWorkspace(t, { now: () => 1_750_000_000_000 });
   ws.state.settings.upkeepCapUsd = 0.05;
@@ -2599,5 +2674,3 @@ test("Sentinel R2-3: rejection codes, on-disk ledgers, and inspector never leak 
   assert.equal(scrubbedQuar.reason, "rejected");
   assert.deepEqual(scrubbedRej.changes, []);
 });
-
-
